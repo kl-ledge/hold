@@ -1,4 +1,6 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { intents } from "../lib/ipc";
+import type { UpdateView } from "../lib/snapshot";
 
 /**
  * Runs a window call without waiting; a failure is logged.
@@ -10,13 +12,41 @@ function send(name: string, call: Promise<unknown>): void {
 }
 
 /**
- * The 40 px title bar Hold draws: the coral folder, « Fichiers », the active tab's path,
- * then Réduire, Agrandir and Fermer. The grip (everything left of the buttons) drags the
- * window and maximises it on a double click; its children let the press through to it.
- * @param props - `path`, the active tab's folder.
+ * Hold's own update in the title bar (ADR 0006, mockup `docs/mockups/lot-1/MiseAJour.dc.html`):
+ * « Mise à jour prête · 0.2.0 » once it is downloaded, a click installs it; « Installation de
+ * 0.2.0… » while Hold closes to install. Nothing in any other state.
+ * @param props - `update`, where the update stands.
+ * @returns The pill, or nothing.
+ */
+function UpdatePill({ update }: { update: UpdateView }) {
+  if (update.state === "installing") {
+    return <span className="hold-update hold-update-installing">Installation de {update.version}…</span>;
+  }
+  if (update.state !== "ready") return null;
+  return (
+    <button
+      type="button"
+      className="hold-update hold-update-ready"
+      title={`Installer Hold ${update.version} : Hold se ferme, s'installe et se rouvre`}
+      onClick={() => send("installUpdate", intents.installUpdate())}
+    >
+      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24">
+        <path d="M12 4v11M7 10l5 5 5-5M5 20h14" />
+      </svg>
+      Mise à jour prête · {update.version}
+    </button>
+  );
+}
+
+/**
+ * The 40 px title bar Hold draws: the coral folder, « Fichiers », the active tab's path, the
+ * update's pill when there is one, then Réduire, Agrandir and Fermer. The grip (everything left
+ * of the pill and the buttons) drags the window and maximises it on a double click; its children
+ * let the press through to it.
+ * @param props - `path`, the active tab's folder; `update`, where Hold's own update stands.
  * @returns The title bar.
  */
-export function TitleBar({ path }: { path: string }) {
+export function TitleBar({ path, update }: { path: string; update: UpdateView }) {
   const win = getCurrentWindow();
   return (
     <header className="hold-titlebar">
@@ -27,6 +57,7 @@ export function TitleBar({ path }: { path: string }) {
         <span className="hold-titlebar-name">Fichiers</span>
         <span className="hold-titlebar-path">{path}</span>
       </div>
+      <UpdatePill update={update} />
       <button type="button" className="hold-winbtn" aria-label="Réduire" onClick={() => send("minimize", win.minimize())}>
         <svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10">
           <path d="M0 5h10" />

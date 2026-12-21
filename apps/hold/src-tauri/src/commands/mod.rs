@@ -11,6 +11,7 @@ pub mod drives;
 pub mod navigate;
 pub mod rows;
 pub mod tabs;
+pub mod update;
 
 #[cfg(test)]
 mod allow_list;

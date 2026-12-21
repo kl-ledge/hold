@@ -960,3 +960,53 @@ fn the_settings_keymap_changes_the_snapshot_s_keys_and_is_saved_as_written() {
     assert_eq!(new_tab, ["Ctrl+N"]);
     assert_eq!(core.settings().keymap, keymap);
 }
+
+#[test]
+fn update_state_reaches_the_snapshot() {
+    use crate::update::UpdateView;
+    let mut core = Core::new(Settings::default(), PathBuf::from(r"D:\x"), Env::plain());
+    assert_eq!(core.snapshot().update, UpdateView::Idle);
+    let ready = UpdateView::Ready {
+        version: "0.2.0".into(),
+    };
+    core.set_update(ready.clone());
+    assert_eq!(core.snapshot().update, ready);
+    assert_eq!(core.update(), &ready);
+}
+
+#[test]
+fn an_update_check_begins_once_at_a_time() {
+    use crate::update::UpdateView;
+    let mut core = Core::new(Settings::default(), PathBuf::from(r"D:\x"), Env::plain());
+    assert!(core.begin_update_check());
+    assert_eq!(core.update(), &UpdateView::Checking);
+    assert!(!core.begin_update_check());
+    core.set_update(UpdateView::UpToDate);
+    assert!(core.begin_update_check());
+    let ready = UpdateView::Ready {
+        version: "0.2.0".into(),
+    };
+    core.set_update(ready.clone());
+    assert!(!core.begin_update_check());
+    assert_eq!(core.update(), &ready);
+}
+
+#[test]
+fn installing_takes_only_a_ready_update() {
+    use crate::update::UpdateView;
+    let mut core = Core::new(Settings::default(), PathBuf::from(r"D:\x"), Env::plain());
+    assert_eq!(core.begin_update_install(), None);
+    assert_eq!(core.update(), &UpdateView::Idle);
+    core.set_update(UpdateView::Ready {
+        version: "0.2.0".into(),
+    });
+    assert_eq!(core.begin_update_install().as_deref(), Some("0.2.0"));
+    assert_eq!(
+        core.update(),
+        &UpdateView::Installing {
+            version: "0.2.0".into()
+        }
+    );
+    // a second click while it installs does nothing
+    assert_eq!(core.begin_update_install(), None);
+}

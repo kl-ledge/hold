@@ -53,4 +53,8 @@ export const intents = {
   tabLock: (tab: TabId) => invoke<void>("tab_lock", { tab }),
   /** A drive of the sidebar: its root in the active tab. */
   driveOpen: (root: string) => invoke<void>("drive_open", { root }),
+  /** A click on « Mise à jour prête »: Hold saves its settings, starts the installer and exits. */
+  installUpdate: () => invoke<void>("install_update"),
+  /** Looks for an update now (« Rechercher », for a page Hold does not have yet); the snapshot shows what it finds. */
+  checkForUpdate: () => invoke<void>("check_for_update"),
 };

@@ -33,13 +33,21 @@ function crumbs(p) {
   return names.map((name, n) => ({ name, path: n === 0 ? `${name}\\` : names.slice(0, n + 1).join("\\") }));
 }
 
+/** Hold's own update for the mockup's `update` prop (aucune, prete, installation). */
+const UPDATES = {
+  aucune: { state: "upToDate" },
+  prete: { state: "ready", version: "0.2.0" },
+  installation: { state: "installing", version: "0.2.0" },
+};
+
 /**
  * The snapshot and rows of a mockup state.
  * @param state - normal, lecture, vide, alerte, ctrll, verrou, icones.
  * @param hidden - Hidden files shown (Ctrl H).
+ * @param update - The mockup's `update`: aucune, prete, installation.
  * @returns `{ snapshot, rows, rowCount }`: `rows(i)` gives row `i`.
  */
-function scenario(state, hidden = false) {
+function scenario(state, hidden = false, update = "aucune") {
   let p = "D:\\Projets\\berth";
   let drive = "D:";
   let free = `612,0 Go libres sur 1,8${NBSP}To`;
@@ -158,6 +166,7 @@ function scenario(state, hidden = false) {
     })),
     showHidden: hidden,
     keymap: fixture.keymap,
+    update: UPDATES[update],
   };
   return { snapshot, rows, rowCount, generation };
 }
@@ -212,6 +221,9 @@ const STATES = [
   { name: "icones", state: "icones" },
   // the drives popup, open from the drive's chip (V2Lecteurs.dc.html)
   { name: "lecteurs", state: "normal", popup: "lecteurs" },
+  // Hold's own update in the title bar (MiseAJour.dc.html)
+  { name: "majprete", state: "normal", update: "prete" },
+  { name: "majinstallation", state: "normal", update: "installation" },
 ];
 
 module.exports = { scenario, STATES, THUMBS, thumbOf };
