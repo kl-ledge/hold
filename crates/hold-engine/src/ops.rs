@@ -1,0 +1,421 @@
+//! The operations service (lot 3): one thread per operation; its lanes are found on the
+//! `hold-lanes` thread, one operation after the other in the order they came (so that the
+//! queue's « first come, first served » holds), then it waits for the queue's go ([`Core::on_op_lanes`](hold_core::state::Core::on_op_lanes) and
+//! [`Effects::op_run`](hold_core::state::Effects::op_run)), carries it out through an
+//! [`OpSource`] and says how it ended. A question (a conflict, the room) blocks the
+//! operation's thread until the view answers, never the hub nor the window. Progress is kept
+//! here, the latest per operation, and taken by the hub a few times a second
+//! ([`Operations::take_progress`]): it never sends more than that many snapshots.
+//!
+//! The source is a trait so that the service is tested on Linux with a fake one; the real
+//! one is `hold-win`'s engine (`windows::WinOps`).
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use hold_core::ops::queue::Lanes;
+use hold_core::ops::{OpId, Outcome, Progress, Resolve, Work};
+use hold_core::state::{BinCheckJob, Conflict, OpAnswer, OpControl, OpJob, RoomChoice};
+
+/// Where operations are carried out: the disk (`hold-win`), or a test's fake.
+pub trait OpSource: Send + Sync + 'static {
+    /// The lanes the paths of an operation hold (their physical disks, the network). Blocks:
+    /// called on the operation's thread.
+    fn lanes(&self, paths: &[PathBuf]) -> Lanes;
+    /// Carries out `work`, reporting through `ctl` and asking it the questions; returns what
+    /// it did. Blocks: called on the operation's thread.
+    fn run(&self, work: &Work, ctl: &OpCtl) -> Outcome;
+    /// What the recycle bin refuses of `paths` (a network drive, a USB key, an item larger
+    /// than the bin, the bin switched off). Blocks: called on a worker.
+    fn bin_refused(&self, paths: &[PathBuf]) -> Vec<PathBuf>;
+}
+
+/// Where the service's news goes: the hub, which hands them to the state.
+pub trait OpSink: Send + Sync + 'static {
+    /// The lanes of operation `id` are known.
+    fn lanes(&self, id: OpId, lanes: Lanes);
+    /// Operation `id` asks about these names; its thread waits for the answer.
+    fn conflicts(&self, id: OpId, list: Vec<Conflict>);
+    /// Operation `id` needs `need` bytes on `drive`, where `free` are; its thread waits.
+    fn room(&self, id: OpId, need: u64, free: u64, drive: String);
+    /// Operation `id` is over.
+    fn done(&self, id: OpId, outcome: Outcome);
+    /// What the recycle bin refuses of a Delete window's items.
+    fn bin_check(&self, check: u64, refused: Vec<PathBuf>);
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What an operation's thread waits for.
+enum Reply {
+    /// The queue lets it start.
+    Run,
+    /// The answer to its question.
+    Answer(OpAnswer),
+    /// It is cancelled (its button, « Annuler la copie », quitting).
+    Cancel,
+}
+
+/// An operation under way, as the service holds it.
+struct Slot {
+    cancel: Arc<AtomicBool>,
+    paused: Arc<AtomicBool>,
+    replies: Sender<Reply>,
+}
+
+#[derive(Default)]
+struct Shared {
+    slots: Mutex<HashMap<OpId, Slot>>,
+    /// The latest progress of each operation, not yet taken by the hub.
+    progress: Mutex<HashMap<OpId, Progress>>,
+    /// Told when the last operation ends.
+    idle: Condvar,
+}
+
+/// An operation whose lanes to find, with its paths.
+type LanesJob = (OpId, Vec<PathBuf>);
+
+/// The operations under way, each on a thread of its own.
+pub struct Operations {
+    source: Arc<dyn OpSource>,
+    sink: Arc<dyn OpSink>,
+    shared: Arc<Shared>,
+    /// To the `hold-lanes` thread: the operations whose lanes to find, in order.
+    lanes: Mutex<Option<Sender<LanesJob>>>,
+}
+
+impl Operations {
+    /// A service carrying operations out through `source`, telling `sink`.
+    pub fn new(source: Arc<dyn OpSource>, sink: Arc<dyn OpSink>) -> Self {
+        let (send, jobs) = mpsc::channel::<LanesJob>();
+        let (s, k) = (source.clone(), sink.clone());
+        let spawned = std::thread::Builder::new()
+            .name("hold-lanes".into())
+            .spawn(move || {
+                for (id, paths) in jobs {
+                    k.lanes(id, s.lanes(&paths));
+                }
+            });
+        Self {
+            source,
+            sink,
+            shared: Arc::default(),
+            lanes: Mutex::new(spawned.is_ok().then_some(send)),
+        }
+    }
+
+    /// Starts `job` on a `hold-op` thread: a short one runs at once; the others find their
+    /// lanes, say them, and wait for [`run`](Self::run).
+    pub fn start(&self, job: OpJob) {
+        let (replies, waiting) = mpsc::channel();
+        let ctl = OpCtl(Arc::new(CtlInner {
+            id: job.id,
+            cancel: Arc::default(),
+            paused: Arc::default(),
+            shared: self.shared.clone(),
+            sink: self.sink.clone(),
+            replies: Mutex::new(waiting),
+        }));
+        lock(&self.shared.slots).insert(
+            job.id,
+            Slot {
+                cancel: ctl.0.cancel.clone(),
+                paused: ctl.0.paused.clone(),
+                replies,
+            },
+        );
+        let (source, sink, shared) = (self.source.clone(), self.sink.clone(), self.shared.clone());
+        let id = job.id;
+        let paths = (!job.short).then(|| job.work.paths());
+        let spawned = std::thread::Builder::new()
+            .name("hold-op".into())
+            .spawn(move || {
+                let outcome = carry_out(&*source, &job, &ctl);
+                lock(&shared.progress).remove(&id);
+                sink.done(id, outcome);
+                let mut slots = lock(&shared.slots);
+                slots.remove(&id);
+                if slots.is_empty() {
+                    shared.idle.notify_all();
+                }
+            });
+        if let (Ok(_), Some(paths)) = (&spawned, paths)
+            && let Some(lanes) = lock(&self.lanes).as_ref()
+        {
+            let _ = lanes.send((id, paths));
+        }
+        if spawned.is_err() {
+            lock(&self.shared.slots).remove(&id);
+            self.sink.done(
+                id,
+                Outcome {
+                    fatal: Some(words::NO_THREAD.into()),
+                    ..Outcome::default()
+                },
+            );
+        }
+    }
+
+    /// The queue lets operation `id` start.
+    pub fn run(&self, id: OpId) {
+        self.reply(id, Reply::Run);
+    }
+
+    /// Pauses, resumes or cancels operation `id`.
+    pub fn control(&self, id: OpId, control: OpControl) {
+        let slots = lock(&self.shared.slots);
+        let Some(slot) = slots.get(&id) else {
+            return;
+        };
+        match control {
+            OpControl::Pause => slot.paused.store(true, Ordering::SeqCst),
+            OpControl::Resume => slot.paused.store(false, Ordering::SeqCst),
+            OpControl::Cancel => {
+                slot.cancel.store(true, Ordering::SeqCst);
+                // (a paused operation would never notice)
+                slot.paused.store(false, Ordering::SeqCst);
+                let _ = slot.replies.send(Reply::Cancel);
+            }
+        }
+    }
+
+    /// The answer operation `id`'s thread waits for.
+    pub fn answer(&self, id: OpId, answer: OpAnswer) {
+        self.reply(id, Reply::Answer(answer));
+    }
+
+    fn reply(&self, id: OpId, reply: Reply) {
+        if let Some(slot) = lock(&self.shared.slots).get(&id) {
+            let _ = slot.replies.send(reply);
+        }
+    }
+
+    /// Asks the source what the recycle bin refuses, on a `hold-bin-check` thread.
+    pub fn check_bin(&self, job: BinCheckJob) {
+        let (source, sink) = (self.source.clone(), self.sink.clone());
+        let _ = std::thread::Builder::new()
+            .name("hold-bin-check".into())
+            .spawn(move || {
+                let refused = source.bin_refused(&job.paths);
+                sink.bin_check(job.check, refused);
+            });
+    }
+
+    /// The latest progress of each operation since the last call.
+    pub fn take_progress(&self) -> Vec<(OpId, Progress)> {
+        lock(&self.shared.progress).drain().collect()
+    }
+
+    /// How many operations have a thread.
+    pub fn count(&self) -> usize {
+        lock(&self.shared.slots).len()
+    }
+
+    /// Cancels every operation (Hold is closing): those waiting for a go or an answer stop
+    /// waiting.
+    pub fn cancel_all(&self) {
+        let ids: Vec<OpId> = lock(&self.shared.slots).keys().copied().collect();
+        for id in ids {
+            self.control(id, OpControl::Cancel);
+        }
+    }
+
+    /// Waits until no operation has a thread, at most `limit`. Returns whether none has.
+    pub fn wait_idle(&self, limit: Duration) -> bool {
+        let end = Instant::now() + limit;
+        let mut slots = lock(&self.shared.slots);
+        while !slots.is_empty() {
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            slots = self
+                .shared
+                .idle
+                .wait_timeout(slots, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+        true
+    }
+}
+
+impl Drop for Operations {
+    fn drop(&mut self) {
+        lock(&self.lanes).take();
+        self.cancel_all();
+    }
+}
+
+/// An operation's life on its thread: the go for a queued one, then the work.
+fn carry_out(source: &dyn OpSource, job: &OpJob, ctl: &OpCtl) -> Outcome {
+    let cancelled = || Outcome {
+        cancelled: true,
+        ..Outcome::default()
+    };
+    if !job.short {
+        loop {
+            match ctl.wait() {
+                Some(Reply::Run) => break,
+                Some(Reply::Answer(_)) => {}
+                Some(Reply::Cancel) | None => return cancelled(),
+            }
+        }
+    }
+    if ctl.cancelled() {
+        return cancelled();
+    }
+    let mut outcome = source.run(&job.work, ctl);
+    outcome.cancelled |= ctl.cancelled();
+    outcome
+}
+
+struct CtlInner {
+    id: OpId,
+    cancel: Arc<AtomicBool>,
+    paused: Arc<AtomicBool>,
+    shared: Arc<Shared>,
+    sink: Arc<dyn OpSink>,
+    replies: Mutex<Receiver<Reply>>,
+}
+
+/// An operation's handle for its source: its flags, its progress, its questions. Cheap to
+/// clone, for the engine's callbacks.
+#[derive(Clone)]
+pub struct OpCtl(Arc<CtlInner>);
+
+impl OpCtl {
+    /// The operation.
+    pub fn id(&self) -> OpId {
+        self.0.id
+    }
+
+    /// Set when the operation is cancelled: the engine's own flag.
+    pub fn cancel_flag(&self) -> Arc<AtomicBool> {
+        self.0.cancel.clone()
+    }
+
+    /// Set while the operation is paused: the engine's own flag.
+    pub fn pause_flag(&self) -> Arc<AtomicBool> {
+        self.0.paused.clone()
+    }
+
+    /// Whether it is cancelled.
+    pub fn cancelled(&self) -> bool {
+        self.0.cancel.load(Ordering::SeqCst)
+    }
+
+    /// Whether it is paused.
+    pub fn paused(&self) -> bool {
+        self.0.paused.load(Ordering::SeqCst)
+    }
+
+    /// Where it stands: kept until the hub takes it (a few times a second).
+    pub fn progress(&self, progress: Progress) {
+        lock(&self.0.shared.progress).insert(self.0.id, progress);
+    }
+
+    /// Asks the view about `list` and waits: every conflict answered, by the path of the
+    /// file that existed; `None` when the operation is cancelled meanwhile.
+    pub fn ask(&self, list: Vec<Conflict>) -> Option<Vec<(PathBuf, Resolve)>> {
+        if self.cancelled() {
+            return None;
+        }
+        self.0.sink.conflicts(self.0.id, list);
+        loop {
+            match self.wait()? {
+                Reply::Answer(OpAnswer::Conflicts(given)) => return Some(given),
+                Reply::Cancel => return None,
+                _ => {}
+            }
+        }
+    }
+
+    /// « Pas assez de place »: `need` bytes on `drive` (`E:`), `free` there. Waits; `None`
+    /// is « Annuler la copie ».
+    pub fn room(&self, need: u64, free: u64, drive: &str) -> Option<RoomChoice> {
+        if self.cancelled() {
+            return None;
+        }
+        self.0.sink.room(self.0.id, need, free, drive.to_string());
+        loop {
+            match self.wait()? {
+                Reply::Answer(OpAnswer::Room(choice)) => return Some(choice),
+                Reply::Cancel => return None,
+                _ => {}
+            }
+        }
+    }
+
+    /// The next reply; `None` when the service is gone.
+    fn wait(&self) -> Option<Reply> {
+        let reply = lock(&self.0.replies).recv().ok();
+        if self.cancelled() {
+            return Some(Reply::Cancel);
+        }
+        reply
+    }
+}
+
+/// The French words the engine's errors become, for the cards and the alert line (spec,
+/// « L'élévation pour une opération »). Windows' own messages pass as they are.
+pub mod words {
+    /// What the shell's engine cannot do without a shell window.
+    pub const NO_SHELL: &str = "Windows ne peut pas demander les droits sans l'Explorateur.";
+    /// The shell's engine left items undone: the person said no to its window.
+    pub const ACCESS_DENIED: &str = "Accès refusé.";
+    /// A move's copy that does not match its source: the source stays.
+    pub const NOT_VERIFIED: &str = "La copie ne correspond pas à l'original : il est gardé.";
+    /// A folder into itself, refused by the engine too.
+    pub const INTO_ITSELF: &str = "un dossier ne peut pas aller dans lui-même.";
+    /// The shell's engine never started.
+    pub const STALLED: &str = "Windows ne répond pas.";
+    /// An undo would delete for good what the recycle bin does not take: left as it is.
+    pub const BIN_REFUSES: &str = "La corbeille ne prend pas cet élément : il est laissé.";
+    /// No thread could be started for the operation.
+    pub const NO_THREAD: &str = "Hold n'a pas pu lancer l'opération.";
+
+    /// Windows' message without the ` (os error 5)` Rust adds, and without its line end.
+    pub fn os_text(message: &str) -> String {
+        let text = message.trim();
+        let text = match text.rfind(" (os error ") {
+            Some(at) if text.ends_with(')') => &text[..at],
+            _ => text,
+        };
+        text.trim().to_string()
+    }
+
+    /// `3 éléments` left to the shell when there is none.
+    pub fn left(n: usize) -> String {
+        if n == 1 {
+            "1 élément".into()
+        } else {
+            format!("{n} éléments")
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::words;
+
+    #[test]
+    fn windows_messages_lose_rust_s_code() {
+        assert_eq!(
+            words::os_text("Accès refusé. (os error 5)"),
+            "Accès refusé."
+        );
+        assert_eq!(
+            words::os_text("Le fichier existe.\r\n"),
+            "Le fichier existe."
+        );
+        assert_eq!(words::left(1), "1 élément");
+        assert_eq!(words::left(3), "3 éléments");
+    }
+}

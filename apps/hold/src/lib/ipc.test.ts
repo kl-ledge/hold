@@ -5,7 +5,20 @@ const invoke = vi.fn();
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
 
-import { intents } from "./ipc";
+import {
+  answerConflict,
+  answerRoom,
+  dialogCancel,
+  dialogSubmit,
+  intents,
+  opCancel,
+  opDismiss,
+  opPause,
+  opResume,
+  opsWindow,
+  renameCancel,
+  renameEntry,
+} from "./ipc";
 
 beforeEach(() => {
   invoke.mockReset();
@@ -38,6 +51,17 @@ test("every command has an intent with its own argument names", async () => {
     [() => intents.historyGo(3, -2), "history_go", { tab: 3, step: -2 }],
     [() => intents.quickJump(3, "ec", "next"), "quick_jump", { tab: 3, text: "ec", from: "next" }],
     [() => intents.quickFilter(3, "rap"), "quick_filter", { tab: 3, text: "rap" }],
+    [() => dialogSubmit("E:\\Sauvegarde\\", "keepBoth", true), "dialog_submit", { text: "E:\\Sauvegarde\\", onConflict: "keepBoth", queued: true }],
+    [() => dialogCancel(), "dialog_cancel", undefined],
+    [() => renameEntry(3, "neuf.pdf", true), "rename_entry", { tab: 3, text: "neuf.pdf", next: true }],
+    [() => renameCancel(3), "rename_cancel", { tab: 3 }],
+    [() => opPause(4), "op_pause", { op: 4 }],
+    [() => opResume(4), "op_resume", { op: 4 }],
+    [() => opCancel(4), "op_cancel", { op: 4 }],
+    [() => opDismiss(4), "op_dismiss", { op: 4 }],
+    [() => opsWindow("minimized"), "ops_window", { window: "minimized" }],
+    [() => answerConflict(4, { rename: "neuf.pdf" }, false), "answer_conflict", { op: 4, choice: { rename: "neuf.pdf" }, all: false }],
+    [() => answerRoom(4, null), "answer_room", { op: 4, choice: null }],
   ];
   for (const [call, command, args] of calls) {
     invoke.mockClear();

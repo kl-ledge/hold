@@ -22,6 +22,8 @@ use crate::lister::DirSource;
 use crate::sizes::SizeSource;
 use crate::watcher::{WatchEvent, WatchSource};
 
+mod ops;
+
 /// Folders: `D:\x` has three files and a folder `sous`; `D:\x\sous` one file;
 /// `D:\programmes` a program; `D:\interdit`
 /// is refused; `D:\grand` has 600 files, in two batches of 300 with `gate` between them;
@@ -227,6 +229,8 @@ impl Painter for Brush {
 
 struct Rig {
     hub: Hub,
+    /// The operations' fake engine.
+    ops: Arc<ops::FakeOps>,
     brush: Arc<Brush>,
     icons: Arc<Icons>,
     disk: Arc<Disk>,
@@ -252,6 +256,7 @@ fn rig_with(settings_path: Option<PathBuf>, frame: Duration) -> Rig {
     let core = Core::new(Settings::default(), PathBuf::from(r"D:\x"), Env::plain());
     let brush = Arc::new(Brush::default());
     let icons = Arc::new(Icons::new(brush.clone()));
+    let fake_ops = Arc::new(ops::FakeOps::default());
     let hub = Hub::new(
         core,
         disk.clone(),
@@ -264,11 +269,13 @@ fn rig_with(settings_path: Option<PathBuf>, frame: Duration) -> Rig {
             icons: Some(icons.clone()),
             sizes: disk.clone(),
             watch: Some(disk.clone()),
+            ops: Some(fake_ops.clone()),
         },
     );
     hub.intent(Core::start);
     Rig {
         hub,
+        ops: fake_ops,
         brush,
         icons,
         disk,

@@ -7,7 +7,7 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
-import type { Action, JumpFrom, Refusal, RowsPage, Snapshot, SortKey, TabId } from "./snapshot";
+import type { Action, JumpFrom, OnConflict, OpsWindow, Refusal, RowsPage, Snapshot, SortKey, TabId } from "./snapshot";
 import { isRowsPage } from "./snapshotGuards";
 
 const REFUSALS: readonly unknown[] = ["stale", "unknownTab"] satisfies Refusal[];
@@ -84,3 +84,69 @@ export const intents = {
   /** Looks for an update now (« Rechercher », for a page Hold does not have yet); the snapshot shows what it finds. */
   checkForUpdate: () => invoke<void>("check_for_update"),
 };
+
+// ---- the operations (lot 3): one exported function per command of `commands/ops.rs` ----
+
+/** A button of « Ce nom existe déjà »: `{ rename: "neuf.pdf" }` is « Renommer… » with the name typed, `cancel` « Annuler la copie » (Escape). */
+export type ConflictChoice = "replace" | "skip" | "keepBoth" | { rename: string } | "cancel";
+
+/** « Copier quand même » or « Réessayer » in « Pas assez de place ». */
+export type RoomChoice = "anyway" | "retry";
+
+/**
+ * The main button of the operation window open (Enter): `text` is its field (`""` without one), `onConflict`
+ * « Si un fichier existe », `queued` « File d'attente » (F2). A refusal keeps the window open with its sentence.
+ */
+export function dialogSubmit(text: string, onConflict: OnConflict, queued: boolean): Promise<void> {
+  return invoke<void>("dialog_submit", { text, onConflict, queued });
+}
+
+/** Escape, « Annuler », « Continuer les copies »: the operation window closes, nothing is done. */
+export function dialogCancel(): Promise<void> {
+  return invoke<void>("dialog_cancel");
+}
+
+/** Enter in tab `tab`'s rename field; `next` is Tab, which then renames the next row. */
+export function renameEntry(tab: TabId, text: string, next: boolean): Promise<void> {
+  return invoke<void>("rename_entry", { tab, text, next });
+}
+
+/** Escape or a click elsewhere: tab `tab`'s rename field closes, the name stays. */
+export function renameCancel(tab: TabId): Promise<void> {
+  return invoke<void>("rename_cancel", { tab });
+}
+
+/** « Pause » on operation `op`'s card. */
+export function opPause(op: number): Promise<void> {
+  return invoke<void>("op_pause", { op });
+}
+
+/** « Reprendre » on operation `op`'s card. */
+export function opResume(op: number): Promise<void> {
+  return invoke<void>("op_resume", { op });
+}
+
+/** « Annuler » on operation `op`'s card: a waiting one leaves the queue, one under way stops. */
+export function opCancel(op: number): Promise<void> {
+  return invoke<void>("op_cancel", { op });
+}
+
+/** « Fermer » on operation `op`'s card in error. */
+export function opDismiss(op: number): Promise<void> {
+  return invoke<void>("op_dismiss", { op });
+}
+
+/** « Réduire dans la barre de titre » or Escape in the copies window (`minimized`), a click on the indicator (`open`). */
+export function opsWindow(window: OpsWindow): Promise<void> {
+  return invoke<void>("ops_window", { window });
+}
+
+/** A button of « Ce nom existe déjà » for the conflict shown of operation `op`; `all` is the box « Faire de même pour les … autres conflits ». */
+export function answerConflict(op: number, choice: ConflictChoice, all: boolean): Promise<void> {
+  return invoke<void>("answer_conflict", { op, choice, all });
+}
+
+/** A button of « Pas assez de place » for operation `op`; `null` is « Annuler la copie ». */
+export function answerRoom(op: number, choice: RoomChoice | null): Promise<void> {
+  return invoke<void>("answer_room", { op, choice });
+}

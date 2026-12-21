@@ -29,6 +29,17 @@ fn main() {
             "quick_filter",
             "check_for_update",
             "install_update",
+            "dialog_submit",
+            "dialog_cancel",
+            "rename_entry",
+            "rename_cancel",
+            "op_pause",
+            "op_resume",
+            "op_cancel",
+            "op_dismiss",
+            "ops_window",
+            "answer_conflict",
+            "answer_room",
         ]),
     ))
     .expect("failed to run the Tauri build script");
