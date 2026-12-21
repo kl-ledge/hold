@@ -1,8 +1,9 @@
+// Copyright (c) 2026 Özer Güzel (gelenmedya). MIT License: see vendor/rustyfiles/LICENSE.
+// From rustyfiles crates/rf-win/src/window.rs at 00303a5, adapted for Hold.
+
 //! The main window's frame: Mica behind it, a dark or light frame, Windows 11's corners.
 //!
-//! Pieces taken from rustyfiles `crates/rf-win/src/window.rs` at 00303a5 (MIT,
-//! © 2026 Özer Güzel (gelenmedya), see vendor/rustyfiles/LICENSE): `set_dark_mode`
-//! and `set_round_corners`, here returning their errors.
+//! From rustyfiles: `set_dark_mode` and `set_round_corners`, here returning their errors.
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Dwm::{

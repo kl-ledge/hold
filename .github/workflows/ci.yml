@@ -1,4 +1,7 @@
-# Linux checks: what does not need Windows. Adapted from Berth's ci.yml.
+# Copyright (c) 2026 kl-ledge. MIT License: see https://github.com/kl-ledge/berth/blob/main/LICENSE.
+# From Berth .github/workflows/ci.yml at fde6d58, adapted for Hold.
+#
+# Linux checks: what does not need Windows.
 #
 # hold-core and hold-engine are plain Rust and run here. hold-win is empty off
 # Windows and the app (Tauri) needs GTK on Linux: both are built and tested by

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 kl-ledge. MIT License: see https://github.com/kl-ledge/berth/blob/main/LICENSE.
+// From Berth commitlint.config.js at fde6d58, adapted for Hold.
+
 // Conventional Commits as the history already writes them: English,
 // lowercase type, no scope (`feat: …`, never `feat(x): …`).
 export default {
