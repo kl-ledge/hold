@@ -626,3 +626,61 @@ input:focus-visible {
   white-space: nowrap;
   overflow: hidden;
 }
+
+/* A tab's menu (right click), under the tab bar. */
+.hold-menu {
+  position: absolute;
+  top: 38px;
+  z-index: 3;
+  width: 220px;
+  padding: 4px;
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  background: var(--at-card);
+  box-shadow:
+    0 0 0 1px var(--at-line2),
+    0 16px 32px -12px rgba(0, 0, 0, 0.55);
+}
+
+.hold-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 6px;
+  text-align: left;
+}
+
+.hold-menu-item svg {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.hold-menu-plain {
+  justify-content: space-between;
+  padding-left: 32px;
+}
+
+/* The item under the mouse or the keyboard (the first one when the menu opens). */
+.hold-menu-item:hover,
+.hold-menu-item:focus {
+  background: var(--at-raise);
+  outline: none;
+}
+
+.hold-menu-item[aria-disabled="true"] {
+  color: var(--at-ink2);
+}
+
+.hold-menu-item[aria-disabled="true"]:hover {
+  background: none;
+}
+
+.hold-menu-key {
+  font-size: var(--text-xs);
+}
