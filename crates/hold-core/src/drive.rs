@@ -40,15 +40,20 @@ pub struct Drive {
 }
 
 impl Drive {
-    /// The drive's name in the sidebar: `C: Système`; a fixed disk without a label is
-    /// `Disque local (D:)`, as Explorer names it. Other drives without a label show their
-    /// letter alone (`E:`).
+    /// The drive's name in the sidebar, as Explorer writes it: its label, then its letter in
+    /// brackets (`Système (C:)`). Without a label, Explorer's name for its kind: `Disque local
+    /// (D:)` for a fixed disk, a RAM disk or an unknown one, `Lecteur USB (E:)`, `Lecteur DVD
+    /// (E:)`. A mapped share's label is its share name, which `hold-win` reads
+    /// (`partage (\\nas) (Z:)`); when it did not answer, `Lecteur réseau (Z:)`.
     pub fn name_fr(&self) -> String {
-        match (self.label.trim(), self.kind) {
-            ("", DriveKind::Fixed) => format!("Disque local ({}:)", self.letter),
-            ("", _) => format!("{}:", self.letter),
-            (label, _) => format!("{}: {label}", self.letter),
-        }
+        let label = match (self.label.trim(), self.kind) {
+            ("", DriveKind::Removable) => "Lecteur USB",
+            ("", DriveKind::Optical) => "Lecteur DVD",
+            ("", DriveKind::Network) => "Lecteur réseau",
+            ("", DriveKind::Fixed | DriveKind::RamDisk | DriveKind::Unknown) => "Disque local",
+            (label, _) => label,
+        };
+        format!("{label} ({}:)", self.letter)
     }
 
     /// The share of the drive in use, 0.0 to 1.0 (0.0 when the size is unknown).
@@ -76,17 +81,41 @@ mod tests {
             free: 0,
             no_media: false,
         };
-        assert_eq!(d('C', "Système", DriveKind::Fixed).name_fr(), "C: Système");
+        assert_eq!(
+            d('C', "Système", DriveKind::Fixed).name_fr(),
+            "Système (C:)"
+        );
+        assert_eq!(
+            d('D', "Données", DriveKind::Fixed).name_fr(),
+            "Données (D:)"
+        );
         assert_eq!(d('D', "", DriveKind::Fixed).name_fr(), "Disque local (D:)");
         assert_eq!(
             d('D', "  ", DriveKind::Fixed).name_fr(),
             "Disque local (D:)"
         );
         assert_eq!(
-            d('Z', r"partage (\\nas)", DriveKind::Network).name_fr(),
-            r"Z: partage (\\nas)"
+            d('E', "", DriveKind::Removable).name_fr(),
+            "Lecteur USB (E:)"
         );
-        assert_eq!(d('E', "", DriveKind::Removable).name_fr(), "E:");
+        assert_eq!(d('E', "CLE", DriveKind::Removable).name_fr(), "CLE (E:)");
+        assert_eq!(d('F', "", DriveKind::Optical).name_fr(), "Lecteur DVD (F:)");
+        assert_eq!(
+            d('Z', r"partage (\\nas)", DriveKind::Network).name_fr(),
+            r"partage (\\nas) (Z:)"
+        );
+        assert_eq!(
+            d('Z', "", DriveKind::Network).name_fr(),
+            "Lecteur réseau (Z:)"
+        );
+        assert_eq!(
+            d('R', "", DriveKind::RamDisk).name_fr(),
+            "Disque local (R:)"
+        );
+        assert_eq!(
+            d('X', "", DriveKind::Unknown).name_fr(),
+            "Disque local (X:)"
+        );
     }
 
     #[test]
