@@ -1049,3 +1049,55 @@ fn a_shell_merge_records_only_what_it_made() {
         "what the copy made is recorded: {results:?}"
     );
 }
+
+/// `p` opened for reading and writing but not deleting: a rename or move of it fails.
+fn held_open(p: &Path) -> std::fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1 | 2)
+        .open(p)
+        .unwrap()
+}
+
+/// A « Replace » whose move then fails (the source in use) leaves the file that was there:
+/// put back from where the bin took it, or never let go when the bin did not take it.
+#[test]
+fn a_replace_that_fails_keeps_the_old_file() {
+    let b = Scratch::new("replacefails");
+    let (src, dst, bin) = (b.0.join("source"), b.0.join("cible"), b.0.join("corbeille"));
+    for d in [&src, &dst, &bin] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    std::fs::write(src.join("c.txt"), b"neuf").unwrap();
+    std::fs::write(dst.join("c.txt"), b"ancien").unwrap();
+    let _held = held_open(&src.join("c.txt"));
+    for kept in [fileops::Kept::Elsewhere, fileops::Kept::No] {
+        let mut t = answering(Resolve::Replace);
+        let (to, binned) = (bin.clone(), t.binned.clone());
+        t.on_replaced = Some(Box::new(move |old| {
+            if kept == fileops::Kept::Elsewhere {
+                let at = to.join(old.file_name().unwrap());
+                std::fs::rename(old, &at).unwrap();
+                lock(&binned).push((old.to_path_buf(), at));
+            }
+            kept
+        }));
+        let t = Arc::new(t);
+        let r = guard::with_no_shell(|| {
+            transfer(Transfer::Move, &[src.join("c.txt")], &dst, t.clone())
+        });
+        assert!(r.is_err(), "{kept:?}: the move failed: {r:?}");
+        assert_eq!(
+            std::fs::read(dst.join("c.txt")).unwrap(),
+            b"ancien",
+            "{kept:?}: the old file is there"
+        );
+        assert_eq!(std::fs::read(src.join("c.txt")).unwrap(), b"neuf");
+        assert!(
+            lock(&t.binned).is_empty(),
+            "{kept:?}: nothing left in the bin"
+        );
+        assert!(lock(&t.results).is_empty(), "{kept:?}: nothing to undo");
+    }
+}
