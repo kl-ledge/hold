@@ -684,3 +684,57 @@ input:focus-visible {
 .hold-menu-key {
   font-size: var(--text-xs);
 }
+
+/* Ctrl L: the path line as a field. */
+.hold-pathfield {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--at-well);
+  box-shadow: 0 0 0 1px var(--at-coral);
+}
+
+.hold-pathfield input {
+  flex: 1;
+  min-width: 0;
+  height: 20px;
+  margin: 0;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: var(--at-ink);
+  font: inherit;
+  caret-color: var(--at-ink);
+  user-select: text;
+}
+
+.hold-pathfield input:focus,
+.hold-pathfield input:focus-visible {
+  outline: none;
+}
+
+.hold-pathfield input::selection {
+  background: color-mix(in oklab, var(--at-coral) 35%, transparent);
+  color: var(--at-ink);
+}
+
+.hold-pathfield-hint {
+  flex: none;
+  font-family: var(--hold-font);
+  font-size: var(--text-xs);
+  color: var(--at-ink2);
+}
+
+.hold-pathfield-esc {
+  flex: none;
+  margin-left: 8px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--at-raise);
+  font-family: var(--hold-font);
+  font-size: var(--text-xs);
+}

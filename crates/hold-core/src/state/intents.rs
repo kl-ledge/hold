@@ -178,7 +178,10 @@ impl Core {
     }
 
     /// A folder typed in the path line, or a segment of it clicked: the tab goes there.
-    /// Text that is not an absolute path gives the alert « Ce chemin n'est pas valide ».
+    /// `%NAME%` environment variables are expanded first; `d:` is the drive's root; a file's
+    /// path opens its folder with the cursor on the file (see [`on_failed`](Self::on_failed)).
+    /// Text that is not an absolute path gives the alert « Ce chemin n'est pas valide », with
+    /// the text as typed.
     pub fn navigate(&mut self, tab: TabId, text: &str) -> Effects {
         let mut fx = Effects::default();
         let Some((p, t)) = self.locate(tab) else {
@@ -187,7 +190,8 @@ impl Core {
         self.focus(p, t, &mut fx);
         self.begin();
         self.tab_mut(p, t).editing = false;
-        match path::clean(text.trim()) {
+        let expanded = self.env.vars.expand(text.trim());
+        match path::clean(&expanded) {
             Some(dir) => {
                 if !path::same(&dir, self.tab(p, t).path()) {
                     self.go(p, t, Step::To(dir), &mut fx);
@@ -286,7 +290,9 @@ impl Core {
         true
     }
 
-    /// A listing failed. The tab goes back to the folder it came from with the alert; after
+    /// A listing failed. A file's path (typed, passed in) opens its folder instead, the cursor
+    /// on the file, in the history's place of the path. Otherwise the tab goes back to the
+    /// folder it came from with the alert; after
     /// a refresh, or for a folder of the session, a folder that no longer exists gives its
     /// first parent that exists instead. A late failure is dropped.
     pub fn on_failed(&mut self, tab: TabId, generation: u64, error: ListError) -> Effects {
@@ -298,6 +304,16 @@ impl Core {
             return fx;
         }
         let dir = self.tab(p, t).path().to_path_buf();
+        if error == ListError::NotADirectory
+            && let (Some(up), Some(name)) = (path::parent(&dir), path::file_name(&dir))
+        {
+            let name: Arc<str> = name.into();
+            let tab = self.tab_mut(p, t);
+            tab.history.replace_current(up);
+            tab.cursor = Cursor::on(Target::Entry(name));
+            self.list(p, t, &mut fx);
+            return fx;
+        }
         if error == ListError::NotFound
             && let Missing::Climb { alert } = self.tab(p, t).missing.clone()
         {
