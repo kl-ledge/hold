@@ -1,0 +1,145 @@
+//! Assembly of the application: the settings, the state and its hub, the drives, the
+//! window. Every command goes through the [`Hub`]: lock, intent, unlock, then the work
+//! it asks for on the workers, and a snapshot at the next frame.
+//!
+//! Lock rule (see `hold_engine::hub`): no listing, sort, file opening or settings write
+//! runs under the state's lock, and commands are `async` so that none runs on the window's
+//! thread.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
+
+use hold_core::settings::{self, LoadOutcome, Settings};
+use hold_core::state::{Core, Effects, Env};
+use hold_engine::drives::{DrivesRefresher, REFRESH_EVERY};
+use hold_engine::hub::{FRAME, Hub, HubConfig};
+use hold_engine::windows::{WinDirs, WinDrives};
+use tauri::{App, AppHandle, Manager, RunEvent, WindowEvent};
+
+use crate::publish::TauriOut;
+use crate::window;
+
+/// The folder of Hold's settings: `%APPDATA%\Hold`, `%APPDATA%\Hold-dev` for a debug build.
+fn settings_dir() -> Option<PathBuf> {
+    let appdata = std::env::var_os("APPDATA")?;
+    let name = if cfg!(debug_assertions) {
+        "Hold-dev"
+    } else {
+        "Hold"
+    };
+    Some(PathBuf::from(appdata).join(name))
+}
+
+/// The personal folder, opened at the first launch.
+fn home() -> PathBuf {
+    std::env::var_os("USERPROFILE").map_or_else(|| PathBuf::from(r"C:\"), PathBuf::from)
+}
+
+/// `hold.exe "<dossier>"`: the first argument that is not an option, made absolute.
+fn folder_argument() -> Option<String> {
+    let arg = std::env::args().skip(1).find(|a| !a.starts_with('-'))?;
+    let absolute = std::path::absolute(&arg).unwrap_or_else(|_| PathBuf::from(&arg));
+    Some(absolute.to_string_lossy().into_owned())
+}
+
+/// The settings to run with, and where to write them: nowhere when the file is a newer
+/// Hold's or could not be read (it is then never overwritten).
+fn load_settings(out: &TauriOut, path: Option<PathBuf>) -> (Settings, Option<PathBuf>) {
+    use hold_engine::hub::Outside;
+    let Some(path) = path else {
+        out.log("settings: no %APPDATA%, settings not kept");
+        return (Settings::default(), None);
+    };
+    match settings::load(&path) {
+        Ok(LoadOutcome::Loaded(s)) => (*s, Some(path)),
+        Ok(LoadOutcome::FirstRun) => (Settings::default(), Some(path)),
+        Ok(LoadOutcome::Recovered { backup }) => {
+            out.log(&format!(
+                "settings: unreadable, moved to {}",
+                backup.display()
+            ));
+            (Settings::default(), Some(path))
+        }
+        Ok(LoadOutcome::Newer { found }) => {
+            out.log(&format!(
+                "settings: version {found} is a newer Hold's, left as it is"
+            ));
+            (Settings::default(), None)
+        }
+        Err(e) => {
+            out.log(&format!("settings: {e}; left as it is"));
+            (Settings::default(), None)
+        }
+    }
+}
+
+/// Builds the state from the settings, opens the folder passed in, starts the listing of
+/// the tabs shown, the drives and the window.
+///
+/// # Errors
+///
+/// When the window cannot be created.
+pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
+    let trace = std::env::var("HOLD_TRACE").is_ok_and(|v| v == "1");
+    let dir = settings_dir();
+    let out = TauriOut::new(
+        app.handle().clone(),
+        dir.as_ref().filter(|_| trace).map(|d| d.join("trace.log")),
+    );
+    // (read before the window exists: there is no window to keep responsive yet)
+    let (settings, settings_path) = load_settings(&out, dir.map(|d| d.join("settings.json")));
+    let place = settings.window;
+    let env = Env {
+        tz: Arc::new(hold_win::time::WindowsTime),
+        os_message: Arc::new(hold_win::open::system_message),
+    };
+    let core = Core::new(settings, home(), env);
+    let hub = Hub::new(
+        core,
+        Arc::new(WinDirs),
+        Arc::new(out),
+        HubConfig {
+            settings_path,
+            trace,
+            started,
+            frame: FRAME,
+        },
+    );
+    let arg = folder_argument();
+    hub.intent(|core| {
+        let mut fx = arg.as_deref().map(|a| core.open_arg(a)).unwrap_or_default();
+        fx.merge(core.start());
+        fx
+    });
+    let drives = DrivesRefresher::start(Arc::new(WinDrives), hub.drives_sink(), REFRESH_EVERY);
+    app.manage(hub);
+    app.manage(drives);
+    let main = window::create_main(app.handle(), place)?;
+    let handle = app.handle().clone();
+    let follower = main.clone();
+    main.on_window_event(move |event| match event {
+        WindowEvent::Focused(true) => handle.state::<DrivesRefresher>().refresh(),
+        WindowEvent::CloseRequested { .. } => {
+            let hub = handle.state::<Hub>();
+            if let Some(place) = window::place_of(&follower, hub.settings().window) {
+                hub.intent(|core| {
+                    core.set_window(place);
+                    Effects::default()
+                });
+            }
+            hub.flush();
+        }
+        _ => {}
+    });
+    Ok(())
+}
+
+/// The app's run loop events: the settings are written once more as Hold exits.
+pub fn on_run_event(app: &AppHandle, event: RunEvent) {
+    if let RunEvent::Exit = event
+        && let Some(hub) = app.try_state::<Hub>()
+    {
+        hub.flush();
+    }
+}

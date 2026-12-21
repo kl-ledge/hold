@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tab-lock"
+description = "Enables the tab_lock command without any pre-configured scope."
+commands.allow = ["tab_lock"]
+
+[[permission]]
+identifier = "deny-tab-lock"
+description = "Denies the tab_lock command without any pre-configured scope."
+commands.deny = ["tab_lock"]

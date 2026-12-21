@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-drive-open"
+description = "Enables the drive_open command without any pre-configured scope."
+commands.allow = ["drive_open"]
+
+[[permission]]
+identifier = "deny-drive-open"
+description = "Denies the drive_open command without any pre-configured scope."
+commands.deny = ["drive_open"]
