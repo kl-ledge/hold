@@ -1,9 +1,12 @@
 //! The real sources, read from Windows by `hold-win`: folders, their sizes, drives, the
-//! shell's pictures, and the file operations ([`WinOps`]).
+//! shell's pictures, the file operations ([`WinOps`]), the clipboard ([`WinClip`]) and the
+//! right-click menu ([`WinMenu`]).
 
 mod ops;
+mod shell;
 
 pub use ops::WinOps;
+pub use shell::{WinClip, WinMenu};
 
 use std::path::Path;
 

@@ -39,11 +39,13 @@ use hold_core::state::{
     CommandJob, CommandKind, Conflict, Core, Effects, ListJob, Refusal, SortJob, WatchJob,
 };
 
+use crate::clip::{ClipSink, ClipSource, Clipboard};
 use crate::drives::DrivesSink;
 use crate::icons::Icons;
 use crate::lister::{DirSource, Lister, ListingSink};
+use crate::menu::{MenuSink, MenuSource, Menus};
 use crate::ops::{OpSink, OpSource, Operations};
-use crate::sizes::{SizeSink, SizeSource, Sizer};
+use crate::sizes::{KeptWriter, SizeSink, SizeSource, Sizer};
 use crate::watcher::{WatchSink, WatchSource, Watcher};
 
 /// The least time between two snapshots: one a frame. Intents and batches within it share
@@ -100,6 +102,13 @@ pub struct HubConfig {
     pub watch: Option<Arc<dyn WatchSource>>,
     /// Where operations are carried out; `None` carries none out (they wait forever).
     pub ops: Option<Arc<dyn OpSource>>,
+    /// Where the clipboard is (lot 3); `None` leaves Ctrl C, X, V doing nothing.
+    pub clipboard: Option<Arc<dyn ClipSource>>,
+    /// Where right-click menus and properties are shown (lot 3); `None` shows none.
+    pub menus: Option<Arc<dyn MenuSource>>,
+    /// Where the folder sizes are kept from one launch to the next (`sizes.json`, lot 3); read
+    /// before the first intent, written after changes. `None` keeps them in memory only.
+    pub kept_sizes: Option<PathBuf>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -122,6 +131,12 @@ struct Inner {
     watcher: Option<Watcher>,
     /// The operations under way, when there is a source.
     ops: Option<Operations>,
+    /// The clipboard, when there is one.
+    clipboard: Option<Arc<Clipboard>>,
+    /// The menus, when there is a source.
+    menus: Option<Menus>,
+    /// The kept sizes' writer, and the table's revision last handed to it.
+    kept: Option<(KeptWriter, Mutex<u64>)>,
     /// The `hold-ops-tick` thread runs.
     ticking: Mutex<bool>,
     /// Hold was told to quit: the window's close goes through.
@@ -168,35 +183,64 @@ impl Hub {
             .settings_path
             .map(|path| Saver::start(path, out.clone()));
         let (send, tasks) = mpsc::channel::<Task>();
-        let inner = Arc::new_cyclic(|me| Inner {
-            core: Mutex::new(core),
-            lister: Lister::new(dirs),
-            sizer: Sizer::new(config.sizes),
-            watcher: config.watch.map(|source| {
-                let sink: Arc<dyn WatchSink> = Arc::new(WatchTo(me.clone()));
-                Watcher::new(source, sink)
-            }),
-            ops: config.ops.map(|source| {
-                let sink: Arc<dyn OpSink> = Arc::new(OpsTo(me.clone()));
-                Operations::new(source, sink)
-            }),
-            ticking: Mutex::new(false),
-            quitting: AtomicBool::new(false),
-            out,
-            pacer: pacer.clone(),
-            saver,
-            trace: config.trace.then(|| Trace::new(config.started)),
-            icons: config.icons,
-            listed: Mutex::default(),
-            queue: Mutex::new(Some(send)),
-            sorts: Mutex::default(),
-            sorts_run: AtomicUsize::new(0),
-            me: me.clone(),
+        let kept_path = config.kept_sizes.clone();
+        let kept = config.kept_sizes.map(|path| {
+            let log = out.clone();
+            let writer = KeptWriter::start(path, move |line| log.log(line));
+            (writer, Mutex::new(0))
+        });
+        let inner = Arc::new_cyclic(|me| {
+            let clipboard = config.clipboard.map(|source| {
+                let sink: Arc<dyn ClipSink> = Arc::new(ClipTo(me.clone()));
+                Arc::new(Clipboard::new(source, sink))
+            });
+            let menus = config.menus.map(|source| {
+                let sink: Arc<dyn MenuSink> = Arc::new(MenusTo(me.clone()));
+                Menus::new(source, sink, clipboard.clone())
+            });
+            Inner {
+                core: Mutex::new(core),
+                lister: Lister::new(dirs),
+                sizer: Sizer::new(config.sizes),
+                watcher: config.watch.map(|source| {
+                    let sink: Arc<dyn WatchSink> = Arc::new(WatchTo(me.clone()));
+                    Watcher::new(source, sink)
+                }),
+                ops: config.ops.map(|source| {
+                    let sink: Arc<dyn OpSink> = Arc::new(OpsTo(me.clone()));
+                    Operations::new(source, sink)
+                }),
+                clipboard,
+                menus,
+                kept,
+                ticking: Mutex::new(false),
+                quitting: AtomicBool::new(false),
+                out,
+                pacer: pacer.clone(),
+                saver,
+                trace: config.trace.then(|| Trace::new(config.started)),
+                icons: config.icons,
+                listed: Mutex::default(),
+                queue: Mutex::new(Some(send)),
+                sorts: Mutex::default(),
+                sorts_run: AtomicUsize::new(0),
+                me: me.clone(),
+            }
         });
         let weak = Arc::downgrade(&inner);
         let _ = std::thread::Builder::new()
             .name("hold-publish".into())
             .spawn(move || publish_loop(&pacer, &weak));
+        // the kept sizes are read first, on the intents' thread: before any listing ends
+        if let (Some(path), Some(queue)) = (kept_path, lock(&inner.queue).as_ref()) {
+            let _ = queue.send(Box::new(move |inner: &Inner| {
+                let (table, note) = hold_core::sizes_cache::load(&path);
+                if let Some(note) = note {
+                    inner.out.log(&note);
+                }
+                inner.apply_intent(move |core| core.set_kept(table));
+            }));
+        }
         let weak = Arc::downgrade(&inner);
         let _ = std::thread::Builder::new()
             .name("hold-intents".into())
@@ -304,6 +348,9 @@ impl Hub {
         if let Some(saver) = &self.inner.saver {
             saver.flush();
         }
+        if let Some((writer, _)) = &self.inner.kept {
+            writer.flush();
+        }
     }
 }
 
@@ -346,6 +393,13 @@ impl Inner {
         let fx = f(&mut core);
         if let Some(saver) = &self.saver {
             saver.offer(core.settings());
+        }
+        if let Some((writer, offered)) = &self.kept {
+            let mut offered = lock(offered);
+            if core.kept_revision() != *offered {
+                *offered = core.kept_revision();
+                writer.offer(core.kept_entries());
+            }
         }
         let watches = self.watcher.is_some().then(|| core.watches());
         (fx, watches)
@@ -408,6 +462,19 @@ impl Inner {
         for job in fx.commands {
             self.command(job);
         }
+        if let Some(clipboard) = &self.clipboard {
+            for job in fx.clip {
+                clipboard.run(job);
+            }
+        }
+        if let Some(menus) = &self.menus {
+            for job in fx.menus {
+                menus.show(job);
+            }
+            for job in fx.properties {
+                menus.properties(job);
+            }
+        }
         if fx.quit {
             self.quitting.store(true, Ordering::SeqCst);
             if let Some(ops) = &self.ops {
@@ -415,6 +482,9 @@ impl Inner {
             }
             if let Some(saver) = &self.saver {
                 saver.flush();
+            }
+            if let Some((writer, _)) = &self.kept {
+                writer.flush();
             }
             self.out.quit();
         }
@@ -616,9 +686,10 @@ impl Inner {
             let changed = core.on_progress(tab, generation, entries, order, done);
             // (a listing sorted by size as it came in, sorted again with the folder sizes)
             let sort = core.size_sort(tab);
-            // (the folder's changes that came meanwhile, once its listing or sort is over)
+            // (the folder's changes that came meanwhile, once its listing or sort is over, and
+            // its folders' kept sizes)
             let settled = if done {
-                core.settle_changes(tab)
+                core.on_listed(tab)
             } else {
                 Effects::default()
             };
@@ -730,6 +801,34 @@ impl OpSink for OpsTo {
             core.on_bin_check(check, refused);
             Effects::default()
         });
+    }
+}
+
+/// The clipboard's pastes, into the state: through the queue, as intents.
+struct ClipTo(Weak<Inner>);
+
+impl ClipSink for ClipTo {
+    fn pasted(&self, tab: TabId, items: Vec<(PathBuf, bool)>, cut: bool) {
+        if let Some(inner) = self.0.upgrade() {
+            inner.intent(move |core| core.on_paste(tab, items, cut));
+        }
+    }
+
+    fn log(&self, line: &str) {
+        if let Some(inner) = self.0.upgrade() {
+            inner.out.log(line);
+        }
+    }
+}
+
+/// The menus' choices, into the state: through the queue, as intents.
+struct MenusTo(Weak<Inner>);
+
+impl MenuSink for MenusTo {
+    fn chosen(&self, menu: u64, choice: hold_core::state::MenuChoice) {
+        if let Some(inner) = self.0.upgrade() {
+            inner.intent(move |core| core.on_menu(menu, choice));
+        }
     }
 }
 
