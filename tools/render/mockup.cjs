@@ -89,6 +89,7 @@ const server = http.createServer((req, res) => {
       state: shot.state,
       hidden: !!shot.hidden,
       ...(shot.popup && { popup: shot.popup }),
+      ...(shot.update && { update: shot.update }),
     };
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2, colorScheme: theme, locale: "fr-FR" });
     const page = await context.newPage();

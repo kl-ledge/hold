@@ -64,3 +64,19 @@ test("a malformed row is refused", () => {
   expect(isRowsPage({ ...rows, rows: [["a", "", "", "", "link", null, 0]] })).toBe(false);
   expect(isRowsPage({ ...rows, rows: [["a", "", "", ""]] })).toBe(false);
 });
+
+test("Hold's own update is checked by its state", () => {
+  expect(fixture.update).toEqual({ state: "ready", version: "0.2.0" });
+  const states: unknown[] = [
+    { state: "idle" },
+    { state: "checking" },
+    { state: "upToDate" },
+    { state: "downloading", version: "0.2.0" },
+    { state: "installing", version: "0.2.0" },
+    { state: "failed" },
+  ];
+  for (const update of states) expect(isSnapshot({ ...fixture, update })).toBe(true);
+  expect(isSnapshot({ ...fixture, update: { state: "ready" } })).toBe(false);
+  expect(isSnapshot({ ...fixture, update: { state: "done" } })).toBe(false);
+  expect(isSnapshot({ ...fixture, update: undefined })).toBe(false);
+});

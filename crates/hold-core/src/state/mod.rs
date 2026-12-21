@@ -34,6 +34,7 @@ use crate::keymap::{KeyBinding, effective};
 use crate::listing::TabId;
 use crate::settings::{PaneSession, Session, Settings, TabSession, WindowPlace};
 use crate::sort::SortSpec;
+use crate::update::UpdateView;
 
 pub use pane::MAX_CLOSED;
 pub use tab::View;
@@ -245,6 +246,8 @@ pub struct Core {
     /// The settings' `keymap`, as written, saved back as it is.
     keymap_overrides: serde_json::Value,
     pub(crate) env: Env,
+    /// Where Hold's own update stands (ADR 0006).
+    pub(crate) update: UpdateView,
     /// The last tab id and the last generation given out.
     next_tab: u64,
     next_generation: u64,
@@ -264,6 +267,7 @@ impl Core {
             keymap: effective(&settings.keymap).0,
             keymap_overrides: settings.keymap.clone(),
             env,
+            update: UpdateView::default(),
             next_tab: 0,
             next_generation: 0,
         };
@@ -346,6 +350,41 @@ impl Core {
         }
         self.drives = drives;
         true
+    }
+
+    /// Where Hold's own update stands.
+    pub fn update(&self) -> &UpdateView {
+        &self.update
+    }
+
+    /// Claims an update check: when one may run ([`UpdateView::wants_check`]), the state
+    /// becomes [`UpdateView::Checking`] and it returns `true`. The periodic check and the
+    /// user's go through here, so two never run at once.
+    pub fn begin_update_check(&mut self) -> bool {
+        let wants = self.update.wants_check();
+        if wants {
+            self.update = UpdateView::Checking;
+        }
+        wants
+    }
+
+    /// Claims the install of the update that is ready: the state becomes
+    /// [`UpdateView::Installing`] and it returns its version; `None`, and nothing changes,
+    /// when no update is ready (a second click while it installs).
+    pub fn begin_update_install(&mut self) -> Option<String> {
+        let UpdateView::Ready { version } = &self.update else {
+            return None;
+        };
+        let version = version.clone();
+        self.update = UpdateView::Installing {
+            version: version.clone(),
+        };
+        Some(version)
+    }
+
+    /// Stores where Hold's own update stands, to publish.
+    pub fn set_update(&mut self, update: UpdateView) {
+        self.update = update;
     }
 
     /// Which entries the lists show.
