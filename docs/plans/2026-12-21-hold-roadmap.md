@@ -36,6 +36,8 @@ Spec : [`2026-12-21-hold-lot-2-design.md`](../specs/2026-12-21-hold-lot-2-design
 
 ## Lot 3, les opérations
 
+Spec : [`2026-12-21-hold-lot-3-design.md`](../specs/2026-12-21-hold-lot-3-design.md) · Plan : [`2026-12-21-hold-lot-3.md`](2026-12-21-hold-lot-3.md). Commencé le 2026-12-21 sur la demande du propriétaire, avant l'acceptation du lot 2, sur `feat/lot-3` partie de `feat/lot-2`. La spec corrige ce qui suit : `rf-core/src/history.rs` est l'historique Précédent et Suivant et `transfer.rs` la vitesse des copies ; l'annulation de rustyfiles vit dans `rf-app` (non copié) et Hold écrit la sienne ; l'élévation passe par le moteur de Windows, pas par `rf-elevate`.
+
 - Copier, déplacer, dupliquer, renommer, nouveau dossier, nouveau fichier : moteur de `rf-win` (`fastcopy.rs`, `fileops.rs`).
 - File d'attente, fenêtre de copie et indicateur de la barre de titre.
 - Surveillance du dossier ouvert : la liste suit les changements faits par Hold et par les autres programmes (`rf-win/src/watch.rs`).

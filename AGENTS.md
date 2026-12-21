@@ -2,7 +2,7 @@
 
 A file manager for Windows 11, made for Berth (`kl-ledge/berth`): rustyfiles' engine, Total Commander's keyboard, Berth's look. Licensed Apache-2.0.
 
-**Status: lot 1 merged; lot 2 built on branch `feat/lot-2`, waiting for the owner's acceptance** (`docs/recette/2026-12-21-lot-2.md`, plan `docs/plans/2026-12-21-hold-lot-2.md`).
+**Status: lot 1 merged; lot 2 built on branch `feat/lot-2`, waiting for the owner's acceptance** (`docs/recette/2026-12-21-lot-2.md`, plan `docs/plans/2026-12-21-hold-lot-2.md`). **Lot 3 in progress on `feat/lot-3`** (branched from `feat/lot-2`, started on the owner's request before lot 2's merge; spec `docs/specs/2026-12-21-hold-lot-3-design.md`, plan `docs/plans/2026-12-21-hold-lot-3.md`).
 
 Read before any work: the spec (`docs/specs/2026-12-21-hold-design.md`), the ADRs in `docs/adr/`, and for anything visible the mockups in `docs/mockups/`.
 
