@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::tab::{Cursor, Fallback, ListState, Listing, Missing, Target};
-use super::{Core, Effects, ListJob, OpenJob, SortJob, Tab, View};
+use super::{Core, Effects, ListJob, OpenJob, ResortJob, SortJob, Tab, View};
 use crate::entry::Entry;
 use crate::history::came_from;
 use crate::keymap::Action;
@@ -49,7 +49,9 @@ impl Core {
             let (p, t) = self.active();
             (self.tab(p, t).sort, self.tab(p, t).view)
         };
-        self.open_tab(p, at, dir, sort, view, Target::Top, None, &mut fx);
+        self.open_tab(p, at, dir.clone(), sort, view, Target::Top, None, &mut fx);
+        // a folder that does not exist opens its first parent that exists, with the alert
+        self.tab_mut(p, at).missing = Missing::Climb { alert: Some(dir) };
         fx
     }
 
@@ -274,6 +276,8 @@ impl Core {
         tab.list = Listing::new(entries, order, done);
         tab.generation = rows_generation;
         if done {
+            tab.awaiting = rows_generation;
+            tab.reading = None;
             tab.fallback = None;
             tab.missing = Missing::Alert;
         }
@@ -310,7 +314,7 @@ impl Core {
                     self.list(p, t, &mut fx);
                 }
                 None => {
-                    tab.list = Listing::ready_empty();
+                    tab.list = Listing::failed();
                     tab.cursor = Cursor::on(Target::Top);
                     self.bump(p, t);
                 }
@@ -318,7 +322,13 @@ impl Core {
             return fx;
         }
         let alert = messages::list_failed(error, &dir, &*self.env.os_message);
-        let fallback = self.tab_mut(p, t).fallback.take();
+        let mut fallback = self.tab_mut(p, t).fallback.take();
+        if let Some(Fallback::Close { origin }) = fallback
+            && (self.locate(origin).is_none() || self.panes[p].tabs.len() <= 1)
+        {
+            // nowhere to go back to: the tab stays, failed, with the alert
+            fallback = None;
+        }
         match fallback {
             Some(Fallback::Restore(saved)) => {
                 let tab = self.tab_mut(p, t);
@@ -326,7 +336,7 @@ impl Core {
                 tab.cursor = saved.cursor;
                 tab.missing = Missing::Alert;
                 tab.alert = alert;
-                if saved.list.state == ListState::Ready {
+                if saved.list.state != ListState::Reading {
                     tab.list = saved.list;
                     self.bump(p, t);
                 } else {
@@ -343,7 +353,8 @@ impl Core {
             }
             None => {
                 let tab = self.tab_mut(p, t);
-                tab.list = Listing::ready_empty();
+                tab.list = Listing::failed();
+                tab.missing = Missing::Alert;
                 tab.alert = alert;
                 let up = tab.up();
                 tab.cursor.resolve(&tab.list, up);
@@ -395,6 +406,7 @@ impl Core {
         let tab = self.tab_mut(p, t);
         tab.awaiting = job;
         tab.generation = rows;
+        tab.reading = Some(job);
         tab.list = Listing::reading();
         let up = tab.up();
         tab.cursor.resolve(&tab.list, up);
@@ -407,12 +419,31 @@ impl Core {
         });
     }
 
-    /// A new generation for the rows, the content having changed without a listing.
+    /// Lists the tab's folder again with the list and the cursor kept as they are, until the
+    /// first batch of the new listing replaces them.
+    fn relist(&mut self, p: usize, t: usize, fx: &mut Effects) {
+        let job = self.next_generation();
+        let filter = self.filter();
+        let tab = self.tab_mut(p, t);
+        tab.awaiting = job;
+        tab.reading = Some(job);
+        fx.list.push(ListJob {
+            tab: tab.id,
+            generation: job,
+            dir: tab.path().to_path_buf(),
+            sort: tab.sort,
+            filter,
+        });
+    }
+
+    /// A new generation for the rows, the content having changed without a listing; nothing
+    /// is under way any more.
     fn bump(&mut self, p: usize, t: usize) {
         let g = self.next_generation();
         let tab = self.tab_mut(p, t);
         tab.awaiting = g;
         tab.generation = g;
+        tab.reading = None;
     }
 
     /// The tab goes to another folder. A locked tab stays where it is: the folder opens in a
@@ -467,8 +498,9 @@ impl Core {
         self.list(p, t, fx);
     }
 
-    /// Ctrl R, F2: the folder listed again, the cursor kept on its entry. A folder gone since
-    /// gives its first parent that exists, with the alert.
+    /// Ctrl R, F2: the folder listed again, the cursor kept on its entry. The list shown stays
+    /// until the first batch comes in. A folder gone since gives its first parent that exists,
+    /// with the alert.
     fn refresh(&mut self, p: usize, t: usize, fx: &mut Effects) {
         let tab = self.tab_mut(p, t);
         if tab.list.state == ListState::Ready {
@@ -477,7 +509,11 @@ impl Core {
         tab.missing = Missing::Climb {
             alert: Some(tab.path().to_path_buf()),
         };
-        self.list(p, t, fx);
+        if tab.list.state == ListState::Ready {
+            self.relist(p, t, fx);
+        } else {
+            self.list(p, t, fx);
+        }
     }
 
     /// Enter on `row`: into a folder, `..` up, a file opened.
@@ -528,11 +564,27 @@ impl Core {
         self.reorder(p, t, fx);
     }
 
-    /// The tab's order changes (sort, hidden files): a listing done is sorted again off the
-    /// lock; one coming in is started again with the new order.
+    /// The tab's order changes (sort, hidden files): a listing under way takes the new order
+    /// as it goes, without reading the disk again; a listing done is sorted again off the lock.
     fn reorder(&mut self, p: usize, t: usize, fx: &mut Effects) {
+        if let Some(from) = self.tab(p, t).reading {
+            let job = self.next_generation();
+            let filter = self.filter();
+            let tab = self.tab_mut(p, t);
+            tab.awaiting = job;
+            tab.reading = Some(job);
+            fx.resort.push(ResortJob {
+                tab: tab.id,
+                from,
+                generation: job,
+                sort: tab.sort,
+                filter,
+                dir: tab.path().to_path_buf(),
+            });
+            return;
+        }
         match self.tab(p, t).list.state {
-            ListState::Idle => {}
+            ListState::Idle | ListState::Failed => {}
             ListState::Reading => self.list(p, t, fx),
             ListState::Ready => {
                 let job = self.next_generation();
@@ -590,7 +642,7 @@ impl Core {
         let tab = self.tab(p, t);
         let origin = tab.id;
         let (dir, sort, view) = (tab.path().to_path_buf(), tab.sort, tab.view);
-        let (list, cursor) = (tab.list.clone(), tab.cursor.clone());
+        let (list, cursor, settled) = (tab.list.clone(), tab.cursor.clone(), tab.settled());
         self.open_tab(
             p,
             t + 1,
@@ -601,8 +653,9 @@ impl Core {
             Some(Fallback::Close { origin }),
             fx,
         );
-        if list.state == ListState::Ready {
-            // a folder listed already: the new tab shows the same entries, no listing
+        if list.state == ListState::Ready && settled {
+            // a folder listed, no listing or sort under way: the new tab shows the same
+            // entries, no listing
             fx.list.pop();
             let at = t + 1;
             self.bump(p, at);

@@ -12,6 +12,8 @@ mod pane;
 mod tab;
 
 #[cfg(test)]
+mod list_tests;
+#[cfg(test)]
 mod tab_tests;
 #[cfg(test)]
 mod tests;
@@ -78,6 +80,39 @@ impl SortJob {
     }
 }
 
+/// The listing under way takes another sort or filter, without reading the disk again: from
+/// its next publish on, its batches come sorted with `sort` and `filter`, under `generation`
+/// instead of `from`. If that listing is over already, the caller starts a new one with
+/// [`list`](Self::list).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResortJob {
+    /// The tab.
+    pub tab: TabId,
+    /// The generation of the listing under way.
+    pub from: u64,
+    /// The generation its batches come under from now on.
+    pub generation: u64,
+    /// The new sort.
+    pub sort: SortSpec,
+    /// Which entries the list shows.
+    pub filter: Filter,
+    /// The folder, for the new listing if the one under way is over.
+    pub dir: PathBuf,
+}
+
+impl ResortJob {
+    /// The listing to start instead, when the one under way is over.
+    pub fn list(&self) -> ListJob {
+        ListJob {
+            tab: self.tab,
+            generation: self.generation,
+            dir: self.dir.clone(),
+            sort: self.sort,
+            filter: self.filter,
+        }
+    }
+}
+
 /// Opens a file with its default program; a failure comes back through
 /// [`Core::on_open_failed`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,6 +134,8 @@ pub struct Effects {
     pub list: Vec<ListJob>,
     /// Listings to sort again.
     pub sort: Vec<SortJob>,
+    /// Listings under way to sort again as they go.
+    pub resort: Vec<ResortJob>,
     /// Files to open.
     pub open: Vec<OpenJob>,
     /// Hold is to quit.
@@ -111,6 +148,7 @@ impl Effects {
         self.cancel.extend(other.cancel);
         self.list.extend(other.list);
         self.sort.extend(other.sort);
+        self.resort.extend(other.resort);
         self.open.extend(other.open);
         self.quit |= other.quit;
     }
@@ -120,6 +158,7 @@ impl Effects {
         self.cancel.is_empty()
             && self.list.is_empty()
             && self.sort.is_empty()
+            && self.resort.is_empty()
             && self.open.is_empty()
             && !self.quit
     }
