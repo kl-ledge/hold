@@ -212,23 +212,24 @@ pub fn get_image(
         };
     }
     keep_gdiplus_alive();
-    match kind {
-        Kind::Icon => shell_image(path, bounds, kind),
-        // A provider that never answers must not hold a worker for good: the shell call is
-        // made on a thread of its own, with a time limit, and a root that gave two calls that
-        // never came back is left alone (see `thumb_limit`).
-        Kind::Thumbnail => {
-            let p = path.to_path_buf();
-            thumb_limit::run(path, move || shell_image(&p, bounds, kind))
-                .unwrap_or_else(|_| Err(windows::Win32::Foundation::E_ABORT.into()))
-        }
+    // A type's icon is drawn from a stand-in in %TEMP%: quick, on the caller's thread.
+    if path.starts_with(stand_in_dir()) {
+        ensure_com();
+        return shell_image(path, bounds, kind);
     }
+    // A file's picture may wait on what it points at: a provider that never answers, a
+    // shortcut or a program on a share that does not answer. It must not hold a worker for
+    // good: the shell call is made on a thread of its own (a COM apartment of its own), with a
+    // time limit, and a root that gave two calls that never came back is left alone (see
+    // `thumb_limit`).
+    let p = path.to_path_buf();
+    thumb_limit::run(path, move || shell_image(&p, bounds, kind))
+        .unwrap_or_else(|_| Err(windows::Win32::Foundation::E_ABORT.into()))
 }
 
-/// The shell's picture for `path`: blocking, so only from a worker thread (see
-/// [`get_image`]).
+/// The shell's picture for `path`: blocking, so only from a worker thread, a COM apartment
+/// (see [`get_image`]).
 fn shell_image(path: &Path, bounds: (u32, u32), kind: Kind) -> Result<Bgra, windows::core::Error> {
-    ensure_com();
     // (the shell fits a thumbnail in a square: asked at the box's longer side, it is brought
     // into the box below)
     let size = bounds.0.max(bounds.1);
@@ -347,6 +348,24 @@ fn unpremultiply(data: &mut [u8]) {
     }
 }
 
+/// The longest side a bitmap of the shell's may have: a provider of another program that
+/// hands over a giant one is refused.
+const MAX_SIDE: u32 = 4096;
+
+/// A bitmap's width, height (a bottom-up one has a negative height) and bytes as 32-bit
+/// pixels; `None` for an empty, negative or giant one.
+fn dib_size(width: i32, height: i32) -> Option<(u32, u32, usize)> {
+    let w = u32::try_from(width)
+        .ok()
+        .filter(|&w| w > 0 && w <= MAX_SIDE)?;
+    let h = height.unsigned_abs();
+    if h == 0 || h > MAX_SIDE {
+        return None;
+    }
+    let bytes = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
+    Some((w, h, bytes))
+}
+
 fn hbitmap_to_bgra(hbmp: HBITMAP) -> Result<Bgra, windows::core::Error> {
     let failed = || windows::core::Error::from(windows::Win32::Foundation::E_FAIL);
     let mut ds = DIBSECTION::default();
@@ -363,12 +382,11 @@ fn hbitmap_to_bgra(hbmp: HBITMAP) -> Result<Bgra, windows::core::Error> {
     if (n as usize) < std::mem::size_of::<BITMAP>() || bm.bmBits.is_null() || bm.bmBitsPixel != 32 {
         return Err(failed());
     }
-    let w = bm.bmWidth as u32;
-    let h = bm.bmHeight.unsigned_abs();
+    let (w, h, bytes) = dib_size(bm.bmWidth, bm.bmHeight).ok_or_else(failed)?;
     // Let GDI hand the rows over top-down: the DIB's own row order can't be trusted (for
     // EXIF-rotated photos the shell returns a top-down section that GetObject reports as
     // bottom-up, which turned those thumbnails upside down).
-    let mut data = vec![0u8; (w * h * 4) as usize];
+    let mut data = vec![0u8; bytes];
     let mut bmi = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -669,6 +687,22 @@ fn frame_start<T>(stack: &[T], at: impl Fn(&T) -> std::time::Instant) -> Option<
     Some(i)
 }
 
+/// Takes out the `n` oldest requests for files (the stack is oldest first), keeping the
+/// types' icons ([`stand_in`]).
+fn drop_oldest_files(stack: &mut Vec<Request>, n: usize) -> Vec<Request> {
+    let mut dropped = Vec::new();
+    let mut kept = Vec::with_capacity(stack.len());
+    for r in stack.drain(..) {
+        if dropped.len() < n && !r.path.starts_with(stand_in_dir()) {
+            dropped.push(r);
+        } else {
+            kept.push(r);
+        }
+    }
+    *stack = kept;
+    dropped
+}
+
 /// How many requests may wait; past it the oldest half (scrolled away) is dropped.
 const BACKLOG: usize = 512;
 
@@ -743,9 +777,10 @@ impl ThumbPool {
     pub fn request(&self, req: Request) {
         let quick = is_quick(&req);
         let mut s = lock(&self.stack);
-        // Bound the backlog: drop the oldest (scrolled-away) requests.
+        // Bound the backlog: drop the oldest (scrolled-away) requests for files. A type's
+        // icon stays, as in `clear`: every row of the type waits for it.
         let dropped: Vec<Request> = if s.len() > BACKLOG {
-            s.drain(0..BACKLOG / 2).collect()
+            drop_oldest_files(&mut s, BACKLOG / 2)
         } else {
             Vec::new()
         };
@@ -935,6 +970,21 @@ mod tests {
         assert_eq!(fit(100, 60), (100, 60), "smaller: as it is");
     }
 
+    /// A bitmap of the shell's that is empty, of a negative width or giant is refused, and
+    /// its bytes never overflow.
+    #[test]
+    fn a_bitmap_s_size_is_checked_before_its_bytes_are_read() {
+        assert_eq!(dib_size(16, 16), Some((16, 16, 1024)));
+        assert_eq!(dib_size(96, -80), Some((96, 80, 96 * 80 * 4)), "top-down");
+        assert_eq!(dib_size(0, 16), None);
+        assert_eq!(dib_size(-16, 16), None, "a negative width");
+        assert_eq!(dib_size(16, 0), None);
+        assert_eq!(dib_size(i32::MAX, i32::MAX), None, "giant");
+        assert_eq!(dib_size(4097, 1), None);
+        assert_eq!(dib_size(16, i32::MIN), None);
+        assert_eq!(dib_size(4096, 4096), Some((4096, 4096, 4096 * 4096 * 4)));
+    }
+
     #[test]
     fn a_picture_goes_out_as_png() {
         let b = Bgra {
@@ -1030,5 +1080,50 @@ mod tests {
             seen.recv_timeout(Duration::from_millis(200)).is_err(),
             "the type's stays"
         );
+    }
+
+    /// A backlog too long drops the oldest requests for files, never a type's icon.
+    #[test]
+    fn a_backlog_too_long_keeps_the_types_icons() {
+        let (pool, seen) = pool(0);
+        // a type's icon first, the oldest of all (a thumbnail of a stand-in: no worker takes it)
+        pool.request(Request::new(
+            0,
+            stand_in(false, "jpg"),
+            (96, 80),
+            Kind::Thumbnail,
+        ));
+        let file = std::env::temp_dir().join("hold-no-such-file.jpg");
+        for key in 1..=(BACKLOG as u64 + 1) {
+            pool.request(Request::new(key, file.clone(), (96, 80), Kind::Thumbnail));
+        }
+        let mut answers: Vec<_> =
+            std::iter::from_fn(|| seen.recv_timeout(Duration::from_millis(200)).ok()).collect();
+        answers.sort_unstable();
+        assert_eq!(
+            answers,
+            (1..=(BACKLOG as u64 / 2))
+                .map(|k| (k, true))
+                .collect::<Vec<_>>(),
+            "the oldest files' requests, dropped"
+        );
+    }
+
+    /// A file's own icon is asked under the time limit too: a shortcut to a share that
+    /// does not answer cannot hold a worker.
+    #[test]
+    fn a_file_s_icon_is_made_under_the_time_limit() {
+        let exe = PathBuf::from(r"C:\Windows\explorer.exe");
+        let calls = thumb_limit::calls_from_this_thread();
+        let img = get_image(&exe, (32, 32), Kind::Icon).unwrap();
+        assert!(img.width > 0);
+        assert_eq!(
+            thumb_limit::calls_from_this_thread(),
+            calls + 1,
+            "the icon was asked on a thread of the time limit's"
+        );
+        // a type's icon is drawn from its stand-in at once, on the caller's thread
+        let _ = get_image(&stand_in(false, "txt"), (16, 16), Kind::Icon).unwrap();
+        assert_eq!(thumb_limit::calls_from_this_thread(), calls + 1);
     }
 }
