@@ -206,9 +206,15 @@ impl Rig {
 #[test]
 fn a_navigation_drops_the_icons_queued_and_rows_teach_the_files_of_their_keys() {
     let r = rig(None);
-    r.ready();
+    let s = r.ready();
+    let old = s.panes[0].tab.generation;
+    r.hub.intent(|core| core.act(Action::Refresh, 10, 1));
+    r.until(|s| s.panes[0].tab.generation != old && s.panes[0].tab.listing == ListingState::Ready);
     let clears = r.brush.clears.load(Ordering::SeqCst);
-    assert!(clears >= 1, "the first listing cleared the icons' queue");
+    assert_eq!(
+        clears, 0,
+        "a refresh of the same folder keeps the pictures queued"
+    );
     let tab = r.hub.snapshot().panes[0].tab.id;
     r.hub
         .intent(move |core| core.navigate(tab, r"D:\programmes"));

@@ -78,7 +78,7 @@ export function FileList({
         {drawn && (
           <>
             <span className="hold-row-name">
-              <RowIcon kind={drawn.row[4]} size={16} dim={hidden} src={pictureOf(drawn.row[5], i)} />
+              <RowIcon kind={drawn.row[4]} size={16} dim={hidden} generation={generation} src={pictureOf(drawn.row[5], i)} />
               <span className="hold-ellipsis">{drawn.row[0]}</span>
             </span>
             <span className="hold-row-ext">{drawn.row[1]}</span>

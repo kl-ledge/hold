@@ -88,6 +88,9 @@ struct Inner {
     saver: Option<Saver>,
     trace: Option<Trace>,
     icons: Option<Arc<Icons>>,
+    /// The folder each tab listed last: listing it again (a refresh, a sort) keeps the
+    /// pictures queued, another folder drops them.
+    listed: Mutex<HashMap<TabId, PathBuf>>,
     /// The intents' queue; taken away when the hub goes, which ends its thread.
     queue: Mutex<Option<Sender<Task>>>,
     /// Each tab's sort: the one to run next, and whether its thread runs.
@@ -130,6 +133,7 @@ impl Hub {
             saver,
             trace: config.trace.then(|| Trace::new(config.started)),
             icons: config.icons,
+            listed: Mutex::default(),
             queue: Mutex::new(Some(send)),
             sorts: Mutex::default(),
             sorts_run: AtomicUsize::new(0),
@@ -347,9 +351,13 @@ impl Inner {
         if let Some(trace) = &self.trace {
             trace.listing(job.tab, job.generation, &job.dir);
         }
-        // (the pictures still queued were for the folder left)
-        if let Some(icons) = &self.icons {
-            icons.navigated();
+        // (the pictures still queued were for the folder left; a refresh or a sort of the
+        // same folder still wants them)
+        let left = lock(&self.listed).insert(job.tab, job.dir.clone());
+        if let (Some(icons), Some(left)) = (&self.icons, left) {
+            if left != job.dir {
+                icons.navigated();
+            }
         }
         let sink: Arc<dyn ListingSink> = Arc::new(ListingTo(self.me.clone()));
         self.lister

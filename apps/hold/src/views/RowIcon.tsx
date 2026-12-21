@@ -35,7 +35,8 @@ function StandIn({ kind, size, dim }: { kind: RowKind; size: number; dim: boolea
  * size, so that the picture's arrival moves nothing.
  * @param props - `kind` of the row, `size` of the stand-in in pixels, `box` (the box, the
  * stand-in's size by default), `dim` for a hidden entry, `src` (the picture's URL, none for
- * `..` or a row not to be painted yet).
+ * `..` or a row not to be painted yet), `generation` of the listing the row comes from: a
+ * picture that did not come is asked again by the next listing (a refresh).
  * @returns The picture.
  */
 export function RowIcon({
@@ -44,21 +45,23 @@ export function RowIcon({
   box = { width: size, height: size },
   dim = false,
   src,
+  generation = 0,
 }: {
   kind: RowKind;
   size: number;
   box?: { width: number; height: number };
   dim?: boolean;
   src?: string | undefined;
+  generation?: number;
 }) {
-  const [state, setState] = useState<{ src: string; done: "loaded" | "failed" } | null>(null);
+  const [state, setState] = useState<{ src: string; generation: number; done: "loaded" | "failed" } | null>(null);
   const loaded = src !== undefined && state?.src === src && state.done === "loaded";
-  const failed = src !== undefined && state?.src === src && state.done === "failed";
+  const failed = src !== undefined && state?.src === src && state.generation === generation && state.done === "failed";
   return (
     <span className={`hold-pic${loaded ? " is-loaded" : ""}${dim ? " is-dim" : ""}`} style={{ width: `${box.width}px`, height: `${box.height}px` }}>
       {!loaded && <StandIn kind={kind} size={size} dim={dim} />}
       {src !== undefined && !failed && (
-        <img src={src} alt="" draggable={false} onLoad={() => setState({ src, done: "loaded" })} onError={() => setState({ src, done: "failed" })} />
+        <img src={src} alt="" draggable={false} onLoad={() => setState({ src, generation, done: "loaded" })} onError={() => setState({ src, generation, done: "failed" })} />
       )}
     </span>
   );
