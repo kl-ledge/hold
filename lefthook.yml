@@ -1,0 +1,35 @@
+# Copyright (c) 2026 kl-ledge. MIT License: see https://github.com/kl-ledge/berth/blob/main/LICENSE.
+# From Berth lefthook.yml at fde6d58, adapted for Hold.
+#
+# Git hooks, run by the committed scripts in .githooks/ once a clone opts
+# in with `git config core.hooksPath .githooks`. Never `lefthook install`:
+# .git/hooks is shared by every worktree of the clone.
+# Linux-only checks: the Windows part of tools/check.sh stays manual.
+# Skip every hook for one command with LEFTHOOK=0.
+no_auto_install: true
+
+pre-commit:
+  parallel: true
+  commands:
+    rustfmt:
+      glob: "*.rs"
+      # Rust builds on Windows through tools/win/hold-build; a WSL
+      # checkout without cargo skips this instead of failing.
+      skip:
+        - run: "! command -v cargo >/dev/null 2>&1"
+      run: cargo fmt --all -- --check
+    eslint:
+      glob: "*.{ts,tsx,js,mjs,cjs}"
+      run: pnpm exec eslint --no-warn-ignored {staged_files}
+    prettier:
+      glob: "*.{ts,tsx,js,mjs,cjs,json,css,html,yml,yaml}"
+      # Files in .prettierignore are skipped, not reported.
+      run: pnpm exec prettier --check {staged_files}
+    tsc:
+      glob: "*.{ts,tsx}"
+      run: pnpm -r exec tsc --noEmit
+
+commit-msg:
+  commands:
+    commitlint:
+      run: pnpm exec commitlint --edit {1}

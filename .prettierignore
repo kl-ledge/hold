@@ -1,0 +1,20 @@
+# Prettier also skips what .gitignore lists (target/, dist/, node_modules/, gen/).
+pnpm-lock.yaml
+target/
+dist/
+apps/hold/src-tauri/gen/
+
+# Written by Rust tests (HOLD_BLESS=1): a reformat would be a diff the next bless undoes.
+crates/*/tests/fixtures/
+
+# Copied from Berth (apps/berth/src/styles/tokens.css): keep its layout so the copy diffs cleanly.
+apps/hold/src/styles/tokens.css
+
+# Mockups are exported from the design tool, not edited by hand.
+docs/mockups/
+
+# rustyfiles, frozen and unchanged (vendor/rustyfiles/PROVENANCE.md).
+vendor/
+
+# Prose: specs, ADRs and AGENTS.md keep their own wrapping and tables.
+*.md

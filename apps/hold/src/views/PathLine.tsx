@@ -1,0 +1,184 @@
+import { type Ref, useLayoutEffect, useRef, useState } from "react";
+import { intents } from "../lib/ipc";
+import { send } from "../lib/send";
+import type { Action, TabView } from "../lib/snapshot";
+
+/** The 14 px stroke icons of the path line. */
+const ICONS = {
+  back: <path d="M15 18l-6-6 6-6" />,
+  forward: <path d="M9 18l6-6-6-6" />,
+  parent: <path d="M12 19V5M5 12l7-7 7 7" />,
+};
+
+/**
+ * A 26 px navigation button, greyed when it leads nowhere.
+ * @param props - `label` (its name), `icon`, `enabled`, `onClick`.
+ * @returns The button.
+ */
+function NavButton({ label, icon, enabled, onClick }: { label: string; icon: keyof typeof ICONS; enabled: boolean; onClick: () => void }) {
+  return (
+    <button type="button" className="hold-nav" aria-label={label} title={label} disabled={!enabled} onClick={onClick}>
+      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24">
+        {ICONS[icon]}
+      </svg>
+    </button>
+  );
+}
+
+/**
+ * Ctrl L: the path line as a field holding the path, all selected. Enter goes to what is typed
+ * (Rust expands `%NAME%`, reads `d:`, refuses a relative path); Escape, the « Annuler » button or
+ * leaving it for another place in the window give the path line back. While it has the focus
+ * the key table's keys do not run (see `keyboard.ts`), but for Enter and Escape which are its own.
+ * @param props - `tab`, the active tab's view.
+ * @returns The field.
+ */
+function PathField({ tab }: { tab: TabView }) {
+  const ref = useRef<HTMLInputElement>(null);
+  const [text, setText] = useState(tab.path);
+  useLayoutEffect(() => {
+    ref.current?.focus();
+    ref.current?.select();
+  }, []);
+  const cancel = () => send("cancel_edit", intents.cancelEdit(tab.id));
+  return (
+    <label className="hold-pathfield">
+      <input
+        ref={ref}
+        type="text"
+        aria-label="Chemin"
+        spellCheck={false}
+        autoComplete="off"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            send("navigate", intents.navigate(tab.id, text));
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            cancel();
+          }
+        }}
+        onBlur={() => {
+          // (the window losing the focus keeps the field, as Alt Tab and back)
+          if (document.hasFocus()) cancel();
+        }}
+      />
+      <button type="button" className="hold-pathfield-esc" onMouseDown={(e) => e.preventDefault()} onClick={cancel}>
+        Annuler
+      </button>
+    </label>
+  );
+}
+
+/**
+ * The pane's path line, 38 px, left to right: Précédent, Suivant, Parent, the path in Geist
+ * Mono with each segment a link to its folder (the last one in full ink) and `*.*` (a field
+ * instead with Ctrl L), the free space, and the view switch (Détails, Icônes). The first
+ * segment, the drive (`D:`, `\\nas\partage`), is a chip with a chevron that opens the drives
+ * popup.
+ * @param props - `tab` (the active tab's view), `act` (runs an action on the active pane),
+ * `drivesOpen` (the drives popup is open), `onDrives` (opens or closes it), `chipRef` (the
+ * drive's chip, which the popup hangs under).
+ * @returns The path line.
+ */
+export function PathLine({
+  tab,
+  act,
+  drivesOpen = false,
+  onDrives = () => {},
+  chipRef,
+}: {
+  tab: TabView;
+  act: (action: Action) => void;
+  drivesOpen?: boolean;
+  onDrives?: () => void;
+  chipRef?: Ref<HTMLButtonElement>;
+}) {
+  const last = tab.crumbs.length - 1;
+  return (
+    <div className="hold-pathline">
+      <div role="group" aria-label="Navigation" className="hold-navs">
+        <NavButton label="Précédent" icon="back" enabled={tab.canBack} onClick={() => act("back")} />
+        <NavButton label="Suivant" icon="forward" enabled={tab.canForward} onClick={() => act("forward")} />
+        <NavButton label="Dossier parent" icon="parent" enabled={tab.canParent} onClick={() => act("parent")} />
+      </div>
+      {tab.editing ? (
+        <PathField key={tab.id} tab={tab} />
+      ) : (
+        <span
+          className="hold-crumbs"
+          onClick={(e) => {
+            // the empty area right of the segments, and the *.* ending the path: Ctrl L's field
+            const target = e.target as HTMLElement;
+            if (target === e.currentTarget || target.classList.contains("hold-crumb-tail")) act("editPath");
+          }}
+        >
+          {tab.crumbs.map((c, n) => (
+            <span key={c.path} className="hold-crumb-wrap">
+              {n === 0 ? (
+                <button
+                  ref={chipRef}
+                  type="button"
+                  className={`hold-crumb is-root${drivesOpen ? " is-open" : ""}`}
+                  aria-haspopup="menu"
+                  aria-expanded={drivesOpen}
+                  title="Lecteurs"
+                  onClick={onDrives}
+                >
+                  {c.name}
+                  <svg aria-hidden="true" width="8" height="8" viewBox="0 0 10 10" className="hold-crumb-chevron">
+                    <path d="M2 3.5l3 3 3-3" />
+                  </svg>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className={`hold-crumb${n === last ? " is-last" : ""}`}
+                  title={`Aller à ${c.path}`}
+                  onClick={() => send("navigate", intents.navigate(tab.id, c.path))}
+                >
+                  {c.name}
+                </button>
+              )}
+              <span className="hold-crumb-sep">\</span>
+            </span>
+          ))}
+          <span className="hold-crumb-sep hold-crumb-tail">*.*</span>
+        </span>
+      )}
+      {tab.free !== null && <span className="hold-free">{tab.free}</span>}
+      <div role="group" aria-label="Affichage" className="hold-views">
+        <button
+          type="button"
+          className="hold-view"
+          aria-pressed={tab.view === "details"}
+          aria-label="Vue détails"
+          title="Détails"
+          onClick={() => act("viewDetails")}
+        >
+          <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" strokeLinecap="round">
+            <path d="M9 6h12M9 12h12M9 18h12" />
+            <path d="M4 6h.01M4 12h.01M4 18h.01" strokeWidth="3" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className="hold-view"
+          aria-pressed={tab.view === "icons"}
+          aria-label="Vue icônes"
+          title="Icônes"
+          onClick={() => act("viewIcons")}
+        >
+          <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" strokeLinejoin="round">
+            <rect x="3" y="3" width="7" height="7" rx="1.5" />
+            <rect x="14" y="3" width="7" height="7" rx="1.5" />
+            <rect x="3" y="14" width="7" height="7" rx="1.5" />
+            <rect x="14" y="14" width="7" height="7" rx="1.5" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  );
+}

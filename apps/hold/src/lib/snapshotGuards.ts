@@ -1,0 +1,185 @@
+// Copyright (c) 2026 kl-ledge. MIT License: see https://github.com/kl-ledge/berth/blob/main/LICENSE.
+// From Berth packages/widgets/src/snapshotGuards.ts at fde6d58, adapted for Hold.
+
+/**
+ * Runtime checks that a value received over IPC has the shape of the {@link Snapshot}
+ * or the {@link RowsPage} mirrored in `./snapshot`.
+ */
+
+import type { Action, Alert, Crumb, DriveView, KeyBinding, PaneView, Row, RowsPage, Snapshot, SortSpec, TabTitle, TabView } from "./snapshot";
+
+/**
+ * Whether `value` is a non-null object, so its keys can be read.
+ * @param value - Anything received over IPC.
+ * @returns `true` when `value` is a record.
+ */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+const isCount = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0;
+const isNullableString = (value: unknown) => value === null || typeof value === "string";
+
+const SORT_KEYS: readonly string[] = ["name", "ext", "size", "modified", "unsorted"];
+const UNIT_ACTIONS: readonly string[] = [
+  "open",
+  "parent",
+  "back",
+  "forward",
+  "driveRoot",
+  "drivesLeft",
+  "drivesRight",
+  "editPath",
+  "refresh",
+  "first",
+  "last",
+  "pageUp",
+  "pageDown",
+  "up",
+  "down",
+  "left",
+  "right",
+  "tabNew",
+  "tabOpenUnderCursor",
+  "tabClose",
+  "tabCloseOthers",
+  "tabReopen",
+  "tabNext",
+  "tabPrev",
+  "tabLock",
+  "viewDetails",
+  "viewIcons",
+  "sortName",
+  "sortExt",
+  "sortDate",
+  "sortSize",
+  "sortNone",
+  "sortReverse",
+  "toggleHidden",
+  "quit",
+];
+
+function isSort(value: unknown): value is SortSpec {
+  return isRecord(value) && typeof value.key === "string" && SORT_KEYS.includes(value.key) && (value.dir === "asc" || value.dir === "desc");
+}
+
+/**
+ * Whether `value` is an action of the key table.
+ * @param value - Anything received over IPC.
+ * @returns `true` for a known action.
+ */
+export function isAction(value: unknown): value is Action {
+  if (typeof value === "string") return UNIT_ACTIONS.includes(value);
+  return isRecord(value) && Object.keys(value).length === 1 && isCount(value.tabGo) && value.tabGo >= 1 && value.tabGo <= 9;
+}
+
+function isBinding(value: unknown): value is KeyBinding {
+  return isRecord(value) && typeof value.keys === "string" && value.keys.length > 0 && isAction(value.action);
+}
+
+function isAlert(value: unknown): value is Alert {
+  return isRecord(value) && typeof value.before === "string" && typeof value.subject === "string" && typeof value.after === "string";
+}
+
+function isCrumb(value: unknown): value is Crumb {
+  return isRecord(value) && typeof value.name === "string" && typeof value.path === "string";
+}
+
+function isTabTitle(value: unknown): value is TabTitle {
+  return isRecord(value) && isCount(value.id) && typeof value.title === "string" && typeof value.locked === "boolean";
+}
+
+function isTabView(value: unknown): value is TabView {
+  return (
+    isRecord(value) &&
+    isCount(value.id) &&
+    typeof value.path === "string" &&
+    typeof value.drive === "string" &&
+    Array.isArray(value.crumbs) &&
+    value.crumbs.every(isCrumb) &&
+    isNullableString(value.free) &&
+    isSort(value.sort) &&
+    (value.view === "details" || value.view === "icons") &&
+    typeof value.editing === "boolean" &&
+    typeof value.canBack === "boolean" &&
+    typeof value.canForward === "boolean" &&
+    typeof value.canParent === "boolean" &&
+    typeof value.parentRow === "boolean" &&
+    isCount(value.rowCount) &&
+    isCount(value.cursor) &&
+    isCount(value.generation) &&
+    (value.listing === "reading" || value.listing === "ready" || value.listing === "failed") &&
+    isCount(value.received) &&
+    typeof value.empty === "boolean" &&
+    typeof value.summary === "string" &&
+    (value.alert === null || isAlert(value.alert))
+  );
+}
+
+function isPane(value: unknown): value is PaneView {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.tabs) &&
+    value.tabs.length > 0 &&
+    value.tabs.every(isTabTitle) &&
+    isCount(value.activeTab) &&
+    value.activeTab < value.tabs.length &&
+    isTabView(value.tab)
+  );
+}
+
+function isDrive(value: unknown): value is DriveView {
+  return (
+    isRecord(value) &&
+    typeof value.root === "string" &&
+    typeof value.name === "string" &&
+    isNullableString(value.free) &&
+    (value.kind === "disk" || value.kind === "usb" || value.kind === "net") &&
+    typeof value.used === "number" &&
+    typeof value.current === "boolean"
+  );
+}
+
+/**
+ * Whether `value` has the shape of a {@link Snapshot}.
+ * @param value - The payload of a `hold://snapshot` event or of `get_snapshot`.
+ * @returns `true` when the views can render it.
+ */
+export function isSnapshot(value: unknown): value is Snapshot {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.panes) &&
+    value.panes.length > 0 &&
+    value.panes.every(isPane) &&
+    isCount(value.activePane) &&
+    value.activePane < value.panes.length &&
+    Array.isArray(value.drives) &&
+    value.drives.every(isDrive) &&
+    typeof value.showHidden === "boolean" &&
+    Array.isArray(value.keymap) &&
+    value.keymap.every(isBinding)
+  );
+}
+
+const ROW_KINDS: readonly string[] = ["up", "dir", "file"];
+
+function isRow(value: unknown): value is Row {
+  return (
+    Array.isArray(value) &&
+    value.length === 7 &&
+    value.slice(0, 4).every((cell) => typeof cell === "string") &&
+    typeof value[4] === "string" &&
+    ROW_KINDS.includes(value[4]) &&
+    isNullableString(value[5]) &&
+    isCount(value[6])
+  );
+}
+
+/**
+ * Whether `value` has the shape of a {@link RowsPage}.
+ * @param value - The answer of the `rows` command.
+ * @returns `true` when the list can draw it.
+ */
+export function isRowsPage(value: unknown): value is RowsPage {
+  return isRecord(value) && isCount(value.generation) && isCount(value.start) && Array.isArray(value.rows) && value.rows.every(isRow);
+}

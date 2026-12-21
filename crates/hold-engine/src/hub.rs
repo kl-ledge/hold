@@ -1,0 +1,677 @@
+//! The hub: the one [`Core`] behind its lock, and everything that turns intents into work
+//! and work back into snapshots. The app (Tauri) hands it intents and gets snapshots out
+//! through [`Outside`]; nothing here knows Tauri, so it runs in the Linux tests.
+//!
+//! Order rule: every intent goes through one queue, run by the `hold-intents` thread, so
+//! intents are applied in the order they were sent, and never on the caller's thread (a
+//! Tauri command's worker, the window's thread). Pages of rows and the snapshot are read
+//! directly, under the lock.
+//!
+//! Lock rule: the state's lock is held only while the state changes or is read. Listings
+//! are started and cancelled, sorts run, files open, settings are written and snapshots
+//! published after it is released ([`Lister::start`] may wait for a hand-over to the sink,
+//! which takes the lock).
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::{Duration, Instant};
+
+use hold_core::drive::Drive;
+use hold_core::entry::Entry;
+use hold_core::listing::{ListError, TabId};
+use hold_core::messages::OpenFailure;
+use hold_core::rows::RowsPage;
+use hold_core::settings::{self, Settings};
+use hold_core::snapshot::Snapshot;
+use hold_core::state::{Core, Effects, ListJob, Refusal, SortJob};
+
+use crate::drives::DrivesSink;
+use crate::icons::Icons;
+use crate::lister::{DirSource, Lister, ListingSink};
+
+/// The least time between two snapshots: one a frame. Intents and batches within it share
+/// one snapshot.
+pub const FRAME: Duration = Duration::from_millis(16);
+
+/// What the hub needs from the app around it.
+pub trait Outside: Send + Sync + 'static {
+    /// Sends a snapshot to the views. Called on the hub's publishing thread.
+    fn publish(&self, snapshot: &Snapshot);
+    /// Opens a file with its default program. Blocks: called on a worker thread.
+    ///
+    /// # Errors
+    ///
+    /// Why it did not open, for the alert line.
+    fn open(&self, path: &Path) -> Result<(), OpenFailure>;
+    /// Quits Hold (the settings are written already).
+    fn quit(&self);
+    /// One line of the log: `HOLD_TRACE` timings, a settings file that could not be written.
+    fn log(&self, line: &str);
+}
+
+/// How the hub is set up.
+pub struct HubConfig {
+    /// Where the settings are written; `None` never writes them (a newer Hold's file).
+    pub settings_path: Option<PathBuf>,
+    /// Log the timings (`HOLD_TRACE=1`): start to the first rows, each listing's first rows
+    /// and end, each intent to its snapshot.
+    pub trace: bool,
+    /// When Hold started, for the start's timing.
+    pub started: Instant,
+    /// The least time between two snapshots: [`FRAME`].
+    pub frame: Duration,
+    /// The icon service: a listing started drops the icons still queued, and the pages of
+    /// rows teach it the files of their keys.
+    pub icons: Option<Arc<Icons>>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The state, its workers and its publications.
+pub struct Hub {
+    inner: Arc<Inner>,
+}
+
+/// Something for the `hold-intents` thread to do.
+type Task = Box<dyn FnOnce(&Inner) + Send>;
+
+struct Inner {
+    core: Mutex<Core>,
+    lister: Lister,
+    out: Arc<dyn Outside>,
+    pacer: Arc<Pacer>,
+    saver: Option<Saver>,
+    trace: Option<Trace>,
+    icons: Option<Arc<Icons>>,
+    /// The folder each tab listed last: listing it again (a refresh, a sort) keeps the
+    /// pictures queued, another folder drops them.
+    listed: Mutex<HashMap<TabId, PathBuf>>,
+    /// The intents' queue; taken away when the hub goes, which ends its thread.
+    queue: Mutex<Option<Sender<Task>>>,
+    /// Each tab's sort: the one to run next, and whether its thread runs.
+    sorts: Mutex<HashMap<TabId, SortSlot>>,
+    /// How many sorts ran, for the tests.
+    sorts_run: AtomicUsize,
+    me: Weak<Inner>,
+}
+
+/// A tab's sorting: one thread at most, running the latest sort asked.
+#[derive(Default)]
+struct SortSlot {
+    next: Option<SortJob>,
+    running: bool,
+}
+
+impl Hub {
+    /// A hub over `core`, reading folders from `dirs`. Starts its publishing thread, and its
+    /// settings writer when there is a path.
+    pub fn new(
+        core: Core,
+        dirs: Arc<dyn DirSource>,
+        out: Arc<dyn Outside>,
+        config: HubConfig,
+    ) -> Self {
+        let pacer = Arc::new(Pacer {
+            frame: config.frame,
+            state: Mutex::default(),
+            wake: Condvar::new(),
+        });
+        let saver = config
+            .settings_path
+            .map(|path| Saver::start(path, out.clone()));
+        let (send, tasks) = mpsc::channel::<Task>();
+        let inner = Arc::new_cyclic(|me| Inner {
+            core: Mutex::new(core),
+            lister: Lister::new(dirs),
+            out,
+            pacer: pacer.clone(),
+            saver,
+            trace: config.trace.then(|| Trace::new(config.started)),
+            icons: config.icons,
+            listed: Mutex::default(),
+            queue: Mutex::new(Some(send)),
+            sorts: Mutex::default(),
+            sorts_run: AtomicUsize::new(0),
+            me: me.clone(),
+        });
+        let weak = Arc::downgrade(&inner);
+        let _ = std::thread::Builder::new()
+            .name("hold-publish".into())
+            .spawn(move || publish_loop(&pacer, &weak));
+        let weak = Arc::downgrade(&inner);
+        let _ = std::thread::Builder::new()
+            .name("hold-intents".into())
+            .spawn(move || {
+                for task in tasks {
+                    let Some(inner) = weak.upgrade() else {
+                        return;
+                    };
+                    task(&inner);
+                }
+            });
+        Self { inner }
+    }
+
+    /// Queues an intent: the `hold-intents` thread runs it on the state after those sent
+    /// before it, then does what it asks once the lock is released, and publishes. Returns
+    /// at once.
+    pub fn intent(&self, f: impl FnOnce(&mut Core) -> Effects + Send + 'static) {
+        self.inner.intent(f);
+    }
+
+    /// Queues an intent and waits until it is applied, with those sent before it. Never call
+    /// it from an intent.
+    pub fn intent_wait(&self, f: impl FnOnce(&mut Core) -> Effects + Send + 'static) {
+        let (done, applied) = mpsc::channel();
+        self.inner.enqueue(move |inner| {
+            inner.apply_intent(f);
+            let _ = done.send(());
+        });
+        let _ = applied.recv();
+    }
+
+    /// How many sorts ran since the hub started.
+    pub fn sorts_run(&self) -> usize {
+        self.inner.sorts_run.load(Ordering::SeqCst)
+    }
+
+    /// The snapshot now, for a view's first paint.
+    pub fn snapshot(&self) -> Snapshot {
+        lock(&self.inner.core).snapshot()
+    }
+
+    /// The settings as they are now (the window's place among them).
+    pub fn settings(&self) -> Settings {
+        lock(&self.inner.core).settings()
+    }
+
+    /// A page of rows (see [`Core::rows`]); the files of its icon keys go to the icon
+    /// service once the lock is released.
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::Stale`] for a generation no longer the tab's.
+    pub fn rows(
+        &self,
+        tab: TabId,
+        generation: u64,
+        start: u32,
+        count: u32,
+    ) -> Result<RowsPage, Refusal> {
+        let page = lock(&self.inner.core).rows(tab, generation, start, count)?;
+        if let Some(icons) = &self.inner.icons {
+            icons.learn(&page.paths);
+        }
+        Ok(page)
+    }
+
+    /// Where the drives go: into the state, then a snapshot.
+    pub fn drives_sink(&self) -> Arc<dyn DrivesSink> {
+        Arc::new(DrivesTo(self.inner.me.clone()))
+    }
+
+    /// Writes the settings now if they changed since the last write, and waits for it:
+    /// before Hold exits. The intents sent before are applied first. Blocks on the disk:
+    /// never on the window's thread.
+    pub fn flush(&self) {
+        self.intent_wait(|_| Effects::default());
+        if let Some(saver) = &self.inner.saver {
+            saver.flush();
+        }
+    }
+}
+
+impl Drop for Hub {
+    fn drop(&mut self) {
+        self.inner.pacer.stop();
+        lock(&self.inner.queue).take();
+    }
+}
+
+impl Inner {
+    fn enqueue(&self, task: impl FnOnce(&Inner) + Send + 'static) {
+        if let Some(queue) = lock(&self.queue).as_ref() {
+            let _ = queue.send(Box::new(task));
+        }
+    }
+
+    fn intent(&self, f: impl FnOnce(&mut Core) -> Effects + Send + 'static) {
+        self.enqueue(move |inner| inner.apply_intent(f));
+    }
+
+    /// An intent, on the `hold-intents` thread.
+    fn apply_intent(&self, f: impl FnOnce(&mut Core) -> Effects) {
+        let asked = Instant::now();
+        let fx = self.change(f);
+        self.apply(fx);
+        self.pacer.request(asked);
+    }
+
+    /// Changes the state under its lock, and offers its settings to the writer there: the
+    /// offer does no I/O, and offers so made follow the changes' order.
+    fn change(&self, f: impl FnOnce(&mut Core) -> Effects) -> Effects {
+        let mut core = lock(&self.core);
+        let fx = f(&mut core);
+        if let Some(saver) = &self.saver {
+            saver.offer(core.settings());
+        }
+        fx
+    }
+
+    fn apply(&self, fx: Effects) {
+        for tab in fx.cancel {
+            self.lister.cancel(tab);
+        }
+        for job in fx.list {
+            self.start(job);
+        }
+        for job in fx.resort {
+            if !self
+                .lister
+                .resort(job.tab, job.from, job.generation, job.sort, job.filter)
+            {
+                // the listing was over already: list again with the new sort
+                self.start(job.list());
+            }
+        }
+        for job in fx.sort {
+            self.sort(job);
+        }
+        for job in fx.open {
+            let me = self.me.clone();
+            let out = self.out.clone();
+            let _ = std::thread::Builder::new()
+                .name("hold-open".into())
+                .spawn(move || {
+                    if let Err(failure) = out.open(&job.path)
+                        && let Some(inner) = me.upgrade()
+                    {
+                        inner.intent(move |core| {
+                            core.on_open_failed(job.tab, &job.name, &failure);
+                            Effects::default()
+                        });
+                    }
+                });
+        }
+        if fx.quit {
+            if let Some(saver) = &self.saver {
+                saver.flush();
+            }
+            self.out.quit();
+        }
+    }
+
+    /// Sorts `job` on its tab's sort thread, started if none runs; a sort asked meanwhile
+    /// for the same tab replaces it if it has not started.
+    fn sort(&self, job: SortJob) {
+        let tab = job.tab;
+        {
+            let mut sorts = lock(&self.sorts);
+            let slot = sorts.entry(tab).or_default();
+            slot.next = Some(job);
+            if slot.running {
+                return;
+            }
+            slot.running = true;
+        }
+        let me = self.me.clone();
+        let spawned = std::thread::Builder::new()
+            .name("hold-sort".into())
+            .spawn(move || {
+                loop {
+                    let Some(inner) = me.upgrade() else {
+                        return;
+                    };
+                    let job = {
+                        let mut sorts = lock(&inner.sorts);
+                        match sorts.get_mut(&tab).and_then(|s| s.next.take()) {
+                            Some(job) => job,
+                            None => {
+                                sorts.remove(&tab);
+                                return;
+                            }
+                        }
+                    };
+                    let order = job.order();
+                    inner.sorts_run.fetch_add(1, Ordering::SeqCst);
+                    inner.progress(job.tab, job.generation, job.entries, order, true);
+                }
+            });
+        if spawned.is_err() {
+            lock(&self.sorts).remove(&tab);
+        }
+    }
+
+    fn start(&self, job: ListJob) {
+        if let Some(trace) = &self.trace {
+            trace.listing(job.tab, job.generation, &job.dir);
+        }
+        // (the pictures still queued were for the folder left; a refresh or a sort of the
+        // same folder still wants them)
+        let left = lock(&self.listed).insert(job.tab, job.dir.clone());
+        if let (Some(icons), Some(left)) = (&self.icons, left)
+            && left != job.dir
+        {
+            icons.navigated();
+        }
+        let sink: Arc<dyn ListingSink> = Arc::new(ListingTo(self.me.clone()));
+        self.lister
+            .start(job.tab, job.generation, job.dir, job.sort, job.filter, sink);
+    }
+
+    fn progress(
+        &self,
+        tab: TabId,
+        generation: u64,
+        entries: Arc<[Entry]>,
+        order: Arc<[u32]>,
+        done: bool,
+    ) {
+        let received = entries.len();
+        let changed = lock(&self.core).on_progress(tab, generation, entries, order, done);
+        if changed {
+            if let Some(trace) = &self.trace {
+                trace.progress(&*self.out, tab, generation, received, done);
+            }
+            self.pacer.request(Instant::now());
+        }
+    }
+
+    /// A listing failed: through the queue, as an intent.
+    fn failed(&self, tab: TabId, generation: u64, error: ListError) {
+        self.intent(move |core| core.on_failed(tab, generation, error));
+    }
+}
+
+/// The listing service's results, into the state.
+struct ListingTo(Weak<Inner>);
+
+impl ListingSink for ListingTo {
+    fn progress(
+        &self,
+        tab: TabId,
+        generation: u64,
+        entries: Arc<[Entry]>,
+        order: Arc<[u32]>,
+        done: bool,
+    ) {
+        if let Some(inner) = self.0.upgrade() {
+            inner.progress(tab, generation, entries, order, done);
+        }
+    }
+
+    fn failed(&self, tab: TabId, generation: u64, error: ListError) {
+        if let Some(inner) = self.0.upgrade() {
+            inner.failed(tab, generation, error);
+        }
+    }
+}
+
+/// The drives, into the state.
+struct DrivesTo(Weak<Inner>);
+
+impl DrivesSink for DrivesTo {
+    fn drives(&self, drives: Vec<Drive>) {
+        if let Some(inner) = self.0.upgrade()
+            && lock(&inner.core).set_drives(drives)
+        {
+            inner.pacer.request(Instant::now());
+        }
+    }
+}
+
+// ---- publishing, a frame at a time ---------------------------------------------------
+
+struct Pacer {
+    frame: Duration,
+    state: Mutex<PaceState>,
+    wake: Condvar,
+}
+
+#[derive(Default)]
+struct PaceState {
+    /// A snapshot is wanted, since this instant (the oldest request not yet published).
+    since: Option<Instant>,
+    /// When the last snapshot went out.
+    last: Option<Instant>,
+    stop: bool,
+}
+
+impl Pacer {
+    /// Asks for a snapshot; requests before it goes out share it.
+    fn request(&self, at: Instant) {
+        let mut s = lock(&self.state);
+        s.since = Some(s.since.map_or(at, |t| t.min(at)));
+        self.wake.notify_one();
+    }
+
+    fn stop(&self) {
+        lock(&self.state).stop = true;
+        self.wake.notify_one();
+    }
+}
+
+/// The publishing thread: waits for a request, waits for the next frame, reads the latest
+/// snapshot and sends it. Ends when the hub goes.
+fn publish_loop(pacer: &Pacer, inner: &Weak<Inner>) {
+    loop {
+        let since = {
+            let mut s = lock(&pacer.state);
+            loop {
+                if s.stop {
+                    return;
+                }
+                if s.since.is_some() {
+                    let due = s.last.map(|last| last + pacer.frame);
+                    match due {
+                        Some(due) if Instant::now() < due => {
+                            let wait = due - Instant::now();
+                            s = pacer
+                                .wake
+                                .wait_timeout(s, wait)
+                                .unwrap_or_else(PoisonError::into_inner)
+                                .0;
+                            continue;
+                        }
+                        _ => break,
+                    }
+                }
+                s = pacer.wake.wait(s).unwrap_or_else(PoisonError::into_inner);
+            }
+            s.last = Some(Instant::now());
+            s.since.take()
+        };
+        let Some(inner) = inner.upgrade() else {
+            return;
+        };
+        let snapshot = lock(&inner.core).snapshot();
+        inner.out.publish(&snapshot);
+        if let (Some(trace), Some(since)) = (&inner.trace, since) {
+            trace.published(&*inner.out, since);
+        }
+    }
+}
+
+// ---- writing the settings ------------------------------------------------------------
+
+/// Writes the settings on a thread of its own, the latest only, and only when they changed.
+struct Saver {
+    shared: Arc<SaverShared>,
+}
+
+struct SaverShared {
+    path: PathBuf,
+    out: Arc<dyn Outside>,
+    /// The settings waiting to be written.
+    pending: Mutex<Option<Settings>>,
+    wake: Condvar,
+    /// The settings last offered: equal ones are not offered again.
+    offered: Mutex<Option<Settings>>,
+    /// The settings on disk; held while writing.
+    written: Mutex<Option<Settings>>,
+}
+
+impl SaverShared {
+    /// Writes what waits, if it differs from what is on disk.
+    fn write_pending(&self) {
+        let mut written = lock(&self.written);
+        let Some(settings) = lock(&self.pending).take() else {
+            return;
+        };
+        if written.as_ref() == Some(&settings) {
+            return;
+        }
+        match settings::save(&self.path, &settings) {
+            Ok(()) => *written = Some(settings),
+            Err(e) => self.out.log(&format!("settings: save failed: {e}")),
+        }
+    }
+}
+
+impl Saver {
+    fn start(path: PathBuf, out: Arc<dyn Outside>) -> Self {
+        let shared = Arc::new(SaverShared {
+            path,
+            out,
+            pending: Mutex::new(None),
+            wake: Condvar::new(),
+            offered: Mutex::new(None),
+            written: Mutex::new(None),
+        });
+        let weak = Arc::downgrade(&shared);
+        let _ = std::thread::Builder::new()
+            .name("hold-settings".into())
+            .spawn(move || {
+                loop {
+                    let Some(shared) = weak.upgrade() else {
+                        return;
+                    };
+                    {
+                        let pending = lock(&shared.pending);
+                        if pending.is_none() {
+                            // (wakes up now and then to notice the hub has gone)
+                            drop(
+                                shared
+                                    .wake
+                                    .wait_timeout(pending, Duration::from_secs(1))
+                                    .unwrap_or_else(PoisonError::into_inner),
+                            );
+                        }
+                    }
+                    shared.write_pending();
+                }
+            });
+        Self { shared }
+    }
+
+    /// Hands `settings` to the writer, unless they are the ones offered last.
+    fn offer(&self, settings: Settings) {
+        {
+            let mut offered = lock(&self.shared.offered);
+            if offered.as_ref() == Some(&settings) {
+                return;
+            }
+            *offered = Some(settings.clone());
+        }
+        *lock(&self.shared.pending) = Some(settings);
+        self.shared.wake.notify_one();
+    }
+
+    /// Writes what waits now, on this thread, and waits for a write in progress.
+    fn flush(&self) {
+        self.shared.write_pending();
+    }
+}
+
+// ---- HOLD_TRACE ----------------------------------------------------------------------
+
+struct Trace {
+    started: Instant,
+    /// Whether the first rows of the launch were logged.
+    first: Mutex<bool>,
+    /// Listings in progress, by tab and generation.
+    listings: Mutex<HashMap<(TabId, u64), Traced>>,
+}
+
+/// A listing in progress, as the trace follows it.
+struct Traced {
+    started: Instant,
+    dir: PathBuf,
+    /// Its first rows were logged.
+    seen: bool,
+}
+
+impl Trace {
+    fn new(started: Instant) -> Self {
+        Self {
+            started,
+            first: Mutex::new(false),
+            listings: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn listing(&self, tab: TabId, generation: u64, dir: &Path) {
+        lock(&self.listings).insert(
+            (tab, generation),
+            Traced {
+                started: Instant::now(),
+                dir: dir.to_path_buf(),
+                seen: false,
+            },
+        );
+    }
+
+    fn progress(
+        &self,
+        out: &dyn Outside,
+        tab: TabId,
+        generation: u64,
+        received: usize,
+        done: bool,
+    ) {
+        {
+            let mut first = lock(&self.first);
+            if !*first {
+                *first = true;
+                out.log(&format!(
+                    "trace: start to first rows {} ms",
+                    self.started.elapsed().as_millis()
+                ));
+            }
+        }
+        let mut listings = lock(&self.listings);
+        let Some(t) = listings.get_mut(&(tab, generation)) else {
+            return;
+        };
+        let ms = t.started.elapsed().as_millis();
+        if !t.seen {
+            t.seen = true;
+            out.log(&format!(
+                "trace: first rows {ms} ms, {received} entries: {}",
+                t.dir.display()
+            ));
+        }
+        if done {
+            out.log(&format!(
+                "trace: listed {ms} ms, {received} entries: {}",
+                t.dir.display()
+            ));
+            listings.remove(&(tab, generation));
+        }
+    }
+
+    fn published(&self, out: &dyn Outside, since: Instant) {
+        out.log(&format!(
+            "trace: intent to snapshot {} µs",
+            since.elapsed().as_micros()
+        ));
+    }
+}
+
+#[cfg(test)]
+mod tests;

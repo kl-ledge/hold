@@ -15,6 +15,8 @@ a{color:#f27a63}a:hover{color:#ffa08c}
 button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:default}
 button:focus-visible,input:focus-visible{outline:2px solid #f27a63;outline-offset:1px}
 .row:hover{background:#2c2924}
+.mi:hover{background:#35312d!important}
+.tab:hover .tx{visibility:visible!important}
 </style>
 </helmet>
 <div style="position: relative; min-height: 900px; display: flex; flex-direction: column; background: #221f1b; color: #f3eee6; font-family: 'Geist', system-ui, sans-serif; font-size: 13px; line-height: 20px">
@@ -25,6 +27,7 @@ button:focus-visible,input:focus-visible{outline:2px solid #f27a63;outline-offse
 <span style="font-weight: 600">Fichiers</span>
 <span style="color: #a09a93">D:\Projets\berth</span>
 <div style="flex: 1"></div>
+<button title="Installer Hold 0.2.0 : Hold se ferme, s'installe et se rouvre" style="display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 13px; background: color-mix(in oklab, #f27a63 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklab, #f27a63 45%, transparent); font-size: 12px; font-weight: 500; white-space: nowrap"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#f27a63" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Mise à jour prête · 0.2.0</button>
 <sc-if value="{{showChip}}" hint-placeholder-val="{{true}}">
 <button onClick="{{restore}}" aria-label="Copies en cours : 62 %, 2 en attente" style="display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 10px; border-radius: 8px; background: #2c2924; font-size: 12px; white-space: nowrap">
 <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#f27a63" stroke-width="2" stroke-linecap="round"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>
@@ -34,7 +37,7 @@ button:focus-visible,input:focus-visible{outline:2px solid #f27a63;outline-offse
 <span style="padding: 0 6px; border-radius: 4px; background: #35312d; color: #c9c2b9">+2</span>
 </button>
 </sc-if>
-<button aria-label="Paramètres (Ctrl ,)" title="Paramètres (Ctrl ,)" style="width: 32px; height: 28px; display: grid; place-items: center; border-radius: 8px; color: #a09a93"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+<button aria-label="Paramètres" title="Paramètres" style="width: 32px; height: 28px; display: grid; place-items: center; border-radius: 8px; color: #a09a93"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
 <div style="display: flex">
 <button aria-label="Réduire" style="width: 46px; height: 40px; display: grid; place-items: center; color: #a09a93"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="M0 5h10" stroke="currentColor"/></svg></button>
 <button aria-label="Agrandir" style="width: 46px; height: 40px; display: grid; place-items: center; color: #a09a93"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="currentColor"/></svg></button>
@@ -44,67 +47,107 @@ button:focus-visible,input:focus-visible{outline:2px solid #f27a63;outline-offse
 
 <!-- Toolbar -->
 <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid #f3eee617">
-<button aria-label="Précédent" style="width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; background: #2c2924"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 18l-6-6 6-6"/></svg></button>
-<button aria-label="Suivant" style="width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; color: #a09a93"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg></button>
-<button aria-label="Dossier parent" style="width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; color: #a09a93"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
-<div style="flex: 1 1 360px; min-width: 0; display: flex; align-items: center; gap: 4px; height: 32px; padding: 0 10px; border-radius: 8px; background: #191612; border: 1px solid #f3eee62b">
-<span style="color: #a09a93">D:</span><span style="color: #a09a93">›</span><span style="color: #a09a93">Projets</span><span style="color: #a09a93">›</span><span style="font-weight: 500">berth</span>
-</div>
-<label style="flex: 0 1 280px; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 8px; background: #191612; border: 1px solid #f3eee62b; color: #a09a93">
+<label style="flex: 0 1 420px; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 8px; background: #191612; border: 1px solid #f3eee62b; color: #a09a93">
 <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
 <input aria-label="Rechercher dans tous les lecteurs" placeholder="Rechercher partout (index)" style="flex: 1; min-width: 0; border: 0; background: none; color: #f3eee6; font: inherit; outline: none">
-<span style="font-size: 11px; padding: 0 6px; border-radius: 4px; background: #35312d">Ctrl F</span>
+<span title="1 284 512 noms sur 3 lecteurs. La recherche répond pendant la frappe." style="flex: none; font-size: 11px; color: #a09a93">Index à jour</span>
 </label>
-<div role="group" aria-label="Affichage" style="display: flex; padding: 2px; border-radius: 9px; background: #191612; border: 1px solid #f3eee62b">
-<button style="height: 26px; padding: 0 10px; border-radius: 7px; background: #35312d; font-weight: 500">Détails</button>
-<button style="height: 26px; padding: 0 10px; border-radius: 7px; color: #a09a93">Icônes</button>
-</div>
-<button aria-pressed="{{splitPressed}}" onClick="{{toggleSplit}}" aria-label="Deux volets (Ctrl F11)" style="display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 8px; background: {{splitBg}}; color: {{splitColor}}; box-shadow: {{splitLine}}; white-space: nowrap"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg>Deux volets<span style="font-size: 11px; padding: 0 6px; border-radius: 4px; background: #35312d; color: #c9c2b9">Ctrl F11</span></button>
+<div style="flex: 1"></div>
+<button aria-pressed="{{splitPressed}}" onClick="{{toggleSplit}}" aria-label="Deux volets" title="Deux volets" style="display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 8px; background: {{splitBg}}; color: {{splitColor}}; box-shadow: {{splitLine}}; white-space: nowrap"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg>Deux volets</button>
 </div>
 
 <!-- Body -->
 <div style="flex: 1; display: flex; flex-wrap: wrap; min-height: 0">
 
-<!-- Sidebar -->
-<nav aria-label="Emplacements" style="flex: 1 1 200px; max-width: 220px; box-sizing: border-box; padding: 12px 8px; background: #1e1b17; border-right: 1px solid #f3eee617; display: flex; flex-direction: column; gap: 2px">
-<div style="padding: 4px 10px; font-size: 11px; font-weight: 600; color: #a09a93; letter-spacing: .04em">FAVORIS</div>
-<sc-for list="{{favs}}" as="f" hint-placeholder-count="10">
-<button onClick="{{f.toggle}}" title="{{f.title}}" style="display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px 0 {{f.pad}}; border-radius: 8px; text-align: left; color: {{f.color}}; font-weight: {{f.weight}}">
-<svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#a09a93" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none; visibility: {{f.chev}}; transform: rotate({{f.rot}})"><path d="M9 6l6 6-6 6"/></svg>
-<sc-if value="{{f.isGroup}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#f27a63" stroke-width="2" stroke-linecap="round" style="flex: none"><path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg></sc-if>
-<sc-if value="{{f.isFolder}}" hint-placeholder-val="{{true}}"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#a09a93" stroke-width="2" stroke-linejoin="round" style="flex: none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></sc-if>
-<span style="min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{f.name}}</span>
-</button>
-</sc-for>
-<div style="padding: 14px 10px 4px; font-size: 11px; font-weight: 600; color: #a09a93; letter-spacing: .04em">LECTEURS</div>
-<sc-for list="{{drives}}" as="d" hint-placeholder-count="3">
-<button style="display: flex; flex-direction: column; gap: 4px; padding: 6px 10px; border-radius: 8px; text-align: left">
-<span style="display: flex; justify-content: space-between; width: 100%"><span>{{d.name}}</span><span style="color: #a09a93; font-size: 12px">{{d.free}}</span></span>
-<span style="display: block; width: 100%; height: 4px; border-radius: 2px; background: #35312d"><span style="display: block; height: 4px; border-radius: 2px; background: #a09a93; width: {{d.used}}"></span></span>
-</button>
-</sc-for>
-<div style="flex: 1"></div>
-<div style="margin: 8px 4px 0; padding: 10px; border-radius: 10px; background: #2c2924; font-size: 12px; line-height: 18px; color: #a09a93">
-<div style="color: #f3eee6; font-weight: 500">Index à jour</div>
-1 284 512 noms sur 3 lecteurs. La recherche répond pendant la frappe.
-</div>
-</nav>
-
 <!-- Panes -->
 <div style="flex: 999 1 620px; min-width: 0; display: flex; flex-direction: column; background: #12100c">
 <div style="flex: 1; min-height: 0; display: flex; flex-wrap: wrap; gap: 6px; padding: 6px">
 <sc-for list="{{panes}}" as="p" hint-placeholder-count="2">
-<section aria-label="{{p.label}}" onClick="{{p.activate}}" style="flex: 1 1 420px; min-width: 0; display: flex; flex-direction: column; border-radius: 10px; overflow: hidden; background: #221f1b; box-shadow: {{p.ring}}">
-<div style="display: flex; align-items: {{p.barAlign}}; gap: {{p.barGap}}; padding: {{p.barPad}}; background: #1e1b17; box-shadow: {{p.barLine}}">
+<section aria-label="{{p.label}}" onClick="{{p.activate}}" style="position: relative; flex: 1 1 420px; min-width: 0; display: flex; flex-direction: column; border-radius: 10px; overflow: hidden; background: #221f1b; box-shadow: {{p.ring}}">
+<div style="display: flex; align-items: center; gap: 4px; height: 38px; flex: none; padding: 0 6px; border-bottom: 1px solid #f3eee617">
 <sc-for list="{{p.tabs}}" as="t" hint-placeholder-count="2">
-<button style="max-width: 180px; height: {{t.h}}; padding: 0 12px; border-radius: {{t.radius}}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: {{t.bg}}; color: {{t.color}}; box-shadow: {{t.line}}; font-weight: {{t.weight}}">{{t.name}}</button>
+<span class="tab" title="{{t.title}}" style="display: flex; align-items: center; min-width: 0; max-width: 180px; height: 28px; border-radius: 7px; background: {{t.bg}}; color: {{t.color}}; font-weight: {{t.weight}}">
+<button onClick="{{t.pick}}" onMouseUp="{{t.close}}" style="min-width: 0; height: 28px; padding: {{t.pad}}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{t.name}}</button>
+<sc-if value="{{t.closable}}" hint-placeholder-val="{{true}}"><button class="tx" onClick="{{t.closeX}}" aria-label="Fermer l'onglet {{t.name}}" title="Fermer l'onglet" style="visibility: {{t.xVis}}; flex: none; width: 16px; height: 16px; margin-right: 6px; display: grid; place-items: center; border-radius: 4px; color: #a09a93"><svg aria-hidden="true" width="8" height="8" viewBox="0 0 10 10"><path d="M1 1l8 8M9 1L1 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></sc-if>
+</span>
 </sc-for>
-<button aria-label="Nouvel onglet" style="width: 28px; height: 28px; display: grid; place-items: center; color: #a09a93">+</button>
+<button onClick="{{p.newTab}}" aria-label="Nouvel onglet" title="Nouvel onglet" style="flex: none; width: 26px; height: 26px; display: grid; place-items: center; border-radius: 6px; color: #a09a93">+</button>
 </div>
-<div style="display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px; border-bottom: 1px solid #f3eee617; font-family: 'Geist Mono', monospace; font-size: 12px">
-<span style="padding: 0 6px; border-radius: 4px; background: #35312d; font-weight: 500">{{p.drive}}</span>
-<span style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{p.path}}</span>
-<span style="color: #a09a93">{{p.freeLine}}</span>
+<sc-if value="{{p.showDrives}}" hint-placeholder-val="{{false}}">
+<div role="menu" aria-label="Lecteurs, {{p.label}}" style="position: absolute; left: {{p.drivesLeft}}; top: 72px; z-index: 3; width: 320px; padding: 4px; box-sizing: border-box; border-radius: 10px; background: #2c2924; box-shadow: 0 0 0 1px #f3eee62b, 0 16px 32px -12px rgba(0,0,0,.55); display: flex; flex-direction: column">
+<div style="display: flex; align-items: center; justify-content: space-between; height: 26px; padding: 0 10px; font-size: 11px; font-weight: 600; letter-spacing: .04em; color: #a09a93"><span>LECTEURS</span></div>
+<sc-for list="{{p.driveRows}}" as="d" hint-placeholder-count="7">
+<button role="menuitem" class="mi" aria-current="{{d.ariaCur}}" onClick="{{d.pick}}" title="{{d.full}} · {{d.freeLine}}" style="display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 10px; border-radius: 6px; background: {{d.bg}}; text-align: left">
+<span aria-hidden="true" style="flex: none; width: 20px; height: 20px; display: grid; place-items: center; border-radius: 4px; box-shadow: inset 0 0 0 1px #f3eee62b; font-family: 'Geist Mono', monospace; font-size: 11px; line-height: 20px; color: #a09a93">{{d.key}}</span>
+<sc-if value="{{d.disk}}" hint-placeholder-val="{{true}}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#a09a93" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 12h.01M11 12h6"/></svg></sc-if>
+<sc-if value="{{d.usb}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#a09a93" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><rect x="7" y="9" width="10" height="12" rx="2"/><path d="M9 9V4h6v5M11 6.5h.01M13 6.5h.01"/></svg></sc-if>
+<sc-if value="{{d.net}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#a09a93" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><rect x="3" y="4" width="18" height="9" rx="2"/><path d="M7 8.5h.01M12 13v4M4 20h16M12 17v3"/></svg></sc-if>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px">
+<span style="display: flex; align-items: center; gap: 6px; min-width: 0; line-height: 18px"><span style="display: flex; min-width: 0; white-space: nowrap; font-weight: {{d.weight}}"><span style="min-width: 0; overflow: hidden; text-overflow: ellipsis">{{d.label}}</span><span style="flex: none">&nbsp;{{d.letter}}</span></span><span style="flex: 1"></span><sc-if value="{{d.current}}" hint-placeholder-val="{{false}}"><svg role="img" aria-label="Lecteur du volet" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#f3eee6" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></sc-if></span>
+<span style="display: flex; align-items: center; gap: 8px; line-height: 14px"><span style="flex: none; width: 52px; height: 4px; border-radius: 2px; background: #35312d"><span style="display: block; height: 4px; border-radius: 2px; background: #a09a93; width: {{d.used}}"></span></span><span style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: #a09a93; font-variant-numeric: tabular-nums">{{d.freeLine}}</span></span>
+</span>
+</button>
+</sc-for>
+</div>
+</sc-if>
+<sc-if value="{{p.showFav}}" hint-placeholder-val="{{false}}">
+<div role="menu" aria-label="Favoris, {{p.label}}" style="position: absolute; left: 96px; top: 72px; z-index: 3; width: 300px; padding: 4px; box-sizing: border-box; border-radius: 10px; background: #2c2924; box-shadow: 0 0 0 1px #f3eee62b, 0 16px 32px -12px rgba(0,0,0,.55); display: flex; flex-direction: column">
+<div style="display: flex; align-items: center; justify-content: space-between; height: 26px; padding: 0 10px; font-size: 11px; font-weight: 600; letter-spacing: .04em; color: #a09a93"><span>FAVORIS</span></div>
+<sc-if value="{{p.notInFavs}}" hint-placeholder-val="{{false}}"><button role="menuitem" class="mi" onClick="{{p.toggleFavHere}}" title="Ajouter {{p.path}} aux favoris" style="display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; border-radius: 6px; text-align: left; background: {{p.toggleBg}}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="flex: none"><path d="M12 5v14M5 12h14"/></svg><span style="flex: none"><u style="text-decoration-thickness: 1px; text-underline-offset: 2px">A</u>jouter le dossier courant</span><span style="flex: 1"></span><span style="min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: 'Geist Mono', monospace; font-size: 11px; color: #a09a93">{{p.curName}}</span></button></sc-if>
+<sc-if value="{{p.inFavs}}" hint-placeholder-val="{{true}}"><button role="menuitem" class="mi" onClick="{{p.toggleFavHere}}" title="Retirer {{p.path}} des favoris" style="display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; border-radius: 6px; text-align: left; background: {{p.toggleBg}}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="flex: none"><path d="M5 12h14"/></svg><span style="flex: none"><u style="text-decoration-thickness: 1px; text-underline-offset: 2px">R</u>etirer des favoris</span><span style="flex: 1"></span><span style="min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: 'Geist Mono', monospace; font-size: 11px; color: #a09a93">{{p.curName}}</span></button></sc-if>
+<div style="height: 1px; margin: 4px 6px; background: #f3eee617"></div>
+<sc-for list="{{p.favRows}}" as="f" hint-placeholder-count="6">
+<button role="menuitem" class="mi" aria-haspopup="{{f.haspopup}}" aria-expanded="{{f.expanded}}" onClick="{{f.pick}}" onMouseEnter="{{f.hover}}" title="{{f.tip}}" style="display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; border-radius: 6px; background: {{f.bg}}; text-align: left">
+<sc-if value="{{f.group}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#d9a35a" stroke-width="2" stroke-linejoin="round" style="flex: none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></sc-if>
+<sc-if value="{{f.fav}}" hint-placeholder-val="{{true}}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="#d9a35a" fill-opacity=".85" style="flex: none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></sc-if>
+<span style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{f.pre}}<u style="text-decoration-thickness: 1px; text-underline-offset: 2px">{{f.acc}}</u>{{f.post}}</span>
+<sc-if value="{{f.current}}" hint-placeholder-val="{{false}}"><svg role="img" aria-label="Dossier du volet" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#f3eee6" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></sc-if>
+<span style="flex: none; font-family: 'Geist Mono', monospace; font-size: 11px; color: #a09a93">{{f.right}}</span>
+<sc-if value="{{f.more}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#a09a93" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M9 6l6 6-6 6"/></svg></sc-if>
+</button>
+</sc-for>
+<div style="height: 1px; margin: 4px 6px; background: #f3eee617"></div>
+<button role="menuitem" class="mi" onClick="{{p.editFavs}}" style="display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; border-radius: 6px; text-align: left; background: {{p.editBg}}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg><span><u style="text-decoration-thickness: 1px; text-underline-offset: 2px">M</u>odifier les favoris…</span></button>
+</div>
+<sc-for list="{{p.subs}}" as="s" hint-placeholder-count="1">
+<div role="menu" aria-label="{{s.name}}" style="position: absolute; left: {{s.left}}; top: {{s.top}}; z-index: {{s.z}}; width: 220px; padding: 4px; box-sizing: border-box; border-radius: 10px; background: #2c2924; box-shadow: 0 0 0 1px #f3eee62b, 0 16px 32px -12px rgba(0,0,0,.55); display: flex; flex-direction: column">
+<sc-for list="{{s.rows}}" as="f" hint-placeholder-count="3">
+<button role="menuitem" class="mi" aria-haspopup="{{f.haspopup}}" aria-expanded="{{f.expanded}}" onClick="{{f.pick}}" onMouseEnter="{{f.hover}}" title="{{f.tip}}" style="display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; border-radius: 6px; background: {{f.bg}}; text-align: left">
+<sc-if value="{{f.group}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#d9a35a" stroke-width="2" stroke-linejoin="round" style="flex: none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></sc-if>
+<sc-if value="{{f.fav}}" hint-placeholder-val="{{true}}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="#d9a35a" fill-opacity=".85" style="flex: none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></sc-if>
+<span style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{f.pre}}<u style="text-decoration-thickness: 1px; text-underline-offset: 2px">{{f.acc}}</u>{{f.post}}</span>
+<sc-if value="{{f.current}}" hint-placeholder-val="{{false}}"><svg role="img" aria-label="Dossier du volet" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#f3eee6" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></sc-if>
+<span style="flex: none; font-family: 'Geist Mono', monospace; font-size: 11px; color: #a09a93">{{f.right}}</span>
+<sc-if value="{{f.more}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#a09a93" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M9 6l6 6-6 6"/></svg></sc-if>
+</button>
+</sc-for>
+</div>
+</sc-for>
+</sc-if>
+<div style="display: flex; align-items: center; gap: 8px; height: 38px; flex: none; padding: 0 6px; border-bottom: 1px solid #f3eee617; font-family: 'Geist Mono', monospace; font-size: 12px">
+<div role="group" aria-label="Navigation" style="display: flex; flex: none; gap: 2px">
+<button onClick="{{p.goBack}}" aria-label="Précédent" title="Précédent" style="width: 26px; height: 26px; display: grid; place-items: center; border-radius: 6px; background: {{p.backBg}}; color: {{p.backColor}}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 18l-6-6 6-6"/></svg></button>
+<button onClick="{{p.goFwd}}" aria-label="Suivant" title="Suivant" style="width: 26px; height: 26px; display: grid; place-items: center; border-radius: 6px; background: {{p.fwdBg}}; color: {{p.fwdColor}}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg></button>
+<button onClick="{{p.goUp}}" aria-label="Dossier parent" title="Dossier parent" style="width: 26px; height: 26px; display: grid; place-items: center; border-radius: 6px; color: #a09a93"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+</div>
+<button onClick="{{p.toggleFav}}" aria-haspopup="menu" aria-expanded="{{p.favExpanded}}" aria-label="Favoris" title="Favoris" style="flex: none; width: 26px; height: 26px; display: grid; place-items: center; border-radius: 6px; background: {{p.starBg}}; color: {{p.starColor}}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="{{p.starFill}}" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg></button>
+<sc-if value="{{p.editing}}" hint-placeholder-val="{{false}}">
+<input ref="{{p.addrRef}}" aria-label="Chemin" value="{{p.addrValue}}" onChange="{{p.onAddrInput}}" style="flex: 1; min-width: 0; box-sizing: border-box; height: 26px; padding: 0 8px; border-radius: 6px; background: #191612; border: 1px solid #f27a63; color: #f3eee6; font: inherit; outline: none">
+</sc-if>
+<sc-if value="{{p.notEditing}}" hint-placeholder-val="{{true}}">
+<span style="flex: 1; min-width: 0; display: flex; align-items: center; align-self: stretch; overflow: hidden; white-space: nowrap">
+<sc-for list="{{p.crumbs}}" as="c" hint-placeholder-count="3">
+<button onClick="{{c.go}}" aria-haspopup="{{c.haspopup}}" title="{{c.tip}}" style="display: inline-flex; align-items: center; gap: 3px; flex: none; padding: {{c.pad}}; margin-right: {{c.gap}}; border-radius: 4px; background: {{c.bg}}; box-shadow: {{c.ring}}; color: {{c.color}}; font-weight: {{c.weight}}">{{c.name}}<sc-if value="{{c.chip}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="8" height="8" viewBox="0 0 10 10" fill="none" stroke="#a09a93" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3.5l3 3 3-3"/></svg></sc-if></button><span style="flex: none; color: #a09a93">\</span>
+</sc-for>
+<span style="flex: none; color: #a09a93">{{p.mask}}</span>
+<button onClick="{{p.startEdit}}" aria-label="Taper un chemin" title="Taper un chemin" style="flex: 1; min-width: 12px; align-self: stretch"></button>
+</span>
+</sc-if>
+<span style="flex: none; color: #a09a93; white-space: nowrap">{{p.freeLine}}</span>
+<div role="group" aria-label="Affichage" style="display: flex; flex: none; font-family: 'Geist', sans-serif; padding: 1px; border-radius: 7px; background: #191612; border: 1px solid #f3eee62b">
+<button onClick="{{p.viewDetails}}" aria-pressed="{{p.detailsPressed}}" aria-label="Vue détails" title="Détails" style="width: 26px; height: 22px; display: grid; place-items: center; border-radius: 6px; background: {{p.detailsBg}}; color: {{p.detailsColor}}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 6h12M9 12h12M9 18h12"/><path d="M4 6h.01M4 12h.01M4 18h.01" stroke-width="3"/></svg></button>
+<button onClick="{{p.viewIcons}}" aria-pressed="{{p.iconsPressed}}" aria-label="Vue icônes" title="Icônes" style="width: 26px; height: 22px; display: grid; place-items: center; border-radius: 6px; background: {{p.iconsBg}}; color: {{p.iconsColor}}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></button>
+</div>
 </div>
 <div style="display: grid; grid-template-columns: minmax(0, 1fr) 64px 84px 128px; gap: 8px; padding: 6px 12px; font-size: 12px; color: #a09a93; border-bottom: 1px solid #f3eee617">
 <span>Nom ↑</span><span>Ext.</span><span style="text-align: right">Taille</span><span>Modifié</span>
@@ -130,7 +173,7 @@ button:focus-visible,input:focus-visible{outline:2px solid #f27a63;outline-offse
 <!-- Command line -->
 <label style="display: flex; align-items: center; gap: 8px; margin: 0 6px 6px; padding: 6px 12px; border-radius: 10px; background: #191612; box-shadow: 0 0 0 1px #f3eee617; font-family: 'Geist Mono', monospace; font-size: 12px">
 <span style="color: #a09a93">D:\Projets\berth&gt;</span>
-<input aria-label="Ligne de commande" placeholder="commande, ou Tab pour compléter" style="flex: 1; min-width: 0; border: 0; background: none; color: #f3eee6; font: inherit; outline: none">
+<input aria-label="Ligne de commande" placeholder="commande" style="flex: 1; min-width: 0; border: 0; background: none; color: #f3eee6; font: inherit; outline: none">
 </label>
 </div>
 </div>
@@ -167,21 +210,57 @@ button:focus-visible,input:focus-visible{outline:2px solid #f27a63;outline-offse
 </div>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"tabStyle":{"editor":"enum","options":["souligné","pilule","classique"],"default":"classique"},"transferStyle":{"editor":"enum","options":["fenêtre puis barre de titre","discret","fenêtre flottante","barre"],"default":"fenêtre puis barre de titre"},"$preview":{"width":1440,"height":900}}'>
+<script type="text/x-dc" data-dc-script data-props='{"transferStyle":{"editor":"enum","options":["fenêtre puis barre de titre","discret","fenêtre flottante","barre"],"default":"fenêtre puis barre de titre"},"popup":{"editor":"enum","options":["aucune","lecteurs","favoris"],"default":"aucune"},"$preview":{"width":1440,"height":900}}'>
 class Component extends DCLogic {
-  constructor(props) { super(props); this.state = { active: 0, cur: [5, 3], split: false, min: false, favOpen: { '/Projets': true, '/Projets/berth': false, '/Documents': false, '/Photos et films': true } }; }
+  constructor(props) { super(props); this.state = { active: 0, cur: [5, 3], split: false, min: false, tab: [0, 0], pop: null, st: [1, 0], peek: true, go: [null, null], extra: [], removed: [] }; }
+  drivesData() {
+    return [
+      { l: 'C:', name: 'Système', free: '188,0 Go', total: '1,0 To', used: 81, kind: 'disk' },
+      { l: 'D:', name: 'Données', free: '612,0 Go', total: '1,8 To', used: 66, kind: 'disk' },
+      { l: 'E:', name: 'Sauvegarde', free: '1,1 To', total: '2,0 To', used: 45, kind: 'disk' },
+      { l: 'F:', name: 'Lecteur USB', free: '12,4 Go', total: '15,9 Go', used: 22, kind: 'usb' },
+      { l: 'W:', name: 'work (\\\\bxlvdevfs01)', free: '162,3 Go', total: '400,0 Go', used: 59, kind: 'net' },
+      { l: 'Z:', name: 'partage (\\\\NAS)', free: '2,4 To', total: '4,0 To', used: 40, kind: 'net' }];
+  }
+  favsData() {
+    // The old sidebar tree, as a hotlist with submenus on several levels, as in Total Commander. A row with « items » opens a
+    // submenu; a row that has both a path and items (berth) opens its folder, and its submenu opens on hover or with →.
+    const prune = (list) => list.map((x) => this.state.removed.includes(x.path) ? (x.items ? { name: x.name, items: x.items } : null) : x)
+      .filter(Boolean).map((x) => x.items ? { ...x, items: prune(x.items) } : x);
+    return prune([
+      { name: 'Projets', items: [
+        { name: 'berth', path: 'D:\\Projets\\berth', items: [{ name: 'crates', path: 'D:\\Projets\\berth\\crates' }, { name: 'docs', path: 'D:\\Projets\\berth\\docs' }] },
+        { name: 'ledge', path: 'D:\\Projets\\ledge' }] },
+      { name: 'Photos et films', items: [{ name: 'sauvegarde-2026-12.zip', path: 'E:\\Archives\\sauvegarde-2026-12.zip' }, { name: 'Films', path: 'Z:\\Films' }] },
+      { name: 'Bureau', path: 'C:\\Utilisateurs\\moi\\Bureau' },
+      { name: 'Téléchargements', path: 'C:\\Utilisateurs\\moi\\Téléchargements' },
+      { name: 'Documents', path: 'C:\\Utilisateurs\\moi\\Documents' },
+      { name: 'Factures', path: 'C:\\Utilisateurs\\moi\\Documents\\Factures' }].concat(this.state.extra));
+  }
+  accel(names, taken) {
+    return names.map((nm) => {
+      // Only the first letter of the name, when it is still free in the menu; otherwise no access letter.
+      const ch = nm.charAt(0).toLowerCase();
+      if (!/[a-z]/.test(ch) || taken.includes(ch)) return { pre: nm, acc: '', post: '' };
+      taken.push(ch);
+      return { pre: '', acc: nm.charAt(0), post: nm.slice(1) };
+    });
+  }
+  popNow() { return this.state.pop ?? (this.props.popup && this.props.popup !== 'aucune' ? { pi: this.state.active, kind: this.props.popup } : null); }
+  openPop(pi, kind) { const p = this.popNow(); this.setState({ active: pi, pop: p && p.pi === pi && p.kind === kind ? false : { pi, kind } }); }
+  goPane(pi, path) { const g = this.state.go.slice(); g[pi] = path; const c = this.state.cur.slice(); c[pi] = 0; this.setState({ go: g, cur: c, pop: false, active: pi }); }
   renderVals() {
     const D = (name, date) => ({ name, ext: '', size: '<DOSSIER>', date, dir: true });
     const F = (name, ext, size, date, marked) => ({ name, ext, size, date, dir: false, marked: !!marked });
     const data = [
-      { label: 'Volet gauche', drive: 'D:', path: 'D:\\Projets\\berth\\*.*', freeLine: '612 Go libres sur 1,8 To',
+      { label: 'Volet gauche', path: 'D:\\Projets\\berth', freeLine: '612,0 Go libres sur 1,8 To',
         tabs: ['berth', 'Téléchargements', 'Documents'],
         summary: '2 fichiers marqués sur 12 · 21,4 Ko · 6 dossiers',
         rows: [ { name: '..', ext: '', size: '<HAUT>', date: '', dir: true },
           D('.github', '20/12/2026 15:33'), D('apps', '20/12/2026 15:33'), D('crates', '20/12/2026 15:33'), D('docs', '19/12/2026 22:10'), D('packages', '18/12/2026 09:41'), D('tools', '17/12/2026 18:02'),
           F('AGENTS', 'md', '24,0 Ko', '20/12/2026 15:33'), F('Cargo', 'lock', '123,0 Ko', '20/12/2026 15:33'), F('Cargo', 'toml', '260 o', '14/12/2026 11:20'),
           F('CHANGELOG', 'md', '10,9 Ko', '20/12/2026 15:33', true), F('README', 'md', '9,9 Ko', '18/12/2026 20:47', true), F('package', 'json', '818 o', '20/12/2026 15:33'), F('pnpm-lock', 'yaml', '148,3 Ko', '20/12/2026 15:33') ] },
-      { label: 'Volet droit', drive: 'E:', path: 'E:\\Archives\\sauvegarde-2026-12.zip\\photos\\*.*', freeLine: 'archive zip, lecture seule',
+      { label: 'Volet droit', path: 'E:\\Archives\\sauvegarde-2026-12.zip\\photos', freeLine: 'archive zip, lecture seule',
         tabs: ['sauvegarde-2026-12.zip', 'Sauvegarde'],
         summary: '0 marqué sur 9 · 412 Mo dans l\u2019archive',
         rows: [ { name: '..', ext: '', size: '<HAUT>', date: '', dir: true },
@@ -189,35 +268,79 @@ class Component extends DCLogic {
           F('IMG_4102', 'jpg', '4,8 Mo', '02/12/2026 13:41'), F('IMG_4103', 'jpg', '5,1 Mo', '02/12/2026 13:42'), F('IMG_4107', 'heic', '2,3 Mo', '02/12/2026 13:58'),
           F('VID_0098', 'mp4', '186,0 Mo', '03/12/2026 17:20'), F('carte-voeux', 'pdf', '1,2 Mo', '15/12/2026 08:30'), F('liste-cadeaux', 'txt', '2 Ko', '16/12/2026 21:12'), F('panorama', 'png', '22,6 Mo', '04/12/2026 12:05') ] }
     ];
-    const ts = this.props.tabStyle ?? 'classique';
-    const tabLook = (ti, active) => {
-      const on = ti === 0;
-      if (ts === 'pilule') return { h: '28px', radius: '8px', weight: on ? '500' : '400',
-        bg: on ? '#35312d' : 'transparent', color: on ? '#f3eee6' : '#a09a93',
-        line: on && active ? 'inset 0 0 0 1px #f27a6399' : 'none' };
-      if (ts === 'classique') return { h: '30px', radius: '8px 8px 0 0', weight: '400',
-        bg: on ? '#221f1b' : 'transparent', color: on ? '#f3eee6' : '#a09a93',
-        line: on && active ? 'inset 0 2px 0 #f27a63' : 'none' };
-      return { h: '36px', radius: '0', weight: on ? '500' : '400',
-        bg: 'transparent', color: on ? '#f3eee6' : '#a09a93',
-        line: on ? (active ? 'inset 0 -2px 0 #f27a63' : 'inset 0 -2px 0 #a09a93') : 'none' };
-    };
-    const bar = ts === 'pilule' ? { barAlign: 'center', barGap: '4px', barPad: '6px 8px', barLine: 'inset 0 -1px 0 #f3eee617' }
-      : ts === 'classique' ? { barAlign: 'flex-end', barGap: '2px', barPad: '6px 8px 0', barLine: 'none' }
-      : { barAlign: 'center', barGap: '4px', barPad: '0 8px', barLine: 'inset 0 -1px 0 #f3eee617' };
-    const panes = data.map((p, pi) => {
+    const split = this.state.split;
+    const pop = this.popNow();
+    const drives = this.drivesData();
+    const favs = this.favsData();
+    const panes = data.map((d, pi) => {
       const active = this.state.active === pi;
-      return { ...p, ...bar,
-        ring: active ? '0 0 0 1px #f27a63' : '0 0 0 1px #f3eee617',
+      const go = this.state.go[pi];
+      let p = d;
+      if (go) {
+        const isRoot = /^[A-Z]:\\?$/.test(go); const drv = drives.find((x) => x.l === go.slice(0, 2));
+        p = { ...d, path: go.replace(/\\$/, ''), freeLine: drv ? drv.free + ' libres sur ' + drv.total : '', tabs: [isRoot ? go.slice(0, 2) : go.split('\\').pop()].concat(d.tabs.slice(1)),
+          summary: isRoot ? '3 dossiers · 0 fichier' : '2 dossiers · 1 fichier, 1,2 Ko',
+          rows: (isRoot ? [] : [{ name: '..', ext: '', size: '<HAUT>', date: '', dir: true }]).concat([D('2025', '31/12/2025 18:00'), D('2026', '20/12/2026 18:00'), isRoot ? D('Partage', '15/12/2026 10:02') : F('lisez-moi', 'txt', '1,2 Ko', '04/12/2026 09:15')]) };
+      }
+      const segs = p.path.split('\\');
+      const drive = segs[0];
+      const kind = pop && pop.pi === pi ? pop.kind : null;
+      const tabIdx = this.state.tab[pi];
+      const isHere = (x) => x === p.path;
+      const has = (list) => list.some((x) => isHere(x.path) || (x.items && has(x.items)));
+      const inFavs = has(favs);
+      const st = this.state.st; const peek = this.state.peek;
+      // A row of the favourites menu: level L, position j in its menu (level 0 counts « Ajouter / Retirer » as 0).
+      const favRow = (x, acc, L, j) => {
+        const open = !!x.items && st[L] === j && (L < st.length - 1 || peek);
+        return { ...acc, name: x.name, group: !x.path, fav: !!x.path, more: !!x.items, haspopup: x.items ? 'menu' : 'false', expanded: open ? 'true' : 'false',
+          right: x.path && !x.items ? x.path.slice(0, 2) : '', tip: x.path || x.name + ' : ' + x.items.length + ' favoris', current: isHere(x.path),
+          bg: L < st.length && st[L] === j ? '#35312d' : 'transparent',
+          pick: () => { if (x.path) this.goPane(pi, x.path); else this.setState({ st: st.slice(0, L).concat([j]), peek: !(open && L === st.length - 1) }); },
+          hover: () => this.setState({ st: st.slice(0, L).concat([j]), peek: !!x.items }) };
+      };
+      const favAcc = this.accel(favs.map((f) => f.name), ['a', 'r', 'm']);
+      const subs = []; let node = favs[st[0] - 1]; let top = 0;
+      for (let L = 1; L <= st.length - 1 + (peek ? 1 : 0) && node && node.items; L++) {
+        const pj = L === 1 ? st[0] - 1 : st[L - 1];
+        top = L === 1 ? 141 + pj * 30 - 4 : top + pj * 30;
+        const acc = this.accel(node.items.map((x) => x.name), []);
+        subs.push({ name: node.name, left: (392 + (L - 1) * 212) + 'px', top: top + 'px', z: 3 + L, rows: node.items.map((x, j) => favRow(x, acc[j], L, j)) });
+        node = L < st.length ? node.items[st[L]] : null;
+      }
+      return { label: d.label, summary: p.summary,
+        ring: split && active ? '0 0 0 1px #f27a63' : '0 0 0 1px #f3eee617',
         activate: () => this.setState({ active: pi }),
-        tabs: p.tabs.map((name, ti) => ({ name, ...tabLook(ti, active) })),
+        tabs: p.tabs.map((name, ti) => { const on = ti === tabIdx; return { name, title: name, pad: '0 2px 0 12px', closable: true, xVis: on ? 'visible' : 'hidden',
+          bg: on ? '#35312d' : 'transparent', color: on ? '#f3eee6' : '#a09a93', weight: on ? '500' : '400',
+          pick: () => { const t = this.state.tab.slice(); t[pi] = ti; this.setState({ tab: t, active: pi }); }, close: () => {}, closeX: () => {} }; }),
+        newTab: () => {},
+        goBack: () => {}, goFwd: () => {}, goUp: () => {}, backBg: '#2c2924', backColor: '#f3eee6', fwdBg: 'transparent', fwdColor: '#6f6962',
+        toggleFav: () => this.openPop(pi, 'favoris'), favExpanded: kind === 'favoris' ? 'true' : 'false',
+        starBg: kind === 'favoris' ? '#35312d' : 'transparent', starColor: kind === 'favoris' || inFavs ? '#f3eee6' : '#a09a93', starFill: inFavs ? 'currentColor' : 'none',
+        editing: false, notEditing: true, addrRef: () => {}, addrValue: '', onAddrInput: () => {}, startEdit: () => {},
+        mask: '*.*', path: p.path, curName: segs[segs.length - 1],
+        crumbs: segs.map((name, n) => ({ name, chip: n === 0, haspopup: n === 0 ? 'menu' : 'false',
+          tip: n === 0 ? 'Lecteurs' : 'Aller à ' + segs.slice(0, n + 1).join('\\'),
+          go: n === 0 ? () => this.openPop(pi, 'lecteurs') : () => this.goPane(pi, segs.slice(0, n + 1).join('\\')),
+          ring: n === 0 && kind === 'lecteurs' ? '0 0 0 1px #f3eee62b' : 'none',
+          color: n === 0 || n === segs.length - 1 ? '#f3eee6' : '#a09a93', weight: n === 0 || n === segs.length - 1 ? '500' : '400', bg: n === 0 ? '#35312d' : 'transparent', pad: n === 0 ? '0 4px 0 6px' : '0 1px', gap: n === 0 ? '2px' : '0' })),
+        freeLine: split ? p.freeLine.split(' sur ')[0] : p.freeLine,
+        viewDetails: () => {}, viewIcons: () => {}, detailsPressed: 'true', iconsPressed: 'false', detailsBg: '#35312d', detailsColor: '#f3eee6', iconsBg: 'transparent', iconsColor: '#a09a93',
+        showDrives: kind === 'lecteurs', showFav: kind === 'favoris', drivesLeft: '130px',
+        driveRows: drives.map((x) => { const cur = x.l === drive; return { key: x.l[0], label: x.name, letter: '(' + x.l + ')', full: x.name + ' (' + x.l + ')', freeLine: x.free + ' libres sur ' + x.total, used: x.used + '%',
+          disk: x.kind === 'disk', usb: x.kind === 'usb', net: x.kind === 'net', current: cur, ariaCur: cur ? 'true' : 'false', weight: cur ? 500 : 400, bg: cur ? '#35312d' : 'transparent', pick: () => this.goPane(pi, x.l + '\\') }; }),
+        inFavs, notInFavs: !inFavs, toggleBg: 'transparent', editBg: 'transparent',
+        toggleFavHere: () => { const here = p.path; this.setState(inFavs ? { pop: false, removed: this.state.removed.concat([here]) } : { pop: false, removed: this.state.removed.filter((x) => x !== here), extra: this.state.extra.concat([{ name: segs[segs.length - 1], path: here }]) }); },
+        editFavs: () => this.setState({ pop: false }),
+        favRows: favs.map((x, n) => favRow(x, favAcc[n], 0, n + 1)), subs,
         rows: p.rows.map((r, ri) => {
           const cur = this.state.cur[pi] === ri;
           return { ...r, file: !r.dir, sel: cur ? 'true' : 'false',
             bg: cur ? (active ? 'color-mix(in oklab, #f27a63 16%, transparent)' : '#2c2924') : 'transparent',
             ring: cur && active ? 'inset 0 0 0 1px #f27a6399' : 'none',
             color: r.marked ? '#f27a63' : '#f3eee6', weight: r.marked ? '600' : '400',
-            pick: () => { const c = this.state.cur.slice(); c[pi] = ri; this.setState({ cur: c, active: pi }); } };
+            pick: () => { const c = this.state.cur.slice(); c[pi] = ri; this.setState({ cur: c, active: pi, pop: false }); } };
         }) };
     });
     const tr = this.props.transferStyle ?? 'fenêtre puis barre de titre';
@@ -225,29 +348,12 @@ class Component extends DCLogic {
     return {
       showChip: tr === 'discret' || (auto && this.state.min), showFloat: tr === 'fenêtre flottante' || (auto && !this.state.min), showStrip: tr === 'barre',
       minimize: () => this.setState({ min: true }), restore: () => this.setState({ min: false }),
-      panes: this.state.split ? panes : [panes[this.state.active]],
-      splitPressed: this.state.split ? 'true' : 'false',
-      splitBg: this.state.split ? '#35312d' : '#2c2924',
-      splitColor: this.state.split ? '#f3eee6' : '#a09a93',
-      splitLine: this.state.split ? '0 0 0 1px #f27a6399' : 'none',
-      toggleSplit: () => this.setState({ split: !this.state.split }),
-      favs: (() => {
-        const tree = [ { name: 'Bureau', path: 'C:\\Utilisateurs\\moi\\Bureau' }, { name: 'Téléchargements', path: 'C:\\Utilisateurs\\moi\\Téléchargements' },
-          { name: 'Documents', path: 'C:\\Utilisateurs\\moi\\Documents', kids: [ { name: 'Factures', path: 'C:\\Utilisateurs\\moi\\Documents\\Factures' } ] },
-          { name: 'Projets', path: 'D:\\Projets', kids: [ { name: 'berth', path: 'D:\\Projets\\berth', kids: [ { name: 'crates', path: 'D:\\Projets\\berth\\crates' }, { name: 'docs', path: 'D:\\Projets\\berth\\docs' } ] }, { name: 'ledge', path: 'D:\\Projets\\ledge' } ] },
-          { name: 'Photos et films', group: true, kids: [ { name: 'sauvegarde-2026-12.zip', path: 'E:\\Archives\\sauvegarde-2026-12.zip' }, { name: 'Films', path: '\\\\NAS\\partage\\Films' } ] } ];
-        const open = this.state.favOpen; const out = [];
-        const walk = (list, depth, key) => list.forEach((n) => {
-          const id = key + '/' + n.name; const has = !!n.kids; const o = has && !!open[id];
-          out.push({ name: n.name, title: n.group ? 'Sous-menu de favoris' : n.path, pad: (4 + depth * 16) + 'px', chev: has ? 'visible' : 'hidden', rot: o ? '90deg' : '0deg',
-            isGroup: !!n.group, isFolder: !n.group, color: n.group ? '#f3eee6' : '#f3eee6', weight: n.group ? '500' : '400',
-            toggle: () => { if (has) this.setState({ favOpen: Object.assign({}, open, { [id]: !o }) }); } });
-          if (o) walk(n.kids, depth + 1, id);
-        });
-        walk(tree, 0, '');
-        return out;
-      })(),
-      drives: [ { name: 'C: Système', free: '188 Go libres', used: '81%' }, { name: 'D: Données', free: '612 Go libres', used: '66%' }, { name: 'E: Sauvegarde', free: '1,1 To libres', used: '45%' }, { name: '\\\\NAS\\partage', free: '2,4 To libres', used: '40%' } ],
+      panes: split ? panes : [panes[this.state.active]],
+      splitPressed: split ? 'true' : 'false',
+      splitBg: split ? '#35312d' : '#2c2924',
+      splitColor: split ? '#f3eee6' : '#a09a93',
+      splitLine: 'none',
+      toggleSplit: () => this.setState({ split: !split, active: split ? 0 : this.state.active }),
       keys: [ { key: 'F3', label: 'Voir' }, { key: 'F4', label: 'Modifier' }, { key: 'F5', label: 'Copier' }, { key: 'F6', label: 'Déplacer' }, { key: 'F7', label: 'Nouveau dossier' }, { key: 'F8', label: 'Supprimer' }, { key: 'Alt F4', label: 'Quitter' } ]
     };
   }

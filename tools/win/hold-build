@@ -1,0 +1,115 @@
+#!/bin/bash
+# Copyright (c) 2026 kl-ledge. MIT License: see https://github.com/kl-ledge/berth/blob/main/LICENSE.
+# From Berth tools/win/berth-win at fde6d58, adapted for Hold.
+#
+# hold-build sync | cargo|pnpm|tauri <args…> | run [args…] | stop
+# Rust runs only on Windows: mirror the tree there, then run the command.
+# The copy is one-way (WSL -> Windows) except Cargo.lock, which Windows cargo
+# generates and which is copied back after cargo and tauri commands.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# A worktree may keep its overrides in an untracked .hold-build.env at its root.
+# shellcheck source=/dev/null
+[ -f "$ROOT/.hold-build.env" ] && . "$ROOT/.hold-build.env"
+# Overrides let a second worktree build beside the first without overwriting it:
+# HOLD_BUILD_DEST is the Windows tree (as a /mnt/c path), HOLD_BUILD_TARGET the cargo
+# target directory (as a Windows path).
+# Without them the defaults come from the Windows user's own environment:
+# %USERPROFILE%\Workspace\hold and %TEMP%\hold-target.
+PS=/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe
+
+# Read one Windows environment variable through cmd.exe. cmd.exe warns and falls
+# back when started from a WSL path, so it starts from /mnt/c.
+win_env() {
+  local value
+  value="$(cd /mnt/c && /mnt/c/Windows/System32/cmd.exe /d /c "echo %$1%" 2>/dev/null | tr -d '\r')" || value=""
+  if [ -z "$value" ] || [ "$value" = "%$1%" ]; then
+    echo "hold-build: cannot read %$1% from Windows; set HOLD_BUILD_DEST and HOLD_BUILD_TARGET in .hold-build.env" >&2
+    exit 1
+  fi
+  printf '%s' "$value"
+}
+
+if [ -n "${HOLD_BUILD_DEST:-}" ]; then
+  DEST="$HOLD_BUILD_DEST"
+else
+  profile="$(win_env USERPROFILE)"
+  DEST="$(wslpath -u "$profile")/Workspace/hold"
+fi
+if [ -n "${HOLD_BUILD_TARGET:-}" ]; then
+  TARGET="$HOLD_BUILD_TARGET"
+else
+  temp="$(win_env TEMP)"
+  TARGET="$temp\\hold-target"
+fi
+WIN_DEST="$(wslpath -w "$DEST")"
+
+sync_tree() {
+  # cargo, tauri, and pnpm call this under `if` or `&&`, which turns errexit
+  # off for the whole function. A failing mkdir must not continue into rsync.
+  mkdir -p "$DEST" || return
+  rsync -a --delete --exclude target --exclude node_modules --exclude .git --exclude dist --exclude vendor \
+    "$ROOT"/ "$DEST"/
+}
+
+# Quote one argument for PowerShell (single quotes, doubled inside).
+ps_quote() { printf "'%s'" "${1//\'/\'\'}"; }
+
+# The PowerShell that stops the hold.exe processes living under TARGET. The prefix
+# always ends in exactly one backslash, and is quoted as a whole: a backslash before a
+# closing single quote is literal in PowerShell, but a quote inside the path is not.
+stop_command() {
+  local prefix
+  prefix="$(ps_quote "${TARGET%"${TARGET##*[!\\]}"}\\")"
+  printf '%s' "Get-Process hold -ErrorAction SilentlyContinue | Where-Object { \$_.Path -and \$_.Path.StartsWith($prefix, 'OrdinalIgnoreCase') } | ForEach-Object { Stop-Process -Id \$_.Id -Force; 'stopped ' + \$_.Id + ' ' + \$_.Path }"
+}
+
+ps_run() {
+  local cmd="$1" rc
+  # PowerShell cannot start in a WSL path: start it from a Windows drive.
+  cd /mnt/c || exit 1
+  # The exit code goes through a marker line: piping through tr would hide it.
+  # The `if` keeps errexit from leaving before PIPESTATUS is read.
+  if "$PS" -NoProfile -Command "Set-Location '$WIN_DEST'; \$env:CARGO_TARGET_DIR=$(ps_quote "$TARGET"); $cmd; exit \$LASTEXITCODE" | tr -d '\r'; then :; fi
+  rc=${PIPESTATUS[0]}
+  return "$rc"
+}
+
+# Copy Cargo.lock back, keep the command's exit code.
+with_lock() {
+  local rc=$1
+  [ -f "$DEST/Cargo.lock" ] && cp -f "$DEST/Cargo.lock" "$ROOT/Cargo.lock"
+  return "$rc"
+}
+
+join_args() {
+  local out="" a
+  for a in "$@"; do out+=" $(ps_quote "$a")"; done
+  printf '%s' "$out"
+}
+
+sub="${1:-}"
+[ $# -gt 0 ] && shift
+case "$sub" in
+  sync) sync_tree ;;
+  cargo) if sync_tree && ps_run "cargo$(join_args "$@")"; then rc=0; else rc=$?; fi; with_lock "$rc" ;;
+  pnpm) sync_tree && ps_run "pnpm$(join_args "$@")" ;;
+  tauri) if sync_tree && ps_run "Set-Location apps\\hold; pnpm exec tauri$(join_args "$@")"; then rc=0; else rc=$?; fi; with_lock "$rc" ;;
+  run)
+    sync_tree
+    exe="$TARGET\\debug\\hold.exe"
+    # WSL hands no variable to Windows without WSLENV: forward the trace switch
+    # (HOLD_TRACE=1 logs startup and listing times).
+    bench=""
+    [ "${HOLD_TRACE:-}" = 1 ] && bench="\$env:HOLD_TRACE='1'; "
+    if [ $# -gt 0 ]; then
+      ps_run "${bench}Start-Process -FilePath '$exe' -ArgumentList @($(join_args "$@" | sed "s/ '/,'/g;s/^,//"))"
+    else
+      ps_run "${bench}Start-Process -FilePath '$exe'"
+    fi ;;
+  stop)
+    # Only the build under TARGET: the installed Hold is also a hold.exe, and keeps running.
+    ps_run "$(stop_command)" ;;
+  *) echo "usage: hold-build sync | cargo|pnpm|tauri <args…> | run [args…] | stop" >&2; exit 2 ;;
+esac

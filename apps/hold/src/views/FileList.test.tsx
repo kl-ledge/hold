@@ -1,0 +1,177 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import fixture from "../../../../crates/hold-core/tests/fixtures/snapshot.json";
+import { RowCache } from "../lib/rowCache";
+import type { Row, TabView } from "../lib/snapshot";
+
+const invoke = vi.fn();
+vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
+
+const { FileList, ROW_HEIGHT } = await import("./FileList");
+
+const base = fixture.panes[0]!.tab as TabView;
+const row = (n: number): Row => [`fichier-${n}`, "dat", "0 o", "21/12/2026 10:12", "file", null, 0];
+
+beforeEach(() => {
+  invoke.mockReset();
+  invoke.mockResolvedValue(undefined);
+});
+afterEach(cleanup);
+
+/** A cache that answers every page at once, generated. */
+function instant() {
+  return new RowCache(
+    async (_tab, generation, start, count) => ({ generation, start, rows: Array.from({ length: count }, (_, n) => row(start + n)) }),
+    () => {},
+  );
+}
+
+test("100 000 rows put fewer than 100 rows in the DOM", async () => {
+  const tab: TabView = { ...base, rowCount: 100_000, cursor: 0, generation: 9 };
+  const cache = instant();
+  cache.setList(`${tab.id}:${tab.path}`, tab.id, tab.generation, tab.rowCount);
+  const { container } = render(<FileList tab={tab} cache={cache} onLayout={() => {}} steer={{ current: 0 }} />);
+  await act(async () => {});
+  const options = container.querySelectorAll('[role="option"]');
+  expect(options.length).toBeGreaterThan(0);
+  expect(options.length).toBeLessThan(100);
+  // the list is as tall as all its rows, so the scroll bar is right
+  const body = container.querySelector(".hold-list-body") as HTMLElement;
+  expect(body.style.height).toBe(`${100_000 * ROW_HEIGHT}px`);
+});
+
+test("a row not received yet is drawn empty, at its height and place", () => {
+  const tab: TabView = { ...base, rowCount: 3, cursor: 0, generation: 9 };
+  const cache = new RowCache(
+    () => new Promise(() => {}),
+    () => {},
+  );
+  cache.setList(`${tab.id}:${tab.path}`, tab.id, tab.generation, tab.rowCount);
+  const { container } = render(<FileList tab={tab} cache={cache} onLayout={() => {}} steer={{ current: 0 }} />);
+  const options = [...container.querySelectorAll<HTMLElement>('[role="option"]')];
+  expect(options).toHaveLength(3);
+  expect(options[2]!.style.top).toBe(`${2 * ROW_HEIGHT}px`);
+  expect(options[2]!.textContent).toBe("");
+});
+
+test("a click puts the cursor on the row drawn, with the generation it was drawn at", async () => {
+  const tab: TabView = { ...base, rowCount: 4, cursor: 0, generation: 9 };
+  const cache = instant();
+  cache.setList(`${tab.id}:${tab.path}`, tab.id, tab.generation, tab.rowCount);
+  cache.ensure(0, 3);
+  await act(async () => {});
+  const { container } = render(<FileList tab={tab} cache={cache} onLayout={() => {}} steer={{ current: 0 }} />);
+  const third = container.querySelectorAll('[role="option"]')[2]!;
+  expect(third.textContent).toContain("fichier-2");
+  fireEvent.mouseDown(third, { button: 0 });
+  expect(invoke).toHaveBeenCalledWith("cursor_to", { tab: tab.id, generation: 9, row: 2 });
+  fireEvent.doubleClick(third);
+  expect(invoke).toHaveBeenCalledWith("open_row", { tab: tab.id, generation: 9, row: 2 });
+});
+
+test("the cursor's row is marked selected", async () => {
+  const tab: TabView = { ...base, rowCount: 4, cursor: 1, generation: 9 };
+  const cache = instant();
+  cache.setList(`${tab.id}:${tab.path}`, tab.id, tab.generation, tab.rowCount);
+  const { container } = render(<FileList tab={tab} cache={cache} onLayout={() => {}} steer={{ current: 0 }} />);
+  const selected = [...container.querySelectorAll('[role="option"]')].map((o) => o.getAttribute("aria-selected"));
+  expect(selected).toEqual(["false", "true", "false", "false"]);
+});
+
+test("an empty folder says so under ..", () => {
+  const tab: TabView = { ...base, rowCount: 1, cursor: 0, generation: 9, empty: true };
+  const cache = instant();
+  cache.setList(`${tab.id}:${tab.path}`, tab.id, tab.generation, tab.rowCount);
+  const { getByText } = render(<FileList tab={tab} cache={cache} onLayout={() => {}} steer={{ current: 0 }} />);
+  expect(getByText("Ce dossier est vide.")).toBeTruthy();
+});
+
+/** The list box is `height` px tall, as laid out in a window. */
+function tall(height: number) {
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(height);
+}
+
+test("a key or a click brings the cursor into view; a batch moving it does not fight the wheel", () => {
+  tall(10 * ROW_HEIGHT);
+  const steer = { current: 0 };
+  const cache = instant();
+  const at = (cursor: number, generation: number): TabView => ({ ...base, rowCount: 1000, cursor, generation });
+  const draw = (tab: TabView) => {
+    cache.setList(`${tab.id}:${tab.path}`, tab.id, tab.generation, tab.rowCount);
+    return <FileList tab={tab} cache={cache} onLayout={() => {}} steer={steer} />;
+  };
+  const { container, rerender } = render(draw(at(0, 9)));
+  const list = container.querySelector(".hold-list") as HTMLElement;
+  expect(list.scrollTop).toBe(0);
+  // ↓ pressed 40 times: the view follows
+  steer.current++;
+  rerender(draw(at(40, 9)));
+  expect(list.scrollTop).toBe(4 + 41 * ROW_HEIGHT + 4 - 10 * ROW_HEIGHT);
+  // the wheel takes the view elsewhere
+  list.scrollTop = 5000;
+  fireEvent.scroll(list);
+  // a batch sorted entries in before the cursor: its row number changes, the view stays
+  rerender(draw(at(45, 10)));
+  expect(list.scrollTop).toBe(5000);
+  // a key again: the view goes back up to the cursor, its row at the top
+  steer.current++;
+  rerender(draw(at(46, 10)));
+  expect(list.scrollTop).toBe(46 * ROW_HEIGHT);
+  vi.restoreAllMocks();
+});
+
+test("a batch keeps a cursor in view while the wheel has not moved the list", () => {
+  tall(10 * ROW_HEIGHT);
+  const steer = { current: 0 };
+  const cache = instant();
+  const at = (cursor: number, generation: number): TabView => ({ ...base, rowCount: 1000, cursor, generation });
+  const draw = (tab: TabView) => <FileList tab={tab} cache={cache} onLayout={() => {}} steer={steer} />;
+  const { container, rerender } = render(draw(at(0, 9)));
+  const list = container.querySelector(".hold-list") as HTMLElement;
+  // Backspace: the folder left comes in a late batch, the view goes to it
+  rerender(draw(at(300, 10)));
+  expect(list.scrollTop).toBe(4 + 301 * ROW_HEIGHT + 4 - 10 * ROW_HEIGHT);
+  vi.restoreAllMocks();
+});
+
+test("another folder starts at the top", () => {
+  tall(10 * ROW_HEIGHT);
+  const steer = { current: 0 };
+  const cache = instant();
+  const { container, rerender } = render(<FileList tab={{ ...base, rowCount: 1000, cursor: 0 }} cache={cache} onLayout={() => {}} steer={steer} />);
+  const list = container.querySelector(".hold-list") as HTMLElement;
+  list.scrollTop = 5000;
+  fireEvent.scroll(list);
+  rerender(<FileList tab={{ ...base, path: "D:\\Autre", rowCount: 1000, cursor: 2 }} cache={cache} onLayout={() => {}} steer={steer} />);
+  expect(list.scrollTop).toBe(0);
+  vi.restoreAllMocks();
+});
+
+test("only the rows in view ask for their picture; a file's own waits for the list to stop", async () => {
+  vi.useFakeTimers();
+  // even rows are of a type, odd ones have their own picture
+  const keyed = (n: number): Row => [`f${n}`, "dat", "0 o", "", "file", n % 2 ? `f:${n.toString(16).padStart(16, "0")}:16` : "t:dat:16", 0];
+  const cache = new RowCache(
+    async (_tab, generation, start, count) => ({ generation, start, rows: Array.from({ length: count }, (_, n) => keyed(start + n)) }),
+    () => {},
+  );
+  const tab: TabView = { ...base, rowCount: 1000, cursor: 0, generation: 9 };
+  cache.setList(`${tab.id}:${tab.path}`, tab.id, tab.generation, tab.rowCount);
+  cache.ensure(0, 200);
+  await act(async () => {});
+  const { container } = render(<FileList tab={tab} cache={cache} onLayout={() => {}} steer={{ current: 0 }} />);
+  const pictures = () =>
+    [...container.querySelectorAll<HTMLElement>('[role="option"]')].map((o) => o.querySelector("img")?.getAttribute("src") ?? null);
+  // 600 px of list: rows 0 to 21 are in view, the rows of the next page are drawn without a picture
+  let now = pictures();
+  expect(now.length).toBeGreaterThan(30);
+  expect(now[0]).toBe("http://hold-icon.localhost/t%3Adat%3A16?scale=1");
+  expect(now[1], "a file's own picture waits").toBeNull();
+  expect(now.slice(22).every((p) => p === null)).toBe(true);
+  act(() => vi.advanceTimersByTime(150));
+  now = pictures();
+  expect(now[1]).toBe("http://hold-icon.localhost/f%3A0000000000000001%3A16?scale=1");
+  expect(now.slice(22).every((p) => p === null)).toBe(true);
+  vi.useRealTimers();
+});

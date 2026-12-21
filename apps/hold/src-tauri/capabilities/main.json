@@ -1,0 +1,27 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "Hold's main window: its title bar drags, minimises, maximises and closes it; it listens to Hold's events and calls Hold's commands. Each Hold command gets its allow-… line here.",
+  "windows": ["main"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close",
+    "allow-get-snapshot",
+    "allow-rows",
+    "allow-act",
+    "allow-cursor-to",
+    "allow-open-row",
+    "allow-sort-by",
+    "allow-navigate",
+    "allow-cancel-edit",
+    "allow-tab-select",
+    "allow-tab-close",
+    "allow-tab-lock",
+    "allow-drive-open"
+  ]
+}

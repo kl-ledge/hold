@@ -26,6 +26,8 @@ Une case vide veut dire « pas de touche par défaut » : l’action existe, à 
 | Première entrée | `Début` |  |
 | Dernière entrée | `Fin` |  |
 | Page précédente / suivante | `PgPréc` | `PgSuiv` |
+| Entrée au-dessus / en dessous | `↑` | `↓` |
+| Entrée à gauche / à droite (vue Icônes) | `←` | `→` |
 | Saut rapide par nom | `Ctrl Alt lettre` |  |
 
 ## Onglets
@@ -174,3 +176,25 @@ Une case vide veut dire « pas de touche par défaut » : l’action existe, à 
 - Les lettres tapées seules vont dans la ligne de commande, comme dans Total Commander. Un réglage les envoie au saut rapide par nom à la place.
 
 106 actions au total.
+
+## Changer les touches dans `settings.json`
+
+En attendant l’écran Paramètres (lot 6), les touches se changent à la main dans `%APPDATA%\Hold\settings.json` (`%APPDATA%\Hold-dev` pour une version de développement), Hold fermé. La clé `keymap` est une liste d’entrées `{ "action": …, "keys": [...] }` :
+
+```json
+{
+  "version": 1,
+  "keymap": [
+    { "action": "tabNew", "keys": ["Ctrl+N"] },
+    { "action": "editPath", "keys": [] },
+    { "action": { "tabGo": 1 }, "keys": ["Ctrl+Digit1"] }
+  ]
+}
+```
+
+- Une entrée remplace **toutes** les touches par défaut de son action. `"keys": []` laisse l’action sans touche.
+- Une touche prise par une entrée est retirée de l’action qui l’avait par défaut : avec `Ctrl+R` donné à `tabNew`, Actualiser garde seulement `F2`.
+- L’écriture d’une combinaison : les modificateurs `Ctrl`, `Alt`, `Shift` joints par `+`, puis la touche. La touche est une lettre ou un caractère (`Ctrl+\`), un chiffre par sa place sur le clavier (`Alt+Digit1`), `F1` à `F24`, ou l’un des noms `Enter`, `Backspace`, `Tab`, `Escape`, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight`. L’ordre des modificateurs et la casse ne comptent pas.
+- Les actions du lot 1 : `open`, `parent`, `back`, `forward`, `driveRoot`, `drivesLeft`, `drivesRight`, `editPath`, `refresh`, `first`, `last`, `pageUp`, `pageDown`, `up`, `down`, `left`, `right`, `tabNew`, `tabOpenUnderCursor`, `tabClose`, `tabCloseOthers`, `tabReopen`, `tabNext`, `tabPrev`, `{ "tabGo": 1 }` à `{ "tabGo": 9 }`, `tabLock`, `viewDetails`, `viewIcons`, `sortName`, `sortExt`, `sortDate`, `sortSize`, `sortNone`, `sortReverse`, `toggleHidden`, `quit`.
+- Une action inconnue, une combinaison mal écrite ou une touche déjà prise par une entrée précédente sont ignorées et notées dans le journal (`trace.log` avec `HOLD_TRACE=1`). Hold démarre quand même, et l’entrée reste dans le fichier telle qu’elle est écrite.
+- Aucune touche n’est écrite dans l’interface (info-bulles, menus) : seules la barre des touches de fonction (lot 2), qui montre les touches en vigueur, et Paramètres › Raccourcis (lot 6) en affichent.

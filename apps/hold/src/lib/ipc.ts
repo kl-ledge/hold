@@ -1,0 +1,56 @@
+// Copyright (c) 2026 kl-ledge. MIT License: see https://github.com/kl-ledge/berth/blob/main/LICENSE.
+// From Berth apps/berth/src/lib/ipc.ts at fde6d58, adapted for Hold.
+
+/**
+ * The intents the views send to Rust, one method per command of
+ * `apps/hold/src-tauri/src/commands/`. Each command's arguments keep the names Rust gives them.
+ */
+
+import { invoke } from "@tauri-apps/api/core";
+import type { Action, Refusal, RowsPage, Snapshot, SortKey, TabId } from "./snapshot";
+import { isRowsPage } from "./snapshotGuards";
+
+const REFUSALS: readonly unknown[] = ["stale", "unknownTab"] satisfies Refusal[];
+
+/** Every intent, by name. */
+export const intents = {
+  /** Returns the current snapshot, for the first paint; check it with `isSnapshot`. */
+  getSnapshot: () => invoke<unknown>("get_snapshot") as Promise<Snapshot>,
+  /**
+   * Asks for rows `start` to `start + count` of tab `tab` at `generation`.
+   * @returns The page, or why Rust refused it: `stale` means the view asks again with the next snapshot's generation.
+   */
+  rows: async (tab: TabId, generation: number, start: number, count: number): Promise<RowsPage | Refusal> => {
+    try {
+      const page = await invoke<unknown>("rows", { tab, generation, start, count });
+      if (!isRowsPage(page)) throw new Error("invalid rows page");
+      return page;
+    } catch (error: unknown) {
+      if (REFUSALS.includes(error)) return error as Refusal;
+      throw error;
+    }
+  },
+  /**
+   * An action of the key table, on the active pane; `pageRows` is how many rows the list shows
+   * (PgUp, PgDn), `columns` how many tiles a line of the Icons view holds (↑, ↓ there).
+   */
+  act: (action: Action, pageRows: number, columns: number) => invoke<void>("act", { action, pageRows, columns }),
+  /** A click on row `row` of tab `tab`, drawn at `generation`; Rust drops it if the list changed since. */
+  cursorTo: (tab: TabId, generation: number, row: number) => invoke<void>("cursor_to", { tab, generation, row }),
+  /** A double click on row `row` of tab `tab`, drawn at `generation`; Rust drops it if the list changed since. */
+  openRow: (tab: TabId, generation: number, row: number) => invoke<void>("open_row", { tab, generation, row }),
+  /** A click on a column header. */
+  sortBy: (tab: TabId, column: SortKey) => invoke<void>("sort_by", { tab, column }),
+  /** A path typed in the path line, or a segment clicked. */
+  navigate: (tab: TabId, path: string) => invoke<void>("navigate", { tab, path }),
+  /** Escape in the path line. */
+  cancelEdit: (tab: TabId) => invoke<void>("cancel_edit", { tab }),
+  /** A click on a tab. */
+  tabSelect: (tab: TabId) => invoke<void>("tab_select", { tab }),
+  /** A middle click on a tab, or « Fermer l'onglet ». */
+  tabClose: (tab: TabId) => invoke<void>("tab_close", { tab }),
+  /** « Verrouiller l'onglet » or « Déverrouiller l'onglet ». */
+  tabLock: (tab: TabId) => invoke<void>("tab_lock", { tab }),
+  /** A drive of the sidebar: its root in the active tab. */
+  driveOpen: (root: string) => invoke<void>("drive_open", { root }),
+};

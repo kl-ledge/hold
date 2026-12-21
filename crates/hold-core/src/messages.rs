@@ -1,0 +1,205 @@
+//! The French sentences the state shows: the alert line's texts (the spec's table « Quand
+//! ça ne marche pas »), the summary under the list, word for word.
+
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::format::{NBSP, size_fr};
+use crate::listing::ListError;
+use crate::path;
+
+/// The alert line above the list: a sentence around a path or a name, which the view sets
+/// in Geist Mono. The whole sentence is `before + subject + after`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Alert {
+    /// What comes before the path (`Accès refusé : `).
+    pub before: String,
+    /// The path or name the sentence is about.
+    pub subject: String,
+    /// What comes after it (` ne répond pas.`).
+    pub after: String,
+}
+
+impl Alert {
+    fn new(before: &str, subject: impl Into<String>, after: &str) -> Self {
+        Self {
+            before: before.into(),
+            subject: subject.into(),
+            after: after.into(),
+        }
+    }
+
+    /// The whole sentence.
+    pub fn text(&self) -> String {
+        format!("{}{}{}", self.before, self.subject, self.after)
+    }
+}
+
+/// The alert for a folder that could not be listed; `None` for a listing that was only
+/// abandoned. `os_message` gives Windows' own message for an error code Hold has no
+/// sentence for.
+pub fn list_failed(
+    error: ListError,
+    dir: &Path,
+    os_message: &dyn Fn(u32) -> String,
+) -> Option<Alert> {
+    let shown = dir.to_string_lossy();
+    Some(match error {
+        ListError::AccessDenied => Alert::new("Accès refusé : ", shown, ""),
+        ListError::NotFound => Alert::new("Ce dossier n'existe plus : ", shown, ""),
+        ListError::NoMedia => Alert::new("Le lecteur ", path::drive_label(dir), " est vide."),
+        ListError::NotReady => {
+            Alert::new("Le lecteur ", path::drive_label(dir), " n'est pas prêt.")
+        }
+        ListError::NetworkPath | ListError::ServerSilent => {
+            Alert::new("", path::drive_label(dir), " ne répond pas.")
+        }
+        // (a file's path opens its folder instead: this is only for a file without one)
+        ListError::InvalidName | ListError::NotADirectory => invalid_path(&shown),
+        // The spec has no sentence for other errors: Windows' message, in the form the spec
+        // gives a file that does not open. See the open questions of task 6.
+        ListError::Os(code) => Alert::new(
+            "Impossible d'ouvrir ",
+            shown,
+            &format!(" : {}", os_message(code)),
+        ),
+        ListError::Cancelled => return None,
+    })
+}
+
+/// The alert for a path typed in the path line (Ctrl L) that is not one.
+pub fn invalid_path(typed: &str) -> Alert {
+    Alert::new("Ce chemin n'est pas valide : ", typed, "")
+}
+
+/// Why a file did not open, as the opener tells the state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenFailure {
+    /// Windows says no program is associated with the file's type.
+    NoAssociation,
+    /// Another failure, with Windows' own message.
+    Os(String),
+}
+
+/// The alert for a file that did not open: `Impossible d'ouvrir rapport.pdf : <message>`.
+pub fn open_failed(name: &str, failure: &OpenFailure) -> Alert {
+    match failure {
+        OpenFailure::NoAssociation => {
+            Alert::new("Impossible d'ouvrir ", name, " : aucun programme associé.")
+        }
+        OpenFailure::Os(message) => {
+            Alert::new("Impossible d'ouvrir ", name, &format!(" : {message}"))
+        }
+    }
+}
+
+/// A count as the summary writes it: digits grouped by three with a no-break space
+/// (`41 200`).
+pub fn count_fr(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3 * 2);
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(NBSP);
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// `n` and its noun, singular for 0 and 1 as French writes it (`1 dossier`, `6 dossiers`).
+fn counted(n: u64, singular: &str, plural: &str) -> String {
+    format!("{} {}", count_fr(n), if n <= 1 { singular } else { plural })
+}
+
+/// The summary under a listed folder: `6 dossiers · 8 fichiers, 316,8 Ko`.
+pub fn summary(dirs: u64, files: u64, bytes: u64) -> String {
+    format!(
+        "{} · {}, {}",
+        counted(dirs, "dossier", "dossiers"),
+        counted(files, "fichier", "fichiers"),
+        size_fr(bytes)
+    )
+}
+
+/// The summary while a folder is read: `Lecture… 41 200 éléments`.
+pub fn reading(received: u64) -> String {
+    format!("Lecture… {}", counted(received, "élément", "éléments"))
+}
+
+/// What an empty folder shows in the middle of the list.
+pub const EMPTY_FOLDER: &str = "Ce dossier est vide.";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn no_os(code: u32) -> String {
+        format!("erreur {code}")
+    }
+
+    fn text(e: ListError, dir: &str) -> String {
+        list_failed(e, Path::new(dir), &no_os).unwrap().text()
+    }
+
+    #[test]
+    fn each_row_of_the_spec_table_has_its_sentence() {
+        assert_eq!(
+            text(ListError::AccessDenied, r"D:\System Volume Information"),
+            r"Accès refusé : D:\System Volume Information"
+        );
+        assert_eq!(
+            text(ListError::NotFound, r"D:\Projets\ancien"),
+            r"Ce dossier n'existe plus : D:\Projets\ancien"
+        );
+        assert_eq!(text(ListError::NoMedia, r"E:\"), "Le lecteur E: est vide.");
+        assert_eq!(
+            text(ListError::NotReady, r"E:\photos"),
+            "Le lecteur E: n'est pas prêt."
+        );
+        assert_eq!(
+            text(ListError::ServerSilent, r"\\NAS\partage\x"),
+            r"\\NAS\partage ne répond pas."
+        );
+        assert_eq!(
+            text(ListError::NetworkPath, r"\\NAS\partage"),
+            r"\\NAS\partage ne répond pas."
+        );
+        assert_eq!(
+            invalid_path("Projets").text(),
+            "Ce chemin n'est pas valide : Projets"
+        );
+        assert_eq!(
+            open_failed("rapport.pdf", &OpenFailure::Os("Accès refusé.".into())).text(),
+            "Impossible d'ouvrir rapport.pdf : Accès refusé."
+        );
+        assert_eq!(
+            open_failed("rapport.xyz", &OpenFailure::NoAssociation).text(),
+            "Impossible d'ouvrir rapport.xyz : aucun programme associé."
+        );
+        assert!(list_failed(ListError::Cancelled, Path::new(r"C:\"), &no_os).is_none());
+    }
+
+    #[test]
+    fn the_path_is_apart_for_the_mono_font() {
+        let a = list_failed(ListError::AccessDenied, Path::new(r"D:\x"), &no_os).unwrap();
+        assert_eq!(
+            (a.before.as_str(), a.subject.as_str(), a.after.as_str()),
+            ("Accès refusé : ", r"D:\x", "")
+        );
+    }
+
+    #[test]
+    fn summaries_count_and_group_digits() {
+        assert_eq!(
+            summary(6, 8, 324_403),
+            format!("6 dossiers · 8 fichiers, 316,8{NBSP}Ko")
+        );
+        assert_eq!(summary(1, 0, 0), format!("1 dossier · 0 fichier, 0{NBSP}o"));
+        assert_eq!(reading(41_200), format!("Lecture… 41{NBSP}200 éléments"));
+        assert_eq!(count_fr(1_234_567), format!("1{NBSP}234{NBSP}567"));
+        assert_eq!(count_fr(999), "999");
+    }
+}

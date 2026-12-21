@@ -1,0 +1,63 @@
+import { expect, test } from "vitest";
+import rows from "../../../../crates/hold-core/tests/fixtures/rows.json";
+import fixture from "../../../../crates/hold-core/tests/fixtures/snapshot.json";
+import { isAction, isRowsPage, isSnapshot } from "./snapshotGuards";
+
+test("the snapshot Rust publishes passes the check", () => {
+  expect(isSnapshot(fixture)).toBe(true);
+});
+
+test("a page of rows Rust answers passes the check", () => {
+  expect(isRowsPage(rows)).toBe(true);
+});
+
+test("a snapshot without panes or with a bad active index is refused", () => {
+  expect(isSnapshot({ ...fixture, panes: [] })).toBe(false);
+  expect(isSnapshot({ ...fixture, activePane: 1 })).toBe(false);
+  expect(isSnapshot(null)).toBe(false);
+});
+
+test("a tab's fields are checked", () => {
+  const snap = structuredClone(fixture);
+  snap.panes[0]!.tab.generation = -1;
+  expect(isSnapshot(snap)).toBe(false);
+  const reading = structuredClone(fixture);
+  (reading.panes[0]!.tab as { listing: string }).listing = "loading";
+  expect(isSnapshot(reading)).toBe(false);
+  const failed = structuredClone(fixture);
+  failed.panes[0]!.tab.listing = "failed";
+  expect(isSnapshot(failed)).toBe(true);
+  const noAlert = structuredClone(fixture);
+  (noAlert.panes[0]!.tab as { alert: unknown }).alert = null;
+  expect(isSnapshot(noAlert)).toBe(true);
+});
+
+test("the key table carries known actions only", () => {
+  expect(isAction("sortReverse")).toBe(true);
+  expect(isAction({ tabGo: 9 })).toBe(true);
+  expect(isAction({ tabGo: 0 })).toBe(false);
+  expect(isAction("copy")).toBe(false);
+  const snap = structuredClone(fixture);
+  (snap.keymap[0] as { action: unknown }).action = "copy";
+  expect(isSnapshot(snap)).toBe(false);
+});
+
+test("the key table has Alt 1 to Alt 9", () => {
+  const tabGo = fixture.keymap.filter((b) => typeof b.action === "object").map((b) => b.keys);
+  expect(tabGo).toEqual([
+    "Alt+Digit1",
+    "Alt+Digit2",
+    "Alt+Digit3",
+    "Alt+Digit4",
+    "Alt+Digit5",
+    "Alt+Digit6",
+    "Alt+Digit7",
+    "Alt+Digit8",
+    "Alt+Digit9",
+  ]);
+});
+
+test("a malformed row is refused", () => {
+  expect(isRowsPage({ ...rows, rows: [["a", "", "", "", "link", null, 0]] })).toBe(false);
+  expect(isRowsPage({ ...rows, rows: [["a", "", "", ""]] })).toBe(false);
+});

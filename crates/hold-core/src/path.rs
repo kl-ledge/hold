@@ -1,0 +1,337 @@
+//! Windows paths as text: roots, parents, the breadcrumb, the drive and path line.
+//!
+//! Written on strings with `\` as the separator whatever the platform, so that the rules
+//! run in the Linux tests. Hold's paths are absolute and kept without the `\\?\` prefix
+//! (see [`clean`]); `hold-win` adds it at the system boundary.
+
+use std::path::{Path, PathBuf};
+
+/// One segment of the breadcrumb: what it shows and where a click on it goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Segment {
+    /// The text shown: `D:`, a folder's name, or `\\server\share` for a share's root.
+    pub name: String,
+    /// The folder it opens.
+    pub path: PathBuf,
+}
+
+/// The root of a path and the names under it, as [`parse`] reads them.
+struct Parts {
+    /// `D:` for a drive, `\\server\share` for a share.
+    root: String,
+    /// The names under the root, `.` and `..` resolved.
+    names: Vec<String>,
+}
+
+impl Parts {
+    /// The root as a folder: `D:\` or `\\server\share`.
+    fn root_folder(&self) -> String {
+        if self.root.ends_with(':') {
+            format!("{}\\", self.root)
+        } else {
+            self.root.clone()
+        }
+    }
+
+    /// The path of the root and the first `n` names.
+    fn render(&self, n: usize) -> PathBuf {
+        if n == 0 {
+            return PathBuf::from(self.root_folder());
+        }
+        let mut out = self.root.clone();
+        for name in &self.names[..n] {
+            out.push('\\');
+            out.push_str(name);
+        }
+        PathBuf::from(out)
+    }
+}
+
+/// Reads an absolute drive or UNC path (see [`clean`]).
+fn parse(path: &str) -> Option<Parts> {
+    let s = path.replace('/', "\\");
+    let s = if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        s
+    };
+    let (root, rest) = if let Some(body) = s.strip_prefix(r"\\") {
+        let mut it = body.split('\\').filter(|x| !x.is_empty());
+        let (server, share) = (it.next()?, it.next()?);
+        if server == "?" || server == "." {
+            return None;
+        }
+        (format!(r"\\{server}\{share}"), it.collect::<Vec<_>>())
+    } else {
+        let b = s.as_bytes();
+        if b.len() < 2 || !b[0].is_ascii_alphabetic() || b[1] != b':' {
+            return None;
+        }
+        let rest = &s[2..];
+        // `C:relatif` is relative to the drive's current folder: refused
+        if !rest.is_empty() && !rest.starts_with('\\') {
+            return None;
+        }
+        (
+            s[..2].to_ascii_uppercase(),
+            rest.split('\\').filter(|x| !x.is_empty()).collect(),
+        )
+    };
+    let mut names: Vec<String> = Vec::new();
+    for name in rest {
+        match name {
+            "." => {}
+            ".." => {
+                names.pop();
+            }
+            name => names.push(name.to_string()),
+        }
+    }
+    Some(Parts { root, names })
+}
+
+fn parts(path: &Path) -> Option<Parts> {
+    parse(path.to_str()?)
+}
+
+/// Tidies an absolute path typed, passed in or listed: `/` becomes `\`, doubled
+/// separators collapse, `.` and `..` resolve lexically, the drive letter is upper case,
+/// the `\\?\` and `\\?\UNC\` prefixes are dropped, and there is no trailing separator
+/// except on a drive's root. `None` for anything that is not an absolute drive or UNC path.
+pub fn clean(path: &str) -> Option<PathBuf> {
+    let p = parse(path)?;
+    Some(p.render(p.names.len()))
+}
+
+/// The root of `path`'s volume: `D:\` or `\\server\share`.
+pub fn root(path: &Path) -> Option<PathBuf> {
+    parts(path).map(|p| p.render(0))
+}
+
+/// The folder above `path`; `None` at a drive's root and a share's root.
+pub fn parent(path: &Path) -> Option<PathBuf> {
+    let p = parts(path)?;
+    let n = p.names.len().checked_sub(1)?;
+    Some(p.render(n))
+}
+
+/// The last name of `path`; `None` for a root.
+pub fn file_name(path: &Path) -> Option<&str> {
+    if !has_parent_row(path) {
+        return None;
+    }
+    path.to_str()?
+        .trim_end_matches(['\\', '/'])
+        .rsplit(['\\', '/'])
+        .next()
+}
+
+/// `path` with `name` added under it.
+pub fn join(path: &Path, name: &str) -> PathBuf {
+    let base = path.to_string_lossy();
+    PathBuf::from(format!("{}\\{name}", base.trim_end_matches('\\')))
+}
+
+/// Whether the list shows `..` in `path`: everywhere but at a drive's root and a share's
+/// root (`\\server\share`).
+pub fn has_parent_row(path: &Path) -> bool {
+    parts(path).is_some_and(|p| !p.names.is_empty())
+}
+
+/// The breadcrumb of `path`: `D: › Projets › berth`.
+pub fn breadcrumb(path: &Path) -> Vec<Segment> {
+    let Some(p) = parts(path) else {
+        return Vec::new();
+    };
+    let mut out = vec![Segment {
+        name: p.root.clone(),
+        path: p.render(0),
+    }];
+    out.extend(p.names.iter().enumerate().map(|(i, name)| Segment {
+        name: name.clone(),
+        path: p.render(i + 1),
+    }));
+    out
+}
+
+/// The drive's chip in the drive and path line: `D:`, or `\\server\share`.
+pub fn drive_label(path: &Path) -> String {
+    parts(path).map_or_else(|| path.to_string_lossy().into_owned(), |p| p.root)
+}
+
+/// The path in the drive and path line: `D:\Projets\berth\*.*`.
+pub fn star_path(path: &Path) -> String {
+    let shown = parts(path).map_or_else(|| path.to_path_buf(), |p| p.render(p.names.len()));
+    format!("{}\\*.*", shown.to_string_lossy().trim_end_matches('\\'))
+}
+
+/// A tab's title: the folder's name, or the drive (`D:`) for a drive's root.
+pub fn title(path: &Path) -> String {
+    match parts(path) {
+        Some(Parts { names, .. }) if !names.is_empty() => names[names.len() - 1].clone(),
+        Some(p) => p.root,
+        None => path.to_string_lossy().into_owned(),
+    }
+}
+
+/// Whether two paths name the same folder, without case, as Windows compares them.
+pub fn same(a: &Path, b: &Path) -> bool {
+    let key = |p: &Path| parts(p).map(|p| p.render(p.names.len()).to_string_lossy().to_lowercase());
+    match (key(a), key(b)) {
+        (Some(a), Some(b)) => a == b,
+        _ => a == b,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p(s: &str) -> PathBuf {
+        PathBuf::from(s)
+    }
+
+    fn c(s: &str) -> Option<String> {
+        clean(s).map(|p| p.to_string_lossy().into_owned())
+    }
+
+    #[test]
+    fn clean_paths() {
+        assert_eq!(c("C:/Users/x/./y/../z/").as_deref(), Some(r"C:\Users\x\z"));
+        assert_eq!(c(r"c:\\a\\b").as_deref(), Some(r"C:\a\b"));
+        assert_eq!(c("d:").as_deref(), Some(r"D:\"));
+        assert_eq!(c("D:/").as_deref(), Some(r"D:\"));
+        assert_eq!(c(r"C:\..\..").as_deref(), Some(r"C:\"));
+        assert_eq!(c(r"\\server\share").as_deref(), Some(r"\\server\share"));
+        assert_eq!(c(r"\\server\share\").as_deref(), Some(r"\\server\share"));
+        assert_eq!(
+            c("//server/share/a/b/").as_deref(),
+            Some(r"\\server\share\a\b")
+        );
+        assert_eq!(c(r"\\server\share\..").as_deref(), Some(r"\\server\share"));
+        // a share named like a part of the server
+        assert_eq!(
+            c(r"\\wsl.localhost\wsl\home").as_deref(),
+            Some(r"\\wsl.localhost\wsl\home")
+        );
+        assert_eq!(
+            c("C:/Fotoğraflar/Été").as_deref(),
+            Some(r"C:\Fotoğraflar\Été")
+        );
+    }
+
+    #[test]
+    fn verbatim_paths_are_read_as_plain_ones() {
+        assert_eq!(
+            c(r"\\?\D:\Projets\berth").as_deref(),
+            Some(r"D:\Projets\berth")
+        );
+        assert_eq!(c(r"\\?\d:\").as_deref(), Some(r"D:\"));
+        assert_eq!(
+            c(r"\\?\UNC\nas\partage\x").as_deref(),
+            Some(r"\\nas\partage\x")
+        );
+    }
+
+    #[test]
+    fn relative_and_odd_paths_are_refused() {
+        for s in [
+            "",
+            "Projets",
+            r"Projets\berth",
+            r"..\x",
+            r"\x",
+            "C:relatif",
+            r"\\server",
+            r"\\",
+            "ftp://h/x",
+            "shell:Downloads",
+            "1:\\",
+        ] {
+            assert_eq!(c(s), None, "{s:?}");
+        }
+    }
+
+    #[test]
+    fn parent_row_everywhere_but_at_a_root() {
+        assert!(!has_parent_row(&p(r"D:\")));
+        assert!(!has_parent_row(&p(r"\\nas\partage")));
+        assert!(has_parent_row(&p(r"\\nas\partage\x")));
+        assert!(has_parent_row(&p(r"D:\Projets")));
+        assert!(
+            has_parent_row(&p(r"\\?\D:\Projets")),
+            "a verbatim path is read as D:\\Projets"
+        );
+        assert!(!has_parent_row(&p(r"\\?\D:\")));
+    }
+
+    #[test]
+    fn parents_and_roots() {
+        assert_eq!(parent(&p(r"D:\Projets\berth")), Some(p(r"D:\Projets")));
+        assert_eq!(parent(&p(r"D:\Projets")), Some(p(r"D:\")));
+        assert_eq!(parent(&p(r"D:\")), None);
+        assert_eq!(parent(&p(r"\\nas\partage\x")), Some(p(r"\\nas\partage")));
+        assert_eq!(parent(&p(r"\\nas\partage")), None);
+        assert_eq!(root(&p(r"D:\Projets\berth")), Some(p(r"D:\")));
+        assert_eq!(root(&p(r"\\nas\partage\x\y")), Some(p(r"\\nas\partage")));
+        assert_eq!(root(&p("relatif")), None);
+    }
+
+    #[test]
+    fn names_titles_and_joins() {
+        assert_eq!(file_name(&p(r"D:\Projets\berth")), Some("berth"));
+        assert_eq!(file_name(&p(r"D:\")), None);
+        assert_eq!(file_name(&p(r"\\nas\partage")), None);
+        assert_eq!(title(&p(r"D:\Projets\berth")), "berth");
+        assert_eq!(title(&p(r"D:\")), "D:");
+        assert_eq!(title(&p(r"\\nas\partage")), r"\\nas\partage");
+        assert_eq!(join(&p(r"D:\"), "Projets"), p(r"D:\Projets"));
+        assert_eq!(join(&p(r"D:\Projets"), "berth"), p(r"D:\Projets\berth"));
+        assert_eq!(join(&p(r"\\nas\partage"), "x"), p(r"\\nas\partage\x"));
+    }
+
+    #[test]
+    fn breadcrumb_segments() {
+        let names = |s: &str| {
+            breadcrumb(&p(s))
+                .into_iter()
+                .map(|g| (g.name, g.path.to_string_lossy().into_owned()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names(r"D:\Projets\berth"),
+            vec![
+                ("D:".into(), r"D:\".into()),
+                ("Projets".into(), r"D:\Projets".into()),
+                ("berth".into(), r"D:\Projets\berth".into())
+            ]
+        );
+        assert_eq!(names(r"D:\"), vec![("D:".into(), r"D:\".into())]);
+        assert_eq!(
+            names(r"\\nas\partage\x"),
+            vec![
+                (r"\\nas\partage".into(), r"\\nas\partage".into()),
+                ("x".into(), r"\\nas\partage\x".into())
+            ]
+        );
+    }
+
+    #[test]
+    fn drive_and_path_line() {
+        assert_eq!(drive_label(&p(r"D:\Projets\berth")), "D:");
+        assert_eq!(drive_label(&p(r"\\nas\partage\x")), r"\\nas\partage");
+        assert_eq!(star_path(&p(r"D:\Projets\berth")), r"D:\Projets\berth\*.*");
+        assert_eq!(star_path(&p(r"D:\")), r"D:\*.*");
+        assert_eq!(star_path(&p(r"\\nas\partage")), r"\\nas\partage\*.*");
+    }
+
+    #[test]
+    fn the_same_folder_without_case() {
+        assert!(same(&p(r"D:\Projets"), &p(r"d:\projets\")));
+        assert!(same(&p(r"\\NAS\Partage"), &p(r"\\nas\partage")));
+        assert!(!same(&p(r"D:\Projets"), &p(r"D:\Projets\berth")));
+        assert!(same(&p(r"C:\Été"), &p(r"c:\été")));
+    }
+}

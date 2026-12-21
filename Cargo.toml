@@ -1,0 +1,42 @@
+[workspace]
+resolver = "3"
+members = ["crates/hold-core", "crates/hold-engine", "crates/hold-win", "apps/hold/src-tauri"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+
+[workspace.dependencies]
+hold-core = { path = "crates/hold-core" }
+hold-engine = { path = "crates/hold-engine" }
+hold-win = { path = "crates/hold-win" }
+windows = "0.62"
+# (as rustyfiles: the thumbnails' resizing, their disk cache and the protocol's PNG)
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "qoi"] }
+crossbeam-channel = "0.5"
+proptest = { version = "1", default-features = false, features = ["std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.dev]
+# Keep debug builds snappy: optimize dependencies, keep Hold's code debuggable (as rustyfiles).
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+# The natural sort of 100 000 names stays fast in debug builds too.
+[profile.dev.package.hold-core]
+opt-level = 2
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true

@@ -1,0 +1,48 @@
+# Copyright (c) 2026 kl-ledge. MIT License: see https://github.com/kl-ledge/berth/blob/main/LICENSE.
+# From Berth deny.toml at fde6d58, adapted for Hold.
+#
+# cargo-deny: RustSec advisories, licences and sources of the Rust dependencies.
+# Run by the `deny` job of .github/workflows/ci.yml. Hold is Windows-only, so only
+# the Windows target's dependency graph is checked.
+[graph]
+targets = ["x86_64-pc-windows-msvc"]
+all-features = true
+
+[advisories]
+version = 2
+# Unmaintained crates deep in Tauri's tree are not ours to replace; direct ones are.
+unmaintained = "workspace"
+ignore = []
+
+[licenses]
+version = 2
+confidence-threshold = 0.9
+# The workspace crates are Apache-2.0 and publish = false: not checked here.
+private = { ignore = true }
+allow = [
+  "0BSD",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "BSL-1.0",
+  "CC0-1.0",
+  "CDLA-Permissive-2.0",
+  "ISC",
+  "MIT",
+  "MIT-0",
+  "MPL-2.0",
+  "Unicode-3.0",
+  "Unlicense",
+  "Zlib",
+]
+
+[bans]
+# Tauri pulls several majors of the same crates; duplicates are not a defect here.
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

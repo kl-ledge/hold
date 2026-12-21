@@ -55,13 +55,14 @@ Berth le lance depuis la case « Fichiers » de son dock (spec de Berth `2026-12
 De haut en bas (écran « Fichiers », `Main.dc.html`) :
 
 1. **Barre de titre** : icône et nom « Fichiers », chemin du volet actif, puis à droite l'indicateur de copies (quand il y en a), le bouton Paramètres (engrenage, Ctrl ,) et les boutons de Windows.
-2. **Barre d'outils** : Précédent, Suivant, Parent ; le fil d'Ariane (un clic sur un segment y va, Ctrl L le change en champ) ; la recherche dans tous les lecteurs (Ctrl F) ; Détails ou Icônes ; « Deux volets » (Ctrl F11).
-3. **Barre latérale** (210 px) : Favoris en arborescence dépliable, puis Lecteurs avec une jauge d'espace utilisé.
-4. **Volets** : un, ou deux côte à côte. Chacun a ses onglets, sa ligne lecteur et chemin (`D:\Projets\berth\*.*`, espace libre à droite), ses en-têtes de colonnes, sa liste et son résumé.
-5. **Ligne de commande**, sous les volets et de leur largeur seulement.
-6. **Barre des touches** : F3 Voir, F4 Modifier, F5 Copier, F6 Déplacer, F7 Nouveau dossier, F8 Supprimer, Alt F4 Quitter.
+2. **Pas de barre latérale** (décision du 2026-12-21) : les lecteurs s'ouvrent dans une fenêtre sous la puce du lecteur de la ligne du chemin (Alt F1, Alt F2), les favoris sous un bouton étoile de la même ligne (Ctrl D, lot 2).
+3. **Volets** : un, ou deux côte à côte. Chacun a ses onglets, sa ligne du chemin, ses en-têtes de colonnes, sa liste et son résumé. La ligne du chemin porte la navigation du volet (Précédent, Suivant, Parent), le chemin (`D:\Projets\berth\*.*`) dont chaque segment se clique et que Ctrl L change en champ, l'espace libre, et le sélecteur de vue Détails ou Icônes : chaque volet a sa navigation et sa vue.
+4. **Ligne de commande**, sous les volets et de leur largeur seulement.
+5. **Barre des touches** : F3 Voir, F4 Modifier, F5 Copier, F6 Déplacer, F7 Nouveau dossier, F8 Supprimer, Alt F4 Quitter.
 
-Le volet actif porte un liseré corail ; son onglet actif, un trait corail en haut. Le curseur est une ligne teintée de corail avec un contour ; les fichiers marqués sont écrits en corail, en gras.
+Il n'y a pas de barre d'outils. La recherche dans tous les lecteurs (Ctrl F, lot 5) et le bouton « Deux volets » (Ctrl F11) n'ont pas encore de place : leur place se décide avec leur lot (la barre de titre est le candidat).
+
+À deux volets, le volet actif porte un liseré corail ; les onglets sont des pastilles, l'actif rempli, sans corail. Le curseur est une ligne teintée de corail avec un contour ; les fichiers marqués sont écrits en corail, en gras.
 
 ### Un volet ou deux
 
@@ -91,7 +92,7 @@ Une archive s'ouvre comme un dossier (Entrée ou Ctrl PgSuiv). La ligne du chemi
 
 ### Recherche
 
-Ctrl F place le curseur dans le champ de recherche de la barre d'outils. L'index des noms (repris de rustyfiles : MFT et journal USN sur NTFS, parcours ailleurs) répond pendant la frappe. ↑ ↓ choisissent, Entrée ouvre le dossier du résultat avec le curseur dessus. Alt F7 (lot 5) ouvre la recherche avancée de Total Commander : contenu, taille, date, dans les archives.
+Ctrl F place le curseur dans le champ de recherche. L'index des noms (repris de rustyfiles : MFT et journal USN sur NTFS, parcours ailleurs) répond pendant la frappe. ↑ ↓ choisissent, Entrée ouvre le dossier du résultat avec le curseur dessus. Alt F7 (lot 5) ouvre la recherche avancée de Total Commander : contenu, taille, date, dans les archives.
 
 ### Ligne de commande
 
@@ -99,7 +100,7 @@ Les lettres tapées dans un volet vont dans la ligne de commande, comme dans Tot
 
 ### Favoris
 
-Dans la barre latérale et sous Ctrl D : une arborescence. Un favori est un dossier ; un groupe contient des favoris et d'autres groupes (les sous-menus de Total Commander). On les déplie dans la barre latérale ; un import de `wincmd.ini` les reprend avec leurs sous-menus.
+Sous le bouton étoile et sous Ctrl D : une arborescence. Un favori est un dossier ; un groupe contient des favoris et d'autres groupes (les sous-menus de Total Commander), sur plusieurs niveaux. Un groupe ouvre son sous-menu à droite ; un import de `wincmd.ini` les reprend avec leurs sous-menus.
 
 ### Paramètres
 
@@ -142,7 +143,7 @@ vendor/rustyfiles    la copie figée de rustyfiles, jamais compilée telle quell
 ## Questions ouvertes
 
 1. Deux volets par défaut pour qui importe ses réglages de Total Commander ?
-2. Le style des onglets : la maquette garde le « classique » de Ledge ; « souligné » et « pilule » sont dans ses Tweaks, à revoir.
+2. Le style des onglets : tranché le 2026-12-21, « A · Pastilles » (`docs/mockups/lot-1/Onglets.dc.html`).
 3. Les lettres seules : ligne de commande (Total Commander) ou saut rapide ? Le prototype permet d'essayer les deux.
 4. Une archive modifiable dès le lot 4, ou en lecture seule jusqu'au lot 8 ?
 5. Hold et Berth dans un même installateur, ou deux ?
