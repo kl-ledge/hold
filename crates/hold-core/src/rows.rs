@@ -21,7 +21,7 @@ pub const LINK: u8 = 2;
 
 /// One row: `[name, ext, size, modified, kind, icon, flags]`. `kind` is `up` (`..`), `dir`
 /// or `file`; `icon` is the key of its picture for the `hold-icon` protocol (see
-/// [`icons`]), `None` for `..`; `flags` are [`HIDDEN`] and [`LINK`].
+/// [`icons`]; `..` has a plain folder's); `flags` are [`HIDDEN`] and [`LINK`].
 pub type Row = (String, String, String, String, RowKind, Option<String>, u8);
 
 /// What a row is.
@@ -88,7 +88,7 @@ impl Core {
                     "<HAUT>".to_string(),
                     String::new(),
                     RowKind::Up,
-                    None,
+                    Some(icons::folder_key(tab.view).to_string()),
                     0,
                 ),
                 Some(e) => {

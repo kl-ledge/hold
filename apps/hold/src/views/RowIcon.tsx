@@ -35,7 +35,7 @@ function StandIn({ kind, size, dim }: { kind: RowKind; size: number; dim: boolea
  * size, so that the picture's arrival moves nothing.
  * @param props - `kind` of the row, `size` of the stand-in in pixels, `box` (the box, the
  * stand-in's size by default), `dim` for a hidden entry, `src` (the picture's URL, none for
- * `..` or a row not to be painted yet), `generation` of the listing the row comes from: a
+ * a row not to be painted yet), `generation` of the listing the row comes from: a
  * picture that did not come is asked again by the next listing (a refresh), `scale` the
  * display's, at which the picture was painted: it is laid out at its size in CSS pixels (a
  * 72 px icon painted at 144 at 200 % takes 72), never scaled by the browser.

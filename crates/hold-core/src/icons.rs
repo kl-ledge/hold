@@ -200,6 +200,23 @@ impl IconKinds for PlainKinds {
     }
 }
 
+/// The key of a plain folder's icon in `view`: also `..`'s, which goes to one.
+pub fn folder_key(view: View) -> IconKey {
+    IconKey::Type {
+        ext: String::new(),
+        folder: true,
+        size: view_px(view),
+    }
+}
+
+/// The size of a row's icon in `view`, in CSS pixels.
+fn view_px(view: View) -> u32 {
+    match view {
+        View::Details => DETAILS_PX,
+        View::Icons => ICONS_PX,
+    }
+}
+
 /// The key of `entry`'s picture in a list of `dir` shown in `view`, and the path the icon
 /// service needs for a key of a file (none for a type's).
 pub fn key_for(
@@ -208,10 +225,7 @@ pub fn key_for(
     view: View,
     kinds: &dyn IconKinds,
 ) -> (IconKey, Option<PathBuf>) {
-    let size = match view {
-        View::Details => DETAILS_PX,
-        View::Icons => ICONS_PX,
-    };
+    let size = view_px(view);
     let ext = &*entry.ext;
     let own = match entry.kind {
         // (Windows reads a folder's desktop.ini only when it is read-only or a system folder)
