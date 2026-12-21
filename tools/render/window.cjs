@@ -30,7 +30,7 @@ const server = http.createServer((req, res) => {
  * @returns The PNG's path.
  */
 async function render(browser, base, shot) {
-  const { snapshot, rows, rowCount } = scenario(shot.state, shot.hidden);
+  const { snapshot, rows, rowCount } = scenario(shot.state, shot.hidden, shot.update);
   const served = Array.from({ length: Math.min(rowCount, 1024) }, (_, i) => rows(i));
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2, colorScheme: theme, locale: "fr-FR" });
   await context.addInitScript(

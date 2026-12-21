@@ -48,7 +48,7 @@ export function App() {
   const active = snapshot?.panes[snapshot.activePane];
   return (
     <div className="hold-window">
-      <TitleBar path={active?.tab.path ?? ""} />
+      <TitleBar path={active?.tab.path ?? ""} update={snapshot?.update ?? { state: "idle" }} />
       <div className="hold-body">
         <main className="hold-bench">
           {snapshot?.panes.map((pane, i) => (

@@ -36,5 +36,13 @@
     "targets": ["nsis"],
     "icon": ["icons/icon.ico"],
     "windows": { "nsis": { "installMode": "currentUser" } }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDExNzcyRkRGMjEyNjg2MDUKUldRRmhpWWgzeTkzRVU1eGJ6Y1FPUDJ0bE9Jckg0a01uWjl6Q3JqWktjSHpHRzB1bEM1bEY3WVEK",
+      "endpoints": ["https://github.com/kl-ledge/hold/releases/latest/download/latest.json"],
+      "windows": { "installMode": "passive" },
+      "requireSignedVersion": true
+    }
   }
 }
