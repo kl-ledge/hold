@@ -1,0 +1,237 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import fixture from "../../../../crates/hold-core/tests/fixtures/snapshot.json";
+import type { DialogView, KeyBinding } from "../lib/snapshot";
+
+const invoke = vi.fn();
+vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
+
+const { OpDialog } = await import("./OpDialog");
+
+const keymap = fixture.keymap as KeyBinding[];
+
+beforeEach(() => {
+  invoke.mockReset();
+  invoke.mockResolvedValue(undefined);
+});
+afterEach(cleanup);
+
+/** The Copy window as `dialog_view` gives it, with `more` over it. */
+function copy(more: Partial<DialogView> = {}): DialogView {
+  return {
+    kind: "copy",
+    title: "Copier",
+    text: "Copier « rapport.pdf » vers :",
+    field: { value: "E:\\Sauvegarde\\", select: [0, 14] },
+    onConflict: "ask",
+    refusal: null,
+    button: "Copier",
+    cancel: "Annuler",
+    danger: false,
+    note: null,
+    names: [],
+    ...more,
+  };
+}
+
+test("Copier: its text, the other pane's folder all selected, « Si un fichier existe », three buttons", () => {
+  render(<OpDialog dialog={copy()} keymap={keymap} />);
+  const dialog = screen.getByRole("dialog", { name: "Copier" });
+  expect(dialog.getAttribute("aria-modal")).toBe("true");
+  expect(dialog.textContent).toContain("Copier « rapport.pdf » vers :");
+  const field = screen.getByRole("textbox") as HTMLInputElement;
+  expect(field.value).toBe("E:\\Sauvegarde\\");
+  expect(document.activeElement).toBe(field);
+  expect([field.selectionStart, field.selectionEnd]).toEqual([0, 14]);
+  const choice = screen.getByRole("combobox", { name: "Si un fichier existe :" }) as HTMLSelectElement;
+  expect([...choice.options].map((o) => o.textContent)).toEqual(["demander", "remplacer", "ignorer", "garder les deux"]);
+  expect(choice.value).toBe("ask");
+  expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Annuler", "File d'attente", "Copier"]);
+  expect(screen.getByRole("button", { name: "Copier" }).className).toContain("is-primary");
+});
+
+test("several entries: the text the snapshot gives", () => {
+  render(<OpDialog dialog={copy({ text: "Copier 3 éléments vers :" })} keymap={keymap} />);
+  expect(screen.getByRole("dialog").textContent).toContain("Copier 3 éléments vers :");
+});
+
+test("Entrée copies with the folder typed and the choice made", () => {
+  render(<OpDialog dialog={copy()} keymap={keymap} />);
+  const field = screen.getByRole("textbox");
+  fireEvent.change(field, { target: { value: "D:\\x\\" } });
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "keepBoth" } });
+  fireEvent.keyDown(field, { key: "Enter", code: "Enter" });
+  expect(invoke).toHaveBeenCalledWith("dialog_submit", { text: "D:\\x\\", onConflict: "keepBoth", queued: false });
+});
+
+test("F2 and « File d'attente » put it behind the queue", () => {
+  render(<OpDialog dialog={copy()} keymap={keymap} />);
+  fireEvent.keyDown(screen.getByRole("textbox"), { key: "F2", code: "F2" });
+  expect(invoke).toHaveBeenLastCalledWith("dialog_submit", { text: "E:\\Sauvegarde\\", onConflict: "ask", queued: true });
+  fireEvent.click(screen.getByRole("button", { name: "File d'attente" }));
+  expect(invoke).toHaveBeenCalledTimes(2);
+  expect(invoke).toHaveBeenLastCalledWith("dialog_submit", { text: "E:\\Sauvegarde\\", onConflict: "ask", queued: true });
+});
+
+test("Échap and « Annuler » close it", () => {
+  render(<OpDialog dialog={copy()} keymap={keymap} />);
+  fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape", code: "Escape" });
+  expect(invoke).toHaveBeenLastCalledWith("dialog_cancel");
+  fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
+  expect(invoke).toHaveBeenCalledTimes(2);
+});
+
+test("a refusal shows under the field, in coral, and the window stays", () => {
+  render(<OpDialog dialog={copy({ refusal: "Indiquez un dossier de destination." })} keymap={keymap} />);
+  const refusal = screen.getByText("Indiquez un dossier de destination.");
+  expect(refusal.className).toContain("hold-modal-refusal");
+  expect(screen.getByRole("textbox")).toBeTruthy();
+});
+
+test("a new snapshot of the same window keeps what was typed", () => {
+  const { rerender } = render(<OpDialog dialog={copy()} keymap={keymap} />);
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "D:\\x:y" } });
+  rerender(<OpDialog dialog={copy({ refusal: 'Un nom ne peut pas contenir \\ / : * ? " < > |' })} keymap={keymap} />);
+  expect((screen.getByRole("textbox") as HTMLInputElement).value).toBe("D:\\x:y");
+});
+
+test("Déplacer has no F2 queue of its own other than the Copy window's", () => {
+  render(<OpDialog dialog={copy({ kind: "move", title: "Déplacer", text: "Déplacer 3 éléments vers :", button: "Déplacer" })} keymap={keymap} />);
+  expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Annuler", "File d'attente", "Déplacer"]);
+});
+
+test("Supprimer: no field, « Corbeille » in coral, Entrée sends it to the bin", () => {
+  render(
+    <OpDialog
+      dialog={copy({
+        kind: "recycle",
+        title: "Supprimer",
+        text: "Envoyer « rapport.pdf » à la corbeille ?",
+        field: null,
+        onConflict: null,
+        button: "Corbeille",
+      })}
+      keymap={keymap}
+    />,
+  );
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.queryByRole("combobox")).toBeNull();
+  const bin = screen.getByRole("button", { name: "Corbeille" });
+  expect(document.activeElement).toBe(bin);
+  expect(bin.className).toContain("is-primary");
+  expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Annuler", "Corbeille"]);
+  fireEvent.keyDown(bin, { key: "Enter", code: "Enter" });
+  expect(invoke).toHaveBeenCalledWith("dialog_submit", { text: "", onConflict: "ask", queued: false });
+});
+
+test("Supprimer définitivement: « ne s'annule pas », the red button", () => {
+  render(
+    <OpDialog
+      dialog={copy({
+        kind: "delete",
+        title: "Supprimer définitivement",
+        text: "Supprimer définitivement « rapport.pdf » ? Cette suppression ne s'annule pas.",
+        field: null,
+        onConflict: null,
+        button: "Supprimer",
+        danger: true,
+      })}
+      keymap={keymap}
+    />,
+  );
+  expect(screen.getByRole("dialog", { name: "Supprimer définitivement" }).textContent).toContain("Cette suppression ne s'annule pas.");
+  expect(screen.getByRole("button", { name: "Supprimer" }).className).toContain("is-danger");
+});
+
+test("what the bin does not take is named", () => {
+  render(
+    <OpDialog
+      dialog={copy({
+        kind: "recycle",
+        title: "Supprimer",
+        text: "Envoyer « a.txt » à la corbeille ?",
+        field: null,
+        onConflict: null,
+        button: "Corbeille",
+        note: "Ces éléments ne peuvent pas aller à la corbeille : ils seront supprimés définitivement.",
+        names: ["gros.iso", "z.bin"],
+      })}
+      keymap={keymap}
+    />,
+  );
+  const dialog = screen.getByRole("dialog");
+  expect(dialog.textContent).toContain("Ces éléments ne peuvent pas aller à la corbeille : ils seront supprimés définitivement.");
+  expect(screen.getByRole("list", { name: "Supprimés définitivement" }).textContent).toBe("gros.isoz.bin");
+});
+
+test("Nouveau dossier and Nouveau fichier texte: the name, the selection the snapshot gives", () => {
+  const { unmount } = render(
+    <OpDialog
+      dialog={copy({
+        kind: "newFolder",
+        title: "Nouveau dossier",
+        text: "Nom du dossier :",
+        field: { value: "Nouveau dossier", select: [0, 15] },
+        onConflict: null,
+        button: "Créer",
+      })}
+      keymap={keymap}
+    />,
+  );
+  let field = screen.getByRole("textbox") as HTMLInputElement;
+  expect([field.selectionStart, field.selectionEnd]).toEqual([0, 15]);
+  expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Annuler", "Créer"]);
+  // F2 is the Copy window's only
+  fireEvent.keyDown(field, { key: "F2", code: "F2" });
+  expect(invoke).not.toHaveBeenCalled();
+  unmount();
+  render(
+    <OpDialog
+      dialog={copy({
+        kind: "newFile",
+        title: "Nouveau fichier texte",
+        text: "Nom du fichier :",
+        field: { value: "nouveau.txt", select: [0, 7] },
+        onConflict: null,
+        button: "Créer",
+      })}
+      keymap={keymap}
+    />,
+  );
+  field = screen.getByRole("textbox") as HTMLInputElement;
+  expect(field.value).toBe("nouveau.txt");
+  expect([field.selectionStart, field.selectionEnd]).toEqual([0, 7]);
+  fireEvent.keyDown(field, { key: "Enter", code: "Enter" });
+  expect(invoke).toHaveBeenCalledWith("dialog_submit", { text: "nouveau.txt", onConflict: "ask", queued: false });
+});
+
+test("Des copies sont en cours: « Continuer les copies » has the focus", () => {
+  render(
+    <OpDialog
+      dialog={copy({
+        kind: "quit",
+        title: "Des copies sont en cours",
+        text: "Quitter arrête 2 opérations. Ce qui est déjà copié reste.",
+        field: null,
+        onConflict: null,
+        button: "Quitter quand même",
+        cancel: "Continuer les copies",
+      })}
+      keymap={keymap}
+    />,
+  );
+  const stay = screen.getByRole("button", { name: "Continuer les copies" });
+  expect(document.activeElement).toBe(stay);
+  fireEvent.keyDown(stay, { key: "Enter", code: "Enter" });
+  expect(invoke).toHaveBeenCalledWith("dialog_cancel");
+  expect(screen.getByRole("button", { name: "Quitter quand même" }).className).not.toContain("is-primary");
+});
+
+test("a key of the WebView pressed on a button does nothing", () => {
+  render(<OpDialog dialog={copy({ kind: "recycle", field: null, onConflict: null, button: "Corbeille" })} keymap={keymap} />);
+  const event = new KeyboardEvent("keydown", { key: "F5", code: "F5", bubbles: true, cancelable: true });
+  screen.getByRole("button", { name: "Corbeille" }).dispatchEvent(event);
+  expect(event.defaultPrevented).toBe(true);
+  expect(invoke).not.toHaveBeenCalled();
+});

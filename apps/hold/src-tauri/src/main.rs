@@ -53,7 +53,7 @@ fn main() {
             commands::update::install_update,
             commands::ops::dialog_submit,
             commands::ops::dialog_cancel,
-            commands::ops::rename_entry,
+            commands::ops::rename_commit,
             commands::ops::rename_cancel,
             commands::ops::op_pause,
             commands::ops::op_resume,

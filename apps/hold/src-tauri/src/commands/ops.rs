@@ -29,7 +29,7 @@ pub async fn dialog_cancel(app: AppHandle) {
 
 /// Enter in tab `tab`'s rename field (`next`: Tab, which then renames the next row).
 #[tauri::command]
-pub async fn rename_entry(app: AppHandle, tab: TabId, text: String, next: bool) {
+pub async fn rename_commit(app: AppHandle, tab: TabId, text: String, next: bool) {
     hub(&app).intent(move |core| core.rename_commit(tab, &text, next));
 }
 
@@ -42,30 +42,30 @@ pub async fn rename_cancel(app: AppHandle, tab: TabId) {
     });
 }
 
-/// « Pause » on operation `op`'s card.
+/// « Pause » on operation `id`'s card.
 #[tauri::command]
-pub async fn op_pause(app: AppHandle, op: OpId) {
-    hub(&app).intent(move |core| core.op_pause(op));
+pub async fn op_pause(app: AppHandle, id: OpId) {
+    hub(&app).intent(move |core| core.op_pause(id));
 }
 
-/// « Reprendre » on operation `op`'s card.
+/// « Reprendre » on operation `id`'s card.
 #[tauri::command]
-pub async fn op_resume(app: AppHandle, op: OpId) {
-    hub(&app).intent(move |core| core.op_resume(op));
+pub async fn op_resume(app: AppHandle, id: OpId) {
+    hub(&app).intent(move |core| core.op_resume(id));
 }
 
-/// « Annuler » on operation `op`'s card: a waiting one leaves the queue, one under way
+/// « Annuler » on operation `id`'s card: a waiting one leaves the queue, one under way
 /// stops, what it did staying.
 #[tauri::command]
-pub async fn op_cancel(app: AppHandle, op: OpId) {
-    hub(&app).intent(move |core| core.op_cancel(op));
+pub async fn op_cancel(app: AppHandle, id: OpId) {
+    hub(&app).intent(move |core| core.op_cancel(id));
 }
 
-/// « Fermer » on operation `op`'s card in error.
+/// « Fermer » on operation `id`'s card in error.
 #[tauri::command]
-pub async fn op_dismiss(app: AppHandle, op: OpId) {
+pub async fn op_dismiss(app: AppHandle, id: OpId) {
     hub(&app).intent(move |core| {
-        core.op_dismiss(op);
+        core.op_dismiss(id);
         Effects::default()
     });
 }

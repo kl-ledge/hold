@@ -1,0 +1,167 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { OpCard, OpsView } from "../lib/snapshot";
+
+const invoke = vi.fn();
+vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
+
+const { CopiesWindow } = await import("./CopiesWindow");
+
+beforeEach(() => {
+  invoke.mockReset();
+  invoke.mockResolvedValue(undefined);
+});
+afterEach(cleanup);
+
+const running: OpCard = {
+  id: 1,
+  title: "1 248 fichiers → E:\\Sauvegarde",
+  state: "running",
+  percent: 62,
+  status: "62 %",
+  detail: "184 Mo/s · encore 0:41",
+  errors: [],
+};
+const waiting: OpCard[] = [
+  {
+    id: 2,
+    title: "Déplacer 3 éléments → D:\\Archives",
+    state: "waiting",
+    percent: 0,
+    status: "en attente",
+    detail: "après la copie en cours",
+    errors: [],
+  },
+  {
+    id: 3,
+    title: "3 dossiers → Z:\\Partage famille",
+    state: "waiting",
+    percent: 0,
+    status: "en attente",
+    detail: "réseau, une copie à la fois",
+    errors: [],
+  },
+];
+
+/** The ops of the snapshot, open, with `more` over them. */
+function ops(more: Partial<OpsView> = {}): OpsView {
+  return {
+    window: "open",
+    header: "Copies · 1 sur 3",
+    cards: [running],
+    waiting,
+    waitingButton: "File d'attente (2)",
+    indicator: null,
+    question: null,
+    canUndo: false,
+    canRedo: false,
+    ...more,
+  };
+}
+
+test("the header, a card: title, percent, bar, detail in Geist Mono, Pause and Annuler", () => {
+  render(<CopiesWindow ops={ops()} />);
+  const win = screen.getByRole("dialog", { name: "Copies en cours" });
+  expect(win.getAttribute("aria-modal")).toBe("false");
+  expect(win.textContent).toContain("Copies · 1 sur 3");
+  const card = within(win).getByRole("group", { name: "1 248 fichiers → E:\\Sauvegarde" });
+  expect(card.textContent).toContain("62 %");
+  expect(card.querySelector(".hold-copy-detail")?.textContent).toBe("184 Mo/s · encore 0:41");
+  const bar = within(card).getByRole("progressbar");
+  expect(bar.getAttribute("aria-valuenow")).toBe("62");
+  expect((bar.firstElementChild as HTMLElement).style.width).toBe("62%");
+  expect(
+    within(card)
+      .getAllByRole("button")
+      .map((b) => b.textContent),
+  ).toEqual(["Pause", "Annuler"]);
+  fireEvent.click(within(card).getByRole("button", { name: "Pause" }));
+  expect(invoke).toHaveBeenLastCalledWith("op_pause", { id: 1 });
+  fireEvent.click(within(card).getByRole("button", { name: "Annuler" }));
+  expect(invoke).toHaveBeenLastCalledWith("op_cancel", { id: 1 });
+});
+
+test("the window does not take the keyboard by itself", () => {
+  render(<CopiesWindow ops={ops()} />);
+  expect(document.activeElement).toBe(document.body);
+});
+
+test("paused, « Reprendre »", () => {
+  render(<CopiesWindow ops={ops({ cards: [{ ...running, state: "paused", detail: "en pause" }] })} />);
+  fireEvent.click(screen.getByRole("button", { name: "Reprendre" }));
+  expect(invoke).toHaveBeenLastCalledWith("op_resume", { id: 1 });
+});
+
+test("« File d'attente (2) » unfolds the waiting cards, each with « Annuler »", () => {
+  render(<CopiesWindow ops={ops()} />);
+  expect(screen.queryByRole("group", { name: "3 dossiers → Z:\\Partage famille" })).toBeNull();
+  const unfold = screen.getByRole("button", { name: "File d'attente (2)" });
+  expect(unfold.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(unfold);
+  expect(unfold.getAttribute("aria-expanded")).toBe("true");
+  const card = screen.getByRole("group", { name: "3 dossiers → Z:\\Partage famille" });
+  expect(card.textContent).toContain("en attente");
+  expect(card.querySelector(".hold-copy-detail")?.textContent).toBe("réseau, une copie à la fois");
+  expect(card.querySelector(".hold-copy-bar")?.className).toContain("is-waiting");
+  fireEvent.click(within(card).getByRole("button", { name: "Annuler" }));
+  expect(invoke).toHaveBeenLastCalledWith("op_cancel", { id: 3 });
+});
+
+test("a card in error: « erreurs » in coral, « Détails » unfolds the list, « Fermer » takes it away", () => {
+  const failed: OpCard = {
+    ...running,
+    state: "errors",
+    status: "erreurs",
+    detail: "3 éléments non copiés",
+    errors: [
+      { name: "a.txt", message: "Accès refusé." },
+      { name: "b.txt", message: "Le fichier est utilisé par un autre processus." },
+    ],
+  };
+  render(<CopiesWindow ops={ops({ cards: [failed], waiting: [], waitingButton: null })} />);
+  const card = screen.getByRole("group", { name: failed.title });
+  expect(card.querySelector(".hold-copy-status")?.className).toContain("is-error");
+  expect(within(card).queryByRole("list")).toBeNull();
+  fireEvent.click(within(card).getByRole("button", { name: "Détails" }));
+  const list = within(card).getByRole("list");
+  expect(list.textContent).toContain("a.txt");
+  expect(list.textContent).toContain("Le fichier est utilisé par un autre processus.");
+  fireEvent.click(within(card).getByRole("button", { name: "Fermer" }));
+  expect(invoke).toHaveBeenLastCalledWith("op_dismiss", { id: 1 });
+});
+
+test("a card done has no button", () => {
+  render(
+    <CopiesWindow
+      ops={ops({
+        cards: [{ ...running, state: "done", percent: 100, status: "fini", detail: "Copié : 1 248 fichiers → E:\\Sauvegarde" }],
+        waiting: [],
+        waitingButton: null,
+      })}
+    />,
+  );
+  const card = screen.getByRole("group", { name: running.title });
+  expect(within(card).queryAllByRole("button")).toEqual([]);
+  expect(card.textContent).toContain("fini");
+});
+
+test("Réduire tucks it into the title bar; Échap too, and gives the keyboard back", () => {
+  render(<CopiesWindow ops={ops()} />);
+  const tuck = screen.getByRole("button", { name: "Réduire dans la barre de titre" });
+  expect(tuck.title).toBe("Réduire dans la barre de titre");
+  fireEvent.click(tuck);
+  expect(invoke).toHaveBeenLastCalledWith("ops_window", { window: "minimized" });
+  const pause = screen.getByRole("button", { name: "Pause" });
+  pause.focus();
+  fireEvent.keyDown(pause, { key: "Escape", code: "Escape" });
+  expect(invoke).toHaveBeenCalledTimes(2);
+  expect(document.activeElement).not.toBe(pause);
+});
+
+test("closed or tucked away, nothing shows", () => {
+  const { container, rerender } = render(<CopiesWindow ops={ops({ window: "minimized" })} />);
+  expect(container.innerHTML).toBe("");
+  rerender(<CopiesWindow ops={ops({ window: "closed", cards: [], waiting: [], waitingButton: null })} />);
+  expect(container.innerHTML).toBe("");
+});
