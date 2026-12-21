@@ -22,7 +22,7 @@ const tab = (name: string) => screen.getByRole("tab", { name: new RegExp(name) }
 
 test("a click selects a tab, « + » opens a new one", () => {
   const act = vi.fn();
-  render(<TabBar pane={pane} active act={act} />);
+  render(<TabBar pane={pane} act={act} />);
   fireEvent.click(tab("moi"));
   expect(invoke).toHaveBeenCalledWith("tab_select", { tab: 1 });
   fireEvent.click(screen.getByRole("button", { name: "Nouvel onglet (Ctrl T)" }));
@@ -30,19 +30,19 @@ test("a click selects a tab, « + » opens a new one", () => {
 });
 
 test("a locked tab has its padlock", () => {
-  render(<TabBar pane={pane} active act={() => {}} />);
+  render(<TabBar pane={pane} act={() => {}} />);
   expect(tab("moi").querySelector('[aria-label="Verrouillé"]')).not.toBeNull();
   expect(tab("berth").querySelector('[aria-label="Verrouillé"]')).toBeNull();
 });
 
 test("a middle click closes a tab", () => {
-  render(<TabBar pane={pane} active act={() => {}} />);
+  render(<TabBar pane={pane} act={() => {}} />);
   fireEvent(tab("berth"), new MouseEvent("auxclick", { bubbles: true, button: 1 }));
   expect(invoke).toHaveBeenCalledWith("tab_close", { tab: 2 });
 });
 
 test("the menu of an unlocked tab locks or closes it", () => {
-  render(<TabBar pane={pane} active act={() => {}} />);
+  render(<TabBar pane={pane} act={() => {}} />);
   fireEvent.contextMenu(tab("berth"));
   const menu = screen.getByRole("menu", { name: "Onglet berth" });
   const items = [...menu.querySelectorAll('[role="menuitem"]')].map((i) => i.textContent);
@@ -56,7 +56,7 @@ test("the menu of an unlocked tab locks or closes it", () => {
 });
 
 test("the menu of a locked tab unlocks it, and greys « Fermer l'onglet »", () => {
-  render(<TabBar pane={pane} active act={() => {}} />);
+  render(<TabBar pane={pane} act={() => {}} />);
   fireEvent.contextMenu(tab("moi"));
   expect(screen.getByRole("menuitem", { name: "Déverrouiller l'onglet" })).toBeTruthy();
   const close = screen.getByRole("menuitem", { name: /Fermer l'onglet/ });
@@ -69,7 +69,7 @@ test("the menu of a locked tab unlocks it, and greys « Fermer l'onglet »", () 
 
 test("the only tab left greys « Fermer l'onglet », with no tooltip", () => {
   const berth = pane.tabs.find((t) => t.title === "berth")!;
-  render(<TabBar pane={{ ...pane, tabs: [{ ...berth, locked: false }] }} active act={() => {}} />);
+  render(<TabBar pane={{ ...pane, tabs: [{ ...berth, locked: false }] }} act={() => {}} />);
   fireEvent.contextMenu(tab("berth"));
   const close = screen.getByRole("menuitem", { name: /Fermer l'onglet/ });
   expect(close.getAttribute("aria-disabled")).toBe("true");
@@ -79,11 +79,20 @@ test("the only tab left greys « Fermer l'onglet », with no tooltip", () => {
 });
 
 test("Escape or a click elsewhere closes the menu", () => {
-  render(<TabBar pane={pane} active act={() => {}} />);
+  render(<TabBar pane={pane} act={() => {}} />);
   fireEvent.contextMenu(tab("berth"));
   fireEvent.keyDown(screen.getByRole("menuitem", { name: "Verrouiller l'onglet" }), { key: "Escape" });
   expect(screen.queryByRole("menu")).toBeNull();
   fireEvent.contextMenu(tab("berth"));
   fireEvent.mouseDown(document.body);
   expect(screen.queryByRole("menu")).toBeNull();
+});
+
+test("a tab's cross closes it, never on a locked tab", () => {
+  render(<TabBar pane={pane} act={() => {}} />);
+  expect(tab("moi").querySelector('[aria-label="Fermer l\'onglet"]')).toBeNull();
+  const cross = tab("berth").querySelector('[aria-label="Fermer l\'onglet"]') as HTMLElement;
+  fireEvent.click(cross);
+  expect(invoke).toHaveBeenCalledWith("tab_close", { tab: 2 });
+  expect(invoke).not.toHaveBeenCalledWith("tab_select", expect.anything());
 });

@@ -239,15 +239,16 @@ input:focus-visible {
   box-shadow: 0 0 0 1px var(--at-coral);
 }
 
-/* Tab bar. */
+/* Tab bar: « A · Pastilles » (Onglets.dc.html), pills on the pane, no coral. */
 .hold-tabbar {
   flex: none;
   display: flex;
-  align-items: flex-end;
-  gap: 2px;
-  padding: 6px 8px 0;
+  align-items: center;
+  gap: 4px;
+  height: 38px;
+  padding: 0 6px;
   overflow: hidden;
-  background: var(--at-side);
+  border-bottom: 1px solid var(--at-line);
 }
 
 .hold-tab {
@@ -256,26 +257,52 @@ input:focus-visible {
   gap: 6px;
   min-width: 0;
   max-width: 180px;
-  height: 30px;
+  height: 28px;
   padding: 0 12px;
-  border-radius: 8px 8px 0 0;
+  border-radius: 7px;
   white-space: nowrap;
   color: var(--at-ink2);
 }
 
 .hold-tab:hover {
-  color: var(--at-ink);
-}
-
-.hold-tab.is-active,
-.hold-tab.is-shown {
-  background: var(--at-pane);
-  color: var(--at-ink);
-  box-shadow: inset 0 2px 0 var(--at-line2);
+  background: color-mix(in oklab, var(--at-raise) 60%, transparent);
 }
 
 .hold-tab.is-active {
-  box-shadow: inset 0 2px 0 var(--at-coral);
+  background: var(--at-raise);
+  color: var(--at-ink);
+  font-weight: 500;
+}
+
+/* The cross: on the active tab, or the one under the mouse. */
+.hold-tab-close {
+  flex: none;
+  display: none;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-right: -6px;
+  border-radius: 4px;
+  color: var(--at-ink2);
+}
+
+.hold-tab-close svg {
+  stroke: currentColor;
+  stroke-width: 1.4;
+}
+
+.hold-tab.is-active .hold-tab-close,
+.hold-tab:hover .hold-tab-close {
+  display: grid;
+}
+
+.hold-tab-close:hover {
+  background: var(--at-raise);
+  color: var(--at-ink);
+}
+
+.hold-tab.is-active .hold-tab-close:hover {
+  background: var(--at-card);
 }
 
 .hold-tab-lock {
@@ -288,14 +315,16 @@ input:focus-visible {
 
 .hold-tab-new {
   flex: none;
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   display: grid;
   place-items: center;
+  border-radius: 6px;
   color: var(--at-ink2);
 }
 
 .hold-tab-new:hover {
+  background: color-mix(in oklab, var(--at-raise) 60%, transparent);
   color: var(--at-ink);
 }
 
