@@ -15,6 +15,7 @@ mod intents;
 mod jumps;
 mod pane;
 mod tab;
+mod watch;
 
 #[cfg(test)]
 mod command_tests;
@@ -36,6 +37,8 @@ mod size_tests;
 mod tab_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod watch_tests;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -54,6 +57,7 @@ use crate::update::UpdateView;
 
 pub use pane::MAX_CLOSED;
 pub use tab::View;
+pub use watch::WatchJob;
 
 pub(crate) use pane::Pane;
 pub(crate) use tab::DirSize;

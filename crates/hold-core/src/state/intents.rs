@@ -733,6 +733,8 @@ impl Core {
         tab.order_from = rows;
         tab.reading = Some(job);
         tab.listed = true;
+        // the listing sees every change from now on
+        tab.pending = Default::default();
         if tab.sizes.clear() {
             fx.cancel_sizes.push(tab.id);
         }
@@ -751,17 +753,20 @@ impl Core {
     }
 
     /// Lists the tab's folder again with the list and the cursor kept as they are, until the
-    /// first batch of the new listing replaces them.
-    fn relist(&mut self, p: usize, t: usize, fx: &mut Effects) {
+    /// first batch of the new listing replaces them. The folder sizes go at once unless
+    /// `keep_sizes` (the watch's rescan keeps them on their folders, by name).
+    fn relist(&mut self, p: usize, t: usize, keep_sizes: bool, fx: &mut Effects) {
         let job = self.next_generation();
         let filter = self.filter();
         let tab = self.tab_mut(p, t);
         tab.awaiting = job;
         tab.reading = Some(job);
         tab.marks.fresh = true;
+        // the listing sees every change from now on
+        tab.pending = Default::default();
         // the folder may have changed: the sizes go at once, from the list shown too
-        let had = !tab.sizes.is_empty();
-        if tab.sizes.clear() {
+        let had = !keep_sizes && !tab.sizes.is_empty();
+        if !keep_sizes && tab.sizes.clear() {
             fx.cancel_sizes.push(tab.id);
         }
         if had {
@@ -780,7 +785,7 @@ impl Core {
 
     /// A new generation for the rows, the content having changed without a listing; nothing
     /// is under way any more.
-    fn bump(&mut self, p: usize, t: usize) {
+    pub(super) fn bump(&mut self, p: usize, t: usize) {
         let g = self.next_generation();
         let tab = self.tab_mut(p, t);
         tab.awaiting = g;
@@ -858,10 +863,26 @@ impl Core {
             alert: Some(tab.path().to_path_buf()),
         };
         if tab.list.state == ListState::Ready {
-            self.relist(p, t, fx);
+            self.relist(p, t, false, fx);
         } else {
             self.list(p, t, fx);
         }
+    }
+
+    /// The watch could not tell what changed, or the tab was not watched for a while (its pane
+    /// hidden): its folder listed again as Ctrl R does, the list shown kept until the first
+    /// batch, the cursor, the marks and the folder sizes kept by name. Only a list shown in
+    /// full: a listing under way sees the changes itself.
+    pub(super) fn rescan(&mut self, p: usize, t: usize, fx: &mut Effects) {
+        let tab = self.tab_mut(p, t);
+        if tab.list.state != ListState::Ready || tab.reading.is_some() {
+            return;
+        }
+        tab.fallback = Some(Fallback::Restore(Box::new(tab.saved())));
+        tab.missing = Missing::Climb {
+            alert: Some(tab.path().to_path_buf()),
+        };
+        self.relist(p, t, true, fx);
     }
 
     /// Enter on `row`: into a folder, `..` up, a file opened.
@@ -991,9 +1012,21 @@ impl Core {
             }
             self.panes.push(Pane::new(vec![tab], 0));
         }
-        self.split = true;
+        self.reshow_right(fx);
         let t = self.panes[1].active;
         self.show(1, t, fx);
+    }
+
+    /// The right pane is shown: its tabs were not watched while it was hidden, and read
+    /// their folders again ([`rescan`](Self::rescan)).
+    fn reshow_right(&mut self, fx: &mut Effects) {
+        if self.split {
+            return;
+        }
+        self.split = true;
+        for t in 0..self.panes[1].tabs.len() {
+            self.rescan(1, t, fx);
+        }
     }
 
     /// Hides the right pane: its tabs are kept, their listings under way given up (listed
@@ -1044,7 +1077,7 @@ impl Core {
                 self.show_right(Some(dir), fx);
                 return;
             }
-            self.split = true;
+            self.reshow_right(fx);
         }
         let tt = self.panes[to].active;
         if path::same(&dir, self.tab(to, tt).path()) {

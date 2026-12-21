@@ -9,8 +9,8 @@
 //!
 //! Lock rule: the state's lock is held only while the state changes or is read. Listings
 //! and folder walks are started and cancelled, sorts run, files open, the command line's
-//! folders are looked for and its programs launched, settings are written
-//! and snapshots published after it is released ([`Lister::start`] may wait for a hand-over
+//! folders are looked for and its programs launched, folders' watches set and dropped,
+//! settings are written and snapshots published after it is released ([`Lister::start`] may wait for a hand-over
 //! to the sink, which takes the lock).
 
 use std::collections::HashMap;
@@ -27,12 +27,15 @@ use hold_core::messages::OpenFailure;
 use hold_core::rows::RowsPage;
 use hold_core::settings::{self, Settings};
 use hold_core::snapshot::Snapshot;
-use hold_core::state::{CommandJob, CommandKind, Core, Effects, ListJob, Refusal, SortJob};
+use hold_core::state::{
+    CommandJob, CommandKind, Core, Effects, ListJob, Refusal, SortJob, WatchJob,
+};
 
 use crate::drives::DrivesSink;
 use crate::icons::Icons;
 use crate::lister::{DirSource, Lister, ListingSink};
 use crate::sizes::{SizeSink, SizeSource, Sizer};
+use crate::watcher::{WatchSink, WatchSource, Watcher};
 
 /// The least time between two snapshots: one a frame. Intents and batches within it share
 /// one snapshot.
@@ -80,6 +83,8 @@ pub struct HubConfig {
     pub icons: Option<Arc<Icons>>,
     /// Where folders are walked for their size.
     pub sizes: Arc<dyn SizeSource>,
+    /// Where folders are watched, so that the lists follow the disk; `None` watches nothing.
+    pub watch: Option<Arc<dyn WatchSource>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -98,6 +103,8 @@ struct Inner {
     core: Mutex<Core>,
     lister: Lister,
     sizer: Sizer,
+    /// The folders' watches, when there is a source.
+    watcher: Option<Watcher>,
     out: Arc<dyn Outside>,
     pacer: Arc<Pacer>,
     saver: Option<Saver>,
@@ -144,6 +151,10 @@ impl Hub {
             core: Mutex::new(core),
             lister: Lister::new(dirs),
             sizer: Sizer::new(config.sizes),
+            watcher: config.watch.map(|source| {
+                let sink: Arc<dyn WatchSink> = Arc::new(WatchTo(me.clone()));
+                Watcher::new(source, sink)
+            }),
             out,
             pacer: pacer.clone(),
             saver,
@@ -274,20 +285,31 @@ impl Inner {
     /// An intent, on the `hold-intents` thread.
     fn apply_intent(&self, f: impl FnOnce(&mut Core) -> Effects) {
         let asked = Instant::now();
-        let fx = self.change(f);
+        let (fx, watches) = self.change(f);
+        // (the watches first: a change made as a listing starts is then not missed)
+        self.watch(watches);
         self.apply(fx);
         self.pacer.request(asked);
     }
 
     /// Changes the state under its lock, and offers its settings to the writer there: the
-    /// offer does no I/O, and offers so made follow the changes' order.
-    fn change(&self, f: impl FnOnce(&mut Core) -> Effects) -> Effects {
+    /// offer does no I/O, and offers so made follow the changes' order. Gives the folders to
+    /// watch now too, when there is a watch service.
+    fn change(&self, f: impl FnOnce(&mut Core) -> Effects) -> (Effects, Option<Vec<WatchJob>>) {
         let mut core = lock(&self.core);
         let fx = f(&mut core);
         if let Some(saver) = &self.saver {
             saver.offer(core.settings());
         }
-        fx
+        let watches = self.watcher.is_some().then(|| core.watches());
+        (fx, watches)
+    }
+
+    /// Hands the folders to watch to the watch service, once the lock is released.
+    fn watch(&self, watches: Option<Vec<WatchJob>>) {
+        if let (Some(watcher), Some(watches)) = (&self.watcher, watches) {
+            watcher.set(&watches);
+        }
     }
 
     fn apply(&self, fx: Effects) {
@@ -455,15 +477,23 @@ impl Inner {
         done: bool,
     ) {
         let received = entries.len();
-        let (changed, sort) = {
+        let (changed, sort, settled) = {
             let mut core = lock(&self.core);
             let changed = core.on_progress(tab, generation, entries, order, done);
             // (a listing sorted by size as it came in, sorted again with the folder sizes)
-            (changed, core.size_sort(tab))
+            let sort = core.size_sort(tab);
+            // (the folder's changes that came meanwhile, once its listing or sort is over)
+            let settled = if done {
+                core.settle_changes(tab)
+            } else {
+                Effects::default()
+            };
+            (changed, sort, settled)
         };
         if let Some(job) = sort {
             self.sort(job);
         }
+        self.apply(settled);
         if changed {
             if let Some(trace) = &self.trace {
                 trace.progress(&*self.out, tab, generation, received, done);
@@ -510,6 +540,18 @@ impl SizeSink for SizesTo {
     fn size(&self, tab: TabId, epoch: u64, index: u32, size: FolderSize) {
         if let Some(inner) = self.0.upgrade() {
             inner.intent(move |core| core.on_size(tab, epoch, index, size));
+        }
+    }
+}
+
+/// The folders' changes, into the state: through the queue, as intents (a rescan starts a
+/// listing).
+struct WatchTo(Weak<Inner>);
+
+impl WatchSink for WatchTo {
+    fn changes(&self, tab: TabId, epoch: u64, changes: hold_core::listing::Changes) {
+        if let Some(inner) = self.0.upgrade() {
+            inner.intent(move |core| core.on_changes(tab, epoch, changes));
         }
     }
 }

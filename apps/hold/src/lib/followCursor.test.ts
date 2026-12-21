@@ -47,3 +47,13 @@ test("a box not laid out yet keeps its scroll", () => {
   const key = { current: "1:D:\\" };
   expect(followCursor(el, "1:D:\\", 400, 28, key)).toBeNull();
 });
+
+test("an entry added above the cursor keeps the view's first row unless the cursor would leave", () => {
+  // the list follows the disk (lot 3): the same list, the cursor's entry one row down
+  const el = box(280, 100);
+  const key = { current: "1:D:\\" };
+  expect(followCursor(el, "1:D:\\", 4 + 6 * 28, 28, key)).toBeNull();
+  expect(el.scrollTop).toBe(100);
+  // on the last row in view, pushed one row down: the least scroll to keep it in view
+  expect(followCursor(el, "1:D:\\", 4 + 13 * 28, 28, key)).toBe(4 + 14 * 28 + 4 - 280);
+});

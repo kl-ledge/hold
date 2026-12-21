@@ -131,6 +131,40 @@ impl SortSpec {
         self.directed(primary.then_with(names))
     }
 
+    /// Where entry `x` of `entries` stands against entry `y` in an order
+    /// [`sort_indices_sized`](Self::sort_indices_sized) made, the folders' sizes known given
+    /// by `folder_size`: to put one entry at its place in a sorted order without sorting again.
+    pub fn compare_at(
+        &self,
+        entries: &[Entry],
+        x: u32,
+        y: u32,
+        folder_size: &dyn Fn(&Entry) -> Option<u64>,
+    ) -> Ordering {
+        let (a, b) = (&entries[x as usize], &entries[y as usize]);
+        if let Some(o) = Self::folder_order(a, b) {
+            return o;
+        }
+        match self.key {
+            SortKey::Unsorted => self.directed(x.cmp(&y)),
+            SortKey::Size => {
+                let size = |e: &Entry| {
+                    if e.is_dir() {
+                        folder_size(e).unwrap_or(e.size)
+                    } else {
+                        e.size
+                    }
+                };
+                self.directed(
+                    size(a)
+                        .cmp(&size(b))
+                        .then_with(|| natural_cmp(&a.name, &b.name)),
+                )
+            }
+            _ => self.compare(a, b),
+        }
+    }
+
     /// Whether this sort breaks many ties by name, so that making each name's key once
     /// ([`NameKeys`]) pays: a sort by name, and by extension, which most entries share.
     fn names_decide(&self) -> bool {

@@ -3,9 +3,9 @@
 //! applies intents in order: lock, intent, unlock, then the work it asks for on the workers,
 //! and a snapshot at the next frame.
 //!
-//! Lock rule (see `hold_engine::hub`): no listing, sort, file opening or settings write
-//! runs under the state's lock, and commands are `async` so that none runs on the window's
-//! thread.
+//! Lock rule (see `hold_engine::hub`): no listing, sort, file opening, folder watch or
+//! settings write runs under the state's lock, and commands are `async` so that none runs
+//! on the window's thread.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -17,7 +17,7 @@ use hold_core::state::{Core, Effects, Env};
 use hold_engine::drives::{DrivesRefresher, REFRESH_EVERY};
 use hold_engine::hub::{FRAME, Hub, HubConfig};
 use hold_engine::icons::Icons;
-use hold_engine::windows::{ShellPainter, WinDirs, WinDrives, WinSizes};
+use hold_engine::windows::{ShellPainter, WinDirs, WinDrives, WinSizes, WinWatch};
 use tauri::{App, Manager, WindowEvent};
 
 use crate::publish::TauriOut;
@@ -162,6 +162,7 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
             frame: FRAME,
             icons: Some(icons),
             sizes: Arc::new(WinSizes),
+            watch: Some(Arc::new(WinWatch)),
         },
     );
     let arg = folder_argument();
