@@ -354,10 +354,10 @@ impl Inner {
         // (the pictures still queued were for the folder left; a refresh or a sort of the
         // same folder still wants them)
         let left = lock(&self.listed).insert(job.tab, job.dir.clone());
-        if let (Some(icons), Some(left)) = (&self.icons, left) {
-            if left != job.dir {
-                icons.navigated();
-            }
+        if let (Some(icons), Some(left)) = (&self.icons, left)
+            && left != job.dir
+        {
+            icons.navigated();
         }
         let sink: Arc<dyn ListingSink> = Arc::new(ListingTo(self.me.clone()));
         self.lister

@@ -165,7 +165,7 @@ const THUMBS = {
 };
 
 /** A fake hash for a thumbnail's key: the name's place in THUMBS. */
-const thumbKey = (name) => `m:${(Object.keys(THUMBS).indexOf(name) + 1).toString(16).padStart(16, "0")}:96`;
+const thumbKey = (name) => `m:${(Object.keys(THUMBS).indexOf(name) + 1).toString(16).padStart(16, "0")}:96x80`;
 
 /**
  * A row with the key Rust gives its picture (crates/hold-core/src/icons.rs): a type's icon,
@@ -175,7 +175,8 @@ const thumbKey = (name) => `m:${(Object.keys(THUMBS).indexOf(name) + 1).toString
  * @returns The row with its key.
  */
 function withKey(row, view) {
-  const size = view === "icons" ? 96 : 16;
+  // (Icons: an 80 px icon, a thumbnail fitted in the tile's 96 × 80 art box)
+  const size = view === "icons" ? 80 : 16;
   const key =
     row[4] === "up"
       ? null

@@ -95,9 +95,9 @@ test("a tile shows its thumbnail in the art box once the grid stands still", asy
       generation,
       start,
       rows: [
-        ["Noël", "", "<DOSSIER>", "", "dir", "t:.folder:96", 0],
-        ["IMG_4102", "jpg", "4,1 Mo", "", "file", "m:0000000000000abc:96", 0],
-        ["liste", "txt", "1 Ko", "", "file", "t:txt:96", 0],
+        ["Noël", "", "<DOSSIER>", "", "dir", "t:.folder:80", 0],
+        ["IMG_4102", "jpg", "4,1 Mo", "", "file", "m:0000000000000abc:96x80", 0],
+        ["liste", "txt", "1 Ko", "", "file", "t:txt:80", 0],
       ] satisfies Row[],
     }),
     () => {},
@@ -113,8 +113,8 @@ test("a tile shows its thumbnail in the art box once the grid stands still", asy
     ["96px", "80px"],
   ]);
   expect(arts()[1]!.querySelector("img")).toBeNull();
-  expect(arts()[2]!.querySelector("img")?.getAttribute("src")).toBe("http://hold-icon.localhost/t%3Atxt%3A96?scale=1");
+  expect(arts()[2]!.querySelector("img")?.getAttribute("src")).toBe("http://hold-icon.localhost/t%3Atxt%3A80?scale=1");
   act(() => vi.advanceTimersByTime(150));
-  expect(arts()[1]!.querySelector("img")?.getAttribute("src")).toBe("http://hold-icon.localhost/m%3A0000000000000abc%3A96?scale=1");
+  expect(arts()[1]!.querySelector("img")?.getAttribute("src")).toBe("http://hold-icon.localhost/m%3A0000000000000abc%3A96x80?scale=1");
   vi.useRealTimers();
 });

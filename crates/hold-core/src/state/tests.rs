@@ -304,12 +304,12 @@ fn rows_carry_their_icon_keys_and_the_paths_of_file_keys() {
         page.paths,
         vec![(exe.to_string(), PathBuf::from(r"D:\x").join("setup.exe"))]
     );
-    // the Icons view asks for thumbnails, 96 px
+    // the Icons view asks for thumbnails fitted in the 96 × 80 art box, icons at 80 px
     core.act(Action::ViewIcons, 10, 1);
     let v = tab_view(&core);
     let page = core.rows(v.id, v.generation, 0, 10).unwrap();
     assert!(page.rows[2].5.as_deref().unwrap().starts_with("m:"));
-    assert_eq!(page.rows[3].5.as_deref(), Some("t:md:96"));
+    assert_eq!(page.rows[3].5.as_deref(), Some("t:md:80"));
     assert_eq!(page.paths.len(), 2);
 }
 
