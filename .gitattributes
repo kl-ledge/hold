@@ -1,0 +1,4 @@
+* text=auto eol=lf
+*.png binary
+vendor/** linguist-vendored
+docs/mockups/canvas/** linguist-documentation

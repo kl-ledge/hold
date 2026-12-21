@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Berth Fichiers, paramètres des raccourcis</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:default}
+button:focus-visible,input:focus-visible{outline:2px solid #f27a63;outline-offset:1px}
+.krow:hover{background:#2c2924}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; display: flex; flex-direction: column; overflow: hidden; background: #221f1b; color: #f3eee6; font-family: 'Geist', system-ui, sans-serif; font-size: 13px; line-height: 20px">
+
+<!-- Title bar -->
+<div style="display: flex; align-items: center; gap: 12px; height: 40px; padding-left: 14px; background: #1e1b17; border-bottom: 1px solid #f3eee617">
+<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#f27a63" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+<span style="font-weight: 600">Paramètres</span>
+<span style="color: #a09a93">Berth Fichiers</span>
+<div style="flex: 1"></div>
+<button aria-label="Fermer" style="width: 46px; height: 40px; display: grid; place-items: center; color: #a09a93"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor"/></svg></button>
+</div>
+
+<div style="flex: 1; display: flex; min-height: 0">
+
+<!-- Settings sections -->
+<nav aria-label="Sections des paramètres" style="width: 232px; box-sizing: border-box; padding: 12px 8px; background: #1e1b17; border-right: 1px solid #f3eee617; display: flex; flex-direction: column; gap: 2px">
+<sc-for list="{{sections}}" as="s" hint-placeholder-count="9">
+<button style="height: 32px; padding: 0 12px; border-radius: 8px; text-align: left; background: {{s.bg}}; color: {{s.color}}; font-weight: {{s.weight}}">{{s.name}}</button>
+</sc-for>
+<div style="flex: 1"></div>
+<div style="margin: 8px 4px 0; padding: 10px; border-radius: 10px; background: #2c2924; font-size: 12px; line-height: 18px; color: #a09a93">
+<div style="color: #f3eee6; font-weight: 500">Conflits</div>
+Une combinaison déjà prise est signalée à la saisie : garder l’une, échanger, ou n’agir que dans un contexte (volet, aperçu, ligne de commande).
+</div>
+</nav>
+
+<!-- Content -->
+<main style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+<div style="padding: 24px 32px 16px; display: flex; flex-direction: column; gap: 16px; border-bottom: 1px solid #f3eee617">
+<div style="display: flex; align-items: flex-end; gap: 16px">
+<div style="flex: 1; min-width: 0">
+<h1 style="margin: 0; font-size: 22px; line-height: 30px; font-weight: 600">Raccourcis clavier</h1>
+<p style="margin: 4px 0 0; color: #a09a93">Chaque action reçoit jusqu’à deux combinaisons. Cliquez sur une combinaison pour la remplacer, puis appuyez sur les nouvelles touches.</p>
+</div>
+<button style="height: 32px; padding: 0 12px; border-radius: 8px; background: #35312d">Importer</button>
+<button style="height: 32px; padding: 0 12px; border-radius: 8px; background: #35312d">Exporter</button>
+<button style="height: 32px; padding: 0 12px; border-radius: 8px; color: #a09a93">Tout rétablir</button>
+</div>
+<div style="display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 10px; background: #2c2924; box-shadow: 0 0 0 1px #f3eee617">
+<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#f27a63" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+<div style="flex: 1; min-width: 0">
+<div style="font-weight: 500">{{tcTitle}}</div>
+<div style="font-size: 12px; color: #a09a93">{{tcText}}</div>
+</div>
+<button onClick="{{importTc}}" style="flex: none; height: 32px; padding: 0 14px; border-radius: 8px; background: {{tcBg}}; color: {{tcColor}}; font-weight: 600; white-space: nowrap">{{tcBtn}}</button>
+</div>
+<div style="display: flex; align-items: center; gap: 12px">
+<label style="flex: 0 1 380px; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 8px; background: #191612; border: 1px solid #f3eee62b; color: #a09a93">
+<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+<input aria-label="Rechercher une action ou une touche" placeholder="Rechercher une action ou une touche" style="flex: 1; min-width: 0; border: 0; background: none; color: #f3eee6; font: inherit; outline: none">
+</label>
+<span style="color: #a09a93">Schéma</span>
+<div role="group" aria-label="Schéma de raccourcis" style="display: flex; padding: 2px; border-radius: 9px; background: #191612; border: 1px solid #f3eee62b">
+<sc-for list="{{schemes}}" as="sc" hint-placeholder-count="3">
+<button aria-pressed="{{sc.pressed}}" onClick="{{sc.pick}}" style="height: 26px; padding: 0 10px; border-radius: 7px; background: {{sc.bg}}; color: {{sc.color}}; font-weight: {{sc.weight}}">{{sc.name}}</button>
+</sc-for>
+</div>
+<div style="flex: 1"></div>
+<span style="color: #a09a93; font-variant-numeric: tabular-nums">{{total}} actions</span>
+</div>
+<div role="group" aria-label="Catégories" style="display: flex; flex-wrap: wrap; gap: 6px">
+<sc-for list="{{cats}}" as="c" hint-placeholder-count="11">
+<button aria-pressed="{{c.pressed}}" onClick="{{c.pick}}" style="height: 28px; padding: 0 10px; border-radius: 14px; background: {{c.bg}}; color: {{c.color}}; box-shadow: {{c.line}}">{{c.name}} <span style="color: #a09a93; font-variant-numeric: tabular-nums">{{c.count}}</span></button>
+</sc-for>
+</div>
+</div>
+
+<div style="display: grid; grid-template-columns: minmax(0, 1fr) 280px 240px 32px; gap: 12px; padding: 8px 44px 8px 44px; font-size: 12px; color: #a09a93; border-bottom: 1px solid #f3eee617">
+<span>Action</span><span>Raccourci</span><span>Autre combinaison</span><span></span>
+</div>
+
+<div style="flex: 1; min-height: 0; overflow: auto; padding: 8px 32px 24px">
+<sc-for list="{{groups}}" as="g" hint-placeholder-count="2">
+<section aria-label="{{g.name}}" style="display: flex; flex-direction: column; gap: 2px; padding-top: 12px">
+<h2 style="margin: 0; padding: 4px 12px; font-size: 11px; line-height: 18px; font-weight: 600; color: #a09a93; letter-spacing: .04em; text-transform: uppercase">{{g.name}}</h2>
+<sc-for list="{{g.rows}}" as="r" hint-placeholder-count="6">
+<div class="krow" style="display: grid; grid-template-columns: minmax(0, 1fr) 280px 240px 32px; gap: 12px; align-items: center; min-height: 36px; padding: 0 12px; border-radius: 8px; background: {{r.bg}}">
+<span style="min-width: 0">{{r.action}}</span>
+<button onClick="{{r.edit}}" aria-label="{{r.editLabel}}" style="justify-self: start; display: flex; align-items: center; gap: 4px; min-height: 28px; padding: 0 6px; border-radius: 6px; box-shadow: {{r.ring}}">
+<sc-if value="{{r.editing}}" hint-placeholder-val="{{false}}"><span style="color: #f27a63; font-size: 12px">Appuyez sur la combinaison…</span></sc-if>
+<sc-if value="{{r.showKeys}}" hint-placeholder-val="{{true}}"><sc-for list="{{r.keys}}" as="k" hint-placeholder-count="2"><kbd style="display: inline-grid; place-items: center; min-width: 22px; height: 22px; box-sizing: border-box; padding: 0 6px; border-radius: 5px; background: #35312d; box-shadow: inset 0 -1px 0 #00000066, 0 0 0 1px #f3eee617; font-family: 'Geist Mono', monospace; font-size: 11px; line-height: 22px">{{k.k}}</kbd></sc-for></sc-if>
+<sc-if value="{{r.showNone}}" hint-placeholder-val="{{false}}"><span style="color: #a09a93; font-size: 12px">Non attribué</span></sc-if>
+</button>
+<span style="display: flex; align-items: center; gap: 4px">
+<sc-if value="{{r.hasAlt}}" hint-placeholder-val="{{false}}"><sc-for list="{{r.alt}}" as="k" hint-placeholder-count="2"><kbd style="display: inline-grid; place-items: center; min-width: 22px; height: 22px; box-sizing: border-box; padding: 0 6px; border-radius: 5px; background: #2c2924; box-shadow: 0 0 0 1px #f3eee617; color: #c9c2b9; font-family: 'Geist Mono', monospace; font-size: 11px; line-height: 22px">{{k.k}}</kbd></sc-for></sc-if>
+<sc-if value="{{r.noAlt}}" hint-placeholder-val="{{true}}"><span style="color: #a09a93; font-size: 12px">—</span></sc-if>
+</span>
+<button aria-label="Rétablir la valeur par défaut" style="width: 28px; height: 28px; display: grid; place-items: center; border-radius: 6px; color: #a09a93"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>
+</div>
+</sc-for>
+</section>
+</sc-for>
+</div>
+
+<div style="display: flex; align-items: center; gap: 8px; padding: 12px 32px; border-top: 1px solid #f3eee617; background: #1e1b17">
+<span style="flex: 1; color: #a09a93">Les touches propres à un contexte (aperçu, ligne de commande, fenêtre de copie) peuvent reprendre une combinaison des volets.</span>
+<button style="height: 32px; padding: 0 14px; border-radius: 8px; background: #35312d">Annuler</button>
+<button style="height: 32px; padding: 0 14px; border-radius: 8px; background: #f27a63; color: #250e0a; font-weight: 600">Appliquer</button>
+</div>
+</main>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { cat: -1, editing: null, scheme: 0, tc: false }; }
+  renderVals() {
+    const G = [
+      { name: 'Navigation', rows: [
+        ['Ouvrir le fichier ou entrer dans le dossier', 'Entrée', ''],
+        ['Dossier parent', 'Retour_arrière', 'Ctrl PgPréc'],
+        ['Précédent dans l’historique', 'Alt ←', ''],
+        ['Suivant dans l’historique', 'Alt →', ''],
+        ['Racine du lecteur', 'Ctrl \\', ''],
+        ['Passer à l’autre volet', 'Tab', ''],
+        ['Choisir le lecteur, volet gauche', 'Alt F1', ''],
+        ['Choisir le lecteur, volet droit', 'Alt F2', ''],
+        ['Aller à la barre d’adresse', 'Ctrl L', 'Alt D'],
+        ['Historique des dossiers', 'Alt ↓', ''],
+        ['Dossiers favoris', 'Ctrl D', ''],
+        ['Ouvrir le dossier sous le curseur dans l’autre volet', 'Ctrl →', ''],
+        ['Échanger les volets', 'Ctrl U', ''],
+        ['Première entrée', 'Début', ''],
+        ['Dernière entrée', 'Fin', ''],
+        ['Page précédente / suivante', 'PgPréc', 'PgSuiv'],
+        ['Saut rapide par nom', 'Ctrl Alt lettre', '']
+      ] },
+      { name: 'Onglets', rows: [
+        ['Nouvel onglet', 'Ctrl T', ''],
+        ['Ouvrir le dossier sous le curseur dans un onglet', 'Ctrl ↑', ''],
+        ['Fermer l’onglet', 'Ctrl W', ''],
+        ['Fermer les autres onglets', 'Ctrl Maj W', ''],
+        ['Rouvrir l’onglet fermé', 'Ctrl Maj T', ''],
+        ['Onglet suivant', 'Ctrl Tab', ''],
+        ['Onglet précédent', 'Ctrl Maj Tab', ''],
+        ['Aller à l’onglet 1 à 9', 'Alt 1…9', ''],
+        ['Verrouiller l’onglet', '', '']
+      ] },
+      { name: 'Sélection', rows: [
+        ['Marquer le fichier sous le curseur', 'Espace', 'Insert'],
+        ['Étendre la sélection', 'Maj ↑', 'Maj ↓'],
+        ['Tout sélectionner', 'Ctrl A', 'Ctrl Num+'],
+        ['Tout désélectionner', 'Ctrl Maj A', 'Ctrl Num-'],
+        ['Sélectionner par masque', 'Num+', ''],
+        ['Désélectionner par masque', 'Num-', ''],
+        ['Inverser la sélection', 'Num*', ''],
+        ['Sélectionner la même extension', 'Alt Num+', ''],
+        ['Restaurer la sélection précédente', 'Num/', '']
+      ] },
+      { name: 'Fichiers', rows: [
+        ['Aperçu rapide', 'Ctrl Q', ''],
+        ['Voir', 'F3', ''],
+        ['Modifier', 'F4', ''],
+        ['Nouveau fichier texte', 'Maj F4', ''],
+        ['Copier vers l’autre volet', 'F5', ''],
+        ['Dupliquer sur place', 'Maj F5', ''],
+        ['Déplacer vers l’autre volet', 'F6', ''],
+        ['Renommer sur place', 'Maj F6', ''],
+        ['Renommage multiple', 'Ctrl M', ''],
+        ['Nouveau dossier', 'F7', ''],
+        ['Supprimer (corbeille)', 'F8', 'Suppr'],
+        ['Supprimer définitivement', 'Maj Suppr', ''],
+        ['Copier dans le presse-papiers', 'Ctrl C', ''],
+        ['Couper', 'Ctrl X', ''],
+        ['Coller', 'Ctrl V', ''],
+        ['Copier le chemin complet', 'Ctrl Maj C', ''],
+        ['Copier les noms seuls', 'Ctrl Alt C', ''],
+        ['Créer un lien', 'Ctrl Maj F5', ''],
+        ['Propriétés', 'Alt Entrée', ''],
+        ['Calculer la taille des dossiers', 'Alt Maj Entrée', ''],
+        ['Comparer deux fichiers par contenu', '', '']
+      ] },
+      { name: 'Archives', rows: [
+        ['Compresser la sélection', 'Alt F5', ''],
+        ['Extraire', 'Alt F9', ''],
+        ['Tester l’archive', 'Alt Maj F9', ''],
+        ['Entrer dans l’archive', 'Ctrl PgSuiv', '']
+      ] },
+      { name: 'Affichage', rows: [
+        ['Vue détails', 'Ctrl F2', ''],
+        ['Vue icônes', 'Ctrl F1', ''],
+        ['Un volet / deux volets', 'Ctrl F11', ''],
+        ['Arborescence', 'Ctrl F8', ''],
+        ['Trier par nom', 'Ctrl F3', ''],
+        ['Trier par extension', 'Ctrl F4', ''],
+        ['Trier par date', 'Ctrl F5', ''],
+        ['Trier par taille', 'Ctrl F6', ''],
+        ['Sans tri', 'Ctrl F7', ''],
+        ['Inverser l’ordre du tri', 'Ctrl Maj F3', ''],
+        ['Afficher les fichiers cachés', 'Ctrl H', ''],
+        ['Vue à plat, sous-dossiers compris', 'Ctrl B', ''],
+        ['Actualiser', 'Ctrl R', 'F2'],
+        ['Agrandir le texte', 'Ctrl =', ''],
+        ['Réduire le texte', 'Ctrl -', ''],
+        ['Taille normale', 'Ctrl 0', ''],
+        ['Plein écran', 'F11', '']
+      ] },
+      { name: 'Recherche', rows: [
+        ['Rechercher partout (index)', 'Ctrl F', ''],
+        ['Recherche avancée', 'Alt F7', ''],
+        ['Rechercher dans le contenu', 'Alt Maj F7', ''],
+        ['Filtrer le volet', 'Ctrl S', '']
+      ] },
+      { name: 'Ligne de commande', rows: [
+        ['Insérer le nom sous le curseur', 'Ctrl Entrée', ''],
+        ['Insérer le chemin complet', 'Ctrl Maj Entrée', ''],
+        ['Insérer le chemin du volet', 'Ctrl P', ''],
+        ['Historique des commandes', 'Ctrl E', 'Ctrl ↓'],
+        ['Compléter (dans la ligne de commande)', 'Tab', ''],
+        ['Vider la ligne', 'Échap', ''],
+        ['Ouvrir un terminal ici', 'Ctrl Alt T', '']
+      ] },
+      { name: 'Copies', rows: [
+        ['Mettre en file d’attente (fenêtre de copie)', 'F2', ''],
+        ['Afficher la file d’attente', 'Ctrl J', ''],
+        ['Mettre en pause ou reprendre', 'Ctrl Alt P', ''],
+        ['Annuler la copie en cours', '', '']
+      ] },
+      { name: 'Aperçu', rows: [
+        ['Ouvrir ou fermer l’aperçu', 'Ctrl Q', 'Échap'],
+        ['Fichier précédent', '←', ''],
+        ['Fichier suivant', '→', ''],
+        ['Extraire et ouvrir', 'Entrée', ''],
+        ['Zoom avant / arrière', '+', '-'],
+        ['Taille réelle', '0', '']
+      ] },
+      { name: 'Fenêtre et outils', rows: [
+        ['Palette de commandes', 'Ctrl K', 'Ctrl Maj P'],
+        ['Paramètres', 'Ctrl ,', ''],
+        ['Nouvelle fenêtre', 'Ctrl N', ''],
+        ['Comparer les dossiers', 'Maj F2', ''],
+        ['Synchroniser les dossiers', 'Ctrl Maj S', ''],
+        ['Menu principal', 'F10', ''],
+        ['Aide', 'F1', ''],
+        ['Quitter', 'Alt F4', '']
+      ] }
+    ];
+    const kk = s => s ? s.split(' ').map(k => ({ k: k.replace(/_/g, ' ') })) : [];
+    const cat = this.state.cat;
+    const all = G.map((g, gi) => ({ name: g.name, count: g.rows.length,
+      rows: g.rows.map((r, ri) => {
+        const id = gi + '-' + ri;
+        const ed = this.state.editing === id;
+        return { action: r[0], keys: kk(r[1]), alt: kk(r[2]), hasAlt: !!r[2], noAlt: !r[2],
+          editing: ed, showKeys: !ed && !!r[1], showNone: !ed && !r[1],
+          editLabel: 'Changer le raccourci : ' + r[0],
+          ring: ed ? '0 0 0 1px #f27a63' : '0 0 0 1px #f3eee617',
+          bg: ed ? 'color-mix(in oklab, #f27a63 12%, transparent)' : 'transparent',
+          edit: () => this.setState({ editing: ed ? null : id }) };
+      }) }));
+    const total = all.reduce((n, g) => n + g.count, 0);
+    const chip = (name, count, i) => { const on = cat === i; return { name, count: String(count), pressed: on ? 'true' : 'false',
+      bg: on ? '#35312d' : 'transparent', color: on ? '#f3eee6' : '#c9c2b9', line: on ? '0 0 0 1px #f27a6399' : '0 0 0 1px #f3eee62b',
+      pick: () => this.setState({ cat: i }) }; };
+    const sec = ['Général', 'Affichage', 'Volets et onglets', 'Raccourcis clavier', 'Copies', 'Recherche et index', 'Ligne de commande', 'Archives', 'Visionneuse'];
+    return {
+      total: String(total),
+      tcTitle: this.state.tc ? 'Réglages de Total Commander importés' : 'Total Commander trouvé sur ce PC',
+      tcText: this.state.tc ? 'Schéma Total Commander appliqué. Les favoris (Ctrl D) gardent leurs sous-menus. Les combinaisons en conflit sont signalées à la saisie.' : 'C:\\Program Files\\totalcmd\\wincmd.ini · raccourcis, favoris et leurs sous-menus, onglets, colonnes et couleurs',
+      tcBtn: this.state.tc ? 'Annuler l\u2019import' : 'Importer depuis Total Commander',
+      tcBg: this.state.tc ? '#35312d' : '#f27a63', tcColor: this.state.tc ? '#f3eee6' : '#250e0a',
+      importTc: () => this.setState(this.state.tc ? { tc: false, scheme: 0 } : { tc: true, scheme: 1 }),
+      groups: cat === -1 ? all : [all[cat]],
+      cats: [chip('Tout', total, -1), ...all.map((g, i) => chip(g.name, g.count, i))],
+      schemes: ['Berth', 'Total Commander', 'Explorateur'].map((name, i) => { const on = this.state.scheme === i; return { name, pressed: on ? 'true' : 'false',
+        bg: on ? '#35312d' : 'transparent', color: on ? '#f3eee6' : '#a09a93', weight: on ? '500' : '400', pick: () => this.setState({ scheme: i }) }; }),
+      sections: sec.map(name => { const on = name === 'Raccourcis clavier'; return { name,
+        bg: on ? '#35312d' : 'transparent', color: on ? '#f3eee6' : '#a09a93', weight: on ? '500' : '400' }; })
+    };
+  }
+}
+</script>
+</body>
+</html>
