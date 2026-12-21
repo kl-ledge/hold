@@ -12,6 +12,8 @@ Chaque lot se termine par une version installable, essayée sur la machine du pr
 
 ## Lot 1, une fenêtre qui liste
 
+Spec : [`2026-12-21-hold-lot-1-design.md`](../specs/2026-12-21-hold-lot-1-design.md) · Plan : [`2026-12-21-hold-lot-1.md`](2026-12-21-hold-lot-1.md) · ADR [0005](../adr/0005-listing-protocol.md).
+
 - Squelette Tauri 2 + React, jetons de Ledge, Geist, thèmes clair et sombre, Mica.
 - `hold-engine` : listage hors du fil de la fenêtre, par morceaux, repris de `rf-win/src/listing.rs` et `rf-core` (entrées, tri, formats).
 - Un volet : onglets, ligne du chemin, colonnes Nom, Ext., Taille, Modifié, tri, curseur, résumé.
