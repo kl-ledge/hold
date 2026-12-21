@@ -1,6 +1,6 @@
 # Hold, lot 1 : une fenêtre qui liste
 
-Date : 2026-12-21 · État : à valider par le propriétaire · Spec générale : [`2026-12-21-hold-design.md`](2026-12-21-hold-design.md) · Plan : [`../plans/2026-12-21-hold-lot-1.md`](../plans/2026-12-21-hold-lot-1.md)
+Date : 2026-12-21 · État : décisions prises le 2026-12-21, maquette des états (tâche 0 du plan) à valider · Spec générale : [`2026-12-21-hold-design.md`](2026-12-21-hold-design.md) · Plan : [`../plans/2026-12-21-hold-lot-1.md`](../plans/2026-12-21-hold-lot-1.md)
 
 ## Intention
 
@@ -56,6 +56,7 @@ Le volet porte le liseré corail du volet actif (il est seul, il est toujours ac
 - **Curseur** : la ligne teintée de corail avec son contour (`Main.dc.html`). Flèches, Début, Fin, PgPréc, PgSuiv ; un clic le place ; un double clic ouvre.
 - **Résumé** sous la liste : `6 dossiers · 8 fichiers, 316,8 Ko`. Le décompte des marqués s'y ajoutera au lot 2.
 - **Fichiers cachés** : Ctrl H les montre ou les cache, pour tous les onglets ; le réglage est gardé. Cachés par défaut. Un fichier caché affiché est écrit en texte secondaire. Les fichiers système cachés suivent le même réglage.
+- **Actualisation** : seulement à la demande (Ctrl R, F2) ; Hold ne surveille pas encore le dossier ouvert (lot 3).
 - **Vues** : Détails (par défaut) et Icônes (Ctrl F2, Ctrl F1, ou le groupe de la barre d'outils), par onglet. La vue Icônes montre une grille de vignettes de 96 px : l'icône du shell, ou la miniature pour les images et les vidéos que Windows sait dessiner.
 - **Icônes** : chaque ligne a l'icône que lui donne Windows, 16 px en Détails. Tant qu'elle n'est pas arrivée, la ligne montre l'icône dossier ou fichier de la maquette ; l'arrivée ne décale rien.
 
@@ -190,9 +191,11 @@ Le format des tailles et des dates est écrit pour Hold (`hold-core/src/format.r
 
 Si la première cible n'est pas tenue, le lot ne se termine pas sans une décision sur l'ADR 0001 (Tauri ou GPUI), comme le prévoit le plan par lots.
 
-## Questions pour le propriétaire
+## Décisions du propriétaire
 
-1. **Mica** derrière la barre de titre et la barre latérale, volets opaques (proposé), ou fenêtre opaque comme la maquette ?
-2. **Actualisation automatique** : rustyfiles surveille le dossier ouvert (`watch.rs`, `notify`). Le lot 1 propose Ctrl R seulement, et la surveillance au lot 3 avec les opérations, qui en ont besoin. La prendre dès le lot 1 ?
-3. **Miniatures en vue Icônes** dès le lot 1 (proposé, la liste des fonctionnalités les y met), ou icônes seules et miniatures au lot 4 avec l'aperçu ?
-4. **Identifiant de l'application** : `dev.hold.app`, sur le modèle de `dev.berth.app` ?
+Prises le 2026-12-21 sur les questions de cette spec.
+
+1. **Mica** derrière la barre de titre et la barre latérale ; l'établi, les volets et la liste restent opaques.
+2. **Pas d'actualisation automatique au lot 1** : Ctrl R et F2 seulement. La surveillance du dossier ouvert (`rf-win/src/watch.rs`) arrive au lot 3, avec les opérations.
+3. **Miniatures en vue Icônes dès le lot 1**, avec leur cache disque.
+4. **Identifiant de l'application** : `dev.hold.app` (`dev.hold.app.dev` pour une version de développement, comme Berth).
