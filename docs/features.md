@@ -23,7 +23,7 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 | Ligne du chemin au-dessus de chaque liste (`D:\Projets\berth\*.*`), avec la navigation, l'espace libre et la vue du volet | TC | 1 | proto |
 | Segments du chemin cliquables dans la ligne du chemin, Ctrl L pour taper un chemin | RF | 1 | proto |
 | Barre latérale : favoris en arborescence dépliable (groupes et sous-menus), lecteurs avec leur espace libre | Hold, TC | 2 | écran |
-| Barre des touches de fonction en bas (F3 à F8, Alt F4) | TC | 2 | proto |
+| Barre des touches de fonction en bas (F3 à F8, Alt F4) : elle montre les touches en vigueur, seul endroit hors de Paramètres où des touches s'affichent ; elle peut être masquée | TC | 2 | proto |
 | Ligne de commande sous les volets, limitée à leur largeur ; les lettres tapées y vont | TC | 2 | proto |
 | Bouton Paramètres (engrenage) dans la barre de titre, Ctrl , | Hold | 6 | proto |
 | Look de Berth : palette « Établi » de Ledge, Geist, thème clair et sombre, fenêtre opaque | Hold | 1 | écran |
@@ -48,7 +48,7 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 | Fonctionnalité | Source | Lot | Maquette |
 |---|---|---|---|
 | Entrée ouvre, Retour arrière remonte, Alt ← → dans l'historique, Ctrl \ racine du lecteur | TC | 1 | proto |
-| Historique des dossiers (Alt ↓), dossiers favoris (Ctrl D) avec sous-menus : `Ctrl D` ouvre le menu des favoris sur le volet actif, choisir un favori l'ouvre dans ce volet, et le menu commence par « Ajouter le dossier courant » | TC | 2 | proto, écran |
+| Historique des dossiers (Alt ↓), dossiers favoris (Ctrl D) avec des sous-menus imbriqués sur plusieurs niveaux : `Ctrl D` ouvre le menu des favoris sur le volet actif, choisir un favori l'ouvre dans ce volet, et le menu commence par « Ajouter le dossier courant » | TC | 2 | proto, écran |
 | Saut rapide par nom (Ctrl Alt lettre, ou lettres seules au choix) | TC | 2 | proto |
 | Début, Fin, Page préc., Page suiv. | TC | 1 | proto |
 | Choisir le lecteur d'un volet (Alt F1, Alt F2) : `Alt F1` ouvre la liste des lecteurs pour le volet gauche, `Alt F2` pour le volet droit ; une lettre ou les flèches puis Entrée choisissent, et le lecteur s'ouvre dans ce volet | TC | 2 | — |
@@ -79,7 +79,8 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 | Élévation pour une seule opération dans un dossier protégé | RF | 3 | — |
 | Renommage multiple (Ctrl M) | TC, RF | 8 | — |
 | Comparer les deux volets et sélectionner ce qui diffère ; synchroniser | TC, RF | 8 | — |
-| Menu contextuel complet de l'Explorateur, glisser-déposer avec les autres programmes | RF | 8 | — |
+| Clic droit : menu contextuel de l'Explorateur (`rf-win/src/ctxmenu.rs`), avec les articles de Hold ; Couper, Copier, Coller, Supprimer, Renommer et Nouveau dossier passent par les opérations de Hold | RF | 3 | — |
+| Glisser-déposer avec les autres programmes | RF | 8 | — |
 | Utilisation du disque avec treemap, doublons | RF | 8 | — |
 | Convertir (images, son, vidéo, documents, tableaux) | RF | 8 | — |
 

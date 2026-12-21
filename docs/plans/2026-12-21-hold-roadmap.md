@@ -39,6 +39,7 @@ Accepté quand : on parcourt tout son disque au clavier, et le banc tient la cib
 - Surveillance du dossier ouvert : la liste suit les changements faits par Hold et par les autres programmes (`rf-win/src/watch.rs`).
 - Conflits de noms, corbeille (`fastrecycle.rs`), annuler et rétablir (`rf-core/src/history.rs`, `transfer.rs`).
 - Presse-papiers avec les autres programmes ; élévation pour une opération (`rf-elevate`).
+- Clic droit : menu contextuel de l'Explorateur (`rf-win/src/ctxmenu.rs`), avec les articles de Hold ; Couper, Copier, Coller, Supprimer, Renommer et Nouveau dossier passent par les opérations de Hold.
 
 ## Lot 4, aperçu et archives
 
@@ -65,4 +66,4 @@ Accepté quand : on parcourt tout son disque au clavier, et le banc tient la cib
 
 ## Lot 8, plus tard
 
-Transparence (flou Windows derrière la barre de titre et la barre latérale), si le besoin se confirme. Renommage multiple, comparer et synchroniser les volets, menu contextuel complet de l'Explorateur, glisser-déposer, vidéo et son dans l'aperçu, conversion, utilisation du disque, FTP et SFTP, onglets détachés et sessions, gestionnaire par défaut de Windows, boîtes Ouvrir et Enregistrer.
+Transparence (flou Windows derrière la barre de titre et la barre latérale), si le besoin se confirme. Renommage multiple, comparer et synchroniser les volets, glisser-déposer, vidéo et son dans l'aperçu, conversion, utilisation du disque, FTP et SFTP, onglets détachés et sessions, gestionnaire par défaut de Windows, boîtes Ouvrir et Enregistrer.
