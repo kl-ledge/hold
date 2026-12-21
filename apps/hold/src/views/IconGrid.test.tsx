@@ -86,3 +86,35 @@ test("a key brings the cursor's line into view", () => {
   const selected = container.querySelector('[aria-selected="true"]') as HTMLElement;
   expect(selected.style.top).toBe(`${TILE.pad + 10 * pitchY}px`);
 });
+
+test("a tile shows its thumbnail in the art box once the grid stands still", async () => {
+  vi.useFakeTimers();
+  const tab: TabView = { ...base, rowCount: 3, cursor: 0, generation: 9 };
+  const cache = new RowCache(
+    async (_tab, generation, start) => ({
+      generation,
+      start,
+      rows: [
+        ["Noël", "", "<DOSSIER>", "", "dir", "t:.folder:96", 0],
+        ["IMG_4102", "jpg", "4,1 Mo", "", "file", "m:0000000000000abc:96", 0],
+        ["liste", "txt", "1 Ko", "", "file", "t:txt:96", 0],
+      ] satisfies Row[],
+    }),
+    () => {},
+  );
+  cache.setList(`${tab.id}:${tab.path}`, tab.id, tab.generation, tab.rowCount);
+  cache.ensure(0, 2);
+  await act(async () => {});
+  const { container } = render(<IconGrid tab={tab} cache={cache} onLayout={() => {}} steer={{ current: 0 }} />);
+  const arts = () => [...container.querySelectorAll<HTMLElement>(".hold-tile-art .hold-pic")];
+  expect(arts().map((a) => [a.style.width, a.style.height])).toEqual([
+    ["96px", "80px"],
+    ["96px", "80px"],
+    ["96px", "80px"],
+  ]);
+  expect(arts()[1]!.querySelector("img")).toBeNull();
+  expect(arts()[2]!.querySelector("img")?.getAttribute("src")).toBe("http://hold-icon.localhost/t%3Atxt%3A96?scale=1");
+  act(() => vi.advanceTimersByTime(150));
+  expect(arts()[1]!.querySelector("img")?.getAttribute("src")).toBe("http://hold-icon.localhost/m%3A0000000000000abc%3A96?scale=1");
+  vi.useRealTimers();
+});

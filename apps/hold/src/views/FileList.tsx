@@ -1,9 +1,11 @@
 import { useEffect, useRef } from "react";
 import { useFollowCursor, type Steer } from "../lib/followCursor";
+import { iconUrl, isTypeKey } from "../lib/icons";
 import { intents } from "../lib/ipc";
 import { send } from "../lib/send";
 import type { RowCache } from "../lib/rowCache";
 import { ROW_HIDDEN, type TabView } from "../lib/snapshot";
+import { useSettled } from "../lib/useSettled";
 import { useViewport } from "../lib/useViewport";
 import { RowIcon } from "./RowIcon";
 
@@ -39,11 +41,17 @@ export function FileList({
   const from = Math.max(0, first - page);
   const to = Math.min(tab.rowCount - 1, last + page);
   const listKey = `${tab.id}:${tab.path}`;
+  const settled = useSettled(listKey, first, last);
+  const scale = window.devicePixelRatio || 1;
 
   useEffect(() => onLayout(page, 1), [page, onLayout]);
   useEffect(() => cache.ensure(first, last), [cache, first, last, tab.generation, tab.rowCount]);
   useFollowCursor(ref, listKey, PAD + tab.cursor * ROW_HEIGHT, ROW_HEIGHT, view.height, steer, scrolled);
 
+  // only the rows in view ask for a picture: a type's at once, a file's own once the list
+  // stands still (see useSettled)
+  const pictureOf = (key: string | null, i: number) =>
+    key !== null && i >= first && i <= last && (isTypeKey(key) || settled(i)) ? iconUrl(key, scale) : undefined;
   const rows = [];
   for (let i = from; i <= to; i++) {
     const drawn = cache.get(i);
@@ -70,7 +78,7 @@ export function FileList({
         {drawn && (
           <>
             <span className="hold-row-name">
-              <RowIcon kind={drawn.row[4]} size={16} dim={hidden} />
+              <RowIcon kind={drawn.row[4]} size={16} dim={hidden} src={pictureOf(drawn.row[5], i)} />
               <span className="hold-ellipsis">{drawn.row[0]}</span>
             </span>
             <span className="hold-row-ext">{drawn.row[1]}</span>
