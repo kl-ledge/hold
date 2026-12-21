@@ -1260,10 +1260,12 @@ dependencies = [
 name = "hold-win"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "crossbeam-channel",
  "hold-core",
  "image",
  "windows",
+ "windows-core",
 ]
 
 [[package]]
