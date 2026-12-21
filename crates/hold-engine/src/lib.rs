@@ -10,6 +10,7 @@
 
 pub mod drives;
 pub mod hub;
+pub mod icons;
 pub mod lister;
 #[cfg(windows)]
 pub mod windows;

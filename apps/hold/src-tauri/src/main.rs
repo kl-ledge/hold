@@ -9,6 +9,7 @@
 
 mod app;
 mod commands;
+mod icons;
 mod publish;
 mod startup;
 mod window;
@@ -19,6 +20,7 @@ fn main() {
     let identifier = startup::identifier(&context.config().identifier, cfg!(debug_assertions));
     context.config_mut().identifier = identifier;
     tauri::Builder::default()
+        .register_asynchronous_uri_scheme_protocol(icons::SCHEME, icons::handle)
         .invoke_handler(tauri::generate_handler![
             commands::get_snapshot,
             commands::rows::rows,
