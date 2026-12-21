@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { intents } from "./lib/ipc";
 import { installKeyboard } from "./lib/keyboard";
 import { send } from "./lib/send";
@@ -23,7 +23,9 @@ export function App() {
   // every key or click sent: the list scrolls to the cursor after one (useFollowCursor)
   const steer = useRef(0);
   const keymap = useRef(snapshot?.keymap ?? []);
-  useEffect(() => {
+  // (at the commit, before the browser hands over a key: a key pressed as the first snapshot
+  // shows is read with its table)
+  useLayoutEffect(() => {
     keymap.current = snapshot?.keymap ?? [];
   }, [snapshot]);
   const act = useCallback((action: Action) => {
