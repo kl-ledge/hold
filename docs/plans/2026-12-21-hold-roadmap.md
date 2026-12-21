@@ -18,7 +18,7 @@ Spec : [`2026-12-21-hold-lot-1-design.md`](../specs/2026-12-21-hold-lot-1-design
 - `hold-engine` : listage hors du fil de la fenêtre, par morceaux, repris de `rf-win/src/listing.rs` et `rf-core` (entrées, tri, formats).
 - Un volet : onglets, ligne du chemin, colonnes Nom, Ext., Taille, Modifié, tri, curseur, résumé.
 - Navigation : Entrée, Retour arrière, historique, Ctrl \, Début, Fin, pages, segments cliquables du chemin, Ctrl L.
-- Barre latérale : lecteurs avec leur espace libre (favoris au lot 2).
+- Pas de barre latérale : les lecteurs dans une fenêtre sous la puce du lecteur de la ligne du chemin, avec leur espace libre ; `Alt F1` l'ouvre pour le volet gauche, `Alt F2` pour le volet droit (avec un seul volet, les deux l'ouvrent sur ce volet). Une lettre ou les flèches puis Entrée choisissent ; le lecteur s'ouvre dans ce volet.
 - Banc : dossier de 100 000 fichiers ; décision sur l'ADR 0001 si la cible n'est pas tenue.
 
 Accepté quand : on parcourt tout son disque au clavier, et le banc tient la cible.
@@ -28,8 +28,7 @@ Accepté quand : on parcourt tout son disque au clavier, et le banc tient la cib
 - Deux volets, Tab, Ctrl U, Ctrl →, Ctrl F11.
 - Marquage : Espace, Inser, Maj flèches, Ctrl A, *, Alt +, masques ; taille des dossiers à la demande.
 - Ligne de commande et barre des touches de fonction.
-- Favoris en arborescence (barre latérale et Ctrl D), historique (Alt ↓), saut rapide.
-- Choisir le lecteur au clavier : `Alt F1` ouvre la liste des lecteurs pour le volet gauche, `Alt F2` pour le volet droit. Une lettre ou les flèches puis Entrée choisissent ; le lecteur s'ouvre dans ce volet.
+- Favoris en arborescence (bouton étoile de la ligne du chemin et Ctrl D), historique (Alt ↓), saut rapide.
 - `Ctrl D` ouvre le menu des dossiers favoris sur le volet actif. Choisir un favori l'ouvre dans ce volet. Le menu commence par « Ajouter le dossier courant ».
 
 ## Lot 3, les opérations
@@ -66,4 +65,4 @@ Accepté quand : on parcourt tout son disque au clavier, et le banc tient la cib
 
 ## Lot 8, plus tard
 
-Transparence (flou Windows derrière la barre de titre et la barre latérale), si le besoin se confirme. Renommage multiple, comparer et synchroniser les volets, glisser-déposer, vidéo et son dans l'aperçu, conversion, utilisation du disque, FTP et SFTP, onglets détachés et sessions, gestionnaire par défaut de Windows, boîtes Ouvrir et Enregistrer.
+Transparence (flou Windows derrière la barre de titre), si le besoin se confirme. Renommage multiple, comparer et synchroniser les volets, glisser-déposer, vidéo et son dans l'aperçu, conversion, utilisation du disque, FTP et SFTP, onglets détachés et sessions, gestionnaire par défaut de Windows, boîtes Ouvrir et Enregistrer.
