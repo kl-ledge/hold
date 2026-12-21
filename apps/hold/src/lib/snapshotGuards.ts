@@ -6,7 +6,21 @@
  * or the {@link RowsPage} mirrored in `./snapshot`.
  */
 
-import type { Action, Alert, Crumb, DriveView, KeyBinding, PaneView, Row, RowsPage, Snapshot, SortSpec, TabTitle, TabView } from "./snapshot";
+import type {
+  Action,
+  Alert,
+  Crumb,
+  DriveView,
+  KeyBinding,
+  PaneView,
+  Row,
+  RowsPage,
+  Snapshot,
+  SortSpec,
+  TabTitle,
+  TabView,
+  UpdateView,
+} from "./snapshot";
 
 /**
  * Whether `value` is a non-null object, so its keys can be read.
@@ -145,6 +159,15 @@ function isDrive(value: unknown): value is DriveView {
   );
 }
 
+const BARE_UPDATES: readonly unknown[] = ["idle", "checking", "upToDate", "failed"];
+const VERSIONED_UPDATES: readonly unknown[] = ["downloading", "ready", "installing"];
+
+function isUpdate(value: unknown): value is UpdateView {
+  if (!isRecord(value)) return false;
+  if (BARE_UPDATES.includes(value.state)) return true;
+  return VERSIONED_UPDATES.includes(value.state) && typeof value.version === "string";
+}
+
 /**
  * Whether `value` has the shape of a {@link Snapshot}.
  * @param value - The payload of a `hold://snapshot` event or of `get_snapshot`.
@@ -164,7 +187,8 @@ export function isSnapshot(value: unknown): value is Snapshot {
     value.drives.every(isDrive) &&
     typeof value.showHidden === "boolean" &&
     Array.isArray(value.keymap) &&
-    value.keymap.every(isBinding)
+    value.keymap.every(isBinding) &&
+    isUpdate(value.update)
   );
 }
 
