@@ -440,6 +440,26 @@ impl Sizes {
     }
 }
 
+/// A tab's quick filter (Ctrl S): the list shows only the names that contain its text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct QuickFilter {
+    /// The text as typed, for the summary.
+    pub text: String,
+    /// The text without case or accents, as names are matched.
+    pub folded: Arc<str>,
+}
+
+/// The order a tab showed before its quick filter, kept to filter again from it without
+/// sorting: a shorter text, the filter taken away. It holds while the tab's entries, sort and
+/// hidden files are those it was made with.
+#[derive(Debug, Clone)]
+pub(crate) struct Unfiltered {
+    pub order: Arc<[u32]>,
+    pub entries: Arc<[Entry]>,
+    pub sort: SortSpec,
+    pub show_hidden: bool,
+}
+
 /// What a tab goes back to when the folder it was going to cannot be listed.
 #[derive(Debug, Clone)]
 pub(crate) enum Fallback {
@@ -458,6 +478,8 @@ pub(crate) struct Saved {
     pub marks: Marks,
     /// The folder sizes known.
     pub sizes: HashMap<Arc<str>, DirSize>,
+    /// The quick filter the list was filtered with.
+    pub filter: Option<QuickFilter>,
 }
 
 /// What a listing that finds no folder does.
@@ -502,6 +524,13 @@ pub(crate) struct Tab {
     pub marks: Marks,
     /// The folder sizes asked for.
     pub sizes: Sizes,
+    /// The quick filter (Ctrl S), if one is set.
+    pub filter: Option<QuickFilter>,
+    /// The quick filter's text changed: the cursor goes to the first entry of the next order
+    /// that comes in.
+    pub filter_first: bool,
+    /// The order before the quick filter, while it holds.
+    pub unfiltered: Option<Unfiltered>,
 }
 
 impl Tab {
@@ -525,6 +554,9 @@ impl Tab {
             editing: false,
             marks: Marks::default(),
             sizes: Sizes::default(),
+            filter: None,
+            filter_first: false,
+            unfiltered: None,
         }
     }
 
@@ -549,6 +581,7 @@ impl Tab {
             cursor: self.cursor.clone(),
             marks: self.marks.clone(),
             sizes: self.sizes.known_by_name(),
+            filter: self.filter.clone(),
         }
     }
 

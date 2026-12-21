@@ -26,6 +26,7 @@ fn main() {
             "favorite_remove",
             "history_go",
             "quick_jump",
+            "quick_filter",
             "check_for_update",
             "install_update",
         ]),

@@ -187,12 +187,16 @@ pub struct TabView {
     /// Entries received so far.
     pub received: u64,
     /// The folder is listed and has nothing to show: « Ce dossier est vide. » under `..`.
+    /// Never while the quick filter is set: a filter that keeps nothing is not an empty
+    /// folder.
     pub empty: bool,
     /// How many entries shown are marked.
     pub marked: u64,
-    /// The line under the list, with the marks before it when there are some; empty when
-    /// the listing failed.
+    /// The line under the list, with the marks before it when there are some and the quick
+    /// filter after it when it is set; empty when the listing failed.
     pub summary: String,
+    /// The quick filter's text as typed (Ctrl S), while the list is filtered.
+    pub filter: Option<String>,
     /// The folder is a favourite: the path line's star is full, and the menu offers
     /// « Retirer des favoris ».
     pub favorite: bool,
@@ -404,20 +408,25 @@ impl Core {
                 ListState::Idle | ListState::Reading => ListingState::Reading,
             },
             received: list.entries.len() as u64,
-            empty: ready && list.order.is_empty(),
+            empty: ready && list.order.is_empty() && tab.filter.is_none(),
             marked,
             summary: if ready {
                 let summary = messages::summary(list.dirs, list.files, list.bytes);
-                if marked > 0 {
+                let summary = if marked > 0 {
                     messages::summary_marked(marked, list.dirs + list.files, marked_bytes, &summary)
                 } else {
                     summary
+                };
+                match &tab.filter {
+                    Some(f) => messages::summary_filtered(&summary, &f.text),
+                    None => summary,
                 }
             } else if failed {
                 String::new()
             } else {
                 messages::reading(list.entries.len() as u64)
             },
+            filter: tab.filter.as_ref().map(|f| f.text.clone()),
             alert: tab.alert.clone(),
             favorite: favorites::contains(tree, dir, &|p| self.favorite_path(p)),
             history: tab
