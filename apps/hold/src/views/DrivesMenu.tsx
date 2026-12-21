@@ -101,7 +101,6 @@ export function DrivesMenu({
             role="menuitem"
             className={`hold-drive${here ? " is-current" : ""}`}
             aria-current={here ? "true" : undefined}
-            title={d.free === null ? d.name : `${d.name} · ${d.free}`}
             onClick={() => open(d)}
           >
             <span aria-hidden="true" className="hold-drive-key">
