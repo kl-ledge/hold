@@ -17,7 +17,7 @@ Spec : [`2026-12-21-hold-lot-1-design.md`](../specs/2026-12-21-hold-lot-1-design
 - Squelette Tauri 2 + React, jetons de Ledge, Geist, thèmes clair et sombre, Mica.
 - `hold-engine` : listage hors du fil de la fenêtre, par morceaux, repris de `rf-win/src/listing.rs` et `rf-core` (entrées, tri, formats).
 - Un volet : onglets, ligne du chemin, colonnes Nom, Ext., Taille, Modifié, tri, curseur, résumé.
-- Navigation : Entrée, Retour arrière, historique, Ctrl \, Début, Fin, pages, fil d'Ariane, Ctrl L.
+- Navigation : Entrée, Retour arrière, historique, Ctrl \, Début, Fin, pages, segments cliquables du chemin, Ctrl L.
 - Barre latérale : lecteurs avec leur espace libre (favoris au lot 2).
 - Banc : dossier de 100 000 fichiers ; décision sur l'ADR 0001 si la cible n'est pas tenue.
 
@@ -46,7 +46,7 @@ Accepté quand : on parcourt tout son disque au clavier, et le banc tient la cib
 
 ## Lot 5, recherche
 
-- Index des noms (`rf-win/src/nameindex.rs`, `mft.rs`, `usn.rs`), champ de la barre d'outils, Ctrl F.
+- Index des noms (`rf-win/src/nameindex.rs`, `mft.rs`, `usn.rs`), champ de recherche, Ctrl F.
 - Recherche avancée Alt F7, résultats dans un volet.
 
 ## Lot 6, paramètres
