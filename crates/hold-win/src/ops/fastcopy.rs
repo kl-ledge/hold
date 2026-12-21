@@ -179,8 +179,9 @@ fn file_id(p: &Path) -> Option<(u32, u32, u32)> {
     ))
 }
 
-/// Whether two paths are the same file or folder (volume serial and file index).
-fn same_file(a: &Path, b: &Path) -> bool {
+/// Whether two paths are the same file or folder (volume serial and file index): another
+/// spelling of its name (case, short name), another hard link, another path to its volume.
+pub fn same_file(a: &Path, b: &Path) -> bool {
     matches!((file_id(a), file_id(b)), (Some(x), Some(y)) if x == y)
 }
 
@@ -784,6 +785,49 @@ fn move_into_place(from: &Path, to: &Path, replace: bool) -> windows::core::Resu
     }
 }
 
+/// Puts `from` in the place of `to`, which a « Replace » lets go, never losing `to` when the
+/// move fails (a source in use, a share that refuses): the old item is first offered to
+/// [`Tracker::on_replaced`] (the Recycle Bin) and put back from there if the move then fails;
+/// one the bin did not take is replaced in one step (`MoveFileExW` with
+/// `MOVEFILE_REPLACE_EXISTING`), which leaves it as it was on failure. `from` and `to` are
+/// on one volume.
+///
+/// # Errors
+///
+/// Windows' error for the move; `to` is then still there (unless the bin took it and would
+/// not give it back: its place there stays in [`Tracker::binned`], for the undo).
+pub fn replace_with(from: &Path, to: &Path, tracker: &Tracker) -> std::io::Result<()> {
+    replace_into(from, to, tracker)
+        .map_err(|e| std::io::Error::from_raw_os_error(e.code().0 & 0xFFFF))
+}
+
+fn replace_into(from: &Path, to: &Path, tracker: &Tracker) -> windows::core::Result<()> {
+    let kept = tracker.replaced(to);
+    let r = move_into_place(from, to, kept == fileops::Kept::No);
+    if r.is_err() && kept == fileops::Kept::Elsewhere {
+        put_back(to, tracker);
+    }
+    r
+}
+
+/// The old item at `to`, which the bin took for a replace that failed, back in its place.
+fn put_back(to: &Path, tracker: &Tracker) {
+    let mut binned = lock(&tracker.binned);
+    let Some(at) = binned.iter().rposition(|(old, _)| old == to) else {
+        return;
+    };
+    let pair = binned[at].clone();
+    if super::recycle::restore_moved(std::slice::from_ref(&pair), &|| false).done == 1 {
+        binned.remove(at);
+    } else {
+        trace!(
+            "replace: {} stays in the bin at {}",
+            to.display(),
+            pair.1.display()
+        );
+    }
+}
+
 /// A temporary name next to `dst` for a copy that replaces it.
 fn part_name(dst: &Path, tag: &str) -> PathBuf {
     let name = dst
@@ -797,10 +841,11 @@ fn part_name(dst: &Path, tag: &str) -> PathBuf {
 fn run_job(j: &Job, run: &Run) -> windows::core::Result<()> {
     match j.op {
         Op::Rename => {
-            if j.replace {
-                run.tracker.replaced(&j.dst);
-            }
-            let r = move_into_place(&j.src, &j.dst, j.replace);
+            let r = if j.replace {
+                replace_into(&j.src, &j.dst, run.tracker)
+            } else {
+                move_into_place(&j.src, &j.dst, false)
+            };
             run.add(j.size, Some(&j.src));
             r
         }
@@ -809,8 +854,7 @@ fn run_job(j: &Job, run: &Run) -> windows::core::Result<()> {
             let _ = std::fs::remove_file(&tmp);
             copy_file(&j.src, &tmp, j.size, run)?;
             // the new content is whole beside it: only now is the old one let go
-            run.tracker.replaced(&j.dst);
-            move_into_place(&tmp, &j.dst, true).inspect_err(|_| {
+            replace_into(&tmp, &j.dst, run.tracker).inspect_err(|_| {
                 let _ = std::fs::remove_file(&tmp);
             })
         }
