@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-op-dismiss"
+description = "Enables the op_dismiss command without any pre-configured scope."
+commands.allow = ["op_dismiss"]
+
+[[permission]]
+identifier = "deny-op-dismiss"
+description = "Denies the op_dismiss command without any pre-configured scope."
+commands.deny = ["op_dismiss"]

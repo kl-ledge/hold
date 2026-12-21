@@ -3,21 +3,26 @@
 //! applies intents in order: lock, intent, unlock, then the work it asks for on the workers,
 //! and a snapshot at the next frame.
 //!
-//! Lock rule (see `hold_engine::hub`): no listing, sort, file opening, folder watch or
-//! settings write runs under the state's lock, and commands are `async` so that none runs
-//! on the window's thread.
+//! Lock rule (see `hold_engine::hub`): no listing, sort, file opening, folder watch,
+//! operation or settings write runs under the state's lock, and commands are `async` so
+//! that none runs on the window's thread.
+//!
+//! Closing goes through the state, as Alt F4 does: with operations under way it asks first
+//! (« Des copies sont en cours »); once Hold is to quit, the operations are cancelled and
+//! their threads waited for (a little) before the settings are written and Hold exits.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use hold_core::keymap::Action;
 use hold_core::settings::{self, LoadOutcome, Settings};
 use hold_core::state::{Core, Effects, Env};
 use hold_engine::drives::{DrivesRefresher, REFRESH_EVERY};
 use hold_engine::hub::{FRAME, Hub, HubConfig};
 use hold_engine::icons::Icons;
-use hold_engine::windows::{ShellPainter, WinDirs, WinDrives, WinSizes, WinWatch};
+use hold_engine::windows::{ShellPainter, WinDirs, WinDrives, WinOps, WinSizes, WinWatch};
 use tauri::{App, Manager, WindowEvent};
 
 use crate::publish::TauriOut;
@@ -47,6 +52,9 @@ fn thumbs_dir_in(local: &std::path::Path, debug: bool) -> PathBuf {
     let name = if debug { "Hold-dev" } else { "dev.hold.app" };
     local.join(name).join("thumbs")
 }
+
+/// How long Hold waits, as it exits, for its operations to stop between two chunks.
+const OPS_STOP: Duration = Duration::from_secs(3);
 
 /// The personal folder, opened at the first launch.
 fn home() -> PathBuf {
@@ -150,6 +158,11 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
         app.manage(Arc::new(crate::icons::IconTrace::new(move |line| {
             hold_engine::hub::Outside::log(&*log, line);
         })));
+        // (the engine's lines, taken from rustyfiles' `log::` calls)
+        let log = out.clone();
+        hold_win::trace::set_sink(move |line| {
+            hold_engine::hub::Outside::log(&*log, &format!("engine: {line}"));
+        });
     }
     let hub = Hub::new(
         core,
@@ -163,6 +176,7 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
             icons: Some(icons),
             sizes: Arc::new(WinSizes),
             watch: Some(Arc::new(WinWatch)),
+            ops: Some(Arc::new(WinOps)),
         },
     );
     let arg = folder_argument();
@@ -176,6 +190,11 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
     app.manage(drives);
     crate::update::start(app.handle());
     let main = window::create_main(app.handle(), place)?;
+    // (the shell engine's own windows, its request for administrator rights among them,
+    // belong to Hold's: in front of it, never behind)
+    if let Ok(hwnd) = main.hwnd() {
+        hold_win::ops::fileops::set_dialog_owner(hwnd.0 as isize);
+    }
     let handle = app.handle().clone();
     let follower = main.clone();
     let closing = Arc::new(AtomicBool::new(false));
@@ -186,6 +205,13 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
             // read here, the window hidden, and the settings written on a worker, which then
             // ends Hold.
             api.prevent_close();
+            if !handle.state::<Hub>().quitting() {
+                // as Alt F4: the state quits, or asks first with operations under way
+                handle
+                    .state::<Hub>()
+                    .intent(|core| core.act(Action::Quit, 0, 1));
+                return;
+            }
             if closing.swap(true, Ordering::SeqCst) {
                 return;
             }
@@ -196,6 +222,7 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
                 .name("hold-close".into())
                 .spawn(move || {
                     let hub = app.state::<Hub>();
+                    hub.close_ops(OPS_STOP);
                     if let Some(place) = place {
                         hub.intent(move |core| {
                             core.set_window(place);

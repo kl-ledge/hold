@@ -4,7 +4,7 @@
 //!
 //! A new command is written in five places: its function here, `generate_handler!` in
 //! `main.rs`, the list of `build.rs`, its `allow-…` line in `capabilities/main.json`, and
-//! the method of `intents` in `src/lib/ipc.ts`.
+//! the method of `intents` (or, from lot 3, an exported function) in `src/lib/ipc.ts`.
 
 pub mod act;
 pub mod drives;
@@ -12,6 +12,7 @@ pub mod favorites;
 pub mod jumps;
 pub mod line;
 pub mod navigate;
+pub mod ops;
 pub mod rows;
 pub mod tabs;
 pub mod update;
