@@ -5,12 +5,14 @@ import { send } from "./lib/send";
 import type { Action } from "./lib/snapshot";
 import { useSnapshot } from "./lib/useSnapshot";
 import { useRootTheme } from "./lib/theme";
+import { MaskDialog } from "./views/MaskDialog";
 import { Pane } from "./views/Pane";
 import { TitleBar } from "./views/TitleBar";
 
 /**
  * Root view of Hold's window: the title bar, and the bench with its one or two panes, side by
- * side in equal parts (the drives are a popup of a pane, Alt F1 and Alt F2). The
+ * side in equal parts (the drives are a popup of a pane, Alt F1 and Alt F2), and the mask dialog
+ * over them (Num+, Num-). The
  * theme follows Windows' (the Theme setting arrives with Paramètres, lot 6). Keys go through
  * the snapshot's key table to Rust; the WebView's own keys never act.
  * @returns The window's content.
@@ -32,10 +34,21 @@ export function App() {
   }, [snapshot]);
   // the pane whose drives popup is open (Alt F1, Alt F2, the drive's chip)
   const [drivesOn, setDrivesOn] = useState<number | null>(null);
+  // the mask dialog: « Marquer » (true) or « Démarquer » (false), on the active tab then
+  const [maskOn, setMaskOn] = useState<{ mark: boolean; tab: number } | null>(null);
+  const activeTab = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    activeTab.current = snapshot ? (snapshot.panes[snapshot.activePane]?.tab.id ?? null) : null;
+  }, [snapshot]);
   const act = useCallback((action: Action) => {
     if (action === "drivesLeft" || action === "drivesRight") {
       // with one pane, both open on it
       setDrivesOn(action === "drivesRight" && paneCount.current > 1 ? 1 : 0);
+      return;
+    }
+    if (action === "markMask" || action === "unmarkMask") {
+      const tab = activeTab.current;
+      if (tab !== null) setMaskOn({ mark: action === "markMask", tab });
       return;
     }
     steer.current++;
@@ -44,7 +57,9 @@ export function App() {
   const onLayout = useCallback((pageRows: number, columns: number) => {
     layout.current = { pageRows, columns };
   }, []);
-  useEffect(() => installKeyboard(window, () => ({ keymap: keymap.current, run: act })), [act]);
+  const released = useCallback(() => send("end_mark_run", intents.endMarkRun()), []);
+  useEffect(() => installKeyboard(window, () => ({ keymap: keymap.current, run: act, released })), [act, released]);
+  const closeMask = useCallback(() => setMaskOn(null), []);
   const active = snapshot?.panes[snapshot.activePane];
   return (
     <div className="hold-window">
@@ -73,6 +88,7 @@ export function App() {
           ))}
         </main>
       </div>
+      {maskOn && <MaskDialog key={`${maskOn.mark}`} tab={maskOn.tab} mark={maskOn.mark} onClose={closeMask} />}
     </div>
   );
 }

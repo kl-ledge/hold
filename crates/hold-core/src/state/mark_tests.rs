@@ -1,0 +1,416 @@
+//! Marking: Space, Insert, Shift ↑ ↓, the collective marks, masks, Ctrl and Shift clicks,
+//! and the summary of the marks (lot 2, task 2).
+
+use super::tests::{Feed, at, dir, file, hidden, listed, names, run_sorts, tab_view, under_cursor};
+use super::*;
+use crate::keymap::Action;
+use crate::rows::MARKED;
+
+/// The names of the rows marked, in the list's order.
+fn marked(core: &Core) -> Vec<String> {
+    let v = tab_view(core);
+    let rows = core.rows(v.id, v.generation, 0, 10_000).unwrap().rows;
+    names(core)
+        .into_iter()
+        .zip(rows)
+        .filter(|(_, r)| r.6 & MARKED != 0)
+        .map(|(n, _)| n)
+        .collect()
+}
+
+fn act(core: &mut Core, action: Action) -> Effects {
+    core.act(action, 10, 1)
+}
+
+/// `D:\x` with `..`, two folders and four files.
+fn sample() -> Core {
+    listed(
+        r"D:\x",
+        vec![
+            dir("docs"),
+            dir("src"),
+            file("a.rs", 100),
+            file("b.rs", 200),
+            file("c.toml", 300),
+            file("README", 400),
+        ],
+    )
+}
+
+#[test]
+fn space_marks_and_moves_down() {
+    let mut core = sample();
+    // on `..`: nothing marked, the cursor goes down
+    act(&mut core, Action::Mark);
+    assert!(marked(&core).is_empty());
+    assert_eq!(under_cursor(&core), "docs");
+    let fx = act(&mut core, Action::Mark);
+    assert_eq!(marked(&core), ["docs"]);
+    assert_eq!(under_cursor(&core), "src");
+    // (the folder's size is task 3's: no listing, no sort)
+    assert!(fx.list.is_empty() && fx.sort.is_empty());
+    act(&mut core, Action::Up);
+    act(&mut core, Action::Mark);
+    assert!(marked(&core).is_empty(), "Space again unmarks");
+    assert_eq!(tab_view(&core).marked, 0);
+    // the last row: marked, the cursor stays
+    act(&mut core, Action::Last);
+    act(&mut core, Action::Mark);
+    assert_eq!(marked(&core), ["README"]);
+    assert_eq!(under_cursor(&core), "README");
+}
+
+#[test]
+fn insert_same_without_size() {
+    let mut core = sample();
+    act(&mut core, Action::Down);
+    act(&mut core, Action::MarkNoSize);
+    act(&mut core, Action::MarkNoSize);
+    assert_eq!(marked(&core), ["docs", "src"]);
+    assert_eq!(under_cursor(&core), "a.rs");
+    assert_eq!(tab_view(&core).marked, 2);
+}
+
+#[test]
+fn marking_changes_the_rows_generation() {
+    let mut core = sample();
+    act(&mut core, Action::Down);
+    let before = tab_view(&core);
+    act(&mut core, Action::Mark);
+    let after = tab_view(&core);
+    assert_ne!(
+        before.generation, after.generation,
+        "the view asks for the rows again"
+    );
+    assert!(core.rows(before.id, before.generation, 0, 10).is_err());
+}
+
+#[test]
+fn shift_down_marks_then_unmarks_from_marked_start() {
+    let mut core = sample();
+    act(&mut core, Action::MarkDown);
+    act(&mut core, Action::MarkDown);
+    act(&mut core, Action::MarkDown);
+    assert_eq!(marked(&core), ["docs", "src"], "`..` is never marked");
+    assert_eq!(under_cursor(&core), "a.rs");
+    core.end_mark_run();
+    // from a marked entry: Shift ↑ unmarks, as long as Shift is held
+    act(&mut core, Action::Up);
+    act(&mut core, Action::MarkUp);
+    assert_eq!(marked(&core), ["docs"]);
+    // on an unmarked entry within the same run: it stays unmarked
+    act(&mut core, Action::MarkUp);
+    assert!(marked(&core).is_empty());
+    assert_eq!(under_cursor(&core), "..");
+    // Shift let go: a run from an unmarked entry marks again
+    core.end_mark_run();
+    act(&mut core, Action::Down);
+    act(&mut core, Action::MarkDown);
+    assert_eq!(marked(&core), ["docs"]);
+    // any other key ends the run as well
+    act(&mut core, Action::First);
+    act(&mut core, Action::Down);
+    act(&mut core, Action::MarkDown);
+    assert!(marked(&core).is_empty(), "docs was marked: the run unmarks");
+}
+
+#[test]
+fn ctrl_a_marks_all_but_parent_row() {
+    let mut core = sample();
+    act(&mut core, Action::MarkAll);
+    assert_eq!(
+        marked(&core),
+        ["docs", "src", "a.rs", "b.rs", "c.toml", "README"]
+    );
+    assert_eq!(tab_view(&core).marked, 6);
+    act(&mut core, Action::UnmarkAll);
+    assert!(marked(&core).is_empty());
+}
+
+#[test]
+fn invert_leaves_folders() {
+    let mut core = sample();
+    act(&mut core, Action::Down);
+    act(&mut core, Action::Mark);
+    act(&mut core, Action::Down);
+    act(&mut core, Action::Mark);
+    assert_eq!(marked(&core), ["docs", "a.rs"]);
+    act(&mut core, Action::InvertMarks);
+    assert_eq!(marked(&core), ["docs", "b.rs", "c.toml", "README"]);
+}
+
+#[test]
+fn same_ext_marks_files_of_cursor_ext() {
+    let mut core = listed(
+        r"D:\x",
+        vec![
+            dir("x.rs"),
+            file("a.rs", 1),
+            file("B.RS", 1),
+            file("c.toml", 1),
+            file("d", 1),
+        ],
+    );
+    act(&mut core, Action::Down);
+    act(&mut core, Action::MarkSameExt);
+    assert!(marked(&core).is_empty(), "on a folder: nothing");
+    act(&mut core, Action::Last);
+    act(&mut core, Action::Up);
+    act(&mut core, Action::Mark);
+    assert_eq!(marked(&core), ["c.toml"]);
+    act(&mut core, Action::First);
+    act(&mut core, Action::Down);
+    act(&mut core, Action::Down);
+    assert_eq!(under_cursor(&core), "a.rs");
+    act(&mut core, Action::MarkSameExt);
+    assert_eq!(
+        marked(&core),
+        ["a.rs", "B.RS", "c.toml"],
+        "added to the marks"
+    );
+    act(&mut core, Action::Last);
+    act(&mut core, Action::UnmarkAll);
+    act(&mut core, Action::MarkSameExt);
+    assert_eq!(marked(&core), ["d"], "no extension: the files without one");
+}
+
+#[test]
+fn masks_mark_and_unmark() {
+    let mut core = sample();
+    let tab = tab_view(&core).id;
+    core.mark_mask(tab, "*.rs;*.toml", true);
+    assert_eq!(marked(&core), ["a.rs", "b.rs", "c.toml"]);
+    core.mark_mask(tab, r"src\", true);
+    assert_eq!(marked(&core), ["src", "a.rs", "b.rs", "c.toml"]);
+    core.mark_mask(tab, "*.*", false);
+    assert_eq!(marked(&core), ["src"], "files only: the folder stays");
+    core.mark_mask(tab, "*.*", true);
+    assert_eq!(marked(&core), ["src", "a.rs", "b.rs", "c.toml", "README"]);
+}
+
+#[test]
+fn restore_gives_marks_before_last_collective_change() {
+    let mut core = sample();
+    let tab = tab_view(&core).id;
+    act(&mut core, Action::Down);
+    act(&mut core, Action::Mark);
+    act(&mut core, Action::Mark);
+    assert_eq!(marked(&core), ["docs", "src"]);
+    act(&mut core, Action::UnmarkAll);
+    assert!(marked(&core).is_empty());
+    act(&mut core, Action::RestoreMarks);
+    assert_eq!(marked(&core), ["docs", "src"]);
+    act(&mut core, Action::InvertMarks);
+    assert_eq!(
+        marked(&core),
+        ["docs", "src", "a.rs", "b.rs", "c.toml", "README"]
+    );
+    act(&mut core, Action::RestoreMarks);
+    assert_eq!(marked(&core), ["docs", "src"]);
+    core.mark_mask(tab, "*.rs", true);
+    act(&mut core, Action::Down);
+    act(&mut core, Action::Mark);
+    act(&mut core, Action::RestoreMarks);
+    assert_eq!(
+        marked(&core),
+        ["docs", "src"],
+        "Space is not a collective change"
+    );
+    act(&mut core, Action::MarkAll);
+    act(&mut core, Action::RestoreMarks);
+    assert_eq!(marked(&core), ["docs", "src"]);
+}
+
+#[test]
+fn marks_follow_entries_across_batches_and_resort() {
+    let (mut core, mut feed) = at(r"D:\x");
+    feed.batch(&mut core, vec![file("m.txt", 1), file("z.txt", 1)], false);
+    act(&mut core, Action::Down);
+    act(&mut core, Action::Mark);
+    assert_eq!(marked(&core), ["m.txt"]);
+    // a batch puts entries before it
+    feed.batch(&mut core, vec![file("a.txt", 1), file("b.txt", 1)], false);
+    assert_eq!(marked(&core), ["m.txt"]);
+    // the sort changes while the listing runs
+    let fx = act(&mut core, Action::SortReverse);
+    feed.resort(&fx);
+    feed.batch(&mut core, vec![file("n.txt", 1)], true);
+    assert_eq!(
+        names(&core),
+        ["..", "z.txt", "n.txt", "m.txt", "b.txt", "a.txt"]
+    );
+    assert_eq!(marked(&core), ["m.txt"]);
+    // a sort of the listed folder, off the lock
+    let fx = act(&mut core, Action::SortReverse);
+    run_sorts(&mut core, &fx);
+    assert_eq!(marked(&core), ["m.txt"]);
+    assert_eq!(names(&core)[3], "m.txt");
+    // marks made while a sort runs stay on their entries
+    let fx = act(&mut core, Action::SortReverse);
+    act(&mut core, Action::First);
+    act(&mut core, Action::Down);
+    assert_eq!(under_cursor(&core), "a.txt");
+    act(&mut core, Action::Mark);
+    run_sorts(&mut core, &fx);
+    assert_eq!(names(&core)[5], "a.txt");
+    assert_eq!(marked(&core), ["m.txt", "a.txt"]);
+}
+
+#[test]
+fn hidden_marked_entries_are_not_counted() {
+    let mut core = listed(r"D:\x", vec![file("a", 1), hidden("h")]);
+    let fx = act(&mut core, Action::ToggleHidden);
+    run_sorts(&mut core, &fx);
+    act(&mut core, Action::MarkAll);
+    assert_eq!(tab_view(&core).marked, 2);
+    let fx = act(&mut core, Action::ToggleHidden);
+    run_sorts(&mut core, &fx);
+    let v = tab_view(&core);
+    assert_eq!(v.marked, 1, "a hidden entry is not counted");
+    assert_eq!(
+        v.summary,
+        "1 marqué sur 1, 1\u{a0}o · 0 dossier · 1 fichier, 1\u{a0}o"
+    );
+}
+
+#[test]
+fn marks_cleared_on_folder_change() {
+    let mut core = sample();
+    act(&mut core, Action::MarkAll);
+    act(&mut core, Action::First);
+    act(&mut core, Action::Down);
+    let mut feed = Feed::of(&act(&mut core, Action::Open));
+    assert_eq!(tab_view(&core).marked, 0);
+    feed.batch(&mut core, vec![file("a.rs", 1)], true);
+    assert!(marked(&core).is_empty());
+    // back: the marks are gone, and Num/ has nothing to give
+    let mut back = Feed::of(&act(&mut core, Action::Back));
+    back.batch(
+        &mut core,
+        vec![dir("docs"), dir("src"), file("a.rs", 100)],
+        true,
+    );
+    assert!(marked(&core).is_empty());
+    act(&mut core, Action::RestoreMarks);
+    assert!(marked(&core).is_empty());
+}
+
+#[test]
+fn marks_kept_when_the_folder_could_not_be_opened() {
+    let mut core = sample();
+    act(&mut core, Action::Down);
+    act(&mut core, Action::Mark);
+    let tab = tab_view(&core).id;
+    let feed = Feed::of(&core.navigate(tab, r"D:\interdit"));
+    feed.fail(&mut core, crate::listing::ListError::AccessDenied);
+    assert_eq!(tab_view(&core).path, r"D:\x");
+    assert_eq!(marked(&core), ["docs"]);
+}
+
+#[test]
+fn refresh_keeps_marks_by_name() {
+    let mut core = sample();
+    act(&mut core, Action::Down);
+    act(&mut core, Action::Mark);
+    act(&mut core, Action::Last);
+    act(&mut core, Action::Mark);
+    act(&mut core, Action::UnmarkAll);
+    act(&mut core, Action::RestoreMarks);
+    assert_eq!(marked(&core), ["docs", "README"]);
+    let mut feed = Feed::of(&act(&mut core, Action::Refresh));
+    // the list shown stays until the first batch, marks and all
+    assert_eq!(marked(&core), ["docs", "README"]);
+    feed.batch(&mut core, vec![file("README", 1), file("new", 1)], false);
+    assert_eq!(marked(&core), ["README"]);
+    feed.batch(&mut core, vec![dir("docs")], true);
+    assert_eq!(marked(&core), ["docs", "README"]);
+    // Num/ still knows the marks before the last collective change, by name
+    act(&mut core, Action::UnmarkAll);
+    act(&mut core, Action::RestoreMarks);
+    assert_eq!(marked(&core), ["docs", "README"]);
+}
+
+#[test]
+fn summary_with_marks() {
+    // 6 folders and 8 files, 316,8 Ko
+    let mut entries: Vec<_> = (0..6).map(|i| dir(&format!("d{i}"))).collect();
+    entries.extend((0..7).map(|i| file(&format!("f{i}"), 100)));
+    entries.push(file("gros", 324_403 - 700));
+    let mut core = listed(r"D:\x", entries);
+    let v = tab_view(&core);
+    assert_eq!(v.summary, "6 dossiers · 8 fichiers, 316,8\u{a0}Ko");
+    assert_eq!(v.marked, 0);
+    act(&mut core, Action::Last);
+    act(&mut core, Action::Mark);
+    assert_eq!(
+        tab_view(&core).summary,
+        "1 marqué sur 14, 316,1\u{a0}Ko · 6 dossiers · 8 fichiers, 316,8\u{a0}Ko"
+    );
+    let mut core = listed(
+        r"D:\x",
+        (0..14)
+            .map(|i| file(&format!("f{i:02}"), 419_431))
+            .collect(),
+    );
+    act(&mut core, Action::Down);
+    act(&mut core, Action::Mark);
+    act(&mut core, Action::Mark);
+    act(&mut core, Action::Mark);
+    let v = tab_view(&core);
+    assert_eq!(v.marked, 3);
+    assert!(
+        v.summary
+            .starts_with("3 marqués sur 14, 1,2\u{a0}Mo · 0 dossier · 14 fichiers, "),
+        "{}",
+        v.summary
+    );
+}
+
+#[test]
+fn ctrl_click_toggles() {
+    let mut core = sample();
+    let v = tab_view(&core);
+    core.mark_row(v.id, v.generation, 3);
+    assert_eq!(marked(&core), ["a.rs"]);
+    assert_eq!(under_cursor(&core), "a.rs");
+    let v = tab_view(&core);
+    core.mark_row(v.id, v.generation, 3);
+    assert!(marked(&core).is_empty());
+    // `..` is never marked; a click drawn at an older generation does nothing
+    let v = tab_view(&core);
+    core.mark_row(v.id, v.generation, 0);
+    assert!(marked(&core).is_empty());
+    core.mark_row(v.id, v.generation, 0);
+    core.mark_row(v.id, v.generation - 1, 2);
+    assert!(marked(&core).is_empty());
+}
+
+#[test]
+fn shift_click_marks_range() {
+    let mut core = sample();
+    let v = tab_view(&core);
+    // from `..` to b.rs: `..` left out
+    core.mark_range(v.id, v.generation, 4);
+    assert_eq!(marked(&core), ["docs", "src", "a.rs", "b.rs"]);
+    assert_eq!(under_cursor(&core), "b.rs");
+    // upwards, over marked entries: they stay marked
+    act(&mut core, Action::Last);
+    let v = tab_view(&core);
+    core.mark_range(v.id, v.generation, 3);
+    assert_eq!(
+        marked(&core),
+        ["docs", "src", "a.rs", "b.rs", "c.toml", "README"]
+    );
+    assert_eq!(under_cursor(&core), "a.rs");
+}
+
+#[test]
+fn a_click_on_another_pane_s_row_marks_there() {
+    let mut core = sample();
+    act(&mut core, Action::TwoPanes);
+    let left = core.snapshot().panes[0].tab.clone();
+    act(&mut core, Action::OtherPane);
+    core.mark_row(left.id, left.generation, 1);
+    assert_eq!(core.snapshot().active_pane, 0);
+    assert_eq!(marked(&core), ["docs"]);
+}

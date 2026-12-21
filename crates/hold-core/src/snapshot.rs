@@ -125,7 +125,10 @@ pub struct TabView {
     pub received: u64,
     /// The folder is listed and has nothing to show: « Ce dossier est vide. » under `..`.
     pub empty: bool,
-    /// The line under the list; empty when the listing failed.
+    /// How many entries shown are marked.
+    pub marked: u64,
+    /// The line under the list, with the marks before it when there are some; empty when
+    /// the listing failed.
     pub summary: String,
     /// The alert line above the list, until the next action.
     pub alert: Option<Alert>,
@@ -214,6 +217,7 @@ impl Core {
         let list = &tab.list;
         let ready = list.state == ListState::Ready;
         let failed = list.state == ListState::Failed;
+        let (marked, marked_bytes) = tab.marked();
         TabView {
             id: tab.id,
             path: dir.to_string_lossy().into_owned(),
@@ -253,8 +257,14 @@ impl Core {
             },
             received: list.entries.len() as u64,
             empty: ready && list.order.is_empty(),
+            marked,
             summary: if ready {
-                messages::summary(list.dirs, list.files, list.bytes)
+                let summary = messages::summary(list.dirs, list.files, list.bytes);
+                if marked > 0 {
+                    messages::summary_marked(marked, list.dirs + list.files, marked_bytes, &summary)
+                } else {
+                    summary
+                }
             } else if failed {
                 String::new()
             } else {

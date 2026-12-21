@@ -76,6 +76,17 @@ const UNIT_ACTIONS: readonly string[] = [
   "swapPanes",
   "openLeft",
   "openRight",
+  "mark",
+  "markNoSize",
+  "markUp",
+  "markDown",
+  "markAll",
+  "unmarkAll",
+  "markMask",
+  "unmarkMask",
+  "invertMarks",
+  "markSameExt",
+  "restoreMarks",
 ];
 
 function isSort(value: unknown): value is SortSpec {
@@ -130,6 +141,7 @@ function isTabView(value: unknown): value is TabView {
     (value.listing === "reading" || value.listing === "ready" || value.listing === "failed") &&
     isCount(value.received) &&
     typeof value.empty === "boolean" &&
+    isCount(value.marked) &&
     typeof value.summary === "string" &&
     (value.alert === null || isAlert(value.alert))
   );

@@ -6,8 +6,9 @@
  * in Rust (`window.rs`): no wheel listener here, which would take scrolling off the compositor.
  *
  * The matching mirrors `match_key` in `crates/hold-core/src/keymap.rs`, whose module
- * documentation gives the rules: digits by their physical key (`code`), other keys by what
- * they type (`key`, letters without case), and with AltGr a typed character drops Alt.
+ * documentation gives the rules: digits and the keypad's + - * / by their physical key (`code`),
+ * other keys by what they type (`key`, letters without case), and with AltGr a typed character
+ * drops Alt.
  */
 
 import type { Action, KeyBinding } from "./snapshot";
@@ -35,6 +36,9 @@ export interface KeyPress {
  */
 const charCount = (text: string) => [...text].length;
 
+/** The keypad's + - * /, matched by `code`: the main keyboard's characters are not them. */
+const KEYPAD_KEYS: readonly string[] = ["NumpadAdd", "NumpadSubtract", "NumpadMultiply", "NumpadDivide"];
+
 /**
  * Whether the combination `keys` matches `press`.
  * @param keys - `Ctrl+Shift+F3`, `Alt+Digit1`, `Ctrl+\\`.
@@ -56,6 +60,8 @@ function matches(keys: string, press: KeyPress, alt: boolean): boolean {
   if (has("Ctrl") !== press.ctrl || has("Alt") !== alt || has("Shift") !== press.shift) return false;
   const digit = /^Digit([0-9])$/.exec(token);
   if (digit) return press.code === token || (press.code === `Numpad${digit[1]}` && press.key === digit[1]);
+  if (KEYPAD_KEYS.includes(token)) return press.code === token;
+  if (token === "Space") return press.key === " ";
   if (charCount(token) === 1) return press.key.toUpperCase() === token.toUpperCase();
   return press.key === token;
 }
@@ -115,7 +121,7 @@ function isField(target: EventTarget | null): boolean {
 
 /**
  * What a `keydown` does: in a text field, the field's editing keys work and the WebView's are
- * swallowed; in a menu, the menu handles its keys; anywhere else every key is swallowed but Tab
+ * swallowed; in a menu or a dialog, it handles its keys; anywhere else every key is swallowed but Tab
  * (the focus moves), and a key of the table runs its action.
  * @param event - The `keydown`.
  * @param keymap - The key table of the snapshot.
@@ -128,7 +134,7 @@ export function handleKey(event: KeyboardEvent, keymap: readonly KeyBinding[], r
     if (webViewKeyInField(press)) event.preventDefault();
     return;
   }
-  if (event.target instanceof Element && event.target.closest('[role="menu"]')) return;
+  if (event.target instanceof Element && event.target.closest('[role="menu"], [role="dialog"]')) return;
   const action = matchKey(keymap, press);
   if (action === null && press.key === "Tab" && !press.ctrl && !press.alt) return;
   event.preventDefault();
@@ -137,25 +143,33 @@ export function handleKey(event: KeyboardEvent, keymap: readonly KeyBinding[], r
 
 /**
  * Listens to the window's keys, and swallows the native context menu and the middle button's
- * scroll.
+ * scroll. Shift let go is told to `released`: it ends a run of Shift ↑ ↓.
  * @param target - The window.
- * @param current - The key table and the action runner of the moment.
+ * @param current - The key table, the action runner and what to do when Shift is let go, of the moment.
  * @returns A function that stops listening.
  */
-export function installKeyboard(target: Window, current: () => { keymap: readonly KeyBinding[]; run: (action: Action) => void }): () => void {
+export function installKeyboard(
+  target: Window,
+  current: () => { keymap: readonly KeyBinding[]; run: (action: Action) => void; released?: () => void },
+): () => void {
   const onKey = (event: KeyboardEvent) => {
     const { keymap, run } = current();
     handleKey(event, keymap, run);
+  };
+  const onKeyUp = (event: KeyboardEvent) => {
+    if (event.key === "Shift") current().released?.();
   };
   const onMenu = (event: MouseEvent) => event.preventDefault();
   const onDown = (event: MouseEvent) => {
     if (event.button === 1) event.preventDefault();
   };
   target.addEventListener("keydown", onKey);
+  target.addEventListener("keyup", onKeyUp);
   target.addEventListener("contextmenu", onMenu);
   target.addEventListener("mousedown", onDown);
   return () => {
     target.removeEventListener("keydown", onKey);
+    target.removeEventListener("keyup", onKeyUp);
     target.removeEventListener("contextmenu", onMenu);
     target.removeEventListener("mousedown", onDown);
   };

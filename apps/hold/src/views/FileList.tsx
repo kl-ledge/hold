@@ -3,8 +3,9 @@ import { useFollowCursor, type Steer } from "../lib/followCursor";
 import { iconUrl, isTypeKey } from "../lib/icons";
 import { intents } from "../lib/ipc";
 import { send } from "../lib/send";
+import { clickRow } from "../lib/clickRow";
 import type { RowCache } from "../lib/rowCache";
-import { ROW_HIDDEN, type TabView } from "../lib/snapshot";
+import { ROW_HIDDEN, ROW_MARKED, type TabView } from "../lib/snapshot";
 import { useSettled } from "../lib/useSettled";
 import { useViewport } from "../lib/useViewport";
 import { RowIcon } from "./RowIcon";
@@ -57,18 +58,20 @@ export function FileList({
     const drawn = cache.get(i);
     const cursor = i === tab.cursor;
     const hidden = drawn !== undefined && (drawn.row[6] & ROW_HIDDEN) !== 0;
+    const marked = drawn !== undefined && (drawn.row[6] & ROW_MARKED) !== 0;
     const generation = drawn?.generation ?? tab.generation;
     rows.push(
       <div
         key={i}
         role="option"
-        aria-selected={cursor}
-        className={`hold-row${cursor ? " is-cursor" : ""}${hidden ? " is-hidden" : ""}`}
+        aria-selected={marked}
+        aria-current={cursor ? "true" : undefined}
+        className={`hold-row${cursor ? " is-cursor" : ""}${hidden ? " is-hidden" : ""}${marked ? " is-marked" : ""}`}
         style={{ top: `${i * ROW_HEIGHT}px` }}
         onMouseDown={(e) => {
           if (e.button !== 0) return;
           steer.current++;
-          send("cursor_to", intents.cursorTo(tab.id, generation, i));
+          clickRow(e, tab.id, generation, i);
         }}
         onDoubleClick={() => {
           steer.current++;
@@ -91,7 +94,7 @@ export function FileList({
   }
 
   return (
-    <div ref={ref} role="listbox" aria-label="Fichiers" className="hold-list">
+    <div ref={ref} role="listbox" aria-label="Fichiers" aria-multiselectable="true" className="hold-list">
       <div className="hold-list-body" style={{ height: `${tab.rowCount * ROW_HEIGHT}px` }}>
         {rows}
       </div>

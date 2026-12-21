@@ -70,14 +70,26 @@ export type Action =
   | "twoPanes"
   | "swapPanes"
   | "openLeft"
-  | "openRight";
+  | "openRight"
+  | "mark"
+  | "markNoSize"
+  | "markUp"
+  | "markDown"
+  | "markAll"
+  | "unmarkAll"
+  | "markMask"
+  | "unmarkMask"
+  | "invertMarks"
+  | "markSameExt"
+  | "restoreMarks";
 
 /** One key of the table: `Ctrl+Shift+F3`, `Alt+ArrowLeft`, `Alt+Digit1`. */
 export interface KeyBinding {
   /**
    * Modifiers in the order `Ctrl+Alt+Shift+`, then a key token. `DigitN` matches `KeyboardEvent.code`
-   * `DigitN`, or `NumpadN` when `key` is the digit; any other token matches `KeyboardEvent.key`, a single
-   * character compared in upper case. With `getModifierState("AltGraph")` and a one-character `key`, Alt is
+   * `DigitN`, or `NumpadN` when `key` is the digit; `NumpadAdd`, `NumpadSubtract`, `NumpadMultiply` and
+   * `NumpadDivide` match `code` (the keypad's, not the main keyboard's characters); `Space` is the `" "`
+   * key; any other token matches `KeyboardEvent.key`, a single character compared in upper case. With `getModifierState("AltGraph")` and a one-character `key`, Alt is
    * dropped and Ctrl kept (AltGr 8 on AZERTY is `Ctrl+\\`). The rules and their cases: `match_key` in
    * `crates/hold-core/src/keymap.rs`.
    */
@@ -152,7 +164,9 @@ export interface TabView {
   received: number;
   /** Listed, and nothing to show: « Ce dossier est vide. ». */
   empty: boolean;
-  /** The line under the list; empty when the listing failed. */
+  /** How many entries shown are marked. */
+  marked: number;
+  /** The line under the list, the marks before it when there are some (`3 marqués sur 14, 1,2 Mo · …`); empty when the listing failed. */
   summary: string;
   /** The alert line, until the next action. */
   alert: Alert | null;
@@ -222,6 +236,8 @@ export type RowKind = "up" | "dir" | "file";
 export const ROW_HIDDEN = 1;
 /** Flag of a row: a link or a junction. */
 export const ROW_LINK = 2;
+/** Flag of a row: marked, written in coral, weight 600. */
+export const ROW_MARKED = 4;
 
 /** One row: name, ext., size, modified, kind, icon key (`null` until icons come), flags. */
 export type Row = [name: string, ext: string, size: string, modified: string, kind: RowKind, icon: string | null, flags: number];
