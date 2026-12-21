@@ -45,9 +45,11 @@ const UPDATES = {
  * @param state - normal, lecture, vide, alerte, ctrll, verrou, icones.
  * @param hidden - Hidden files shown (Ctrl H).
  * @param update - The mockup's `update`: aucune, prete, installation.
- * @returns `{ snapshot, rows, rowCount }`: `rows(i)` gives row `i`.
+ * @param more - Lot 2: `split` (the mockup's right pane, E:\Sauvegarde\2026-12), `active` (the
+ *   active pane), `marked` (names marked in the left pane, with the summary Rust gives them).
+ * @returns `{ snapshot, rows, rowCount }`: `rows(tab, i)` gives row `i` of a tab.
  */
-function scenario(state, hidden = false, update = "aucune") {
+function scenario(state, hidden = false, update = "aucune", more = {}) {
   let p = "D:\\Projets\\berth";
   let drive = "D:";
   let free = `612,0 Go libres sur 1,8${NBSP}To`;
@@ -125,9 +127,11 @@ function scenario(state, hidden = false, update = "aucune") {
       F("liste-cadeaux", "txt", "1,2 Ko", ""),
     ];
   }
+  const marked = new Set(more.marked ?? []);
   const plain = typeof list === "function" ? list : (i) => list[i];
-  const rows = (i) => withKey(plain(i), view);
+  const markOf = (row) => (marked.has(row[1] ? `${row[0]}.${row[1]}` : row[0]) ? [...row.slice(0, 6), row[6] | MARKED] : row);
   rowCount ??= list.length;
+  if (marked.size > 0) summary = MARKED_SUMMARY;
   const atRoot = p.endsWith("\\");
   const generation = 7;
   const tab = {
@@ -153,9 +157,22 @@ function scenario(state, hidden = false, update = "aucune") {
     summary,
     alert: state === "alerte" ? { before: "Accès refusé : ", subject: "D:\\System Volume Information", after: "" } : null,
   };
+  if (more.split) tab.free = free.split(" sur ")[0];
+  Object.assign(tab, { marked: marked.size, cursorName: null, favorite: p === "D:\\Projets\\berth", history: HISTORY });
+  const right = more.split ? rightPane(view) : null;
+  const left = { tabs: tabs.map((title, n) => ({ id: n + 1, title, locked: state === "verrou" && n === 0 })), activeTab: 0, tab };
+  const rows = (id, i) => (id === RIGHT_TAB ? right.rows(i) : withKey(markOf(plain(i)), view));
+  const active = more.active ?? 0;
+  const folders = [p, ...(right ? [right.pane.tab.path] : [])];
   const snapshot = {
-    panes: [{ tabs: tabs.map((title, n) => ({ id: n + 1, title, locked: state === "verrou" && n === 0 })), activeTab: 0, tab }],
-    activePane: 0,
+    panes: right ? [left, right.pane] : [left],
+    split: !!more.split,
+    activePane: active,
+    prompt: `${folders[active]}>`,
+    letters: "commandLine",
+    functionBar: true,
+    functionKeys: fixture.functionKeys,
+    favorites: favorites(folders),
     drives: drives.map(([r, name, f, total, used, kind]) => ({
       root: r,
       name,
@@ -169,6 +186,145 @@ function scenario(state, hidden = false, update = "aucune") {
     update: UPDATES[update],
   };
   return { snapshot, rows, rowCount, generation };
+}
+
+/** Flag of a row: marked (`ROW_MARKED`). */
+const MARKED = 4;
+/** The left pane's summary with CHANGELOG.md and README.md marked, as `messages::summary` writes it. */
+const MARKED_SUMMARY = `2 marqués sur 13, 20,8${NBSP}Ko · 6 dossiers · 7 fichiers, 317,2${NBSP}Ko`;
+/** The right pane's tab. */
+const RIGHT_TAB = 101;
+
+/** The tab's history (Alt ↓), the most recent first, the open folder checked. */
+const HISTORY = [
+  { name: "berth", path: "D:\\Projets\\berth", step: 0 },
+  { name: "Projets", path: "D:\\Projets", step: -1 },
+  { name: "D:", path: "D:\\", step: -2 },
+  { name: "Téléchargements", path: "C:\\Utilisateurs\\moi\\Téléchargements", step: -3 },
+  { name: "2026-12", path: "E:\\Sauvegarde\\2026-12", step: -4 },
+];
+
+/**
+ * The mockup's right pane (`pane(1)` of Window.dc.html).
+ * @param view - details or icons.
+ * @returns `{ pane, rows }`.
+ */
+function rightPane(view) {
+  const p = "E:\\Sauvegarde\\2026-12";
+  const list = [
+    up,
+    D("berth", "20/12/2026 18:00"),
+    D("ledge", "20/12/2026 18:02"),
+    D("photos", "20/12/2026 18:05"),
+    F("base-clients", "sql", "48,2 Mo", "20/12/2026 18:10"),
+    F("journal", "log", "1,4 Mo", "21/12/2026 07:30"),
+    F("sauvegarde", "ini", "2,1 Ko", "01/12/2026 09:00"),
+  ];
+  const tab = {
+    ...fixture.panes[0].tab,
+    id: RIGHT_TAB,
+    path: p,
+    drive: "E:",
+    crumbs: crumbs(p),
+    free: "1,1 To libres",
+    sort: { key: "name", dir: "asc" },
+    view,
+    editing: false,
+    canBack: true,
+    canForward: false,
+    canParent: true,
+    parentRow: true,
+    rowCount: list.length,
+    cursor: 2,
+    cursorName: "ledge",
+    generation: 7,
+    listing: "ready",
+    received: list.length,
+    empty: false,
+    marked: 0,
+    summary: `3 dossiers · 3 fichiers, 49,6${NBSP}Mo`,
+    // « Sauvegarde du mois » of the favourites
+    favorite: true,
+    alert: null,
+    history: [{ name: "2026-12", path: p, step: 0 }],
+  };
+  return {
+    pane: {
+      tabs: [
+        { id: RIGHT_TAB, title: "2026-12", locked: false },
+        { id: RIGHT_TAB + 1, title: "Sauvegarde", locked: false },
+      ],
+      activeTab: 0,
+      tab,
+    },
+    rows: (i) => withKey(list[i], "details"),
+  };
+}
+
+/**
+ * The mockup's favourites (`favsData()`), as `favorites::view` gives them: the underlined
+ * letter (a and r reserved), the drive, the tip, the panes whose folder it is.
+ * @param folders - The panes' folders, left to right.
+ * @returns The menu's rows.
+ */
+function favorites(folders) {
+  const accel = (names, taken) =>
+    names.map((name) => {
+      const ch = name.charAt(0).toLowerCase();
+      if (!/[a-z]/.test(ch) || taken.includes(ch)) return null;
+      taken.push(ch);
+      return 0;
+    });
+  const fav = (name, path, a) => ({
+    name,
+    accel: a,
+    path,
+    drive: path.slice(0, 2),
+    tip: path,
+    panes: folders.flatMap((f, n) => (f === path ? [n] : [])),
+    items: null,
+  });
+  const group = (name, items, a) => {
+    const acc = accel(
+      items.map(([n]) => n),
+      [],
+    );
+    return {
+      name,
+      accel: a,
+      path: null,
+      drive: null,
+      tip: `${name} : ${items.length} favoris`,
+      panes: [],
+      items: items.map(([n, p], k) => fav(n, p, acc[k])),
+    };
+  };
+  const top = [
+    [
+      "Projets",
+      [
+        ["berth", "D:\\Projets\\berth"],
+        ["hold", "D:\\Projets\\hold"],
+        ["ledge", "D:\\Projets\\ledge"],
+      ],
+    ],
+    [
+      "Travail",
+      [
+        ["Partage équipe", "W:\\equipe"],
+        ["Recette", "X:\\recette"],
+      ],
+    ],
+    ["Téléchargements", "C:\\Utilisateurs\\moi\\Téléchargements"],
+    ["Documents", "C:\\Utilisateurs\\moi\\Documents"],
+    ["Images", "C:\\Utilisateurs\\moi\\Images"],
+    ["Sauvegarde du mois", "E:\\Sauvegarde\\2026-12"],
+  ];
+  const acc = accel(
+    top.map(([n]) => n),
+    ["a", "r"],
+  );
+  return top.map(([name, x], n) => (Array.isArray(x) ? group(name, x, acc[n]) : fav(name, x, acc[n])));
 }
 
 /**
@@ -224,6 +380,35 @@ const STATES = [
   // Hold's own update in the title bar (MiseAJour.dc.html)
   { name: "majprete", state: "normal", update: "prete" },
   { name: "majinstallation", state: "normal", update: "installation" },
+  // lot 2: two panes (lot-1/Split.dc.html), the right pane's drives (V2SplitLecteurs.dc.html),
+  // the favourites with the Projets submenu open on « hold » (V2Favoris.dc.html, V2FavorisClair.dc.html)
+  { name: "volets", state: "normal", split: true },
+  { name: "lecteursdroit", state: "normal", split: true, popup: "lecteurs", popupPane: "droit" },
+  { name: "favoris", state: "normal", popup: "favoris" },
+  // lot 2, against the canvas mockups (1440 × 900, dark only, Berth's colours): marked rows,
+  // two panes, the command line and the function key bar (canvas/Main.dc.html)
+  {
+    name: "marques",
+    state: "normal",
+    split: true,
+    marked: ["CHANGELOG.md", "README.md"],
+    mockup: { file: "canvas/Main.dc.html", setup: "c => { c.state.split = true; }" },
+  },
+  // the command line with text (canvas/Prototype.dc.html)
+  { name: "commande", state: "normal", mockup: { file: "canvas/Prototype.dc.html", setup: "c => { c.s.cmd = 'notepad AGENTS.md'; }" } },
+  // the mask dialog: the prototype's 460 px dialog, with the texts of the spec
+  {
+    name: "masque",
+    state: "normal",
+    mockup: {
+      file: "canvas/Prototype.dc.html",
+      setup: "c => { c.s.modal = { kind: 'mask', title: 'Marquer', text: 'Fichiers dont le nom correspond à :', value: '*.*', ok: 'Marquer' }; }",
+    },
+  },
+  // the quick jump's badge after « c » (canvas/Prototype.dc.html)
+  { name: "saut", state: "normal", mockup: { file: "canvas/Prototype.dc.html", setup: "c => { c.s.qs = 'c'; }" } },
+  // the folder history (Alt ↓): no mockup (spec, decision 9), drawn as the favourites menu
+  { name: "historique", state: "normal", popup: "favoris" },
 ];
 
 module.exports = { scenario, STATES, THUMBS, thumbOf };

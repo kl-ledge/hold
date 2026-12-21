@@ -23,6 +23,26 @@ const server = http.createServer((req, res) => {
 });
 
 /**
+ * What a person does to reach a lot 2 state: the menus, the dialog and the quick jump are the
+ * view's own, opened here by their keys.
+ * @param page - The window.
+ * @param name - The state's name.
+ */
+async function act(page, name) {
+  if (name === "favoris") {
+    // the star, then « Projets » and its submenu on « hold », as the mockup draws it
+    await page.click(".hold-star");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowDown");
+  }
+  if (name === "commande") await page.keyboard.type("notepad AGENTS.md");
+  if (name === "masque") await page.keyboard.press("NumpadAdd");
+  if (name === "saut") await page.keyboard.press("Control+Alt+KeyC");
+  if (name === "historique") await page.keyboard.press("Alt+ArrowDown");
+}
+
+/**
  * Renders one state.
  * @param browser - Chromium.
  * @param base - The server's address.
@@ -30,8 +50,14 @@ const server = http.createServer((req, res) => {
  * @returns The PNG's path.
  */
 async function render(browser, base, shot) {
-  const { snapshot, rows, rowCount } = scenario(shot.state, shot.hidden, shot.update);
-  const served = Array.from({ length: Math.min(rowCount, 1024) }, (_, i) => rows(i));
+  const { snapshot, rows } = scenario(shot.state, shot.hidden, shot.update, {
+    split: shot.split,
+    active: shot.popupPane === "droit" ? 1 : 0,
+    marked: shot.marked,
+  });
+  const served = Object.fromEntries(
+    snapshot.panes.map(({ tab }) => [tab.id, Array.from({ length: Math.min(tab.rowCount, 1024) }, (_, i) => rows(tab.id, i))]),
+  );
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2, colorScheme: theme, locale: "fr-FR" });
   await context.addInitScript(
     ({ snap, served }) => {
@@ -41,7 +67,8 @@ async function render(browser, base, shot) {
         transformCallback: () => ++callbacks,
         invoke: async (cmd, args) => {
           if (cmd === "get_snapshot") return snap;
-          if (cmd === "rows") return { generation: args.generation, start: args.start, rows: served.slice(args.start, args.start + args.count) };
+          if (cmd === "rows")
+            return { generation: args.generation, start: args.start, rows: served[args.tab].slice(args.start, args.start + args.count) };
           return null;
         },
       };
@@ -63,7 +90,8 @@ async function render(browser, base, shot) {
   await page.waitForSelector(".hold-pane");
   await page.evaluate(() => document.fonts.ready);
   if (shot.state === "verrou") await page.click('[role="tab"] >> nth=0', { button: "right" });
-  if (shot.popup === "lecteurs") await page.click(".hold-crumb.is-root");
+  if (shot.popup === "lecteurs") await page.click(`.hold-crumb.is-root >> nth=${shot.popupPane === "droit" ? 1 : 0}`);
+  await act(page, shot.name);
   // the summary's « Lecture… » comes after 100 ms; the rows after their page; a file's own
   // picture once the list stands still (100 ms), then its painting
   await page.waitForTimeout(300);
