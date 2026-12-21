@@ -4,3 +4,9 @@
 //! testable on any platform.
 
 #![warn(missing_docs)]
+
+pub mod entry;
+pub mod format;
+pub mod history;
+pub mod path;
+pub mod sort;
