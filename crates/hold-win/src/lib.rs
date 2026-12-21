@@ -1,5 +1,5 @@
 //! Everything in Hold that talks to Windows: listing folders, walking them for their size,
-//! drives, the network probe, opening a file, environment variables, the local time zone,
+//! drives, the network probe, opening a file, launching a program, environment variables, the local time zone,
 //! the window's frame, the shell's icons and thumbnails.
 //!
 //! All of Hold's `unsafe` lives here, each block with a `// SAFETY:` comment and a link to
@@ -12,6 +12,7 @@
 pub mod dirsize;
 pub mod drives;
 pub mod env;
+pub mod launch;
 pub mod listing;
 pub mod netprobe;
 pub mod open;

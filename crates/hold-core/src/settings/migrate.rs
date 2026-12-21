@@ -48,6 +48,10 @@ mod tests {
         assert!(s.session.panes.is_empty());
         assert_eq!(s.window, None);
         assert_eq!(s.version, SETTINGS_VERSION);
+        // the command line's settings, added without a new version
+        assert_eq!(s.letters, super::super::Letters::CommandLine);
+        assert!(s.function_bar);
+        assert!(s.command_history.is_empty());
     }
 
     #[test]

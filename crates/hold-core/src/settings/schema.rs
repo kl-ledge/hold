@@ -111,6 +111,20 @@ pub struct WindowPlace {
     pub maximized: bool,
 }
 
+/// Where letters typed in a pane go (`letters` in `settings.json`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Letters {
+    /// Into the command line, which takes the keyboard (Total Commander's way).
+    #[default]
+    CommandLine,
+    /// To the quick jump by name.
+    QuickJump,
+}
+
+/// How many commands the command line's history keeps (« les 50 dernières »).
+pub const COMMAND_HISTORY: usize = 50;
+
 /// Everything Hold keeps between launches.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -129,6 +143,13 @@ pub struct Settings {
     /// `null` (absent) when no key is changed.
     #[serde(skip_serializing_if = "serde_json::Value::is_null")]
     pub keymap: serde_json::Value,
+    /// Where letters typed in a pane go: the command line (the default) or the quick jump.
+    pub letters: Letters,
+    /// The function key bar is shown (the default).
+    pub function_bar: bool,
+    /// The commands run, the most recent first, [`COMMAND_HISTORY`] at most, never the same
+    /// twice in a row.
+    pub command_history: Vec<String>,
 }
 
 impl Default for Settings {
@@ -139,6 +160,9 @@ impl Default for Settings {
             session: Session::default(),
             window: None,
             keymap: serde_json::Value::Null,
+            letters: Letters::CommandLine,
+            function_bar: true,
+            command_history: Vec::new(),
         }
     }
 }
@@ -179,6 +203,7 @@ impl Settings {
             w.width = w.width.max(MIN_WIDTH);
             w.height = w.height.max(MIN_HEIGHT);
         }
+        self.command_history.truncate(COMMAND_HISTORY);
         self
     }
 }
@@ -194,6 +219,35 @@ mod tests {
             view: View::Details,
             locked: false,
         }
+    }
+
+    #[test]
+    fn the_command_line_s_settings_have_defaults() {
+        let s = Settings::default();
+        assert_eq!(s.letters, Letters::CommandLine);
+        assert!(s.function_bar);
+        assert!(s.command_history.is_empty());
+        let json = serde_json::to_value(&s).unwrap();
+        assert_eq!(json["letters"], "commandLine");
+        assert_eq!(json["functionBar"], true);
+        assert_eq!(json["commandHistory"], serde_json::json!([]));
+        let read: Settings = serde_json::from_value(serde_json::json!({
+            "version": 2, "letters": "quickJump", "functionBar": false
+        }))
+        .unwrap();
+        assert_eq!(read.letters, Letters::QuickJump);
+        assert!(!read.function_bar);
+    }
+
+    #[test]
+    fn clamping_keeps_the_last_50_commands() {
+        let s = Settings {
+            command_history: (0..60).map(|n| format!("c{n}")).collect(),
+            ..Settings::default()
+        }
+        .clamped();
+        assert_eq!(s.command_history.len(), 50);
+        assert_eq!(s.command_history[0], "c0");
     }
 
     #[test]

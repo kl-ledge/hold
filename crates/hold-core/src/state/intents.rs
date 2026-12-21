@@ -16,7 +16,7 @@ use crate::sort::{SortKey, SortSpec};
 
 /// How a tab moves in its history.
 #[derive(Debug, Clone)]
-enum Step {
+pub(super) enum Step {
     To(PathBuf),
     Back,
     Forward,
@@ -72,7 +72,7 @@ impl Core {
     }
 
     /// Clears the alert of the active tab: the first action after an alert takes it away.
-    fn begin(&mut self) {
+    pub(super) fn begin(&mut self) {
         self.mark_run = None;
         let (p, t) = self.active();
         self.tab_mut(p, t).alert = None;
@@ -283,8 +283,24 @@ impl Core {
                     self.rows_changed(p, t);
                 }
             }
-            // the view's popups and dialogs
-            Action::DrivesLeft | Action::DrivesRight | Action::MarkMask | Action::UnmarkMask => {}
+            // the view's popups, dialogs and command line
+            Action::DrivesLeft
+            | Action::DrivesRight
+            | Action::MarkMask
+            | Action::UnmarkMask
+            | Action::InsertName
+            | Action::InsertPath
+            | Action::InsertPanePath
+            | Action::CommandHistory
+            | Action::Complete
+            | Action::ClearLine => {}
+            // the function keys of lots 3 and 4: greyed in the bar
+            Action::View
+            | Action::Edit
+            | Action::CopyToOther
+            | Action::MoveToOther
+            | Action::NewFolder
+            | Action::Delete => {}
         }
         fx
     }
@@ -675,7 +691,7 @@ impl Core {
     }
 
     /// Makes the pane and the tab active.
-    fn focus(&mut self, p: usize, t: usize, fx: &mut Effects) {
+    pub(super) fn focus(&mut self, p: usize, t: usize, fx: &mut Effects) {
         self.active_pane = p;
         if self.panes[p].active != t || self.tab(p, t).list.state == ListState::Idle {
             self.show(p, t, fx);
@@ -749,7 +765,7 @@ impl Core {
 
     /// The tab goes to another folder. A locked tab stays where it is: the folder opens in a
     /// new tab right of it.
-    fn go(&mut self, p: usize, t: usize, step: Step, fx: &mut Effects) {
+    pub(super) fn go(&mut self, p: usize, t: usize, step: Step, fx: &mut Effects) {
         let tab = self.tab(p, t);
         let from = tab.path().to_path_buf();
         if tab.locked {
