@@ -30,6 +30,13 @@ test("Ctrl \\ is Ctrl AltGr 8 on AZERTY, and AltGr never makes Alt", () => {
   expect(matchKey(keymap, press("~", "Digit2", { ctrl: true, alt: true, altGraph: true }))).toBeNull();
 });
 
+test("AltGr ← is not Alt ←: a key that types nothing keeps every modifier", () => {
+  // Windows: AltGr is Ctrl and Alt, so AltGr ← is Ctrl Alt ←, which is not bound
+  expect(matchKey(keymap, press("ArrowLeft", "ArrowLeft", { ctrl: true, alt: true, altGraph: true }))).toBeNull();
+  // AltGr held, Alt kept: a named key never drops Alt, only a typed character does
+  expect(matchKey(keymap, press("ArrowLeft", "ArrowLeft", { alt: true, altGraph: true }))).toBe("back");
+});
+
 test("letters follow the layout and named keys their name", () => {
   expect(matchKey(keymap, press("w", "KeyZ", { ctrl: true }))).toBe("tabClose");
   expect(matchKey(keymap, press("z", "KeyW", { ctrl: true }))).toBeNull();
