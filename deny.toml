@@ -1,3 +1,6 @@
+# Copyright (c) 2026 kl-ledge. MIT License: see https://github.com/kl-ledge/berth/blob/main/LICENSE.
+# From Berth deny.toml at fde6d58, adapted for Hold.
+#
 # cargo-deny: RustSec advisories, licences and sources of the Rust dependencies.
 # Run by the `deny` job of .github/workflows/ci.yml. Hold is Windows-only, so only
 # the Windows target's dependency graph is checked.
@@ -14,7 +17,7 @@ ignore = []
 [licenses]
 version = 2
 confidence-threshold = 0.9
-# The workspace crates are UNLICENSED and publish = false.
+# The workspace crates are Apache-2.0 and publish = false: not checked here.
 private = { ignore = true }
 allow = [
   "0BSD",
