@@ -1,5 +1,5 @@
 //! Assembly of the application: the settings, the state and its hub, the drives, the
-//! window. Every command queues its intent on the [`Hub`], whose `hold-intents` thread
+//! updater, the window. Every command queues its intent on the [`Hub`], whose `hold-intents` thread
 //! applies intents in order: lock, intent, unlock, then the work it asks for on the workers,
 //! and a snapshot at the next frame.
 //!
@@ -134,6 +134,8 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
     let icons = Arc::new(Icons::new(Arc::new(ShellPainter::new())));
     app.manage(icons.clone());
     let out = Arc::new(out);
+    // (the updater logs through it too: `update::log`)
+    app.manage(out.clone());
     if trace {
         let log = out.clone();
         app.manage(Arc::new(crate::icons::IconTrace::new(move |line| {
@@ -161,6 +163,7 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
     let drives = DrivesRefresher::start(Arc::new(WinDrives), hub.drives_sink(), REFRESH_EVERY);
     app.manage(hub);
     app.manage(drives);
+    crate::update::start(app.handle());
     let main = window::create_main(app.handle(), place)?;
     let handle = app.handle().clone();
     let follower = main.clone();

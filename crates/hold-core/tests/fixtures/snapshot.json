@@ -302,5 +302,9 @@
         "tabGo": 9
       }
     }
-  ]
+  ],
+  "update": {
+    "state": "ready",
+    "version": "0.2.0"
+  }
 }

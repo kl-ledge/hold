@@ -64,7 +64,7 @@ Spec : [`2026-12-21-hold-lot-2-design.md`](../specs/2026-12-21-hold-lot-2-design
 
 - Genre `hold` dans le réglage `fileManager` de Berth (dans le dépôt de Berth), ouverture et « afficher dans le dossier » par `hold.exe`.
 - Thème et accent de Berth.
-- Installateur NSIS par utilisateur, mises à jour signées, comme Berth (ADR 0014 de Berth).
+- Installateur NSIS par utilisateur, comme Berth. Les mises à jour signées sont avancées avant la 0.1.0 (ADR 0006, reprise de l'ADR 0014 de Berth) : il ne reste ici que leur passage sur le banc avec Berth.
 
 ## Lot 8, plus tard
 

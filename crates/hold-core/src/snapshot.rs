@@ -15,6 +15,7 @@ use crate::messages::{self, Alert};
 use crate::path;
 use crate::sort::SortSpec;
 use crate::state::{Core, ListState, Tab, View};
+use crate::update::UpdateView;
 
 /// Everything the views render.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -32,6 +33,8 @@ pub struct Snapshot {
     pub show_hidden: bool,
     /// Which key does what.
     pub keymap: Vec<KeyBinding>,
+    /// Where Hold's own update stands: the title bar's « Mise à jour prête » pill.
+    pub update: UpdateView,
 }
 
 /// One pane: its tab bar, and its active tab in full.
@@ -200,6 +203,7 @@ impl Core {
                 .collect(),
             show_hidden: self.show_hidden,
             keymap: self.keymap.clone(),
+            update: self.update.clone(),
         }
     }
 

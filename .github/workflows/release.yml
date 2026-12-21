@@ -1,0 +1,227 @@
+# Copyright (c) 2026 kl-ledge. MIT License: see https://github.com/kl-ledge/berth/blob/main/LICENSE.
+# From Berth .github/workflows/release.yml at 34129a2, adapted for Hold.
+#
+# Windows release of Hold.
+#
+# tools/check.sh runs its Windows cargo steps through tools/win/hold-build, which only
+# mirrors this tree onto the owner's Windows machine from WSL. A GitHub-hosted
+# windows-latest runner is already Windows, so the same commands run here directly.
+#
+# Node comes from .nvmrc and pnpm from packageManager, as in ci.yml and build-windows.yml.
+# Rust stays on the stable channel in rust-toolchain.toml.
+#
+# A tag vX.Y.Z goes on main once the pull request `chore: release vX.Y.Z`, made with
+# `pnpm release-version X.Y.Z`, is merged; it must match "version" in
+# apps/hold/src-tauri/tauri.conf.json. workflow_dispatch builds the same installer and
+# uploads it as an artifact, and does not publish a release. Pull requests do not run
+# this workflow. build-windows.yml stays the unsigned build for acceptance passes.
+#
+# Self-update (ADR 0006): the build merges tauri.release.conf.json, which turns on the
+# updater artifacts, and signs the installer with the TAURI_SIGNING_PRIVATE_KEY secrets.
+# For a pushed final tag (no "-"), tools/release/latest-json.mjs writes the update
+# manifest, and this repository's release gets the installer, its .sig and latest.json
+# and becomes the latest: installed Holds read releases/latest/download/latest.json here.
+# A pushed pre-release tag publishes a pre-release without latest.json. Nothing is
+# published from workflow_dispatch, even on a tag.
+#
+# Two jobs keep the signing key away from a token that can write: `build` holds the
+# signing secrets with a read-only GITHUB_TOKEN and uploads the bundle as an artifact;
+# `publish` holds contents: write, never sees the key, and only downloads that artifact
+# and creates the release. Every action is pinned by commit, with its version in a
+# comment; checkouts do not keep the token in .git/config.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Check and build the NSIS installer
+    runs-on: windows-latest
+    timeout-minutes: 120
+    # The signing key lives in this job: its token only reads.
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Install Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch, 2026-12
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Install JavaScript dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Require the tag to match tauri.conf.json
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          version="$(node -p "require('./apps/hold/src-tauri/tauri.conf.json').version")"
+          tag="${GITHUB_REF_NAME#v}"
+          if [ "$tag" != "$version" ]; then
+            printf 'Tag %s does not match tauri.conf.json version %s.\n' "$GITHUB_REF_NAME" "$version" >&2
+            exit 1
+          fi
+
+      # The order is tools/check.sh. Ignored bench tests stay ignored.
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      # --locked, unlike tools/check.sh: a release must build from the committed
+      # Cargo.lock, including the versions that `pnpm release-version` writes there.
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Test
+        run: cargo test --workspace --locked
+
+      - name: Typecheck
+        run: pnpm -r exec tsc --noEmit
+
+      - name: Lint
+        run: pnpm exec eslint .
+
+      - name: Prettier
+        run: pnpm format:check
+
+      - name: JavaScript tests
+        run: pnpm -r test
+
+      - name: Tool tests
+        run: node --test "tools/version/*.test.mjs" "tools/release/*.test.mjs"
+
+      - name: Version spots agree
+        run: pnpm release-version --check
+
+      # The globs below take every installer in the folder: start it empty.
+      - name: Empty the bundle folder
+        shell: bash
+        run: rm -rf target/release/bundle
+
+      # `tools/win/hold-build tauri build` plus the release config: per-user NSIS, from
+      # apps/hold, with the installer's updater signature (*-setup.exe.sig).
+      - name: Build the installer
+        working-directory: apps/hold
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: pnpm exec tauri build --bundles nsis --config src-tauri/tauri.release.conf.json
+
+      # The URL points at the release the last step publishes under this tag. Only for a
+      # pushed final tag: a manifest exists only where installed Holds may read it.
+      - name: Write the update manifest
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
+        shell: bash
+        run: node tools/release/latest-json.mjs target/release/bundle/nsis "https://github.com/kl-ledge/hold/releases/download/${GITHUB_REF_NAME}"
+
+      - name: Upload the installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hold-nsis
+          path: |
+            target/release/bundle/nsis/*-setup.exe
+            target/release/bundle/nsis/*-setup.exe.sig
+            target/release/bundle/nsis/latest.json
+          if-no-files-found: error
+
+  # Publishing only follows a pushed tag. A manual run on an old tag also has
+  # refs/tags/v… as its ref: publishing then would offer that old version again.
+  # This job has no checkout, no secret and no build: only the artifact `build`
+  # uploaded, and a token that can write releases.
+  publish:
+    name: Publish the release
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      # upload-artifact keeps the paths below the folder the files share: they land
+      # directly in dist/.
+      - name: Download the installer
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: hold-nsis
+          path: dist
+
+      # TODO(release-notes): where a release's notes come from is not settled. Two options:
+      #   1. the annotated tag's message (`git tag -a vX.Y.Z -m …`), read in `build` with
+      #      `git for-each-ref` and handed over beside the artifact (`publish` has no checkout);
+      #   2. the `## X.Y.Z` section of CHANGELOG.md, which `pnpm release-version` writes and
+      #      the release pull request reviews, cut out in `build` the same way.
+      # Until the owner decides, both release steps publish the fixed text below, and
+      # latest.json carries `notes: "Hold X.Y.Z"` (tools/release/latest-json.mjs).
+
+      # Installed Holds look for updates in the latest release, so a final one carries
+      # latest.json and is marked latest.
+      - name: Publish the release
+        if: ${{ !contains(github.ref_name, '-') }}
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        with:
+          name: Hold ${{ github.ref_name }}
+          make_latest: true
+          files: |
+            dist/*-setup.exe
+            dist/*-setup.exe.sig
+            dist/latest.json
+          fail_on_unmatched_files: true
+          body: |
+            Per-user NSIS installer for Windows x64. It installs into `%LOCALAPPDATA%\Hold`. Installed Holds from v0.1.0 on download it by themselves and offer « Mise à jour prête » in the title bar.
+
+            Built on `windows-latest` after the same checks as `tools/check.sh`. The installer is signed for Hold's updater (`.sig`), not code-signed.
+
+      # latest.json is what every installed Hold follows: its URL must answer once the
+      # release is out. --retry covers the short delay before a new asset is served.
+      - name: Check that the manifest's installer URL answers
+        if: ${{ !contains(github.ref_name, '-') }}
+        shell: bash
+        run: |
+          url="$(node -p "require('./dist/latest.json').platforms['windows-x86_64'].url")"
+          printf 'Checking %s\n' "$url"
+          curl -fsIL --retry 5 --retry-delay 10 --retry-all-errors "$url" > /dev/null
+
+      # A pre-release never becomes the latest and has no latest.json: installed Holds
+      # never see it.
+      - name: Publish the pre-release
+        if: contains(github.ref_name, '-')
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        with:
+          name: Hold ${{ github.ref_name }}
+          prerelease: true
+          make_latest: false
+          files: |
+            dist/*-setup.exe
+            dist/*-setup.exe.sig
+          fail_on_unmatched_files: true
+          body: |
+            Pre-release. Per-user NSIS installer for Windows x64. It installs into `%LOCALAPPDATA%\Hold`. Installed Holds are not offered it.
+
+            Built on `windows-latest` after the same checks as `tools/check.sh`. The installer is not code-signed.

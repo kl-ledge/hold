@@ -81,6 +81,12 @@ jobs:
       - name: JavaScript tests
         run: pnpm -r test
 
+      - name: Tool tests
+        run: node --test "tools/version/*.test.mjs" "tools/release/*.test.mjs"
+
+      - name: Version spots agree
+        run: pnpm release-version --check
+
   deny:
     name: cargo-deny
     runs-on: ubuntu-latest

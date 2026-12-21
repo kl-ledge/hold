@@ -11,21 +11,29 @@ vi.mock("@tauri-apps/api/window", () => ({
   }),
 }));
 
+const installs: string[] = [];
+vi.mock("../lib/ipc", () => ({
+  intents: { installUpdate: () => (installs.push("install"), Promise.resolve()) },
+}));
+
 const { TitleBar } = await import("./TitleBar");
 
 beforeEach(() => {
   calls.length = 0;
+  installs.length = 0;
 });
+
+const idle = { state: "idle" } as const;
 afterEach(cleanup);
 
 test("the bar shows « Fichiers » and the active tab's path", () => {
-  render(<TitleBar path="D:\Projets\berth" split={false} onSplit={() => {}} />);
+  render(<TitleBar path="D:\Projets\berth" update={idle} split={false} onSplit={() => {}} />);
   expect(screen.getByText("Fichiers")).toBeTruthy();
   expect(screen.getByText("D:\\Projets\\berth")).toBeTruthy();
 });
 
 test("the three buttons minimise, maximise and close the window", () => {
-  render(<TitleBar path="" split={false} onSplit={() => {}} />);
+  render(<TitleBar path="" update={idle} split={false} onSplit={() => {}} />);
   fireEvent.click(screen.getByRole("button", { name: "Réduire" }));
   fireEvent.click(screen.getByRole("button", { name: "Agrandir" }));
   fireEvent.click(screen.getByRole("button", { name: "Fermer" }));
@@ -33,7 +41,7 @@ test("the three buttons minimise, maximise and close the window", () => {
 });
 
 test("the bar drags the window, its buttons do not", () => {
-  const { container } = render(<TitleBar path="C:\" split={false} onSplit={() => {}} />);
+  const { container } = render(<TitleBar path="C:\" update={{ state: "ready", version: "0.2.0" }} split={false} onSplit={() => {}} />);
   const grip = container.querySelector("[data-tauri-drag-region]");
   expect(grip?.textContent).toContain("Fichiers");
   for (const button of screen.getAllByRole("button")) {
@@ -43,7 +51,7 @@ test("the bar drags the window, its buttons do not", () => {
 
 test("« Deux volets » sits before Réduire, pressed with two panes, and toggles them", () => {
   const onSplit = vi.fn();
-  const { rerender } = render(<TitleBar path="" split={false} onSplit={onSplit} />);
+  const { rerender } = render(<TitleBar path="" update={idle} split={false} onSplit={onSplit} />);
   const button = screen.getByRole("button", { name: "Deux volets" });
   expect(button.getAttribute("title")).toBe("Deux volets");
   expect(button.getAttribute("aria-pressed")).toBe("false");
@@ -52,6 +60,34 @@ test("« Deux volets » sits before Réduire, pressed with two panes, and toggle
   fireEvent.click(button);
   expect(onSplit).toHaveBeenCalledTimes(1);
   expect(calls).toEqual([]);
-  rerender(<TitleBar path="" split onSplit={onSplit} />);
+  rerender(<TitleBar path="" update={idle} split onSplit={onSplit} />);
   expect(screen.getByRole("button", { name: "Deux volets" }).getAttribute("aria-pressed")).toBe("true");
+});
+
+test("a ready update shows the mockup's pill, and a click installs it", () => {
+  render(<TitleBar path="" update={{ state: "ready", version: "0.2.0" }} split={false} onSplit={() => {}} />);
+  const pill = screen.getByRole("button", { name: "Mise à jour prête · 0.2.0" });
+  expect(pill.getAttribute("title")).toBe("Installer Hold 0.2.0 : Hold se ferme, s'installe et se rouvre");
+  fireEvent.click(pill);
+  expect(installs).toEqual(["install"]);
+});
+
+test("while it installs, the pill says so and no longer acts", () => {
+  render(<TitleBar path="" update={{ state: "installing", version: "0.2.0" }} split={false} onSplit={() => {}} />);
+  expect(screen.getByText("Installation de 0.2.0…")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Mise à jour/ })).toBeNull();
+});
+
+test("no pill otherwise", () => {
+  for (const update of [
+    idle,
+    { state: "checking" },
+    { state: "upToDate" },
+    { state: "downloading", version: "0.2.0" },
+    { state: "failed" },
+  ] as const) {
+    const { container, unmount } = render(<TitleBar path="" update={update} split={false} onSplit={() => {}} />);
+    expect(container.querySelector(".hold-update")).toBeNull();
+    unmount();
+  }
 });

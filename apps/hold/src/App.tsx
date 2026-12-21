@@ -48,7 +48,12 @@ export function App() {
   const active = snapshot?.panes[snapshot.activePane];
   return (
     <div className="hold-window">
-      <TitleBar path={active?.tab.path ?? ""} split={snapshot?.split ?? false} onSplit={() => act("twoPanes")} />
+      <TitleBar
+        path={active?.tab.path ?? ""}
+        update={snapshot?.update ?? { state: "idle" }}
+        split={snapshot?.split ?? false}
+        onSplit={() => act("twoPanes")}
+      />
       <div className="hold-body">
         <main className="hold-bench">
           {snapshot?.panes.map((pane, i) => (
