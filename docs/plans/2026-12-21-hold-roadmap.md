@@ -25,7 +25,7 @@ Accepté quand : on parcourt tout son disque au clavier, et le banc tient la cib
 
 ## Lot 2, le travail à deux volets
 
-Spec : [`2026-12-21-hold-lot-2-design.md`](../specs/2026-12-21-hold-lot-2-design.md) · Plan : [`2026-12-21-hold-lot-2.md`](2026-12-21-hold-lot-2.md).
+Spec : [`2026-12-21-hold-lot-2-design.md`](../specs/2026-12-21-hold-lot-2-design.md) · Plan : [`2026-12-21-hold-lot-2.md`](2026-12-21-hold-lot-2.md). Construit sur `feat/lot-2` (PR #7), en attente de la recette du propriétaire ([`../recette/2026-12-21-lot-2.md`](../recette/2026-12-21-lot-2.md)).
 
 - Deux volets, Tab, Ctrl U, Ctrl →, Ctrl F11.
 - Marquage : Espace, Inser, Maj flèches, Ctrl A, *, Alt +, masques ; taille des dossiers à la demande.
@@ -36,13 +36,13 @@ Spec : [`2026-12-21-hold-lot-2-design.md`](../specs/2026-12-21-hold-lot-2-design
 
 ## Lot 3, les opérations
 
-Spec : [`2026-12-21-hold-lot-3-design.md`](../specs/2026-12-21-hold-lot-3-design.md) · Plan : [`2026-12-21-hold-lot-3.md`](2026-12-21-hold-lot-3.md). Commencé le 2026-12-21 sur la demande du propriétaire, avant l'acceptation du lot 2, sur `feat/lot-3` partie de `feat/lot-2`. La spec corrige ce qui suit : `rf-core/src/history.rs` est l'historique Précédent et Suivant et `transfer.rs` la vitesse des copies ; l'annulation de rustyfiles vit dans `rf-app` (non copié) et Hold écrit la sienne ; l'élévation passe par le moteur de Windows, pas par `rf-elevate`.
+Spec : [`2026-12-21-hold-lot-3-design.md`](../specs/2026-12-21-hold-lot-3-design.md) · Plan : [`2026-12-21-hold-lot-3.md`](2026-12-21-hold-lot-3.md). Commencé le 2026-12-21 sur la demande du propriétaire, avant l'acceptation du lot 2, sur `feat/lot-3` partie de `feat/lot-2`. **Construit le 2026-12-22, en attente de la recette du propriétaire** ([`../recette/2026-12-21-lot-3.md`](../recette/2026-12-21-lot-3.md)). La spec corrige ce qui suit : `rf-core/src/history.rs` est l'historique Précédent et Suivant et `transfer.rs` la vitesse des copies ; l'annulation de rustyfiles vit dans `rf-app` (non copié) et Hold écrit la sienne ; l'élévation passe par le moteur de Windows, pas par `rf-elevate`.
 
 - Copier, déplacer, dupliquer, renommer, nouveau dossier, nouveau fichier : moteur de `rf-win` (`fastcopy.rs`, `fileops.rs`).
 - File d'attente, fenêtre de copie et indicateur de la barre de titre.
 - Surveillance du dossier ouvert : la liste suit les changements faits par Hold et par les autres programmes (`rf-win/src/watch.rs`).
 - Conflits de noms, corbeille (`fastrecycle.rs`), annuler et rétablir (`rf-core/src/history.rs`, `transfer.rs`).
-- Presse-papiers avec les autres programmes ; élévation pour une opération (`rf-elevate`).
+- Presse-papiers avec les autres programmes ; élévation pour une opération (par le moteur de Windows, pas `rf-elevate` : voir la spec du lot 3).
 - Clic droit : menu contextuel de l'Explorateur (`rf-win/src/ctxmenu.rs`), avec les articles de Hold ; Couper, Copier, Coller, Supprimer, Renommer et Nouveau dossier passent par les opérations de Hold. « Affichage ▸ » est fait par Hold (`ExtraItem` étendu dans sa copie) ; ordre de la maquette, « N éléments » en tête ; libellé « Propriétés » (décisions du 2026-12-21).
 
 ## Lot 4, aperçu et archives
