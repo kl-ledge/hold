@@ -110,6 +110,7 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 | Index des noms de tous les lecteurs (MFT, journal USN), résultats pendant la frappe (Ctrl F) | RF | 5 | proto |
 | Entrée sur un résultat ouvre son dossier avec le curseur dessus | Hold | 5 | proto |
 | Recherche avancée : contenu, taille, date, dans les archives (Alt F7) | TC | 5 | — |
+| Filtre rapide du volet (Ctrl S) : la liste ne montre que les noms qui contiennent le texte tapé ; Ctrl S dans le badge passe au saut rapide et retour | TC | 2 | — |
 | Résultats envoyés dans un volet pour y travailler (« liste de résultats ») | TC | 5 | — |
 
 ## Ligne de commande
