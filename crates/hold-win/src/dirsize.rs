@@ -1,9 +1,11 @@
 //! Walking a folder for its size with `FindFirstFileExW`, off the window's thread (the size
 //! service's workers call it).
 //!
-//! Every file counts, hidden and system ones included. Links and junctions are not followed:
-//! a folder that is a reparse point is not walked into (a file that is one, a OneDrive
-//! placeholder say, counts its size). A subfolder that cannot be read makes the size partial.
+//! Every file counts, hidden and system ones included. Links, junctions and mount points are
+//! not followed: a folder that is one is not walked into, nor walked when it is the folder
+//! asked for. Other reparse points are walked: a OneDrive folder or file not on the disk
+//! (a cloud placeholder) counts as the others. A subfolder that cannot be read makes the size
+//! partial.
 
 use std::path::{Path, PathBuf};
 
@@ -27,6 +29,11 @@ const ASK_EVERY: u32 = 512;
 /// the size partial.
 pub fn folder_size(dir: &Path, cancelled: &dyn Fn() -> bool) -> FolderSize {
     let mut size = FolderSize::default();
+    // a link asked for (std's `is_symlink` is a name surrogate reparse point: symbolic links,
+    // junctions, mount points): not followed, nothing counted
+    if std::fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_symlink()) {
+        return size;
+    }
     let mut todo = vec![dir.to_path_buf()];
     let mut seen = 0u32;
     while let Some(folder) = todo.pop() {
@@ -118,13 +125,26 @@ fn add(folder: &Path, d: &WIN32_FIND_DATAW, size: &mut FolderSize, todo: &mut Ve
         size.bytes = size.bytes.saturating_add(bytes);
         return;
     }
-    if a & attrs::REPARSE_POINT != 0 {
+    if is_link(a, d.dwReserved0) {
         return;
     }
     let name = from_wide(&d.cFileName);
     if name != "." && name != ".." {
         todo.push(folder.join(name));
     }
+}
+
+/// Whether an entry of attributes `attrs` and reparse tag `tag` (`dwReserved0`, which holds
+/// the tag when the reparse point attribute is set) stands for another place: a symbolic
+/// link, a junction or a mount point (`IO_REPARSE_TAG_SYMLINK`, `IO_REPARSE_TAG_MOUNT_POINT`,
+/// or any tag with the name surrogate bit). A cloud placeholder is not one.
+fn is_link(attrs: u32, tag: u32) -> bool {
+    const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xA000_0003;
+    const IO_REPARSE_TAG_SYMLINK: u32 = 0xA000_000C;
+    const NAME_SURROGATE: u32 = 0x2000_0000;
+    attrs & attrs::REPARSE_POINT != 0
+        && (matches!(tag, IO_REPARSE_TAG_MOUNT_POINT | IO_REPARSE_TAG_SYMLINK)
+            || tag & NAME_SURROGATE != 0)
 }
 
 #[cfg(test)]
@@ -211,6 +231,8 @@ mod tests {
             return;
         }
         let size = folder_size(&dir.0, &|| false);
+        // the junction itself, asked for: not walked either
+        let root = folder_size(&joined, &|| false);
         let _ = std::fs::remove_dir(&joined);
         assert_eq!(
             size,
@@ -219,6 +241,23 @@ mod tests {
                 partial: false
             }
         );
+        assert_eq!(root, FolderSize::default());
+    }
+
+    #[test]
+    fn only_links_are_skipped_cloud_placeholders_are_walked() {
+        const REPARSE: u32 = attrs::DIRECTORY | attrs::REPARSE_POINT;
+        // IO_REPARSE_TAG_SYMLINK, IO_REPARSE_TAG_MOUNT_POINT (junctions, mount points)
+        assert!(is_link(REPARSE, 0xA000_000C));
+        assert!(is_link(REPARSE, 0xA000_0003));
+        // another name surrogate
+        assert!(is_link(REPARSE, 0x2000_0099));
+        // OneDrive's IO_REPARSE_TAG_CLOUD_6 and IO_REPARSE_TAG_CLOUD: their content is walked
+        assert!(!is_link(REPARSE, 0x9000_601A));
+        assert!(!is_link(REPARSE, 0x9000_001A));
+        // a plain folder; a tag without the reparse attribute means nothing
+        assert!(!is_link(attrs::DIRECTORY, 0));
+        assert!(!is_link(attrs::DIRECTORY, 0xA000_000C));
     }
 
     #[test]
