@@ -73,6 +73,9 @@ pub enum ListingState {
     Reading,
     /// The folder is listed.
     Ready,
+    /// The folder could not be listed and there was nothing to go back to: no rows but `..`,
+    /// no « Ce dossier est vide. », no summary; the alert says why.
+    Failed,
 }
 
 /// The active tab of a pane.
@@ -110,13 +113,13 @@ pub struct TabView {
     pub cursor: u32,
     /// The generation of the rows: [`Core::rows`] refuses any other.
     pub generation: u64,
-    /// Reading or ready.
+    /// Reading, ready or failed.
     pub listing: ListingState,
     /// Entries received so far.
     pub received: u64,
     /// The folder is listed and has nothing to show: « Ce dossier est vide. » under `..`.
     pub empty: bool,
-    /// The line under the list.
+    /// The line under the list; empty when the listing failed.
     pub summary: String,
     /// The alert line above the list, until the next action.
     pub alert: Option<Alert>,
@@ -184,6 +187,7 @@ impl Core {
         let up = tab.up();
         let list = &tab.list;
         let ready = list.state == ListState::Ready;
+        let failed = list.state == ListState::Failed;
         TabView {
             id: tab.id,
             path: dir.to_string_lossy().into_owned(),
@@ -210,15 +214,17 @@ impl Core {
             row_count: list.rows(up),
             cursor: tab.cursor.row,
             generation: tab.generation,
-            listing: if ready {
-                ListingState::Ready
-            } else {
-                ListingState::Reading
+            listing: match list.state {
+                ListState::Ready => ListingState::Ready,
+                ListState::Failed => ListingState::Failed,
+                ListState::Idle | ListState::Reading => ListingState::Reading,
             },
             received: list.entries.len() as u64,
             empty: ready && list.order.is_empty(),
             summary: if ready {
                 messages::summary(list.dirs, list.files, list.bytes)
+            } else if failed {
+                String::new()
             } else {
                 messages::reading(list.entries.len() as u64)
             },

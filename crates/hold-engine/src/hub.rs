@@ -19,7 +19,7 @@ use hold_core::messages::OpenFailure;
 use hold_core::rows::RowsPage;
 use hold_core::settings::{self, Settings};
 use hold_core::snapshot::Snapshot;
-use hold_core::state::{Core, Effects, Refusal};
+use hold_core::state::{Core, Effects, ListJob, Refusal};
 
 use crate::drives::DrivesSink;
 use crate::lister::{DirSource, Lister, ListingSink};
@@ -188,12 +188,16 @@ impl Inner {
             self.lister.cancel(tab);
         }
         for job in fx.list {
-            if let Some(trace) = &self.trace {
-                trace.listing(job.tab, job.generation, &job.dir);
+            self.start(job);
+        }
+        for job in fx.resort {
+            if !self
+                .lister
+                .resort(job.tab, job.from, job.generation, job.sort, job.filter)
+            {
+                // the listing was over already: list again with the new sort
+                self.start(job.list());
             }
-            let sink: Arc<dyn ListingSink> = Arc::new(ListingTo(self.me.clone()));
-            self.lister
-                .start(job.tab, job.generation, job.dir, job.sort, job.filter, sink);
         }
         for job in fx.sort {
             let me = self.me.clone();
@@ -228,6 +232,15 @@ impl Inner {
             }
             self.out.quit();
         }
+    }
+
+    fn start(&self, job: ListJob) {
+        if let Some(trace) = &self.trace {
+            trace.listing(job.tab, job.generation, &job.dir);
+        }
+        let sink: Arc<dyn ListingSink> = Arc::new(ListingTo(self.me.clone()));
+        self.lister
+            .start(job.tab, job.generation, job.dir, job.sort, job.filter, sink);
     }
 
     fn progress(

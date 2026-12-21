@@ -31,6 +31,8 @@ pub(crate) enum ListState {
     Reading,
     /// Every entry is in, sorted.
     Ready,
+    /// The folder could not be listed, and there was nothing to go back to.
+    Failed,
 }
 
 /// What a tab shows of its folder: every entry received, the order of those the filter
@@ -65,8 +67,8 @@ impl Listing {
         Self::empty(ListState::Reading)
     }
 
-    pub fn ready_empty() -> Self {
-        Self::empty(ListState::Ready)
+    pub fn failed() -> Self {
+        Self::empty(ListState::Failed)
     }
 
     pub fn new(entries: Arc<[Entry]>, order: Arc<[u32]>, done: bool) -> Self {
@@ -229,10 +231,13 @@ pub(crate) struct Tab {
     pub locked: bool,
     pub list: Listing,
     pub cursor: Cursor,
-    /// The listing or sort whose results the tab takes; any other is late and dropped.
+    /// The listing or sort whose results the tab takes; any other is late and dropped. Equal
+    /// to `generation` when nothing is under way: the list shown is settled.
     pub awaiting: u64,
     /// The generation of the rows shown: changes with the content or the order.
     pub generation: u64,
+    /// The generation of the listing under way, if one is (a sort then sorts it as it goes).
+    pub reading: Option<u64>,
     pub fallback: Option<Fallback>,
     pub missing: Missing,
     pub alert: Option<Alert>,
@@ -252,6 +257,7 @@ impl Tab {
             cursor: Cursor::on(Target::Top),
             awaiting: 0,
             generation: 0,
+            reading: None,
             fallback: None,
             missing: Missing::Alert,
             alert: None,
@@ -266,6 +272,11 @@ impl Tab {
     /// Whether the list has a `..` row.
     pub fn up(&self) -> bool {
         crate::path::has_parent_row(self.path())
+    }
+
+    /// Whether nothing is under way: no listing, no sort.
+    pub fn settled(&self) -> bool {
+        self.awaiting == self.generation
     }
 
     pub fn saved(&self) -> Saved {

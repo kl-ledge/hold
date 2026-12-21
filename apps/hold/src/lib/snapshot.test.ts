@@ -24,6 +24,9 @@ test("a tab's fields are checked", () => {
   const reading = structuredClone(fixture);
   (reading.panes[0]!.tab as { listing: string }).listing = "loading";
   expect(isSnapshot(reading)).toBe(false);
+  const failed = structuredClone(fixture);
+  failed.panes[0]!.tab.listing = "failed";
+  expect(isSnapshot(failed)).toBe(true);
   const noAlert = structuredClone(fixture);
   (noAlert.panes[0]!.tab as { alert: unknown }).alert = null;
   expect(isSnapshot(noAlert)).toBe(true);

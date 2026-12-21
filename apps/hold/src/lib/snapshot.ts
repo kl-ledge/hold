@@ -25,8 +25,8 @@ export interface SortSpec {
 /** How a tab shows its folder. */
 export type View = "details" | "icons";
 
-/** Where a tab's listing stands. */
-export type ListingState = "reading" | "ready";
+/** Where a tab's listing stands: `failed` when the folder could not be listed and there was nothing to go back to (no rows but `..`, no « Ce dossier est vide. », no summary). */
+export type ListingState = "reading" | "ready" | "failed";
 
 /** What a key, a button or a menu does to the active pane. */
 export type Action =
@@ -137,13 +137,13 @@ export interface TabView {
   cursor: number;
   /** The rows' generation: `rows` refuses any other. */
   generation: number;
-  /** Reading or ready. */
+  /** Reading, ready or failed. */
   listing: ListingState;
   /** Entries received so far. */
   received: number;
   /** Listed, and nothing to show: « Ce dossier est vide. ». */
   empty: boolean;
-  /** The line under the list. */
+  /** The line under the list; empty when the listing failed. */
   summary: string;
   /** The alert line, until the next action. */
   alert: Alert | null;

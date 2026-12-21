@@ -104,7 +104,7 @@ function isTabView(value: unknown): value is TabView {
     isCount(value.rowCount) &&
     isCount(value.cursor) &&
     isCount(value.generation) &&
-    (value.listing === "reading" || value.listing === "ready") &&
+    (value.listing === "reading" || value.listing === "ready" || value.listing === "failed") &&
     isCount(value.received) &&
     typeof value.empty === "boolean" &&
     typeof value.summary === "string" &&

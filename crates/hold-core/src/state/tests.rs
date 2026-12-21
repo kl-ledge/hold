@@ -60,6 +60,15 @@ impl Feed {
         )
     }
 
+    /// The listing takes the new sort or filter `fx` asks for, as the listing service would.
+    pub fn resort(&mut self, fx: &Effects) {
+        let job = fx.resort.last().expect("a listing sorted again");
+        assert_eq!(job.from, self.job.generation);
+        self.job.generation = job.generation;
+        self.job.sort = job.sort;
+        self.job.filter = job.filter;
+    }
+
     pub fn fail(&self, core: &mut Core, error: ListError) -> Effects {
         core.on_failed(self.job.tab, self.job.generation, error)
     }
@@ -175,16 +184,12 @@ fn cursor_follows_entry_across_batches() {
     );
     assert_eq!(under_cursor(&core), "t.txt");
     assert_eq!(tab_view(&core).cursor, 5);
-    // a sort moves it too
+    // a sort moves it too, the listing going on
     let fx = core.act(Action::SortSize, 10);
-    feed = Feed::of(&fx);
-    feed.batch(
-        &mut core,
-        vec![file("m.txt", 1), file("t.txt", 9), file("a.txt", 2)],
-        true,
-    );
+    feed.resort(&fx);
+    feed.batch(&mut core, vec![file("big.txt", 0)], true);
     assert_eq!(under_cursor(&core), "t.txt");
-    assert_eq!(tab_view(&core).cursor, 1);
+    assert_eq!(tab_view(&core).cursor, 2, "under z");
 }
 
 #[test]
@@ -497,17 +502,22 @@ fn toggle_hidden_applies_to_all_tabs_and_is_saved() {
 }
 
 #[test]
-fn toggle_hidden_lists_again_a_tab_still_reading() {
+fn toggle_hidden_filters_a_tab_still_reading_as_it_goes() {
     let (mut core, mut feed) = at(r"D:\x");
     feed.batch(&mut core, vec![hidden("h")], false);
+    assert_eq!(names(&core), [".."]);
     let fx = core.act(Action::ToggleHidden, 10);
-    let mut again = Feed::of(&fx);
-    assert!(again.job.filter.show_hidden);
-    again.batch(&mut core, vec![hidden("h")], true);
+    assert!(fx.list.is_empty(), "the disk is not read again");
+    let late = Feed::new(feed.job.clone());
+    feed.resort(&fx);
+    assert!(feed.job.filter.show_hidden);
+    feed.batch(&mut core, vec![], true);
     assert_eq!(names(&core), ["..", "h"]);
-    assert!(
-        !feed.batch(&mut core, vec![], true),
-        "the first listing is late now"
+    assert!(late.fail(&mut core, ListError::NotReady).is_empty());
+    assert_eq!(
+        tab_view(&core).alert,
+        None,
+        "a failure of the old generation is late"
     );
 }
 

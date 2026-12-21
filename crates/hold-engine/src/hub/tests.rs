@@ -19,12 +19,16 @@ use super::{Hub, HubConfig, Outside};
 use crate::lister::DirSource;
 
 /// Folders: `D:\x` has three files and a folder `sous`; `D:\x\sous` one file; `D:\interdit`
-/// is refused; anything else does not exist. Notes a call made on a forbidden thread.
+/// is refused; `D:\grand` has 600 files, in two batches of 300 with `gate` between them;
+/// anything else does not exist. Notes a call made on a forbidden thread.
 #[derive(Default)]
 struct Disk {
     forbidden: Mutex<Option<ThreadId>>,
     on_forbidden_thread: AtomicBool,
     calls: AtomicUsize,
+    /// How many times `D:\grand` was read.
+    grand: AtomicUsize,
+    gate: Mutex<Option<Receiver<()>>>,
 }
 
 impl DirSource for Disk {
@@ -40,6 +44,20 @@ impl DirSource for Disk {
             self.on_forbidden_thread.store(true, Ordering::SeqCst);
         }
         let f = |n: &str| Entry::new(n, EntryKind::File, 10, 0, 0);
+        if dir == Path::new(r"D:\grand") {
+            self.grand.fetch_add(1, Ordering::SeqCst);
+            let batch = |from: u64| {
+                (from..from + 300)
+                    .map(|i| Entry::new(&format!("f{i:03}"), EntryKind::File, i, 0, 0))
+                    .collect()
+            };
+            on_batch(batch(0));
+            if let Some(gate) = self.gate.lock().unwrap().as_ref() {
+                let _ = gate.recv_timeout(Duration::from_secs(5));
+            }
+            on_batch(batch(300));
+            return Ok(600);
+        }
         let entries = match dir.to_string_lossy().as_ref() {
             r"D:\x" => vec![
                 f("a.txt"),
@@ -179,6 +197,27 @@ fn a_command_never_lists_on_its_own_thread() {
         !r.disk.on_forbidden_thread.load(Ordering::SeqCst),
         "listed on the command's thread"
     );
+}
+
+#[test]
+fn sorting_while_reading_does_not_read_the_disk_again() {
+    let r = rig(None);
+    r.ready();
+    let (open, gate) = mpsc::channel();
+    *r.disk.gate.lock().unwrap() = Some(gate);
+    let tab = r.hub.snapshot().panes[0].tab.id;
+    r.hub.intent(move |core| core.navigate(tab, r"D:\grand"));
+    r.until(|s| s.panes[0].tab.received == 300);
+    r.hub.intent(|core| core.act(Action::SortSize, 10));
+    open.send(()).unwrap();
+    let s = r.until(|s| {
+        s.panes[0].tab.path == r"D:\grand" && s.panes[0].tab.listing == ListingState::Ready
+    });
+    let v = &s.panes[0].tab;
+    assert_eq!(v.received, 600, "the count went on");
+    assert_eq!(r.disk.grand.load(Ordering::SeqCst), 1, "read once");
+    let first = &r.hub.rows(v.id, v.generation, 1, 1).unwrap().rows[0];
+    assert_eq!(first.0, "f599", "biggest first");
 }
 
 #[test]
