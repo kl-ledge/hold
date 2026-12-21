@@ -10,12 +10,15 @@
 //! [`Core::on_command_folder`], [`Core::on_folder_missing`] and [`Core::on_launch_failed`].
 
 mod command;
+mod favorites;
 mod intents;
 mod pane;
 mod tab;
 
 #[cfg(test)]
 mod command_tests;
+#[cfg(test)]
+mod favorite_tests;
 #[cfg(test)]
 mod list_tests;
 #[cfg(test)]
@@ -334,6 +337,8 @@ pub struct Core {
     pub(crate) function_bar: bool,
     /// The commands run, the most recent first.
     pub(crate) command_history: Vec<String>,
+    /// The settings' `favorites`, as written (see [`crate::favorites`]).
+    pub(crate) favorites: serde_json::Value,
     /// The last tab id and the last generation given out.
     next_tab: u64,
     next_generation: u64,
@@ -363,6 +368,7 @@ impl Core {
                 .take(crate::settings::COMMAND_HISTORY)
                 .cloned()
                 .collect(),
+            favorites: settings.favorites.clone(),
             next_tab: 0,
             next_generation: 0,
         };
@@ -432,6 +438,7 @@ impl Core {
             letters: self.letters,
             function_bar: self.function_bar,
             command_history: self.command_history.clone(),
+            favorites: self.favorites.clone(),
             ..Settings::default()
         }
     }

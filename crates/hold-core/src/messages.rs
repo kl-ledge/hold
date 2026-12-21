@@ -111,6 +111,12 @@ pub fn launch_failed(program: &str, message: &str) -> Alert {
     )
 }
 
+/// A group's tip in the favourites menu: `Projets : 3 favoris` (`1 favori`).
+pub fn favorites_tip(group: &str, count: usize) -> String {
+    let word = if count == 1 { "favori" } else { "favoris" };
+    format!("{group} : {count} {word}")
+}
+
 /// A count as the summary writes it: digits grouped by three with a no-break space
 /// (`41 200`).
 pub fn count_fr(n: u64) -> String {

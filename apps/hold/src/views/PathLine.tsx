@@ -73,14 +73,16 @@ function PathField({ tab }: { tab: TabView }) {
 }
 
 /**
- * The pane's path line, 38 px, left to right: Précédent, Suivant, Parent, the path in Geist
+ * The pane's path line, 38 px, left to right: Précédent, Suivant, Parent, the favourites' star
+ * (full when the folder is a favourite; it opens the favourites menu), the path in Geist
  * Mono with each segment a link to its folder (the last one in full ink) and `*.*` (a field
  * instead with Ctrl L), the free space, and the view switch (Détails, Icônes). The first
  * segment, the drive (`D:`, `\\nas\partage`), is a chip with a chevron that opens the drives
  * popup.
  * @param props - `tab` (the active tab's view), `act` (runs an action on the active pane),
  * `drivesOpen` (the drives popup is open), `onDrives` (opens or closes it), `chipRef` (the
- * drive's chip, which the popup hangs under).
+ * drive's chip, which the popup hangs under), `favoritesOpen` (the favourites menu is open),
+ * `onFavorites` (opens or closes it), `starRef` (the star, which the menu hangs under).
  * @returns The path line.
  */
 export function PathLine({
@@ -89,12 +91,18 @@ export function PathLine({
   drivesOpen = false,
   onDrives = () => {},
   chipRef,
+  favoritesOpen = false,
+  onFavorites = () => {},
+  starRef,
 }: {
   tab: TabView;
   act: (action: Action) => void;
   drivesOpen?: boolean;
   onDrives?: () => void;
   chipRef?: Ref<HTMLButtonElement>;
+  favoritesOpen?: boolean;
+  onFavorites?: () => void;
+  starRef?: Ref<HTMLButtonElement>;
 }) {
   const last = tab.crumbs.length - 1;
   return (
@@ -104,6 +112,20 @@ export function PathLine({
         <NavButton label="Suivant" icon="forward" enabled={tab.canForward} onClick={() => act("forward")} />
         <NavButton label="Dossier parent" icon="parent" enabled={tab.canParent} onClick={() => act("parent")} />
       </div>
+      <button
+        ref={starRef}
+        type="button"
+        className={`hold-nav hold-star${tab.favorite ? " is-favorite" : ""}${favoritesOpen ? " is-open" : ""}`}
+        aria-label="Favoris"
+        title="Favoris"
+        aria-haspopup="menu"
+        aria-expanded={favoritesOpen}
+        onClick={onFavorites}
+      >
+        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24">
+          <path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z" />
+        </svg>
+      </button>
       {tab.editing ? (
         <PathField key={tab.id} tab={tab} />
       ) : (

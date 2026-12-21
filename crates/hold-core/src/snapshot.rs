@@ -8,6 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::drive::DriveKind;
+use crate::favorites::{self, Favorite};
 use crate::format::{free_fr, free_of_fr};
 use crate::keymap::{self, Action, KeyBinding};
 use crate::listing::TabId;
@@ -45,6 +46,30 @@ pub struct Snapshot {
     /// The function key bar's seven buttons, left to right: Voir, Modifier, Copier,
     /// Déplacer, Nouveau dossier, Supprimer, Quitter.
     pub function_keys: Vec<FunctionKey>,
+    /// The favourites menu (Ctrl D, the star), first level first.
+    pub favorites: Vec<FavoriteView>,
+}
+
+/// A row of the favourites menu: a favourite, a group, or both.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FavoriteView {
+    /// Its name.
+    pub name: String,
+    /// The underlined letter that picks it, as an index among the name's characters (not
+    /// UTF-16 units); `None` when every letter of the name is taken.
+    pub accel: Option<u32>,
+    /// The folder it opens, as Hold reads it (`%NAME%` expanded); as written when it is not
+    /// a path. `None` for a group alone.
+    pub path: Option<String>,
+    /// The drive letter shown at its right (`D:`); `None` for a group alone and a share.
+    pub drive: Option<String>,
+    /// Its tip: the path, or `Projets : 3 favoris` for a group alone.
+    pub tip: String,
+    /// The panes shown whose folder it is: they show a check.
+    pub panes: Vec<usize>,
+    /// Its submenu; `None` without one.
+    pub items: Option<Vec<FavoriteView>>,
 }
 
 /// The function key bar's actions, left to right (the spec's « Libellés »).
@@ -167,6 +192,9 @@ pub struct TabView {
     /// The line under the list, with the marks before it when there are some; empty when
     /// the listing failed.
     pub summary: String,
+    /// The folder is a favourite: the path line's star is full, and the menu offers
+    /// « Retirer des favoris ».
+    pub favorite: bool,
     /// The alert line above the list, until the next action.
     pub alert: Option<Alert>,
 }
@@ -206,6 +234,7 @@ impl Core {
     pub fn snapshot(&self) -> Snapshot {
         let (ap, at) = self.active();
         let current = path::drive_label(self.tab(ap, at).path());
+        let tree = favorites::read(&self.favorites).0;
         Snapshot {
             panes: self.panes[..self.shown()]
                 .iter()
@@ -220,7 +249,7 @@ impl Core {
                         })
                         .collect(),
                     active_tab: pane.active,
-                    tab: self.tab_view(&pane.tabs[pane.active]),
+                    tab: self.tab_view(&pane.tabs[pane.active], &tree),
                 })
                 .collect(),
             active_pane: self.active_pane,
@@ -259,10 +288,57 @@ impl Core {
                     enabled: action == Action::Quit,
                 })
                 .collect(),
+            favorites: self.favorite_views(&tree, &favorites::RESERVED),
         }
     }
 
-    fn tab_view(&self, tab: &Tab) -> TabView {
+    /// One level of the favourites menu; `reserved`, the letters its own rows keep.
+    fn favorite_views(&self, level: &[Favorite], reserved: &[char]) -> Vec<FavoriteView> {
+        let accels = favorites::accelerators(level.iter().map(|f| f.name.as_str()), reserved);
+        level
+            .iter()
+            .zip(accels)
+            .map(|(f, accel)| {
+                let dir = f.path.as_deref().and_then(|p| self.favorite_path(p));
+                let path = dir
+                    .as_ref()
+                    .map(|d| d.to_string_lossy().into_owned())
+                    .or_else(|| f.path.clone());
+                let drive = dir
+                    .as_deref()
+                    .map(path::drive_label)
+                    .filter(|d| d.len() == 2 && d.ends_with(':'));
+                let tip = match (&path, &f.items) {
+                    (Some(p), _) => p.clone(),
+                    (None, items) => {
+                        messages::favorites_tip(&f.name, items.as_ref().map_or(0, Vec::len))
+                    }
+                };
+                FavoriteView {
+                    name: f.name.clone(),
+                    accel: accel.map(|i| i as u32),
+                    path,
+                    drive,
+                    tip,
+                    panes: dir.as_deref().map_or_else(Vec::new, |d| {
+                        (0..self.shown())
+                            .filter(|&p| {
+                                let pane = &self.panes[p];
+                                path::same(pane.tabs[pane.active].path(), d)
+                            })
+                            .collect()
+                    }),
+                    items: f
+                        .items
+                        .as_ref()
+                        .map(|items| self.favorite_views(items, &[])),
+                }
+            })
+            .collect()
+    }
+
+    /// A pane's active tab; `tree`, the favourites, for its star.
+    fn tab_view(&self, tab: &Tab, tree: &[Favorite]) -> TabView {
         let dir = tab.path();
         let drive = path::drive_label(dir);
         let up = tab.up();
@@ -326,6 +402,7 @@ impl Core {
                 messages::reading(list.entries.len() as u64)
             },
             alert: tab.alert.clone(),
+            favorite: favorites::contains(tree, dir, &|p| self.favorite_path(p)),
         }
     }
 }

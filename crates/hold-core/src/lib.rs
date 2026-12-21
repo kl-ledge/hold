@@ -10,6 +10,7 @@
 pub mod command;
 pub mod drive;
 pub mod entry;
+pub mod favorites;
 pub mod format;
 pub mod history;
 pub mod icons;

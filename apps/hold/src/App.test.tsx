@@ -243,3 +243,35 @@ test("the function key bar: Quitter quits; functionBar: false hides it", async (
     answers.get_snapshot = fixture;
   }
 });
+
+test("Ctrl D opens the favourites on the active pane and closes them; the star on its own pane", async () => {
+  const two = split() as typeof fixture & { activePane: number };
+  answers.get_snapshot = { ...two, activePane: 1 };
+  try {
+    const { getByRole, getAllByRole, queryByRole } = render(<App />);
+    await waitFor(() => expect(getByRole("region", { name: "Volet droit" })).toBeTruthy());
+    invoke.mockClear();
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "d", code: "KeyD", ctrlKey: true, cancelable: true }));
+    });
+    const menu = getByRole("menu", { name: "Favoris, Volet droit" });
+    expect(document.activeElement?.textContent).toContain("Retirer des favoris");
+    act(() => {
+      menu.dispatchEvent(new KeyboardEvent("keydown", { key: "d", code: "KeyD", ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(queryByRole("menu")).toBeNull();
+    expect(invoke).not.toHaveBeenCalledWith("act", expect.anything());
+    const stars = getAllByRole("button", { name: "Favoris" });
+    act(() => {
+      stars[0]!.click();
+    });
+    expect(getByRole("menu", { name: "Favoris, Volet gauche" })).toBeTruthy();
+    expect(getAllByRole("menu")).toHaveLength(1);
+    act(() => {
+      stars[0]!.click();
+    });
+    expect(queryByRole("menu")).toBeNull();
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
