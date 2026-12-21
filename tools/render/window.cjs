@@ -62,6 +62,16 @@ async function render(browser, base, shot) {
   // the summary's « Lecture… » comes after 100 ms; the rows after their page
   await page.waitForTimeout(300);
   await page.mouse.move(1279, 799);
+  // Taille and Modifié stay under their headers, with or without a scroll bar
+  const drift = await page.evaluate(() => {
+    const size = document.querySelector(".hold-row-size");
+    const date = document.querySelector(".hold-row-date");
+    if (!size || !date) return null;
+    const head = (name) => [...document.querySelectorAll(".hold-column")].find((c) => c.textContent.startsWith(name)).getBoundingClientRect();
+    return { size: head("Taille").right - size.getBoundingClientRect().right, date: head("Modifié").left - date.getBoundingClientRect().left };
+  });
+  if (drift && (Math.abs(drift.size) > 0.5 || Math.abs(drift.date) > 0.5))
+    throw new Error(`${shot.name}: columns drift from their headers by ${JSON.stringify(drift)} px`);
   const file = path.join(outDir, `app-${shot.name}-${theme}.png`);
   await page.screenshot({ path: file });
   await context.close();

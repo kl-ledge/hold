@@ -455,9 +455,10 @@ input:focus-visible {
   gap: 8px;
 }
 
+/* The rows' right edge: the list's 4 px and the row's 8 px, plus the scroll bar's 12 px gutter. */
 .hold-columns {
   flex: none;
-  padding: 6px 12px;
+  padding: 6px 24px 6px 12px;
   font-size: var(--text-sm);
   color: var(--at-ink2);
   border-bottom: 1px solid var(--at-line);
@@ -480,6 +481,8 @@ input:focus-visible {
   flex: 1;
   min-height: 0;
   overflow: hidden auto;
+  /* the scroll bar's 12 px are kept even without one: the rows never move under their headers */
+  scrollbar-gutter: stable;
 }
 
 .hold-list {
