@@ -74,8 +74,9 @@ function PathField({ tab }: { tab: TabView }) {
 }
 
 /**
- * The pane's path line, 38 px, left to right: Précédent, Suivant, Parent, the drive's chip,
- * the path in Geist Mono with each segment a link to its folder (the last one in full ink) and
+ * The pane's path line, 38 px, left to right: Précédent, Suivant, Parent, the path in Geist
+ * Mono with each segment a link to its folder (the drive first, as a chip; the last one in full
+ * ink) and
  * `*.*` (a field instead with Ctrl L), the free space, and the view switch (Détails, Icônes).
  * @param props - `tab` (the active tab's view), `act` (runs an action on the active pane).
  * @returns The path line.
@@ -89,7 +90,6 @@ export function PathLine({ tab, act }: { tab: TabView; act: (action: Action) => 
         <NavButton label="Suivant (Alt →)" icon="forward" enabled={tab.canForward} onClick={() => act("forward")} />
         <NavButton label="Dossier parent (Retour arrière)" icon="parent" enabled={tab.canParent} onClick={() => act("parent")} />
       </div>
-      <span className="hold-chip">{tab.drive}</span>
       {tab.editing ? (
         <PathField key={tab.id} tab={tab} />
       ) : (
@@ -105,7 +105,7 @@ export function PathLine({ tab, act }: { tab: TabView; act: (action: Action) => 
             <span key={c.path} className="hold-crumb-wrap">
               <button
                 type="button"
-                className={`hold-crumb${n === last ? " is-last" : ""}`}
+                className={`hold-crumb${n === 0 ? " is-root" : ""}${n === last ? " is-last" : ""}`}
                 title={`Aller à ${c.path} · Ctrl L pour taper un chemin`}
                 onClick={() => send("navigate", intents.navigate(tab.id, c.path))}
               >

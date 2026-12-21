@@ -390,16 +390,6 @@ input:focus-visible {
   opacity: 0.45;
 }
 
-.hold-chip {
-  flex: none;
-  padding: 0 6px;
-  border-radius: 4px;
-  background: var(--at-raise);
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-/* Its empty area right of the segments opens the Ctrl L field: the text cursor says so. */
 .hold-crumbs {
   flex: 1;
   min-width: 0;
@@ -424,6 +414,16 @@ input:focus-visible {
 }
 
 .hold-crumb.is-last {
+  color: var(--at-ink);
+  font-weight: 500;
+}
+
+/* The drive, the path's first segment: a chip, in full ink. */
+.hold-crumb.is-root {
+  margin-right: 2px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--at-raise);
   color: var(--at-ink);
   font-weight: 500;
 }
