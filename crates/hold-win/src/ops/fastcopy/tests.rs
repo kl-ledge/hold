@@ -996,3 +996,56 @@ fn replaced_file_goes_to_bin() {
         std::panic::resume_unwind(e);
     }
 }
+
+/// A junction in `at` pointing at `to` (no rights needed); false when `mklink` did not run.
+fn junction(at: &Path, to: &Path) -> bool {
+    std::process::Command::new("cmd")
+        .args(["/c", "mklink", "/J"])
+        .arg(at)
+        .arg(to)
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
+/// A folder holding a link goes to the shell's engine whole; merged into a folder of its name
+/// that was there, the results name only what the copy made: never the folder that was there
+/// (the undo would send it, with everything it held before, to the bin).
+#[test]
+fn a_shell_merge_records_only_what_it_made() {
+    if guard::not_run_without_shell("fastcopy::tests::a_shell_merge_records_only_what_it_made") {
+        return;
+    }
+    let b = Scratch::new("shellmerge");
+    let (src, dst) = (b.0.join("source"), b.0.join("cible"));
+    std::fs::create_dir_all(src.join("sous")).unwrap();
+    std::fs::write(src.join("neuf.txt"), b"neuf").unwrap();
+    std::fs::write(src.join("sous/aussi.txt"), b"aussi").unwrap();
+    std::fs::create_dir_all(b.0.join("ailleurs")).unwrap();
+    if !junction(&src.join("lien"), &b.0.join("ailleurs")) {
+        eprintln!("NOT RUN: mklink /J did not run here");
+        return;
+    }
+    std::fs::create_dir_all(dst.join("source/sous")).unwrap();
+    std::fs::write(dst.join("source/ancien.txt"), b"ancien").unwrap();
+    std::fs::write(dst.join("source/sous/vieux.txt"), b"vieux").unwrap();
+    let t = Arc::new(never_asking());
+    let ok = transfer(Transfer::Copy, std::slice::from_ref(&src), &dst, t.clone());
+    let results = lock(&t.results).clone();
+    eprintln!("shell merge results: {results:#?} ({ok:?})");
+    assert!(ok.is_ok_and(|ok| ok));
+    assert_eq!(std::fs::read(dst.join("source/neuf.txt")).unwrap(), b"neuf");
+    let there_before = [dst.join("source"), dst.join("source").join("sous")];
+    for (_, to) in &results {
+        assert!(
+            !there_before.iter().any(|p| key(p) == key(to)),
+            "{} was there before the copy: {results:?}",
+            to.display()
+        );
+    }
+    assert!(
+        results
+            .iter()
+            .any(|(_, to)| key(to) == key(&dst.join("source").join("neuf.txt"))),
+        "what the copy made is recorded: {results:?}"
+    );
+}
