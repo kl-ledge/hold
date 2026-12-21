@@ -1,0 +1,63 @@
+# Hold, plan par lots
+
+Date : 2026-12-21 · Spec : [`docs/specs/2026-12-21-hold-design.md`](../specs/2026-12-21-hold-design.md)
+
+Chaque lot se termine par une version installable, essayée sur la machine du propriétaire, avec ses notes de recette dans `docs/recette/`. Un lot ne commence que quand le précédent est accepté. Chaque lot aura son plan détaillé dans ce dossier, écrit au moment de le commencer.
+
+## Lot 0, conception (fait)
+
+- Maquette : fenêtre en un et deux volets, aperçu et copies, paramètres des raccourcis ; prototype cliquable avec une fausse arborescence.
+- Spec, liste des fonctionnalités, liste des raccourcis, ADR 0001 à 0004.
+- Copie figée de rustyfiles dans `vendor/rustyfiles/`.
+
+## Lot 1, une fenêtre qui liste
+
+- Squelette Tauri 2 + React, jetons de Ledge, Geist, thèmes clair et sombre, Mica.
+- `hold-engine` : listage hors du fil de la fenêtre, par morceaux, repris de `rf-win/src/listing.rs` et `rf-core` (entrées, tri, formats).
+- Un volet : onglets, ligne du chemin, colonnes Nom, Ext., Taille, Modifié, tri, curseur, résumé.
+- Navigation : Entrée, Retour arrière, historique, Ctrl \, Début, Fin, pages, fil d'Ariane, Ctrl L.
+- Barre latérale : lecteurs avec leur espace libre (favoris au lot 2).
+- Banc : dossier de 100 000 fichiers ; décision sur l'ADR 0001 si la cible n'est pas tenue.
+
+Accepté quand : on parcourt tout son disque au clavier, et le banc tient la cible.
+
+## Lot 2, le travail à deux volets
+
+- Deux volets, Tab, Ctrl U, Ctrl →, Ctrl F11.
+- Marquage : Espace, Inser, Maj flèches, Ctrl A, *, Alt +, masques ; taille des dossiers à la demande.
+- Ligne de commande et barre des touches de fonction.
+- Favoris en arborescence (barre latérale et Ctrl D), historique (Alt ↓), saut rapide.
+
+## Lot 3, les opérations
+
+- Copier, déplacer, dupliquer, renommer, nouveau dossier, nouveau fichier : moteur de `rf-win` (`fastcopy.rs`, `fileops.rs`).
+- File d'attente, fenêtre de copie et indicateur de la barre de titre.
+- Conflits de noms, corbeille (`fastrecycle.rs`), annuler et rétablir (`rf-core/src/history.rs`, `transfer.rs`).
+- Presse-papiers avec les autres programmes ; élévation pour une opération (`rf-elevate`).
+
+## Lot 4, aperçu et archives
+
+- Ctrl Q à la place de l'autre volet, F3 visionneuse, F4 éditeur.
+- Texte et code, images, PDF.
+- Archives comme des dossiers (`rf-archive`), Alt F5, Alt F9, Alt Maj F9.
+
+## Lot 5, recherche
+
+- Index des noms (`rf-win/src/nameindex.rs`, `mft.rs`, `usn.rs`), champ de la barre d'outils, Ctrl F.
+- Recherche avancée Alt F7, résultats dans un volet.
+
+## Lot 6, paramètres
+
+- Fenêtre Paramètres et ses rubriques.
+- Raccourcis clavier modifiables, schémas Hold et Explorateur, import et export.
+- Import de `wincmd.ini` : raccourcis, favoris et sous-menus, onglets, colonnes, couleurs.
+
+## Lot 7, avec Berth
+
+- Genre `hold` dans le réglage `fileManager` de Berth (dans le dépôt de Berth), ouverture et « afficher dans le dossier » par `hold.exe`.
+- Thème et accent de Berth.
+- Installateur NSIS par utilisateur, mises à jour signées, comme Berth (ADR 0014 de Berth).
+
+## Lot 8, plus tard
+
+Renommage multiple, comparer et synchroniser les volets, menu contextuel complet de l'Explorateur, glisser-déposer, vidéo et son dans l'aperçu, conversion, utilisation du disque, FTP et SFTP, onglets détachés et sessions, gestionnaire par défaut de Windows, boîtes Ouvrir et Enregistrer.

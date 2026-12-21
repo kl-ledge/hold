@@ -1,0 +1,19 @@
+Hold
+Copyright 2026 kl-ledge
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes software from rustyfiles
+(https://github.com/gelenmedya/rustyfiles), copied at commit
+00303a5d993a9e5fdd12c38e1c9b4f15ec70c2a9 into vendor/rustyfiles/,
+licensed under the MIT License:
+
+  Copyright (c) 2026 Özer Güzel (gelenmedya)
+
+  The full license text is in vendor/rustyfiles/LICENSE. Any file of Hold
+  that is derived from that code keeps this copyright notice and the MIT
+  permission notice, as the MIT License requires.
+
+Hold's keyboard scheme and two-pane workflow follow Total Commander, by
+Christian Ghisler (https://www.ghisler.com). No Total Commander code is used.
+Total Commander is a trademark of Christian Ghisler.

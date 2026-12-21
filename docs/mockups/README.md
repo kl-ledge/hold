@@ -1,0 +1,47 @@
+# Maquettes
+
+La maquette de Hold a été faite sur une toile de design Claude, « Berth Fichiers, maquette ». Ce dossier en garde une copie, pour qu'elle vive avec le code.
+
+![Les écrans de la toile](apercu-toile.png)
+
+*Les quatre écrans de la toile, dans une version de la journée du 2026-12-21. Les fichiers `.dc.html` ci-dessous sont plus récents que cette image.*
+
+## Les écrans
+
+| Fichier | Écran | Interactif |
+|---|---|---|
+| [`canvas/Main.dc.html`](canvas/Main.dc.html) | Fichiers : un volet, « Deux volets » pour partager, indicateur de copie dans la barre de titre, favoris en arborescence | oui : volets, curseur, deux volets, favoris |
+| [`canvas/Apercu.dc.html`](canvas/Apercu.dc.html) | Aperçu (Ctrl Q) d'une image lue dans une archive, et la fenêtre des copies en arrière-plan | non |
+| [`canvas/Raccourcis.dc.html`](canvas/Raccourcis.dc.html) | Paramètres › Raccourcis clavier : 106 actions, schémas, import depuis Total Commander | oui : catégories, saisie d'une combinaison, import |
+| [`canvas/Prototype.dc.html`](canvas/Prototype.dc.html) | Le prototype : une fausse arborescence de quatre lecteurs, le clavier de Total Commander, les copies qui avancent | oui, entièrement |
+| [`canvas/canvas.json`](canvas/canvas.json) | La disposition de la toile | |
+
+Ces fichiers sont au format des toiles Claude (`.dc.html` : du HTML avec des gabarits `{{…}}` et une classe de logique). Ils ne s'ouvrent pas tels quels dans un navigateur : ils servent de référence pour les couleurs, les tailles, les textes et les comportements. Le prototype se teste sur la toile.
+
+## Ce que le prototype fait
+
+- Navigation au clavier de Total Commander : flèches, Entrée, Retour arrière, Alt ← →, Ctrl \, Tab, Ctrl →, Ctrl U.
+- Un volet, deux avec Ctrl F11 ; onglets (Alt T, Alt W, Alt 1 à 9 : le navigateur garde Ctrl T et Ctrl W).
+- Marquage : Espace, Inser, Maj flèches, Ctrl A, *, Alt + ; taille d'un dossier avec Espace.
+- F5, F6, Maj F5, Maj F6, F7, Maj F4, F8, Maj Suppr, Ctrl Z, Ctrl C X V, Ctrl Maj C.
+- Copies en file d'attente avec indicateur, pause et annulation.
+- Archive ouverte comme un dossier, Alt F5, Alt F9 ; Ctrl Q, F3.
+- Recherche dans tous les lecteurs (Ctrl F), ligne de commande (`cd`, `mkdir`, lettre de lecteur), saut rapide (Alt lettre), aide (F1).
+
+## Les jetons
+
+Les couleurs sont celles de la palette « Établi » de Ledge, thème sombre, telles que Berth les déclare dans `apps/berth/src/styles/tokens.css` :
+
+| Jeton | Valeur | Usage dans Hold |
+|---|---|---|
+| `--at-bench` | `#12100c` | fond derrière les volets |
+| `--at-side` | `#1e1b17` | barre de titre, barre latérale, barre des onglets |
+| `--at-pane` | `#221f1b` | volets, fenêtre |
+| `--at-card` | `#2c2924` | boutons, survol, cartes |
+| `--at-raise` | `#35312d` | bouton enfoncé, puces de touches |
+| `--at-well` | `#191612` | champs, ligne de commande, aperçu |
+| `--at-ink` / `--at-ink2` | `#f3eee6` / `#a09a93` | texte, texte secondaire |
+| `--at-line` / `--at-line2` | `#f3eee617` / `#f3eee62b` | traits, contours |
+| `--at-coral` | `#f27a63` | volet actif, curseur, fichiers marqués, progression |
+
+Police : Geist, et Geist Mono pour les chemins, la ligne de commande et les touches.

@@ -1,0 +1,52 @@
+# Hold
+
+Hold is a file manager for Windows 11, made for [Berth](https://github.com/kl-ledge/berth). In a ship, the hold is where the cargo is stowed; in Berth, it is where your files are. It takes what makes [rustyfiles](https://github.com/gelenmedya/rustyfiles) fast (listing, copies and previews that never wait on the window) and what makes [Total Commander](https://www.ghisler.com) quick to drive (two panes, function keys, marking, a command line), in Berth's look.
+
+**Status: design.** The repository holds the specification, the mockups, the feature list, the shortcut list, the decisions taken so far, the plan in lots, and a copy of the rustyfiles code Hold starts from. There is no Hold code yet: lot 1 of the [plan](docs/plans/2026-12-21-hold-roadmap.md) starts it.
+
+The UI is in French; code and code docs are in English, as in Berth.
+
+## What it will be
+
+- One folder on screen, two with one key (Ctrl F11) or the « Deux volets » button; tabs in each pane.
+- Total Commander's keyboard: F3 to F8, Space and Insert to mark, Tab to switch panes, Ctrl Q for the quick view, letters into the command line. Every shortcut can be changed, and Total Commander's own settings (`wincmd.ini`) can be imported.
+- rustyfiles' engine: folders listed off the window's thread, its copy engine, archives (ZIP, 7z, RAR, tar, ISO) opened like folders, previews, a name index of the drives for instant search.
+- Copies in the background: a window first, folded into a small indicator in the title bar, never a bar that shifts the panes.
+- Berth's design system (Ledge, palette « Établi »), and Berth's « Fichiers » dock slot opening Hold.
+
+The full list, with where each feature comes from: [docs/features.md](docs/features.md).
+
+## Documents
+
+| | |
+|---|---|
+| Design spec | [`docs/specs/2026-12-21-hold-design.md`](docs/specs/2026-12-21-hold-design.md) |
+| Features | [`docs/features.md`](docs/features.md) |
+| Keyboard shortcuts | [`docs/shortcuts.md`](docs/shortcuts.md) |
+| Plan, in lots | [`docs/plans/2026-12-21-hold-roadmap.md`](docs/plans/2026-12-21-hold-roadmap.md) |
+| Decisions (ADRs) | [`docs/adr/`](docs/adr/) |
+| Mockups and the clickable prototype | [`docs/mockups/`](docs/mockups/) |
+| The rustyfiles code, and where it comes from | [`vendor/rustyfiles/PROVENANCE.md`](vendor/rustyfiles/PROVENANCE.md) |
+
+## Repository layout
+
+```
+docs/specs/          the design spec (French)
+docs/plans/          the plan, one lot after another (French)
+docs/adr/            decisions already taken
+docs/mockups/        the design canvas: four screens, one of them a working prototype
+docs/features.md     every feature, with its source and its lot
+docs/shortcuts.md    the 106 actions and their default keys
+vendor/rustyfiles/   rustyfiles' engine crates at commit 00303a5, unchanged, MIT
+tools/               sync-rustyfiles.sh: refresh the copy from upstream
+```
+
+## License
+
+Hold is licensed under the [Apache License 2.0](LICENSE).
+
+The code under [`vendor/rustyfiles/`](vendor/rustyfiles/) is © 2026 Özer Güzel (gelenmedya) and stays under its own [MIT license](vendor/rustyfiles/LICENSE). Code taken from it into Hold keeps that notice; see [NOTICE](NOTICE).
+
+## Legal
+
+Hold isn't endorsed by or affiliated with rustyfiles or its author, nor with Christian Ghisler or Total Commander. Total Commander is a trademark of Christian Ghisler. Windows is a trademark of Microsoft Corporation.

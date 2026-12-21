@@ -1,0 +1,698 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Berth Fichiers, prototype</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#12100c}
+button,a.btn{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:default;text-decoration:none}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #f27a63;outline-offset:1px}
+.proto:focus{outline:none}
+.row:hover{background:#2c2924}
+.hov:hover{background:#2c2924}
+input::placeholder{color:#8f887f}
+</style>
+</helmet>
+<div class="proto" tabIndex="0" ref="{{rootRef}}" onKeyDown="{{onKey}}" style="position: relative; height: 100vh; min-height: 720px; display: flex; flex-direction: column; background: #221f1b; color: #f3eee6; font-family: 'Geist', system-ui, sans-serif; font-size: 13px; line-height: 20px; overflow: hidden">
+
+<!-- Title bar -->
+<div style="display: flex; align-items: center; gap: 12px; height: 40px; flex: none; padding-left: 14px; background: #1e1b17; border-bottom: 1px solid #f3eee617">
+<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#f27a63" stroke-width="2" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+<span style="font-weight: 600">Fichiers</span>
+<span style="color: #a09a93; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{titlePath}}</span>
+<div style="flex: 1"></div>
+<sc-if value="{{chipShow}}" hint-placeholder-val="{{false}}">
+<button onClick="{{toggleTransfers}}" aria-label="{{chipLabel}}" style="display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 10px; border-radius: 8px; background: #2c2924; font-size: 12px; white-space: nowrap">
+<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#f27a63" stroke-width="2" stroke-linecap="round"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>
+<span style="font-variant-numeric: tabular-nums">{{chipPct}}</span>
+<span style="display: block; width: 64px; height: 4px; border-radius: 2px; background: #191612"><span style="display: block; height: 4px; border-radius: 2px; background: #f27a63; width: {{chipPct}}"></span></span>
+<span style="color: #a09a93; font-variant-numeric: tabular-nums">{{chipEta}}</span>
+<sc-if value="{{chipMoreShow}}" hint-placeholder-val="{{false}}"><span style="padding: 0 6px; border-radius: 4px; background: #35312d; color: #c9c2b9">{{chipMore}}</span></sc-if>
+</button>
+</sc-if>
+<button onClick="{{openHelp}}" aria-label="Aide et raccourcis (F1)" title="Aide et raccourcis (F1)" style="width: 32px; height: 28px; display: grid; place-items: center; border-radius: 8px; color: #a09a93; font-weight: 600">?</button>
+<a class="btn" href="Raccourcis.dc.html" ref="{{settingsRef}}" aria-label="Paramètres (Ctrl ,)" title="Paramètres (Ctrl ,)" style="width: 32px; height: 28px; display: grid; place-items: center; border-radius: 8px; color: #a09a93"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></a>
+<div style="display: flex">
+<button aria-label="Réduire" style="width: 46px; height: 40px; display: grid; place-items: center; color: #a09a93"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="M0 5h10" stroke="currentColor"/></svg></button>
+<button aria-label="Agrandir" style="width: 46px; height: 40px; display: grid; place-items: center; color: #a09a93"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="currentColor"/></svg></button>
+<button aria-label="Fermer" style="width: 46px; height: 40px; display: grid; place-items: center; color: #a09a93"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor"/></svg></button>
+</div>
+</div>
+
+<!-- Toolbar -->
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: none; padding: 8px 12px; border-bottom: 1px solid #f3eee617">
+<button onClick="{{goBack}}" aria-label="Précédent (Alt ←)" title="Précédent (Alt ←)" style="width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; background: #2c2924; color: {{backColor}}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 18l-6-6 6-6"/></svg></button>
+<button onClick="{{goFwd}}" aria-label="Suivant (Alt →)" title="Suivant (Alt →)" style="width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; color: {{fwdColor}}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg></button>
+<button onClick="{{goUp}}" aria-label="Dossier parent (Retour arrière)" title="Dossier parent (Retour arrière)" style="width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; color: #a09a93"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+<sc-if value="{{addrEdit}}" hint-placeholder-val="{{false}}">
+<input ref="{{addrRef}}" aria-label="Adresse" value="{{addrValue}}" onChange="{{onAddrInput}}" style="flex: 1 1 360px; min-width: 0; box-sizing: border-box; height: 32px; padding: 0 10px; border-radius: 8px; background: #191612; border: 1px solid #f27a63; color: #f3eee6; font: inherit; font-family: 'Geist Mono', monospace; font-size: 12px; outline: none">
+</sc-if>
+<sc-if value="{{addrView}}" hint-placeholder-val="{{true}}">
+<div onClick="{{editAddr}}" title="Ctrl L pour taper un chemin" style="flex: 1 1 360px; min-width: 0; display: flex; align-items: center; gap: 2px; height: 32px; padding: 0 6px; border-radius: 8px; background: #191612; border: 1px solid #f3eee62b; overflow: hidden">
+<sc-for list="{{crumbs}}" as="c" hint-placeholder-count="3">
+<sc-if value="{{c.sep}}" hint-placeholder-val="{{false}}"><span style="color: #8f887f">›</span></sc-if>
+<button onClick="{{c.go}}" class="hov" style="height: 24px; padding: 0 6px; border-radius: 6px; white-space: nowrap; color: {{c.color}}; font-weight: {{c.weight}}">{{c.name}}</button>
+</sc-for>
+</div>
+</sc-if>
+<div style="position: relative; flex: 0 1 300px; min-width: 200px">
+<label style="display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 8px; background: #191612; border: 1px solid {{searchBorder}}; color: #a09a93">
+<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+<input ref="{{searchRef}}" aria-label="Rechercher dans tous les lecteurs" placeholder="Rechercher partout (index)" value="{{searchValue}}" onChange="{{onSearchInput}}" onFocus="{{onSearchFocus}}" style="flex: 1; min-width: 0; border: 0; background: none; color: #f3eee6; font: inherit; outline: none">
+<span style="font-size: 11px; padding: 0 6px; border-radius: 4px; background: #35312d; color: #c9c2b9">Ctrl F</span>
+</label>
+<sc-if value="{{searchOpen}}" hint-placeholder-val="{{false}}">
+<div role="listbox" aria-label="Résultats" style="position: absolute; left: 0; right: 0; top: 38px; z-index: 5; max-height: 360px; overflow: auto; padding: 6px; border-radius: 12px; background: #2c2924; box-shadow: 0 0 0 1px #f3eee62b, 0 20px 40px -12px rgba(0,0,0,.7)">
+<div style="padding: 2px 8px 6px; font-size: 12px; color: #a09a93">{{searchCount}}</div>
+<sc-for list="{{results}}" as="s" hint-placeholder-count="4">
+<div role="option" aria-selected="{{s.sel}}" onMouseDown="{{s.go}}" style="display: flex; flex-direction: column; padding: 4px 8px; border-radius: 8px; background: {{s.bg}}">
+<span style="font-weight: 500">{{s.name}}</span>
+<span style="font-size: 12px; color: #a09a93; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{s.where}}</span>
+</div>
+</sc-for>
+</div>
+</sc-if>
+</div>
+<button onClick="{{toggleQuick}}" aria-pressed="{{quickPressed}}" title="Aperçu rapide (Ctrl Q)" style="display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border-radius: 8px; background: {{quickBg}}; color: {{quickColor}}; box-shadow: {{quickLine}}; white-space: nowrap"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>Aperçu</button>
+<button onClick="{{toggleSplit}}" aria-pressed="{{splitPressed}}" title="Deux volets (Ctrl F11)" style="display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border-radius: 8px; background: {{splitBg}}; color: {{splitColor}}; box-shadow: {{splitLine}}; white-space: nowrap"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg>Deux volets</button>
+</div>
+
+<!-- Body -->
+<div style="flex: 1; min-height: 0; display: flex">
+
+<!-- Sidebar -->
+<nav aria-label="Emplacements" style="flex: none; width: 210px; box-sizing: border-box; padding: 12px 8px; background: #1e1b17; border-right: 1px solid #f3eee617; display: flex; flex-direction: column; gap: 2px; overflow: auto">
+<div style="padding: 4px 10px; font-size: 11px; font-weight: 600; color: #a09a93; letter-spacing: .04em">FAVORIS</div>
+<sc-for list="{{favs}}" as="f" hint-placeholder-count="4">
+<button onClick="{{f.go}}" class="hov" style="display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; border-radius: 8px; text-align: left; background: {{f.bg}}"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#a09a93" stroke-width="2" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>{{f.name}}</button>
+</sc-for>
+<div style="padding: 14px 10px 4px; font-size: 11px; font-weight: 600; color: #a09a93; letter-spacing: .04em">LECTEURS</div>
+<sc-for list="{{drives}}" as="d" hint-placeholder-count="4">
+<button onClick="{{d.go}}" class="hov" style="display: flex; flex-direction: column; gap: 4px; padding: 6px 10px; border-radius: 8px; text-align: left; background: {{d.bg}}">
+<span style="display: flex; justify-content: space-between; gap: 6px; width: 100%"><span>{{d.name}}</span><span style="color: #a09a93; font-size: 12px; white-space: nowrap">{{d.free}}</span></span>
+<span style="display: block; width: 100%; height: 4px; border-radius: 2px; background: #35312d"><span style="display: block; height: 4px; border-radius: 2px; background: #a09a93; width: {{d.used}}"></span></span>
+</button>
+</sc-for>
+<div style="flex: 1"></div>
+<div style="margin: 8px 4px 0; padding: 10px; border-radius: 10px; background: #2c2924; font-size: 12px; line-height: 18px; color: #a09a93">
+<div style="color: #f3eee6; font-weight: 500">Prototype</div>
+Rien n'est écrit sur ton disque : les fichiers sont fictifs. F1 liste les raccourcis.
+</div>
+</nav>
+
+<!-- Panes -->
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; background: #12100c">
+<div style="flex: 1; min-height: 0; display: flex; gap: 6px; padding: 6px">
+<sc-for list="{{panes}}" as="p" hint-placeholder-count="1">
+<section aria-label="{{p.label}}" onMouseDown="{{p.activate}}" style="position: relative; flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; border-radius: 10px; overflow: hidden; background: #221f1b; box-shadow: {{p.ring}}">
+
+<sc-if value="{{p.isList}}" hint-placeholder-val="{{true}}">
+<div style="display: flex; align-items: flex-end; gap: 2px; padding: 6px 8px 0; background: #1e1b17; flex: none">
+<sc-for list="{{p.tabs}}" as="t" hint-placeholder-count="2">
+<button onClick="{{t.pick}}" onMouseUp="{{t.close}}" title="{{t.title}}" style="max-width: 180px; height: 30px; padding: 0 12px; border-radius: 8px 8px 0 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: {{t.bg}}; color: {{t.color}}; box-shadow: {{t.line}}">{{t.name}}</button>
+</sc-for>
+<button onClick="{{p.newTab}}" aria-label="Nouvel onglet (Alt T)" title="Nouvel onglet (Alt T)" style="width: 28px; height: 28px; display: grid; place-items: center; color: #a09a93">+</button>
+</div>
+<div style="display: flex; align-items: center; gap: 8px; height: 34px; flex: none; padding: 0 10px; border-bottom: 1px solid #f3eee617; font-family: 'Geist Mono', monospace; font-size: 12px">
+<span style="padding: 0 6px; border-radius: 4px; background: #35312d; font-weight: 500; white-space: nowrap">{{p.drive}}</span>
+<span style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{p.path}}</span>
+<span style="color: #a09a93; white-space: nowrap">{{p.freeLine}}</span>
+</div>
+<div style="display: grid; grid-template-columns: minmax(0, 1fr) 64px 92px 128px; gap: 8px; flex: none; padding: 4px 12px; font-size: 12px; color: #a09a93; border-bottom: 1px solid #f3eee617">
+<sc-for list="{{p.heads}}" as="h" hint-placeholder-count="4">
+<button onClick="{{h.sort}}" style="text-align: {{h.align}}; color: {{h.color}}; white-space: nowrap">{{h.label}}</button>
+</sc-for>
+</div>
+<div role="listbox" aria-label="Fichiers" aria-multiselectable="true" style="flex: 1; min-height: 0; padding: 4px; overflow: auto">
+<sc-for list="{{p.rows}}" as="r" hint-placeholder-count="12">
+<div role="option" aria-selected="{{r.sel}}" data-cur="{{r.cur}}" class="row" onClick="{{r.pick}}" onDoubleClick="{{r.open}}" style="display: grid; grid-template-columns: minmax(0, 1fr) 64px 92px 128px; gap: 8px; align-items: center; height: 28px; padding: 0 8px; border-radius: 6px; background: {{r.bg}}; box-shadow: {{r.ring}}; color: {{r.color}}; font-weight: {{r.weight}}">
+<span style="display: flex; align-items: center; gap: 8px; min-width: 0">
+<sc-if value="{{r.isDir}}" hint-placeholder-val="{{true}}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="#d9a35a" fill-opacity=".85"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></sc-if>
+<sc-if value="{{r.isArch}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#c9a0e8" stroke-width="1.8" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M12 3v2M12 7v2M12 11v2"/><rect x="10" y="14" width="4" height="4" rx="1"/></svg></sc-if>
+<sc-if value="{{r.isFile}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#a09a93" stroke-width="1.8" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/></svg></sc-if>
+<span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{r.name}}</span>
+</span>
+<span style="color: {{r.dim}}">{{r.ext}}</span>
+<span style="text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap">{{r.size}}</span>
+<span style="color: {{r.dim}}; font-variant-numeric: tabular-nums; white-space: nowrap">{{r.date}}</span>
+</div>
+</sc-for>
+<sc-if value="{{p.empty}}" hint-placeholder-val="{{false}}"><div style="padding: 24px; text-align: center; color: #a09a93">Dossier vide. F7 crée un dossier, Maj F4 un fichier texte.</div></sc-if>
+</div>
+<sc-if value="{{p.qsShow}}" hint-placeholder-val="{{false}}">
+<div style="position: absolute; left: 12px; bottom: 40px; display: flex; align-items: center; gap: 8px; padding: 4px 10px; border-radius: 8px; background: #35312d; box-shadow: 0 0 0 1px #f27a6399; font-size: 12px"><span style="color: #a09a93">Saut rapide</span><span style="font-family: 'Geist Mono', monospace">{{p.qsText}}</span></div>
+</sc-if>
+<div style="flex: none; padding: 6px 12px; border-top: 1px solid #f3eee617; font-size: 12px; color: #a09a93; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{p.summary}}</div>
+</sc-if>
+
+<sc-if value="{{p.isPreview}}" hint-placeholder-val="{{false}}">
+<div style="display: flex; align-items: center; gap: 8px; height: 36px; flex: none; padding: 0 12px; background: #1e1b17; border-bottom: 1px solid #f3eee617">
+<svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#f27a63" stroke-width="2"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+<span style="font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{p.pvTitle}}</span>
+<span style="flex: 1"></span><span style="font-size: 12px; color: #a09a93">Aperçu rapide · Ctrl Q</span>
+</div>
+<div style="flex: 1; min-height: 0; overflow: auto; background: #191612">
+<sc-if value="{{p.pvIsText}}" hint-placeholder-val="{{false}}"><pre style="margin: 0; padding: 14px 16px; font-family: 'Geist Mono', monospace; font-size: 12px; line-height: 19px; white-space: pre-wrap; color: #e6e0d7">{{p.pvText}}</pre></sc-if>
+<sc-if value="{{p.pvIsImage}}" hint-placeholder-val="{{false}}">
+<div style="display: grid; place-items: center; padding: 20px; height: 100%; box-sizing: border-box">
+<svg role="img" aria-label="{{p.pvTitle}}" viewBox="0 0 400 260" style="width: 100%; max-width: 560px; height: auto; border-radius: 4px">
+<rect width="400" height="260" fill="{{p.pvC1}}"/>
+<rect y="120" width="400" height="140" fill="{{p.pvC2}}"/>
+<circle cx="120" cy="118" r="26" fill="#ffe2b0" style="transform: translateX({{p.pvSunX}})"/>
+<path d="M0 130 L70 80 L130 112 L210 60 L280 110 L340 92 L400 128 L400 140 L0 140z" fill="{{p.pvC3}}"/>
+</svg>
+</div>
+</sc-if>
+<sc-if value="{{p.pvIsInfo}}" hint-placeholder-val="{{true}}"><div style="padding: 24px 16px; color: #a09a93">{{p.pvInfo}}</div></sc-if>
+</div>
+<dl style="margin: 0; flex: none; display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; padding: 10px 14px; border-top: 1px solid #f3eee617; font-size: 12px">
+<sc-for list="{{p.pvMeta}}" as="m" hint-placeholder-count="3"><dt style="color: #a09a93">{{m.k}}</dt><dd style="margin: 0">{{m.v}}</dd></sc-for>
+</dl>
+</sc-if>
+</section>
+</sc-for>
+</div>
+<!-- Command line -->
+<label style="display: flex; align-items: center; gap: 8px; flex: none; margin: 0 6px 6px; padding: 6px 12px; border-radius: 10px; background: #191612; box-shadow: 0 0 0 1px {{cmdRing}}; font-family: 'Geist Mono', monospace; font-size: 12px">
+<span style="color: #a09a93; white-space: nowrap">{{cmdPrompt}}</span>
+<input ref="{{cmdRef}}" aria-label="Ligne de commande" value="{{cmdValue}}" onChange="{{onCmdInput}}" placeholder="tape des lettres : elles arrivent ici (cd, mkdir, ou un nom de programme)" style="flex: 1; min-width: 0; border: 0; background: none; color: #f3eee6; font: inherit; outline: none">
+</label>
+</div>
+</div>
+
+<!-- Function keys -->
+<div style="display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; flex: none; padding: 6px; background: #1e1b17; border-top: 1px solid #f3eee617">
+<sc-for list="{{keys}}" as="k" hint-placeholder-count="7">
+<button onClick="{{k.run}}" class="hov" style="display: flex; align-items: center; justify-content: center; gap: 6px; height: 30px; border-radius: 8px; background: #2c2924; white-space: nowrap"><span style="font-size: 11px; font-weight: 600; color: #f27a63">{{k.key}}</span>{{k.label}}</button>
+</sc-for>
+</div>
+
+<!-- Transfers popover -->
+<sc-if value="{{transfersOpen}}" hint-placeholder-val="{{false}}">
+<section aria-label="Copies en cours" style="position: absolute; right: 16px; bottom: 56px; z-index: 6; width: 360px; box-sizing: border-box; padding: 12px; border-radius: 14px; background: #2c2924; box-shadow: 0 0 0 1px #f3eee62b, 0 20px 40px -12px rgba(0,0,0,.7); display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; align-items: center"><span style="flex: 1; font-weight: 600">Copies en arrière-plan</span><button onClick="{{toggleTransfers}}" aria-label="Réduire dans la barre de titre" title="Réduire dans la barre de titre" style="width: 28px; height: 28px; display: grid; place-items: center; border-radius: 6px; color: #a09a93"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="M0 5h10" stroke="currentColor" stroke-width="1.4"/></svg></button></div>
+<sc-for list="{{jobs}}" as="j" hint-placeholder-count="2">
+<div style="display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: 10px; background: #35312d">
+<div style="display: flex; gap: 8px"><span style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500">{{j.label}}</span><span style="color: #a09a93; font-size: 12px; white-space: nowrap">{{j.state}}</span></div>
+<span style="display: block; height: 6px; border-radius: 3px; background: #191612"><span style="display: block; height: 6px; border-radius: 3px; background: {{j.color}}; width: {{j.pct}}"></span></span>
+<div style="display: flex; align-items: center; gap: 8px"><span style="flex: 1; color: #a09a93; font-size: 12px; font-family: 'Geist Mono', monospace">{{j.detail}}</span><button onClick="{{j.pause}}" style="height: 26px; padding: 0 10px; border-radius: 7px; background: #2c2924; font-size: 12px">{{j.pauseLabel}}</button><button onClick="{{j.cancel}}" style="height: 26px; padding: 0 10px; border-radius: 7px; color: #a09a93; font-size: 12px">Annuler</button></div>
+</div>
+</sc-for>
+<sc-if value="{{jobsEmpty}}" hint-placeholder-val="{{false}}"><div style="color: #a09a93; font-size: 12px">Aucune copie en cours.</div></sc-if>
+</section>
+</sc-if>
+
+<!-- Dialog -->
+<sc-if value="{{modalShow}}" hint-placeholder-val="{{false}}">
+<div style="position: absolute; inset: 0; z-index: 8; display: grid; place-items: center; background: rgba(10,8,6,.55)">
+<div role="dialog" aria-modal="true" aria-label="{{modalTitle}}" style="width: 460px; box-sizing: border-box; padding: 18px; border-radius: 16px; background: #2c2924; box-shadow: 0 0 0 1px #f3eee62b, 0 20px 40px -12px rgba(0,0,0,.7); display: flex; flex-direction: column; gap: 12px">
+<div style="font-size: 16px; font-weight: 600">{{modalTitle}}</div>
+<div style="color: #c9c2b9; white-space: pre-line">{{modalText}}</div>
+<sc-if value="{{modalHasInput}}" hint-placeholder-val="{{true}}">
+<input ref="{{modalRef}}" aria-label="{{modalTitle}}" value="{{modalValue}}" onChange="{{onModalInput}}" style="height: 34px; box-sizing: border-box; padding: 0 10px; border-radius: 8px; background: #191612; border: 1px solid #f3eee62b; color: #f3eee6; font: inherit; font-family: 'Geist Mono', monospace; font-size: 12px">
+</sc-if>
+<div style="display: flex; justify-content: flex-end; gap: 8px">
+<button onClick="{{modalCancel}}" style="height: 32px; padding: 0 14px; border-radius: 8px; background: #35312d">Annuler <span style="color: #a09a93; font-size: 11px">Échap</span></button>
+<button onClick="{{modalOk}}" style="height: 32px; padding: 0 14px; border-radius: 8px; background: {{modalOkBg}}; color: #250e0a; font-weight: 600">{{modalOkLabel}} <span style="font-size: 11px; opacity: .7">Entrée</span></button>
+</div>
+</div>
+</div>
+</sc-if>
+
+<!-- Viewer F3 -->
+<sc-if value="{{viewerShow}}" hint-placeholder-val="{{false}}">
+<div onMouseDown="{{closeViewer}}" style="position: absolute; inset: 0; z-index: 7; display: grid; place-items: center; background: rgba(10,8,6,.62)">
+<section aria-label="{{viewerTitle}}" onMouseDown="{{stopIt}}" style="width: min(1000px, 90%); height: min(640px, 82%); display: flex; flex-direction: column; border-radius: 16px; background: #2c2924; box-shadow: 0 0 0 1px #f3eee62b, 0 20px 40px -12px rgba(0,0,0,.7); overflow: hidden">
+<div style="display: flex; align-items: center; gap: 10px; height: 44px; flex: none; padding: 0 16px; border-bottom: 1px solid #f3eee617"><span style="font-weight: 600">{{viewerTitle}}</span><span style="color: #a09a93">{{viewerWhere}}</span><span style="flex: 1"></span><span style="color: #a09a93; font-size: 12px">F3 ou Échap pour fermer · ↑ ↓ fichier voisin</span></div>
+<div style="flex: 1; min-height: 0; overflow: auto; background: #191612">
+<sc-if value="{{viewer.pvIsText}}" hint-placeholder-val="{{false}}"><pre style="margin: 0; padding: 16px 20px; font-family: 'Geist Mono', monospace; font-size: 13px; line-height: 21px; white-space: pre-wrap; color: #e6e0d7">{{viewer.pvText}}</pre></sc-if>
+<sc-if value="{{viewer.pvIsImage}}" hint-placeholder-val="{{false}}"><div style="display: grid; place-items: center; height: 100%; padding: 20px; box-sizing: border-box"><svg role="img" aria-label="{{viewerTitle}}" viewBox="0 0 400 260" style="width: 100%; max-width: 720px; height: auto"><rect width="400" height="260" fill="{{viewer.pvC1}}"/><rect y="120" width="400" height="140" fill="{{viewer.pvC2}}"/><circle cx="120" cy="118" r="26" fill="#ffe2b0" style="transform: translateX({{viewer.pvSunX}})"/><path d="M0 130 L70 80 L130 112 L210 60 L280 110 L340 92 L400 128 L400 140 L0 140z" fill="{{viewer.pvC3}}"/></svg></div></sc-if>
+<sc-if value="{{viewer.pvIsInfo}}" hint-placeholder-val="{{true}}"><div style="padding: 24px; color: #a09a93">{{viewer.pvInfo}}</div></sc-if>
+</div>
+</section>
+</div>
+</sc-if>
+
+<!-- Help F1 -->
+<sc-if value="{{helpShow}}" hint-placeholder-val="{{false}}">
+<div onMouseDown="{{closeHelp}}" style="position: absolute; inset: 0; z-index: 9; display: grid; place-items: center; background: rgba(10,8,6,.62)">
+<section aria-label="Raccourcis du prototype" onMouseDown="{{stopIt}}" style="width: min(980px, 92%); max-height: 86%; overflow: auto; box-sizing: border-box; padding: 20px; border-radius: 16px; background: #2c2924; box-shadow: 0 0 0 1px #f3eee62b, 0 20px 40px -12px rgba(0,0,0,.7)">
+<div style="display: flex; align-items: baseline; gap: 12px; margin-bottom: 4px"><span style="font-size: 16px; font-weight: 600">Raccourcis du prototype</span><span style="color: #a09a93; font-size: 12px">F1 ou Échap pour fermer</span></div>
+<p style="margin: 0 0 14px; color: #a09a93; font-size: 12px">Ce sont ceux de Total Commander. Dans un navigateur, Ctrl T, Ctrl W, Ctrl Tab et Alt F4 restent au navigateur : le prototype prend Alt T, Alt W et Alt 1 à 9 pour les onglets.</p>
+<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px">
+<sc-for list="{{helpGroups}}" as="g" hint-placeholder-count="4">
+<div>
+<div style="font-size: 11px; font-weight: 600; color: #a09a93; letter-spacing: .04em; margin-bottom: 4px">{{g.name}}</div>
+<sc-for list="{{g.items}}" as="i" hint-placeholder-count="5">
+<div style="display: flex; justify-content: space-between; gap: 12px; padding: 2px 0; font-size: 12px"><span>{{i.l}}</span><span style="font-family: 'Geist Mono', monospace; color: #f27a63; white-space: nowrap">{{i.k}}</span></div>
+</sc-for>
+</div>
+</sc-for>
+</div>
+</section>
+</div>
+</sc-if>
+
+<!-- Toast -->
+<sc-if value="{{toastShow}}" hint-placeholder-val="{{false}}">
+<div role="status" style="position: absolute; left: 50%; bottom: 96px; transform: translateX(-50%); z-index: 10; max-width: 80%; padding: 8px 14px; border-radius: 10px; background: #35312d; box-shadow: 0 0 0 1px #f3eee62b, 0 12px 30px -10px rgba(0,0,0,.7); font-size: 13px">{{toastText}}</div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"lettres":{"editor":"enum","options":["ligne de commande","saut rapide"],"default":"ligne de commande","section":"Clavier"},"vitesse":{"editor":"enum","options":["réaliste","lente pour observer"],"default":"réaliste","section":"Copies"},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    const d = (name, date, kids, extra) => Object.assign({ name, dir: true, date, kids: kids || [] }, extra || {});
+    const f = (name, size, date, text) => ({ name, dir: false, size, date, text });
+    const T = '20/12/2026 15:33';
+    const readme = '# Berth\n\nBerth est un shell de bureau personnel pour Windows 11,\nfait avec Tauri 2, Rust et React.\n\n- une barre en haut, un dock en bas\n- des widgets sur le bureau\n- un gestionnaire de fichiers maison (ce prototype)\n\n## Construire\n\n    tools/win/berth-win cargo test --workspace\n    tools/win/berth-win tauri build --debug\n';
+    const changelog = '# Changelog\n\n## 0.20.0\n\n### Features\n- dock : les fenêtres qui demandent l\'attention clignotent\n- widget Ledge\n\n### Fixes\n- la barre se replace après un changement d\'écran\n';
+    const cargo = '[workspace]\nresolver = "2"\nmembers = ["crates/berth-core", "crates/berth-shell", "apps/berth/src-tauri"]\n\n[workspace.package]\nversion = "0.20.0"\nedition = "2021"\n';
+    const agents = '# Berth\n\nOne Rust process owns the state. Views render a typed\nsnapshot and send intents back.\n\nCode is English. Strings a person sees are French.\n';
+    const rs = (n) => '//! ' + n + '\n\npub fn run() {\n    // ...\n}\n';
+    this.fs = d('', '', [
+      d('C:', '', [
+        d('Program Files', '02/11/2026 09:12', [d('Berth', '18/12/2026 20:47', [f('berth.exe', 18874368, '18/12/2026 20:47'), f('berth-guard.exe', 1310720, '18/12/2026 20:47')]), d('totalcmd', '04/06/2026 10:00', [f('TOTALCMD64.EXE', 9437184, '04/06/2026 10:00'), f('wincmd.ini', 14336, '20/12/2026 08:02', '[Configuration]\nShowHiddenSystem=0\nQuickSearchAutoFilter=1\n')])]),
+        d('Utilisateurs', '02/11/2026 09:12', [d('moi', '20/12/2026 08:00', [
+          d('Bureau', '20/12/2026 18:40', [f('à trier.txt', 812, '19/12/2026 22:01', '- relire la spec du gestionnaire de fichiers\n- tester F5 sur le NAS\n- acheter des piles\n'), f('capture 2026-12-20.png', 412640, '20/12/2026 18:40')]),
+          d('Documents', '18/12/2026 11:30', [d('Factures', '15/12/2026 09:00', [f('facture-électricité-11.pdf', 204800, '02/12/2026 08:15'), f('facture-internet-12.pdf', 98304, '05/12/2026 07:40')]), f('budget 2027.xlsx', 48128, '18/12/2026 11:30'), f('notes réunion.txt', 1536, '17/12/2026 16:02', 'Réunion du 17/12\n\n- valider la maquette Fichiers\n- deux volets par défaut ? à tester\n- raccourcis : partir de Total Commander\n')]),
+          d('Téléchargements', '21/12/2026 07:58', [f('rustyfiles-win-Setup.exe', 31457280, '21/12/2026 07:58'), f('photos-noel.zip', 157286400, '20/12/2026 21:30'), f('Geist.zip', 2097152, '14/12/2026 10:12'), f('manuel.pdf', 3145728, '10/12/2026 13:05')]),
+          d('Images', '20/12/2026 10:15', [f('fond-ecran.jpg', 3355443, '01/12/2026 12:00'), f('avatar.png', 65536, '11/11/2026 19:20')])
+        ])])
+      ]),
+      d('D:', '', [
+        d('Projets', '20/12/2026 15:33', [
+          d('berth', T, [
+            d('.github', T, [d('workflows', T, [f('ci.yml', 3072, T, 'name: ci\non: [pull_request, push]\njobs:\n  linux:\n    runs-on: ubuntu-latest\n')])]),
+            d('apps', T, [d('berth', T, [d('src', T, [f('main.tsx', 2048, T, 'import { createRoot } from "react-dom/client";\n')]), d('src-tauri', T, [f('main.rs', 4096, T, rs('the app'))])])]),
+            d('crates', T, [d('berth-core', T, [f('lib.rs', 6144, T, rs('berth-core')), f('files.rs', 14336, T, rs('the file manager'))]), d('berth-shell', T, [f('lib.rs', 8192, T, rs('berth-shell'))])]),
+            d('docs', '19/12/2026 22:10', [d('adr', '19/12/2026 22:10', []), d('mockups', '19/12/2026 22:10', []), d('superpowers', '19/12/2026 22:10', [])]),
+            d('packages', '18/12/2026 09:41', [d('widgets', '18/12/2026 09:41', [])]),
+            d('tools', '17/12/2026 18:02', [f('check.sh', 2560, '17/12/2026 18:02', '#!/bin/sh\nset -e\ncargo fmt --all -- --check\n')]),
+            f('AGENTS.md', 24576, T, agents), f('Cargo.lock', 125952, T, '# This file is automatically @generated by Cargo.\nversion = 4\n'), f('Cargo.toml', 260, '14/12/2026 11:20', cargo),
+            f('CHANGELOG.md', 11162, T, changelog), f('README.md', 10137, '18/12/2026 20:47', readme), f('package.json', 818, T, '{\n  "name": "berth",\n  "private": true\n}\n'), f('pnpm-lock.yaml', 151841, T, 'lockfileVersion: \'9.0\'\n')
+          ]),
+          d('ledge', '19/12/2026 17:05', [f('README.md', 4096, '19/12/2026 17:05', '# Ledge\n\nLe design system dont Berth tire sa palette « Établi ».\n')])
+        ]),
+        d('Musique', '01/12/2026 20:00', [d('Albums', '01/12/2026 20:00', []), f('playlist-route.m3u', 2048, '30/11/2026 18:00', '#EXTM3U\n01 - Ouverture.flac\n02 - Nuit.flac\n')])
+      ]),
+      d('E:', '', [
+        d('Archives', '20/12/2026 10:15', [
+          d('sauvegarde-2026-12.zip', '20/12/2026 10:15', [d('photos', '20/12/2026 10:15', [
+            d('2026-11 Lisbonne', '30/11/2026 19:02', [f('IMG_3901.jpg', 4718592, '28/11/2026 16:20'), f('IMG_3902.jpg', 5033164, '28/11/2026 16:22')]),
+            d('2026-12 Noël', '20/12/2026 10:15', []),
+            f('IMG_4102.jpg', 5033164, '02/12/2026 13:41'), f('IMG_4103.jpg', 5347737, '02/12/2026 13:42'), f('IMG_4107.heic', 2411724, '02/12/2026 13:58'),
+            f('VID_0098.mp4', 195035136, '03/12/2026 17:20'), f('carte-voeux.pdf', 1258291, '15/12/2026 08:30'), f('liste-cadeaux.txt', 2048, '16/12/2026 21:12', 'Cadeaux 2026\n\n- Maman : un livre de recettes\n- Léo : un casque\n- Moi : un deuxième écran (pour les deux volets)\n'), f('panorama.png', 23697817, '04/12/2026 12:05')
+          ])], { archive: true, size: 432013312 })
+        ]),
+        d('Sauvegarde', '19/12/2026 23:00', [d('2026-11', '30/11/2026 23:00', [])])
+      ]),
+      d('\\\\NAS\\partage', '', [d('Films', '12/12/2026 21:00', [f('vacances-2026.mkv', 4294967296, '12/12/2026 21:00')]), d('Partage famille', '18/12/2026 09:30', [f('recettes.txt', 3072, '18/12/2026 09:30', 'Tarte aux pommes\n\n6 pommes, 1 pâte brisée, 50 g de sucre.\n')])])
+    ]);
+    const tab = (path) => ({ path, back: [], fwd: [], cur: null, marks: [], sort: 'name', desc: false });
+    this.s = {
+      panes: [ { tabs: [tab(['D:', 'Projets', 'berth']), tab(['C:', 'Utilisateurs', 'moi', 'Téléchargements']), tab(['C:', 'Utilisateurs', 'moi', 'Documents'])], ti: 0 },
+               { tabs: [tab(['E:', 'Sauvegarde']), tab(['E:', 'Archives', 'sauvegarde-2026-12.zip', 'photos'])], ti: 0 } ],
+      active: 0, split: false, quick: false, modal: null, viewer: null, help: false, toast: '',
+      search: '', searchOpen: false, searchSel: 0, addr: null, cmd: '', qs: null,
+      jobs: [], showJobs: false, clip: null, sizes: {}, trash: []
+    };
+    this.tab = tab;
+    this.rootRef = (el) => { this.root = el; };
+    this.settingsRef = (el) => { this.settingsEl = el; };
+    this.searchRef = (el) => { this.searchEl = el; };
+    this.cmdRef = (el) => { this.cmdEl = el; };
+    this.addrRef = (el) => { if (el && this.wantAddrFocus) { this.wantAddrFocus = false; el.focus(); el.select(); } };
+    this.modalRef = (el) => { if (el && this.wantModalFocus) { this.wantModalFocus = false; el.focus(); const v = el.value; const dot = v.lastIndexOf('.'); el.setSelectionRange(0, this.s.modal && this.s.modal.kind === 'rename' && dot > 0 ? dot : v.length); } };
+    this.onKey = (e) => this.key(e);
+  }
+  componentDidMount() { if (this.root) this.root.focus({ preventScroll: true }); }
+  componentDidUpdate() {
+    if (!this.root) return;
+    this.root.querySelectorAll('[data-cur="true"]').forEach((el) => el.scrollIntoView({ block: 'nearest' }));
+  }
+  componentWillUnmount() { clearInterval(this.timer); clearTimeout(this.toastT); }
+  up() { this.forceUpdate(); }
+  focusRoot() { if (this.root) this.root.focus({ preventScroll: true }); }
+  toast(t) { this.s.toast = t; clearTimeout(this.toastT); this.toastT = setTimeout(() => { this.s.toast = ''; this.up(); }, 2800); }
+
+  // ---------- file system ----------
+  at(path) { let n = this.fs; for (const p of path) { n = (n.kids || []).find((k) => k.name === p); if (!n) return null; } return n; }
+  pstr(path) { if (!path.length) return ''; const s = path.join('\\'); return path.length === 1 && path[0].endsWith(':') ? s + '\\' : s; }
+  inArchive(path) { let n = this.fs; for (const p of path) { n = n.kids.find((k) => k.name === p); if (!n) return false; if (n.archive) return true; } return false; }
+  split(name, dir) { const i = name.lastIndexOf('.'); return !dir && i > 0 ? [name.slice(0, i), name.slice(i + 1)] : [name, '']; }
+  tsize(n) { return n.dir ? (n.kids || []).reduce((a, k) => a + this.tsize(k), 0) : n.size; }
+  fmt(b) { if (b < 1024) return b + ' o'; const u = ['Ko', 'Mo', 'Go', 'To']; let i = -1; do { b /= 1024; i++; } while (b >= 1024 && i < 3); return b.toFixed(1).replace('.', ',') + ' ' + u[i]; }
+  dkey(s) { if (!s) return ''; const m = s.match(/(\d+)\/(\d+)\/(\d+) (\d+):(\d+)/); return m ? m[3] + m[2] + m[1] + m[4] + m[5] : ''; }
+  now() { const d = new Date(); const z = (x) => String(x).padStart(2, '0'); return z(d.getDate()) + '/' + z(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + z(d.getHours()) + ':' + z(d.getMinutes()); }
+  freeName(kids, name) { if (!kids.find((k) => k.name === name)) return name; const [b, e] = this.split(name, false); let i = 2; let n; do { n = b + ' (' + i + ')' + (e ? '.' + e : ''); i++; } while (kids.find((k) => k.name === n)); return n; }
+
+  // ---------- panes ----------
+  P(i) { return this.s.panes[i === undefined ? this.s.active : i]; }
+  T(i) { const p = this.P(i); return p.tabs[p.ti]; }
+  rows(t) {
+    const n = this.at(t.path);
+    if (!n) return [];
+    const kids = (n.kids || []).slice();
+    const key = (k) => { const [b, e] = this.split(k.name, k.dir && !k.archive); if (t.sort === 'ext') return e.toLowerCase() + ' ' + b.toLowerCase(); if (t.sort === 'size') return String(k.dir && !k.archive ? (this.s.sizes[this.pstr(t.path.concat(k.name))] || 0) : this.tsize(k)).padStart(14, '0'); if (t.sort === 'date') return this.dkey(k.date); return k.name.toLowerCase(); };
+    kids.sort((a, b) => { const da = a.dir && !a.archive ? 0 : 1; const db = b.dir && !b.archive ? 0 : 1; if (da !== db) return da - db; const r = key(a).localeCompare(key(b), 'fr', { numeric: true }); return t.desc ? -r : r; });
+    const out = t.path.length > 1 ? [{ up: true, name: '..' }] : [];
+    return out.concat(kids.map((k) => ({ node: k, name: k.name })));
+  }
+  curIdx(t, rows) { const i = rows.findIndex((r) => r.name === t.cur); return i < 0 ? 0 : i; }
+  curRow(i) { const t = this.T(i); const r = this.rows(t); return r[this.curIdx(t, r)]; }
+  setCur(t, rows, i) { i = Math.max(0, Math.min(rows.length - 1, i)); t.cur = rows[i] ? rows[i].name : null; }
+  move(delta, mark) {
+    const t = this.T(); const r = this.rows(t); const i = this.curIdx(t, r);
+    if (mark && r[i] && !r[i].up) this.toggleMark(t, r[i].name, true);
+    this.setCur(t, r, i + delta);
+  }
+  toggleMark(t, name, force) { const has = t.marks.includes(name); if (has && force !== true) t.marks = t.marks.filter((m) => m !== name); else if (!has) t.marks.push(name); }
+  go(path, i, cursorName) {
+    const t = this.T(i); if (!this.at(path)) { this.toast('Chemin introuvable : ' + this.pstr(path)); return; }
+    const was = t.path; t.back.push(was); t.fwd = []; t.path = path.slice(); t.marks = [];
+    t.cur = cursorName || null; this.s.qs = null;
+  }
+  open(i) {
+    const t = this.T(i); const r = this.curRow(i); if (!r) return;
+    if (r.up) { this.parent(i); return; }
+    if (r.node.dir) { this.go(t.path.concat(r.name), i); return; }
+    const ext = this.split(r.name, false)[1].toLowerCase();
+    if (ext === 'zip') { this.toast(r.name + ' : Ctrl PgSuiv ou Alt F9 pour l\u2019ouvrir comme un dossier (dans ce prototype, seul sauvegarde-2026-12.zip est lisible).'); return; }
+    this.toast('Ouverture de ' + r.name + ' avec l\u2019application par défaut');
+  }
+  parent(i) { const t = this.T(i); if (t.path.length <= 1) return; const child = t.path[t.path.length - 1]; this.go(t.path.slice(0, -1), i, child); }
+  hist(dir) { const t = this.T(); const from = dir < 0 ? t.back : t.fwd; const to = dir < 0 ? t.fwd : t.back; if (!from.length) return; to.push(t.path); const p = from.pop(); t.path = p; t.cur = null; t.marks = []; }
+  newTab(i) { const p = this.P(i); const t = this.T(i); p.tabs.push(this.tab(t.path.slice())); p.ti = p.tabs.length - 1; }
+  closeTab(i, ti) { const p = this.P(i); if (p.tabs.length <= 1) { this.toast('Dernier onglet : il reste ouvert'); return; } p.tabs.splice(ti, 1); p.ti = Math.min(p.ti, p.tabs.length - 1); }
+  selection(i) { const t = this.T(i); if (t.marks.length) return t.marks.slice(); const r = this.curRow(i); return r && !r.up ? [r.name] : []; }
+  other() { return this.s.active === 0 ? 1 : 0; }
+
+  // ---------- operations ----------
+  ask(m) { this.s.modal = m; this.wantModalFocus = true; this.s.help = false; this.s.viewer = null; }
+  startCopy(kind) {
+    const names = this.selection(); if (!names.length) { this.toast('Rien à ' + (kind === 'move' ? 'déplacer' : 'copier') + ' : place le curseur sur un fichier'); return; }
+    const dest = this.s.split ? this.pstr(this.T(this.other()).path) : this.pstr(this.T(this.other()).path);
+    const what = names.length === 1 ? '« ' + names[0] + ' »' : names.length + ' éléments';
+    this.ask({ kind, names, from: this.T().path.slice(), title: kind === 'move' ? 'Déplacer (F6)' : 'Copier (F5)', text: (kind === 'move' ? 'Déplacer ' : 'Copier ') + what + ' vers :', value: dest, ok: kind === 'move' ? 'Déplacer' : 'Copier' });
+  }
+  parsePath(s, base) {
+    s = s.trim().replace(/[\\/]+$/, ''); if (!s) return null;
+    if (s.startsWith('\\\\')) { const parts = s.slice(2).split('\\'); return ['\\\\' + parts[0] + '\\' + parts[1]].concat(parts.slice(2)).filter(Boolean); }
+    if (/^[a-zA-Z]:/.test(s)) { const parts = s.split(/[\\/]/).filter(Boolean); parts[0] = parts[0].toUpperCase(); return parts; }
+    const out = base.slice(); for (const p of s.split(/[\\/]/)) { if (!p || p === '.') continue; if (p === '..') { if (out.length > 1) out.pop(); } else out.push(p); } return out;
+  }
+  queue(job) {
+    const bytes = job.names.reduce((a, n) => { const k = this.at(job.from).kids.find((x) => x.name === n); return a + (k ? this.tsize(k) : 0); }, 0);
+    const slow = (this.props.vitesse ?? 'réaliste') !== 'réaliste';
+    job.bytes = bytes; job.done = 0; job.paused = false; job.id = Math.random().toString(36).slice(2);
+    job.speed = slow ? Math.max(bytes / 14, 1) : Math.max(bytes / 3.5, Math.min(bytes, 184 * 1048576));
+    if (!this.s.jobs.length) this.s.showJobs = true; this.s.jobs.push(job);
+    if (!this.timer) this.timer = setInterval(() => this.tick(), 100);
+  }
+  tick() {
+    const j = this.s.jobs[0]; if (!j) { clearInterval(this.timer); this.timer = null; this.s.showJobs = false; this.up(); return; }
+    if (!j.paused) { j.done = Math.min(j.bytes, j.done + j.speed / 10); if (j.done >= j.bytes || j.bytes === 0) { this.apply(j); this.s.jobs.shift(); } }
+    this.up();
+  }
+  apply(j) {
+    const src = this.at(j.from); const dst = this.at(j.to); if (!src || !dst) return;
+    const copied = [];
+    for (const n of j.names) {
+      const k = src.kids.find((x) => x.name === n); if (!k) continue;
+      const c = j.kind === 'extract' ? null : JSON.parse(JSON.stringify(k));
+      if (j.kind === 'extract') { for (const kid of k.kids) { const cc = JSON.parse(JSON.stringify(kid)); cc.name = this.freeName(dst.kids, cc.name); dst.kids.push(cc); copied.push(cc.name); } continue; }
+      if (j.kind === 'zip') continue;
+      c.name = this.freeName(dst.kids, c.name); delete c.archive; if (k.archive) c.archive = true; dst.kids.push(c); copied.push(c.name);
+      if (j.kind === 'move') src.kids = src.kids.filter((x) => x !== k);
+    }
+    if (j.kind === 'zip') { const kids = j.names.map((n) => JSON.parse(JSON.stringify(src.kids.find((x) => x.name === n)))).filter(Boolean); const name = this.freeName(dst.kids, j.zipName); dst.kids.push({ name, dir: true, archive: true, date: this.now(), size: Math.round(j.bytes * 0.62), kids }); copied.push(name); }
+    for (const p of this.s.panes) for (const t of p.tabs) if (this.at(t.path) === null) { t.path = t.path.slice(0, 1); t.cur = null; }
+    this.toast((j.kind === 'move' ? 'Déplacé : ' : j.kind === 'extract' ? 'Extrait : ' : j.kind === 'zip' ? 'Archive créée : ' : 'Copié : ') + (copied.length === 1 ? copied[0] : copied.length + ' éléments') + ' → ' + this.pstr(j.to));
+  }
+  confirm() {
+    const m = this.s.modal; if (!m) return;
+    const v = (m.value || '').trim();
+    const here = this.T().path; const node = this.at(here);
+    if (m.kind === 'copy' || m.kind === 'move') {
+      const to = this.parsePath(v, here); const dn = to && this.at(to);
+      if (!dn || !dn.dir) { this.toast('Destination introuvable : ' + v); return; }
+      if (this.inArchive(to)) { this.toast('Cette archive est en lecture seule dans le prototype'); return; }
+      if (m.kind === 'move' && this.inArchive(m.from)) { this.toast('On ne déplace pas hors d\u2019une archive : copie avec F5'); return; }
+      if (this.pstr(to) === this.pstr(m.from)) { this.toast('La destination est le dossier lui-même : Maj F5 duplique sur place'); return; }
+      this.queue({ kind: m.kind, names: m.names, from: m.from, to, label: (m.names.length === 1 ? m.names[0] : m.names.length + ' éléments') + ' → ' + this.pstr(to) });
+      this.T().marks = [];
+    } else if (m.kind === 'mkdir' || m.kind === 'mkfile') {
+      if (!v) return; if (/[\\/:*?"<>|]/.test(v)) { this.toast('Un nom ne peut pas contenir \\ / : * ? " < > |'); return; }
+      if (this.inArchive(here)) { this.toast('Cette archive est en lecture seule dans le prototype'); this.s.modal = null; return; }
+      if (node.kids.find((k) => k.name.toLowerCase() === v.toLowerCase())) { this.toast('« ' + v + ' » existe déjà ici'); return; }
+      node.kids.push(m.kind === 'mkdir' ? { name: v, dir: true, date: this.now(), kids: [] } : { name: v, dir: false, size: 0, date: this.now(), text: '' });
+      this.T().cur = v;
+    } else if (m.kind === 'rename') {
+      if (!v || v === m.names[0]) { this.s.modal = null; this.focusRoot(); this.up(); return; }
+      if (node.kids.find((k) => k.name.toLowerCase() === v.toLowerCase() && k.name !== m.names[0])) { this.toast('« ' + v + ' » existe déjà ici'); return; }
+      const k = node.kids.find((x) => x.name === m.names[0]); if (k) k.name = v; this.T().cur = v;
+    } else if (m.kind === 'delete') {
+      const gone = node.kids.filter((k) => m.names.includes(k.name));
+      node.kids = node.kids.filter((k) => !m.names.includes(k.name));
+      if (!m.perm) this.s.trash.push({ path: here.slice(), nodes: gone });
+      this.T().marks = [];
+      this.toast((m.perm ? 'Supprimé définitivement : ' : 'Envoyé à la corbeille : ') + (gone.length === 1 ? gone[0].name : gone.length + ' éléments') + (m.perm ? '' : ' · Ctrl Z pour annuler'));
+    } else if (m.kind === 'zip') {
+      if (!v) return; const name = /\.zip$/i.test(v) ? v : v + '.zip';
+      this.queue({ kind: 'zip', names: m.names, from: here.slice(), to: here.slice(), zipName: name, label: 'Compresser → ' + name });
+    }
+    this.s.modal = null; this.focusRoot();
+  }
+
+  // ---------- command line ----------
+  runCmd() {
+    const c = this.s.cmd.trim(); this.s.cmd = ''; if (!c) { this.open(); return; }
+    const t = this.T(); const m = c.match(/^(\S+)\s*(.*)$/); const verb = m[1].toLowerCase(); const arg = m[2];
+    if (verb === 'cd') { if (!arg) { this.toast(this.pstr(t.path)); return; } const p = this.parsePath(arg, t.path); if (p && this.at(p) && this.at(p).dir) this.go(p); else this.toast('Dossier introuvable : ' + arg); }
+    else if (verb === 'mkdir' || verb === 'md') { if (!arg) return; const n = this.at(t.path); if (!n.kids.find((k) => k.name === arg)) n.kids.push({ name: arg, dir: true, date: this.now(), kids: [] }); t.cur = arg; this.toast('Dossier créé : ' + arg); }
+    else if (/^[a-z]:$/i.test(c)) { this.go([c.toUpperCase()]); }
+    else this.toast('Lancé : « ' + c + ' » dans ' + this.pstr(t.path));
+    this.focusRoot();
+  }
+
+  // ---------- search ----------
+  index() { if (this.idx && this.idxV === this.fsV) return this.idx; const out = []; const walk = (n, p) => { for (const k of n.kids || []) { const pp = p.concat(k.name); out.push({ node: k, path: pp }); if (k.dir) walk(k, pp); } }; walk(this.fs, []); this.idx = out; this.idxV = this.fsV; return out; }
+  results() { const q = this.s.search.trim().toLowerCase(); if (!q) return []; this.fsV = Math.random(); return this.index().filter((e) => e.node.name.toLowerCase().includes(q)).slice(0, 40); }
+  jump(e) { this.s.searchOpen = false; this.s.search = ''; const parent = e.path.slice(0, -1); this.go(parent, undefined, e.node.name); this.focusRoot(); }
+
+  // ---------- keyboard ----------
+  key(e) {
+    const k = e.key; const ctrl = e.ctrlKey || e.metaKey; const alt = e.altKey; const shift = e.shiftKey;
+    const tag = e.target && e.target.tagName; const inInput = tag === 'INPUT';
+    const stop = () => { e.preventDefault(); e.stopPropagation(); };
+    const s = this.s;
+    if (s.help) { if (k === 'Escape' || k === 'F1') { stop(); s.help = false; this.up(); } return; }
+    if (s.modal) { if (k === 'Enter') { stop(); this.confirm(); this.up(); } else if (k === 'Escape') { stop(); s.modal = null; this.focusRoot(); this.up(); } return; }
+    if (s.viewer) { if (k === 'Escape' || k === 'F3') { stop(); s.viewer = null; } else if (k === 'ArrowDown' || k === 'ArrowUp') { stop(); this.move(k === 'ArrowDown' ? 1 : -1); s.viewer = this.curRow(); } this.up(); return; }
+    if (inInput && e.target === this.searchEl) {
+      const res = this.results();
+      if (k === 'Escape') { stop(); s.searchOpen = false; s.search = ''; this.focusRoot(); }
+      else if (k === 'ArrowDown') { stop(); s.searchSel = Math.min(res.length - 1, s.searchSel + 1); }
+      else if (k === 'ArrowUp') { stop(); s.searchSel = Math.max(0, s.searchSel - 1); }
+      else if (k === 'Enter') { stop(); if (res[s.searchSel]) this.jump(res[s.searchSel]); }
+      this.up(); return;
+    }
+    if (inInput && s.addr !== null) {
+      if (k === 'Escape') { stop(); s.addr = null; this.focusRoot(); }
+      else if (k === 'Enter') { stop(); const p = this.parsePath(s.addr, this.T().path); if (p && this.at(p) && this.at(p).dir) this.go(p); else this.toast('Dossier introuvable : ' + s.addr); s.addr = null; this.focusRoot(); }
+      this.up(); return;
+    }
+    if (inInput && e.target === this.cmdEl) {
+      if (k === 'Escape') { stop(); s.cmd = ''; this.focusRoot(); this.up(); return; }
+      if (k === 'Enter') { stop(); this.runCmd(); this.up(); return; }
+      if (k === 'ArrowUp' || k === 'ArrowDown' || k === 'Tab' || /^F\d+$/.test(k) || ctrl || alt) { this.focusRoot(); }
+      else return;
+    }
+    // quick search
+    if (s.qs !== null) {
+      if (k === 'Escape' || k === 'Enter') { stop(); s.qs = null; if (k === 'Enter') this.open(); this.up(); return; }
+      if (k === 'Backspace') { stop(); s.qs = s.qs.slice(0, -1); this.up(); return; }
+      if (k.length === 1 && !ctrl) { stop(); s.qs += k; const t = this.T(); const r = this.rows(t); const i = r.findIndex((x) => x.name.toLowerCase().startsWith(s.qs.toLowerCase())); if (i >= 0) this.setCur(t, r, i); this.up(); return; }
+      s.qs = null;
+    }
+    const t = this.T(); const r = this.rows(t); const i = this.curIdx(t, r);
+    const handled = () => { stop(); this.up(); };
+    if (k === 'ArrowDown') { this.move(1, shift); return handled(); }
+    if (k === 'ArrowUp' && !alt && !ctrl) { if (shift && r[i] && !r[i].up) this.toggleMark(t, r[i].name, true); this.setCur(t, r, i - 1); return handled(); }
+    if (k === 'Home') { this.setCur(t, r, 0); return handled(); }
+    if (k === 'End') { this.setCur(t, r, r.length - 1); return handled(); }
+    if (k === 'PageDown' && !ctrl) { this.setCur(t, r, i + 12); return handled(); }
+    if (k === 'PageUp' && !ctrl) { this.setCur(t, r, i - 12); return handled(); }
+    if (k === 'PageUp' && ctrl) { this.parent(); return handled(); }
+    if (k === 'PageDown' && ctrl) { const c = r[i]; if (c && c.node && c.node.dir) this.go(t.path.concat(c.name)); return handled(); }
+    if (k === 'Enter' && alt) { const c = r[i]; if (c && c.node) this.toast(c.name + ' · ' + (c.node.dir ? this.fmt(this.tsize(c.node)) + ' au total' : this.fmt(c.node.size)) + ' · modifié le ' + c.node.date); return handled(); }
+    if (k === 'Enter') { this.open(); return handled(); }
+    if (k === 'Backspace') { this.parent(); return handled(); }
+    if (alt && k === 'ArrowLeft') { this.hist(-1); return handled(); }
+    if (alt && k === 'ArrowRight') { this.hist(1); return handled(); }
+    if (alt && k === 'ArrowDown') { this.toast('Historique : ' + (t.back.slice(-4).map((p) => this.pstr(p)).reverse().join('  ·  ') || 'vide')); return handled(); }
+    if (ctrl && k === '\\') { this.go(t.path.slice(0, 1)); return handled(); }
+    if (k === 'Tab' && !ctrl) { if (s.split) s.active = this.other(); else this.toast('Un seul volet : Ctrl F11 pour en afficher deux'); return handled(); }
+    if (ctrl && (k === 'ArrowRight' || k === 'ArrowLeft')) { const c = r[i]; const target = k === 'ArrowRight' ? 1 : 0; const path = c && c.node && c.node.dir ? t.path.concat(c.name) : t.path.slice(); s.split = true; this.go(path, target); return handled(); }
+    if (ctrl && (k === 'u' || k === 'U')) { s.panes.reverse(); s.active = this.other(); if (!s.split) s.split = true; return handled(); }
+    if (k === ' ' || k === 'Insert') { const c = r[i]; if (c && !c.up) { this.toggleMark(t, c.name); if (c.node.dir && !c.node.archive) { s.sizes[this.pstr(t.path.concat(c.name))] = this.tsize(c.node); } } this.setCur(t, r, i + 1); return handled(); }
+    if (ctrl && !shift && (k === 'a' || k === 'A')) { t.marks = r.filter((x) => !x.up).map((x) => x.name); return handled(); }
+    if ((ctrl && shift && (k === 'a' || k === 'A')) || (ctrl && k === '-')) { t.marks = []; return handled(); }
+    if (k === '*' && !ctrl) { t.marks = r.filter((x) => !x.up && !t.marks.includes(x.name)).map((x) => x.name); return handled(); }
+    if (alt && k === '+') { const c = r[i]; if (c && c.node && !c.node.dir) { const ext = this.split(c.name, false)[1]; t.marks = r.filter((x) => x.node && !x.node.dir && this.split(x.name, false)[1] === ext).map((x) => x.name); } return handled(); }
+    if (ctrl && (k === 'q' || k === 'Q')) { s.quick = !s.quick; return handled(); }
+    if (k === 'F3') { const c = r[i]; if (c && c.node) s.viewer = c; return handled(); }
+    if (k === 'F4' && shift) { this.ask({ kind: 'mkfile', title: 'Nouveau fichier texte (Maj F4)', text: 'Nom du fichier :', value: 'nouveau.txt', ok: 'Créer' }); return handled(); }
+    if (k === 'F4') { const c = r[i]; if (c && c.node && !c.node.dir) this.toast('Ouverture de ' + c.name + ' dans l\u2019éditeur'); return handled(); }
+    if (k === 'F5' && shift && ctrl) { this.toast('Créer un lien : pas dans ce prototype'); return handled(); }
+    if (k === 'F5' && shift) { const names = this.selection(); if (names.length) this.queue({ kind: 'copy', names, from: t.path.slice(), to: t.path.slice(), label: 'Dupliquer ' + (names.length === 1 ? names[0] : names.length + ' éléments') }); return handled(); }
+    if (k === 'F5' && alt) { const names = this.selection(); if (names.length) this.ask({ kind: 'zip', names, title: 'Compresser (Alt F5)', text: 'Nom de l\u2019archive :', value: (names.length === 1 ? this.split(names[0], false)[0] : t.path[t.path.length - 1]) + '.zip', ok: 'Compresser' }); return handled(); }
+    if (k === 'F5') { this.startCopy('copy'); return handled(); }
+    if (k === 'F6' && shift) { const c = r[i]; if (c && !c.up) this.ask({ kind: 'rename', names: [c.name], title: 'Renommer (Maj F6)', text: 'Nouveau nom :', value: c.name, ok: 'Renommer' }); return handled(); }
+    if (k === 'F6') { this.startCopy('move'); return handled(); }
+    if (k === 'F7') { this.ask({ kind: 'mkdir', title: 'Nouveau dossier (F7)', text: 'Nom du dossier :', value: 'Nouveau dossier', ok: 'Créer' }); return handled(); }
+    if (k === 'F8' || k === 'Delete') { const names = this.selection(); if (!names.length) return handled(); if (this.inArchive(t.path)) { this.toast('Cette archive est en lecture seule dans le prototype'); return handled(); } const perm = shift; this.ask({ kind: 'delete', perm, names, title: perm ? 'Supprimer définitivement' : 'Supprimer (F8)', text: (perm ? 'Supprimer définitivement ' : 'Envoyer à la corbeille ') + (names.length === 1 ? '« ' + names[0] + ' »' : names.length + ' éléments') + ' ?', ok: perm ? 'Supprimer' : 'Corbeille' }); return handled(); }
+    if (k === 'F9' && alt) { const c = r[i]; if (c && c.node && c.node.archive) { const dest = this.parsePath(this.pstr(this.T(this.other()).path), t.path); this.queue({ kind: 'extract', names: [c.name], from: t.path.slice(), to: this.inArchive(dest) ? ['E:', 'Sauvegarde'] : dest, label: 'Extraire ' + c.name }); } else this.toast('Alt F9 extrait l\u2019archive sous le curseur'); return handled(); }
+    if (k === 'F2') { this.toast('Actualisé'); return handled(); }
+    if (k === 'F1') { s.help = true; return handled(); }
+    if (k === 'F11' && ctrl) { s.split = !s.split; if (!s.split) s.active = 0; return handled(); }
+    if (ctrl && (k === 'f' || k === 'F')) { stop(); if (this.searchEl) { this.searchEl.focus(); this.searchEl.select(); } s.searchOpen = !!s.search; this.up(); return; }
+    if (ctrl && (k === 'l' || k === 'L')) { s.addr = this.pstr(t.path); this.wantAddrFocus = true; return handled(); }
+    if (ctrl && k === ',') { stop(); if (this.settingsEl) this.settingsEl.click(); return; }
+    if (ctrl && (k === 'z' || k === 'Z')) { const last = s.trash.pop(); if (last) { const n = this.at(last.path); if (n) { n.kids.push(...last.nodes); this.toast('Restauré : ' + last.nodes.map((x) => x.name).join(', ')); } } else this.toast('Rien à annuler'); return handled(); }
+    if (ctrl && !shift && (k === 'c' || k === 'C' || k === 'x' || k === 'X')) { const names = this.selection(); if (names.length) { s.clip = { cut: k.toLowerCase() === 'x', names, from: t.path.slice() }; this.toast((s.clip.cut ? 'Coupé : ' : 'Copié dans le presse-papiers : ') + (names.length === 1 ? names[0] : names.length + ' éléments')); } return handled(); }
+    if (ctrl && shift && (k === 'c' || k === 'C')) { const c = r[i]; this.toast('Chemin copié : ' + this.pstr(c && !c.up ? t.path.concat(c.name) : t.path)); return handled(); }
+    if (ctrl && (k === 'v' || k === 'V')) { const c = s.clip; if (!c) { this.toast('Presse-papiers vide'); return handled(); } if (this.inArchive(t.path)) { this.toast('Cette archive est en lecture seule dans le prototype'); return handled(); } this.queue({ kind: c.cut ? 'move' : 'copy', names: c.names, from: c.from, to: t.path.slice(), label: (c.names.length === 1 ? c.names[0] : c.names.length + ' éléments') + ' → ' + this.pstr(t.path) }); if (c.cut) s.clip = null; return handled(); }
+    if (alt && (k === 't' || k === 'T')) { this.newTab(); return handled(); }
+    if (alt && (k === 'w' || k === 'W')) { this.closeTab(undefined, this.P().ti); return handled(); }
+    if (alt && /^[1-9]$/.test(k)) { const p = this.P(); const n = Number(k) - 1; if (p.tabs[n]) p.ti = n; return handled(); }
+    if (ctrl && k === 'Tab') { const p = this.P(); p.ti = (p.ti + (shift ? p.tabs.length - 1 : 1)) % p.tabs.length; return handled(); }
+    if (k === 'Escape') { if (t.marks.length) t.marks = []; s.searchOpen = false; s.showJobs = false; return handled(); }
+    const letters = (this.props.lettres ?? 'ligne de commande') === 'saut rapide';
+    if (k.length === 1 && ((alt && ctrl) || (alt && !ctrl) || (letters && !ctrl && !alt))) { stop(); s.qs = k; const j = r.findIndex((x) => x.name.toLowerCase().startsWith(k.toLowerCase())); if (j >= 0) this.setCur(t, r, j); this.up(); return; }
+    if (k.length === 1 && !ctrl && !alt) { stop(); s.cmd += k; if (this.cmdEl) this.cmdEl.focus(); this.up(); return; }
+  }
+
+  // ---------- view ----------
+  preview(row) {
+    if (!row || row.up) return { pvIsInfo: true, pvInfo: 'Dossier parent', pvMeta: [], pvTitle: '..' };
+    const n = row.node; const ext = this.split(n.name, n.dir)[1].toLowerCase();
+    let h = 0; for (const ch of n.name) h = (h * 31 + ch.charCodeAt(0)) % 360;
+    const base = { pvTitle: n.name, pvIsText: false, pvIsImage: false, pvIsInfo: false, pvText: '', pvInfo: '' };
+    if (n.dir) { const kids = n.kids || []; base.pvIsInfo = true; base.pvInfo = (n.archive ? 'Archive zip, lue sans extraire : ' : 'Dossier : ') + kids.filter((k) => k.dir).length + ' dossiers, ' + kids.filter((k) => !k.dir).length + ' fichiers.'; base.pvMeta = [{ k: 'Taille', v: this.fmt(n.archive ? n.size : this.tsize(n)) }, { k: 'Modifié', v: n.date || '—' }]; return base; }
+    if (n.text !== undefined) { base.pvIsText = true; base.pvText = n.text || '(fichier vide)'; }
+    else if (['jpg', 'jpeg', 'png', 'heic', 'webp'].includes(ext)) { base.pvIsImage = true; base.pvC1 = 'hsl(' + h + ' 45% 62%)'; base.pvC2 = 'hsl(' + ((h + 200) % 360) + ' 30% 32%)'; base.pvC3 = 'hsl(' + ((h + 300) % 360) + ' 20% 24%)'; base.pvSunX = (h % 200) + 'px'; }
+    else { base.pvIsInfo = true; base.pvInfo = 'Pas d\u2019aperçu pour ce type de fichier dans le prototype. Entrée l\u2019ouvre avec son application.'; }
+    base.pvMeta = [{ k: 'Type', v: ext ? ext.toUpperCase() : 'Fichier' }, { k: 'Taille', v: this.fmt(n.size) }, { k: 'Modifié', v: n.date }];
+    return base;
+  }
+  paneView(pi) {
+    const s = this.s; const p = s.panes[pi]; const t = p.tabs[p.ti]; const active = s.active === pi;
+    const rows = this.rows(t); const ci = this.curIdx(t, rows);
+    const free = { 'C:': '188 Go libres sur 1 To', 'D:': '612 Go libres sur 1,8 To', 'E:': '1,1 To libres sur 2 To', '\\\\NAS\\partage': '2,4 To libres sur 6 To' };
+    const arch = this.inArchive(t.path);
+    const marked = rows.filter((r) => t.marks.includes(r.name));
+    const msize = marked.reduce((a, r) => a + (r.node.dir && !r.node.archive ? (s.sizes[this.pstr(t.path.concat(r.name))] || 0) : this.tsize(r.node)), 0);
+    const nd = rows.filter((r) => r.node && r.node.dir && !r.node.archive).length; const nf = rows.filter((r) => r.node && !(r.node.dir && !r.node.archive)).length;
+    const heads = [['name', 'Nom', 'left'], ['ext', 'Ext.', 'left'], ['size', 'Taille', 'right'], ['date', 'Modifié', 'left']].map(([key, label, align]) => ({
+      label: label + (t.sort === key ? (t.desc ? ' ↓' : ' ↑') : ''), align, color: t.sort === key ? '#f3eee6' : '#a09a93',
+      sort: () => { if (t.sort === key) t.desc = !t.desc; else { t.sort = key; t.desc = false; } this.s.active = pi; this.up(); }
+    }));
+    return {
+      isList: true, isPreview: false, label: pi === 0 ? 'Volet gauche' : 'Volet droit',
+      ring: s.split || s.quick ? (active ? '0 0 0 1px #f27a63' : '0 0 0 1px #f3eee617') : '0 0 0 1px #f3eee617',
+      activate: () => { const ch = this.s.active !== pi || this.s.searchOpen; this.s.active = pi; this.s.searchOpen = false; if (ch) this.up(); },
+      newTab: () => { this.s.active = pi; this.newTab(pi); this.up(); this.focusRoot(); },
+      tabs: p.tabs.map((tb, ti) => { const on = ti === p.ti; const last = tb.path[tb.path.length - 1]; return { name: last, title: this.pstr(tb.path) + ' · clic du milieu pour fermer', bg: on ? '#221f1b' : 'transparent', color: on ? '#f3eee6' : '#a09a93', line: on && active ? 'inset 0 2px 0 #f27a63' : 'none', pick: () => { p.ti = ti; this.s.active = pi; this.up(); this.focusRoot(); }, close: (e) => { if (e.button === 1) { this.closeTab(pi, ti); this.up(); } } }; }),
+      drive: t.path[0], path: this.pstr(t.path) + '\\*.*', freeLine: arch ? 'archive zip, lecture seule' : free[t.path[0]] || '',
+      heads,
+      rows: rows.map((r, ri) => {
+        const cur = ri === ci; const mk = t.marks.includes(r.name); const n = r.node;
+        const isDir = !!(r.up || (n && n.dir && !n.archive)); const isArch = !!(n && n.archive);
+        const [b, e] = r.up ? ['..', ''] : this.split(r.name, isDir);
+        const ds = n && isDir ? s.sizes[this.pstr(t.path.concat(r.name))] : undefined;
+        return { name: b, ext: e, isDir, isArch, isFile: !isDir && !isArch,
+          size: r.up ? '<HAUT>' : isDir ? (ds !== undefined ? this.fmt(ds) : '<DOSSIER>') : this.fmt(isArch ? n.size : n.size), date: n ? n.date : '',
+          cur: cur ? 'true' : 'false', sel: mk ? 'true' : 'false',
+          bg: cur ? (active ? 'color-mix(in oklab, #f27a63 16%, transparent)' : '#2c2924') : 'transparent',
+          ring: cur && active ? 'inset 0 0 0 1px #f27a6399' : 'none',
+          color: mk ? '#f27a63' : '#f3eee6', weight: mk ? '600' : '400', dim: mk ? '#f27a63' : '#a09a93',
+          pick: (ev) => { this.s.active = pi; if (ev && (ev.ctrlKey || ev.metaKey) && !r.up) this.toggleMark(t, r.name); else if (ev && ev.shiftKey) { const a = Math.min(ci, ri), z = Math.max(ci, ri); for (let x = a; x <= z; x++) if (!rows[x].up) this.toggleMark(t, rows[x].name, true); } t.cur = r.name; this.up(); this.focusRoot(); },
+          open: () => { this.s.active = pi; t.cur = r.name; this.open(pi); this.up(); this.focusRoot(); } };
+      }),
+      empty: rows.filter((r) => !r.up).length === 0,
+      qsShow: active && this.s.qs !== null, qsText: (this.s.qs || '') + '▏',
+      summary: (marked.length ? marked.length + ' marqué' + (marked.length > 1 ? 's' : '') + ' sur ' + (nd + nf) + ' · ' + this.fmt(msize) : (nd + nf) + ' éléments') + ' · ' + nd + ' dossier' + (nd > 1 ? 's' : '') + ', ' + nf + ' fichier' + (nf > 1 ? 's' : '') + (arch ? ' · dans l\u2019archive' : '')
+    };
+  }
+  renderVals() {
+    const s = this.s; const t = this.T();
+    let panes;
+    if (s.quick) { const pv = Object.assign({ isList: false, isPreview: true, label: 'Aperçu rapide', ring: '0 0 0 1px #f3eee617', activate: () => {} }, this.preview(this.curRow())); const lv = this.paneView(s.active); panes = s.active === 0 ? [lv, pv] : [pv, lv]; }
+    else panes = s.split ? [this.paneView(0), this.paneView(1)] : [this.paneView(s.active)];
+    const crumbs = t.path.map((name, i) => ({ name, sep: i > 0, color: i === t.path.length - 1 ? '#f3eee6' : '#a09a93', weight: i === t.path.length - 1 ? '500' : '400', go: (ev) => { ev.stopPropagation(); if (i < t.path.length - 1) this.go(t.path.slice(0, i + 1)); this.up(); this.focusRoot(); } }));
+    const res = s.searchOpen ? this.results() : [];
+    const job = s.jobs[0];
+    const pct = job ? Math.round(job.bytes ? (job.done / job.bytes) * 100 : 100) + '%' : '0%';
+    const eta = job ? Math.max(0, Math.ceil((job.bytes - job.done) / job.speed)) : 0;
+    const favs = [['Bureau', ['C:', 'Utilisateurs', 'moi', 'Bureau']], ['Téléchargements', ['C:', 'Utilisateurs', 'moi', 'Téléchargements']], ['Documents', ['C:', 'Utilisateurs', 'moi', 'Documents']], ['Projets', ['D:', 'Projets']]];
+    const drives = [['C:', 'C: Système', '188 Go', '81%'], ['D:', 'D: Données', '612 Go', '66%'], ['E:', 'E: Sauvegarde', '1,1 To', '45%'], ['\\\\NAS\\partage', '\\\\NAS\\partage', '2,4 To', '40%']];
+    const here = this.pstr(t.path);
+    const run = (fnKey, shift) => () => { this.key({ key: fnKey, shiftKey: !!shift, ctrlKey: false, altKey: false, metaKey: false, target: this.root, preventDefault() {}, stopPropagation() {} }); this.focusRoot(); };
+    const m = s.modal;
+    const v = s.viewer ? this.preview(s.viewer) : { pvIsInfo: false };
+    return {
+      rootRef: this.rootRef, onKey: this.onKey, stopIt: (e) => e.stopPropagation(), settingsRef: this.settingsRef, searchRef: this.searchRef, cmdRef: this.cmdRef, addrRef: this.addrRef, modalRef: this.modalRef,
+      titlePath: here,
+      chipShow: !!job, chipPct: pct, chipEta: eta >= 60 ? Math.floor(eta / 60) + ':' + String(eta % 60).padStart(2, '0') : '0:' + String(eta).padStart(2, '0'),
+      chipMoreShow: s.jobs.length > 1, chipMore: '+' + (s.jobs.length - 1), chipLabel: 'Copies en cours : ' + pct,
+      toggleTransfers: () => { this.s.showJobs = !this.s.showJobs; this.up(); },
+      transfersOpen: s.showJobs, jobsEmpty: !s.jobs.length,
+      jobs: s.jobs.map((j, ji) => { const p = j.bytes ? Math.round((j.done / j.bytes) * 100) : 0; const left = Math.ceil((j.bytes - j.done) / j.speed); return { label: j.label, state: ji === 0 ? (j.paused ? 'en pause' : p + ' %') : 'en attente', pct: p + '%', color: ji === 0 && !j.paused ? '#f27a63' : '#a09a93', detail: ji === 0 ? this.fmt(j.speed) + '/s · encore ' + left + ' s' : this.fmt(j.bytes) + ' · après la précédente', pauseLabel: j.paused ? 'Reprendre' : 'Pause', pause: () => { j.paused = !j.paused; this.up(); }, cancel: () => { this.s.jobs = this.s.jobs.filter((x) => x !== j); this.toast('Annulé : ' + j.label); this.up(); } }; }),
+      goBack: () => { this.hist(-1); this.up(); this.focusRoot(); }, goFwd: () => { this.hist(1); this.up(); this.focusRoot(); }, goUp: () => { this.parent(); this.up(); this.focusRoot(); },
+      backColor: t.back.length ? '#f3eee6' : '#6f6962', fwdColor: t.fwd.length ? '#f3eee6' : '#6f6962',
+      addrEdit: s.addr !== null, addrView: s.addr === null, addrValue: s.addr || '', onAddrInput: (e) => { this.s.addr = e.target.value; this.up(); },
+      editAddr: () => { this.s.addr = here; this.wantAddrFocus = true; this.up(); },
+      crumbs,
+      searchValue: s.search, searchOpen: s.searchOpen && !!s.search.trim(), searchBorder: s.searchOpen ? '#f27a63' : '#f3eee62b',
+      searchCount: res.length ? res.length + (res.length === 40 ? '+' : '') + ' résultat' + (res.length > 1 ? 's' : '') + ' · ↑ ↓ puis Entrée' : 'Aucun résultat',
+      onSearchInput: (e) => { this.s.search = e.target.value; this.s.searchOpen = true; this.s.searchSel = 0; this.up(); },
+      onSearchFocus: () => { this.s.searchOpen = true; this.up(); },
+      results: res.map((e, i) => ({ name: e.node.name, where: this.pstr(e.path.slice(0, -1)), sel: i === s.searchSel ? 'true' : 'false', bg: i === s.searchSel ? 'color-mix(in oklab, #f27a63 16%, transparent)' : 'transparent', go: (ev) => { ev.preventDefault(); this.jump(e); this.up(); } })),
+      quickPressed: s.quick ? 'true' : 'false', quickBg: s.quick ? '#35312d' : '#2c2924', quickColor: s.quick ? '#f3eee6' : '#a09a93', quickLine: s.quick ? '0 0 0 1px #f27a6399' : 'none',
+      toggleQuick: () => { this.s.quick = !this.s.quick; this.up(); this.focusRoot(); },
+      splitPressed: s.split ? 'true' : 'false', splitBg: s.split ? '#35312d' : '#2c2924', splitColor: s.split ? '#f3eee6' : '#a09a93', splitLine: s.split ? '0 0 0 1px #f27a6399' : 'none',
+      toggleSplit: () => { this.s.split = !this.s.split; if (!this.s.split) this.s.active = 0; this.up(); this.focusRoot(); },
+      favs: favs.map(([name, path]) => ({ name, bg: this.pstr(path) === here ? '#2c2924' : 'transparent', go: () => { this.go(path); this.up(); this.focusRoot(); } })),
+      drives: drives.map(([key, name, free, used]) => ({ name, free: free + ' libres', used, bg: t.path[0] === key ? '#2c2924' : 'transparent', go: () => { this.go([key]); this.up(); this.focusRoot(); } })),
+      panes,
+      cmdPrompt: here + '>', cmdValue: s.cmd, cmdRing: s.cmd ? '#f27a6399' : '#f3eee617', onCmdInput: (e) => { this.s.cmd = e.target.value; this.up(); },
+      keys: [['F3', 'Voir', 'F3'], ['F4', 'Modifier', 'F4'], ['F5', 'Copier', 'F5'], ['F6', 'Déplacer', 'F6'], ['F7', 'Nouveau dossier', 'F7'], ['F8', 'Supprimer', 'F8'], ['F1', 'Aide', 'F1']].map(([key, label, k]) => ({ key, label, run: run(k) })),
+      modalShow: !!m, modalTitle: m ? m.title : '', modalText: m ? m.text : '', modalHasInput: !!(m && m.value !== undefined), modalValue: m && m.value !== undefined ? m.value : '',
+      onModalInput: (e) => { if (this.s.modal) { this.s.modal.value = e.target.value; this.up(); } },
+      modalOk: () => { this.confirm(); this.up(); }, modalCancel: () => { this.s.modal = null; this.up(); this.focusRoot(); },
+      modalOkLabel: m ? m.ok : '', modalOkBg: m && m.kind === 'delete' ? '#f2a08c' : '#f27a63',
+      viewerShow: !!s.viewer, viewerTitle: s.viewer ? s.viewer.name : '', viewerWhere: here, viewer: v,
+      closeViewer: () => { this.s.viewer = null; this.up(); this.focusRoot(); },
+      helpShow: s.help, openHelp: () => { this.s.help = true; this.up(); this.focusRoot(); }, closeHelp: () => { this.s.help = false; this.up(); this.focusRoot(); },
+      helpGroups: [
+        { name: 'NAVIGATION', items: [['Ouvrir, entrer', 'Entrée'], ['Dossier parent', 'Retour arr.'], ['Historique', 'Alt ← →'], ['Racine du lecteur', 'Ctrl \\'], ['Autre volet', 'Tab'], ['Dossier dans l\u2019autre volet', 'Ctrl →'], ['Échanger les volets', 'Ctrl U'], ['Taper un chemin', 'Ctrl L'], ['Saut rapide par nom', 'Alt lettre'], ['Début, fin, pages', 'Début Fin PgPréc PgSuiv']].map(([l, k]) => ({ l, k })) },
+        { name: 'SÉLECTION', items: [['Marquer et descendre', 'Espace, Inser'], ['Étendre', 'Maj ↑ ↓'], ['Tout', 'Ctrl A'], ['Rien', 'Ctrl Maj A'], ['Inverser', '*'], ['Même extension', 'Alt +'], ['Clic', 'Ctrl clic, Maj clic']].map(([l, k]) => ({ l, k })) },
+        { name: 'FICHIERS', items: [['Aperçu rapide', 'Ctrl Q'], ['Voir', 'F3'], ['Modifier', 'F4'], ['Nouveau fichier', 'Maj F4'], ['Copier', 'F5'], ['Dupliquer', 'Maj F5'], ['Déplacer', 'F6'], ['Renommer', 'Maj F6'], ['Nouveau dossier', 'F7'], ['Corbeille', 'F8, Suppr'], ['Annuler la suppression', 'Ctrl Z'], ['Copier, couper, coller', 'Ctrl C X V'], ['Copier le chemin', 'Ctrl Maj C'], ['Propriétés', 'Alt Entrée']].map(([l, k]) => ({ l, k })) },
+        { name: 'ARCHIVES, VUE, ONGLETS', items: [['Entrer dans l\u2019archive', 'Ctrl PgSuiv'], ['Compresser', 'Alt F5'], ['Extraire', 'Alt F9'], ['Deux volets', 'Ctrl F11'], ['Recherche partout', 'Ctrl F'], ['Nouvel onglet', 'Alt T'], ['Fermer l\u2019onglet', 'Alt W'], ['Onglet 1 à 9', 'Alt 1…9'], ['Paramètres', 'Ctrl ,'], ['Lettres seules', 'ligne de commande']].map(([l, k]) => ({ l, k })) }
+      ],
+      toastShow: !!s.toast, toastText: s.toast
+    };
+  }
+}
+</script>
+</body>
+</html>
