@@ -27,6 +27,12 @@ test("the path's segments lead to their folders, the last in full ink", () => {
   expect(screen.getByRole("button", { name: "D:" }).title).toBe("Aller à D:\\ · Ctrl L pour taper un chemin");
 });
 
+test("the drive is the path's first segment, drawn as a chip, and is not repeated", () => {
+  const { container } = render(<PathLine tab={tab} act={() => {}} />);
+  expect(container.querySelector(".hold-chip")).toBeNull();
+  expect(screen.getByRole("button", { name: "D:" }).className).toContain("is-root");
+});
+
 test("a click on the empty area right of the segments opens the Ctrl L field", () => {
   const act = vi.fn();
   const { container } = render(<PathLine tab={tab} act={act} />);
