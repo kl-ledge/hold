@@ -157,6 +157,10 @@ pub trait IconKinds: Send + Sync {
     fn own_icon(&self, ext: &str) -> bool;
     /// Whether the shell can draw a thumbnail of a file of type `ext`.
     fn thumbnail(&self, ext: &str) -> bool;
+    /// Whether Windows knows type `ext` (it has an association): the icon of a type it does
+    /// not know is the generic one, under the key of no extension (`t::16`), so that
+    /// archives cut in `.001` to `.999` or logs named by date share one icon.
+    fn known(&self, ext: &str) -> bool;
 }
 
 /// The types every Windows draws so, without asking the registry.
@@ -189,6 +193,10 @@ impl IconKinds for PlainKinds {
                 | "wmv"
         )
     }
+
+    fn known(&self, _: &str) -> bool {
+        true
+    }
 }
 
 /// The key of `entry`'s picture in a list of `dir` shown in `view`, and the path the icon
@@ -213,7 +221,7 @@ pub fn key_for(
     let thumb = view == View::Icons && entry.kind == EntryKind::File && kinds.thumbnail(ext);
     if !own && !thumb {
         let folder = entry.kind == EntryKind::Dir;
-        let ext = if folder {
+        let ext = if folder || !kinds.known(ext) {
             String::new()
         } else {
             ext.to_string()
@@ -276,6 +284,32 @@ mod tests {
             key(&file("README.md"), View::Icons),
             ("t:md:80".into(), None)
         );
+    }
+
+    /// Windows without an association for `001`.
+    struct No001;
+
+    impl IconKinds for No001 {
+        fn own_icon(&self, ext: &str) -> bool {
+            PlainKinds.own_icon(ext)
+        }
+        fn thumbnail(&self, ext: &str) -> bool {
+            PlainKinds.thumbnail(ext)
+        }
+        fn known(&self, ext: &str) -> bool {
+            ext != "001"
+        }
+    }
+
+    #[test]
+    fn a_type_windows_does_not_know_has_the_generic_icon() {
+        let at = |name: &str| {
+            key_for(&file(name), Path::new(r"D:\x"), View::Details, &No001)
+                .0
+                .to_string()
+        };
+        assert_eq!(at("archive.7z.001"), "t::16");
+        assert_eq!(at("README.md"), "t:md:16");
     }
 
     #[test]
