@@ -22,7 +22,9 @@ use hold_core::state::{Core, Effects, Env};
 use hold_engine::drives::{DrivesRefresher, REFRESH_EVERY};
 use hold_engine::hub::{FRAME, Hub, HubConfig};
 use hold_engine::icons::Icons;
-use hold_engine::windows::{ShellPainter, WinDirs, WinDrives, WinOps, WinSizes, WinWatch};
+use hold_engine::windows::{
+    ShellPainter, WinClip, WinDirs, WinDrives, WinMenu, WinOps, WinSizes, WinWatch,
+};
 use tauri::{App, Manager, WindowEvent};
 
 use crate::publish::TauriOut;
@@ -45,6 +47,13 @@ fn settings_dir() -> Option<PathBuf> {
 fn thumbs_dir() -> Option<PathBuf> {
     let local = std::env::var_os("LOCALAPPDATA")?;
     Some(thumbs_dir_in(&PathBuf::from(local), cfg!(debug_assertions)))
+}
+
+/// The folder sizes kept from one launch to the next (lot 3): `sizes.json` beside the
+/// thumbnails, out of the installer's folder for the same reason (the spec said
+/// `%LOCALAPPDATA%\Hold\sizes.json`, which an update would empty).
+fn kept_sizes_file() -> Option<PathBuf> {
+    thumbs_dir()?.parent().map(|d| d.join("sizes.json"))
 }
 
 /// [`thumbs_dir`] under `local`.
@@ -177,6 +186,9 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
             sizes: Arc::new(WinSizes),
             watch: Some(Arc::new(WinWatch)),
             ops: Some(Arc::new(WinOps)),
+            clipboard: Some(Arc::new(WinClip)),
+            menus: Some(Arc::new(WinMenu)),
+            kept_sizes: kept_sizes_file(),
         },
     );
     let arg = folder_argument();
@@ -261,6 +273,11 @@ mod tests {
             local.join("Hold-dev").join("thumbs")
         );
         assert!(!thumbs_dir_in(&local, false).starts_with(local.join("Hold")));
+        // the kept folder sizes beside them
+        let sizes = thumbs_dir_in(&local, false)
+            .parent()
+            .map(|d| d.join("sizes.json"));
+        assert_eq!(sizes, Some(local.join("dev.hold.app").join("sizes.json")));
     }
 
     #[test]

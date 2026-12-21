@@ -4,6 +4,7 @@ import { iconUrl, isTypeKey } from "../lib/icons";
 import { intents } from "../lib/ipc";
 import { send } from "../lib/send";
 import { clickRow } from "../lib/clickRow";
+import { rightClick } from "../lib/contextMenu";
 import type { RowCache } from "../lib/rowCache";
 import { ROW_HIDDEN, ROW_MARKED, type TabView } from "../lib/snapshot";
 import { useSettled } from "../lib/useSettled";
@@ -80,6 +81,10 @@ export function FileList({
           steer.current++;
           send("open_row", intents.openRow(tab.id, generation, i));
         }}
+        onContextMenu={(e) => {
+          steer.current++;
+          rightClick(e, tab.id, generation, { row: i });
+        }}
       >
         {drawn && (
           <>
@@ -97,7 +102,14 @@ export function FileList({
   }
 
   return (
-    <div ref={ref} role="listbox" aria-label="Fichiers" aria-multiselectable="true" className="hold-list">
+    <div
+      ref={ref}
+      role="listbox"
+      aria-label="Fichiers"
+      aria-multiselectable="true"
+      className="hold-list"
+      onContextMenu={(e) => rightClick(e, tab.id, tab.generation, "background")}
+    >
       <div className="hold-list-body" style={{ height: `${tab.rowCount * ROW_HEIGHT}px` }}>
         {rows}
       </div>

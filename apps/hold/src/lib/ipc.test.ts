@@ -77,6 +77,8 @@ test("the operations' intents (lot 3) name the Core method in snake_case, with i
     [() => ipc.opCancel(7), "op_cancel", { id: 7 }],
     [() => ipc.opDismiss(7), "op_dismiss", { id: 7 }],
     [() => ipc.opsWindow("minimized"), "ops_window", { window: "minimized" }],
+    [() => ipc.contextMenu(3, 12, { row: 4 }, 10, 20), "context_menu", { tab: 3, generation: 12, at: { row: 4 }, x: 10, y: 20 }],
+    [() => ipc.contextMenu(3, 12, "background", 1, 2), "context_menu", { tab: 3, generation: 12, at: "background", x: 1, y: 2 }],
   ];
   for (const [call, command, args] of calls) {
     invoke.mockClear();

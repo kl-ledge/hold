@@ -321,6 +321,9 @@ export interface Snapshot {
 /** The copies window: open, tucked away in the title bar (the indicator), or closed. */
 export type OpsWindow = "closed" | "open" | "minimized";
 
+/** Where the right-click menu opens (lot 3): a row, under the rows, or the selection (Maj F10). */
+export type MenuAt = { row: number } | "background" | "selection";
+
 /** What a card shows. */
 export type CardState = "running" | "paused" | "waiting" | "asking" | "done" | "cancelled" | "errors";
 

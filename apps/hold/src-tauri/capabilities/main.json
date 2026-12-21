@@ -48,6 +48,7 @@
     "allow-op-dismiss",
     "allow-ops-window",
     "allow-answer-conflict",
-    "allow-answer-room"
+    "allow-answer-room",
+    "allow-context-menu"
   ]
 }

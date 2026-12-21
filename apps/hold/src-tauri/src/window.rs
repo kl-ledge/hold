@@ -133,8 +133,10 @@ fn dress(window: &WebviewWindow) {
     follow_theme(window, window.theme().unwrap_or(Theme::Dark));
 }
 
-/// Draws the frame dark or light, and the page's background, as Windows' app theme is.
+/// Draws the frame dark or light, and the page's background, as Windows' app theme is; the
+/// right-click menus opened from then on follow it too.
 fn follow_theme(window: &WebviewWindow, theme: Theme) {
+    hold_win::menu_theme::set_wanted(Some(theme == Theme::Dark));
     let _ = window.set_background_color(Some(pane_colour(theme)));
     let Ok(hwnd) = window.hwnd() else { return };
     if let Err(e) = set_dark_frame(hwnd.0 as isize, theme == Theme::Dark) {

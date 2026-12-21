@@ -7,7 +7,7 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
-import type { Action, JumpFrom, OnConflict, OpsWindow, Refusal, RowsPage, Snapshot, SortKey, TabId } from "./snapshot";
+import type { Action, JumpFrom, MenuAt, OnConflict, OpsWindow, Refusal, RowsPage, Snapshot, SortKey, TabId } from "./snapshot";
 import { isRowsPage } from "./snapshotGuards";
 
 const REFUSALS: readonly unknown[] = ["stale", "unknownTab"] satisfies Refusal[];
@@ -177,3 +177,16 @@ export const opDismiss = (id: number) => invoke<void>("op_dismiss", { id });
  * @returns The command's pending result.
  */
 export const opsWindow = (window: OpsWindow) => invoke<void>("ops_window", { window });
+
+/**
+ * A right-click on tab `tab`'s list drawn at `generation`, or Maj F10 and the menu key
+ * (`selection`): Windows' menu opens at `x`, `y`, in the page's pixels.
+ * @param tab - The tab.
+ * @param generation - The generation the list was drawn at.
+ * @param at - A row, under the rows, or the selection.
+ * @param x - Where, from the page's left.
+ * @param y - Where, from the page's top.
+ * @returns The command's pending result.
+ */
+export const contextMenu = (tab: TabId, generation: number, at: MenuAt, x: number, y: number) =>
+  invoke<void>("context_menu", { tab, generation, at, x, y });
