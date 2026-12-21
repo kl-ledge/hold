@@ -1,12 +1,12 @@
+import { useState } from "react";
 import type { RowKind } from "../lib/snapshot";
 
 /**
- * The mockup's folder or file icon, drawn while a row has no icon from Windows yet (task 11
- * brings the shell's): the coral-gold folder, or the outlined page.
+ * The mockup's folder or file icon: the coral-gold folder, or the outlined page.
  * @param props - `kind` of the row, `size` in pixels, `dim` for a hidden entry.
  * @returns The icon.
  */
-export function RowIcon({ kind, size, dim = false }: { kind: RowKind; size: number; dim?: boolean }) {
+function StandIn({ kind, size, dim }: { kind: RowKind; size: number; dim: boolean }) {
   if (kind === "file") {
     return (
       <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" className="hold-icon-file" strokeWidth={size > 16 ? 1.2 : 1.8}>
@@ -26,5 +26,40 @@ export function RowIcon({ kind, size, dim = false }: { kind: RowKind; size: numb
     >
       <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
     </svg>
+  );
+}
+
+/**
+ * A row's picture: the shell's icon or thumbnail from `src` once it has loaded, the mockup's
+ * folder or page until then, or for good when it does not come. Both sit in a box of a fixed
+ * size, so that the picture's arrival moves nothing.
+ * @param props - `kind` of the row, `size` of the stand-in in pixels, `box` (the box, the
+ * stand-in's size by default), `dim` for a hidden entry, `src` (the picture's URL, none for
+ * `..` or a row not to be painted yet).
+ * @returns The picture.
+ */
+export function RowIcon({
+  kind,
+  size,
+  box = { width: size, height: size },
+  dim = false,
+  src,
+}: {
+  kind: RowKind;
+  size: number;
+  box?: { width: number; height: number };
+  dim?: boolean;
+  src?: string | undefined;
+}) {
+  const [state, setState] = useState<{ src: string; done: "loaded" | "failed" } | null>(null);
+  const loaded = src !== undefined && state?.src === src && state.done === "loaded";
+  const failed = src !== undefined && state?.src === src && state.done === "failed";
+  return (
+    <span className={`hold-pic${loaded ? " is-loaded" : ""}${dim ? " is-dim" : ""}`} style={{ width: `${box.width}px`, height: `${box.height}px` }}>
+      {!loaded && <StandIn kind={kind} size={size} dim={dim} />}
+      {src !== undefined && !failed && (
+        <img src={src} alt="" draggable={false} onLoad={() => setState({ src, done: "loaded" })} onError={() => setState({ src, done: "failed" })} />
+      )}
+    </span>
   );
 }

@@ -564,6 +564,36 @@ input:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
+/* A row's picture and its stand-in, in a box of a fixed size: the picture's arrival moves nothing. */
+.hold-pic {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+
+.hold-pic img {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  max-width: 100%;
+  max-height: 100%;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.hold-pic.is-loaded img {
+  opacity: 1;
+}
+
+.hold-pic.is-dim img {
+  opacity: 0;
+}
+
+.hold-pic.is-dim.is-loaded img {
+  opacity: 0.5;
+}
+
 .hold-icon-folder {
   fill: var(--hold-folder);
 }

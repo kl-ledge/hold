@@ -6,6 +6,7 @@ const fs = require("fs");
 const http = require("http");
 const { launch } = require("./browser.cjs");
 const { scenario, STATES } = require("./states.cjs");
+const { painter } = require("./fixtures.cjs");
 
 const root = path.resolve(__dirname, "../..");
 const [outDir, theme = "dark", ...only] = process.argv.slice(2);
@@ -51,6 +52,13 @@ async function render(browser, base, shot) {
     },
     { snap: snapshot, served },
   );
+  // the shell's pictures, painted as the mockup draws its rows (fixtures.cjs)
+  const paint = await painter(browser, base, theme);
+  await context.route("http://hold-icon.localhost/**", async (route) => {
+    const url = new URL(route.request().url());
+    const png = await paint(decodeURIComponent(url.pathname.slice(1)), Number(url.searchParams.get("scale")) || 1);
+    await (png ? route.fulfill({ status: 200, contentType: "image/png", body: png }) : route.fulfill({ status: 404, body: "" }));
+  });
   const page = await context.newPage();
   page.on("pageerror", (e) => console.log("pageerror:", e.message));
   page.on("console", (m) => m.type() === "error" && console.log("console:", m.text()));
@@ -59,8 +67,17 @@ async function render(browser, base, shot) {
   await page.waitForSelector(".hold-pane");
   await page.evaluate(() => document.fonts.ready);
   if (shot.state === "verrou") await page.click('[role="tab"] >> nth=0', { button: "right" });
-  // the summary's « Lecture… » comes after 100 ms; the rows after their page
+  // the summary's « Lecture… » comes after 100 ms; the rows after their page; a file's own
+  // picture once the list stands still (100 ms), then its painting
   await page.waitForTimeout(300);
+  await page.waitForFunction(() => [...document.querySelectorAll(".hold-pic img")].every((i) => i.complete));
+  await page.waitForTimeout(100);
+  await page.waitForFunction(() => [...document.querySelectorAll(".hold-pic img")].every((i) => i.complete));
+  const pictures = await page.evaluate(() => [
+    document.querySelectorAll(".hold-pic.is-loaded").length,
+    document.querySelectorAll(".hold-pic").length,
+  ]);
+  console.log(`${shot.name}: ${pictures[0]} of ${pictures[1]} pictures loaded`);
   await page.mouse.move(1279, 799);
   // Taille and Modifié stay under their headers, with or without a scroll bar
   const drift = await page.evaluate(() => {
