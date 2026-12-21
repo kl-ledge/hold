@@ -1,0 +1,412 @@
+//! The clipboard, the right-click menu and the properties (lot 3, task 8). Nothing here
+//! touches the clipboard or the shell: the state asks for [`ClipJob`]s, [`MenuJob`]s and
+//! [`PropertiesJob`]s that the engine carries out on the shell's threads; what comes of them
+//! comes back through [`Core::on_paste`] and [`Core::on_menu`].
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+
+use super::ops::Origin;
+use super::tab::{Cursor, Target};
+use super::{Core, Effects};
+use crate::ctxmenu::{HoldAction, MenuFor};
+use crate::listing::TabId;
+use crate::messages;
+use crate::ops::dest;
+use crate::ops::view::DialogKind;
+use crate::ops::{Mode, OnConflict, Source, Work};
+use crate::path;
+use crate::state::View;
+
+/// What the clipboard is asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClipJob {
+    /// Ctrl C (`cut` false) and Ctrl X: these files, in Explorer's format.
+    Files {
+        /// The files and folders.
+        paths: Vec<PathBuf>,
+        /// Ctrl X: « Preferred DropEffect » says move.
+        cut: bool,
+    },
+    /// Ctrl Shift C, Ctrl Alt C: this text, a line each.
+    Text(String),
+    /// Ctrl V in tab `tab`: the files on the clipboard are read and handed to
+    /// [`Core::on_paste`].
+    Paste {
+        /// The tab pasted into.
+        tab: TabId,
+    },
+    /// The paste of a cut is done: the clipboard is emptied, as Explorer does.
+    Clear,
+}
+
+/// What a right-click menu or the properties are for, as the shell reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MenuTarget {
+    /// Entries of one folder.
+    Items(Vec<PathBuf>),
+    /// One item through its own parent: the folder a pane shows (Alt Enter on `..`).
+    One(PathBuf),
+    /// The empty part of a folder's list.
+    Background(PathBuf),
+}
+
+/// Opens Windows' menu for `target` with Hold's rows (`menu_for`, the engine filling
+/// [`MenuFor::Background`]'s `can_paste`), at `at` in screen pixels (`None`: where the mouse
+/// is). What is chosen comes back through [`Core::on_menu`] with `menu`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MenuJob {
+    /// The menu's number: a later menu makes it late.
+    pub menu: u64,
+    /// What the menu is for.
+    pub target: MenuTarget,
+    /// Which of Hold's rows it gets.
+    pub menu_for: MenuFor,
+    /// Where it opens.
+    pub at: Option<(i32, i32)>,
+}
+
+/// Opens Windows' properties of `target` (Alt Enter).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PropertiesJob {
+    /// The entries, or the folder.
+    pub target: MenuTarget,
+}
+
+/// What came of a menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuChoice {
+    /// One of Hold's rows.
+    Hold(HoldAction),
+    /// « Nouveau ▸ Dossier » of Windows: Hold's F7.
+    NewFolder,
+    /// Closed, or one of Windows' rows that ran (its result reaches the list through the
+    /// watch, out of the undo history).
+    Done,
+}
+
+/// Where a right-click or the menu key opens the menu (`{"row": 3}`, `"background"`,
+/// `"selection"`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MenuAt {
+    /// A right-click on that row: the marked entries if it is marked, else that entry alone
+    /// (the cursor goes there, the marks stay); nothing on `..`.
+    Row(u32),
+    /// A right-click under the rows: the open folder's menu.
+    Background,
+    /// Shift F10, the menu key: the selection (the marks, else the cursor's entry); the open
+    /// folder's on `..`.
+    Selection,
+}
+
+/// The menu open: what its rows act on.
+#[derive(Debug, Clone)]
+pub(crate) struct OpenMenu {
+    id: u64,
+    tab: TabId,
+    /// The entries; empty for the open folder's menu.
+    sources: Vec<Source>,
+}
+
+impl Core {
+    /// Ctrl C, X, V, Ctrl Shift C, Ctrl Alt C, Alt Enter, Shift F10 on the active pane.
+    pub(super) fn clip_action(&mut self, action: crate::keymap::Action, fx: &mut Effects) {
+        use crate::keymap::Action;
+        let (p, t) = self.active();
+        let sources = self.selection(p, t);
+        let dir = self.tab(p, t).path().to_path_buf();
+        match action {
+            Action::ClipCopy | Action::ClipCut if !sources.is_empty() => {
+                fx.clip.push(ClipJob::Files {
+                    paths: sources.into_iter().map(|s| s.path).collect(),
+                    cut: action == Action::ClipCut,
+                });
+            }
+            Action::ClipPaste => fx.clip.push(ClipJob::Paste {
+                tab: self.tab(p, t).id,
+            }),
+            Action::CopyPath => fx.clip.push(ClipJob::Text(paths_text(&sources, &dir))),
+            Action::CopyNames => fx.clip.push(ClipJob::Text(names_text(&sources, &dir))),
+            Action::Properties => fx.properties.push(PropertiesJob {
+                target: if sources.is_empty() {
+                    MenuTarget::One(dir)
+                } else {
+                    MenuTarget::Items(sources.into_iter().map(|s| s.path).collect())
+                },
+            }),
+            Action::ContextMenu => self.open_menu(p, t, sources, None, fx),
+            _ => {}
+        }
+    }
+
+    /// A right-click on tab `tab`'s list drawn at `generation` (`at`), or the menu key, with
+    /// where the menu opens in screen pixels (`None`: at the mouse). See [`MenuAt`].
+    pub fn context_menu(
+        &mut self,
+        tab: TabId,
+        generation: u64,
+        at: MenuAt,
+        screen: Option<(i32, i32)>,
+    ) -> Effects {
+        let mut fx = Effects::default();
+        let Some((p, t)) = self.drawn(tab, generation) else {
+            return fx;
+        };
+        self.focus(p, t, &mut fx);
+        self.begin();
+        let sources = match at {
+            MenuAt::Background => Vec::new(),
+            MenuAt::Selection => self.selection(p, t),
+            MenuAt::Row(row) => {
+                let list_tab = self.tab(p, t);
+                let up = list_tab.up();
+                if up && row == 0 {
+                    return fx;
+                }
+                let Some(i) = list_tab.list.index_at(row, up) else {
+                    return fx;
+                };
+                if list_tab.marks.is(i) {
+                    self.selection(p, t)
+                } else {
+                    self.move_cursor(p, t, |_, _| row);
+                    let list_tab = self.tab(p, t);
+                    let dir = list_tab.path();
+                    list_tab
+                        .list
+                        .entries
+                        .get(i as usize)
+                        .map(|e| vec![Source::new(dir, &e.name, e.is_dir())])
+                        .unwrap_or_default()
+                }
+            }
+        };
+        self.open_menu(p, t, sources, screen, &mut fx);
+        fx
+    }
+
+    /// Asks for the menu of `sources` of tab `t` (none: the open folder's).
+    fn open_menu(
+        &mut self,
+        p: usize,
+        t: usize,
+        sources: Vec<Source>,
+        at: Option<(i32, i32)>,
+        fx: &mut Effects,
+    ) {
+        let tab = self.tab(p, t);
+        let (dir, view, tab_id) = (tab.path().to_path_buf(), tab.view, tab.id);
+        let (target, menu_for) = match sources.as_slice() {
+            [] => (
+                MenuTarget::Background(dir),
+                MenuFor::Background {
+                    view,
+                    can_paste: false,
+                },
+            ),
+            [one] => (
+                MenuTarget::Items(vec![one.path.clone()]),
+                if one.is_dir {
+                    MenuFor::Folder {
+                        favorite: self.is_favorite(&one.path),
+                    }
+                } else {
+                    MenuFor::File
+                },
+            ),
+            many => (
+                MenuTarget::Items(many.iter().map(|s| s.path.clone()).collect()),
+                MenuFor::Many(many.len()),
+            ),
+        };
+        self.next_menu += 1;
+        let id = self.next_menu;
+        self.menu = Some(OpenMenu {
+            id,
+            tab: tab_id,
+            sources,
+        });
+        fx.menus.push(MenuJob {
+            menu: id,
+            target,
+            menu_for,
+            at,
+        });
+    }
+
+    /// What was chosen in menu `menu`: Hold's rows do Hold's actions on the menu's entries
+    /// (spec, « Le menu contextuel »); a late answer (another menu since) is dropped.
+    pub fn on_menu(&mut self, menu: u64, choice: MenuChoice) -> Effects {
+        let mut fx = Effects::default();
+        if self.menu.as_ref().is_none_or(|m| m.id != menu) {
+            return fx;
+        }
+        let Some(open) = self.menu.take() else {
+            return fx;
+        };
+        let Some((p, t)) = self.locate(open.tab) else {
+            return fx;
+        };
+        let action = match choice {
+            MenuChoice::Done => return fx,
+            MenuChoice::NewFolder => {
+                self.focus(p, t, &mut fx);
+                self.begin();
+                self.open_create(p, t, DialogKind::NewFolder);
+                return fx;
+            }
+            MenuChoice::Hold(action) => action,
+        };
+        self.focus(p, t, &mut fx);
+        self.begin();
+        let dir = self.tab(p, t).path().to_path_buf();
+        let sources = open.sources;
+        let paths = || sources.iter().map(|s| s.path.clone()).collect::<Vec<_>>();
+        let folder = match sources.as_slice() {
+            [one] if one.is_dir => Some(one.path.clone()),
+            _ => None,
+        };
+        match action {
+            HoldAction::Cut | HoldAction::Copy if !sources.is_empty() => {
+                fx.clip.push(ClipJob::Files {
+                    paths: paths(),
+                    cut: action == HoldAction::Cut,
+                });
+            }
+            HoldAction::Cut | HoldAction::Copy => {}
+            HoldAction::Paste => fx.clip.push(ClipJob::Paste { tab: open.tab }),
+            HoldAction::CopyPath => fx.clip.push(ClipJob::Text(paths_text(&sources, &dir))),
+            HoldAction::Rename => {
+                if let [one] = sources.as_slice() {
+                    self.cursor_on_name(p, t, &one.name);
+                    self.rename_begin(p, t);
+                }
+            }
+            HoldAction::Delete => self.open_delete_of(p, t, sources.clone(), false, &mut fx),
+            HoldAction::OpenInNewTab => {
+                if let Some(folder) = folder {
+                    self.open_dir_in_new_tab(p, t, folder, &mut fx);
+                }
+            }
+            HoldAction::OpenInOtherPane => {
+                if let Some(folder) = folder {
+                    // Ctrl → from the left pane, Ctrl ← from the right one
+                    self.open_dir_in_pane(1 - p.min(1), folder, &mut fx);
+                }
+            }
+            HoldAction::AddFavorite | HoldAction::RemoveFavorite => {
+                if let Some(folder) = folder {
+                    self.favorite_dir(&folder, action == HoldAction::AddFavorite);
+                }
+            }
+            HoldAction::ViewDetails => self.tab_mut(p, t).view = View::Details,
+            HoldAction::ViewIcons => self.tab_mut(p, t).view = View::Icons,
+            HoldAction::Refresh => self.refresh(p, t, &mut fx),
+        }
+        fx
+    }
+
+    /// The files on the clipboard, read for Ctrl V in tab `tab` (`cut`: Ctrl X put them
+    /// there): copied, or moved, into its folder without a window, « Si un fichier existe »
+    /// asking; those already in that folder are duplicated (`nom (2).ext`) by a copy, left
+    /// where they are by a cut. The clipboard is emptied once a cut is pasted. Nothing
+    /// without files.
+    pub fn on_paste(&mut self, tab: TabId, items: Vec<(PathBuf, bool)>, cut: bool) -> Effects {
+        let mut fx = Effects::default();
+        let Some((p, t)) = self.locate(tab) else {
+            return fx;
+        };
+        if items.is_empty() {
+            return fx;
+        }
+        let dir = self.tab(p, t).path().to_path_buf();
+        let sources: Vec<Source> = items
+            .into_iter()
+            .filter_map(|(at, is_dir)| {
+                let name = path::file_name(&at)?.to_string();
+                Some(Source {
+                    path: at,
+                    name,
+                    is_dir,
+                })
+            })
+            .collect();
+        if let Some(s) = sources
+            .iter()
+            .find(|s| s.is_dir && dest::inside(&dir, &s.path))
+        {
+            self.tab_mut(p, t).alert = Some(messages::paste_into_itself(&s.name, cut));
+            return fx;
+        }
+        let (here, elsewhere): (Vec<Source>, Vec<Source>) = sources
+            .into_iter()
+            .partition(|s| path::parent(&s.path).is_some_and(|parent| path::same(&parent, &dir)));
+        let mut works = Vec::new();
+        if !here.is_empty() && !cut {
+            works.push(Work::Duplicate {
+                sources: here,
+                name: None,
+            });
+        }
+        if !elsewhere.is_empty() {
+            works.push(Work::Transfer {
+                mode: if cut { Mode::Move } else { Mode::Copy },
+                sources: elsewhere,
+                dest: dir,
+                on_conflict: OnConflict::Ask,
+                answers: Vec::new(),
+            });
+        }
+        for work in works {
+            let moves = matches!(
+                work,
+                Work::Transfer {
+                    mode: Mode::Move,
+                    ..
+                }
+            );
+            let id = self.start_op(work, tab, Origin::New, false, &mut fx);
+            if moves {
+                self.clears_clipboard(id);
+            }
+        }
+        self.tick_ops();
+        fx
+    }
+
+    /// The cursor of tab `t` on the entry named `name`.
+    fn cursor_on_name(&mut self, p: usize, t: usize, name: &str) {
+        let tab = self.tab_mut(p, t);
+        let up = tab.up();
+        tab.cursor = Cursor::on(Target::Entry(Arc::from(name)));
+        tab.cursor.resolve(&tab.list, up);
+    }
+}
+
+/// Ctrl Shift C's text: the selection's full paths, a line each; the folder on `..`.
+fn paths_text(sources: &[Source], dir: &Path) -> String {
+    if sources.is_empty() {
+        return dir.to_string_lossy().into_owned();
+    }
+    sources
+        .iter()
+        .map(|s| s.path.to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Ctrl Alt C's text: the selection's names, a line each; the folder's name on `..`.
+fn names_text(sources: &[Source], dir: &Path) -> String {
+    if sources.is_empty() {
+        return path::file_name(dir)
+            .map_or_else(|| dir.to_string_lossy().into_owned(), str::to_string);
+    }
+    sources
+        .iter()
+        .map(|s| s.name.clone())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
