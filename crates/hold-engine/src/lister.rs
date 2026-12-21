@@ -59,10 +59,21 @@ pub const MAX_RUNNING: usize = 4;
 /// included: a hard cap, so that a dead drive clicked again and again cannot pile up threads.
 pub const MAX_THREADS: usize = 16;
 
+/// What a listing's results are sorted by and handed over under; a resort changes it while
+/// the listing runs.
+struct Spec {
+    generation: u64,
+    sort: SortSpec,
+    filter: Filter,
+    /// The last result (done or failed) is on its way: too late to change.
+    over: bool,
+}
+
 /// One listing's switches, shared by the service and its thread.
 #[derive(Clone)]
 struct Job {
-    generation: u64,
+    /// Read at each publication.
+    spec: Arc<Mutex<Spec>>,
     /// Set when the listing is given up. Asked by the source between batches, and under
     /// `live` before every hand-over to the sink.
     cancelled: Arc<AtomicBool>,
@@ -81,14 +92,27 @@ struct Job {
 }
 
 impl Job {
-    fn new(generation: u64) -> Self {
+    fn new(generation: u64, sort: SortSpec, filter: Filter) -> Self {
         Self {
-            generation,
+            spec: Arc::new(Mutex::new(Spec {
+                generation,
+                sort,
+                filter,
+                over: false,
+            })),
             cancelled: Arc::new(AtomicBool::new(false)),
             live: Arc::new(Mutex::new(true)),
             thread: Arc::new(OnceLock::new()),
             counted: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    /// The generation, sort and filter of the next result; for the last one, marks the job
+    /// over, so that no resort comes after it.
+    fn spec(&self, last: bool) -> (u64, SortSpec, Filter) {
+        let mut spec = lock(&self.spec);
+        spec.over |= last;
+        (spec.generation, spec.sort, spec.filter)
     }
 
     fn same(&self, other: &Job) -> bool {
@@ -134,8 +158,6 @@ struct Pending {
     tab: TabId,
     job: Job,
     dir: PathBuf,
-    sort: SortSpec,
-    filter: Filter,
     sink: Arc<dyn ListingSink>,
 }
 
@@ -190,7 +212,7 @@ impl Lister {
         filter: Filter,
         sink: Arc<dyn ListingSink>,
     ) {
-        let job = Job::new(generation);
+        let job = Job::new(generation, sort, filter);
         let old = {
             let mut inner = lock(&self.inner);
             inner.queue.retain(|p| p.tab != tab);
@@ -211,12 +233,38 @@ impl Lister {
                 tab,
                 job,
                 dir,
-                sort,
-                filter,
                 sink,
             });
         }
         pump(&self.inner, &mut inner, &self.source);
+    }
+
+    /// The listing of `tab` at generation `from`, waiting or running, takes `sort` and `filter`
+    /// from its next publication on, and hands its results over under `generation`; the folder
+    /// is not read again. False when the tab has no such listing, or when its last result is
+    /// on its way already: the caller then [`start`](Self::start)s a new one.
+    ///
+    /// Never waits: it may be called anywhere but under the state's lock, like the others.
+    pub fn resort(
+        &self,
+        tab: TabId,
+        from: u64,
+        generation: u64,
+        sort: SortSpec,
+        filter: Filter,
+    ) -> bool {
+        let inner = lock(&self.inner);
+        let Some(job) = inner.current.get(&tab) else {
+            return false;
+        };
+        let mut spec = lock(&job.spec);
+        if spec.over || spec.generation != from || job.is_cancelled() {
+            return false;
+        }
+        spec.generation = generation;
+        spec.sort = sort;
+        spec.filter = filter;
+        true
     }
 
     /// Abandons the listing of `tab`, if any: nothing more of it reaches the sink once this
@@ -341,23 +389,25 @@ fn run(source: &dyn DirSource, p: &Pending) {
     match result {
         Ok(_) => publish(p, &received.borrow().entries, true),
         Err(ListError::Cancelled) => {}
-        Err(error) => p
-            .job
-            .deliver(|| p.sink.failed(p.tab, p.job.generation, error)),
+        Err(error) => {
+            let (generation, _, _) = p.job.spec(true);
+            p.job.deliver(|| p.sink.failed(p.tab, generation, error));
+        }
     }
 }
 
-/// Sorts what was received so far, off every lock, then hands it over if the job still lives.
+/// Sorts what was received so far, off every lock, with the sort the job has now, then hands
+/// it over if the job still lives. A resort between the two makes this result late: the
+/// state drops it, and the next one, the last at least, comes with the new sort.
 fn publish(p: &Pending, entries: &[Entry], done: bool) {
+    let (generation, sort, filter) = p.job.spec(done);
     let all: Arc<[Entry]> = entries.into();
     let mut order: Vec<u32> = (0..all.len() as u32)
-        .filter(|&i| p.filter.accepts(&all[i as usize]))
+        .filter(|&i| filter.accepts(&all[i as usize]))
         .collect();
-    p.sort.sort_indices(&all, &mut order);
-    p.job.deliver(|| {
-        p.sink
-            .progress(p.tab, p.job.generation, all, order.into(), done)
-    });
+    sort.sort_indices(&all, &mut order);
+    p.job
+        .deliver(|| p.sink.progress(p.tab, generation, all, order.into(), done));
 }
 
 #[cfg(test)]
@@ -604,6 +654,60 @@ mod tests {
             Seen::Progress { entries, .. } => assert_eq!(entries, 1000),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn resort_sorts_the_listing_under_way_without_reading_again() {
+        let fake = Fake::new(1000, Duration::ZERO);
+        let (open, gate) = mpsc::channel();
+        *fake.gate.lock().unwrap() = Some(gate);
+        let lister = Lister::new(fake.clone());
+        let (sink, rx) = Recorder::new();
+        lister.start(
+            T1,
+            1,
+            "dossier".into(),
+            SortSpec::default(),
+            Filter::default(),
+            sink.clone(),
+        );
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_secs(5)),
+            Ok(Seen::Progress { generation: 1, .. })
+        ));
+        let by_size = SortSpec::default().with_key(SortKey::Size);
+        let shown = Filter { show_hidden: true };
+        assert!(lister.resort(T1, 1, 2, by_size, shown), "taken");
+        assert!(
+            !lister.resort(T1, 1, 3, by_size, shown),
+            "not the generation any more"
+        );
+        for _ in 0..10 {
+            let _ = open.send(());
+        }
+        match wait_done(&rx, T1) {
+            Seen::Progress {
+                generation,
+                names,
+                entries,
+                ..
+            } => {
+                assert_eq!(generation, 2);
+                assert_eq!(entries, 1000, "every entry, the first batches kept");
+                assert_eq!(names.len(), 1000, "the hidden ones shown");
+                assert_eq!(
+                    names[100],
+                    name_at(999),
+                    "the biggest file first, after the 100 folders"
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(*fake.batches.lock().unwrap(), 4, "the folder was read once");
+        assert!(
+            !lister.resort(T1, 2, 4, SortSpec::default(), Filter::default()),
+            "over: the caller lists again"
+        );
     }
 
     #[test]
