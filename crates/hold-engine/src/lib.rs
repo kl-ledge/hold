@@ -13,5 +13,6 @@ pub mod hub;
 pub mod icons;
 pub mod lister;
 pub mod sizes;
+pub mod watcher;
 #[cfg(windows)]
 pub mod windows;

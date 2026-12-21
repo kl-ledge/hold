@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::entry::Entry;
 use crate::history::History;
-use crate::listing::TabId;
+use crate::listing::{Changed, Changes, MAX_CHANGED_NAMES, TabId};
 use crate::messages::Alert;
 use crate::sort::SortSpec;
 
@@ -287,6 +287,17 @@ impl Marks {
         }
     }
 
+    /// The entries were changed in place (the watch): `moved` gives each old index its new
+    /// one, `None` for an entry gone, whose mark goes with it.
+    pub fn remap(&mut self, moved: &[Option<u32>]) {
+        let on = std::mem::take(&mut self.on);
+        for (old, marked) in on.into_iter().enumerate() {
+            if let (true, Some(Some(new))) = (marked, moved.get(old)) {
+                self.set(*new, true);
+            }
+        }
+    }
+
     /// Unmarks everything, the names still to carry over included.
     pub fn unmark_all(&mut self) {
         self.on.clear();
@@ -429,6 +440,12 @@ impl Sizes {
             .collect()
     }
 
+    /// Forgets the size of the folder named `name` (gone, or changed): its row shows
+    /// `<DOSSIER>` again; a walk of it under way is dropped when it ends.
+    pub fn forget(&mut self, name: &str) {
+        self.by_name.remove(name);
+    }
+
     /// Drops every size; walks under way become late. Returns whether some were under way.
     pub fn clear(&mut self) -> bool {
         let computing = self.computing();
@@ -437,6 +454,44 @@ impl Sizes {
         self.sort_pending = false;
         self.epoch += 1;
         computing
+    }
+}
+
+/// The changes of a watched folder that came while its listing or a sort was under way:
+/// applied once it is over ([`Core::settle_changes`](super::Core::settle_changes)).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Pending {
+    pub changed: Vec<Changed>,
+    pub renamed: Vec<(Arc<str>, Arc<str>)>,
+    /// The folder is to be listed again: the names no longer matter.
+    pub rescan: bool,
+}
+
+impl Pending {
+    pub fn is_empty(&self) -> bool {
+        !self.rescan && self.changed.is_empty()
+    }
+
+    /// Adds a packet after those kept: a name read later counts over the same name read
+    /// before. Too many names make a rescan.
+    pub fn add(&mut self, changes: Changes) {
+        match changes {
+            Changes::Rescan => self.rescan = true,
+            Changes::Names { changed, renamed } => {
+                if self.rescan {
+                    return;
+                }
+                self.changed.extend(changed);
+                self.renamed.extend(renamed);
+                if self.changed.len() > MAX_CHANGED_NAMES {
+                    self.rescan = true;
+                }
+            }
+        }
+        if self.rescan {
+            self.changed.clear();
+            self.renamed.clear();
+        }
     }
 }
 
@@ -502,6 +557,11 @@ pub(crate) struct Tab {
     pub marks: Marks,
     /// The folder sizes asked for.
     pub sizes: Sizes,
+    /// The folder its watch is for and the watch's epoch, which changes with the folder: a
+    /// packet of another epoch is late ([`Core::watches`](super::Core::watches)).
+    pub watch: Option<(PathBuf, u64)>,
+    /// The changes that came while a listing or a sort was under way.
+    pub pending: Pending,
 }
 
 impl Tab {
@@ -525,6 +585,8 @@ impl Tab {
             editing: false,
             marks: Marks::default(),
             sizes: Sizes::default(),
+            watch: None,
+            pending: Pending::default(),
         }
     }
 
