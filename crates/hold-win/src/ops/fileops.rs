@@ -333,9 +333,45 @@ struct Sink {
     last: Mutex<(u32, u32)>,
     /// Raised at the engine's first sign of life (see `engine_guard::supervise`).
     life: Arc<Life>,
+    /// Destinations that existed when the engine was about to copy or move onto them (a
+    /// folder it merges into, a file it replaces): not results of this operation. The engine
+    /// names them as what it made, and the undo would then send the folder, with all it held
+    /// before, to the bin.
+    there_before: Mutex<std::collections::HashSet<String>>,
+}
+
+/// A path as Windows compares it, for [`Sink::there_before`].
+fn path_key(p: &Path) -> String {
+    p.to_string_lossy().trim_end_matches('\\').to_lowercase()
 }
 
 impl Sink {
+    /// Before a copy or move of `item` into `dest` (as `name`, or its own): notes the
+    /// destination when it exists already.
+    fn before(&self, item: Option<&IShellItem>, dest: Option<&IShellItem>, name: &PCWSTR) {
+        let Some(dir) = dest.and_then(item_path) else {
+            return;
+        };
+        // SAFETY: a non-null name the engine passes is NUL-terminated UTF-16 that lives for
+        // the call.
+        let given = (!name.is_null())
+            .then(|| unsafe { name.to_string() }.ok())
+            .flatten()
+            .filter(|n| !n.is_empty());
+        // (the engine passes an empty name for "its own")
+        let name = match given {
+            Some(n) => Some(n.into()),
+            None => item
+                .and_then(item_path)
+                .and_then(|p| p.file_name().map(std::ffi::OsStr::to_os_string)),
+        };
+        let Some(name) = name else { return };
+        let at = dir.join(name);
+        if std::fs::symlink_metadata(&at).is_ok() {
+            lock(&self.there_before).insert(path_key(&at));
+        }
+    }
+
     fn check(&self) -> windows_core::Result<()> {
         self.life.signal();
         // "Pause": the shell's engine has no pause of its own, but it calls its sink on the
@@ -357,6 +393,9 @@ impl Sink {
             return;
         }
         if let (Some(a), Some(b)) = (fs_path(src), fs_path(created)) {
+            if lock(&self.there_before).contains(&path_key(&b)) {
+                return;
+            }
             lock(&self.tracker.results).push((a, b));
         }
     }
@@ -414,9 +453,10 @@ impl IFileOperationProgressSink_Impl for Sink_Impl {
         &self,
         _f: u32,
         item: Ref<IShellItem>,
-        _d: Ref<IShellItem>,
-        _n: &PCWSTR,
+        d: Ref<IShellItem>,
+        n: &PCWSTR,
     ) -> windows_core::Result<()> {
+        self.before(item.as_ref(), d.as_ref(), n);
         self.item(item);
         self.check()
     }
@@ -436,9 +476,10 @@ impl IFileOperationProgressSink_Impl for Sink_Impl {
         &self,
         _f: u32,
         item: Ref<IShellItem>,
-        _d: Ref<IShellItem>,
-        _n: &PCWSTR,
+        d: Ref<IShellItem>,
+        n: &PCWSTR,
     ) -> windows_core::Result<()> {
+        self.before(item.as_ref(), d.as_ref(), n);
         self.item(item);
         self.check()
     }
@@ -536,6 +577,7 @@ fn perform_tracked(
         tracker: tracker.clone(),
         last: Mutex::new((0, 0)),
         life,
+        there_before: Mutex::default(),
     }
     .into();
     // SAFETY: `op` and `sink` are live objects of this apartment; the sink is unadvised
