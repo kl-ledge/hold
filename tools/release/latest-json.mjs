@@ -1,9 +1,10 @@
 // Copyright (c) 2026 kl-ledge. MIT License: see https://github.com/kl-ledge/berth/blob/main/LICENSE.
 // From Berth tools/release/latest-json.mjs at 34129a2, adapted for Hold.
 
-// `node tools/release/latest-json.mjs <nsis dir> <download base URL>`: writes latest.json, the
-// update manifest tauri-plugin-updater reads, next to the signed NSIS installer of the version
-// in apps/hold/src-tauri/tauri.conf.json. The base URL is where the release serves its assets,
+// `node tools/release/latest-json.mjs <nsis dir> <download base URL> <notes file>`: writes
+// latest.json, the update manifest tauri-plugin-updater reads, next to the signed NSIS installer
+// of the version in apps/hold/src-tauri/tauri.conf.json. Its notes are the release's, cut from
+// CHANGELOG.md by changelog-notes.mjs. The base URL is where the release serves its assets,
 // such as https://github.com/kl-ledge/hold/releases/download/v0.3.0. See ADR 0006.
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -16,17 +17,19 @@ const INSTALLER_NAME = /^[A-Za-z0-9._-]+$/;
 
 /**
  * The update manifest for one Windows x64 installer.
- * @param {{version: string, pubDate: Date, signature: string, url: string}} release
+ * @param {{version: string, pubDate: Date, signature: string, url: string, notes: string}} release
  * @returns {object} The latest.json content.
  */
-export function updateManifest({ version, pubDate, signature, url }) {
+export function updateManifest({ version, pubDate, signature, url, notes }) {
   if (!VERSION.test(version)) throw new Error(`bad version: ${version}`);
   const sig = signature.trim();
   if (sig === "") throw new Error("empty signature");
   if (!url.startsWith("https://")) throw new Error(`the installer URL must be https: ${url}`);
+  const text = (notes ?? "").trim();
+  if (text === "") throw new Error("empty notes");
   return {
     version,
-    notes: `Hold ${version}`,
+    notes: text,
     pub_date: pubDate.toISOString(),
     platforms: { "windows-x86_64": { signature: sig, url } },
   };
@@ -59,9 +62,9 @@ export function assetUrl(base, file) {
   return `${base.replace(/\/+$/, "")}/${encodeURIComponent(file)}`;
 }
 
-function main([dir, base]) {
-  if (!dir || !base) {
-    console.error("usage: node tools/release/latest-json.mjs <nsis dir> <download base URL>");
+function main([dir, base, notesFile]) {
+  if (!dir || !base || !notesFile) {
+    console.error("usage: node tools/release/latest-json.mjs <nsis dir> <download base URL> <notes file>");
     process.exit(2);
   }
   const root = resolve(fileURLToPath(import.meta.url), "../../..");
@@ -72,6 +75,7 @@ function main([dir, base]) {
     pubDate: new Date(),
     signature: readFileSync(join(dir, sig), "utf8"),
     url: assetUrl(base, exe),
+    notes: readFileSync(notesFile, "utf8"),
   });
   const out = join(dir, "latest.json");
   writeFileSync(out, `${JSON.stringify(manifest, null, 2)}\n`);
