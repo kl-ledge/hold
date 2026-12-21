@@ -1,0 +1,424 @@
+//! The folder size service: each folder asked for (Space, Alt Shift Enter) is walked on a
+//! worker thread of its own, never on the window's thread nor under the state's lock. Walks
+//! are given up by tab and by epoch, as listings are: a tab that lists its folder again (another
+//! folder, Ctrl R) starts a new epoch, and nothing of an older one reaches the state any more.
+
+use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use hold_core::listing::{FolderSize, TabId};
+
+/// Where folders are walked: the disk on Windows (`hold-win`), a fake in tests.
+pub trait SizeSource: Send + Sync + 'static {
+    /// What `dir` weighs, its subfolders included; asks `cancelled` now and then and, when it
+    /// says yes, stops with what it has (the service drops it).
+    fn size(&self, dir: &Path, cancelled: &dyn Fn() -> bool) -> FolderSize;
+}
+
+/// Where the sizes go: the state, in the app. Called on the walk's thread; it must not call
+/// the service back (the hub queues an intent).
+pub trait SizeSink: Send + Sync {
+    /// Folder `index` of tab `tab`, asked at `epoch`, weighs `size`.
+    fn size(&self, tab: TabId, epoch: u64, index: u32, size: FolderSize);
+}
+
+/// How many folders are walked at once; more wait their turn. A walk given up (its tab went
+/// elsewhere) no longer counts, even while its thread is still stuck in the disk.
+pub const MAX_RUNNING: usize = 4;
+
+/// How many walk threads may live at once, given-up ones still stuck in the disk included.
+pub const MAX_THREADS: usize = 16;
+
+/// A tab's walks of one epoch: given up together.
+#[derive(Clone)]
+struct Batch {
+    epoch: u64,
+    /// Set when the walks are given up; asked by the source as it goes, and under `live`
+    /// before every hand-over to the sink.
+    cancelled: Arc<AtomicBool>,
+    /// Held while a walk hands its size to the sink; set to false, under it, by a cancel. Once
+    /// a cancel has it, no size of the batch reaches the sink any more.
+    live: Arc<Mutex<bool>>,
+}
+
+impl Batch {
+    fn new(epoch: u64) -> Self {
+        Self {
+            epoch,
+            cancelled: Arc::new(AtomicBool::new(false)),
+            live: Arc::new(Mutex::new(true)),
+        }
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+
+    fn same(&self, other: &Batch) -> bool {
+        Arc::ptr_eq(&self.live, &other.live)
+    }
+
+    /// Stops the batch: its sources stop at their next question, and nothing more of it
+    /// reaches the sink once this returns (it waits for a hand-over in progress).
+    fn kill(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        *lock(&self.live) = false;
+    }
+}
+
+/// A walk asked for.
+struct Walk {
+    tab: TabId,
+    index: u32,
+    dir: PathBuf,
+    batch: Batch,
+    sink: Arc<dyn SizeSink>,
+    /// Whether the walk takes one of the [`MAX_RUNNING`] places: from its start until it ends
+    /// or is given up, whichever comes first.
+    counted: Arc<AtomicBool>,
+}
+
+#[derive(Default)]
+struct Inner {
+    /// Each tab's batch: the epoch its walks belong to.
+    batches: HashMap<TabId, Batch>,
+    queue: VecDeque<Walk>,
+    /// The places of the walks running, by tab, to give back when the tab's batch goes.
+    places: HashMap<TabId, Vec<Arc<AtomicBool>>>,
+    /// Walks running and not given up: at most [`MAX_RUNNING`].
+    running: usize,
+    /// Walk threads alive, given-up ones still in the disk included: at most [`MAX_THREADS`].
+    threads: usize,
+}
+
+impl Inner {
+    /// Gives a place back if the walk still has it.
+    fn release(&mut self, counted: &AtomicBool) {
+        if counted.swap(false, Ordering::SeqCst) {
+            self.running -= 1;
+        }
+    }
+
+    /// Takes `tab`'s batch away, with its waiting walks and its places; the caller kills it
+    /// once `Inner`'s lock is released.
+    fn drop_tab(&mut self, tab: TabId) -> Option<Batch> {
+        self.queue.retain(|w| w.tab != tab);
+        for counted in self.places.remove(&tab).unwrap_or_default() {
+            self.release(&counted);
+        }
+        self.batches.remove(&tab)
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The size service: one thread per walk, at most [`MAX_RUNNING`] at once.
+///
+/// [`start`](Self::start) and [`cancel`](Self::cancel) may wait for a hand-over to the sink in
+/// progress: never call them while holding the state's lock.
+pub struct Sizer {
+    source: Arc<dyn SizeSource>,
+    inner: Arc<Mutex<Inner>>,
+}
+
+impl Sizer {
+    /// A service walking with `source`.
+    pub fn new(source: Arc<dyn SizeSource>) -> Self {
+        Self {
+            source,
+            inner: Arc::new(Mutex::new(Inner::default())),
+        }
+    }
+
+    /// Walks `dir`, folder `index` of tab `tab`, for its size, handed to `sink` with `epoch`.
+    /// A new epoch for the tab gives up the walks of its older one first: nothing more of
+    /// them reaches the sink once this returns.
+    pub fn start(&self, tab: TabId, epoch: u64, index: u32, dir: PathBuf, sink: Arc<dyn SizeSink>) {
+        let (batch, old) = {
+            let mut inner = lock(&self.inner);
+            match inner.batches.get(&tab) {
+                Some(b) if b.epoch == epoch => (b.clone(), None),
+                _ => {
+                    let old = inner.drop_tab(tab);
+                    let batch = Batch::new(epoch);
+                    inner.batches.insert(tab, batch.clone());
+                    (batch, old)
+                }
+            }
+        };
+        // (outside `Inner`'s lock: the old batch may be handing a size over)
+        if let Some(old) = old {
+            old.kill();
+        }
+        let mut inner = lock(&self.inner);
+        // (another epoch for the tab came in meanwhile: it wins)
+        if inner.batches.get(&tab).is_some_and(|b| b.same(&batch)) {
+            inner.queue.push_back(Walk {
+                tab,
+                index,
+                dir,
+                batch,
+                sink,
+                counted: Arc::new(AtomicBool::new(false)),
+            });
+        }
+        pump(&self.inner, &mut inner, &self.source);
+    }
+
+    /// Gives up every walk of `tab`: nothing more of them reaches the sink once this returns,
+    /// and their places go to waiting walks even while their threads are still stuck.
+    pub fn cancel(&self, tab: TabId) {
+        let old = lock(&self.inner).drop_tab(tab);
+        if let Some(old) = old {
+            old.kill();
+        }
+        let mut inner = lock(&self.inner);
+        pump(&self.inner, &mut inner, &self.source);
+    }
+}
+
+/// Starts waiting walks while places and threads are free.
+fn pump(shared: &Arc<Mutex<Inner>>, inner: &mut Inner, source: &Arc<dyn SizeSource>) {
+    while inner.running < MAX_RUNNING && inner.threads < MAX_THREADS {
+        let Some(walk) = inner.queue.pop_front() else {
+            return;
+        };
+        if walk.batch.is_cancelled() {
+            continue;
+        }
+        walk.counted.store(true, Ordering::SeqCst);
+        inner.running += 1;
+        inner.threads += 1;
+        inner
+            .places
+            .entry(walk.tab)
+            .or_default()
+            .push(walk.counted.clone());
+        let counted = walk.counted.clone();
+        let tab = walk.tab;
+        let (shared_there, source_there) = (shared.clone(), source.clone());
+        let spawned = std::thread::Builder::new()
+            .name("hold-size".into())
+            .spawn(move || {
+                let _done = Finished {
+                    shared: shared_there,
+                    tab: walk.tab,
+                    counted: walk.counted.clone(),
+                    batch: walk.batch.clone(),
+                    source: source_there.clone(),
+                };
+                run(source_there.as_ref(), &walk);
+            });
+        if spawned.is_err() {
+            inner.threads -= 1;
+            inner.release(&counted);
+            if let Some(places) = inner.places.get_mut(&tab) {
+                places.retain(|c| !Arc::ptr_eq(c, &counted));
+            }
+            return;
+        }
+    }
+}
+
+/// Ends a walk's thread, even one whose source panicked: frees its thread and, if it still
+/// has one, its place; forgets the tab's batch once none of its walks is left, and starts a
+/// waiting walk.
+struct Finished {
+    shared: Arc<Mutex<Inner>>,
+    tab: TabId,
+    counted: Arc<AtomicBool>,
+    batch: Batch,
+    source: Arc<dyn SizeSource>,
+}
+
+impl Drop for Finished {
+    fn drop(&mut self) {
+        let mut inner = lock(&self.shared);
+        inner.threads -= 1;
+        inner.release(&self.counted);
+        if let Some(places) = inner.places.get_mut(&self.tab) {
+            places.retain(|c| !Arc::ptr_eq(c, &self.counted));
+            if places.is_empty() {
+                inner.places.remove(&self.tab);
+            }
+        }
+        let tab = self.tab;
+        if !inner.places.contains_key(&tab)
+            && !inner.queue.iter().any(|w| w.tab == tab)
+            && inner.batches.get(&tab).is_some_and(|b| b.same(&self.batch))
+        {
+            inner.batches.remove(&tab);
+        }
+        let shared = self.shared.clone();
+        pump(&shared, &mut inner, &self.source);
+    }
+}
+
+/// One walk, on its own thread.
+fn run(source: &dyn SizeSource, walk: &Walk) {
+    let size = source.size(&walk.dir, &|| walk.batch.is_cancelled());
+    let live = lock(&walk.batch.live);
+    if *live && !walk.batch.is_cancelled() {
+        walk.sink.size(walk.tab, walk.batch.epoch, walk.index, size);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::{self, Receiver, Sender};
+    use std::time::Duration;
+
+    const WAIT: Duration = Duration::from_secs(5);
+
+    /// Folders weigh their name's length; `lent*` folders wait for their gate (or, without
+    /// one, for being cancelled); `sourd*` ones wait for their gate whatever is asked.
+    #[derive(Default)]
+    struct Disk {
+        gates: Mutex<HashMap<PathBuf, Receiver<()>>>,
+        /// The folders whose walk saw `cancelled()` say yes.
+        stopped: Mutex<Vec<PathBuf>>,
+    }
+
+    impl Disk {
+        fn gate(&self, dir: &str) -> Sender<()> {
+            let (tx, rx) = mpsc::channel();
+            lock(&self.gates).insert(PathBuf::from(dir), rx);
+            tx
+        }
+    }
+
+    impl SizeSource for Disk {
+        fn size(&self, dir: &Path, cancelled: &dyn Fn() -> bool) -> FolderSize {
+            let name = dir.file_name().unwrap().to_string_lossy().into_owned();
+            let gate = lock(&self.gates).remove(dir);
+            if name.starts_with("lent") || name.starts_with("sourd") {
+                let deaf = name.starts_with("sourd");
+                loop {
+                    if !deaf && cancelled() {
+                        lock(&self.stopped).push(dir.to_path_buf());
+                        break;
+                    }
+                    if let Some(gate) = &gate
+                        && gate.recv_timeout(Duration::from_millis(5)).is_ok()
+                    {
+                        break;
+                    }
+                    if gate.is_none() {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                }
+            }
+            FolderSize {
+                bytes: name.len() as u64,
+                partial: false,
+            }
+        }
+    }
+
+    type Got = (TabId, u64, u32, u64);
+
+    struct Sink(Mutex<Sender<Got>>);
+
+    impl SizeSink for Sink {
+        fn size(&self, tab: TabId, epoch: u64, index: u32, size: FolderSize) {
+            let _ = lock(&self.0).send((tab, epoch, index, size.bytes));
+        }
+    }
+
+    fn service() -> (Arc<Disk>, Sizer, Arc<dyn SizeSink>, Receiver<Got>) {
+        let disk = Arc::new(Disk::default());
+        let (tx, rx) = mpsc::channel();
+        let sizer = Sizer::new(disk.clone());
+        (disk, sizer, Arc::new(Sink(Mutex::new(tx))), rx)
+    }
+
+    #[test]
+    fn a_folder_s_size_comes_with_its_tab_epoch_and_index() {
+        let (_disk, sizer, sink, rx) = service();
+        sizer.start(TabId(1), 3, 7, PathBuf::from("/x/abc"), sink);
+        assert_eq!(rx.recv_timeout(WAIT), Ok((TabId(1), 3, 7, 3)));
+    }
+
+    #[test]
+    fn cancelled_on_folder_change() {
+        let (disk, sizer, sink, rx) = service();
+        sizer.start(TabId(1), 1, 0, PathBuf::from("/x/lent"), sink.clone());
+        // the tab goes to another folder: its walks are given up
+        sizer.cancel(TabId(1));
+        sizer.start(TabId(1), 2, 0, PathBuf::from("/y/ab"), sink);
+        assert_eq!(rx.recv_timeout(WAIT), Ok((TabId(1), 2, 0, 2)));
+        // the walk of the old folder was told to stop, and said nothing
+        let deadline = std::time::Instant::now() + WAIT;
+        while lock(&disk.stopped).is_empty() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(*lock(&disk.stopped), [PathBuf::from("/x/lent")]);
+        assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
+    }
+
+    #[test]
+    fn late_result_of_old_generation_dropped() {
+        let (disk, sizer, sink, rx) = service();
+        let gate = disk.gate("/x/sourd");
+        sizer.start(TabId(1), 1, 4, PathBuf::from("/x/sourd"), sink.clone());
+        // a new epoch for the tab (Ctrl R), while the old walk does not listen
+        sizer.start(TabId(1), 2, 4, PathBuf::from("/x/abcd"), sink);
+        assert_eq!(rx.recv_timeout(WAIT), Ok((TabId(1), 2, 4, 4)));
+        // the old walk ends at last: its size is late
+        gate.send(()).unwrap();
+        assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
+    }
+
+    #[test]
+    fn one_slow_folder_does_not_block_others() {
+        let (disk, sizer, sink, rx) = service();
+        let gate = disk.gate("/x/sourd");
+        sizer.start(TabId(1), 1, 0, PathBuf::from("/x/sourd"), sink.clone());
+        for (i, name) in ["a", "bb", "ccc", "dddd", "eeeee", "ffffff"]
+            .iter()
+            .enumerate()
+        {
+            sizer.start(
+                TabId(1),
+                1,
+                i as u32 + 1,
+                PathBuf::from("/x").join(name),
+                sink.clone(),
+            );
+        }
+        // another tab's walk too
+        sizer.start(TabId(2), 9, 0, PathBuf::from("/z/zz"), sink);
+        let mut got: Vec<Got> = (0..7).map(|_| rx.recv_timeout(WAIT).unwrap()).collect();
+        got.sort();
+        assert_eq!(got.len(), 7);
+        assert!(
+            !got.contains(&(TabId(1), 1, 0, 5)),
+            "the slow one is not among them"
+        );
+        gate.send(()).unwrap();
+        assert_eq!(rx.recv_timeout(WAIT), Ok((TabId(1), 1, 0, 5)));
+    }
+
+    #[test]
+    fn given_up_walks_free_their_places() {
+        let (_disk, sizer, sink, rx) = service();
+        // more stuck walks than places, all given up: the next walk still runs
+        for i in 0..MAX_RUNNING as u32 + 2 {
+            sizer.start(
+                TabId(1),
+                1,
+                i,
+                PathBuf::from(format!("/x/lent{i}")),
+                sink.clone(),
+            );
+        }
+        sizer.cancel(TabId(1));
+        sizer.start(TabId(2), 1, 0, PathBuf::from("/y/abc"), sink);
+        assert_eq!(rx.recv_timeout(WAIT), Ok((TabId(2), 1, 0, 3)));
+    }
+}

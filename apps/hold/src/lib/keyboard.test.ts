@@ -144,6 +144,13 @@ test("Space, Insert and Shift ↑ ↓ mark; the keypad's + - * / are told from t
   expect(space.event.defaultPrevented, "the list does not scroll").toBe(true);
 });
 
+test("Alt Shift Enter computes the folders' sizes, Enter still opens", () => {
+  expect(matchKey(keymap, press("Enter", "Enter", { alt: true, shift: true }))).toBe("folderSizes");
+  expect(matchKey(keymap, press("Enter", "Enter"))).toBe("open");
+  const sizes = keydown({ key: "Enter", code: "Enter", altKey: true, shiftKey: true });
+  expect(sizes.ran).toEqual(["folderSizes"]);
+});
+
 test("letting Shift go ends a run of Shift ↑ ↓", () => {
   const run = vi.fn();
   const released = vi.fn();

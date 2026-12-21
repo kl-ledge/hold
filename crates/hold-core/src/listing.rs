@@ -34,3 +34,12 @@ pub enum ListError {
 )]
 #[serde(transparent)]
 pub struct TabId(pub u64);
+
+/// What a folder weighs, its subfolders included, as the size service found it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FolderSize {
+    /// The bytes of every file found.
+    pub bytes: u64,
+    /// Some subfolder could not be read: the folder weighs at least `bytes`.
+    pub partial: bool,
+}

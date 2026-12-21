@@ -87,6 +87,7 @@ const UNIT_ACTIONS: readonly string[] = [
   "invertMarks",
   "markSameExt",
   "restoreMarks",
+  "folderSizes",
 ];
 
 function isSort(value: unknown): value is SortSpec {

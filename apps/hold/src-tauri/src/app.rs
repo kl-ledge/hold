@@ -17,7 +17,7 @@ use hold_core::state::{Core, Effects, Env};
 use hold_engine::drives::{DrivesRefresher, REFRESH_EVERY};
 use hold_engine::hub::{FRAME, Hub, HubConfig};
 use hold_engine::icons::Icons;
-use hold_engine::windows::{ShellPainter, WinDirs, WinDrives};
+use hold_engine::windows::{ShellPainter, WinDirs, WinDrives, WinSizes};
 use tauri::{App, Manager, WindowEvent};
 
 use crate::publish::TauriOut;
@@ -152,6 +152,7 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
             started,
             frame: FRAME,
             icons: Some(icons),
+            sizes: Arc::new(WinSizes),
         },
     );
     let arg = folder_argument();

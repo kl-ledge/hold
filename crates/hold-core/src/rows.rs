@@ -9,7 +9,7 @@ use crate::entry::{EntryKind, split_name_and_ext};
 use crate::format::{datetime_fr, size_fr};
 use crate::icons;
 use crate::listing::TabId;
-use crate::state::{Core, Refusal};
+use crate::state::{Core, DirSize, Refusal};
 
 /// The most rows one page carries.
 pub const MAX_PAGE: u32 = 512;
@@ -21,7 +21,9 @@ pub const LINK: u8 = 2;
 /// Flag of a row: the entry is marked (written in coral, weight 600).
 pub const MARKED: u8 = 4;
 
-/// One row: `[name, ext, size, modified, kind, icon, flags]`. `kind` is `up` (`..`), `dir`
+/// One row: `[name, ext, size, modified, kind, icon, flags]`. A folder's size is
+/// `<DOSSIER>`, `…` while it is walked, then its size (`1,2 Mo`, `1,2 Mo+` when a subfolder
+/// could not be read). `kind` is `up` (`..`), `dir`
 /// or `file`; `icon` is the key of its picture for the `hold-icon` protocol (see
 /// [`icons`]; `..` has a plain folder's); `flags` are [`HIDDEN`], [`LINK`] and [`MARKED`].
 pub type Row = (String, String, String, String, RowKind, Option<String>, u8);
@@ -113,7 +115,17 @@ impl Core {
                             name.to_string(),
                             ext.to_string(),
                             if is_dir {
-                                "<DOSSIER>".to_string()
+                                match tab.sizes.get(i) {
+                                    None => "<DOSSIER>".to_string(),
+                                    Some(DirSize::Computing) => "…".to_string(),
+                                    Some(DirSize::Known { bytes, partial }) => {
+                                        let mut s = size_fr(bytes);
+                                        if partial {
+                                            s.push('+');
+                                        }
+                                        s
+                                    }
+                                }
                             } else {
                                 size_fr(e.size)
                             },

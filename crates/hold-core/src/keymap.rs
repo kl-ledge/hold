@@ -128,7 +128,7 @@ pub enum Action {
     /// Ctrl →: the same in the right pane, shown if it was not.
     OpenRight,
     /// Space: mark or unmark the entry under the cursor, then the next one; on a folder, also
-    /// its size (task 3).
+    /// walk it for its size.
     Mark,
     /// Insert: mark or unmark the entry under the cursor, then the next one.
     MarkNoSize,
@@ -151,6 +151,8 @@ pub enum Action {
     MarkSameExt,
     /// Num/: the marks before the last collective change.
     RestoreMarks,
+    /// Alt Shift Enter: walk every folder of the list for its size.
+    FolderSizes,
 }
 
 /// One key of the table: a combination and what it does.
@@ -223,6 +225,7 @@ pub fn default_keymap() -> Vec<KeyBinding> {
         ("NumpadMultiply", InvertMarks),
         ("Alt+NumpadAdd", MarkSameExt),
         ("NumpadDivide", RestoreMarks),
+        ("Alt+Shift+Enter", FolderSizes),
     ]
     .into_iter()
     .map(|(k, a)| (k.to_string(), a))
@@ -523,6 +526,7 @@ mod tests {
         ("Inverser la sélection", Action::InvertMarks),
         ("Sélectionner la même extension", Action::MarkSameExt),
         ("Restaurer la sélection précédente", Action::RestoreMarks),
+        ("Calculer la taille des dossiers", Action::FolderSizes),
     ];
 
     /// A key of `docs/shortcuts.md` (`Ctrl Maj F3`, `Retour arrière`) in the table's form.
@@ -801,6 +805,18 @@ mod tests {
         assert_eq!(press("/", "Slash", false, false, true, false), None);
         // Ctrl and the main - is the WebView's zoom, swallowed but not Ctrl Num-
         assert_eq!(press("-", "Minus", true, false, false, false), None);
+    }
+
+    #[test]
+    fn alt_shift_enter_computes_folder_sizes() {
+        assert_eq!(
+            press("Enter", "Enter", false, true, true, false),
+            Some(Action::FolderSizes)
+        );
+        assert_eq!(
+            press("Enter", "Enter", false, false, false, false),
+            Some(Action::Open)
+        );
     }
 
     #[test]

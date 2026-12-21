@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use hold_core::entry::{Entry, EntryKind};
 use hold_core::keymap::Action;
-use hold_core::listing::ListError;
+use hold_core::listing::{FolderSize, ListError};
 use hold_core::messages::OpenFailure;
 use hold_core::settings::{self, LoadOutcome, Settings};
 use hold_core::snapshot::{ListingState, Snapshot};
@@ -18,6 +18,7 @@ use hold_core::state::{Core, Effects, Env, Refusal};
 use super::{Hub, HubConfig, Outside};
 use crate::icons::{Done, Icons, Job, Painter, Target};
 use crate::lister::DirSource;
+use crate::sizes::SizeSource;
 
 /// Folders: `D:\x` has three files and a folder `sous`; `D:\x\sous` one file;
 /// `D:\programmes` a program; `D:\interdit`
@@ -75,6 +76,24 @@ impl DirSource for Disk {
         let n = entries.len();
         on_batch(entries);
         Ok(n)
+    }
+}
+
+/// `D:\x\sous` weighs 1,2 Mo; any other folder nothing. Notes a walk made on a forbidden
+/// thread, as the listing does.
+impl SizeSource for Disk {
+    fn size(&self, dir: &Path, _cancelled: &dyn Fn() -> bool) -> FolderSize {
+        if *self.forbidden.lock().unwrap() == Some(std::thread::current().id()) {
+            self.on_forbidden_thread.store(true, Ordering::SeqCst);
+        }
+        FolderSize {
+            bytes: if dir == Path::new(r"D:\x\sous") {
+                1_258_291
+            } else {
+                0
+            },
+            partial: false,
+        }
     }
 }
 
@@ -164,6 +183,7 @@ fn rig_with(settings_path: Option<PathBuf>, frame: Duration) -> Rig {
             started: Instant::now(),
             frame,
             icons: Some(icons.clone()),
+            sizes: disk.clone(),
         },
     );
     hub.intent(Core::start);
@@ -274,6 +294,37 @@ fn sorting_while_reading_does_not_read_the_disk_again() {
     assert_eq!(r.disk.grand.load(Ordering::SeqCst), 1, "read once");
     let first = &r.hub.rows(v.id, v.generation, 1, 1).unwrap().rows[0];
     assert_eq!(first.0, "f599", "biggest first");
+}
+
+#[test]
+fn a_folder_size_is_walked_off_the_command_s_thread_and_shown() {
+    let r = rig(None);
+    r.ready();
+    *r.disk.forbidden.lock().unwrap() = Some(std::thread::current().id());
+    // `..`, then sous: Space walks it
+    r.hub.intent(|core| core.act(Action::Down, 10, 1));
+    r.hub.intent(|core| core.act(Action::Mark, 10, 1));
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        let v = r.hub.snapshot().panes[0].tab.clone();
+        if let Ok(page) = r.hub.rows(v.id, v.generation, 1, 1)
+            && page.rows[0].2 == "1,2\u{a0}Mo"
+        {
+            assert_eq!(page.rows[0].0, "sous");
+            assert!(
+                v.summary.starts_with("1 marqué sur 4, 1,2\u{a0}Mo · "),
+                "{}",
+                v.summary
+            );
+            break;
+        }
+        assert!(Instant::now() < end, "the size in time");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        !r.disk.on_forbidden_thread.load(Ordering::SeqCst),
+        "walked on the command's thread"
+    );
 }
 
 #[test]
