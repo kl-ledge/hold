@@ -46,6 +46,17 @@ pub fn size_fr(bytes: u64) -> String {
     format!("{},{}{NBSP}{}", tenths / 10, tenths % 10, UNITS[unit])
 }
 
+/// A drive's free space as the sidebar writes it: `188,0 Go libres` (the size rule, one
+/// decimal).
+pub fn free_fr(free: u64) -> String {
+    format!("{} libres", size_fr(free))
+}
+
+/// A drive's free space as the path line writes it: `612,0 Go libres sur 1,8 To`.
+pub fn free_of_fr(free: u64, total: u64) -> String {
+    format!("{} sur {}", free_fr(free), size_fr(total))
+}
+
 /// A date as the Modified column writes it, in local time: `20/12/2026 15:33`. An unknown
 /// date (`0`, as the listing gives it) is written as nothing.
 pub fn datetime_fr(unix_ms: i64, tz: &dyn LocalOffset) -> String {
@@ -103,6 +114,18 @@ mod tests {
     fn a_size_that_rounds_up_to_1024_takes_the_next_unit() {
         assert_eq!(size_fr(1024 * 1024 - 1), nb("1,0 Mo"));
         assert_eq!(size_fr(1024 * 1024 - 60), nb("1023,9 Ko"));
+    }
+
+    #[test]
+    fn free_space_follows_the_size_rule() {
+        const GO: u64 = 1024 * 1024 * 1024;
+        // (a no-break space before each unit only)
+        assert_eq!(free_fr(188 * GO), format!("188,0{NBSP}Go libres"));
+        assert_eq!(
+            free_of_fr(612 * GO, 1_979_120_929_996),
+            format!("612,0{NBSP}Go libres sur 1,8{NBSP}To")
+        );
+        assert_eq!(free_fr(1_209_462_790_554), format!("1,1{NBSP}To libres"));
     }
 
     #[test]
