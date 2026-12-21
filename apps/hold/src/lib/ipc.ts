@@ -51,6 +51,6 @@ export const intents = {
   tabClose: (tab: TabId) => invoke<void>("tab_close", { tab }),
   /** « Verrouiller l'onglet » or « Déverrouiller l'onglet ». */
   tabLock: (tab: TabId) => invoke<void>("tab_lock", { tab }),
-  /** A drive of the sidebar: its root in the active tab. */
-  driveOpen: (root: string) => invoke<void>("drive_open", { root }),
+  /** A drive of a pane's drives popup: its root in that pane's tab `tab`. */
+  driveOpen: (tab: TabId, root: string) => invoke<void>("drive_open", { tab, root }),
 };

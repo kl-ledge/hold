@@ -9,8 +9,8 @@ import { Pane } from "./views/Pane";
 import { TitleBar } from "./views/TitleBar";
 
 /**
- * Root view of Hold's window: the title bar, and the bench with its pane (the drives are a
- * popup of the pane, Alt F1 and Alt F2). The
+ * Root view of Hold's window: the title bar, and the bench with its one or two panes, side by
+ * side in equal parts (the drives are a popup of a pane, Alt F1 and Alt F2). The
  * theme follows Windows' (the Theme setting arrives with Paramètres, lot 6). Keys go through
  * the snapshot's key table to Rust; the WebView's own keys never act.
  * @returns The window's content.
@@ -48,15 +48,16 @@ export function App() {
   const active = snapshot?.panes[snapshot.activePane];
   return (
     <div className="hold-window">
-      <TitleBar path={active?.tab.path ?? ""} />
+      <TitleBar path={active?.tab.path ?? ""} split={snapshot?.split ?? false} onSplit={() => act("twoPanes")} />
       <div className="hold-body">
         <main className="hold-bench">
           {snapshot?.panes.map((pane, i) => (
             <Pane
               key={i}
               pane={pane}
+              name={i === 0 ? "Volet gauche" : "Volet droit"}
               active={i === snapshot.activePane}
-              split={snapshot.panes.length > 1}
+              split={snapshot.split}
               drives={snapshot.drives}
               drivesOpen={drivesOn === i}
               onDrives={(open) => setDrivesOn(open ? i : null)}

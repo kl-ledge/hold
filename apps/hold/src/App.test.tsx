@@ -5,6 +5,14 @@ import rows from "../../../crates/hold-core/tests/fixtures/rows.json";
 import fixture from "../../../crates/hold-core/tests/fixtures/snapshot.json";
 
 const answers: Record<string, unknown> = { get_snapshot: fixture, rows };
+/** The fixture in two panes: the right one a copy of the left, on another tab id. */
+const split = (): unknown => {
+  const right = structuredClone(fixture.panes[0]!);
+  right.tab.id = 9;
+  right.tabs = [{ id: 9, title: "berth", locked: false }];
+  right.activeTab = 0;
+  return { ...fixture, split: true, panes: [fixture.panes[0], right], activePane: 0 };
+};
 const invoke = vi.fn(async (command: string, args?: unknown) => (args === null ? undefined : answers[command]));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({}) }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (command: string, args: unknown) => invoke(command, args) }));
@@ -54,4 +62,26 @@ test("Alt F1 and Alt F2 open the drives popup of the only pane, on its drive; É
     expect(queryByRole("menu")).toBeNull();
   }
   expect(invoke).not.toHaveBeenCalledWith("act", expect.anything());
+});
+
+test("two panes: named left and right, Alt F2 opens the right one's drives, « Deux volets » pressed", async () => {
+  answers.get_snapshot = split();
+  try {
+    const { getByRole, getAllByRole } = render(<App />);
+    await waitFor(() => expect(getByRole("region", { name: "Volet droit" })).toBeTruthy());
+    expect(getByRole("region", { name: "Volet gauche" }).classList.contains("is-active")).toBe(true);
+    expect(getByRole("button", { name: "Deux volets" }).getAttribute("aria-pressed")).toBe("true");
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "F2", code: "F2", altKey: true, cancelable: true }));
+    });
+    expect(getByRole("menu", { name: "Lecteurs, Volet droit" })).toBeTruthy();
+    expect(getAllByRole("menu")).toHaveLength(1);
+    invoke.mockClear();
+    act(() => {
+      getByRole("button", { name: "Deux volets" }).click();
+    });
+    expect(invoke).toHaveBeenCalledWith("act", { action: "twoPanes", pageRows: expect.any(Number), columns: 1 });
+  } finally {
+    answers.get_snapshot = fixture;
+  }
 });

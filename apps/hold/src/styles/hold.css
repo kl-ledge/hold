@@ -122,6 +122,32 @@ input:focus-visible {
   color: var(--at-ink2);
 }
 
+/* « Deux volets » (Ctrl F11): an icon button before Réduire; lit with two panes. */
+.hold-titlebtn {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 28px;
+  border-radius: 8px;
+  color: var(--at-ink2);
+}
+
+.hold-titlebtn svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+}
+
+.hold-titlebtn:hover {
+  color: var(--at-ink);
+}
+
+.hold-titlebtn[aria-pressed="true"] {
+  background: var(--at-raise);
+  color: var(--at-ink);
+}
+
 .hold-winbtn {
   display: grid;
   place-items: center;
@@ -494,6 +520,13 @@ input:focus-visible {
 .hold-tile.is-cursor {
   background: var(--hold-cursor);
   box-shadow: var(--hold-cursor-ring);
+}
+
+/* The other pane's cursor: a plain line, no edge. */
+.hold-pane.is-inactive .hold-row.is-cursor,
+.hold-pane.is-inactive .hold-tile.is-cursor {
+  background: var(--at-card);
+  box-shadow: none;
 }
 
 .hold-row.is-hidden,

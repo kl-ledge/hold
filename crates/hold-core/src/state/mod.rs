@@ -14,6 +14,8 @@ mod tab;
 #[cfg(test)]
 mod list_tests;
 #[cfg(test)]
+mod pane_tests;
+#[cfg(test)]
 mod path_tests;
 #[cfg(test)]
 mod tab_tests;
@@ -230,8 +232,12 @@ impl std::fmt::Debug for Env {
 /// The state holder views render from and send intents to.
 #[derive(Debug)]
 pub struct Core {
+    /// The left pane, and the right one once it has been shown: hidden, it keeps its tabs.
     pub(crate) panes: Vec<Pane>,
+    /// Always a pane shown.
     pub(crate) active_pane: usize,
+    /// Two panes shown (Ctrl F11).
+    pub(crate) split: bool,
     pub(crate) drives: Vec<Drive>,
     pub(crate) show_hidden: bool,
     pub(crate) window: Option<WindowPlace>,
@@ -251,6 +257,7 @@ impl Core {
         let mut core = Self {
             panes: Vec::new(),
             active_pane: 0,
+            split: false,
             drives: Vec::new(),
             show_hidden: settings.show_hidden,
             window: settings.window,
@@ -286,7 +293,13 @@ impl Core {
                 0,
             ));
         }
-        core.active_pane = session.active_pane.min(core.panes.len() - 1);
+        core.split = session.split;
+        if core.split && core.panes.len() == 1 {
+            // two panes asked for, one written: the second on the left one's folder
+            let tab = core.new_right_tab();
+            core.panes.push(Pane::new(vec![tab], 0));
+        }
+        core.active_pane = session.active_pane.min(core.shown() - 1);
         core
     }
 
@@ -313,6 +326,7 @@ impl Core {
                     })
                     .collect(),
                 active_pane: self.active_pane,
+                split: self.split,
             },
             window: self.window,
             keymap: self.keymap_overrides.clone(),
@@ -365,6 +379,25 @@ impl Core {
 
     pub(crate) fn tab_mut(&mut self, p: usize, t: usize) -> &mut Tab {
         &mut self.panes[p].tabs[t]
+    }
+
+    /// How many panes are shown: the first `shown()` of `panes`.
+    pub(crate) fn shown(&self) -> usize {
+        if self.split {
+            self.panes.len().min(2)
+        } else {
+            1
+        }
+    }
+
+    /// The second pane's first tab: on the left pane's folder, with its sort and view; not
+    /// listed yet.
+    pub(crate) fn new_right_tab(&mut self) -> Tab {
+        let left = &self.panes[0];
+        let tab = &left.tabs[left.active];
+        let (dir, sort, view) = (tab.path().to_path_buf(), tab.sort, tab.view);
+        let id = self.new_tab_id();
+        Tab::new(id, dir, sort, view, false)
     }
 
     /// The active pane and its active tab.

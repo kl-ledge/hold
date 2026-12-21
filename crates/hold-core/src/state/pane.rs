@@ -1,4 +1,5 @@
-//! A pane: its tabs and the tabs it closed. Lot 1 has one; lot 2 adds the second.
+//! A pane: its tabs and the tabs it closed. Hold has the left one, and the right one once
+//! it has been shown (Ctrl F11).
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
