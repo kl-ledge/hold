@@ -72,9 +72,9 @@ Le lot 2 fait de Hold un gestionnaire à la Total Commander : deux volets côte 
 
 ### Taille des dossiers
 
-- Espace sur un dossier, ou Alt Maj Entrée pour tous, calcule la taille du dossier hors du fil de la fenêtre, sous-dossiers compris (fichiers cachés compris, liens non suivis).
+- Espace sur un dossier, ou Alt Maj Entrée pour tous, calcule la taille du dossier hors du fil de la fenêtre, sous-dossiers compris (fichiers cachés compris, liens non suivis). Un lien ou une jonction de la liste ne se calcule pas : Espace le marque seulement, Alt Maj Entrée le passe. Un dossier OneDrive dont les fichiers ne sont pas sur le disque se calcule comme un autre.
 - Pendant le calcul, la colonne Taille montre « … » ; à la fin, la taille au format du lot 1 (`1,2 Mo`) à la place de `<DOSSIER>`. Un dossier qu'on ne peut pas lire en entier montre la taille trouvée, suivie de « + » **(R)**.
-- Le tri par taille tient compte des tailles calculées ; un dossier sans taille reste à 0.
+- Le tri par taille tient compte des tailles calculées ; un dossier sans taille reste à 0. La liste triée par taille se retrie une fois les calculs de l'onglet finis, pas à chaque taille qui arrive.
 - Les tailles restent en mémoire jusqu'à ce que l'onglet change de dossier ou Ctrl R **(R : la spec générale dit « gardée entre deux lancements » ; cela attend la surveillance des dossiers du lot 3, sans laquelle une taille gardée mentirait)**.
 - Changer de dossier abandonne les calculs en cours de cet onglet.
 
@@ -89,7 +89,7 @@ Le lot 2 fait de Hold un gestionnaire à la Total Commander : deux volets côte 
 - **Les lettres tapées dans un volet** (sans Ctrl ni Alt, hors des touches de la table) vont dans la ligne de commande, qui prend le clavier, comme Total Commander. Un réglage `letters` de `settings.json` les envoie au saut rapide à la place (`"commandLine"` par défaut, `"quickJump"`).
 - Entrée exécute la ligne ; une ligne vide ouvre l'entrée sous le curseur, comme Entrée dans la liste.
 - `cd <chemin>` va au dossier (mêmes chemins que Ctrl L : absolu, relatif au dossier ouvert, UNC, variables, `..`) ; `cd` seul ne fait rien ; `cd \` va à la racine. `X:` seul va à la racine du lecteur X. Un chemin vers un dossier tapé seul y va aussi.
-- Tout autre texte est lancé comme la boîte Exécuter de Windows, dans le dossier du volet actif, sans droits administrateur : le premier mot est le programme, le reste ses arguments ; un document s'ouvre avec son programme.
+- Tout autre texte est lancé comme la boîte Exécuter de Windows, dans le dossier du volet actif, sans demander l'élévation : comme la boîte Exécuter, un programme qui exige les droits administrateur les demande lui-même. Le premier mot est le programme, le reste ses arguments ; un document s'ouvre avec son programme ; une adresse (`https://…`, `mailto:…` : deux caractères au moins avant le `:`) est passée telle quelle à Windows.
 - Un échec se dit dans la ligne d'alerte du volet : « Dossier introuvable : … » ; « Impossible de lancer « … » : » suivi du message de Windows.
 - Après Entrée, la ligne se vide et le clavier revient à la liste.
 - Échap vide la ligne et rend le clavier à la liste.
@@ -137,7 +137,9 @@ Le lot 2 fait de Hold un gestionnaire à la Total Commander : deux volets côte 
 - **Ctrl Alt lettre** (ou une lettre seule avec `letters: "quickJump"`) ouvre le saut rapide : un badge en bas à gauche du volet, au-dessus de la liste (« Saut rapide » en encre secondaire, puis le texte tapé en Geist Mono et un trait de curseur), fond `--at-raise`, contour corail à 60 %.
 - Le curseur va au premier nom qui commence par le texte tapé (sans casse, sans accents distingués **(R)**) ; ↓ et ↑ vont au suivant et au précédent qui commencent pareil.
 - Retour arrière efface une lettre ; Échap ferme ; Entrée ferme et ouvre l'entrée ; toute autre touche ferme le badge et agit normalement. Changer de dossier le ferme.
-- Ctrl Alt lettre sur AZERTY : AltGr n'ouvre pas le saut rapide (AltGr tape un caractère, déjà réglé au lot 1).
+- AltGr (décision de la revue du lot 2) : Windows envoie AltGr comme Ctrl et Alt, et Chromium peut annoncer AltGr pour un vrai Ctrl Alt gauche sur une disposition qui a AltGr. Quand AltGr est annoncé :
+  - si la touche tape un caractère autre que la simple lettre de sa touche (`\` et `@` sur AZERTY, `€`), c'est du texte tapé, qui va dans la ligne de commande ; aucun raccourci (AltGr 8 n'est pas Ctrl \) ;
+  - si elle tape sa simple lettre (A à Z : AltGr n'a pas de caractère sur cette touche, ou c'était un vrai Ctrl Alt), c'est Ctrl Alt lettre : le saut rapide (jamais Ctrl A).
 
 ## Raccourcis du lot
 
@@ -148,9 +150,9 @@ Ceux de [`docs/shortcuts.md`](../shortcuts.md), avec ces changements faits dans 
 
 ## Architecture
 
-- **hold-core** : `Core` garde toujours deux volets dès que le second a existé, et un drapeau `split`. Les marques sont un ensemble d'indices d'entrées du listage (pas de lignes), la sélection d'avant pour Num/. Les tailles de dossiers sont une table indice → état (en cours, taille, partielle). Le masque est un module pur (`mask.rs`) testé sous Linux. Les favoris et l'historique des commandes sont dans `Settings` (version 2, migration de la version 1 : rien à convertir, champs ajoutés). Le résumé et les textes nouveaux vont dans `messages.rs`.
+- **hold-core** : `Core` garde toujours deux volets dès que le second a existé, et un drapeau `split`. Les marques sont un ensemble d'indices d'entrées du listage (pas de lignes), reportées par nom quand un listage du même dossier remplace les entrées, la sélection d'avant pour Num/. Les tailles de dossiers sont une table nom → état (en cours, taille, partielle), pour qu'un calcul demandé pendant Ctrl R tombe sur son dossier dans le nouveau listage. La complétion par Tab est dans hold-core (`command::complete`), sur les noms du listage de l'onglet : elle ne lit pas le disque. Le masque est un module pur (`mask.rs`) testé sous Linux. Les favoris et l'historique des commandes sont dans `Settings` (version 2, migration de la version 1 : rien à convertir, champs ajoutés). Le résumé et les textes nouveaux vont dans `messages.rs`.
 - **hold-engine** : un service de taille des dossiers (fils de travail, abandon par onglet et génération, comme le listage) ; le parcours vient de `hold-win`.
-- **hold-win** : parcours d'un dossier pour sa taille (`FindFirstFileExW`, sans suivre les liens), lancement d'une commande (`ShellExecuteExW` avec le dossier de travail, sans `runas`), complétion des noms.
+- **hold-win** : parcours d'un dossier pour sa taille (`FindFirstFileExW`, sans suivre les liens), lancement d'une commande (`ShellExecuteExW` avec le dossier de travail, sans `runas`).
 - **Instantané** : `split`, volet actif, pour chaque volet ses onglets et sa vue ; par onglet le nombre de marques et le résumé ; les favoris (arbre, dossier favori ou non) ; la ligne de commande (invite) ; la barre des touches (touches en vigueur). Les lignes gagnent `marked` et une taille de dossier.
 - **Vue** : la ligne de commande est un champ de la vue ; ce qu'on y tape reste dans la vue jusqu'à Entrée (`run_command(text)`), Tab (`complete(text)`) ou un historique.
 
