@@ -5,10 +5,20 @@
  * generation (Rust's `stale` refusal, or a late reply).
  */
 
-import type { Refusal, Row, RowsPage, TabId } from "./snapshot";
+import type { Refusal, Row, RowsPage, TabId, View } from "./snapshot";
 
 /** Rows per page asked of Rust. */
 export const PAGE = 128;
+
+/**
+ * The list a tab shows, for {@link RowCache.setList}: its folder and its view, since a row's
+ * icon key depends on the view (16 px icons in Détails, 72 px icons and thumbnails in Icônes).
+ * @param tab - The tab's id, folder and view.
+ * @returns `1:D:\x:details`.
+ */
+export function listKeyOf(tab: { id: TabId; path: string; view: View }): string {
+  return `${tab.id}:${tab.path}:${tab.view}`;
+}
 
 /** Asks Rust for rows `start` to `start + count` of `tab` at `generation` (`intents.rows`). */
 export type FetchRows = (tab: TabId, generation: number, start: number, count: number) => Promise<RowsPage | Refusal>;
@@ -55,7 +65,7 @@ export class RowCache {
    * generation, so that a click on one is dropped by Rust). Another list keeps its last pages
    * aside: a tab shown again draws them at once (as they are if nothing changed there, standing
    * in otherwise). Another folder in the same tab starts empty.
-   * @param key - The tab and its folder: a change of either is another list.
+   * @param key - The tab, its folder and its view ({@link listKeyOf}): a change of any is another list.
    * @param tab - The tab, for `rows`.
    * @param generation - The rows' generation.
    * @param rowCount - How many rows the list has.
