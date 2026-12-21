@@ -13,6 +13,9 @@ tauri = { version = "2", features = [] }
 hold-core.workspace = true
 hold-engine.workspace = true
 hold-win.workspace = true
+tauri-plugin-updater = "2"
+# (generate_context! writes the plugins' config with serde_json)
+serde_json.workspace = true
 
 [lints]
 workspace = true
