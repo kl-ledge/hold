@@ -107,15 +107,16 @@ impl SortJob {
 }
 
 /// Walks a folder for its size, off the window's thread and the state's lock; the size
-/// comes back through [`Core::on_size`] with `tab`, `epoch` and `index`.
+/// comes back through [`Core::on_size`] with `tab`, `epoch` and `walk`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SizeJob {
     /// The tab whose list shows the folder.
     pub tab: TabId,
     /// The tab's sizes when it was asked: a folder change or Ctrl R makes it late.
     pub epoch: u64,
-    /// The folder's index in the tab's entries.
-    pub index: u32,
+    /// The walk's number in the tab's sizes, given back with the size: the folder it is for
+    /// may sit at another index by then (a refresh replaced the entries).
+    pub walk: u32,
     /// The folder.
     pub path: PathBuf,
 }

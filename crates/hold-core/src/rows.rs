@@ -115,7 +115,7 @@ impl Core {
                             name.to_string(),
                             ext.to_string(),
                             if is_dir {
-                                match tab.sizes.get(i) {
+                                match tab.sizes.get(&e.name) {
                                     None => "<DOSSIER>".to_string(),
                                     Some(DirSize::Computing) => "…".to_string(),
                                     Some(DirSize::Known { bytes, partial }) => {

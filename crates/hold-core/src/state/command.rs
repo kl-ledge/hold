@@ -90,7 +90,8 @@ impl Core {
     /// one and goes there (a locked tab opens it in a new tab).
     pub fn on_command_folder(&mut self, tab: TabId, dir: PathBuf) -> Effects {
         let mut fx = Effects::default();
-        let Some((p, t)) = self.locate(tab) else {
+        // a pane hidden since the line ran: the answer is dropped, it never becomes active
+        let Some((p, t)) = self.locate(tab).filter(|&(p, _)| p < self.shown()) else {
             return fx;
         };
         self.focus(p, t, &mut fx);
