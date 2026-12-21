@@ -86,9 +86,11 @@ input:focus-visible {
 }
 
 /* Title bar, 40 px. */
+/* The mockup's 12 px gap: between the grip and Réduire, and between the three buttons. */
 .hold-titlebar {
   display: flex;
   align-items: center;
+  gap: 12px;
   flex: none;
   height: 40px;
   background: var(--hold-chrome);
