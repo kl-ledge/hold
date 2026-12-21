@@ -105,9 +105,18 @@ test("Ctrl R refreshes the folder, not the page", () => {
   expect(event.defaultPrevented).toBe(true);
 });
 
-test("Tab still moves the focus", () => {
-  expect(keydown({ key: "Tab", code: "Tab" }).event.defaultPrevented).toBe(false);
+test("Tab goes to the other pane; Shift Tab still moves the focus", () => {
+  const tab = keydown({ key: "Tab", code: "Tab" });
+  expect(tab.ran).toEqual(["otherPane"]);
+  expect(tab.event.defaultPrevented).toBe(true);
   expect(keydown({ key: "Tab", code: "Tab", shiftKey: true }).event.defaultPrevented).toBe(false);
+});
+
+test("Ctrl F11, Ctrl U, Ctrl ← and Ctrl → are the two panes' keys", () => {
+  expect(matchKey(keymap, press("F11", "F11", { ctrl: true }))).toBe("twoPanes");
+  expect(matchKey(keymap, press("u", "KeyU", { ctrl: true }))).toBe("swapPanes");
+  expect(matchKey(keymap, press("ArrowLeft", "ArrowLeft", { ctrl: true }))).toBe("openLeft");
+  expect(matchKey(keymap, press("ArrowRight", "ArrowRight", { ctrl: true }))).toBe("openRight");
 });
 
 test("Backspace in the Ctrl L field edits the field and does not go up", () => {

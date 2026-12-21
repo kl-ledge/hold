@@ -57,6 +57,7 @@ fn state() -> Core {
                 active: 1,
             }],
             active_pane: 0,
+            split: false,
         },
         ..Settings::default()
     };

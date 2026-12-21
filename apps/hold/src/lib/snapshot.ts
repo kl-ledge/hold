@@ -65,7 +65,12 @@ export type Action =
   | "sortNone"
   | "sortReverse"
   | "toggleHidden"
-  | "quit";
+  | "quit"
+  | "otherPane"
+  | "twoPanes"
+  | "swapPanes"
+  | "openLeft"
+  | "openRight";
 
 /** One key of the table: `Ctrl+Shift+F3`, `Alt+ArrowLeft`, `Alt+Digit1`. */
 export interface KeyBinding {
@@ -119,7 +124,7 @@ export interface TabView {
   drive: string;
   /** The path line's segments, root first. */
   crumbs: Crumb[];
-  /** `612,0 Go libres sur 1,8 To`, or `null` when unknown. */
+  /** `612,0 Go libres sur 1,8 To` (`612,0 Go libres` in two panes), or `null` when unknown. */
   free: string | null;
   /** The sort. */
   sort: SortSpec;
@@ -181,8 +186,10 @@ export interface DriveView {
 
 /** Everything the views render. */
 export interface Snapshot {
-  /** The panes, left to right. */
+  /** The panes shown, left to right: one, or two with `split`. */
   panes: PaneView[];
+  /** Two panes shown (Ctrl F11, « Deux volets »). */
+  split: boolean;
   /** Index of the active pane. */
   activePane: number;
   /** The drives. */

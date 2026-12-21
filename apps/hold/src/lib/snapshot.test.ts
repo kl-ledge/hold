@@ -14,6 +14,8 @@ test("a page of rows Rust answers passes the check", () => {
 test("a snapshot without panes or with a bad active index is refused", () => {
   expect(isSnapshot({ ...fixture, panes: [] })).toBe(false);
   expect(isSnapshot({ ...fixture, activePane: 1 })).toBe(false);
+  expect(isSnapshot({ ...fixture, split: "non" })).toBe(false);
+  expect(isSnapshot({ ...fixture, split: true, panes: [fixture.panes[0], fixture.panes[0]], activePane: 1 })).toBe(true);
   expect(isSnapshot(null)).toBe(false);
 });
 
@@ -34,6 +36,7 @@ test("a tab's fields are checked", () => {
 
 test("the key table carries known actions only", () => {
   expect(isAction("sortReverse")).toBe(true);
+  for (const action of ["otherPane", "twoPanes", "swapPanes", "openLeft", "openRight"]) expect(isAction(action)).toBe(true);
   expect(isAction({ tabGo: 9 })).toBe(true);
   expect(isAction({ tabGo: 0 })).toBe(false);
   expect(isAction("copy")).toBe(false);

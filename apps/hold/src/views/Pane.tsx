@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { intents } from "../lib/ipc";
+import { send } from "../lib/send";
 import type { Steer } from "../lib/followCursor";
 import { RowCache, listKeyOf } from "../lib/rowCache";
 import type { Action, DriveView, PaneView, TabView } from "../lib/snapshot";
@@ -27,15 +28,18 @@ function useRowCache(tab: TabView): RowCache {
 
 /**
  * A pane: its tab bar, its path line, the alert, the list (Détails) or the grid (Icônes), and
- * the summary. In two panes (lot 2) the active one has the coral edge; a single pane has the
- * neutral one. The drives popup hangs under the path line's drive chip.
- * @param props - `pane`, `active`, `split` (two panes shown), `drives`, `drivesOpen` (the
- * drives popup is open on this pane), `onDrives` (opens or closes it), `act` (runs an action on the active pane), `onLayout`
- * (how many rows a page of the list holds, and tiles a line of the grid), `steer` (the keys and clicks sent).
+ * the summary. In two panes the active one has the coral edge and the other one's cursor is a
+ * plain `--at-card` line; a single pane has the neutral edge. A click anywhere in the other
+ * pane makes it the active one. The drives popup hangs under the path line's drive chip.
+ * @param props - `pane`, `name` (« Volet gauche », « Volet droit »), `active`, `split` (two
+ * panes shown), `drives`, `drivesOpen` (the drives popup is open on this pane), `onDrives`
+ * (opens or closes it), `act` (runs an action on the active pane), `onLayout` (how many rows a
+ * page of the list holds, and tiles a line of the grid), `steer` (the keys and clicks sent).
  * @returns The pane.
  */
 export function Pane({
   pane,
+  name = "Volet gauche",
   active,
   split = false,
   drives = [],
@@ -46,6 +50,7 @@ export function Pane({
   steer,
 }: {
   pane: PaneView;
+  name?: string;
   active: boolean;
   split?: boolean;
   drives?: DriveView[];
@@ -66,10 +71,17 @@ export function Pane({
   }, [drivesOpen]);
   const close = useCallback(() => onDrives(false), [onDrives]);
   return (
-    <section ref={section} aria-label="Volet gauche" className={`hold-pane${split && active ? " is-active" : ""}`}>
+    <section
+      ref={section}
+      aria-label={name}
+      className={`hold-pane${split ? (active ? " is-active" : " is-inactive") : ""}`}
+      onMouseDown={() => {
+        if (!active) send("tab_select", intents.tabSelect(tab.id));
+      }}
+    >
       <TabBar pane={pane} act={act} />
       <PathLine tab={tab} act={act} drivesOpen={drivesOpen} onDrives={() => onDrives(!drivesOpen)} chipRef={chip} />
-      {drivesOpen && <DrivesMenu drives={drives} current={tab.drive} pane="Volet gauche" left={left} onClose={close} />}
+      {drivesOpen && <DrivesMenu drives={drives} current={tab.drive} tab={tab.id} pane={name} left={left} onClose={close} />}
       {tab.alert && <AlertLine alert={tab.alert} />}
       {tab.view === "details" ? (
         <>

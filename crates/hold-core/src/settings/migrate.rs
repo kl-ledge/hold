@@ -7,21 +7,28 @@
 use super::schema::{SETTINGS_VERSION, Settings, SettingsError};
 
 /// Upgrades a settings document written at schema version `from` to the current
-/// [`Settings`], clamping out-of-range values. Version 1 is the first: there is no step yet.
+/// [`Settings`], clamping out-of-range values.
 ///
 /// # Errors
 ///
 /// [`SettingsError::UnsupportedVersion`] when no migration exists for `from`,
 /// [`SettingsError::Json`] when the document does not match the schema.
-pub fn migrate(value: serde_json::Value, from: u32) -> Result<Settings, SettingsError> {
-    match from {
-        1..=SETTINGS_VERSION => {
-            let mut settings = serde_json::from_value::<Settings>(value)?.clamped();
-            settings.version = SETTINGS_VERSION;
-            Ok(settings)
-        }
-        other => Err(SettingsError::UnsupportedVersion(other)),
+pub fn migrate(mut value: serde_json::Value, from: u32) -> Result<Settings, SettingsError> {
+    if !(1..=SETTINGS_VERSION).contains(&from) {
+        return Err(SettingsError::UnsupportedVersion(from));
     }
+    if from < 2 {
+        value = v1_to_v2(value);
+    }
+    let mut settings = serde_json::from_value::<Settings>(value)?.clamped();
+    settings.version = SETTINGS_VERSION;
+    Ok(settings)
+}
+
+/// Version 2 adds `session.split`, one pane shown by default: nothing to convert, the
+/// fields lot 2 adds take their defaults.
+fn v1_to_v2(value: serde_json::Value) -> serde_json::Value {
+    value
 }
 
 #[cfg(test)]
@@ -52,6 +59,43 @@ mod tests {
         assert_eq!(s.keymap, serde_json::json!({"a": 1}));
         let written = serde_json::to_value(Settings::default()).unwrap();
         assert!(written.get("keymap").is_none());
+    }
+
+    #[test]
+    fn a_v1_document_migrates_to_v2_with_one_pane_shown() {
+        let v1 = serde_json::json!({
+            "version": 1,
+            "showHidden": true,
+            "session": {"panes": [{"tabs": [{"path": "D:\\Projets", "locked": true}], "active": 0}], "activePane": 0},
+            "window": {"x": 1, "y": 2, "width": 900, "height": 600},
+            "keymap": [{"action": "tabNew", "keys": ["Ctrl+N"]}],
+        });
+        let s = migrate(v1, 1).unwrap();
+        assert_eq!(s.version, 2);
+        assert!(s.show_hidden);
+        assert!(!s.session.split);
+        assert_eq!(s.session.panes.len(), 1);
+        assert_eq!(s.session.panes[0].tabs[0].path, r"D:\Projets");
+        assert!(s.session.panes[0].tabs[0].locked);
+        assert_eq!(s.window.unwrap().width, 900);
+        assert_eq!(s.keymap[0]["keys"][0], "Ctrl+N");
+        let v2 = serde_json::to_value(&s).unwrap();
+        assert_eq!(v2["version"], 2);
+        assert_eq!(v2["session"]["split"], false);
+    }
+
+    #[test]
+    fn a_v2_document_keeps_its_two_panes() {
+        let s = migrate(
+            serde_json::json!({"version": 2, "session": {"panes": [
+                {"tabs": [{"path": "D:\\a"}]}, {"tabs": [{"path": "E:\\b"}]}
+            ], "activePane": 1, "split": true}}),
+            2,
+        )
+        .unwrap();
+        assert!(s.session.split);
+        assert_eq!(s.session.active_pane, 1);
+        assert_eq!(s.session.panes.len(), 2);
     }
 
     #[test]

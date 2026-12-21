@@ -11,12 +11,14 @@ function send(name: string, call: Promise<unknown>): void {
 
 /**
  * The 40 px title bar Hold draws: the coral folder, « Fichiers », the active tab's path,
- * then Réduire, Agrandir and Fermer. The grip (everything left of the buttons) drags the
- * window and maximises it on a double click; its children let the press through to it.
- * @param props - `path`, the active tab's folder.
+ * then « Deux volets » (Ctrl F11), Réduire, Agrandir and Fermer. The grip (everything left of
+ * the buttons) drags the window and maximises it on a double click; its children let the
+ * press through to it.
+ * @param props - `path` (the active tab's folder), `split` (two panes shown), `onSplit`
+ * (shows or hides the second pane).
  * @returns The title bar.
  */
-export function TitleBar({ path }: { path: string }) {
+export function TitleBar({ path, split, onSplit }: { path: string; split: boolean; onSplit: () => void }) {
   const win = getCurrentWindow();
   return (
     <header className="hold-titlebar">
@@ -27,6 +29,12 @@ export function TitleBar({ path }: { path: string }) {
         <span className="hold-titlebar-name">Fichiers</span>
         <span className="hold-titlebar-path">{path}</span>
       </div>
+      <button type="button" className="hold-titlebtn" aria-label="Deux volets" title="Deux volets" aria-pressed={split} onClick={onSplit}>
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24">
+          <rect x="3" y="4" width="18" height="16" rx="2" />
+          <path d="M12 4v16" />
+        </svg>
+      </button>
       <button type="button" className="hold-winbtn" aria-label="Réduire" onClick={() => send("minimize", win.minimize())}>
         <svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10">
           <path d="M0 5h10" />

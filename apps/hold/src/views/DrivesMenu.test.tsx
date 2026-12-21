@@ -30,7 +30,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 const menu = (onClose = vi.fn()) => {
-  render(<DrivesMenu drives={drives} current="D:" pane="Volet gauche" left={40} onClose={onClose} />);
+  render(<DrivesMenu drives={drives} current="D:" tab={7} pane="Volet gauche" left={40} onClose={onClose} />);
   return { el: screen.getByRole("menu", { name: "Lecteurs, Volet gauche" }), onClose };
 };
 const items = () => screen.getAllByRole("menuitem");
@@ -61,7 +61,7 @@ test("each row has its key, its name with the letter, its space; the pane's driv
 test("a letter opens its drive and closes the popup", () => {
   const { el, onClose } = menu();
   fireEvent.keyDown(el, { key: "w" });
-  expect(invoke).toHaveBeenCalledWith("drive_open", { root: "W:\\" });
+  expect(invoke).toHaveBeenCalledWith("drive_open", { tab: 7, root: "W:\\" });
   expect(onClose).toHaveBeenCalled();
 });
 
@@ -80,7 +80,7 @@ test("↑ and ↓ move, Entrée (the button's click) opens", () => {
   fireEvent.keyDown(el, { key: "ArrowUp" });
   expect(document.activeElement).toBe(items()[0]);
   fireEvent.click(document.activeElement as HTMLElement);
-  expect(invoke).toHaveBeenCalledWith("drive_open", { root: "C:\\" });
+  expect(invoke).toHaveBeenCalledWith("drive_open", { tab: 7, root: "C:\\" });
 });
 
 test("Échap and a click elsewhere close it", () => {

@@ -112,6 +112,17 @@ pub enum Action {
     ToggleHidden,
     /// Alt F4: quit Hold.
     Quit,
+    /// Tab: the other pane; nothing with one pane.
+    OtherPane,
+    /// Ctrl F11: show or hide the second pane.
+    TwoPanes,
+    /// Ctrl U: swap the panes' tabs; the active pane keeps its side.
+    SwapPanes,
+    /// Ctrl ←: the folder under the cursor (the active pane's own on a file or `..`) in the
+    /// left pane.
+    OpenLeft,
+    /// Ctrl →: the same in the right pane, shown if it was not.
+    OpenRight,
 }
 
 /// One key of the table: a combination and what it does.
@@ -125,7 +136,7 @@ pub struct KeyBinding {
     pub action: Action,
 }
 
-/// Hold's default keys, Total Commander's, for the actions of lot 1.
+/// Hold's default keys, Total Commander's, for the actions done so far.
 pub fn default_keymap() -> Vec<KeyBinding> {
     use Action::*;
     let mut table: Vec<(String, Action)> = [
@@ -166,6 +177,11 @@ pub fn default_keymap() -> Vec<KeyBinding> {
         ("Ctrl+R", Refresh),
         ("F2", Refresh),
         ("Alt+F4", Quit),
+        ("Tab", OtherPane),
+        ("Ctrl+F11", TwoPanes),
+        ("Ctrl+U", SwapPanes),
+        ("Ctrl+ArrowLeft", OpenLeft),
+        ("Ctrl+ArrowRight", OpenRight),
     ]
     .into_iter()
     .map(|(k, a)| (k.to_string(), a))
@@ -387,10 +403,10 @@ mod tests {
     use super::*;
     use std::collections::{BTreeMap, BTreeSet};
 
-    /// The lines of `docs/shortcuts.md` lot 1 does, by their label, and their action.
+    /// The lines of `docs/shortcuts.md` lots 1 and 2 do, by their label, and their action.
     /// `PageUp`, `Up` and `Left` stand for a line of two keys, the second one `PageDown`'s,
     /// `Down`'s and `Right`'s; `TabGo(1)` for « Aller à l'onglet 1 à 9 ».
-    const LOT_1: &[(&str, Action)] = &[
+    const DONE: &[(&str, Action)] = &[
         ("Ouvrir le fichier ou entrer dans le dossier", Action::Open),
         ("Dossier parent", Action::Parent),
         ("Précédent dans l’historique", Action::Back),
@@ -427,6 +443,17 @@ mod tests {
         ("Afficher les fichiers cachés", Action::ToggleHidden),
         ("Actualiser", Action::Refresh),
         ("Quitter", Action::Quit),
+        ("Passer à l’autre volet", Action::OtherPane),
+        ("Un volet / deux volets", Action::TwoPanes),
+        ("Échanger les volets", Action::SwapPanes),
+        (
+            "Ouvrir le dossier sous le curseur dans le volet gauche",
+            Action::OpenLeft,
+        ),
+        (
+            "Ouvrir le dossier sous le curseur dans le volet droit",
+            Action::OpenRight,
+        ),
     ];
 
     /// A key of `docs/shortcuts.md` (`Ctrl Maj F3`, `Retour arrière`) in the table's form.
@@ -492,7 +519,7 @@ mod tests {
                 .collect()
         };
         let mut covered = BTreeSet::new();
-        for &(label, action) in LOT_1 {
+        for &(label, action) in DONE {
             let md_keys = md
                 .get(label)
                 .unwrap_or_else(|| panic!("« {label} » is not a line of docs/shortcuts.md"));

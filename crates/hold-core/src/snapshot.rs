@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::drive::DriveKind;
-use crate::format::free_of_fr;
+use crate::format::{free_fr, free_of_fr};
 use crate::keymap::KeyBinding;
 use crate::listing::TabId;
 use crate::messages::{self, Alert};
@@ -20,8 +20,10 @@ use crate::state::{Core, ListState, Tab, View};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
-    /// The panes, left to right (one in lot 1).
+    /// The panes shown, left to right: one, or two with `split`.
     pub panes: Vec<PaneView>,
+    /// Two panes shown (Ctrl F11, « Deux volets »).
+    pub split: bool,
     /// The index of the active pane.
     pub active_pane: usize,
     /// The drives, for the drives popup.
@@ -91,8 +93,8 @@ pub struct TabView {
     pub drive: String,
     /// The path line's segments, root first; the last is the folder.
     pub crumbs: Vec<Crumb>,
-    /// The free space at the right of the path line, `612,0 Go libres sur 1,8 To`; `None`
-    /// when the drive's size is not known.
+    /// The free space at the right of the path line, `612,0 Go libres sur 1,8 To`, or
+    /// `612,0 Go libres` in two panes; `None` when the drive's size is not known.
     pub free: Option<String>,
     /// The sort, for the column headers' arrow.
     pub sort: SortSpec,
@@ -162,8 +164,7 @@ impl Core {
         let (ap, at) = self.active();
         let current = path::drive_label(self.tab(ap, at).path());
         Snapshot {
-            panes: self
-                .panes
+            panes: self.panes[..self.shown()]
                 .iter()
                 .map(|pane| PaneView {
                     tabs: pane
@@ -180,6 +181,7 @@ impl Core {
                 })
                 .collect(),
             active_pane: self.active_pane,
+            split: self.shown() == 2,
             drives: self
                 .drives
                 .iter()
@@ -222,7 +224,13 @@ impl Core {
                 .drives
                 .iter()
                 .find(|d| d.total > 0 && drive.eq_ignore_ascii_case(&format!("{}:", d.letter)))
-                .map(|d| free_of_fr(d.free, d.total)),
+                .map(|d| {
+                    if self.shown() == 2 {
+                        free_fr(d.free)
+                    } else {
+                        free_of_fr(d.free, d.total)
+                    }
+                }),
             drive,
             sort: tab.sort,
             view: tab.view,

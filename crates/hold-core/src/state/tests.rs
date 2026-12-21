@@ -780,6 +780,7 @@ fn session_settings() -> Settings {
                 active: 1,
             }],
             active_pane: 0,
+            split: false,
         },
         ..Settings::default()
     }
@@ -935,7 +936,7 @@ fn drives_show_their_free_space_and_the_current_one() {
         s.panes[0].tab.free.as_deref(),
         Some("612,0\u{a0}Go libres sur 1,8\u{a0}To")
     );
-    let fx = core.drive_open(r"C:\");
+    let fx = core.drive_open(tab_view(&core).id, r"C:\");
     assert_eq!(fx.list[0].dir, PathBuf::from(r"C:\"));
 }
 

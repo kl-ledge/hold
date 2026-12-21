@@ -57,6 +57,11 @@ const UNIT_ACTIONS: readonly string[] = [
   "sortReverse",
   "toggleHidden",
   "quit",
+  "otherPane",
+  "twoPanes",
+  "swapPanes",
+  "openLeft",
+  "openRight",
 ];
 
 function isSort(value: unknown): value is SortSpec {
@@ -151,6 +156,8 @@ export function isSnapshot(value: unknown): value is Snapshot {
     Array.isArray(value.panes) &&
     value.panes.length > 0 &&
     value.panes.every(isPane) &&
+    typeof value.split === "boolean" &&
+    value.panes.length === (value.split ? 2 : 1) &&
     isCount(value.activePane) &&
     value.activePane < value.panes.length &&
     Array.isArray(value.drives) &&

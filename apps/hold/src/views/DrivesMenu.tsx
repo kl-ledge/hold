@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { intents } from "../lib/ipc";
 import { send } from "../lib/send";
-import type { DriveView } from "../lib/snapshot";
+import type { DriveView, TabId } from "../lib/snapshot";
 
 /**
  * A drive's name cut before its letter: « work (\\bxlvdevfs01) » and « (W:) ». The label alone
@@ -42,19 +42,22 @@ const ICONS = {
  * with its letter, a gauge and « 612,0 Go libres sur 1,8 To ». The pane's drive has a check,
  * and the keyboard starts on it. A letter, or ↑ ↓ and Entrée, opens a drive's root in the
  * pane (a locked tab opens it in a new tab); Échap or a click elsewhere closes the popup.
- * @param props - `drives`, `current` (the pane's drive, `D:`), `pane` (« Volet gauche »),
- * `left` (its place in the pane, in pixels), `onClose`.
+ * @param props - `drives`, `current` (the pane's drive, `D:`), `tab` (the pane's active tab,
+ * where a drive opens), `pane` (« Volet gauche », « Volet droit »), `left` (its place in the
+ * pane, in pixels), `onClose`.
  * @returns The popup.
  */
 export function DrivesMenu({
   drives,
   current,
+  tab,
   pane,
   left,
   onClose,
 }: {
   drives: DriveView[];
   current: string;
+  tab: TabId;
   pane: string;
   left: number;
   onClose: () => void;
@@ -72,7 +75,7 @@ export function DrivesMenu({
     return () => document.removeEventListener("mousedown", away);
   }, [onClose]);
   const open = (d: DriveView) => {
-    send("drive_open", intents.driveOpen(d.root));
+    send("drive_open", intents.driveOpen(tab, d.root));
     onClose();
   };
   const onKeyDown = (event: React.KeyboardEvent) => {
