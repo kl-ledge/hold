@@ -23,6 +23,13 @@
 //!
 //! [`match_key`] applies these rules; the views apply the same ones, and its tests are the
 //! cases they must give.
+//!
+//! # Changed keys
+//!
+//! The settings' `keymap` lists `{"action": …, "keys": [...]}`: each entry replaces every
+//! default key of its action, and `"keys": []` leaves the action without a key. [`effective`]
+//! builds the table from it; what it cannot use, it skips and says why, and Hold starts all
+//! the same.
 
 use serde::{Deserialize, Serialize};
 
@@ -161,6 +168,162 @@ pub fn default_keymap() -> Vec<KeyBinding> {
         .into_iter()
         .map(|(keys, action)| KeyBinding { keys, action })
         .collect()
+}
+
+/// The modifiers' names, in the order a combination writes them.
+const MODIFIERS: [&str; 3] = ["Ctrl", "Alt", "Shift"];
+
+/// The key names a combination may end with, besides a digit (`Digit0`…`Digit9`), a function
+/// key (`F1`…`F24`) and a single character.
+const NAMED_KEYS: &[&str] = &[
+    "Enter",
+    "Backspace",
+    "Tab",
+    "Escape",
+    "Delete",
+    "Insert",
+    "Home",
+    "End",
+    "PageUp",
+    "PageDown",
+    "ArrowUp",
+    "ArrowDown",
+    "ArrowLeft",
+    "ArrowRight",
+];
+
+/// `keys` in the table's form: its modifiers once each, put in the order `Ctrl+Alt+Shift+`,
+/// names written as the table writes them (`ctrl+pageup` is `Ctrl+PageUp`), a single letter
+/// in upper case. `None` when it is not a combination Hold can match: an
+/// unknown modifier or key name, no key, two keys. A bare space is written ` ` (` ` is what
+/// `KeyboardEvent.key` gives).
+pub fn parse_keys(keys: &str) -> Option<String> {
+    let (mods, token) = match keys.strip_suffix("++") {
+        Some(rest) => (rest, "+"),
+        None if keys == "+" => ("", "+"),
+        None => match keys.rsplit_once('+') {
+            Some((mods, token)) => (mods, token),
+            None => ("", keys),
+        },
+    };
+    let mut held = [false; 3];
+    if !mods.is_empty() {
+        for m in mods.split('+') {
+            let i = MODIFIERS.iter().position(|x| x.eq_ignore_ascii_case(m))?;
+            if held[i] {
+                return None;
+            }
+            held[i] = true;
+        }
+    }
+    let lower = token.to_ascii_lowercase();
+    let digit = lower
+        .strip_prefix("digit")
+        .filter(|d| d.len() == 1 && d.as_bytes()[0].is_ascii_digit());
+    let function = lower
+        .strip_prefix('f')
+        .filter(|n| !n.starts_with('0'))
+        .and_then(|n| n.parse::<u8>().ok())
+        .filter(|n| (1..=24).contains(n));
+    let token = if token.chars().count() == 1 {
+        token.to_uppercase()
+    } else if let Some(d) = digit {
+        format!("Digit{d}")
+    } else if let Some(n) = function {
+        format!("F{n}")
+    } else {
+        NAMED_KEYS
+            .iter()
+            .find(|k| k.eq_ignore_ascii_case(token))?
+            .to_string()
+    };
+    let mut out: String = MODIFIERS
+        .iter()
+        .zip(held)
+        .filter(|(_, h)| *h)
+        .map(|(m, _)| format!("{m}+"))
+        .collect();
+    out.push_str(&token);
+    Some(out)
+}
+
+/// The key table: the defaults, with the settings' `keymap` laid over them. An entry
+/// replaces every default key of its action; `"keys": []` leaves the action without a key.
+/// A key an entry takes is taken from the default action that had it. An entry this Hold
+/// cannot use (not an object, an unknown action, `keys` not a list) is skipped, and so is
+/// a key that is not a combination ([`parse_keys`]) or that an earlier entry already took.
+/// # Returns
+/// The table, and one line for each thing skipped, for the log.
+pub fn effective(overrides: &serde_json::Value) -> (Vec<KeyBinding>, Vec<String>) {
+    let mut notes = Vec::new();
+    let overrides: &[serde_json::Value] = match overrides {
+        serde_json::Value::Null => &[],
+        serde_json::Value::Array(list) => list,
+        other => {
+            notes.push(format!("keymap is not a list, left out: {other}"));
+            &[]
+        }
+    };
+    let mut set: Vec<(Action, Vec<String>)> = Vec::new();
+    for entry in overrides {
+        let action = entry
+            .get("action")
+            .and_then(|a| serde_json::from_value::<Action>(a.clone()).ok());
+        let Some(action) = action else {
+            notes.push(format!("unknown action, entry skipped: {entry}"));
+            continue;
+        };
+        let Some(list) = entry.get("keys").and_then(|k| k.as_array()) else {
+            notes.push(format!("no list of keys, entry skipped: {entry}"));
+            continue;
+        };
+        let mut keys = Vec::new();
+        for k in list {
+            match k.as_str().and_then(parse_keys) {
+                Some(k) if !keys.contains(&k) && !set.iter().any(|(_, ks)| ks.contains(&k)) => {
+                    keys.push(k)
+                }
+                Some(k) => notes.push(format!("{k} already bound, skipped for {action:?}")),
+                None => notes.push(format!("invalid key {k}, skipped for {action:?}")),
+            }
+        }
+        match set.iter_mut().find(|(a, _)| *a == action) {
+            // a second entry for an action adds to the first
+            Some((_, ks)) => ks.extend(keys),
+            None => set.push((action, keys)),
+        }
+    }
+    let taken: Vec<&String> = set.iter().flat_map(|(_, ks)| ks).collect();
+    let mut table: Vec<KeyBinding> = Vec::new();
+    let mut placed: Vec<Action> = Vec::new();
+    for b in default_keymap() {
+        match set.iter().find(|(a, _)| *a == b.action) {
+            Some((action, keys)) => {
+                if !placed.contains(action) {
+                    placed.push(*action);
+                    table.extend(keys.iter().map(|k| KeyBinding {
+                        keys: k.clone(),
+                        action: *action,
+                    }));
+                }
+            }
+            None if taken.contains(&&b.keys) => notes.push(format!(
+                "{} now does something else, not {:?}",
+                b.keys, b.action
+            )),
+            None => table.push(b),
+        }
+    }
+    // actions without a default key (the tab's lock)
+    for (action, keys) in &set {
+        if !placed.contains(action) {
+            table.extend(keys.iter().map(|k| KeyBinding {
+                keys: k.clone(),
+                action: *action,
+            }));
+        }
+    }
+    (table, notes)
 }
 
 /// A key press, with the fields of `KeyboardEvent` the matching reads.
@@ -493,6 +656,97 @@ mod tests {
         let table = default_keymap();
         let keys: BTreeSet<_> = table.iter().map(|b| b.keys.as_str()).collect();
         assert_eq!(keys.len(), table.len());
+    }
+
+    #[test]
+    fn combinations_are_read_in_any_order_and_checked() {
+        assert_eq!(
+            parse_keys("shift+ctrl+f3").as_deref(),
+            Some("Ctrl+Shift+F3")
+        );
+        assert_eq!(parse_keys("alt+pageup").as_deref(), Some("Alt+PageUp"));
+        assert_eq!(
+            parse_keys("Shift+Ctrl+F3").as_deref(),
+            Some("Ctrl+Shift+F3")
+        );
+        assert_eq!(parse_keys("Alt+n").as_deref(), Some("Alt+N"));
+        assert_eq!(parse_keys("Ctrl+\\").as_deref(), Some("Ctrl+\\"));
+        assert_eq!(parse_keys("Ctrl++").as_deref(), Some("Ctrl++"));
+        assert_eq!(parse_keys("+").as_deref(), Some("+"));
+        assert_eq!(parse_keys("Alt+Digit3").as_deref(), Some("Alt+Digit3"));
+        assert_eq!(parse_keys("F24").as_deref(), Some("F24"));
+        for bad in [
+            "",
+            "Ctrl+",
+            "Ctrl+Ctrl+A",
+            "Meta+A",
+            "F25",
+            "F0",
+            "Ctrl+AB",
+            "Digit10",
+        ] {
+            assert_eq!(parse_keys(bad), None, "{bad:?}");
+        }
+    }
+
+    fn keys_of(table: &[KeyBinding], action: Action) -> Vec<&str> {
+        table
+            .iter()
+            .filter(|b| b.action == action)
+            .map(|b| b.keys.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn an_override_replaces_the_action_s_keys_and_takes_them_from_others() {
+        let (table, notes) = effective(&serde_json::json!([
+            {"action": "tabNew", "keys": ["Ctrl+N", "ctrl+r"]},
+            {"action": "editPath", "keys": []},
+            {"action": "tabLock", "keys": ["Ctrl+K"]},
+        ]));
+        assert_eq!(keys_of(&table, Action::TabNew), ["Ctrl+N", "Ctrl+R"]);
+        assert!(keys_of(&table, Action::EditPath).is_empty());
+        assert_eq!(keys_of(&table, Action::TabLock), ["Ctrl+K"]);
+        // Ctrl R was Refresh's: F2 stays
+        assert_eq!(keys_of(&table, Action::Refresh), ["F2"]);
+        assert_eq!(notes, ["Ctrl+R now does something else, not Refresh"]);
+        let press = |key: &str| {
+            match_key(
+                &table,
+                &KeyPress {
+                    key: key.into(),
+                    code: format!("Key{}", key.to_uppercase()),
+                    ctrl: true,
+                    ..KeyPress::default()
+                },
+            )
+        };
+        assert_eq!(press("r"), Some(Action::TabNew));
+        assert_eq!(press("t"), None);
+        assert_eq!(press("l"), None);
+    }
+
+    #[test]
+    fn what_cannot_be_used_is_skipped_and_said() {
+        let (table, notes) = effective(&serde_json::json!([
+            {"action": "teleport", "keys": ["Ctrl+Q"]},
+            "tabNew",
+            {"action": "tabNew", "keys": "Ctrl+N"},
+            {"action": "tabClose", "keys": ["Hyper+W", 7, "Ctrl+Q"]},
+            {"action": {"tabGo": 1}, "keys": ["Ctrl+Q"]},
+        ]));
+        assert_eq!(keys_of(&table, Action::TabNew), ["Ctrl+T"]);
+        assert_eq!(keys_of(&table, Action::TabClose), ["Ctrl+Q"]);
+        assert_eq!(keys_of(&table, Action::TabGo(1)), Vec::<&str>::new());
+        assert_eq!(keys_of(&table, Action::TabGo(2)), ["Alt+Digit2"]);
+        assert_eq!(notes.len(), 6, "{notes:#?}");
+        assert!(notes[0].starts_with("unknown action"));
+        assert!(notes[3].starts_with("invalid key \"Hyper+W\""));
+        assert!(notes[5].starts_with("Ctrl+Q already bound"));
+        assert_eq!(effective(&serde_json::Value::Null).0, default_keymap());
+        let (table, notes) = effective(&serde_json::json!({"tabNew": "Ctrl+N"}));
+        assert_eq!(table, default_keymap());
+        assert!(notes[0].starts_with("keymap is not a list"));
     }
 
     #[test]

@@ -118,6 +118,10 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
     // (read before the window exists: there is no window to keep responsive yet)
     let (settings, settings_path) = load_settings(&out, dir.map(|d| d.join("settings.json")));
     let place = settings.window;
+    for note in hold_core::keymap::effective(&settings.keymap).1 {
+        use hold_engine::hub::Outside;
+        out.log(&format!("settings: keymap: {note}"));
+    }
     let env = Env {
         tz: Arc::new(hold_win::time::WindowsTime),
         os_message: Arc::new(hold_win::open::system_message),

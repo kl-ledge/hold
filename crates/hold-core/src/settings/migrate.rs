@@ -44,6 +44,17 @@ mod tests {
     }
 
     #[test]
+    fn a_keymap_of_any_shape_reads_and_is_kept_as_written() {
+        let keymap = serde_json::json!([{"action": "teleport", "keys": 3}, "x"]);
+        let s = migrate(serde_json::json!({"version": 1, "keymap": keymap}), 1).unwrap();
+        assert_eq!(s.keymap, keymap);
+        let s = migrate(serde_json::json!({"version": 1, "keymap": {"a": 1}}), 1).unwrap();
+        assert_eq!(s.keymap, serde_json::json!({"a": 1}));
+        let written = serde_json::to_value(Settings::default()).unwrap();
+        assert!(written.get("keymap").is_none());
+    }
+
+    #[test]
     fn a_wrongly_typed_field_is_an_error() {
         assert!(matches!(
             migrate(serde_json::json!({"version": 1, "showHidden": "oui"}), 1),

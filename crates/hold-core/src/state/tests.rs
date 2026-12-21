@@ -911,3 +911,25 @@ fn drives_show_their_free_space_and_the_current_one() {
     let fx = core.drive_open(r"C:\");
     assert_eq!(fx.list[0].dir, PathBuf::from(r"C:\"));
 }
+
+#[test]
+fn the_settings_keymap_changes_the_snapshot_s_keys_and_is_saved_as_written() {
+    let keymap = serde_json::json!([{"action": "tabNew", "keys": ["Ctrl+N"]}, {"action": "nope"}]);
+    let core = Core::new(
+        Settings {
+            keymap: keymap.clone(),
+            ..Settings::default()
+        },
+        PathBuf::from(r"D:\x"),
+        Env::plain(),
+    );
+    let snap = core.snapshot();
+    let new_tab: Vec<&str> = snap
+        .keymap
+        .iter()
+        .filter(|b| b.action == crate::keymap::Action::TabNew)
+        .map(|b| b.keys.as_str())
+        .collect();
+    assert_eq!(new_tab, ["Ctrl+N"]);
+    assert_eq!(core.settings().keymap, keymap);
+}

@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use crate::drive::Drive;
 use crate::entry::{Entry, Filter};
 use crate::format::{FixedOffset, LocalOffset};
-use crate::keymap::{KeyBinding, default_keymap};
+use crate::keymap::{KeyBinding, effective};
 use crate::listing::TabId;
 use crate::settings::{PaneSession, Session, Settings, TabSession, WindowPlace};
 use crate::sort::SortSpec;
@@ -236,6 +236,8 @@ pub struct Core {
     pub(crate) show_hidden: bool,
     pub(crate) window: Option<WindowPlace>,
     pub(crate) keymap: Vec<KeyBinding>,
+    /// The settings' `keymap`, as written, saved back as it is.
+    keymap_overrides: serde_json::Value,
     pub(crate) env: Env,
     /// The last tab id and the last generation given out.
     next_tab: u64,
@@ -252,7 +254,8 @@ impl Core {
             drives: Vec::new(),
             show_hidden: settings.show_hidden,
             window: settings.window,
-            keymap: default_keymap(),
+            keymap: effective(&settings.keymap).0,
+            keymap_overrides: settings.keymap.clone(),
             env,
             next_tab: 0,
             next_generation: 0,
@@ -312,6 +315,7 @@ impl Core {
                 active_pane: self.active_pane,
             },
             window: self.window,
+            keymap: self.keymap_overrides.clone(),
             ..Settings::default()
         }
     }
