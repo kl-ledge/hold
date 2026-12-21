@@ -80,7 +80,12 @@ fn load_settings(out: &TauriOut, path: Option<PathBuf>) -> (Settings, Option<Pat
         return (Settings::default(), None);
     };
     match settings::load(&path) {
-        Ok(LoadOutcome::Loaded(s)) => (*s, Some(path)),
+        Ok(LoadOutcome::Loaded(s, notes)) => {
+            for note in notes {
+                out.log(&format!("settings: {note}"));
+            }
+            (*s, Some(path))
+        }
         Ok(LoadOutcome::FirstRun) => (Settings::default(), Some(path)),
         Ok(LoadOutcome::Recovered { backup }) => {
             out.log(&format!(

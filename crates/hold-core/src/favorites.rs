@@ -157,11 +157,13 @@ fn opens(path: Option<&str>, dir: &Path, resolve: &dyn Fn(&str) -> Option<PathBu
 }
 
 /// « Ajouter le dossier courant »: `dir` at the end of the first level of the written list,
-/// named by its last segment (`D:` for a root). Nothing changes when it is a favourite already.
-/// A `favorites` that is not a list becomes one.
-pub fn add(written: &mut Value, dir: &Path, resolve: &dyn Fn(&str) -> Option<PathBuf>) {
+/// named by its last segment (`D:` for a root). Returns whether it was added: nothing changes
+/// when it is a favourite already, nor when `favorites` was written by hand as something else
+/// than a list (it is kept as written; [`read`] notes it for the log at the start). No
+/// `favorites` at all becomes a list.
+pub fn add(written: &mut Value, dir: &Path, resolve: &dyn Fn(&str) -> Option<PathBuf>) -> bool {
     if contains(&read(written).0, dir, resolve) {
-        return;
+        return false;
     }
     let row = serde_json::json!({
         "name": path::title(dir),
@@ -169,8 +171,10 @@ pub fn add(written: &mut Value, dir: &Path, resolve: &dyn Fn(&str) -> Option<Pat
     });
     match written {
         Value::Array(list) => list.push(row),
-        other => *other = Value::Array(vec![row]),
+        Value::Null => *written = Value::Array(vec![row]),
+        _ => return false,
     }
+    true
 }
 
 /// « Retirer des favoris »: every row of the written list that opens `dir`, at any level,
@@ -320,10 +324,14 @@ mod tests {
             len,
             "a favourite already is not added twice"
         );
-        // to nothing, or to a list Hold cannot read
+        // to nothing
         let mut value = Value::Null;
         add(&mut value, Path::new(r"D:\x"), &resolve);
         assert_eq!(value, json!([{"name": "x", "path": "D:\\x"}]));
+        // to something written by hand that is not a list: refused, kept as written
+        let mut value = json!({"Projets": "D:\\Projets"});
+        assert!(!add(&mut value, Path::new(r"D:\x"), &resolve));
+        assert_eq!(value, json!({"Projets": "D:\\Projets"}));
     }
 
     #[test]
