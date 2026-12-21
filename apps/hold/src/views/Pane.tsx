@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { intents } from "../lib/ipc";
 import type { Steer } from "../lib/followCursor";
-import { RowCache } from "../lib/rowCache";
+import { RowCache, listKeyOf } from "../lib/rowCache";
 import type { Action, PaneView, TabView } from "../lib/snapshot";
 import { AlertLine } from "./AlertLine";
 import { ColumnHeaders } from "./ColumnHeaders";
@@ -20,7 +20,7 @@ function useRowCache(tab: TabView): RowCache {
   const [, setPages] = useState(0);
   const [cache] = useState(() => new RowCache(intents.rows, () => setPages((n) => n + 1)));
   // (idempotent: the same list and generation change nothing)
-  cache.setList(`${tab.id}:${tab.path}`, tab.id, tab.generation, tab.rowCount);
+  cache.setList(listKeyOf(tab), tab.id, tab.generation, tab.rowCount);
   return cache;
 }
 

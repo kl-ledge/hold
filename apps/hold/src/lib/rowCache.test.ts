@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { PAGE, RowCache, type FetchRows } from "./rowCache";
+import { PAGE, RowCache, listKeyOf, type FetchRows } from "./rowCache";
 import type { Refusal, Row, RowsPage } from "./snapshot";
 
 const row = (name: string): Row => [name, "", "1 o", "", "file", null, 0];
@@ -146,4 +146,19 @@ test("only the generation before stands in", async () => {
   cache.setList("1:D:\\x", 1, 6, 300);
   expect(cache.get(0)).toBeUndefined();
   expect(cache.get(PAGE)).toEqual({ row: row(`g5-${PAGE}`), generation: 5 });
+});
+
+test("the rows of another view are another list: their icon keys differ", async () => {
+  const { calls, fetch, serve } = manual();
+  const cache = new RowCache(fetch, () => {});
+  const tab = { id: 1, path: "C:\\Images", view: "details" as const };
+  cache.setList(listKeyOf(tab), 1, 4, 10);
+  cache.ensure(0, 9);
+  await serve(0);
+  expect(calls).toHaveLength(1);
+  // Ctrl F1: the same listing, the same generation, but Icons asks for thumbnails
+  cache.setList(listKeyOf({ ...tab, view: "icons" }), 1, 4, 10);
+  cache.ensure(0, 9);
+  expect(calls).toHaveLength(2);
+  expect(listKeyOf(tab)).not.toBe(listKeyOf({ ...tab, view: "icons" }));
 });
