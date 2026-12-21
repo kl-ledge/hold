@@ -141,12 +141,25 @@ Le lot 2 fait de Hold un gestionnaire à la Total Commander : deux volets côte 
   - si la touche tape un caractère autre que la simple lettre de sa touche (`\` et `@` sur AZERTY, `€`), c'est du texte tapé, qui va dans la ligne de commande ; aucun raccourci (AltGr 8 n'est pas Ctrl \) ;
   - si elle tape sa simple lettre (A à Z : AltGr n'a pas de caractère sur cette touche, ou c'était un vrai Ctrl Alt), c'est Ctrl Alt lettre : le saut rapide (jamais Ctrl A).
 
+### Le filtre rapide
+
+Demande du propriétaire du 2026-12-21 : un raccourci pour que la liste ne montre que ce qui répond au texte tapé, comme le filtre rapide de Total Commander, à côté du saut rapide qui ne fait que déplacer le curseur.
+
+- **Deux modes d'un même badge** : « Saut rapide » (le curseur va au premier nom qui commence par le texte, rien n'est caché) et « Filtre » (la liste ne montre que les entrées dont le nom **contient** le texte, sans casse ni accents distingués, comme le saut rapide ; dossiers et fichiers filtrés pareil ; `..` reste toujours).
+- **Ctrl S** (action `quickFilter`, changeable dans `keymap`) ouvre le badge en mode Filtre, avec le texte du filtre en place s'il y en a un. Dans le badge, **Ctrl S** passe d'un mode à l'autre en gardant le texte : vers Saut rapide, le filtre s'enlève et le curseur va au premier nom qui commence par le texte ; vers Filtre, la liste se filtre.
+- Le badge garde son style ; son libellé dit le mode : « Saut rapide » ou « Filtre », puis le texte tapé.
+- **En mode Filtre** : le curseur va à la première entrée qui répond (pas sur `..` s'il y en a une) ; ↓ et ↑ bougent dans la liste filtrée ; Retour arrière efface une lettre et la liste suit à chaque touche ; un texte vide ne filtre rien. Entrée ouvre l'entrée sous le curseur et enlève le filtre ; Échap enlève le filtre et ferme le badge ; changer de dossier l'enlève.
+- Une autre touche, ou un clic, ferme le badge **et garde le filtre** : on peut marquer (Ctrl A), trier ou passer à l'autre volet sur la liste filtrée. Ctrl S rouvre le badge sur le texte du filtre, Échap l'enlève alors. Ctrl R garde le filtre ; chaque onglet a le sien.
+- **Le résumé** compte ce que la liste montre, suivi de ` · filtre « txt »` : `2 dossiers · 3 fichiers, 12,4 Ko · filtre « rap »`. Une liste filtrée sans réponse ne dit pas « Ce dossier est vide. » ; le résumé dit `0 dossier · 0 fichier, 0 o · filtre « xyz »`.
+- **Les marques** des entrées cachées par le filtre restent ; Ctrl A, les masques (Num+, Num-), Num* et Alt Num+ n'agissent que sur les entrées montrées, et le nombre de marqués du résumé ne compte que celles-ci.
+- **Où il vit** : le filtre est un état de l'onglet en Rust, une vue du listage comme le tri (ADR 0005) : les lignes, leur nombre et le résumé arrivent déjà filtrés. Le filtrage se fait hors du verrou de l'état, sur le fil de tri de l'onglet ; quand le texte s'allonge, il ne reprend que les entrées déjà montrées, sans retrier. Cible : moins de 50 ms par touche dans un dossier de 100 000 entrées.
+
 ## Raccourcis du lot
 
 Ceux de [`docs/shortcuts.md`](../shortcuts.md), avec ces changements faits dans le même commit que leur code :
 
 - « Ouvrir le dossier sous le curseur dans le volet gauche » `Ctrl ←` et « … dans le volet droit » `Ctrl →` remplacent « … dans l'autre volet » `Ctrl →` (Total Commander).
-- Nouvelles actions du lot pour `keymap` : `otherPane`, `twoPanes`, `swapPanes`, `openLeft`, `openRight`, `mark`, `markNoSize`, `markUp`, `markDown`, `markAll`, `unmarkAll`, `markMask`, `unmarkMask`, `invertMarks`, `markSameExt`, `restoreMarks`, `folderSizes`, `favorites`, `history`, `quickJump`, et celles de la ligne de commande (`insertName`, `insertPath`, `insertPanePath`, `commandHistory`).
+- Nouvelles actions du lot pour `keymap` : `otherPane`, `twoPanes`, `swapPanes`, `openLeft`, `openRight`, `mark`, `markNoSize`, `markUp`, `markDown`, `markAll`, `unmarkAll`, `markMask`, `unmarkMask`, `invertMarks`, `markSameExt`, `restoreMarks`, `folderSizes`, `favorites`, `history`, `quickJump`, `quickFilter` (filtre rapide, demande du 2026-12-21), et celles de la ligne de commande (`insertName`, `insertPath`, `insertPanePath`, `commandHistory`).
 
 ## Architecture
 
