@@ -45,6 +45,12 @@ fn answer(core: &mut Core, fx: &Effects, size: impl Fn(&SizeJob) -> FolderSize) 
     out
 }
 
+/// Whether walk `j` is of the folder named `name` (by the path's text: `D:\x\gros` is one
+/// component on Linux).
+fn is(j: &SizeJob, name: &str) -> bool {
+    j.path.to_string_lossy().ends_with(&format!(r"\{name}"))
+}
+
 fn bytes(bytes: u64) -> FolderSize {
     FolderSize {
         bytes,
@@ -145,15 +151,11 @@ fn size_sort_uses_the_computed_sizes() {
     let fx = act(&mut core, Action::FolderSizes);
     assert_eq!(fx.sizes.len(), 3);
     let fx = Effects {
-        sizes: fx
-            .sizes
-            .into_iter()
-            .filter(|j| !j.path.ends_with("inconnu"))
-            .collect(),
+        sizes: fx.sizes.into_iter().filter(|j| !is(j, "inconnu")).collect(),
         ..Effects::default()
     };
     answer(&mut core, &fx, |j| {
-        bytes(if j.path.ends_with("gros") { 9_000 } else { 10 })
+        bytes(if is(j, "gros") { 9_000 } else { 10 })
     });
     // Ctrl F6: biggest first; a folder without its size counts as 0
     let fx = act(&mut core, Action::SortSize);
@@ -177,7 +179,7 @@ fn a_size_coming_in_sorted_by_size_sorts_again() {
     );
     let walks = act(&mut core, Action::FolderSizes);
     let sorts = answer(&mut core, &walks, |j| {
-        bytes(if j.path.ends_with("gros") { 9_000 } else { 10 })
+        bytes(if is(j, "gros") { 9_000 } else { 10 })
     });
     assert!(!sorts.sort.is_empty(), "a sort off the lock");
     run_sorts(&mut core, &sorts);
@@ -193,7 +195,7 @@ fn a_listing_done_sorted_by_size_is_sorted_again_with_the_sizes() {
     let walks = act(&mut core, Action::FolderSizes);
     assert_eq!(walks.sizes.len(), 2);
     let during = answer(&mut core, &walks, |j| {
-        bytes(if j.path.ends_with("gros") { 9_000 } else { 10 })
+        bytes(if is(j, "gros") { 9_000 } else { 10 })
     });
     assert!(during.sort.is_empty(), "the listing under way goes on");
     let id = tab_view(&core).id;
