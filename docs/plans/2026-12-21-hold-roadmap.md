@@ -34,6 +34,7 @@ Accepté quand : on parcourt tout son disque au clavier, et le banc tient la cib
 
 - Copier, déplacer, dupliquer, renommer, nouveau dossier, nouveau fichier : moteur de `rf-win` (`fastcopy.rs`, `fileops.rs`).
 - File d'attente, fenêtre de copie et indicateur de la barre de titre.
+- Surveillance du dossier ouvert : la liste suit les changements faits par Hold et par les autres programmes (`rf-win/src/watch.rs`).
 - Conflits de noms, corbeille (`fastrecycle.rs`), annuler et rétablir (`rf-core/src/history.rs`, `transfer.rs`).
 - Presse-papiers avec les autres programmes ; élévation pour une opération (`rf-elevate`).
 
