@@ -34,16 +34,18 @@ fn settings_dir() -> Option<PathBuf> {
     Some(PathBuf::from(appdata).join(name))
 }
 
-/// The folder of the thumbnails kept on disk: `%LOCALAPPDATA%\Hold\thumbs`,
-/// `%LOCALAPPDATA%\Hold-dev\thumbs` for a debug build.
+/// The folder of the thumbnails kept on disk: `%LOCALAPPDATA%\dev.hold.app\thumbs`, beside
+/// the WebView's data and out of the installer's folder (`%LOCALAPPDATA%\Hold`, which an
+/// uninstall or a reinstall empties); `%LOCALAPPDATA%\Hold-dev\thumbs` for a debug build.
 fn thumbs_dir() -> Option<PathBuf> {
     let local = std::env::var_os("LOCALAPPDATA")?;
-    let name = if cfg!(debug_assertions) {
-        "Hold-dev"
-    } else {
-        "Hold"
-    };
-    Some(PathBuf::from(local).join(name).join("thumbs"))
+    Some(thumbs_dir_in(&PathBuf::from(local), cfg!(debug_assertions)))
+}
+
+/// [`thumbs_dir`] under `local`.
+fn thumbs_dir_in(local: &std::path::Path, debug: bool) -> PathBuf {
+    let name = if debug { "Hold-dev" } else { "dev.hold.app" };
+    local.join(name).join("thumbs")
 }
 
 /// The personal folder, opened at the first launch.
@@ -127,10 +129,17 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
     hold_win::thumb_disk::configure(thumbs_dir(), true, hold_win::thumb_disk::DEFAULT_LIMIT_MB);
     let icons = Arc::new(Icons::new(Arc::new(ShellPainter::new())));
     app.manage(icons.clone());
+    let out = Arc::new(out);
+    if trace {
+        let log = out.clone();
+        app.manage(Arc::new(crate::icons::IconTrace::new(move |line| {
+            hold_engine::hub::Outside::log(&*log, line);
+        })));
+    }
     let hub = Hub::new(
         core,
         Arc::new(WinDirs),
-        Arc::new(out),
+        out,
         HubConfig {
             settings_path,
             trace,
@@ -193,6 +202,20 @@ mod tests {
 
     fn arg(args: &[&str]) -> Option<String> {
         folder_argument_from(args.iter().map(|a| (*a).to_string()))
+    }
+
+    #[test]
+    fn the_thumbnails_are_kept_out_of_the_installer_s_folder() {
+        let local = PathBuf::from(r"C:\Users\moi\AppData\Local");
+        assert_eq!(
+            thumbs_dir_in(&local, false),
+            local.join("dev.hold.app").join("thumbs")
+        );
+        assert_eq!(
+            thumbs_dir_in(&local, true),
+            local.join("Hold-dev").join("thumbs")
+        );
+        assert!(!thumbs_dir_in(&local, false).starts_with(local.join("Hold")));
     }
 
     #[test]
