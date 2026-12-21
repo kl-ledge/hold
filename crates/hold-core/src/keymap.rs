@@ -19,11 +19,17 @@
 //!
 //! # AltGr
 //!
-//! Windows sends AltGr as Ctrl and Alt together, and a browser cannot tell AltGr from
-//! Ctrl + AltGr. So when `getModifierState("AltGraph")` is true and the key types a character
-//! (`key` is one character), Alt is dropped and Ctrl kept: AltGr 8, which types `\` on
-//! AZERTY, and Ctrl AltGr 8 both match `Ctrl+\`. AltGr never gives Alt: AltGr 1 is not
-//! `Alt+Digit1`.
+//! Windows sends AltGr as Ctrl and Alt together, a browser cannot tell AltGr from
+//! Ctrl + AltGr, and Chromium may report AltGraph for a real left Ctrl Alt on a layout that has
+//! AltGr. So when `getModifierState("AltGraph")` is true and the key types one character:
+//!
+//! - a character other than a plain letter A to Z (`\` and `@` on AZERTY, `€`) is typed text,
+//!   no key of the table: it goes to the command line. AltGr 8 is not `Ctrl+\`, AltGr 2 not
+//!   `Alt+Digit2`.
+//! - the key's plain letter (AltGr has no character of its own there, or it was a real Ctrl
+//!   Alt) is Ctrl Alt and the letter: the quick jump, never `Ctrl+A`.
+//!
+//! A named key (`ArrowLeft`) keeps every modifier.
 //!
 //! [`match_key`] applies these rules; the views apply the same ones, and its tests are the
 //! cases they must give.
@@ -545,13 +551,24 @@ pub fn match_key_in(
     press: &KeyPress,
     context: KeyContext,
 ) -> Option<Action> {
-    let typed = press.key.chars().count() == 1;
-    let alt = press.alt && !(press.alt_graph && typed);
+    if is_alt_gr_character(press) {
+        return None;
+    }
     keymap
         .iter()
         .filter(|b| b.context.overlaps(context))
-        .find(|b| matches(&b.keys, press, alt))
+        .find(|b| matches(&b.keys, press))
         .map(|b| b.action)
+}
+
+/// Whether `press` is AltGr typing a character of its own (`\`, `@`, `€`): typed text. A plain
+/// letter A to Z with AltGraph is not: AltGr has no character there, or it was a real Ctrl Alt.
+fn is_alt_gr_character(press: &KeyPress) -> bool {
+    let mut chars = press.key.chars();
+    match (chars.next(), chars.next()) {
+        (Some(c), None) => press.alt_graph && !c.is_ascii_alphabetic(),
+        _ => false,
+    }
 }
 
 /// A combination as Hold writes it for a person (the function key bar), as
@@ -591,7 +608,7 @@ pub fn shown(keys: &str) -> String {
     words.join(" ")
 }
 
-fn matches(keys: &str, press: &KeyPress, alt: bool) -> bool {
+fn matches(keys: &str, press: &KeyPress) -> bool {
     let mut parts: Vec<&str> = keys.split('+').collect();
     // `Ctrl++` would bind the + key
     let token = if keys.ends_with("++") {
@@ -601,7 +618,7 @@ fn matches(keys: &str, press: &KeyPress, alt: bool) -> bool {
         parts.pop().unwrap_or_default()
     };
     let has = |m: &str| parts.contains(&m);
-    if has("Ctrl") != press.ctrl || has("Alt") != alt || has("Shift") != press.shift {
+    if has("Ctrl") != press.ctrl || has("Alt") != press.alt || has("Shift") != press.shift {
         return false;
     }
     match token.strip_prefix("Digit") {
@@ -881,20 +898,18 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_backslash_is_ctrl_altgr_8_on_azerty() {
+    fn altgr_characters_are_typed_text() {
         // QWERTY: the \ key
         assert_eq!(
             press("\\", "Backslash", true, false, false, false),
             Some(Action::DriveRoot)
         );
-        // AZERTY: AltGr 8 types \, and Windows reports AltGr as Ctrl and Alt
-        assert_eq!(
-            press("\\", "Digit8", true, true, false, true),
-            Some(Action::DriveRoot)
-        );
-        // another character typed with AltGr is not bound
+        // AZERTY: AltGr 8 types \ (Windows reports AltGr as Ctrl and Alt): typed text, for
+        // the command line, not Ctrl \
+        assert_eq!(press("\\", "Digit8", true, true, false, true), None);
         assert_eq!(press("€", "KeyE", true, true, false, true), None);
-        // AltGr does not make Alt: AltGr 1 is not Alt 1
+        assert_eq!(press("@", "Digit0", true, true, false, true), None);
+        // AltGr does not make Alt: AltGr 2 is not Alt 2
         assert_eq!(press("~", "Digit2", true, true, false, true), None);
     }
 
@@ -916,9 +931,15 @@ mod tests {
         );
         // AltGr E types € on AZERTY: a character, not the quick jump
         assert_eq!(press("€", "KeyE", true, true, false, true), None);
-        // AltGr on a key it types nothing special on: still not the quick jump
-        assert_ne!(
+        // AltGr on a key it types nothing special on (it types the key's own letter): Ctrl
+        // Alt and the letter, the quick jump; never Ctrl A
+        assert_eq!(
             press("a", "KeyQ", true, true, false, true),
+            Some(Action::QuickJump('A'))
+        );
+        // a real left Ctrl Alt A that Chromium reports with AltGraph, on an AltGr layout
+        assert_eq!(
+            press("a", "KeyA", true, true, false, true),
             Some(Action::QuickJump('A'))
         );
         // Alt ↓ is the history popup; Ctrl ↓ stays the commands'

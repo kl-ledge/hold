@@ -111,8 +111,8 @@ export interface KeyBinding {
    * Modifiers in the order `Ctrl+Alt+Shift+`, then a key token. `DigitN` matches `KeyboardEvent.code`
    * `DigitN`, or `NumpadN` when `key` is the digit; `NumpadAdd`, `NumpadSubtract`, `NumpadMultiply` and
    * `NumpadDivide` match `code` (the keypad's, not the main keyboard's characters); `Space` is the `" "`
-   * key; any other token matches `KeyboardEvent.key`, a single character compared in upper case. With `getModifierState("AltGraph")` and a one-character `key`, Alt is
-   * dropped and Ctrl kept (AltGr 8 on AZERTY is `Ctrl+\\`). The rules and their cases: `match_key` in
+   * key; any other token matches `KeyboardEvent.key`, a single character compared in upper case. With `getModifierState("AltGraph")`, a one-character `key` other than a
+   * plain letter is typed text, no key (AltGr 8 on AZERTY types `\\`), and a plain letter is Ctrl Alt and the letter. The rules and their cases: `match_key` in
    * `crates/hold-core/src/keymap.rs`.
    */
   keys: string;

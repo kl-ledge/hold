@@ -23,11 +23,17 @@ test("digits match by their physical key, as in Rust", () => {
   expect(matchKey(keymap, press("1", "Digit1"))).toBeNull();
 });
 
-test("Ctrl \\ is Ctrl AltGr 8 on AZERTY, and AltGr never makes Alt", () => {
+test("AltGr's characters are typed text, and AltGr never makes Alt", () => {
   expect(matchKey(keymap, press("\\", "Backslash", { ctrl: true }))).toBe("driveRoot");
-  expect(matchKey(keymap, press("\\", "Digit8", { ctrl: true, alt: true, altGraph: true }))).toBe("driveRoot");
+  // AZERTY: AltGr 8 types \ (Ctrl and Alt for Windows): not Ctrl \
+  expect(matchKey(keymap, press("\\", "Digit8", { ctrl: true, alt: true, altGraph: true }))).toBeNull();
   expect(matchKey(keymap, press("€", "KeyE", { ctrl: true, alt: true, altGraph: true }))).toBeNull();
+  expect(matchKey(keymap, press("@", "Digit0", { ctrl: true, alt: true, altGraph: true }))).toBeNull();
   expect(matchKey(keymap, press("~", "Digit2", { ctrl: true, alt: true, altGraph: true }))).toBeNull();
+  // AltGr on a key that types its own letter: Ctrl Alt and the letter, never Ctrl A
+  expect(matchKey(keymap, press("a", "KeyQ", { ctrl: true, alt: true, altGraph: true }))).toEqual({ quickJump: "A" });
+  // a real left Ctrl Alt A that Chromium reports with AltGraph
+  expect(matchKey(keymap, press("a", "KeyA", { ctrl: true, alt: true, altGraph: true }))).toEqual({ quickJump: "A" });
 });
 
 test("AltGr ← is not Alt ←: a key that types nothing keeps every modifier", () => {
@@ -65,9 +71,9 @@ test("Alt 1 goes to tab 1 and Ctrl Shift F3 reverses the sort", () => {
   expect(keydown({ key: "F3", code: "F3", ctrlKey: true, shiftKey: true }).ran).toEqual(["sortReverse"]);
 });
 
-test("AZERTY: Alt & is Alt 1, Ctrl AltGr 8 the drive's root, € nothing", () => {
+test("AZERTY: Alt & is Alt 1, AltGr 8 and € no action", () => {
   expect(keydown({ key: "&", code: "Digit1", altKey: true }).ran).toEqual([{ tabGo: 1 }]);
-  expect(keydown({ key: "\\", code: "Digit8", ctrlKey: true, altKey: true }, document.body, true).ran).toEqual(["driveRoot"]);
+  expect(keydown({ key: "\\", code: "Digit8", ctrlKey: true, altKey: true }, document.body, true).ran).toEqual([]);
   expect(keydown({ key: "€", code: "KeyE", ctrlKey: true, altKey: true }, document.body, true).ran).toEqual([]);
 });
 
@@ -263,6 +269,9 @@ test("a letter typed in a pane goes to the command line, which takes the keyboar
   // AltGr types a character too
   keydownWith(line, { key: "€", code: "KeyE", ctrlKey: true, altKey: true }, document.body, true);
   expect(line.type).toHaveBeenLastCalledWith("€");
+  const backslash = keydownWith(line, { key: "\\", code: "Digit8", ctrlKey: true, altKey: true }, document.body, true);
+  expect(backslash.ran).toEqual([]);
+  expect(line.type).toHaveBeenLastCalledWith("\\");
   expect(line.quickJump).not.toHaveBeenCalled();
 });
 
@@ -275,7 +284,7 @@ test("no key of the table goes to the line: Space marks, the keypad's + opens th
   expect(line.type).not.toHaveBeenCalled();
 });
 
-test("Ctrl Alt and a letter is the quick jump on QWERTY and AZERTY; AltGr types in the line instead", () => {
+test("Ctrl Alt and a letter is the quick jump on QWERTY and AZERTY; AltGr's characters go to the line instead", () => {
   const line = lineKeys();
   // AZERTY: the A of the layout is where QWERTY has Q
   expect(keydownWith(line, { key: "a", code: "KeyQ", ctrlKey: true, altKey: true }).ran).toEqual([{ quickJump: "A" }]);
@@ -283,8 +292,9 @@ test("Ctrl Alt and a letter is the quick jump on QWERTY and AZERTY; AltGr types 
   // AltGr E types €: the line gets it, the quick jump does not open
   expect(keydownWith(line, { key: "€", code: "KeyE", ctrlKey: true, altKey: true }, document.body, true).ran).toEqual([]);
   expect(line.type).toHaveBeenLastCalledWith("€");
-  expect(matchKey(keymap, press("a", "KeyQ", { ctrl: true, alt: true, altGraph: true }))).not.toEqual({ quickJump: "A" });
   expect(line.quickJump).not.toHaveBeenCalled();
+  // AltGr on a key without an AltGr character: the quick jump, not Ctrl A
+  expect(keydownWith(line, { key: "a", code: "KeyQ", ctrlKey: true, altKey: true }, document.body, true).ran).toEqual([{ quickJump: "A" }]);
   expect(matchKey(keymap, press("ArrowDown", "ArrowDown", { alt: true }))).toBe("history");
 });
 
@@ -348,6 +358,8 @@ test("in the line, ↑ ↓ PgPréc PgSuiv, the function keys and Ctrl or Alt key
     [{ key: "t", code: "KeyT", ctrlKey: true }, "tabNew"],
     [{ key: "ArrowLeft", code: "ArrowLeft", altKey: true }, "back"],
     [{ key: "1", code: "Digit1", altKey: true }, { tabGo: 1 }],
+    [{ key: "A", code: "KeyQ", ctrlKey: true, shiftKey: true }, "unmarkAll"],
+    [{ key: "n", code: "KeyN", ctrlKey: true, altKey: true }, { quickJump: "N" }],
   ] as const) {
     const line = lineKeys();
     const { event, ran } = keydownWith(line, init, line.field);
@@ -355,6 +367,23 @@ test("in the line, ↑ ↓ PgPréc PgSuiv, the function keys and Ctrl or Alt key
     expect(ran, init.key).toEqual([action]);
     expect(event.defaultPrevented, init.key).toBe(true);
   }
+  // AltGr on a key without an AltGr character is Ctrl Alt and the letter: the quick jump
+  const jump = lineKeys();
+  const altGrA = keydownWith(jump, { key: "a", code: "KeyQ", ctrlKey: true, altKey: true }, jump.field, true);
+  expect(jump.leave).toHaveBeenCalledTimes(1);
+  expect(altGrA.ran).toEqual([{ quickJump: "A" }]);
+  // AltGr's characters stay in the line, as typed
+  const typed = lineKeys();
+  for (const [key, code] of [
+    ["\\", "Digit8"],
+    ["€", "KeyE"],
+    ["@", "Digit0"],
+  ] as const) {
+    const { event, ran } = keydownWith(typed, { key, code, ctrlKey: true, altKey: true }, typed.field, true);
+    expect(ran, key).toEqual([]);
+    expect(event.defaultPrevented, key).toBe(false);
+  }
+  expect(typed.leave).not.toHaveBeenCalled();
   // a key that is no action still leaves: the keyboard is the list's again
   const line = lineKeys();
   const { ran } = keydownWith(line, { key: "F9", code: "F9" }, line.field);

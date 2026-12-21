@@ -7,8 +7,9 @@
  *
  * The matching mirrors `match_key` in `crates/hold-core/src/keymap.rs`, whose module
  * documentation gives the rules: digits and the keypad's + - * / by their physical key (`code`),
- * other keys by what they type (`key`, letters without case), and with AltGr a typed character
- * drops Alt.
+ * other keys by what they type (`key`, letters without case), and with AltGr a character of its
+ * own (`\`, `€`, `@`) is typed text, while a key that types its plain letter is Ctrl Alt and the
+ * letter.
  *
  * The command line: a character typed in a pane (no key of the table) goes into it, and it takes
  * the keyboard (or to the quick jump, with `letters: "quickJump"`). In the line, its own keys
@@ -50,13 +51,28 @@ const charCount = (text: string) => [...text].length;
 const KEYPAD_KEYS: readonly string[] = ["NumpadAdd", "NumpadSubtract", "NumpadMultiply", "NumpadDivide"];
 
 /**
+ * Whether `key` is a plain letter, A to Z in either case: what a key types with AltGr when AltGr
+ * has no character of its own there.
+ * @param key - A `KeyboardEvent.key`.
+ * @returns `true` for `a` or `A`, not for `é`, `€` or `\`.
+ */
+const isPlainLetter = (key: string) => /^[a-z]$/i.test(key);
+
+/**
+ * Whether `press` is AltGr typing a character of its own (`\` and `@` on AZERTY, `€`): typed
+ * text, for the command line, whatever Ctrl and Alt Windows reports with it.
+ * @param press - The key pressed.
+ * @returns `true` for AltGr and a character other than a plain letter.
+ */
+const isAltGrCharacter = (press: KeyPress) => press.altGraph && charCount(press.key) === 1 && !isPlainLetter(press.key);
+
+/**
  * Whether the combination `keys` matches `press`.
  * @param keys - `Ctrl+Shift+F3`, `Alt+Digit1`, `Ctrl+\\`.
  * @param press - The key pressed.
- * @param alt - Whether Alt counts as held (not when it only comes with AltGr).
  * @returns `true` when it matches.
  */
-function matches(keys: string, press: KeyPress, alt: boolean): boolean {
+function matches(keys: string, press: KeyPress): boolean {
   let parts = keys.split("+");
   let token: string;
   // `Ctrl++` would bind the + key
@@ -67,7 +83,7 @@ function matches(keys: string, press: KeyPress, alt: boolean): boolean {
     token = parts.pop() ?? "";
   }
   const has = (m: string) => parts.includes(m);
-  if (has("Ctrl") !== press.ctrl || has("Alt") !== alt || has("Shift") !== press.shift) return false;
+  if (has("Ctrl") !== press.ctrl || has("Alt") !== press.alt || has("Shift") !== press.shift) return false;
   const digit = /^Digit([0-9])$/.exec(token);
   if (digit) return press.code === token || (press.code === `Numpad${digit[1]}` && press.key === digit[1]);
   if (KEYPAD_KEYS.includes(token)) return press.code === token;
@@ -79,15 +95,17 @@ function matches(keys: string, press: KeyPress, alt: boolean): boolean {
 /**
  * What `press` does with `keymap` where the keyboard is, by the rules of `match_key_in` in Rust:
  * a key of the other context only is not seen (Tab completes in the line, changes pane in the list).
+ * AltGr and a character of its own is no key: it is typed. AltGr on a key that types its plain
+ * letter (no AltGr character there, or a real Ctrl Alt that Chromium reports as AltGraph) is Ctrl
+ * Alt and the letter, the quick jump.
  * @param keymap - The key table of the snapshot.
  * @param press - The key pressed.
  * @param where - In the list (the default) or in the command line.
  * @returns The action, or `null` when the key is not bound there.
  */
 export function matchKey(keymap: readonly KeyBinding[], press: KeyPress, where: "list" | "line" = "list"): Action | null {
-  const typed = charCount(press.key) === 1;
-  const alt = press.alt && !(press.altGraph && typed);
-  return keymap.find((b) => (b.context === "both" || b.context === where) && matches(b.keys, press, alt))?.action ?? null;
+  if (isAltGrCharacter(press)) return null;
+  return keymap.find((b) => (b.context === "both" || b.context === where) && matches(b.keys, press))?.action ?? null;
 }
 
 /**
@@ -110,11 +128,16 @@ export function pressOf(event: KeyboardEvent): KeyPress {
 const FIELD_CTRL_KEYS = new Set(["a", "c", "v", "x", "z", "y", "ArrowLeft", "ArrowRight", "Backspace", "Delete", "Home", "End", "Insert"]);
 
 /**
- * Whether a key pressed with Ctrl is one of a text field's editing keys.
+ * Whether a key pressed with Ctrl is one of a text field's editing keys. A letter with Shift is
+ * not (Ctrl Maj A unmarks all), but Ctrl Maj Z (redo) and Shift with a move by word (selecting) are.
  * @param press - The key pressed.
  * @returns `true` for Ctrl A, C, V, X, Z, Y and the moves by word.
  */
-const isFieldCtrlKey = (press: KeyPress) => FIELD_CTRL_KEYS.has(press.key.length === 1 ? press.key.toLowerCase() : press.key);
+function isFieldCtrlKey(press: KeyPress): boolean {
+  if (charCount(press.key) !== 1) return FIELD_CTRL_KEYS.has(press.key);
+  const letter = press.key.toLowerCase();
+  return FIELD_CTRL_KEYS.has(letter) && (!press.shift || letter === "z");
+}
 
 /** The modifier keys themselves, pressed alone. */
 const MODIFIER_KEYS = new Set(["Control", "Alt", "AltGraph", "Shift", "Meta"]);
@@ -136,13 +159,13 @@ function webViewKeyInField(press: KeyPress): boolean {
 }
 
 /**
- * Whether `press` types a character: one character without Ctrl or Alt, or one AltGr types.
+ * Whether `press` types a character: one character without Ctrl or Alt, or one of AltGr's own.
  * @param press - The key pressed.
  * @returns `true` for a letter, a digit, a sign.
  */
 function typesCharacter(press: KeyPress): boolean {
   if (charCount(press.key) !== 1) return false;
-  return press.altGraph || (!press.ctrl && !press.alt);
+  return isAltGrCharacter(press) || (!press.ctrl && !press.alt);
 }
 
 /**
@@ -155,7 +178,7 @@ function typesCharacter(press: KeyPress): boolean {
 function leavesLine(press: KeyPress): boolean {
   if (LIST_KEYS.has(press.key) || /^F[0-9]+$/.test(press.key)) return true;
   if (MODIFIER_KEYS.has(press.key)) return false;
-  if (press.altGraph && charCount(press.key) === 1) return false;
+  if (isAltGrCharacter(press)) return false;
   if (press.ctrl && !press.alt && isFieldCtrlKey(press)) return false;
   return press.ctrl || press.alt;
 }
