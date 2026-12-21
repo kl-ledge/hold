@@ -16,6 +16,7 @@ use hold_core::listing::ListError;
 use hold_core::settings::{PaneSession, Session, Settings, TabSession};
 use hold_core::sort::{SortDir, SortKey, SortSpec};
 use hold_core::state::{Core, Env, View};
+use hold_core::update::UpdateView;
 
 fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -42,7 +43,8 @@ fn check(path: &Path, got: &str) {
 }
 
 /// Two tabs, the first locked; the second on `D:\Projets\berth`, listed, its cursor on the
-/// folder `src`, with an alert left by a folder it could not enter; two drives.
+/// folder `src`, with an alert left by a folder it could not enter; two drives; Hold 0.2.0
+/// downloaded and ready to install.
 fn state() -> Core {
     let tab = |path: &str, locked| TabSession {
         path: path.into(),
@@ -101,6 +103,9 @@ fn state() -> Core {
             no_media: false,
         },
     ]);
+    core.set_update(UpdateView::Ready {
+        version: "0.2.0".into(),
+    });
     core
 }
 
