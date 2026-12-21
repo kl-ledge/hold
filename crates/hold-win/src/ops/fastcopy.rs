@@ -12,7 +12,8 @@
 //!   source file is deleted only once its copy has the same size and time.
 //! * "Replace" copies to a temporary name first and swaps it in at the end, so a failed or
 //!   cancelled copy never costs the file that was there. Just before the swap the old file
-//!   is offered to [`Tracker::on_replaced`], which keeps it (the Recycle Bin, task 2).
+//!   is offered to [`Tracker::on_replaced`], which keeps it in the Recycle Bin
+//!   ([`Tracker::keeping_replaced_in_bin`]).
 //! * A copy into the items' own folder names each copy `name (2).ext` (rustyfiles left this
 //!   to the shell's "name - Copy").
 //! * Small files are spread over folders: threads writing into the same folder wait on its
