@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { intents } from "../lib/ipc";
+import type { Steer } from "../lib/followCursor";
 import { RowCache } from "../lib/rowCache";
 import type { Action, PaneView, TabView } from "../lib/snapshot";
 import { AlertLine } from "./AlertLine";
@@ -27,7 +28,7 @@ function useRowCache(tab: TabView): RowCache {
  * A pane: its tab bar, its path line, the alert, the list (Détails) or the grid (Icônes), and
  * the summary. The active pane has the coral edge; lot 1 has one pane, always active.
  * @param props - `pane`, `active`, `act` (runs an action on the active pane), `onPageRows`
- * (how many rows a page of the list holds).
+ * (how many rows a page of the list holds), `steer` (the keys and clicks sent).
  * @returns The pane.
  */
 export function Pane({
@@ -35,11 +36,13 @@ export function Pane({
   active,
   act,
   onPageRows,
+  steer,
 }: {
   pane: PaneView;
   active: boolean;
   act: (action: Action) => void;
   onPageRows: (rows: number) => void;
+  steer: Steer;
 }) {
   const tab = pane.tab;
   const cache = useRowCache(tab);
@@ -51,10 +54,10 @@ export function Pane({
       {tab.view === "details" ? (
         <>
           <ColumnHeaders tab={tab} />
-          <FileList tab={tab} cache={cache} onPageRows={onPageRows} />
+          <FileList tab={tab} cache={cache} onPageRows={onPageRows} steer={steer} />
         </>
       ) : (
-        <IconGrid tab={tab} cache={cache} onPageRows={onPageRows} />
+        <IconGrid tab={tab} cache={cache} onPageRows={onPageRows} steer={steer} />
       )}
       <Summary tab={tab} />
     </section>
