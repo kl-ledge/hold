@@ -14,7 +14,7 @@ Chaque lot se termine par une version installable, essayée sur la machine du pr
 
 Spec : [`2026-12-21-hold-lot-1-design.md`](../specs/2026-12-21-hold-lot-1-design.md) · Plan : [`2026-12-21-hold-lot-1.md`](2026-12-21-hold-lot-1.md) · ADR [0005](../adr/0005-listing-protocol.md).
 
-- Squelette Tauri 2 + React, jetons de Ledge, Geist, thèmes clair et sombre, Mica.
+- Squelette Tauri 2 + React, jetons de Ledge, Geist, thèmes clair et sombre, fenêtre opaque.
 - `hold-engine` : listage hors du fil de la fenêtre, par morceaux, repris de `rf-win/src/listing.rs` et `rf-core` (entrées, tri, formats).
 - Un volet : onglets, ligne du chemin, colonnes Nom, Ext., Taille, Modifié, tri, curseur, résumé.
 - Navigation : Entrée, Retour arrière, historique, Ctrl \, Début, Fin, pages, segments cliquables du chemin, Ctrl L.
@@ -65,4 +65,4 @@ Accepté quand : on parcourt tout son disque au clavier, et le banc tient la cib
 
 ## Lot 8, plus tard
 
-Renommage multiple, comparer et synchroniser les volets, menu contextuel complet de l'Explorateur, glisser-déposer, vidéo et son dans l'aperçu, conversion, utilisation du disque, FTP et SFTP, onglets détachés et sessions, gestionnaire par défaut de Windows, boîtes Ouvrir et Enregistrer.
+Transparence (flou Windows derrière la barre de titre et la barre latérale), si le besoin se confirme. Renommage multiple, comparer et synchroniser les volets, menu contextuel complet de l'Explorateur, glisser-déposer, vidéo et son dans l'aperçu, conversion, utilisation du disque, FTP et SFTP, onglets détachés et sessions, gestionnaire par défaut de Windows, boîtes Ouvrir et Enregistrer.

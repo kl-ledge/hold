@@ -16,7 +16,7 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 |---|---|---|---|
 | Un seul dossier à l'écran par défaut ; « Deux volets » (bouton ou Ctrl F11) partage la fenêtre | Hold | 1–2 | proto |
 | Deux volets côte à côte, chacun avec ses onglets ; Tab passe de l'un à l'autre | TC, RF | 2 | proto |
-| Volet actif marqué par un liseré corail, onglet actif souligné | Hold | 1 | proto |
+| Volet actif marqué par un liseré corail à deux volets ; onglets en pastilles, l'actif rempli | Hold | 1 | proto |
 | Échanger les volets (Ctrl U), ouvrir le dossier sous le curseur dans l'autre volet (Ctrl →) | TC | 2 | proto |
 | Onglets : nouveau, fermer, rouvrir le dernier fermé, verrouiller, Alt 1 à 9 | TC, RF | 1 | proto |
 | Onglets glissés hors de la fenêtre pour en faire une nouvelle ; sessions d'onglets enregistrées | RF | 8 | — |
@@ -26,7 +26,7 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 | Barre des touches de fonction en bas (F3 à F8, Alt F4) | TC | 2 | proto |
 | Ligne de commande sous les volets, limitée à leur largeur ; les lettres tapées y vont | TC | 2 | proto |
 | Bouton Paramètres (engrenage) dans la barre de titre, Ctrl , | Hold | 6 | proto |
-| Look de Berth : palette « Établi » de Ledge, Geist, thème clair et sombre, Mica | Hold | 1 | écran |
+| Look de Berth : palette « Établi » de Ledge, Geist, thème clair et sombre, fenêtre opaque | Hold | 1 | écran |
 
 ## Liste des fichiers
 

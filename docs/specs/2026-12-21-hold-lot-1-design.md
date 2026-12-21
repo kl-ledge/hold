@@ -41,11 +41,12 @@ La disposition de `Main.dc.html`, réduite à ce que fait le lot 1 et dessinée 
 1. **Barre de titre** (40 px, dessinée par Hold) : icône dossier corail, « Fichiers », chemin de l'onglet actif en texte secondaire ; à droite Réduire, Agrandir, Fermer. Un glisser déplace la fenêtre, un double clic l'agrandit.
 2. **Barre latérale** (210 px) : titre « LECTEURS », un bouton par lecteur avec son nom (`Système (C:)`, voir ci-dessous), l'espace libre (`188,0 Go libres`, une décimale comme les tailles) et une jauge d'espace utilisé. Un clic ouvre la racine du lecteur dans l'onglet actif.
    - Les lecteurs sont nommés comme dans l'Explorateur : le nom de volume, puis la lettre entre parenthèses (« Système (C:) », « Données (D:) »). Sans nom de volume : « Disque local (D:) » pour un disque fixe, un disque virtuel en mémoire ou un lecteur de type inconnu, « Lecteur USB (E:) » pour un lecteur amovible, « Lecteur DVD (E:) » pour un lecteur optique ; un lecteur réseau prend le nom de son partage (« partage (\\\\nas) (Z:) »).
-3. **Le volet** : barre d'onglets, ligne du chemin, en-têtes de colonnes, liste, résumé. La **ligne du chemin** (38 px) porte, de gauche à droite : Précédent, Suivant et Parent (boutons de 26 px, grisés quand ils ne mènent nulle part), la puce du lecteur, le chemin aux segments cliquables, l'espace libre, et le sélecteur de vue (icônes Liste et Grille, info-bulles Détails et Icônes). Chaque volet a ainsi sa navigation et sa vue : la vue en deux volets du lot 2 n'a besoin de rien de plus.
+   - La lettre reste toujours visible : un nom trop long est coupé par des points de suspension avant la lettre (« work (\\\\bxlvd…) (W:) »), et le nom entier s'affiche en info-bulle.
+3. **Le volet** : barre d'onglets, ligne du chemin, en-têtes de colonnes, liste, résumé. La **ligne du chemin** (38 px) porte, de gauche à droite : Précédent, Suivant et Parent (boutons de 26 px, grisés quand ils ne mènent nulle part), le chemin aux segments cliquables (le lecteur en premier, dans une puce), l'espace libre, et le sélecteur de vue (icônes Liste et Grille, info-bulles Détails et Icônes). Chaque volet a ainsi sa navigation et sa vue : la vue en deux volets du lot 2 n'a besoin de rien de plus.
 
 Il n'y a pas de barre d'outils.
 
-Le volet porte le liseré corail du volet actif (il est seul, il est toujours actif).
+Le volet seul porte un contour neutre (`--line`) ; le liseré corail ne marque le volet actif qu'à deux volets (lot 2).
 
 ### La liste
 
@@ -75,7 +76,7 @@ Le volet porte le liseré corail du volet actif (il est seul, il est toujours ac
 | ↑, ↓ | L'entrée au-dessus, en dessous : une ligne en Détails, une ligne de vignettes en Icônes. En Icônes, ↓ sans vignette en dessous va à la dernière si elle est sur une ligne plus bas. |
 | ←, → | En Icônes, la vignette à gauche, à droite. Rien en Détails. |
 
-- La **ligne du chemin**, au-dessus de la liste, montre la puce du lecteur `D:`, le chemin `D:\Projets\berth\*.*` en Geist Mono, et l'espace libre à droite (`612,0 Go libres sur 1,8 To`). Chaque segment du chemin se clique et mène à ce dossier ; le dernier est en gras. Un clic sur l'espace vide à droite des segments ouvre le champ Ctrl L. C'est le seul endroit où le chemin s'affiche dans le volet.
+- La **ligne du chemin**, au-dessus de la liste, montre le chemin `D:\Projets\berth\*.*` en Geist Mono, son premier segment, le lecteur `D:`, dans une puce, et l'espace libre à droite (`612,0 Go libres sur 1,8 To`). Chaque segment du chemin se clique et mène à ce dossier ; le dernier est en gras. Un clic sur l'espace vide à droite des segments ouvre le champ Ctrl L. C'est le seul endroit où le chemin s'affiche dans le volet.
 - Le sélecteur de vue est fait de deux boutons icônes de 26 × 22 px, Liste et Grille, nommés « Vue détails (Ctrl F2) » et « Vue icônes (Ctrl F1) » pour les lecteurs d'écran, avec les info-bulles « Détails (Ctrl F2) » et « Icônes (Ctrl F1) ».
 - Le champ Ctrl L se ferme sans rien changer quand le focus va ailleurs dans la fenêtre (comme Échap) ; il reste ouvert quand on quitte la fenêtre (Alt Tab).
 - Un champ Ctrl L accepte un chemin absolu, un chemin UNC, une lettre de lecteur (`d:`) et les variables d'environnement (`%APPDATA%`). Un chemin vers un fichier ouvre son dossier avec le curseur dessus.
@@ -122,7 +123,7 @@ Le prototype montrait ces erreurs en messages brefs en bas de la fenêtre ; le l
 - Le bouton « + » ouvre un nouvel onglet ; un clic du milieu ferme un onglet.
 - Le titre d'un onglet est le nom du dossier (la lettre du lecteur pour une racine : `D:`).
 - **Verrouiller** (clic droit sur l'onglet › « Verrouiller l'onglet ») : un cadenas devant le titre ; l'onglet ne se ferme pas par Ctrl W ni Ctrl Maj W ; naviguer dans un onglet verrouillé ouvre la destination dans un nouvel onglet, comme Total Commander. C'est le seul menu du lot 1 : « Verrouiller l'onglet » / « Déverrouiller l'onglet », « Fermer l'onglet ». « Fermer l'onglet » est grisé sur un onglet verrouillé, avec l'info-bulle « Un onglet verrouillé ne se ferme pas », et sur le dernier onglet, sans info-bulle.
-- Le style est le « classique » de la maquette (question ouverte 2 de la spec générale).
+- Le style est « A · Pastilles » (`docs/mockups/lot-1/Onglets.dc.html`, choisi le 2026-12-21) : une rangée de 38 px sur le fond du volet, un trait `--line` dessous ; chaque onglet est une pastille de 28 px, l'actif rempli (`--raise`, encre pleine, graisse 500), les autres en encre secondaire, avec un fond discret au survol. Aucun corail sur les onglets. Une croix de 18 px ferme l'onglet actif ou survolé ; jamais sur un onglet verrouillé, qui montre son cadenas devant le titre.
 - Chaque onglet a son dossier, son historique, son tri, sa vue et son curseur.
 - À la fermeture de Hold, les onglets ouverts, l'onglet actif, leur tri et leur vue sont gardés et rouverts au lancement suivant. Un dossier gardé qui n'existe plus ouvre son premier parent qui existe.
 
@@ -135,7 +136,7 @@ Le prototype montrait ces erreurs en messages brefs en bas de la fenêtre ; le l
 
 - Jetons `--at-*` copiés de Berth (`apps/berth/src/styles/tokens.css`), thèmes clair et sombre ; Hold suit le thème de Windows et change en direct. Le choix du thème arrive avec Paramètres (lot 6).
 - Geist et Geist Mono embarquées (Berth n'embarque pas Geist Mono : Hold l'ajoute).
-- **Mica** (`DWMSBT_MAINWINDOW`) derrière la fenêtre, visible à travers la barre de titre et la barre latérale, qui prennent `--at-side` légèrement transparent ; l'établi, les volets et la liste restent opaques, pour la lisibilité et la vitesse. Sous Windows 11 avant 22H2, la fenêtre est opaque. Berth utilise l'acrylique de ses fenêtres flottantes ; Mica est le matériau de Windows pour une fenêtre principale, d'où l'écart.
+- **Fenêtre opaque** : la barre de titre et la barre latérale prennent `--at-side`, l'établi, les volets et la liste leur fond ; ni Mica ni transparence. Le fond de la WebView est le `--at-pane` du thème, sans éclair blanc au lancement.
 - Barre de titre en thème sombre ou clair selon le thème (`DWMWA_USE_IMMERSIVE_DARK_MODE`), coins arrondis de Windows 11.
 
 ## Raccourcis du lot
@@ -151,7 +152,7 @@ Ce que pose le lot 1, dans la structure de la spec générale :
 ```
 crates/hold-core     modèle (entrées, tri, historique, format), état (onglets, volet), intentions, instantané, réglages, table des raccourcis. Ni Windows ni Tauri : se teste sous Linux.
 crates/hold-engine   le service de listage : fils de travail, générations, abandon, morceaux, tri hors verrou ; lecteurs, icônes (files d'attente).
-crates/hold-win      Win32 : listage FindFirstFileExW, lecteurs, sonde réseau, icônes et miniatures du shell, ouverture d'un fichier, Mica, thème. Tout l'unsafe.
+crates/hold-win      Win32 : listage FindFirstFileExW, lecteurs, sonde réseau, icônes et miniatures du shell, ouverture d'un fichier, cadre de la fenêtre (thème, coins). Tout l'unsafe.
 apps/hold/src-tauri  fenêtre, commandes minces, événement d'instantané, protocole hold-icon.
 apps/hold/src        vues React.
 ```
@@ -203,7 +204,7 @@ Si la première cible n'est pas tenue, le lot ne se termine pas sans une décisi
 
 Prises le 2026-12-21 sur les questions de cette spec.
 
-1. **Mica** derrière la barre de titre et la barre latérale ; l'établi, les volets et la liste restent opaques.
+1. **Fenêtre opaque** : ni Mica ni transparence. Décision revue le 2026-12-21 : Mica, d'abord retenu, est retiré ; la transparence est renvoyée au lot 8.
 2. **Pas d'actualisation automatique au lot 1** : Ctrl R et F2 seulement. La surveillance du dossier ouvert (`rf-win/src/watch.rs`) arrive au lot 3, avec les opérations.
 3. **Miniatures en vue Icônes dès le lot 1**, avec leur cache disque.
 4. **Identifiant de l'application** : `dev.hold.app` (`dev.hold.app.dev` pour une version de développement, comme Berth).
