@@ -56,7 +56,8 @@ pub fn list_failed(
         ListError::NetworkPath | ListError::ServerSilent => {
             Alert::new("", path::drive_label(dir), " ne répond pas.")
         }
-        ListError::InvalidName => invalid_path(&shown),
+        // (a file's path opens its folder instead: this is only for a file without one)
+        ListError::InvalidName | ListError::NotADirectory => invalid_path(&shown),
         // The spec has no sentence for other errors: Windows' message, in the form the spec
         // gives a file that does not open. See the open questions of task 6.
         ListError::Os(code) => Alert::new(

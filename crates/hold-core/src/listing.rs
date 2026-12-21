@@ -11,6 +11,8 @@ pub enum ListError {
     AccessDenied,
     /// A name Windows does not accept as a folder.
     InvalidName,
+    /// The path is a file's: the state opens its folder with the cursor on it.
+    NotADirectory,
     /// A drive that is not ready.
     NotReady,
     /// A removable or optical drive with nothing in it.

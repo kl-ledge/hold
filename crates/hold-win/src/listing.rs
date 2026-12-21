@@ -246,6 +246,12 @@ fn classify_find_failure(dir: &Path, code: u32) -> Result<usize, ListError> {
         87 if drive_root => drive_letter(dir).is_some_and(|l| removable(l) && has_no_media(l)),
         _ => false,
     };
+    // A file's path (typed in the path line, passed in): the state opens its folder with the
+    // cursor on the file. Windows says ERROR_DIRECTORY, or a path error, depending on the
+    // file system: the file itself is asked.
+    if matches!(code, 3 | 123 | 161 | 267) && std::fs::metadata(dir).is_ok_and(|m| m.is_file()) {
+        return Err(ListError::NotADirectory);
+    }
     // "Nothing matches" also comes for a folder that is not there at all (one missing level
     // under an existing one): told apart from an empty root by asking for the folder itself.
     if matches!(code, 2 | 18)
@@ -510,6 +516,15 @@ mod tests {
             &mut |_| {},
         );
         assert_eq!(r, Err(ListError::AccessDenied));
+    }
+
+    #[test]
+    fn a_file_s_path_is_not_a_folder() {
+        let dir = TempDir::new("file");
+        let file = dir.0.join("rapport.pdf");
+        std::fs::write(&file, b"x").unwrap();
+        let r = list_dir(&file, 256, &|| false, &mut |_| {});
+        assert_eq!(r, Err(ListError::NotADirectory));
     }
 
     #[test]

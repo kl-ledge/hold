@@ -1,5 +1,6 @@
 //! Environment variables in a typed path (`%APPDATA%`), for the Ctrl L field.
 
+use hold_core::state::ExpandVars;
 use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows::core::PCWSTR;
 
@@ -26,6 +27,15 @@ pub fn expand(text: &str) -> String {
     }
 }
 
+/// Windows' expansion of the variables of a typed path, for the state ([`hold_core::state::Env`]).
+pub struct WindowsVars;
+
+impl ExpandVars for WindowsVars {
+    fn expand(&self, text: &str) -> String {
+        expand(text)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -44,5 +54,14 @@ mod tests {
         assert_eq!(expand("%APPDATA%"), appdata);
         let long = format!("{}%SystemRoot%", "x".repeat(4000));
         assert_eq!(expand(&long), format!("{}{root}", "x".repeat(4000)));
+    }
+
+    #[test]
+    fn the_state_gets_windows_expansion() {
+        let appdata = std::env::var("APPDATA").expect("APPDATA");
+        assert_eq!(
+            WindowsVars.expand(r"%APPDATA%\Hold"),
+            format!(r"{appdata}\Hold")
+        );
     }
 }

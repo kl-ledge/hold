@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef, useState } from "react";
 import { intents } from "../lib/ipc";
 import { send } from "../lib/send";
 import type { Action, TabView } from "../lib/snapshot";
@@ -25,9 +26,57 @@ function NavButton({ label, icon, enabled, onClick }: { label: string; icon: key
 }
 
 /**
+ * Ctrl L: the path line as a field holding the path, all selected. Enter goes to what is typed
+ * (Rust expands `%NAME%`, reads `d:`, refuses a relative path); Escape, the « Échap » button or
+ * leaving it for another place in the window give the path line back. While it has the focus
+ * the key table's keys do not run (see `keyboard.ts`), but for Enter and Escape which are its own.
+ * @param props - `tab`, the active tab's view.
+ * @returns The field.
+ */
+function PathField({ tab }: { tab: TabView }) {
+  const ref = useRef<HTMLInputElement>(null);
+  const [text, setText] = useState(tab.path);
+  useLayoutEffect(() => {
+    ref.current?.focus();
+    ref.current?.select();
+  }, []);
+  const cancel = () => send("cancel_edit", intents.cancelEdit(tab.id));
+  return (
+    <label className="hold-pathfield">
+      <input
+        ref={ref}
+        type="text"
+        aria-label="Chemin"
+        spellCheck={false}
+        autoComplete="off"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            send("navigate", intents.navigate(tab.id, text));
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            cancel();
+          }
+        }}
+        onBlur={() => {
+          // (the window losing the focus keeps the field, as Alt Tab and back)
+          if (document.hasFocus()) cancel();
+        }}
+      />
+      <span className="hold-pathfield-hint">Entrée pour y aller · Échap pour annuler</span>
+      <button type="button" className="hold-pathfield-esc" onMouseDown={(e) => e.preventDefault()} onClick={cancel}>
+        Échap
+      </button>
+    </label>
+  );
+}
+
+/**
  * The pane's path line, 38 px, left to right: Précédent, Suivant, Parent, the drive's chip,
  * the path in Geist Mono with each segment a link to its folder (the last one in full ink) and
- * `*.*`, the free space, and the view switch (Détails, Icônes).
+ * `*.*` (a field instead with Ctrl L), the free space, and the view switch (Détails, Icônes).
  * @param props - `tab` (the active tab's view), `act` (runs an action on the active pane).
  * @returns The path line.
  */
@@ -41,22 +90,26 @@ export function PathLine({ tab, act }: { tab: TabView; act: (action: Action) => 
         <NavButton label="Dossier parent (Retour arrière)" icon="parent" enabled={tab.canParent} onClick={() => act("parent")} />
       </div>
       <span className="hold-chip">{tab.drive}</span>
-      <span className="hold-crumbs">
-        {tab.crumbs.map((c, n) => (
-          <span key={c.path} className="hold-crumb-wrap">
-            <button
-              type="button"
-              className={`hold-crumb${n === last ? " is-last" : ""}`}
-              title={`Aller à ${c.path} · Ctrl L pour taper un chemin`}
-              onClick={() => send("navigate", intents.navigate(tab.id, c.path))}
-            >
-              {c.name}
-            </button>
-            <span className="hold-crumb-sep">\</span>
-          </span>
-        ))}
-        <span className="hold-crumb-sep">*.*</span>
-      </span>
+      {tab.editing ? (
+        <PathField key={tab.id} tab={tab} />
+      ) : (
+        <span className="hold-crumbs">
+          {tab.crumbs.map((c, n) => (
+            <span key={c.path} className="hold-crumb-wrap">
+              <button
+                type="button"
+                className={`hold-crumb${n === last ? " is-last" : ""}`}
+                title={`Aller à ${c.path} · Ctrl L pour taper un chemin`}
+                onClick={() => send("navigate", intents.navigate(tab.id, c.path))}
+              >
+                {c.name}
+              </button>
+              <span className="hold-crumb-sep">\</span>
+            </span>
+          ))}
+          <span className="hold-crumb-sep">*.*</span>
+        </span>
+      )}
       {tab.free !== null && <span className="hold-free">{tab.free}</span>}
       <div role="group" aria-label="Affichage" className="hold-views">
         <button

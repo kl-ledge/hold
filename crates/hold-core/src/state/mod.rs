@@ -14,6 +14,8 @@ mod tab;
 #[cfg(test)]
 mod list_tests;
 #[cfg(test)]
+mod path_tests;
+#[cfg(test)]
 mod tab_tests;
 #[cfg(test)]
 mod tests;
@@ -174,22 +176,43 @@ pub enum Refusal {
     UnknownTab,
 }
 
+/// The environment variables of a path typed in the path line (`%APPDATA%\Hold`). Reading
+/// them touches neither the disk nor the network: it runs under the state's lock. `hold-win`
+/// gives Windows' own expansion.
+pub trait ExpandVars: Send + Sync {
+    /// `text` with every `%NAME%` of a variable that exists replaced by its value, without
+    /// case as Windows reads names; an unknown `%NAME%` stays as it is.
+    fn expand(&self, text: &str) -> String;
+}
+
+/// No variables: `text` as it is.
+struct NoVars;
+
+impl ExpandVars for NoVars {
+    fn expand(&self, text: &str) -> String {
+        text.to_string()
+    }
+}
+
 /// What the state needs from the system and cannot ask itself: the local time zone, for
-/// the dates, and Windows' message for an error code.
+/// the dates, Windows' message for an error code, and the environment variables.
 #[derive(Clone)]
 pub struct Env {
     /// The time zone the Modified column is written in.
     pub tz: Arc<dyn LocalOffset + Send + Sync>,
     /// Windows' message for an error code, for errors the spec has no sentence for.
     pub os_message: Arc<dyn Fn(u32) -> String + Send + Sync>,
+    /// The environment variables of a typed path.
+    pub vars: Arc<dyn ExpandVars>,
 }
 
 impl Env {
-    /// UTC, error codes as numbers: for tests.
+    /// UTC, error codes as numbers, no environment variables: for tests.
     pub fn plain() -> Self {
         Self {
             tz: Arc::new(FixedOffset(0)),
             os_message: Arc::new(|code| format!("erreur {code}")),
+            vars: Arc::new(NoVars),
         }
     }
 }
