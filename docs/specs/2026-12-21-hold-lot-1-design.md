@@ -19,7 +19,7 @@ C'est aussi le lot qui pose ce que les sept suivants réutilisent : l'état en R
 ## Non-objectifs (lots suivants)
 
 - Le second volet, « Deux volets », Tab, Ctrl U, Ctrl → : lot 2.
-- Le marquage, la ligne de commande, la barre des touches de fonction, les favoris, le saut rapide, Alt F1 et Alt F2 : lot 2.
+- Le marquage, la ligne de commande, la barre des touches de fonction, les favoris (bouton étoile), le saut rapide : lot 2.
 - Toute opération sur les fichiers, le presse-papiers, le menu contextuel : lot 3.
 - L'aperçu, F3, F4, les archives : lot 4. La recherche : lot 5.
 - La fenêtre Paramètres et la modification des raccourcis : lot 6.
@@ -39,10 +39,8 @@ C'est aussi le lot qui pose ce que les sept suivants réutilisent : l'état en R
 La disposition de `Main.dc.html`, réduite à ce que fait le lot 1 et dessinée dans [`docs/mockups/lot-1/`](../mockups/lot-1/), de haut en bas :
 
 1. **Barre de titre** (40 px, dessinée par Hold) : icône dossier corail, « Fichiers », chemin de l'onglet actif en texte secondaire ; à droite Réduire, Agrandir, Fermer. Un glisser déplace la fenêtre, un double clic l'agrandit.
-2. **Barre latérale** (210 px) : titre « LECTEURS », un bouton par lecteur avec son nom (`Système (C:)`, voir ci-dessous), l'espace libre (`188,0 Go libres`, une décimale comme les tailles) et une jauge d'espace utilisé. Un clic ouvre la racine du lecteur dans l'onglet actif.
-   - Les lecteurs sont nommés comme dans l'Explorateur : le nom de volume, puis la lettre entre parenthèses (« Système (C:) », « Données (D:) »). Sans nom de volume : « Disque local (D:) » pour un disque fixe, un disque virtuel en mémoire ou un lecteur de type inconnu, « Lecteur USB (E:) » pour un lecteur amovible, « Lecteur DVD (E:) » pour un lecteur optique ; un lecteur réseau prend le nom de son partage (« partage (\\\\nas) (Z:) »).
-   - La lettre reste toujours visible : un nom trop long est coupé par des points de suspension avant la lettre (« work (\\\\bxlvd…) (W:) »), et le nom entier s'affiche en info-bulle.
-3. **Le volet** : barre d'onglets, ligne du chemin, en-têtes de colonnes, liste, résumé. La **ligne du chemin** (38 px) porte, de gauche à droite : Précédent, Suivant et Parent (boutons de 26 px, grisés quand ils ne mènent nulle part), le chemin aux segments cliquables (le lecteur en premier, dans une puce), l'espace libre, et le sélecteur de vue (icônes Liste et Grille, info-bulles Détails et Icônes). Chaque volet a ainsi sa navigation et sa vue : la vue en deux volets du lot 2 n'a besoin de rien de plus.
+2. **Pas de barre latérale.** Les lecteurs sont une fenêtre du volet (voir « Les lecteurs » ci-dessous) ; l'établi prend toute la largeur.
+3. **Le volet** : barre d'onglets, ligne du chemin, en-têtes de colonnes, liste, résumé. La **ligne du chemin** (38 px) porte, de gauche à droite : Précédent, Suivant et Parent (boutons de 26 px, grisés quand ils ne mènent nulle part), le chemin aux segments cliquables (le lecteur en premier, dans une puce avec un chevron qui ouvre les lecteurs), l'espace libre, et le sélecteur de vue (icônes Liste et Grille, info-bulles Détails et Icônes). Chaque volet a ainsi sa navigation et sa vue : la vue en deux volets du lot 2 n'a besoin de rien de plus.
 
 Il n'y a pas de barre d'outils.
 
@@ -71,13 +69,19 @@ Le volet seul porte un contour neutre (`--line`) ; le liseré corail ne marque l
 | Retour arrière, Ctrl PgPréc | Remonter au parent, le curseur sur le dossier qu'on quitte. |
 | Alt ←, Alt → | Précédent et suivant dans l'historique de l'onglet. |
 | Ctrl \ | Racine du lecteur. |
+| Alt F1, Alt F2 | La fenêtre des lecteurs du volet gauche, du volet droit ; avec un seul volet, les deux l'ouvrent sur ce volet. |
 | Ctrl L, Alt D | La ligne du chemin du volet devient un champ avec le chemin, tout sélectionné. Entrée y va ; Échap annule. |
 | Ctrl R, F2 | Actualiser, le curseur reste sur la même entrée si elle existe encore. |
 | ↑, ↓ | L'entrée au-dessus, en dessous : une ligne en Détails, une ligne de vignettes en Icônes. En Icônes, ↓ sans vignette en dessous va à la dernière si elle est sur une ligne plus bas. |
 | ←, → | En Icônes, la vignette à gauche, à droite. Rien en Détails. |
 
-- La **ligne du chemin**, au-dessus de la liste, montre le chemin `D:\Projets\berth\*.*` en Geist Mono, son premier segment, le lecteur `D:`, dans une puce, et l'espace libre à droite (`612,0 Go libres sur 1,8 To`). Chaque segment du chemin se clique et mène à ce dossier ; le dernier est en gras. Un clic sur l'espace vide à droite des segments ouvre le champ Ctrl L. C'est le seul endroit où le chemin s'affiche dans le volet.
-- Le sélecteur de vue est fait de deux boutons icônes de 26 × 22 px, Liste et Grille, nommés « Vue détails (Ctrl F2) » et « Vue icônes (Ctrl F1) » pour les lecteurs d'écran, avec les info-bulles « Détails (Ctrl F2) » et « Icônes (Ctrl F1) ».
+- La **ligne du chemin**, au-dessus de la liste, montre le chemin `D:\Projets\berth\*.*` en Geist Mono, son premier segment, le lecteur `D:` (la racine du partage `\\nas\partage` pour un chemin UNC), dans une puce avec un chevron ⌄, et l'espace libre à droite (`612,0 Go libres sur 1,8 To`). La puce ouvre la fenêtre des lecteurs ; chaque autre segment se clique et mène à ce dossier ; le dernier est en gras. Un clic sur l'espace vide à droite des segments ouvre le champ Ctrl L. C'est le seul endroit où le chemin s'affiche dans le volet.
+- Le sélecteur de vue est fait de deux boutons icônes de 26 × 22 px, Liste et Grille, nommés « Vue détails » et « Vue icônes » pour les lecteurs d'écran, avec les info-bulles « Détails » et « Icônes ».
+- **Aucune touche n'est écrite dans l'interface** : ni dans les info-bulles (« Précédent », « Nouvel onglet »), ni dans les menus. Les touches ne se lisent que dans la barre des touches de fonction (lot 2), qui montre celles en vigueur, et dans Paramètres › Raccourcis (lot 6).
+- Le champ Ctrl L porte un bouton « Annuler » à droite, sans phrase d'aide.
+- **Les lecteurs** (`V2Lecteurs.dc.html`, `V2SplitLecteurs.dc.html`) : une fenêtre de 320 px accrochée sous la puce du lecteur, titrée « LECTEURS ». Chaque ligne montre la lettre qui choisit le lecteur, son icône (disque, clé USB, réseau), son nom avec sa lettre, une jauge et « 612,0 Go libres sur 1,8 To » ; le lecteur du volet porte une coche, et le clavier commence sur lui. Une lettre choisit un lecteur ; ↑, ↓ puis Entrée aussi ; Échap ou un clic ailleurs ferme la fenêtre. Le lecteur choisi s'ouvre à sa racine dans ce volet (un onglet verrouillé l'ouvre dans un nouvel onglet).
+  - Les lecteurs sont nommés comme dans l'Explorateur : le nom de volume, puis la lettre entre parenthèses (« Système (C:) », « Données (D:) »). Sans nom de volume : « Disque local (D:) » pour un disque fixe, un disque virtuel en mémoire ou un lecteur de type inconnu, « Lecteur USB (E:) » pour un lecteur amovible, « Lecteur DVD (E:) » pour un lecteur optique ; un lecteur réseau prend le nom de son partage (« partage (\\\\nas) (Z:) »).
+  - La lettre reste toujours visible : un nom trop long est coupé par des points de suspension avant la lettre (« work (\\\\bxlvd…) (W:) »), et le nom entier s'affiche en info-bulle.
 - Le champ Ctrl L se ferme sans rien changer quand le focus va ailleurs dans la fenêtre (comme Échap) ; il reste ouvert quand on quitte la fenêtre (Alt Tab).
 - Un champ Ctrl L accepte un chemin absolu, un chemin UNC, une lettre de lecteur (`d:`) et les variables d'environnement (`%APPDATA%`). Un chemin vers un fichier ouvre son dossier avec le curseur dessus.
 - Les chemins longs (plus de 260 caractères) se listent et s'ouvrent.
@@ -130,13 +134,13 @@ Le prototype montrait ces erreurs en messages brefs en bas de la fenêtre ; le l
 ### Lancement
 
 - `hold.exe` ouvre la session gardée, ou le dossier personnel au premier lancement.
-- `hold.exe "<dossier>"` ouvre ce dossier dans un nouvel onglet à droite des onglets gardés. Le cas d'une instance déjà ouverte attend le lot 7.
+- `hold.exe "<dossier>"` ouvre ce dossier dans un nouvel onglet à droite des onglets gardés ; si un onglet gardé montre déjà ce dossier même, c'est lui qui devient l'onglet actif. Le cas d'une instance déjà ouverte attend le lot 7.
 
 ### Apparence
 
 - Jetons `--at-*` copiés de Berth (`apps/berth/src/styles/tokens.css`), thèmes clair et sombre ; Hold suit le thème de Windows et change en direct. Le choix du thème arrive avec Paramètres (lot 6).
 - Geist et Geist Mono embarquées (Berth n'embarque pas Geist Mono : Hold l'ajoute).
-- **Fenêtre opaque** : la barre de titre et la barre latérale prennent `--at-side`, l'établi, les volets et la liste leur fond ; ni Mica ni transparence. Le fond de la WebView est le `--at-pane` du thème, sans éclair blanc au lancement.
+- **Fenêtre opaque** : la barre de titre prend `--at-side`, l'établi, les volets et la liste leur fond ; ni Mica ni transparence. Le fond de la WebView est le `--at-pane` du thème, sans éclair blanc au lancement.
 - Barre de titre en thème sombre ou clair selon le thème (`DWMWA_USE_IMMERSIVE_DARK_MODE`), coins arrondis de Windows 11.
 
 ## Raccourcis du lot
