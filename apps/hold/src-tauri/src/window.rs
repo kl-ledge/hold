@@ -1,5 +1,9 @@
 //! Hold's main window, created by code with Hold's own frame.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Theme, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
 use hold_win::window::{Backdrop, set_backdrop, set_dark_frame, set_round_corners};
@@ -20,11 +24,21 @@ fn page(mica: bool) -> WebviewUrl {
     )
 }
 
+/// Paints the page's chrome opaque: Mica was asked for in the URL but Windows refused it.
+const MICA_REFUSED: &str = "document.documentElement.dataset.backdrop = 'none'";
+
 /// Creates the main window: no system frame (Hold draws its title bar), transparent so
 /// that Mica shows through the title bar and the sidebar, with Windows 11's corners and
 /// a frame that follows the theme.
+///
+/// Whether Windows takes Mica is known only once the window exists, after its page was asked
+/// for. When it refuses, the page is told at the end of every load (the first one, and any
+/// reload), and at once in case the first load has already ended: one of the two always
+/// reaches the loaded page.
 pub fn create_main(app: &AppHandle) -> tauri::Result<()> {
     let mica = hold_win::osver::system_backdrops();
+    let refused = Arc::new(AtomicBool::new(false));
+    let refused_there = refused.clone();
     let window = WebviewWindowBuilder::new(app, MAIN, page(mica))
         .title("Hold")
         .inner_size(1180.0, 760.0)
@@ -32,8 +46,16 @@ pub fn create_main(app: &AppHandle) -> tauri::Result<()> {
         .decorations(false)
         .transparent(true)
         .visible(false)
+        .on_page_load(move |window, payload| {
+            if payload.event() == PageLoadEvent::Finished && refused_there.load(Ordering::SeqCst) {
+                let _ = window.eval(MICA_REFUSED);
+            }
+        })
         .build()?;
-    dress(&window, mica);
+    if !dress(&window, mica) {
+        refused.store(true, Ordering::SeqCst);
+        let _ = window.eval(MICA_REFUSED);
+    }
     window.show()?;
     let follower = window.clone();
     window.on_window_event(move |event| {
@@ -45,21 +67,27 @@ pub fn create_main(app: &AppHandle) -> tauri::Result<()> {
 }
 
 /// Puts the corners, the frame's theme and Mica on the window. A failure is logged and
-/// leaves the window as Windows draws it; a failed Mica also tells the page, which then
-/// paints its chrome opaque.
-fn dress(window: &WebviewWindow, mica: bool) {
+/// leaves the window as Windows draws it. False when Mica was asked for and refused: the
+/// page must then paint its chrome opaque.
+fn dress(window: &WebviewWindow, mica: bool) -> bool {
     let Ok(hwnd) = window.hwnd() else {
         eprintln!("window: no HWND, frame left as is");
-        return;
+        return !mica;
     };
     let hwnd = hwnd.0 as isize;
     if let Err(e) = set_round_corners(hwnd) {
         eprintln!("window: round corners: {e}");
     }
     frame_theme(window, window.theme().unwrap_or(Theme::Dark));
-    if mica && let Err(e) = set_backdrop(hwnd, Backdrop::Mica) {
-        eprintln!("window: Mica: {e}");
-        let _ = window.eval("document.documentElement.dataset.backdrop = 'none'");
+    if !mica {
+        return true;
+    }
+    match set_backdrop(hwnd, Backdrop::Mica) {
+        Ok(applied) => applied,
+        Err(e) => {
+            eprintln!("window: Mica: {e}");
+            false
+        }
     }
 }
 
