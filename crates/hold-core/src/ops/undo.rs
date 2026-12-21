@@ -6,7 +6,9 @@
 //! Hold writes this itself: rustyfiles' undo lives in its app, not copied (spec, « Ce que le
 //! lot reprend de rustyfiles »).
 
-use super::request::{Done, Step, Work};
+use std::path::{Path, PathBuf};
+
+use super::request::{Done, Stamp, Step, Work};
 
 /// How many operations the history keeps.
 pub const MAX_UNDO: usize = 100;
@@ -20,29 +22,35 @@ pub struct Record {
     pub title: String,
     /// What it did, in order.
     pub done: Vec<Done>,
+    /// What it left at each result ([`Outcome::seen`](super::Outcome::seen)).
+    pub seen: Vec<(PathBuf, Stamp)>,
 }
 
 /// The steps that undo `done`: the last thing done is undone first. A copy goes to the
-/// recycle bin before the file it replaced comes back from there.
-pub fn inverse(done: &[Done]) -> Vec<Step> {
+/// recycle bin before the file it replaced comes back from there. Each step carries what
+/// the operation left (`seen`): an item changed since is left alone.
+pub fn inverse(done: &[Done], seen: &[(PathBuf, Stamp)]) -> Vec<Step> {
+    let at = |p: &Path| seen.iter().rev().find(|(q, _)| q == p).map(|(_, s)| *s);
     done.iter()
         .rev()
         .map(|d| match d {
-            Done::Copied { to, .. } => Step::Recycle(to.clone()),
+            Done::Copied { to, .. } => Step::Recycle(to.clone(), at(to)),
             Done::Moved { from, to } => Step::Move {
                 from: to.clone(),
                 to: from.clone(),
+                seen: at(to),
             },
             Done::Renamed { from, to } => Step::Rename {
                 from: to.clone(),
                 to: from.clone(),
+                seen: at(to),
             },
             Done::Binned { from, bin } => Step::Restore {
                 bin: bin.clone(),
                 to: from.clone(),
             },
-            Done::Restored { to, .. } => Step::Recycle(to.clone()),
-            Done::Created { path } => Step::Recycle(path.clone()),
+            Done::Restored { to, .. } => Step::Recycle(to.clone(), at(to)),
+            Done::Created { path } => Step::Recycle(path.clone(), at(path)),
         })
         .collect()
 }
@@ -121,8 +129,13 @@ mod tests {
         PathBuf::from(s)
     }
 
+    fn inv(done: &[Done]) -> Vec<Step> {
+        inverse(done, &[])
+    }
+
     fn record(done: Vec<Done>) -> Record {
         Record {
+            seen: Vec::new(),
             work: Work::Steps(Vec::new()),
             title: "x".into(),
             done,
@@ -133,25 +146,26 @@ mod tests {
     fn undo_redo_each_kind() {
         // rename: the old name back
         assert_eq!(
-            inverse(&[Done::Renamed {
+            inv(&[Done::Renamed {
                 from: p(r"D:\a.txt"),
                 to: p(r"D:\b.txt")
             }]),
             [Step::Rename {
                 from: p(r"D:\b.txt"),
-                to: p(r"D:\a.txt")
+                to: p(r"D:\a.txt"),
+                seen: None
             }]
         );
         // a new folder, a new file: to the bin
         assert_eq!(
-            inverse(&[Done::Created {
+            inv(&[Done::Created {
                 path: p(r"D:\neuf")
             }]),
-            [Step::Recycle(p(r"D:\neuf"))]
+            [Step::Recycle(p(r"D:\neuf"), None)]
         );
         // a copy that replaced a file: the copy to the bin, then the old file back
         assert_eq!(
-            inverse(&[
+            inv(&[
                 Done::Binned {
                     from: p(r"E:\r.pdf"),
                     bin: p(r"E:\$Recycle.Bin\S\$R1.pdf")
@@ -166,8 +180,8 @@ mod tests {
                 },
             ]),
             [
-                Step::Recycle(p(r"E:\s.pdf")),
-                Step::Recycle(p(r"E:\r.pdf")),
+                Step::Recycle(p(r"E:\s.pdf"), None),
+                Step::Recycle(p(r"E:\r.pdf"), None),
                 Step::Restore {
                     bin: p(r"E:\$Recycle.Bin\S\$R1.pdf"),
                     to: p(r"E:\r.pdf")
@@ -176,18 +190,19 @@ mod tests {
         );
         // a move: each back where it was
         assert_eq!(
-            inverse(&[Done::Moved {
+            inv(&[Done::Moved {
                 from: p(r"D:\a"),
                 to: p(r"E:\a")
             }]),
             [Step::Move {
                 from: p(r"E:\a"),
-                to: p(r"D:\a")
+                to: p(r"D:\a"),
+                seen: None
             }]
         );
         // the bin: back from it
         assert_eq!(
-            inverse(&[Done::Binned {
+            inv(&[Done::Binned {
                 from: p(r"D:\a"),
                 bin: p(r"D:\$R")
             }]),
@@ -198,11 +213,11 @@ mod tests {
         );
         // an undo that restored: the redo of an undo of an undo sends it back
         assert_eq!(
-            inverse(&[Done::Restored {
+            inv(&[Done::Restored {
                 bin: p(r"D:\$R"),
                 to: p(r"D:\a")
             }]),
-            [Step::Recycle(p(r"D:\a"))]
+            [Step::Recycle(p(r"D:\a"), None)]
         );
     }
 
@@ -232,11 +247,11 @@ mod tests {
             },
             Done::Created { path: p("a") },
         ];
-        for step in inverse(&all) {
+        for step in inv(&all) {
             assert!(
                 matches!(
                     step,
-                    Step::Recycle(_)
+                    Step::Recycle(..)
                         | Step::Restore { .. }
                         | Step::Move { .. }
                         | Step::Rename { .. }
@@ -283,5 +298,62 @@ mod tests {
         assert!(h.is_empty());
         assert!(h.take_undo().is_none());
         assert!(h.take_redo().is_none());
+    }
+
+    fn stamp(dir: bool, size: u64, modified_ms: i64, id: Option<u128>) -> Stamp {
+        Stamp {
+            dir,
+            size,
+            modified_ms,
+            id,
+        }
+    }
+
+    #[test]
+    fn each_step_carries_what_the_operation_left() {
+        let (copy, moved) = (stamp(false, 4, 10, Some(1)), stamp(true, 0, 20, Some(2)));
+        let steps = inverse(
+            &[
+                Done::Copied {
+                    from: p(r"D:\a.txt"),
+                    to: p(r"E:\a.txt"),
+                },
+                Done::Moved {
+                    from: p(r"D:\d"),
+                    to: p(r"E:\d"),
+                },
+                Done::Created { path: p(r"E:\n") },
+            ],
+            &[(p(r"E:\a.txt"), copy), (p(r"E:\d"), moved)],
+        );
+        assert_eq!(
+            steps,
+            [
+                Step::Recycle(p(r"E:\n"), None),
+                Step::Move {
+                    from: p(r"E:\d"),
+                    to: p(r"D:\d"),
+                    seen: Some(moved)
+                },
+                Step::Recycle(p(r"E:\a.txt"), Some(copy)),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_item_changed_since_is_not_the_one_stamped() {
+        let file = stamp(false, 4, 10, Some(1));
+        assert!(file.same_item(&file));
+        // written to since, or another file under its name
+        assert!(!file.same_item(&stamp(false, 5, 10, Some(1))));
+        assert!(!file.same_item(&stamp(false, 4, 11, Some(1))));
+        assert!(!file.same_item(&stamp(false, 4, 10, Some(9))));
+        assert!(!file.same_item(&stamp(true, 4, 10, Some(1))));
+        // no number from this file system: size and time alone
+        assert!(file.same_item(&stamp(false, 4, 10, None)));
+        // a folder's time changes with what it holds: its number alone counts
+        let dir = stamp(true, 0, 10, Some(2));
+        assert!(dir.same_item(&stamp(true, 0, 99, Some(2))));
+        assert!(!dir.same_item(&stamp(true, 0, 10, Some(3))));
     }
 }

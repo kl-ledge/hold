@@ -464,7 +464,7 @@ fn undo_runs_inverse_through_queue() {
             done: steps
                 .iter()
                 .filter_map(|s| match s {
-                    Step::Recycle(p) => Some(Done::Binned {
+                    Step::Recycle(p, _) => Some(Done::Binned {
                         from: p.clone(),
                         bin: PathBuf::from(r"E:\$Recycle.Bin\$R1.txt"),
                     }),
@@ -484,7 +484,10 @@ fn undo_runs_inverse_through_queue() {
     let (work, _) = r.ops.runs.lock().unwrap()[1].clone();
     assert_eq!(
         work,
-        Work::Steps(vec![Step::Recycle(PathBuf::from(r"E:\un").join("a.txt"))])
+        Work::Steps(vec![Step::Recycle(
+            PathBuf::from(r"E:\un").join("a.txt"),
+            None
+        )])
     );
     assert!(
         r.ops.laned_count() > laned,

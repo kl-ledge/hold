@@ -939,6 +939,7 @@ impl Core {
             work: work.clone(),
             title,
             done: outcome.done.clone(),
+            seen: outcome.seen.clone(),
         };
         match origin {
             Origin::New if !matches!(work, Work::Delete { .. }) => {
@@ -1105,7 +1106,7 @@ impl Core {
         let Some(record) = self.ops.history.take_undo() else {
             return;
         };
-        let steps = inverse(&record.done);
+        let steps = inverse(&record.done, &record.seen);
         let tab = self.tab(self.active().0, self.active().1).id;
         self.start_op(
             Work::Steps(steps),

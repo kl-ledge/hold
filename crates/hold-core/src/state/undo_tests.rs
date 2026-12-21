@@ -80,7 +80,7 @@ fn undo_redo_each_kind() {
     assert_eq!(
         u.work,
         Work::Steps(vec![
-            Step::Recycle(p(r"E:\S\c.txt")),
+            Step::Recycle(p(r"E:\S\c.txt"), None),
             Step::Restore {
                 bin: p(r"E:\$R1.txt"),
                 to: p(r"E:\S\c.txt")
@@ -148,7 +148,8 @@ fn undo_redo_each_kind() {
         u.work,
         Work::Steps(vec![Step::Rename {
             from: p(r"D:\x\z.txt"),
-            to: p(r"D:\x\c.txt")
+            to: p(r"D:\x\c.txt"),
+            seen: None
         }])
     );
     done(
@@ -214,7 +215,10 @@ fn undo_never_permanent() {
         }],
     );
     let u = undo(&mut core);
-    assert_eq!(u.work, Work::Steps(vec![Step::Recycle(p(r"D:\x\neuf"))]));
+    assert_eq!(
+        u.work,
+        Work::Steps(vec![Step::Recycle(p(r"D:\x\neuf"), None)])
+    );
 }
 
 #[test]
@@ -328,7 +332,7 @@ fn cancelled_copy_undoes_what_it_did() {
     );
     assert_eq!(
         undo(&mut core).work,
-        Work::Steps(vec![Step::Recycle(p(r"E:\S\c.txt"))])
+        Work::Steps(vec![Step::Recycle(p(r"E:\S\c.txt"), None)])
     );
 }
 
