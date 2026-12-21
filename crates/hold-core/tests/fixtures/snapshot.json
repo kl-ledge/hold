@@ -58,6 +58,7 @@
       }
     }
   ],
+  "split": false,
   "activePane": 0,
   "drives": [
     {
@@ -226,6 +227,26 @@
     {
       "keys": "Alt+F4",
       "action": "quit"
+    },
+    {
+      "keys": "Tab",
+      "action": "otherPane"
+    },
+    {
+      "keys": "Ctrl+F11",
+      "action": "twoPanes"
+    },
+    {
+      "keys": "Ctrl+U",
+      "action": "swapPanes"
+    },
+    {
+      "keys": "Ctrl+ArrowLeft",
+      "action": "openLeft"
+    },
+    {
+      "keys": "Ctrl+ArrowRight",
+      "action": "openRight"
     },
     {
       "keys": "Alt+Digit1",

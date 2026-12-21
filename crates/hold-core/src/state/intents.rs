@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::tab::{Cursor, Fallback, ListState, Listing, Missing, Target};
-use super::{Core, Effects, ListJob, OpenJob, ResortJob, SortJob, Tab, View};
+use super::{Core, Effects, ListJob, OpenJob, Pane, ResortJob, SortJob, Tab, View};
 use crate::entry::Entry;
-use crate::history::came_from;
+use crate::history::{History, came_from};
 use crate::keymap::Action;
 use crate::listing::{ListError, TabId};
 use crate::messages::{self, OpenFailure};
@@ -22,12 +22,12 @@ enum Step {
 }
 
 impl Core {
-    /// Lists the active tab of each pane, the first time the state runs; tabs of the
+    /// Lists the active tab of each pane shown, the first time the state runs; tabs of the
     /// session are listed when they are first shown. A folder of the session that no
     /// longer exists opens its first parent that exists.
     pub fn start(&mut self) -> Effects {
         let mut fx = Effects::default();
-        for p in 0..self.panes.len() {
+        for p in 0..self.shown() {
             let t = self.panes[p].active;
             self.show(p, t, &mut fx);
         }
@@ -45,12 +45,15 @@ impl Core {
             self.tab_mut(p, t).alert = Some(messages::invalid_path(text));
             return fx;
         };
-        let open = self.panes.iter().enumerate().find_map(|(p, pane)| {
-            pane.tabs
-                .iter()
-                .position(|t| path::same(t.path(), &dir))
-                .map(|t| (p, t))
-        });
+        let open = self.panes[..self.shown()]
+            .iter()
+            .enumerate()
+            .find_map(|(p, pane)| {
+                pane.tabs
+                    .iter()
+                    .position(|t| path::same(t.path(), &dir))
+                    .map(|t| (p, t))
+            });
         if let Some((p, t)) = open {
             self.active_pane = p;
             self.panes[p].active = t;
@@ -175,6 +178,29 @@ impl Core {
             }
             Action::ToggleHidden => self.toggle_hidden(&mut fx),
             Action::Quit => fx.quit = true,
+            Action::OtherPane => {
+                if self.shown() == 2 {
+                    let o = 1 - p;
+                    let ot = self.panes[o].active;
+                    self.focus(o, ot, &mut fx);
+                }
+            }
+            Action::TwoPanes => {
+                if self.shown() == 2 {
+                    self.hide_right(&mut fx);
+                } else {
+                    self.show_right(None, &mut fx);
+                }
+            }
+            Action::SwapPanes => {
+                if self.shown() == 1 {
+                    self.show_right(None, &mut fx);
+                }
+                // the keyboard keeps its side: it is on the other tabs now
+                self.panes.swap(0, 1);
+            }
+            Action::OpenLeft => self.open_in_pane(0, &mut fx),
+            Action::OpenRight => self.open_in_pane(1, &mut fx),
             // the view's popup
             Action::DrivesLeft | Action::DrivesRight => {}
         }
@@ -256,11 +282,10 @@ impl Core {
         fx
     }
 
-    /// A drive of the drives popup: its root in the active tab (a locked tab opens it in a
-    /// new tab).
-    pub fn drive_open(&mut self, root: &str) -> Effects {
-        let (p, t) = self.active();
-        self.navigate(self.tab(p, t).id, root)
+    /// A drive of a pane's drives popup: its root in that pane's tab `tab`, which becomes
+    /// the active one (a locked tab opens it in a new tab).
+    pub fn drive_open(&mut self, tab: TabId, root: &str) -> Effects {
+        self.navigate(tab, root)
     }
 
     /// A click on a tab.
@@ -597,6 +622,79 @@ impl Core {
         let rows = tab.list.rows(up);
         let row = to(tab.cursor.row, rows);
         tab.cursor.place(row, &tab.list, up);
+    }
+
+    // ---- two panes -------------------------------------------------------------------
+
+    /// Shows the right pane: back on its tabs, or, the first time, on `dir` (the left
+    /// pane's folder when `None`). Its active tab is listed if it is not.
+    fn show_right(&mut self, dir: Option<PathBuf>, fx: &mut Effects) {
+        if self.panes.len() < 2 {
+            let mut tab = self.new_right_tab();
+            if let Some(dir) = dir {
+                tab.history = History::new(dir);
+            }
+            self.panes.push(Pane::new(vec![tab], 0));
+        }
+        self.split = true;
+        let t = self.panes[1].active;
+        self.show(1, t, fx);
+    }
+
+    /// Hides the right pane: its tabs are kept, their listings under way given up (listed
+    /// again when shown), and the keyboard goes to the left pane.
+    fn hide_right(&mut self, fx: &mut Effects) {
+        self.split = false;
+        self.active_pane = 0;
+        for t in 0..self.panes[1].tabs.len() {
+            if self.tab(1, t).reading.is_none() {
+                continue;
+            }
+            let g = self.next_generation();
+            let tab = self.tab_mut(1, t);
+            fx.cancel.push(tab.id);
+            tab.reading = None;
+            if tab.list.state == ListState::Ready {
+                // a refresh under way: the list shown stays
+                tab.awaiting = tab.generation;
+                tab.fallback = None;
+                tab.missing = Missing::Alert;
+            } else {
+                // its entries not all in: listed again from the start when shown
+                tab.list = Listing::idle();
+                tab.awaiting = g;
+                tab.generation = g;
+            }
+        }
+    }
+
+    /// Ctrl ←, Ctrl →: the folder under the cursor of the active pane (its own folder on a
+    /// file or `..`) in pane `to`'s active tab, a new tab if that one is locked; the right
+    /// pane is shown if it is not. The active pane stays.
+    fn open_in_pane(&mut self, to: usize, fx: &mut Effects) {
+        let (p, t) = self.active();
+        let tab = self.tab(p, t);
+        let up = tab.up();
+        let row = tab.cursor.row;
+        let dir = match tab.list.entry_at(row, up) {
+            Some(e) if e.is_dir() && !(up && row == 0) => path::join(tab.path(), &e.name),
+            _ => tab.path().to_path_buf(),
+        };
+        if to == 1 && self.shown() == 1 {
+            if self.panes.len() < 2 {
+                // the first time: the right pane opens on the folder
+                self.show_right(Some(dir), fx);
+                return;
+            }
+            self.split = true;
+        }
+        let tt = self.panes[to].active;
+        if path::same(&dir, self.tab(to, tt).path()) {
+            self.show(to, tt, fx);
+        } else {
+            self.go(to, tt, Step::To(dir), fx);
+        }
+        self.active_pane = p;
     }
 
     // ---- sorting and filtering -------------------------------------------------------

@@ -13,8 +13,9 @@ use crate::sort::SortSpec;
 use crate::state::View;
 
 /// The settings file's schema version. Bump it, and add a step to `migrate`, whenever a
-/// field changes meaning or goes; a field added with a default needs no bump.
-pub const SETTINGS_VERSION: u32 = 1;
+/// field changes meaning or goes; a field added with a default needs no bump. Version 2
+/// (lot 2) adds the second pane shown (`session.split`).
+pub const SETTINGS_VERSION: u32 = 2;
 
 /// Errors raised while reading, writing or migrating settings.
 #[derive(Debug)]
@@ -70,7 +71,7 @@ pub struct TabSession {
     pub locked: bool,
 }
 
-/// One pane's tabs. Lot 1 has one pane; lot 2 adds the second.
+/// One pane's tabs.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PaneSession {
@@ -84,10 +85,13 @@ pub struct PaneSession {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Session {
-    /// The panes, left to right; empty on the first launch.
+    /// The panes, left to right; empty on the first launch. The second one is kept while
+    /// hidden.
     pub panes: Vec<PaneSession>,
     /// The active pane's index.
     pub active_pane: usize,
+    /// Two panes shown (Ctrl F11); one at the first launch.
+    pub split: bool,
 }
 
 /// Where the window was and how big, in physical pixels of the desktop.
@@ -166,7 +170,9 @@ impl Settings {
             pane.tabs = tabs;
         }
         self.session.panes.retain(|p| !p.tabs.is_empty());
-        if self.session.active_pane >= self.session.panes.len() {
+        self.session.panes.truncate(2);
+        let shown = if self.session.split { 2 } else { 1 };
+        if self.session.active_pane >= self.session.panes.len().min(shown) {
             self.session.active_pane = 0;
         }
         if let Some(w) = &mut self.window {
@@ -205,6 +211,7 @@ mod tests {
                     },
                 ],
                 active_pane: 1,
+                split: true,
             },
             window: Some(WindowPlace {
                 x: -8,

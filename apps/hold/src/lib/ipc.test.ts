@@ -24,7 +24,7 @@ test("every command has an intent with its own argument names", async () => {
     [() => intents.tabSelect(3), "tab_select", { tab: 3 }],
     [() => intents.tabClose(3), "tab_close", { tab: 3 }],
     [() => intents.tabLock(3), "tab_lock", { tab: 3 }],
-    [() => intents.driveOpen("C:\\"), "drive_open", { root: "C:\\" }],
+    [() => intents.driveOpen(3, "C:\\"), "drive_open", { tab: 3, root: "C:\\" }],
   ];
   for (const [call, command, args] of calls) {
     invoke.mockClear();
