@@ -66,7 +66,7 @@ test("rows rejects a page of the wrong shape and other errors", async () => {
 
 test("the operations' intents (lot 3) name the Core method in snake_case, with its arguments", async () => {
   const calls: [() => Promise<unknown>, string, Record<string, unknown> | undefined][] = [
-    [() => ipc.dialogSubmit("E:\\", "keepBoth", true), "dialog_submit", { text: "E:\\", onConflict: "keepBoth", queued: true }],
+    [() => ipc.dialogSubmit("E:\\", "keepBoth", true, 3), "dialog_submit", { text: "E:\\", onConflict: "keepBoth", queued: true, shown: 3 }],
     [() => ipc.dialogCancel(), "dialog_cancel", undefined],
     [() => ipc.renameCommit(3, "a.txt", true), "rename_commit", { tab: 3, text: "a.txt", next: true }],
     [() => ipc.renameCancel(3), "rename_cancel", { tab: 3 }],
