@@ -7,7 +7,7 @@ Une note pour reprendre le travail sur un autre poste ou dans une autre session.
 - **Lot 2** (le travail à deux volets) : construit sur `feat/lot-2`, avec le filtre rapide (Ctrl S) et Espace qui marque sans bouger le curseur, demandés par le propriétaire. PR #7 `feat/lot-2` → `main`, ouverte, pas fusionnée. Recette : [`2026-12-21-lot-2.md`](2026-12-21-lot-2.md), passée en partie par un script ; les lignes vides restent à voir.
 - **Lot 3** (les opérations) : les tâches 1 à 9 du [plan](../plans/2026-12-21-hold-lot-3.md) sont faites sur `feat/lot-3`, partie de `feat/lot-2` et qui la contient. Copier, déplacer, dupliquer, renommer, créer, supprimer, la corbeille, le presse-papiers, la file avec sa fenêtre et son indicateur, les conflits, annuler et rétablir, l'élévation par Windows, la liste qui suit le disque, les tailles gardées, le menu contextuel. La CI et la CI Windows sont au vert ; les tests de Windows (copie, corbeille, presse-papiers, menus en données) sont verts sur le PC du propriétaire.
 - Les captures des fenêtres du lot 3 contre la maquette : rien à corriger (voir la fiche).
-- L'installeur du lot 3 : build `build/lot-3`, artefact noté dans la fiche [`2026-12-21-lot-3.md`](2026-12-21-lot-3.md).
+- L'installeur du lot 3 : artefact `hold-e8891bf-setup` du [run 50925959852 de « Build Windows »](https://github.com/kl-ledge/hold/actions/runs/50925959852) (branche `build/lot-3`, gardé 14 jours).
 
 ## Ce qui reste
 
