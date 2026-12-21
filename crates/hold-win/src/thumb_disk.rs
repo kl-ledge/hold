@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Özer Güzel (gelenmedya). MIT License: see vendor/rustyfiles/LICENSE.
 // From rustyfiles crates/rf-win/src/thumb_disk.rs at 00303a5, adapted for Hold.
 
-//! Hold's own thumbnail files on disk, under `%LOCALAPPDATA%\Hold\thumbs`.
+//! Hold's own thumbnail files on disk, under `%LOCALAPPDATA%\dev.hold.app\thumbs` (the folder
+//! is the app's, `apps/hold/src-tauri/src/app.rs`).
 //!
 //! Reduced for Hold: no settings page (`usage`, `clear_async`) and no folder's picture; the
 //! folder and its limit (512 MB) are set once at start (`configure`).
