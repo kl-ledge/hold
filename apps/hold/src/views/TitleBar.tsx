@@ -1,6 +1,7 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { intents } from "../lib/ipc";
-import type { UpdateView } from "../lib/snapshot";
+import type { Indicator, UpdateView } from "../lib/snapshot";
+import { CopiesIndicator } from "./CopiesIndicator";
 import { Logo } from "./Logo";
 
 /**
@@ -40,16 +41,29 @@ function UpdatePill({ update }: { update: UpdateView }) {
 }
 
 /**
- * The 40 px title bar Hold draws: Hold's coral mark, « Fichiers », the active tab's path, the
- * update's pill when there is one, then « Deux volets » (Ctrl F11), Réduire, Agrandir and
- * Fermer. The grip (everything left of the pill and the buttons) drags the window and maximises
+ * The 40 px title bar Hold draws: Hold's coral mark, « Fichiers », the active tab's path (cut by
+ * … to make room), the update's pill when there is one, the copies' indicator while the copies
+ * window is tucked away, then « Deux volets » (Ctrl F11), Réduire, Agrandir and Fermer. The grip (everything left of the pill and the buttons) drags the window and maximises
  * it on a double click; its children
  * let the press through to it.
  * @param props - `path`, the active tab's folder; `update`, where Hold's own update stands;
- * `split`, two panes shown; `onSplit`, shows or hides the second pane.
+ * `split`, two panes shown; `onSplit`, shows or hides the second pane; `indicator`, the copies'
+ * indicator or `null`.
  * @returns The title bar.
  */
-export function TitleBar({ path, update, split, onSplit }: { path: string; update: UpdateView; split: boolean; onSplit: () => void }) {
+export function TitleBar({
+  path,
+  update,
+  split,
+  onSplit,
+  indicator = null,
+}: {
+  path: string;
+  update: UpdateView;
+  split: boolean;
+  onSplit: () => void;
+  indicator?: Indicator | null;
+}) {
   const win = getCurrentWindow();
   return (
     <header className="hold-titlebar">
@@ -59,6 +73,7 @@ export function TitleBar({ path, update, split, onSplit }: { path: string; updat
         <span className="hold-titlebar-path">{path}</span>
       </div>
       <UpdatePill update={update} />
+      {indicator && <CopiesIndicator indicator={indicator} />}
       <button type="button" className="hold-titlebtn" aria-label="Deux volets" title="Deux volets" aria-pressed={split} onClick={onSplit}>
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24">
           <rect x="3" y="4" width="18" height="16" rx="2" />

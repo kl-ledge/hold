@@ -1,0 +1,126 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { QuestionView } from "../lib/snapshot";
+
+const invoke = vi.fn();
+vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
+
+const { ConflictDialog } = await import("./ConflictDialog");
+const { RoomDialog } = await import("./OpDialog");
+
+type Conflict = Extract<QuestionView, { kind: "conflict" }>;
+
+beforeEach(() => {
+  invoke.mockReset();
+  invoke.mockResolvedValue(undefined);
+});
+afterEach(cleanup);
+
+/** The conflict as `question_view` gives it, with `more` over it. */
+function conflict(more: Partial<Conflict> = {}): Conflict {
+  return {
+    kind: "conflict",
+    op: 7,
+    text: "« rapport.pdf » existe déjà dans E:\\Sauvegarde.",
+    newLine: "Nouveau : 1,2 Mo · 20/12/2026 15:33 · plus récent",
+    existingLine: "Existant : 1,1 Mo · 18/12/2026 09:41",
+    canReplace: true,
+    replaceTip: null,
+    freeName: "rapport (2).pdf",
+    forRest: "Faire de même pour les 11 autres conflits",
+    refusal: null,
+    ...more,
+  };
+}
+
+test("« Ce nom existe déjà »: the text, two lines in Geist Mono, the buttons, the box", () => {
+  render(<ConflictDialog question={conflict()} />);
+  const dialog = screen.getByRole("dialog", { name: "Ce nom existe déjà" });
+  expect(dialog.textContent).toContain("« rapport.pdf » existe déjà dans E:\\Sauvegarde.");
+  const lines = dialog.querySelectorAll(".hold-conflict-line");
+  expect([...lines].map((l) => l.textContent)).toEqual(["Nouveau : 1,2 Mo · 20/12/2026 15:33 · plus récent", "Existant : 1,1 Mo · 18/12/2026 09:41"]);
+  expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual([
+    "Annuler la copie",
+    "Remplacer",
+    "Ignorer",
+    "Garder les deux",
+    "Renommer…",
+  ]);
+  expect(screen.getByRole("checkbox", { name: "Faire de même pour les 11 autres conflits" })).toBeTruthy();
+});
+
+test("the focus is on « Ignorer », and Entrée takes the button that has it", () => {
+  render(<ConflictDialog question={conflict()} />);
+  const skip = screen.getByRole("button", { name: "Ignorer" });
+  expect(document.activeElement).toBe(skip);
+  fireEvent.keyDown(skip, { key: "Enter", code: "Enter" });
+  expect(invoke).toHaveBeenCalledWith("answer_conflict", { op: 7, choice: "skip", all: false });
+  const keep = screen.getByRole("button", { name: "Garder les deux" });
+  keep.focus();
+  fireEvent.keyDown(keep, { key: "Enter", code: "Enter" });
+  expect(invoke).toHaveBeenLastCalledWith("answer_conflict", { op: 7, choice: "keepBoth", all: false });
+});
+
+test("the box applies the answer to the rest", () => {
+  render(<ConflictDialog question={conflict()} />);
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button", { name: "Remplacer" }));
+  expect(invoke).toHaveBeenCalledWith("answer_conflict", { op: 7, choice: "replace", all: true });
+});
+
+test("the last conflict has no box", () => {
+  render(<ConflictDialog question={conflict({ forRest: null })} />);
+  expect(screen.queryByRole("checkbox")).toBeNull();
+});
+
+test("Échap and « Annuler la copie » cancel the copy", () => {
+  render(<ConflictDialog question={conflict()} />);
+  fireEvent.keyDown(screen.getByRole("button", { name: "Ignorer" }), { key: "Escape", code: "Escape" });
+  expect(invoke).toHaveBeenLastCalledWith("answer_conflict", { op: 7, choice: "cancel", all: false });
+  fireEvent.click(screen.getByRole("button", { name: "Annuler la copie" }));
+  expect(invoke).toHaveBeenCalledTimes(2);
+});
+
+test("a file against a folder: « Remplacer » greyed, with its tip", () => {
+  render(<ConflictDialog question={conflict({ canReplace: false, replaceTip: "Un dossier et un fichier ne se remplacent pas" })} />);
+  const replace = screen.getByRole("button", { name: "Remplacer" }) as HTMLButtonElement;
+  expect(replace.getAttribute("aria-disabled")).toBe("true");
+  expect(replace.title).toBe("Un dossier et un fichier ne se remplacent pas");
+  fireEvent.click(replace);
+  expect(invoke).not.toHaveBeenCalled();
+});
+
+test("« Renommer… » makes a field « Nouveau nom : » filled with the free name; Entrée renames", () => {
+  render(<ConflictDialog question={conflict()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Renommer…" }));
+  const field = screen.getByRole("textbox", { name: "Nouveau nom :" }) as HTMLInputElement;
+  expect(field.value).toBe("rapport (2).pdf");
+  expect(document.activeElement).toBe(field);
+  expect(screen.getByRole("dialog").textContent).toContain("Nouveau nom :");
+  fireEvent.change(field, { target: { value: "neuf.pdf" } });
+  fireEvent.keyDown(field, { key: "Enter", code: "Enter" });
+  expect(invoke).toHaveBeenCalledWith("answer_conflict", { op: 7, choice: { rename: "neuf.pdf" }, all: false });
+});
+
+test("a name refused shows under the field", () => {
+  const { rerender } = render(<ConflictDialog question={conflict()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Renommer…" }));
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "a:b" } });
+  rerender(<ConflictDialog question={conflict({ refusal: 'Un nom ne peut pas contenir \\ / : * ? " < > |' })} />);
+  expect((screen.getByRole("textbox") as HTMLInputElement).value).toBe("a:b");
+  expect(screen.getByText('Un nom ne peut pas contenir \\ / : * ? " < > |').className).toContain("hold-modal-refusal");
+});
+
+test("« Pas assez de place »: its text and three buttons", () => {
+  render(<RoomDialog question={{ kind: "room", op: 4, text: "Il faut 12,4 Go sur E: ; 3,1 Go sont libres." }} />);
+  const dialog = screen.getByRole("dialog", { name: "Pas assez de place" });
+  expect(dialog.textContent).toContain("Il faut 12,4 Go sur E: ; 3,1 Go sont libres.");
+  expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Annuler la copie", "Copier quand même", "Réessayer"]);
+  fireEvent.click(screen.getByRole("button", { name: "Copier quand même" }));
+  expect(invoke).toHaveBeenLastCalledWith("answer_room", { op: 4, choice: "anyway" });
+  fireEvent.click(screen.getByRole("button", { name: "Réessayer" }));
+  expect(invoke).toHaveBeenLastCalledWith("answer_room", { op: 4, choice: "retry" });
+  fireEvent.keyDown(screen.getByRole("button", { name: "Réessayer" }), { key: "Escape", code: "Escape" });
+  expect(invoke).toHaveBeenLastCalledWith("answer_room", { op: 4, choice: null });
+});
