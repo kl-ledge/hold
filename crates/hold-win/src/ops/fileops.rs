@@ -90,6 +90,11 @@ pub fn set_dialog_owner(hwnd: isize) {
     DIALOG_OWNER.store(hwnd, Ordering::Relaxed);
 }
 
+/// Hold's window, as [`set_dialog_owner`] remembered it; 0 before.
+pub fn dialog_owner() -> isize {
+    DIALOG_OWNER.load(Ordering::Relaxed)
+}
+
 /// A tracker nobody listens to and nobody cancels (the untracked operations still attach
 /// the progress sink: it is how the supervisor learns that the engine started).
 fn quiet_tracker() -> Arc<Tracker> {
