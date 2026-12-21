@@ -48,6 +48,7 @@ fn main() {
             commands::favorites::favorite_remove,
             commands::jumps::history_go,
             commands::jumps::quick_jump,
+            commands::jumps::quick_filter,
             commands::update::check_for_update,
             commands::update::install_update,
         ])

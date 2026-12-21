@@ -66,7 +66,7 @@ impl Feed {
         assert_eq!(job.from, self.job.generation);
         self.job.generation = job.generation;
         self.job.sort = job.sort;
-        self.job.filter = job.filter;
+        self.job.filter = job.filter.clone();
     }
 
     pub fn fail(&self, core: &mut Core, error: ListError) -> Effects {
