@@ -1,0 +1,26 @@
+//! Why a folder could not be listed. Kept here, beside the model, so that the state can
+//! turn it into the French alert and the listing service can carry it without Windows;
+//! `hold-win` gives it from the system's error codes.
+
+/// Why listing a folder stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListError {
+    /// The folder does not exist, or no longer.
+    NotFound,
+    /// Windows refused to list it.
+    AccessDenied,
+    /// A name Windows does not accept as a folder.
+    InvalidName,
+    /// A drive that is not ready.
+    NotReady,
+    /// A removable or optical drive with nothing in it.
+    NoMedia,
+    /// A network path Windows could not reach.
+    NetworkPath,
+    /// The share's server did not answer the quick question asked before listing.
+    ServerSilent,
+    /// Another system error, by its code.
+    Os(u32),
+    /// The listing was abandoned (another folder was asked for).
+    Cancelled,
+}

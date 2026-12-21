@@ -1175,6 +1175,7 @@ version = "0.1.0"
 name = "hold-win"
 version = "0.1.0"
 dependencies = [
+ "hold-core",
  "windows",
 ]
 

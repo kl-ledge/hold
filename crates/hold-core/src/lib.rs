@@ -8,5 +8,6 @@
 pub mod entry;
 pub mod format;
 pub mod history;
+pub mod listing;
 pub mod path;
 pub mod sort;

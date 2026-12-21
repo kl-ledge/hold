@@ -12,6 +12,7 @@ publish = false
 all = { level = "deny", priority = -1 }
 
 [workspace.dependencies]
+hold-core = { path = "crates/hold-core" }
 hold-win = { path = "crates/hold-win" }
 windows = "0.62"
 proptest = { version = "1", default-features = false, features = ["std"] }
