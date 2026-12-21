@@ -241,9 +241,10 @@ fn snapshots_are_a_frame_apart_at_least() {
 fn a_file_that_does_not_open_gives_the_alert() {
     let r = rig(None);
     r.ready();
-    let tab = r.hub.snapshot().panes[0].tab.id;
+    let tab = r.hub.snapshot().panes[0].tab.clone();
     // `..`, sous, a.txt, b.txt, rapport.xyz
-    r.hub.intent(|core| core.open_row(tab, 4));
+    r.hub
+        .intent(move |core| core.open_row(tab.id, tab.generation, 4));
     let s = r.until(|s| s.panes[0].tab.alert.is_some());
     assert_eq!(
         s.panes[0].tab.alert.as_ref().unwrap().text(),

@@ -32,10 +32,10 @@ export const intents = {
   },
   /** An action of the key table, on the active pane; `pageRows` is how many rows the list shows. */
   act: (action: Action, pageRows: number) => invoke<void>("act", { action, pageRows }),
-  /** A click on row `row` of tab `tab`. */
-  cursorTo: (tab: TabId, row: number) => invoke<void>("cursor_to", { tab, row }),
-  /** A double click on row `row` of tab `tab`. */
-  openRow: (tab: TabId, row: number) => invoke<void>("open_row", { tab, row }),
+  /** A click on row `row` of tab `tab`, drawn at `generation`; Rust drops it if the list changed since. */
+  cursorTo: (tab: TabId, generation: number, row: number) => invoke<void>("cursor_to", { tab, generation, row }),
+  /** A double click on row `row` of tab `tab`, drawn at `generation`; Rust drops it if the list changed since. */
+  openRow: (tab: TabId, generation: number, row: number) => invoke<void>("open_row", { tab, generation, row }),
   /** A click on a column header. */
   sortBy: (tab: TabId, column: SortKey) => invoke<void>("sort_by", { tab, column }),
   /** A path typed in the path line, or a segment clicked. */
