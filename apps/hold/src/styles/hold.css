@@ -364,13 +364,16 @@ input:focus-visible {
   white-space: nowrap;
 }
 
+/* Its empty area right of the segments opens the Ctrl L field: the text cursor says so. */
 .hold-crumbs {
   flex: 1;
   min-width: 0;
+  align-self: stretch;
   display: flex;
   align-items: center;
   overflow: hidden;
   white-space: nowrap;
+  cursor: text;
 }
 
 .hold-crumb-wrap {
@@ -380,6 +383,7 @@ input:focus-visible {
 .hold-crumb {
   flex: none;
   padding: 0 1px;
+  cursor: default;
   border-radius: 3px;
   color: var(--at-ink2);
 }
@@ -396,6 +400,11 @@ input:focus-visible {
 .hold-crumb-sep {
   flex: none;
   color: var(--at-ink2);
+  cursor: default;
+}
+
+.hold-crumb-tail {
+  cursor: text;
 }
 
 .hold-free {

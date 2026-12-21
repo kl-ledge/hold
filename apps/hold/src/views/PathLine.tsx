@@ -93,7 +93,14 @@ export function PathLine({ tab, act }: { tab: TabView; act: (action: Action) => 
       {tab.editing ? (
         <PathField key={tab.id} tab={tab} />
       ) : (
-        <span className="hold-crumbs">
+        <span
+          className="hold-crumbs"
+          onClick={(e) => {
+            // the empty area right of the segments, and the *.* ending the path: Ctrl L's field
+            const target = e.target as HTMLElement;
+            if (target === e.currentTarget || target.classList.contains("hold-crumb-tail")) act("editPath");
+          }}
+        >
           {tab.crumbs.map((c, n) => (
             <span key={c.path} className="hold-crumb-wrap">
               <button
@@ -107,7 +114,7 @@ export function PathLine({ tab, act }: { tab: TabView; act: (action: Action) => 
               <span className="hold-crumb-sep">\</span>
             </span>
           ))}
-          <span className="hold-crumb-sep">*.*</span>
+          <span className="hold-crumb-sep hold-crumb-tail">*.*</span>
         </span>
       )}
       {tab.free !== null && <span className="hold-free">{tab.free}</span>}

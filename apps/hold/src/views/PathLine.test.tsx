@@ -27,6 +27,23 @@ test("the path's segments lead to their folders, the last in full ink", () => {
   expect(screen.getByRole("button", { name: "D:" }).title).toBe("Aller à D:\\ · Ctrl L pour taper un chemin");
 });
 
+test("a click on the empty area right of the segments opens the Ctrl L field", () => {
+  const act = vi.fn();
+  const { container } = render(<PathLine tab={tab} act={act} />);
+  const crumbs = container.querySelector(".hold-crumbs") as HTMLElement;
+  // a segment goes to its folder, not to the field
+  fireEvent.click(screen.getByRole("button", { name: "Projets" }));
+  // nor does a separator between two segments
+  fireEvent.click(crumbs.querySelector(".hold-crumb-sep") as HTMLElement);
+  expect(act).not.toHaveBeenCalled();
+  // the empty area, and the *.* that ends the path
+  fireEvent.click(crumbs);
+  expect(act).toHaveBeenLastCalledWith("editPath");
+  act.mockClear();
+  fireEvent.click(crumbs.querySelector(".hold-crumb-tail") as HTMLElement);
+  expect(act).toHaveBeenCalledWith("editPath");
+});
+
 test("navigation buttons are greyed when they lead nowhere, and act", () => {
   const act = vi.fn();
   render(<PathLine tab={tab} act={act} />);
