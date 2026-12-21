@@ -29,6 +29,9 @@ test("a tab's fields are checked", () => {
   const failed = structuredClone(fixture);
   failed.panes[0]!.tab.listing = "failed";
   expect(isSnapshot(failed)).toBe(true);
+  const noMarks = structuredClone(fixture);
+  delete (noMarks.panes[0]!.tab as { marked?: number }).marked;
+  expect(isSnapshot(noMarks)).toBe(false);
   const noAlert = structuredClone(fixture);
   (noAlert.panes[0]!.tab as { alert: unknown }).alert = null;
   expect(isSnapshot(noAlert)).toBe(true);
@@ -37,6 +40,20 @@ test("a tab's fields are checked", () => {
 test("the key table carries known actions only", () => {
   expect(isAction("sortReverse")).toBe(true);
   for (const action of ["otherPane", "twoPanes", "swapPanes", "openLeft", "openRight"]) expect(isAction(action)).toBe(true);
+  for (const action of [
+    "mark",
+    "markNoSize",
+    "markUp",
+    "markDown",
+    "markAll",
+    "unmarkAll",
+    "markMask",
+    "unmarkMask",
+    "invertMarks",
+    "markSameExt",
+    "restoreMarks",
+  ])
+    expect(isAction(action)).toBe(true);
   expect(isAction({ tabGo: 9 })).toBe(true);
   expect(isAction({ tabGo: 0 })).toBe(false);
   expect(isAction("copy")).toBe(false);

@@ -1,5 +1,6 @@
 //! A tab: its folder and history, its listing, its cursor, its sort and view.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -110,6 +111,12 @@ impl Listing {
         self.entries.get(at as usize)
     }
 
+    /// The index in `entries` of the entry at `row` (`None` for `..` and past the end).
+    pub fn index_at(&self, row: u32, up: bool) -> Option<u32> {
+        let i = row.checked_sub(u32::from(up))?;
+        self.order.get(i as usize).copied()
+    }
+
     /// The row of the entry named `name`, without `..`.
     fn position(&self, name: &str) -> Option<u32> {
         self.order
@@ -194,6 +201,121 @@ impl Cursor {
     }
 }
 
+/// A tab's marks: by entry, not by row, so that they stay on their entries when batches come
+/// in or the order changes (a batch, a sort: the entries keep their indices). A listing that
+/// replaces the entries (Ctrl R, the folder listed again) takes them back by name.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Marks {
+    /// By index in the listing's entries; past its end, not marked.
+    on: Vec<bool>,
+    /// The names marked in a listing another one replaces, put back on the new one's entries
+    /// as they come in, until it is done.
+    carry: Option<HashSet<Arc<str>>>,
+    /// A listing of the same folder is under way while the list shown stays (a refresh): its
+    /// first entries replace the list, and the marks are carried over by name then.
+    pub fresh: bool,
+    /// The marks before the last collective change (Ctrl A, a mask, Num*, Alt Num+,
+    /// Ctrl Shift A), by name, for Num/.
+    before: Option<HashSet<Arc<str>>>,
+}
+
+impl Marks {
+    pub fn is(&self, index: u32) -> bool {
+        self.on.get(index as usize).copied().unwrap_or(false)
+    }
+
+    pub fn set(&mut self, index: u32, on: bool) {
+        let i = index as usize;
+        if i >= self.on.len() {
+            if !on {
+                return;
+            }
+            self.on.resize(i + 1, false);
+        }
+        self.on[i] = on;
+    }
+
+    /// The tab is on another folder: no marks, nothing to restore.
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    /// The names of the entries marked in `entries`.
+    fn names(&self, entries: &[Entry]) -> HashSet<Arc<str>> {
+        self.on
+            .iter()
+            .zip(entries)
+            .filter(|(on, _)| **on)
+            .map(|(_, e)| e.name.clone())
+            .collect()
+    }
+
+    /// The entries of `entries` are about to go (the folder is listed again from the start):
+    /// their marks are carried by name to the next listing's.
+    pub fn detach(&mut self, entries: &[Entry]) {
+        let names = self.names(entries);
+        self.on.clear();
+        self.fresh = false;
+        if !names.is_empty() {
+            self.carry.get_or_insert_with(HashSet::new).extend(names);
+        }
+    }
+
+    /// `new` replaces `old` as the tab's entries: the same listing grown, or sorted again (the
+    /// indices stay), or another listing (`fresh`), whose entries take the marks by name.
+    pub fn follow(&mut self, old: &[Entry], new: &[Entry], done: bool) {
+        let from = if self.fresh || new.len() < old.len() {
+            self.detach(old);
+            0
+        } else {
+            old.len()
+        };
+        if let Some(carry) = &self.carry {
+            let mut on = std::mem::take(&mut self.on);
+            for (i, e) in new.iter().enumerate().skip(from) {
+                if carry.contains(&e.name) {
+                    if i >= on.len() {
+                        on.resize(i + 1, false);
+                    }
+                    on[i] = true;
+                }
+            }
+            self.on = on;
+        }
+        if done {
+            self.carry = None;
+        }
+    }
+
+    /// Unmarks everything, the names still to carry over included.
+    pub fn unmark_all(&mut self) {
+        self.on.clear();
+        self.carry = None;
+    }
+
+    /// Unmarks entry `index` named `name`, and stops carrying its name over.
+    pub fn unmark(&mut self, index: u32, name: &str) {
+        self.set(index, false);
+        if let Some(carry) = &mut self.carry {
+            carry.remove(name);
+        }
+    }
+
+    /// Keeps the marks as they are now for Num/, before a collective change.
+    pub fn save(&mut self, entries: &[Entry]) {
+        self.before = Some(self.names(entries));
+    }
+
+    /// The marks kept by [`save`](Self::save), on `entries`; `false` when there are none.
+    pub fn restore(&mut self, entries: &[Entry]) -> bool {
+        let Some(before) = &self.before else {
+            return false;
+        };
+        self.on = entries.iter().map(|e| before.contains(&e.name)).collect();
+        true
+    }
+}
+
 /// What a tab goes back to when the folder it was going to cannot be listed.
 #[derive(Debug, Clone)]
 pub(crate) enum Fallback {
@@ -209,6 +331,7 @@ pub(crate) struct Saved {
     pub history: History,
     pub list: Listing,
     pub cursor: Cursor,
+    pub marks: Marks,
 }
 
 /// What a listing that finds no folder does.
@@ -243,6 +366,8 @@ pub(crate) struct Tab {
     pub alert: Option<Alert>,
     /// The path line is a field (Ctrl L).
     pub editing: bool,
+    /// The entries marked.
+    pub marks: Marks,
 }
 
 impl Tab {
@@ -262,6 +387,7 @@ impl Tab {
             missing: Missing::Alert,
             alert: None,
             editing: false,
+            marks: Marks::default(),
         }
     }
 
@@ -284,6 +410,24 @@ impl Tab {
             history: self.history.clone(),
             list: self.list.clone(),
             cursor: self.cursor.clone(),
+            marks: self.marks.clone(),
         }
+    }
+
+    /// How many entries shown are marked, and what they weigh.
+    pub fn marked(&self) -> (u64, u64) {
+        let (mut count, mut bytes) = (0, 0);
+        for &i in self.list.order.iter() {
+            if self.marks.is(i)
+                && let Some(e) = self.list.entries.get(i as usize)
+            {
+                count += 1;
+                // (a folder's size is task 3's)
+                if !e.is_dir() {
+                    bytes += e.size;
+                }
+            }
+        }
+        (count, bytes)
     }
 }

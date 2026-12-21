@@ -49,6 +49,7 @@
         "listing": "ready",
         "received": 4,
         "empty": false,
+        "marked": 0,
         "summary": "1 dossier · 2 fichiers, 24,3 Ko",
         "alert": {
           "before": "Accès refusé : ",
@@ -247,6 +248,58 @@
     {
       "keys": "Ctrl+ArrowRight",
       "action": "openRight"
+    },
+    {
+      "keys": "Space",
+      "action": "mark"
+    },
+    {
+      "keys": "Insert",
+      "action": "markNoSize"
+    },
+    {
+      "keys": "Shift+ArrowUp",
+      "action": "markUp"
+    },
+    {
+      "keys": "Shift+ArrowDown",
+      "action": "markDown"
+    },
+    {
+      "keys": "Ctrl+A",
+      "action": "markAll"
+    },
+    {
+      "keys": "Ctrl+NumpadAdd",
+      "action": "markAll"
+    },
+    {
+      "keys": "Ctrl+Shift+A",
+      "action": "unmarkAll"
+    },
+    {
+      "keys": "Ctrl+NumpadSubtract",
+      "action": "unmarkAll"
+    },
+    {
+      "keys": "NumpadAdd",
+      "action": "markMask"
+    },
+    {
+      "keys": "NumpadSubtract",
+      "action": "unmarkMask"
+    },
+    {
+      "keys": "NumpadMultiply",
+      "action": "invertMarks"
+    },
+    {
+      "keys": "Alt+NumpadAdd",
+      "action": "markSameExt"
+    },
+    {
+      "keys": "NumpadDivide",
+      "action": "restoreMarks"
     },
     {
       "keys": "Alt+Digit1",

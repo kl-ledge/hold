@@ -14,6 +14,8 @@ mod tab;
 #[cfg(test)]
 mod list_tests;
 #[cfg(test)]
+mod mark_tests;
+#[cfg(test)]
 mod pane_tests;
 #[cfg(test)]
 mod path_tests;
@@ -248,6 +250,9 @@ pub struct Core {
     pub(crate) env: Env,
     /// Where Hold's own update stands (ADR 0006).
     pub(crate) update: UpdateView,
+    /// Shift ↑ ↓ under way: they mark (`true`) or unmark, until Shift is let go or another
+    /// intent comes.
+    pub(crate) mark_run: Option<bool>,
     /// The last tab id and the last generation given out.
     next_tab: u64,
     next_generation: u64,
@@ -268,6 +273,7 @@ impl Core {
             keymap_overrides: settings.keymap.clone(),
             env,
             update: UpdateView::default(),
+            mark_run: None,
             next_tab: 0,
             next_generation: 0,
         };
