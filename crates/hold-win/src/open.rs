@@ -97,7 +97,7 @@ pub fn open_with_default(path: &Path) -> Result<(), OpenError> {
 
 /// Runs `f` with COM initialised on this thread for the shell's handlers, as ShellExecuteEx
 /// and SHParseDisplayName ask.
-fn with_com<T>(f: impl FnOnce() -> T) -> T {
+pub(crate) fn with_com<T>(f: impl FnOnce() -> T) -> T {
     // SAFETY: initialises COM on this thread; balanced below by CoUninitialize when it
     // succeeded (S_FALSE, already initialised, counts too).
     // https://learn.microsoft.com/windows/win32/api/combaseapi/nf-combaseapi-coinitializeex

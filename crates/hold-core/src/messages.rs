@@ -95,6 +95,22 @@ pub fn open_failed(name: &str, failure: &OpenFailure) -> Alert {
     }
 }
 
+/// The alert for `cd` (or a folder typed alone) to a folder that is not there:
+/// `Dossier introuvable : D:\Projets\nulle-part`.
+pub fn folder_not_found(path: &str) -> Alert {
+    Alert::new("Dossier introuvable : ", path, "")
+}
+
+/// The alert for a command Windows did not launch: `Impossible de lancer « setup.exe » : `
+/// followed by Windows' message.
+pub fn launch_failed(program: &str, message: &str) -> Alert {
+    Alert::new(
+        "Impossible de lancer « ",
+        program,
+        &format!(" » : {message}"),
+    )
+}
+
 /// A count as the summary writes it: digits grouped by three with a no-break space
 /// (`41 200`).
 pub fn count_fr(n: u64) -> String {
@@ -192,6 +208,20 @@ mod tests {
             "Impossible d'ouvrir rapport.xyz : aucun programme associé."
         );
         assert!(list_failed(ListError::Cancelled, Path::new(r"C:\"), &no_os).is_none());
+    }
+
+    #[test]
+    fn the_command_line_s_failures_have_the_spec_s_sentences() {
+        assert_eq!(
+            folder_not_found(r"D:\Projets\nulle-part").text(),
+            r"Dossier introuvable : D:\Projets\nulle-part"
+        );
+        let a = launch_failed("setup.exe", "Le fichier spécifié est introuvable.");
+        assert_eq!(
+            a.text(),
+            "Impossible de lancer « setup.exe » : Le fichier spécifié est introuvable."
+        );
+        assert_eq!(a.subject, "setup.exe");
     }
 
     #[test]

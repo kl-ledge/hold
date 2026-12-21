@@ -82,7 +82,25 @@ export type Action =
   | "invertMarks"
   | "markSameExt"
   | "restoreMarks"
-  | "folderSizes";
+  | "folderSizes"
+  | "view"
+  | "edit"
+  | "copyToOther"
+  | "moveToOther"
+  | "newFolder"
+  | "delete"
+  | "insertName"
+  | "insertPath"
+  | "insertPanePath"
+  | "commandHistory"
+  | "complete"
+  | "clearLine";
+
+/**
+ * Where a key works: in the list (from the command line it gives the keyboard back to the list
+ * first), in the command line only (Tab completes there), or in both (Ctrl Entrée).
+ */
+export type KeyContext = "list" | "line" | "both";
 
 /** One key of the table: `Ctrl+Shift+F3`, `Alt+ArrowLeft`, `Alt+Digit1`. */
 export interface KeyBinding {
@@ -97,6 +115,8 @@ export interface KeyBinding {
   keys: string;
   /** What it does. */
   action: Action;
+  /** Where it works. */
+  context: KeyContext;
 }
 
 /** The alert line: `before + subject + after`, the subject (a path, a name) in Geist Mono. */
@@ -157,6 +177,8 @@ export interface TabView {
   rowCount: number;
   /** The cursor's row. */
   cursor: number;
+  /** The name of the entry under the cursor, for Ctrl Entrée; `null` on `..` and in an empty list. */
+  cursorName: string | null;
   /** The rows' generation: `rows` refuses any other. */
   generation: number;
   /** Reading, ready or failed. */
@@ -228,6 +250,27 @@ export interface Snapshot {
   keymap: KeyBinding[];
   /** Where Hold's own update stands. */
   update: UpdateView;
+  /** The command line's prompt: the active pane's folder and `>`. */
+  prompt: string;
+  /** Where letters typed in a pane go: the command line, or the quick jump. */
+  letters: Letters;
+  /** The function key bar is shown. */
+  functionBar: boolean;
+  /** The function key bar's seven buttons, left to right. */
+  functionKeys: FunctionKey[];
+}
+
+/** Where letters typed in a pane go (`letters` in `settings.json`). */
+export type Letters = "commandLine" | "quickJump";
+
+/** A button of the function key bar. */
+export interface FunctionKey {
+  /** What a click does. */
+  action: Action;
+  /** Its key as a person reads it (`F3`, `Alt F4`), or `null`: the label shows alone. */
+  key: string | null;
+  /** It works (Quitter); F3 to F8 are greyed until their lot. */
+  enabled: boolean;
 }
 
 /** What a row is. */

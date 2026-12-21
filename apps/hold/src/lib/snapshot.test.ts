@@ -55,6 +55,21 @@ test("the key table carries known actions only", () => {
     "folderSizes",
   ])
     expect(isAction(action)).toBe(true);
+  for (const action of [
+    "view",
+    "edit",
+    "copyToOther",
+    "moveToOther",
+    "newFolder",
+    "delete",
+    "insertName",
+    "insertPath",
+    "insertPanePath",
+    "commandHistory",
+    "complete",
+    "clearLine",
+  ])
+    expect(isAction(action)).toBe(true);
   expect(isAction({ tabGo: 9 })).toBe(true);
   expect(isAction({ tabGo: 0 })).toBe(false);
   expect(isAction("copy")).toBe(false);
@@ -97,4 +112,22 @@ test("Hold's own update is checked by its state", () => {
   expect(isSnapshot({ ...fixture, update: { state: "ready" } })).toBe(false);
   expect(isSnapshot({ ...fixture, update: { state: "done" } })).toBe(false);
   expect(isSnapshot({ ...fixture, update: undefined })).toBe(false);
+});
+
+test("the command line and the function key bar are checked", () => {
+  expect(fixture.prompt).toBe("D:\\Projets\\berth>");
+  expect(fixture.functionKeys.map((k) => k.key)).toEqual(["F3", "F4", "F5", "F6", "F7", "F8", "Alt F4"]);
+  expect(fixture.panes[0]!.tab.cursorName).toBe("src");
+  expect(isSnapshot({ ...fixture, letters: "quickJump" })).toBe(true);
+  expect(isSnapshot({ ...fixture, letters: "partout" })).toBe(false);
+  expect(isSnapshot({ ...fixture, prompt: undefined })).toBe(false);
+  expect(isSnapshot({ ...fixture, functionBar: "oui" })).toBe(false);
+  expect(isSnapshot({ ...fixture, functionKeys: [{ action: "quit", key: null, enabled: true }] })).toBe(true);
+  expect(isSnapshot({ ...fixture, functionKeys: [{ action: "quit", key: 4, enabled: true }] })).toBe(false);
+  const noName = structuredClone(fixture);
+  (noName.panes[0]!.tab as { cursorName: unknown }).cursorName = null;
+  expect(isSnapshot(noName)).toBe(true);
+  const context = structuredClone(fixture);
+  (context.keymap[0] as { context: unknown }).context = "partout";
+  expect(isSnapshot(context)).toBe(false);
 });

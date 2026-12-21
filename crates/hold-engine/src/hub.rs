@@ -8,7 +8,8 @@
 //! directly, under the lock.
 //!
 //! Lock rule: the state's lock is held only while the state changes or is read. Listings
-//! and folder walks are started and cancelled, sorts run, files open, settings are written
+//! and folder walks are started and cancelled, sorts run, files open, the command line's
+//! folders are looked for and its programs launched, settings are written
 //! and snapshots published after it is released ([`Lister::start`] may wait for a hand-over
 //! to the sink, which takes the lock).
 
@@ -26,7 +27,7 @@ use hold_core::messages::OpenFailure;
 use hold_core::rows::RowsPage;
 use hold_core::settings::{self, Settings};
 use hold_core::snapshot::Snapshot;
-use hold_core::state::{Core, Effects, ListJob, Refusal, SortJob};
+use hold_core::state::{CommandJob, CommandKind, Core, Effects, ListJob, Refusal, SortJob};
 
 use crate::drives::DrivesSink;
 use crate::icons::Icons;
@@ -49,6 +50,16 @@ pub trait Outside: Send + Sync + 'static {
     fn open(&self, path: &Path) -> Result<(), OpenFailure>;
     /// Quits Hold (the settings are written already).
     fn quit(&self);
+    /// Whether `path` is a folder (`cd`, a path typed alone in the command line). Blocks:
+    /// called on a worker thread.
+    fn is_dir(&self, path: &Path) -> bool;
+    /// Launches `program` with `args` in the folder `dir`, as Windows' Run box does, without
+    /// administrator rights. Blocks: called on a worker thread.
+    ///
+    /// # Errors
+    ///
+    /// Windows' message, for the alert line.
+    fn launch(&self, program: &str, args: &str, dir: &Path) -> Result<(), String>;
     /// One line of the log: `HOLD_TRACE` timings, a settings file that could not be written.
     fn log(&self, line: &str);
 }
@@ -215,6 +226,17 @@ impl Hub {
         Ok(page)
     }
 
+    /// Tab in the command line: the lines `text` completes to, read from the active tab's
+    /// listing under the lock (no disk).
+    pub fn complete(&self, text: &str) -> Vec<String> {
+        lock(&self.inner.core).complete(text)
+    }
+
+    /// The commands run, the most recent first.
+    pub fn command_history(&self) -> Vec<String> {
+        lock(&self.inner.core).command_history()
+    }
+
     /// Where the drives go: into the state, then a snapshot.
     pub fn drives_sink(&self) -> Arc<dyn DrivesSink> {
         Arc::new(DrivesTo(self.inner.me.clone()))
@@ -311,12 +333,59 @@ impl Inner {
                     }
                 });
         }
+        for job in fx.commands {
+            self.command(job);
+        }
         if fx.quit {
             if let Some(saver) = &self.saver {
                 saver.flush();
             }
             self.out.quit();
         }
+    }
+
+    /// Carries out a line of the command line on a `hold-command` thread: a folder looked
+    /// for, a program launched; what comes of it goes back to the state as an intent.
+    fn command(&self, job: CommandJob) {
+        let me = self.me.clone();
+        let out = self.out.clone();
+        let _ = std::thread::Builder::new()
+            .name("hold-command".into())
+            .spawn(move || {
+                let CommandJob { tab, dir, kind } = job;
+                let back = |f: Box<dyn FnOnce(&mut Core) -> Effects + Send>| {
+                    if let Some(inner) = me.upgrade() {
+                        inner.intent(f);
+                    }
+                };
+                let (program, args) = match kind {
+                    CommandKind::Cd(folder) => {
+                        if out.is_dir(&folder) {
+                            back(Box::new(move |core| core.on_command_folder(tab, folder)));
+                        } else {
+                            back(Box::new(move |core| {
+                                core.on_folder_missing(tab, &folder);
+                                Effects::default()
+                            }));
+                        }
+                        return;
+                    }
+                    CommandKind::FolderOrLaunch { folder, program } => {
+                        if out.is_dir(&folder) {
+                            back(Box::new(move |core| core.on_command_folder(tab, folder)));
+                            return;
+                        }
+                        (program, String::new())
+                    }
+                    CommandKind::Launch { program, args } => (program, args),
+                };
+                if let Err(message) = out.launch(&program, &args, &dir) {
+                    back(Box::new(move |core| {
+                        core.on_launch_failed(tab, &program, &message);
+                        Effects::default()
+                    }));
+                }
+            });
     }
 
     /// Sorts `job` on its tab's sort thread, started if none runs; a sort asked meanwhile

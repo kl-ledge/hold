@@ -9,10 +9,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::drive::DriveKind;
 use crate::format::{free_fr, free_of_fr};
-use crate::keymap::KeyBinding;
+use crate::keymap::{self, Action, KeyBinding};
 use crate::listing::TabId;
 use crate::messages::{self, Alert};
 use crate::path;
+use crate::settings::Letters;
 use crate::sort::SortSpec;
 use crate::state::{Core, ListState, Tab, View};
 use crate::update::UpdateView;
@@ -35,6 +36,39 @@ pub struct Snapshot {
     pub keymap: Vec<KeyBinding>,
     /// Where Hold's own update stands: the title bar's « Mise à jour prête » pill.
     pub update: UpdateView,
+    /// The command line's prompt: the active pane's folder and `>` (`D:\Projets\berth>`).
+    pub prompt: String,
+    /// Where letters typed in a pane go (`letters` in `settings.json`).
+    pub letters: Letters,
+    /// The function key bar is shown (`functionBar` in `settings.json`).
+    pub function_bar: bool,
+    /// The function key bar's seven buttons, left to right: Voir, Modifier, Copier,
+    /// Déplacer, Nouveau dossier, Supprimer, Quitter.
+    pub function_keys: Vec<FunctionKey>,
+}
+
+/// The function key bar's actions, left to right (the spec's « Libellés »).
+const FUNCTION_KEYS: [Action; 7] = [
+    Action::View,
+    Action::Edit,
+    Action::CopyToOther,
+    Action::MoveToOther,
+    Action::NewFolder,
+    Action::Delete,
+    Action::Quit,
+];
+
+/// A button of the function key bar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FunctionKey {
+    /// What a click does: the action of its key.
+    pub action: Action,
+    /// Its key in the table in use, as a person reads it (`F3`, `Alt F4`); `None` when the
+    /// action has none: the label shows alone.
+    pub key: Option<String>,
+    /// It works: Quitter; F3 to F8 are greyed until their lot.
+    pub enabled: bool,
 }
 
 /// One pane: its tab bar, and its active tab in full.
@@ -117,6 +151,9 @@ pub struct TabView {
     pub row_count: u32,
     /// The cursor's row.
     pub cursor: u32,
+    /// The name of the entry under the cursor (`Cargo.toml`), for Ctrl Entrée and Ctrl Maj
+    /// Entrée; `None` on `..` and in an empty list.
+    pub cursor_name: Option<String>,
     /// The generation of the rows: [`Core::rows`] refuses any other.
     pub generation: u64,
     /// Reading, ready or failed.
@@ -207,6 +244,21 @@ impl Core {
             show_hidden: self.show_hidden,
             keymap: self.keymap.clone(),
             update: self.update.clone(),
+            prompt: format!("{}>", self.tab(ap, at).path().to_string_lossy()),
+            letters: self.letters,
+            function_bar: self.function_bar,
+            function_keys: FUNCTION_KEYS
+                .iter()
+                .map(|&action| FunctionKey {
+                    action,
+                    key: self
+                        .keymap
+                        .iter()
+                        .find(|b| b.action == action)
+                        .map(|b| keymap::shown(&b.keys)),
+                    enabled: action == Action::Quit,
+                })
+                .collect(),
         }
     }
 
@@ -249,6 +301,9 @@ impl Core {
             parent_row: up,
             row_count: list.rows(up),
             cursor: tab.cursor.row,
+            cursor_name: list
+                .entry_at(tab.cursor.row, up)
+                .map(|e| e.name.to_string()),
             generation: tab.generation,
             listing: match list.state {
                 ListState::Ready => ListingState::Ready,

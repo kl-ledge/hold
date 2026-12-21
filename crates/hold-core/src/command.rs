@@ -1,0 +1,316 @@
+//! The command line: what a line typed means, and the names Tab completes.
+//!
+//! - `cd <chemin>` goes to a folder: absolute, relative to the open folder, UNC, `..`,
+//!   `\` for the root; `cd` alone does nothing. `cd..` and `cd\` read as cmd reads them, and
+//!   cmd's `/d` is skipped.
+//! - `X:` alone goes to the root of drive X.
+//! - A path typed alone (a single word with a `\`, a `/` or a `%`, or `.` and `..`) goes to
+//!   its folder if it is one; otherwise it is launched.
+//! - Anything else is launched as Windows' Run box does: the first word (quoted if it has a
+//!   space) is the program, the rest its arguments.
+//!
+//! Written on strings with `\` as the separator, as [`crate::path`], so that the rules run
+//! in the Linux tests. Environment variables are the caller's (the state's `ExpandVars`).
+
+use std::path::{Path, PathBuf};
+
+use crate::path;
+
+/// What a line of the command line asks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    /// An empty line: Enter opens the entry under the cursor.
+    Empty,
+    /// `cd` alone: nothing.
+    Stay,
+    /// `cd <chemin>`: the folder as typed, quotes taken off, to [`resolve`].
+    Cd(String),
+    /// `X:` alone: the drive's root.
+    Drive(char),
+    /// A path typed alone, quotes taken off: its folder if it is one, else launched.
+    Path(String),
+    /// A program, quotes taken off, and its arguments as typed.
+    Launch {
+        /// The first word.
+        program: String,
+        /// The rest, trimmed.
+        args: String,
+    },
+}
+
+/// What `text` asks.
+pub fn parse(text: &str) -> Command {
+    let text = text.trim();
+    if text.is_empty() {
+        return Command::Empty;
+    }
+    if let Some(folder) = cd_argument(text) {
+        let folder = folder
+            .strip_prefix("/d ")
+            .or_else(|| folder.strip_prefix("/D "))
+            .unwrap_or(folder);
+        let folder = unquoted(folder.trim());
+        return if folder.is_empty() {
+            Command::Stay
+        } else {
+            Command::Cd(folder.to_string())
+        };
+    }
+    let b = text.as_bytes();
+    if b.len() == 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
+        return Command::Drive(char::from(b[0].to_ascii_uppercase()));
+    }
+    let (program, args) = split_program(text);
+    let pathlike = program.contains(['\\', '/', '%']) || program == "." || program == "..";
+    if args.is_empty() && pathlike {
+        Command::Path(program)
+    } else {
+        Command::Launch { program, args }
+    }
+}
+
+/// What follows `cd` in `text`, `None` when `text` is not a `cd`: `cd` and a space, as
+/// cmd also `cd..` and `cd\`; any case.
+fn cd_argument(text: &str) -> Option<&str> {
+    let head = text.get(..2)?;
+    if !head.eq_ignore_ascii_case("cd") {
+        return None;
+    }
+    let rest = &text[2..];
+    if rest.is_empty() {
+        Some("")
+    } else if rest.starts_with(char::is_whitespace) {
+        Some(rest.trim_start())
+    } else if rest.starts_with(['.', '\\', '/']) {
+        Some(rest)
+    } else {
+        None
+    }
+}
+
+/// `text` without the quotes around it.
+fn unquoted(text: &str) -> &str {
+    let inner = text.strip_prefix('"').unwrap_or(text);
+    inner.strip_suffix('"').unwrap_or(inner)
+}
+
+/// The first word of `text` (inside its quotes when it starts with one) and the rest,
+/// trimmed.
+pub fn split_program(text: &str) -> (String, String) {
+    let text = text.trim();
+    let (program, rest) = match text.strip_prefix('"') {
+        Some(inner) => inner.split_once('"').unwrap_or((inner, "")),
+        None => text.split_once(char::is_whitespace).unwrap_or((text, "")),
+    };
+    (program.to_string(), rest.trim().to_string())
+}
+
+/// The folder `typed` names from `cwd`: absolute (`D:\x`, `\\server\share`), from the
+/// root (`\`, `\x`), or relative (`x`, `..`, `..\y`), tidied as [`crate::path::clean`]
+/// does. `None` when it names no folder (`C:relatif`, empty).
+pub fn resolve(cwd: &Path, typed: &str) -> Option<PathBuf> {
+    let typed = unquoted(typed.trim());
+    if typed.is_empty() {
+        return None;
+    }
+    let slash = |c: char| c == '\\' || c == '/';
+    let b = typed.as_bytes();
+    let drive = b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':';
+    let unc = typed.starts_with("\\\\") || typed.starts_with("//");
+    if drive || unc {
+        return path::clean(typed);
+    }
+    if typed.starts_with(slash) {
+        let root = path::root(cwd)?;
+        return path::clean(&format!("{}\\{typed}", root.to_string_lossy()));
+    }
+    path::clean(&format!("{}\\{typed}", cwd.to_string_lossy()))
+}
+
+/// `name` as the command line writes it: between quotes when it has a space.
+pub fn quoted(name: &str) -> String {
+    if name.contains(' ') {
+        format!("\"{name}\"")
+    } else {
+        name.to_string()
+    }
+}
+
+/// The lines Tab gives for `text`: its last word (after the last space, or after an opening
+/// quote not closed) completed with each name of `names` it starts, without case, in
+/// `names`' order; the name between quotes when it has a space. A word with a `\` or a `/`
+/// is not completed: Tab completes names of the open folder only.
+pub fn complete<'a>(text: &str, names: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let quotes = text.matches('"').count();
+    let start = if quotes % 2 == 1 {
+        text.rfind('"').unwrap_or(0)
+    } else {
+        text.rfind(char::is_whitespace).map_or(0, |i| i + 1)
+    };
+    let (head, word) = text.split_at(start);
+    let prefix = word.strip_prefix('"').unwrap_or(word).to_lowercase();
+    if prefix.contains(['\\', '/']) {
+        return Vec::new();
+    }
+    names
+        .into_iter()
+        .filter(|n| n.to_lowercase().starts_with(&prefix))
+        .map(|n| format!("{head}{}", quoted(n)))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn launch(program: &str, args: &str) -> Command {
+        Command::Launch {
+            program: program.into(),
+            args: args.into(),
+        }
+    }
+
+    fn at(cwd: &str, typed: &str) -> Option<String> {
+        resolve(Path::new(cwd), typed).map(|p| p.to_string_lossy().into_owned())
+    }
+
+    #[test]
+    fn cd_takes_a_folder() {
+        assert_eq!(parse(r"cd D:\x"), Command::Cd(r"D:\x".into()));
+        assert_eq!(parse("cd .."), Command::Cd("..".into()));
+        assert_eq!(parse(r"cd \"), Command::Cd(r"\".into()));
+        assert_eq!(parse("  CD   src  "), Command::Cd("src".into()));
+        assert_eq!(
+            parse(r#"cd "D:\Mes projets""#),
+            Command::Cd(r"D:\Mes projets".into())
+        );
+        // as cmd: a space is part of the folder without quotes, `cd..` and `cd\` need none
+        assert_eq!(
+            parse(r"cd D:\Mes projets"),
+            Command::Cd(r"D:\Mes projets".into())
+        );
+        assert_eq!(parse("cd.."), Command::Cd("..".into()));
+        assert_eq!(parse(r"cd\"), Command::Cd(r"\".into()));
+        assert_eq!(parse(r"cd /d E:\photos"), Command::Cd(r"E:\photos".into()));
+    }
+
+    #[test]
+    fn cd_alone_does_nothing_and_an_empty_line_opens() {
+        assert_eq!(parse("cd"), Command::Stay);
+        assert_eq!(parse("  cd  "), Command::Stay);
+        assert_eq!(parse(""), Command::Empty);
+        assert_eq!(parse("   "), Command::Empty);
+    }
+
+    #[test]
+    fn a_drive_letter_alone_is_its_root() {
+        assert_eq!(parse("d:"), Command::Drive('D'));
+        assert_eq!(parse(" E: "), Command::Drive('E'));
+        assert_eq!(parse("1:"), launch("1:", ""));
+    }
+
+    #[test]
+    fn a_path_typed_alone_is_a_folder_or_a_program() {
+        assert_eq!(parse(r"D:\Projets"), Command::Path(r"D:\Projets".into()));
+        assert_eq!(parse(".."), Command::Path("..".into()));
+        assert_eq!(parse(r"src\tests"), Command::Path(r"src\tests".into()));
+        assert_eq!(parse("%APPDATA%"), Command::Path("%APPDATA%".into()));
+        assert_eq!(
+            parse(r#""C:\Program Files""#),
+            Command::Path(r"C:\Program Files".into())
+        );
+        // with arguments, it is a program
+        assert_eq!(
+            parse(r"C:\outils\x.exe -v"),
+            launch(r"C:\outils\x.exe", "-v")
+        );
+    }
+
+    #[test]
+    fn anything_else_is_launched_with_its_arguments() {
+        assert_eq!(parse("notepad a.txt"), launch("notepad", "a.txt"));
+        assert_eq!(parse("notepad"), launch("notepad", ""));
+        assert_eq!(
+            parse(r#""C:\Program Files\x.exe" -a "b c""#),
+            launch(r"C:\Program Files\x.exe", r#"-a "b c""#)
+        );
+        assert_eq!(parse("cdrom.exe /x"), launch("cdrom.exe", "/x"));
+        // not understood before lot 3: Windows refuses it
+        assert_eq!(parse("md nouveau"), launch("md", "nouveau"));
+        assert_eq!(parse("rapport.pdf"), launch("rapport.pdf", ""));
+    }
+
+    #[test]
+    fn the_program_is_the_first_word() {
+        assert_eq!(
+            split_program(r#"  "a b.exe"   x  y "#),
+            ("a b.exe".into(), "x  y".into())
+        );
+        assert_eq!(split_program("git status"), ("git".into(), "status".into()));
+        assert_eq!(
+            split_program(r#""sans fin"#),
+            ("sans fin".into(), String::new())
+        );
+    }
+
+    #[test]
+    fn folders_are_resolved_from_the_open_one() {
+        let cwd = r"D:\Projets\berth";
+        assert_eq!(at(cwd, r"D:\x").as_deref(), Some(r"D:\x"));
+        assert_eq!(at(cwd, "..").as_deref(), Some(r"D:\Projets"));
+        assert_eq!(at(cwd, r"..\hold").as_deref(), Some(r"D:\Projets\hold"));
+        assert_eq!(at(cwd, "src").as_deref(), Some(r"D:\Projets\berth\src"));
+        assert_eq!(
+            at(cwd, "src/ui/").as_deref(),
+            Some(r"D:\Projets\berth\src\ui")
+        );
+        assert_eq!(at(cwd, r"\").as_deref(), Some(r"D:\"));
+        assert_eq!(at(cwd, r"\Docs").as_deref(), Some(r"D:\Docs"));
+        assert_eq!(at(cwd, "e:").as_deref(), Some(r"E:\"));
+        assert_eq!(at(cwd, r"\\nas\partage").as_deref(), Some(r"\\nas\partage"));
+        assert_eq!(
+            at(r"\\nas\partage\x", r"\").as_deref(),
+            Some(r"\\nas\partage")
+        );
+        assert_eq!(
+            at(r"\\nas\partage\x", "..").as_deref(),
+            Some(r"\\nas\partage")
+        );
+        assert_eq!(at(r"D:\", "..").as_deref(), Some(r"D:\"));
+        assert_eq!(at(cwd, "C:relatif"), None);
+        assert_eq!(at(cwd, ""), None);
+    }
+
+    #[test]
+    fn a_name_with_a_space_is_quoted() {
+        assert_eq!(quoted("a.txt"), "a.txt");
+        assert_eq!(quoted("Mes documents"), r#""Mes documents""#);
+    }
+
+    #[test]
+    fn tab_completes_a_prefix_from_the_open_folder() {
+        let names = [
+            "Cargo.toml",
+            "cargo-lock.txt",
+            "src",
+            "Mes notes.md",
+            "README.md",
+        ];
+        assert_eq!(
+            complete("notepad car", names),
+            ["notepad Cargo.toml", "notepad cargo-lock.txt"]
+        );
+        assert_eq!(
+            complete("notepad mes", names),
+            [r#"notepad "Mes notes.md""#]
+        );
+        assert_eq!(
+            complete(r#"notepad "mes n"#, names),
+            [r#"notepad "Mes notes.md""#]
+        );
+        assert_eq!(complete("s", names), ["src"]);
+        assert!(complete("notepad zzz", names).is_empty());
+        assert!(complete(r"cd src\a", names).is_empty());
+        assert_eq!(complete("cd ", names).len(), names.len());
+    }
+}
