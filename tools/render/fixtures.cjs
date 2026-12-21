@@ -12,8 +12,8 @@ const PAGE = '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/>';
 
 /**
  * The markup of a key's picture, at the size the key asks for, as the shell would answer it:
- * a square of its size for an icon (16 in Details, 80 in Icons, where the mockup's folder is
- * 72 and its page 56 within the 80), the mockup's thumbnail fitted in the key's box (96 × 80)
+ * a square of its size for an icon (16 in Details; 72 in Icons, the mockup's folder, with its
+ * page 56 within it), the mockup's thumbnail fitted in the key's box (96 × 80)
  * with its shape kept. A key asking for the wrong size gives a picture the view scales, and
  * the comparison with the mockup shows it.
  * @param key - A row's key.
@@ -25,8 +25,8 @@ function markup(key) {
   if (kind === "t") {
     const n = Number(size);
     const big = n > 16;
-    // the mockup's icon within the tile's 80 px: the folder 72, the page 56
-    const s = (part) => (big ? Math.round((n * part) / 80) : n);
+    // the mockup's icon in Icons: the folder fills its 72 px, the page is 56
+    const s = (part) => (big ? Math.round((n * part) / 72) : n);
     if (what === ".folder") {
       return {
         html: square(

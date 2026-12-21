@@ -243,10 +243,11 @@ fn shell_image(path: &Path, bounds: (u32, u32), kind: Kind) -> Result<Bgra, wind
         cx: size as i32,
         cy: size as i32,
     };
-    // An icon asked at a size it has no image for (24 px: 16 px at 150 %) is stretched by the
-    // shell itself, with a dark rim around its edges; it is asked at the next size icons are
-    // drawn at and brought down here with a proper filter.
-    let icon_px = icon_step(size);
+    // A small icon asked at a size it has no image for (24 px: 16 px at 150 %) is stretched by
+    // the shell itself, with a dark rim around its edges; it is asked at the next size icons
+    // are drawn at and brought down here with a proper filter. A big one (a tile's 72 px) is
+    // asked at its size: the shell brings its biggest image down to it.
+    let icon_px = icon_ask(size);
     let icon_sz = SIZE {
         cx: icon_px as i32,
         cy: icon_px as i32,
@@ -279,7 +280,21 @@ fn shell_image(path: &Path, bounds: (u32, u32), kind: Kind) -> Result<Bgra, wind
 /// at another size is asked at the next one up.
 const ICON_STEPS: [u32; 10] = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256];
 
-/// The icon size to ask the shell for, for a picture `size` px big.
+/// Past this size, an icon is asked of the shell at its own size: every icon of Windows has
+/// an image as big or bigger (256 px), which the shell brings down.
+const BIG_ICON: u32 = 48;
+
+/// The icon size to ask the shell for, for a picture `size` px big: the next step for a small
+/// one ([`icon_step`]), its own size for a big one.
+fn icon_ask(size: u32) -> u32 {
+    if size > BIG_ICON {
+        size
+    } else {
+        icon_step(size)
+    }
+}
+
+/// The next size icons come in, for a picture `size` px big.
 fn icon_step(size: u32) -> u32 {
     ICON_STEPS
         .iter()
@@ -935,6 +950,14 @@ mod tests {
         assert_eq!(icon_step(53), 64);
         assert_eq!(icon_step(144), 256);
         assert_eq!(icon_step(300), 300, "bigger than any step: as asked");
+        // a tile's icon (72 px) is asked at its own size, at every scale
+        assert_eq!(icon_ask(16), 16);
+        assert_eq!(icon_ask(24), 24);
+        assert_eq!(icon_ask(20), 20);
+        assert_eq!(icon_ask(30), 32, "20 px at 150 %: the next step");
+        assert_eq!(icon_ask(72), 72);
+        assert_eq!(icon_ask(90), 90, "72 px at 125 %");
+        assert_eq!(icon_ask(108), 108, "72 px at 150 %");
     }
 
     /// A picture bigger than asked for is made to fit, with its colours kept right up to a
