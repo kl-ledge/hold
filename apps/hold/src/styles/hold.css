@@ -1,0 +1,133 @@
+/* Hold's base styles, on Berth's tokens (tokens.css). Values follow docs/mockups/lot-1/Window.dc.html. */
+
+/* Geist for the interface, Geist Mono for paths (the drive and path line, the Ctrl L field). */
+:root {
+  --hold-font: "Geist", system-ui, sans-serif;
+  --hold-mono: "Geist Mono", ui-monospace, monospace;
+  /* The title bar and the sidebar: opaque --at-side, or slightly see-through over Mica. */
+  --hold-chrome: var(--at-side);
+}
+
+:root[data-backdrop="mica"] {
+  --hold-chrome: color-mix(in oklab, var(--at-side) 72%, transparent);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  overflow: hidden;
+  font-family: var(--hold-font);
+  font-size: var(--text-base);
+  line-height: 20px;
+  color: var(--at-ink);
+  /* Opaque unless Mica is behind the window: then only the chrome lets it through, the bench and panes paint their own. */
+  background: var(--at-pane);
+  user-select: none;
+}
+
+:root[data-backdrop="mica"] body {
+  background: transparent;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: default;
+}
+
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--at-coral);
+  outline-offset: 1px;
+}
+
+.hold-window {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+/* The bench below the title bar: opaque, for legibility and speed. */
+.hold-bench {
+  flex: 1;
+  min-height: 0;
+  background: var(--at-pane);
+}
+
+/* Title bar, 40 px. */
+.hold-titlebar {
+  display: flex;
+  align-items: center;
+  flex: none;
+  height: 40px;
+  background: var(--hold-chrome);
+  border-bottom: 1px solid var(--at-line);
+}
+
+.hold-titlebar-grip {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding-left: 14px;
+}
+
+/* The press lands on the grip, whose drag region Tauri reads on the clicked element only. */
+.hold-titlebar-grip > * {
+  pointer-events: none;
+}
+
+.hold-titlebar-icon {
+  flex: none;
+  fill: none;
+  stroke: var(--at-coral);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.hold-titlebar-name {
+  flex: none;
+  font-weight: 600;
+}
+
+.hold-titlebar-path {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--at-ink2);
+}
+
+.hold-winbtn {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 46px;
+  height: 40px;
+  color: var(--at-ink2);
+}
+
+.hold-winbtn svg {
+  fill: none;
+  stroke: currentColor;
+}
+
+.hold-winbtn:hover {
+  background: color-mix(in oklab, var(--at-ink) 8%, transparent);
+  color: var(--at-ink);
+}
+
+.hold-winbtn-close:hover {
+  background: var(--close-hover);
+  color: var(--close-fg);
+}

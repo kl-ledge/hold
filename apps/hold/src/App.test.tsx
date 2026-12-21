@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import { render } from "@testing-library/react";
-import { expect, test } from "vitest";
-import { App } from "./App";
+import { expect, test, vi } from "vitest";
 
-test("the window's root renders", () => {
+vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({}) }));
+const { App } = await import("./App");
+
+test("the window's root renders its title bar", () => {
   const { container } = render(<App />);
-  expect(container.firstChild).not.toBeNull();
+  expect(container.querySelector("header")).not.toBeNull();
 });
