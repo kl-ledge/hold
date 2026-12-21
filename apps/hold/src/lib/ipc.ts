@@ -30,8 +30,11 @@ export const intents = {
       throw error;
     }
   },
-  /** An action of the key table, on the active pane; `pageRows` is how many rows the list shows. */
-  act: (action: Action, pageRows: number) => invoke<void>("act", { action, pageRows }),
+  /**
+   * An action of the key table, on the active pane; `pageRows` is how many rows the list shows
+   * (PgUp, PgDn), `columns` how many tiles a line of the Icons view holds (↑, ↓ there).
+   */
+  act: (action: Action, pageRows: number, columns: number) => invoke<void>("act", { action, pageRows, columns }),
   /** A click on row `row` of tab `tab`, drawn at `generation`; Rust drops it if the list changed since. */
   cursorTo: (tab: TabId, generation: number, row: number) => invoke<void>("cursor_to", { tab, generation, row }),
   /** A double click on row `row` of tab `tab`, drawn at `generation`; Rust drops it if the list changed since. */

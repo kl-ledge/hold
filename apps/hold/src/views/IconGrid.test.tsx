@@ -41,14 +41,14 @@ test("100 000 entries put fewer than 200 tiles in the DOM, laid out in lines", a
   const cache = instant(tab);
   cache.ensure(0, 20);
   await act(async () => {});
-  const pageRows = vi.fn();
-  const { container } = render(<IconGrid tab={tab} cache={cache} onPageRows={pageRows} steer={{ current: 0 }} />);
+  const layout = vi.fn();
+  const { container } = render(<IconGrid tab={tab} cache={cache} onLayout={layout} steer={{ current: 0 }} />);
   await act(async () => {});
   const tiles = [...container.querySelectorAll<HTMLElement>('[role="option"]')];
   expect(tiles.length).toBeGreaterThan(0);
   expect(tiles.length).toBeLessThan(200);
-  // PgDn moves a page of tiles: its lines times its columns
-  expect(pageRows).toHaveBeenLastCalledWith(4 * COLUMNS);
+  // PgDn moves a page of tiles, its lines times its columns; ↑ and ↓ a line
+  expect(layout).toHaveBeenLastCalledWith(4 * COLUMNS, COLUMNS);
   // the 9th tile starts the second line, second column
   expect(tiles[8]!.style.left).toBe(`${TILE.pad + pitchX}px`);
   expect(tiles[8]!.style.top).toBe(`${TILE.pad + pitchY}px`);
@@ -62,7 +62,7 @@ test("a click puts the cursor on the tile, a double click opens it", async () =>
   cache.ensure(0, 9);
   await act(async () => {});
   const steer = { current: 0 };
-  const { container } = render(<IconGrid tab={tab} cache={cache} onPageRows={() => {}} steer={steer} />);
+  const { container } = render(<IconGrid tab={tab} cache={cache} onLayout={() => {}} steer={steer} />);
   const tile = container.querySelectorAll('[role="option"]')[3]!;
   fireEvent.mouseDown(tile, { button: 0 });
   expect(invoke).toHaveBeenCalledWith("cursor_to", { tab: tab.id, generation: 9, row: 3 });
@@ -76,12 +76,12 @@ test("a key brings the cursor's line into view", () => {
   const steer = { current: 0 };
   const tab: TabView = { ...base, rowCount: 1000, cursor: 0, generation: 9 };
   const cache = instant(tab);
-  const { container, rerender } = render(<IconGrid tab={tab} cache={cache} onPageRows={() => {}} steer={steer} />);
+  const { container, rerender } = render(<IconGrid tab={tab} cache={cache} onLayout={() => {}} steer={steer} />);
   const grid = container.querySelector(".hold-grid") as HTMLElement;
   expect(grid.scrollTop).toBe(0);
   steer.current++;
   // entry 70 is on line 10
-  rerender(<IconGrid tab={{ ...tab, cursor: 70 }} cache={cache} onPageRows={() => {}} steer={steer} />);
+  rerender(<IconGrid tab={{ ...tab, cursor: 70 }} cache={cache} onLayout={() => {}} steer={steer} />);
   expect(grid.scrollTop).toBe(TILE.pad + 10 * pitchY + TILE.height + 4 - 600);
   const selected = container.querySelector('[aria-selected="true"]') as HTMLElement;
   expect(selected.style.top).toBe(`${TILE.pad + 10 * pitchY}px`);

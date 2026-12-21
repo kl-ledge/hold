@@ -35,6 +35,8 @@ const UNIT_ACTIONS: readonly string[] = [
   "pageDown",
   "up",
   "down",
+  "left",
+  "right",
   "tabNew",
   "tabOpenUnderCursor",
   "tabClose",

@@ -73,7 +73,7 @@ fn state() -> Core {
     .into();
     let order: Arc<[u32]> = vec![0, 2, 1].into();
     core.on_progress(job.tab, job.generation, entries, order, true);
-    core.act(Action::Down, 20);
+    core.act(Action::Down, 20, 1);
     let tab = core.snapshot().panes[0].tab.id;
     let fx = core.navigate(tab, r"D:\System Volume Information");
     core.on_failed(

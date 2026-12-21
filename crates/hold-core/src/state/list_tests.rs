@@ -26,7 +26,7 @@ fn refresh_keeps_the_list_and_cursor_until_the_first_batch() {
     let v = tab_view(&core);
     core.cursor_to(v.id, v.generation, 40);
     let before = names(&core);
-    let fx = core.act(Action::Refresh, 10);
+    let fx = core.act(Action::Refresh, 10, 1);
     let mut feed = Feed::of(&fx);
     let v = tab_view(&core);
     assert_eq!(v.cursor, 40, "the cursor stays");
@@ -46,7 +46,7 @@ fn refresh_keeps_the_list_and_cursor_until_the_first_batch() {
 fn sorting_while_reading_sorts_the_listing_under_way() {
     let (mut core, mut feed) = at(r"D:\x");
     feed.batch(&mut core, files(300), false);
-    let fx = core.act(Action::SortSize, 10);
+    let fx = core.act(Action::SortSize, 10, 1);
     assert!(fx.list.is_empty(), "no new listing");
     assert!(fx.cancel.is_empty());
     assert_eq!(fx.resort.len(), 1);
@@ -69,7 +69,7 @@ fn sorting_while_reading_sorts_the_listing_under_way() {
 fn hiding_files_while_reading_sorts_the_listing_under_way() {
     let (mut core, mut feed) = at(r"D:\x");
     feed.batch(&mut core, files(3), false);
-    let fx = core.act(Action::ToggleHidden, 10);
+    let fx = core.act(Action::ToggleHidden, 10, 1);
     assert!(fx.list.is_empty());
     assert_eq!(fx.resort.len(), 1);
     assert!(fx.resort[0].filter.show_hidden);
@@ -78,8 +78,8 @@ fn hiding_files_while_reading_sorts_the_listing_under_way() {
 #[test]
 fn sorting_while_refreshing_sorts_the_listing_under_way() {
     let mut core = listed(r"D:\x", files(5));
-    let feed = Feed::of(&core.act(Action::Refresh, 10));
-    let fx = core.act(Action::SortSize, 10);
+    let feed = Feed::of(&core.act(Action::Refresh, 10, 1));
+    let fx = core.act(Action::SortSize, 10, 1);
     assert!(fx.sort.is_empty(), "the old list is not sorted");
     assert!(fx.list.is_empty());
     assert_eq!(fx.resort.len(), 1);
@@ -91,24 +91,24 @@ fn sorting_while_refreshing_sorts_the_listing_under_way() {
 #[test]
 fn ctrl_t_during_a_sort_lists_the_folder() {
     let mut core = listed(r"D:\x", files(5));
-    let sorting = core.act(Action::SortSize, 10);
-    let fx = core.act(Action::TabNew, 10);
+    let sorting = core.act(Action::SortSize, 10, 1);
+    let fx = core.act(Action::TabNew, 10, 1);
     assert_eq!(
         fx.list.len(),
         1,
         "the sort is not done: the folder is listed"
     );
     run_sorts(&mut core, &sorting);
-    core.act(Action::TabGo(1), 10);
-    let fx = core.act(Action::TabNew, 10);
+    core.act(Action::TabGo(1), 10, 1);
+    let fx = core.act(Action::TabNew, 10, 1);
     assert!(fx.list.is_empty(), "sorted: the list is copied");
 }
 
 #[test]
 fn ctrl_t_during_a_refresh_lists_the_folder() {
     let mut core = listed(r"D:\x", files(5));
-    core.act(Action::Refresh, 10);
-    let fx = core.act(Action::TabNew, 10);
+    core.act(Action::Refresh, 10, 1);
+    let fx = core.act(Action::TabNew, 10, 1);
     assert_eq!(fx.list.len(), 1);
 }
 
@@ -118,14 +118,14 @@ fn ctrl_t_during_a_refresh_lists_the_folder() {
 fn orphan(others: &[&str]) -> (Core, Feed) {
     let mut core = listed(r"D:\a", vec![dir("sous")]);
     for name in others {
-        core.act(Action::TabNew, 10);
+        core.act(Action::TabNew, 10, 1);
         let id = tab_view(&core).id;
         let mut f = Feed::of(&core.navigate(id, &format!(r"D:\{name}")));
         f.batch(&mut core, vec![], true);
     }
-    core.act(Action::TabGo(1), 10);
+    core.act(Action::TabGo(1), 10, 1);
     let a = tab_view(&core).id;
-    core.act(Action::TabLock, 10);
+    core.act(Action::TabLock, 10, 1);
     let feed = Feed::of(&core.navigate(a, r"D:\Interdit"));
     core.tab_lock(a);
     core.tab_close(a);
@@ -172,7 +172,7 @@ fn a_folder_that_cannot_be_read_with_nothing_to_go_back_to_is_failed() {
 #[test]
 fn a_drive_root_gone_is_failed() {
     let (mut core, feed) = at(r"Q:\");
-    let fx = core.act(Action::Refresh, 10);
+    let fx = core.act(Action::Refresh, 10, 1);
     drop(feed);
     Feed::of(&fx).fail(&mut core, ListError::NotFound);
     assert_eq!(tab_view(&core).listing, ListingState::Failed);

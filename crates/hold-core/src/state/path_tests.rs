@@ -46,7 +46,7 @@ fn projets() -> Core {
 
 /// Types `text` in the path line of the active tab and presses Enter.
 fn typed(core: &mut Core, text: &str) -> Effects {
-    core.act(Action::EditPath, 10);
+    core.act(Action::EditPath, 10, 1);
     let tab = tab_view(core).id;
     core.navigate(tab, text)
 }
@@ -108,7 +108,7 @@ fn a_file_s_path_opens_its_folder_with_the_cursor_on_it() {
     folder.batch(&mut core, vec![file("rapport.pdf", 1), dir("sous")], true);
     assert_eq!(under_cursor(&core), "rapport.pdf");
     // Back goes to the folder before, not to the file
-    core.act(Action::Back, 10);
+    core.act(Action::Back, 10, 1);
     assert_eq!(tab_view(&core).path, r"D:\Projets");
     assert!(tab_view(&core).can_forward);
 }
@@ -147,7 +147,7 @@ fn a_relative_path_is_refused() {
 #[test]
 fn escape_gives_the_path_line_back_without_going_anywhere() {
     let mut core = projets();
-    core.act(Action::EditPath, 10);
+    core.act(Action::EditPath, 10, 1);
     assert!(tab_view(&core).editing);
     let tab = tab_view(&core).id;
     let fx = core.cancel_edit(tab);

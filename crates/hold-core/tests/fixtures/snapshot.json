@@ -134,6 +134,14 @@
       "action": "down"
     },
     {
+      "keys": "ArrowLeft",
+      "action": "left"
+    },
+    {
+      "keys": "ArrowRight",
+      "action": "right"
+    },
+    {
       "keys": "Ctrl+T",
       "action": "tabNew"
     },
