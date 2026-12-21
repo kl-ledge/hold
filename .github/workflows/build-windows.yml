@@ -1,10 +1,15 @@
 # The release NSIS installer of Hold, unsigned, for an acceptance pass on the owner's
-# machine. Started by hand only (`gh workflow run build-windows.yml --ref <branch>`): it
-# signs nothing and holds no key, and its installer is kept 14 days as an artifact.
+# machine. Started by hand: by `gh workflow run build-windows.yml --ref <branch>` once the
+# file is on main, or by pushing a commit to a `build/**` branch
+# (`git push origin feat/lot-1:build/lot-1`). It signs nothing and holds no key, and its
+# installer is kept 14 days as an artifact.
 name: Build Windows
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - "build/**"
 
 permissions:
   contents: read
