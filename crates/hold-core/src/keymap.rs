@@ -49,6 +49,11 @@ pub enum Action {
     Forward,
     /// Ctrl \: the drive's root.
     DriveRoot,
+    /// Alt F1: the drives popup of the left pane (of the only pane, with one). The view opens
+    /// it; the state does nothing.
+    DrivesLeft,
+    /// Alt F2: the drives popup of the right pane (of the only pane, with one).
+    DrivesRight,
     /// Ctrl L, Alt D: the path line becomes a field.
     EditPath,
     /// Ctrl R, F2: list the folder again.
@@ -130,6 +135,8 @@ pub fn default_keymap() -> Vec<KeyBinding> {
         ("Alt+ArrowLeft", Back),
         ("Alt+ArrowRight", Forward),
         ("Ctrl+\\", DriveRoot),
+        ("Alt+F1", DrivesLeft),
+        ("Alt+F2", DrivesRight),
         ("Ctrl+L", EditPath),
         ("Alt+D", EditPath),
         ("Home", First),
@@ -389,6 +396,8 @@ mod tests {
         ("Précédent dans l’historique", Action::Back),
         ("Suivant dans l’historique", Action::Forward),
         ("Racine du lecteur", Action::DriveRoot),
+        ("Choisir le lecteur, volet gauche", Action::DrivesLeft),
+        ("Choisir le lecteur, volet droit", Action::DrivesRight),
         ("Aller à la barre d’adresse", Action::EditPath),
         ("Première entrée", Action::First),
         ("Dernière entrée", Action::Last),

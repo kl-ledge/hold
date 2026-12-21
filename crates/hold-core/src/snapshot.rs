@@ -7,7 +7,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::format::{free_fr, free_of_fr};
+use crate::drive::DriveKind;
+use crate::format::free_of_fr;
 use crate::keymap::KeyBinding;
 use crate::listing::TabId;
 use crate::messages::{self, Alert};
@@ -23,7 +24,7 @@ pub struct Snapshot {
     pub panes: Vec<PaneView>,
     /// The index of the active pane.
     pub active_pane: usize,
-    /// The sidebar's drives.
+    /// The drives, for the drives popup.
     pub drives: Vec<DriveView>,
     /// Hidden files are shown (Ctrl H), in every tab.
     pub show_hidden: bool,
@@ -133,12 +134,26 @@ pub struct DriveView {
     pub root: String,
     /// `Système (C:)`, `Disque local (D:)`.
     pub name: String,
-    /// `188,0 Go libres`; `None` when the size is not known.
+    /// `188,0 Go libres sur 1,0 To`; `None` when the size is not known.
     pub free: Option<String>,
+    /// Its icon in the drives popup.
+    pub kind: DriveIcon,
     /// The share of it in use, 0 to 1, for the gauge.
     pub used: f32,
     /// The active tab is on this drive.
     pub current: bool,
+}
+
+/// The icon of a drive in the drives popup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DriveIcon {
+    /// A disk: fixed, optical, RAM, or not known.
+    Disk,
+    /// A removable drive.
+    Usb,
+    /// A network drive.
+    Net,
 }
 
 impl Core {
@@ -171,7 +186,12 @@ impl Core {
                 .map(|d| DriveView {
                     root: d.root.to_string_lossy().into_owned(),
                     name: d.name_fr(),
-                    free: (d.total > 0).then(|| free_fr(d.free)),
+                    free: (d.total > 0).then(|| free_of_fr(d.free, d.total)),
+                    kind: match d.kind {
+                        DriveKind::Removable => DriveIcon::Usb,
+                        DriveKind::Network => DriveIcon::Net,
+                        _ => DriveIcon::Disk,
+                    },
                     used: d.used_fraction(),
                     current: current.eq_ignore_ascii_case(&format!("{}:", d.letter)),
                 })

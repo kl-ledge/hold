@@ -1,6 +1,5 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { type Ref, useLayoutEffect, useRef, useState } from "react";
 import { intents } from "../lib/ipc";
-import { useKey, withKey } from "../lib/keys";
 import { send } from "../lib/send";
 import type { Action, TabView } from "../lib/snapshot";
 
@@ -13,7 +12,7 @@ const ICONS = {
 
 /**
  * A 26 px navigation button, greyed when it leads nowhere.
- * @param props - `label` (name, and key when it has one), `icon`, `enabled`, `onClick`.
+ * @param props - `label` (its name), `icon`, `enabled`, `onClick`.
  * @returns The button.
  */
 function NavButton({ label, icon, enabled, onClick }: { label: string; icon: keyof typeof ICONS; enabled: boolean; onClick: () => void }) {
@@ -28,7 +27,7 @@ function NavButton({ label, icon, enabled, onClick }: { label: string; icon: key
 
 /**
  * Ctrl L: the path line as a field holding the path, all selected. Enter goes to what is typed
- * (Rust expands `%NAME%`, reads `d:`, refuses a relative path); Escape, the « Échap » button or
+ * (Rust expands `%NAME%`, reads `d:`, refuses a relative path); Escape, the « Annuler » button or
  * leaving it for another place in the window give the path line back. While it has the focus
  * the key table's keys do not run (see `keyboard.ts`), but for Enter and Escape which are its own.
  * @param props - `tab`, the active tab's view.
@@ -66,9 +65,8 @@ function PathField({ tab }: { tab: TabView }) {
           if (document.hasFocus()) cancel();
         }}
       />
-      <span className="hold-pathfield-hint">Entrée pour y aller · Échap pour annuler</span>
       <button type="button" className="hold-pathfield-esc" onMouseDown={(e) => e.preventDefault()} onClick={cancel}>
-        Échap
+        Annuler
       </button>
     </label>
   );
@@ -76,28 +74,35 @@ function PathField({ tab }: { tab: TabView }) {
 
 /**
  * The pane's path line, 38 px, left to right: Précédent, Suivant, Parent, the path in Geist
- * Mono with each segment a link to its folder (the drive first, as a chip; the last one in full
- * ink) and
- * `*.*` (a field instead with Ctrl L), the free space, and the view switch (Détails, Icônes).
- * @param props - `tab` (the active tab's view), `act` (runs an action on the active pane).
+ * Mono with each segment a link to its folder (the last one in full ink) and `*.*` (a field
+ * instead with Ctrl L), the free space, and the view switch (Détails, Icônes). The first
+ * segment, the drive (`D:`, `\\nas\partage`), is a chip with a chevron that opens the drives
+ * popup.
+ * @param props - `tab` (the active tab's view), `act` (runs an action on the active pane),
+ * `drivesOpen` (the drives popup is open), `onDrives` (opens or closes it), `chipRef` (the
+ * drive's chip, which the popup hangs under).
  * @returns The path line.
  */
-export function PathLine({ tab, act }: { tab: TabView; act: (action: Action) => void }) {
+export function PathLine({
+  tab,
+  act,
+  drivesOpen = false,
+  onDrives = () => {},
+  chipRef,
+}: {
+  tab: TabView;
+  act: (action: Action) => void;
+  drivesOpen?: boolean;
+  onDrives?: () => void;
+  chipRef?: Ref<HTMLButtonElement>;
+}) {
   const last = tab.crumbs.length - 1;
-  const keys = {
-    back: useKey("back"),
-    forward: useKey("forward"),
-    parent: useKey("parent"),
-    editPath: useKey("editPath"),
-    details: useKey("viewDetails"),
-    icons: useKey("viewIcons"),
-  };
   return (
     <div className="hold-pathline">
       <div role="group" aria-label="Navigation" className="hold-navs">
-        <NavButton label={withKey("Précédent", keys.back)} icon="back" enabled={tab.canBack} onClick={() => act("back")} />
-        <NavButton label={withKey("Suivant", keys.forward)} icon="forward" enabled={tab.canForward} onClick={() => act("forward")} />
-        <NavButton label={withKey("Dossier parent", keys.parent)} icon="parent" enabled={tab.canParent} onClick={() => act("parent")} />
+        <NavButton label="Précédent" icon="back" enabled={tab.canBack} onClick={() => act("back")} />
+        <NavButton label="Suivant" icon="forward" enabled={tab.canForward} onClick={() => act("forward")} />
+        <NavButton label="Dossier parent" icon="parent" enabled={tab.canParent} onClick={() => act("parent")} />
       </div>
       {tab.editing ? (
         <PathField key={tab.id} tab={tab} />
@@ -112,14 +117,31 @@ export function PathLine({ tab, act }: { tab: TabView; act: (action: Action) => 
         >
           {tab.crumbs.map((c, n) => (
             <span key={c.path} className="hold-crumb-wrap">
-              <button
-                type="button"
-                className={`hold-crumb${n === 0 ? " is-root" : ""}${n === last ? " is-last" : ""}`}
-                title={keys.editPath ? `Aller à ${c.path} · ${keys.editPath} pour taper un chemin` : `Aller à ${c.path}`}
-                onClick={() => send("navigate", intents.navigate(tab.id, c.path))}
-              >
-                {c.name}
-              </button>
+              {n === 0 ? (
+                <button
+                  ref={chipRef}
+                  type="button"
+                  className={`hold-crumb is-root${drivesOpen ? " is-open" : ""}`}
+                  aria-haspopup="menu"
+                  aria-expanded={drivesOpen}
+                  title="Lecteurs"
+                  onClick={onDrives}
+                >
+                  {c.name}
+                  <svg aria-hidden="true" width="8" height="8" viewBox="0 0 10 10" className="hold-crumb-chevron">
+                    <path d="M2 3.5l3 3 3-3" />
+                  </svg>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className={`hold-crumb${n === last ? " is-last" : ""}`}
+                  title={`Aller à ${c.path}`}
+                  onClick={() => send("navigate", intents.navigate(tab.id, c.path))}
+                >
+                  {c.name}
+                </button>
+              )}
               <span className="hold-crumb-sep">\</span>
             </span>
           ))}
@@ -132,8 +154,8 @@ export function PathLine({ tab, act }: { tab: TabView; act: (action: Action) => 
           type="button"
           className="hold-view"
           aria-pressed={tab.view === "details"}
-          aria-label={withKey("Vue détails", keys.details)}
-          title={withKey("Détails", keys.details)}
+          aria-label="Vue détails"
+          title="Détails"
           onClick={() => act("viewDetails")}
         >
           <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" strokeLinecap="round">
@@ -145,8 +167,8 @@ export function PathLine({ tab, act }: { tab: TabView; act: (action: Action) => 
           type="button"
           className="hold-view"
           aria-pressed={tab.view === "icons"}
-          aria-label={withKey("Vue icônes", keys.icons)}
-          title={withKey("Icônes", keys.icons)}
+          aria-label="Vue icônes"
+          title="Icônes"
           onClick={() => act("viewIcons")}
         >
           <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" strokeLinejoin="round">
