@@ -63,9 +63,15 @@ export type Action =
   | "toggleHidden"
   | "quit";
 
-/** One key of the table: `Ctrl+Shift+F3`, `Alt+ArrowLeft`, `Alt+1`. */
+/** One key of the table: `Ctrl+Shift+F3`, `Alt+ArrowLeft`, `Alt+Digit1`. */
 export interface KeyBinding {
-  /** Modifiers in the order `Ctrl+Alt+Shift+`, then the key as `KeyboardEvent.key` names it, letters in upper case. */
+  /**
+   * Modifiers in the order `Ctrl+Alt+Shift+`, then a key token. `DigitN` matches `KeyboardEvent.code`
+   * `DigitN`, or `NumpadN` when `key` is the digit; any other token matches `KeyboardEvent.key`, a single
+   * character compared in upper case. With `getModifierState("AltGraph")` and a one-character `key`, Alt is
+   * dropped and Ctrl kept (AltGr 8 on AZERTY is `Ctrl+\\`). The rules and their cases: `match_key` in
+   * `crates/hold-core/src/keymap.rs`.
+   */
   keys: string;
   /** What it does. */
   action: Action;
