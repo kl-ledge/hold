@@ -134,6 +134,24 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: pnpm exec tauri build --bundles nsis --config src-tauri/tauri.release.conf.json
 
+      # The notes are the version's CHANGELOG.md section, which `pnpm release-version` wrote
+      # and the release pull request reviewed: a version without one stops here, before
+      # anything is published (decision of 2026-12-21, common to Ledge, Berth and Hold).
+      # release-notes.md goes into latest.json; release-body.md, the same notes and a word on
+      # the installer, onto the GitHub release.
+      - name: Write the release notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          out=target/release/bundle/nsis
+          node tools/release/release-notes.mjs "$out/release-notes.md"
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            install='Pre-release. Per-user NSIS installer for Windows x64. It installs into `%LOCALAPPDATA%\Hold`. Installed Holds are not offered it. The installer is not code-signed.'
+          else
+            install='Per-user NSIS installer for Windows x64. It installs into `%LOCALAPPDATA%\Hold`. Installed Holds from v0.1.0 on download it by themselves and offer « Mise à jour prête » in the title bar. The installer is signed for Hold'"'"'s updater (`.sig`), not code-signed.'
+          fi
+          { cat "$out/release-notes.md"; printf '\n---\n\n%s\n' "$install"; } > "$out/release-body.md"
+
       # The URL points at the release the last step publishes under this tag. Only for a
       # pushed final tag: a manifest exists only where installed Holds may read it.
       - name: Write the update manifest
@@ -149,6 +167,7 @@ jobs:
             target/release/bundle/nsis/*-setup.exe
             target/release/bundle/nsis/*-setup.exe.sig
             target/release/bundle/nsis/latest.json
+            target/release/bundle/nsis/release-body.md
           if-no-files-found: error
 
   # Publishing only follows a pushed tag. A manual run on an old tag also has
@@ -172,14 +191,6 @@ jobs:
           name: hold-nsis
           path: dist
 
-      # TODO(release-notes): where a release's notes come from is not settled. Two options:
-      #   1. the annotated tag's message (`git tag -a vX.Y.Z -m …`), read in `build` with
-      #      `git for-each-ref` and handed over beside the artifact (`publish` has no checkout);
-      #   2. the `## X.Y.Z` section of CHANGELOG.md, which `pnpm release-version` writes and
-      #      the release pull request reviews, cut out in `build` the same way.
-      # Until the owner decides, both release steps publish the fixed text below, and
-      # latest.json carries `notes: "Hold X.Y.Z"` (tools/release/latest-json.mjs).
-
       # Installed Holds look for updates in the latest release, so a final one carries
       # latest.json and is marked latest.
       - name: Publish the release
@@ -193,10 +204,7 @@ jobs:
             dist/*-setup.exe.sig
             dist/latest.json
           fail_on_unmatched_files: true
-          body: |
-            Per-user NSIS installer for Windows x64. It installs into `%LOCALAPPDATA%\Hold`. Installed Holds from v0.1.0 on download it by themselves and offer « Mise à jour prête » in the title bar.
-
-            Built on `windows-latest` after the same checks as `tools/check.sh`. The installer is signed for Hold's updater (`.sig`), not code-signed.
+          body_path: dist/release-body.md
 
       # latest.json is what every installed Hold follows: its URL must answer once the
       # release is out. --retry covers the short delay before a new asset is served.
@@ -221,7 +229,4 @@ jobs:
             dist/*-setup.exe
             dist/*-setup.exe.sig
           fail_on_unmatched_files: true
-          body: |
-            Pre-release. Per-user NSIS installer for Windows x64. It installs into `%LOCALAPPDATA%\Hold`. Installed Holds are not offered it.
-
-            Built on `windows-latest` after the same checks as `tools/check.sh`. The installer is not code-signed.
+          body_path: dist/release-body.md
