@@ -51,7 +51,7 @@ export function Pane({
   const cache = useRowCache(tab);
   return (
     <section aria-label="Volet gauche" className={`hold-pane${split && active ? " is-active" : ""}`}>
-      <TabBar pane={pane} active={active} act={act} />
+      <TabBar pane={pane} act={act} />
       <PathLine tab={tab} act={act} />
       {tab.alert && <AlertLine alert={tab.alert} />}
       {tab.view === "details" ? (

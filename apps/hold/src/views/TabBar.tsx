@@ -5,13 +5,14 @@ import type { Action, PaneView, TabId } from "../lib/snapshot";
 import { TabMenu } from "./TabMenu";
 
 /**
- * The pane's tab bar, the « classique » style of the mockup: the active tab on the pane's
- * colour with the coral line on top, the others in secondary ink; a padlock before a locked
- * tab's title; « + » opens a new tab. A middle click closes a tab, a right click opens its menu.
- * @param props - `pane` (its tabs), `active` (the pane is the active one), `act` (runs an action).
+ * The pane's tab bar, « A · Pastilles » (`docs/mockups/lot-1/Onglets.dc.html`): pills on the
+ * pane's colour, the active one filled, the others in secondary ink, no coral; a padlock
+ * before a locked tab's title; a cross on the active or hovered tab, never on a locked one;
+ * « + » opens a new tab. A middle click closes a tab, a right click opens its menu.
+ * @param props - `pane` (its tabs), `act` (runs an action).
  * @returns The tab bar.
  */
-export function TabBar({ pane, active, act }: { pane: PaneView; active: boolean; act: (action: Action) => void }) {
+export function TabBar({ pane, act }: { pane: PaneView; act: (action: Action) => void }) {
   const [menu, setMenu] = useState<{ id: TabId; left: number } | null>(null);
   const close = useCallback(() => setMenu(null), []);
   const menuTab = menu && pane.tabs.find((t) => t.id === menu.id);
@@ -24,7 +25,7 @@ export function TabBar({ pane, active, act }: { pane: PaneView; active: boolean;
             type="button"
             role="tab"
             aria-selected={n === pane.activeTab}
-            className={`hold-tab${n === pane.activeTab ? (active ? " is-active" : " is-shown") : ""}`}
+            className={`hold-tab${n === pane.activeTab ? " is-active" : ""}`}
             title={t.title}
             onClick={() => send("tab_select", intents.tabSelect(t.id))}
             onAuxClick={(e) => {
@@ -42,6 +43,22 @@ export function TabBar({ pane, active, act }: { pane: PaneView; active: boolean;
               </svg>
             )}
             <span className="hold-ellipsis">{t.title}</span>
+            {!t.locked && pane.tabs.length > 1 && (
+              <span
+                role="button"
+                aria-label="Fermer l'onglet"
+                title="Fermer l'onglet (Ctrl W)"
+                className="hold-tab-close"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  send("tab_close", intents.tabClose(t.id));
+                }}
+              >
+                <svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10">
+                  <path d="M1 1l8 8M9 1L1 9" />
+                </svg>
+              </span>
+            )}
           </button>
         ))}
         <button
