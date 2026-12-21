@@ -158,6 +158,12 @@ pub fn summary_marked(marked: u64, total: u64, bytes: u64, summary: &str) -> Str
     )
 }
 
+/// The summary of a list the quick filter narrows: `summary` (which counts what the list
+/// shows), then ` · filtre « rap »`.
+pub fn summary_filtered(summary: &str, text: &str) -> String {
+    format!("{summary} · filtre « {text} »")
+}
+
 /// The summary while a folder is read: `Lecture… 41 200 éléments`.
 pub fn reading(received: u64) -> String {
     format!("Lecture… {}", counted(received, "élément", "éléments"))

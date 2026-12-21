@@ -1,5 +1,6 @@
 //! The quick jump's matching (Ctrl Alt lettre): a name starts with the text typed, without
 //! case and without telling accents apart, so that `ec` finds `École` and `Écoles` alike.
+//! The quick filter (Ctrl S) keeps the names that contain it, read the same way.
 
 use serde::{Deserialize, Serialize};
 
@@ -79,6 +80,33 @@ pub fn starts_with(name: &str, prefix: &str) -> bool {
     prefix.chars().all(|p| name.next() == Some(p))
 }
 
+/// Whether `name` contains `needle`, already [`fold`]ed. An empty needle is in every name.
+/// The quick filter asks it of every name of a listing on each key, off the state's lock:
+/// the folded name is written into one buffer per thread rather than allocated each time.
+pub fn contains(name: &str, needle: &str) -> bool {
+    use std::cell::RefCell;
+    thread_local! {
+        static FOLDED: RefCell<String> = const { RefCell::new(String::new()) };
+    }
+    if needle.is_empty() {
+        return true;
+    }
+    if name.is_ascii() {
+        // most names: no accent to drop, only the case
+        let (hay, pin) = (name.as_bytes(), needle.as_bytes());
+        return pin.len() <= hay.len()
+            && hay
+                .windows(pin.len())
+                .any(|w| w.iter().zip(pin).all(|(a, b)| a.to_ascii_lowercase() == *b));
+    }
+    FOLDED.with(|f| {
+        let mut f = f.borrow_mut();
+        f.clear();
+        f.extend(folded(name));
+        f.contains(needle)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -110,5 +138,21 @@ mod tests {
         assert!(starts_with("Œuvre", "oe"));
         assert!(!starts_with("Œ", "oeu"), "the name ends first");
         assert!(starts_with("e\u{0301}te\u{0301}", "et"));
+    }
+
+    #[test]
+    fn a_name_contains_the_text_typed_however_written() {
+        let n = fold("rap");
+        assert!(contains("Rapport.pdf", &n));
+        assert!(contains("mon-RAPPORT", &n));
+        assert!(contains("Grâpe", &n), "an accent in the name");
+        assert!(contains("le\u{0301}cole", "eco"), "accents written apart");
+        assert!(!contains("Rpa", &n));
+        assert!(contains("École", &fold("col")));
+        assert!(contains("ÉCOLE", &fold("éc")));
+        assert!(contains("Œuvre", "oeu"));
+        assert!(contains("anything", ""), "no text, every name");
+        assert!(!contains("ab", "abc"), "the name ends first");
+        assert!(contains("ab", "ab"));
     }
 }

@@ -58,7 +58,7 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 
 | Fonctionnalité | Source | Lot | Maquette |
 |---|---|---|---|
-| Espace et Inser marquent et descendent ; fichiers marqués en corail | TC | 2 | proto |
+| Espace marque sans bouger le curseur (choix du propriétaire), Inser marque et descend ; fichiers marqués en corail | TC | 2 | proto |
 | Maj ↑ ↓, Ctrl A, Ctrl Maj A, inverser (*), même extension (Alt +), Ctrl clic, Maj clic | TC | 2 | proto |
 | Sélectionner ou désélectionner par masque (Num + / Num −), restaurer la sélection précédente (Num /) | TC | 2 | proto (fenêtre) |
 | Résumé sous la liste : marqués, taille marquée, dossiers et fichiers | TC | 1 | proto |
@@ -110,6 +110,7 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 | Index des noms de tous les lecteurs (MFT, journal USN), résultats pendant la frappe (Ctrl F) | RF | 5 | proto |
 | Entrée sur un résultat ouvre son dossier avec le curseur dessus | Hold | 5 | proto |
 | Recherche avancée : contenu, taille, date, dans les archives (Alt F7) | TC | 5 | — |
+| Filtre rapide du volet (Ctrl S) : la liste ne montre que les noms qui contiennent le texte tapé ; Ctrl S dans le badge passe au saut rapide et retour | TC | 2 | — |
 | Résultats envoyés dans un volet pour y travailler (« liste de résultats ») | TC | 5 | — |
 
 ## Ligne de commande

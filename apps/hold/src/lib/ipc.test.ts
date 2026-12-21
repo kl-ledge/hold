@@ -37,6 +37,7 @@ test("every command has an intent with its own argument names", async () => {
     [() => intents.favoriteRemove(3), "favorite_remove", { tab: 3 }],
     [() => intents.historyGo(3, -2), "history_go", { tab: 3, step: -2 }],
     [() => intents.quickJump(3, "ec", "next"), "quick_jump", { tab: 3, text: "ec", from: "next" }],
+    [() => intents.quickFilter(3, "rap"), "quick_filter", { tab: 3, text: "rap" }],
   ];
   for (const [call, command, args] of calls) {
     invoke.mockClear();

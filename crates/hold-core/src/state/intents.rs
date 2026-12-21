@@ -210,7 +210,11 @@ impl Core {
                         self.rows_changed(p, t);
                     }
                 }
-                self.move_cursor(p, t, |row, _| row.saturating_add(1));
+                // Space leaves the cursor where it is (owner's choice, 2026-12-21); Insert
+                // goes on to the next entry, as in Total Commander
+                if action == Action::MarkNoSize {
+                    self.move_cursor(p, t, |row, _| row.saturating_add(1));
+                }
             }
             Action::MarkUp | Action::MarkDown => {
                 let index = self.cursor_index(p, t);
@@ -303,7 +307,8 @@ impl Core {
             | Action::ClearLine
             | Action::Favorites
             | Action::History
-            | Action::QuickJump(_) => {}
+            | Action::QuickJump(_)
+            | Action::QuickFilter => {}
             // the function keys of lots 3 and 4: greyed in the bar
             Action::View
             | Action::Edit
@@ -532,6 +537,16 @@ impl Core {
         }
         let up = tab.up();
         tab.cursor.resolve(&tab.list, up);
+        // the quick filter's text changed: the cursor on its first entry, not on `..`
+        if tab.filter_first && (done || !tab.list.order.is_empty()) {
+            tab.filter_first = false;
+            let first = if tab.list.order.is_empty() {
+                0
+            } else {
+                u32::from(up)
+            };
+            tab.cursor.place(first, &tab.list, up);
+        }
         true
     }
 
@@ -570,6 +585,9 @@ impl Core {
             }
             tab.fallback = None;
             tab.marks.clear();
+            tab.filter = None;
+            tab.filter_first = false;
+            tab.unfiltered = None;
             match path::parent(&dir) {
                 Some(up) => {
                     tab.history.replace_current(up);
@@ -603,6 +621,8 @@ impl Core {
                 tab.alert = alert;
                 tab.list = saved.list;
                 tab.marks = saved.marks;
+                tab.filter = saved.filter;
+                tab.filter_first = false;
                 let sizes = saved.sizes;
                 if reading {
                     // it was itself still coming in: list it again, the cursor and the marks
@@ -726,7 +746,7 @@ impl Core {
     fn list(&mut self, p: usize, t: usize, fx: &mut Effects) {
         let job = self.next_generation();
         let rows = self.next_generation();
-        let filter = self.filter();
+        let filter = self.filter(p, t);
         let tab = self.tab_mut(p, t);
         tab.awaiting = job;
         tab.generation = rows;
@@ -757,7 +777,7 @@ impl Core {
     /// `keep_sizes` (the watch's rescan keeps them on their folders, by name).
     fn relist(&mut self, p: usize, t: usize, keep_sizes: bool, fx: &mut Effects) {
         let job = self.next_generation();
-        let filter = self.filter();
+        let filter = self.filter(p, t);
         let tab = self.tab_mut(p, t);
         tab.awaiting = job;
         tab.reading = Some(job);
@@ -844,6 +864,10 @@ impl Core {
         }
         let to = tab.path().to_path_buf();
         tab.marks.clear();
+        // another folder: no quick filter
+        tab.filter = None;
+        tab.filter_first = false;
+        tab.unfiltered = None;
         tab.cursor =
             Cursor::on(came_from(&from, &to).map_or(Target::Top, |n| Target::Entry(n.into())));
         tab.missing = Missing::Alert;
@@ -1106,9 +1130,22 @@ impl Core {
     /// The tab's order changes (sort, hidden files): a listing under way takes the new order
     /// as it goes, without reading the disk again; a listing done is sorted again off the lock.
     fn reorder(&mut self, p: usize, t: usize, fx: &mut Effects) {
+        self.reorder_within(p, t, None, fx);
+    }
+
+    /// [`reorder`](Self::reorder) (sort, hidden files, quick filter); a listing done whose
+    /// order shown holds every entry the new filter shows, sorted as it is (`within`), is
+    /// only filtered ([`SortJob::within`]).
+    pub(super) fn reorder_within(
+        &mut self,
+        p: usize,
+        t: usize,
+        within: Option<Arc<[u32]>>,
+        fx: &mut Effects,
+    ) {
         if let Some(from) = self.tab(p, t).reading {
             let job = self.next_generation();
-            let filter = self.filter();
+            let filter = self.filter(p, t);
             let tab = self.tab_mut(p, t);
             tab.awaiting = job;
             tab.reading = Some(job);
@@ -1127,7 +1164,7 @@ impl Core {
             ListState::Reading => self.list(p, t, fx),
             ListState::Ready => {
                 let job = self.next_generation();
-                let filter = self.filter();
+                let filter = self.filter(p, t);
                 let tab = self.tab_mut(p, t);
                 tab.awaiting = job;
                 fx.sort.push(SortJob {
@@ -1137,6 +1174,7 @@ impl Core {
                     sort: tab.sort,
                     filter,
                     sizes: Arc::new(tab.sizes.known(&tab.list.entries)),
+                    within,
                 });
             }
         }
@@ -1184,6 +1222,7 @@ impl Core {
         let (dir, sort, view) = (tab.path().to_path_buf(), tab.sort, tab.view);
         let (list, cursor, settled) = (tab.list.clone(), tab.cursor.clone(), tab.settled());
         let known = tab.sizes.known_by_name();
+        let filter = tab.filter.clone();
         self.open_tab(
             p,
             t + 1,
@@ -1196,13 +1235,14 @@ impl Core {
         );
         if list.state == ListState::Ready && settled {
             // a folder listed, no listing or sort under way: the new tab shows the same
-            // entries, no listing
+            // entries, no listing (filtered the same way)
             fx.list.pop();
             let at = t + 1;
             self.bump(p, at);
             let new = self.tab_mut(p, at);
             new.list = list;
             new.cursor = cursor;
+            new.filter = filter;
             new.sizes.extend(known);
             new.fallback = None;
             new.missing = Missing::Alert;

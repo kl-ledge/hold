@@ -86,6 +86,7 @@ export type Action =
   | "favorites"
   | "history"
   | { quickJump: string }
+  | "quickFilter"
   | "view"
   | "edit"
   | "copyToOther"
@@ -192,8 +193,10 @@ export interface TabView {
   empty: boolean;
   /** How many entries shown are marked. */
   marked: number;
-  /** The line under the list, the marks before it when there are some (`3 marqués sur 14, 1,2 Mo · …`); empty when the listing failed. */
+  /** The line under the list, the marks before it when there are some (`3 marqués sur 14, 1,2 Mo · …`), the quick filter after it when set (`… · filtre « rap »`); empty when the listing failed. */
   summary: string;
+  /** The quick filter's text as typed (Ctrl S), while the list shows only the names that contain it. */
+  filter: string | null;
   /** The folder is a favourite: the star is full, the menu offers « Retirer des favoris ». */
   favorite: boolean;
   /** The alert line, until the next action. */
