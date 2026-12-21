@@ -24,6 +24,8 @@ fn main() {
             "favorite_open",
             "favorite_add",
             "favorite_remove",
+            "history_go",
+            "quick_jump",
             "check_for_update",
             "install_update",
         ]),

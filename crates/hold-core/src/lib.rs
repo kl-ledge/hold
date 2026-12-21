@@ -14,6 +14,7 @@ pub mod favorites;
 pub mod format;
 pub mod history;
 pub mod icons;
+pub mod jump;
 pub mod keymap;
 pub mod listing;
 pub mod mask;
