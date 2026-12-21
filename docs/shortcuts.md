@@ -1,0 +1,176 @@
+# Raccourcis clavier
+
+La liste de départ des actions de Hold et de leurs touches par défaut, reprise de l’écran « Paramètres › Raccourcis clavier » de la maquette ([`docs/mockups/canvas/Raccourcis.dc.html`](mockups/canvas/Raccourcis.dc.html)).
+
+Le schéma par défaut suit **Total Commander**. Chaque action reçoit jusqu’à deux combinaisons, toutes modifiables dans Paramètres ; deux autres schémas sont prévus : « Explorateur » (les touches de l’Explorateur de Windows) et un import depuis le `wincmd.ini` de Total Commander (voir [features.md](features.md)).
+
+Une case vide veut dire « pas de touche par défaut » : l’action existe, à attribuer dans Paramètres.
+
+## Navigation
+
+| Action | Raccourci | Autre combinaison |
+|---|---|---|
+| Ouvrir le fichier ou entrer dans le dossier | `Entrée` |  |
+| Dossier parent | `Retour arrière` | `Ctrl PgPréc` |
+| Précédent dans l’historique | `Alt ←` |  |
+| Suivant dans l’historique | `Alt →` |  |
+| Racine du lecteur | `Ctrl \` |  |
+| Passer à l’autre volet | `Tab` |  |
+| Choisir le lecteur, volet gauche | `Alt F1` |  |
+| Choisir le lecteur, volet droit | `Alt F2` |  |
+| Aller à la barre d’adresse | `Ctrl L` | `Alt D` |
+| Historique des dossiers | `Alt ↓` |  |
+| Dossiers favoris | `Ctrl D` |  |
+| Ouvrir le dossier sous le curseur dans l’autre volet | `Ctrl →` |  |
+| Échanger les volets | `Ctrl U` |  |
+| Première entrée | `Début` |  |
+| Dernière entrée | `Fin` |  |
+| Page précédente / suivante | `PgPréc` | `PgSuiv` |
+| Saut rapide par nom | `Ctrl Alt lettre` |  |
+
+## Onglets
+
+| Action | Raccourci | Autre combinaison |
+|---|---|---|
+| Nouvel onglet | `Ctrl T` |  |
+| Ouvrir le dossier sous le curseur dans un onglet | `Ctrl ↑` |  |
+| Fermer l’onglet | `Ctrl W` |  |
+| Fermer les autres onglets | `Ctrl Maj W` |  |
+| Rouvrir l’onglet fermé | `Ctrl Maj T` |  |
+| Onglet suivant | `Ctrl Tab` |  |
+| Onglet précédent | `Ctrl Maj Tab` |  |
+| Aller à l’onglet 1 à 9 | `Alt 1…9` |  |
+| Verrouiller l’onglet |  |  |
+
+## Sélection
+
+| Action | Raccourci | Autre combinaison |
+|---|---|---|
+| Marquer le fichier sous le curseur | `Espace` | `Insert` |
+| Étendre la sélection | `Maj ↑` | `Maj ↓` |
+| Tout sélectionner | `Ctrl A` | `Ctrl Num+` |
+| Tout désélectionner | `Ctrl Maj A` | `Ctrl Num-` |
+| Sélectionner par masque | `Num+` |  |
+| Désélectionner par masque | `Num-` |  |
+| Inverser la sélection | `Num*` |  |
+| Sélectionner la même extension | `Alt Num+` |  |
+| Restaurer la sélection précédente | `Num/` |  |
+
+## Fichiers
+
+| Action | Raccourci | Autre combinaison |
+|---|---|---|
+| Aperçu rapide | `Ctrl Q` |  |
+| Voir | `F3` |  |
+| Modifier | `F4` |  |
+| Nouveau fichier texte | `Maj F4` |  |
+| Copier vers l’autre volet | `F5` |  |
+| Dupliquer sur place | `Maj F5` |  |
+| Déplacer vers l’autre volet | `F6` |  |
+| Renommer sur place | `Maj F6` |  |
+| Renommage multiple | `Ctrl M` |  |
+| Nouveau dossier | `F7` |  |
+| Supprimer (corbeille) | `F8` | `Suppr` |
+| Supprimer définitivement | `Maj Suppr` |  |
+| Copier dans le presse-papiers | `Ctrl C` |  |
+| Couper | `Ctrl X` |  |
+| Coller | `Ctrl V` |  |
+| Copier le chemin complet | `Ctrl Maj C` |  |
+| Copier les noms seuls | `Ctrl Alt C` |  |
+| Créer un lien | `Ctrl Maj F5` |  |
+| Propriétés | `Alt Entrée` |  |
+| Calculer la taille des dossiers | `Alt Maj Entrée` |  |
+| Comparer deux fichiers par contenu |  |  |
+
+## Archives
+
+| Action | Raccourci | Autre combinaison |
+|---|---|---|
+| Compresser la sélection | `Alt F5` |  |
+| Extraire | `Alt F9` |  |
+| Tester l’archive | `Alt Maj F9` |  |
+| Entrer dans l’archive | `Ctrl PgSuiv` |  |
+
+## Affichage
+
+| Action | Raccourci | Autre combinaison |
+|---|---|---|
+| Vue détails | `Ctrl F2` |  |
+| Vue icônes | `Ctrl F1` |  |
+| Un volet / deux volets | `Ctrl F11` |  |
+| Arborescence | `Ctrl F8` |  |
+| Trier par nom | `Ctrl F3` |  |
+| Trier par extension | `Ctrl F4` |  |
+| Trier par date | `Ctrl F5` |  |
+| Trier par taille | `Ctrl F6` |  |
+| Sans tri | `Ctrl F7` |  |
+| Inverser l’ordre du tri | `Ctrl Maj F3` |  |
+| Afficher les fichiers cachés | `Ctrl H` |  |
+| Vue à plat, sous-dossiers compris | `Ctrl B` |  |
+| Actualiser | `Ctrl R` | `F2` |
+| Agrandir le texte | `Ctrl =` |  |
+| Réduire le texte | `Ctrl -` |  |
+| Taille normale | `Ctrl 0` |  |
+| Plein écran | `F11` |  |
+
+## Recherche
+
+| Action | Raccourci | Autre combinaison |
+|---|---|---|
+| Rechercher partout (index) | `Ctrl F` |  |
+| Recherche avancée | `Alt F7` |  |
+| Rechercher dans le contenu | `Alt Maj F7` |  |
+| Filtrer le volet | `Ctrl S` |  |
+
+## Ligne de commande
+
+| Action | Raccourci | Autre combinaison |
+|---|---|---|
+| Insérer le nom sous le curseur | `Ctrl Entrée` |  |
+| Insérer le chemin complet | `Ctrl Maj Entrée` |  |
+| Insérer le chemin du volet | `Ctrl P` |  |
+| Historique des commandes | `Ctrl E` | `Ctrl ↓` |
+| Compléter (dans la ligne de commande) | `Tab` |  |
+| Vider la ligne | `Échap` |  |
+| Ouvrir un terminal ici | `Ctrl Alt T` |  |
+
+## Copies
+
+| Action | Raccourci | Autre combinaison |
+|---|---|---|
+| Mettre en file d’attente (fenêtre de copie) | `F2` |  |
+| Afficher la file d’attente | `Ctrl J` |  |
+| Mettre en pause ou reprendre | `Ctrl Alt P` |  |
+| Annuler la copie en cours |  |  |
+
+## Aperçu
+
+| Action | Raccourci | Autre combinaison |
+|---|---|---|
+| Ouvrir ou fermer l’aperçu | `Ctrl Q` | `Échap` |
+| Fichier précédent | `←` |  |
+| Fichier suivant | `→` |  |
+| Extraire et ouvrir | `Entrée` |  |
+| Zoom avant / arrière | `+` | `-` |
+| Taille réelle | `0` |  |
+
+## Fenêtre et outils
+
+| Action | Raccourci | Autre combinaison |
+|---|---|---|
+| Palette de commandes | `Ctrl K` | `Ctrl Maj P` |
+| Paramètres | `Ctrl ,` |  |
+| Nouvelle fenêtre | `Ctrl N` |  |
+| Comparer les dossiers | `Maj F2` |  |
+| Synchroniser les dossiers | `Ctrl Maj S` |  |
+| Menu principal | `F10` |  |
+| Aide | `F1` |  |
+| Quitter | `Alt F4` |  |
+
+## Règles
+
+- Une combinaison déjà prise est signalée à la saisie : la garder ailleurs, l’échanger, ou annuler.
+- Les touches propres à un contexte (aperçu, ligne de commande, fenêtre de copie) peuvent reprendre une combinaison des volets : elles ne s’appliquent que là.
+- Les lettres tapées seules vont dans la ligne de commande, comme dans Total Commander. Un réglage les envoie au saut rapide par nom à la place.
+
+106 actions au total.

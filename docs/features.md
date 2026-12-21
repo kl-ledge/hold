@@ -1,0 +1,138 @@
+# Fonctionnalités
+
+Tout ce que Hold doit savoir faire, d'où vient chaque idée et dans quel lot elle arrive. Les lots sont décrits dans le [plan](plans/2026-12-21-hold-roadmap.md).
+
+Source :
+
+- **RF** : rustyfiles le fait déjà ; Hold reprend son code ([`vendor/rustyfiles/`](../vendor/rustyfiles/)) ou son comportement.
+- **TC** : Total Commander le fait ; Hold reprend le geste, sans code.
+- **Hold** : nouveau, demandé pendant la conception de la maquette.
+
+Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait déjà, **écran** qu'un écran de la maquette le montre, et **—** que rien n'est dessiné encore.
+
+## Fenêtre et volets
+
+| Fonctionnalité | Source | Lot | Maquette |
+|---|---|---|---|
+| Un seul dossier à l'écran par défaut ; « Deux volets » (bouton ou Ctrl F11) partage la fenêtre | Hold | 1–2 | proto |
+| Deux volets côte à côte, chacun avec ses onglets ; Tab passe de l'un à l'autre | TC, RF | 2 | proto |
+| Volet actif marqué par un liseré corail, onglet actif souligné | Hold | 1 | proto |
+| Échanger les volets (Ctrl U), ouvrir le dossier sous le curseur dans l'autre volet (Ctrl →) | TC | 2 | proto |
+| Onglets : nouveau, fermer, rouvrir le dernier fermé, verrouiller, Alt 1 à 9 | TC, RF | 1 | proto |
+| Onglets glissés hors de la fenêtre pour en faire une nouvelle ; sessions d'onglets enregistrées | RF | 8 | — |
+| Ligne lecteur et chemin au-dessus de chaque liste (`D:\Projets\berth\*.*`), espace libre à droite | TC | 1 | proto |
+| Fil d'Ariane cliquable, Ctrl L pour taper un chemin | RF | 1 | proto |
+| Barre latérale : favoris en arborescence dépliable (groupes et sous-menus), lecteurs avec leur espace libre | Hold, TC | 2 | écran |
+| Barre des touches de fonction en bas (F3 à F8, Alt F4) | TC | 2 | proto |
+| Ligne de commande sous les volets, limitée à leur largeur ; les lettres tapées y vont | TC | 2 | proto |
+| Bouton Paramètres (engrenage) dans la barre de titre, Ctrl , | Hold | 6 | proto |
+| Look de Berth : palette « Établi » de Ledge, Geist, thème clair et sombre, Mica | Hold | 1 | écran |
+
+## Liste des fichiers
+
+| Fonctionnalité | Source | Lot | Maquette |
+|---|---|---|---|
+| Listage hors du fil de la fenêtre : un dossier lent ou énorme ne la fige jamais | RF | 1 | — |
+| Colonnes Nom, Ext. (séparée, comme TC), Taille, Modifié ; tri au clic, inverse au second clic | TC | 1 | proto |
+| Dossiers d'abord, `..` en tête, `<DOSSIER>` et `<HAUT>` dans la colonne Taille | TC | 1 | proto |
+| Taille d'un dossier calculée à la demande (Espace sur un dossier), gardée entre deux lancements | TC, RF | 2 | proto |
+| Vues Détails et Icônes ; plus tard liste, colonnes, Photos | RF | 1, 8 | écran |
+| Icônes et miniatures du shell, en cache disque | RF | 1 | — |
+| Colonne d'état Git, étiquettes de couleur, regroupement | RF | 8 | — |
+| Fichiers cachés affichés ou non (Ctrl H) | RF | 1 | — |
+
+## Navigation
+
+| Fonctionnalité | Source | Lot | Maquette |
+|---|---|---|---|
+| Entrée ouvre, Retour arrière remonte, Alt ← → dans l'historique, Ctrl \ racine du lecteur | TC | 1 | proto |
+| Historique des dossiers (Alt ↓), dossiers favoris (Ctrl D) avec sous-menus | TC | 2 | proto, écran |
+| Saut rapide par nom (Ctrl Alt lettre, ou lettres seules au choix) | TC | 2 | proto |
+| Début, Fin, Page préc., Page suiv. | TC | 1 | proto |
+| Choisir le lecteur d'un volet (Alt F1, Alt F2) | TC | 2 | — |
+| Partages réseau, FTP et SFTP comme des dossiers | RF, TC | 8 | — |
+
+## Sélection
+
+| Fonctionnalité | Source | Lot | Maquette |
+|---|---|---|---|
+| Espace et Inser marquent et descendent ; fichiers marqués en corail | TC | 2 | proto |
+| Maj ↑ ↓, Ctrl A, Ctrl Maj A, inverser (*), même extension (Alt +), Ctrl clic, Maj clic | TC | 2 | proto |
+| Sélectionner ou désélectionner par masque (Num + / Num −), restaurer la sélection précédente (Num /) | TC | 2 | — |
+| Résumé sous la liste : marqués, taille marquée, dossiers et fichiers | TC | 1 | proto |
+
+## Opérations sur les fichiers
+
+| Fonctionnalité | Source | Lot | Maquette |
+|---|---|---|---|
+| F5 copier et F6 déplacer vers l'autre volet, avec un dialogue qui propose sa destination | TC | 3 | proto |
+| Moteur de copie de rustyfiles (17× l'Explorateur sur 10 000 petits fichiers), copies réseau une à la fois | RF | 3 | — |
+| Copies en arrière-plan, en file d'attente : pause, reprise, annulation | RF | 3 | proto |
+| La copie s'ouvre d'abord dans une fenêtre ; Réduire la range dans un indicateur de la barre de titre (pourcentage, temps restant, nombre en attente), qui ne décale jamais les volets | Hold | 3 | proto, écran |
+| Conflits de noms : demander, remplacer, renommer, ignorer, « pour tous » | TC, RF | 3 | — |
+| Maj F5 dupliquer sur place, Maj F6 renommer sur place, F7 nouveau dossier, Maj F4 nouveau fichier texte | TC | 3 | proto |
+| F8 et Suppr vers la corbeille, Maj Suppr définitivement ; Ctrl Z annule | TC, RF | 3 | proto |
+| Annuler et rétablir les renommages, copies, déplacements et suppressions | RF | 3 | proto (suppression) |
+| Ctrl C, X, V entre Hold et les autres programmes ; copier le chemin (Ctrl Maj C) | TC, RF | 3 | proto |
+| Élévation pour une seule opération dans un dossier protégé | RF | 3 | — |
+| Renommage multiple (Ctrl M) | TC, RF | 8 | — |
+| Comparer les deux volets et sélectionner ce qui diffère ; synchroniser | TC, RF | 8 | — |
+| Menu contextuel complet de l'Explorateur, glisser-déposer avec les autres programmes | RF | 8 | — |
+| Utilisation du disque avec treemap, doublons | RF | 8 | — |
+| Convertir (images, son, vidéo, documents, tableaux) | RF | 8 | — |
+
+## Aperçu et visionneuse
+
+| Fonctionnalité | Source | Lot | Maquette |
+|---|---|---|---|
+| Ctrl Q : aperçu rapide à la place de l'autre volet, qui suit le curseur | TC | 4 | proto |
+| F3 : visionneuse plein cadre, ↑ ↓ pour le fichier voisin, Échap pour fermer | TC, RF | 4 | proto, écran |
+| Texte et code, images, PDF ; fiche d'informations pour le reste | RF | 4 | proto |
+| Vidéo et son (moteur `rustdecoder`, lecteur `rf-player`) | RF | 8 | — |
+| F4 ouvre l'éditeur choisi dans Paramètres | TC | 4 | proto |
+
+## Archives
+
+| Fonctionnalité | Source | Lot | Maquette |
+|---|---|---|---|
+| ZIP, 7z, RAR, tar, ISO ouverts comme des dossiers, y compris protégés par mot de passe | RF | 4 | proto (ZIP) |
+| Lecture seule signalée dans la ligne du chemin (« archive zip, lecture seule ») | Hold | 4 | proto |
+| Compresser (Alt F5), extraire (Alt F9), tester (Alt Maj F9), entrer (Ctrl PgSuiv) | TC | 4 | proto |
+| Ajouter, supprimer, renommer dans ZIP, 7z et tar | RF | 8 | — |
+
+## Recherche
+
+| Fonctionnalité | Source | Lot | Maquette |
+|---|---|---|---|
+| Index des noms de tous les lecteurs (MFT, journal USN), résultats pendant la frappe (Ctrl F) | RF | 5 | proto |
+| Entrée sur un résultat ouvre son dossier avec le curseur dessus | Hold | 5 | proto |
+| Recherche avancée : contenu, taille, date, dans les archives (Alt F7) | TC | 5 | — |
+| Résultats envoyés dans un volet pour y travailler (« liste de résultats ») | TC | 5 | — |
+
+## Ligne de commande
+
+| Fonctionnalité | Source | Lot | Maquette |
+|---|---|---|---|
+| Invite avec le dossier du volet actif ; `cd`, `md`, lettre de lecteur | TC | 2 | proto |
+| Un mot qui n'est pas un chemin lance le programme dans le dossier ouvert, sans droits administrateur | RF, TC | 2 | proto (simulé) |
+| Ctrl Entrée colle le nom sous le curseur ; ↑ ↓ rappellent les commandes | TC | 2 | — |
+
+## Paramètres
+
+| Fonctionnalité | Source | Lot | Maquette |
+|---|---|---|---|
+| Raccourcis clavier : 106 actions en 11 catégories, deux combinaisons chacune, saisie au clic, conflits signalés | Hold, TC | 6 | écran |
+| Schémas Hold (Total Commander), Explorateur ; import et export | Hold | 6 | écran |
+| Import des réglages de Total Commander depuis `wincmd.ini` : raccourcis, favoris et leurs sous-menus, onglets, colonnes, couleurs | Hold | 6 | écran |
+| Pages Général, Affichage, Volets et onglets, Copies, Recherche et index, Ligne de commande, Archives, Visionneuse | Hold | 6 | écran |
+
+## Avec Berth
+
+| Fonctionnalité | Source | Lot | Maquette |
+|---|---|---|---|
+| Hold dans le réglage « Gestionnaire de fichiers » de Berth : la case Fichiers du dock et « Afficher dans le dossier » de la recherche l'ouvrent | Hold | 7 | — |
+| Les fenêtres de Hold sous la case Fichiers du dock (point, aperçus, attention) | Hold | 7 | — |
+| Thème, accent et surfaces translucides suivant ceux de Berth | Hold | 7 | — |
+| Installateur NSIS par utilisateur et mises à jour signées, comme Berth | Hold | 7 | — |
+| Gestionnaire de fichiers par défaut de Windows (dossiers, Win+E), en option | RF | 8 | — |
+| Dans les boîtes Ouvrir et Enregistrer des autres programmes, en option | RF | 8 | — |

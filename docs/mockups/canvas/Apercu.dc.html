@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Berth Fichiers, aperçu et copies</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:default}
+button:focus-visible{outline:2px solid #f27a63;outline-offset:1px}
+</style>
+</helmet>
+<div style="position: relative; width: 1440px; height: 900px; overflow: hidden; background: #221f1b; color: #f3eee6; font-family: 'Geist', system-ui, sans-serif; font-size: 13px; line-height: 20px">
+
+<!-- The window behind, simplified -->
+<div aria-hidden="true" style="position: absolute; inset: 0; display: flex; flex-direction: column">
+<div style="height: 40px; background: #1e1b17; border-bottom: 1px solid #f3eee617"></div>
+<div style="height: 48px; border-bottom: 1px solid #f3eee617"></div>
+<div style="flex: 1; display: flex">
+<div style="width: 220px; background: #1e1b17"></div>
+<div style="flex: 1; display: flex; gap: 6px; padding: 6px; background: #12100c">
+<div style="flex: 1; border-radius: 10px; background: #221f1b"></div>
+<div style="flex: 1; border-radius: 10px; background: #221f1b; box-shadow: 0 0 0 1px #f27a63"></div>
+</div>
+</div>
+<div style="height: 128px; background: #1e1b17"></div>
+</div>
+<div aria-hidden="true" style="position: absolute; inset: 0; background: rgba(10,8,6,.62)"></div>
+
+<!-- Quick look -->
+<section aria-label="Aperçu de panorama.png" style="position: absolute; left: 150px; top: 70px; width: 1000px; height: 640px; display: flex; flex-direction: column; border-radius: 16px; background: #2c2924; box-shadow: 0 0 0 1px #f3eee62b, 0 20px 40px -12px rgba(0,0,0,.7); overflow: hidden">
+<div style="display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 8px 0 16px; border-bottom: 1px solid #f3eee617">
+<span style="font-weight: 600">panorama.png</span>
+<span style="color: #a09a93">dans sauvegarde-2026-12.zip › photos</span>
+<div style="flex: 1"></div>
+<span style="color: #a09a93; font-variant-numeric: tabular-nums">9 / 9</span>
+<button aria-label="Fichier précédent" style="width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; background: #35312d"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 18l-6-6 6-6"/></svg></button>
+<button aria-label="Fichier suivant" style="width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; background: #35312d"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg></button>
+<button style="height: 32px; padding: 0 12px; border-radius: 8px; background: #f27a63; color: #250e0a; font-weight: 600">Extraire et ouvrir</button>
+<button aria-label="Fermer l'aperçu" style="width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; color: #a09a93"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor" stroke-width="1.4"/></svg></button>
+</div>
+<div style="flex: 1; display: flex; min-height: 0">
+<div style="flex: 1; display: grid; place-items: center; padding: 20px; background: #191612">
+<svg role="img" aria-label="Panorama d'une côte au coucher du soleil" width="680" height="380" viewBox="0 0 680 380">
+<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3b3a6e"/><stop offset=".55" stop-color="#e58a62"/><stop offset="1" stop-color="#f4c58a"/></linearGradient>
+<linearGradient id="sea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a6b8c"/><stop offset="1" stop-color="#28324a"/></linearGradient></defs>
+<rect width="680" height="380" fill="url(#sky)"/>
+<circle cx="470" cy="232" r="38" fill="#ffe2b0"/>
+<path d="M0 230 L90 170 L160 205 L250 140 L330 200 L400 175 L470 232 L0 240z" fill="#4a3a4f"/>
+<rect y="236" width="680" height="144" fill="url(#sea)"/>
+<path d="M440 250h60M430 268h80M450 290h40" stroke="#ffe2b0" stroke-opacity=".6" stroke-width="3" stroke-linecap="round"/>
+<path d="M0 320 Q120 290 240 330 L240 380 L0 380z" fill="#1e1b2a"/>
+</svg>
+</div>
+<aside aria-label="Informations" style="width: 240px; box-sizing: border-box; padding: 16px; border-left: 1px solid #f3eee617; display: flex; flex-direction: column; gap: 12px">
+<div style="font-size: 11px; font-weight: 600; color: #a09a93; letter-spacing: .04em">INFORMATIONS</div>
+<dl style="margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; font-size: 12px">
+<dt style="color: #a09a93">Type</dt><dd style="margin: 0">Image PNG</dd>
+<dt style="color: #a09a93">Taille</dt><dd style="margin: 0">22,6 Mo</dd>
+<dt style="color: #a09a93">Dimensions</dt><dd style="margin: 0">8 192 × 4 572</dd>
+<dt style="color: #a09a93">Modifié</dt><dd style="margin: 0">04/12/2026 12:05</dd>
+<dt style="color: #a09a93">Archive</dt><dd style="margin: 0">lue sans extraire</dd>
+</dl>
+<div style="height: 1px; background: #f3eee617"></div>
+<div style="font-size: 12px; line-height: 18px; color: #a09a93">Ctrl Q ou Échap ferme l'aperçu. Les flèches passent au fichier voisin sans quitter le volet.</div>
+</aside>
+</div>
+</section>
+
+<!-- Copy queue -->
+<section aria-label="Copies en cours" style="position: absolute; right: 24px; bottom: 140px; width: 400px; box-sizing: border-box; padding: 14px; border-radius: 16px; background: #2c2924; box-shadow: 0 0 0 1px #f3eee62b, 0 20px 40px -12px rgba(0,0,0,.7); display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; align-items: center"><span style="font-weight: 600; flex: 1">Copies en arrière-plan</span><span style="color: #a09a93; font-size: 12px">la fenêtre reste libre</span></div>
+<sc-for list="{{jobs}}" as="j" hint-placeholder-count="3">
+<div style="display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: 10px; background: #35312d">
+<div style="display: flex; gap: 8px"><span style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500">{{j.title}}</span><span style="color: #a09a93; font-size: 12px; white-space: nowrap">{{j.state}}</span></div>
+<span style="display: block; height: 6px; border-radius: 3px; background: #191612"><span style="display: block; height: 6px; border-radius: 3px; background: {{j.color}}; width: {{j.pct}}"></span></span>
+<span style="color: #a09a93; font-size: 12px; font-family: 'Geist Mono', monospace">{{j.detail}}</span>
+</div>
+</sc-for>
+<div style="display: flex; gap: 8px"><button style="height: 30px; padding: 0 12px; border-radius: 8px; background: #35312d">Tout mettre en pause</button><button style="height: 30px; padding: 0 12px; border-radius: 8px; color: #a09a93">Si un fichier existe : demander</button></div>
+</section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return { jobs: [
+      { title: '1 248 fichiers → E:\\Sauvegarde', state: '62 %', pct: '62%', color: '#f27a63', detail: '184 Mo/s · encore 0:41' },
+      { title: 'Extraire photos.zip → D:\\Images', state: 'en attente', pct: '0%', color: '#a09a93', detail: 'après la copie en cours' },
+      { title: '3 dossiers → \\\\NAS\\partage', state: 'en attente', pct: '0%', color: '#a09a93', detail: 'réseau, une copie à la fois' }
+    ] };
+  }
+}
+</script>
+</body>
+</html>
