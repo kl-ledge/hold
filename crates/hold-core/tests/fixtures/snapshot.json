@@ -52,6 +52,7 @@
         "empty": false,
         "marked": 0,
         "summary": "1 dossier · 2 fichiers, 24,3 Ko",
+        "filter": null,
         "favorite": true,
         "alert": {
           "before": "Accès refusé : ",
@@ -378,6 +379,11 @@
     {
       "keys": "Alt+ArrowDown",
       "action": "history",
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+S",
+      "action": "quickFilter",
       "context": "list"
     },
     {
