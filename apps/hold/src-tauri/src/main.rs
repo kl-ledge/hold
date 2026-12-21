@@ -1,7 +1,7 @@
 //! Hold application entry point.
 //!
 //! The window is created by code, not by configuration (`"windows": []`), so that
-//! Hold decides its frame and backdrop before it shows. A debug build runs under its
+//! Hold decides its frame and background before it shows. A debug build runs under its
 //! own identifier ([`startup::identifier`]), beside an installed Hold.
 
 #![warn(missing_docs)]
