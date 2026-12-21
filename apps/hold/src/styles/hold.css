@@ -103,10 +103,7 @@ input:focus-visible {
 
 .hold-titlebar-icon {
   flex: none;
-  fill: none;
-  stroke: var(--at-coral);
-  stroke-width: 2;
-  stroke-linejoin: round;
+  color: var(--at-coral);
 }
 
 .hold-titlebar-name {
