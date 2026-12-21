@@ -307,7 +307,8 @@ test("while the quick jump shows, letters, Retour arrière, ↓ ↑, Échap and 
     [{ key: "Backspace", code: "Backspace" }, ["jump", "erase"]],
     [{ key: "ArrowDown", code: "ArrowDown" }, ["jump", "next"]],
     [{ key: "ArrowUp", code: "ArrowUp" }, ["jump", "previous"]],
-    [{ key: "Escape", code: "Escape" }, ["jump", "close"]],
+    [{ key: "Escape", code: "Escape" }, ["jump", "escape"]],
+    [{ key: "s", code: "KeyS", ctrlKey: true }, ["jump", "mode"]],
     [{ key: "Enter", code: "Enter" }, ["jump", "open"]],
   ] as const) {
     line.quickJump.mockClear();
@@ -337,6 +338,16 @@ test("any other key closes the quick jump and acts as it would", () => {
     expect(line.jump, init.key).toHaveBeenCalledWith("close");
     expect(ran, init.key).toEqual([action]);
   }
+});
+
+test("Ctrl S is the quick filter: from the list it runs, in the badge it changes the mode", () => {
+  expect(matchKey(keymap, press("s", "KeyS", { ctrl: true }))).toBe("quickFilter");
+  const line = lineKeys();
+  expect(keydownWith(line, { key: "s", code: "KeyS", ctrlKey: true }).ran).toEqual(["quickFilter"]);
+  const jumping = { ...lineKeys(), jumping: true };
+  expect(keydownWith(jumping, { key: "s", code: "KeyS", ctrlKey: true }).ran).toEqual([]);
+  expect(jumping.jump).toHaveBeenCalledWith("mode");
+  expect(jumping.jump).not.toHaveBeenCalledWith("close");
 });
 
 test("with letters: quickJump, a letter goes to the quick jump instead", () => {
