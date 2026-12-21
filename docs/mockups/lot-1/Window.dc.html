@@ -31,33 +31,6 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--coral);outline-
 <button aria-label="Fermer" style="width: 46px; height: 40px; display: grid; place-items: center; color: var(--ink2)"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor"/></svg></button>
 </div>
 
-<div style="display: flex; align-items: center; gap: 8px; flex: none; padding: 8px 12px; background: var(--pane); border-bottom: 1px solid var(--line)">
-<button aria-label="Précédent (Alt ←)" title="Précédent (Alt ←)" style="width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; background: var(--card)"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 18l-6-6 6-6"/></svg></button>
-<button aria-label="Suivant (Alt →)" title="Suivant (Alt →)" disabled style="width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; color: var(--ink2); opacity: .45"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg></button>
-<button aria-label="Dossier parent (Retour arrière)" title="Dossier parent (Retour arrière)" style="width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; color: var(--ink2)"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
-<sc-if value="{{editing}}" hint-placeholder-val="{{false}}">
-<label style="flex: 1; min-width: 0; display: flex; align-items: center; height: 32px; padding: 0 10px; border-radius: 8px; background: var(--well); box-shadow: 0 0 0 1px var(--coral); font-family: 'Geist Mono', monospace; font-size: 12px">
-<span style="position: absolute; width: 1px; height: 1px; overflow: hidden">Chemin</span>
-<span style="padding: 0 2px; border-radius: 3px; background: color-mix(in oklab, var(--coral) 35%, transparent)">{{pathBare}}</span><span style="width: 1px; height: 16px; background: var(--ink)"></span>
-<span style="flex: 1"></span>
-<span style="font-family: 'Geist', sans-serif; font-size: 11px; color: var(--ink2)">Entrée pour y aller · Échap pour annuler</span>
-<button onClick="{{stopEdit}}" style="margin-left: 8px; font-family: 'Geist', sans-serif; font-size: 11px; padding: 0 6px; border-radius: 4px; background: var(--raise)">Échap</button>
-</label>
-</sc-if>
-<sc-if value="{{notEditing}}" hint-placeholder-val="{{true}}">
-<button onClick="{{startEdit}}" title="Ctrl L pour taper un chemin" style="flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; height: 32px; padding: 0 10px; border-radius: 8px; background: var(--well); border: 1px solid var(--line2); text-align: left">
-<sc-for list="{{crumbs}}" as="c" hint-placeholder-count="3">
-<sc-if value="{{c.sep}}" hint-placeholder-val="{{true}}"><span style="color: var(--ink2)">›</span></sc-if>
-<span style="color: {{c.color}}; font-weight: {{c.weight}}">{{c.name}}</span>
-</sc-for>
-</button>
-</sc-if>
-<div role="group" aria-label="Affichage" style="display: flex; flex: none; padding: 2px; border-radius: 9px; background: var(--well); border: 1px solid var(--line2)">
-<button onClick="{{viewDetails}}" aria-pressed="{{detailsPressed}}" title="Ctrl F2" style="height: 26px; padding: 0 10px; border-radius: 7px; background: {{detailsBg}}; color: {{detailsColor}}">Détails</button>
-<button onClick="{{viewIcons}}" aria-pressed="{{iconsPressed}}" title="Ctrl F1" style="height: 26px; padding: 0 10px; border-radius: 7px; background: {{iconsBg}}; color: {{iconsColor}}">Icônes</button>
-</div>
-</div>
-
 <div style="flex: 1; min-height: 0; display: flex">
 <nav aria-label="Lecteurs" style="flex: none; width: 210px; box-sizing: border-box; padding: 12px 8px; background: {{chromeBg}}; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px">
 <div style="padding: 4px 10px; font-size: 11px; font-weight: 600; color: var(--ink2); letter-spacing: .04em">LECTEURS</div>
@@ -69,10 +42,11 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--coral);outline-
 </sc-for>
 </nav>
 
-<div style="flex: 1; min-width: 0; display: flex; padding: 6px; background: var(--bench)">
-<section aria-label="Volet" style="position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; border-radius: 10px; overflow: hidden; background: var(--pane); box-shadow: 0 0 0 1px var(--coral)">
+<div style="flex: 1; min-width: 0; display: flex; gap: 6px; padding: 6px; background: var(--bench)">
+<sc-for list="{{panes}}" as="p" hint-placeholder-count="1">
+<section aria-label="{{p.label}}" style="position: relative; flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; border-radius: 10px; overflow: hidden; background: var(--pane); box-shadow: {{p.paneRing}}">
 <div style="display: flex; align-items: flex-end; gap: 2px; padding: 6px 8px 0; background: var(--side)">
-<sc-for list="{{tabs}}" as="t" hint-placeholder-count="3">
+<sc-for list="{{p.tabs}}" as="t" hint-placeholder-count="3">
 <button onClick="{{t.pick}}" style="display: flex; align-items: center; gap: 6px; max-width: 180px; height: 30px; padding: 0 12px; border-radius: 8px 8px 0 0; white-space: nowrap; background: {{t.bg}}; color: {{t.color}}; box-shadow: {{t.line}}">
 <sc-if value="{{t.locked}}" hint-placeholder-val="{{false}}"><svg role="img" aria-label="Verrouillé" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></sc-if>
 <span style="overflow: hidden; text-overflow: ellipsis">{{t.name}}</span>
@@ -80,29 +54,54 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--coral);outline-
 </sc-for>
 <button aria-label="Nouvel onglet (Ctrl T)" title="Nouvel onglet (Ctrl T)" style="width: 28px; height: 28px; display: grid; place-items: center; color: var(--ink2)">+</button>
 </div>
-<sc-if value="{{showMenu}}" hint-placeholder-val="{{false}}">
+<sc-if value="{{p.showMenu}}" hint-placeholder-val="{{false}}">
 <div role="menu" aria-label="Onglet berth" style="position: absolute; left: 12px; top: 38px; z-index: 3; width: 220px; padding: 4px; border-radius: 10px; background: var(--card); box-shadow: 0 0 0 1px var(--line2), 0 16px 32px -12px rgba(0,0,0,.55); display: flex; flex-direction: column">
 <button role="menuitem" style="display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; border-radius: 6px; background: var(--raise); text-align: left"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.5-2"/></svg>Déverrouiller l'onglet</button>
 <button role="menuitem" aria-disabled="true" title="Un onglet verrouillé ne se ferme pas" style="display: flex; align-items: center; justify-content: space-between; height: 30px; padding: 0 10px 0 32px; border-radius: 6px; color: var(--ink2); text-align: left">Fermer l'onglet<span style="font-size: 11px">Ctrl W</span></button>
 </div>
 </sc-if>
-<div style="display: flex; align-items: center; gap: 8px; height: 34px; flex: none; padding: 0 10px; border-bottom: 1px solid var(--line); font-family: 'Geist Mono', monospace; font-size: 12px">
-<span style="padding: 0 6px; border-radius: 4px; background: var(--raise); font-weight: 500">{{drive}}</span>
-<span style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{pathStar}}</span>
-<span style="color: var(--ink2)">{{freeLine}}</span>
+<div style="display: flex; align-items: center; gap: 8px; height: 38px; flex: none; padding: 0 6px 0 6px; border-bottom: 1px solid var(--line); font-family: 'Geist Mono', monospace; font-size: 12px">
+<div role="group" aria-label="Navigation" style="display: flex; flex: none; gap: 2px">
+<button aria-label="Précédent (Alt ←)" title="Précédent (Alt ←)" style="width: 26px; height: 26px; display: grid; place-items: center; border-radius: 6px; background: var(--card)"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 18l-6-6 6-6"/></svg></button>
+<button aria-label="Suivant (Alt →)" title="Suivant (Alt →)" disabled style="width: 26px; height: 26px; display: grid; place-items: center; border-radius: 6px; color: var(--ink2); opacity: .45"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg></button>
+<button aria-label="Dossier parent (Retour arrière)" title="Dossier parent (Retour arrière)" style="width: 26px; height: 26px; display: grid; place-items: center; border-radius: 6px; color: var(--ink2)"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
 </div>
-<sc-if value="{{alert}}" hint-placeholder-val="{{false}}">
+<span style="padding: 0 6px; border-radius: 4px; background: var(--raise); font-weight: 500">{{p.drive}}</span>
+<sc-if value="{{p.editing}}" hint-placeholder-val="{{false}}">
+<label style="flex: 1; min-width: 0; display: flex; align-items: center; height: 26px; padding: 0 8px; border-radius: 6px; background: var(--well); box-shadow: 0 0 0 1px var(--coral)">
+<span style="position: absolute; width: 1px; height: 1px; overflow: hidden">Chemin</span>
+<span style="padding: 0 2px; border-radius: 3px; background: color-mix(in oklab, var(--coral) 35%, transparent)">{{p.pathBare}}</span><span style="width: 1px; height: 16px; background: var(--ink)"></span>
+<span style="flex: 1"></span>
+<span style="font-family: 'Geist', sans-serif; font-size: 11px; color: var(--ink2)">Entrée pour y aller · Échap pour annuler</span>
+<button onClick="{{p.stopEdit}}" style="margin-left: 8px; font-family: 'Geist', sans-serif; font-size: 11px; padding: 0 6px; border-radius: 4px; background: var(--raise)">Échap</button>
+</label>
+</sc-if>
+<sc-if value="{{p.notEditing}}" hint-placeholder-val="{{true}}">
+<span style="flex: 1; min-width: 0; display: flex; align-items: center; overflow: hidden; white-space: nowrap">
+<sc-for list="{{p.crumbs}}" as="c" hint-placeholder-count="3">
+<button onClick="{{p.startEdit}}" title="Aller à {{c.full}} · Ctrl L pour taper un chemin" style="padding: 0 1px; border-radius: 3px; color: {{c.color}}; font-weight: {{c.weight}}">{{c.name}}</button><span style="color: var(--ink2)">\</span>
+</sc-for>
+<span style="color: var(--ink2)">*.*</span>
+</span>
+</sc-if>
+<span style="flex: none; color: var(--ink2)">{{p.freeLine}}</span>
+<div role="group" aria-label="Affichage" style="display: flex; flex: none; font-family: 'Geist', sans-serif; padding: 1px; border-radius: 7px; background: var(--well); border: 1px solid var(--line2)">
+<button onClick="{{p.viewDetails}}" aria-pressed="{{p.detailsPressed}}" aria-label="Vue détails (Ctrl F2)" title="Détails (Ctrl F2)" style="width: 26px; height: 22px; display: grid; place-items: center; border-radius: 6px; background: {{p.detailsBg}}; color: {{p.detailsColor}}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 6h12M9 12h12M9 18h12"/><path d="M4 6h.01M4 12h.01M4 18h.01" stroke-width="3"/></svg></button>
+<button onClick="{{p.viewIcons}}" aria-pressed="{{p.iconsPressed}}" aria-label="Vue icônes (Ctrl F1)" title="Icônes (Ctrl F1)" style="width: 26px; height: 22px; display: grid; place-items: center; border-radius: 6px; background: {{p.iconsBg}}; color: {{p.iconsColor}}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></button>
+</div>
+</div>
+<sc-if value="{{p.alert}}" hint-placeholder-val="{{false}}">
 <div role="alert" style="display: flex; align-items: center; gap: 10px; margin: 8px 8px 0; padding: 8px 12px; border-radius: 8px; background: color-mix(in oklab, var(--coral) 12%, var(--pane)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--coral) 45%, transparent)">
 <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--coral)" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/></svg>
 <span>Accès refusé : <span style="font-family: 'Geist Mono', monospace; font-size: 12px">D:\System Volume Information</span></span>
 </div>
 </sc-if>
-<sc-if value="{{details}}" hint-placeholder-val="{{true}}">
+<sc-if value="{{p.details}}" hint-placeholder-val="{{true}}">
 <div style="display: grid; grid-template-columns: minmax(0, 1fr) 64px 84px 128px; gap: 8px; padding: 6px 12px; font-size: 12px; color: var(--ink2); border-bottom: 1px solid var(--line)">
 <button style="text-align: left; color: var(--ink)">Nom ↑</button><button style="text-align: left">Ext.</button><button style="text-align: right">Taille</button><button style="text-align: left">Modifié</button>
 </div>
 <div role="listbox" aria-label="Fichiers" style="position: relative; flex: 1; min-height: 0; padding: 4px; overflow: hidden">
-<sc-for list="{{rows}}" as="r" hint-placeholder-count="14">
+<sc-for list="{{p.rows}}" as="r" hint-placeholder-count="14">
 <div role="option" aria-selected="{{r.sel}}" class="row" onClick="{{r.pick}}" onDoubleClick="{{r.open}}" style="display: grid; grid-template-columns: minmax(0, 1fr) 64px 84px 128px; gap: 8px; align-items: center; height: 28px; padding: 0 8px; border-radius: 6px; background: {{r.bg}}; box-shadow: {{r.ring}}; color: {{r.color}}">
 <span style="display: flex; align-items: center; gap: 8px; min-width: 0">
 <sc-if value="{{r.dir}}" hint-placeholder-val="{{true}}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="var(--folder)" fill-opacity="{{r.iconOpacity}}"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></sc-if>
@@ -114,17 +113,17 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--coral);outline-
 <span style="color: var(--ink2); font-variant-numeric: tabular-nums">{{r.date}}</span>
 </div>
 </sc-for>
-<sc-if value="{{empty}}" hint-placeholder-val="{{false}}">
+<sc-if value="{{p.empty}}" hint-placeholder-val="{{false}}">
 <div style="padding: 120px 0; text-align: center; color: var(--ink2)">Ce dossier est vide.</div>
 </sc-if>
-<sc-if value="{{reading}}" hint-placeholder-val="{{false}}">
+<sc-if value="{{p.reading}}" hint-placeholder-val="{{false}}">
 <div aria-hidden="true" style="position: absolute; right: 3px; top: 6px; width: 6px; height: 22px; border-radius: 3px; background: var(--line2)"></div>
 </sc-if>
 </div>
 </sc-if>
-<sc-if value="{{icons}}" hint-placeholder-val="{{false}}">
+<sc-if value="{{p.icons}}" hint-placeholder-val="{{false}}">
 <div role="listbox" aria-label="Fichiers" style="flex: 1; min-height: 0; overflow: hidden; padding: 12px; display: grid; grid-template-columns: repeat(auto-fill, 112px); grid-auto-rows: 132px; gap: 8px">
-<sc-for list="{{tiles}}" as="r" hint-placeholder-count="10">
+<sc-for list="{{p.tiles}}" as="r" hint-placeholder-count="10">
 <div role="option" aria-selected="{{r.sel}}" class="row" onClick="{{r.pick}}" style="display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 6px; border-radius: 8px; background: {{r.bg}}; box-shadow: {{r.ring}}; color: {{r.color}}">
 <div style="width: 96px; height: 80px; display: grid; place-items: center">
 <sc-if value="{{r.dir}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="72" height="72" viewBox="0 0 24 24" fill="var(--folder)" fill-opacity=".9"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></sc-if>
@@ -137,85 +136,100 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--coral);outline-
 </sc-for>
 </div>
 </sc-if>
-<div style="flex: none; padding: 6px 12px; border-top: 1px solid var(--line); font-size: 12px; color: var(--ink2); font-variant-numeric: tabular-nums">{{summary}}</div>
+<div style="flex: none; padding: 6px 12px; border-top: 1px solid var(--line); font-size: 12px; color: var(--ink2); font-variant-numeric: tabular-nums">{{p.summary}}</div>
 </section>
+</sc-for>
 </div>
 </div>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["sombre","clair"],"default":"sombre"},"state":{"editor":"enum","options":["normal","lecture","vide","alerte","ctrll","verrou","icones"],"default":"normal"},"hidden":{"editor":"boolean","default":false},"mica":{"editor":"boolean","default":false},"$preview":{"width":1280,"height":800}}'>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["sombre","clair"],"default":"sombre"},"state":{"editor":"enum","options":["normal","lecture","vide","alerte","ctrll","verrou","icones"],"default":"normal"},"hidden":{"editor":"boolean","default":false},"mica":{"editor":"boolean","default":false},"split":{"editor":"boolean","default":false},"$preview":{"width":1280,"height":800}}'>
 class Component extends DCLogic {
-  constructor(props) { super(props); this.state = { cur: null, tab: 0, view: null, edit: null }; }
+  constructor(props) { super(props); this.state = { active: 0, cur: [null, null], tab: [0, 0], view: [null, null], edit: [null, null] }; }
+  at(key, i, v) { const a = this.state[key].slice(); a[i] = v; return a; }
+  pane(i, st, hidden, isActive, split) {
+    const view = this.state.view[i] ?? (i === 0 && st === 'icones' ? 'icones' : 'details');
+    const editing = this.state.edit[i] ?? (i === 0 && st === 'ctrll');
+    const D = (name, date, h) => ({ name, ext: '', size: '<DOSSIER>', date, dir: true, hidden: !!h });
+    const F = (name, ext, size, date, h) => ({ name, ext, size, date, dir: false, hidden: !!h });
+    const up = { name: '..', ext: '', size: '<HAUT>', date: '', dir: true };
+    let path, drive, free, summary, rows, cur0, tabs;
+    if (i === 1) {
+      path = 'E:\\Sauvegarde\\2026-12'; drive = 'E:'; free = '1,1 To libres sur 2,0 To'; tabs = ['2026-12', 'Sauvegarde']; cur0 = 2;
+      rows = [up, D('berth', '20/12/2026 18:00'), D('ledge', '20/12/2026 18:02'), D('photos', '20/12/2026 18:05'),
+        F('base-clients', 'sql', '48,2 Mo', '20/12/2026 18:10'), F('journal', 'log', '1,4 Mo', '21/12/2026 07:30'), F('sauvegarde', 'ini', '2,1 Ko', '01/12/2026 09:00')];
+      summary = '3 dossiers · 3 fichiers, 49,6 Mo';
+    } else {
+      path = 'D:\\Projets\\berth'; drive = 'D:'; free = '612,0 Go libres sur 1,8 To'; tabs = ['berth', 'Téléchargements', 'Documents']; cur0 = 5;
+      if (st === 'lecture') {
+        path = 'D:\\Bench\\100k'; rows = [up];
+        for (let n = 1; n <= 17; n++) rows.push(F('fichier-' + String(n).padStart(5, '0'), 'dat', '0 o', '21/12/2026 10:12'));
+        summary = 'Lecture… 41 200 éléments'; cur0 = 0; tabs = ['100k', 'Téléchargements', 'Documents'];
+      } else if (st === 'vide') {
+        path = 'D:\\Projets\\vide'; rows = [up]; summary = '0 dossier · 0 fichier'; cur0 = 0; tabs = ['vide', 'Téléchargements', 'Documents'];
+      } else if (st === 'alerte') {
+        path = 'D:\\'; tabs = ['D:', 'Téléchargements', 'Documents'];
+        rows = [D('Bench', '21/12/2026 10:12'), D('Jeux', '02/11/2026 19:40'), D('Musique', '14/09/2026 08:05'), D('Projets', '20/12/2026 15:33'), D('System Volume Information', '01/12/2026 07:58', true), D('Vidéos', '30/11/2026 21:17')];
+        rows = rows.filter((r) => !r.hidden || hidden); summary = '5 dossiers · 0 fichier'; cur0 = 3;
+      } else {
+        rows = [up, D('.git', '21/12/2026 09:11', true), D('.github', '20/12/2026 15:33'), D('apps', '20/12/2026 15:33'), D('crates', '20/12/2026 15:33'), D('docs', '19/12/2026 22:10'), D('packages', '18/12/2026 09:41'), D('tools', '17/12/2026 18:02'),
+          F('.env.local', '', '312 o', '20/12/2026 11:04', true), F('AGENTS', 'md', '24,0 Ko', '20/12/2026 15:33'), F('Cargo', 'lock', '123,0 Ko', '20/12/2026 15:33'), F('Cargo', 'toml', '260 o', '14/12/2026 11:20'),
+          F('CHANGELOG', 'md', '10,9 Ko', '20/12/2026 15:33'), F('package', 'json', '818 o', '20/12/2026 15:33'), F('pnpm-lock', 'yaml', '148,3 Ko', '20/12/2026 15:33'), F('README', 'md', '9,9 Ko', '18/12/2026 20:47')];
+        rows = rows.filter((r) => !r.hidden || hidden);
+        summary = hidden ? '7 dossiers · 8 fichiers, 317,5 Ko' : '6 dossiers · 7 fichiers, 317,2 Ko'; cur0 = hidden ? 6 : 5;
+      }
+    }
+    if (view === 'icones') { path = 'C:\\Utilisateurs\\moi\\Images\\2026-12 Noël'; drive = 'C:'; free = '188,0 Go libres sur 1,0 To'; tabs = ['2026-12 Noël', 'Téléchargements', 'Documents']; summary = '3 dossiers · 7 fichiers, 236,2 Mo'; }
+    const cur = this.state.cur[i] ?? cur0;
+    const wash = isActive ? 'color-mix(in oklab, var(--coral) 16%, transparent)' : 'var(--card)';
+    const ring = isActive ? 'inset 0 0 0 1px color-mix(in oklab, var(--coral) 60%, transparent)' : 'none';
+    const pick = (n) => () => this.setState({ cur: this.at('cur', i, n), active: i });
+    const segs = path.replace(/\\$/, '').split('\\');
+    const tabIdx = this.state.tab[i];
+    const tiles = [{ label: '..', dir: true }, { label: 'Marché de Noël', dir: true }, { label: 'Réveillon', dir: true },
+      { label: 'IMG_4102.jpg', thumb: true, tint: '#7d6a58', tw: '96px', th: '64px' }, { label: 'IMG_4103.jpg', thumb: true, tint: '#58697d', tw: '96px', th: '64px' },
+      { label: 'IMG_4107.heic', thumb: true, tint: '#5f7a63', tw: '54px', th: '80px' }, { label: 'VID_0098.mp4', thumb: true, video: true, tint: '#6a5a78', tw: '96px', th: '54px' },
+      { label: 'panorama.png', thumb: true, tint: '#7a6250', tw: '96px', th: '32px' }, { label: 'carte-voeux.pdf', doc: true }, { label: 'liste-cadeaux.txt', doc: true }]
+      .map((t, n) => ({ ...t, sel: cur === n ? 'true' : 'false', bg: cur === n ? wash : 'transparent', ring: cur === n ? ring : 'none', color: 'var(--ink)', pick: pick(n) }));
+    return {
+      label: i === 0 ? 'Volet gauche' : 'Volet droit', path,
+      paneRing: isActive ? '0 0 0 1px var(--coral)' : '0 0 0 1px var(--line)',
+      pathBare: path, drive, freeLine: split ? free.split(' sur ')[0] : free,
+      editing, notEditing: !editing,
+      startEdit: () => this.setState({ edit: this.at('edit', i, true), active: i }), stopEdit: () => this.setState({ edit: this.at('edit', i, false) }),
+      crumbs: segs.map((name, n) => ({ name, full: segs.slice(0, n + 1).join('\\') + (n === 0 ? '\\' : ''), color: n === segs.length - 1 ? 'var(--ink)' : 'var(--ink2)', weight: n === segs.length - 1 ? '500' : '400' })),
+      details: view === 'details', icons: view === 'icones',
+      viewDetails: () => this.setState({ view: this.at('view', i, 'details'), cur: this.at('cur', i, null), active: i }),
+      viewIcons: () => this.setState({ view: this.at('view', i, 'icones'), cur: this.at('cur', i, null), active: i }),
+      detailsPressed: view === 'details' ? 'true' : 'false', iconsPressed: view === 'icones' ? 'true' : 'false',
+      detailsBg: view === 'details' ? 'var(--raise)' : 'transparent', detailsColor: view === 'details' ? 'var(--ink)' : 'var(--ink2)',
+      iconsBg: view === 'icones' ? 'var(--raise)' : 'transparent', iconsColor: view === 'icones' ? 'var(--ink)' : 'var(--ink2)',
+      tabs: tabs.map((name, n) => ({ name, locked: i === 0 && st === 'verrou' && n === 0, pick: () => this.setState({ tab: this.at('tab', i, n), active: i }),
+        bg: n === tabIdx ? 'var(--pane)' : 'transparent', color: n === tabIdx ? 'var(--ink)' : 'var(--ink2)',
+        line: n === tabIdx ? (isActive ? 'inset 0 2px 0 var(--coral)' : 'inset 0 2px 0 var(--line2)') : 'none' })),
+      showMenu: i === 0 && st === 'verrou', alert: i === 0 && st === 'alerte',
+      empty: i === 0 && st === 'vide', reading: i === 0 && st === 'lecture',
+      rows: rows.map((r, n) => ({ ...r, file: !r.dir, sel: cur === n ? 'true' : 'false', bg: cur === n ? wash : 'transparent', ring: cur === n ? ring : 'none',
+        color: r.hidden ? 'var(--ink2)' : 'var(--ink)', iconOpacity: r.hidden ? '.45' : '.85', pick: pick(n), open: pick(0) })),
+      tiles, summary
+    };
+  }
   renderVals() {
     const st = this.props.state ?? 'normal';
     const dark = (this.props.theme ?? 'sombre') === 'sombre';
     const hidden = !!this.props.hidden;
     const mica = !!this.props.mica;
-    const view = this.state.view ?? (st === 'icones' ? 'icones' : 'details');
-    const editing = this.state.edit ?? (st === 'ctrll');
-    const D = (name, date, h) => ({ name, ext: '', size: '<DOSSIER>', date, dir: true, hidden: !!h });
-    const F = (name, ext, size, date, h) => ({ name, ext, size, date, dir: false, hidden: !!h });
-    const up = { name: '..', ext: '', size: '<HAUT>', date: '', dir: true };
-    let path = 'D:\\Projets\\berth', drive = 'D:', free = '612 Go libres sur 1,8 To', summary, rows, cur0 = 5;
-    let tabs = ['berth', 'Téléchargements', 'Documents'];
-    if (st === 'lecture') {
-      path = 'D:\\Bench\\100k';
-      rows = [up];
-      for (let i = 1; i <= 17; i++) rows.push(F('fichier-' + String(i).padStart(5, '0'), 'dat', '0 o', '21/12/2026 10:12'));
-      summary = 'Lecture… 41 200 éléments'; cur0 = 0; tabs = ['100k', 'Téléchargements', 'Documents'];
-    } else if (st === 'vide') {
-      path = 'D:\\Projets\\vide'; rows = [up]; summary = '0 dossier · 0 fichier'; cur0 = 0; tabs = ['vide', 'Téléchargements', 'Documents'];
-    } else if (st === 'alerte') {
-      path = 'D:\\'; tabs = ['D:', 'Téléchargements', 'Documents'];
-      rows = [D('Bench', '21/12/2026 10:12'), D('Jeux', '02/11/2026 19:40'), D('Musique', '14/09/2026 08:05'), D('Projets', '20/12/2026 15:33'), D('System Volume Information', '01/12/2026 07:58', true), D('Vidéos', '30/11/2026 21:17')];
-      rows = rows.filter((r) => !r.hidden || hidden);
-      summary = '5 dossiers · 0 fichier'; cur0 = 3;
-    } else {
-      rows = [up, D('.git', '21/12/2026 09:11', true), D('.github', '20/12/2026 15:33'), D('apps', '20/12/2026 15:33'), D('crates', '20/12/2026 15:33'), D('docs', '19/12/2026 22:10'), D('packages', '18/12/2026 09:41'), D('tools', '17/12/2026 18:02'),
-        F('.env.local', '', '312 o', '20/12/2026 11:04', true), F('AGENTS', 'md', '24,0 Ko', '20/12/2026 15:33'), F('Cargo', 'lock', '123,0 Ko', '20/12/2026 15:33'), F('Cargo', 'toml', '260 o', '14/12/2026 11:20'),
-        F('CHANGELOG', 'md', '10,9 Ko', '20/12/2026 15:33'), F('package', 'json', '818 o', '20/12/2026 15:33'), F('pnpm-lock', 'yaml', '148,3 Ko', '20/12/2026 15:33'), F('README', 'md', '9,9 Ko', '18/12/2026 20:47')];
-      rows = rows.filter((r) => !r.hidden || hidden);
-      summary = hidden ? '7 dossiers · 8 fichiers, 317,5 Ko' : '6 dossiers · 7 fichiers, 317,2 Ko';
-      cur0 = hidden ? 6 : 5;
-    }
-    if (view === 'icones') { path = 'C:\\Utilisateurs\\moi\\Images\\2026-12 Noël'; drive = 'C:'; free = '188 Go libres sur 1 To'; tabs = ['2026-12 Noël', 'Téléchargements', 'Documents']; }
-    const cur = this.state.cur ?? cur0;
-    const wash = 'color-mix(in oklab, var(--coral) 16%, transparent)';
-    const ring = 'inset 0 0 0 1px color-mix(in oklab, var(--coral) 60%, transparent)';
-    const segs = path.replace(/\\$/, '').split('\\');
-    const crumbs = segs.map((name, i) => ({ name, sep: i > 0, color: i === segs.length - 1 ? 'var(--ink)' : 'var(--ink2)', weight: i === segs.length - 1 ? '500' : '400' }));
-    const tiles = [{ label: '..', dir: true }, { label: 'Marché de Noël', dir: true }, { label: 'Réveillon', dir: true },
-      { label: 'IMG_4102.jpg', thumb: true, tint: '#7d6a58', tw: '96px', th: '64px' }, { label: 'IMG_4103.jpg', thumb: true, tint: '#58697d', tw: '96px', th: '64px' },
-      { label: 'IMG_4107.heic', thumb: true, tint: '#5f7a63', tw: '54px', th: '80px' }, { label: 'VID_0098.mp4', thumb: true, video: true, tint: '#6a5a78', tw: '96px', th: '54px' },
-      { label: 'panorama.png', thumb: true, tint: '#7a6250', tw: '96px', th: '32px' }, { label: 'carte-voeux.pdf', doc: true }, { label: 'liste-cadeaux.txt', doc: true }]
-      .map((t, i) => ({ ...t, sel: cur === i ? 'true' : 'false', bg: cur === i ? wash : 'transparent', ring: cur === i ? ring : 'none', color: 'var(--ink)',
-        pick: () => this.setState({ cur: i }) }));
-    const pickTab = (i) => () => this.setState({ tab: i });
-    const tabIdx = this.state.tab;
+    const split = !!this.props.split;
+    const active = split ? this.state.active : 0;
+    const panes = (split ? [0, 1] : [0]).map((i) => this.pane(i, st, hidden, i === active, split));
+    const cur = panes[active];
     return {
       themeClass: dark ? 'hd' : 'hl',
       rootBg: mica ? 'var(--mica)' : 'var(--pane)',
       chromeBg: mica ? 'color-mix(in oklab, var(--side) 72%, var(--mica))' : 'var(--side)',
-      path, pathBare: path, pathStar: path.replace(/\\?$/, '\\') + '*.*', drive, freeLine: free,
-      editing, notEditing: !editing, startEdit: () => this.setState({ edit: true }), stopEdit: () => this.setState({ edit: false }),
-      crumbs,
-      details: view === 'details', icons: view === 'icones',
-      viewDetails: () => this.setState({ view: 'details', cur: null }), viewIcons: () => this.setState({ view: 'icones', cur: null }),
-      detailsPressed: view === 'details' ? 'true' : 'false', iconsPressed: view === 'icones' ? 'true' : 'false',
-      detailsBg: view === 'details' ? 'var(--raise)' : 'transparent', detailsColor: view === 'details' ? 'var(--ink)' : 'var(--ink2)',
-      iconsBg: view === 'icones' ? 'var(--raise)' : 'transparent', iconsColor: view === 'icones' ? 'var(--ink)' : 'var(--ink2)',
-      tabs: tabs.map((name, i) => ({ name, locked: st === 'verrou' && i === 0, pick: pickTab(i),
-        bg: i === tabIdx ? 'var(--pane)' : 'transparent', color: i === tabIdx ? 'var(--ink)' : 'var(--ink2)', line: i === tabIdx ? 'inset 0 2px 0 var(--coral)' : 'none' })),
-      showMenu: st === 'verrou',
-      alert: st === 'alerte',
-      empty: st === 'vide', reading: st === 'lecture',
-      rows: rows.map((r, i) => ({ ...r, file: !r.dir, sel: cur === i ? 'true' : 'false', bg: cur === i ? wash : 'transparent', ring: cur === i ? ring : 'none',
-        color: r.hidden ? 'var(--ink2)' : 'var(--ink)', iconOpacity: r.hidden ? '.45' : '.85',
-        pick: () => this.setState({ cur: i }), open: () => this.setState({ cur: 0 }) })),
-      tiles,
-      summary: view === 'icones' ? '3 dossiers · 7 fichiers, 236,2 Mo' : summary,
-      drives: [{ name: 'C: Système', free: '188 Go libres', used: '81%' }, { name: 'D: Données', free: '612 Go libres', used: '66%' }, { name: 'E: Sauvegarde', free: '1,1 To libres', used: '45%' }, { name: 'Z: partage (\\\\nas)', free: '2,4 To libres', used: '40%' }]
-        .map((d) => ({ ...d, bg: d.name.startsWith(drive) ? 'var(--card)' : 'transparent' }))
+      path: cur.path, panes,
+      drives: [{ name: 'C: Système', free: '188,0 Go libres', used: '81%' }, { name: 'D: Données', free: '612,0 Go libres', used: '66%' }, { name: 'E: Sauvegarde', free: '1,1 To libres', used: '45%' }, { name: 'Z: partage (\\\\nas)', free: '2,4 To libres', used: '40%' }]
+        .map((d) => ({ ...d, bg: d.name.startsWith(cur.drive) ? 'var(--card)' : 'transparent' }))
     };
   }
 }
