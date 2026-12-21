@@ -55,7 +55,7 @@ Berth le lance depuis la case « Fichiers » de son dock (spec de Berth `2026-12
 De haut en bas (écran « Fichiers », `Main.dc.html`) :
 
 1. **Barre de titre** : icône et nom « Fichiers », chemin du volet actif, puis à droite l'indicateur de copies (quand il y en a), le bouton Paramètres (engrenage, Ctrl ,) et les boutons de Windows.
-2. **Barre latérale** (210 px) : Favoris en arborescence dépliable, puis Lecteurs avec une jauge d'espace utilisé.
+2. **Pas de barre latérale** (décision du 2026-12-21) : les lecteurs s'ouvrent dans une fenêtre sous la puce du lecteur de la ligne du chemin (Alt F1, Alt F2), les favoris sous un bouton étoile de la même ligne (Ctrl D, lot 2).
 3. **Volets** : un, ou deux côte à côte. Chacun a ses onglets, sa ligne du chemin, ses en-têtes de colonnes, sa liste et son résumé. La ligne du chemin porte la navigation du volet (Précédent, Suivant, Parent), le chemin (`D:\Projets\berth\*.*`) dont chaque segment se clique et que Ctrl L change en champ, l'espace libre, et le sélecteur de vue Détails ou Icônes : chaque volet a sa navigation et sa vue.
 4. **Ligne de commande**, sous les volets et de leur largeur seulement.
 5. **Barre des touches** : F3 Voir, F4 Modifier, F5 Copier, F6 Déplacer, F7 Nouveau dossier, F8 Supprimer, Alt F4 Quitter.
@@ -100,7 +100,7 @@ Les lettres tapées dans un volet vont dans la ligne de commande, comme dans Tot
 
 ### Favoris
 
-Dans la barre latérale et sous Ctrl D : une arborescence. Un favori est un dossier ; un groupe contient des favoris et d'autres groupes (les sous-menus de Total Commander). On les déplie dans la barre latérale ; un import de `wincmd.ini` les reprend avec leurs sous-menus.
+Sous le bouton étoile et sous Ctrl D : une arborescence. Un favori est un dossier ; un groupe contient des favoris et d'autres groupes (les sous-menus de Total Commander), sur plusieurs niveaux. Un groupe ouvre son sous-menu à droite ; un import de `wincmd.ini` les reprend avec leurs sous-menus.
 
 ### Paramètres
 
