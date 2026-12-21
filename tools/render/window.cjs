@@ -41,7 +41,7 @@ async function act(page, name) {
   if (name === "saut") await page.keyboard.press("Control+Alt+KeyC");
   if (name === "historique") await page.keyboard.press("Alt+ArrowDown");
   // lot 3: the queue unfolded, a card's « Détails »
-  if (name === "copies") await page.click("text=File d'attente (2)");
+  if (name === "copies" || name === "attente") await page.click("text=File d'attente (2)");
   if (name === "erreurs") await page.click("text=Détails");
 }
 

@@ -563,6 +563,8 @@ STATES.push(
   // the copies window and its indicator (canvas/Main.dc.html; the queue unfolded, Apercu.dc.html)
   { name: "copies", state: "normal", ops3: "copies", mockup: { file: "canvas/Main.dc.html", setup: "c => { c.state.min = false; }" } },
   { name: "indicateur", state: "normal", ops3: "indicateur", mockup: { file: "canvas/Main.dc.html", setup: "c => { c.state.min = true; }" } },
+  // the same copies window, its queue unfolded, against the overview's queue (canvas/Apercu.dc.html)
+  { name: "attente", state: "normal", ops3: "copies", mockup: { file: "canvas/Apercu.dc.html" } },
 );
 
 module.exports = { scenario, STATES, THUMBS, thumbOf, LOT3 };
