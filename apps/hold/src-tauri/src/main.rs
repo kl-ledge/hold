@@ -62,6 +62,7 @@ fn main() {
             commands::ops::ops_window,
             commands::ops::answer_conflict,
             commands::ops::answer_room,
+            commands::ops::context_menu,
         ])
         .setup(move |app| {
             app::setup(app, started)?;

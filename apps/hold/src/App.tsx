@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { intents } from "./lib/ipc";
 import { installKeyboard, matchKey, pressOf, type CommandLineKeys, type JumpKey } from "./lib/keyboard";
+import { menuKey } from "./lib/contextMenu";
 import { send } from "./lib/send";
 import type { Action, Letters, TabId, TabView } from "./lib/snapshot";
 import { useSnapshot } from "./lib/useSnapshot";
@@ -348,6 +349,14 @@ export function App() {
           cycle.current = null;
           setText("");
           leave();
+          return;
+        case "contextMenu":
+          // (the menu opens under the cursor's row: the view knows where it is drawn)
+          if (tab) {
+            const pane = document.querySelectorAll(".hold-pane")[activePane.current];
+            const list = pane?.querySelector('[role="listbox"]') ?? null;
+            menuKey(tab.id, tab.generation, list?.querySelector('[role="option"][aria-current="true"]') ?? null, list);
+          }
           return;
       }
       steer.current++;

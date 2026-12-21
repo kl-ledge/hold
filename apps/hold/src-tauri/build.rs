@@ -40,6 +40,7 @@ fn main() {
             "ops_window",
             "answer_conflict",
             "answer_room",
+            "context_menu",
         ]),
     ))
     .expect("failed to run the Tauri build script");
