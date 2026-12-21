@@ -1,11 +1,18 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render as bare, screen } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import fixture from "../../../../crates/hold-core/tests/fixtures/snapshot.json";
-import type { TabView } from "../lib/snapshot";
+import type { KeyBinding, TabView } from "../lib/snapshot";
 
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
+
+const { KeymapContext } = await import("../lib/keys");
+const defaultKeys = fixture.keymap as KeyBinding[];
+
+/** Renders `ui` with a key table: the defaults unless `keys` is given. */
+const render = (ui: ReactElement, keys: KeyBinding[] = defaultKeys) => bare(<KeymapContext.Provider value={keys}>{ui}</KeymapContext.Provider>);
 
 const { PathLine } = await import("./PathLine");
 
@@ -104,4 +111,16 @@ test("leaving the window keeps the field", () => {
   vi.spyOn(document, "hasFocus").mockReturnValue(false);
   fireEvent.blur(field);
   expect(invoke).not.toHaveBeenCalled();
+});
+
+test("the tooltips name the keys of the table, and no key when the action has none", () => {
+  const keys = defaultKeys.filter((b) => b.action !== "viewIcons" && b.action !== "editPath");
+  keys.push({ keys: "Ctrl+Shift+D", action: "viewDetails" });
+  render(
+    <PathLine tab={tab} act={() => {}} />,
+    keys.filter((b) => b.keys !== "Ctrl+F2"),
+  );
+  expect(screen.getByRole("button", { name: "Vue icônes" }).title).toBe("Icônes");
+  expect(screen.getByRole("button", { name: "Vue détails (Ctrl Maj D)" }).title).toBe("Détails (Ctrl Maj D)");
+  expect(screen.getByRole("button", { name: "D:" }).title).toBe("Aller à D:\\");
 });

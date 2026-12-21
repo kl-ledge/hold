@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { intents } from "../lib/ipc";
+import { useKey } from "../lib/keys";
 import { send } from "../lib/send";
 import type { TabTitle } from "../lib/snapshot";
 
@@ -13,6 +14,7 @@ import type { TabTitle } from "../lib/snapshot";
  * @returns The menu.
  */
 export function TabMenu({ tab, only, left, onClose }: { tab: TabTitle; only: boolean; left: number; onClose: () => void }) {
+  const closeKey = useKey("tabClose");
   const closable = !tab.locked && !only;
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -61,7 +63,7 @@ export function TabMenu({ tab, only, left, onClose }: { tab: TabTitle; only: boo
           onClose();
         }}
       >
-        Fermer l'onglet<span className="hold-menu-key">Ctrl W</span>
+        Fermer l'onglet{closeKey && <span className="hold-menu-key">{closeKey}</span>}
       </button>
     </div>
   );

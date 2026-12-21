@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import { intents } from "../lib/ipc";
+import { useKey, withKey } from "../lib/keys";
 import { send } from "../lib/send";
 import type { Action, PaneView, TabId } from "../lib/snapshot";
 import { TabMenu } from "./TabMenu";
@@ -16,6 +17,8 @@ export function TabBar({ pane, act }: { pane: PaneView; act: (action: Action) =>
   const [menu, setMenu] = useState<{ id: TabId; left: number } | null>(null);
   const close = useCallback(() => setMenu(null), []);
   const menuTab = menu && pane.tabs.find((t) => t.id === menu.id);
+  const newKey = withKey("Nouvel onglet", useKey("tabNew"));
+  const closeLabel = withKey("Fermer l'onglet", useKey("tabClose"));
   return (
     <>
       <div role="tablist" aria-label="Onglets" className="hold-tabbar">
@@ -47,7 +50,7 @@ export function TabBar({ pane, act }: { pane: PaneView; act: (action: Action) =>
               <span
                 role="button"
                 aria-label="Fermer l'onglet"
-                title="Fermer l'onglet (Ctrl W)"
+                title={closeLabel}
                 className="hold-tab-close"
                 onClick={(e) => {
                   e.stopPropagation();
@@ -61,13 +64,7 @@ export function TabBar({ pane, act }: { pane: PaneView; act: (action: Action) =>
             )}
           </button>
         ))}
-        <button
-          type="button"
-          className="hold-tab-new"
-          aria-label="Nouvel onglet (Ctrl T)"
-          title="Nouvel onglet (Ctrl T)"
-          onClick={() => act("tabNew")}
-        >
+        <button type="button" className="hold-tab-new" aria-label={newKey} title={newKey} onClick={() => act("tabNew")}>
           +
         </button>
       </div>
