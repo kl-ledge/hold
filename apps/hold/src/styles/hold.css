@@ -122,6 +122,39 @@ input:focus-visible {
   color: var(--at-ink2);
 }
 
+/* Hold's own update (mockup lot-1/MiseAJour): a coral pill, then the window's buttons. */
+.hold-update {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 13px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.hold-update-ready {
+  background: color-mix(in oklab, var(--at-coral) 16%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--at-coral) 45%, transparent);
+  color: var(--at-ink);
+  font-weight: 500;
+}
+
+.hold-update-ready svg {
+  fill: none;
+  stroke: var(--at-coral);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.hold-update-installing {
+  background: var(--at-card);
+  color: var(--at-ink2);
+}
+
 .hold-winbtn {
   display: grid;
   place-items: center;
