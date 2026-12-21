@@ -62,7 +62,7 @@
   "drives": [
     {
       "root": "C:\\",
-      "name": "C: Système",
+      "name": "Système (C:)",
       "free": "188,0 Go libres",
       "used": 0.605042,
       "current": false

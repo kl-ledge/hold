@@ -128,7 +128,7 @@ pub struct TabView {
 pub struct DriveView {
     /// Its root, for `drive_open`: `C:\`.
     pub root: String,
-    /// `C: Système`, `Disque local (D:)`.
+    /// `Système (C:)`, `Disque local (D:)`.
     pub name: String,
     /// `188,0 Go libres`; `None` when the size is not known.
     pub free: Option<String>,
