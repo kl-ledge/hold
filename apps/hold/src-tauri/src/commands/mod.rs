@@ -8,6 +8,7 @@
 
 pub mod act;
 pub mod drives;
+pub mod line;
 pub mod navigate;
 pub mod rows;
 pub mod tabs;

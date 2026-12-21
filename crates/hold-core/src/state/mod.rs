@@ -5,13 +5,17 @@
 //! Nothing here touches the disk: an intent changes the state and returns the
 //! [`Effects`] the caller hands to the workers once the state's lock is released
 //! (listings to start or cancel, sorts to run, files to open, folders to walk for their
-//! size). Their results come back through [`Core::on_progress`], [`Core::on_failed`],
-//! [`Core::on_open_failed`] and [`Core::on_size`].
+//! size, lines of the command line to carry out). Their results come back through
+//! [`Core::on_progress`], [`Core::on_failed`], [`Core::on_open_failed`], [`Core::on_size`],
+//! [`Core::on_command_folder`], [`Core::on_folder_missing`] and [`Core::on_launch_failed`].
 
+mod command;
 mod intents;
 mod pane;
 mod tab;
 
+#[cfg(test)]
+mod command_tests;
 #[cfg(test)]
 mod list_tests;
 #[cfg(test)]
@@ -38,7 +42,7 @@ use crate::entry::{Entry, Filter};
 use crate::format::{FixedOffset, LocalOffset};
 use crate::keymap::{KeyBinding, effective};
 use crate::listing::TabId;
-use crate::settings::{PaneSession, Session, Settings, TabSession, WindowPlace};
+use crate::settings::{Letters, PaneSession, Session, Settings, TabSession, WindowPlace};
 use crate::sort::SortSpec;
 use crate::update::UpdateView;
 
@@ -155,6 +159,41 @@ pub struct OpenJob {
     pub name: String,
 }
 
+/// A line of the command line to carry out off the window's thread and the state's lock:
+/// a folder to look for, a program to launch. A folder found comes back through
+/// [`Core::on_command_folder`], one missing through [`Core::on_folder_missing`], a launch
+/// that failed through [`Core::on_launch_failed`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandJob {
+    /// The tab the line was run in, where a folder opens and the alert goes.
+    pub tab: TabId,
+    /// Its folder: the program's working folder.
+    pub dir: PathBuf,
+    /// What to do.
+    pub kind: CommandKind,
+}
+
+/// What a [`CommandJob`] does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommandKind {
+    /// `cd`: the folder if it is one, else « Dossier introuvable ».
+    Cd(PathBuf),
+    /// A path typed alone: `folder` if it is one, else `program` launched without arguments.
+    FolderOrLaunch {
+        /// The folder the path names.
+        folder: PathBuf,
+        /// The path as typed, variables expanded.
+        program: String,
+    },
+    /// A program and its arguments, launched in `dir` without administrator rights.
+    Launch {
+        /// The program, variables expanded.
+        program: String,
+        /// Its arguments, variables expanded.
+        args: String,
+    },
+}
+
 /// What an intent asks of the workers, to do once the state's lock is released.
 #[derive(Debug, Default)]
 pub struct Effects {
@@ -173,6 +212,8 @@ pub struct Effects {
     /// Tabs whose folder walks are given up (a folder change, Ctrl R, the tab closed), before
     /// the walks to start.
     pub cancel_sizes: Vec<TabId>,
+    /// Lines of the command line to carry out.
+    pub commands: Vec<CommandJob>,
     /// Hold is to quit.
     pub quit: bool,
 }
@@ -187,6 +228,7 @@ impl Effects {
         self.open.extend(other.open);
         self.sizes.extend(other.sizes);
         self.cancel_sizes.extend(other.cancel_sizes);
+        self.commands.extend(other.commands);
         self.quit |= other.quit;
     }
 
@@ -199,6 +241,7 @@ impl Effects {
             && self.open.is_empty()
             && self.sizes.is_empty()
             && self.cancel_sizes.is_empty()
+            && self.commands.is_empty()
             && !self.quit
     }
 }
@@ -285,6 +328,12 @@ pub struct Core {
     /// Shift ↑ ↓ under way: they mark (`true`) or unmark, until Shift is let go or another
     /// intent comes.
     pub(crate) mark_run: Option<bool>,
+    /// Where letters typed in a pane go (`letters`).
+    pub(crate) letters: Letters,
+    /// The function key bar is shown (`functionBar`).
+    pub(crate) function_bar: bool,
+    /// The commands run, the most recent first.
+    pub(crate) command_history: Vec<String>,
     /// The last tab id and the last generation given out.
     next_tab: u64,
     next_generation: u64,
@@ -306,6 +355,14 @@ impl Core {
             env,
             update: UpdateView::default(),
             mark_run: None,
+            letters: settings.letters,
+            function_bar: settings.function_bar,
+            command_history: settings
+                .command_history
+                .iter()
+                .take(crate::settings::COMMAND_HISTORY)
+                .cloned()
+                .collect(),
             next_tab: 0,
             next_generation: 0,
         };
@@ -372,6 +429,9 @@ impl Core {
             },
             window: self.window,
             keymap: self.keymap_overrides.clone(),
+            letters: self.letters,
+            function_bar: self.function_bar,
+            command_history: self.command_history.clone(),
             ..Settings::default()
         }
     }

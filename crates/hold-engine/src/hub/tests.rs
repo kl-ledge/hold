@@ -104,7 +104,12 @@ struct App {
     opened: Mutex<Vec<PathBuf>>,
     quit: AtomicBool,
     logs: Mutex<Vec<String>>,
+    /// The programs launched.
+    launched: Mutex<Vec<Launched>>,
 }
+
+/// A program launched: program, arguments, working folder, the thread's name.
+type Launched = (String, String, PathBuf, Option<String>);
 
 impl Outside for App {
     fn publish(&self, snapshot: &Snapshot) {
@@ -123,6 +128,29 @@ impl Outside for App {
 
     fn quit(&self) {
         self.quit.store(true, Ordering::SeqCst);
+    }
+
+    /// The folders of the fake disk.
+    fn is_dir(&self, path: &Path) -> bool {
+        [r"D:\x", r"D:\x\sous", r"D:\programmes", r"D:\grand"]
+            .iter()
+            .any(|d| Path::new(d) == path)
+    }
+
+    /// `introuvable.exe` is not found; anything else launches.
+    fn launch(&self, program: &str, args: &str, dir: &Path) -> Result<(), String> {
+        let thread = std::thread::current().name().map(String::from);
+        self.launched.lock().unwrap().push((
+            program.into(),
+            args.into(),
+            dir.to_path_buf(),
+            thread,
+        ));
+        if program == "introuvable.exe" {
+            Err("Le fichier spécifié est introuvable.".into())
+        } else {
+            Ok(())
+        }
     }
 
     fn log(&self, line: &str) {
@@ -169,6 +197,7 @@ fn rig_with(settings_path: Option<PathBuf>, frame: Duration) -> Rig {
         opened: Mutex::new(Vec::new()),
         quit: AtomicBool::new(false),
         logs: Mutex::new(Vec::new()),
+        launched: Mutex::new(Vec::new()),
     });
     let core = Core::new(Settings::default(), PathBuf::from(r"D:\x"), Env::plain());
     let brush = Arc::new(Brush::default());
@@ -584,4 +613,57 @@ fn a_tab_sorts_on_one_thread_the_latest_sort_only() {
     r.settle(Duration::from_millis(100));
     let ran = r.hub.sorts_run();
     assert!(ran <= 2, "{ran} sorts ran, not the 21 asked");
+}
+
+#[test]
+fn a_command_line_runs_off_the_intents_thread_in_the_open_folder() {
+    let r = rig(None);
+    r.ready();
+    let launched = |n: usize| {
+        let end = Instant::now() + Duration::from_secs(10);
+        loop {
+            let l = r.app.launched.lock().unwrap().clone();
+            if l.len() >= n {
+                return l;
+            }
+            assert!(Instant::now() < end, "launched in time");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    r.hub.intent(|core| core.run_command("notepad a.txt"));
+    assert_eq!(
+        launched(1)[0],
+        (
+            "notepad".into(),
+            "a.txt".into(),
+            PathBuf::from(r"D:\x"),
+            Some("hold-command".into())
+        )
+    );
+    // cd to a folder that is one goes there
+    r.hub.intent(|core| core.run_command("cd sous"));
+    r.until(|s| {
+        s.panes[0].tab.path == r"D:\x\sous" && s.panes[0].tab.listing == ListingState::Ready
+    });
+    // cd to one that is not says so
+    r.hub.intent(|core| core.run_command("cd nulle-part"));
+    r.until(|s| {
+        s.panes[0].tab.alert.as_ref().map(|a| a.text())
+            == Some(r"Dossier introuvable : D:\x\sous\nulle-part".into())
+    });
+    // a path alone: its folder, or launched when it is not one
+    r.hub.intent(|core| core.run_command(r"D:\programmes"));
+    r.until(|s| s.panes[0].tab.path == r"D:\programmes");
+    r.hub.intent(|core| core.run_command(r"..\x\a.txt"));
+    assert_eq!(launched(2)[1].0, r"..\x\a.txt");
+    assert_eq!(launched(2)[1].2, PathBuf::from(r"D:\programmes"));
+    // Windows' refusal goes to the alert line
+    r.hub.intent(|core| core.run_command("introuvable.exe"));
+    r.until(|s| {
+        s.panes[0].tab.alert.as_ref().map(|a| a.text())
+            == Some(
+                "Impossible de lancer « introuvable.exe » : Le fichier spécifié est introuvable."
+                    .into(),
+            )
+    });
 }

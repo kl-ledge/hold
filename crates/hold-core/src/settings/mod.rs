@@ -13,6 +13,7 @@ mod store;
 
 pub use migrate::migrate;
 pub use schema::{
-    PaneSession, SETTINGS_VERSION, Session, Settings, SettingsError, TabSession, WindowPlace,
+    COMMAND_HISTORY, Letters, PaneSession, SETTINGS_VERSION, Session, Settings, SettingsError,
+    TabSession, WindowPlace,
 };
 pub use store::{LoadOutcome, load, save, write_atomic};

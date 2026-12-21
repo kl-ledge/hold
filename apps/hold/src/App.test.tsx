@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import rows from "../../../crates/hold-core/tests/fixtures/rows.json";
 import fixture from "../../../crates/hold-core/tests/fixtures/snapshot.json";
@@ -113,4 +113,133 @@ test("letting Shift go tells Rust the run of Shift ↑ ↓ is over", async () =>
   invoke.mockClear();
   window.dispatchEvent(new KeyboardEvent("keyup", { key: "Shift", code: "ShiftLeft" }));
   expect(invoke).toHaveBeenCalledWith("end_mark_run", undefined);
+});
+
+test("a letter typed in the list goes to the command line; Entrée runs it, empties it and gives the keyboard back", async () => {
+  const { getByRole } = render(<App />);
+  await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+  const field = getByRole("textbox", { name: "Ligne de commande" }) as HTMLInputElement;
+  expect(document.querySelector(".hold-cmdline-prompt")?.textContent).toBe("D:\\Projets\\berth>");
+  invoke.mockClear();
+  act(() => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "n", code: "KeyN", cancelable: true }));
+  });
+  expect(field.value).toBe("n");
+  expect(document.activeElement).toBe(field);
+  expect(invoke).not.toHaveBeenCalledWith("act", expect.anything());
+  act(() => {
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
+  });
+  expect(invoke).toHaveBeenCalledWith("run_command", { text: "n" });
+  expect(field.value).toBe("");
+  expect(document.activeElement).not.toBe(field);
+});
+
+test("Ctrl Entrée from the list inserts the name under the cursor; Échap empties the line", async () => {
+  const { getByRole } = render(<App />);
+  await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+  const field = getByRole("textbox", { name: "Ligne de commande" }) as HTMLInputElement;
+  act(() => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", ctrlKey: true, cancelable: true }));
+  });
+  expect(field.value).toBe("src ");
+  expect(document.activeElement).toBe(field);
+  act(() => {
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "p", code: "KeyP", ctrlKey: true, bubbles: true, cancelable: true }));
+  });
+  expect(field.value).toBe("src D:\\Projets\\berth ");
+  act(() => {
+    field.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", code: "Enter", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }),
+    );
+  });
+  expect(field.value).toBe("src D:\\Projets\\berth D:\\Projets\\berth\\src ");
+  act(() => {
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
+  });
+  expect(field.value).toBe("");
+  expect(document.activeElement).not.toBe(field);
+});
+
+test("↓ in the line gives the keyboard back to the list and moves the cursor", async () => {
+  const { getByRole } = render(<App />);
+  await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+  const field = getByRole("textbox", { name: "Ligne de commande" }) as HTMLInputElement;
+  act(() => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "x", code: "KeyX", cancelable: true }));
+  });
+  invoke.mockClear();
+  act(() => {
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", bubbles: true, cancelable: true }));
+  });
+  expect(document.activeElement).not.toBe(field);
+  expect(field.value).toBe("x");
+  expect(invoke).toHaveBeenCalledWith("act", { action: "down", pageRows: expect.any(Number), columns: 1 });
+});
+
+test("Tab completes from Rust's names, Tab again gives the next one", async () => {
+  answers.complete = ["type Cargo.toml", "type README.md"];
+  try {
+    const { getByRole } = render(<App />);
+    await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+    const field = getByRole("textbox", { name: "Ligne de commande" }) as HTMLInputElement;
+    fireEvent.change(field, { target: { value: "type " } });
+    field.focus();
+    const tab = () =>
+      act(async () => {
+        field.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", code: "Tab", bubbles: true, cancelable: true }));
+        await Promise.resolve();
+      });
+    await tab();
+    await waitFor(() => expect(field.value).toBe("type Cargo.toml"));
+    expect(invoke).toHaveBeenCalledWith("complete", { text: "type " });
+    await tab();
+    expect(field.value).toBe("type README.md");
+    await tab();
+    expect(field.value).toBe("type Cargo.toml");
+  } finally {
+    delete answers.complete;
+  }
+});
+
+test("Ctrl E opens « COMMANDES »; a command picked goes back into the line", async () => {
+  answers.command_history = ["git status", "cd .."];
+  try {
+    const { getByRole, findByRole, queryByRole } = render(<App />);
+    await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "e", code: "KeyE", ctrlKey: true, cancelable: true }));
+      await Promise.resolve();
+    });
+    const menu = await findByRole("menu", { name: "Commandes" });
+    act(() => {
+      fireEvent.keyDown(menu, { key: "ArrowDown" });
+      fireEvent.keyDown(menu, { key: "Enter" });
+    });
+    expect(queryByRole("menu", { name: "Commandes" })).toBeNull();
+    const field = getByRole("textbox", { name: "Ligne de commande" }) as HTMLInputElement;
+    expect(field.value).toBe("cd ..");
+    expect(document.activeElement).toBe(field);
+  } finally {
+    delete answers.command_history;
+  }
+});
+
+test("the function key bar: Quitter quits; functionBar: false hides it", async () => {
+  const { getByRole } = render(<App />);
+  await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+  invoke.mockClear();
+  act(() => {
+    getByRole("button", { name: "Alt F4 Quitter" }).click();
+  });
+  expect(invoke).toHaveBeenCalledWith("act", { action: "quit", pageRows: expect.any(Number), columns: 1 });
+  cleanup();
+  answers.get_snapshot = { ...fixture, functionBar: false };
+  try {
+    const { getByRole, queryByRole } = render(<App />);
+    await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+    expect(queryByRole("group", { name: "Touches de fonction" })).toBeNull();
+  } finally {
+    answers.get_snapshot = fixture;
+  }
 });

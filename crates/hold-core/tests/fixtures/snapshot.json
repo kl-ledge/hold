@@ -45,6 +45,7 @@
         "parentRow": true,
         "rowCount": 4,
         "cursor": 1,
+        "cursorName": "src",
         "generation": 6,
         "listing": "ready",
         "received": 4,
@@ -83,285 +84,460 @@
   "keymap": [
     {
       "keys": "Enter",
-      "action": "open"
+      "action": "open",
+      "context": "list"
     },
     {
       "keys": "Backspace",
-      "action": "parent"
+      "action": "parent",
+      "context": "list"
     },
     {
       "keys": "Ctrl+PageUp",
-      "action": "parent"
+      "action": "parent",
+      "context": "list"
     },
     {
       "keys": "Alt+ArrowLeft",
-      "action": "back"
+      "action": "back",
+      "context": "list"
     },
     {
       "keys": "Alt+ArrowRight",
-      "action": "forward"
+      "action": "forward",
+      "context": "list"
     },
     {
       "keys": "Ctrl+\\",
-      "action": "driveRoot"
+      "action": "driveRoot",
+      "context": "list"
     },
     {
       "keys": "Alt+F1",
-      "action": "drivesLeft"
+      "action": "drivesLeft",
+      "context": "list"
     },
     {
       "keys": "Alt+F2",
-      "action": "drivesRight"
+      "action": "drivesRight",
+      "context": "list"
     },
     {
       "keys": "Ctrl+L",
-      "action": "editPath"
+      "action": "editPath",
+      "context": "list"
     },
     {
       "keys": "Alt+D",
-      "action": "editPath"
+      "action": "editPath",
+      "context": "list"
     },
     {
       "keys": "Home",
-      "action": "first"
+      "action": "first",
+      "context": "list"
     },
     {
       "keys": "End",
-      "action": "last"
+      "action": "last",
+      "context": "list"
     },
     {
       "keys": "PageUp",
-      "action": "pageUp"
+      "action": "pageUp",
+      "context": "list"
     },
     {
       "keys": "PageDown",
-      "action": "pageDown"
+      "action": "pageDown",
+      "context": "list"
     },
     {
       "keys": "ArrowUp",
-      "action": "up"
+      "action": "up",
+      "context": "list"
     },
     {
       "keys": "ArrowDown",
-      "action": "down"
+      "action": "down",
+      "context": "list"
     },
     {
       "keys": "ArrowLeft",
-      "action": "left"
+      "action": "left",
+      "context": "list"
     },
     {
       "keys": "ArrowRight",
-      "action": "right"
+      "action": "right",
+      "context": "list"
     },
     {
       "keys": "Ctrl+T",
-      "action": "tabNew"
+      "action": "tabNew",
+      "context": "list"
     },
     {
       "keys": "Ctrl+ArrowUp",
-      "action": "tabOpenUnderCursor"
+      "action": "tabOpenUnderCursor",
+      "context": "list"
     },
     {
       "keys": "Ctrl+W",
-      "action": "tabClose"
+      "action": "tabClose",
+      "context": "list"
     },
     {
       "keys": "Ctrl+Shift+W",
-      "action": "tabCloseOthers"
+      "action": "tabCloseOthers",
+      "context": "list"
     },
     {
       "keys": "Ctrl+Shift+T",
-      "action": "tabReopen"
+      "action": "tabReopen",
+      "context": "list"
     },
     {
       "keys": "Ctrl+Tab",
-      "action": "tabNext"
+      "action": "tabNext",
+      "context": "list"
     },
     {
       "keys": "Ctrl+Shift+Tab",
-      "action": "tabPrev"
+      "action": "tabPrev",
+      "context": "list"
     },
     {
       "keys": "Ctrl+F2",
-      "action": "viewDetails"
+      "action": "viewDetails",
+      "context": "list"
     },
     {
       "keys": "Ctrl+F1",
-      "action": "viewIcons"
+      "action": "viewIcons",
+      "context": "list"
     },
     {
       "keys": "Ctrl+F3",
-      "action": "sortName"
+      "action": "sortName",
+      "context": "list"
     },
     {
       "keys": "Ctrl+F4",
-      "action": "sortExt"
+      "action": "sortExt",
+      "context": "list"
     },
     {
       "keys": "Ctrl+F5",
-      "action": "sortDate"
+      "action": "sortDate",
+      "context": "list"
     },
     {
       "keys": "Ctrl+F6",
-      "action": "sortSize"
+      "action": "sortSize",
+      "context": "list"
     },
     {
       "keys": "Ctrl+F7",
-      "action": "sortNone"
+      "action": "sortNone",
+      "context": "list"
     },
     {
       "keys": "Ctrl+Shift+F3",
-      "action": "sortReverse"
+      "action": "sortReverse",
+      "context": "list"
     },
     {
       "keys": "Ctrl+H",
-      "action": "toggleHidden"
+      "action": "toggleHidden",
+      "context": "list"
     },
     {
       "keys": "Ctrl+R",
-      "action": "refresh"
+      "action": "refresh",
+      "context": "list"
     },
     {
       "keys": "F2",
-      "action": "refresh"
+      "action": "refresh",
+      "context": "list"
     },
     {
       "keys": "Alt+F4",
-      "action": "quit"
+      "action": "quit",
+      "context": "list"
     },
     {
       "keys": "Tab",
-      "action": "otherPane"
+      "action": "otherPane",
+      "context": "list"
     },
     {
       "keys": "Ctrl+F11",
-      "action": "twoPanes"
+      "action": "twoPanes",
+      "context": "list"
     },
     {
       "keys": "Ctrl+U",
-      "action": "swapPanes"
+      "action": "swapPanes",
+      "context": "list"
     },
     {
       "keys": "Ctrl+ArrowLeft",
-      "action": "openLeft"
+      "action": "openLeft",
+      "context": "list"
     },
     {
       "keys": "Ctrl+ArrowRight",
-      "action": "openRight"
+      "action": "openRight",
+      "context": "list"
     },
     {
       "keys": "Space",
-      "action": "mark"
+      "action": "mark",
+      "context": "list"
     },
     {
       "keys": "Insert",
-      "action": "markNoSize"
+      "action": "markNoSize",
+      "context": "list"
     },
     {
       "keys": "Shift+ArrowUp",
-      "action": "markUp"
+      "action": "markUp",
+      "context": "list"
     },
     {
       "keys": "Shift+ArrowDown",
-      "action": "markDown"
+      "action": "markDown",
+      "context": "list"
     },
     {
       "keys": "Ctrl+A",
-      "action": "markAll"
+      "action": "markAll",
+      "context": "list"
     },
     {
       "keys": "Ctrl+NumpadAdd",
-      "action": "markAll"
+      "action": "markAll",
+      "context": "list"
     },
     {
       "keys": "Ctrl+Shift+A",
-      "action": "unmarkAll"
+      "action": "unmarkAll",
+      "context": "list"
     },
     {
       "keys": "Ctrl+NumpadSubtract",
-      "action": "unmarkAll"
+      "action": "unmarkAll",
+      "context": "list"
     },
     {
       "keys": "NumpadAdd",
-      "action": "markMask"
+      "action": "markMask",
+      "context": "list"
     },
     {
       "keys": "NumpadSubtract",
-      "action": "unmarkMask"
+      "action": "unmarkMask",
+      "context": "list"
     },
     {
       "keys": "NumpadMultiply",
-      "action": "invertMarks"
+      "action": "invertMarks",
+      "context": "list"
     },
     {
       "keys": "Alt+NumpadAdd",
-      "action": "markSameExt"
+      "action": "markSameExt",
+      "context": "list"
     },
     {
       "keys": "NumpadDivide",
-      "action": "restoreMarks"
+      "action": "restoreMarks",
+      "context": "list"
     },
     {
       "keys": "Alt+Shift+Enter",
-      "action": "folderSizes"
+      "action": "folderSizes",
+      "context": "list"
+    },
+    {
+      "keys": "F3",
+      "action": "view",
+      "context": "list"
+    },
+    {
+      "keys": "F4",
+      "action": "edit",
+      "context": "list"
+    },
+    {
+      "keys": "F5",
+      "action": "copyToOther",
+      "context": "list"
+    },
+    {
+      "keys": "F6",
+      "action": "moveToOther",
+      "context": "list"
+    },
+    {
+      "keys": "F7",
+      "action": "newFolder",
+      "context": "list"
+    },
+    {
+      "keys": "F8",
+      "action": "delete",
+      "context": "list"
+    },
+    {
+      "keys": "Delete",
+      "action": "delete",
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Enter",
+      "action": "insertName",
+      "context": "both"
+    },
+    {
+      "keys": "Ctrl+Shift+Enter",
+      "action": "insertPath",
+      "context": "both"
+    },
+    {
+      "keys": "Ctrl+P",
+      "action": "insertPanePath",
+      "context": "both"
+    },
+    {
+      "keys": "Ctrl+E",
+      "action": "commandHistory",
+      "context": "both"
+    },
+    {
+      "keys": "Ctrl+ArrowDown",
+      "action": "commandHistory",
+      "context": "both"
+    },
+    {
+      "keys": "Tab",
+      "action": "complete",
+      "context": "line"
+    },
+    {
+      "keys": "Escape",
+      "action": "clearLine",
+      "context": "line"
     },
     {
       "keys": "Alt+Digit1",
       "action": {
         "tabGo": 1
-      }
+      },
+      "context": "list"
     },
     {
       "keys": "Alt+Digit2",
       "action": {
         "tabGo": 2
-      }
+      },
+      "context": "list"
     },
     {
       "keys": "Alt+Digit3",
       "action": {
         "tabGo": 3
-      }
+      },
+      "context": "list"
     },
     {
       "keys": "Alt+Digit4",
       "action": {
         "tabGo": 4
-      }
+      },
+      "context": "list"
     },
     {
       "keys": "Alt+Digit5",
       "action": {
         "tabGo": 5
-      }
+      },
+      "context": "list"
     },
     {
       "keys": "Alt+Digit6",
       "action": {
         "tabGo": 6
-      }
+      },
+      "context": "list"
     },
     {
       "keys": "Alt+Digit7",
       "action": {
         "tabGo": 7
-      }
+      },
+      "context": "list"
     },
     {
       "keys": "Alt+Digit8",
       "action": {
         "tabGo": 8
-      }
+      },
+      "context": "list"
     },
     {
       "keys": "Alt+Digit9",
       "action": {
         "tabGo": 9
-      }
+      },
+      "context": "list"
     }
   ],
   "update": {
     "state": "ready",
     "version": "0.2.0"
-  }
+  },
+  "prompt": "D:\\Projets\\berth>",
+  "letters": "commandLine",
+  "functionBar": true,
+  "functionKeys": [
+    {
+      "action": "view",
+      "key": "F3",
+      "enabled": false
+    },
+    {
+      "action": "edit",
+      "key": "F4",
+      "enabled": false
+    },
+    {
+      "action": "copyToOther",
+      "key": "F5",
+      "enabled": false
+    },
+    {
+      "action": "moveToOther",
+      "key": "F6",
+      "enabled": false
+    },
+    {
+      "action": "newFolder",
+      "key": "F7",
+      "enabled": false
+    },
+    {
+      "action": "delete",
+      "key": "F8",
+      "enabled": false
+    },
+    {
+      "action": "quit",
+      "key": "Alt F4",
+      "enabled": true
+    }
+  ]
 }

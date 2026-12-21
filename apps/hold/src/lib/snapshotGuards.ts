@@ -11,6 +11,7 @@ import type {
   Alert,
   Crumb,
   DriveView,
+  FunctionKey,
   KeyBinding,
   PaneView,
   Row,
@@ -88,7 +89,21 @@ const UNIT_ACTIONS: readonly string[] = [
   "markSameExt",
   "restoreMarks",
   "folderSizes",
+  "view",
+  "edit",
+  "copyToOther",
+  "moveToOther",
+  "newFolder",
+  "delete",
+  "insertName",
+  "insertPath",
+  "insertPanePath",
+  "commandHistory",
+  "complete",
+  "clearLine",
 ];
+
+const KEY_CONTEXTS: readonly unknown[] = ["list", "line", "both"];
 
 function isSort(value: unknown): value is SortSpec {
   return isRecord(value) && typeof value.key === "string" && SORT_KEYS.includes(value.key) && (value.dir === "asc" || value.dir === "desc");
@@ -105,7 +120,11 @@ export function isAction(value: unknown): value is Action {
 }
 
 function isBinding(value: unknown): value is KeyBinding {
-  return isRecord(value) && typeof value.keys === "string" && value.keys.length > 0 && isAction(value.action);
+  return isRecord(value) && typeof value.keys === "string" && value.keys.length > 0 && isAction(value.action) && KEY_CONTEXTS.includes(value.context);
+}
+
+function isFunctionKey(value: unknown): value is FunctionKey {
+  return isRecord(value) && isAction(value.action) && isNullableString(value.key) && typeof value.enabled === "boolean";
 }
 
 function isAlert(value: unknown): value is Alert {
@@ -138,6 +157,7 @@ function isTabView(value: unknown): value is TabView {
     typeof value.parentRow === "boolean" &&
     isCount(value.rowCount) &&
     isCount(value.cursor) &&
+    isNullableString(value.cursorName) &&
     isCount(value.generation) &&
     (value.listing === "reading" || value.listing === "ready" || value.listing === "failed") &&
     isCount(value.received) &&
@@ -201,7 +221,12 @@ export function isSnapshot(value: unknown): value is Snapshot {
     typeof value.showHidden === "boolean" &&
     Array.isArray(value.keymap) &&
     value.keymap.every(isBinding) &&
-    isUpdate(value.update)
+    isUpdate(value.update) &&
+    typeof value.prompt === "string" &&
+    (value.letters === "commandLine" || value.letters === "quickJump") &&
+    typeof value.functionBar === "boolean" &&
+    Array.isArray(value.functionKeys) &&
+    value.functionKeys.every(isFunctionKey)
   );
 }
 

@@ -51,6 +51,12 @@ export const intents = {
   sortBy: (tab: TabId, column: SortKey) => invoke<void>("sort_by", { tab, column }),
   /** A path typed in the path line, or a segment clicked. */
   navigate: (tab: TabId, path: string) => invoke<void>("navigate", { tab, path }),
+  /** Entrée in the command line: `cd`, a drive, a folder or a program in the active pane; an empty line opens the entry under the cursor. */
+  runCommand: (text: string) => invoke<void>("run_command", { text }),
+  /** Tab in the command line: the lines `text` completes to with the names of the active pane's folder, in the list's order. */
+  complete: (text: string) => invoke<string[]>("complete", { text }),
+  /** Ctrl E, Ctrl ↓: the commands run, the most recent first. */
+  commandHistory: () => invoke<string[]>("command_history"),
   /** Escape in the path line. */
   cancelEdit: (tab: TabId) => invoke<void>("cancel_edit", { tab }),
   /** A click on a tab. */
