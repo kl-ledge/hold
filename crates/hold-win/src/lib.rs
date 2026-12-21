@@ -7,3 +7,7 @@
 
 #![cfg(windows)]
 #![warn(missing_docs)]
+
+pub mod osver;
+pub mod wide;
+pub mod window;
