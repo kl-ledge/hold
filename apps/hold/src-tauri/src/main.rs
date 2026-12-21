@@ -12,6 +12,7 @@ mod commands;
 mod icons;
 mod publish;
 mod startup;
+mod update;
 mod window;
 
 fn main() {
@@ -20,6 +21,7 @@ fn main() {
     let identifier = startup::identifier(&context.config().identifier, cfg!(debug_assertions));
     context.config_mut().identifier = identifier;
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .register_asynchronous_uri_scheme_protocol(icons::SCHEME, icons::handle)
         .invoke_handler(tauri::generate_handler![
             commands::get_snapshot,
@@ -34,6 +36,8 @@ fn main() {
             commands::tabs::tab_close,
             commands::tabs::tab_lock,
             commands::drives::drive_open,
+            commands::update::check_for_update,
+            commands::update::install_update,
         ])
         .setup(move |app| {
             app::setup(app, started)?;

@@ -14,6 +14,8 @@ fn main() {
             "tab_close",
             "tab_lock",
             "drive_open",
+            "check_for_update",
+            "install_update",
         ]),
     ))
     .expect("failed to run the Tauri build script");

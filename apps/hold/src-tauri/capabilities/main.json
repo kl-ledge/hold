@@ -22,6 +22,8 @@
     "allow-tab-select",
     "allow-tab-close",
     "allow-tab-lock",
-    "allow-drive-open"
+    "allow-drive-open",
+    "allow-check-for-update",
+    "allow-install-update"
   ]
 }
