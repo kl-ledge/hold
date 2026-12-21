@@ -984,7 +984,7 @@ mod tests {
             let Some(net) = network("a_change_of_case_alone_on_a_share_never_deletes") else {
                 return;
             };
-            let b = Scratch::under(&net, "case");
+            let b = Scratch::under(&net, "case-share");
             case_only(&b.0);
         }
 
@@ -1036,7 +1036,7 @@ mod tests {
             else {
                 return;
             };
-            let b = Scratch::under(&net, "replacefails");
+            let b = Scratch::under(&net, "replacefails-share");
             replace_fails(&b.0, &b.0);
         }
 
