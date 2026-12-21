@@ -1261,6 +1261,18 @@ unsafe fn insert_extra(hmenu: HMENU, pos: u32, extra: &ExtraItem, own: &mut Vec<
     }
 }
 
+/// Where the mouse pointer is, in screen pixels: where a menu asked from the keyboard opens
+/// when the view gave no place. `(0, 0)` if Windows does not say.
+pub fn cursor_pos() -> (i32, i32) {
+    let mut at = windows::Win32::Foundation::POINT::default();
+    // SAFETY: writes the pointer's place into a POINT of ours.
+    // https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-getcursorpos
+    match unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut at) } {
+        Ok(()) => (at.x, at.y),
+        Err(_) => (0, 0),
+    }
+}
+
 /// Opens `target`'s menu, with Hold's `extras`, at `screen` (screen pixels) and runs what is
 /// chosen: a shell command is invoked here, Hold's rows come back as
 /// [`MenuOutcome::Custom`]. Blocks until the menu closes.

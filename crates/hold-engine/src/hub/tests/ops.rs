@@ -28,7 +28,7 @@ type Answered = Mutex<Option<Option<Vec<(PathBuf, Resolve)>>>>;
 pub(in crate::hub) struct FakeOps {
     behave: Mutex<Arc<Behave>>,
     /// The works run, with their thread's name, in the order they started.
-    runs: Mutex<Vec<(Work, Option<String>)>>,
+    pub(in crate::hub) runs: Mutex<Vec<(Work, Option<String>)>>,
     /// The paths whose lanes were asked.
     laned: Mutex<Vec<Vec<PathBuf>>>,
     /// The works running now.
@@ -105,7 +105,10 @@ impl OpSource for FakeOps {
 }
 
 impl FakeOps {
-    fn behave(&self, f: impl Fn(&Work, &OpCtl) -> Outcome + Send + Sync + 'static) {
+    pub(in crate::hub) fn behave(
+        &self,
+        f: impl Fn(&Work, &OpCtl) -> Outcome + Send + Sync + 'static,
+    ) {
         *self.behave.lock().unwrap() = Arc::new(f);
     }
 
@@ -570,8 +573,12 @@ fn ops_forget_sizes_of_touched_folders() {
             .iter()
             .all(|c| c.id != id || c.state == CardState::Done)
     });
-    until("the size of sous forgotten", || {
-        size_of_sous().is_some_and(|s| s != "1,2\u{a0}Mo")
+    // (lot 3, task 8: forgotten, then walked again since it is in the list)
+    until("sous walked again", || {
+        r.disk.walks.load(Ordering::SeqCst) == 2
+    });
+    until("the size of sous back", || {
+        size_of_sous().as_deref() == Some("1,2\u{a0}Mo")
     });
     assert_eq!(r.snap().panes[0].tab.listing, ListingState::Ready);
 }
@@ -691,6 +698,9 @@ mod on_disk {
                     sizes: Arc::new(WinSizes),
                     watch: Some(Arc::new(WinWatch)),
                     ops: Some(noted.clone()),
+                    clipboard: None,
+                    menus: None,
+                    kept_sizes: None,
                 },
             );
             hub.intent(Core::start);

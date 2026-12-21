@@ -6,9 +6,11 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use hold_core::listing::{FolderSize, TabId};
+use hold_core::sizes_cache::{self, Kept};
 
 /// Where folders are walked: the disk on Windows (`hold-win`), a fake in tests.
 pub trait SizeSource: Send + Sync + 'static {
@@ -267,6 +269,105 @@ fn run(source: &dyn SizeSource, walk: &Walk) {
     }
 }
 
+// ---- the kept sizes' file (lot 3) ----------------------------------------------------
+
+/// How long the writer waits after a change before writing, so that a burst of sizes (Alt
+/// Shift Enter, the checks of a folder) is one write.
+pub const KEPT_WRITE_AFTER: Duration = Duration::from_secs(2);
+
+struct KeptShared {
+    path: PathBuf,
+    /// The table waiting to be written.
+    pending: Mutex<Option<Vec<(PathBuf, Kept)>>>,
+    wake: Condvar,
+    /// Held while writing.
+    writing: Mutex<()>,
+    log: Box<dyn Fn(&str) + Send + Sync>,
+}
+
+impl KeptShared {
+    fn write_pending(&self) {
+        let _writing = lock(&self.writing);
+        let Some(entries) = lock(&self.pending).take() else {
+            return;
+        };
+        if let Err(e) = sizes_cache::save(&self.path, &entries) {
+            (self.log)(&format!("sizes: save failed: {e}"));
+        }
+    }
+}
+
+/// Writes the kept folder sizes (`sizes.json`) on a `hold-sizes-file` thread: the latest
+/// table only, [`KEPT_WRITE_AFTER`] after a change.
+pub struct KeptWriter {
+    shared: Arc<KeptShared>,
+}
+
+impl KeptWriter {
+    /// A writer to `path`; `log` takes what failed.
+    pub fn start(path: PathBuf, log: impl Fn(&str) + Send + Sync + 'static) -> Self {
+        Self::start_after(path, KEPT_WRITE_AFTER, log)
+    }
+
+    /// [`start`](Self::start), waiting `after` before each write.
+    pub fn start_after(
+        path: PathBuf,
+        after: Duration,
+        log: impl Fn(&str) + Send + Sync + 'static,
+    ) -> Self {
+        let shared = Arc::new(KeptShared {
+            path,
+            pending: Mutex::new(None),
+            wake: Condvar::new(),
+            writing: Mutex::new(()),
+            log: Box::new(log),
+        });
+        let weak = Arc::downgrade(&shared);
+        let _ = std::thread::Builder::new()
+            .name("hold-sizes-file".into())
+            .spawn(move || {
+                loop {
+                    let Some(shared) = weak.upgrade() else {
+                        return;
+                    };
+                    let waiting = {
+                        let pending = lock(&shared.pending);
+                        if pending.is_none() {
+                            // (wakes up now and then to notice the writer has gone)
+                            let (pending, _) = shared
+                                .wake
+                                .wait_timeout(pending, Duration::from_secs(1))
+                                .unwrap_or_else(PoisonError::into_inner);
+                            pending.is_some()
+                        } else {
+                            true
+                        }
+                    };
+                    if waiting {
+                        drop(shared);
+                        std::thread::sleep(after);
+                        let Some(shared) = weak.upgrade() else {
+                            return;
+                        };
+                        shared.write_pending();
+                    }
+                }
+            });
+        Self { shared }
+    }
+
+    /// Hands the table to write (the most recent first); returns at once.
+    pub fn offer(&self, entries: Vec<(PathBuf, Kept)>) {
+        *lock(&self.shared.pending) = Some(entries);
+        self.shared.wake.notify_one();
+    }
+
+    /// Writes what waits now, on this thread: before Hold exits.
+    pub fn flush(&self) {
+        self.shared.write_pending();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -420,5 +521,43 @@ mod tests {
         sizer.cancel(TabId(1));
         sizer.start(TabId(2), 1, 0, PathBuf::from("/y/abc"), sink);
         assert_eq!(rx.recv_timeout(WAIT), Ok((TabId(2), 1, 0, 3)));
+    }
+
+    #[test]
+    fn the_kept_sizes_are_written_once_after_a_burst_and_on_flush() {
+        let dir = std::env::temp_dir().join(format!("hold-kept-writer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("sizes.json");
+        let writer = KeptWriter::start_after(file.clone(), Duration::from_millis(200), |_| {});
+        let kept = |b| Kept {
+            bytes: b,
+            partial: false,
+            at: 1,
+        };
+        writer.offer(vec![(PathBuf::from(r"D:\a"), kept(1))]);
+        writer.offer(vec![(PathBuf::from(r"D:\a"), kept(2))]);
+        assert!(!file.exists(), "not at once");
+        let end = std::time::Instant::now() + WAIT;
+        while !file.exists() {
+            assert!(std::time::Instant::now() < end, "written in time");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        let (table, note) = sizes_cache::load(&file);
+        assert_eq!(note, None);
+        assert_eq!(
+            table.get(&PathBuf::from(r"D:\a")).map(|k| k.bytes),
+            Some(2),
+            "the latest"
+        );
+        writer.offer(vec![(PathBuf::from(r"D:\b"), kept(3))]);
+        writer.flush();
+        assert!(
+            sizes_cache::load(&file)
+                .0
+                .get(&PathBuf::from(r"D:\b"))
+                .is_some()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

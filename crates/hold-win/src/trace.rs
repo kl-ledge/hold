@@ -16,12 +16,12 @@ pub fn set_sink(sink: impl Fn(&str) + Send + Sync + 'static) {
 }
 
 /// Whether a sink was given.
-pub(crate) fn enabled() -> bool {
+pub fn enabled() -> bool {
     SINK.get().is_some()
 }
 
 /// Writes one line to the sink, if there is one.
-pub(crate) fn line(text: &str) {
+pub fn line(text: &str) {
     if let Some(sink) = SINK.get() {
         sink(text);
     }

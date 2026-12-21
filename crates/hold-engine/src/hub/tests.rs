@@ -22,6 +22,7 @@ use crate::lister::DirSource;
 use crate::sizes::SizeSource;
 use crate::watcher::{WatchEvent, WatchSource};
 
+mod clip;
 mod ops;
 
 /// Folders: `D:\x` has three files and a folder `sous`; `D:\x\sous` one file;
@@ -35,6 +36,8 @@ struct Disk {
     calls: AtomicUsize,
     /// How many times `D:\grand` was read.
     grand: AtomicUsize,
+    /// How many folders were walked for their size.
+    walks: AtomicUsize,
     gate: Mutex<Option<Receiver<()>>>,
     /// The folders watched, each with where its notifications go.
     watched: Arc<Mutex<HashMap<PathBuf, OnEvent>>>,
@@ -135,6 +138,7 @@ impl DirSource for Disk {
 /// thread, as the listing does.
 impl SizeSource for Disk {
     fn size(&self, dir: &Path, _cancelled: &dyn Fn() -> bool) -> FolderSize {
+        self.walks.fetch_add(1, Ordering::SeqCst);
         if *self.forbidden.lock().unwrap() == Some(std::thread::current().id()) {
             self.on_forbidden_thread.store(true, Ordering::SeqCst);
         }
@@ -231,6 +235,10 @@ struct Rig {
     hub: Hub,
     /// The operations' fake engine.
     ops: Arc<ops::FakeOps>,
+    /// The fake clipboard.
+    clip: Arc<clip::FakeClip>,
+    /// The fake menus.
+    menus: Arc<clip::FakeMenus>,
     brush: Arc<Brush>,
     icons: Arc<Icons>,
     disk: Arc<Disk>,
@@ -243,6 +251,11 @@ fn rig(settings_path: Option<PathBuf>) -> Rig {
 }
 
 fn rig_with(settings_path: Option<PathBuf>, frame: Duration) -> Rig {
+    rig_full(settings_path, frame, None)
+}
+
+/// A rig whose folder sizes are kept in `kept_sizes`.
+fn rig_full(settings_path: Option<PathBuf>, frame: Duration, kept_sizes: Option<PathBuf>) -> Rig {
     let (tx, rx) = mpsc::channel();
     let disk = Arc::new(Disk::default());
     let app = Arc::new(App {
@@ -257,6 +270,8 @@ fn rig_with(settings_path: Option<PathBuf>, frame: Duration) -> Rig {
     let brush = Arc::new(Brush::default());
     let icons = Arc::new(Icons::new(brush.clone()));
     let fake_ops = Arc::new(ops::FakeOps::default());
+    let fake_clip = Arc::new(clip::FakeClip::default());
+    let fake_menus = Arc::new(clip::FakeMenus::default());
     let hub = Hub::new(
         core,
         disk.clone(),
@@ -270,12 +285,17 @@ fn rig_with(settings_path: Option<PathBuf>, frame: Duration) -> Rig {
             sizes: disk.clone(),
             watch: Some(disk.clone()),
             ops: Some(fake_ops.clone()),
+            clipboard: Some(fake_clip.clone()),
+            menus: Some(fake_menus.clone()),
+            kept_sizes,
         },
     );
     hub.intent(Core::start);
     Rig {
         hub,
         ops: fake_ops,
+        clip: fake_clip,
+        menus: fake_menus,
         brush,
         icons,
         disk,
