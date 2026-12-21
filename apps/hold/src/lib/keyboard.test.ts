@@ -1,0 +1,148 @@
+// @vitest-environment jsdom
+import { afterEach, expect, test, vi } from "vitest";
+import fixture from "../../../../crates/hold-core/tests/fixtures/snapshot.json";
+import { handleKey, installKeyboard, matchKey, type KeyPress } from "./keyboard";
+import type { Action, KeyBinding } from "./snapshot";
+
+const keymap = fixture.keymap as KeyBinding[];
+
+/** A press: `key` and `code` as `KeyboardEvent` gives them, then the modifiers. */
+function press(key: string, code: string, mods: Partial<Omit<KeyPress, "key" | "code">> = {}): KeyPress {
+  return { key, code, ctrl: false, alt: false, shift: false, altGraph: false, ...mods };
+}
+
+// The cases of `match_key` in crates/hold-core/src/keymap.rs: the view gives the same answers.
+test("digits match by their physical key, as in Rust", () => {
+  expect(matchKey(keymap, press("1", "Digit1", { alt: true }))).toEqual({ tabGo: 1 });
+  // AZERTY: Alt and the « & » key
+  expect(matchKey(keymap, press("&", "Digit1", { alt: true }))).toEqual({ tabGo: 1 });
+  expect(matchKey(keymap, press("ç", "Digit9", { alt: true }))).toEqual({ tabGo: 9 });
+  expect(matchKey(keymap, press("4", "Numpad4", { alt: true }))).toEqual({ tabGo: 4 });
+  expect(matchKey(keymap, press("End", "Numpad1", { alt: true }))).toBeNull();
+  expect(matchKey(keymap, press("End", "Numpad1"))).toBe("last");
+  expect(matchKey(keymap, press("1", "Digit1"))).toBeNull();
+});
+
+test("Ctrl \\ is Ctrl AltGr 8 on AZERTY, and AltGr never makes Alt", () => {
+  expect(matchKey(keymap, press("\\", "Backslash", { ctrl: true }))).toBe("driveRoot");
+  expect(matchKey(keymap, press("\\", "Digit8", { ctrl: true, alt: true, altGraph: true }))).toBe("driveRoot");
+  expect(matchKey(keymap, press("€", "KeyE", { ctrl: true, alt: true, altGraph: true }))).toBeNull();
+  expect(matchKey(keymap, press("~", "Digit2", { ctrl: true, alt: true, altGraph: true }))).toBeNull();
+});
+
+test("letters follow the layout and named keys their name", () => {
+  expect(matchKey(keymap, press("w", "KeyZ", { ctrl: true }))).toBe("tabClose");
+  expect(matchKey(keymap, press("z", "KeyW", { ctrl: true }))).toBeNull();
+  expect(matchKey(keymap, press("W", "KeyZ", { ctrl: true, shift: true }))).toBe("tabCloseOthers");
+  expect(matchKey(keymap, press("F3", "F3", { ctrl: true, shift: true }))).toBe("sortReverse");
+  expect(matchKey(keymap, press("ArrowLeft", "ArrowLeft", { alt: true }))).toBe("back");
+  expect(matchKey(keymap, press("Tab", "Tab", { ctrl: true, shift: true }))).toBe("tabPrev");
+  expect(matchKey(keymap, press("F5", "F5"))).toBeNull();
+});
+
+/** Dispatches a keydown on `target` and returns the event and what `handleKey` ran. */
+function keydown(init: KeyboardEventInit, target: EventTarget = document.body, altGraph = false) {
+  const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+  if (altGraph) Object.defineProperty(event, "getModifierState", { value: (m: string) => m === "AltGraph" });
+  Object.defineProperty(event, "target", { value: target });
+  const ran: Action[] = [];
+  handleKey(event, keymap, (action) => ran.push(action));
+  return { event, ran };
+}
+
+test("Alt 1 goes to tab 1 and Ctrl Shift F3 reverses the sort", () => {
+  const alt1 = keydown({ key: "1", code: "Digit1", altKey: true });
+  expect(alt1.ran).toEqual([{ tabGo: 1 }]);
+  expect(alt1.event.defaultPrevented).toBe(true);
+  expect(keydown({ key: "F3", code: "F3", ctrlKey: true, shiftKey: true }).ran).toEqual(["sortReverse"]);
+});
+
+test("AZERTY: Alt & is Alt 1, Ctrl AltGr 8 the drive's root, € nothing", () => {
+  expect(keydown({ key: "&", code: "Digit1", altKey: true }).ran).toEqual([{ tabGo: 1 }]);
+  expect(keydown({ key: "\\", code: "Digit8", ctrlKey: true, altKey: true }, document.body, true).ran).toEqual(["driveRoot"]);
+  expect(keydown({ key: "€", code: "KeyE", ctrlKey: true, altKey: true }, document.body, true).ran).toEqual([]);
+});
+
+test("the WebView's own keys are swallowed and do nothing", () => {
+  for (const init of [
+    { key: "F5", code: "F5" },
+    { key: "f", code: "KeyF", ctrlKey: true },
+    { key: "p", code: "KeyP", ctrlKey: true },
+    { key: "+", code: "NumpadAdd", ctrlKey: true },
+    { key: "-", code: "Minus", ctrlKey: true },
+    { key: "F12", code: "F12" },
+    { key: " ", code: "Space" },
+  ]) {
+    const { event, ran } = keydown(init);
+    expect(ran, init.key).toEqual([]);
+    expect(event.defaultPrevented, init.key).toBe(true);
+  }
+});
+
+test("Ctrl R refreshes the folder, not the page", () => {
+  const { event, ran } = keydown({ key: "r", code: "KeyR", ctrlKey: true });
+  expect(ran).toEqual(["refresh"]);
+  expect(event.defaultPrevented).toBe(true);
+});
+
+test("Tab still moves the focus", () => {
+  expect(keydown({ key: "Tab", code: "Tab" }).event.defaultPrevented).toBe(false);
+  expect(keydown({ key: "Tab", code: "Tab", shiftKey: true }).event.defaultPrevented).toBe(false);
+});
+
+test("Backspace in the Ctrl L field edits the field and does not go up", () => {
+  const field = document.createElement("input");
+  const { event, ran } = keydown({ key: "Backspace", code: "Backspace" }, field);
+  expect(ran).toEqual([]);
+  expect(event.defaultPrevented).toBe(false);
+});
+
+test("in the field, editing keys work and the WebView's are swallowed", () => {
+  const field = document.createElement("input");
+  for (const key of ["a", "c", "v", "x", "z"]) {
+    expect(keydown({ key, code: `Key${key.toUpperCase()}`, ctrlKey: true }, field).event.defaultPrevented, key).toBe(false);
+  }
+  for (const init of [
+    { key: "F5", code: "F5" },
+    { key: "p", code: "KeyP", ctrlKey: true },
+    { key: "w", code: "KeyW", ctrlKey: true },
+  ]) {
+    const { event, ran } = keydown(init, field);
+    expect(ran).toEqual([]);
+    expect(event.defaultPrevented, init.key).toBe(true);
+  }
+});
+
+test("a key inside a menu is left to the menu", () => {
+  const menu = document.createElement("div");
+  menu.setAttribute("role", "menu");
+  const item = document.createElement("button");
+  menu.append(item);
+  document.body.append(menu);
+  expect(keydown({ key: "Enter", code: "Enter" }, item).ran).toEqual([]);
+  menu.remove();
+});
+
+afterEach(() => vi.restoreAllMocks());
+
+test("the window swallows the native context menu, Ctrl wheel and the middle button's scroll", () => {
+  const run = vi.fn();
+  const stop = installKeyboard(window, () => ({ keymap, run }));
+  const menu = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+  document.body.dispatchEvent(menu);
+  expect(menu.defaultPrevented).toBe(true);
+  const zoom = new WheelEvent("wheel", { bubbles: true, cancelable: true, ctrlKey: true });
+  document.body.dispatchEvent(zoom);
+  expect(zoom.defaultPrevented).toBe(true);
+  const scroll = new WheelEvent("wheel", { bubbles: true, cancelable: true });
+  document.body.dispatchEvent(scroll);
+  expect(scroll.defaultPrevented).toBe(false);
+  const middle = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 1 });
+  document.body.dispatchEvent(middle);
+  expect(middle.defaultPrevented).toBe(true);
+  document.body.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Enter", code: "Enter" }));
+  expect(run).toHaveBeenCalledWith("open");
+  stop();
+  document.body.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Enter", code: "Enter" }));
+  expect(run).toHaveBeenCalledTimes(1);
+});

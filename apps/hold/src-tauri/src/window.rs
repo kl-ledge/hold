@@ -52,6 +52,11 @@ pub fn create_main(app: &AppHandle, place: Option<WindowPlace>) -> tauri::Result
         .decorations(false)
         .transparent(true)
         .visible(false)
+        // WebView2's own keys (F5, Ctrl F, Ctrl P, Ctrl R…) and Ctrl +/−/wheel zoom never act:
+        // `AreBrowserAcceleratorKeysEnabled` and `IsZoomControlEnabled` off. The page still gets
+        // every key, and `keyboard.ts` turns it into Hold's actions.
+        .browser_accelerator_keys(false)
+        .zoom_hotkeys_enabled(false)
         .on_page_load(move |window, payload| {
             if payload.event() == PageLoadEvent::Finished && refused_there.load(Ordering::SeqCst) {
                 let _ = window.eval(MICA_REFUSED);
