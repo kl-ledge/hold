@@ -222,7 +222,7 @@ input:focus-visible {
   background: var(--at-ink2);
 }
 
-/* A pane: rounded, opaque, with the coral edge when active. */
+/* A pane: rounded, opaque, the neutral edge; in two panes the active one has the coral edge. */
 .hold-pane {
   position: relative;
   flex: 1 1 0;
