@@ -6,7 +6,21 @@
  * or the {@link RowsPage} mirrored in `./snapshot`.
  */
 
-import type { Action, Alert, Crumb, DriveView, KeyBinding, PaneView, Row, RowsPage, Snapshot, SortSpec, TabTitle, TabView, UpdateView } from "./snapshot";
+import type {
+  Action,
+  Alert,
+  Crumb,
+  DriveView,
+  KeyBinding,
+  PaneView,
+  Row,
+  RowsPage,
+  Snapshot,
+  SortSpec,
+  TabTitle,
+  TabView,
+  UpdateView,
+} from "./snapshot";
 
 /**
  * Whether `value` is a non-null object, so its keys can be read.
