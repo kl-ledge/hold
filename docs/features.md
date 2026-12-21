@@ -58,7 +58,7 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 
 | Fonctionnalité | Source | Lot | Maquette |
 |---|---|---|---|
-| Espace et Inser marquent et descendent ; fichiers marqués en corail | TC | 2 | proto |
+| Espace marque sans bouger le curseur (choix du propriétaire), Inser marque et descend ; fichiers marqués en corail | TC | 2 | proto |
 | Maj ↑ ↓, Ctrl A, Ctrl Maj A, inverser (*), même extension (Alt +), Ctrl clic, Maj clic | TC | 2 | proto |
 | Sélectionner ou désélectionner par masque (Num + / Num −), restaurer la sélection précédente (Num /) | TC | 2 | proto (fenêtre) |
 | Résumé sous la liste : marqués, taille marquée, dossiers et fichiers | TC | 1 | proto |
