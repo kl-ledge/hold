@@ -49,6 +49,18 @@ thread_local! {
     static BACKGROUND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many calls the calling thread made, for the tests.
+    static CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many calls the calling thread made through [`run`], for the tests.
+#[cfg(test)]
+pub fn calls_from_this_thread() -> usize {
+    CALLS.with(std::cell::Cell::get)
+}
+
 /// The calling thread is (or is no longer) in background mode: the shell calls it makes through [`run`] follow.
 pub fn set_background(on: bool) {
     BACKGROUND.with(|b| b.set(on));
@@ -98,6 +110,8 @@ fn run_with<T: Send + 'static>(
     root: &Path,
     job: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, NoAnswer> {
+    #[cfg(test)]
+    CALLS.with(|c| c.set(c.get() + 1));
     if with_stuck(|stuck| stuck.get(root).is_some_and(|&out| out >= STUCK_LIMIT)) {
         return Err(NoAnswer::RootLeft);
     }
@@ -111,7 +125,11 @@ fn run_with<T: Send + 'static>(
             if background {
                 crate::thumbs::background_mode(true);
             }
+            // (a COM apartment of the thread's own, undone when the thread ends; the job's
+            // shell objects are released when it returns)
+            let apartment = crate::shell::Apartment::enter();
             let answer = job();
+            drop(apartment);
             // (a call that was given up on frees its root for the next try once it comes back)
             with_stuck(|stuck| {
                 if thread_state.swap(BACK, Ordering::SeqCst) == GIVEN_UP
@@ -288,5 +306,24 @@ mod tests {
                 other => panic!("the root was not asked again: {other:?}"),
             }
         }
+    }
+
+    /// The call's thread is a COM apartment of its own (the shell's objects want one), undone
+    /// when the thread ends.
+    #[test]
+    fn a_call_runs_in_a_com_apartment_of_its_own() {
+        use windows::Win32::Foundation::S_FALSE;
+        use windows::Win32::System::Com::{
+            COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize,
+        };
+        let joined = run_with(Duration::from_secs(20), &root("com"), || {
+            // SAFETY: a second initialisation of the thread's apartment, balanced at once.
+            unsafe {
+                let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+                CoUninitialize();
+                hr
+            }
+        });
+        assert_eq!(joined, Ok(S_FALSE), "already a single-threaded apartment");
     }
 }
