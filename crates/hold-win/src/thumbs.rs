@@ -535,6 +535,44 @@ fn icon_registration(ext: &str) -> bool {
 pub fn learn_type(ext: &str) {
     has_unique_icon(ext);
     has_provider(ext);
+    is_registered(ext);
+}
+
+/// Whether Windows knows the type: `HKEY_CLASSES_ROOT\.ext` exists. A type it does not know
+/// has the generic icon. Read once for each extension and kept until Hold ends.
+pub fn is_registered(ext: &str) -> bool {
+    use windows::Win32::System::Registry::{
+        HKEY, HKEY_CLASSES_ROOT, KEY_QUERY_VALUE, RegCloseKey, RegOpenKeyExW,
+    };
+    static KNOWN: Mutex<Option<std::collections::HashMap<String, bool>>> = Mutex::new(None);
+    if ext.is_empty() {
+        return true;
+    }
+    if let Some(&known) = lock(&KNOWN).get_or_insert_with(Default::default).get(ext) {
+        return known;
+    }
+    let dotted = wide(format!(".{ext}"));
+    let mut key = HKEY::default();
+    // SAFETY: `dotted` ends in a zero; the key opened is closed at once.
+    // https://learn.microsoft.com/windows/win32/api/winreg/nf-winreg-regopenkeyexw
+    let found = unsafe {
+        let opened = RegOpenKeyExW(
+            HKEY_CLASSES_ROOT,
+            PCWSTR(dotted.as_ptr()),
+            None,
+            KEY_QUERY_VALUE,
+            &mut key,
+        )
+        .is_ok();
+        if opened {
+            let _ = RegCloseKey(key);
+        }
+        opened
+    };
+    lock(&KNOWN)
+        .get_or_insert_with(Default::default)
+        .insert(ext.to_string(), found);
+    found
 }
 
 /// What Windows says of a type's pictures, for the rows' icon keys (`hold_core::icons`):
@@ -548,6 +586,10 @@ impl hold_core::icons::IconKinds for WindowsKinds {
 
     fn thumbnail(&self, ext: &str) -> bool {
         has_provider(ext)
+    }
+
+    fn known(&self, ext: &str) -> bool {
+        is_registered(ext)
     }
 }
 
@@ -1018,6 +1060,13 @@ mod tests {
         assert!(img.data.as_chunks::<4>().0.iter().any(|p| p[3] > 0));
         let dir = get_image(Path::new(r"C:\Windows"), (32, 32), Kind::Icon).unwrap();
         assert!(dir.width > 0);
+    }
+
+    #[test]
+    fn a_type_windows_knows_is_registered_and_another_is_not() {
+        assert!(is_registered("txt"));
+        assert!(is_registered("exe"));
+        assert!(!is_registered("hold-another-unknown-type"));
     }
 
     #[test]

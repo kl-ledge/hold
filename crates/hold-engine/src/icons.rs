@@ -69,11 +69,34 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// A type's icon at a size: the key of the memory cache.
 type TypeKey = (String, bool, u32);
 
+/// How many types' icons are kept in memory; past it, the one asked least recently goes.
+const TYPES_KEPT: usize = 1024;
+
 #[derive(Default)]
 struct Types {
-    painted: HashMap<TypeKey, Png>,
+    /// The icons painted, each with when it was last asked (a count of the asks).
+    painted: HashMap<TypeKey, (Png, u64)>,
+    asks: u64,
     /// The asks waiting for a painting under way.
     waiting: HashMap<TypeKey, Vec<Done>>,
+}
+
+impl Types {
+    /// Keeps a type's icon, letting the one asked least recently go when there are
+    /// [`TYPES_KEPT`] already.
+    fn keep(&mut self, key: TypeKey, png: Png) {
+        if self.painted.len() >= TYPES_KEPT && !self.painted.contains_key(&key) {
+            let oldest = self
+                .painted
+                .iter()
+                .min_by_key(|(_, (_, asked))| *asked)
+                .map(|(k, _)| k.clone());
+            if let Some(oldest) = oldest {
+                self.painted.remove(&oldest);
+            }
+        }
+        self.painted.insert(key, (png, self.asks));
+    }
 }
 
 /// How many paths a generation of [`Paths`] holds before it becomes the old one.
@@ -163,7 +186,10 @@ impl Icons {
     fn type_icon(&self, key: TypeKey, done: Done) {
         {
             let mut types = lock(&self.types);
-            if let Some(png) = types.painted.get(&key) {
+            types.asks += 1;
+            let now = types.asks;
+            if let Some((png, asked)) = types.painted.get_mut(&key) {
+                *asked = now;
                 let png = png.clone();
                 drop(types);
                 return done(Some(png));
@@ -190,7 +216,7 @@ impl Icons {
                 let waiting = {
                     let mut types = lock(&types);
                     if let Some(png) = &png {
-                        types.painted.insert(key.clone(), png.clone());
+                        types.keep(key.clone(), png.clone());
                     }
                     types.waiting.remove(&key).unwrap_or_default()
                 };
@@ -318,6 +344,26 @@ mod tests {
                 folder: true
             }
         );
+    }
+
+    #[test]
+    fn the_types_icons_kept_are_bounded_and_the_least_recently_asked_goes() {
+        let (fake, icons) = service();
+        for i in 0..TYPES_KEPT {
+            let _ = ask(&icons, &format!("t:x{i}:16"), 1.0);
+            fake.answer_all();
+        }
+        // the first is asked again: it is the newest now
+        let _ = ask(&icons, "t:x0:16", 1.0);
+        assert!(fake.jobs().is_empty(), "kept");
+        let _ = ask(&icons, "t:another:16", 1.0);
+        fake.answer_all();
+        // x1 went, x0 stayed
+        let _ = ask(&icons, "t:x0:16", 1.0);
+        assert!(fake.jobs().is_empty(), "x0 kept");
+        let _ = ask(&icons, "t:x1:16", 1.0);
+        assert_eq!(fake.jobs().len(), 1, "x1 painted again");
+        assert!(lock(&icons.types).painted.len() <= TYPES_KEPT);
     }
 
     #[test]
