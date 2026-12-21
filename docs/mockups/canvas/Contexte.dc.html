@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Menu contextuel, sombre et clair</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:default}
+</style>
+</helmet>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 1440px; height: 900px; font-family: 'Geist', system-ui, sans-serif; font-size: 13px; line-height: 20px">
+<sc-for list="{{halves}}" as="h" hint-placeholder-count="2">
+<div style="position: relative; overflow: hidden; background: {{h.bench}}; color: {{h.ink}}">
+<div style="position: absolute; left: 24px; top: 14px; font-size: 11px; font-weight: 600; letter-spacing: .04em; color: {{h.ink2}}">{{h.caption}}</div>
+
+<!-- A crop of one pane: path line, column heads, rows -->
+<section aria-label="Volet gauche" style="position: absolute; left: 24px; top: 44px; right: 24px; bottom: 24px; border-radius: 10px; overflow: hidden; background: {{h.pane}}; box-shadow: 0 0 0 1px {{h.line}}">
+<div style="display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 10px; border-bottom: 1px solid {{h.line}}; font-family: 'Geist Mono', monospace; font-size: 13px">
+<span style="display: inline-flex; align-items: center; gap: 3px; padding: 0 4px 0 6px; border-radius: 4px; background: {{h.raise}}; font-weight: 500">D:<svg aria-hidden="true" width="8" height="8" viewBox="0 0 10 10" fill="none" stroke="{{h.ink2}}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3.5l3 3 3-3"/></svg></span>
+<span><span style="color: {{h.ink2}}">\Projets\</span><span style="font-weight: 500">berth</span><span style="color: {{h.ink2}}">\*.*</span></span>
+</div>
+<div style="display: grid; grid-template-columns: minmax(0, 1fr) 70px 110px 140px; gap: 12px; height: 30px; align-items: center; padding: 0 14px; border-bottom: 1px solid {{h.line}}; color: {{h.ink2}}; font-size: 12px">
+<span>Nom ↑</span><span>Ext.</span><span style="text-align: right">Taille</span><span>Modifié</span>
+</div>
+<sc-for list="{{h.rows}}" as="r" hint-placeholder-count="12">
+<div style="display: grid; grid-template-columns: minmax(0, 1fr) 70px 110px 140px; gap: 12px; height: 30px; align-items: center; padding: 0 14px; margin: 0 4px; border-radius: 6px; background: {{r.bg}}; box-shadow: {{r.ring}}">
+<span style="display: flex; align-items: center; gap: 8px; min-width: 0; color: {{r.color}}; font-weight: {{r.weight}}">
+<sc-if value="{{r.dir}}" hint-placeholder-val="{{true}}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="{{h.folder}}" fill-opacity=".85" style="flex: none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></sc-if>
+<sc-if value="{{r.file}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{h.ink2}}" stroke-width="1.8" stroke-linejoin="round" style="flex: none"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/></svg></sc-if>
+<span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{r.name}}</span></span>
+<span style="color: {{h.ink2}}">{{r.ext}}</span><span style="text-align: right; font-variant-numeric: tabular-nums">{{r.size}}</span><span style="color: {{h.ink2}}; font-variant-numeric: tabular-nums">{{r.date}}</span>
+</div>
+</sc-for>
+</section>
+
+<!-- Windows' own menu (the classic one, in the app's theme), with Hold's rows put in -->
+<sc-for list="{{h.menus}}" as="m" hint-placeholder-count="2">
+<div role="menu" aria-label="{{m.label}}" style="position: absolute; left: {{m.left}}; top: {{m.top}}; width: {{m.width}}; z-index: {{m.z}}; box-sizing: border-box; padding: 4px 0; border-radius: 8px; background: {{h.mbg}}; box-shadow: 0 0 0 1px {{h.mborder}}, 0 8px 16px {{h.mshadow}}; color: {{h.mink}}; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif; font-size: 12px; line-height: 16px">
+<sc-for list="{{m.rows}}" as="i" hint-placeholder-count="8">
+<sc-if value="{{i.sep}}" hint-placeholder-val="{{false}}"><div role="separator" style="height: 1px; margin: 4px 0; background: {{h.msep}}"></div></sc-if>
+<sc-if value="{{i.item}}" hint-placeholder-val="{{true}}">
+<div role="menuitem" aria-disabled="{{i.ariaDisabled}}" aria-haspopup="{{i.haspopup}}" style="display: flex; align-items: center; height: 28px; margin: 0 4px; padding: 0 8px 0 10px; border-radius: 4px; background: {{i.bg}}; color: {{i.color}}; font-weight: {{i.weight}}">
+<span style="flex: none; width: 16px; height: 16px; margin-right: 12px; display: grid; place-items: center">
+<sc-if value="{{i.check}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></sc-if>
+<sc-if value="{{i.badge}}" hint-placeholder-val="{{false}}"><span style="width: 16px; height: 16px; border-radius: 3px; display: grid; place-items: center; background: {{i.badgeBg}}; color: #fff; font-size: 8px; font-weight: 700; line-height: 1; font-family: system-ui, sans-serif">{{i.badgeText}}</span></sc-if>
+<sc-if value="{{i.share}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14 5l6 5-6 5"/><path d="M20 10h-7a8 8 0 0 0-8 8v1"/></svg></sc-if>
+<sc-if value="{{i.term}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 10l3 2-3 2M12 15h5"/></svg></sc-if>
+<sc-if value="{{i.folder}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="#e8b44c" style="flex: none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></sc-if>
+<sc-if value="{{i.doc}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg></sc-if>
+<sc-if value="{{i.link}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M10 14l6-6M11 8h5v5"/></svg></sc-if>
+<sc-if value="{{i.zip}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="#e8b44c" style="flex: none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 9v2M12 13v2M12 17v1" stroke="#6b4b12" stroke-width="1.6"/></svg></sc-if>
+</span>
+<span style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{i.label}}</span>
+<sc-if value="{{i.more}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none; margin-left: 12px"><path d="M9 6l6 6-6 6"/></svg></sc-if>
+</div>
+</sc-if>
+</sc-for>
+</div>
+</sc-for>
+
+<!-- Mouse pointer where the right click happened -->
+<svg aria-hidden="true" width="18" height="24" viewBox="0 0 18 24" style="position: absolute; left: {{h.mx}}; top: {{h.my}}; z-index: 9; filter: drop-shadow(0 1px 1px rgba(0,0,0,.4))"><path d="M1 1v18l5-4.5 3.5 7.5 3-1.4-3.4-7.3H16z" fill="#fff" stroke="#000" stroke-width="1.2" stroke-linejoin="round"/></svg>
+</div>
+</sc-for>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"cas":{"editor":"enum","options":["un fichier","plusieurs fichiers","un dossier","fond de la liste"],"default":"un fichier"},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  // What each case's menu holds, top to bottom. « hold » marks Hold's own rows (ExtraItem in rf-win/ctxmenu.rs: a label, no icon,
+  // no shortcut); every other row is Windows' own (the file type's commands, shell extensions, Propriétés).
+  menuFor(cas) {
+    const S = { sep: true };
+    const sendTo = { label: 'Envoyer vers', more: true, sub: [{ label: 'Bureau (créer un raccourci)', link: true }, { label: 'Destinataire', doc: true }, { label: 'Dossier compressé', zip: true }, { label: 'Documents', folder: true }, { label: 'Lecteur USB (F:)', folder: true }] };
+    const zip7 = { label: '7-Zip', more: true, badge: true, badgeBg: '#1f1f1f', badgeText: '7z' };
+    if (cas === 'plusieurs fichiers') return { x: 190, rowHit: 8, marks: [7, 8, 9], items: [
+      { label: '3 éléments', disabled: true }, S,
+      { label: 'Ouvrir', bold: true }, S,
+      { label: 'Couper', hold: true }, { label: 'Copier', hold: true }, { label: 'Supprimer', hold: true }, { label: 'Copier les chemins', hold: true }, S,
+      { label: 'Partager', share: true }, zip7, Object.assign({ open: true }, sendTo), S,
+      { label: 'Propriétés' }] };
+    if (cas === 'un dossier') return { x: 200, rowHit: 3, items: [
+      { label: 'Ouvrir', bold: true }, { label: 'Ouvrir dans un nouvel onglet', hold: true }, { label: 'Ouvrir dans l\u2019autre volet', hold: true, hot: true }, S,
+      { label: 'Ajouter aux favoris', hold: true }, S,
+      { label: 'Couper', hold: true }, { label: 'Copier', hold: true }, { label: 'Renommer', hold: true }, { label: 'Supprimer', hold: true }, { label: 'Copier le chemin', hold: true }, S,
+      { label: 'Ouvrir dans le Terminal', term: true }, { label: 'Accorder l\u2019accès à', more: true }, zip7, sendTo, S,
+      { label: 'Propriétés' }] };
+    if (cas === 'fond de la liste') return { x: 200, y: 560, items: [
+      { label: 'Affichage', hold: true, more: true, sub: [{ label: 'Détails', check: true }, { label: 'Icônes' }] },
+      { label: 'Actualiser', hold: true }, S,
+      { label: 'Coller', hold: true }, S,
+      { label: 'Ouvrir dans le Terminal', term: true }, S,
+      { label: 'Nouveau', more: true, open: true, sub: [{ label: 'Dossier', folder: true }, { label: 'Raccourci', link: true }, S, { label: 'Document texte', doc: true }, { label: 'Dossier compressé (zippé)', zip: true }] }, S,
+      { label: 'Propriétés' }] };
+    return { x: 180, rowHit: 7, items: [
+      { label: 'Ouvrir', bold: true }, Object.assign({ open: true }, { label: 'Ouvrir avec', more: true, sub: [
+        { label: 'Bloc-notes', badge: true, badgeBg: '#2b6cb0', badgeText: 'B' }, { label: 'Visual Studio Code', badge: true, badgeBg: '#1f7fd1', badgeText: '{ }' }, { label: 'Notepad++', badge: true, badgeBg: '#6aa84f', badgeText: 'N' }, S,
+        { label: 'Rechercher dans le Microsoft Store' }, { label: 'Choisir une autre application' }] }), S,
+      { label: 'Couper', hold: true }, { label: 'Copier', hold: true }, { label: 'Renommer', hold: true }, { label: 'Supprimer', hold: true }, { label: 'Copier le chemin', hold: true }, S,
+      { label: 'Modifier avec Notepad++', badge: true, badgeBg: '#6aa84f', badgeText: 'N' }, { label: 'Partager', share: true }, zip7, sendTo, S,
+      { label: 'Propriétés' }] };
+  }
+  renderVals() {
+    const cas = this.props.cas ?? 'un fichier';
+    const spec = this.menuFor(cas);
+    const D = (name, date) => ({ name, ext: '', size: '<DOSSIER>', date, dir: true });
+    const F = (name, ext, size, date) => ({ name, ext, size, date, dir: false });
+    const files = [{ name: '..', ext: '', size: '<HAUT>', date: '', dir: true },
+      D('.github', '20/12/2026 15:33'), D('apps', '20/12/2026 15:33'), D('crates', '20/12/2026 15:33'), D('docs', '19/12/2026 22:10'), D('packages', '18/12/2026 09:41'), D('tools', '17/12/2026 18:02'),
+      F('AGENTS', 'md', '24,0 Ko', '20/12/2026 15:33'), F('Cargo', 'lock', '123,0 Ko', '20/12/2026 15:33'), F('Cargo', 'toml', '260 o', '14/12/2026 11:20'),
+      F('README', 'md', '9,9 Ko', '18/12/2026 20:47'), F('CHANGELOG', 'md', '10,9 Ko', '20/12/2026 15:33'), F('package', 'json', '818 o', '20/12/2026 15:33')];
+    const themes = [
+      { caption: 'SOMBRE', bench: '#12100c', pane: '#221f1b', raise: '#35312d', card: '#2c2924', ink: '#f3eee6', ink2: '#a09a93', line: '#f3eee617', coral: '#f27a63', folder: '#d9a35a',
+        mbg: '#2c2c2c', mborder: 'rgba(255,255,255,.09)', mshadow: 'rgba(0,0,0,.45)', mink: '#ffffff', mdis: 'rgba(255,255,255,.4)', msep: 'rgba(255,255,255,.08)', mhot: 'rgba(255,255,255,.08)' },
+      { caption: 'CLAIR', bench: '#e1dcd6', pane: '#fbf7f1', raise: '#e9e5df', card: '#fffefb', ink: '#251e14', ink2: '#70685c', line: '#251e141c', coral: '#d6543d', folder: '#c98f3e',
+        mbg: '#f9f9f9', mborder: 'rgba(0,0,0,.12)', mshadow: 'rgba(0,0,0,.18)', mink: '#1a1a1a', mdis: 'rgba(0,0,0,.4)', msep: 'rgba(0,0,0,.09)', mhot: 'rgba(0,0,0,.06)' }];
+    // Row r of the list sits at 44 (pane top) + 38 (path line) + 31 (heads) + r * 30.
+    const rowTop = (r) => 44 + 38 + 31 + r * 30;
+    const mx = spec.x; const my = spec.rowHit !== undefined ? rowTop(spec.rowHit) + 12 : spec.y;
+    const rowH = (it) => it.sep ? 9 : 28;
+    const build = (items, t, openFirst) => items.map((it) => it.sep ? { sep: true, item: false } : {
+      sep: false, item: true, label: it.label, more: !!it.more, haspopup: it.more ? 'menu' : 'false', ariaDisabled: it.disabled ? 'true' : 'false',
+      check: !!it.check, badge: !!it.badge, badgeBg: it.badgeBg || '', badgeText: it.badgeText || '', share: !!it.share, term: !!it.term, folder: !!it.folder, doc: !!it.doc, link: !!it.link, zip: !!it.zip,
+      bg: it.open || it.hot ? t.mhot : 'transparent', color: it.disabled ? t.mdis : t.mink, weight: it.bold ? '600' : '400' });
+    const W = 264;
+    const halves = themes.map((t) => {
+      const menus = [{ label: 'Menu contextuel', left: mx + 'px', top: my + 'px', width: W + 'px', z: 5, rows: build(spec.items, t) }];
+      let y = my + 4;
+      for (const it of spec.items) { if (it.open && it.sub) menus.push({ label: it.label, left: (mx + W - 2) + 'px', top: (y - 4) + 'px', width: '236px', z: 6, rows: build(it.sub, t) }); y += rowH(it); }
+      const marks = spec.marks || [];
+      return { ...t, mx: mx + 'px', my: my + 'px', menus,
+        rows: files.map((r, ri) => { const cur = ri === spec.rowHit; const marked = marks.includes(ri);
+          return { ...r, file: !r.dir, bg: cur ? 'color-mix(in oklab, ' + t.coral + ' 16%, transparent)' : 'transparent', ring: cur ? 'inset 0 0 0 1px ' + t.coral + '99' : 'none',
+            color: marked ? t.coral : t.ink, weight: marked ? '600' : '400' }; }) };
+    });
+    return { halves };
+  }
+}
+</script>
+</body>
+</html>
