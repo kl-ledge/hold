@@ -194,7 +194,6 @@ const thumbOf = (key) => Object.keys(THUMBS).find((name) => thumbKey(name) === k
 const STATES = [
   { name: "normal", state: "normal" },
   { name: "cachés", state: "normal", hidden: true },
-  { name: "mica", state: "normal", mica: true },
   { name: "lecture", state: "lecture" },
   { name: "vide", state: "vide" },
   { name: "alerte", state: "alerte" },

@@ -1,51 +1,17 @@
 // Copyright (c) 2026 Özer Güzel (gelenmedya). MIT License: see vendor/rustyfiles/LICENSE.
 // From rustyfiles crates/rf-win/src/window.rs at 00303a5, adapted for Hold.
 
-//! The main window's frame: Mica behind it, a dark or light frame, Windows 11's corners.
+//! The main window's frame: a dark or light frame, Windows 11's corners.
 //!
 //! From rustyfiles: `set_dark_mode` and `set_round_corners`, here returning their errors.
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Dwm::{
-    DWM_SYSTEMBACKDROP_TYPE, DWMSBT_MAINWINDOW, DWMSBT_NONE, DWMWA_SYSTEMBACKDROP_TYPE,
     DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
     DWMWINDOWATTRIBUTE, DwmGetWindowAttribute, DwmSetWindowAttribute,
 };
 
-/// The material behind the window.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Backdrop {
-    /// Mica (`DWMSBT_MAINWINDOW`), the material of a main window.
-    Mica,
-    /// No material: the window draws its own opaque background.
-    None,
-}
-
-/// Puts `backdrop` behind the window `hwnd`.
-///
-/// Returns `Ok(false)` without touching the window on a Windows that has no materials
-/// (before Windows 11 22H2, see [`crate::osver::system_backdrops`]): the window stays
-/// opaque there.
-pub fn set_backdrop(hwnd: isize, backdrop: Backdrop) -> windows::core::Result<bool> {
-    if !crate::osver::system_backdrops() {
-        return Ok(false);
-    }
-    let value = match backdrop {
-        Backdrop::Mica => DWMSBT_MAINWINDOW,
-        Backdrop::None => DWMSBT_NONE,
-    };
-    set_attribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &value)?;
-    Ok(true)
-}
-
-/// The material DWM has for the window, as set by [`set_backdrop`]; for tests.
-pub fn backdrop_of(hwnd: isize) -> windows::core::Result<DWM_SYSTEMBACKDROP_TYPE> {
-    let mut value = DWMSBT_NONE;
-    get_attribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &mut value)?;
-    Ok(value)
-}
-
-/// Draws the window's frame (and the Mica tint) dark or light, to follow the theme.
+/// Draws the window's frame dark or light, to follow the theme.
 pub fn set_dark_frame(hwnd: isize, dark: bool) -> windows::core::Result<()> {
     let value = i32::from(dark);
     set_attribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &value)
@@ -143,18 +109,6 @@ mod tests {
             // SAFETY: the window was created by this thread and is destroyed once.
             // https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-destroywindow
             let _ = unsafe { DestroyWindow(HWND(self.0 as *mut _)) };
-        }
-    }
-
-    #[test]
-    fn mica_reads_back_where_windows_has_it() {
-        let window = TestWindow::new();
-        let applied = set_backdrop(window.0, Backdrop::Mica).expect("set Mica");
-        assert_eq!(applied, crate::osver::system_backdrops());
-        if applied {
-            assert_eq!(backdrop_of(window.0).expect("read"), DWMSBT_MAINWINDOW);
-            set_backdrop(window.0, Backdrop::None).expect("remove Mica");
-            assert_eq!(backdrop_of(window.0).expect("read"), DWMSBT_NONE);
         }
     }
 
