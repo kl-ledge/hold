@@ -5,8 +5,8 @@
 use hold_core::listing::TabId;
 use hold_core::ops::view::OpsWindow;
 use hold_core::ops::{OnConflict, OpId};
-use hold_core::state::{ConflictChoice, Effects, RoomChoice};
-use tauri::AppHandle;
+use hold_core::state::{ConflictChoice, Effects, MenuAt, RoomChoice};
+use tauri::{AppHandle, WebviewWindow};
 
 use super::hub;
 
@@ -91,4 +91,44 @@ pub async fn answer_conflict(app: AppHandle, op: OpId, choice: ConflictChoice, a
 #[tauri::command]
 pub async fn answer_room(app: AppHandle, op: OpId, choice: Option<RoomChoice>) {
     hub(&app).intent(move |core| core.answer_room(op, choice));
+}
+
+/// A right-click on tab `tab`'s list drawn at `generation` (`at`: a row, under the rows), or
+/// Shift F10 and the menu key (`selection`), at `x`, `y` in the page's pixels: the menu opens
+/// there, in screen pixels (a row's or the pointer's place).
+#[tauri::command]
+pub async fn context_menu(
+    app: AppHandle,
+    window: WebviewWindow,
+    tab: TabId,
+    generation: u64,
+    at: MenuAt,
+    x: f64,
+    y: f64,
+) {
+    let screen = match (window.inner_position(), window.scale_factor()) {
+        (Ok(origin), Ok(scale)) => Some(screen_point(origin.x, origin.y, scale, x, y)),
+        _ => None,
+    };
+    hub(&app).intent(move |core| core.context_menu(tab, generation, at, screen));
+}
+
+/// The page's point `x`, `y` (CSS pixels) on the screen, the page's top left being at
+/// `left`, `top` (screen pixels) with `scale` device pixels a CSS pixel.
+fn screen_point(left: i32, top: i32, scale: f64, x: f64, y: f64) -> (i32, i32) {
+    (
+        left + (x * scale).round() as i32,
+        top + (y * scale).round() as i32,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_point_is_put_on_the_screen_at_the_window_s_scale() {
+        assert_eq!(screen_point(100, 50, 1.5, 10.0, 20.0), (115, 80));
+        assert_eq!(screen_point(-1920, 0, 1.0, 3.4, 0.0), (-1917, 0));
+    }
 }
