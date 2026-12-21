@@ -24,6 +24,9 @@ export interface DrawnRow {
 /** The pages of one generation, by page number. */
 type Pages = Map<number, Row[]>;
 
+/** How many lists (tab and folder) keep their last pages, for a tab shown again. */
+const KEPT_LISTS = 16;
+
 /** The rows of the active tab's list, by page. */
 export class RowCache {
   private key = "";
@@ -32,8 +35,10 @@ export class RowCache {
   private rowCount = 0;
   private pages: Pages = new Map();
   private asked = new Set<number>();
-  /** The same folder's pages of the generation before, drawn until this one's arrive. */
+  /** The same list's pages of the generation before, drawn until this one's arrive. */
   private previous: { generation: number; pages: Pages } | null = null;
+  /** The last pages of the other lists, by key: a tab shown again draws them at once. */
+  private kept = new Map<string, { generation: number; pages: Pages }>();
 
   /**
    * @param fetch - Asks Rust for a page.
@@ -45,9 +50,11 @@ export class RowCache {
   ) {}
 
   /**
-   * The list the snapshot shows now. A new generation empties the cache; the same folder's
-   * last rows stand in until their pages arrive again (marked with their own generation, so
-   * that a click on one is dropped by Rust). Another folder or tab leaves nothing to stand in.
+   * The list the snapshot shows now. A new generation empties the cache; the pages of the
+   * generation before stand in until their pages arrive again (marked with their own
+   * generation, so that a click on one is dropped by Rust). Another list keeps its last pages
+   * aside: a tab shown again draws them at once (as they are if nothing changed there, standing
+   * in otherwise). Another folder in the same tab starts empty.
    * @param key - The tab and its folder: a change of either is another list.
    * @param tab - The tab, for `rows`.
    * @param generation - The rows' generation.
@@ -56,19 +63,29 @@ export class RowCache {
   setList(key: string, tab: TabId, generation: number, rowCount: number): void {
     this.rowCount = rowCount;
     if (key === this.key && generation === this.generation) return;
+    const last = this.pages.size > 0 ? { generation: this.generation, pages: this.pages } : this.previous;
     if (key === this.key) {
-      // keep what was drawn: the new generation's pages replace it as they come
-      const merged: Pages = new Map(this.previous?.pages);
-      for (const [n, rows] of this.pages) merged.set(n, rows);
-      this.previous = { generation: this.generation, pages: merged };
+      this.previous = last;
     } else {
-      this.previous = null;
+      if (last && this.key) {
+        this.kept.delete(this.key);
+        this.kept.set(this.key, last);
+        if (this.kept.size > KEPT_LISTS) this.kept.delete(this.kept.keys().next().value as string);
+      }
+      this.previous = this.kept.get(key) ?? null;
+      this.kept.delete(key);
     }
     this.key = key;
     this.tab = tab;
     this.generation = generation;
     this.pages = new Map();
     this.asked = new Set();
+    if (this.previous?.generation === generation) {
+      // the list as it was left: its pages are current
+      this.pages = this.previous.pages;
+      this.asked = new Set(this.pages.keys());
+      this.previous = null;
+    }
   }
 
   /**

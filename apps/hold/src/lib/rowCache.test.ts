@@ -99,7 +99,7 @@ test("a new generation empties the cache: its pages are asked again", async () =
   expect(cache.get(2)).toEqual({ row: row("g5-2"), generation: 5 });
 });
 
-test("another folder or tab empties everything, with nothing standing in", async () => {
+test("another folder empties everything, with nothing standing in", async () => {
   const { fetch, serve } = manual();
   const cache = new RowCache(fetch, () => {});
   cache.setList("1:D:\\x", 1, 4, 10);
@@ -107,6 +107,43 @@ test("another folder or tab empties everything, with nothing standing in", async
   await serve(0);
   cache.setList("1:D:\\y", 1, 5, 10);
   expect(cache.get(2)).toBeUndefined();
-  cache.setList("2:D:\\x", 2, 4, 10);
+  cache.setList("2:D:\\z", 2, 6, 10);
   expect(cache.get(2)).toBeUndefined();
+});
+
+test("each tab keeps its rows: back on a tab, they show at once", async () => {
+  const { calls, fetch, serve } = manual();
+  const cache = new RowCache(fetch, () => {});
+  cache.setList("1:D:\\x", 1, 4, 10);
+  cache.ensure(0, 9);
+  await serve(0);
+  cache.setList("2:D:\\y", 2, 5, 10);
+  cache.ensure(0, 9);
+  await serve(1);
+  // back on tab 1, nothing changed there: its rows are current, nothing asked again
+  cache.setList("1:D:\\x", 1, 4, 10);
+  expect(cache.get(2)).toEqual({ row: row("g4-2"), generation: 4 });
+  cache.ensure(0, 9);
+  expect(calls).toHaveLength(2);
+  // tab 2 changed while hidden: its last rows stand in until the new ones come
+  cache.setList("2:D:\\y", 2, 8, 10);
+  expect(cache.get(2)).toEqual({ row: row("g5-2"), generation: 5 });
+  cache.ensure(0, 9);
+  expect(calls.map((c) => c.generation)).toEqual([4, 5, 8]);
+});
+
+test("only the generation before stands in", async () => {
+  const { fetch, serve } = manual();
+  const cache = new RowCache(fetch, () => {});
+  cache.setList("1:D:\\x", 1, 4, 300);
+  cache.ensure(0, 10);
+  await serve(0);
+  await serve(1);
+  // generation 5 receives only its second page
+  cache.setList("1:D:\\x", 1, 5, 300);
+  cache.ensure(PAGE, PAGE + 10);
+  await serve(2);
+  cache.setList("1:D:\\x", 1, 6, 300);
+  expect(cache.get(0)).toBeUndefined();
+  expect(cache.get(PAGE)).toEqual({ row: row(`g5-${PAGE}`), generation: 5 });
 });
