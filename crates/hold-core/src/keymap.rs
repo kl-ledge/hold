@@ -426,6 +426,20 @@ mod tests {
     }
 
     #[test]
+    fn altgr_left_is_not_alt_left() {
+        // Windows: AltGr is Ctrl and Alt, so AltGr ← is Ctrl Alt ←, which is not bound
+        assert_eq!(
+            press("ArrowLeft", "ArrowLeft", true, true, false, true),
+            None
+        );
+        // AltGr held, Alt kept: a named key never drops Alt, only a typed character does
+        assert_eq!(
+            press("ArrowLeft", "ArrowLeft", false, true, false, true),
+            Some(Action::Back)
+        );
+    }
+
+    #[test]
     fn letters_follow_the_layout_and_named_keys_their_name() {
         // AZERTY: the W of the layout is where QWERTY has Z
         assert_eq!(
