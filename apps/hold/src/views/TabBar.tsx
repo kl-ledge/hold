@@ -1,0 +1,71 @@
+import { useCallback, useState } from "react";
+import { intents } from "../lib/ipc";
+import { send } from "../lib/send";
+import type { Action, PaneView, TabId } from "../lib/snapshot";
+import { TabMenu } from "./TabMenu";
+
+/**
+ * The pane's tab bar, « A · Pastilles » (`docs/mockups/lot-1/Onglets.dc.html`): pills on the
+ * pane's colour, the active one filled, the others in secondary ink, no coral; a padlock
+ * before a locked tab's title; a cross on the active or hovered tab, never on a locked one;
+ * « + » opens a new tab. A middle click closes a tab, a right click opens its menu.
+ * @param props - `pane` (its tabs), `act` (runs an action).
+ * @returns The tab bar.
+ */
+export function TabBar({ pane, act }: { pane: PaneView; act: (action: Action) => void }) {
+  const [menu, setMenu] = useState<{ id: TabId; left: number } | null>(null);
+  const close = useCallback(() => setMenu(null), []);
+  const menuTab = menu && pane.tabs.find((t) => t.id === menu.id);
+  return (
+    <>
+      <div role="tablist" aria-label="Onglets" className="hold-tabbar">
+        {pane.tabs.map((t, n) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={n === pane.activeTab}
+            className={`hold-tab${n === pane.activeTab ? " is-active" : ""}`}
+            title={t.title}
+            onClick={() => send("tab_select", intents.tabSelect(t.id))}
+            onAuxClick={(e) => {
+              if (e.button === 1) send("tab_close", intents.tabClose(t.id));
+            }}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              setMenu({ id: t.id, left: e.currentTarget.offsetLeft + 4 });
+            }}
+          >
+            {t.locked && (
+              <svg role="img" aria-label="Verrouillé" width="12" height="12" viewBox="0 0 24 24" className="hold-tab-lock">
+                <rect x="5" y="11" width="14" height="10" rx="2" />
+                <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+              </svg>
+            )}
+            <span className="hold-ellipsis">{t.title}</span>
+            {!t.locked && pane.tabs.length > 1 && (
+              <span
+                role="button"
+                aria-label="Fermer l'onglet"
+                title="Fermer l'onglet"
+                className="hold-tab-close"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  send("tab_close", intents.tabClose(t.id));
+                }}
+              >
+                <svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10">
+                  <path d="M1 1l8 8M9 1L1 9" />
+                </svg>
+              </span>
+            )}
+          </button>
+        ))}
+        <button type="button" className="hold-tab-new" aria-label="Nouvel onglet" title="Nouvel onglet" onClick={() => act("tabNew")}>
+          +
+        </button>
+      </div>
+      {menu && menuTab && <TabMenu tab={menuTab} only={pane.tabs.length === 1} left={menu.left} onClose={close} />}
+    </>
+  );
+}

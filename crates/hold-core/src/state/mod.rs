@@ -1,0 +1,380 @@
+//! The state Hold's one Rust process owns: panes of tabs, the drives, the settings. Views
+//! render its [`Snapshot`](crate::snapshot::Snapshot), ask for rows with
+//! [`Core::rows`], and send intents back (Berth's rule).
+//!
+//! Nothing here touches the disk: an intent changes the state and returns the
+//! [`Effects`] the caller hands to the workers once the state's lock is released
+//! (listings to start or cancel, sorts to run, files to open). Their results come back
+//! through [`Core::on_progress`], [`Core::on_failed`] and [`Core::on_open_failed`].
+
+mod intents;
+mod pane;
+mod tab;
+
+#[cfg(test)]
+mod list_tests;
+#[cfg(test)]
+mod path_tests;
+#[cfg(test)]
+mod tab_tests;
+#[cfg(test)]
+mod tests;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+
+use crate::drive::Drive;
+use crate::entry::{Entry, Filter};
+use crate::format::{FixedOffset, LocalOffset};
+use crate::keymap::{KeyBinding, effective};
+use crate::listing::TabId;
+use crate::settings::{PaneSession, Session, Settings, TabSession, WindowPlace};
+use crate::sort::SortSpec;
+
+pub use pane::MAX_CLOSED;
+pub use tab::View;
+
+pub(crate) use pane::Pane;
+pub(crate) use tab::{ListState, Tab};
+
+/// Lists `dir` for `tab`; its results come back with `generation`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ListJob {
+    /// The tab.
+    pub tab: TabId,
+    /// The listing's generation, given back with its results.
+    pub generation: u64,
+    /// The folder.
+    pub dir: PathBuf,
+    /// The order to give the entries.
+    pub sort: SortSpec,
+    /// Which entries the list shows.
+    pub filter: Filter,
+}
+
+/// Sorts a listing already received again (the sort or the hidden files changed), off the
+/// state's lock; the order comes back through [`Core::on_progress`], done, with `generation`.
+#[derive(Debug, Clone)]
+pub struct SortJob {
+    /// The tab.
+    pub tab: TabId,
+    /// Given back with the order.
+    pub generation: u64,
+    /// Every entry of the listing.
+    pub entries: Arc<[Entry]>,
+    /// The new sort.
+    pub sort: SortSpec,
+    /// Which entries the list shows.
+    pub filter: Filter,
+}
+
+impl SortJob {
+    /// The order of the entries the filter shows, sorted. Takes time on a big folder: run it
+    /// on a worker thread.
+    pub fn order(&self) -> Arc<[u32]> {
+        let mut order: Vec<u32> = (0..self.entries.len() as u32)
+            .filter(|&i| self.filter.accepts(&self.entries[i as usize]))
+            .collect();
+        self.sort.sort_indices(&self.entries, &mut order);
+        order.into()
+    }
+}
+
+/// The listing under way takes another sort or filter, without reading the disk again: from
+/// its next publish on, its batches come sorted with `sort` and `filter`, under `generation`
+/// instead of `from`. If that listing is over already, the caller starts a new one with
+/// [`list`](Self::list).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResortJob {
+    /// The tab.
+    pub tab: TabId,
+    /// The generation of the listing under way.
+    pub from: u64,
+    /// The generation its batches come under from now on.
+    pub generation: u64,
+    /// The new sort.
+    pub sort: SortSpec,
+    /// Which entries the list shows.
+    pub filter: Filter,
+    /// The folder, for the new listing if the one under way is over.
+    pub dir: PathBuf,
+}
+
+impl ResortJob {
+    /// The listing to start instead, when the one under way is over.
+    pub fn list(&self) -> ListJob {
+        ListJob {
+            tab: self.tab,
+            generation: self.generation,
+            dir: self.dir.clone(),
+            sort: self.sort,
+            filter: self.filter,
+        }
+    }
+}
+
+/// Opens a file with its default program; a failure comes back through
+/// [`Core::on_open_failed`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenJob {
+    /// The tab it was opened from, where the alert goes.
+    pub tab: TabId,
+    /// The file.
+    pub path: PathBuf,
+    /// Its name, for the alert.
+    pub name: String,
+}
+
+/// What an intent asks of the workers, to do once the state's lock is released.
+#[derive(Debug, Default)]
+pub struct Effects {
+    /// Listings to give up (their tab closed), before the listings to start.
+    pub cancel: Vec<TabId>,
+    /// Listings to start; each replaces its tab's listing in progress.
+    pub list: Vec<ListJob>,
+    /// Listings to sort again.
+    pub sort: Vec<SortJob>,
+    /// Listings under way to sort again as they go.
+    pub resort: Vec<ResortJob>,
+    /// Files to open.
+    pub open: Vec<OpenJob>,
+    /// Hold is to quit.
+    pub quit: bool,
+}
+
+impl Effects {
+    /// Adds what `other` asks, after what this asks.
+    pub fn merge(&mut self, other: Effects) {
+        self.cancel.extend(other.cancel);
+        self.list.extend(other.list);
+        self.sort.extend(other.sort);
+        self.resort.extend(other.resort);
+        self.open.extend(other.open);
+        self.quit |= other.quit;
+    }
+
+    /// Whether there is nothing to do.
+    pub fn is_empty(&self) -> bool {
+        self.cancel.is_empty()
+            && self.list.is_empty()
+            && self.sort.is_empty()
+            && self.resort.is_empty()
+            && self.open.is_empty()
+            && !self.quit
+    }
+}
+
+/// Why [`Core::rows`] gave no rows; the view asks again after the next snapshot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Refusal {
+    /// The generation asked for is no longer the tab's.
+    Stale,
+    /// No tab has this id (it was closed).
+    UnknownTab,
+}
+
+/// The environment variables of a path typed in the path line (`%APPDATA%\Hold`). Reading
+/// them touches neither the disk nor the network: it runs under the state's lock. `hold-win`
+/// gives Windows' own expansion.
+pub trait ExpandVars: Send + Sync {
+    /// `text` with every `%NAME%` of a variable that exists replaced by its value, without
+    /// case as Windows reads names; an unknown `%NAME%` stays as it is.
+    fn expand(&self, text: &str) -> String;
+}
+
+/// No variables: `text` as it is.
+struct NoVars;
+
+impl ExpandVars for NoVars {
+    fn expand(&self, text: &str) -> String {
+        text.to_string()
+    }
+}
+
+/// What the state needs from the system and cannot ask itself: the local time zone, for
+/// the dates, Windows' message for an error code, and the environment variables.
+#[derive(Clone)]
+pub struct Env {
+    /// The time zone the Modified column is written in.
+    pub tz: Arc<dyn LocalOffset + Send + Sync>,
+    /// Windows' message for an error code, for errors the spec has no sentence for.
+    pub os_message: Arc<dyn Fn(u32) -> String + Send + Sync>,
+    /// The environment variables of a typed path.
+    pub vars: Arc<dyn ExpandVars>,
+    /// Which types have an icon per file or a thumbnail, for the rows' icon keys.
+    pub icons: Arc<dyn crate::icons::IconKinds>,
+}
+
+impl Env {
+    /// UTC, error codes as numbers, no environment variables, the plain icon kinds: for
+    /// tests.
+    pub fn plain() -> Self {
+        Self {
+            tz: Arc::new(FixedOffset(0)),
+            os_message: Arc::new(|code| format!("erreur {code}")),
+            vars: Arc::new(NoVars),
+            icons: Arc::new(crate::icons::PlainKinds),
+        }
+    }
+}
+
+impl std::fmt::Debug for Env {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Env")
+    }
+}
+
+/// The state holder views render from and send intents to.
+#[derive(Debug)]
+pub struct Core {
+    pub(crate) panes: Vec<Pane>,
+    pub(crate) active_pane: usize,
+    pub(crate) drives: Vec<Drive>,
+    pub(crate) show_hidden: bool,
+    pub(crate) window: Option<WindowPlace>,
+    pub(crate) keymap: Vec<KeyBinding>,
+    /// The settings' `keymap`, as written, saved back as it is.
+    keymap_overrides: serde_json::Value,
+    pub(crate) env: Env,
+    /// The last tab id and the last generation given out.
+    next_tab: u64,
+    next_generation: u64,
+}
+
+impl Core {
+    /// The state of the settings' session; its tabs are listed by [`start`](Self::start).
+    /// A first launch, or a session without tabs, opens `home` (the personal folder).
+    pub fn new(settings: Settings, home: PathBuf, env: Env) -> Self {
+        let mut core = Self {
+            panes: Vec::new(),
+            active_pane: 0,
+            drives: Vec::new(),
+            show_hidden: settings.show_hidden,
+            window: settings.window,
+            keymap: effective(&settings.keymap).0,
+            keymap_overrides: settings.keymap.clone(),
+            env,
+            next_tab: 0,
+            next_generation: 0,
+        };
+        let session = settings.clamped_session();
+        for pane in session.panes {
+            let tabs = pane
+                .tabs
+                .into_iter()
+                .map(|t| {
+                    let id = core.new_tab_id();
+                    Tab::new(id, PathBuf::from(t.path), t.sort, t.view, t.locked)
+                })
+                .collect();
+            core.panes.push(Pane::new(tabs, pane.active));
+        }
+        if core.panes.is_empty() {
+            let id = core.new_tab_id();
+            let home = crate::path::clean(&home.to_string_lossy()).unwrap_or(home);
+            core.panes.push(Pane::new(
+                vec![Tab::new(
+                    id,
+                    home,
+                    SortSpec::default(),
+                    View::Details,
+                    false,
+                )],
+                0,
+            ));
+        }
+        core.active_pane = session.active_pane.min(core.panes.len() - 1);
+        core
+    }
+
+    /// The settings to keep: the hidden files, the session as it is now, the window.
+    pub fn settings(&self) -> Settings {
+        Settings {
+            show_hidden: self.show_hidden,
+            session: Session {
+                panes: self
+                    .panes
+                    .iter()
+                    .map(|p| PaneSession {
+                        tabs: p
+                            .tabs
+                            .iter()
+                            .map(|t| TabSession {
+                                path: t.path().to_string_lossy().into_owned(),
+                                sort: t.sort,
+                                view: t.view,
+                                locked: t.locked,
+                            })
+                            .collect(),
+                        active: p.active,
+                    })
+                    .collect(),
+                active_pane: self.active_pane,
+            },
+            window: self.window,
+            keymap: self.keymap_overrides.clone(),
+            ..Settings::default()
+        }
+    }
+
+    /// Where the window is, kept with the settings.
+    pub fn set_window(&mut self, place: WindowPlace) {
+        self.window = Some(place);
+    }
+
+    /// The drives the sidebar shows. Returns whether they changed.
+    pub fn set_drives(&mut self, drives: Vec<Drive>) -> bool {
+        if self.drives == drives {
+            return false;
+        }
+        self.drives = drives;
+        true
+    }
+
+    /// Which entries the lists show.
+    pub(crate) fn filter(&self) -> Filter {
+        Filter {
+            show_hidden: self.show_hidden,
+        }
+    }
+
+    pub(crate) fn new_tab_id(&mut self) -> TabId {
+        self.next_tab += 1;
+        TabId(self.next_tab)
+    }
+
+    pub(crate) fn next_generation(&mut self) -> u64 {
+        self.next_generation += 1;
+        self.next_generation
+    }
+
+    /// The pane and index of tab `id`.
+    pub(crate) fn locate(&self, id: TabId) -> Option<(usize, usize)> {
+        self.panes
+            .iter()
+            .enumerate()
+            .find_map(|(p, pane)| pane.tabs.iter().position(|t| t.id == id).map(|t| (p, t)))
+    }
+
+    pub(crate) fn tab(&self, p: usize, t: usize) -> &Tab {
+        &self.panes[p].tabs[t]
+    }
+
+    pub(crate) fn tab_mut(&mut self, p: usize, t: usize) -> &mut Tab {
+        &mut self.panes[p].tabs[t]
+    }
+
+    /// The active pane and its active tab.
+    pub(crate) fn active(&self) -> (usize, usize) {
+        (self.active_pane, self.panes[self.active_pane].active)
+    }
+}
+
+impl Settings {
+    fn clamped_session(&self) -> Session {
+        self.clone().clamped().session
+    }
+}

@@ -1,0 +1,46 @@
+//! Hold application entry point.
+//!
+//! The window is created by code, not by configuration (`"windows": []`), so that
+//! Hold decides its frame and background before it shows. A debug build runs under its
+//! own identifier ([`startup::identifier`]), beside an installed Hold.
+
+#![warn(missing_docs)]
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod app;
+mod commands;
+mod icons;
+mod publish;
+mod startup;
+mod window;
+
+fn main() {
+    let started = std::time::Instant::now();
+    let mut context = tauri::generate_context!();
+    let identifier = startup::identifier(&context.config().identifier, cfg!(debug_assertions));
+    context.config_mut().identifier = identifier;
+    tauri::Builder::default()
+        .register_asynchronous_uri_scheme_protocol(icons::SCHEME, icons::handle)
+        .invoke_handler(tauri::generate_handler![
+            commands::get_snapshot,
+            commands::rows::rows,
+            commands::act::act,
+            commands::act::cursor_to,
+            commands::act::open_row,
+            commands::act::sort_by,
+            commands::navigate::navigate,
+            commands::navigate::cancel_edit,
+            commands::tabs::tab_select,
+            commands::tabs::tab_close,
+            commands::tabs::tab_lock,
+            commands::drives::drive_open,
+        ])
+        .setup(move |app| {
+            app::setup(app, started)?;
+            Ok(())
+        })
+        .build(context)
+        .expect("failed to build Hold")
+        // (the settings are written as the window closes, off its thread: see `app::setup`)
+        .run(|_, _| {});
+}

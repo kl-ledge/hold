@@ -1,0 +1,285 @@
+{
+  "panes": [
+    {
+      "tabs": [
+        {
+          "id": 1,
+          "title": "moi",
+          "locked": true
+        },
+        {
+          "id": 2,
+          "title": "berth",
+          "locked": false
+        }
+      ],
+      "activeTab": 1,
+      "tab": {
+        "id": 2,
+        "path": "D:\\Projets\\berth",
+        "drive": "D:",
+        "crumbs": [
+          {
+            "name": "D:",
+            "path": "D:\\"
+          },
+          {
+            "name": "Projets",
+            "path": "D:\\Projets"
+          },
+          {
+            "name": "berth",
+            "path": "D:\\Projets\\berth"
+          }
+        ],
+        "free": "612,0 Go libres sur 1,8 To",
+        "sort": {
+          "key": "name",
+          "dir": "asc"
+        },
+        "view": "details",
+        "editing": false,
+        "canBack": false,
+        "canForward": false,
+        "canParent": true,
+        "parentRow": true,
+        "rowCount": 4,
+        "cursor": 1,
+        "generation": 6,
+        "listing": "ready",
+        "received": 4,
+        "empty": false,
+        "summary": "1 dossier · 2 fichiers, 24,3 Ko",
+        "alert": {
+          "before": "Accès refusé : ",
+          "subject": "D:\\System Volume Information",
+          "after": ""
+        }
+      }
+    }
+  ],
+  "activePane": 0,
+  "drives": [
+    {
+      "root": "C:\\",
+      "name": "Système (C:)",
+      "free": "188,0 Go libres sur 476,0 Go",
+      "kind": "disk",
+      "used": 0.605042,
+      "current": false
+    },
+    {
+      "root": "D:\\",
+      "name": "Disque local (D:)",
+      "free": "612,0 Go libres sur 1,8 To",
+      "kind": "disk",
+      "used": 0.66796875,
+      "current": true
+    }
+  ],
+  "showHidden": false,
+  "keymap": [
+    {
+      "keys": "Enter",
+      "action": "open"
+    },
+    {
+      "keys": "Backspace",
+      "action": "parent"
+    },
+    {
+      "keys": "Ctrl+PageUp",
+      "action": "parent"
+    },
+    {
+      "keys": "Alt+ArrowLeft",
+      "action": "back"
+    },
+    {
+      "keys": "Alt+ArrowRight",
+      "action": "forward"
+    },
+    {
+      "keys": "Ctrl+\\",
+      "action": "driveRoot"
+    },
+    {
+      "keys": "Alt+F1",
+      "action": "drivesLeft"
+    },
+    {
+      "keys": "Alt+F2",
+      "action": "drivesRight"
+    },
+    {
+      "keys": "Ctrl+L",
+      "action": "editPath"
+    },
+    {
+      "keys": "Alt+D",
+      "action": "editPath"
+    },
+    {
+      "keys": "Home",
+      "action": "first"
+    },
+    {
+      "keys": "End",
+      "action": "last"
+    },
+    {
+      "keys": "PageUp",
+      "action": "pageUp"
+    },
+    {
+      "keys": "PageDown",
+      "action": "pageDown"
+    },
+    {
+      "keys": "ArrowUp",
+      "action": "up"
+    },
+    {
+      "keys": "ArrowDown",
+      "action": "down"
+    },
+    {
+      "keys": "ArrowLeft",
+      "action": "left"
+    },
+    {
+      "keys": "ArrowRight",
+      "action": "right"
+    },
+    {
+      "keys": "Ctrl+T",
+      "action": "tabNew"
+    },
+    {
+      "keys": "Ctrl+ArrowUp",
+      "action": "tabOpenUnderCursor"
+    },
+    {
+      "keys": "Ctrl+W",
+      "action": "tabClose"
+    },
+    {
+      "keys": "Ctrl+Shift+W",
+      "action": "tabCloseOthers"
+    },
+    {
+      "keys": "Ctrl+Shift+T",
+      "action": "tabReopen"
+    },
+    {
+      "keys": "Ctrl+Tab",
+      "action": "tabNext"
+    },
+    {
+      "keys": "Ctrl+Shift+Tab",
+      "action": "tabPrev"
+    },
+    {
+      "keys": "Ctrl+F2",
+      "action": "viewDetails"
+    },
+    {
+      "keys": "Ctrl+F1",
+      "action": "viewIcons"
+    },
+    {
+      "keys": "Ctrl+F3",
+      "action": "sortName"
+    },
+    {
+      "keys": "Ctrl+F4",
+      "action": "sortExt"
+    },
+    {
+      "keys": "Ctrl+F5",
+      "action": "sortDate"
+    },
+    {
+      "keys": "Ctrl+F6",
+      "action": "sortSize"
+    },
+    {
+      "keys": "Ctrl+F7",
+      "action": "sortNone"
+    },
+    {
+      "keys": "Ctrl+Shift+F3",
+      "action": "sortReverse"
+    },
+    {
+      "keys": "Ctrl+H",
+      "action": "toggleHidden"
+    },
+    {
+      "keys": "Ctrl+R",
+      "action": "refresh"
+    },
+    {
+      "keys": "F2",
+      "action": "refresh"
+    },
+    {
+      "keys": "Alt+F4",
+      "action": "quit"
+    },
+    {
+      "keys": "Alt+Digit1",
+      "action": {
+        "tabGo": 1
+      }
+    },
+    {
+      "keys": "Alt+Digit2",
+      "action": {
+        "tabGo": 2
+      }
+    },
+    {
+      "keys": "Alt+Digit3",
+      "action": {
+        "tabGo": 3
+      }
+    },
+    {
+      "keys": "Alt+Digit4",
+      "action": {
+        "tabGo": 4
+      }
+    },
+    {
+      "keys": "Alt+Digit5",
+      "action": {
+        "tabGo": 5
+      }
+    },
+    {
+      "keys": "Alt+Digit6",
+      "action": {
+        "tabGo": 6
+      }
+    },
+    {
+      "keys": "Alt+Digit7",
+      "action": {
+        "tabGo": 7
+      }
+    },
+    {
+      "keys": "Alt+Digit8",
+      "action": {
+        "tabGo": 8
+      }
+    },
+    {
+      "keys": "Alt+Digit9",
+      "action": {
+        "tabGo": 9
+      }
+    }
+  ]
+}

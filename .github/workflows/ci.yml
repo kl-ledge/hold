@@ -1,0 +1,95 @@
+# Copyright (c) 2026 kl-ledge. MIT License: see https://github.com/kl-ledge/berth/blob/main/LICENSE.
+# From Berth .github/workflows/ci.yml at fde6d58, adapted for Hold.
+#
+# Linux checks: what does not need Windows.
+#
+# hold-core and hold-engine are plain Rust and run here. hold-win is empty off
+# Windows and the app (Tauri) needs GTK on Linux: both are built and tested by
+# ci-windows.yml. Do not install GTK or WebKit to widen this job.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - "feat/**"
+      - "fix/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Install Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch, 2026-12
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Install JavaScript dependencies
+        run: pnpm install --frozen-lockfile
+
+      # High and critical advisories fail the job; moderate ones are reported only.
+      - name: Audit JavaScript dependencies
+        run: pnpm audit --audit-level high
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      # --locked fails if Cargo.lock is stale for any workspace crate.
+      - name: Clippy
+        run: cargo clippy -p hold-core -p hold-engine --all-targets --locked -- -D warnings
+
+      - name: Test
+        run: cargo test -p hold-core -p hold-engine --locked
+
+      - name: Typecheck
+        run: pnpm -r exec tsc --noEmit
+
+      - name: Lint
+        run: pnpm exec eslint .
+
+      - name: Prettier
+        run: pnpm format:check
+
+      - name: JavaScript tests
+        run: pnpm -r test
+
+  deny:
+    name: cargo-deny
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Advisories, licences, bans and sources
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
