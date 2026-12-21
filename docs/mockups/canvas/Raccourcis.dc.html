@@ -273,7 +273,7 @@ class Component extends DCLogic {
     return {
       total: String(total),
       tcTitle: this.state.tc ? 'Réglages de Total Commander importés' : 'Total Commander trouvé sur ce PC',
-      tcText: this.state.tc ? 'Schéma Total Commander appliqué. Les favoris (Ctrl D) gardent leurs sous-menus. Les combinaisons en conflit sont signalées à la saisie.' : 'C:\\Program Files\\totalcmd\\wincmd.ini · raccourcis, favoris et leurs sous-menus, onglets, colonnes et couleurs',
+      tcText: this.state.tc ? 'Schéma Total Commander appliqué. Les favoris gardent leurs sous-menus. Les combinaisons en conflit sont signalées à la saisie.' : 'C:\\Program Files\\totalcmd\\wincmd.ini · raccourcis, favoris et leurs sous-menus, onglets, colonnes et couleurs',
       tcBtn: this.state.tc ? 'Annuler l\u2019import' : 'Importer depuis Total Commander',
       tcBg: this.state.tc ? '#35312d' : '#f27a63', tcColor: this.state.tc ? '#f3eee6' : '#250e0a',
       importTc: () => this.setState(this.state.tc ? { tc: false, scheme: 0 } : { tc: true, scheme: 1 }),
