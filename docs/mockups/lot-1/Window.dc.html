@@ -26,6 +26,8 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--coral);outline-
 <span style="font-weight: 600">Fichiers</span>
 <span style="color: var(--ink2)">{{path}}</span>
 <div style="flex: 1"></div>
+<sc-if value="{{updReady}}" hint-placeholder-val="{{false}}"><button title="Installer Hold 0.2.0 : Hold se ferme, s'installe et se rouvre" style="display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 13px; background: color-mix(in oklab, var(--coral) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--coral) 45%, transparent); color: var(--ink); font-size: 12px; font-weight: 500"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--coral)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Mise à jour prête · 0.2.0</button></sc-if>
+<sc-if value="{{updInstalling}}" hint-placeholder-val="{{false}}"><span style="display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 13px; background: var(--card); color: var(--ink2); font-size: 12px">Installation de 0.2.0…</span></sc-if>
 <button aria-label="Réduire" style="width: 46px; height: 40px; display: grid; place-items: center; color: var(--ink2)"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="M0 5h10" stroke="currentColor"/></svg></button>
 <button aria-label="Agrandir" style="width: 46px; height: 40px; display: grid; place-items: center; color: var(--ink2)"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="currentColor"/></svg></button>
 <button aria-label="Fermer" style="width: 46px; height: 40px; display: grid; place-items: center; color: var(--ink2)"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor"/></svg></button>
@@ -36,7 +38,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--coral);outline-
 <div style="padding: 4px 10px; font-size: 11px; font-weight: 600; color: var(--ink2); letter-spacing: .04em">LECTEURS</div>
 <sc-for list="{{drives}}" as="d" hint-placeholder-count="4">
 <button style="display: flex; flex-direction: column; gap: 4px; padding: 6px 10px; border-radius: 8px; text-align: left; background: {{d.bg}}">
-<span style="display: flex; justify-content: space-between; gap: 6px; width: 100%"><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{d.name}}</span><span style="flex: none; color: var(--ink2); font-size: 12px">{{d.free}}</span></span>
+<span title="{{d.name}}" style="display: flex; justify-content: space-between; gap: 6px; width: 100%"><span style="display: flex; min-width: 0; white-space: nowrap"><span style="min-width: 0; overflow: hidden; text-overflow: ellipsis">{{d.label}}</span><span style="flex: none">&nbsp;{{d.letter}}</span></span><span style="flex: none; color: var(--ink2); font-size: 12px">{{d.free}}</span></span>
 <span style="display: block; width: 100%; height: 4px; border-radius: 2px; background: var(--raise)"><span style="display: block; height: 4px; border-radius: 2px; background: var(--ink2); width: {{d.used}}"></span></span>
 </button>
 </sc-for>
@@ -45,14 +47,14 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--coral);outline-
 <div style="flex: 1; min-width: 0; display: flex; gap: 6px; padding: 6px; background: var(--bench)">
 <sc-for list="{{panes}}" as="p" hint-placeholder-count="1">
 <section aria-label="{{p.label}}" style="position: relative; flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; border-radius: 10px; overflow: hidden; background: var(--pane); box-shadow: {{p.paneRing}}">
-<div style="display: flex; align-items: flex-end; gap: 2px; padding: 6px 8px 0; background: var(--side)">
+<div style="display: flex; align-items: center; gap: 4px; height: 38px; flex: none; padding: 0 6px; border-bottom: 1px solid var(--line)">
 <sc-for list="{{p.tabs}}" as="t" hint-placeholder-count="3">
-<button onClick="{{t.pick}}" style="display: flex; align-items: center; gap: 6px; max-width: 180px; height: 30px; padding: 0 12px; border-radius: 8px 8px 0 0; white-space: nowrap; background: {{t.bg}}; color: {{t.color}}; box-shadow: {{t.line}}">
+<button onClick="{{t.pick}}" style="display: flex; align-items: center; gap: 6px; max-width: 180px; height: 28px; padding: 0 12px; border-radius: 7px; white-space: nowrap; background: {{t.bg}}; color: {{t.color}}; font-weight: {{t.weight}}">
 <sc-if value="{{t.locked}}" hint-placeholder-val="{{false}}"><svg role="img" aria-label="Verrouillé" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></sc-if>
 <span style="overflow: hidden; text-overflow: ellipsis">{{t.name}}</span>
 </button>
 </sc-for>
-<button aria-label="Nouvel onglet (Ctrl T)" title="Nouvel onglet (Ctrl T)" style="width: 28px; height: 28px; display: grid; place-items: center; color: var(--ink2)">+</button>
+<button aria-label="Nouvel onglet (Ctrl T)" title="Nouvel onglet (Ctrl T)" style="width: 26px; height: 26px; display: grid; place-items: center; border-radius: 6px; color: var(--ink2)">+</button>
 </div>
 <sc-if value="{{p.showMenu}}" hint-placeholder-val="{{false}}">
 <div role="menu" aria-label="Onglet berth" style="position: absolute; left: 12px; top: 38px; z-index: 3; width: 220px; padding: 4px; border-radius: 10px; background: var(--card); box-shadow: 0 0 0 1px var(--line2), 0 16px 32px -12px rgba(0,0,0,.55); display: flex; flex-direction: column">
@@ -66,7 +68,6 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--coral);outline-
 <button aria-label="Suivant (Alt →)" title="Suivant (Alt →)" disabled style="width: 26px; height: 26px; display: grid; place-items: center; border-radius: 6px; color: var(--ink2); opacity: .45"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg></button>
 <button aria-label="Dossier parent (Retour arrière)" title="Dossier parent (Retour arrière)" style="width: 26px; height: 26px; display: grid; place-items: center; border-radius: 6px; color: var(--ink2)"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
 </div>
-<span style="padding: 0 6px; border-radius: 4px; background: var(--raise); font-weight: 500">{{p.drive}}</span>
 <sc-if value="{{p.editing}}" hint-placeholder-val="{{false}}">
 <label style="flex: 1; min-width: 0; display: flex; align-items: center; height: 26px; padding: 0 8px; border-radius: 6px; background: var(--well); box-shadow: 0 0 0 1px var(--coral)">
 <span style="position: absolute; width: 1px; height: 1px; overflow: hidden">Chemin</span>
@@ -79,7 +80,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--coral);outline-
 <sc-if value="{{p.notEditing}}" hint-placeholder-val="{{true}}">
 <span style="flex: 1; min-width: 0; display: flex; align-items: center; overflow: hidden; white-space: nowrap">
 <sc-for list="{{p.crumbs}}" as="c" hint-placeholder-count="3">
-<button onClick="{{p.startEdit}}" title="Aller à {{c.full}} · Ctrl L pour taper un chemin" style="padding: 0 1px; border-radius: 3px; color: {{c.color}}; font-weight: {{c.weight}}">{{c.name}}</button><span style="color: var(--ink2)">\</span>
+<button onClick="{{p.startEdit}}" title="Aller à {{c.full}} · Ctrl L pour taper un chemin" style="padding: {{c.pad}}; margin-right: {{c.gap}}; border-radius: 4px; background: {{c.bg}}; color: {{c.color}}; font-weight: {{c.weight}}">{{c.name}}</button><span style="color: var(--ink2)">\</span>
 </sc-for>
 <span style="color: var(--ink2)">*.*</span>
 </span>
@@ -143,7 +144,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--coral);outline-
 </div>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["sombre","clair"],"default":"sombre"},"state":{"editor":"enum","options":["normal","lecture","vide","alerte","ctrll","verrou","icones"],"default":"normal"},"hidden":{"editor":"boolean","default":false},"mica":{"editor":"boolean","default":false},"split":{"editor":"boolean","default":false},"$preview":{"width":1280,"height":800}}'>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["sombre","clair"],"default":"sombre"},"state":{"editor":"enum","options":["normal","lecture","vide","alerte","ctrll","verrou","icones"],"default":"normal"},"hidden":{"editor":"boolean","default":false},"glass":{"editor":"number","default":0},"update":{"editor":"enum","options":["aucune","prete","installation"],"default":"aucune"},"split":{"editor":"boolean","default":false},"$preview":{"width":1280,"height":800}}'>
 class Component extends DCLogic {
   constructor(props) { super(props); this.state = { active: 0, cur: [null, null], tab: [0, 0], view: [null, null], edit: [null, null] }; }
   at(key, i, v) { const a = this.state[key].slice(); a[i] = v; return a; }
@@ -193,11 +194,11 @@ class Component extends DCLogic {
       .map((t, n) => ({ ...t, sel: cur === n ? 'true' : 'false', bg: cur === n ? wash : 'transparent', ring: cur === n ? ring : 'none', color: 'var(--ink)', pick: pick(n) }));
     return {
       label: i === 0 ? 'Volet gauche' : 'Volet droit', path,
-      paneRing: isActive ? '0 0 0 1px var(--coral)' : '0 0 0 1px var(--line)',
+      paneRing: split && isActive ? '0 0 0 1px var(--coral)' : '0 0 0 1px var(--line)',
       pathBare: path, drive, freeLine: split ? free.split(' sur ')[0] : free,
       editing, notEditing: !editing,
       startEdit: () => this.setState({ edit: this.at('edit', i, true), active: i }), stopEdit: () => this.setState({ edit: this.at('edit', i, false) }),
-      crumbs: segs.map((name, n) => ({ name, full: segs.slice(0, n + 1).join('\\') + (n === 0 ? '\\' : ''), color: n === segs.length - 1 ? 'var(--ink)' : 'var(--ink2)', weight: n === segs.length - 1 ? '500' : '400' })),
+      crumbs: segs.map((name, n) => ({ name, full: segs.slice(0, n + 1).join('\\') + (n === 0 ? '\\' : ''), color: n === 0 || n === segs.length - 1 ? 'var(--ink)' : 'var(--ink2)', weight: n === 0 || n === segs.length - 1 ? '500' : '400', bg: n === 0 ? 'var(--raise)' : 'transparent', pad: n === 0 ? '0 6px' : '0 1px', gap: n === 0 ? '2px' : '0' })),
       details: view === 'details', icons: view === 'icones',
       viewDetails: () => this.setState({ view: this.at('view', i, 'details'), cur: this.at('cur', i, null), active: i }),
       viewIcons: () => this.setState({ view: this.at('view', i, 'icones'), cur: this.at('cur', i, null), active: i }),
@@ -205,8 +206,8 @@ class Component extends DCLogic {
       detailsBg: view === 'details' ? 'var(--raise)' : 'transparent', detailsColor: view === 'details' ? 'var(--ink)' : 'var(--ink2)',
       iconsBg: view === 'icones' ? 'var(--raise)' : 'transparent', iconsColor: view === 'icones' ? 'var(--ink)' : 'var(--ink2)',
       tabs: tabs.map((name, n) => ({ name, locked: i === 0 && st === 'verrou' && n === 0, pick: () => this.setState({ tab: this.at('tab', i, n), active: i }),
-        bg: n === tabIdx ? 'var(--pane)' : 'transparent', color: n === tabIdx ? 'var(--ink)' : 'var(--ink2)',
-        line: n === tabIdx ? (isActive ? 'inset 0 2px 0 var(--coral)' : 'inset 0 2px 0 var(--line2)') : 'none' })),
+        bg: n === tabIdx ? 'var(--raise)' : 'transparent', color: n === tabIdx ? 'var(--ink)' : 'var(--ink2)',
+        weight: n === tabIdx ? 500 : 400 })),
       showMenu: i === 0 && st === 'verrou', alert: i === 0 && st === 'alerte',
       empty: i === 0 && st === 'vide', reading: i === 0 && st === 'lecture',
       rows: rows.map((r, n) => ({ ...r, file: !r.dir, sel: cur === n ? 'true' : 'false', bg: cur === n ? wash : 'transparent', ring: cur === n ? ring : 'none',
@@ -218,18 +219,22 @@ class Component extends DCLogic {
     const st = this.props.state ?? 'normal';
     const dark = (this.props.theme ?? 'sombre') === 'sombre';
     const hidden = !!this.props.hidden;
-    const mica = !!this.props.mica;
+    const glass = Math.max(0, Math.min(100, Number(this.props.glass ?? 0)));
+    // Berth's Transparence: 0 = opaque, 100 = Berth's translucent (card at 70 %, light 80 %). Tint = base + (100 % - base) x (100 - glass) / 100.
+    const base = dark ? 70 : 80;
+    const tint = Math.round(base + (100 - base) * (100 - glass) / 100);
     const split = !!this.props.split;
     const active = split ? this.state.active : 0;
     const panes = (split ? [0, 1] : [0]).map((i) => this.pane(i, st, hidden, i === active, split));
     const cur = panes[active];
     return {
       themeClass: dark ? 'hd' : 'hl',
-      rootBg: mica ? 'var(--mica)' : 'var(--pane)',
-      chromeBg: mica ? 'color-mix(in oklab, var(--side) 72%, var(--mica))' : 'var(--side)',
+      rootBg: glass > 0 ? (dark ? 'radial-gradient(circle at 8% 30%, #3b6f8f 0, transparent 45%), radial-gradient(circle at 2% 85%, #8a4f73 0, transparent 40%), radial-gradient(circle at 60% -10%, #4f7f5a 0, transparent 40%), #1b2230' : 'radial-gradient(circle at 8% 30%, #9cc7e0 0, transparent 45%), radial-gradient(circle at 2% 85%, #e6b3cf 0, transparent 40%), radial-gradient(circle at 60% -10%, #b9dcb9 0, transparent 40%), #e9eef5') : 'var(--pane)',
+      chromeBg: glass > 0 ? 'color-mix(in oklab, var(--side) ' + tint + '%, transparent)' : 'var(--side)',
+      updReady: this.props.update === 'prete', updInstalling: this.props.update === 'installation',
       path: cur.path, panes,
-      drives: [{ name: 'Système (C:)', l: 'C:', free: '188,0 Go libres', used: '81%' }, { name: 'Données (D:)', l: 'D:', free: '612,0 Go libres', used: '66%' }, { name: 'Sauvegarde (E:)', l: 'E:', free: '1,1 To libres', used: '45%' }, { name: 'Lecteur USB (F:)', l: 'F:', free: '12,4 Go libres', used: '22%' }, { name: 'partage (\\\\nas) (Z:)', l: 'Z:', free: '2,4 To libres', used: '40%' }]
-        .map((d) => ({ ...d, bg: d.l === cur.drive ? 'var(--card)' : 'transparent' }))
+      drives: [{ name: 'Système (C:)', l: 'C:', free: '188,0 Go libres', used: '81%' }, { name: 'Données (D:)', l: 'D:', free: '612,0 Go libres', used: '66%' }, { name: 'Sauvegarde (E:)', l: 'E:', free: '1,1 To libres', used: '45%' }, { name: 'Lecteur USB (F:)', l: 'F:', free: '12,4 Go libres', used: '22%' }, { name: 'work (\\\\bxlvdevfs01) (W:)', l: 'W:', free: '162,3 Go libres', used: '58%' }, { name: 'work (\\\\bxlvaccfs02) (X:)', l: 'X:', free: '198,6 Go libres', used: '47%' }, { name: 'partage (\\\\nas) (Z:)', l: 'Z:', free: '2,4 To libres', used: '40%' }]
+        .map((d) => ({ ...d, label: d.name.slice(0, -5), letter: d.name.slice(-4), bg: d.l === cur.drive ? 'var(--card)' : 'transparent' }))
     };
   }
 }
