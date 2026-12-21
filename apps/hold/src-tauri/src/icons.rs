@@ -6,8 +6,14 @@
 //! window's thread, nor under the state's lock. A key whose picture does not come (no
 //! picture, a painting dropped by a navigation) is answered 404, so that the view keeps its
 //! stand-in.
+//!
+//! With `HOLD_TRACE=1` each request is logged ([`IconTrace`]): its key, its status (200, 404,
+//! or timeout while no answer came) and its time.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use hold_engine::icons::{Icons, Png};
 use tauri::http::{Request, Response, StatusCode, header};
@@ -67,23 +73,123 @@ fn answer(png: Option<Png>) -> Response<Vec<u8>> {
     built.unwrap_or_else(|_| Response::new(Vec::new()))
 }
 
+/// How long a request may wait for its picture before the trace says `timeout`.
+const LATE: Duration = Duration::from_secs(10);
+
+/// One line of the trace for a request answered: `trace: icon t:md:16 200 3 ms`.
+fn answered_line(key: &str, status: u16, ms: u128) -> String {
+    format!("trace: icon {key} {status} {ms} ms")
+}
+
+/// One line of the trace for a request still without an answer after [`LATE`].
+fn timeout_line(key: &str, ms: u128) -> String {
+    format!("trace: icon {key} timeout {ms} ms")
+}
+
+/// A request the trace follows.
+struct Asked {
+    key: String,
+    at: Instant,
+    /// Logged as `timeout` already.
+    late: bool,
+}
+
+/// The `HOLD_TRACE=1` log of the protocol: each request with its key, its status and its
+/// time; a request without an answer after [`LATE`] is logged `timeout` (when the next
+/// request comes or is answered), and again with its status if it is answered at last.
+pub struct IconTrace {
+    log: Box<dyn Fn(&str) + Send + Sync>,
+    asked: Mutex<HashMap<u64, Asked>>,
+    next: AtomicU64,
+}
+
+impl IconTrace {
+    /// A trace writing its lines with `log`.
+    pub fn new(log: impl Fn(&str) + Send + Sync + 'static) -> Self {
+        Self {
+            log: Box::new(log),
+            asked: Mutex::default(),
+            next: AtomicU64::new(0),
+        }
+    }
+
+    /// A request for `key` came: its number, for [`IconTrace::answered`].
+    fn asked(&self, key: &str) -> u64 {
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        self.asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(
+                id,
+                Asked {
+                    key: key.to_string(),
+                    at: Instant::now(),
+                    late: false,
+                },
+            );
+        self.sweep(LATE);
+        id
+    }
+
+    /// Request `id` was answered with `status`.
+    fn answered(&self, id: u64, status: u16) {
+        let asked = self
+            .asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&id);
+        if let Some(a) = asked {
+            (self.log)(&answered_line(&a.key, status, a.at.elapsed().as_millis()));
+        }
+        self.sweep(LATE);
+    }
+
+    /// Logs `timeout` for each request waiting longer than `late`, once.
+    fn sweep(&self, late: Duration) {
+        let lines: Vec<String> = {
+            let mut asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
+            asked
+                .values_mut()
+                .filter(|a| !a.late && a.at.elapsed() >= late)
+                .map(|a| {
+                    a.late = true;
+                    timeout_line(&a.key, a.at.elapsed().as_millis())
+                })
+                .collect()
+        };
+        for line in lines {
+            (self.log)(&line);
+        }
+    }
+}
+
 /// The protocol's handler.
 pub fn handle<R: Runtime>(
     ctx: UriSchemeContext<'_, R>,
     request: Request<Vec<u8>>,
     responder: UriSchemeResponder,
 ) {
-    let Some((key, scale)) = parse(request.uri().path(), request.uri().query()) else {
-        return responder.respond(answer(None));
+    let parsed = parse(request.uri().path(), request.uri().query());
+    let trace = ctx
+        .app_handle()
+        .try_state::<Arc<IconTrace>>()
+        .map(|t| t.inner().clone());
+    let id = trace
+        .as_ref()
+        .map(|t| t.asked(parsed.as_ref().map_or(request.uri().path(), |p| &p.0)));
+    let respond = move |png: Option<Png>| {
+        if let (Some(trace), Some(id)) = (&trace, id) {
+            trace.answered(id, if png.is_some() { 200 } else { 404 });
+        }
+        responder.respond(answer(png));
+    };
+    let Some((key, scale)) = parsed else {
+        return respond(None);
     };
     let Some(icons) = ctx.app_handle().try_state::<Arc<Icons>>() else {
-        return responder.respond(answer(None));
+        return respond(None);
     };
-    icons.get(
-        &key,
-        scale,
-        Box::new(move |png| responder.respond(answer(png))),
-    );
+    icons.get(&key, scale, Box::new(respond));
 }
 
 #[cfg(test)]
@@ -103,6 +209,49 @@ mod tests {
         assert_eq!(parse("/t:md:16", Some("x=1&scale=2")).unwrap().1, 2.0);
         assert_eq!(parse("/t%3", None), None, "a broken escape");
         assert_eq!(parse("/%C3%A9", None), None, "no key is anything but ASCII");
+    }
+
+    /// The trace's lines, kept by the test.
+    fn traced() -> (IconTrace, Arc<Mutex<Vec<String>>>) {
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let kept = lines.clone();
+        (
+            IconTrace::new(move |l| kept.lock().unwrap().push(l.to_string())),
+            lines,
+        )
+    }
+
+    #[test]
+    fn the_trace_logs_each_request_with_its_status_and_its_time() {
+        let (trace, lines) = traced();
+        let a = trace.asked("t:md:16");
+        let b = trace.asked("m:0123456789abcdef:96x80");
+        trace.answered(a, 200);
+        trace.answered(b, 404);
+        let lines = lines.lock().unwrap();
+        assert_eq!(lines.len(), 2);
+        assert!(
+            lines[0].starts_with("trace: icon t:md:16 200 "),
+            "{}",
+            lines[0]
+        );
+        assert!(lines[0].ends_with(" ms"));
+        assert!(lines[1].starts_with("trace: icon m:0123456789abcdef:96x80 404 "));
+    }
+
+    #[test]
+    fn a_request_without_an_answer_is_logged_as_a_timeout_once() {
+        let (trace, lines) = traced();
+        let id = trace.asked("m:0123456789abcdef:96x80");
+        trace.sweep(Duration::ZERO);
+        trace.sweep(Duration::ZERO);
+        assert_eq!(lines.lock().unwrap().len(), 1, "once");
+        assert!(
+            lines.lock().unwrap()[0].starts_with("trace: icon m:0123456789abcdef:96x80 timeout ")
+        );
+        // answered at last: logged with its status
+        trace.answered(id, 200);
+        assert!(lines.lock().unwrap()[1].contains(" 200 "));
     }
 
     #[test]

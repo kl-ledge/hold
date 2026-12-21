@@ -44,5 +44,10 @@ Get-Content "$env:APPDATA\Hold\trace.log" -Tail 20
 | `trace: first rows N ms, K entries: <dossier>` | du début d'un listage à ses premières lignes publiées |
 | `trace: listed N ms, K entries: <dossier>` | du début d'un listage au dossier entier trié |
 | `trace: intent to snapshot N µs` | d'une intention (une touche) à l'instantané publié, côté Rust |
+| `trace: icon <clé> 200 N ms` | une image demandée par la vue (protocole `hold-icon`) et servie : `t:` icône d'un type, `f:` icône propre d'un fichier, `m:` miniature |
+| `trace: icon <clé> 404 N ms` | une image demandée et sans réponse du shell (ou abandonnée par une navigation) : la ligne garde son icône de remplacement |
+| `trace: icon <clé> timeout N ms` | une image toujours sans réponse après 10 s (écrit à la requête suivante) |
+
+Les miniatures gardées sur disque sont dans `%LOCALAPPDATA%\dev.hold.app\thumbs`, hors du dossier d'installation.
 
 Ces temps s'arrêtent à la publication : le dessin dans la WebView n'y est pas. `intent to snapshot` est donc la part de Rust dans « une touche jusqu'au curseur dessiné », pas toute la mesure.
