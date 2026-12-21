@@ -167,6 +167,7 @@ pub fn mapped_drives() -> Vec<(char, String)> {
     use windows::Win32::NetworkManagement::WNet::WNetGetConnectionW;
     use windows::core::PWSTR;
     // SAFETY: no arguments; returns a bit mask.
+    // https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-getlogicaldrives
     let mask = unsafe { GetLogicalDrives() };
     (0..26u8)
         .filter(|i| mask & (1 << i) != 0)

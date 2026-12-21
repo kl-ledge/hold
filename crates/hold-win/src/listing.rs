@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 
 use hold_core::entry::{Entry, EntryKind, attrs};
-use hold_core::listing::ListError;
+pub use hold_core::listing::ListError;
 use windows::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES, ERROR_PATH_NOT_FOUND, FILETIME,
     GetLastError,
@@ -155,6 +155,7 @@ fn list_dir_here(
         // https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-findnextfilew
         if unsafe { FindNextFileW(handle, &mut data) }.is_err() {
             // SAFETY: the last error of the failed call just above.
+            // https://learn.microsoft.com/windows/win32/api/errhandlingapi/nf-errhandlingapi-getlasterror
             let err = unsafe { GetLastError() };
             if err == ERROR_NO_MORE_FILES {
                 break Ok(());
@@ -245,6 +246,13 @@ fn classify_find_failure(dir: &Path, code: u32) -> Result<usize, ListError> {
         87 if drive_root => drive_letter(dir).is_some_and(|l| removable(l) && has_no_media(l)),
         _ => false,
     };
+    // "Nothing matches" also comes for a folder that is not there at all (one missing level
+    // under an existing one): told apart from an empty root by asking for the folder itself.
+    if matches!(code, 2 | 18)
+        && std::fs::metadata(dir).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    {
+        return Err(ListError::NotFound);
+    }
     find_failure(code, drive_root, no_media)
 }
 
@@ -517,9 +525,14 @@ mod tests {
             stat_entry(Path::new(r"C:\definitely\not\here\hold"), "x"),
             Err(ListError::NotFound)
         );
+        // one missing level under a folder that exists
+        let absent = std::env::temp_dir().join(format!("hold-absent-{}", std::process::id()));
+        let r = list_dir(&absent, 256, &|| false, &mut |_| {});
+        assert_eq!(r, Err(ListError::NotFound));
     }
 
     #[test]
+    #[ignore = "real TCP to a documentation address: a VPN or a proxy on a TUN adapter answers it; run in ci-windows.yml"]
     fn a_silent_server_is_told_in_less_than_two_and_a_half_seconds() {
         // TEST-NET-1, a documentation address nobody answers
         let t = Instant::now();

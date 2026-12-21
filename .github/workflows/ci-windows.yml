@@ -80,3 +80,8 @@ jobs:
 
       - name: Test
         run: cargo test --workspace --locked
+
+      # Tests marked #[ignore] because they need the real network to stay silent (a VPN
+      # answers every address); the runner has none.
+      - name: Network tests
+        run: cargo test -p hold-win --lib --locked -- --ignored
