@@ -21,6 +21,8 @@ const drives = [
   ["D:\\", "Données (D:)", "612,0 Go libres", 0.66],
   ["E:\\", "Sauvegarde (E:)", "1,1 To libres", 0.45],
   ["F:\\", "Lecteur USB (F:)", "12,4 Go libres", 0.22],
+  ["W:\\", "work (\\\\bxlvdevfs01) (W:)", "162,3 Go libres", 0.58],
+  ["X:\\", "work (\\\\bxlvaccfs02) (X:)", "198,6 Go libres", 0.47],
   ["Z:\\", "partage (\\\\nas) (Z:)", "2,4 To libres", 0.4],
 ];
 
