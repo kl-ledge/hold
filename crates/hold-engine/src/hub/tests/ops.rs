@@ -164,7 +164,7 @@ impl Rig {
                 fx.merge(core.act(Action::Down, 10, 1));
             }
             fx.merge(core.act(Action::CopyToOther, 10, 1));
-            fx.merge(core.dialog_submit(&dest, OnConflict::Ask, false));
+            fx.merge(core.dialog_submit(&dest, OnConflict::Ask, false, core.dialog_shown()));
             fx
         });
         ids[0]
@@ -369,7 +369,7 @@ fn closing_during_question_cancels() {
     assert_eq!(r.snap().dialog.map(|d| d.kind), Some(DialogKind::Quit));
     assert!(!r.hub.quitting());
     r.hub
-        .intent_wait(|core| core.dialog_submit("", OnConflict::Ask, false));
+        .intent_wait(|core| core.dialog_submit("", OnConflict::Ask, false, core.dialog_shown()));
     until("the question given up", || {
         answered.lock().unwrap().is_some()
     });
@@ -509,7 +509,7 @@ fn instant_ops_on_worker_not_queue() {
     });
     let ids = r.start(|core| {
         let mut fx = core.act(Action::NewFolder, 10, 1);
-        fx.merge(core.dialog_submit("neuf", OnConflict::Ask, false));
+        fx.merge(core.dialog_submit("neuf", OnConflict::Ask, false, core.dialog_shown()));
         fx
     });
     assert_eq!(ids.len(), 1);
@@ -757,7 +757,7 @@ mod on_disk {
         real.hub.intent(move |core| {
             let mut fx = core.act(Action::MarkAll, 10, 1);
             fx.merge(core.act(Action::CopyToOther, 10, 1));
-            fx.merge(core.dialog_submit(&to, OnConflict::Ask, false));
+            fx.merge(core.dialog_submit(&to, OnConflict::Ask, false, core.dialog_shown()));
             fx
         });
         let s = real.until("the conflict", 60, |s| s.ops.question.is_some());
@@ -811,7 +811,12 @@ mod on_disk {
         real.hub.intent(|core| {
             let mut fx = core.act(Action::Down, 10, 1);
             fx.merge(core.act(Action::CopyToOther, 10, 1));
-            fx.merge(core.dialog_submit(r"C:\Program Files", OnConflict::Ask, false));
+            fx.merge(core.dialog_submit(
+                r"C:\Program Files",
+                OnConflict::Ask,
+                false,
+                core.dialog_shown(),
+            ));
             fx
         });
         let s = real.until("the copy in error", 300, |s| {

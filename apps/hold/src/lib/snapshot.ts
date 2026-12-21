@@ -425,6 +425,8 @@ export interface DialogView {
   note: string | null;
   /** The names the note lists. */
   names: string[];
+  /** What the window says, as a number: sent back with the main button, which counts only for the window drawn. */
+  shown: number;
 }
 
 /** A row of the favourites menu: a favourite (`path`), a group (`items`), or both. */

@@ -244,6 +244,10 @@ struct Dialog {
     /// The Delete window's check of the recycle bin, and what it refuses (`None` until known).
     check: u64,
     refused: Option<Vec<PathBuf>>,
+    /// What the window says, as a number that changes when that changes (the bin's answer
+    /// turning items to a permanent deletion): its main button counts only for what the view
+    /// showed ([`DialogView::shown`]).
+    shown: u64,
 }
 
 /// The operations' part of the state.
@@ -401,6 +405,7 @@ impl Core {
             refusal: None,
             check: self.ops.next_check,
             refused: None,
+            shown: self.ops.next_check,
         });
     }
 
@@ -479,8 +484,18 @@ impl Core {
             && d.check == check
             && d.kind == DialogKind::Recycle
         {
+            // (items turned to a permanent deletion: the window says something else now)
+            if !refused.is_empty() {
+                self.ops.next_check += 1;
+                d.shown = self.ops.next_check;
+            }
             d.refused = Some(refused);
         }
+    }
+
+    /// What the window open says ([`DialogView::shown`]); 0 without one.
+    pub fn dialog_shown(&self) -> u64 {
+        self.ops.dialog.as_ref().map_or(0, |d| d.shown)
     }
 
     /// Escape, « Annuler », « Continuer les copies »: the window closes, nothing is done.
@@ -489,14 +504,25 @@ impl Core {
     }
 
     /// The window's main button (Enter): `text` is its field (empty without one),
-    /// `on_conflict` « Si un fichier existe », `queued` « File d'attente » (F2). A refusal
-    /// keeps the window open with its sentence under the field; otherwise the operation
-    /// starts and the sources' marks go.
-    pub fn dialog_submit(&mut self, text: &str, on_conflict: OnConflict, queued: bool) -> Effects {
+    /// `on_conflict` « Si un fichier existe », `queued` « File d'attente » (F2), `shown`
+    /// what the view showed of the window ([`DialogView::shown`]). A refusal keeps the window
+    /// open with its sentence under the field; otherwise the operation starts and the
+    /// sources' marks go. A press on a window that says something else since (« Corbeille »
+    /// become « Supprimer définitivement ») does nothing: the view shows the window as it is.
+    pub fn dialog_submit(
+        &mut self,
+        text: &str,
+        on_conflict: OnConflict,
+        queued: bool,
+        shown: u64,
+    ) -> Effects {
         let mut fx = Effects::default();
         let Some(d) = self.ops.dialog.clone() else {
             return fx;
         };
+        if d.shown != shown {
+            return fx;
+        }
         let place = self.locate(d.tab);
         let entries = place.map(|(p, t)| self.tab(p, t).list.entries.clone());
         let exists = |name: &str| {
@@ -1463,6 +1489,7 @@ impl Core {
             danger: false,
             note: None,
             names: Vec::new(),
+            shown: d.shown,
         };
         Some(match d.kind {
             DialogKind::Copy => DialogView {
