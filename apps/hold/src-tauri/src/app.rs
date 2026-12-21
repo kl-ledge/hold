@@ -64,6 +64,16 @@ fn thumbs_dir_in(local: &std::path::Path, debug: bool) -> PathBuf {
 
 /// How long Hold waits, as it exits, for its operations to stop between two chunks.
 const OPS_STOP: Duration = Duration::from_secs(3);
+/// How much longer it waits, its window hidden, for an operation that has not stopped by
+/// then (a slow share, the shell's engine): a copy stopped by the exit itself would leave a
+/// part-written file under its final name, which a copy that stops on its own removes.
+const OPS_STOP_MORE: Duration = Duration::from_secs(60);
+
+/// Cancels the operations and waits for them to stop through `close` ([`Hub::close_ops`]):
+/// [`OPS_STOP`], then [`OPS_STOP_MORE`] if they have not. Whether they all stopped.
+fn stop_ops(close: impl Fn(Duration) -> bool) -> bool {
+    close(OPS_STOP) || close(OPS_STOP_MORE)
+}
 
 /// The personal folder, opened at the first launch.
 fn home() -> PathBuf {
@@ -234,7 +244,7 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
                 .name("hold-close".into())
                 .spawn(move || {
                     let hub = app.state::<Hub>();
-                    hub.close_ops(OPS_STOP);
+                    stop_ops(|limit| hub.close_ops(limit));
                     if let Some(place) = place {
                         hub.intent(move |core| {
                             core.set_window(place);
@@ -256,6 +266,21 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closing_waits_longer_for_operations_that_did_not_stop() {
+        let waits = std::cell::RefCell::new(Vec::new());
+        let close = |stopped: bool| {
+            waits.borrow_mut().clear();
+            let ok = stop_ops(|limit| {
+                waits.borrow_mut().push(limit);
+                stopped || waits.borrow().len() > 1
+            });
+            (ok, waits.borrow().clone())
+        };
+        assert_eq!(close(true), (true, vec![OPS_STOP]));
+        assert_eq!(close(false), (true, vec![OPS_STOP, OPS_STOP_MORE]));
+    }
 
     fn arg(args: &[&str]) -> Option<String> {
         folder_argument_from(args.iter().map(|a| (*a).to_string()))
