@@ -40,6 +40,8 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 | Icônes et miniatures du shell, en cache disque | RF | 1 | — |
 | Colonne d'état Git, étiquettes de couleur, regroupement | RF | 8 | — |
 | Fichiers cachés affichés ou non (Ctrl H) | RF | 1 | — |
+| Actualiser à la demande (Ctrl R, F2) | TC | 1 | — |
+| Liste qui suit les changements du dossier ouvert, sans Ctrl R | RF | 3 | — |
 
 ## Navigation
 
