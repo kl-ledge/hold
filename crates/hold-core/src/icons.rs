@@ -17,8 +17,9 @@ use crate::state::View;
 
 /// The size of a row's icon in Details, in CSS pixels.
 pub const DETAILS_PX: u32 = 16;
-/// The size of a tile's icon in Icons, in CSS pixels: square, it fits the tile's art box.
-pub const ICONS_PX: u32 = 80;
+/// The size of a tile's icon in Icons, in CSS pixels: the mockup's folder, square, inside the
+/// tile's art box.
+pub const ICONS_PX: u32 = 72;
 /// The tile's art box in Icons, in CSS pixels: a thumbnail fits in it, its shape kept.
 pub const THUMB_BOX: (u32, u32) = (96, 80);
 
@@ -282,7 +283,7 @@ mod tests {
         assert_eq!(key(&folder, View::Details), ("t:.folder:16".into(), None));
         assert_eq!(
             key(&file("README.md"), View::Icons),
-            ("t:md:80".into(), None)
+            ("t:md:72".into(), None)
         );
     }
 
@@ -357,7 +358,7 @@ mod tests {
         for text in [
             "t:md:16",
             "t::16",
-            "t:.folder:80",
+            "t:.folder:72",
             "f:00ff00ff00ff00ff:16",
             "m:0123456789abcdef:96x80",
         ] {

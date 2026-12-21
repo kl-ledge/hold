@@ -11,7 +11,7 @@ import { RowIcon } from "./RowIcon";
 
 /** A tile of the Icons view: 112 × 132 px, 8 px apart, 12 px from the edges (the mockup's grid). */
 export const TILE = { width: 112, height: 132, gap: 8, pad: 12 };
-/** The box a tile's picture fits in: an 80 px icon, or a thumbnail fitted in it whole (crates/hold-core/src/icons.rs). */
+/** The box a tile's picture fits in: a 72 px icon (the mockup's folder), or a thumbnail fitted in it whole (crates/hold-core/src/icons.rs). */
 const ART = { width: 96, height: 80 };
 
 /**
@@ -96,6 +96,7 @@ export function IconGrid({
                 box={ART}
                 dim={hidden}
                 generation={generation}
+                scale={scale}
                 src={pictureOf(drawn.row[5], i)}
               />
             </span>

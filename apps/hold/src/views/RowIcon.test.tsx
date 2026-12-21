@@ -51,3 +51,9 @@ test("a picture that did not come is asked again by the next listing", () => {
   rerender(<RowIcon kind="file" size={56} generation={4} src={src} />);
   expect(container.querySelector("img")).not.toBeNull();
 });
+
+test("a picture painted in device pixels is laid out at its size in CSS pixels", () => {
+  const src = "http://hold-icon.localhost/t%3A.folder%3A72?scale=2";
+  const { container } = render(<RowIcon kind="dir" size={72} box={{ width: 96, height: 80 }} scale={2} src={src} />);
+  expect(container.querySelector("img")?.getAttribute("srcset")).toBe(`${src} 2x`);
+});
