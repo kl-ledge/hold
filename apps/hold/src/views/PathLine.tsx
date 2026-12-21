@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { intents } from "../lib/ipc";
+import { useKey, withKey } from "../lib/keys";
 import { send } from "../lib/send";
 import type { Action, TabView } from "../lib/snapshot";
 
@@ -12,7 +13,7 @@ const ICONS = {
 
 /**
  * A 26 px navigation button, greyed when it leads nowhere.
- * @param props - `label` (name and key), `icon`, `enabled`, `onClick`.
+ * @param props - `label` (name, and key when it has one), `icon`, `enabled`, `onClick`.
  * @returns The button.
  */
 function NavButton({ label, icon, enabled, onClick }: { label: string; icon: keyof typeof ICONS; enabled: boolean; onClick: () => void }) {
@@ -83,12 +84,20 @@ function PathField({ tab }: { tab: TabView }) {
  */
 export function PathLine({ tab, act }: { tab: TabView; act: (action: Action) => void }) {
   const last = tab.crumbs.length - 1;
+  const keys = {
+    back: useKey("back"),
+    forward: useKey("forward"),
+    parent: useKey("parent"),
+    editPath: useKey("editPath"),
+    details: useKey("viewDetails"),
+    icons: useKey("viewIcons"),
+  };
   return (
     <div className="hold-pathline">
       <div role="group" aria-label="Navigation" className="hold-navs">
-        <NavButton label="Précédent (Alt ←)" icon="back" enabled={tab.canBack} onClick={() => act("back")} />
-        <NavButton label="Suivant (Alt →)" icon="forward" enabled={tab.canForward} onClick={() => act("forward")} />
-        <NavButton label="Dossier parent (Retour arrière)" icon="parent" enabled={tab.canParent} onClick={() => act("parent")} />
+        <NavButton label={withKey("Précédent", keys.back)} icon="back" enabled={tab.canBack} onClick={() => act("back")} />
+        <NavButton label={withKey("Suivant", keys.forward)} icon="forward" enabled={tab.canForward} onClick={() => act("forward")} />
+        <NavButton label={withKey("Dossier parent", keys.parent)} icon="parent" enabled={tab.canParent} onClick={() => act("parent")} />
       </div>
       {tab.editing ? (
         <PathField key={tab.id} tab={tab} />
@@ -106,7 +115,7 @@ export function PathLine({ tab, act }: { tab: TabView; act: (action: Action) => 
               <button
                 type="button"
                 className={`hold-crumb${n === 0 ? " is-root" : ""}${n === last ? " is-last" : ""}`}
-                title={`Aller à ${c.path} · Ctrl L pour taper un chemin`}
+                title={keys.editPath ? `Aller à ${c.path} · ${keys.editPath} pour taper un chemin` : `Aller à ${c.path}`}
                 onClick={() => send("navigate", intents.navigate(tab.id, c.path))}
               >
                 {c.name}
@@ -123,8 +132,8 @@ export function PathLine({ tab, act }: { tab: TabView; act: (action: Action) => 
           type="button"
           className="hold-view"
           aria-pressed={tab.view === "details"}
-          aria-label="Vue détails (Ctrl F2)"
-          title="Détails (Ctrl F2)"
+          aria-label={withKey("Vue détails", keys.details)}
+          title={withKey("Détails", keys.details)}
           onClick={() => act("viewDetails")}
         >
           <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" strokeLinecap="round">
@@ -136,8 +145,8 @@ export function PathLine({ tab, act }: { tab: TabView; act: (action: Action) => 
           type="button"
           className="hold-view"
           aria-pressed={tab.view === "icons"}
-          aria-label="Vue icônes (Ctrl F1)"
-          title="Icônes (Ctrl F1)"
+          aria-label={withKey("Vue icônes", keys.icons)}
+          title={withKey("Icônes", keys.icons)}
           onClick={() => act("viewIcons")}
         >
           <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" strokeLinejoin="round">

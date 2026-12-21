@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { intents } from "./lib/ipc";
 import { installKeyboard } from "./lib/keyboard";
+import { KeymapContext } from "./lib/keys";
 import { send } from "./lib/send";
 import type { Action } from "./lib/snapshot";
 import { useSnapshot } from "./lib/useSnapshot";
@@ -8,6 +9,9 @@ import { useRootTheme } from "./lib/theme";
 import { Pane } from "./views/Pane";
 import { Sidebar } from "./views/Sidebar";
 import { TitleBar } from "./views/TitleBar";
+
+/** The key table before the first snapshot. */
+const NO_KEYS: never[] = [];
 
 /**
  * Root view of Hold's window: the title bar, the drives, and the bench with its pane. The
@@ -38,24 +42,26 @@ export function App() {
   useEffect(() => installKeyboard(window, () => ({ keymap: keymap.current, run: act })), [act]);
   const active = snapshot?.panes[snapshot.activePane];
   return (
-    <div className="hold-window">
-      <TitleBar path={active?.tab.path ?? ""} />
-      <div className="hold-body">
-        <Sidebar drives={snapshot?.drives ?? []} />
-        <main className="hold-bench">
-          {snapshot?.panes.map((pane, i) => (
-            <Pane
-              key={i}
-              pane={pane}
-              active={i === snapshot.activePane}
-              split={snapshot.panes.length > 1}
-              act={act}
-              onLayout={onLayout}
-              steer={steer}
-            />
-          ))}
-        </main>
+    <KeymapContext.Provider value={snapshot?.keymap ?? NO_KEYS}>
+      <div className="hold-window">
+        <TitleBar path={active?.tab.path ?? ""} />
+        <div className="hold-body">
+          <Sidebar drives={snapshot?.drives ?? []} />
+          <main className="hold-bench">
+            {snapshot?.panes.map((pane, i) => (
+              <Pane
+                key={i}
+                pane={pane}
+                active={i === snapshot.activePane}
+                split={snapshot.panes.length > 1}
+                act={act}
+                onLayout={onLayout}
+                steer={steer}
+              />
+            ))}
+          </main>
+        </div>
       </div>
-    </div>
+    </KeymapContext.Provider>
   );
 }
