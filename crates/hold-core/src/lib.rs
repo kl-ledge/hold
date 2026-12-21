@@ -8,6 +8,7 @@
 #![warn(missing_docs)]
 
 pub mod command;
+pub mod ctxmenu;
 pub mod drive;
 pub mod entry;
 pub mod favorites;

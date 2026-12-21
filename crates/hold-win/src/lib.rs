@@ -10,16 +10,22 @@
 #![cfg(windows)]
 #![warn(missing_docs)]
 
+pub mod clipboard;
+pub mod ctxmenu;
 pub mod dirsize;
 pub mod disk;
 pub mod drives;
 pub mod env;
+pub mod extpin;
 pub mod launch;
 pub mod listing;
+pub mod menu_theme;
 pub mod netprobe;
 pub mod open;
 pub mod ops;
+pub mod osver;
 pub mod shell;
+pub mod sta;
 pub mod stat;
 pub mod thumb_disk;
 pub mod thumb_limit;
