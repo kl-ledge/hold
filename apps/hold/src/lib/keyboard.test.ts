@@ -125,18 +125,15 @@ test("a key inside a menu is left to the menu", () => {
 
 afterEach(() => vi.restoreAllMocks());
 
-test("the window swallows the native context menu, Ctrl wheel and the middle button's scroll", () => {
+test("the window swallows the native context menu and the middle button's scroll", () => {
   const run = vi.fn();
+  const listened = vi.spyOn(window, "addEventListener");
   const stop = installKeyboard(window, () => ({ keymap, run }));
+  // no wheel listener: it would take scrolling off the compositor; WebView2's zoom is off in Rust
+  expect(listened.mock.calls.map(([type]) => type)).not.toContain("wheel");
   const menu = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
   document.body.dispatchEvent(menu);
   expect(menu.defaultPrevented).toBe(true);
-  const zoom = new WheelEvent("wheel", { bubbles: true, cancelable: true, ctrlKey: true });
-  document.body.dispatchEvent(zoom);
-  expect(zoom.defaultPrevented).toBe(true);
-  const scroll = new WheelEvent("wheel", { bubbles: true, cancelable: true });
-  document.body.dispatchEvent(scroll);
-  expect(scroll.defaultPrevented).toBe(false);
   const middle = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 1 });
   document.body.dispatchEvent(middle);
   expect(middle.defaultPrevented).toBe(true);
