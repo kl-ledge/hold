@@ -18,10 +18,12 @@ pub const MAX_PAGE: u32 = 512;
 pub const HIDDEN: u8 = 1;
 /// Flag of a row: the entry is a link or a junction.
 pub const LINK: u8 = 2;
+/// Flag of a row: the entry is marked (written in coral, weight 600).
+pub const MARKED: u8 = 4;
 
 /// One row: `[name, ext, size, modified, kind, icon, flags]`. `kind` is `up` (`..`), `dir`
 /// or `file`; `icon` is the key of its picture for the `hold-icon` protocol (see
-/// [`icons`]; `..` has a plain folder's); `flags` are [`HIDDEN`] and [`LINK`].
+/// [`icons`]; `..` has a plain folder's); `flags` are [`HIDDEN`], [`LINK`] and [`MARKED`].
 pub type Row = (String, String, String, String, RowKind, Option<String>, u8);
 
 /// What a row is.
@@ -81,39 +83,46 @@ impl Core {
         let dir = tab.path();
         let mut paths = Vec::new();
         let rows = (start..end)
-            .map(|row| match tab.list.entry_at(row, up) {
-                None => (
-                    "..".to_string(),
-                    String::new(),
-                    "<HAUT>".to_string(),
-                    String::new(),
-                    RowKind::Up,
-                    Some(icons::folder_key(tab.view).to_string()),
-                    0,
-                ),
-                Some(e) => {
-                    let (name, ext) = split_name_and_ext(&e.name, e.kind);
-                    let is_dir = e.kind == EntryKind::Dir;
-                    let flags =
-                        if e.is_hidden() { HIDDEN } else { 0 } | if e.link { LINK } else { 0 };
-                    let (key, path) = icons::key_for(e, dir, tab.view, kinds);
-                    let key = key.to_string();
-                    if let Some(path) = path {
-                        paths.push((key.clone(), path));
+            .map(|row| {
+                match tab
+                    .list
+                    .index_at(row, up)
+                    .and_then(|i| Some((i, tab.list.entries.get(i as usize)?)))
+                {
+                    None => (
+                        "..".to_string(),
+                        String::new(),
+                        "<HAUT>".to_string(),
+                        String::new(),
+                        RowKind::Up,
+                        Some(icons::folder_key(tab.view).to_string()),
+                        0,
+                    ),
+                    Some((i, e)) => {
+                        let (name, ext) = split_name_and_ext(&e.name, e.kind);
+                        let is_dir = e.kind == EntryKind::Dir;
+                        let flags = if e.is_hidden() { HIDDEN } else { 0 }
+                            | if e.link { LINK } else { 0 }
+                            | if tab.marks.is(i) { MARKED } else { 0 };
+                        let (key, path) = icons::key_for(e, dir, tab.view, kinds);
+                        let key = key.to_string();
+                        if let Some(path) = path {
+                            paths.push((key.clone(), path));
+                        }
+                        (
+                            name.to_string(),
+                            ext.to_string(),
+                            if is_dir {
+                                "<DOSSIER>".to_string()
+                            } else {
+                                size_fr(e.size)
+                            },
+                            datetime_fr(e.modified_ms, tz),
+                            if is_dir { RowKind::Dir } else { RowKind::File },
+                            Some(key),
+                            flags,
+                        )
                     }
-                    (
-                        name.to_string(),
-                        ext.to_string(),
-                        if is_dir {
-                            "<DOSSIER>".to_string()
-                        } else {
-                            size_fr(e.size)
-                        },
-                        datetime_fr(e.modified_ms, tz),
-                        if is_dir { RowKind::Dir } else { RowKind::File },
-                        Some(key),
-                        flags,
-                    )
                 }
             })
             .collect();

@@ -9,6 +9,7 @@ use crate::entry::Entry;
 use crate::history::{History, came_from};
 use crate::keymap::Action;
 use crate::listing::{ListError, TabId};
+use crate::mask::Mask;
 use crate::messages::{self, OpenFailure};
 use crate::path;
 use crate::sort::{SortKey, SortSpec};
@@ -72,6 +73,7 @@ impl Core {
 
     /// Clears the alert of the active tab: the first action after an alert takes it away.
     fn begin(&mut self) {
+        self.mark_run = None;
         let (p, t) = self.active();
         self.tab_mut(p, t).alert = None;
     }
@@ -80,6 +82,7 @@ impl Core {
     /// list shows, for PgUp and PgDn; `columns` how many tiles a line of the Icons view
     /// holds, for ↑ and ↓ there.
     pub fn act(&mut self, action: Action, page_rows: u32, columns: u32) -> Effects {
+        let run = self.mark_run;
         self.begin();
         let mut fx = Effects::default();
         let (p, t) = self.active();
@@ -117,21 +120,8 @@ impl Core {
             Action::Refresh => self.refresh(p, t, &mut fx),
             Action::First => self.move_cursor(p, t, |_, _| 0),
             Action::Last => self.move_cursor(p, t, |_, rows| rows.saturating_sub(1)),
-            // the first line: ↑ stays
-            Action::Up => {
-                self.move_cursor(p, t, |row, _| if row >= line { row - line } else { row })
-            }
-            // no tile below: the last one if it is on a line below, else stay
-            Action::Down => self.move_cursor(p, t, |row, rows| {
-                let last = rows.saturating_sub(1);
-                if row.saturating_add(line) <= last {
-                    row + line
-                } else if row / line < last / line {
-                    last
-                } else {
-                    row
-                }
-            }),
+            Action::Up => self.move_cursor(p, t, |row, _| line_up(row, line)),
+            Action::Down => self.move_cursor(p, t, |row, rows| line_down(row, rows, line)),
             Action::Left if icons => self.move_cursor(p, t, |row, _| row.saturating_sub(1)),
             Action::Right if icons => self.move_cursor(p, t, |row, _| row.saturating_add(1)),
             Action::Left | Action::Right => {}
@@ -201,10 +191,142 @@ impl Core {
             }
             Action::OpenLeft => self.open_in_pane(0, &mut fx),
             Action::OpenRight => self.open_in_pane(1, &mut fx),
-            // the view's popup
-            Action::DrivesLeft | Action::DrivesRight => {}
+            // Space on a folder also starts its size: task 3
+            Action::Mark | Action::MarkNoSize => {
+                if let Some(i) = self.cursor_index(p, t) {
+                    let on = !self.tab(p, t).marks.is(i);
+                    self.set_mark(p, t, i, on);
+                }
+                self.move_cursor(p, t, |row, _| row.saturating_add(1));
+            }
+            Action::MarkUp | Action::MarkDown => {
+                let index = self.cursor_index(p, t);
+                // the first entry decides: from a marked one, the run unmarks
+                let on = run.unwrap_or_else(|| !index.is_some_and(|i| self.tab(p, t).marks.is(i)));
+                self.mark_run = Some(on);
+                if let Some(i) = index {
+                    self.set_mark(p, t, i, on);
+                }
+                if action == Action::MarkUp {
+                    self.move_cursor(p, t, |row, _| line_up(row, line));
+                } else {
+                    self.move_cursor(p, t, |row, rows| line_down(row, rows, line));
+                }
+            }
+            Action::MarkAll => self.mark_where(p, t, true, |_| true),
+            Action::UnmarkAll => {
+                self.save_marks(p, t);
+                self.tab_mut(p, t).marks.unmark_all();
+                self.marks_changed(p, t);
+            }
+            Action::InvertMarks => {
+                self.save_marks(p, t);
+                let tab = self.tab_mut(p, t);
+                let order = tab.list.order.clone();
+                for &i in order.iter() {
+                    let Some(e) = tab.list.entries.get(i as usize) else {
+                        continue;
+                    };
+                    if !e.is_dir() {
+                        if tab.marks.is(i) {
+                            let name = e.name.clone();
+                            tab.marks.unmark(i, &name);
+                        } else {
+                            tab.marks.set(i, true);
+                        }
+                    }
+                }
+                self.marks_changed(p, t);
+            }
+            Action::MarkSameExt => {
+                let tab = self.tab(p, t);
+                let ext = tab
+                    .list
+                    .entry_at(tab.cursor.row, tab.up())
+                    .filter(|e| !e.is_dir())
+                    .map(|e| e.ext.clone());
+                if let Some(ext) = ext {
+                    self.mark_where(p, t, true, |e| !e.is_dir() && e.ext == ext);
+                }
+            }
+            Action::RestoreMarks => {
+                let tab = self.tab_mut(p, t);
+                let entries = tab.list.entries.clone();
+                if tab.marks.restore(&entries) {
+                    self.marks_changed(p, t);
+                }
+            }
+            // the view's popups and dialogs
+            Action::DrivesLeft | Action::DrivesRight | Action::MarkMask | Action::UnmarkMask => {}
         }
         fx
+    }
+
+    /// Ctrl click on a row of the list drawn at `generation`: the cursor goes there and the
+    /// row is marked or unmarked (never `..`). Dropped for an older generation.
+    pub fn mark_row(&mut self, tab: TabId, generation: u64, row: u32) -> Effects {
+        let mut fx = Effects::default();
+        let Some((p, t)) = self.drawn(tab, generation) else {
+            return fx;
+        };
+        self.focus(p, t, &mut fx);
+        self.begin();
+        self.move_cursor(p, t, |_, _| row);
+        if let Some(i) = self.cursor_index(p, t) {
+            let on = !self.tab(p, t).marks.is(i);
+            self.set_mark(p, t, i, on);
+        }
+        fx
+    }
+
+    /// Shift click on a row of the list drawn at `generation`: every row from the cursor's to
+    /// that one is marked (never `..`), and the cursor goes there. Dropped for an older
+    /// generation.
+    pub fn mark_range(&mut self, tab: TabId, generation: u64, row: u32) -> Effects {
+        let mut fx = Effects::default();
+        let Some((p, t)) = self.drawn(tab, generation) else {
+            return fx;
+        };
+        self.focus(p, t, &mut fx);
+        self.begin();
+        let from = self.tab(p, t).cursor.row;
+        self.move_cursor(p, t, |_, _| row);
+        let to = self.tab(p, t).cursor.row;
+        let tab = self.tab_mut(p, t);
+        let up = tab.up();
+        let mut changed = false;
+        for r in from.min(to)..=from.max(to) {
+            if let Some(i) = tab.list.index_at(r, up)
+                && !tab.marks.is(i)
+            {
+                tab.marks.set(i, true);
+                changed = true;
+            }
+        }
+        if changed {
+            self.marks_changed(p, t);
+        }
+        fx
+    }
+
+    /// « Marquer » (`mark`) or « Démarquer » with the masks `text` (see [`Mask`]) on tab
+    /// `tab`.
+    pub fn mark_mask(&mut self, tab: TabId, text: &str, mark: bool) -> Effects {
+        let mut fx = Effects::default();
+        let Some((p, t)) = self.locate(tab) else {
+            return fx;
+        };
+        self.focus(p, t, &mut fx);
+        self.begin();
+        let mask = Mask::parse(text);
+        self.mark_where(p, t, mark, |e| mask.matches(&e.name, e.is_dir()));
+        fx
+    }
+
+    /// Shift let go: the next Shift ↑ or ↓ starts a run of its own.
+    pub fn end_mark_run(&mut self) -> Effects {
+        self.mark_run = None;
+        Effects::default()
     }
 
     /// A click on a row of the list drawn at `generation`: the cursor goes there, and the
@@ -336,7 +458,8 @@ impl Core {
         }
         let rows_generation = self.next_generation();
         let tab = self.tab_mut(p, t);
-        tab.list = Listing::new(entries, order, done);
+        let old = std::mem::replace(&mut tab.list, Listing::new(entries, order, done));
+        tab.marks.follow(&old.entries, &tab.list.entries, done);
         tab.generation = rows_generation;
         if done {
             tab.awaiting = rows_generation;
@@ -370,6 +493,7 @@ impl Core {
             let tab = self.tab_mut(p, t);
             tab.history.replace_current(up);
             tab.cursor = Cursor::on(Target::Entry(name));
+            tab.marks.clear();
             self.list(p, t, &mut fx);
             return fx;
         }
@@ -382,6 +506,7 @@ impl Core {
                 tab.alert = messages::list_failed(ListError::NotFound, gone, &*os);
             }
             tab.fallback = None;
+            tab.marks.clear();
             match path::parent(&dir) {
                 Some(up) => {
                     tab.history.replace_current(up);
@@ -406,17 +531,21 @@ impl Core {
         }
         match fallback {
             Some(Fallback::Restore(saved)) => {
+                let saved = *saved;
+                let reading = saved.list.state == ListState::Reading;
                 let tab = self.tab_mut(p, t);
                 tab.history = saved.history;
                 tab.cursor = saved.cursor;
                 tab.missing = Missing::Alert;
                 tab.alert = alert;
-                if saved.list.state != ListState::Reading {
-                    tab.list = saved.list;
-                    self.bump(p, t);
-                } else {
-                    // it was itself still coming in: list it again, the cursor kept
+                tab.list = saved.list;
+                tab.marks = saved.marks;
+                if reading {
+                    // it was itself still coming in: list it again, the cursor and the marks
+                    // kept
                     self.list(p, t, &mut fx);
+                } else {
+                    self.bump(p, t);
                 }
             }
             Some(Fallback::Close { origin }) => {
@@ -429,6 +558,7 @@ impl Core {
             None => {
                 let tab = self.tab_mut(p, t);
                 tab.list = Listing::failed();
+                tab.marks.clear();
                 tab.missing = Missing::Alert;
                 tab.alert = alert;
                 let up = tab.up();
@@ -482,6 +612,8 @@ impl Core {
         tab.awaiting = job;
         tab.generation = rows;
         tab.reading = Some(job);
+        // the same folder listed again: the marks come back on the entries by name
+        tab.marks.detach(&tab.list.entries);
         tab.list = Listing::reading();
         let up = tab.up();
         tab.cursor.resolve(&tab.list, up);
@@ -502,6 +634,7 @@ impl Core {
         let tab = self.tab_mut(p, t);
         tab.awaiting = job;
         tab.reading = Some(job);
+        tab.marks.fresh = true;
         fx.list.push(ListJob {
             tab: tab.id,
             generation: job,
@@ -566,6 +699,7 @@ impl Core {
             }
         }
         let to = tab.path().to_path_buf();
+        tab.marks.clear();
         tab.cursor =
             Cursor::on(came_from(&from, &to).map_or(Target::Top, |n| Target::Entry(n.into())));
         tab.missing = Missing::Alert;
@@ -616,6 +750,68 @@ impl Core {
         }
     }
 
+    // ---- marks -------------------------------------------------------------------------
+
+    /// The index of the entry under the cursor (`None` on `..`).
+    fn cursor_index(&self, p: usize, t: usize) -> Option<u32> {
+        let tab = self.tab(p, t);
+        tab.list.index_at(tab.cursor.row, tab.up())
+    }
+
+    /// Marks or unmarks entry `i`.
+    fn set_mark(&mut self, p: usize, t: usize, i: u32, on: bool) {
+        let tab = self.tab_mut(p, t);
+        if tab.marks.is(i) == on {
+            return;
+        }
+        if on {
+            tab.marks.set(i, true);
+        } else if let Some(e) = tab.list.entries.get(i as usize) {
+            let name = e.name.clone();
+            tab.marks.unmark(i, &name);
+        }
+        self.marks_changed(p, t);
+    }
+
+    /// Keeps the marks for Num/, before a collective change.
+    fn save_marks(&mut self, p: usize, t: usize) {
+        let tab = self.tab_mut(p, t);
+        let entries = tab.list.entries.clone();
+        tab.marks.save(&entries);
+    }
+
+    /// A collective change: every entry shown that `pick` takes is marked (`on`) or unmarked.
+    fn mark_where(&mut self, p: usize, t: usize, on: bool, pick: impl Fn(&Entry) -> bool) {
+        self.save_marks(p, t);
+        let tab = self.tab_mut(p, t);
+        let order = tab.list.order.clone();
+        let entries = tab.list.entries.clone();
+        for &i in order.iter() {
+            let Some(e) = entries.get(i as usize) else {
+                continue;
+            };
+            if pick(e) {
+                if on {
+                    tab.marks.set(i, true);
+                } else {
+                    tab.marks.unmark(i, &e.name);
+                }
+            }
+        }
+        self.marks_changed(p, t);
+    }
+
+    /// The marks changed: the rows carry them, so they get a new generation, and the view
+    /// asks for them again. A listing or a sort under way keeps its own.
+    fn marks_changed(&mut self, p: usize, t: usize) {
+        let g = self.next_generation();
+        let tab = self.tab_mut(p, t);
+        if tab.settled() {
+            tab.awaiting = g;
+        }
+        tab.generation = g;
+    }
+
     fn move_cursor(&mut self, p: usize, t: usize, to: impl FnOnce(u32, u32) -> u32) {
         let tab = self.tab_mut(p, t);
         let up = tab.up();
@@ -659,8 +855,10 @@ impl Core {
                 tab.awaiting = tab.generation;
                 tab.fallback = None;
                 tab.missing = Missing::Alert;
+                tab.marks.fresh = false;
             } else {
                 // its entries not all in: listed again from the start when shown
+                tab.marks.detach(&tab.list.entries);
                 tab.list = Listing::idle();
                 tab.awaiting = g;
                 tab.generation = g;
@@ -912,5 +1110,23 @@ impl Core {
         } else {
             self.panes[p].active = next;
         }
+    }
+}
+
+/// The row a line above `row` (`line` tiles a line, 1 in Details): the first line stays.
+fn line_up(row: u32, line: u32) -> u32 {
+    if row >= line { row - line } else { row }
+}
+
+/// The row a line below `row` among `rows`: with no tile below, the last one if it is on a
+/// line below, else `row`.
+fn line_down(row: u32, rows: u32, line: u32) -> u32 {
+    let last = rows.saturating_sub(1);
+    if row.saturating_add(line) <= last {
+        row + line
+    } else if row / line < last / line {
+        last
+    } else {
+        row
     }
 }

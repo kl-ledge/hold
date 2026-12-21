@@ -39,6 +39,14 @@ export const intents = {
   cursorTo: (tab: TabId, generation: number, row: number) => invoke<void>("cursor_to", { tab, generation, row }),
   /** A double click on row `row` of tab `tab`, drawn at `generation`; Rust drops it if the list changed since. */
   openRow: (tab: TabId, generation: number, row: number) => invoke<void>("open_row", { tab, generation, row }),
+  /** A Ctrl click on row `row` of tab `tab`, drawn at `generation`: marks or unmarks it. */
+  markRow: (tab: TabId, generation: number, row: number) => invoke<void>("mark_row", { tab, generation, row }),
+  /** A Shift click on row `row` of tab `tab`, drawn at `generation`: marks the rows from the cursor's to it. */
+  markRange: (tab: TabId, generation: number, row: number) => invoke<void>("mark_range", { tab, generation, row }),
+  /** « Marquer » (`mark`) or « Démarquer » in the mask dialog, with the masks typed. */
+  markMask: (tab: TabId, mask: string, mark: boolean) => invoke<void>("mark_mask", { tab, mask, mark }),
+  /** Shift let go: the next Shift ↑ or ↓ starts a run of marks of its own. */
+  endMarkRun: () => invoke<void>("end_mark_run"),
   /** A click on a column header. */
   sortBy: (tab: TabId, column: SortKey) => invoke<void>("sort_by", { tab, column }),
   /** A path typed in the path line, or a segment clicked. */

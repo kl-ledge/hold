@@ -75,10 +75,9 @@ test("the WebView's own keys are swallowed and do nothing", () => {
     { key: "F5", code: "F5" },
     { key: "f", code: "KeyF", ctrlKey: true },
     { key: "p", code: "KeyP", ctrlKey: true },
-    { key: "+", code: "NumpadAdd", ctrlKey: true },
+    { key: "+", code: "Equal", ctrlKey: true, shiftKey: true },
     { key: "-", code: "Minus", ctrlKey: true },
     { key: "F12", code: "F12" },
-    { key: " ", code: "Space" },
   ]) {
     const { event, ran } = keydown(init);
     expect(ran, init.key).toEqual([]);
@@ -117,6 +116,45 @@ test("Ctrl F11, Ctrl U, Ctrl ← and Ctrl → are the two panes' keys", () => {
   expect(matchKey(keymap, press("u", "KeyU", { ctrl: true }))).toBe("swapPanes");
   expect(matchKey(keymap, press("ArrowLeft", "ArrowLeft", { ctrl: true }))).toBe("openLeft");
   expect(matchKey(keymap, press("ArrowRight", "ArrowRight", { ctrl: true }))).toBe("openRight");
+});
+
+test("Space, Insert and Shift ↑ ↓ mark; the keypad's + - * / are told from the main keyboard's", () => {
+  expect(matchKey(keymap, press(" ", "Space"))).toBe("mark");
+  expect(matchKey(keymap, press("Insert", "Insert"))).toBe("markNoSize");
+  expect(matchKey(keymap, press("ArrowUp", "ArrowUp", { shift: true }))).toBe("markUp");
+  expect(matchKey(keymap, press("ArrowDown", "ArrowDown", { shift: true }))).toBe("markDown");
+  expect(matchKey(keymap, press("a", "KeyQ", { ctrl: true }))).toBe("markAll");
+  expect(matchKey(keymap, press("A", "KeyQ", { ctrl: true, shift: true }))).toBe("unmarkAll");
+  expect(matchKey(keymap, press("+", "NumpadAdd"))).toBe("markMask");
+  expect(matchKey(keymap, press("-", "NumpadSubtract"))).toBe("unmarkMask");
+  expect(matchKey(keymap, press("*", "NumpadMultiply"))).toBe("invertMarks");
+  expect(matchKey(keymap, press("/", "NumpadDivide"))).toBe("restoreMarks");
+  expect(matchKey(keymap, press("+", "NumpadAdd", { ctrl: true }))).toBe("markAll");
+  expect(matchKey(keymap, press("-", "NumpadSubtract", { ctrl: true }))).toBe("unmarkAll");
+  expect(matchKey(keymap, press("+", "NumpadAdd", { alt: true }))).toBe("markSameExt");
+  // the main keyboard's + - * / are characters, for the command line (task 4)
+  expect(matchKey(keymap, press("+", "Equal", { shift: true }))).toBeNull();
+  expect(matchKey(keymap, press("+", "BracketRight"))).toBeNull();
+  expect(matchKey(keymap, press("*", "Backslash"))).toBeNull();
+  expect(matchKey(keymap, press("-", "Digit6"))).toBeNull();
+  expect(matchKey(keymap, press("/", "Slash", { shift: true }))).toBeNull();
+  expect(matchKey(keymap, press("-", "Minus", { ctrl: true }))).toBeNull();
+  const space = keydown({ key: " ", code: "Space" });
+  expect(space.ran).toEqual(["mark"]);
+  expect(space.event.defaultPrevented, "the list does not scroll").toBe(true);
+});
+
+test("letting Shift go ends a run of Shift ↑ ↓", () => {
+  const run = vi.fn();
+  const released = vi.fn();
+  const stop = installKeyboard(window, () => ({ keymap, run, released }));
+  document.body.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: "ArrowDown", code: "ArrowDown", shiftKey: true }));
+  expect(released).not.toHaveBeenCalled();
+  document.body.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: "Shift", code: "ShiftLeft" }));
+  expect(released).toHaveBeenCalledTimes(1);
+  stop();
+  document.body.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: "Shift", code: "ShiftLeft" }));
+  expect(released).toHaveBeenCalledTimes(1);
 });
 
 test("Backspace in the Ctrl L field edits the field and does not go up", () => {

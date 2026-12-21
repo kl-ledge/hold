@@ -124,6 +124,18 @@ pub fn summary(dirs: u64, files: u64, bytes: u64) -> String {
     )
 }
 
+/// The summary of a listed folder with marks: `3 marqués sur 14, 1,2 Mo · ` before the
+/// summary without marks (`1 marqué sur 14`). `total` counts the entries shown, `..` left
+/// out; `bytes` is what the marked entries weigh.
+pub fn summary_marked(marked: u64, total: u64, bytes: u64, summary: &str) -> String {
+    format!(
+        "{} sur {}, {} · {summary}",
+        counted(marked, "marqué", "marqués"),
+        count_fr(total),
+        size_fr(bytes)
+    )
+}
+
 /// The summary while a folder is read: `Lecture… 41 200 éléments`.
 pub fn reading(received: u64) -> String {
     format!("Lecture… {}", counted(received, "élément", "éléments"))
@@ -201,5 +213,21 @@ mod tests {
         assert_eq!(reading(41_200), format!("Lecture… 41{NBSP}200 éléments"));
         assert_eq!(count_fr(1_234_567), format!("1{NBSP}234{NBSP}567"));
         assert_eq!(count_fr(999), "999");
+    }
+
+    #[test]
+    fn the_marks_come_before_the_summary() {
+        assert_eq!(
+            summary_marked(3, 14, 1_258_291, &summary(6, 8, 324_403)),
+            format!("3 marqués sur 14, 1,2{NBSP}Mo · 6 dossiers · 8 fichiers, 316,8{NBSP}Ko")
+        );
+        assert_eq!(
+            summary_marked(1, 14, 0, "x"),
+            format!("1 marqué sur 14, 0{NBSP}o · x")
+        );
+        assert_eq!(
+            summary_marked(1_200, 41_200, 0, "x"),
+            format!("1{NBSP}200 marqués sur 41{NBSP}200, 0{NBSP}o · x")
+        );
     }
 }

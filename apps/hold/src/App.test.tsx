@@ -85,3 +85,32 @@ test("two panes: named left and right, Alt F2 opens the right one's drives, « D
     answers.get_snapshot = fixture;
   }
 });
+
+test("Num+ opens « Marquer » on the active tab, Num- « Démarquer »; the state is not asked", async () => {
+  const { getByRole, queryByRole } = render(<App />);
+  await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+  invoke.mockClear();
+  act(() => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "+", code: "NumpadAdd", cancelable: true }));
+  });
+  const field = getByRole("textbox", { name: "Marquer" });
+  expect(document.activeElement).toBe(field);
+  act(() => {
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  });
+  expect(queryByRole("dialog")).toBeNull();
+  expect(invoke).toHaveBeenCalledWith("mark_mask", { tab: fixture.panes[0]!.tab.id, mask: "*.*", mark: true });
+  act(() => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "-", code: "NumpadSubtract", cancelable: true }));
+  });
+  expect(getByRole("dialog", { name: "Démarquer" })).toBeTruthy();
+  expect(invoke).not.toHaveBeenCalledWith("act", expect.anything());
+});
+
+test("letting Shift go tells Rust the run of Shift ↑ ↓ is over", async () => {
+  const { getByRole } = render(<App />);
+  await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+  invoke.mockClear();
+  window.dispatchEvent(new KeyboardEvent("keyup", { key: "Shift", code: "ShiftLeft" }));
+  expect(invoke).toHaveBeenCalledWith("end_mark_run", undefined);
+});

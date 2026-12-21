@@ -14,6 +14,7 @@ pub mod history;
 pub mod icons;
 pub mod keymap;
 pub mod listing;
+pub mod mask;
 pub mod messages;
 pub mod path;
 pub mod rows;

@@ -34,3 +34,29 @@ pub async fn open_row(app: AppHandle, tab: TabId, generation: u64, row: u32) {
 pub async fn sort_by(app: AppHandle, tab: TabId, column: SortKey) {
     hub(&app).intent(move |core| core.sort_by(tab, column));
 }
+
+/// A Ctrl click on a row of the list drawn at `generation`: the cursor goes there and the
+/// row is marked or unmarked (nothing happens if the list changed since).
+#[tauri::command]
+pub async fn mark_row(app: AppHandle, tab: TabId, generation: u64, row: u32) {
+    hub(&app).intent(move |core| core.mark_row(tab, generation, row));
+}
+
+/// A Shift click on a row of the list drawn at `generation`: the rows from the cursor's to
+/// that one are marked (nothing happens if the list changed since).
+#[tauri::command]
+pub async fn mark_range(app: AppHandle, tab: TabId, generation: u64, row: u32) {
+    hub(&app).intent(move |core| core.mark_range(tab, generation, row));
+}
+
+/// « Marquer » (`mark`) or « Démarquer » in the mask dialog, with the masks typed.
+#[tauri::command]
+pub async fn mark_mask(app: AppHandle, tab: TabId, mask: String, mark: bool) {
+    hub(&app).intent(move |core| core.mark_mask(tab, &mask, mark));
+}
+
+/// Shift let go: the next Shift ↑ or ↓ starts a run of marks of its own.
+#[tauri::command]
+pub async fn end_mark_run(app: AppHandle) {
+    hub(&app).intent(|core| core.end_mark_run());
+}

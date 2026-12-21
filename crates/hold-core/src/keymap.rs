@@ -12,6 +12,10 @@
 //! - any other token matches `KeyboardEvent.key`: a key name (`Enter`, `ArrowLeft`, `F3`,
 //!   `PageUp`) or the character typed, letters compared in upper case (`Ctrl+W` is the key
 //!   that types W on the layout in use, `Ctrl+\` the key or chord that types `\`).
+//! - `Space` is the space bar (`KeyboardEvent.key` ` `).
+//! - `NumpadAdd`, `NumpadSubtract`, `NumpadMultiply`, `NumpadDivide`: the keypad's `+`, `-`,
+//!   `*` and `/`, by their place (`KeyboardEvent.code`); the main keyboard's characters are
+//!   not them, and type in the command line.
 //!
 //! # AltGr
 //!
@@ -123,6 +127,30 @@ pub enum Action {
     OpenLeft,
     /// Ctrl →: the same in the right pane, shown if it was not.
     OpenRight,
+    /// Space: mark or unmark the entry under the cursor, then the next one; on a folder, also
+    /// its size (task 3).
+    Mark,
+    /// Insert: mark or unmark the entry under the cursor, then the next one.
+    MarkNoSize,
+    /// Shift ↑: mark the entry under the cursor and go up; from a marked entry, unmark until
+    /// Shift is let go.
+    MarkUp,
+    /// Shift ↓: the same, going down.
+    MarkDown,
+    /// Ctrl A, Ctrl Num+: mark every entry but `..`.
+    MarkAll,
+    /// Ctrl Shift A, Ctrl Num-: unmark every entry.
+    UnmarkAll,
+    /// Num+: the « Marquer » mask dialog. The view opens it; the state does nothing.
+    MarkMask,
+    /// Num-: the « Démarquer » mask dialog. The view opens it; the state does nothing.
+    UnmarkMask,
+    /// Num*: invert the files' marks; folders stay as they are.
+    InvertMarks,
+    /// Alt Num+: mark every file of the extension of the one under the cursor.
+    MarkSameExt,
+    /// Num/: the marks before the last collective change.
+    RestoreMarks,
 }
 
 /// One key of the table: a combination and what it does.
@@ -182,6 +210,19 @@ pub fn default_keymap() -> Vec<KeyBinding> {
         ("Ctrl+U", SwapPanes),
         ("Ctrl+ArrowLeft", OpenLeft),
         ("Ctrl+ArrowRight", OpenRight),
+        ("Space", Mark),
+        ("Insert", MarkNoSize),
+        ("Shift+ArrowUp", MarkUp),
+        ("Shift+ArrowDown", MarkDown),
+        ("Ctrl+A", MarkAll),
+        ("Ctrl+NumpadAdd", MarkAll),
+        ("Ctrl+Shift+A", UnmarkAll),
+        ("Ctrl+NumpadSubtract", UnmarkAll),
+        ("NumpadAdd", MarkMask),
+        ("NumpadSubtract", UnmarkMask),
+        ("NumpadMultiply", InvertMarks),
+        ("Alt+NumpadAdd", MarkSameExt),
+        ("NumpadDivide", RestoreMarks),
     ]
     .into_iter()
     .map(|(k, a)| (k.to_string(), a))
@@ -213,13 +254,27 @@ const NAMED_KEYS: &[&str] = &[
     "ArrowDown",
     "ArrowLeft",
     "ArrowRight",
+    "Space",
+    "NumpadAdd",
+    "NumpadSubtract",
+    "NumpadMultiply",
+    "NumpadDivide",
+];
+
+/// The keypad's keys, matched by where they are (`KeyboardEvent.code`), so that the main
+/// keyboard's `+`, `-`, `*` and `/` are not them.
+const KEYPAD_KEYS: [&str; 4] = [
+    "NumpadAdd",
+    "NumpadSubtract",
+    "NumpadMultiply",
+    "NumpadDivide",
 ];
 
 /// `keys` in the table's form: its modifiers once each, put in the order `Ctrl+Alt+Shift+`,
 /// names written as the table writes them (`ctrl+pageup` is `Ctrl+PageUp`), a single letter
 /// in upper case. `None` when it is not a combination Hold can match: an
-/// unknown modifier or key name, no key, two keys. A bare space is written ` ` (` ` is what
-/// `KeyboardEvent.key` gives).
+/// unknown modifier or key name, no key, two keys. The space bar is `Space` (a bare ` `,
+/// what `KeyboardEvent.key` gives, is read as `Space`).
 pub fn parse_keys(keys: &str) -> Option<String> {
     let (mods, token) = match keys.strip_suffix("++") {
         Some(rest) => (rest, "+"),
@@ -248,7 +303,9 @@ pub fn parse_keys(keys: &str) -> Option<String> {
         .filter(|n| !n.starts_with('0'))
         .and_then(|n| n.parse::<u8>().ok())
         .filter(|n| (1..=24).contains(n));
-    let token = if token.chars().count() == 1 {
+    let token = if token == " " {
+        "Space".to_string()
+    } else if token.chars().count() == 1 {
         token.to_uppercase()
     } else if let Some(d) = digit {
         format!("Digit{d}")
@@ -393,6 +450,8 @@ fn matches(keys: &str, press: &KeyPress, alt: bool) -> bool {
         Some(d) if d.len() == 1 && d.chars().all(|c| c.is_ascii_digit()) => {
             press.code == token || (press.code == format!("Numpad{d}") && press.key == d)
         }
+        _ if KEYPAD_KEYS.contains(&token) => press.code == token,
+        _ if token == "Space" => press.key == " ",
         _ if token.chars().count() == 1 => press.key.to_uppercase() == token.to_uppercase(),
         _ => press.key == token,
     }
@@ -404,8 +463,9 @@ mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
     /// The lines of `docs/shortcuts.md` lots 1 and 2 do, by their label, and their action.
-    /// `PageUp`, `Up` and `Left` stand for a line of two keys, the second one `PageDown`'s,
-    /// `Down`'s and `Right`'s; `TabGo(1)` for « Aller à l'onglet 1 à 9 ».
+    /// `PageUp`, `Up`, `Left`, `Mark` and `MarkUp` stand for a line of two keys, the second
+    /// one `PageDown`'s, `Down`'s, `Right`'s, `MarkNoSize`'s and `MarkDown`'s; `TabGo(1)` for
+    /// « Aller à l'onglet 1 à 9 ».
     const DONE: &[(&str, Action)] = &[
         ("Ouvrir le fichier ou entrer dans le dossier", Action::Open),
         ("Dossier parent", Action::Parent),
@@ -454,6 +514,15 @@ mod tests {
             "Ouvrir le dossier sous le curseur dans le volet droit",
             Action::OpenRight,
         ),
+        ("Marquer le fichier sous le curseur", Action::Mark),
+        ("Étendre la sélection", Action::MarkUp),
+        ("Tout sélectionner", Action::MarkAll),
+        ("Tout désélectionner", Action::UnmarkAll),
+        ("Sélectionner par masque", Action::MarkMask),
+        ("Désélectionner par masque", Action::UnmarkMask),
+        ("Inverser la sélection", Action::InvertMarks),
+        ("Sélectionner la même extension", Action::MarkSameExt),
+        ("Restaurer la sélection précédente", Action::RestoreMarks),
     ];
 
     /// A key of `docs/shortcuts.md` (`Ctrl Maj F3`, `Retour arrière`) in the table's form.
@@ -477,6 +546,11 @@ mod tests {
                         "→" => "ArrowRight",
                         "↑" => "ArrowUp",
                         "↓" => "ArrowDown",
+                        "Espace" => "Space",
+                        "Num+" => "NumpadAdd",
+                        "Num-" => "NumpadSubtract",
+                        "Num*" => "NumpadMultiply",
+                        "Num/" => "NumpadDivide",
                         k => k,
                     }
                     .to_string()
@@ -528,6 +602,8 @@ mod tests {
                 Action::PageUp => Some(Action::PageDown),
                 Action::Up => Some(Action::Down),
                 Action::Left => Some(Action::Right),
+                Action::Mark => Some(Action::MarkNoSize),
+                Action::MarkUp => Some(Action::MarkDown),
                 _ => None,
             };
             let (actions, want): (Vec<Action>, Vec<BTreeSet<String>>) = match (action, pair) {
@@ -685,6 +761,80 @@ mod tests {
         );
         assert_eq!(press("F5", "F5", false, false, false, false), None);
         assert_eq!(press("a", "KeyQ", false, false, false, false), None);
+    }
+
+    #[test]
+    fn the_keypad_is_told_from_the_main_keys() {
+        assert_eq!(
+            press("+", "NumpadAdd", false, false, false, false),
+            Some(Action::MarkMask)
+        );
+        assert_eq!(
+            press("-", "NumpadSubtract", false, false, false, false),
+            Some(Action::UnmarkMask)
+        );
+        assert_eq!(
+            press("*", "NumpadMultiply", false, false, false, false),
+            Some(Action::InvertMarks)
+        );
+        assert_eq!(
+            press("/", "NumpadDivide", false, false, false, false),
+            Some(Action::RestoreMarks)
+        );
+        assert_eq!(
+            press("+", "NumpadAdd", true, false, false, false),
+            Some(Action::MarkAll)
+        );
+        assert_eq!(
+            press("-", "NumpadSubtract", true, false, false, false),
+            Some(Action::UnmarkAll)
+        );
+        assert_eq!(
+            press("+", "NumpadAdd", false, true, false, false),
+            Some(Action::MarkSameExt)
+        );
+        // the main keyboard's + and * type in the command line (task 4): no action here
+        assert_eq!(press("+", "Equal", false, false, true, false), None);
+        assert_eq!(press("+", "BracketRight", false, false, false, false), None);
+        assert_eq!(press("*", "Backslash", false, false, false, false), None);
+        assert_eq!(press("-", "Digit6", false, false, false, false), None);
+        assert_eq!(press("/", "Slash", false, false, true, false), None);
+        // Ctrl and the main - is the WebView's zoom, swallowed but not Ctrl Num-
+        assert_eq!(press("-", "Minus", true, false, false, false), None);
+    }
+
+    #[test]
+    fn space_insert_and_shift_arrows_mark() {
+        assert_eq!(
+            press(" ", "Space", false, false, false, false),
+            Some(Action::Mark)
+        );
+        assert_eq!(
+            press("Insert", "Insert", false, false, false, false),
+            Some(Action::MarkNoSize)
+        );
+        assert_eq!(
+            press("ArrowDown", "ArrowDown", false, false, true, false),
+            Some(Action::MarkDown)
+        );
+        assert_eq!(
+            press("ArrowUp", "ArrowUp", false, false, true, false),
+            Some(Action::MarkUp)
+        );
+        assert_eq!(
+            press("a", "KeyQ", true, false, false, false),
+            Some(Action::MarkAll)
+        );
+        assert_eq!(
+            press("A", "KeyQ", true, false, true, false),
+            Some(Action::UnmarkAll)
+        );
+        assert_eq!(parse_keys(" ").as_deref(), Some("Space"));
+        assert_eq!(parse_keys("ctrl+space").as_deref(), Some("Ctrl+Space"));
+        assert_eq!(
+            parse_keys("alt+numpadadd").as_deref(),
+            Some("Alt+NumpadAdd")
+        );
     }
 
     #[test]
