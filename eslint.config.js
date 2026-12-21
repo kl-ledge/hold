@@ -1,3 +1,6 @@
+// Copyright (c) 2026 kl-ledge. MIT License: see https://github.com/kl-ledge/berth/blob/main/LICENSE.
+// From Berth eslint.config.js at fde6d58, adapted for Hold.
+
 import js from "@eslint/js";
 import react from "eslint-plugin-react";
 import reactHooks from "eslint-plugin-react-hooks";
