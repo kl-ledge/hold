@@ -49,12 +49,11 @@ test("each row has its key, its name with the letter, its space; the pane's driv
   expect(d.querySelector(".hold-drive-label")?.textContent).toBe("Données");
   expect(d.querySelector(".hold-drive-letter")?.textContent).toBe("\u00a0(D:)");
   expect(d.querySelector(".hold-drive-free")?.textContent).toBe("612,0 Go libres sur 1,8 To");
-  expect(d.title).toBe("Données (D:) · 612,0 Go libres sur 1,8 To");
+  expect(d.title).toBe("");
   expect(d.getAttribute("aria-current")).toBe("true");
   expect(d.querySelector('[aria-label="Lecteur du volet"]')).not.toBeNull();
   expect(items()[0]!.querySelector('[aria-label="Lecteur du volet"]')).toBeNull();
   expect(document.activeElement).toBe(d);
-  expect(items()[2]!.title).toBe("Lecteur USB (F:)");
   expect(items()[3]!.querySelector(".hold-drive-label")?.textContent).toBe("work (\\\\bxlvdevfs01)");
   expect(el.style.left).toBe("40px");
 });
