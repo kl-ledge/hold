@@ -121,7 +121,7 @@ impl SortSpec {
             SortKey::Name => Ordering::Equal,
             SortKey::Modified => a.modified_ms.cmp(&b.modified_ms),
             SortKey::Size => a.size.cmp(&b.size),
-            SortKey::Ext => a.ext.cmp(&b.ext),
+            SortKey::Ext => natural_cmp(&a.ext, &b.ext),
             SortKey::Unsorted => return Ordering::Equal,
         };
         self.directed(primary.then_with(names))
@@ -632,6 +632,23 @@ mod tests {
                 assert_eq!(shown(&fast), shown(&plain), "{key:?} {dir:?}");
             }
         }
+    }
+
+    #[test]
+    fn extensions_sort_naturally() {
+        let es = vec![
+            e("b.mp10", EntryKind::File, 1, 1),
+            e("a.mp4", EntryKind::File, 1, 1),
+            e("c.mp3", EntryKind::File, 1, 1),
+        ];
+        let spec = SortSpec {
+            key: SortKey::Ext,
+            dir: SortDir::Asc,
+        };
+        let mut idx: Vec<u32> = (0..3).collect();
+        spec.sort_indices(&es, &mut idx);
+        let names: Vec<&str> = idx.iter().map(|&i| &*es[i as usize].name).collect();
+        assert_eq!(names, ["c.mp3", "a.mp4", "b.mp10"]);
     }
 
     #[test]
