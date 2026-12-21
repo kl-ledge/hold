@@ -363,6 +363,44 @@ impl OpCtl {
     }
 }
 
+#[cfg(test)]
+impl OpCtl {
+    /// A handle for a test of a source alone: its conflicts answered by `answer`, the room
+    /// question by « Copier quand même ».
+    pub(crate) fn answering(
+        answer: impl Fn(&[Conflict]) -> Vec<(PathBuf, Resolve)> + Send + Sync + 'static,
+    ) -> Self {
+        struct Answers<F> {
+            answer: F,
+            replies: Mutex<Sender<Reply>>,
+        }
+        impl<F: Fn(&[Conflict]) -> Vec<(PathBuf, Resolve)> + Send + Sync + 'static> OpSink for Answers<F> {
+            fn lanes(&self, _: OpId, _: Lanes) {}
+            fn conflicts(&self, _: OpId, list: Vec<Conflict>) {
+                let given = (self.answer)(&list);
+                let _ = lock(&self.replies).send(Reply::Answer(OpAnswer::Conflicts(given)));
+            }
+            fn room(&self, _: OpId, _: u64, _: u64, _: String) {
+                let _ = lock(&self.replies).send(Reply::Answer(OpAnswer::Room(RoomChoice::Anyway)));
+            }
+            fn done(&self, _: OpId, _: Outcome) {}
+            fn bin_check(&self, _: u64, _: Vec<PathBuf>) {}
+        }
+        let (send, replies) = mpsc::channel();
+        OpCtl(Arc::new(CtlInner {
+            id: OpId(1),
+            cancel: Arc::default(),
+            paused: Arc::default(),
+            shared: Arc::default(),
+            sink: Arc::new(Answers {
+                answer,
+                replies: Mutex::new(send),
+            }),
+            replies: Mutex::new(replies),
+        }))
+    }
+}
+
 /// The French words the engine's errors become, for the cards and the alert line (spec,
 /// « L'élévation pour une opération »). Windows' own messages pass as they are.
 pub mod words {
@@ -389,6 +427,15 @@ pub mod words {
             _ => text,
         };
         text.trim().to_string()
+    }
+
+    /// A move onto another volume whose item could neither reach its place nor go back:
+    /// it is in the hidden staging folder `stage`.
+    pub fn staged(stage: &std::path::Path) -> String {
+        format!(
+            "L'élément n'a pas pu être mis à sa place ni revenir : il est dans « {} ».",
+            stage.display()
+        )
     }
 
     /// `3 éléments` left to the shell when there is none.
