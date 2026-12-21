@@ -1,0 +1,698 @@
+//! The right-click menu's layout: which of Hold's own rows a menu gets, where they go among
+//! Windows' rows, and which of Windows' rows are taken out (spec of lot 3, « Le menu
+//! contextuel », and the mockup `Contexte.dc.html`).
+//!
+//! Pure: `hold-win` reads the top level of Windows' menu into [`WinRow`]s, asks [`layout`],
+//! and applies the answer to the live menu. Windows' rows are never reordered, only taken
+//! out; Hold's rows go in between.
+
+use crate::messages::count_fr;
+use crate::state::View;
+
+/// What a menu is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuFor {
+    /// One file.
+    File,
+    /// One folder; `favorite` when it is already among the favourites.
+    Folder {
+        /// The folder is a favourite: « Retirer des favoris » instead of « Ajouter… ».
+        favorite: bool,
+    },
+    /// Several entries (files, folders or both): how many.
+    Many(usize),
+    /// The empty part of the list: the open folder.
+    Background {
+        /// The tab's view, checked in « Affichage ▸ ».
+        view: View,
+        /// Whether the clipboard holds files (« Coller » is greyed otherwise).
+        can_paste: bool,
+    },
+}
+
+/// What one of Hold's rows does. Its number ([`HoldAction::id`]) is the row's command id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HoldAction {
+    /// Ctrl X.
+    Cut,
+    /// Ctrl C.
+    Copy,
+    /// Ctrl V.
+    Paste,
+    /// Shift F6, in the list.
+    Rename,
+    /// F8, with its window.
+    Delete,
+    /// Ctrl Shift C.
+    CopyPath,
+    /// Ctrl Up.
+    OpenInNewTab,
+    /// Ctrl Left or Ctrl Right, by the pane's side.
+    OpenInOtherPane,
+    /// Adds the folder to the favourites.
+    AddFavorite,
+    /// Takes the folder out of the favourites.
+    RemoveFavorite,
+    /// Ctrl F2.
+    ViewDetails,
+    /// Ctrl F1.
+    ViewIcons,
+    /// Ctrl R.
+    Refresh,
+}
+
+const ACTIONS: [HoldAction; 13] = [
+    HoldAction::Cut,
+    HoldAction::Copy,
+    HoldAction::Paste,
+    HoldAction::Rename,
+    HoldAction::Delete,
+    HoldAction::CopyPath,
+    HoldAction::OpenInNewTab,
+    HoldAction::OpenInOtherPane,
+    HoldAction::AddFavorite,
+    HoldAction::RemoveFavorite,
+    HoldAction::ViewDetails,
+    HoldAction::ViewIcons,
+    HoldAction::Refresh,
+];
+
+impl HoldAction {
+    /// The row's command id: 1 and up (0 is a row that does nothing).
+    pub fn id(self) -> u32 {
+        ACTIONS
+            .iter()
+            .position(|a| *a == self)
+            .map_or(0, |i| i as u32 + 1)
+    }
+
+    /// The action of a command id, `None` for 0 or an unknown one.
+    pub fn from_id(id: u32) -> Option<Self> {
+        ACTIONS.get((id as usize).checked_sub(1)?).copied()
+    }
+}
+
+/// Where in Windows' menu a row is anchored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Anchor {
+    /// The row of this canonical verb (`open`, `paste`…), compared without case.
+    Verb(String),
+    /// The menu's first block: the rows above its first separator (the file type's own
+    /// commands, Open and Open with).
+    FirstGroup,
+}
+
+/// Where one of Hold's rows goes (decisions of 2026-12-21).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Place {
+    /// At the very top, a block of its own.
+    Top,
+    /// Right before the anchor: before a verb's row in its block, or as a block of its own
+    /// before the first block.
+    Before(Anchor),
+    /// Right after the anchor: after a verb's row in its block, or as a block of its own
+    /// below the first block. A verb Windows' menu does not have counts as the first block.
+    After(Anchor),
+}
+
+/// One of Hold's rows: a label, no icon, no shortcut (as rustyfiles' `ExtraItem`), extended
+/// with a place, children, a check mark and a greyed state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtraItem {
+    /// The command id it comes back with ([`HoldAction::id`]); 0 for a row that does nothing.
+    pub id: u32,
+    /// The words shown.
+    pub label: String,
+    /// Where it goes. Rows that follow each other with the same place make one block; the
+    /// place of children is not read.
+    pub place: Place,
+    /// Greyed out when false.
+    pub enabled: bool,
+    /// A check mark before it.
+    pub checked: bool,
+    /// A separator line instead of a row (inside a block).
+    pub separator: bool,
+    /// A submenu (« Affichage ▸ »).
+    pub children: Vec<ExtraItem>,
+}
+
+impl ExtraItem {
+    /// An enabled row for `action`.
+    pub fn action(action: HoldAction, label: &str, place: Place) -> Self {
+        Self {
+            id: action.id(),
+            ..Self::plain(label, place)
+        }
+    }
+
+    /// An enabled row that does nothing itself: a submenu's parent, or a heading once greyed.
+    pub fn plain(label: &str, place: Place) -> Self {
+        Self {
+            id: 0,
+            label: label.to_string(),
+            place,
+            enabled: true,
+            checked: false,
+            separator: false,
+            children: Vec::new(),
+        }
+    }
+
+    /// A separator inside a block placed at `place`.
+    pub fn separator(place: Place) -> Self {
+        Self {
+            id: 0,
+            label: String::new(),
+            place,
+            enabled: false,
+            checked: false,
+            separator: true,
+            children: Vec::new(),
+        }
+    }
+
+    /// The action this row does, if any.
+    pub fn hold_action(&self) -> Option<HoldAction> {
+        HoldAction::from_id(self.id)
+    }
+}
+
+/// Windows' rows that Hold's own replace, by canonical verb: Cut, Copy, Paste, Delete,
+/// Rename, Create shortcut (spec), and Copy as path, which Hold's « Copier le chemin » does.
+pub const REMOVED_VERBS: [&str; 7] = [
+    "cut",
+    "copy",
+    "paste",
+    "delete",
+    "rename",
+    "link",
+    "copyaspath",
+];
+
+/// Hold's rows for a menu, in the mockup's order (spec, « Le menu contextuel »).
+pub fn extras_for(target: MenuFor) -> Vec<ExtraItem> {
+    use HoldAction as A;
+    let first = || Place::After(Anchor::FirstGroup);
+    let edit = |rename: bool, path: &str| {
+        let mut rows = vec![
+            ExtraItem::action(A::Cut, "Couper", first()),
+            ExtraItem::action(A::Copy, "Copier", first()),
+        ];
+        if rename {
+            rows.push(ExtraItem::action(A::Rename, "Renommer", first()));
+        }
+        rows.push(ExtraItem::action(A::Delete, "Supprimer", first()));
+        rows.push(ExtraItem::action(A::CopyPath, path, first()));
+        rows
+    };
+    match target {
+        MenuFor::File => edit(true, "Copier le chemin"),
+        MenuFor::Many(n) => {
+            let noun = if n <= 1 { "élément" } else { "éléments" };
+            let mut count = ExtraItem::plain(&format!("{} {noun}", count_fr(n as u64)), Place::Top);
+            count.enabled = false;
+            let mut rows = vec![count];
+            rows.extend(edit(false, "Copier les chemins"));
+            rows
+        }
+        MenuFor::Folder { favorite } => {
+            let after_open = || Place::After(Anchor::Verb("open".to_string()));
+            let mut rows = vec![
+                ExtraItem::action(
+                    A::OpenInNewTab,
+                    "Ouvrir dans un nouvel onglet",
+                    after_open(),
+                ),
+                ExtraItem::action(
+                    A::OpenInOtherPane,
+                    "Ouvrir dans l'autre volet",
+                    after_open(),
+                ),
+                if favorite {
+                    ExtraItem::action(A::RemoveFavorite, "Retirer des favoris", first())
+                } else {
+                    ExtraItem::action(A::AddFavorite, "Ajouter aux favoris", first())
+                },
+                ExtraItem::separator(first()),
+            ];
+            rows.extend(edit(true, "Copier le chemin"));
+            rows
+        }
+        MenuFor::Background { view, can_paste } => {
+            let mut details = ExtraItem::action(A::ViewDetails, "Détails", Place::Top);
+            details.checked = view == View::Details;
+            let mut icons = ExtraItem::action(A::ViewIcons, "Icônes", Place::Top);
+            icons.checked = view == View::Icons;
+            let mut shown = ExtraItem::plain("Affichage", Place::Top);
+            shown.children = vec![details, icons];
+            let mut paste = ExtraItem::action(
+                A::Paste,
+                "Coller",
+                Place::Before(Anchor::Verb("paste".to_string())),
+            );
+            paste.enabled = can_paste;
+            vec![
+                shown,
+                ExtraItem::action(A::Refresh, "Actualiser", Place::Top),
+                paste,
+            ]
+        }
+    }
+}
+
+/// A top-level row of Windows' menu, as [`layout`] reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WinRow {
+    /// Its canonical verb, empty when the handler gives none.
+    pub verb: String,
+    /// Its words (for tests and the trace only).
+    pub label: String,
+    /// A separator line.
+    pub separator: bool,
+}
+
+/// One row of the laid-out menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Slot {
+    /// Windows' row of that index in the list given to [`layout`].
+    Windows(usize),
+    /// Hold's row of that index in the extras given to [`layout`] (never a separator one).
+    Extra(usize),
+    /// A separator Hold adds.
+    Separator,
+}
+
+/// The laid-out menu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Layout {
+    /// The rows, top to bottom. Windows' rows keep their order.
+    pub slots: Vec<Slot>,
+    /// Windows' rows taken out (duplicates of Hold's, separators left doubled or at an
+    /// end), ascending.
+    pub removed: Vec<usize>,
+}
+
+/// Lays out Hold's `extras` among Windows' `rows`.
+pub fn layout(rows: &[WinRow], extras: &[ExtraItem]) -> Layout {
+    let duplicate =
+        |r: &WinRow| !r.separator && REMOVED_VERBS.iter().any(|v| r.verb.eq_ignore_ascii_case(v));
+    let mut removed: Vec<usize> = (0..rows.len()).filter(|i| duplicate(&rows[*i])).collect();
+    let kept: Vec<usize> = (0..rows.len()).filter(|i| !duplicate(&rows[*i])).collect();
+    // where a row of Windows' (kept or not) stands among the kept ones
+    let at = |i: usize| kept.partition_point(|k| *k < i);
+    // the end of the first block: the first separator below a row
+    let first_block_end = kept
+        .iter()
+        .enumerate()
+        .skip_while(|(_, i)| rows[**i].separator)
+        .find(|(_, i)| rows[**i].separator)
+        .map_or(kept.len(), |(n, _)| n);
+    let verb_row = |verb: &str| {
+        rows.iter()
+            .position(|r| !r.separator && r.verb.eq_ignore_ascii_case(verb))
+    };
+
+    // Hold's blocks: what goes before the kept row of each position (the last one: at the end)
+    let mut inserted: Vec<Vec<Slot>> = vec![Vec::new(); kept.len() + 1];
+    let mut start = 0;
+    while start < extras.len() {
+        let place = &extras[start].place;
+        let end = start
+            + extras[start..]
+                .iter()
+                .take_while(|e| e.place == *place)
+                .count();
+        let block = (start..end).map(|i| {
+            if extras[i].separator {
+                Slot::Separator
+            } else {
+                Slot::Extra(i)
+            }
+        });
+        // (where it goes, and whether it is a block of its own: a separator on each side)
+        let (to, own) = match place {
+            Place::Top | Place::Before(Anchor::FirstGroup) => (0, true),
+            Place::After(Anchor::FirstGroup) => (first_block_end, true),
+            Place::Before(Anchor::Verb(v)) | Place::After(Anchor::Verb(v)) => match verb_row(v) {
+                Some(i) => {
+                    let after = matches!(place, Place::After(_)) && !duplicate(&rows[i]);
+                    (at(i) + usize::from(after), false)
+                }
+                None => (first_block_end, true),
+            },
+        };
+        let slots = &mut inserted[to];
+        if own {
+            slots.push(Slot::Separator);
+        }
+        slots.extend(block);
+        if own {
+            slots.push(Slot::Separator);
+        }
+        start = end;
+    }
+
+    let mut slots: Vec<Slot> = Vec::with_capacity(rows.len() + extras.len() + 4);
+    for (n, before) in inserted.into_iter().enumerate() {
+        slots.extend(before);
+        if let Some(&i) = kept.get(n) {
+            slots.push(Slot::Windows(i));
+        }
+    }
+    // no separator at an end or after another
+    let is_separator = |s: &Slot| match *s {
+        Slot::Separator => true,
+        Slot::Windows(i) => rows[i].separator,
+        Slot::Extra(_) => false,
+    };
+    let mut tidy: Vec<Slot> = Vec::with_capacity(slots.len());
+    for s in slots {
+        if is_separator(&s) && tidy.last().is_none_or(is_separator) {
+            if let Slot::Windows(i) = s {
+                removed.push(i);
+            }
+            continue;
+        }
+        tidy.push(s);
+    }
+    while tidy.last().is_some_and(is_separator) {
+        if let Some(Slot::Windows(i)) = tidy.pop() {
+            removed.push(i);
+        }
+    }
+    removed.sort_unstable();
+    Layout {
+        slots: tidy,
+        removed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(verb: &str, label: &str) -> WinRow {
+        WinRow {
+            verb: verb.to_string(),
+            label: label.to_string(),
+            separator: false,
+        }
+    }
+
+    fn sep() -> WinRow {
+        WinRow {
+            verb: String::new(),
+            label: String::new(),
+            separator: true,
+        }
+    }
+
+    /// The menu as words: `-` for a separator, `[x]` before a checked row, `(…)` around a
+    /// greyed one, ` ▸ a, b` after a row with children.
+    fn words(rows: &[WinRow], extras: &[ExtraItem]) -> Vec<String> {
+        let laid = layout(rows, extras);
+        laid.slots
+            .iter()
+            .map(|s| match *s {
+                Slot::Windows(i) if rows[i].separator => "-".to_string(),
+                Slot::Windows(i) => rows[i].label.clone(),
+                Slot::Separator => "-".to_string(),
+                Slot::Extra(i) => extra_words(&extras[i]),
+            })
+            .collect()
+    }
+
+    fn extra_words(e: &ExtraItem) -> String {
+        let mut s = e.label.clone();
+        if e.checked {
+            s = format!("[x] {s}");
+        }
+        if !e.enabled {
+            s = format!("({s})");
+        }
+        if !e.children.is_empty() {
+            let kids: Vec<String> = e.children.iter().map(extra_words).collect();
+            s = format!("{s} ▸ {}", kids.join(", "));
+        }
+        s
+    }
+
+    /// Windows 11's classic menu for a text file, with Notepad++, 7-Zip and Send to.
+    fn windows_file() -> Vec<WinRow> {
+        vec![
+            row("open", "Ouvrir"),
+            row("openas", "Ouvrir avec"),
+            sep(),
+            row("", "Modifier avec Notepad++"),
+            row("Windows.ModernShare", "Partager"),
+            row("", "7-Zip"),
+            row("sendto", "Envoyer vers"),
+            sep(),
+            row("cut", "Couper"),
+            row("copy", "Copier"),
+            row("copyaspath", "Copier en tant que chemin d'accès"),
+            sep(),
+            row("link", "Créer un raccourci"),
+            row("delete", "Supprimer"),
+            row("rename", "Renommer"),
+            sep(),
+            row("properties", "Propriétés"),
+        ]
+    }
+
+    #[test]
+    fn layout_one_file() {
+        assert_eq!(
+            words(&windows_file(), &extras_for(MenuFor::File)),
+            [
+                "Ouvrir",
+                "Ouvrir avec",
+                "-",
+                "Couper",
+                "Copier",
+                "Renommer",
+                "Supprimer",
+                "Copier le chemin",
+                "-",
+                "Modifier avec Notepad++",
+                "Partager",
+                "7-Zip",
+                "Envoyer vers",
+                "-",
+                "Propriétés",
+            ]
+        );
+    }
+
+    #[test]
+    fn layout_many() {
+        let windows = vec![
+            row("open", "Ouvrir"),
+            sep(),
+            row("Windows.ModernShare", "Partager"),
+            row("", "7-Zip"),
+            row("sendto", "Envoyer vers"),
+            sep(),
+            row("cut", "Couper"),
+            row("copy", "Copier"),
+            sep(),
+            row("delete", "Supprimer"),
+            sep(),
+            row("properties", "Propriétés"),
+        ];
+        assert_eq!(
+            words(&windows, &extras_for(MenuFor::Many(3))),
+            [
+                "(3 éléments)",
+                "-",
+                "Ouvrir",
+                "-",
+                "Couper",
+                "Copier",
+                "Supprimer",
+                "Copier les chemins",
+                "-",
+                "Partager",
+                "7-Zip",
+                "Envoyer vers",
+                "-",
+                "Propriétés",
+            ]
+        );
+        // (French thousands)
+        assert_eq!(
+            extras_for(MenuFor::Many(1248))[0].label,
+            "1\u{a0}248 éléments"
+        );
+    }
+
+    #[test]
+    fn layout_folder() {
+        let windows = vec![
+            row("open", "Ouvrir"),
+            sep(),
+            row("opennewterminal", "Ouvrir dans le Terminal"),
+            row("", "Accorder l'accès à"),
+            row("", "7-Zip"),
+            row("sendto", "Envoyer vers"),
+            sep(),
+            row("cut", "Couper"),
+            row("copy", "Copier"),
+            sep(),
+            row("link", "Créer un raccourci"),
+            row("delete", "Supprimer"),
+            row("rename", "Renommer"),
+            sep(),
+            row("properties", "Propriétés"),
+        ];
+        let expected_with = |favorite: &str| {
+            vec![
+                "Ouvrir".to_string(),
+                "Ouvrir dans un nouvel onglet".into(),
+                "Ouvrir dans l'autre volet".into(),
+                "-".into(),
+                favorite.into(),
+                "-".into(),
+                "Couper".into(),
+                "Copier".into(),
+                "Renommer".into(),
+                "Supprimer".into(),
+                "Copier le chemin".into(),
+                "-".into(),
+                "Ouvrir dans le Terminal".into(),
+                "Accorder l'accès à".into(),
+                "7-Zip".into(),
+                "Envoyer vers".into(),
+                "-".into(),
+                "Propriétés".into(),
+            ]
+        };
+        assert_eq!(
+            words(&windows, &extras_for(MenuFor::Folder { favorite: false })),
+            expected_with("Ajouter aux favoris")
+        );
+        assert_eq!(
+            words(&windows, &extras_for(MenuFor::Folder { favorite: true })),
+            expected_with("Retirer des favoris")
+        );
+    }
+
+    /// The background menu of a folder, as `IShellFolder::CreateViewObject` gives it.
+    fn windows_background() -> Vec<WinRow> {
+        vec![
+            row("paste", "Coller"),
+            sep(),
+            row("opennewterminal", "Ouvrir dans le Terminal"),
+            sep(),
+            row("", "Nouveau"),
+            sep(),
+            row("properties", "Propriétés"),
+        ]
+    }
+
+    #[test]
+    fn layout_background() {
+        let background = |view, can_paste| {
+            words(
+                &windows_background(),
+                &extras_for(MenuFor::Background { view, can_paste }),
+            )
+        };
+        assert_eq!(
+            background(View::Details, true),
+            [
+                "Affichage ▸ [x] Détails, Icônes",
+                "Actualiser",
+                "-",
+                "Coller",
+                "-",
+                "Ouvrir dans le Terminal",
+                "-",
+                "Nouveau",
+                "-",
+                "Propriétés",
+            ]
+        );
+        let greyed = background(View::Icons, false);
+        assert_eq!(greyed[0], "Affichage ▸ Détails, [x] Icônes");
+        assert_eq!(greyed[3], "(Coller)", "greyed without files to paste");
+    }
+
+    #[test]
+    fn windows_duplicates_removed() {
+        let rows = windows_file();
+        let laid = layout(&rows, &extras_for(MenuFor::File));
+        let removed: Vec<&str> = laid
+            .removed
+            .iter()
+            .filter(|i| !rows[**i].separator)
+            .map(|i| rows[*i].verb.as_str())
+            .collect();
+        assert_eq!(
+            removed,
+            ["cut", "copy", "copyaspath", "link", "delete", "rename"]
+        );
+        // Windows' rows left keep their order, and nothing is both kept and removed
+        let kept: Vec<usize> = laid
+            .slots
+            .iter()
+            .filter_map(|s| match s {
+                Slot::Windows(i) => Some(*i),
+                _ => None,
+            })
+            .collect();
+        assert!(kept.windows(2).all(|w| w[0] < w[1]));
+        assert!(kept.iter().all(|i| !laid.removed.contains(i)));
+        assert_eq!(kept.len() + laid.removed.len(), rows.len());
+        // verbs compared without case; separators never doubled nor at an end
+        let shouty = vec![
+            row("open", "Ouvrir"),
+            sep(),
+            row("Delete", "Supprimer"),
+            sep(),
+            sep(),
+        ];
+        assert_eq!(words(&shouty, &[]), ["Ouvrir"]);
+    }
+
+    #[test]
+    fn a_missing_anchor_is_the_first_block_and_an_empty_menu_takes_hold_alone() {
+        let paste_only = vec![
+            row("open", "Ouvrir"),
+            sep(),
+            row("properties", "Propriétés"),
+        ];
+        let extras = [ExtraItem::action(
+            HoldAction::Paste,
+            "Coller",
+            Place::Before(Anchor::Verb("paste".into())),
+        )];
+        assert_eq!(
+            words(&paste_only, &extras),
+            ["Ouvrir", "-", "Coller", "-", "Propriétés"]
+        );
+        assert_eq!(words(&[], &extras_for(MenuFor::File))[0], "Couper");
+        assert_eq!(
+            words(&[], &extras_for(MenuFor::File)).last().unwrap(),
+            "Copier le chemin"
+        );
+    }
+
+    #[test]
+    fn action_ids_round_trip() {
+        for a in ACTIONS {
+            assert!(a.id() > 0);
+            assert_eq!(HoldAction::from_id(a.id()), Some(a));
+        }
+        assert_eq!(HoldAction::from_id(0), None);
+        assert_eq!(HoldAction::from_id(99), None);
+        let rows = extras_for(MenuFor::Background {
+            view: View::Details,
+            can_paste: true,
+        });
+        assert_eq!(
+            rows[0].children[1].hold_action(),
+            Some(HoldAction::ViewIcons)
+        );
+    }
+}
