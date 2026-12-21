@@ -114,7 +114,8 @@ function scenario(state, hidden = false) {
       F("liste-cadeaux", "txt", "1,2 Ko", ""),
     ];
   }
-  const rows = typeof list === "function" ? list : (i) => list[i];
+  const plain = typeof list === "function" ? list : (i) => list[i];
+  const rows = (i) => withKey(plain(i), view);
   rowCount ??= list.length;
   const atRoot = p.endsWith("\\");
   const generation = 7;
@@ -151,6 +152,44 @@ function scenario(state, hidden = false) {
   return { snapshot, rows, rowCount, generation };
 }
 
+/**
+ * The thumbnails of the mockup's Icons state (its `tiles`), by the key their rows carry: the
+ * picture fixtures.cjs paints for them in place of the shell's.
+ */
+const THUMBS = {
+  IMG_4102: { tint: "#7d6a58", width: 96, height: 64 },
+  IMG_4103: { tint: "#58697d", width: 96, height: 64 },
+  IMG_4107: { tint: "#5f7a63", width: 54, height: 80 },
+  VID_0098: { tint: "#6a5a78", width: 96, height: 54, video: true },
+  panorama: { tint: "#7a6250", width: 96, height: 32 },
+};
+
+/** A fake hash for a thumbnail's key: the name's place in THUMBS. */
+const thumbKey = (name) => `m:${(Object.keys(THUMBS).indexOf(name) + 1).toString(16).padStart(16, "0")}:96`;
+
+/**
+ * A row with the key Rust gives its picture (crates/hold-core/src/icons.rs): a type's icon,
+ * or a thumbnail in Icons for the mockup's pictures.
+ * @param row - A row of the mockup, key-less.
+ * @param view - details or icons.
+ * @returns The row with its key.
+ */
+function withKey(row, view) {
+  const size = view === "icons" ? 96 : 16;
+  const key =
+    row[4] === "up"
+      ? null
+      : row[4] === "dir"
+        ? `t:.folder:${size}`
+        : view === "icons" && row[0] in THUMBS
+          ? thumbKey(row[0])
+          : `t:${row[1].toLowerCase()}:${size}`;
+  return [...row.slice(0, 5), key, row[6]];
+}
+
+/** The thumbnail of a key, if it is one of THUMBS'. */
+const thumbOf = (key) => Object.keys(THUMBS).find((name) => thumbKey(name) === key);
+
 /** Every state the mockup draws, with the dc-import attributes of its artboard. */
 const STATES = [
   { name: "normal", state: "normal" },
@@ -164,4 +203,4 @@ const STATES = [
   { name: "icones", state: "icones" },
 ];
 
-module.exports = { scenario, STATES };
+module.exports = { scenario, STATES, THUMBS, thumbOf };

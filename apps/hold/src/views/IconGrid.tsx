@@ -1,14 +1,18 @@
 import { useEffect, useRef } from "react";
 import { useFollowCursor, type Steer } from "../lib/followCursor";
+import { iconUrl, isTypeKey } from "../lib/icons";
 import { intents } from "../lib/ipc";
 import type { RowCache } from "../lib/rowCache";
 import { send } from "../lib/send";
 import { ROW_HIDDEN, type Row, type TabView } from "../lib/snapshot";
+import { useSettled } from "../lib/useSettled";
 import { useViewport } from "../lib/useViewport";
 import { RowIcon } from "./RowIcon";
 
 /** A tile of the Icons view: 112 × 132 px, 8 px apart, 12 px from the edges (the mockup's grid). */
 export const TILE = { width: 112, height: 132, gap: 8, pad: 12 };
+/** The box a tile's picture fits in (a 96 px thumbnail or icon, kept whole). */
+const ART = { width: 96, height: 80 };
 
 /**
  * A tile's label: the whole name, extension included.
@@ -19,8 +23,8 @@ const label = (row: Row) => (row[1] ? `${row[0]}.${row[1]}` : row[0]);
 
 /**
  * The Icons view, virtualised like the list: a grid of fixed tiles, only the rows of tiles in
- * view and a page on either side in the DOM. Until task 11 brings the shell's icons and
- * thumbnails, each tile shows the mockup's folder or page.
+ * view and a page on either side in the DOM. A tile shows the shell's thumbnail or icon,
+ * and the mockup's folder or page until it comes.
  * @param props - `tab` (the active tab's view), `cache` (its rows), `onLayout` (how many
  * entries a page holds, for PgUp and PgDn, and tiles a line, for ↑ and ↓), `steer` (the keys and clicks sent, see `useFollowCursor`).
  * @returns The grid.
@@ -49,11 +53,17 @@ export function IconGrid({
   const from = Math.max(0, (firstLine - pageLines) * columns);
   const to = Math.min(tab.rowCount - 1, (firstLine + 2 * pageLines + 2) * columns - 1);
   const listKey = `${tab.id}:${tab.path}`;
+  const settled = useSettled(listKey, first, last);
+  const scale = window.devicePixelRatio || 1;
 
   useEffect(() => onLayout(pageLines * columns, columns), [pageLines, columns, onLayout]);
   useEffect(() => cache.ensure(first, last), [cache, first, last, tab.generation, tab.rowCount]);
   useFollowCursor(ref, listKey, TILE.pad + Math.floor(tab.cursor / columns) * pitchY, TILE.height, view.height, steer, scrolled);
 
+  // only the tiles in view ask for a picture: a type's at once, a file's own once the grid
+  // stands still (see useSettled)
+  const pictureOf = (key: string | null, i: number) =>
+    key !== null && i >= first && i <= last && (isTypeKey(key) || settled(i)) ? iconUrl(key, scale) : undefined;
   const tiles = [];
   for (let i = from; i <= to; i++) {
     const drawn = cache.get(i);
@@ -80,7 +90,7 @@ export function IconGrid({
         {drawn && (
           <>
             <span className="hold-tile-art">
-              <RowIcon kind={drawn.row[4]} size={drawn.row[4] === "file" ? 56 : 72} dim={hidden} />
+              <RowIcon kind={drawn.row[4]} size={drawn.row[4] === "file" ? 56 : 72} box={ART} dim={hidden} src={pictureOf(drawn.row[5], i)} />
             </span>
             <span className="hold-tile-label">{label(drawn.row)}</span>
           </>

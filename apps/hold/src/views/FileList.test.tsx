@@ -147,3 +147,31 @@ test("another folder starts at the top", () => {
   expect(list.scrollTop).toBe(0);
   vi.restoreAllMocks();
 });
+
+test("only the rows in view ask for their picture; a file's own waits for the list to stop", async () => {
+  vi.useFakeTimers();
+  // even rows are of a type, odd ones have their own picture
+  const keyed = (n: number): Row => [`f${n}`, "dat", "0 o", "", "file", n % 2 ? `f:${n.toString(16).padStart(16, "0")}:16` : "t:dat:16", 0];
+  const cache = new RowCache(
+    async (_tab, generation, start, count) => ({ generation, start, rows: Array.from({ length: count }, (_, n) => keyed(start + n)) }),
+    () => {},
+  );
+  const tab: TabView = { ...base, rowCount: 1000, cursor: 0, generation: 9 };
+  cache.setList(`${tab.id}:${tab.path}`, tab.id, tab.generation, tab.rowCount);
+  cache.ensure(0, 200);
+  await act(async () => {});
+  const { container } = render(<FileList tab={tab} cache={cache} onLayout={() => {}} steer={{ current: 0 }} />);
+  const pictures = () =>
+    [...container.querySelectorAll<HTMLElement>('[role="option"]')].map((o) => o.querySelector("img")?.getAttribute("src") ?? null);
+  // 600 px of list: rows 0 to 21 are in view, the rows of the next page are drawn without a picture
+  let now = pictures();
+  expect(now.length).toBeGreaterThan(30);
+  expect(now[0]).toBe("http://hold-icon.localhost/t%3Adat%3A16?scale=1");
+  expect(now[1], "a file's own picture waits").toBeNull();
+  expect(now.slice(22).every((p) => p === null)).toBe(true);
+  act(() => vi.advanceTimersByTime(150));
+  now = pictures();
+  expect(now[1]).toBe("http://hold-icon.localhost/f%3A0000000000000001%3A16?scale=1");
+  expect(now.slice(22).every((p) => p === null)).toBe(true);
+  vi.useRealTimers();
+});
