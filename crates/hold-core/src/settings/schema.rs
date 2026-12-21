@@ -1,0 +1,226 @@
+// Copyright (c) 2026 kl-ledge. MIT License: see https://github.com/kl-ledge/berth/blob/main/LICENSE.
+// From Berth crates/berth-core/src/settings/schema.rs at fde6d58, adapted for Hold.
+
+//! Settings types, defaults and clamping. Disk access lives in `store`; this module is
+//! pure data.
+
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+
+use crate::path;
+use crate::sort::SortSpec;
+use crate::state::View;
+
+/// The settings file's schema version. Bump it, and add a step to `migrate`, whenever a
+/// field changes meaning or goes; a field added with a default needs no bump.
+pub const SETTINGS_VERSION: u32 = 1;
+
+/// Errors raised while reading, writing or migrating settings.
+#[derive(Debug)]
+pub enum SettingsError {
+    /// The file could not be read, written or renamed.
+    Io(std::io::Error),
+    /// The content is not valid settings JSON.
+    Json(serde_json::Error),
+    /// No migration exists for this schema version.
+    UnsupportedVersion(u32),
+}
+
+impl fmt::Display for SettingsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SettingsError::Io(e) => write!(f, "settings file I/O failed: {e}"),
+            SettingsError::Json(e) => write!(f, "settings JSON is invalid: {e}"),
+            SettingsError::UnsupportedVersion(v) => {
+                write!(f, "no migration from settings version {v}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for SettingsError {}
+
+impl From<std::io::Error> for SettingsError {
+    fn from(e: std::io::Error) -> Self {
+        SettingsError::Io(e)
+    }
+}
+
+impl From<serde_json::Error> for SettingsError {
+    fn from(e: serde_json::Error) -> Self {
+        SettingsError::Json(e)
+    }
+}
+
+/// One tab as the session keeps it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TabSession {
+    /// The tab's folder.
+    pub path: String,
+    /// Its sort.
+    #[serde(default)]
+    pub sort: SortSpec,
+    /// Details or Icons.
+    #[serde(default)]
+    pub view: View,
+    /// Locked (« Verrouiller l'onglet »).
+    #[serde(default)]
+    pub locked: bool,
+}
+
+/// One pane's tabs. Lot 1 has one pane; lot 2 adds the second.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PaneSession {
+    /// Its tabs, left to right.
+    pub tabs: Vec<TabSession>,
+    /// The active tab's index.
+    pub active: usize,
+}
+
+/// The tabs open when Hold closed, reopened at the next launch.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Session {
+    /// The panes, left to right; empty on the first launch.
+    pub panes: Vec<PaneSession>,
+    /// The active pane's index.
+    pub active_pane: usize,
+}
+
+/// Where the window was and how big, in physical pixels of the desktop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowPlace {
+    /// Left edge of the window.
+    pub x: i32,
+    /// Top edge of the window.
+    pub y: i32,
+    /// Width of the window's inside.
+    pub width: u32,
+    /// Height of the window's inside.
+    pub height: u32,
+    /// Whether it was maximized (the rectangle is then the one it comes back to).
+    #[serde(default)]
+    pub maximized: bool,
+}
+
+/// Everything Hold keeps between launches.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    /// Schema version the document was written at.
+    pub version: u32,
+    /// Hidden files shown (Ctrl H), in every tab.
+    pub show_hidden: bool,
+    /// The tabs to reopen.
+    pub session: Session,
+    /// Where the window was; `None` until it has been closed once.
+    pub window: Option<WindowPlace>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            version: SETTINGS_VERSION,
+            show_hidden: false,
+            session: Session::default(),
+            window: None,
+        }
+    }
+}
+
+/// The smallest window Hold keeps (the window's own minimum size).
+const MIN_WIDTH: u32 = 720;
+const MIN_HEIGHT: u32 = 420;
+
+impl Settings {
+    /// Brings values a hand-edited or damaged file may hold back into range: tabs whose
+    /// folder is not an absolute path go, empty panes go, the active indices point at a
+    /// tab that exists, the window is at least the window's minimum size.
+    pub fn clamped(mut self) -> Self {
+        for pane in &mut self.session.panes {
+            let before = pane.tabs.len();
+            let active = pane.active;
+            let mut kept_active = None;
+            let mut tabs = Vec::with_capacity(before);
+            for (i, mut tab) in std::mem::take(&mut pane.tabs).into_iter().enumerate() {
+                if let Some(clean) = path::clean(&tab.path) {
+                    tab.path = clean.to_string_lossy().into_owned();
+                    if i == active {
+                        kept_active = Some(tabs.len());
+                    }
+                    tabs.push(tab);
+                }
+            }
+            pane.active = kept_active.unwrap_or(0).min(tabs.len().saturating_sub(1));
+            pane.tabs = tabs;
+        }
+        self.session.panes.retain(|p| !p.tabs.is_empty());
+        if self.session.active_pane >= self.session.panes.len() {
+            self.session.active_pane = 0;
+        }
+        if let Some(w) = &mut self.window {
+            w.width = w.width.max(MIN_WIDTH);
+            w.height = w.height.max(MIN_HEIGHT);
+        }
+        self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tab(path: &str) -> TabSession {
+        TabSession {
+            path: path.into(),
+            sort: SortSpec::default(),
+            view: View::Details,
+            locked: false,
+        }
+    }
+
+    #[test]
+    fn clamping_drops_bad_paths_and_keeps_the_active_tab() {
+        let s = Settings {
+            session: Session {
+                panes: vec![
+                    PaneSession {
+                        tabs: vec![tab("relatif"), tab(r"d:/Projets/"), tab(r"C:\")],
+                        active: 2,
+                    },
+                    PaneSession {
+                        tabs: vec![tab("")],
+                        active: 0,
+                    },
+                ],
+                active_pane: 1,
+            },
+            window: Some(WindowPlace {
+                x: -8,
+                y: 0,
+                width: 10,
+                height: 10,
+                maximized: false,
+            }),
+            ..Settings::default()
+        }
+        .clamped();
+        assert_eq!(s.session.panes.len(), 1);
+        let pane = &s.session.panes[0];
+        assert_eq!(
+            pane.tabs
+                .iter()
+                .map(|t| t.path.as_str())
+                .collect::<Vec<_>>(),
+            [r"D:\Projets", r"C:\"]
+        );
+        assert_eq!(pane.active, 1);
+        assert_eq!(s.session.active_pane, 0);
+        let w = s.window.unwrap();
+        assert_eq!((w.x, w.width, w.height), (-8, 720, 420));
+    }
+}
