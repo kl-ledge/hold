@@ -698,10 +698,15 @@ fn pump_messages_for(ms: u64) {
     }
 }
 
+/// No separator at an end or after another: rows left out of the data (an empty submenu)
+/// would leave theirs.
 fn trim_separators(items: &mut Vec<ShellItem>) {
-    while items.first().is_some_and(|c| c.separator) {
-        items.remove(0);
-    }
+    let mut previous_separator = true;
+    items.retain(|c| {
+        let keep = !(c.separator && previous_separator);
+        previous_separator = c.separator;
+        keep
+    });
     while items.last().is_some_and(|c| c.separator) {
         items.pop();
     }
@@ -766,6 +771,7 @@ fn build_ex(
                 apply_states(&mut items, &fresh);
             }
         }
+        trim_separators(&mut items);
         (items, deferred)
     };
     crate::extpin::pin_loaded();
