@@ -106,6 +106,15 @@ pub struct Effects {
 }
 
 impl Effects {
+    /// Adds what `other` asks, after what this asks.
+    pub fn merge(&mut self, other: Effects) {
+        self.cancel.extend(other.cancel);
+        self.list.extend(other.list);
+        self.sort.extend(other.sort);
+        self.open.extend(other.open);
+        self.quit |= other.quit;
+    }
+
     /// Whether there is nothing to do.
     pub fn is_empty(&self) -> bool {
         self.cancel.is_empty()

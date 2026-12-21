@@ -7,18 +7,37 @@
 #![warn(missing_docs)]
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod app;
+mod commands;
+mod publish;
 mod startup;
 mod window;
 
 fn main() {
+    let started = std::time::Instant::now();
     let mut context = tauri::generate_context!();
     let identifier = startup::identifier(&context.config().identifier, cfg!(debug_assertions));
     context.config_mut().identifier = identifier;
     tauri::Builder::default()
-        .setup(|app| {
-            window::create_main(app.handle())?;
+        .invoke_handler(tauri::generate_handler![
+            commands::get_snapshot,
+            commands::rows::rows,
+            commands::act::act,
+            commands::act::cursor_to,
+            commands::act::open_row,
+            commands::act::sort_by,
+            commands::navigate::navigate,
+            commands::navigate::cancel_edit,
+            commands::tabs::tab_select,
+            commands::tabs::tab_close,
+            commands::tabs::tab_lock,
+            commands::drives::drive_open,
+        ])
+        .setup(move |app| {
+            app::setup(app, started)?;
             Ok(())
         })
-        .run(context)
-        .expect("failed to run Hold");
+        .build(context)
+        .expect("failed to build Hold")
+        .run(app::on_run_event);
 }
