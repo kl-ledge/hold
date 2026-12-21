@@ -29,6 +29,8 @@ Accepté quand : on parcourt tout son disque au clavier, et le banc tient la cib
 - Marquage : Espace, Inser, Maj flèches, Ctrl A, *, Alt +, masques ; taille des dossiers à la demande.
 - Ligne de commande et barre des touches de fonction.
 - Favoris en arborescence (barre latérale et Ctrl D), historique (Alt ↓), saut rapide.
+- Choisir le lecteur au clavier : `Alt F1` ouvre la liste des lecteurs pour le volet gauche, `Alt F2` pour le volet droit. Une lettre ou les flèches puis Entrée choisissent ; le lecteur s'ouvre dans ce volet.
+- `Ctrl D` ouvre le menu des dossiers favoris sur le volet actif. Choisir un favori l'ouvre dans ce volet. Le menu commence par « Ajouter le dossier courant ».
 
 ## Lot 3, les opérations
 
