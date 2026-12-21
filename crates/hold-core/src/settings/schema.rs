@@ -6,7 +6,8 @@
 
 use std::fmt;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 
 use crate::path;
 use crate::sort::SortSpec;
@@ -144,11 +145,15 @@ pub struct Settings {
     #[serde(skip_serializing_if = "serde_json::Value::is_null")]
     pub keymap: serde_json::Value,
     /// Where letters typed in a pane go: the command line (the default) or the quick jump.
+    /// A value this Hold does not know reads as the default ([`lenient_notes`] says so).
+    #[serde(deserialize_with = "letters_or_default")]
     pub letters: Letters,
-    /// The function key bar is shown (the default).
+    /// The function key bar is shown (the default). Not a boolean: the default.
+    #[serde(deserialize_with = "function_bar_or_default")]
     pub function_bar: bool,
     /// The commands run, the most recent first, [`COMMAND_HISTORY`] at most, never the same
-    /// twice in a row.
+    /// twice in a row. What is not a string is left out; not a list, none.
+    #[serde(deserialize_with = "commands_or_none")]
     pub command_history: Vec<String>,
     /// The favourites menu (Ctrl D): `{"name", "path"?, "items"?}` each, first level first
     /// (`docs/shortcuts.md`); none at the first launch. Kept as written, as `keymap` is:
@@ -171,6 +176,53 @@ impl Default for Settings {
             favorites: serde_json::Value::Array(Vec::new()),
         }
     }
+}
+
+/// Whether a value of a setting reads.
+type Reads = fn(&Value) -> bool;
+
+/// The settings written by hand that Hold reads leniently, a typo there being no reason to
+/// lose the whole file: their name in the file, and whether a value reads.
+const LENIENT: &[(&str, Reads)] = &[
+    ("letters", |v| Letters::deserialize(v).is_ok()),
+    ("functionBar", Value::is_boolean),
+    ("commandHistory", |v| {
+        v.as_array().is_some_and(|l| l.iter().all(Value::is_string))
+    }),
+];
+
+/// What a settings document holds that Hold reads leniently and cannot use as written: one
+/// note each, for the log. `letters` and `functionBar` then take their default, and
+/// `commandHistory` keeps its strings.
+pub fn lenient_notes(document: &Value) -> Vec<String> {
+    LENIENT
+        .iter()
+        .filter_map(|(name, reads)| {
+            let v = document.get(*name)?;
+            (!reads(v)).then(|| format!("{name}: {v} not understood, default used"))
+        })
+        .collect()
+}
+
+fn letters_or_default<'de, D: Deserializer<'de>>(d: D) -> Result<Letters, D::Error> {
+    Ok(Letters::deserialize(Value::deserialize(d)?).unwrap_or_default())
+}
+
+fn function_bar_or_default<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    Ok(Value::deserialize(d)?.as_bool().unwrap_or(true))
+}
+
+fn commands_or_none<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    Ok(match Value::deserialize(d)? {
+        Value::Array(list) => list
+            .into_iter()
+            .filter_map(|v| match v {
+                Value::String(s) => Some(s),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    })
 }
 
 /// The smallest window Hold keeps (the window's own minimum size).

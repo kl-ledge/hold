@@ -477,7 +477,7 @@ fn settings_are_written_off_the_lock_and_flushed_before_quitting() {
     r.hub.intent_wait(|core| core.act(Action::Quit, 10, 1));
     assert!(r.app.quit.load(Ordering::SeqCst));
     match settings::load(&path).unwrap() {
-        LoadOutcome::Loaded(s) => {
+        LoadOutcome::Loaded(s, _) => {
             assert!(s.show_hidden);
             assert_eq!(s.session.panes[0].tabs[0].path, r"D:\x");
         }
@@ -573,7 +573,7 @@ fn the_settings_file_holds_the_latest_settings() {
     let want = r.hub.settings().show_hidden;
     assert!(want, "201 toggles");
     match settings::load(&path).unwrap() {
-        LoadOutcome::Loaded(s) => assert_eq!(s.show_hidden, want),
+        LoadOutcome::Loaded(s, _) => assert_eq!(s.show_hidden, want),
         other => panic!("{other:?}"),
     }
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
