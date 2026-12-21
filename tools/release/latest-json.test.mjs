@@ -8,13 +8,14 @@ import { assetUrl, pickInstaller, updateManifest } from "./latest-json.mjs";
 test("the manifest has the fields tauri-plugin-updater reads, for windows-x86_64", () => {
   const manifest = updateManifest({
     version: "0.3.0",
+    notes: "### Features\n\n- self-update (#46)\n",
     pubDate: new Date("2026-12-08T18:00:00Z"),
     signature: "c2lnbmF0dXJl\n",
     url: "https://example.test/Hold_0.3.0_x64-setup.exe",
   });
   assert.deepEqual(manifest, {
     version: "0.3.0",
-    notes: "Hold 0.3.0",
+    notes: "### Features\n\n- self-update (#46)",
     pub_date: "2026-12-08T18:00:00.000Z",
     platforms: {
       "windows-x86_64": {
@@ -26,10 +27,11 @@ test("the manifest has the fields tauri-plugin-updater reads, for windows-x86_64
 });
 
 test("an empty signature or a bad version is refused", () => {
-  const base = { version: "0.3.0", pubDate: new Date(0), signature: "x", url: "https://e.test/a.exe" };
+  const base = { version: "0.3.0", notes: "- n", pubDate: new Date(0), signature: "x", url: "https://e.test/a.exe" };
   assert.throws(() => updateManifest({ ...base, signature: " \n" }), /signature/);
   assert.throws(() => updateManifest({ ...base, version: "v0.3.0" }), /version/);
   assert.throws(() => updateManifest({ ...base, url: "http://e.test/a.exe" }), /https/);
+  assert.throws(() => updateManifest({ ...base, notes: " " }), /notes/);
 });
 
 test("the installer of this version and its signature are picked, older ones ignored", () => {
