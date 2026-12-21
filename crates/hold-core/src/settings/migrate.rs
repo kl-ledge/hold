@@ -52,6 +52,7 @@ mod tests {
         assert_eq!(s.letters, super::super::Letters::CommandLine);
         assert!(s.function_bar);
         assert!(s.command_history.is_empty());
+        assert_eq!(s.favorites, serde_json::json!([]));
     }
 
     #[test]

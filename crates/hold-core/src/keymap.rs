@@ -153,6 +153,9 @@ pub enum Action {
     RestoreMarks,
     /// Alt Shift Enter: walk every folder of the list for its size.
     FolderSizes,
+    /// Ctrl D: the favourites menu of the active pane. The view opens it; the state does
+    /// nothing.
+    Favorites,
     /// F3: view the file (lot 4). The function key bar shows it, greyed; it does nothing yet.
     View,
     /// F4: edit the file (lot 4). Greyed in the bar; nothing yet.
@@ -301,6 +304,7 @@ pub fn default_keymap() -> Vec<KeyBinding> {
         ("Alt+NumpadAdd", MarkSameExt),
         ("NumpadDivide", RestoreMarks),
         ("Alt+Shift+Enter", FolderSizes),
+        ("Ctrl+D", Favorites),
         ("F3", View),
         ("F4", Edit),
         ("F5", CopyToOther),
@@ -670,6 +674,7 @@ mod tests {
         ("Sélectionner la même extension", Action::MarkSameExt),
         ("Restaurer la sélection précédente", Action::RestoreMarks),
         ("Calculer la taille des dossiers", Action::FolderSizes),
+        ("Dossiers favoris", Action::Favorites),
         ("Voir", Action::View),
         ("Modifier", Action::Edit),
         ("Copier vers l’autre volet", Action::CopyToOther),

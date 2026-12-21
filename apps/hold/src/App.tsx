@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { intents } from "./lib/ipc";
-import { installKeyboard, type CommandLineKeys } from "./lib/keyboard";
+import { installKeyboard, matchKey, pressOf, type CommandLineKeys } from "./lib/keyboard";
 import { send } from "./lib/send";
 import type { Action, Letters, TabView } from "./lib/snapshot";
 import { useSnapshot } from "./lib/useSnapshot";
@@ -28,7 +28,8 @@ const joined = (dir: string, name: string) => `${dir.replace(/\\+$/, "")}\\${nam
 
 /**
  * Root view of Hold's window: the title bar; the bench with its one or two panes, side by side
- * in equal parts (the drives are a popup of a pane, Alt F1 and Alt F2), and the command line under
+ * in equal parts (the drives are a popup of a pane, Alt F1 and Alt F2, and so are the favourites,
+ * Ctrl D), and the command line under
  * them; the function key bar; the mask dialog over them (Num+, Num-). The theme follows Windows'
  * (the Theme setting arrives with Paramètres, lot 6). Keys go through the snapshot's key table to
  * Rust; the WebView's own keys never act. The command line's text stays here until Entrée
@@ -44,6 +45,7 @@ export function App() {
   const steer = useRef(0);
   const keymap = useRef(snapshot?.keymap ?? []);
   const paneCount = useRef(1);
+  const activePane = useRef(0);
   const letters = useRef<Letters>("commandLine");
   // the active pane's tab, for the mask dialog and the command line's insertions
   const activeView = useRef<TabView | null>(null);
@@ -52,11 +54,24 @@ export function App() {
   useLayoutEffect(() => {
     keymap.current = snapshot?.keymap ?? [];
     paneCount.current = snapshot?.panes.length ?? 1;
+    activePane.current = snapshot?.activePane ?? 0;
     letters.current = snapshot?.letters ?? "commandLine";
     activeView.current = snapshot ? (snapshot.panes[snapshot.activePane]?.tab ?? null) : null;
   }, [snapshot]);
   // the pane whose drives popup is open (Alt F1, Alt F2, the drive's chip)
   const [drivesOn, setDrivesOn] = useState<number | null>(null);
+  // the pane whose favourites menu is open (Ctrl D, the star)
+  const [favoritesOn, setFavoritesOn] = useState<number | null>(null);
+  const showDrives = useCallback((pane: number | null) => {
+    setDrivesOn(pane);
+    if (pane !== null) setFavoritesOn(null);
+  }, []);
+  const showFavorites = useCallback((pane: number | null) => {
+    setFavoritesOn(pane);
+    if (pane !== null) setDrivesOn(null);
+  }, []);
+  // the key that opens the favourites closes them (Ctrl D by default)
+  const closesFavorites = useCallback((event: KeyboardEvent) => matchKey(keymap.current, pressOf(event)) === "favorites", []);
   // the mask dialog: « Marquer » (true) or « Démarquer » (false), on the active tab then
   const [maskOn, setMaskOn] = useState<{ mark: boolean; tab: number } | null>(null);
 
@@ -147,7 +162,11 @@ export function App() {
     (action: Action) => {
       if (action === "drivesLeft" || action === "drivesRight") {
         // with one pane, both open on it
-        setDrivesOn(action === "drivesRight" && paneCount.current > 1 ? 1 : 0);
+        showDrives(action === "drivesRight" && paneCount.current > 1 ? 1 : 0);
+        return;
+      }
+      if (action === "favorites") {
+        showFavorites(activePane.current);
         return;
       }
       const tab = activeView.current;
@@ -183,7 +202,7 @@ export function App() {
       steer.current++;
       send("act", intents.act(action, layout.current.pageRows, layout.current.columns));
     },
-    [complete, insert, leave, setText],
+    [complete, insert, leave, setText, showDrives, showFavorites],
   );
   const onLayout = useCallback((pageRows: number, columns: number) => {
     layout.current = { pageRows, columns };
@@ -227,8 +246,13 @@ export function App() {
               active={i === snapshot.activePane}
               split={snapshot.split}
               drives={snapshot.drives}
+              index={i}
               drivesOpen={drivesOn === i}
-              onDrives={(open) => setDrivesOn(open ? i : null)}
+              onDrives={(open) => showDrives(open ? i : null)}
+              favorites={snapshot.favorites}
+              favoritesOpen={favoritesOn === i}
+              onFavorites={(open) => showFavorites(open ? i : null)}
+              closesFavorites={closesFavorites}
               act={act}
               onLayout={onLayout}
               steer={steer}

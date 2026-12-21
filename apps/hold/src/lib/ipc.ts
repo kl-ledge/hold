@@ -67,6 +67,12 @@ export const intents = {
   tabLock: (tab: TabId) => invoke<void>("tab_lock", { tab }),
   /** A drive of a pane's drives popup: its root in that pane's tab `tab`. */
   driveOpen: (tab: TabId, root: string) => invoke<void>("drive_open", { tab, root }),
+  /** A favourite chosen in the menu of the pane whose active tab is `tab`: its folder opens there. */
+  favoriteOpen: (tab: TabId, path: string) => invoke<void>("favorite_open", { tab, path }),
+  /** « Ajouter le dossier courant »: tab `tab`'s folder, last of the first level. */
+  favoriteAdd: (tab: TabId) => invoke<void>("favorite_add", { tab }),
+  /** « Retirer des favoris »: tab `tab`'s folder. */
+  favoriteRemove: (tab: TabId) => invoke<void>("favorite_remove", { tab }),
   /** A click on « Mise à jour prête »: Hold saves its settings, starts the installer and exits. */
   installUpdate: () => invoke<void>("install_update"),
   /** Looks for an update now (« Rechercher », for a page Hold does not have yet); the snapshot shows what it finds. */
