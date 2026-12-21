@@ -177,14 +177,13 @@ const thumbKey = (name) => `m:${(Object.keys(THUMBS).indexOf(name) + 1).toString
 function withKey(row, view) {
   // (Icons: a 72 px icon, a thumbnail fitted in the tile's 96 × 80 art box)
   const size = view === "icons" ? 72 : 16;
+  // (`..` has a plain folder's icon, as a folder)
   const key =
-    row[4] === "up"
-      ? null
-      : row[4] === "dir"
-        ? `t:.folder:${size}`
-        : view === "icons" && row[0] in THUMBS
-          ? thumbKey(row[0])
-          : `t:${row[1].toLowerCase()}:${size}`;
+    row[4] === "up" || row[4] === "dir"
+      ? `t:.folder:${size}`
+      : view === "icons" && row[0] in THUMBS
+        ? thumbKey(row[0])
+        : `t:${row[1].toLowerCase()}:${size}`;
   return [...row.slice(0, 5), key, row[6]];
 }
 

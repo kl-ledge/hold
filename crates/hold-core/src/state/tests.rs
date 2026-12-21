@@ -293,7 +293,7 @@ fn rows_carry_their_icon_keys_and_the_paths_of_file_keys() {
     let v = tab_view(&core);
     let page = core.rows(v.id, v.generation, 0, 10).unwrap();
     let keys: Vec<Option<&str>> = page.rows.iter().map(|r| r.5.as_deref()).collect();
-    assert_eq!(keys[0], None, "`..` keeps the mockup's picture");
+    assert_eq!(keys[0], Some("t:.folder:16"), "`..` has the shell's folder");
     assert_eq!(keys[1], Some("t:.folder:16"));
     assert_eq!(keys[2], Some("t:jpg:16"), "no thumbnail in Details");
     assert_eq!(keys[3], Some("t:md:16"));
@@ -308,6 +308,7 @@ fn rows_carry_their_icon_keys_and_the_paths_of_file_keys() {
     core.act(Action::ViewIcons, 10, 1);
     let v = tab_view(&core);
     let page = core.rows(v.id, v.generation, 0, 10).unwrap();
+    assert_eq!(page.rows[0].5.as_deref(), Some("t:.folder:72"));
     assert!(page.rows[2].5.as_deref().unwrap().starts_with("m:"));
     assert_eq!(page.rows[3].5.as_deref(), Some("t:md:72"));
     assert_eq!(page.paths.len(), 2);
