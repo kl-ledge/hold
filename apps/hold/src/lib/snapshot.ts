@@ -157,7 +157,7 @@ export interface PaneView {
 export interface DriveView {
   /** `C:\`, for `drive_open`. */
   root: string;
-  /** `C: Système`. */
+  /** `Système (C:)`. */
   name: string;
   /** `188,0 Go libres`, or `null` when unknown. */
   free: string | null;
