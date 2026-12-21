@@ -16,6 +16,10 @@ hold-core = { path = "crates/hold-core" }
 hold-engine = { path = "crates/hold-engine" }
 hold-win = { path = "crates/hold-win" }
 windows = "0.62"
+# (`#[implement]` of the shell engine's progress sink names `windows_core` itself)
+windows-core = "0.62"
+# (hold-win's copy engine keeps rustyfiles' errors, to stay close to upstream)
+anyhow = "1"
 # (as rustyfiles: the thumbnails' resizing, their disk cache and the protocol's PNG)
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "qoi"] }
 crossbeam-channel = "0.5"
