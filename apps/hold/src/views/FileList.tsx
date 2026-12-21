@@ -1,0 +1,101 @@
+import { useEffect, useRef } from "react";
+import { useFollowCursor, type Steer } from "../lib/followCursor";
+import { iconUrl, isTypeKey } from "../lib/icons";
+import { intents } from "../lib/ipc";
+import { send } from "../lib/send";
+import type { RowCache } from "../lib/rowCache";
+import { ROW_HIDDEN, type TabView } from "../lib/snapshot";
+import { useSettled } from "../lib/useSettled";
+import { useViewport } from "../lib/useViewport";
+import { RowIcon } from "./RowIcon";
+
+/** A row's height in Détails, fixed: the list knows which rows to ask for without having them. */
+export const ROW_HEIGHT = 28;
+/** The list's padding around its rows. */
+const PAD = 4;
+
+/**
+ * The list in Détails, virtualised: a box as tall as all its rows, with only the rows in view
+ * and a page on either side in the DOM. A row not received yet is drawn empty at its place,
+ * so that nothing moves when it comes.
+ * @param props - `tab` (the active tab's view), `cache` (its rows), `onLayout` (how many
+ * rows a page holds, for PgUp and PgDn, and one column), `steer` (the keys and clicks sent, see `useFollowCursor`).
+ * @returns The list.
+ */
+export function FileList({
+  tab,
+  cache,
+  onLayout,
+  steer,
+}: {
+  tab: TabView;
+  cache: RowCache;
+  onLayout: (pageRows: number, columns: number) => void;
+  steer: Steer;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [view, scrolled] = useViewport(ref);
+  const page = Math.max(1, Math.floor((view.height - 2 * PAD) / ROW_HEIGHT));
+  const first = Math.max(0, Math.floor((view.top - PAD) / ROW_HEIGHT));
+  const last = Math.min(tab.rowCount - 1, first + page);
+  const from = Math.max(0, first - page);
+  const to = Math.min(tab.rowCount - 1, last + page);
+  const listKey = `${tab.id}:${tab.path}`;
+  const settled = useSettled(listKey, first, last);
+  const scale = window.devicePixelRatio || 1;
+
+  useEffect(() => onLayout(page, 1), [page, onLayout]);
+  useEffect(() => cache.ensure(first, last), [cache, first, last, tab.generation, tab.rowCount]);
+  useFollowCursor(ref, listKey, PAD + tab.cursor * ROW_HEIGHT, ROW_HEIGHT, view.height, steer, scrolled);
+
+  // only the rows in view ask for a picture: a type's at once, a file's own once the list
+  // stands still (see useSettled)
+  const pictureOf = (key: string | null, i: number) =>
+    key !== null && i >= first && i <= last && (isTypeKey(key) || settled(i)) ? iconUrl(key, scale) : undefined;
+  const rows = [];
+  for (let i = from; i <= to; i++) {
+    const drawn = cache.get(i);
+    const cursor = i === tab.cursor;
+    const hidden = drawn !== undefined && (drawn.row[6] & ROW_HIDDEN) !== 0;
+    const generation = drawn?.generation ?? tab.generation;
+    rows.push(
+      <div
+        key={i}
+        role="option"
+        aria-selected={cursor}
+        className={`hold-row${cursor ? " is-cursor" : ""}${hidden ? " is-hidden" : ""}`}
+        style={{ top: `${i * ROW_HEIGHT}px` }}
+        onMouseDown={(e) => {
+          if (e.button !== 0) return;
+          steer.current++;
+          send("cursor_to", intents.cursorTo(tab.id, generation, i));
+        }}
+        onDoubleClick={() => {
+          steer.current++;
+          send("open_row", intents.openRow(tab.id, generation, i));
+        }}
+      >
+        {drawn && (
+          <>
+            <span className="hold-row-name">
+              <RowIcon kind={drawn.row[4]} size={16} dim={hidden} generation={generation} scale={scale} src={pictureOf(drawn.row[5], i)} />
+              <span className="hold-ellipsis">{drawn.row[0]}</span>
+            </span>
+            <span className="hold-row-ext">{drawn.row[1]}</span>
+            <span className="hold-row-size">{drawn.row[2]}</span>
+            <span className="hold-row-date">{drawn.row[3]}</span>
+          </>
+        )}
+      </div>,
+    );
+  }
+
+  return (
+    <div ref={ref} role="listbox" aria-label="Fichiers" className="hold-list">
+      <div className="hold-list-body" style={{ height: `${tab.rowCount * ROW_HEIGHT}px` }}>
+        {rows}
+      </div>
+      {tab.empty && <div className="hold-empty">Ce dossier est vide.</div>}
+    </div>
+  );
+}

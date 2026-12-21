@@ -1,0 +1,15 @@
+[package]
+name = "hold-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+hold-core.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+hold-win.workspace = true
+
+[lints]
+workspace = true

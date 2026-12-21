@@ -1,0 +1,208 @@
+//! The real sources, read from Windows by `hold-win`: folders, drives, and the shell's
+//! pictures.
+
+use std::path::Path;
+
+use hold_core::drive::Drive;
+use hold_core::entry::Entry;
+use hold_core::listing::ListError;
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use crate::drives::DriveSource;
+use crate::icons::{Done, Job, Painter, Png, Target};
+use crate::lister::DirSource;
+
+/// Folders read from the disk.
+pub struct WinDirs;
+
+impl DirSource for WinDirs {
+    fn list(
+        &self,
+        dir: &Path,
+        batch: usize,
+        cancelled: &dyn Fn() -> bool,
+        on_batch: &mut dyn FnMut(Vec<Entry>),
+    ) -> Result<usize, ListError> {
+        // each new type's registry entries are read here, on the listing's worker, so that
+        // the rows' icon keys never read the registry under the state's lock
+        let mut types = std::collections::HashSet::<std::sync::Arc<str>>::new();
+        hold_win::listing::list_dir(dir, batch, cancelled, &mut |entries| {
+            for e in &entries {
+                if !e.ext.is_empty() && !types.contains(&e.ext) {
+                    hold_win::thumbs::learn_type(&e.ext);
+                    types.insert(e.ext.clone());
+                }
+            }
+            on_batch(entries);
+        })
+    }
+}
+
+/// The drives Windows has, less the hidden ones and the empty card slots.
+pub struct WinDrives;
+
+impl DriveSource for WinDrives {
+    fn drives(&self) -> Vec<Drive> {
+        hold_win::drives::visible_drives()
+    }
+}
+
+/// The shell's pictures, painted by `hold-win`'s pool: newest first, on worker threads in
+/// background mode, each a COM single-threaded apartment; encoded as PNG there too.
+pub struct ShellPainter {
+    pool: hold_win::thumbs::ThumbPool,
+    waiting: Arc<Mutex<HashMap<u64, Done>>>,
+    next: AtomicU64,
+}
+
+/// How many workers paint thumbnails (one more paints only icons).
+const PAINTERS: usize = 3;
+
+impl ShellPainter {
+    /// The pool and its workers.
+    pub fn new() -> Self {
+        let waiting: Arc<Mutex<HashMap<u64, Done>>> = Arc::default();
+        let answers = waiting.clone();
+        let pool = hold_win::thumbs::ThumbPool::new(PAINTERS, move |r| {
+            let done = answers
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&r.key);
+            if let Some(done) = done {
+                done(
+                    r.image
+                        .and_then(|b| hold_win::thumbs::png(&b))
+                        .map(Png::from),
+                );
+            }
+        });
+        Self {
+            pool,
+            waiting,
+            next: AtomicU64::new(1),
+        }
+    }
+}
+
+impl Default for ShellPainter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Painter for ShellPainter {
+    fn paint(&self, job: Job, done: Done) {
+        use hold_win::thumbs::{Kind, Request, stand_in};
+        let key = self.next.fetch_add(1, Ordering::Relaxed);
+        let path = match job.target {
+            Target::Type { ext, folder } => stand_in(folder, &ext),
+            Target::File(path) => path,
+        };
+        let kind = if job.thumbnail {
+            Kind::Thumbnail
+        } else {
+            Kind::Icon
+        };
+        self.waiting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key, done);
+        self.pool
+            .request(Request::new(key, path, (job.width, job.height), kind));
+    }
+
+    fn clear(&self) {
+        self.pool.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lister::{Lister, ListingSink};
+    use hold_core::entry::Filter;
+    use hold_core::listing::TabId;
+    use hold_core::sort::SortSpec;
+    use std::sync::{Arc, Mutex, mpsc};
+    use std::time::Duration;
+
+    struct Sink(Mutex<mpsc::Sender<(Vec<String>, bool)>>);
+
+    impl ListingSink for Sink {
+        fn progress(&self, _: TabId, _: u64, entries: Arc<[Entry]>, order: Arc<[u32]>, done: bool) {
+            let names = order
+                .iter()
+                .map(|&i| entries[i as usize].name.to_string())
+                .collect();
+            let _ = self.0.lock().unwrap().send((names, done));
+        }
+
+        fn failed(&self, _: TabId, _: u64, error: ListError) {
+            panic!("{error:?}");
+        }
+    }
+
+    #[test]
+    fn a_real_folder_is_listed_and_sorted_through_the_service() {
+        let dir = std::env::temp_dir().join(format!("hold-engine-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Zeta")).unwrap();
+        for name in ["fichier10.txt", "fichier2.txt", "Alpha.txt"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        let (tx, rx) = mpsc::channel();
+        let lister = Lister::new(Arc::new(WinDirs));
+        lister.start(
+            TabId(1),
+            1,
+            dir.clone(),
+            SortSpec::default(),
+            Filter::default(),
+            Arc::new(Sink(Mutex::new(tx))),
+        );
+        let names = loop {
+            let (names, done) = rx.recv_timeout(Duration::from_secs(10)).expect("listed");
+            if done {
+                break names;
+            }
+        };
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            names,
+            ["Zeta", "Alpha.txt", "fichier2.txt", "fichier10.txt"]
+        );
+    }
+
+    #[test]
+    fn the_shell_paints_a_type_s_icon_as_png() {
+        let painter = ShellPainter::new();
+        let (tx, rx) = mpsc::channel();
+        painter.paint(
+            Job {
+                target: Target::Type {
+                    ext: "txt".into(),
+                    folder: false,
+                },
+                width: 16,
+                height: 16,
+                thumbnail: false,
+            },
+            Box::new(move |png| {
+                let _ = tx.send(png);
+            }),
+        );
+        let png = rx
+            .recv_timeout(Duration::from_secs(30))
+            .unwrap()
+            .expect("a picture");
+        assert_eq!(&png[1..4], b"PNG");
+    }
+
+    #[test]
+    fn the_system_drive_is_among_the_drives() {
+        assert!(WinDrives.drives().iter().any(|d| d.letter == 'C'));
+    }
+}

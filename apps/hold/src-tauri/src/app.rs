@@ -1,0 +1,238 @@
+//! Assembly of the application: the settings, the state and its hub, the drives, the
+//! window. Every command queues its intent on the [`Hub`], whose `hold-intents` thread
+//! applies intents in order: lock, intent, unlock, then the work it asks for on the workers,
+//! and a snapshot at the next frame.
+//!
+//! Lock rule (see `hold_engine::hub`): no listing, sort, file opening or settings write
+//! runs under the state's lock, and commands are `async` so that none runs on the window's
+//! thread.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
+
+use hold_core::settings::{self, LoadOutcome, Settings};
+use hold_core::state::{Core, Effects, Env};
+use hold_engine::drives::{DrivesRefresher, REFRESH_EVERY};
+use hold_engine::hub::{FRAME, Hub, HubConfig};
+use hold_engine::icons::Icons;
+use hold_engine::windows::{ShellPainter, WinDirs, WinDrives};
+use tauri::{App, Manager, WindowEvent};
+
+use crate::publish::TauriOut;
+use crate::window;
+
+/// The folder of Hold's settings: `%APPDATA%\Hold`, `%APPDATA%\Hold-dev` for a debug build.
+fn settings_dir() -> Option<PathBuf> {
+    let appdata = std::env::var_os("APPDATA")?;
+    let name = if cfg!(debug_assertions) {
+        "Hold-dev"
+    } else {
+        "Hold"
+    };
+    Some(PathBuf::from(appdata).join(name))
+}
+
+/// The folder of the thumbnails kept on disk: `%LOCALAPPDATA%\dev.hold.app\thumbs`, beside
+/// the WebView's data and out of the installer's folder (`%LOCALAPPDATA%\Hold`, which an
+/// uninstall or a reinstall empties); `%LOCALAPPDATA%\Hold-dev\thumbs` for a debug build.
+fn thumbs_dir() -> Option<PathBuf> {
+    let local = std::env::var_os("LOCALAPPDATA")?;
+    Some(thumbs_dir_in(&PathBuf::from(local), cfg!(debug_assertions)))
+}
+
+/// [`thumbs_dir`] under `local`.
+fn thumbs_dir_in(local: &std::path::Path, debug: bool) -> PathBuf {
+    let name = if debug { "Hold-dev" } else { "dev.hold.app" };
+    local.join(name).join("thumbs")
+}
+
+/// The personal folder, opened at the first launch.
+fn home() -> PathBuf {
+    std::env::var_os("USERPROFILE").map_or_else(|| PathBuf::from(r"C:\"), PathBuf::from)
+}
+
+/// `hold.exe "<dossier>"`: the first argument that is not an option, made absolute.
+fn folder_argument() -> Option<String> {
+    folder_argument_from(std::env::args().skip(1))
+}
+
+/// The first of `args` that is not an option, made absolute. A trailing `"` is the end of
+/// `"D:\"` or `"D:\Projets\"`, whose `\"` Windows reads as a quote: the backslash is put
+/// back, so that `D:"` is the root `D:\`, not the current folder of D:.
+fn folder_argument_from(mut args: impl Iterator<Item = String>) -> Option<String> {
+    let arg = args.find(|a| !a.starts_with('-'))?;
+    let arg = match arg.strip_suffix('"') {
+        Some(rest) => format!("{rest}\\"),
+        None => arg,
+    };
+    let absolute = std::path::absolute(&arg).unwrap_or_else(|_| PathBuf::from(&arg));
+    Some(absolute.to_string_lossy().into_owned())
+}
+
+/// The settings to run with, and where to write them: nowhere when the file is a newer
+/// Hold's or could not be read (it is then never overwritten).
+fn load_settings(out: &TauriOut, path: Option<PathBuf>) -> (Settings, Option<PathBuf>) {
+    use hold_engine::hub::Outside;
+    let Some(path) = path else {
+        out.log("settings: no %APPDATA%, settings not kept");
+        return (Settings::default(), None);
+    };
+    match settings::load(&path) {
+        Ok(LoadOutcome::Loaded(s)) => (*s, Some(path)),
+        Ok(LoadOutcome::FirstRun) => (Settings::default(), Some(path)),
+        Ok(LoadOutcome::Recovered { backup }) => {
+            out.log(&format!(
+                "settings: unreadable, moved to {}",
+                backup.display()
+            ));
+            (Settings::default(), Some(path))
+        }
+        Ok(LoadOutcome::Newer { found }) => {
+            out.log(&format!(
+                "settings: version {found} is a newer Hold's, left as it is"
+            ));
+            (Settings::default(), None)
+        }
+        Err(e) => {
+            out.log(&format!("settings: {e}; left as it is"));
+            (Settings::default(), None)
+        }
+    }
+}
+
+/// Builds the state from the settings, opens the folder passed in, starts the listing of
+/// the tabs shown, the drives and the window.
+///
+/// # Errors
+///
+/// When the window cannot be created.
+pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
+    let trace = std::env::var("HOLD_TRACE").is_ok_and(|v| v == "1");
+    let dir = settings_dir();
+    let out = TauriOut::new(
+        app.handle().clone(),
+        dir.as_ref().filter(|_| trace).map(|d| d.join("trace.log")),
+    );
+    // (read before the window exists: there is no window to keep responsive yet)
+    let (settings, settings_path) = load_settings(&out, dir.map(|d| d.join("settings.json")));
+    let place = settings.window;
+    for note in hold_core::keymap::effective(&settings.keymap).1 {
+        use hold_engine::hub::Outside;
+        out.log(&format!("settings: keymap: {note}"));
+    }
+    let env = Env {
+        tz: Arc::new(hold_win::time::WindowsTime),
+        os_message: Arc::new(hold_win::open::system_message),
+        vars: Arc::new(hold_win::env::WindowsVars),
+        icons: Arc::new(hold_win::thumbs::WindowsKinds),
+    };
+    let core = Core::new(settings, home(), env);
+    // (no disk here: the folder is made by the first thumbnail written, on a worker)
+    hold_win::thumb_disk::configure(thumbs_dir(), true, hold_win::thumb_disk::DEFAULT_LIMIT_MB);
+    let icons = Arc::new(Icons::new(Arc::new(ShellPainter::new())));
+    app.manage(icons.clone());
+    let out = Arc::new(out);
+    if trace {
+        let log = out.clone();
+        app.manage(Arc::new(crate::icons::IconTrace::new(move |line| {
+            hold_engine::hub::Outside::log(&*log, line);
+        })));
+    }
+    let hub = Hub::new(
+        core,
+        Arc::new(WinDirs),
+        out,
+        HubConfig {
+            settings_path,
+            trace,
+            started,
+            frame: FRAME,
+            icons: Some(icons),
+        },
+    );
+    let arg = folder_argument();
+    hub.intent(move |core| {
+        let mut fx = arg.as_deref().map(|a| core.open_arg(a)).unwrap_or_default();
+        fx.merge(core.start());
+        fx
+    });
+    let drives = DrivesRefresher::start(Arc::new(WinDrives), hub.drives_sink(), REFRESH_EVERY);
+    app.manage(hub);
+    app.manage(drives);
+    let main = window::create_main(app.handle(), place)?;
+    let handle = app.handle().clone();
+    let follower = main.clone();
+    let closing = Arc::new(AtomicBool::new(false));
+    main.on_window_event(move |event| match event {
+        WindowEvent::Focused(true) => handle.state::<DrivesRefresher>().refresh(),
+        WindowEvent::CloseRequested { api, .. } => {
+            // Nothing that touches the disk on the window's thread: the window's place is
+            // read here, the window hidden, and the settings written on a worker, which then
+            // ends Hold.
+            api.prevent_close();
+            if closing.swap(true, Ordering::SeqCst) {
+                return;
+            }
+            let place = window::place_of(&follower, handle.state::<Hub>().settings().window);
+            let _ = follower.hide();
+            let app = handle.clone();
+            let spawned = std::thread::Builder::new()
+                .name("hold-close".into())
+                .spawn(move || {
+                    let hub = app.state::<Hub>();
+                    if let Some(place) = place {
+                        hub.intent(move |core| {
+                            core.set_window(place);
+                            Effects::default()
+                        });
+                    }
+                    hub.flush();
+                    app.exit(0);
+                });
+            if spawned.is_err() {
+                handle.exit(0);
+            }
+        }
+        _ => {}
+    });
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn arg(args: &[&str]) -> Option<String> {
+        folder_argument_from(args.iter().map(|a| (*a).to_string()))
+    }
+
+    #[test]
+    fn the_thumbnails_are_kept_out_of_the_installer_s_folder() {
+        let local = PathBuf::from(r"C:\Users\moi\AppData\Local");
+        assert_eq!(
+            thumbs_dir_in(&local, false),
+            local.join("dev.hold.app").join("thumbs")
+        );
+        assert_eq!(
+            thumbs_dir_in(&local, true),
+            local.join("Hold-dev").join("thumbs")
+        );
+        assert!(!thumbs_dir_in(&local, false).starts_with(local.join("Hold")));
+    }
+
+    #[test]
+    fn a_quoted_root_keeps_its_backslash() {
+        // `hold.exe "D:\"`: Windows reads `\"` as a quote, the argument comes as `D:"`
+        assert_eq!(arg(&[r#"D:""#]).as_deref(), Some(r"D:\"));
+        assert_eq!(arg(&[r#"D:\Projets\""#]).as_deref(), Some(r"D:\Projets\"));
+    }
+
+    #[test]
+    fn the_first_argument_that_is_not_an_option() {
+        assert_eq!(arg(&["--x", r"E:\photos"]).as_deref(), Some(r"E:\photos"));
+        assert_eq!(arg(&["--x"]), None);
+        assert_eq!(arg(&[]), None);
+    }
+}

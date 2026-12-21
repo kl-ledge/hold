@@ -1,0 +1,120 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import fixture from "../../../../crates/hold-core/tests/fixtures/snapshot.json";
+import { RowCache } from "../lib/rowCache";
+import type { Row, TabView } from "../lib/snapshot";
+
+const invoke = vi.fn();
+vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
+
+const { IconGrid, TILE } = await import("./IconGrid");
+
+const base = { ...(fixture.panes[0]!.tab as TabView), view: "icons" } as TabView;
+const row = (n: number): Row => [`IMG_${n}`, "jpg", "0 o", "21/12/2026 10:12", "file", null, 0];
+const pitchX = TILE.width + TILE.gap;
+const pitchY = TILE.height + TILE.gap;
+// the box before layout (useViewport's stand-in): 900 × 600, so 7 tiles a line, 4 lines a page
+const COLUMNS = 7;
+
+beforeEach(() => {
+  invoke.mockReset();
+  invoke.mockResolvedValue(undefined);
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+/** A cache that answers every page at once, generated. */
+function instant(tab: TabView) {
+  const cache = new RowCache(
+    async (_tab, generation, start, count) => ({ generation, start, rows: Array.from({ length: count }, (_, n) => row(start + n)) }),
+    () => {},
+  );
+  cache.setList(`${tab.id}:${tab.path}`, tab.id, tab.generation, tab.rowCount);
+  return cache;
+}
+
+test("100 000 entries put fewer than 200 tiles in the DOM, laid out in lines", async () => {
+  const tab: TabView = { ...base, rowCount: 100_000, cursor: 0, generation: 9 };
+  const cache = instant(tab);
+  cache.ensure(0, 20);
+  await act(async () => {});
+  const layout = vi.fn();
+  const { container } = render(<IconGrid tab={tab} cache={cache} onLayout={layout} steer={{ current: 0 }} />);
+  await act(async () => {});
+  const tiles = [...container.querySelectorAll<HTMLElement>('[role="option"]')];
+  expect(tiles.length).toBeGreaterThan(0);
+  expect(tiles.length).toBeLessThan(200);
+  // PgDn moves a page of tiles, its lines times its columns; ↑ and ↓ a line
+  expect(layout).toHaveBeenLastCalledWith(4 * COLUMNS, COLUMNS);
+  // the 9th tile starts the second line, second column
+  expect(tiles[8]!.style.left).toBe(`${TILE.pad + pitchX}px`);
+  expect(tiles[8]!.style.top).toBe(`${TILE.pad + pitchY}px`);
+  // the whole name, extension included
+  expect(tiles[8]!.textContent).toBe("IMG_8.jpg");
+});
+
+test("a click puts the cursor on the tile, a double click opens it", async () => {
+  const tab: TabView = { ...base, rowCount: 10, cursor: 0, generation: 9 };
+  const cache = instant(tab);
+  cache.ensure(0, 9);
+  await act(async () => {});
+  const steer = { current: 0 };
+  const { container } = render(<IconGrid tab={tab} cache={cache} onLayout={() => {}} steer={steer} />);
+  const tile = container.querySelectorAll('[role="option"]')[3]!;
+  fireEvent.mouseDown(tile, { button: 0 });
+  expect(invoke).toHaveBeenCalledWith("cursor_to", { tab: tab.id, generation: 9, row: 3 });
+  fireEvent.doubleClick(tile);
+  expect(invoke).toHaveBeenCalledWith("open_row", { tab: tab.id, generation: 9, row: 3 });
+  expect(steer.current).toBe(2);
+});
+
+test("a key brings the cursor's line into view", () => {
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+  const steer = { current: 0 };
+  const tab: TabView = { ...base, rowCount: 1000, cursor: 0, generation: 9 };
+  const cache = instant(tab);
+  const { container, rerender } = render(<IconGrid tab={tab} cache={cache} onLayout={() => {}} steer={steer} />);
+  const grid = container.querySelector(".hold-grid") as HTMLElement;
+  expect(grid.scrollTop).toBe(0);
+  steer.current++;
+  // entry 70 is on line 10
+  rerender(<IconGrid tab={{ ...tab, cursor: 70 }} cache={cache} onLayout={() => {}} steer={steer} />);
+  expect(grid.scrollTop).toBe(TILE.pad + 10 * pitchY + TILE.height + 4 - 600);
+  const selected = container.querySelector('[aria-selected="true"]') as HTMLElement;
+  expect(selected.style.top).toBe(`${TILE.pad + 10 * pitchY}px`);
+});
+
+test("a tile shows its thumbnail in the art box once the grid stands still", async () => {
+  vi.useFakeTimers();
+  const tab: TabView = { ...base, rowCount: 3, cursor: 0, generation: 9 };
+  const cache = new RowCache(
+    async (_tab, generation, start) => ({
+      generation,
+      start,
+      rows: [
+        ["Noël", "", "<DOSSIER>", "", "dir", "t:.folder:72", 0],
+        ["IMG_4102", "jpg", "4,1 Mo", "", "file", "m:0000000000000abc:96x80", 0],
+        ["liste", "txt", "1 Ko", "", "file", "t:txt:72", 0],
+      ] satisfies Row[],
+    }),
+    () => {},
+  );
+  cache.setList(`${tab.id}:${tab.path}`, tab.id, tab.generation, tab.rowCount);
+  cache.ensure(0, 2);
+  await act(async () => {});
+  const { container } = render(<IconGrid tab={tab} cache={cache} onLayout={() => {}} steer={{ current: 0 }} />);
+  const arts = () => [...container.querySelectorAll<HTMLElement>(".hold-tile-art .hold-pic")];
+  expect(arts().map((a) => [a.style.width, a.style.height])).toEqual([
+    ["96px", "80px"],
+    ["96px", "80px"],
+    ["96px", "80px"],
+  ]);
+  expect(arts()[1]!.querySelector("img")).toBeNull();
+  expect(arts()[2]!.querySelector("img")?.getAttribute("src")).toBe("http://hold-icon.localhost/t%3Atxt%3A72?scale=1");
+  act(() => vi.advanceTimersByTime(150));
+  expect(arts()[1]!.querySelector("img")?.getAttribute("src")).toBe("http://hold-icon.localhost/m%3A0000000000000abc%3A96x80?scale=1");
+  vi.useRealTimers();
+});

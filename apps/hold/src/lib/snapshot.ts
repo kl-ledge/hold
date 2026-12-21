@@ -1,0 +1,218 @@
+/**
+ * The snapshot Rust publishes (event `hold://snapshot`) and the rows the view asks for
+ * (command `rows`), written by hand to mirror `crates/hold-core/src/snapshot.rs` and
+ * `rows.rs`. Their JSON is pinned by `crates/hold-core/tests/fixtures/`, which the tests
+ * here read too.
+ */
+
+/** A tab's id, the same for the tab's whole life. */
+export type TabId = number;
+
+/** The column a list is sorted by. */
+export type SortKey = "name" | "ext" | "size" | "modified" | "unsorted";
+
+/** The direction of the sort. */
+export type SortDir = "asc" | "desc";
+
+/** How a list is sorted; folders stay first in both directions. */
+export interface SortSpec {
+  /** The column. */
+  key: SortKey;
+  /** The direction. */
+  dir: SortDir;
+}
+
+/** How a tab shows its folder. */
+export type View = "details" | "icons";
+
+/** Where a tab's listing stands: `failed` when the folder could not be listed and there was nothing to go back to (no rows but `..`, no « Ce dossier est vide. », no summary). */
+export type ListingState = "reading" | "ready" | "failed";
+
+/** What a key, a button or a menu does to the active pane. */
+export type Action =
+  | "open"
+  | "parent"
+  | "back"
+  | "forward"
+  | "driveRoot"
+  | "drivesLeft"
+  | "drivesRight"
+  | "editPath"
+  | "refresh"
+  | "first"
+  | "last"
+  | "pageUp"
+  | "pageDown"
+  | "up"
+  | "down"
+  | "left"
+  | "right"
+  | "tabNew"
+  | "tabOpenUnderCursor"
+  | "tabClose"
+  | "tabCloseOthers"
+  | "tabReopen"
+  | "tabNext"
+  | "tabPrev"
+  | { tabGo: number }
+  | "tabLock"
+  | "viewDetails"
+  | "viewIcons"
+  | "sortName"
+  | "sortExt"
+  | "sortDate"
+  | "sortSize"
+  | "sortNone"
+  | "sortReverse"
+  | "toggleHidden"
+  | "quit";
+
+/** One key of the table: `Ctrl+Shift+F3`, `Alt+ArrowLeft`, `Alt+Digit1`. */
+export interface KeyBinding {
+  /**
+   * Modifiers in the order `Ctrl+Alt+Shift+`, then a key token. `DigitN` matches `KeyboardEvent.code`
+   * `DigitN`, or `NumpadN` when `key` is the digit; any other token matches `KeyboardEvent.key`, a single
+   * character compared in upper case. With `getModifierState("AltGraph")` and a one-character `key`, Alt is
+   * dropped and Ctrl kept (AltGr 8 on AZERTY is `Ctrl+\\`). The rules and their cases: `match_key` in
+   * `crates/hold-core/src/keymap.rs`.
+   */
+  keys: string;
+  /** What it does. */
+  action: Action;
+}
+
+/** The alert line: `before + subject + after`, the subject (a path, a name) in Geist Mono. */
+export interface Alert {
+  /** The words before the subject. */
+  before: string;
+  /** The path or name. */
+  subject: string;
+  /** The words after it. */
+  after: string;
+}
+
+/** A tab in the tab bar. */
+export interface TabTitle {
+  /** The tab. */
+  id: TabId;
+  /** The folder's name, or `D:` for a root. */
+  title: string;
+  /** A padlock before the title. */
+  locked: boolean;
+}
+
+/** A segment of the path line. */
+export interface Crumb {
+  /** `D:`, a folder's name, `\\server\share`. */
+  name: string;
+  /** The folder a click opens. */
+  path: string;
+}
+
+/** The active tab of a pane. */
+export interface TabView {
+  /** The tab, for intents and `rows`. */
+  id: TabId;
+  /** `D:\Projets\berth`. */
+  path: string;
+  /** The drive's chip: `D:`. */
+  drive: string;
+  /** The path line's segments, root first. */
+  crumbs: Crumb[];
+  /** `612,0 Go libres sur 1,8 To`, or `null` when unknown. */
+  free: string | null;
+  /** The sort. */
+  sort: SortSpec;
+  /** Details or Icons. */
+  view: View;
+  /** The path line is a field (Ctrl L). */
+  editing: boolean;
+  /** Back leads somewhere. */
+  canBack: boolean;
+  /** Forward leads somewhere. */
+  canForward: boolean;
+  /** There is a parent folder. */
+  canParent: boolean;
+  /** The first row is `..`. */
+  parentRow: boolean;
+  /** Rows of the list, `..` included. */
+  rowCount: number;
+  /** The cursor's row. */
+  cursor: number;
+  /** The rows' generation: `rows` refuses any other. */
+  generation: number;
+  /** Reading, ready or failed. */
+  listing: ListingState;
+  /** Entries received so far. */
+  received: number;
+  /** Listed, and nothing to show: « Ce dossier est vide. ». */
+  empty: boolean;
+  /** The line under the list; empty when the listing failed. */
+  summary: string;
+  /** The alert line, until the next action. */
+  alert: Alert | null;
+}
+
+/** A pane: its tab bar and its active tab. */
+export interface PaneView {
+  /** The tab bar. */
+  tabs: TabTitle[];
+  /** Index of the active tab in `tabs`. */
+  activeTab: number;
+  /** The active tab. */
+  tab: TabView;
+}
+
+/** A drive of the drives popup. */
+export interface DriveView {
+  /** `C:\`, for `drive_open`. */
+  root: string;
+  /** `Système (C:)`. */
+  name: string;
+  /** `188,0 Go libres sur 1,0 To`, or `null` when unknown. */
+  free: string | null;
+  /** Its icon. */
+  kind: "disk" | "usb" | "net";
+  /** Share in use, 0 to 1. */
+  used: number;
+  /** The active tab is on it. */
+  current: boolean;
+}
+
+/** Everything the views render. */
+export interface Snapshot {
+  /** The panes, left to right. */
+  panes: PaneView[];
+  /** Index of the active pane. */
+  activePane: number;
+  /** The drives. */
+  drives: DriveView[];
+  /** Hidden files are shown. */
+  showHidden: boolean;
+  /** Which key does what. */
+  keymap: KeyBinding[];
+}
+
+/** What a row is. */
+export type RowKind = "up" | "dir" | "file";
+
+/** Flag of a row: hidden, written in secondary text. */
+export const ROW_HIDDEN = 1;
+/** Flag of a row: a link or a junction. */
+export const ROW_LINK = 2;
+
+/** One row: name, ext., size, modified, kind, icon key (`null` until icons come), flags. */
+export type Row = [name: string, ext: string, size: string, modified: string, kind: RowKind, icon: string | null, flags: number];
+
+/** A page of rows. */
+export interface RowsPage {
+  /** The generation the rows belong to. */
+  generation: number;
+  /** The first row's index. */
+  start: number;
+  /** The rows. */
+  rows: Row[];
+}
+
+/** Why `rows` gave nothing: the generation is old, or the tab is closed. */
+export type Refusal = "stale" | "unknownTab";

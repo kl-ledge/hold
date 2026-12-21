@@ -10,12 +10,13 @@ La maquette de Hold a été faite sur une toile de design Claude, « Berth Fichi
 
 | Fichier | Écran | Interactif |
 |---|---|---|
-| [`canvas/Main.dc.html`](canvas/Main.dc.html) | Fichiers : un volet, « Deux volets » pour partager, indicateur de copie dans la barre de titre, favoris en arborescence | oui : volets, curseur, deux volets, favoris |
+| [`canvas/Main.dc.html`](canvas/Main.dc.html) | Fichiers : un volet, « Deux volets » pour partager, indicateur de copie dans la barre de titre, fenêtres des lecteurs et des favoris (sans barre latérale), barre des touches de fonction | oui : volets, curseur, deux volets, favoris |
 | [`canvas/Apercu.dc.html`](canvas/Apercu.dc.html) | Aperçu (Ctrl Q) d'une image lue dans une archive, et la fenêtre des copies en arrière-plan | non |
 | [`canvas/Raccourcis.dc.html`](canvas/Raccourcis.dc.html) | Paramètres › Raccourcis clavier : 106 actions, schémas, import depuis Total Commander | oui : catégories, saisie d'une combinaison, import |
+| [`canvas/Contexte.dc.html`](canvas/Contexte.dc.html), [`CtxFichier`](canvas/CtxFichier.dc.html), [`CtxPlusieurs`](canvas/CtxPlusieurs.dc.html), [`CtxDossier`](canvas/CtxDossier.dc.html), [`CtxFond`](canvas/CtxFond.dc.html) | Menu contextuel (clic droit), prévu au lot 3 : un fichier, plusieurs fichiers, un dossier, le fond de la liste ; sombre et clair | non |
 | [`canvas/Prototype.dc.html`](canvas/Prototype.dc.html) | Le prototype : une fausse arborescence de quatre lecteurs, le clavier de Total Commander, les copies qui avancent | oui, entièrement |
 | [`canvas/canvas.json`](canvas/canvas.json) | La disposition de la toile | |
-| [`lot-1/`](lot-1/) | La fenêtre du lot 1 et ses états : clair, Mica, lecture en cours, dossier vide, accès refusé, Ctrl L, onglet verrouillé, vue Icônes. Toile à part, validée le 2026-12-21 | oui : curseur, onglets, Détails et Icônes, Ctrl L |
+| [`lot-1/`](lot-1/) | La fenêtre du lot 1 et ses états : clair, lecture en cours, dossier vide, accès refusé, Ctrl L, onglet verrouillé, vue Icônes, fenêtres des lecteurs et des favoris, onglets en pastilles, mise à jour. Toile à part, validée le 2026-12-21 | oui : curseur, onglets, Détails et Icônes, Ctrl L |
 
 Ces fichiers sont au format des toiles Claude (`.dc.html` : du HTML avec des gabarits `{{…}}` et une classe de logique). Ils ne s'ouvrent pas tels quels dans un navigateur : ils servent de référence pour les couleurs, les tailles, les textes et les comportements. Le prototype se teste sur la toile.
 

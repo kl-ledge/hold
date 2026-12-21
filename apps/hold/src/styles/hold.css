@@ -1,0 +1,882 @@
+/* Hold's base styles, on Berth's tokens (tokens.css). Values follow docs/mockups/lot-1/Window.dc.html. */
+
+/* Geist for the interface, Geist Mono for paths (the drive and path line, the Ctrl L field). */
+:root {
+  --hold-font: "Geist", system-ui, sans-serif;
+  --hold-mono: "Geist Mono", ui-monospace, monospace;
+  /* The cursor's row: a coral wash and edge (Main.dc.html). */
+  --hold-cursor: color-mix(in oklab, var(--at-coral) 16%, transparent);
+  --hold-cursor-ring: inset 0 0 0 1px color-mix(in oklab, var(--at-coral) 60%, transparent);
+}
+
+/* The folder's colour of the mockup's icons, until Windows' own come (task 11). */
+:root,
+:root[data-theme="light"] {
+  --hold-folder: #c98f3e;
+}
+
+:root[data-theme="dark"] {
+  --hold-folder: #d9a35a;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  overflow: hidden;
+  font-family: var(--hold-font);
+  font-size: var(--text-base);
+  line-height: 20px;
+  color: var(--at-ink);
+  background: var(--at-pane);
+  user-select: none;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: default;
+}
+
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--at-coral);
+  outline-offset: 1px;
+}
+
+.hold-window {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+/* Below the title bar: the bench. */
+.hold-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+/* The bench: opaque, for legibility and speed. */
+.hold-bench {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 6px;
+  padding: 6px;
+  background: var(--at-bench);
+}
+
+/* Title bar, 40 px. */
+/* The mockup's 12 px gap: between the grip and Réduire, and between the three buttons. */
+.hold-titlebar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+  height: 40px;
+  background: var(--at-side);
+  border-bottom: 1px solid var(--at-line);
+}
+
+.hold-titlebar-grip {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding-left: 14px;
+}
+
+/* The press lands on the grip, whose drag region Tauri reads on the clicked element only. */
+.hold-titlebar-grip > * {
+  pointer-events: none;
+}
+
+.hold-titlebar-icon {
+  flex: none;
+  fill: none;
+  stroke: var(--at-coral);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.hold-titlebar-name {
+  flex: none;
+  font-weight: 600;
+}
+
+.hold-titlebar-path {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--at-ink2);
+}
+
+.hold-winbtn {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 46px;
+  height: 40px;
+  color: var(--at-ink2);
+}
+
+.hold-winbtn svg {
+  fill: none;
+  stroke: currentColor;
+}
+
+.hold-winbtn:hover {
+  background: color-mix(in oklab, var(--at-ink) 8%, transparent);
+  color: var(--at-ink);
+}
+
+.hold-winbtn-close:hover {
+  background: var(--close-hover);
+  color: var(--close-fg);
+}
+
+.hold-ellipsis {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.hold-mono {
+  font-family: var(--hold-mono);
+  font-size: var(--text-sm);
+}
+
+/* A pane: rounded, opaque, the neutral edge; in two panes the active one has the coral edge. */
+.hold-pane {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--at-pane);
+  box-shadow: 0 0 0 1px var(--at-line);
+}
+
+.hold-pane.is-active {
+  box-shadow: 0 0 0 1px var(--at-coral);
+}
+
+/* Tab bar: « A · Pastilles » (Onglets.dc.html), pills on the pane, no coral. */
+.hold-tabbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 38px;
+  padding: 0 6px;
+  overflow: hidden;
+  border-bottom: 1px solid var(--at-line);
+}
+
+.hold-tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 180px;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 7px;
+  white-space: nowrap;
+  color: var(--at-ink2);
+}
+
+.hold-tab:hover {
+  background: color-mix(in oklab, var(--at-raise) 60%, transparent);
+}
+
+.hold-tab.is-active {
+  background: var(--at-raise);
+  color: var(--at-ink);
+  font-weight: 500;
+}
+
+/* The cross: on the active tab, or the one under the mouse. */
+.hold-tab-close {
+  flex: none;
+  display: none;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-right: -6px;
+  border-radius: 4px;
+  color: var(--at-ink2);
+}
+
+.hold-tab-close svg {
+  stroke: currentColor;
+  stroke-width: 1.4;
+}
+
+.hold-tab.is-active .hold-tab-close,
+.hold-tab:hover .hold-tab-close {
+  display: grid;
+}
+
+.hold-tab-close:hover {
+  background: var(--at-raise);
+  color: var(--at-ink);
+}
+
+.hold-tab.is-active .hold-tab-close:hover {
+  background: var(--at-card);
+}
+
+.hold-tab-lock {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+}
+
+.hold-tab-new {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--at-ink2);
+}
+
+.hold-tab-new:hover {
+  background: color-mix(in oklab, var(--at-raise) 60%, transparent);
+  color: var(--at-ink);
+}
+
+/* Path line, 38 px, in Geist Mono. */
+.hold-pathline {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 6px;
+  border-bottom: 1px solid var(--at-line);
+  font-family: var(--hold-mono);
+  font-size: var(--text-sm);
+}
+
+.hold-navs {
+  flex: none;
+  display: flex;
+  gap: 2px;
+}
+
+.hold-nav {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--at-ink2);
+}
+
+.hold-nav svg,
+.hold-view svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.hold-nav:enabled:hover {
+  background: var(--at-card);
+  color: var(--at-ink);
+}
+
+.hold-nav:disabled {
+  opacity: 0.45;
+}
+
+.hold-crumbs {
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  white-space: nowrap;
+  cursor: text;
+}
+
+.hold-crumb-wrap {
+  display: contents;
+}
+
+.hold-crumb {
+  flex: none;
+  padding: 0 1px;
+  cursor: default;
+  border-radius: 3px;
+  color: var(--at-ink2);
+}
+
+.hold-crumb.is-last {
+  color: var(--at-ink);
+  font-weight: 500;
+}
+
+/* The drive, the path's first segment: a chip, in full ink. */
+.hold-crumb.is-root {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-right: 2px;
+  padding: 0 4px 0 6px;
+  border-radius: 4px;
+  background: var(--at-raise);
+  color: var(--at-ink);
+  font-weight: 500;
+}
+
+/* The drives popup is open under the chip. */
+.hold-crumb.is-root.is-open {
+  box-shadow: 0 0 0 1px var(--at-line2);
+}
+
+.hold-crumb-chevron {
+  fill: none;
+  stroke: var(--at-ink2);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.hold-crumb:hover {
+  color: var(--at-coral);
+}
+
+.hold-crumb-sep {
+  flex: none;
+  color: var(--at-ink2);
+  cursor: default;
+}
+
+.hold-crumb-tail {
+  cursor: text;
+}
+
+.hold-free {
+  flex: none;
+  color: var(--at-ink2);
+  white-space: nowrap;
+}
+
+.hold-views {
+  flex: none;
+  display: flex;
+  padding: 1px;
+  border-radius: 7px;
+  background: var(--at-well);
+  border: 1px solid var(--at-line2);
+  font-family: var(--hold-font);
+}
+
+.hold-view {
+  width: 26px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--at-ink2);
+}
+
+.hold-view[aria-pressed="true"] {
+  background: var(--at-raise);
+  color: var(--at-ink);
+}
+
+/* Alert line, until the next action. */
+.hold-alert {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 8px 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: color-mix(in oklab, var(--at-coral) 12%, var(--at-pane));
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--at-coral) 45%, transparent);
+}
+
+.hold-alert svg {
+  flex: none;
+  fill: none;
+  stroke: var(--at-coral);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+/* Column headers and rows share their columns. */
+.hold-columns,
+.hold-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 64px 84px 128px;
+  gap: 8px;
+}
+
+/* The rows' right edge: the list's 4 px and the row's 8 px, plus the scroll bar's 12 px gutter. */
+.hold-columns {
+  flex: none;
+  padding: 6px 24px 6px 12px;
+  font-size: var(--text-sm);
+  color: var(--at-ink2);
+  border-bottom: 1px solid var(--at-line);
+}
+
+.hold-column {
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.hold-column:hover,
+.hold-column.is-sorted {
+  color: var(--at-ink);
+}
+
+/* The list: a box as tall as its rows, only those in view drawn. */
+.hold-list,
+.hold-grid {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+  /* the scroll bar's 12 px are kept even without one: the rows never move under their headers */
+  scrollbar-gutter: stable;
+}
+
+.hold-list {
+  padding: 4px;
+}
+
+.hold-list-body,
+.hold-grid-body {
+  position: relative;
+}
+
+.hold-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  align-items: center;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+}
+
+.hold-row:hover,
+.hold-tile:hover {
+  background: var(--at-card);
+}
+
+.hold-row.is-cursor,
+.hold-tile.is-cursor {
+  background: var(--hold-cursor);
+  box-shadow: var(--hold-cursor-ring);
+}
+
+.hold-row.is-hidden,
+.hold-tile.is-hidden {
+  color: var(--at-ink2);
+}
+
+.hold-row-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.hold-row-name svg {
+  flex: none;
+}
+
+.hold-row-ext,
+.hold-row-size,
+.hold-row-date {
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.hold-row-ext,
+.hold-row-date {
+  color: var(--at-ink2);
+}
+
+.hold-row-size {
+  text-align: right;
+}
+
+.hold-row-size,
+.hold-row-date,
+.hold-summary {
+  font-variant-numeric: tabular-nums;
+}
+
+/* A row's picture and its stand-in, in a box of a fixed size: the picture's arrival moves nothing. */
+.hold-pic {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+
+.hold-pic img {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  max-width: 100%;
+  max-height: 100%;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.hold-pic.is-loaded img {
+  opacity: 1;
+}
+
+.hold-pic.is-dim img {
+  opacity: 0;
+}
+
+.hold-pic.is-dim.is-loaded img {
+  opacity: 0.45;
+}
+
+.hold-icon-folder {
+  fill: var(--hold-folder);
+}
+
+.hold-icon-file {
+  fill: none;
+  stroke: var(--at-ink2);
+  stroke-linejoin: round;
+}
+
+.hold-empty {
+  padding: 120px 0;
+  text-align: center;
+  color: var(--at-ink2);
+}
+
+/* Icons view: 112 × 132 px tiles. */
+.hold-tile {
+  position: absolute;
+  box-sizing: border-box;
+  width: 112px;
+  height: 132px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 6px;
+  border-radius: 8px;
+}
+
+.hold-tile-art {
+  flex: none;
+  width: 96px;
+  height: 80px;
+  display: grid;
+  place-items: center;
+}
+
+.hold-tile-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+}
+
+/* Scroll bars: a 6 px thumb in the line colour, 3 px from the edge (the mockup's reading state). */
+.hold-list::-webkit-scrollbar,
+.hold-grid::-webkit-scrollbar {
+  width: 12px;
+}
+
+.hold-list::-webkit-scrollbar-thumb,
+.hold-grid::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 6px;
+  background: var(--at-line2) padding-box;
+  min-height: 22px;
+}
+
+.hold-list::-webkit-scrollbar-track,
+.hold-grid::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* Summary under the list. */
+.hold-summary {
+  flex: none;
+  min-height: 20px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--at-line);
+  font-size: var(--text-sm);
+  color: var(--at-ink2);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+/* A tab's menu (right click), under the tab bar. */
+.hold-menu {
+  position: absolute;
+  top: 38px;
+  z-index: 3;
+  width: 220px;
+  padding: 4px;
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  background: var(--at-card);
+  box-shadow:
+    0 0 0 1px var(--at-line2),
+    0 16px 32px -12px rgba(0, 0, 0, 0.55);
+}
+
+.hold-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 6px;
+  text-align: left;
+}
+
+.hold-menu-item svg {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.hold-menu-plain {
+  justify-content: space-between;
+  padding-left: 32px;
+}
+
+/* The item under the mouse or the keyboard (the first one when the menu opens). */
+.hold-menu-item:hover,
+.hold-menu-item:focus {
+  background: var(--at-raise);
+  outline: none;
+}
+
+.hold-menu-item[aria-disabled="true"] {
+  color: var(--at-ink2);
+}
+
+.hold-menu-item[aria-disabled="true"]:hover {
+  background: none;
+}
+
+/* Ctrl L: the path line as a field. */
+.hold-pathfield {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--at-well);
+  box-shadow: 0 0 0 1px var(--at-coral);
+}
+
+.hold-pathfield input {
+  flex: 1;
+  min-width: 0;
+  height: 20px;
+  margin: 0;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: var(--at-ink);
+  font: inherit;
+  caret-color: var(--at-ink);
+  user-select: text;
+}
+
+.hold-pathfield input:focus,
+.hold-pathfield input:focus-visible {
+  outline: none;
+}
+
+.hold-pathfield input::selection {
+  background: color-mix(in oklab, var(--at-coral) 35%, transparent);
+  color: var(--at-ink);
+}
+
+.hold-pathfield-esc {
+  flex: none;
+  margin-left: 8px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--at-raise);
+  font-family: var(--hold-font);
+  font-size: var(--text-xs);
+}
+
+/* The drives popup (Alt F1, Alt F2, or the drive's chip), 320 px under the chip. */
+.hold-drives {
+  top: 72px;
+  width: 320px;
+  box-sizing: border-box;
+}
+
+.hold-menu-title {
+  display: flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 10px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--at-ink2);
+}
+
+.hold-drive {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 44px;
+  padding: 0 10px;
+  border-radius: 6px;
+  text-align: left;
+}
+
+.hold-drive:hover,
+.hold-drive:focus,
+.hold-drive.is-current {
+  background: var(--at-raise);
+  outline: none;
+}
+
+/* The letter that picks the drive. */
+.hold-drive-key {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px var(--at-line2);
+  font-family: var(--hold-mono);
+  font-size: var(--text-xs);
+  line-height: 20px;
+  color: var(--at-ink2);
+}
+
+.hold-drive-icon {
+  flex: none;
+  fill: none;
+  stroke: var(--at-ink2);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.hold-drive-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.hold-drive-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  line-height: 18px;
+}
+
+/* A drive's name: the label cut with an ellipsis before the letter, which always shows. */
+.hold-drive-name {
+  display: flex;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.hold-drive.is-current .hold-drive-name {
+  font-weight: 500;
+}
+
+.hold-drive-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hold-drive-letter {
+  flex: none;
+}
+
+.hold-drive-check {
+  flex: none;
+  margin-left: auto;
+  fill: none;
+  stroke: var(--at-ink);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.hold-drive-space {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  line-height: 14px;
+}
+
+.hold-gauge {
+  flex: none;
+  width: 52px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--at-raise);
+}
+
+.hold-gauge > span {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--at-ink2);
+}
+
+.hold-drive-free {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-xs);
+  color: var(--at-ink2);
+  font-variant-numeric: tabular-nums;
+}
