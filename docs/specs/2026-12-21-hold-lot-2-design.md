@@ -50,7 +50,7 @@ Le lot 2 fait de Hold un gestionnaire à la Total Commander : deux volets côte 
 
 | Touche | Ce qu'elle fait |
 |---|---|
-| Espace | Marque ou démarque l'entrée sous le curseur, puis descend. Sur un dossier, lance aussi le calcul de sa taille. |
+| Espace | Marque ou démarque l'entrée sous le curseur ; le curseur ne bouge pas (choix du propriétaire, 2026-12-21 ; Total Commander descend). Sur un dossier, lance aussi le calcul de sa taille. |
 | Inser | Marque ou démarque, puis descend (sans calcul de taille). |
 | Maj ↑, Maj ↓ | Marque l'entrée sous le curseur et monte ou descend. Si l'entrée de départ était marquée, ces touches démarquent jusqu'à ce qu'on relâche Maj (comme Total Commander). |
 | Ctrl A, Ctrl Num+ | Tout marquer (sauf `..`). |

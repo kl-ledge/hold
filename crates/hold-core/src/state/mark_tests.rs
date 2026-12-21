@@ -37,31 +37,34 @@ fn sample() -> Core {
     )
 }
 
-#[test]
-fn space_marks_and_moves_down() {
-    let mut core = sample();
-    // on `..`: nothing marked, the cursor goes down
-    act(&mut core, Action::Mark);
-    assert!(marked(&core).is_empty());
-    assert_eq!(under_cursor(&core), "docs");
-    let fx = act(&mut core, Action::Mark);
-    assert_eq!(marked(&core), ["docs"]);
-    assert_eq!(under_cursor(&core), "src");
-    // (the folder's size is task 3's: no listing, no sort)
-    assert!(fx.list.is_empty() && fx.sort.is_empty());
-    act(&mut core, Action::Up);
-    act(&mut core, Action::Mark);
-    assert!(marked(&core).is_empty(), "Space again unmarks");
-    assert_eq!(tab_view(&core).marked, 0);
-    // the last row: marked, the cursor stays
-    act(&mut core, Action::Last);
-    act(&mut core, Action::Mark);
-    assert_eq!(marked(&core), ["README"]);
-    assert_eq!(under_cursor(&core), "README");
+/// Space then ↓: what Space did before it stopped moving the cursor (2026-12-21).
+fn space_down(core: &mut Core) -> Effects {
+    let fx = act(core, Action::Mark);
+    act(core, Action::Down);
+    fx
 }
 
 #[test]
-fn insert_same_without_size() {
+fn space_marks_and_stays() {
+    let mut core = sample();
+    // on `..`: nothing marked, the cursor stays
+    act(&mut core, Action::Mark);
+    assert!(marked(&core).is_empty());
+    assert_eq!(under_cursor(&core), "..");
+    act(&mut core, Action::Down);
+    let fx = act(&mut core, Action::Mark);
+    assert_eq!(marked(&core), ["docs"]);
+    assert_eq!(under_cursor(&core), "docs");
+    // (the folder's size is task 3's: no listing, no sort)
+    assert!(fx.list.is_empty() && fx.sort.is_empty());
+    act(&mut core, Action::Mark);
+    assert!(marked(&core).is_empty(), "Space again unmarks");
+    assert_eq!(tab_view(&core).marked, 0);
+    assert_eq!(under_cursor(&core), "docs");
+}
+
+#[test]
+fn insert_marks_and_moves_down_without_size() {
     let mut core = sample();
     act(&mut core, Action::Down);
     act(&mut core, Action::MarkNoSize);
@@ -131,9 +134,9 @@ fn ctrl_a_marks_all_but_parent_row() {
 fn invert_leaves_folders() {
     let mut core = sample();
     act(&mut core, Action::Down);
-    act(&mut core, Action::Mark);
+    space_down(&mut core);
     act(&mut core, Action::Down);
-    act(&mut core, Action::Mark);
+    space_down(&mut core);
     assert_eq!(marked(&core), ["docs", "a.rs"]);
     act(&mut core, Action::InvertMarks);
     assert_eq!(marked(&core), ["docs", "b.rs", "c.toml", "README"]);
@@ -193,8 +196,8 @@ fn restore_gives_marks_before_last_collective_change() {
     let mut core = sample();
     let tab = tab_view(&core).id;
     act(&mut core, Action::Down);
-    act(&mut core, Action::Mark);
-    act(&mut core, Action::Mark);
+    space_down(&mut core);
+    space_down(&mut core);
     assert_eq!(marked(&core), ["docs", "src"]);
     act(&mut core, Action::UnmarkAll);
     assert!(marked(&core).is_empty());
@@ -209,7 +212,7 @@ fn restore_gives_marks_before_last_collective_change() {
     assert_eq!(marked(&core), ["docs", "src"]);
     core.mark_mask(tab, "*.rs", true);
     act(&mut core, Action::Down);
-    act(&mut core, Action::Mark);
+    space_down(&mut core);
     act(&mut core, Action::RestoreMarks);
     assert_eq!(
         marked(&core),
@@ -341,7 +344,7 @@ fn summary_with_marks() {
     assert_eq!(v.summary, "6 dossiers · 8 fichiers, 316,8\u{a0}Ko");
     assert_eq!(v.marked, 0);
     act(&mut core, Action::Last);
-    act(&mut core, Action::Mark);
+    space_down(&mut core);
     assert_eq!(
         tab_view(&core).summary,
         "1 marqué sur 14, 316,1\u{a0}Ko · 6 dossiers · 8 fichiers, 316,8\u{a0}Ko"
@@ -353,9 +356,9 @@ fn summary_with_marks() {
             .collect(),
     );
     act(&mut core, Action::Down);
-    act(&mut core, Action::Mark);
-    act(&mut core, Action::Mark);
-    act(&mut core, Action::Mark);
+    space_down(&mut core);
+    space_down(&mut core);
+    space_down(&mut core);
     let v = tab_view(&core);
     assert_eq!(v.marked, 3);
     assert!(

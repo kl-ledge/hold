@@ -210,7 +210,11 @@ impl Core {
                         self.rows_changed(p, t);
                     }
                 }
-                self.move_cursor(p, t, |row, _| row.saturating_add(1));
+                // Space leaves the cursor where it is (owner's choice, 2026-12-21); Insert
+                // goes on to the next entry, as in Total Commander
+                if action == Action::MarkNoSize {
+                    self.move_cursor(p, t, |row, _| row.saturating_add(1));
+                }
             }
             Action::MarkUp | Action::MarkDown => {
                 let index = self.cursor_index(p, t);
