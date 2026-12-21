@@ -376,12 +376,13 @@ fn ctrl_click_toggles() {
     let v = tab_view(&core);
     core.mark_row(v.id, v.generation, 3);
     assert!(marked(&core).is_empty());
-    // `..` is never marked; a click drawn at an older generation does nothing
+    // `..` is never marked; a click drawn before the order changed does nothing
     let v = tab_view(&core);
     core.mark_row(v.id, v.generation, 0);
     assert!(marked(&core).is_empty());
-    core.mark_row(v.id, v.generation, 0);
-    core.mark_row(v.id, v.generation - 1, 2);
+    let fx = act(&mut core, Action::SortReverse);
+    run_sorts(&mut core, &fx);
+    core.mark_row(v.id, v.generation, 2);
     assert!(marked(&core).is_empty());
 }
 
@@ -413,4 +414,55 @@ fn a_click_on_another_pane_s_row_marks_there() {
     core.mark_row(left.id, left.generation, 1);
     assert_eq!(core.snapshot().active_pane, 0);
     assert_eq!(marked(&core), ["docs"]);
+}
+
+#[test]
+fn num_slash_during_a_refresh_keeps_the_names_still_to_come() {
+    let mut core = sample();
+    act(&mut core, Action::Down);
+    act(&mut core, Action::Mark);
+    act(&mut core, Action::Last);
+    act(&mut core, Action::Mark);
+    assert_eq!(marked(&core), ["docs", "README"]);
+    let mut feed = Feed::of(&act(&mut core, Action::Refresh));
+    // README is in the first batch, docs still to come
+    feed.batch(&mut core, vec![file("README", 1)], false);
+    assert_eq!(marked(&core), ["README"]);
+    act(&mut core, Action::UnmarkAll);
+    assert!(marked(&core).is_empty());
+    act(&mut core, Action::RestoreMarks);
+    assert_eq!(marked(&core), ["README"]);
+    feed.batch(&mut core, vec![dir("docs")], true);
+    assert_eq!(marked(&core), ["docs", "README"], "docs came back too");
+}
+
+#[test]
+fn a_click_on_rows_drawn_before_a_mark_still_lands() {
+    let mut core = sample();
+    let drawn = tab_view(&core);
+    act(&mut core, Action::Down);
+    act(&mut core, Action::Mark);
+    assert_ne!(tab_view(&core).generation, drawn.generation);
+    // the order did not change: the click is on the row it was drawn on
+    core.cursor_to(drawn.id, drawn.generation, 4);
+    assert_eq!(under_cursor(&core), "b.rs");
+    core.mark_row(drawn.id, drawn.generation, 3);
+    assert_eq!(marked(&core), ["docs", "a.rs"]);
+    core.mark_range(drawn.id, drawn.generation, 5);
+    assert_eq!(marked(&core), ["docs", "a.rs", "b.rs", "c.toml"]);
+    // the rows themselves are still refused at the old generation (ADR 0005)
+    assert!(core.rows(drawn.id, drawn.generation, 0, 10).is_err());
+}
+
+#[test]
+fn a_click_on_rows_drawn_before_a_sort_is_dropped() {
+    let mut core = sample();
+    let drawn = tab_view(&core);
+    act(&mut core, Action::Down);
+    act(&mut core, Action::Mark);
+    let fx = act(&mut core, Action::SortReverse);
+    run_sorts(&mut core, &fx);
+    let at = tab_view(&core).cursor;
+    core.cursor_to(drawn.id, drawn.generation, 4);
+    assert_eq!(tab_view(&core).cursor, at, "the order changed: dropped");
 }

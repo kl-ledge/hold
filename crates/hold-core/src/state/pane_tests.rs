@@ -305,3 +305,40 @@ fn a_drive_picked_in_the_right_pane_s_popup_opens_there() {
     assert_eq!(paths(&core), [r"D:\a", r"C:\"]);
     assert_eq!(active_pane(&core), 1);
 }
+
+#[test]
+fn a_cd_answered_once_its_pane_is_hidden_does_not_make_it_active() {
+    let mut core = two(vec![dir("sous")]);
+    core.act(Action::OtherPane, 10, 1);
+    assert_eq!(active_pane(&core), 1);
+    let right = tab_view(&core).id;
+    let fx = core.run_command("cd sous");
+    assert_eq!(fx.commands.len(), 1);
+    core.act(Action::TwoPanes, 10, 1);
+    assert_eq!(active_pane(&core), 0);
+    let fx = core.on_command_folder(right, PathBuf::from(r"D:\b\sous"));
+    assert!(fx.list.is_empty(), "nothing listed for a hidden pane");
+    let s = core.snapshot();
+    assert!(!s.split);
+    assert_eq!(s.active_pane, 0, "the keyboard stays on the pane shown");
+    assert_eq!(core.settings().session.active_pane, 0);
+}
+
+#[test]
+fn a_tab_hidden_while_it_navigates_keeps_its_alert_when_shown_again() {
+    let mut core = two(vec![dir("sous")]);
+    let right = core.snapshot().panes[1].tab.id;
+    // the right tab goes to a folder, and the pane hides before the answer
+    let _ = core.navigate(right, r"D:\b\parti");
+    core.act(Action::TwoPanes, 10, 1);
+    let fx = core.act(Action::TwoPanes, 10, 1);
+    let feed = Feed::of(&fx);
+    assert_eq!(feed.job.dir, PathBuf::from(r"D:\b\parti"));
+    feed.fail(&mut core, crate::listing::ListError::NotFound);
+    let v = &core.snapshot().panes[1].tab;
+    assert_eq!(v.path, r"D:\b", "back where it came from");
+    assert_eq!(
+        v.alert.as_ref().map(|a| a.text()).as_deref(),
+        Some(r"Ce dossier n'existe plus : D:\b\parti")
+    );
+}

@@ -5,7 +5,7 @@ import type { TabId } from "./snapshot";
 /**
  * A click on row `row` of the list drawn at `generation`: with Ctrl it marks or unmarks the row,
  * with Shift it marks the rows from the cursor's to it, and in both cases and alone the cursor goes
- * there. Rust drops it if the list changed since.
+ * there. Rust drops it if the order of the rows changed since (a mark or a size does not change it).
  * @param event - The `mousedown`, for its modifiers.
  * @param tab - The tab.
  * @param generation - The generation the row was drawn at.

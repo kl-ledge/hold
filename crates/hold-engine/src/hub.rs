@@ -315,7 +315,7 @@ impl Inner {
         for job in fx.sizes {
             let sink: Arc<dyn SizeSink> = Arc::new(SizesTo(self.me.clone()));
             self.sizer
-                .start(job.tab, job.epoch, job.index, job.path, sink);
+                .start(job.tab, job.epoch, job.walk, job.path, sink);
         }
         for job in fx.open {
             let me = self.me.clone();
