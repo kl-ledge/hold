@@ -36,7 +36,9 @@ function StandIn({ kind, size, dim }: { kind: RowKind; size: number; dim: boolea
  * @param props - `kind` of the row, `size` of the stand-in in pixels, `box` (the box, the
  * stand-in's size by default), `dim` for a hidden entry, `src` (the picture's URL, none for
  * `..` or a row not to be painted yet), `generation` of the listing the row comes from: a
- * picture that did not come is asked again by the next listing (a refresh).
+ * picture that did not come is asked again by the next listing (a refresh), `scale` the
+ * display's, at which the picture was painted: it is laid out at its size in CSS pixels (a
+ * 72 px icon painted at 144 at 200 % takes 72), never scaled by the browser.
  * @returns The picture.
  */
 export function RowIcon({
@@ -46,6 +48,7 @@ export function RowIcon({
   dim = false,
   src,
   generation = 0,
+  scale = 1,
 }: {
   kind: RowKind;
   size: number;
@@ -53,6 +56,7 @@ export function RowIcon({
   dim?: boolean;
   src?: string | undefined;
   generation?: number;
+  scale?: number;
 }) {
   const [state, setState] = useState<{ src: string; generation: number; done: "loaded" | "failed" } | null>(null);
   const loaded = src !== undefined && state?.src === src && state.done === "loaded";
@@ -63,6 +67,7 @@ export function RowIcon({
       {src !== undefined && !failed && (
         <img
           src={src}
+          srcSet={`${src} ${scale}x`}
           alt=""
           draggable={false}
           onLoad={() => setState({ src, generation, done: "loaded" })}

@@ -175,8 +175,8 @@ const thumbKey = (name) => `m:${(Object.keys(THUMBS).indexOf(name) + 1).toString
  * @returns The row with its key.
  */
 function withKey(row, view) {
-  // (Icons: an 80 px icon, a thumbnail fitted in the tile's 96 × 80 art box)
-  const size = view === "icons" ? 80 : 16;
+  // (Icons: a 72 px icon, a thumbnail fitted in the tile's 96 × 80 art box)
+  const size = view === "icons" ? 72 : 16;
   const key =
     row[4] === "up"
       ? null
