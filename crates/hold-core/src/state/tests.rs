@@ -155,9 +155,9 @@ fn rows_refuses_stale_generation() {
 fn a_late_batch_of_an_abandoned_listing_changes_nothing() {
     let core_entries = vec![dir("sous"), file("a.txt", 1)];
     let mut core = listed(r"D:\Projets", core_entries);
-    let fx = core.act(Action::Down, 10);
+    let fx = core.act(Action::Down, 10, 1);
     assert!(fx.is_empty());
-    let first = Feed::of(&core.act(Action::Open, 10));
+    let first = Feed::of(&core.act(Action::Open, 10, 1));
     // the user goes elsewhere before the first listing answers
     let tab = tab_view(&core).id;
     let mut second = Feed::of(&core.navigate(tab, r"D:\Autre"));
@@ -185,7 +185,7 @@ fn cursor_follows_entry_across_batches() {
     assert_eq!(under_cursor(&core), "t.txt");
     assert_eq!(tab_view(&core).cursor, 5);
     // a sort moves it too, the listing going on
-    let fx = core.act(Action::SortSize, 10);
+    let fx = core.act(Action::SortSize, 10, 1);
     feed.resort(&fx);
     feed.batch(&mut core, vec![file("big.txt", 0)], true);
     assert_eq!(under_cursor(&core), "t.txt");
@@ -206,7 +206,7 @@ fn the_cursor_is_on_the_parent_row_before_the_first_row() {
 #[test]
 fn parent_selects_folder_we_left() {
     let mut core = listed(r"D:\Projets\berth", vec![file("x.rs", 1)]);
-    let mut feed = Feed::of(&core.act(Action::Parent, 10));
+    let mut feed = Feed::of(&core.act(Action::Parent, 10, 1));
     assert_eq!(feed.job.dir, PathBuf::from(r"D:\Projets"));
     feed.batch(
         &mut core,
@@ -229,7 +229,7 @@ fn parent_selects_folder_we_left() {
 #[test]
 fn going_up_from_the_parent_row_selects_the_folder_too() {
     let mut core = listed(r"D:\Projets\berth", vec![file("x.rs", 1)]);
-    let mut feed = Feed::of(&core.act(Action::Open, 10));
+    let mut feed = Feed::of(&core.act(Action::Open, 10, 1));
     feed.batch(&mut core, vec![dir("aa"), dir("berth")], true);
     assert_eq!(under_cursor(&core), "berth");
 }
@@ -283,7 +283,7 @@ fn rows_are_formatted_in_french() {
 /// `D:\Projets` with its list, and the alert says `text`.
 fn failing(to: &str, error: ListError, text: &str) {
     let mut core = listed(r"D:\Projets", vec![dir("berth"), file("a.txt", 3)]);
-    core.act(Action::Down, 10);
+    core.act(Action::Down, 10, 1);
     let before = tab_view(&core);
     let feed = Feed::of(&core.navigate(before.id, to));
     let shown = crate::path::clean(to).unwrap();
@@ -304,7 +304,7 @@ fn failing(to: &str, error: ListError, text: &str) {
         "{error:?}"
     );
     // until the next action
-    core.act(Action::Down, 10);
+    core.act(Action::Down, 10, 1);
     assert_eq!(tab_view(&core).alert, None);
 }
 
@@ -379,8 +379,8 @@ fn failed_listing_keeps_previous_folder_and_alerts_open_failure() {
         r"D:\Docs",
         vec![file("rapport.pdf", 1), file("rapport.xyz", 1)],
     );
-    core.act(Action::Down, 10);
-    let fx = core.act(Action::Open, 10);
+    core.act(Action::Down, 10, 1);
+    let fx = core.act(Action::Open, 10, 1);
     assert!(fx.list.is_empty());
     let job = &fx.open[0];
     assert_eq!(
@@ -435,13 +435,13 @@ fn refresh_keeps_cursor_on_same_name() {
     let tab = tab_view(&core).id;
     core.cursor_to(tab, tab_view(&core).generation, 2);
     assert_eq!(under_cursor(&core), "b.txt");
-    let mut feed = Feed::of(&core.act(Action::Refresh, 10));
+    let mut feed = Feed::of(&core.act(Action::Refresh, 10, 1));
     feed.batch(&mut core, vec![file("0.txt", 1), file("c.txt", 1)], false);
     feed.batch(&mut core, vec![file("a.txt", 1), file("b.txt", 1)], true);
     assert_eq!(under_cursor(&core), "b.txt");
     assert_eq!(tab_view(&core).cursor, 3);
     // gone at the next refresh: the cursor stays on its row
-    let mut feed = Feed::of(&core.act(Action::Refresh, 10));
+    let mut feed = Feed::of(&core.act(Action::Refresh, 10, 1));
     feed.batch(
         &mut core,
         vec![file("0.txt", 1), file("a.txt", 1), file("c.txt", 1)],
@@ -454,7 +454,7 @@ fn refresh_keeps_cursor_on_same_name() {
 #[test]
 fn refresh_of_vanished_folder_climbs_to_existing_parent() {
     let mut core = listed(r"D:\a\b\c", vec![file("x", 1)]);
-    let feed = Feed::of(&core.act(Action::Refresh, 10));
+    let feed = Feed::of(&core.act(Action::Refresh, 10, 1));
     let up = Feed::of(&feed.fail(&mut core, ListError::NotFound));
     assert_eq!(up.job.dir, PathBuf::from(r"D:\a\b"));
     let mut up2 = Feed::of(&up.fail(&mut core, ListError::NotFound));
@@ -475,7 +475,7 @@ fn refresh_of_vanished_folder_climbs_to_existing_parent() {
 #[test]
 fn refresh_of_an_unreadable_folder_keeps_its_list() {
     let mut core = listed(r"D:\a", vec![file("x", 1)]);
-    let feed = Feed::of(&core.act(Action::Refresh, 10));
+    let feed = Feed::of(&core.act(Action::Refresh, 10, 1));
     feed.fail(&mut core, ListError::AccessDenied);
     assert_eq!(names(&core), ["..", "x"]);
     assert_eq!(
@@ -487,17 +487,17 @@ fn refresh_of_an_unreadable_folder_keeps_its_list() {
 #[test]
 fn toggle_hidden_applies_to_all_tabs_and_is_saved() {
     let mut core = listed(r"D:\x", vec![file("a.txt", 1), hidden("h.txt")]);
-    core.act(Action::TabNew, 10);
-    let fx = core.act(Action::ToggleHidden, 10);
+    core.act(Action::TabNew, 10, 1);
+    let fx = core.act(Action::ToggleHidden, 10, 1);
     assert!(core.settings().show_hidden);
     assert_eq!(fx.sort.len(), 2, "the two tabs listed are sorted again");
     assert!(fx.sort.iter().all(|j| j.filter.show_hidden));
     run_sorts(&mut core, &fx);
     for n in 1..=2 {
-        core.act(Action::TabGo(n), 10);
+        core.act(Action::TabGo(n), 10, 1);
         assert_eq!(names(&core), ["..", "a.txt", "h.txt"], "tab {n}");
     }
-    core.act(Action::ToggleHidden, 10);
+    core.act(Action::ToggleHidden, 10, 1);
     assert!(!core.settings().show_hidden);
 }
 
@@ -506,7 +506,7 @@ fn toggle_hidden_filters_a_tab_still_reading_as_it_goes() {
     let (mut core, mut feed) = at(r"D:\x");
     feed.batch(&mut core, vec![hidden("h")], false);
     assert_eq!(names(&core), [".."]);
-    let fx = core.act(Action::ToggleHidden, 10);
+    let fx = core.act(Action::ToggleHidden, 10, 1);
     assert!(fx.list.is_empty(), "the disk is not read again");
     let late = Feed::new(feed.job.clone());
     feed.resort(&fx);
@@ -580,17 +580,17 @@ fn moving_the_cursor() {
         (0..30).map(|i| file(&format!("f{i:02}"), 1)).collect(),
     );
     let at = |core: &Core| tab_view(core).cursor;
-    core.act(Action::Last, 10);
+    core.act(Action::Last, 10, 1);
     assert_eq!(at(&core), 30);
-    core.act(Action::Down, 10);
+    core.act(Action::Down, 10, 1);
     assert_eq!(at(&core), 30);
-    core.act(Action::PageUp, 10);
+    core.act(Action::PageUp, 10, 1);
     assert_eq!(at(&core), 20);
-    core.act(Action::First, 10);
+    core.act(Action::First, 10, 1);
     assert_eq!(at(&core), 0);
-    core.act(Action::Up, 10);
+    core.act(Action::Up, 10, 1);
     assert_eq!(at(&core), 0);
-    core.act(Action::PageDown, 12);
+    core.act(Action::PageDown, 12, 1);
     assert_eq!(at(&core), 12);
     let tab = tab_view(&core).id;
     core.cursor_to(tab, tab_view(&core).generation, 999);
@@ -598,27 +598,76 @@ fn moving_the_cursor() {
 }
 
 #[test]
+fn the_arrows_in_the_icons_view_move_by_line_and_by_tile() {
+    // 31 rows (`..` and 30 files), 7 tiles a line: the last line holds rows 28 to 30
+    let mut core = listed(
+        r"D:\x",
+        (0..30).map(|i| file(&format!("f{i:02}"), 1)).collect(),
+    );
+    let at = |core: &Core| tab_view(core).cursor;
+    // Details: ← and → do nothing, ↑ and ↓ move one row whatever the columns
+    core.act(Action::Right, 10, 7);
+    assert_eq!(at(&core), 0);
+    core.act(Action::Down, 10, 7);
+    assert_eq!(at(&core), 1);
+    core.act(Action::Left, 10, 7);
+    assert_eq!(at(&core), 1);
+    core.act(Action::Up, 10, 7);
+    assert_eq!(at(&core), 0);
+    core.act(Action::ViewIcons, 10, 7);
+    // Icons: → and ← one tile, ↓ and ↑ one line
+    core.act(Action::Right, 10, 7);
+    assert_eq!(at(&core), 1);
+    core.act(Action::Down, 10, 7);
+    assert_eq!(at(&core), 8);
+    core.act(Action::Down, 10, 7);
+    assert_eq!(at(&core), 15);
+    core.act(Action::Up, 10, 7);
+    assert_eq!(at(&core), 8);
+    core.act(Action::Left, 10, 7);
+    assert_eq!(at(&core), 7);
+    // the first line: ↑ stays, ← stops at the first tile
+    core.act(Action::First, 10, 7);
+    core.act(Action::Up, 10, 7);
+    assert_eq!(at(&core), 0);
+    core.act(Action::Left, 10, 7);
+    assert_eq!(at(&core), 0);
+    // ↓ above the short last line, no tile below: the last tile
+    core.cursor_to(tab_view(&core).id, tab_view(&core).generation, 26);
+    core.act(Action::Down, 10, 7);
+    assert_eq!(at(&core), 30);
+    // the last line: ↓ stays, → stops at the last tile
+    core.act(Action::Down, 10, 7);
+    assert_eq!(at(&core), 30);
+    core.act(Action::Right, 10, 7);
+    assert_eq!(at(&core), 30);
+    // a page is the rows the view gives, as in Details
+    core.act(Action::PageUp, 21, 7);
+    assert_eq!(at(&core), 9);
+}
+
+#[test]
 fn open_enters_a_folder_and_back_and_forward_walk_the_history() {
     let mut core = listed(r"D:\x", vec![dir("sous")]);
-    core.act(Action::Down, 10);
-    let mut feed = Feed::of(&core.act(Action::Open, 10));
+    core.act(Action::Down, 10, 1);
+    let mut feed = Feed::of(&core.act(Action::Open, 10, 1));
     assert_eq!(feed.job.dir, PathBuf::from(r"D:\x\sous"));
     feed.batch(&mut core, vec![], true);
     assert!(tab_view(&core).can_back);
-    let mut back = Feed::of(&core.act(Action::Back, 10));
+    let mut back = Feed::of(&core.act(Action::Back, 10, 1));
     back.batch(&mut core, vec![dir("sous")], true);
     assert_eq!(under_cursor(&core), "sous", "back up to the folder left");
     assert!(tab_view(&core).can_forward);
-    let fwd = Feed::of(&core.act(Action::Forward, 10));
+    let fwd = Feed::of(&core.act(Action::Forward, 10, 1));
     assert_eq!(fwd.job.dir, PathBuf::from(r"D:\x\sous"));
-    let root = Feed::of(&core.act(Action::DriveRoot, 10));
+    let root = Feed::of(&core.act(Action::DriveRoot, 10, 1));
     assert_eq!(root.job.dir, PathBuf::from(r"D:\"));
 }
 
 #[test]
 fn sorting_a_listed_folder_happens_off_the_lock() {
     let mut core = listed(r"D:\x", vec![file("a", 1), file("b", 3), file("c", 2)]);
-    let fx = core.act(Action::SortSize, 10);
+    let fx = core.act(Action::SortSize, 10, 1);
     assert!(fx.list.is_empty(), "no new listing");
     assert_eq!(fx.sort.len(), 1);
     assert_eq!(
@@ -639,7 +688,7 @@ fn sorting_a_listed_folder_happens_off_the_lock() {
     let fx = core.sort_by(v.id, SortKey::Size);
     run_sorts(&mut core, &fx);
     assert_eq!(names(&core), ["..", "a", "c", "b"]);
-    let fx = core.act(Action::SortReverse, 10);
+    let fx = core.act(Action::SortReverse, 10, 1);
     run_sorts(&mut core, &fx);
     assert_eq!(names(&core), ["..", "b", "c", "a"]);
 }
@@ -647,16 +696,16 @@ fn sorting_a_listed_folder_happens_off_the_lock() {
 #[test]
 fn views_and_the_path_field() {
     let mut core = listed(r"D:\x", vec![]);
-    core.act(Action::ViewIcons, 10);
+    core.act(Action::ViewIcons, 10, 1);
     assert_eq!(tab_view(&core).view, View::Icons);
-    core.act(Action::ViewDetails, 10);
+    core.act(Action::ViewDetails, 10, 1);
     assert_eq!(tab_view(&core).view, View::Details);
-    core.act(Action::EditPath, 10);
+    core.act(Action::EditPath, 10, 1);
     assert!(tab_view(&core).editing);
     let tab = tab_view(&core).id;
     core.cancel_edit(tab);
     assert!(!tab_view(&core).editing);
-    core.act(Action::EditPath, 10);
+    core.act(Action::EditPath, 10, 1);
     core.navigate(tab, r"d:/y/");
     let v = tab_view(&core);
     assert!(!v.editing);
@@ -666,7 +715,7 @@ fn views_and_the_path_field() {
 #[test]
 fn quit_is_an_effect() {
     let mut core = listed(r"D:\x", vec![]);
-    assert!(core.act(Action::Quit, 10).quit);
+    assert!(core.act(Action::Quit, 10, 1).quit);
 }
 
 fn session_settings() -> Settings {
@@ -725,7 +774,7 @@ fn session_reopens_its_tabs_sorts_views_and_locks() {
         [("Projets", true), ("C:", false), ("photos", false)]
     );
     assert_eq!(s.panes[0].active_tab, 1);
-    let fx = core.act(Action::TabGo(1), 10);
+    let fx = core.act(Action::TabGo(1), 10, 1);
     assert_eq!(fx.list[0].dir, PathBuf::from(r"D:\Projets"));
     assert_eq!(
         fx.list[0].sort,
@@ -758,7 +807,7 @@ fn a_session_folder_gone_opens_its_first_parent_silently() {
         Env::plain(),
     );
     core.start();
-    let fx = core.act(Action::TabGo(3), 10);
+    let fx = core.act(Action::TabGo(3), 10, 1);
     let up = Feed::of(&Feed::of(&fx).fail(&mut core, ListError::NotFound));
     assert_eq!(up.job.dir, PathBuf::from(r"\\nas\partage"));
     assert_eq!(tab_view(&core).alert, None);

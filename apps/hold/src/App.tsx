@@ -18,7 +18,8 @@ import { TitleBar } from "./views/TitleBar";
 export function App() {
   useRootTheme(undefined);
   const snapshot = useSnapshot();
-  const pageRows = useRef(1);
+  // the active list's page and the grid's line, for PgUp, PgDn, ↑ and ↓
+  const layout = useRef({ pageRows: 1, columns: 1 });
   // every key or click sent: the list scrolls to the cursor after one (useFollowCursor)
   const steer = useRef(0);
   const keymap = useRef(snapshot?.keymap ?? []);
@@ -27,10 +28,10 @@ export function App() {
   }, [snapshot]);
   const act = useCallback((action: Action) => {
     steer.current++;
-    send("act", intents.act(action, pageRows.current));
+    send("act", intents.act(action, layout.current.pageRows, layout.current.columns));
   }, []);
-  const onPageRows = useCallback((rows: number) => {
-    pageRows.current = rows;
+  const onLayout = useCallback((pageRows: number, columns: number) => {
+    layout.current = { pageRows, columns };
   }, []);
   useEffect(() => installKeyboard(window, () => ({ keymap: keymap.current, run: act })), [act]);
   const active = snapshot?.panes[snapshot.activePane];
@@ -41,7 +42,7 @@ export function App() {
         <Sidebar drives={snapshot?.drives ?? []} />
         <main className="hold-bench">
           {snapshot?.panes.map((pane, i) => (
-            <Pane key={i} pane={pane} active={i === snapshot.activePane} act={act} onPageRows={onPageRows} steer={steer} />
+            <Pane key={i} pane={pane} active={i === snapshot.activePane} act={act} onLayout={onLayout} steer={steer} />
           ))}
         </main>
       </div>

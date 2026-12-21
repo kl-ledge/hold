@@ -21,11 +21,21 @@ const label = (row: Row) => (row[1] ? `${row[0]}.${row[1]}` : row[0]);
  * The Icons view, virtualised like the list: a grid of fixed tiles, only the rows of tiles in
  * view and a page on either side in the DOM. Until task 11 brings the shell's icons and
  * thumbnails, each tile shows the mockup's folder or page.
- * @param props - `tab` (the active tab's view), `cache` (its rows), `onPageRows` (how many
- * entries a page holds, for PgUp and PgDn), `steer` (the keys and clicks sent, see `useFollowCursor`).
+ * @param props - `tab` (the active tab's view), `cache` (its rows), `onLayout` (how many
+ * entries a page holds, for PgUp and PgDn, and tiles a line, for ↑ and ↓), `steer` (the keys and clicks sent, see `useFollowCursor`).
  * @returns The grid.
  */
-export function IconGrid({ tab, cache, onPageRows, steer }: { tab: TabView; cache: RowCache; onPageRows: (rows: number) => void; steer: Steer }) {
+export function IconGrid({
+  tab,
+  cache,
+  onLayout,
+  steer,
+}: {
+  tab: TabView;
+  cache: RowCache;
+  onLayout: (pageRows: number, columns: number) => void;
+  steer: Steer;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const [view, scrolled] = useViewport(ref);
   const pitchX = TILE.width + TILE.gap;
@@ -40,7 +50,7 @@ export function IconGrid({ tab, cache, onPageRows, steer }: { tab: TabView; cach
   const to = Math.min(tab.rowCount - 1, (firstLine + 2 * pageLines + 2) * columns - 1);
   const listKey = `${tab.id}:${tab.path}`;
 
-  useEffect(() => onPageRows(pageLines * columns), [pageLines, columns, onPageRows]);
+  useEffect(() => onLayout(pageLines * columns, columns), [pageLines, columns, onLayout]);
   useEffect(() => cache.ensure(first, last), [cache, first, last, tab.generation, tab.rowCount]);
   useFollowCursor(ref, listKey, TILE.pad + Math.floor(tab.cursor / columns) * pitchY, TILE.height, view.height, steer, scrolled);
 

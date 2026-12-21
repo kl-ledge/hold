@@ -26,6 +26,8 @@ Une case vide veut dire « pas de touche par défaut » : l’action existe, à 
 | Première entrée | `Début` |  |
 | Dernière entrée | `Fin` |  |
 | Page précédente / suivante | `PgPréc` | `PgSuiv` |
+| Entrée au-dessus / en dessous | `↑` | `↓` |
+| Entrée à gauche / à droite (vue Icônes) | `←` | `→` |
 | Saut rapide par nom | `Ctrl Alt lettre` |  |
 
 ## Onglets

@@ -43,6 +43,8 @@ export type Action =
   | "pageDown"
   | "up"
   | "down"
+  | "left"
+  | "right"
   | "tabNew"
   | "tabOpenUnderCursor"
   | "tabClose"
