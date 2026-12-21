@@ -1,0 +1,7 @@
+# Prettier reads the .prettierignore of the folder it runs in: this one is for runs from apps/hold
+# (the root one is for runs from the root).
+dist/
+src-tauri/gen/
+
+# Copied from Berth (apps/berth/src/styles/tokens.css): keep its layout so the copy diffs cleanly.
+src/styles/tokens.css
