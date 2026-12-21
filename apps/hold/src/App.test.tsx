@@ -289,6 +289,8 @@ const down = (init: KeyboardEventInit) =>
     window.dispatchEvent(new KeyboardEvent("keydown", { cancelable: true, ...init }));
   });
 const jumpText = () => document.querySelector(".hold-jump-text")?.textContent ?? null;
+/** The arguments of the last call of `command` (the rows' pages come in between). */
+const lastOf = (command: string) => invoke.mock.calls.filter(([c]) => c === command).at(-1)?.[1];
 
 test("Ctrl Alt E opens the quick jump on the active pane: letters ask Rust, ↓ ↑ the next and previous, Retour arrière erases, Échap closes", async () => {
   const { getByRole, queryByRole } = render(<App />);
@@ -299,17 +301,17 @@ test("Ctrl Alt E opens the quick jump on the active pane: letters ask Rust, ↓ 
   const pane = getByRole("region", { name: "Volet gauche" });
   expect(pane.querySelector('[role="status"][aria-label="Saut rapide"]')).not.toBeNull();
   expect(jumpText()).toBe("e");
-  expect(invoke).toHaveBeenLastCalledWith("quick_jump", { tab: 2, text: "e", from: "first" });
+  expect(lastOf("quick_jump")).toEqual({ tab: 2, text: "e", from: "first" });
   down({ key: "c", code: "KeyC" });
   expect(jumpText()).toBe("ec");
-  expect(invoke).toHaveBeenLastCalledWith("quick_jump", { tab: 2, text: "ec", from: "first" });
+  expect(lastOf("quick_jump")).toEqual({ tab: 2, text: "ec", from: "first" });
   down({ key: "ArrowDown", code: "ArrowDown" });
-  expect(invoke).toHaveBeenLastCalledWith("quick_jump", { tab: 2, text: "ec", from: "next" });
+  expect(lastOf("quick_jump")).toEqual({ tab: 2, text: "ec", from: "next" });
   down({ key: "ArrowUp", code: "ArrowUp" });
-  expect(invoke).toHaveBeenLastCalledWith("quick_jump", { tab: 2, text: "ec", from: "previous" });
+  expect(lastOf("quick_jump")).toEqual({ tab: 2, text: "ec", from: "previous" });
   down({ key: "Backspace", code: "Backspace" });
   expect(jumpText()).toBe("e");
-  expect(invoke).toHaveBeenLastCalledWith("quick_jump", { tab: 2, text: "e", from: "first" });
+  expect(lastOf("quick_jump")).toEqual({ tab: 2, text: "e", from: "first" });
   expect(field.value).toBe("");
   expect(invoke).not.toHaveBeenCalledWith("act", expect.anything());
   down({ key: "Escape", code: "Escape" });
@@ -325,15 +327,16 @@ test("with letters: quickJump a letter opens it; Entrée closes it and opens, an
     invoke.mockClear();
     down({ key: "r", code: "KeyR" });
     expect(jumpText()).toBe("r");
-    expect(invoke).toHaveBeenLastCalledWith("quick_jump", { tab: 2, text: "r", from: "first" });
+    expect(lastOf("quick_jump")).toEqual({ tab: 2, text: "r", from: "first" });
     down({ key: "Enter", code: "Enter" });
     expect(queryByRole("status", { name: "Saut rapide" })).toBeNull();
-    expect(invoke).toHaveBeenLastCalledWith("act", { action: "open", pageRows: expect.any(Number), columns: 1 });
+    expect(lastOf("act")).toEqual({ action: "open", pageRows: expect.any(Number), columns: 1 });
+    expect(invoke.mock.calls.filter(([c]) => c === "act")).toHaveLength(1);
     down({ key: "s", code: "KeyS" });
     expect(jumpText()).toBe("s");
     down({ key: "End", code: "End" });
     expect(queryByRole("status", { name: "Saut rapide" })).toBeNull();
-    expect(invoke).toHaveBeenLastCalledWith("act", { action: "last", pageRows: expect.any(Number), columns: 1 });
+    expect(lastOf("act")).toEqual({ action: "last", pageRows: expect.any(Number), columns: 1 });
   } finally {
     answers.get_snapshot = fixture;
   }
