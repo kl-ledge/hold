@@ -166,7 +166,7 @@ fn cursor_follows_entry_across_batches() {
     let (mut core, mut feed) = at(r"D:\Projets");
     feed.batch(&mut core, vec![file("m.txt", 1), file("t.txt", 1)], false);
     let tab = tab_view(&core).id;
-    core.cursor_to(tab, 2);
+    core.cursor_to(tab, tab_view(&core).generation, 2);
     assert_eq!(under_cursor(&core), "t.txt");
     feed.batch(
         &mut core,
@@ -410,7 +410,7 @@ fn a_failure_after_leaving_a_folder_half_read_lists_it_again() {
     let (mut core, mut feed) = at(r"D:\Gros");
     feed.batch(&mut core, vec![dir("a"), dir("b")], false);
     let tab = tab_view(&core).id;
-    core.cursor_to(tab, 2);
+    core.cursor_to(tab, tab_view(&core).generation, 2);
     let away = Feed::of(&core.navigate(tab, r"D:\Interdit"));
     let fx = away.fail(&mut core, ListError::AccessDenied);
     let again = Feed::of(&fx);
@@ -428,7 +428,7 @@ fn refresh_keeps_cursor_on_same_name() {
         vec![file("a.txt", 1), file("b.txt", 1), file("c.txt", 1)],
     );
     let tab = tab_view(&core).id;
-    core.cursor_to(tab, 2);
+    core.cursor_to(tab, tab_view(&core).generation, 2);
     assert_eq!(under_cursor(&core), "b.txt");
     let mut feed = Feed::of(&core.act(Action::Refresh, 10));
     feed.batch(&mut core, vec![file("0.txt", 1), file("c.txt", 1)], false);
@@ -547,6 +547,23 @@ fn an_empty_folder_says_so() {
 }
 
 #[test]
+fn a_click_on_rows_drawn_before_a_batch_does_nothing() {
+    let (mut core, mut feed) = at(r"D:\x");
+    feed.batch(&mut core, vec![file("b.txt", 1), dir("sous")], false);
+    let drawn = tab_view(&core);
+    // a batch re-sorts the list between the drawing and the double click
+    feed.batch(&mut core, vec![file("a.txt", 1), dir("autre")], true);
+    let fx = core.open_row(drawn.id, drawn.generation, 1);
+    assert!(fx.is_empty(), "nothing opens");
+    assert_eq!(tab_view(&core).cursor, 0, "the cursor did not move");
+    core.cursor_to(drawn.id, drawn.generation, 3);
+    assert_eq!(tab_view(&core).cursor, 0);
+    let now = tab_view(&core);
+    let fx = core.open_row(now.id, now.generation, 2);
+    assert_eq!(fx.list[0].dir, PathBuf::from(r"D:\x\sous"));
+}
+
+#[test]
 fn moving_the_cursor() {
     let mut core = listed(
         r"D:\x",
@@ -566,7 +583,7 @@ fn moving_the_cursor() {
     core.act(Action::PageDown, 12);
     assert_eq!(at(&core), 12);
     let tab = tab_view(&core).id;
-    core.cursor_to(tab, 999);
+    core.cursor_to(tab, tab_view(&core).generation, 999);
     assert_eq!(at(&core), 30);
 }
 

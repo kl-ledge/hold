@@ -146,10 +146,12 @@ impl Core {
         fx
     }
 
-    /// A click on a row: the cursor goes there, and the tab and its pane become active.
-    pub fn cursor_to(&mut self, tab: TabId, row: u32) -> Effects {
+    /// A click on a row of the list drawn at `generation`: the cursor goes there, and the
+    /// tab and its pane become active. A click on rows of an older generation is dropped: the
+    /// row may hold another entry now.
+    pub fn cursor_to(&mut self, tab: TabId, generation: u64, row: u32) -> Effects {
         let mut fx = Effects::default();
-        let Some((p, t)) = self.locate(tab) else {
+        let Some((p, t)) = self.drawn(tab, generation) else {
             return fx;
         };
         self.focus(p, t, &mut fx);
@@ -158,10 +160,11 @@ impl Core {
         fx
     }
 
-    /// A double click on a row: the cursor goes there and the row opens.
-    pub fn open_row(&mut self, tab: TabId, row: u32) -> Effects {
+    /// A double click on a row of the list drawn at `generation`: the cursor goes there and
+    /// the row opens. Dropped for an older generation, as [`cursor_to`](Self::cursor_to).
+    pub fn open_row(&mut self, tab: TabId, generation: u64, row: u32) -> Effects {
         let mut fx = Effects::default();
-        let Some((p, t)) = self.locate(tab) else {
+        let Some((p, t)) = self.drawn(tab, generation) else {
             return fx;
         };
         self.focus(p, t, &mut fx);
@@ -355,6 +358,12 @@ impl Core {
         if let Some((p, t)) = self.locate(tab) {
             self.tab_mut(p, t).alert = Some(messages::open_failed(name, failure));
         }
+    }
+
+    /// Tab `tab`, if its rows are still those of `generation`.
+    fn drawn(&self, tab: TabId, generation: u64) -> Option<(usize, usize)> {
+        self.locate(tab)
+            .filter(|&(p, t)| self.tab(p, t).generation == generation)
     }
 
     // ---- moving about ----------------------------------------------------------------

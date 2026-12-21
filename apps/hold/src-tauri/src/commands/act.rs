@@ -14,16 +14,18 @@ pub async fn act(app: AppHandle, action: Action, page_rows: u32) {
     hub(&app).intent(|core| core.act(action, page_rows));
 }
 
-/// A click on a row: the cursor goes there.
+/// A click on a row of the list drawn at `generation`: the cursor goes there (nothing
+/// happens if the list changed since).
 #[tauri::command]
-pub async fn cursor_to(app: AppHandle, tab: TabId, row: u32) {
-    hub(&app).intent(|core| core.cursor_to(tab, row));
+pub async fn cursor_to(app: AppHandle, tab: TabId, generation: u64, row: u32) {
+    hub(&app).intent(move |core| core.cursor_to(tab, generation, row));
 }
 
-/// A double click on a row: it opens.
+/// A double click on a row of the list drawn at `generation`: it opens (nothing happens if
+/// the list changed since).
 #[tauri::command]
-pub async fn open_row(app: AppHandle, tab: TabId, row: u32) {
-    hub(&app).intent(|core| core.open_row(tab, row));
+pub async fn open_row(app: AppHandle, tab: TabId, generation: u64, row: u32) {
+    hub(&app).intent(move |core| core.open_row(tab, generation, row));
 }
 
 /// A click on a column header.
