@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use windows::Win32::Foundation::{ERROR_NO_ASSOCIATION, GetLastError};
+use windows::Win32::Foundation::{ERROR_FILENAME_EXCED_RANGE, ERROR_NO_ASSOCIATION, GetLastError};
 use windows::Win32::Storage::FileSystem::GetShortPathNameW;
 use windows::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
@@ -10,8 +10,10 @@ use windows::Win32::System::Com::{
 use windows::Win32::System::Diagnostics::Debug::{
     FORMAT_MESSAGE_FROM_SYSTEM, FORMAT_MESSAGE_IGNORE_INSERTS, FormatMessageW,
 };
+use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
-    SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW,
+    ILFree, SEE_MASK_FLAG_NO_UI, SEE_MASK_IDLIST, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW,
+    SHParseDisplayName, ShellExecuteExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{PCWSTR, PWSTR};
@@ -46,45 +48,111 @@ const MAX_SHELL_PATH: usize = 259;
 /// so (`ERROR_NO_ASSOCIATION`).
 ///
 /// A path longer than the shell takes is handed over in its short (8.3) form when the volume
-/// has one.
+/// has one, otherwise as the shell's own item (an ID list).
 pub fn open_with_default(path: &Path) -> Result<(), OpenError> {
-    let target = shell_path(path);
-    let file = wide(&target);
-    let folder = target.parent().map(wide);
-    // SAFETY: initialises COM on this thread for the shell's handlers, as ShellExecuteEx asks;
-    // balanced below by CoUninitialize when it succeeded.
+    with_com(|| {
+        let target = target_of(path).ok_or_else(|| error_of(ERROR_FILENAME_EXCED_RANGE.0))?;
+        let file = match &target {
+            Target::Path(p) => Some(wide(p)),
+            Target::IdList(_) => None,
+        };
+        // (the program starts in the file's folder; with an ID list in none, since a working
+        // folder past MAX_PATH is refused)
+        let folder = match &target {
+            Target::Path(p) => p.parent().map(wide),
+            Target::IdList(_) => None,
+        };
+        let mut info = SHELLEXECUTEINFOW {
+            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+            lpFile: file.as_ref().map_or(PCWSTR::null(), |f| PCWSTR(f.as_ptr())),
+            lpDirectory: folder
+                .as_ref()
+                .map_or(PCWSTR::null(), |f| PCWSTR(f.as_ptr())),
+            nShow: SW_SHOWNORMAL.0,
+            ..Default::default()
+        };
+        if let Target::IdList(list) = &target {
+            info.fMask |= SEE_MASK_IDLIST;
+            info.lpIDList = list.0.cast();
+        }
+        // SAFETY: `info` is a live SHELLEXECUTEINFOW of the size it says; its strings are
+        // NUL-terminated UTF-16 and its ID list a valid PIDL, all outliving the call; a null
+        // verb is the default verb.
+        // https://learn.microsoft.com/windows/win32/api/shellapi/nf-shellapi-shellexecuteexw
+        let opened = unsafe { ShellExecuteExW(&mut info) };
+        // SAFETY: the last error of the call just above, read before anything else can set it.
+        // https://learn.microsoft.com/windows/win32/api/errhandlingapi/nf-errhandlingapi-getlasterror
+        let code = unsafe { GetLastError() }.0;
+        match opened {
+            Ok(()) => Ok(()),
+            Err(e) => Err(error_of(if code == 0 {
+                e.code().0 as u32 & 0xFFFF
+            } else {
+                code
+            })),
+        }
+    })
+}
+
+/// Runs `f` with COM initialised on this thread for the shell's handlers, as ShellExecuteEx
+/// and SHParseDisplayName ask.
+fn with_com<T>(f: impl FnOnce() -> T) -> T {
+    // SAFETY: initialises COM on this thread; balanced below by CoUninitialize when it
+    // succeeded (S_FALSE, already initialised, counts too).
     // https://learn.microsoft.com/windows/win32/api/combaseapi/nf-combaseapi-coinitializeex
     let com =
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }.is_ok();
-    let mut info = SHELLEXECUTEINFOW {
-        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-        fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
-        lpFile: PCWSTR(file.as_ptr()),
-        lpDirectory: folder
-            .as_ref()
-            .map_or(PCWSTR::null(), |f| PCWSTR(f.as_ptr())),
-        nShow: SW_SHOWNORMAL.0,
-        ..Default::default()
-    };
-    // SAFETY: `info` is a live SHELLEXECUTEINFOW of the size it says, its strings NUL-terminated
-    // UTF-16 that outlive the call; a null verb is the default verb.
-    // https://learn.microsoft.com/windows/win32/api/shellapi/nf-shellapi-shellexecuteexw
-    let opened = unsafe { ShellExecuteExW(&mut info) };
-    // SAFETY: the last error of the call just above, read before anything else can set it.
-    let code = unsafe { GetLastError() }.0;
+    let result = f();
     if com {
         // SAFETY: balances the successful CoInitializeEx above, on the same thread.
         // https://learn.microsoft.com/windows/win32/api/combaseapi/nf-combaseapi-couninitialize
         unsafe { CoUninitialize() };
     }
-    match opened {
-        Ok(()) => Ok(()),
-        Err(e) => Err(error_of(if code == 0 {
-            e.code().0 as u32 & 0xFFFF
-        } else {
-            code
-        })),
+    result
+}
+
+/// What the shell is handed: a path it takes, or its own item for one it does not.
+enum Target {
+    Path(PathBuf),
+    IdList(IdList),
+}
+
+/// A shell item ID list (PIDL), freed when dropped.
+struct IdList(*mut ITEMIDLIST);
+
+impl Drop for IdList {
+    fn drop(&mut self) {
+        // SAFETY: the list came from SHParseDisplayName, which allocates it for the caller,
+        // and is freed once, here.
+        // https://learn.microsoft.com/windows/win32/api/shlobj_core/nf-shlobj_core-ilfree
+        unsafe { ILFree(Some(self.0)) };
     }
+}
+
+/// How to hand `path` to the shell: itself when it is short enough, else its 8.3 form, else
+/// the shell's item for it; `None` when none of them works.
+fn target_of(path: &Path) -> Option<Target> {
+    if path.as_os_str().len() <= MAX_SHELL_PATH {
+        return Some(Target::Path(path.to_path_buf()));
+    }
+    if let Some(short) = short_path(path).filter(|s| s.as_os_str().len() <= MAX_SHELL_PATH) {
+        return Some(Target::Path(short));
+    }
+    id_list(path).map(Target::IdList)
+}
+
+/// The shell's item for `path`, parsed from its `\\?\` form (the plain form past MAX_PATH
+/// is not read whole), then from the plain one. COM must be initialised on the thread.
+fn id_list(path: &Path) -> Option<IdList> {
+    [long_path(path), wide(path)].into_iter().find_map(|name| {
+        let mut list: *mut ITEMIDLIST = std::ptr::null_mut();
+        // SAFETY: `name` is NUL-terminated UTF-16 that outlives the call; `list` receives a
+        // PIDL the caller frees (IdList's Drop); no bind context and no attributes are asked.
+        // https://learn.microsoft.com/windows/win32/api/shlobj_core/nf-shlobj_core-shparsedisplayname
+        let parsed = unsafe { SHParseDisplayName(PCWSTR(name.as_ptr()), None, &mut list, 0, None) };
+        (parsed.is_ok() && !list.is_null()).then_some(IdList(list))
+    })
 }
 
 /// The [`OpenError`] of a Windows error code.
@@ -97,17 +165,6 @@ fn error_of(code: u32) -> OpenError {
             message: system_message(code),
         }
     }
-}
-
-/// The path to hand the shell: `path` itself, or its short form when it is too long and the
-/// volume has one.
-fn shell_path(path: &Path) -> PathBuf {
-    if path.as_os_str().len() <= MAX_SHELL_PATH {
-        return path.to_path_buf();
-    }
-    short_path(path)
-        .filter(|s| s.as_os_str().len() <= MAX_SHELL_PATH)
-        .unwrap_or_else(|| path.to_path_buf())
 }
 
 /// The 8.3 form of `path`, without the `\\?\` prefix; `None` when Windows has none to give.
@@ -183,10 +240,9 @@ mod tests {
     }
 
     #[test]
-    fn short_paths_stand_in_for_long_ones() {
-        assert_eq!(
-            shell_path(Path::new(r"C:\x.txt")),
-            PathBuf::from(r"C:\x.txt")
+    fn long_paths_are_handed_over_in_a_form_the_shell_takes() {
+        assert!(
+            matches!(target_of(Path::new(r"C:\x.txt")), Some(Target::Path(p)) if p == Path::new(r"C:\x.txt"))
         );
         let dir = std::env::temp_dir().join(format!("hold-short-{}", std::process::id()));
         let mut deep = dir.clone();
@@ -196,12 +252,17 @@ mod tests {
         std::fs::create_dir_all(&deep).unwrap();
         let file = deep.join("fichier.txt");
         std::fs::write(&file, b"x").unwrap();
-        let shown = shell_path(&file);
+        let (target, list) = with_com(|| (target_of(&file), id_list(&file)));
         let _ = std::fs::remove_dir_all(&dir);
-        // (a volume without 8.3 names keeps the long path)
-        if shown != file {
-            assert!(shown.as_os_str().len() <= MAX_SHELL_PATH, "{shown:?}");
-            assert!(!shown.to_string_lossy().starts_with(r"\\?\"));
+        match target {
+            Some(Target::Path(short)) => {
+                assert!(short.as_os_str().len() <= MAX_SHELL_PATH, "{short:?}");
+                assert!(!short.to_string_lossy().starts_with(r"\\?\"));
+            }
+            Some(Target::IdList(list)) => assert!(!list.0.is_null()),
+            None => panic!("a path of 300 characters has neither a short form nor a shell item"),
         }
+        // the shell item stands in whether the volume has 8.3 names or not
+        assert!(list.is_some(), "no shell item for a path of 300 characters");
     }
 }
