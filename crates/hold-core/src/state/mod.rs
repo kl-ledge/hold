@@ -9,16 +9,20 @@
 //! [`Core::on_progress`], [`Core::on_failed`], [`Core::on_open_failed`], [`Core::on_size`],
 //! [`Core::on_command_folder`], [`Core::on_folder_missing`] and [`Core::on_launch_failed`].
 
+mod clip;
 mod command;
 mod favorites;
 mod filters;
 mod intents;
 mod jumps;
+mod kept;
 mod ops;
 mod pane;
 mod tab;
 mod watch;
 
+#[cfg(test)]
+mod clip_tests;
 #[cfg(test)]
 mod command_tests;
 #[cfg(test)]
@@ -27,6 +31,8 @@ mod favorite_tests;
 mod filter_tests;
 #[cfg(test)]
 mod jump_tests;
+#[cfg(test)]
+mod kept_tests;
 #[cfg(test)]
 mod list_tests;
 #[cfg(test)]
@@ -63,6 +69,7 @@ use crate::settings::{Letters, PaneSession, Session, Settings, TabSession, Windo
 use crate::sort::SortSpec;
 use crate::update::UpdateView;
 
+pub use clip::{ClipJob, MenuAt, MenuChoice, MenuJob, MenuTarget, PropertiesJob};
 pub use ops::{
     BinCheckJob, Conflict, ConflictChoice, Facts, OpAnswer, OpControl, OpJob, RoomChoice,
 };
@@ -259,6 +266,12 @@ pub struct Effects {
     pub op_answers: Vec<(crate::ops::OpId, OpAnswer)>,
     /// What the recycle bin refuses, for the Delete window.
     pub bin_checks: Vec<BinCheckJob>,
+    /// The clipboard's work (Ctrl C, X, V, Ctrl Shift C…).
+    pub clip: Vec<ClipJob>,
+    /// Right-click menus to open.
+    pub menus: Vec<MenuJob>,
+    /// Properties to open (Alt Enter).
+    pub properties: Vec<PropertiesJob>,
     /// Hold is to quit.
     pub quit: bool,
 }
@@ -279,6 +292,9 @@ impl Effects {
         self.op_control.extend(other.op_control);
         self.op_answers.extend(other.op_answers);
         self.bin_checks.extend(other.bin_checks);
+        self.clip.extend(other.clip);
+        self.menus.extend(other.menus);
+        self.properties.extend(other.properties);
         self.quit |= other.quit;
     }
 
@@ -297,6 +313,9 @@ impl Effects {
             && self.op_control.is_empty()
             && self.op_answers.is_empty()
             && self.bin_checks.is_empty()
+            && self.clip.is_empty()
+            && self.menus.is_empty()
+            && self.properties.is_empty()
             && !self.quit
     }
 }
@@ -395,6 +414,11 @@ pub struct Core {
     pub(crate) ops: ops::Ops,
     /// The clock the operations' times are read on.
     clock: ops::Clock,
+    /// The folder sizes kept from one launch to the next (lot 3).
+    pub(crate) kept: crate::sizes_cache::KeptSizes,
+    /// The right-click menu open, and the last menu number given out.
+    pub(crate) menu: Option<clip::OpenMenu>,
+    next_menu: u64,
     /// The last tab id and the last generation given out.
     next_tab: u64,
     next_generation: u64,
@@ -427,6 +451,9 @@ impl Core {
             favorites: settings.favorites.clone(),
             ops: ops::Ops::default(),
             clock: ops::Clock(Arc::new(std::time::Instant::now)),
+            kept: crate::sizes_cache::KeptSizes::default(),
+            menu: None,
+            next_menu: 0,
             next_tab: 0,
             next_generation: 0,
         };

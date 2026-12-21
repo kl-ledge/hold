@@ -40,10 +40,33 @@ impl Core {
         self.focus(p, t, &mut fx);
         self.begin();
         let dir = self.tab(p, t).path().to_path_buf();
+        self.edit_favorite(&dir, edit);
+        fx
+    }
+
+    /// Adds folder `dir` to the favourites, or takes it out (the right-click menu of a
+    /// folder: « Ajouter aux favoris », « Retirer des favoris »).
+    pub(super) fn favorite_dir(&mut self, dir: &Path, add: bool) {
+        if add {
+            self.edit_favorite(dir, |written, dir, resolve| {
+                favorites::add(written, dir, resolve);
+            });
+        } else {
+            self.edit_favorite(dir, favorites::remove);
+        }
+    }
+
+    /// Whether folder `dir` is among the favourites.
+    pub(super) fn is_favorite(&self, dir: &Path) -> bool {
         let vars = self.env.vars.clone();
         let resolve = move |text: &str| path::clean(&vars.expand(text.trim()));
-        edit(&mut self.favorites, &dir, &resolve);
-        fx
+        favorites::contains(&favorites::read(&self.favorites).0, dir, &resolve)
+    }
+
+    fn edit_favorite(&mut self, dir: &Path, edit: Edit) {
+        let vars = self.env.vars.clone();
+        let resolve = move |text: &str| path::clean(&vars.expand(text.trim()));
+        edit(&mut self.favorites, dir, &resolve);
     }
 
     /// How Hold reads a favourite's path: variables expanded, then cleaned as the path line

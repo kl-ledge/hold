@@ -24,6 +24,7 @@ pub mod ops;
 pub mod path;
 pub mod rows;
 pub mod settings;
+pub mod sizes_cache;
 pub mod snapshot;
 pub mod sort;
 pub mod state;

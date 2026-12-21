@@ -93,7 +93,11 @@ impl Core {
         }
         match changes {
             Changes::Rescan => self.rescan(p, t, &mut fx),
-            Changes::Names { changed, renamed } => self.take_changes(p, t, &changed, &renamed),
+            Changes::Names { changed, renamed } => {
+                self.take_changes(p, t, &changed, &renamed);
+                // a folder that comes in with a kept size shows it (lot 3)
+                self.adopt_kept(p, t, &mut fx);
+            }
         }
         fx
     }
@@ -176,7 +180,8 @@ impl Core {
         for i in carried {
             tab.marks.set(i, true);
         }
-        // the sizes of the folders gone, or whose date changed, go
+        // the sizes of the folders gone, or whose date changed, go, the kept ones too
+        let mut forgotten = Vec::new();
         for (i, e) in old.iter().enumerate() {
             if !e.is_dir() {
                 continue;
@@ -184,6 +189,7 @@ impl Core {
             let now = applied.moved[i].map(|j| &new[j as usize]);
             if now.is_none_or(|n| !n.is_dir() || n.modified_ms != e.modified_ms) {
                 tab.sizes.forget(&e.name);
+                forgotten.push(crate::path::join(tab.path(), &e.name));
             }
         }
         // the cursor's entry renamed by its case only: still on it
@@ -196,6 +202,10 @@ impl Core {
         tab.list = super::tab::Listing::new(applied.entries, applied.order, true);
         let up = tab.up();
         tab.cursor.resolve(&tab.list, up);
+        for gone in &forgotten {
+            self.forget_kept(gone);
+        }
+        let tab = self.tab_mut(p, t);
         // an operation's result came: the cursor goes to it
         if let Some(name) = tab.expect.clone() {
             self.expect(p, t, name);
