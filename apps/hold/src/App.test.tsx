@@ -16,7 +16,14 @@ const split = (): unknown => {
 const invoke = vi.fn(async (command: string, args?: unknown) => (args === null ? undefined : answers[command]));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({}) }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (command: string, args: unknown) => invoke(command, args) }));
-vi.mock("@tauri-apps/api/event", () => ({ listen: () => Promise.resolve(() => {}) }));
+/** The listeners of Rust's events, to publish a snapshot by hand. */
+const listeners: Record<string, (event: { payload: unknown }) => void> = {};
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: (name: string, handler: (event: { payload: unknown }) => void) => {
+    listeners[name] = handler;
+    return Promise.resolve(() => {});
+  },
+}));
 const { App } = await import("./App");
 
 afterEach(cleanup);
@@ -270,6 +277,112 @@ test("Ctrl D opens the favourites on the active pane and closes them; the star o
     act(() => {
       stars[0]!.click();
     });
+    expect(queryByRole("menu")).toBeNull();
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
+/** A keydown on the window, as the list gets it. */
+const down = (init: KeyboardEventInit) =>
+  act(() => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { cancelable: true, ...init }));
+  });
+const jumpText = () => document.querySelector(".hold-jump-text")?.textContent ?? null;
+
+test("Ctrl Alt E opens the quick jump on the active pane: letters ask Rust, ↓ ↑ the next and previous, Retour arrière erases, Échap closes", async () => {
+  const { getByRole, queryByRole } = render(<App />);
+  await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+  const field = getByRole("textbox", { name: "Ligne de commande" }) as HTMLInputElement;
+  invoke.mockClear();
+  down({ key: "e", code: "KeyE", ctrlKey: true, altKey: true });
+  const pane = getByRole("region", { name: "Volet gauche" });
+  expect(pane.querySelector('[role="status"][aria-label="Saut rapide"]')).not.toBeNull();
+  expect(jumpText()).toBe("e");
+  expect(invoke).toHaveBeenLastCalledWith("quick_jump", { tab: 2, text: "e", from: "first" });
+  down({ key: "c", code: "KeyC" });
+  expect(jumpText()).toBe("ec");
+  expect(invoke).toHaveBeenLastCalledWith("quick_jump", { tab: 2, text: "ec", from: "first" });
+  down({ key: "ArrowDown", code: "ArrowDown" });
+  expect(invoke).toHaveBeenLastCalledWith("quick_jump", { tab: 2, text: "ec", from: "next" });
+  down({ key: "ArrowUp", code: "ArrowUp" });
+  expect(invoke).toHaveBeenLastCalledWith("quick_jump", { tab: 2, text: "ec", from: "previous" });
+  down({ key: "Backspace", code: "Backspace" });
+  expect(jumpText()).toBe("e");
+  expect(invoke).toHaveBeenLastCalledWith("quick_jump", { tab: 2, text: "e", from: "first" });
+  expect(field.value).toBe("");
+  expect(invoke).not.toHaveBeenCalledWith("act", expect.anything());
+  down({ key: "Escape", code: "Escape" });
+  expect(queryByRole("status", { name: "Saut rapide" })).toBeNull();
+  expect(invoke).not.toHaveBeenCalledWith("act", expect.anything());
+});
+
+test("with letters: quickJump a letter opens it; Entrée closes it and opens, another key closes it and acts", async () => {
+  answers.get_snapshot = { ...fixture, letters: "quickJump" };
+  try {
+    const { getByRole, queryByRole } = render(<App />);
+    await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+    invoke.mockClear();
+    down({ key: "r", code: "KeyR" });
+    expect(jumpText()).toBe("r");
+    expect(invoke).toHaveBeenLastCalledWith("quick_jump", { tab: 2, text: "r", from: "first" });
+    down({ key: "Enter", code: "Enter" });
+    expect(queryByRole("status", { name: "Saut rapide" })).toBeNull();
+    expect(invoke).toHaveBeenLastCalledWith("act", { action: "open", pageRows: expect.any(Number), columns: 1 });
+    down({ key: "s", code: "KeyS" });
+    expect(jumpText()).toBe("s");
+    down({ key: "End", code: "End" });
+    expect(queryByRole("status", { name: "Saut rapide" })).toBeNull();
+    expect(invoke).toHaveBeenLastCalledWith("act", { action: "last", pageRows: expect.any(Number), columns: 1 });
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
+test("a folder change or a click closes the quick jump", async () => {
+  const { getByRole, queryByRole } = render(<App />);
+  await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+  down({ key: "s", code: "KeyS", ctrlKey: true, altKey: true });
+  expect(jumpText()).toBe("s");
+  // the same folder, its cursor moved: still open
+  const moved = structuredClone(fixture);
+  moved.panes[0]!.tab.cursor = 2;
+  act(() => listeners["hold://snapshot"]!({ payload: moved }));
+  expect(jumpText()).toBe("s");
+  const elsewhere = structuredClone(fixture);
+  elsewhere.panes[0]!.tab.path = "D:\\Projets";
+  act(() => listeners["hold://snapshot"]!({ payload: elsewhere }));
+  expect(queryByRole("status", { name: "Saut rapide" })).toBeNull();
+  down({ key: "s", code: "KeyS", ctrlKey: true, altKey: true });
+  expect(jumpText()).toBe("s");
+  fireEvent.mouseDown(document.body);
+  expect(queryByRole("status", { name: "Saut rapide" })).toBeNull();
+});
+
+test("Alt ↓ opens « HISTORIQUE » under the path line of the active pane; a folder chosen goes there; Alt ↓ closes", async () => {
+  const back = structuredClone(fixture);
+  back.panes[0]!.tab.history.push({ name: "Projets", path: "D:\\Projets", step: -1 });
+  answers.get_snapshot = back;
+  try {
+    const { getByRole, queryByRole } = render(<App />);
+    await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+    invoke.mockClear();
+    down({ key: "ArrowDown", code: "ArrowDown", altKey: true });
+    const menu = getByRole("menu", { name: "Historique, Volet gauche" });
+    expect(document.activeElement?.textContent).toContain("berth");
+    expect(invoke).not.toHaveBeenCalledWith("act", expect.anything());
+    act(() => {
+      menu.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", altKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(queryByRole("menu")).toBeNull();
+    down({ key: "ArrowDown", code: "ArrowDown", altKey: true });
+    act(() => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", bubbles: true, cancelable: true }));
+    });
+    act(() => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
+    });
+    expect(invoke).toHaveBeenCalledWith("history_go", { tab: 2, step: -1 });
     expect(queryByRole("menu")).toBeNull();
   } finally {
     answers.get_snapshot = fixture;

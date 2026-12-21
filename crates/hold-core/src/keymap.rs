@@ -38,8 +38,8 @@
 use serde::{Deserialize, Serialize};
 
 /// What a key, a button or a menu does to the active pane. One per line of
-/// `docs/shortcuts.md` (Page précédente / suivante is two, Alt 1…9 one with its number),
-/// plus the cursor's arrows.
+/// `docs/shortcuts.md` (Page précédente / suivante is two, Alt 1…9 one with its number,
+/// Ctrl Alt lettre one with its letter), plus the cursor's arrows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Action {
@@ -156,6 +156,12 @@ pub enum Action {
     /// Ctrl D: the favourites menu of the active pane. The view opens it; the state does
     /// nothing.
     Favorites,
+    /// Alt ↓: the history popup of the active tab, under the path line. The view opens it;
+    /// the state does nothing.
+    History,
+    /// Ctrl Alt A to Ctrl Alt Z: the quick jump, its text starting with the letter. The view
+    /// opens it (the badge, the text typed) and sends `quick_jump`; the state does nothing.
+    QuickJump(char),
     /// F3: view the file (lot 4). The function key bar shows it, greyed; it does nothing yet.
     View,
     /// F4: edit the file (lot 4). Greyed in the bar; nothing yet.
@@ -305,6 +311,7 @@ pub fn default_keymap() -> Vec<KeyBinding> {
         ("NumpadDivide", RestoreMarks),
         ("Alt+Shift+Enter", FolderSizes),
         ("Ctrl+D", Favorites),
+        ("Alt+ArrowDown", History),
         ("F3", View),
         ("F4", Edit),
         ("F5", CopyToOther),
@@ -324,6 +331,7 @@ pub fn default_keymap() -> Vec<KeyBinding> {
     .map(|(k, a)| (k.to_string(), a))
     .collect();
     table.extend((1..=9).map(|n| (format!("Alt+Digit{n}"), TabGo(n))));
+    table.extend(('A'..='Z').map(|c| (format!("Ctrl+Alt+{c}"), QuickJump(c))));
     table
         .into_iter()
         .map(|(keys, action)| KeyBinding::new(keys, action))
@@ -615,7 +623,7 @@ mod tests {
     /// The lines of `docs/shortcuts.md` lots 1 and 2 do, by their label, and their action.
     /// `PageUp`, `Up`, `Left`, `Mark` and `MarkUp` stand for a line of two keys, the second
     /// one `PageDown`'s, `Down`'s, `Right`'s, `MarkNoSize`'s and `MarkDown`'s; `TabGo(1)` for
-    /// « Aller à l'onglet 1 à 9 ».
+    /// « Aller à l'onglet 1 à 9 », `QuickJump('A')` for « Saut rapide par nom ».
     const DONE: &[(&str, Action)] = &[
         ("Ouvrir le fichier ou entrer dans le dossier", Action::Open),
         ("Dossier parent", Action::Parent),
@@ -675,6 +683,8 @@ mod tests {
         ("Restaurer la sélection précédente", Action::RestoreMarks),
         ("Calculer la taille des dossiers", Action::FolderSizes),
         ("Dossiers favoris", Action::Favorites),
+        ("Historique des dossiers", Action::History),
+        ("Saut rapide par nom", Action::QuickJump('A')),
         ("Voir", Action::View),
         ("Modifier", Action::Edit),
         ("Copier vers l’autre volet", Action::CopyToOther),
@@ -789,6 +799,15 @@ mod tests {
                             .collect(),
                     )
                 }
+                (Action::QuickJump(_), _) => {
+                    assert_eq!(md_keys, &["Ctrl Alt lettre"]);
+                    (
+                        ('A'..='Z').map(Action::QuickJump).collect(),
+                        ('A'..='Z')
+                            .map(|c| BTreeSet::from([format!("Ctrl+Alt+{c}")]))
+                            .collect(),
+                    )
+                }
                 _ => (
                     vec![action],
                     vec![md_keys.iter().map(|k| from_md(k)).collect()],
@@ -877,6 +896,52 @@ mod tests {
         assert_eq!(press("€", "KeyE", true, true, false, true), None);
         // AltGr does not make Alt: AltGr 1 is not Alt 1
         assert_eq!(press("~", "Digit2", true, true, false, true), None);
+    }
+
+    #[test]
+    fn ctrl_alt_letter_opens_the_quick_jump_and_altgr_does_not() {
+        assert_eq!(
+            press("a", "KeyA", true, true, false, false),
+            Some(Action::QuickJump('A'))
+        );
+        // AZERTY: the A of the layout is where QWERTY has Q
+        assert_eq!(
+            press("a", "KeyQ", true, true, false, false),
+            Some(Action::QuickJump('A'))
+        );
+        assert_eq!(
+            press("Z", "KeyZ", true, true, true, false),
+            None,
+            "Shift is not in the combination"
+        );
+        // AltGr E types € on AZERTY: a character, not the quick jump
+        assert_eq!(press("€", "KeyE", true, true, false, true), None);
+        // AltGr on a key it types nothing special on: still not the quick jump
+        assert_ne!(
+            press("a", "KeyQ", true, true, false, true),
+            Some(Action::QuickJump('A'))
+        );
+        // Alt ↓ is the history popup; Ctrl ↓ stays the commands'
+        assert_eq!(
+            press("ArrowDown", "ArrowDown", false, true, false, false),
+            Some(Action::History)
+        );
+        assert_eq!(
+            press("ArrowDown", "ArrowDown", true, false, false, false),
+            Some(Action::CommandHistory)
+        );
+    }
+
+    #[test]
+    fn quick_jump_reads_and_writes_as_tab_go_does() {
+        let a = serde_json::to_value(Action::QuickJump('A')).unwrap();
+        assert_eq!(a, serde_json::json!({ "quickJump": "A" }));
+        let back: Action = serde_json::from_value(a).unwrap();
+        assert_eq!(back, Action::QuickJump('A'));
+        assert_eq!(
+            serde_json::to_value(Action::History).unwrap(),
+            serde_json::json!("history")
+        );
     }
 
     #[test]

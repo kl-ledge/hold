@@ -15,6 +15,10 @@
  * (the table's keys of context `line` or `both`, and Entrée) stay there, the field's editing keys
  * are the field's, and ↑ ↓ PgPréc PgSuiv, the function keys and Ctrl or Alt keys give the keyboard
  * back to the list, where they act.
+ *
+ * The quick jump (Ctrl Alt lettre, or a letter with `letters: "quickJump"`): while its badge
+ * shows, the characters typed, Retour arrière, ↓ ↑, Échap and Entrée are its own; any other key
+ * closes it and acts as it would.
  */
 
 import type { Action, KeyBinding, Letters } from "./snapshot";
@@ -156,6 +160,9 @@ function leavesLine(press: KeyPress): boolean {
   return press.ctrl || press.alt;
 }
 
+/** A key of the quick jump while its badge shows: a letter erased, the next or previous name, closed, closed and the entry opened. */
+export type JumpKey = "erase" | "next" | "previous" | "close" | "open";
+
 /** The command line, as the keyboard sees it. */
 export interface CommandLineKeys {
   /** Its field: a key pressed there is the line's. */
@@ -164,12 +171,46 @@ export interface CommandLineKeys {
   letters: Letters;
   /** Types `text` at the end of the line, which takes the keyboard. */
   type: (text: string) => void;
-  /** A letter for the quick jump (`letters: "quickJump"`). */
+  /** A letter for the quick jump (`letters: "quickJump"`, or typed while it shows): it opens with it, or adds it. */
   quickJump: (letter: string) => void;
+  /** The quick jump's badge shows: its keys come first. */
+  jumping: boolean;
+  /** A key of the quick jump while it shows. */
+  jump: (key: JumpKey) => void;
   /** Entrée: runs the line. */
   submit: () => void;
   /** Gives the keyboard back to the list. */
   leave: () => void;
+}
+
+/** The quick jump's own keys, without a modifier. */
+const JUMP_KEYS: Readonly<Record<string, JumpKey>> = {
+  Backspace: "erase",
+  ArrowDown: "next",
+  ArrowUp: "previous",
+  Escape: "close",
+  Enter: "open",
+};
+
+/**
+ * Whether `press` is a key of the quick jump while it shows, which it then takes: a character
+ * typed (Ctrl Alt and a letter too), Retour arrière, ↓ ↑, Échap, Entrée.
+ * @param press - The key pressed.
+ * @param action - What the key table makes of it.
+ * @param line - The command line, the quick jump's side of it.
+ * @returns `true` when the quick jump took the key.
+ */
+function jumpKey(press: KeyPress, action: Action | null, line: CommandLineKeys): boolean {
+  const own = JUMP_KEYS[press.key];
+  if (own && !press.ctrl && !press.alt && !press.shift) {
+    line.jump(own);
+    return true;
+  }
+  if (typesCharacter(press) || (action !== null && typeof action === "object" && "quickJump" in action)) {
+    line.quickJump(press.key);
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -186,7 +227,8 @@ function isField(target: EventTarget | null): boolean {
  * list's keys give the keyboard back to the list and act there; in another text field, the
  * field's editing keys work and the WebView's are swallowed; in a menu or a dialog, it handles
  * its keys; anywhere else every key is swallowed but Tab (the focus moves), a key of the table
- * runs its action, and a character goes to the command line (or the quick jump).
+ * runs its action, and a character goes to the command line (or the quick jump). While the quick
+ * jump shows, its keys go to it first.
  * @param event - The `keydown`.
  * @param keymap - The key table of the snapshot.
  * @param run - Runs an action.
@@ -219,6 +261,14 @@ export function handleKey(event: KeyboardEvent, keymap: readonly KeyBinding[], r
   }
   if (event.target instanceof Element && event.target.closest('[role="menu"], [role="dialog"]')) return;
   const action = matchKey(keymap, press);
+  if (line?.jumping) {
+    if (MODIFIER_KEYS.has(press.key)) return;
+    if (jumpKey(press, action, line)) {
+      event.preventDefault();
+      return;
+    }
+    line.jump("close");
+  }
   if (action === null && press.key === "Tab" && !press.ctrl && !press.alt) return;
   event.preventDefault();
   if (action !== null) run(action);

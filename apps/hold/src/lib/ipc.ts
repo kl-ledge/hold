@@ -7,7 +7,7 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
-import type { Action, Refusal, RowsPage, Snapshot, SortKey, TabId } from "./snapshot";
+import type { Action, JumpFrom, Refusal, RowsPage, Snapshot, SortKey, TabId } from "./snapshot";
 import { isRowsPage } from "./snapshotGuards";
 
 const REFUSALS: readonly unknown[] = ["stale", "unknownTab"] satisfies Refusal[];
@@ -73,6 +73,10 @@ export const intents = {
   favoriteAdd: (tab: TabId) => invoke<void>("favorite_add", { tab }),
   /** « Retirer des favoris »: tab `tab`'s folder. */
   favoriteRemove: (tab: TabId) => invoke<void>("favorite_remove", { tab }),
+  /** A place of tab `tab`'s history popup, `step` places back (negative) or forward: the tab goes there as Alt ← or Alt → would. */
+  historyGo: (tab: TabId, step: number) => invoke<void>("history_go", { tab, step }),
+  /** The quick jump's `text` in tab `tab`: the cursor goes to the first name that starts with it, or the next or previous one. */
+  quickJump: (tab: TabId, text: string, from: JumpFrom) => invoke<void>("quick_jump", { tab, text, from }),
   /** A click on « Mise à jour prête »: Hold saves its settings, starts the installer and exits. */
   installUpdate: () => invoke<void>("install_update"),
   /** Looks for an update now (« Rechercher », for a page Hold does not have yet); the snapshot shows what it finds. */

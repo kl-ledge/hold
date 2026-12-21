@@ -12,6 +12,7 @@
 mod command;
 mod favorites;
 mod intents;
+mod jumps;
 mod pane;
 mod tab;
 
@@ -19,6 +20,8 @@ mod tab;
 mod command_tests;
 #[cfg(test)]
 mod favorite_tests;
+#[cfg(test)]
+mod jump_tests;
 #[cfg(test)]
 mod list_tests;
 #[cfg(test)]

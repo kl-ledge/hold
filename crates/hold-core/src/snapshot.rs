@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::drive::DriveKind;
 use crate::favorites::{self, Favorite};
 use crate::format::{free_fr, free_of_fr};
+use crate::history;
 use crate::keymap::{self, Action, KeyBinding};
 use crate::listing::TabId;
 use crate::messages::{self, Alert};
@@ -197,6 +198,22 @@ pub struct TabView {
     pub favorite: bool,
     /// The alert line above the list, until the next action.
     pub alert: Option<Alert>,
+    /// The history popup (Alt ↓): the tab's last 20 distinct folders, the most recent at
+    /// the top, the open one at step 0.
+    pub history: Vec<HistoryPlace>,
+}
+
+/// A folder of the history popup.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryPlace {
+    /// Its name: `berth`, or the drive (`D:`) for a root.
+    pub name: String,
+    /// Its path: `D:\Projets\berth`.
+    pub path: String,
+    /// What to send to `history_go`: places back (negative) or forward (positive); 0 for
+    /// the folder open, which has the check.
+    pub step: i32,
 }
 
 /// A drive of the sidebar.
@@ -403,6 +420,16 @@ impl Core {
             },
             alert: tab.alert.clone(),
             favorite: favorites::contains(tree, dir, &|p| self.favorite_path(p)),
+            history: tab
+                .history
+                .places(history::PLACES)
+                .into_iter()
+                .map(|h| HistoryPlace {
+                    name: path::title(&h.path),
+                    path: h.path.to_string_lossy().into_owned(),
+                    step: h.step,
+                })
+                .collect(),
         }
     }
 }

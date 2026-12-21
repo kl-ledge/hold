@@ -9,8 +9,10 @@ import { ColumnHeaders } from "./ColumnHeaders";
 import { DrivesMenu } from "./DrivesMenu";
 import { FavoritesMenu } from "./FavoritesMenu";
 import { FileList } from "./FileList";
+import { HistoryMenu } from "./HistoryMenu";
 import { IconGrid } from "./IconGrid";
 import { PathLine } from "./PathLine";
+import { QuickJump } from "./QuickJump";
 import { Summary } from "./Summary";
 import { TabBar } from "./TabBar";
 
@@ -32,12 +34,15 @@ function useRowCache(tab: TabView): RowCache {
  * the summary. In two panes the active one has the coral edge and the other one's cursor is a
  * plain `--at-card` line; a single pane has the neutral edge. A click anywhere in the other
  * pane makes it the active one. The drives popup hangs under the path line's drive chip, the
- * favourites menu under its star.
+ * favourites menu under its star, the history popup under the path line; the quick jump's badge
+ * sits at the bottom left, above the summary.
  * @param props - `pane`, `index` (its place, for the favourites' checks), `name` (« Volet
  * gauche », « Volet droit »), `active`, `split` (two panes shown), `drives`, `drivesOpen` (the
  * drives popup is open on this pane), `onDrives` (opens or closes it), `favorites` (the tree),
  * `favoritesOpen` (the favourites menu is open on this pane), `onFavorites` (opens or closes
- * it), `closesFavorites` (the key that closes the menu), `act` (runs an action on the active
+ * it), `closesFavorites` (the key that closes the menu), `foldersOpen` (the history popup is open
+ * on this pane), `onFolders` (opens or closes it), `closesFolders` (the key that closes it),
+ * `jump` (the quick jump's text, while it shows on this pane), `act` (runs an action on the active
  * pane), `onLayout` (how many rows a
  * page of the list holds, and tiles a line of the grid), `steer` (the keys and clicks sent).
  * @returns The pane.
@@ -55,6 +60,10 @@ export function Pane({
   favoritesOpen = false,
   onFavorites = () => {},
   closesFavorites,
+  foldersOpen = false,
+  onFolders = () => {},
+  closesFolders,
+  jump = null,
   act,
   onLayout,
   steer,
@@ -71,6 +80,10 @@ export function Pane({
   favoritesOpen?: boolean;
   onFavorites?: (open: boolean) => void;
   closesFavorites?: (event: KeyboardEvent) => boolean;
+  foldersOpen?: boolean;
+  onFolders?: (open: boolean) => void;
+  closesFolders?: (event: KeyboardEvent) => boolean;
+  jump?: string | null;
   act: (action: Action) => void;
   onLayout: (pageRows: number, columns: number) => void;
   steer: Steer;
@@ -92,6 +105,7 @@ export function Pane({
   }, [favoritesOpen]);
   const close = useCallback(() => onDrives(false), [onDrives]);
   const closeFavorites = useCallback(() => onFavorites(false), [onFavorites]);
+  const closeFolders = useCallback(() => onFolders(false), [onFolders]);
   return (
     <section
       ref={section}
@@ -125,6 +139,7 @@ export function Pane({
           onClose={closeFavorites}
         />
       )}
+      {foldersOpen && <HistoryMenu tab={tab} name={name} closes={closesFolders} onClose={closeFolders} />}
       {tab.alert && <AlertLine alert={tab.alert} />}
       {tab.view === "details" ? (
         <>
@@ -134,6 +149,7 @@ export function Pane({
       ) : (
         <IconGrid tab={tab} cache={cache} onLayout={onLayout} steer={steer} />
       )}
+      {jump !== null && <QuickJump text={jump} />}
       <Summary tab={tab} />
     </section>
   );
