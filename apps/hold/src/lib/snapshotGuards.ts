@@ -308,7 +308,8 @@ function isDialog(value: unknown): value is DialogView {
     typeof value.cancel === "string" &&
     typeof value.danger === "boolean" &&
     isNullableString(value.note) &&
-    isStrings(value.names)
+    isStrings(value.names) &&
+    typeof value.shown === "number"
   );
 }
 

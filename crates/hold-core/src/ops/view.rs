@@ -196,6 +196,9 @@ pub struct DialogView {
     pub note: Option<String>,
     /// The names the note is about.
     pub names: Vec<String>,
+    /// What the window says, as a number: sent back with its main button, which counts only
+    /// for the window the view showed.
+    pub shown: u64,
 }
 
 /// The entry being renamed in the list (Shift F6): its Name cell is a field.
