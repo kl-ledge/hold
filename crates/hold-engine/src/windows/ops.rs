@@ -13,7 +13,7 @@ use hold_core::ops::dest::{self, Found};
 use hold_core::ops::queue::Lanes;
 use hold_core::ops::request::same_volume;
 use hold_core::ops::{
-    Done, Failure, Mode, OnConflict, Outcome, Progress, Resolve, Source, Step, Work,
+    Done, Failure, Mode, OnConflict, Outcome, Progress, Resolve, Source, Stamp, Step, Work,
 };
 use hold_core::path;
 use hold_core::state::{Conflict, Facts, RoomChoice};
@@ -69,6 +69,7 @@ impl OpSource for WinOps {
             Work::NewFile { path } => run.new_file(path),
             Work::Steps(steps) => run.steps(steps),
         }
+        run.stamp();
         run.out.cancelled |= ctl.cancelled();
         run.out
     }
@@ -116,6 +117,22 @@ fn exists(p: &Path) -> bool {
 
 fn name_of(p: &Path) -> String {
     path::file_name(p).unwrap_or_default().to_string()
+}
+
+/// What is at `p` now, for an undo to know it later ([`Stamp`]).
+fn stamp_of(p: &Path) -> Option<Stamp> {
+    let m = std::fs::symlink_metadata(p).ok()?;
+    Some(Stamp {
+        dir: m.is_dir(),
+        size: if m.is_dir() { 0 } else { m.len() },
+        modified_ms: ms(m.modified().ok()),
+        id: fastcopy::file_number(p),
+    })
+}
+
+/// Whether `p` is still the item an operation left there (no stamp: nothing to compare).
+fn unchanged(p: &Path, seen: Option<&Stamp>) -> bool {
+    seen.is_none_or(|s| stamp_of(p).is_some_and(|now| s.same_item(&now)))
 }
 
 /// Milliseconds since 1970, for a conflict's dates.
@@ -215,6 +232,28 @@ struct Run<'a> {
 }
 
 impl Run<'_> {
+    /// What the operation left at each of its results, for its undo.
+    fn stamp(&mut self) {
+        let left: Vec<PathBuf> = self
+            .out
+            .done
+            .iter()
+            .filter_map(|d| match d {
+                Done::Copied { to, .. }
+                | Done::Moved { to, .. }
+                | Done::Renamed { to, .. }
+                | Done::Restored { to, .. } => Some(to.clone()),
+                Done::Created { path } => Some(path.clone()),
+                Done::Binned { .. } => None,
+            })
+            .collect();
+        for p in left {
+            if let Some(s) = stamp_of(&p) {
+                self.out.seen.push((p, s));
+            }
+        }
+    }
+
     fn fail(&mut self, name: impl Into<String>, message: impl Into<String>) {
         self.out.failed.push(Failure {
             name: name.into(),
@@ -613,7 +652,7 @@ impl Run<'_> {
                 ..Progress::default()
             });
             match step {
-                Step::Recycle(p) => self.undo_recycle(p),
+                Step::Recycle(p, seen) => self.undo_recycle(p, seen.as_ref()),
                 Step::Restore { bin, to } => {
                     let back = recycle::restore_moved(&[(to.clone(), bin.clone())], &|| {
                         self.ctl.cancelled()
@@ -627,10 +666,13 @@ impl Run<'_> {
                         self.out.changed += 1;
                     }
                 }
-                Step::Move { from, to } => self.undo_move(from, to),
-                Step::Rename { from, to } => {
+                Step::Move { from, to, seen } => self.undo_move(from, to, seen.as_ref()),
+                Step::Rename { from, to, seen } => {
                     let case_only = path::same(from, to);
-                    if !exists(from) || (exists(to) && !case_only) {
+                    if !exists(from)
+                        || (exists(to) && !case_only)
+                        || !unchanged(from, seen.as_ref())
+                    {
                         self.out.changed += 1;
                     } else {
                         self.rename(from, to);
@@ -640,8 +682,8 @@ impl Run<'_> {
         }
     }
 
-    fn undo_recycle(&mut self, p: &Path) {
-        if !exists(p) {
+    fn undo_recycle(&mut self, p: &Path, seen: Option<&Stamp>) {
+        if !exists(p) || !unchanged(p, seen) {
             self.out.changed += 1;
             return;
         }
@@ -657,8 +699,8 @@ impl Run<'_> {
         self.recycle(&[source]);
     }
 
-    fn undo_move(&mut self, from: &Path, to: &Path) {
-        if !exists(from) || exists(to) {
+    fn undo_move(&mut self, from: &Path, to: &Path, seen: Option<&Stamp>) {
+        if !exists(from) || exists(to) || !unchanged(from, seen) {
             self.out.changed += 1;
             return;
         }
@@ -1086,6 +1128,35 @@ mod tests {
                     .any(|f| f.message.contains(&stage.display().to_string())),
                 "{out:?}"
             );
+        }
+
+        /// Ctrl Z leaves an item that is no longer the one the operation left (another file
+        /// took its name): it is counted as changed, not sent to the bin nor moved back.
+        #[test]
+        fn an_undo_leaves_an_item_changed_since() {
+            let b = Scratch::new("changed");
+            let (src, dst) = (b.0.join("source"), b.0.join("cible"));
+            std::fs::create_dir_all(&src).unwrap();
+            std::fs::create_dir_all(&dst).unwrap();
+            for mode in [Mode::Copy, Mode::Move] {
+                std::fs::write(src.join("a.txt"), b"neuf").unwrap();
+                let out = transfer(mode, &src.join("a.txt"), &dst, Resolve::Skip);
+                assert_eq!(out.done.len(), 1, "{mode:?}: {out:?}");
+                // another file under its name since
+                std::fs::remove_file(dst.join("a.txt")).unwrap();
+                std::fs::write(dst.join("a.txt"), "plus récent").unwrap();
+                let undo = Work::Steps(hold_core::ops::undo::inverse(&out.done, &out.seen));
+                let back = WinOps.run(&undo, &OpCtl::answering(|_| Vec::new()));
+                out_of_bin(&back);
+                assert_eq!(back.changed, 1, "{mode:?}: {back:?}");
+                assert_eq!(
+                    std::fs::read(dst.join("a.txt")).unwrap(),
+                    "plus récent".as_bytes(),
+                    "{mode:?}"
+                );
+                std::fs::remove_file(dst.join("a.txt")).unwrap();
+                let _ = std::fs::remove_file(src.join("a.txt"));
+            }
         }
     }
 }
