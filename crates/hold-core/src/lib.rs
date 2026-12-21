@@ -5,6 +5,7 @@
 
 #![warn(missing_docs)]
 
+pub mod drive;
 pub mod entry;
 pub mod format;
 pub mod history;

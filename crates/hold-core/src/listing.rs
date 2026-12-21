@@ -24,3 +24,8 @@ pub enum ListError {
     /// The listing was abandoned (another folder was asked for).
     Cancelled,
 }
+
+/// A tab, as the listing service and the state name it. Stays the same while the tab lives,
+/// whatever its place in the tab bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TabId(pub u64);
