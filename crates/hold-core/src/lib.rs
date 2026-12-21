@@ -1,5 +1,6 @@
 //! Hold's model and state: entries, sorting, history, French formats and paths; the state
-//! with its intents, the snapshot and rows the views render, the keys, the settings.
+//! with its intents, the snapshot and rows the views render, the keys, the settings, and
+//! where Hold's own update stands.
 //!
 //! This crate depends on neither Windows nor Tauri, so everything in it is
 //! testable on any platform.
@@ -20,3 +21,4 @@ pub mod settings;
 pub mod snapshot;
 pub mod sort;
 pub mod state;
+pub mod update;
