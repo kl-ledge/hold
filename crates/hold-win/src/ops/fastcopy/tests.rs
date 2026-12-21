@@ -953,3 +953,46 @@ fn bench_10k_small_files() {
         threads_for(std::slice::from_ref(&src), &dst)
     );
 }
+
+/// "Replace" keeps the old file in the real Recycle Bin (spec, decision 11): the copy writes
+/// the new one, the old one is in the bin with its place noted, and the restore of the undo
+/// puts it back once the copy is gone. Only the test's own item touches the bin.
+#[test]
+fn replaced_file_goes_to_bin() {
+    use super::super::fastrecycle::testing::{hold_bin, not_run_without_fast_bin, take_out_of_bin};
+    let _bin = hold_bin();
+    let b = Scratch::new("tobin");
+    if not_run_without_fast_bin("fastcopy::tests::replaced_file_goes_to_bin", &b.0) {
+        return;
+    }
+    let (src, dst) = (b.0.join("source"), b.0.join("cible"));
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::create_dir_all(&dst).unwrap();
+    std::fs::write(src.join("a.txt"), b"neuf").unwrap();
+    std::fs::write(dst.join("a.txt"), b"ancien").unwrap();
+    let t = Arc::new(answering(Resolve::Replace).keeping_replaced_in_bin());
+    let ok = transfer(Transfer::Copy, &[src.join("a.txt")], &dst, t.clone());
+    let binned = lock(&t.binned).clone();
+    let check = || {
+        assert!(ok.as_ref().is_ok_and(|ok| *ok), "{ok:?}");
+        assert_eq!(std::fs::read(dst.join("a.txt")).unwrap(), b"neuf");
+        assert_eq!(binned.len(), 1, "{binned:?}");
+        assert_eq!(binned[0].0, dst.join("a.txt"));
+        assert_eq!(
+            std::fs::read(&binned[0].1).unwrap(),
+            b"ancien",
+            "in the bin"
+        );
+        assert_eq!(parts_left(&dst), 0);
+        // the undo: the copy goes, the old one comes back
+        std::fs::remove_file(dst.join("a.txt")).unwrap();
+        let back = super::super::recycle::restore_moved(&binned, &|| false);
+        assert_eq!(back.done, 1);
+        assert_eq!(std::fs::read(dst.join("a.txt")).unwrap(), b"ancien");
+    };
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(check));
+    take_out_of_bin(&binned);
+    if let Err(e) = r {
+        std::panic::resume_unwind(e);
+    }
+}

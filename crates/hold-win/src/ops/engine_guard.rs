@@ -147,6 +147,10 @@ impl std::fmt::Display for PartlyDone {
                     "{items} could not be {verb} because that needs the Windows shell (Explorer), and no shell is running. Everything else was done."
                 )
             }
+            Op::RecycleDelete => write!(
+                f,
+                "{items} could not be moved to the Recycle Bin because that needs the Windows shell (Explorer), and no shell is running. Everything else was."
+            ),
             _ => write!(
                 f,
                 "{items} could not be deleted (locked, read-only or access denied); the rest was deleted. No shell is running to show details."

@@ -1,19 +1,21 @@
 // Copyright (c) 2026 Özer Güzel (gelenmedya). MIT License: see vendor/rustyfiles/LICENSE.
 // From rustyfiles crates/rf-win/src/fileops.rs at 00303a5, adapted for Hold.
 
-//! What every operation shares, and the shell's copy engine (`IFileOperation`) for what
-//! Hold's own engine (`fastcopy`) leaves to it: [`Tracker`] (progress, pause, cancel, the
-//! question of the conflicts and of the room, the results source → destination), the
-//! refusal of a folder into itself, and the shell's copy and move with Explorer's
-//! behaviour (its elevation window for a folder only administrators may write to).
+//! What every operation shares, and the shell's engine (`IFileOperation`) for what Hold's
+//! own ways (`fastcopy`, `fastrecycle`, `fastdelete`, plain file calls) leave to it:
+//! [`Tracker`] (progress, pause, cancel, the question of the conflicts and of the room, the
+//! results source → destination), the refusal of a folder into itself, the shell's copy and
+//! move, the delete to the Recycle Bin or for good ([`delete_tracked`]), the rename
+//! ([`rename`]) and the new items ([`new_folder`], [`new_text_file`]), all with Explorer's
+//! behaviour where Hold's own way is refused (its elevation window for a folder only
+//! administrators may write to).
 //!
 //! The engine is the shell's: with no shell window running it never finishes. So every call
-//! first asks `engine_guard::plan`, and a copy or a move that only the shell can do is a true
+//! first asks `engine_guard::plan`, and an operation that only the shell can do is a true
 //! refusal ([`NoShellEngine`]). See `engine_guard.rs`.
 //!
-//! Reduced for Hold (lot 3, task 1): the copy and the move. The Recycle Bin, the delete, the
-//! rename and the new items come with task 2; the "in use" window and the speed limit are
-//! left out.
+//! Left out of rustyfiles for Hold: the "in use" window (the shell's own stays), the speed
+//! limit, the items named like devices, the shell folders with no file system path.
 //!
 //! Blocking: call from a worker thread.
 
@@ -21,20 +23,21 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use windows::Win32::Foundation::E_ABORT;
+use windows::Win32::Foundation::{E_ABORT, ERROR_CANCELLED};
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
 use windows::Win32::UI::Shell::{
-    FILEOPERATION_FLAGS, FOF_ALLOWUNDO, FOF_NOCONFIRMMKDIR, FOF_RENAMEONCOLLISION, FOF_SILENT,
-    FOFX_ADDUNDORECORD, FileOperation, IFileOperation, IFileOperationProgressSink,
-    IFileOperationProgressSink_Impl, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
-    SIGDN_NORMALDISPLAY,
+    FILEOPERATION_FLAGS, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOCONFIRMMKDIR,
+    FOF_RENAMEONCOLLISION, FOF_SILENT, FOFX_ADDUNDORECORD, FOFX_RECYCLEONDELETE, FileOperation,
+    IFileOperation, IFileOperationProgressSink, IFileOperationProgressSink_Impl, IShellItem,
+    SHCreateItemFromParsingName, SIGDN_FILESYSPATH, SIGDN_NORMALDISPLAY,
 };
 use windows::core::PCWSTR;
 use windows_core::{HRESULT, Ref, implement};
 
-use super::engine_guard::{self as guard, Life, NoShellEngine, Op, Plan};
+use super::engine_guard::{self as guard, Life, NoShellEngine, Op, PartlyDone, Plan};
 use super::fastcopy::{Conflict, Resolve};
 use crate::shell::Apartment;
+use crate::trace::trace;
 use crate::wide::wide;
 
 /// Copy or move.
@@ -85,6 +88,15 @@ static DIALOG_OWNER: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicI
 /// Remembers Hold's window, for the shell engine's windows ([`DIALOG_OWNER`]).
 pub fn set_dialog_owner(hwnd: isize) {
     DIALOG_OWNER.store(hwnd, Ordering::Relaxed);
+}
+
+/// A tracker nobody listens to and nobody cancels (the untracked operations still attach
+/// the progress sink: it is how the supervisor learns that the engine started).
+fn quiet_tracker() -> Arc<Tracker> {
+    Arc::new(Tracker::new(
+        Box::new(|_, _, _| {}),
+        Arc::new(AtomicBool::new(false)),
+    ))
 }
 
 /// Runs an engine job under supervision (a thread of its own in a COM apartment, a limit for
@@ -216,6 +228,13 @@ pub struct Tracker {
     /// can be kept (to the Recycle Bin: spec, decision 11). Without it, the replace removes
     /// it, as rustyfiles does.
     pub on_replaced: Option<Box<OnReplaced>>,
+    /// (old path, its place in the Recycle Bin) of every replaced file
+    /// [`Tracker::keeping_replaced_in_bin`] kept, for the undo of the copy.
+    pub binned: Arc<Mutex<Vec<(PathBuf, PathBuf)>>>,
+    /// Set for a pass to the Recycle Bin that must stop at an item the bin will not take
+    /// (`recycle_sparing`), and the items it stopped at.
+    spare_unrecyclable: AtomicBool,
+    unrecyclable: Mutex<Vec<PathBuf>>,
 }
 
 /// The answer to [`Tracker::no_room`].
@@ -251,7 +270,29 @@ impl Tracker {
             failures: Mutex::default(),
             no_room: None,
             on_replaced: None,
+            binned: Arc::default(),
+            spare_unrecyclable: AtomicBool::new(false),
+            unrecyclable: Mutex::default(),
         }
+    }
+
+    /// The tracker, with every file a "Replace" writes over sent to the Recycle Bin when the
+    /// bin takes it (spec, decision 11), and its place there noted in [`Tracker::binned`].
+    /// What the bin does not take is removed by the replace, as before.
+    #[must_use]
+    pub fn keeping_replaced_in_bin(mut self) -> Self {
+        let binned = self.binned.clone();
+        self.on_replaced = Some(Box::new(move |old| {
+            let at = recycle_replaced(old);
+            if std::fs::symlink_metadata(old).is_ok() {
+                return Kept::No;
+            }
+            if let Some(at) = at {
+                lock(&binned).push((old.to_path_buf(), at));
+            }
+            Kept::Elsewhere
+        }));
+        self
     }
 
     /// Whether the operation was cancelled.
@@ -408,7 +449,21 @@ impl IFileOperationProgressSink_Impl for Sink_Impl {
         self.record(hr, i, c);
         self.check()
     }
-    fn PreDeleteItem(&self, _f: u32, item: Ref<IShellItem>) -> windows_core::Result<()> {
+    fn PreDeleteItem(&self, f: u32, item: Ref<IShellItem>) -> windows_core::Result<()> {
+        // An item the bin will not take is not deleted for good here: it is noted and the
+        // pass ends (`recycle_sparing`). Ends: the whole operation is CANCELLED, and so is
+        // every item after it. A plain failure (E_FAIL) let the engine go on and try the same
+        // item again, announced as recycled the second time, and delete it for good
+        // (measured, rustyfiles issue 3806).
+        let sparing = self.tracker.spare_unrecyclable.load(Ordering::Relaxed);
+        if sparing && (f & WILL_BE_RECYCLED == 0 || !lock(&self.tracker.unrecyclable).is_empty()) {
+            if f & WILL_BE_RECYCLED == 0
+                && let Some(p) = item.as_ref().and_then(item_path)
+            {
+                lock(&self.tracker.unrecyclable).push(p);
+            }
+            return Err(ERROR_CANCELLED.to_hresult().into());
+        }
         self.item(item);
         self.check()
     }
@@ -419,6 +474,13 @@ impl IFileOperationProgressSink_Impl for Sink_Impl {
         hr: HRESULT,
         c: Ref<IShellItem>,
     ) -> windows_core::Result<()> {
+        // (a pass ended on purpose reports its items as failed: that is not a failure)
+        if hr.is_err()
+            && self.tracker.spare_unrecyclable.load(Ordering::Relaxed)
+            && !lock(&self.tracker.unrecyclable).is_empty()
+        {
+            return self.check();
+        }
         self.record(hr, i, c);
         self.check()
     }
@@ -614,6 +676,507 @@ pub fn transfer_tracked(
     transfer_through_engine(kind, sources, dest_dir, flags, tracker)
 }
 
+// ---------------------------------------------------------------------------------------------
+// Delete: to the Recycle Bin (Hold's rename first, the engine for the rest) or for good
+// (Hold's parallel delete first, the engine for the rest).
+// ---------------------------------------------------------------------------------------------
+
+/// The flags of a delete to the Recycle Bin. The confirmation is answered here: Hold asks its
+/// own question before a delete, so the one Explorer asks when its recycle confirmation is on
+/// must not come as well (rustyfiles issue 2875).
+///
+/// That answer is "yes" to EVERY question, also to the one Windows asks when an item cannot
+/// go to the bin and would be deleted for good: such an item is therefore stopped before the
+/// engine touches it ([`recycle_sparing`], rustyfiles issue 3806).
+fn recycle_flags() -> u32 {
+    FOF_ALLOWUNDO.0 | FOFX_RECYCLEONDELETE.0 | FOFX_ADDUNDORECORD.0 | FOF_NOCONFIRMATION.0
+}
+
+/// The engine's word, in what it tells its sink before a delete, that the item goes to the
+/// Recycle Bin (`TSF_DELETE_RECYCLE_IF_POSSIBLE`). Without it the item is about to be
+/// deleted for good.
+const WILL_BE_RECYCLED: u32 = 0x80;
+
+/// What one pass of the engine over some items came to.
+enum Pass {
+    /// It ran: whether everything was done.
+    Done(bool),
+    /// It was ended before its first item, because the engine was about to delete for good.
+    Refused,
+}
+
+/// One try of the engine over some items.
+type PassFn<'a> = dyn FnMut(&[PathBuf]) -> anyhow::Result<Pass> + 'a;
+
+/// Sends to the Recycle Bin everything of `paths` that the bin takes, and collects what it
+/// does not take in `spared`, deleting nothing for good. `pass` is one try of the engine
+/// over some items.
+///
+/// WHY the halving (measured in rustyfiles): the engine decides "for good" for a whole pass,
+/// not per item. With one file on a network path among three, the FIRST item was announced
+/// as "not recycled" although it is recycled when asked for alone. So a refused pass says
+/// only that something in it does not fit. The items on a drive without a bin (`no_bin`)
+/// are known and set aside first; what is left is tried in halves, and a single item that is
+/// refused is one the bin does not take (too large). Pure but for `pass` and `there`.
+fn recycle_what_fits(
+    paths: &[PathBuf],
+    pass: &mut PassFn<'_>,
+    no_bin: &dyn Fn(&Path) -> bool,
+    there: &dyn Fn(&Path) -> bool,
+    spared: &mut Vec<PathBuf>,
+) -> anyhow::Result<bool> {
+    fn halves(
+        items: Vec<PathBuf>,
+        refused: bool,
+        pass: &mut PassFn<'_>,
+        there: &dyn Fn(&Path) -> bool,
+        spared: &mut Vec<PathBuf>,
+    ) -> anyhow::Result<bool> {
+        if items.is_empty() {
+            return Ok(true);
+        }
+        if !refused {
+            match pass(&items)? {
+                Pass::Done(ok) => return Ok(ok),
+                Pass::Refused => {}
+            }
+        }
+        // (a refused pass has touched nothing as measured; should an engine have done part of
+        // it, that part is not asked for again)
+        let mut still: Vec<PathBuf> = items.into_iter().filter(|p| there(p)).collect();
+        if still.len() <= 1 {
+            spared.extend(still);
+            return Ok(true);
+        }
+        let second = still.split_off(still.len() / 2);
+        // (a half that was cancelled or stopped ends the work: the rest is not started)
+        Ok(halves(still, false, pass, there, spared)?
+            && halves(second, false, pass, there, spared)?)
+    }
+    match pass(paths)? {
+        Pass::Done(ok) => return Ok(ok),
+        Pass::Refused => {}
+    }
+    let (without, rest): (Vec<PathBuf>, Vec<PathBuf>) = paths
+        .iter()
+        .filter(|p| there(p))
+        .cloned()
+        .partition(|p| no_bin(p));
+    // (nothing was set aside: the same items would only be refused again)
+    let refused = without.is_empty();
+    spared.extend(without);
+    halves(rest, refused, pass, there, spared)
+}
+
+/// The engine's delete to the Recycle Bin that never deletes for good: what the bin takes is
+/// recycled (`run(items, false)`), what it does not take is given back, untouched. An item
+/// larger than its drive's bin takes is set aside BEFORE the engine sees anything: the
+/// engine's word before each item is not to be trusted for that case (rustyfiles issue 3806,
+/// a 93.8 GB file deleted for good with the small one before it).
+fn recycle_sparing(
+    paths: &[PathBuf],
+    tracker: &Arc<Tracker>,
+    run: &dyn Fn(&[PathBuf], bool) -> anyhow::Result<bool>,
+) -> (anyhow::Result<bool>, Vec<PathBuf>) {
+    let (mut spared, fits): (Vec<PathBuf>, Vec<PathBuf>) =
+        paths.iter().cloned().partition(|p| too_large_for_bin(p));
+    tracker.spare_unrecyclable.store(true, Ordering::Relaxed);
+    let result = recycle_what_fits(
+        &fits,
+        &mut |items: &[PathBuf]| {
+            lock(&tracker.unrecyclable).clear();
+            let r = run(items, false);
+            if std::mem::take(&mut *lock(&tracker.unrecyclable)).is_empty() {
+                r.map(Pass::Done)
+            } else {
+                Ok(Pass::Refused)
+            }
+        },
+        &|p: &Path| {
+            !super::fastrecycle::on_fixed_drive(p) || super::fastrecycle::bin_settings(p).disabled
+        },
+        &|p: &Path| p.symlink_metadata().is_ok(),
+        &mut spared,
+    );
+    tracker.spare_unrecyclable.store(false, Ordering::Relaxed);
+    (result, spared)
+}
+
+/// Whether `p` is on a fixed drive whose Recycle Bin is on but would not take an item of its
+/// size. A drive without a bin is not this: [`recycle_what_fits`] sets those aside.
+fn too_large_for_bin(p: &Path) -> bool {
+    use super::fastrecycle::{bin_accepts, bin_settings, on_fixed_drive, size_of_parallel};
+    if !on_fixed_drive(p) {
+        return false;
+    }
+    let settings = bin_settings(p);
+    !settings.disabled && !bin_accepts(settings, size_of_parallel(p).0)
+}
+
+/// One pass of the shell engine's delete over `paths`.
+fn engine_delete(
+    op_kind: Op,
+    paths: &[PathBuf],
+    flags: u32,
+    tracker: Arc<Tracker>,
+) -> anyhow::Result<bool> {
+    let paths = paths.to_vec();
+    engine(op_kind, move |life| {
+        let op = new_op(flags)?;
+        for p in &paths {
+            // SAFETY: `op` and the item are live shell objects of this apartment; no sink of
+            // the item's own.
+            // https://learn.microsoft.com/windows/win32/api/shobjidl_core/nf-shobjidl_core-ifileoperation-deleteitem
+            unsafe { op.DeleteItem(&item(p)?, None)? };
+            life.beat();
+        }
+        perform_tracked(&op, tracker, life)
+    })
+}
+
+/// The shell engine's part of a delete: what Hold's own way left. To the Recycle Bin, what
+/// the bin does not take is asked about by Windows' own "delete permanently?" (as File
+/// Explorer does; "No" leaves it), never deleted for good on Hold's "yes". With no shell
+/// window: a [`PartlyDone`] when Hold's way did something already, else [`NoShellEngine`].
+pub(crate) fn delete_through_engine(
+    paths: &[PathBuf],
+    permanent: bool,
+    tracker: Arc<Tracker>,
+) -> anyhow::Result<bool> {
+    let op_kind = if permanent {
+        Op::PermanentDelete
+    } else {
+        Op::RecycleDelete
+    };
+    if guard::plan(op_kind, guard::shell_present()) != Plan::Shell {
+        // (for good, Hold's own delete has run before; to the bin, its renames may have)
+        let did_some = permanent || !lock(&tracker.results).is_empty();
+        return Err(if did_some {
+            PartlyDone {
+                op: op_kind,
+                left: Some(paths.len()),
+            }
+            .into()
+        } else {
+            NoShellEngine { op: op_kind }.into()
+        });
+    }
+    if permanent {
+        let flags = FOF_NOCONFIRMATION.0 | FOF_SILENT.0;
+        return engine_delete(op_kind, paths, flags, tracker);
+    }
+    let flags = recycle_flags() | FOF_SILENT.0;
+    let t = tracker.clone();
+    let run = move |items: &[PathBuf], ask: bool| {
+        let flags = if ask {
+            flags & !FOF_NOCONFIRMATION.0
+        } else {
+            flags
+        };
+        engine_delete(op_kind, items, flags, t.clone())
+    };
+    let (result, spared) = recycle_sparing(paths, &tracker, &run);
+    if spared.is_empty() || tracker.cancelled() || !matches!(result, Ok(true)) {
+        return result;
+    }
+    run(&spared, true)
+}
+
+/// Deletes `paths` to the Recycle Bin (`permanent = false`) or for good, with progress in
+/// Hold (no shell progress window). Hold asks its own question first, so Windows' "Are you
+/// sure?" is answered here. To the bin: one rename per item on a fixed NTFS drive
+/// (`fastrecycle`), the shell's engine for the rest; for good: Hold's parallel delete
+/// (`fastdelete`), the engine for what it cannot remove. Every item done is in
+/// `tracker.results` as (item, its place in the bin) for a delete to the bin.
+///
+/// # Errors
+///
+/// What the engine said; [`NoShellEngine`] or [`PartlyDone`] with no shell window.
+pub fn delete_tracked(
+    paths: &[PathBuf],
+    permanent: bool,
+    tracker: Arc<Tracker>,
+) -> anyhow::Result<bool> {
+    if permanent {
+        let threads = super::fastdelete::threads_for(paths);
+        return super::fastdelete::delete_permanent(paths, tracker, threads);
+    }
+    let rest = super::fastrecycle::recycle(paths, &tracker);
+    if tracker.cancelled() {
+        return Ok(false);
+    }
+    if rest.is_empty() {
+        return Ok(true);
+    }
+    delete_through_engine(&rest, false, tracker)
+}
+
+/// [`delete_tracked`] with nobody listening.
+///
+/// # Errors
+///
+/// As [`delete_tracked`].
+pub fn delete(paths: &[PathBuf], permanent: bool) -> anyhow::Result<bool> {
+    delete_tracked(paths, permanent, quiet_tracker())
+}
+
+/// Sends `old`, a file a "Replace" is about to write over, to the Recycle Bin, never for
+/// good: its place in the bin, or `None` when the bin does not take it (no bin on that
+/// drive, switched off, too small, no shell for the engine's part) or the place is not known.
+pub fn recycle_replaced(old: &Path) -> Option<PathBuf> {
+    let paths = [old.to_path_buf()];
+    if super::fastrecycle::bin_refuses_any(&paths) {
+        return None;
+    }
+    let t = quiet_tracker();
+    let rest = super::fastrecycle::recycle(&paths, &t);
+    if !rest.is_empty() {
+        if guard::plan(Op::RecycleDelete, guard::shell_present()) != Plan::Shell {
+            return None;
+        }
+        let flags = recycle_flags() | FOF_SILENT.0;
+        let t2 = t.clone();
+        let run = move |items: &[PathBuf], _ask: bool| {
+            engine_delete(Op::RecycleDelete, items, flags, t2.clone())
+        };
+        // (what the bin does not take is spared: the replace then removes it)
+        let (result, _spared) = recycle_sparing(&rest, &t, &run);
+        if let Err(e) = result {
+            trace!("replace: {} not recycled ({e})", old.display());
+            return None;
+        }
+    }
+    lock(&t.results)
+        .iter()
+        .find(|(o, _)| o == old)
+        .map(|(_, at)| at.clone())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Rename and new items.
+// ---------------------------------------------------------------------------------------------
+
+/// Renames `path` to `new_name` in the same folder, never over another item; a change of case
+/// alone renames. A plain file call first (no shell, under the 100 ms the spec gives the
+/// rename); when Windows refuses it for want of rights and a shell window exists, the
+/// shell's engine, whose window asks for administrator rights as Explorer's does.
+/// `Ok(false)` when that window was declined.
+///
+/// # Errors
+///
+/// Windows' refusal (a taken name, a name it does not take, an item in use…), as an
+/// [`std::io::Error`] whose text is Windows' own.
+pub fn rename(path: &Path, new_name: &str) -> anyhow::Result<bool> {
+    let to = path.with_file_name(new_name);
+    refuse_misread_name(&to, new_name)?;
+    match rename_no_replace(path, &to) {
+        Ok(()) => Ok(true),
+        Err(e)
+            if e.kind() == std::io::ErrorKind::PermissionDenied
+                && guard::plan(Op::Rename, guard::shell_present()) == Plan::Shell =>
+        {
+            trace!(
+                "rename: {} refused ({e}), through the shell",
+                path.display()
+            );
+            let (path, new_name) = (path.to_path_buf(), new_name.to_string());
+            engine(Op::Rename, move |life| {
+                let op = new_op(FOF_SILENT.0)?;
+                let w = wide(&new_name);
+                // SAFETY: `op` and the item are live shell objects of this apartment; `w` is
+                // NUL-terminated and outlives the call.
+                // https://learn.microsoft.com/windows/win32/api/shobjidl_core/nf-shobjidl_core-ifileoperation-renameitem
+                unsafe { op.RenameItem(&item(&path)?, PCWSTR(w.as_ptr()), None)? };
+                perform_tracked(&op, quiet_tracker(), life)
+            })
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Whether Windows reads the full path `p` as a device instead of the file of that name:
+/// `C:\x\nul` means `\\.\nul` (on Windows 10 also `con`, `aux`, `com1`…, with or without
+/// an extension). Asked of Windows itself, as the names differ between its versions. Reads
+/// no disk.
+pub fn device_named(p: &Path) -> bool {
+    use windows::Win32::Storage::FileSystem::GetFullPathNameW;
+    let w = wide(p);
+    let (dev, verbatim): (Vec<u16>, Vec<u16>) = (
+        r"\\.\".encode_utf16().collect(),
+        r"\\?\".encode_utf16().collect(),
+    );
+    if !p.is_absolute() || w.starts_with(&dev) || w.starts_with(&verbatim) {
+        return false;
+    }
+    // a device's name is short (`\\.\CONIN$`): a longer answer is not one
+    let mut full = [0u16; 16];
+    // SAFETY: `w` is a NUL-terminated path; `full` is a writable buffer whose length the
+    // slice gives; the file part is not asked for.
+    // https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-getfullpathnamew
+    let n = unsafe { GetFullPathNameW(PCWSTR(w.as_ptr()), Some(&mut full), None) } as usize;
+    n > 0 && n < full.len() && full.starts_with(&dev)
+}
+
+/// Windows' own refusal of a name it would read as another (`ERROR_INVALID_NAME`, with its
+/// text): one that ends with a dot or a space (Windows drops them, so `a.` would make `a`,
+/// or through a `\\?\` path an item Explorer cannot open), or a device's (`CON` on
+/// Windows 10); or one with a character Windows forbids (`a:b` would write a stream of `a`).
+/// Hold's own rules (hold-core) say it to the person before.
+///
+/// `name` is the name as given, `p` the path it makes: the name is read on its own, as a
+/// path reads `a:b` as a drive's.
+fn refuse_misread_name(p: &Path, name: &str) -> std::io::Result<()> {
+    const ERROR_INVALID_NAME: i32 = 123;
+    let misread = name.is_empty()
+        || name.ends_with('.')
+        || name.ends_with(' ')
+        || name
+            .chars()
+            .any(|c| c < ' ' || matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*' | '\\' | '/'))
+        || device_named(p);
+    if misread {
+        return Err(std::io::Error::from_raw_os_error(ERROR_INVALID_NAME));
+    }
+    Ok(())
+}
+
+/// A plain rename that fails instead of replacing an existing target (`std::fs::rename`
+/// replaces on Windows). Long paths work.
+///
+/// # Errors
+///
+/// Windows' refusal, `AlreadyExists` for a taken name.
+pub fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
+    use windows::Win32::Storage::FileSystem::{MOVE_FILE_FLAGS, MoveFileExW};
+    let (a, b) = (crate::wide::long_path(from), crate::wide::long_path(to));
+    // SAFETY: both are NUL-terminated paths read during the call; no flags: never over an
+    // existing item, and on one volume only.
+    // https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-movefileexw
+    unsafe { MoveFileExW(PCWSTR(a.as_ptr()), PCWSTR(b.as_ptr()), MOVE_FILE_FLAGS(0)) }
+        .map_err(|e| std::io::Error::from_raw_os_error(e.code().0 & 0xFFFF))
+}
+
+/// What [`new_folder`] made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewFolder {
+    /// The folder asked for (`c` of `a\b\c`).
+    pub path: PathBuf,
+    /// The highest folder that did not exist before (`a`, or `b` when `a` was there): the
+    /// one the undo sends to the Recycle Bin.
+    pub made: PathBuf,
+}
+
+/// Makes the folder `name` in `dir`; a name with `\` makes its subfolders at once
+/// (`a\b\c`, as Total Commander), those that exist already are used. A folder only
+/// administrators may write to goes through the shell's engine, whose window asks for the
+/// rights.
+///
+/// # Errors
+///
+/// `AlreadyExists` when the last folder is there already (never another name: Hold's window
+/// says so before), or Windows' refusal (a name it does not take).
+pub fn new_folder(dir: &Path, name: &str) -> anyhow::Result<NewFolder> {
+    let parts: Vec<&str> = name.split(['\\', '/']).filter(|p| !p.is_empty()).collect();
+    anyhow::ensure!(!parts.is_empty(), "no folder name");
+    let mut cur = dir.to_path_buf();
+    let mut made = None;
+    for (i, part) in parts.iter().enumerate() {
+        cur.push(part);
+        refuse_misread_name(&cur, part)?;
+        let last = i + 1 == parts.len();
+        if !last && cur.is_dir() {
+            continue;
+        }
+        match std::fs::create_dir(&cur) {
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                new_item_by_shell(&cur, true)?;
+            }
+            r => r?,
+        }
+        made.get_or_insert_with(|| cur.clone());
+    }
+    Ok(NewFolder {
+        made: made.unwrap_or_else(|| cur.clone()),
+        path: cur,
+    })
+}
+
+/// Makes the empty file `name` (its extension given) in `dir`, never over another one. A
+/// folder only administrators may write to goes through the shell's engine.
+///
+/// # Errors
+///
+/// `AlreadyExists` when the name is taken, or Windows' refusal.
+pub fn new_text_file(dir: &Path, name: &str) -> anyhow::Result<PathBuf> {
+    let p = dir.join(name);
+    refuse_misread_name(&p, name)?;
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&p)
+    {
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            new_item_by_shell(&p, false)?;
+        }
+        r => drop(r?),
+    }
+    Ok(p)
+}
+
+/// Makes the folder or empty file `p` with the shell's engine: for a folder only
+/// administrators may write to (`Program Files`, `Windows`), where the plain call is
+/// refused. The engine asks for the rights in its own window, which belongs to Hold's
+/// ([`set_dialog_owner`]), as Explorer does (rustyfiles issue 195). An error when the person
+/// says no.
+fn new_item_by_shell(p: &Path, folder: bool) -> anyhow::Result<()> {
+    use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL};
+    needs_shell(Op::Copy)?;
+    let dir = p
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("no parent folder"))?
+        .to_path_buf();
+    let name = wide(p.file_name().unwrap_or_default());
+    let target = p.to_path_buf();
+    engine(Op::Copy, move |life| {
+        let op = new_op(FOF_NOCONFIRMMKDIR.0)?;
+        let attrs = if folder {
+            FILE_ATTRIBUTE_DIRECTORY
+        } else {
+            FILE_ATTRIBUTE_NORMAL
+        };
+        // SAFETY: `op` and the folder's item are live shell objects of this apartment; `name`
+        // is NUL-terminated and outlives the call; no template, no sink of the item's own.
+        // https://learn.microsoft.com/windows/win32/api/shobjidl_core/nf-shobjidl_core-ifileoperation-newitem
+        unsafe {
+            op.NewItem(
+                &item(&dir)?,
+                attrs.0,
+                PCWSTR(name.as_ptr()),
+                PCWSTR::null(),
+                None,
+            )?;
+        }
+        anyhow::ensure!(
+            perform_tracked(&op, quiet_tracker(), life)?,
+            "making the new item was cancelled"
+        );
+        anyhow::ensure!(target.exists(), "the new item was not made");
+        Ok(())
+    })
+}
+
+/// `stem` + `ext` in `dir` if that is free, else `stem (2)` + `ext`, `stem (3)`…
+pub fn unique_name(dir: &Path, stem: &str, ext: &str) -> PathBuf {
+    let first = dir.join(format!("{stem}{ext}"));
+    if std::fs::symlink_metadata(&first).is_err() {
+        return first;
+    }
+    (2u32..)
+        .map(|i| dir.join(format!("{stem} ({i}){ext}")))
+        .find(|p| std::fs::symlink_metadata(p).is_err())
+        .unwrap_or(first)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -707,6 +1270,324 @@ mod tests {
         assert!(d.join("dst").join("x.txt").exists());
         let res = lock(&t.results).clone();
         assert_eq!(res.len(), 1, "{res:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A folder of the test's own in the temp folder.
+    fn scratch(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("hold-fileops-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn names_in(d: &Path) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(d)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        v.sort();
+        v
+    }
+
+    /// A rename never goes over another item, and a change of case alone renames.
+    #[test]
+    fn rename_no_replace() {
+        let d = scratch("rename");
+        std::fs::write(d.join("a.txt"), b"a").unwrap();
+        std::fs::write(d.join("b.txt"), b"b").unwrap();
+        let e = super::rename_no_replace(&d.join("a.txt"), &d.join("b.txt")).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists);
+        let e = rename(&d.join("a.txt"), "b.txt").expect_err("a taken name");
+        assert_eq!(
+            e.downcast_ref::<std::io::Error>().map(std::io::Error::kind),
+            Some(std::io::ErrorKind::AlreadyExists)
+        );
+        assert_eq!(
+            std::fs::read(d.join("b.txt")).unwrap(),
+            b"b",
+            "not replaced"
+        );
+        assert!(rename(&d.join("a.txt"), "A.TXT").unwrap());
+        assert_eq!(names_in(&d), ["A.TXT", "b.txt"]);
+        assert!(rename(&d.join("A.TXT"), "c.txt").unwrap());
+        assert_eq!(names_in(&d), ["b.txt", "c.txt"]);
+        // a folder, and with no shell the same plain call
+        std::fs::create_dir(d.join("dossier")).unwrap();
+        guard::with_no_shell(|| assert!(rename(&d.join("dossier"), "Dossier").unwrap()));
+        assert!(names_in(&d).contains(&"Dossier".to_string()));
+        // a name gone meanwhile: an error, not a panic
+        assert!(rename(&d.join("absent.txt"), "x.txt").is_err());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// F7 with `a\b\c` makes the three at once; the undo removes the highest one made.
+    #[test]
+    fn new_folder_nested_a_b_c() {
+        let d = scratch("newfolder");
+        let made = new_folder(&d, r"a\b\c").unwrap();
+        assert_eq!(made.path, d.join(r"a\b\c"));
+        assert_eq!(made.made, d.join("a"));
+        assert!(d.join(r"a\b\c").is_dir());
+        // a and b there already: only d is made
+        let made = new_folder(&d, "a/b/d").unwrap();
+        assert_eq!(
+            (made.path.clone(), made.made),
+            (d.join(r"a\b\d"), d.join(r"a\b\d"))
+        );
+        // the last one there already: refused, never another name
+        let e = new_folder(&d, r"a\b").expect_err("a taken name");
+        assert_eq!(
+            e.downcast_ref::<std::io::Error>().map(std::io::Error::kind),
+            Some(std::io::ErrorKind::AlreadyExists)
+        );
+        assert_eq!(names_in(&d.join("a")), ["b"]);
+        let plain = new_folder(&d, "Nouveau dossier").unwrap();
+        assert_eq!(plain.made, d.join("Nouveau dossier"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Maj F4 makes an empty file under the name given, never over another.
+    #[test]
+    fn new_text_file_empty() {
+        let d = scratch("newfile");
+        let p = new_text_file(&d, "nouveau.txt").unwrap();
+        assert_eq!(p, d.join("nouveau.txt"));
+        assert_eq!(std::fs::metadata(&p).unwrap().len(), 0);
+        std::fs::write(&p, b"contenu").unwrap();
+        let e = new_text_file(&d, "nouveau.txt").expect_err("a taken name");
+        assert_eq!(
+            e.downcast_ref::<std::io::Error>().map(std::io::Error::kind),
+            Some(std::io::ErrorKind::AlreadyExists)
+        );
+        assert_eq!(std::fs::read(&p).unwrap(), b"contenu", "not emptied");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Names Windows does not take, passed as they are (Hold's own rules, in hold-core, come
+    /// before): an error or Windows' own reading of the name, never a panic, and never an
+    /// item Explorer cannot handle.
+    #[test]
+    fn windows_refusal_of_bad_name_is_an_error_not_a_panic() {
+        let d = scratch("badnames");
+        std::fs::write(d.join("x.txt"), b"x").unwrap();
+        for bad in ["CON", "a.", "a ", "a:b", "a?b", "a|b", "a<b", ""] {
+            let r = std::panic::catch_unwind(|| {
+                let f = new_folder(&d, bad).map(|_| ());
+                let t = new_text_file(&d, bad).map(|_| ());
+                let n = rename(&d.join("x.txt"), bad).map(|_| ());
+                (f.is_ok(), t.is_ok(), n.is_ok())
+            });
+            let r = r.unwrap_or_else(|_| panic!("{bad:?} panicked"));
+            eprintln!("{bad:?}: folder, file, rename ok = {r:?}");
+            for name in names_in(&d) {
+                assert!(
+                    !name.ends_with('.') && !name.ends_with(' '),
+                    "{bad:?} left {name:?}"
+                );
+            }
+            // put things back for the next name
+            for name in names_in(&d) {
+                let p = d.join(&name);
+                if p.is_dir() {
+                    let _ = std::fs::remove_dir_all(&p);
+                } else if name != "x.txt" {
+                    if std::fs::metadata(d.join("x.txt")).is_err() {
+                        let _ = std::fs::rename(&p, d.join("x.txt"));
+                    } else {
+                        let _ = std::fs::remove_file(&p);
+                    }
+                }
+            }
+        }
+        // `a:b` never becomes a stream of a file `a`
+        std::fs::write(d.join("a"), b"").unwrap();
+        let e = new_text_file(&d, "a:b").expect_err("a forbidden character");
+        assert_eq!(
+            e.downcast_ref::<std::io::Error>()
+                .and_then(std::io::Error::raw_os_error),
+            Some(123)
+        );
+        assert!(rename(&d.join("x.txt"), "a:b").is_err() && d.join("x.txt").exists());
+        // a device's name, where Windows reads it as one: refused, never made by its `\\?\` name
+        if device_named(&d.join("CON")) {
+            assert!(new_folder(&d, "CON").is_err());
+            assert!(rename(&d.join("x.txt"), "CON").is_err());
+            assert!(d.join("x.txt").exists());
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn unique_name_counts_from_2() {
+        let d = scratch("unique");
+        assert_eq!(unique_name(&d, "rapport", ".pdf"), d.join("rapport.pdf"));
+        std::fs::write(d.join("rapport.pdf"), b"").unwrap();
+        std::fs::write(d.join("rapport (2).pdf"), b"").unwrap();
+        assert_eq!(
+            unique_name(&d, "rapport", ".pdf"),
+            d.join("rapport (3).pdf")
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// With an engine made up for the test that behaves as the real one was measured to: a
+    /// pass that holds ANY item the bin does not take is refused whole and touches nothing.
+    /// Everything else must end up recycled, the two must be set aside, and nothing may be
+    /// deleted for good (rustyfiles issue 3806).
+    #[test]
+    fn what_the_bin_does_not_take_is_set_aside_and_the_rest_is_recycled() {
+        use std::cell::RefCell;
+        use std::collections::HashSet;
+        let p = |s: &str| PathBuf::from(s);
+        let asked: Vec<PathBuf> = [
+            r"C:\a\1.txt",
+            r"C:\a\2.txt",
+            r"C:\a\huge.img",
+            r"\\nas\share\x.txt",
+            r"C:\a\3.txt",
+            r"C:\a\4.txt",
+            r"C:\a\5.txt",
+        ]
+        .iter()
+        .map(|s| p(s))
+        .collect();
+        let on_disk: RefCell<HashSet<PathBuf>> = RefCell::new(asked.iter().cloned().collect());
+        let no_bin = |q: &Path| q.to_string_lossy().starts_with(r"\\");
+        let too_big = |q: &Path| q.to_string_lossy().ends_with("huge.img");
+        let passes = RefCell::new(0);
+        let mut spared = Vec::new();
+        let done = recycle_what_fits(
+            &asked,
+            &mut |items: &[PathBuf]| {
+                *passes.borrow_mut() += 1;
+                if items.iter().any(|q| no_bin(q) || too_big(q)) {
+                    return Ok(Pass::Refused);
+                }
+                for q in items {
+                    on_disk.borrow_mut().remove(q);
+                }
+                Ok(Pass::Done(true))
+            },
+            &no_bin,
+            &|q: &Path| on_disk.borrow().contains(q),
+            &mut spared,
+        );
+        assert!(matches!(done, Ok(true)));
+        spared.sort();
+        assert_eq!(spared, [p(r"\\nas\share\x.txt"), p(r"C:\a\huge.img")]);
+        let mut left: Vec<PathBuf> = on_disk.borrow().iter().cloned().collect();
+        left.sort();
+        assert_eq!(left, spared);
+        assert!(
+            *passes.borrow() <= 8,
+            "{} passes for seven items",
+            passes.borrow()
+        );
+
+        // nothing refused: one pass, nothing set aside
+        let mut none = Vec::new();
+        let mut n = 0;
+        let ok = recycle_what_fits(
+            &asked[..2],
+            &mut |_: &[PathBuf]| {
+                n += 1;
+                Ok(Pass::Done(true))
+            },
+            &no_bin,
+            &|_: &Path| true,
+            &mut none,
+        );
+        assert!(matches!(ok, Ok(true)) && none.is_empty() && n == 1);
+
+        // a pass that was cancelled ends the work: the other half is not started
+        let mut cancelled = Vec::new();
+        let mut tries = Vec::new();
+        let ok = recycle_what_fits(
+            &asked[..3],
+            &mut |items: &[PathBuf]| {
+                tries.push(items.len());
+                Ok(if items.len() == 3 {
+                    Pass::Refused
+                } else {
+                    Pass::Done(false)
+                })
+            },
+            &no_bin,
+            &|_: &Path| true,
+            &mut cancelled,
+        );
+        assert!(matches!(ok, Ok(false)));
+        assert_eq!(
+            tries,
+            [3, 1],
+            "the second half must not run after a cancelled first"
+        );
+    }
+
+    /// F8: to the real bin by `delete_tracked`, each item's place noted, and back by the
+    /// restore. Only the test's own items touch the bin.
+    #[test]
+    fn delete_to_bin_notes_each_place_for_the_undo() {
+        use super::super::fastrecycle::testing::{
+            Scratch, hold_bin, not_run_without_fast_bin, take_out_of_bin,
+        };
+        let _bin = hold_bin();
+        let s = Scratch::new("delete");
+        if not_run_without_fast_bin(
+            "fileops::tests::delete_to_bin_notes_each_place_for_the_undo",
+            &s.0,
+        ) {
+            return;
+        }
+        let (a, b) = (s.0.join("a.txt"), s.0.join("b"));
+        std::fs::write(&a, b"a").unwrap();
+        std::fs::create_dir(&b).unwrap();
+        let t = Arc::new(Tracker::new(
+            Box::new(|_, _, _| {}),
+            Arc::new(AtomicBool::new(false)),
+        ));
+        let ok = delete_tracked(&[a.clone(), b.clone()], false, t.clone());
+        let pairs = lock(&t.results).clone();
+        let back = super::super::recycle::restore_moved(&pairs, &|| false);
+        take_out_of_bin(&pairs);
+        assert!(ok.unwrap());
+        assert_eq!(
+            pairs.iter().map(|(o, _)| o.clone()).collect::<Vec<_>>(),
+            [a.clone(), b.clone()]
+        );
+        assert_eq!(back.done, 2);
+        assert!(a.is_file() && b.is_dir());
+    }
+
+    /// With no shell the engine's part of a delete to the bin is refused, and says whether
+    /// Hold's own renames did something before.
+    #[test]
+    fn without_a_shell_the_engines_delete_is_refused() {
+        let d = scratch("noshell-del");
+        let f = d.join("keep.txt");
+        std::fs::write(&f, b"x").unwrap();
+        guard::with_no_shell(|| {
+            let e = delete_through_engine(std::slice::from_ref(&f), false, quiet_tracker())
+                .expect_err("the bin's engine needs the shell");
+            assert_eq!(
+                e.downcast_ref::<NoShellEngine>().map(|n| n.op),
+                Some(Op::RecycleDelete)
+            );
+            let t = quiet_tracker();
+            lock(&t.results).push((d.join("done.txt"), d.join("$Rdone.txt")));
+            let e = delete_through_engine(std::slice::from_ref(&f), false, t)
+                .expect_err("still refused");
+            assert_eq!(
+                e.downcast_ref::<PartlyDone>().copied(),
+                Some(PartlyDone {
+                    op: Op::RecycleDelete,
+                    left: Some(1)
+                })
+            );
+        });
+        assert!(f.exists());
         let _ = std::fs::remove_dir_all(&d);
     }
 }
