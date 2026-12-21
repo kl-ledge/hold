@@ -19,6 +19,7 @@ pub mod keymap;
 pub mod listing;
 pub mod mask;
 pub mod messages;
+pub mod ops;
 pub mod path;
 pub mod rows;
 pub mod settings;

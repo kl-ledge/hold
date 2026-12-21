@@ -1,0 +1,412 @@
+//! Ctrl Z and Ctrl Y in the state (lot 3, task 5): an undo is an operation of its own, built
+//! on what the operation undone did; a redo does that operation again as it was asked.
+
+use std::path::PathBuf;
+
+use super::ops_tests::{copy_to, ops, sample};
+use super::tests::{dir, file, tab_view, under_cursor};
+use super::*;
+use crate::keymap::Action;
+use crate::listing::{Changed, Changes};
+use crate::ops::{Done, OnConflict, OpId, Outcome, Resolve, Step, Work};
+
+fn act(core: &mut Core, action: Action) -> Effects {
+    core.act(action, 10, 1)
+}
+
+fn p(s: &str) -> PathBuf {
+    PathBuf::from(s)
+}
+
+fn done(core: &mut Core, id: OpId, done: Vec<Done>) -> Effects {
+    core.on_op_done(
+        id,
+        Outcome {
+            done,
+            ..Outcome::default()
+        },
+    )
+}
+
+/// Ctrl Z: the job of the undo.
+fn undo(core: &mut Core) -> OpJob {
+    act(core, Action::Undo)
+        .ops
+        .into_iter()
+        .next()
+        .expect("an undo started")
+}
+
+#[test]
+fn undo_redo_each_kind() {
+    let mut core = sample();
+    act(&mut core, Action::Last);
+    // a copy that replaced a file, its conflict answered
+    let job = copy_to(&mut core, r"E:\S");
+    core.on_op_conflicts(
+        job.id,
+        vec![Conflict {
+            name: "c.txt".into(),
+            folder: p(r"E:\S"),
+            new: Facts {
+                size: 3,
+                modified_ms: 0,
+            },
+            existing: Facts {
+                size: 1,
+                modified_ms: 0,
+            },
+            mismatched: false,
+            free_name: "c (2).txt".into(),
+        }],
+    );
+    core.answer_conflict(job.id, ConflictChoice::Replace, false);
+    done(
+        &mut core,
+        job.id,
+        vec![
+            Done::Binned {
+                from: p(r"E:\S\c.txt"),
+                bin: p(r"E:\$R1.txt"),
+            },
+            Done::Copied {
+                from: p(r"D:\x\c.txt"),
+                to: p(r"E:\S\c.txt"),
+            },
+        ],
+    );
+    assert!(ops(&core).can_undo);
+    let u = undo(&mut core);
+    assert_eq!(
+        u.work,
+        Work::Steps(vec![
+            Step::Recycle(p(r"E:\S\c.txt")),
+            Step::Restore {
+                bin: p(r"E:\$R1.txt"),
+                to: p(r"E:\S\c.txt")
+            },
+        ])
+    );
+    assert!(!u.short, "an undo that writes goes through the queue");
+    assert!(!ops(&core).can_undo);
+    done(
+        &mut core,
+        u.id,
+        vec![
+            Done::Binned {
+                from: p(r"E:\S\c.txt"),
+                bin: p(r"E:\$R2.txt"),
+            },
+            Done::Restored {
+                bin: p(r"E:\$R1.txt"),
+                to: p(r"E:\S\c.txt"),
+            },
+        ],
+    );
+    assert!(ops(&core).can_redo);
+    // Ctrl Y: the copy again, its answers given again
+    let r = act(&mut core, Action::Redo).ops.remove(0);
+    match &r.work {
+        Work::Transfer {
+            dest,
+            on_conflict,
+            answers,
+            ..
+        } => {
+            assert_eq!(dest, &p(r"E:\S"));
+            assert_eq!(*on_conflict, OnConflict::Ask);
+            assert_eq!(answers, &[(p(r"E:\S\c.txt"), Resolve::Replace)]);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(!ops(&core).can_redo);
+    done(
+        &mut core,
+        r.id,
+        vec![Done::Copied {
+            from: p(r"D:\x\c.txt"),
+            to: p(r"E:\S\c.txt"),
+        }],
+    );
+    assert!(ops(&core).can_undo, "a redo can be undone");
+
+    // a rename: short both ways
+    act(&mut core, Action::RenameInPlace);
+    let tab = tab_view(&core).id;
+    let job = core.rename_commit(tab, "z.txt", false).ops.remove(0);
+    done(
+        &mut core,
+        job.id,
+        vec![Done::Renamed {
+            from: p(r"D:\x\c.txt"),
+            to: p(r"D:\x\z.txt"),
+        }],
+    );
+    let u = undo(&mut core);
+    assert!(u.short);
+    assert_eq!(
+        u.work,
+        Work::Steps(vec![Step::Rename {
+            from: p(r"D:\x\z.txt"),
+            to: p(r"D:\x\c.txt")
+        }])
+    );
+    done(
+        &mut core,
+        u.id,
+        vec![Done::Renamed {
+            from: p(r"D:\x\z.txt"),
+            to: p(r"D:\x\c.txt"),
+        }],
+    );
+    let r = act(&mut core, Action::Redo).ops.remove(0);
+    assert_eq!(
+        r.work,
+        Work::Rename {
+            from: p(r"D:\x\c.txt"),
+            to: p(r"D:\x\z.txt")
+        },
+        "renamed again"
+    );
+
+    // the bin: brought back
+    act(&mut core, Action::Delete);
+    let job = core.dialog_submit("", OnConflict::Ask, false).ops.remove(0);
+    done(
+        &mut core,
+        job.id,
+        vec![Done::Binned {
+            from: p(r"D:\x\c.txt"),
+            bin: p(r"D:\$R9.txt"),
+        }],
+    );
+    assert_eq!(
+        undo(&mut core).work,
+        Work::Steps(vec![Step::Restore {
+            bin: p(r"D:\$R9.txt"),
+            to: p(r"D:\x\c.txt")
+        }])
+    );
+}
+
+#[test]
+fn undo_never_permanent() {
+    let mut core = sample();
+    act(&mut core, Action::Last);
+    act(&mut core, Action::DeletePermanent);
+    let job = core.dialog_submit("", OnConflict::Ask, false).ops.remove(0);
+    done(&mut core, job.id, vec![Done::Created { path: p("unused") }]);
+    assert!(
+        !ops(&core).can_undo,
+        "a permanent deletion is not in the history: the window said so"
+    );
+    // a new folder's undo sends it to the bin, never deletes it
+    act(&mut core, Action::NewFolder);
+    let job = core
+        .dialog_submit("neuf", OnConflict::Ask, false)
+        .ops
+        .remove(0);
+    done(
+        &mut core,
+        job.id,
+        vec![Done::Created {
+            path: p(r"D:\x\neuf"),
+        }],
+    );
+    let u = undo(&mut core);
+    assert_eq!(u.work, Work::Steps(vec![Step::Recycle(p(r"D:\x\neuf"))]));
+}
+
+#[test]
+fn undo_skips_changed_items_and_says_so() {
+    let mut core = sample();
+    act(&mut core, Action::NewFolder);
+    let job = core
+        .dialog_submit("neuf", OnConflict::Ask, false)
+        .ops
+        .remove(0);
+    done(
+        &mut core,
+        job.id,
+        vec![Done::Created {
+            path: p(r"D:\x\neuf"),
+        }],
+    );
+    let u = undo(&mut core);
+    core.on_op_done(
+        u.id,
+        Outcome {
+            changed: 2,
+            ..Outcome::default()
+        },
+    );
+    assert_eq!(
+        tab_view(&core).alert.unwrap().text(),
+        "Annulation incomplète : 2 éléments ont changé depuis."
+    );
+    assert!(!ops(&core).can_redo, "nothing was undone: nothing to redo");
+}
+
+#[test]
+fn new_op_clears_redo() {
+    let mut core = sample();
+    act(&mut core, Action::NewFolder);
+    let job = core
+        .dialog_submit("neuf", OnConflict::Ask, false)
+        .ops
+        .remove(0);
+    done(
+        &mut core,
+        job.id,
+        vec![Done::Created {
+            path: p(r"D:\x\neuf"),
+        }],
+    );
+    let u = undo(&mut core);
+    done(
+        &mut core,
+        u.id,
+        vec![Done::Binned {
+            from: p(r"D:\x\neuf"),
+            bin: p(r"D:\$R"),
+        }],
+    );
+    assert!(ops(&core).can_redo);
+    act(&mut core, Action::NewFolder);
+    core.dialog_submit("autre", OnConflict::Ask, false);
+    assert!(
+        !ops(&core).can_redo,
+        "a new operation forgets what could be redone"
+    );
+}
+
+#[test]
+fn undo_keeps_100() {
+    let mut core = sample();
+    for i in 0..120 {
+        let job = core.run_command(&format!("md d{i}")).ops.remove(0);
+        done(
+            &mut core,
+            job.id,
+            vec![Done::Created {
+                path: p(&format!(r"D:\x\d{i}")),
+            }],
+        );
+    }
+    let mut undone = 0;
+    while let Some(job) = act(&mut core, Action::Undo).ops.into_iter().next() {
+        undone += 1;
+        core.on_op_done(job.id, Outcome::default());
+    }
+    assert_eq!(undone, 100);
+}
+
+#[test]
+fn nothing_to_undo_does_nothing() {
+    let mut core = sample();
+    let fx = act(&mut core, Action::Undo);
+    assert!(fx.is_empty());
+    assert!(act(&mut core, Action::Redo).is_empty());
+    assert!(tab_view(&core).alert.is_none(), "no message either");
+}
+
+#[test]
+fn cancelled_copy_undoes_what_it_did() {
+    let mut core = sample();
+    act(&mut core, Action::Last);
+    let job = copy_to(&mut core, r"E:\S");
+    core.on_op_done(
+        job.id,
+        Outcome {
+            done: vec![Done::Copied {
+                from: p(r"D:\x\c.txt"),
+                to: p(r"E:\S\c.txt"),
+            }],
+            cancelled: true,
+            ..Outcome::default()
+        },
+    );
+    assert_eq!(
+        undo(&mut core).work,
+        Work::Steps(vec![Step::Recycle(p(r"E:\S\c.txt"))])
+    );
+}
+
+#[test]
+fn cursor_on_restored_item() {
+    let mut core = sample();
+    act(&mut core, Action::Last);
+    act(&mut core, Action::Delete);
+    let job = core.dialog_submit("", OnConflict::Ask, false).ops.remove(0);
+    done(
+        &mut core,
+        job.id,
+        vec![Done::Binned {
+            from: p(r"D:\x\c.txt"),
+            bin: p(r"D:\$R9.txt"),
+        }],
+    );
+    let tab = tab_view(&core).id;
+    let w = core.watches().into_iter().find(|w| w.tab == tab).unwrap();
+    core.on_changes(
+        w.tab,
+        w.epoch,
+        Changes::Names {
+            changed: vec![Changed {
+                name: "c.txt".into(),
+                entry: None,
+            }],
+            renamed: Vec::new(),
+        },
+    );
+    act(&mut core, Action::First);
+    let u = undo(&mut core);
+    done(
+        &mut core,
+        u.id,
+        vec![Done::Restored {
+            bin: p(r"D:\$R9.txt"),
+            to: p(r"D:\x\c.txt"),
+        }],
+    );
+    let w = core.watches().into_iter().find(|w| w.tab == tab).unwrap();
+    core.on_changes(
+        w.tab,
+        w.epoch,
+        Changes::Names {
+            changed: vec![
+                Changed {
+                    name: "c.txt".into(),
+                    entry: Some(file("c.txt", 3)),
+                },
+                Changed {
+                    name: "e".into(),
+                    entry: Some(dir("e")),
+                },
+            ],
+            renamed: Vec::new(),
+        },
+    );
+    assert_eq!(under_cursor(&core), "c.txt");
+}
+
+#[test]
+fn an_undo_s_card_names_what_it_undoes() {
+    let mut core = sample();
+    act(&mut core, Action::Last);
+    let job = copy_to(&mut core, r"E:\S");
+    done(
+        &mut core,
+        job.id,
+        vec![Done::Copied {
+            from: p(r"D:\x\c.txt"),
+            to: p(r"E:\S\c.txt"),
+        }],
+    );
+    let clock = super::ops_tests::clocked(&mut core);
+    let u = undo(&mut core);
+    core.on_op_lanes(u.id, crate::ops::queue::Lanes::default());
+    super::ops_tests::advance(&clock, 700);
+    core.tick_ops();
+    assert_eq!(ops(&core).cards[0].title, r"Annuler : c.txt → E:\S");
+}

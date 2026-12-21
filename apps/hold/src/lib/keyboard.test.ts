@@ -45,7 +45,9 @@ test("AltGr ← is not Alt ←: a key that types nothing keeps every modifier", 
 
 test("letters follow the layout and named keys their name", () => {
   expect(matchKey(keymap, press("w", "KeyZ", { ctrl: true }))).toBe("tabClose");
-  expect(matchKey(keymap, press("z", "KeyW", { ctrl: true }))).toBeNull();
+  // the Z of the layout is Ctrl Z, undo (lot 3), wherever it is
+  expect(matchKey(keymap, press("z", "KeyW", { ctrl: true }))).toBe("undo");
+  expect(matchKey(keymap, press("q", "KeyA", { ctrl: true }))).toBeNull();
   expect(matchKey(keymap, press("W", "KeyZ", { ctrl: true, shift: true }))).toBe("tabCloseOthers");
   expect(matchKey(keymap, press("F3", "F3", { ctrl: true, shift: true }))).toBe("sortReverse");
   expect(matchKey(keymap, press("ArrowLeft", "ArrowLeft", { alt: true }))).toBe("back");
@@ -78,11 +80,10 @@ test("AZERTY: Alt & is Alt 1, AltGr 8 and € no action", () => {
 });
 
 test("the WebView's own keys are swallowed and do nothing", () => {
-  // (F5 and Ctrl P are Hold's now: Copier and the pane's path in the command line)
+  // (F5, Ctrl P and Ctrl J are Hold's now: Copier, the pane's path in the command line, the copies window)
   for (const init of [
     { key: "F9", code: "F9" },
     { key: "f", code: "KeyF", ctrlKey: true },
-    { key: "j", code: "KeyJ", ctrlKey: true },
     { key: "+", code: "Equal", ctrlKey: true, shiftKey: true },
     { key: "-", code: "Minus", ctrlKey: true },
     { key: "F12", code: "F12" },
