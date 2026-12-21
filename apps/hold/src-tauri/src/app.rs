@@ -107,6 +107,7 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
         tz: Arc::new(hold_win::time::WindowsTime),
         os_message: Arc::new(hold_win::open::system_message),
         vars: Arc::new(hold_win::env::WindowsVars),
+        icons: Arc::new(hold_core::icons::PlainKinds),
     };
     let core = Core::new(settings, home(), env);
     let hub = Hub::new(

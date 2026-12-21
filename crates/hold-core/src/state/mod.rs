@@ -204,15 +204,19 @@ pub struct Env {
     pub os_message: Arc<dyn Fn(u32) -> String + Send + Sync>,
     /// The environment variables of a typed path.
     pub vars: Arc<dyn ExpandVars>,
+    /// Which types have an icon per file or a thumbnail, for the rows' icon keys.
+    pub icons: Arc<dyn crate::icons::IconKinds>,
 }
 
 impl Env {
-    /// UTC, error codes as numbers, no environment variables: for tests.
+    /// UTC, error codes as numbers, no environment variables, the plain icon kinds: for
+    /// tests.
     pub fn plain() -> Self {
         Self {
             tz: Arc::new(FixedOffset(0)),
             os_message: Arc::new(|code| format!("erreur {code}")),
             vars: Arc::new(NoVars),
+            icons: Arc::new(crate::icons::PlainKinds),
         }
     }
 }
