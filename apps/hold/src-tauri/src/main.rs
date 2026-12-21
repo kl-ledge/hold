@@ -39,5 +39,6 @@ fn main() {
         })
         .build(context)
         .expect("failed to build Hold")
-        .run(app::on_run_event);
+        // (the settings are written as the window closes, off its thread: see `app::setup`)
+        .run(|_, _| {});
 }

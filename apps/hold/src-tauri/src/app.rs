@@ -9,6 +9,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use hold_core::settings::{self, LoadOutcome, Settings};
@@ -16,7 +17,7 @@ use hold_core::state::{Core, Effects, Env};
 use hold_engine::drives::{DrivesRefresher, REFRESH_EVERY};
 use hold_engine::hub::{FRAME, Hub, HubConfig};
 use hold_engine::windows::{WinDirs, WinDrives};
-use tauri::{App, AppHandle, Manager, RunEvent, WindowEvent};
+use tauri::{App, Manager, WindowEvent};
 
 use crate::publish::TauriOut;
 use crate::window;
@@ -39,7 +40,18 @@ fn home() -> PathBuf {
 
 /// `hold.exe "<dossier>"`: the first argument that is not an option, made absolute.
 fn folder_argument() -> Option<String> {
-    let arg = std::env::args().skip(1).find(|a| !a.starts_with('-'))?;
+    folder_argument_from(std::env::args().skip(1))
+}
+
+/// The first of `args` that is not an option, made absolute. A trailing `"` is the end of
+/// `"D:\"` or `"D:\Projets\"`, whose `\"` Windows reads as a quote: the backslash is put
+/// back, so that `D:"` is the root `D:\`, not the current folder of D:.
+fn folder_argument_from(mut args: impl Iterator<Item = String>) -> Option<String> {
+    let arg = args.find(|a| !a.starts_with('-'))?;
+    let arg = match arg.strip_suffix('"') {
+        Some(rest) => format!("{rest}\\"),
+        None => arg,
+    };
     let absolute = std::path::absolute(&arg).unwrap_or_else(|_| PathBuf::from(&arg));
     Some(absolute.to_string_lossy().into_owned())
 }
@@ -119,28 +131,61 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
     let main = window::create_main(app.handle(), place)?;
     let handle = app.handle().clone();
     let follower = main.clone();
+    let closing = Arc::new(AtomicBool::new(false));
     main.on_window_event(move |event| match event {
         WindowEvent::Focused(true) => handle.state::<DrivesRefresher>().refresh(),
-        WindowEvent::CloseRequested { .. } => {
-            let hub = handle.state::<Hub>();
-            if let Some(place) = window::place_of(&follower, hub.settings().window) {
-                hub.intent(move |core| {
-                    core.set_window(place);
-                    Effects::default()
-                });
+        WindowEvent::CloseRequested { api, .. } => {
+            // Nothing that touches the disk on the window's thread: the window's place is
+            // read here, the window hidden, and the settings written on a worker, which then
+            // ends Hold.
+            api.prevent_close();
+            if closing.swap(true, Ordering::SeqCst) {
+                return;
             }
-            hub.flush();
+            let place = window::place_of(&follower, handle.state::<Hub>().settings().window);
+            let _ = follower.hide();
+            let app = handle.clone();
+            let spawned = std::thread::Builder::new()
+                .name("hold-close".into())
+                .spawn(move || {
+                    let hub = app.state::<Hub>();
+                    if let Some(place) = place {
+                        hub.intent(move |core| {
+                            core.set_window(place);
+                            Effects::default()
+                        });
+                    }
+                    hub.flush();
+                    app.exit(0);
+                });
+            if spawned.is_err() {
+                handle.exit(0);
+            }
         }
         _ => {}
     });
     Ok(())
 }
 
-/// The app's run loop events: the settings are written once more as Hold exits.
-pub fn on_run_event(app: &AppHandle, event: RunEvent) {
-    if let RunEvent::Exit = event
-        && let Some(hub) = app.try_state::<Hub>()
-    {
-        hub.flush();
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn arg(args: &[&str]) -> Option<String> {
+        folder_argument_from(args.iter().map(|a| (*a).to_string()))
+    }
+
+    #[test]
+    fn a_quoted_root_keeps_its_backslash() {
+        // `hold.exe "D:\"`: Windows reads `\"` as a quote, the argument comes as `D:"`
+        assert_eq!(arg(&[r#"D:""#]).as_deref(), Some(r"D:\"));
+        assert_eq!(arg(&[r#"D:\Projets\""#]).as_deref(), Some(r"D:\Projets\"));
+    }
+
+    #[test]
+    fn the_first_argument_that_is_not_an_option() {
+        assert_eq!(arg(&["--x", r"E:\photos"]).as_deref(), Some(r"E:\photos"));
+        assert_eq!(arg(&["--x"]), None);
+        assert_eq!(arg(&[]), None);
     }
 }
