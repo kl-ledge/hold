@@ -30,7 +30,7 @@ La feuille de route plaçait les mises à jour signées au lot 7, avec Berth. Ce
 - La vérification de l'adresse de `latest.json` a lieu après la publication : elle signale une adresse cassée, elle ne l'empêche pas. La correction est une nouvelle release, ou une retouche à la main de celle publiée.
 - L'installateur n'est toujours pas signé pour Windows (code signing) ; la signature minisign prouve seulement au plugin que le fichier vient de ce workflow.
 - Hold fait une requête HTTPS vers GitHub toutes les six heures, et une par demande de vérification. La vue n'a toujours aucun accès réseau.
-- **Les notes de release viennent de `CHANGELOG.md`** (décision du 2026-12-21, commune à Ledge, Berth et Hold) : `release.yml` découpe la section `## <version>` avec `tools/release/changelog-notes.mjs`, pour le corps de la release et le champ `notes` de `latest.json` ; une section absente ou vide fait échouer la release avant toute publication.
+- **Les notes de release viennent de `CHANGELOG.md`** (décision du 2026-12-21, commune à Ledge, Berth et Hold) : `release.yml` découpe la section `## <version>` avec `tools/release/release-notes.mjs` (le même outil que Berth), pour le corps de la release et le champ `notes` de `latest.json` ; une section absente ou vide fait échouer la release avant toute publication.
 - À mesurer sur le banc, une fois une release avec la mise à jour publiée : la pastille paraît après le téléchargement, le clic ferme Hold, la barre de progression de l'installateur paraît, la nouvelle version se rouvre avec ses onglets et sa place.
 
 ## Écarts avec l'ADR 0014 de Berth
