@@ -2,9 +2,8 @@
 //! foreground, and every 30 seconds, on a thread of its own (a network drive can take
 //! seconds to answer).
 
-use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::thread::JoinHandle;
 use std::time::Duration;
 
 use hold_core::drive::Drive;
@@ -29,43 +28,44 @@ enum Ask {
     Stop,
 }
 
-/// The refresher's thread. Stops when dropped.
+/// The refresher's thread. Told to stop when dropped, and left to end on its own: a read
+/// can block for seconds on an optical or removable drive, and dropping never waits for it
+/// (the thread ends at its next turn, without telling the sink anything more).
 pub struct DrivesRefresher {
     ask: Mutex<Sender<Ask>>,
-    thread: Option<JoinHandle<()>>,
 }
 
 impl DrivesRefresher {
     /// Starts reading the drives at once, then every `every` and on [`refresh`](Self::refresh).
     pub fn start(source: Arc<dyn DriveSource>, sink: Arc<dyn DrivesSink>, every: Duration) -> Self {
         let (tx, rx) = mpsc::channel();
-        let thread = std::thread::Builder::new()
+        let _ = std::thread::Builder::new()
             .name("hold-drives".into())
             .spawn(move || {
                 let mut last: Option<Vec<Drive>> = None;
                 loop {
                     let now = source.drives();
+                    // (asks that came in during the read are answered by it; a stop, or the
+                    // refresher gone, ends the thread without telling the sink)
+                    loop {
+                        match rx.try_recv() {
+                            Ok(Ask::Now) => {}
+                            Ok(Ask::Stop) | Err(TryRecvError::Disconnected) => return,
+                            Err(TryRecvError::Empty) => break,
+                        }
+                    }
                     if last.as_ref() != Some(&now) {
                         sink.drives(now.clone());
                         last = Some(now);
                     }
                     match rx.recv_timeout(every) {
-                        Ok(Ask::Now) | Err(RecvTimeoutError::Timeout) => {
-                            // (several asks at once are one read)
-                            while let Ok(ask) = rx.try_recv() {
-                                if matches!(ask, Ask::Stop) {
-                                    return;
-                                }
-                            }
-                        }
+                        Ok(Ask::Now) | Err(RecvTimeoutError::Timeout) => {}
                         Ok(Ask::Stop) | Err(RecvTimeoutError::Disconnected) => return,
                     }
                 }
-            })
-            .ok();
+            });
         Self {
             ask: Mutex::new(tx),
-            thread,
         }
     }
 
@@ -86,9 +86,6 @@ impl Drop for DrivesRefresher {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .send(Ask::Stop);
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
     }
 }
 
@@ -183,5 +180,37 @@ mod tests {
         let reads = *fake.reads.lock().unwrap();
         std::thread::sleep(Duration::from_millis(100));
         assert_eq!(*fake.reads.lock().unwrap(), reads);
+    }
+
+    /// A drive that blocks (an optical drive spinning up): dropping does not wait for it.
+    struct Blocked;
+
+    impl DriveSource for Blocked {
+        fn drives(&self) -> Vec<Drive> {
+            std::thread::sleep(Duration::from_secs(2));
+            Vec::new()
+        }
+    }
+
+    #[test]
+    fn dropping_does_not_wait_for_a_blocked_drive() {
+        let (tx, rx) = mpsc::channel();
+        let r = DrivesRefresher::start(
+            Arc::new(Blocked),
+            Arc::new(Sink(Mutex::new(tx))),
+            REFRESH_EVERY,
+        );
+        std::thread::sleep(Duration::from_millis(50));
+        let t = Instant::now();
+        drop(r);
+        assert!(
+            t.elapsed() < Duration::from_millis(200),
+            "took {:?}",
+            t.elapsed()
+        );
+        assert!(
+            rx.recv_timeout(Duration::from_secs(3)).is_err(),
+            "nothing told after the drop"
+        );
     }
 }
