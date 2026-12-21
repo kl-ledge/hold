@@ -228,8 +228,8 @@ class Component extends DCLogic {
       rootBg: mica ? 'var(--mica)' : 'var(--pane)',
       chromeBg: mica ? 'color-mix(in oklab, var(--side) 72%, var(--mica))' : 'var(--side)',
       path: cur.path, panes,
-      drives: [{ name: 'C: Système', free: '188,0 Go libres', used: '81%' }, { name: 'D: Données', free: '612,0 Go libres', used: '66%' }, { name: 'E: Sauvegarde', free: '1,1 To libres', used: '45%' }, { name: 'Z: partage (\\\\nas)', free: '2,4 To libres', used: '40%' }]
-        .map((d) => ({ ...d, bg: d.name.startsWith(cur.drive) ? 'var(--card)' : 'transparent' }))
+      drives: [{ name: 'Système (C:)', l: 'C:', free: '188,0 Go libres', used: '81%' }, { name: 'Données (D:)', l: 'D:', free: '612,0 Go libres', used: '66%' }, { name: 'Sauvegarde (E:)', l: 'E:', free: '1,1 To libres', used: '45%' }, { name: 'Lecteur USB (F:)', l: 'F:', free: '12,4 Go libres', used: '22%' }, { name: 'partage (\\\\nas) (Z:)', l: 'Z:', free: '2,4 To libres', used: '40%' }]
+        .map((d) => ({ ...d, bg: d.l === cur.drive ? 'var(--card)' : 'transparent' }))
     };
   }
 }
