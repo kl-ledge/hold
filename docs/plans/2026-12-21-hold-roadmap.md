@@ -12,6 +12,8 @@ Chaque lot se termine par une version installable, essayée sur la machine du pr
 
 ## Lot 1, une fenêtre qui liste
 
+Spec : [`2026-12-21-hold-lot-1-design.md`](../specs/2026-12-21-hold-lot-1-design.md) · Plan : [`2026-12-21-hold-lot-1.md`](2026-12-21-hold-lot-1.md) · ADR [0005](../adr/0005-listing-protocol.md).
+
 - Squelette Tauri 2 + React, jetons de Ledge, Geist, thèmes clair et sombre, Mica.
 - `hold-engine` : listage hors du fil de la fenêtre, par morceaux, repris de `rf-win/src/listing.rs` et `rf-core` (entrées, tri, formats).
 - Un volet : onglets, ligne du chemin, colonnes Nom, Ext., Taille, Modifié, tri, curseur, résumé.
@@ -32,6 +34,7 @@ Accepté quand : on parcourt tout son disque au clavier, et le banc tient la cib
 
 - Copier, déplacer, dupliquer, renommer, nouveau dossier, nouveau fichier : moteur de `rf-win` (`fastcopy.rs`, `fileops.rs`).
 - File d'attente, fenêtre de copie et indicateur de la barre de titre.
+- Surveillance du dossier ouvert : la liste suit les changements faits par Hold et par les autres programmes (`rf-win/src/watch.rs`).
 - Conflits de noms, corbeille (`fastrecycle.rs`), annuler et rétablir (`rf-core/src/history.rs`, `transfer.rs`).
 - Presse-papiers avec les autres programmes ; élévation pour une opération (`rf-elevate`).
 

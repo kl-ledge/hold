@@ -1,0 +1,17 @@
+{"v":3,"createdOnFiles":{"v":1,"at":"2026-12-21T11:30:00Z"},"title":"Hold, lot 1 : états de la fenêtre","launch":{"view":"canvas"},"pages":[],
+"boards":{
+"Main.dc.html":{"x":0,"y":0,"w":1280,"h":800,"title":"1 · Fenêtre du lot 1, sombre (cliquable)","is_interactive":true},
+"Clair.dc.html":{"x":1360,"y":0,"w":1280,"h":800,"title":"2 · Thème clair, fichiers cachés affichés (Ctrl H)","is_interactive":true},
+"Mica.dc.html":{"x":2720,"y":0,"w":1280,"h":800,"title":"3 · Mica derrière la barre de titre et la barre latérale","is_interactive":true},
+"Lecture.dc.html":{"x":0,"y":920,"w":1280,"h":800,"title":"4 · Lecture en cours (100 000 fichiers)","is_interactive":true},
+"Vide.dc.html":{"x":1360,"y":920,"w":1280,"h":800,"title":"5 · Dossier vide","is_interactive":true},
+"Alerte.dc.html":{"x":2720,"y":920,"w":1280,"h":800,"title":"6 · Alerte : accès refusé","is_interactive":true},
+"CtrlL.dc.html":{"x":0,"y":1840,"w":1280,"h":800,"title":"7 · Ctrl L : le fil d'Ariane devient un champ","is_interactive":true},
+"Verrou.dc.html":{"x":1360,"y":1840,"w":1280,"h":800,"title":"8 · Onglet verrouillé et son menu","is_interactive":true},
+"Icones.dc.html":{"x":2720,"y":1840,"w":1280,"h":800,"title":"9 · Vue Icônes avec miniatures","is_interactive":true},
+"Window.dc.html":{"x":0,"y":2760,"w":1280,"h":800,"title":"Composant : la fenêtre (réglages dans Tweaks)","is_interactive":true}
+},
+"order":["Main.dc.html","Clair.dc.html","Mica.dc.html","Lecture.dc.html","Vide.dc.html","Alerte.dc.html","CtrlL.dc.html","Verrou.dc.html","Icones.dc.html","Window.dc.html"],
+"notes":{"t1":{"x":0,"y":-300,"text":"Hold, lot 1 : une fenêtre qui liste","kind":"title1","maxW":4000},
+"n1":{"x":4080,"y":0,"w":380,"text":"Ce qui n'est pas dessiné arrive plus tard : recherche (lot 5), « Deux volets », ligne de commande, barre des touches, favoris (lot 2), engrenage (lot 6), indicateur de copie (lot 3).\n\nSur chaque plan : clic sur une ligne = curseur, double clic sur un dossier = y entrer, clic sur un onglet, Détails | Icônes, clic sur le fil d'Ariane = Ctrl L."}}
+,"designSystems":[]}
