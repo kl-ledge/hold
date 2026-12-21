@@ -40,3 +40,14 @@ test("a tile's picture fits the tile's art box", () => {
   const box = container.querySelector(".hold-pic") as HTMLElement;
   expect([box.style.width, box.style.height]).toEqual(["96px", "80px"]);
 });
+
+test("a picture that did not come is asked again by the next listing", () => {
+  const src = "http://hold-icon.localhost/m%3Aab%3A96?scale=1";
+  const { container, rerender } = render(<RowIcon kind="file" size={56} generation={3} src={src} />);
+  fireEvent.error(container.querySelector("img") as HTMLImageElement);
+  expect(container.querySelector("img")).toBeNull();
+  rerender(<RowIcon kind="file" size={56} generation={3} src={src} />);
+  expect(container.querySelector("img")).toBeNull();
+  rerender(<RowIcon kind="file" size={56} generation={4} src={src} />);
+  expect(container.querySelector("img")).not.toBeNull();
+});
