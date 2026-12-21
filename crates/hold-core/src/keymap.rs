@@ -133,7 +133,7 @@ pub enum Action {
     OpenLeft,
     /// Ctrl →: the same in the right pane, shown if it was not.
     OpenRight,
-    /// Space: mark or unmark the entry under the cursor, then the next one; on a folder, also
+    /// Space: mark or unmark the entry under the cursor, which stays there; on a folder, also
     /// walk it for its size.
     Mark,
     /// Insert: mark or unmark the entry under the cursor, then the next one.
