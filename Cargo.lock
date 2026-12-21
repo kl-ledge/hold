@@ -1170,6 +1170,10 @@ dependencies = [
 [[package]]
 name = "hold-engine"
 version = "0.1.0"
+dependencies = [
+ "hold-core",
+ "hold-win",
+]
 
 [[package]]
 name = "hold-win"
