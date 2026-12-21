@@ -302,6 +302,10 @@
       "action": "restoreMarks"
     },
     {
+      "keys": "Alt+Shift+Enter",
+      "action": "folderSizes"
+    },
+    {
       "keys": "Alt+Digit1",
       "action": {
         "tabGo": 1

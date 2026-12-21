@@ -68,7 +68,7 @@ fn joined_target(dir: &Path, target: PathBuf) -> PathBuf {
 
 /// One `FindFirstFileExW` on `pattern` (NUL-terminated UTF-16) into `data`; the error code
 /// when it fails.
-fn find_first(
+pub(crate) fn find_first(
     pattern: &[u16],
     data: &mut WIN32_FIND_DATAW,
     level: FINDEX_INFO_LEVELS,
@@ -231,7 +231,7 @@ fn to_entry(d: &WIN32_FIND_DATAW) -> Option<Entry> {
 /// Whether a failed first look is asked again the plain way (standard records, no large fetch): ERROR_NO_MORE_FILES, which a
 /// first look should never give for a folder that holds something, and ERROR_INVALID_PARAMETER / ERROR_NOT_SUPPORTED /
 /// ERROR_INVALID_FUNCTION, a file system that does not know the quick form.
-fn asks_again_plainly(code: u32) -> bool {
+pub(crate) fn asks_again_plainly(code: u32) -> bool {
     matches!(code, 18 | 87 | 50 | 1)
 }
 

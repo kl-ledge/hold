@@ -4,8 +4,9 @@
 //!
 //! Nothing here touches the disk: an intent changes the state and returns the
 //! [`Effects`] the caller hands to the workers once the state's lock is released
-//! (listings to start or cancel, sorts to run, files to open). Their results come back
-//! through [`Core::on_progress`], [`Core::on_failed`] and [`Core::on_open_failed`].
+//! (listings to start or cancel, sorts to run, files to open, folders to walk for their
+//! size). Their results come back through [`Core::on_progress`], [`Core::on_failed`],
+//! [`Core::on_open_failed`] and [`Core::on_size`].
 
 mod intents;
 mod pane;
@@ -20,10 +21,13 @@ mod pane_tests;
 #[cfg(test)]
 mod path_tests;
 #[cfg(test)]
+mod size_tests;
+#[cfg(test)]
 mod tab_tests;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -42,6 +46,7 @@ pub use pane::MAX_CLOSED;
 pub use tab::View;
 
 pub(crate) use pane::Pane;
+pub(crate) use tab::DirSize;
 pub(crate) use tab::{ListState, Tab};
 
 /// Lists `dir` for `tab`; its results come back with `generation`.
@@ -73,6 +78,9 @@ pub struct SortJob {
     pub sort: SortSpec,
     /// Which entries the list shows.
     pub filter: Filter,
+    /// The folders' sizes known, by index in `entries`: a sort by size takes them instead of
+    /// the folders' 0.
+    pub sizes: Arc<HashMap<u32, u64>>,
 }
 
 impl SortJob {
@@ -82,9 +90,24 @@ impl SortJob {
         let mut order: Vec<u32> = (0..self.entries.len() as u32)
             .filter(|&i| self.filter.accepts(&self.entries[i as usize]))
             .collect();
-        self.sort.sort_indices(&self.entries, &mut order);
+        self.sort
+            .sort_indices_sized(&self.entries, &mut order, &self.sizes);
         order.into()
     }
+}
+
+/// Walks a folder for its size, off the window's thread and the state's lock; the size
+/// comes back through [`Core::on_size`] with `tab`, `epoch` and `index`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SizeJob {
+    /// The tab whose list shows the folder.
+    pub tab: TabId,
+    /// The tab's sizes when it was asked: a folder change or Ctrl R makes it late.
+    pub epoch: u64,
+    /// The folder's index in the tab's entries.
+    pub index: u32,
+    /// The folder.
+    pub path: PathBuf,
 }
 
 /// The listing under way takes another sort or filter, without reading the disk again: from
@@ -145,6 +168,11 @@ pub struct Effects {
     pub resort: Vec<ResortJob>,
     /// Files to open.
     pub open: Vec<OpenJob>,
+    /// Folder sizes to walk for: a new epoch of a tab gives up that tab's older walks.
+    pub sizes: Vec<SizeJob>,
+    /// Tabs whose folder walks are given up (a folder change, Ctrl R, the tab closed), before
+    /// the walks to start.
+    pub cancel_sizes: Vec<TabId>,
     /// Hold is to quit.
     pub quit: bool,
 }
@@ -157,6 +185,8 @@ impl Effects {
         self.sort.extend(other.sort);
         self.resort.extend(other.resort);
         self.open.extend(other.open);
+        self.sizes.extend(other.sizes);
+        self.cancel_sizes.extend(other.cancel_sizes);
         self.quit |= other.quit;
     }
 
@@ -167,6 +197,8 @@ impl Effects {
             && self.sort.is_empty()
             && self.resort.is_empty()
             && self.open.is_empty()
+            && self.sizes.is_empty()
+            && self.cancel_sizes.is_empty()
             && !self.quit
     }
 }

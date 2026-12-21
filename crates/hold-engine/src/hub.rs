@@ -8,9 +8,9 @@
 //! directly, under the lock.
 //!
 //! Lock rule: the state's lock is held only while the state changes or is read. Listings
-//! are started and cancelled, sorts run, files open, settings are written and snapshots
-//! published after it is released ([`Lister::start`] may wait for a hand-over to the sink,
-//! which takes the lock).
+//! and folder walks are started and cancelled, sorts run, files open, settings are written
+//! and snapshots published after it is released ([`Lister::start`] may wait for a hand-over
+//! to the sink, which takes the lock).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use hold_core::drive::Drive;
 use hold_core::entry::Entry;
-use hold_core::listing::{ListError, TabId};
+use hold_core::listing::{FolderSize, ListError, TabId};
 use hold_core::messages::OpenFailure;
 use hold_core::rows::RowsPage;
 use hold_core::settings::{self, Settings};
@@ -31,6 +31,7 @@ use hold_core::state::{Core, Effects, ListJob, Refusal, SortJob};
 use crate::drives::DrivesSink;
 use crate::icons::Icons;
 use crate::lister::{DirSource, Lister, ListingSink};
+use crate::sizes::{SizeSink, SizeSource, Sizer};
 
 /// The least time between two snapshots: one a frame. Intents and batches within it share
 /// one snapshot.
@@ -66,6 +67,8 @@ pub struct HubConfig {
     /// The icon service: a listing started drops the icons still queued, and the pages of
     /// rows teach it the files of their keys.
     pub icons: Option<Arc<Icons>>,
+    /// Where folders are walked for their size.
+    pub sizes: Arc<dyn SizeSource>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -83,6 +86,7 @@ type Task = Box<dyn FnOnce(&Inner) + Send>;
 struct Inner {
     core: Mutex<Core>,
     lister: Lister,
+    sizer: Sizer,
     out: Arc<dyn Outside>,
     pacer: Arc<Pacer>,
     saver: Option<Saver>,
@@ -128,6 +132,7 @@ impl Hub {
         let inner = Arc::new_cyclic(|me| Inner {
             core: Mutex::new(core),
             lister: Lister::new(dirs),
+            sizer: Sizer::new(config.sizes),
             out,
             pacer: pacer.clone(),
             saver,
@@ -282,6 +287,14 @@ impl Inner {
         for job in fx.sort {
             self.sort(job);
         }
+        for tab in fx.cancel_sizes {
+            self.sizer.cancel(tab);
+        }
+        for job in fx.sizes {
+            let sink: Arc<dyn SizeSink> = Arc::new(SizesTo(self.me.clone()));
+            self.sizer
+                .start(job.tab, job.epoch, job.index, job.path, sink);
+        }
         for job in fx.open {
             let me = self.me.clone();
             let out = self.out.clone();
@@ -373,7 +386,15 @@ impl Inner {
         done: bool,
     ) {
         let received = entries.len();
-        let changed = lock(&self.core).on_progress(tab, generation, entries, order, done);
+        let (changed, sort) = {
+            let mut core = lock(&self.core);
+            let changed = core.on_progress(tab, generation, entries, order, done);
+            // (a listing sorted by size as it came in, sorted again with the folder sizes)
+            (changed, core.size_sort(tab))
+        };
+        if let Some(job) = sort {
+            self.sort(job);
+        }
         if changed {
             if let Some(trace) = &self.trace {
                 trace.progress(&*self.out, tab, generation, received, done);
@@ -408,6 +429,18 @@ impl ListingSink for ListingTo {
     fn failed(&self, tab: TabId, generation: u64, error: ListError) {
         if let Some(inner) = self.0.upgrade() {
             inner.failed(tab, generation, error);
+        }
+    }
+}
+
+/// The folder sizes, into the state: through the queue, as intents (a size may ask for a
+/// sort by size).
+struct SizesTo(Weak<Inner>);
+
+impl SizeSink for SizesTo {
+    fn size(&self, tab: TabId, epoch: u64, index: u32, size: FolderSize) {
+        if let Some(inner) = self.0.upgrade() {
+            inner.intent(move |core| core.on_size(tab, epoch, index, size));
         }
     }
 }

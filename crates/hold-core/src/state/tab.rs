@@ -1,6 +1,6 @@
 //! A tab: its folder and history, its listing, its cursor, its sort and view.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -316,6 +316,58 @@ impl Marks {
     }
 }
 
+/// A folder's size, asked for with Space or Alt Shift Enter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DirSize {
+    /// Being walked: the row shows « … ».
+    Computing,
+    /// Walked: the row shows it, with « + » when `partial` (a subfolder could not be read).
+    Known { bytes: u64, partial: bool },
+}
+
+/// A tab's folder sizes: by entry index, like the marks, so that they stay on their folders
+/// when batches come in or the order changes. They go when the tab lists its folder again
+/// (another folder, Ctrl R), and so does their `epoch`: a walk of an older epoch is late.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Sizes {
+    pub epoch: u64,
+    pub by_index: HashMap<u32, DirSize>,
+    /// The listing just done was sorted by size without the sizes known: it is to be sorted
+    /// again with them ([`Core::size_sort`](super::Core::size_sort)).
+    pub sort_pending: bool,
+}
+
+impl Sizes {
+    pub fn get(&self, index: u32) -> Option<DirSize> {
+        self.by_index.get(&index).copied()
+    }
+
+    /// Whether a walk is under way.
+    pub fn computing(&self) -> bool {
+        self.by_index.values().any(|s| *s == DirSize::Computing)
+    }
+
+    /// The sizes known, for a sort by size.
+    pub fn known(&self) -> HashMap<u32, u64> {
+        self.by_index
+            .iter()
+            .filter_map(|(&i, s)| match s {
+                DirSize::Known { bytes, .. } => Some((i, *bytes)),
+                DirSize::Computing => None,
+            })
+            .collect()
+    }
+
+    /// Drops every size; walks under way become late. Returns whether some were under way.
+    pub fn clear(&mut self) -> bool {
+        let computing = self.computing();
+        self.by_index.clear();
+        self.sort_pending = false;
+        self.epoch += 1;
+        computing
+    }
+}
+
 /// What a tab goes back to when the folder it was going to cannot be listed.
 #[derive(Debug, Clone)]
 pub(crate) enum Fallback {
@@ -368,6 +420,8 @@ pub(crate) struct Tab {
     pub editing: bool,
     /// The entries marked.
     pub marks: Marks,
+    /// The folder sizes asked for.
+    pub sizes: Sizes,
 }
 
 impl Tab {
@@ -388,6 +442,7 @@ impl Tab {
             alert: None,
             editing: false,
             marks: Marks::default(),
+            sizes: Sizes::default(),
         }
     }
 
@@ -414,7 +469,8 @@ impl Tab {
         }
     }
 
-    /// How many entries shown are marked, and what they weigh.
+    /// How many entries shown are marked, and what they weigh: the files, and the folders
+    /// whose size is known.
     pub fn marked(&self) -> (u64, u64) {
         let (mut count, mut bytes) = (0, 0);
         for &i in self.list.order.iter() {
@@ -422,9 +478,10 @@ impl Tab {
                 && let Some(e) = self.list.entries.get(i as usize)
             {
                 count += 1;
-                // (a folder's size is task 3's)
                 if !e.is_dir() {
                     bytes += e.size;
+                } else if let Some(DirSize::Known { bytes: b, .. }) = self.sizes.get(i) {
+                    bytes += b;
                 }
             }
         }

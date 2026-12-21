@@ -81,7 +81,8 @@ export type Action =
   | "unmarkMask"
   | "invertMarks"
   | "markSameExt"
-  | "restoreMarks";
+  | "restoreMarks"
+  | "folderSizes";
 
 /** One key of the table: `Ctrl+Shift+F3`, `Alt+ArrowLeft`, `Alt+Digit1`. */
 export interface KeyBinding {

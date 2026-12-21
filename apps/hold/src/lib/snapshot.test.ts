@@ -52,6 +52,7 @@ test("the key table carries known actions only", () => {
     "invertMarks",
     "markSameExt",
     "restoreMarks",
+    "folderSizes",
   ])
     expect(isAction(action)).toBe(true);
   expect(isAction({ tabGo: 9 })).toBe(true);
