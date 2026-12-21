@@ -21,7 +21,7 @@ C'est aussi le lot qui pose ce que les sept suivants réutilisent : l'état en R
 - Le second volet, « Deux volets », Tab, Ctrl U, Ctrl → : lot 2.
 - Le marquage, la ligne de commande, la barre des touches de fonction, les favoris, le saut rapide, Alt F1 et Alt F2 : lot 2.
 - Toute opération sur les fichiers, le presse-papiers, le menu contextuel : lot 3.
-- L'aperçu, F3, F4, les archives : lot 4. La recherche (le champ de la barre d'outils n'est pas affiché) : lot 5.
+- L'aperçu, F3, F4, les archives : lot 4. La recherche : lot 5.
 - La fenêtre Paramètres et la modification des raccourcis : lot 6.
 - Le lien avec Berth, l'instance unique, `--select`, la signature et les mises à jour : lot 7.
 
@@ -39,9 +39,10 @@ C'est aussi le lot qui pose ce que les sept suivants réutilisent : l'état en R
 La disposition de `Main.dc.html`, réduite à ce que fait le lot 1 et dessinée dans [`docs/mockups/lot-1/`](../mockups/lot-1/), de haut en bas :
 
 1. **Barre de titre** (40 px, dessinée par Hold) : icône dossier corail, « Fichiers », chemin de l'onglet actif en texte secondaire ; à droite Réduire, Agrandir, Fermer. Un glisser déplace la fenêtre, un double clic l'agrandit.
-2. **Barre d'outils** : Précédent, Suivant, Parent (grisés quand ils ne mènent nulle part), le fil d'Ariane, le groupe « Détails | Icônes ».
-3. **Barre latérale** (210 px) : titre « LECTEURS », un bouton par lecteur avec son nom, l'espace libre et une jauge d'espace utilisé. Un clic ouvre la racine du lecteur dans l'onglet actif.
-4. **Le volet** : barre d'onglets, ligne lecteur et chemin, en-têtes de colonnes, liste, résumé.
+2. **Barre latérale** (210 px) : titre « LECTEURS », un bouton par lecteur avec son nom (`C: Système` ; un disque fixe sans nom de volume s'appelle « Disque local (D:) », comme dans l'Explorateur), l'espace libre (`188,0 Go libres`, une décimale comme les tailles) et une jauge d'espace utilisé. Un clic ouvre la racine du lecteur dans l'onglet actif.
+3. **Le volet** : barre d'onglets, ligne du chemin, en-têtes de colonnes, liste, résumé. La **ligne du chemin** (38 px) porte, de gauche à droite : Précédent, Suivant et Parent (boutons de 26 px, grisés quand ils ne mènent nulle part), la puce du lecteur, le chemin aux segments cliquables, l'espace libre, et le sélecteur de vue (icônes Liste et Grille, info-bulles Détails et Icônes). Chaque volet a ainsi sa navigation et sa vue : la vue en deux volets du lot 2 n'a besoin de rien de plus.
+
+Il n'y a pas de barre d'outils.
 
 Le volet porte le liseré corail du volet actif (il est seul, il est toujours actif).
 
@@ -57,7 +58,7 @@ Le volet porte le liseré corail du volet actif (il est seul, il est toujours ac
 - **Résumé** sous la liste : `6 dossiers · 8 fichiers, 316,8 Ko`. Le décompte des marqués s'y ajoutera au lot 2.
 - **Fichiers cachés** : Ctrl H les montre ou les cache, pour tous les onglets ; le réglage est gardé. Cachés par défaut. Un fichier caché affiché est écrit en texte secondaire. Les fichiers système cachés suivent le même réglage.
 - **Actualisation** : seulement à la demande (Ctrl R, F2) ; Hold ne surveille pas encore le dossier ouvert (lot 3).
-- **Vues** : Détails (par défaut) et Icônes (Ctrl F2, Ctrl F1, ou le groupe de la barre d'outils), par onglet. La vue Icônes montre une grille de vignettes de 96 px : l'icône du shell, ou la miniature pour les images et les vidéos que Windows sait dessiner.
+- **Vues** : Détails (par défaut) et Icônes (Ctrl F2, Ctrl F1, ou le sélecteur Détails | Icônes de la ligne du chemin), par onglet. La vue Icônes montre une grille de vignettes de 96 px : l'icône du shell, ou la miniature pour les images et les vidéos que Windows sait dessiner.
 - **Icônes** : chaque ligne a l'icône que lui donne Windows, 16 px en Détails. Tant qu'elle n'est pas arrivée, la ligne montre l'icône dossier ou fichier de la maquette ; l'arrivée ne décale rien.
 
 ### Ouvrir et naviguer
@@ -68,11 +69,11 @@ Le volet porte le liseré corail du volet actif (il est seul, il est toujours ac
 | Retour arrière, Ctrl PgPréc | Remonter au parent, le curseur sur le dossier qu'on quitte. |
 | Alt ←, Alt → | Précédent et suivant dans l'historique de l'onglet. |
 | Ctrl \ | Racine du lecteur. |
-| Ctrl L, Alt D | Le fil d'Ariane devient un champ avec le chemin, tout sélectionné. Entrée y va ; Échap annule. |
+| Ctrl L, Alt D | La ligne du chemin du volet devient un champ avec le chemin, tout sélectionné. Entrée y va ; Échap annule. |
 | Ctrl R, F2 | Actualiser, le curseur reste sur la même entrée si elle existe encore. |
 
-- Le **fil d'Ariane** montre `D: › Projets › berth` ; un clic sur un segment y va ; le dernier segment est en gras.
-- La **ligne lecteur et chemin** montre la puce `D:`, `D:\Projets\berth\*.*` en Geist Mono, et `612 Go libres sur 1,8 To` à droite.
+- La **ligne du chemin**, au-dessus de la liste, montre la puce du lecteur `D:`, le chemin `D:\Projets\berth\*.*` en Geist Mono, et l'espace libre à droite (`612,0 Go libres sur 1,8 To`). Chaque segment du chemin se clique et mène à ce dossier ; le dernier est en gras. C'est le seul endroit où le chemin s'affiche dans le volet.
+- Le sélecteur de vue est fait de deux boutons icônes de 26 × 22 px, Liste et Grille, nommés « Vue détails (Ctrl F2) » et « Vue icônes (Ctrl F1) » pour les lecteurs d'écran, avec les info-bulles « Détails (Ctrl F2) » et « Icônes (Ctrl F1) ».
 - Un champ Ctrl L accepte un chemin absolu, un chemin UNC, une lettre de lecteur (`d:`) et les variables d'environnement (`%APPDATA%`). Un chemin vers un fichier ouvre son dossier avec le curseur dessus.
 - Les chemins longs (plus de 260 caractères) se listent et s'ouvrent.
 
