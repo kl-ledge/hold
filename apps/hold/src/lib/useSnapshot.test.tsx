@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+// Copyright (c) 2026 kl-ledge. MIT License: see https://github.com/kl-ledge/berth/blob/main/LICENSE.
+// From Berth apps/berth/src/lib/useSnapshot.test.tsx at fde6d58, adapted for Hold.
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import fixture from "../../../../crates/hold-core/tests/fixtures/snapshot.json";
