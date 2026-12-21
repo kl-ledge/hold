@@ -4,7 +4,7 @@ Une note par passage au banc : le build testé, ce qui a été mesuré, ce qui r
 
 ## Le build
 
-L'installeur NSIS de release, non signé, se construit dans la CI à la demande : workflow « Build Windows » (`.github/workflows/build-windows.yml`), lancé par `gh workflow run build-windows.yml --ref <branche>`. L'artefact `hold-<sha court>-setup` contient `Hold_<version>_x64-setup.exe` et est gardé 14 jours. L'installation est par utilisateur, sans droits administrateur. Windows SmartScreen prévient qu'il ne connaît pas l'éditeur : l'installeur n'est pas signé avant le lot 7.
+L'installeur NSIS de release, non signé, se construit dans la CI à la demande : workflow « Build Windows » (`.github/workflows/build-windows.yml`), lancé en poussant un commit sur une branche `build/**` (`git push origin feat/lot-1:build/lot-1`), ou par `gh workflow run build-windows.yml --ref <branche>` une fois le fichier sur main. L'artefact `hold-<sha court>-setup` contient `Hold_<version>_x64-setup.exe` et est gardé 14 jours. L'installation est par utilisateur, sans droits administrateur. Windows SmartScreen prévient qu'il ne connaît pas l'éditeur : l'installeur n'est pas signé avant le lot 7.
 
 Noter dans la fiche le commit et le nom de l'artefact : ce sont eux qui disent ce qui a été mesuré.
 
