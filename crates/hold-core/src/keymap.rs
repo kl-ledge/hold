@@ -54,10 +54,14 @@ pub enum Action {
     PageUp,
     /// PgDn: a page down.
     PageDown,
-    /// ↑: the row above.
+    /// ↑: the row above; in Icons, the tile above.
     Up,
-    /// ↓: the row below.
+    /// ↓: the row below; in Icons, the tile below.
     Down,
+    /// ←: in Icons, the tile on the left; nothing in Details.
+    Left,
+    /// →: in Icons, the tile on the right; nothing in Details.
+    Right,
     /// Ctrl T: a new tab on the same folder.
     TabNew,
     /// Ctrl ↑: the folder under the cursor in a new tab.
@@ -127,6 +131,8 @@ pub fn default_keymap() -> Vec<KeyBinding> {
         ("PageDown", PageDown),
         ("ArrowUp", Up),
         ("ArrowDown", Down),
+        ("ArrowLeft", Left),
+        ("ArrowRight", Right),
         ("Ctrl+T", TabNew),
         ("Ctrl+ArrowUp", TabOpenUnderCursor),
         ("Ctrl+W", TabClose),
@@ -212,8 +218,8 @@ mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
     /// The lines of `docs/shortcuts.md` lot 1 does, by their label, and their action.
-    /// `PageUp` stands for the line « Page précédente / suivante » (its second key is
-    /// `PageDown`'s); `TabGo(1)` for « Aller à l'onglet 1 à 9 ».
+    /// `PageUp`, `Up` and `Left` stand for a line of two keys, the second one `PageDown`'s,
+    /// `Down`'s and `Right`'s; `TabGo(1)` for « Aller à l'onglet 1 à 9 ».
     const LOT_1: &[(&str, Action)] = &[
         ("Ouvrir le fichier ou entrer dans le dossier", Action::Open),
         ("Dossier parent", Action::Parent),
@@ -224,6 +230,8 @@ mod tests {
         ("Première entrée", Action::First),
         ("Dernière entrée", Action::Last),
         ("Page précédente / suivante", Action::PageUp),
+        ("Entrée au-dessus / en dessous", Action::Up),
+        ("Entrée à gauche / à droite (vue Icônes)", Action::Left),
         ("Nouvel onglet", Action::TabNew),
         (
             "Ouvrir le dossier sous le curseur dans un onglet",
@@ -316,15 +324,22 @@ mod tests {
             let md_keys = md
                 .get(label)
                 .unwrap_or_else(|| panic!("« {label} » is not a line of docs/shortcuts.md"));
-            let (actions, want): (Vec<Action>, Vec<BTreeSet<String>>) = match action {
-                Action::PageUp => (
-                    vec![Action::PageUp, Action::PageDown],
+            // a line of two keys, one action each
+            let pair = match action {
+                Action::PageUp => Some(Action::PageDown),
+                Action::Up => Some(Action::Down),
+                Action::Left => Some(Action::Right),
+                _ => None,
+            };
+            let (actions, want): (Vec<Action>, Vec<BTreeSet<String>>) = match (action, pair) {
+                (_, Some(second)) => (
+                    vec![action, second],
                     md_keys
                         .iter()
                         .map(|k| BTreeSet::from([from_md(k)]))
                         .collect(),
                 ),
-                Action::TabGo(_) => {
+                (Action::TabGo(_), _) => {
                     assert_eq!(md_keys, &["Alt 1…9"]);
                     (
                         (1..=9).map(Action::TabGo).collect(),
@@ -343,8 +358,6 @@ mod tests {
                 covered.insert(format!("{a:?}"));
             }
         }
-        // the cursor's arrows have no line: they are not an action one rebinds
-        covered.extend(["Up".to_string(), "Down".to_string()]);
         for b in &table {
             assert!(
                 covered.contains(&format!("{:?}", b.action)),

@@ -86,6 +86,19 @@ test("the WebView's own keys are swallowed and do nothing", () => {
   }
 });
 
+test("the arrows move the cursor; ← and → are the Icons view's, and still move a caret in the field", () => {
+  expect(keydown({ key: "ArrowUp", code: "ArrowUp" }).ran).toEqual(["up"]);
+  expect(keydown({ key: "ArrowDown", code: "ArrowDown" }).ran).toEqual(["down"]);
+  expect(keydown({ key: "ArrowLeft", code: "ArrowLeft" }).ran).toEqual(["left"]);
+  const right = keydown({ key: "ArrowRight", code: "ArrowRight" });
+  expect(right.ran).toEqual(["right"]);
+  expect(right.event.defaultPrevented).toBe(true);
+  const field = document.createElement("input");
+  const caret = keydown({ key: "ArrowLeft", code: "ArrowLeft" }, field);
+  expect(caret.ran).toEqual([]);
+  expect(caret.event.defaultPrevented).toBe(false);
+});
+
 test("Ctrl R refreshes the folder, not the page", () => {
   const { event, ran } = keydown({ key: "r", code: "KeyR", ctrlKey: true });
   expect(ran).toEqual(["refresh"]);

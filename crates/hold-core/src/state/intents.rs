@@ -62,12 +62,15 @@ impl Core {
     }
 
     /// A key, a button or a menu, on the active pane. `page_rows` is how many rows the
-    /// list shows, for PgUp and PgDn.
-    pub fn act(&mut self, action: Action, page_rows: u32) -> Effects {
+    /// list shows, for PgUp and PgDn; `columns` how many tiles a line of the Icons view
+    /// holds, for ↑ and ↓ there.
+    pub fn act(&mut self, action: Action, page_rows: u32, columns: u32) -> Effects {
         self.begin();
         let mut fx = Effects::default();
         let (p, t) = self.active();
         let page = page_rows.max(1);
+        let icons = self.tab(p, t).view == View::Icons;
+        let line = if icons { columns.max(1) } else { 1 };
         match action {
             Action::Open => {
                 let row = self.tab(p, t).cursor.row;
@@ -99,8 +102,24 @@ impl Core {
             Action::Refresh => self.refresh(p, t, &mut fx),
             Action::First => self.move_cursor(p, t, |_, _| 0),
             Action::Last => self.move_cursor(p, t, |_, rows| rows.saturating_sub(1)),
-            Action::Up => self.move_cursor(p, t, |row, _| row.saturating_sub(1)),
-            Action::Down => self.move_cursor(p, t, |row, _| row.saturating_add(1)),
+            // the first line: ↑ stays
+            Action::Up => {
+                self.move_cursor(p, t, |row, _| if row >= line { row - line } else { row })
+            }
+            // no tile below: the last one if it is on a line below, else stay
+            Action::Down => self.move_cursor(p, t, |row, rows| {
+                let last = rows.saturating_sub(1);
+                if row.saturating_add(line) <= last {
+                    row + line
+                } else if row / line < last / line {
+                    last
+                } else {
+                    row
+                }
+            }),
+            Action::Left if icons => self.move_cursor(p, t, |row, _| row.saturating_sub(1)),
+            Action::Right if icons => self.move_cursor(p, t, |row, _| row.saturating_add(1)),
+            Action::Left | Action::Right => {}
             Action::PageUp => self.move_cursor(p, t, |row, _| row.saturating_sub(page)),
             Action::PageDown => self.move_cursor(p, t, |row, _| row.saturating_add(page)),
             Action::TabNew => self.tab_new(p, t, &mut fx),

@@ -27,21 +27,21 @@ function useRowCache(tab: TabView): RowCache {
 /**
  * A pane: its tab bar, its path line, the alert, the list (Détails) or the grid (Icônes), and
  * the summary. The active pane has the coral edge; lot 1 has one pane, always active.
- * @param props - `pane`, `active`, `act` (runs an action on the active pane), `onPageRows`
- * (how many rows a page of the list holds), `steer` (the keys and clicks sent).
+ * @param props - `pane`, `active`, `act` (runs an action on the active pane), `onLayout`
+ * (how many rows a page of the list holds, and tiles a line of the grid), `steer` (the keys and clicks sent).
  * @returns The pane.
  */
 export function Pane({
   pane,
   active,
   act,
-  onPageRows,
+  onLayout,
   steer,
 }: {
   pane: PaneView;
   active: boolean;
   act: (action: Action) => void;
-  onPageRows: (rows: number) => void;
+  onLayout: (pageRows: number, columns: number) => void;
   steer: Steer;
 }) {
   const tab = pane.tab;
@@ -54,10 +54,10 @@ export function Pane({
       {tab.view === "details" ? (
         <>
           <ColumnHeaders tab={tab} />
-          <FileList tab={tab} cache={cache} onPageRows={onPageRows} steer={steer} />
+          <FileList tab={tab} cache={cache} onLayout={onLayout} steer={steer} />
         </>
       ) : (
-        <IconGrid tab={tab} cache={cache} onPageRows={onPageRows} steer={steer} />
+        <IconGrid tab={tab} cache={cache} onLayout={onLayout} steer={steer} />
       )}
       <Summary tab={tab} />
     </section>

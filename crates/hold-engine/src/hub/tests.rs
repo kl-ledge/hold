@@ -184,7 +184,7 @@ fn a_command_never_lists_on_its_own_thread() {
     let calls = r.disk.calls.load(Ordering::SeqCst);
     let tab = r.hub.snapshot().panes[0].tab.id;
     r.hub.intent(move |core| core.navigate(tab, r"D:\x\sous"));
-    r.hub.intent(|core| core.act(Action::Refresh, 10));
+    r.hub.intent(|core| core.act(Action::Refresh, 10, 1));
     let s = r.until(|s| {
         s.panes[0].tab.path == r"D:\x\sous" && s.panes[0].tab.listing == ListingState::Ready
     });
@@ -208,7 +208,7 @@ fn sorting_while_reading_does_not_read_the_disk_again() {
     let tab = r.hub.snapshot().panes[0].tab.id;
     r.hub.intent(move |core| core.navigate(tab, r"D:\grand"));
     r.until(|s| s.panes[0].tab.received == 300);
-    r.hub.intent(|core| core.act(Action::SortSize, 10));
+    r.hub.intent(|core| core.act(Action::SortSize, 10, 1));
     open.send(()).unwrap();
     let s = r.until(|s| {
         s.panes[0].tab.path == r"D:\grand" && s.panes[0].tab.listing == ListingState::Ready
@@ -228,7 +228,7 @@ fn rows_refuses_stale_generation() {
     let page = r.hub.rows(tab.id, tab.generation, 0, 100).unwrap();
     assert_eq!(page.rows.len(), 5);
     let old = tab.generation;
-    r.hub.intent(|core| core.act(Action::SortSize, 10));
+    r.hub.intent(|core| core.act(Action::SortSize, 10, 1));
     let s = r.until(|s| s.panes[0].tab.generation != old);
     assert_eq!(
         r.hub.rows(s.panes[0].tab.id, old, 0, 100),
@@ -248,13 +248,13 @@ fn two_intents_in_one_frame_give_one_snapshot() {
     r.ready();
     r.settle(Duration::from_millis(400));
     // a snapshot goes out at once after a quiet while…
-    r.hub.intent(|core| core.act(Action::Down, 10));
+    r.hub.intent(|core| core.act(Action::Down, 10, 1));
     let first = r.until(|_| true);
     assert_eq!(first.panes[0].tab.cursor, 1);
     let before = r.app.published.load(Ordering::SeqCst);
     // …and the two intents that follow within its frame share the next one
-    r.hub.intent(|core| core.act(Action::Down, 10));
-    r.hub.intent(|core| core.act(Action::Down, 10));
+    r.hub.intent(|core| core.act(Action::Down, 10, 1));
+    r.hub.intent(|core| core.act(Action::Down, 10, 1));
     let next = r.until(|_| true);
     r.settle(Duration::from_millis(400));
     assert_eq!(r.app.published.load(Ordering::SeqCst), before + 1);
@@ -268,7 +268,7 @@ fn snapshots_are_a_frame_apart_at_least() {
     r.settle(Duration::from_millis(100));
     let start = Instant::now();
     for _ in 0..20 {
-        r.hub.intent(|core| core.act(Action::Down, 10));
+        r.hub.intent(|core| core.act(Action::Down, 10, 1));
         std::thread::sleep(Duration::from_millis(2));
     }
     r.settle(Duration::from_millis(100));
@@ -310,7 +310,7 @@ fn a_folder_that_cannot_be_read_gives_the_alert_and_keeps_the_list() {
 fn hold_trace_logs_the_timings() {
     let r = rig(None);
     r.ready();
-    r.hub.intent(|core| core.act(Action::Down, 10));
+    r.hub.intent(|core| core.act(Action::Down, 10, 1));
     r.until(|_| true);
     let logs = r.app.logs.lock().unwrap().join("\n");
     assert!(logs.contains("trace: start to first rows"), "{logs}");
@@ -337,8 +337,8 @@ fn settings_are_written_off_the_lock_and_flushed_before_quitting() {
     let path = temp_settings();
     let r = rig(Some(path.clone()));
     r.ready();
-    r.hub.intent(|core| core.act(Action::ToggleHidden, 10));
-    r.hub.intent_wait(|core| core.act(Action::Quit, 10));
+    r.hub.intent(|core| core.act(Action::ToggleHidden, 10, 1));
+    r.hub.intent_wait(|core| core.act(Action::Quit, 10, 1));
     assert!(r.app.quit.load(Ordering::SeqCst));
     match settings::load(&path).unwrap() {
         LoadOutcome::Loaded(s) => {
@@ -354,7 +354,7 @@ fn settings_are_written_off_the_lock_and_flushed_before_quitting() {
 fn without_a_path_nothing_is_written() {
     let r = rig(None);
     r.ready();
-    r.hub.intent(|core| core.act(Action::ToggleHidden, 10));
+    r.hub.intent(|core| core.act(Action::ToggleHidden, 10, 1));
     r.hub.flush();
     r.hub.intent(|_| Effects::default());
     assert!(
@@ -422,7 +422,7 @@ fn the_settings_file_holds_the_latest_settings() {
         for _ in 0..8 {
             scope.spawn(|| {
                 for _ in 0..25 {
-                    r.hub.intent(|core| core.act(Action::ToggleHidden, 10));
+                    r.hub.intent(|core| core.act(Action::ToggleHidden, 10, 1));
                 }
             });
         }
@@ -432,7 +432,7 @@ fn the_settings_file_holds_the_latest_settings() {
             }
         });
     });
-    r.hub.intent(|core| core.act(Action::ToggleHidden, 10));
+    r.hub.intent(|core| core.act(Action::ToggleHidden, 10, 1));
     r.hub.flush();
     let want = r.hub.settings().show_hidden;
     assert!(want, "201 toggles");
@@ -456,10 +456,10 @@ fn a_tab_sorts_on_one_thread_the_latest_sort_only() {
     r.hub.intent_wait(|core| {
         let mut fx = Effects::default();
         for _ in 0..10 {
-            fx.merge(core.act(Action::SortSize, 10));
-            fx.merge(core.act(Action::SortName, 10));
+            fx.merge(core.act(Action::SortSize, 10, 1));
+            fx.merge(core.act(Action::SortName, 10, 1));
         }
-        fx.merge(core.act(Action::SortSize, 10));
+        fx.merge(core.act(Action::SortSize, 10, 1));
         fx
     });
     assert_eq!(

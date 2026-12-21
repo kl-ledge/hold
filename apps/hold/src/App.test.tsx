@@ -33,5 +33,5 @@ test("a key of the table goes to Rust as an action", async () => {
   const { getByText } = render(<App />);
   await waitFor(() => expect(getByText("Système (C:)")).toBeTruthy());
   window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", cancelable: true }));
-  expect(invoke).toHaveBeenCalledWith("act", { action: "down", pageRows: expect.any(Number) });
+  expect(invoke).toHaveBeenCalledWith("act", { action: "down", pageRows: expect.any(Number), columns: 1 });
 });

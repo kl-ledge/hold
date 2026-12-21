@@ -15,7 +15,7 @@ beforeEach(() => {
 test("every command has an intent with its own argument names", async () => {
   const calls: [() => Promise<unknown>, string, Record<string, unknown> | undefined][] = [
     [() => intents.getSnapshot(), "get_snapshot", undefined],
-    [() => intents.act({ tabGo: 2 }, 24), "act", { action: { tabGo: 2 }, pageRows: 24 }],
+    [() => intents.act({ tabGo: 2 }, 24, 7), "act", { action: { tabGo: 2 }, pageRows: 24, columns: 7 }],
     [() => intents.cursorTo(3, 12, 7), "cursor_to", { tab: 3, generation: 12, row: 7 }],
     [() => intents.openRow(3, 12, 7), "open_row", { tab: 3, generation: 12, row: 7 }],
     [() => intents.sortBy(3, "size"), "sort_by", { tab: 3, column: "size" }],

@@ -8,10 +8,11 @@ use tauri::AppHandle;
 use super::hub;
 
 /// An action of the key table on the active pane; `page_rows` is how many rows the list
-/// shows, for PgUp and PgDn.
+/// shows, for PgUp and PgDn; `columns` how many tiles a line of the Icons view holds, for
+/// ↑ and ↓ there.
 #[tauri::command]
-pub async fn act(app: AppHandle, action: Action, page_rows: u32) {
-    hub(&app).intent(move |core| core.act(action, page_rows));
+pub async fn act(app: AppHandle, action: Action, page_rows: u32, columns: u32) {
+    hub(&app).intent(move |core| core.act(action, page_rows, columns));
 }
 
 /// A click on a row of the list drawn at `generation`: the cursor goes there (nothing

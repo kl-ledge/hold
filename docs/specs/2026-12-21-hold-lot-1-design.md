@@ -72,6 +72,8 @@ Le volet porte le liseré corail du volet actif (il est seul, il est toujours ac
 | Ctrl \ | Racine du lecteur. |
 | Ctrl L, Alt D | La ligne du chemin du volet devient un champ avec le chemin, tout sélectionné. Entrée y va ; Échap annule. |
 | Ctrl R, F2 | Actualiser, le curseur reste sur la même entrée si elle existe encore. |
+| ↑, ↓ | L'entrée au-dessus, en dessous : une ligne en Détails, une ligne de vignettes en Icônes. En Icônes, ↓ sans vignette en dessous va à la dernière si elle est sur une ligne plus bas. |
+| ←, → | En Icônes, la vignette à gauche, à droite. Rien en Détails. |
 
 - La **ligne du chemin**, au-dessus de la liste, montre la puce du lecteur `D:`, le chemin `D:\Projets\berth\*.*` en Geist Mono, et l'espace libre à droite (`612,0 Go libres sur 1,8 To`). Chaque segment du chemin se clique et mène à ce dossier ; le dernier est en gras. Un clic sur l'espace vide à droite des segments ouvre le champ Ctrl L. C'est le seul endroit où le chemin s'affiche dans le volet.
 - Le sélecteur de vue est fait de deux boutons icônes de 26 × 22 px, Liste et Grille, nommés « Vue détails (Ctrl F2) » et « Vue icônes (Ctrl F1) » pour les lecteurs d'écran, avec les info-bulles « Détails (Ctrl F2) » et « Icônes (Ctrl F1) ».
@@ -138,7 +140,7 @@ Le prototype montrait ces erreurs en messages brefs en bas de la fenêtre ; le l
 
 ## Raccourcis du lot
 
-Ils sont repris de [`docs/shortcuts.md`](../shortcuts.md) sans changement : Navigation (Entrée, Retour arrière, Ctrl PgPréc, Alt ←, Alt →, Ctrl \, Ctrl L, Alt D, Début, Fin, PgPréc, PgSuiv), Onglets (Ctrl T, Ctrl ↑, Ctrl W, Ctrl Maj W, Ctrl Maj T, Ctrl Tab, Ctrl Maj Tab, Alt 1…9, Verrouiller sans touche), Affichage (Ctrl F1, Ctrl F2, Ctrl F3 à Ctrl F7, Ctrl Maj F3, Ctrl H, Ctrl R, F2), et Alt F4 pour quitter.
+Ils sont repris de [`docs/shortcuts.md`](../shortcuts.md) sans changement : Navigation (Entrée, Retour arrière, Ctrl PgPréc, Alt ←, Alt →, Ctrl \, Ctrl L, Alt D, Début, Fin, PgPréc, PgSuiv, ↑, ↓, ←, →), Onglets (Ctrl T, Ctrl ↑, Ctrl W, Ctrl Maj W, Ctrl Maj T, Ctrl Tab, Ctrl Maj Tab, Alt 1…9, Verrouiller sans touche), Affichage (Ctrl F1, Ctrl F2, Ctrl F3 à Ctrl F7, Ctrl Maj F3, Ctrl H, Ctrl R, F2), et Alt F4 pour quitter.
 
 Les touches d'un lot suivant ne font rien et ne sont pas prises : F5 ne lance pas l'actualisation de la WebView, Ctrl F ne lance pas sa recherche, Ctrl P n'imprime pas, Ctrl + et Ctrl − ne zooment pas. Les raccourcis propres à WebView2 sont tous coupés.
 

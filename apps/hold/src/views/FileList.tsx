@@ -16,11 +16,21 @@ const PAD = 4;
  * The list in Détails, virtualised: a box as tall as all its rows, with only the rows in view
  * and a page on either side in the DOM. A row not received yet is drawn empty at its place,
  * so that nothing moves when it comes.
- * @param props - `tab` (the active tab's view), `cache` (its rows), `onPageRows` (how many
- * rows a page holds, for PgUp and PgDn), `steer` (the keys and clicks sent, see `useFollowCursor`).
+ * @param props - `tab` (the active tab's view), `cache` (its rows), `onLayout` (how many
+ * rows a page holds, for PgUp and PgDn, and one column), `steer` (the keys and clicks sent, see `useFollowCursor`).
  * @returns The list.
  */
-export function FileList({ tab, cache, onPageRows, steer }: { tab: TabView; cache: RowCache; onPageRows: (rows: number) => void; steer: Steer }) {
+export function FileList({
+  tab,
+  cache,
+  onLayout,
+  steer,
+}: {
+  tab: TabView;
+  cache: RowCache;
+  onLayout: (pageRows: number, columns: number) => void;
+  steer: Steer;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const [view, scrolled] = useViewport(ref);
   const page = Math.max(1, Math.floor((view.height - 2 * PAD) / ROW_HEIGHT));
@@ -30,7 +40,7 @@ export function FileList({ tab, cache, onPageRows, steer }: { tab: TabView; cach
   const to = Math.min(tab.rowCount - 1, last + page);
   const listKey = `${tab.id}:${tab.path}`;
 
-  useEffect(() => onPageRows(page), [page, onPageRows]);
+  useEffect(() => onLayout(page, 1), [page, onLayout]);
   useEffect(() => cache.ensure(first, last), [cache, first, last, tab.generation, tab.rowCount]);
   useFollowCursor(ref, listKey, PAD + tab.cursor * ROW_HEIGHT, ROW_HEIGHT, view.height, steer, scrolled);
 
