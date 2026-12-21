@@ -19,11 +19,16 @@ export function App() {
   useRootTheme(undefined);
   const snapshot = useSnapshot();
   const pageRows = useRef(1);
+  // every key or click sent: the list scrolls to the cursor after one (useFollowCursor)
+  const steer = useRef(0);
   const keymap = useRef(snapshot?.keymap ?? []);
   useEffect(() => {
     keymap.current = snapshot?.keymap ?? [];
   }, [snapshot]);
-  const act = useCallback((action: Action) => send("act", intents.act(action, pageRows.current)), []);
+  const act = useCallback((action: Action) => {
+    steer.current++;
+    send("act", intents.act(action, pageRows.current));
+  }, []);
   const onPageRows = useCallback((rows: number) => {
     pageRows.current = rows;
   }, []);
@@ -36,7 +41,7 @@ export function App() {
         <Sidebar drives={snapshot?.drives ?? []} />
         <main className="hold-bench">
           {snapshot?.panes.map((pane, i) => (
-            <Pane key={i} pane={pane} active={i === snapshot.activePane} act={act} onPageRows={onPageRows} />
+            <Pane key={i} pane={pane} active={i === snapshot.activePane} act={act} onPageRows={onPageRows} steer={steer} />
           ))}
         </main>
       </div>

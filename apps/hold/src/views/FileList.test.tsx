@@ -31,7 +31,7 @@ test("100 000 rows put fewer than 100 rows in the DOM", async () => {
   const tab: TabView = { ...base, rowCount: 100_000, cursor: 0, generation: 9 };
   const cache = instant();
   cache.setList(`${tab.id}:${tab.path}`, tab.id, tab.generation, tab.rowCount);
-  const { container } = render(<FileList tab={tab} cache={cache} onPageRows={() => {}} />);
+  const { container } = render(<FileList tab={tab} cache={cache} onPageRows={() => {}} steer={{ current: 0 }} />);
   await act(async () => {});
   const options = container.querySelectorAll('[role="option"]');
   expect(options.length).toBeGreaterThan(0);
@@ -48,7 +48,7 @@ test("a row not received yet is drawn empty, at its height and place", () => {
     () => {},
   );
   cache.setList(`${tab.id}:${tab.path}`, tab.id, tab.generation, tab.rowCount);
-  const { container } = render(<FileList tab={tab} cache={cache} onPageRows={() => {}} />);
+  const { container } = render(<FileList tab={tab} cache={cache} onPageRows={() => {}} steer={{ current: 0 }} />);
   const options = [...container.querySelectorAll<HTMLElement>('[role="option"]')];
   expect(options).toHaveLength(3);
   expect(options[2]!.style.top).toBe(`${2 * ROW_HEIGHT}px`);
@@ -61,7 +61,7 @@ test("a click puts the cursor on the row drawn, with the generation it was drawn
   cache.setList(`${tab.id}:${tab.path}`, tab.id, tab.generation, tab.rowCount);
   cache.ensure(0, 3);
   await act(async () => {});
-  const { container } = render(<FileList tab={tab} cache={cache} onPageRows={() => {}} />);
+  const { container } = render(<FileList tab={tab} cache={cache} onPageRows={() => {}} steer={{ current: 0 }} />);
   const third = container.querySelectorAll('[role="option"]')[2]!;
   expect(third.textContent).toContain("fichier-2");
   fireEvent.mouseDown(third, { button: 0 });
@@ -74,7 +74,7 @@ test("the cursor's row is marked selected", async () => {
   const tab: TabView = { ...base, rowCount: 4, cursor: 1, generation: 9 };
   const cache = instant();
   cache.setList(`${tab.id}:${tab.path}`, tab.id, tab.generation, tab.rowCount);
-  const { container } = render(<FileList tab={tab} cache={cache} onPageRows={() => {}} />);
+  const { container } = render(<FileList tab={tab} cache={cache} onPageRows={() => {}} steer={{ current: 0 }} />);
   const selected = [...container.querySelectorAll('[role="option"]')].map((o) => o.getAttribute("aria-selected"));
   expect(selected).toEqual(["false", "true", "false", "false"]);
 });
@@ -83,6 +83,67 @@ test("an empty folder says so under ..", () => {
   const tab: TabView = { ...base, rowCount: 1, cursor: 0, generation: 9, empty: true };
   const cache = instant();
   cache.setList(`${tab.id}:${tab.path}`, tab.id, tab.generation, tab.rowCount);
-  const { getByText } = render(<FileList tab={tab} cache={cache} onPageRows={() => {}} />);
+  const { getByText } = render(<FileList tab={tab} cache={cache} onPageRows={() => {}} steer={{ current: 0 }} />);
   expect(getByText("Ce dossier est vide.")).toBeTruthy();
+});
+
+/** The list box is `height` px tall, as laid out in a window. */
+function tall(height: number) {
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(height);
+}
+
+test("a key or a click brings the cursor into view; a batch moving it does not fight the wheel", () => {
+  tall(10 * ROW_HEIGHT);
+  const steer = { current: 0 };
+  const cache = instant();
+  const at = (cursor: number, generation: number): TabView => ({ ...base, rowCount: 1000, cursor, generation });
+  const draw = (tab: TabView) => {
+    cache.setList(`${tab.id}:${tab.path}`, tab.id, tab.generation, tab.rowCount);
+    return <FileList tab={tab} cache={cache} onPageRows={() => {}} steer={steer} />;
+  };
+  const { container, rerender } = render(draw(at(0, 9)));
+  const list = container.querySelector(".hold-list") as HTMLElement;
+  expect(list.scrollTop).toBe(0);
+  // ↓ pressed 40 times: the view follows
+  steer.current++;
+  rerender(draw(at(40, 9)));
+  expect(list.scrollTop).toBe(4 + 41 * ROW_HEIGHT + 4 - 10 * ROW_HEIGHT);
+  // the wheel takes the view elsewhere
+  list.scrollTop = 5000;
+  fireEvent.scroll(list);
+  // a batch sorted entries in before the cursor: its row number changes, the view stays
+  rerender(draw(at(45, 10)));
+  expect(list.scrollTop).toBe(5000);
+  // a key again: the view goes back up to the cursor, its row at the top
+  steer.current++;
+  rerender(draw(at(46, 10)));
+  expect(list.scrollTop).toBe(46 * ROW_HEIGHT);
+  vi.restoreAllMocks();
+});
+
+test("a batch keeps a cursor in view while the wheel has not moved the list", () => {
+  tall(10 * ROW_HEIGHT);
+  const steer = { current: 0 };
+  const cache = instant();
+  const at = (cursor: number, generation: number): TabView => ({ ...base, rowCount: 1000, cursor, generation });
+  const draw = (tab: TabView) => <FileList tab={tab} cache={cache} onPageRows={() => {}} steer={steer} />;
+  const { container, rerender } = render(draw(at(0, 9)));
+  const list = container.querySelector(".hold-list") as HTMLElement;
+  // Backspace: the folder left comes in a late batch, the view goes to it
+  rerender(draw(at(300, 10)));
+  expect(list.scrollTop).toBe(4 + 301 * ROW_HEIGHT + 4 - 10 * ROW_HEIGHT);
+  vi.restoreAllMocks();
+});
+
+test("another folder starts at the top", () => {
+  tall(10 * ROW_HEIGHT);
+  const steer = { current: 0 };
+  const cache = instant();
+  const { container, rerender } = render(<FileList tab={{ ...base, rowCount: 1000, cursor: 0 }} cache={cache} onPageRows={() => {}} steer={steer} />);
+  const list = container.querySelector(".hold-list") as HTMLElement;
+  list.scrollTop = 5000;
+  fireEvent.scroll(list);
+  rerender(<FileList tab={{ ...base, path: "D:\\Autre", rowCount: 1000, cursor: 2 }} cache={cache} onPageRows={() => {}} steer={steer} />);
+  expect(list.scrollTop).toBe(0);
+  vi.restoreAllMocks();
 });
