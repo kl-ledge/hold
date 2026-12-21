@@ -2,7 +2,7 @@
 
 A file manager for Windows 11, made for Berth (`kl-ledge/berth`): rustyfiles' engine, Total Commander's keyboard, Berth's look. Licensed Apache-2.0.
 
-**Status: lot 1 merged; lot 2 in progress** (`docs/plans/2026-12-21-hold-lot-2.md`, branch `feat/lot-2`).
+**Status: lot 1 merged; lot 2 built on branch `feat/lot-2`, waiting for the owner's acceptance** (`docs/recette/2026-12-21-lot-2.md`, plan `docs/plans/2026-12-21-hold-lot-2.md`).
 
 Read before any work: the spec (`docs/specs/2026-12-21-hold-design.md`), the ADRs in `docs/adr/`, and for anything visible the mockups in `docs/mockups/`.
 
@@ -31,7 +31,7 @@ apps/hold/src        React views (Vite, port 1421: Berth's dev server keeps 1420
 | `cargo clippy --workspace`, `cargo test --workspace` (hold-win, the app) | Windows only: `tools/win/hold-build cargo …` or `.github/workflows/ci-windows.yml` |
 | `cargo check --target x86_64-pc-windows-msvc` | WSL with the msvc rust-std, as a quick check without linking |
 | The window | `tools/win/hold-build tauri dev` (Windows) |
-| The views against the mockup | `pnpm --filter @hold/app build`, then `node tools/render/{mockup,window,compare}.cjs docs/recette/captures/lot-1 dark` (PNGs, not committed; the `hold-icon` pictures are painted as the mockup draws its rows, `tools/render/fixtures.cjs`) |
+| The views against the mockup | `pnpm --filter @hold/app build`, then `node tools/render/{mockup,window,compare}.cjs docs/recette/captures/lot-2 dark` (PNGs, not committed; the `hold-icon` pictures are painted as the mockup draws its rows, `tools/render/fixtures.cjs`; the states are in `tools/render/states.cjs`, those of lot 2 against `lot-1/Window.dc.html` or, dark only, the canvas mockups) |
 
 `tools/win/hold-build` mirrors the tree to `%USERPROFILE%\Workspace\hold` and runs there, with cargo's target in `%TEMP%\hold-target`; overrides go in an untracked `.hold-build.env`. `tools/check.sh` runs the whole gate. Never install GTK in WSL to build the app on Linux.
 
