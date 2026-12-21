@@ -73,8 +73,9 @@ Le volet porte le liseré corail du volet actif (il est seul, il est toujours ac
 | Ctrl L, Alt D | La ligne du chemin du volet devient un champ avec le chemin, tout sélectionné. Entrée y va ; Échap annule. |
 | Ctrl R, F2 | Actualiser, le curseur reste sur la même entrée si elle existe encore. |
 
-- La **ligne du chemin**, au-dessus de la liste, montre la puce du lecteur `D:`, le chemin `D:\Projets\berth\*.*` en Geist Mono, et l'espace libre à droite (`612,0 Go libres sur 1,8 To`). Chaque segment du chemin se clique et mène à ce dossier ; le dernier est en gras. C'est le seul endroit où le chemin s'affiche dans le volet.
+- La **ligne du chemin**, au-dessus de la liste, montre la puce du lecteur `D:`, le chemin `D:\Projets\berth\*.*` en Geist Mono, et l'espace libre à droite (`612,0 Go libres sur 1,8 To`). Chaque segment du chemin se clique et mène à ce dossier ; le dernier est en gras. Un clic sur l'espace vide à droite des segments ouvre le champ Ctrl L. C'est le seul endroit où le chemin s'affiche dans le volet.
 - Le sélecteur de vue est fait de deux boutons icônes de 26 × 22 px, Liste et Grille, nommés « Vue détails (Ctrl F2) » et « Vue icônes (Ctrl F1) » pour les lecteurs d'écran, avec les info-bulles « Détails (Ctrl F2) » et « Icônes (Ctrl F1) ».
+- Le champ Ctrl L se ferme sans rien changer quand le focus va ailleurs dans la fenêtre (comme Échap) ; il reste ouvert quand on quitte la fenêtre (Alt Tab).
 - Un champ Ctrl L accepte un chemin absolu, un chemin UNC, une lettre de lecteur (`d:`) et les variables d'environnement (`%APPDATA%`). Un chemin vers un fichier ouvre son dossier avec le curseur dessus.
 - Les chemins longs (plus de 260 caractères) se listent et s'ouvrent.
 
@@ -118,7 +119,7 @@ Le prototype montrait ces erreurs en messages brefs en bas de la fenêtre ; le l
 
 - Le bouton « + » ouvre un nouvel onglet ; un clic du milieu ferme un onglet.
 - Le titre d'un onglet est le nom du dossier (la lettre du lecteur pour une racine : `D:`).
-- **Verrouiller** (clic droit sur l'onglet › « Verrouiller l'onglet ») : un cadenas devant le titre ; l'onglet ne se ferme pas par Ctrl W ni Ctrl Maj W ; naviguer dans un onglet verrouillé ouvre la destination dans un nouvel onglet, comme Total Commander. C'est le seul menu du lot 1 : « Verrouiller l'onglet » / « Déverrouiller l'onglet », « Fermer l'onglet ».
+- **Verrouiller** (clic droit sur l'onglet › « Verrouiller l'onglet ») : un cadenas devant le titre ; l'onglet ne se ferme pas par Ctrl W ni Ctrl Maj W ; naviguer dans un onglet verrouillé ouvre la destination dans un nouvel onglet, comme Total Commander. C'est le seul menu du lot 1 : « Verrouiller l'onglet » / « Déverrouiller l'onglet », « Fermer l'onglet ». « Fermer l'onglet » est grisé sur un onglet verrouillé, avec l'info-bulle « Un onglet verrouillé ne se ferme pas », et sur le dernier onglet, sans info-bulle.
 - Le style est le « classique » de la maquette (question ouverte 2 de la spec générale).
 - Chaque onglet a son dossier, son historique, son tri, sa vue et son curseur.
 - À la fermeture de Hold, les onglets ouverts, l'onglet actif, leur tri et leur vue sont gardés et rouverts au lancement suivant. Un dossier gardé qui n'existe plus ouvre son premier parent qui existe.
