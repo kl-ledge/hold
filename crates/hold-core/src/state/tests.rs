@@ -279,6 +279,40 @@ fn rows_are_formatted_in_french() {
     assert_eq!(r[1].6, crate::rows::LINK);
 }
 
+#[test]
+fn rows_carry_their_icon_keys_and_the_paths_of_file_keys() {
+    let mut core = listed(
+        r"D:\x",
+        vec![
+            dir("src"),
+            file("README.md", 3),
+            file("setup.exe", 9),
+            file("IMG.jpg", 5),
+        ],
+    );
+    let v = tab_view(&core);
+    let page = core.rows(v.id, v.generation, 0, 10).unwrap();
+    let keys: Vec<Option<&str>> = page.rows.iter().map(|r| r.5.as_deref()).collect();
+    assert_eq!(keys[0], None, "`..` keeps the mockup's picture");
+    assert_eq!(keys[1], Some("t:.folder:16"));
+    assert_eq!(keys[2], Some("t:jpg:16"), "no thumbnail in Details");
+    assert_eq!(keys[3], Some("t:md:16"));
+    let exe = keys[4].unwrap();
+    assert!(exe.starts_with("f:"), "{exe}");
+    // the icon service learns where a file key's file is; a type key has no path
+    assert_eq!(
+        page.paths,
+        vec![(exe.to_string(), PathBuf::from(r"D:\x").join("setup.exe"))]
+    );
+    // the Icons view asks for thumbnails, 96 px
+    core.act(Action::ViewIcons, 10, 1);
+    let v = tab_view(&core);
+    let page = core.rows(v.id, v.generation, 0, 10).unwrap();
+    assert!(page.rows[2].5.as_deref().unwrap().starts_with("m:"));
+    assert_eq!(page.rows[3].5.as_deref(), Some("t:md:96"));
+    assert_eq!(page.paths.len(), 2);
+}
+
 /// Lists `D:\Projets`, goes towards `to` (typed), and fails with `error`: the tab is back on
 /// `D:\Projets` with its list, and the alert says `text`.
 fn failing(to: &str, error: ListError, text: &str) {
