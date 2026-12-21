@@ -183,7 +183,7 @@ fn a_command_never_lists_on_its_own_thread() {
     *r.disk.forbidden.lock().unwrap() = Some(std::thread::current().id());
     let calls = r.disk.calls.load(Ordering::SeqCst);
     let tab = r.hub.snapshot().panes[0].tab.id;
-    r.hub.intent(|core| core.navigate(tab, r"D:\x\sous"));
+    r.hub.intent(move |core| core.navigate(tab, r"D:\x\sous"));
     r.hub.intent(|core| core.act(Action::Refresh, 10));
     let s = r.until(|s| {
         s.panes[0].tab.path == r"D:\x\sous" && s.panes[0].tab.listing == ListingState::Ready
@@ -300,7 +300,7 @@ fn a_folder_that_cannot_be_read_gives_the_alert_and_keeps_the_list() {
     let r = rig(None);
     r.ready();
     let tab = r.hub.snapshot().panes[0].tab.id;
-    r.hub.intent(|core| core.navigate(tab, r"D:\interdit"));
+    r.hub.intent(move |core| core.navigate(tab, r"D:\interdit"));
     let s = r.until(|s| s.panes[0].tab.alert.is_some());
     assert_eq!(s.panes[0].tab.path, r"D:\x");
     assert_eq!(s.panes[0].tab.row_count, 5);
@@ -338,7 +338,7 @@ fn settings_are_written_off_the_lock_and_flushed_before_quitting() {
     let r = rig(Some(path.clone()));
     r.ready();
     r.hub.intent(|core| core.act(Action::ToggleHidden, 10));
-    r.hub.intent(|core| core.act(Action::Quit, 10));
+    r.hub.intent_wait(|core| core.act(Action::Quit, 10));
     assert!(r.app.quit.load(Ordering::SeqCst));
     match settings::load(&path).unwrap() {
         LoadOutcome::Loaded(s) => {
@@ -365,4 +365,116 @@ fn without_a_path_nothing_is_written() {
             .iter()
             .all(|l| !l.starts_with("settings"))
     );
+}
+
+#[test]
+fn intents_are_applied_in_the_order_they_are_sent_on_one_thread() {
+    let r = rig(None);
+    r.ready();
+    // the first intent holds the queue…
+    let (release, held) = mpsc::channel::<()>();
+    let held = Mutex::new(held);
+    r.hub.intent(move |_| {
+        let _ = held.lock().unwrap().recv_timeout(Duration::from_secs(5));
+        Effects::default()
+    });
+    // …while eight threads send, one after the other, without waiting for it
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let turn = Arc::new((Mutex::new(0usize), std::sync::Condvar::new()));
+    let sent_by = Instant::now();
+    std::thread::scope(|scope| {
+        for n in 0..8 {
+            let (hub, seen, turn) = (&r.hub, seen.clone(), turn.clone());
+            scope.spawn(move || {
+                let (next, cv) = &*turn;
+                let mut next = cv.wait_while(next.lock().unwrap(), |t| *t != n).unwrap();
+                hub.intent(move |_| {
+                    let name = std::thread::current().name().map(str::to_string);
+                    seen.lock().unwrap().push((n, name));
+                    Effects::default()
+                });
+                *next += 1;
+                cv.notify_all();
+            });
+        }
+    });
+    assert!(
+        sent_by.elapsed() < Duration::from_secs(2),
+        "sending does not wait for the state"
+    );
+    release.send(()).unwrap();
+    r.hub.intent_wait(|_| Effects::default());
+    let seen = seen.lock().unwrap();
+    let order: Vec<usize> = seen.iter().map(|s| s.0).collect();
+    assert_eq!(order, (0..8).collect::<Vec<_>>());
+    assert!(
+        seen.iter().all(|s| s.1.as_deref() == Some("hold-intents")),
+        "{seen:?}"
+    );
+}
+
+#[test]
+fn the_settings_file_holds_the_latest_settings() {
+    let path = temp_settings();
+    let r = rig(Some(path.clone()));
+    r.ready();
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| {
+                for _ in 0..25 {
+                    r.hub.intent(|core| core.act(Action::ToggleHidden, 10));
+                }
+            });
+        }
+        scope.spawn(|| {
+            for _ in 0..25 {
+                r.hub.flush();
+            }
+        });
+    });
+    r.hub.intent(|core| core.act(Action::ToggleHidden, 10));
+    r.hub.flush();
+    let want = r.hub.settings().show_hidden;
+    assert!(want, "201 toggles");
+    match settings::load(&path).unwrap() {
+        LoadOutcome::Loaded(s) => assert_eq!(s.show_hidden, want),
+        other => panic!("{other:?}"),
+    }
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+#[test]
+fn a_tab_sorts_on_one_thread_the_latest_sort_only() {
+    let r = rig(None);
+    r.ready();
+    let tab = r.hub.snapshot().panes[0].tab.id;
+    r.hub.intent(move |core| core.navigate(tab, r"D:\grand"));
+    r.until(|s| {
+        s.panes[0].tab.path == r"D:\grand" && s.panes[0].tab.listing == ListingState::Ready
+    });
+    // twenty sorts asked at once, the last one by size
+    r.hub.intent_wait(|core| {
+        let mut fx = Effects::default();
+        for _ in 0..10 {
+            fx.merge(core.act(Action::SortSize, 10));
+            fx.merge(core.act(Action::SortName, 10));
+        }
+        fx.merge(core.act(Action::SortSize, 10));
+        fx
+    });
+    assert_eq!(
+        r.hub.snapshot().panes[0].tab.sort.key,
+        hold_core::sort::SortKey::Size
+    );
+    let s = r.until(|s| {
+        let v = &s.panes[0].tab;
+        v.listing == ListingState::Ready
+            && r.hub
+                .rows(v.id, v.generation, 1, 1)
+                .is_ok_and(|p| p.rows[0].0 == "f599")
+    });
+    assert_eq!(s.panes[0].tab.sort.key, hold_core::sort::SortKey::Size);
+    r.settle(Duration::from_millis(100));
+    let ran = r.hub.sorts_run();
+    assert!(ran <= 2, "{ran} sorts ran, not the 21 asked");
 }
