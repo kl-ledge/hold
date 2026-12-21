@@ -31,7 +31,7 @@ fn main() {
             "install_update",
             "dialog_submit",
             "dialog_cancel",
-            "rename_entry",
+            "rename_commit",
             "rename_cancel",
             "op_pause",
             "op_resume",

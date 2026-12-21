@@ -40,7 +40,7 @@
     "allow-install-update",
     "allow-dialog-submit",
     "allow-dialog-cancel",
-    "allow-rename-entry",
+    "allow-rename-commit",
     "allow-rename-cancel",
     "allow-op-pause",
     "allow-op-resume",

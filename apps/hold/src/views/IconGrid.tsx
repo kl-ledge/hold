@@ -8,6 +8,7 @@ import { clickRow } from "../lib/clickRow";
 import { ROW_HIDDEN, ROW_MARKED, type Row, type TabView } from "../lib/snapshot";
 import { useSettled } from "../lib/useSettled";
 import { useViewport } from "../lib/useViewport";
+import { RenameField } from "./RenameField";
 import { RowIcon } from "./RowIcon";
 
 /** A tile of the Icons view: 112 × 132 px, 8 px apart, 12 px from the edges (the mockup's grid). */
@@ -72,6 +73,7 @@ export function IconGrid({
     const hidden = drawn !== undefined && (drawn.row[6] & ROW_HIDDEN) !== 0;
     const marked = drawn !== undefined && (drawn.row[6] & ROW_MARKED) !== 0;
     const generation = drawn?.generation ?? tab.generation;
+    const renaming = tab.rename !== null && tab.rename.row === i ? tab.rename : null;
     tiles.push(
       <div
         key={i}
@@ -103,7 +105,7 @@ export function IconGrid({
                 src={pictureOf(drawn.row[5], i)}
               />
             </span>
-            <span className="hold-tile-label">{label(drawn.row)}</span>
+            {renaming ? <RenameField tab={tab.id} rename={renaming} /> : <span className="hold-tile-label">{label(drawn.row)}</span>}
           </>
         )}
       </div>,

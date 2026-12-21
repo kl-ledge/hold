@@ -85,68 +85,95 @@ export const intents = {
   checkForUpdate: () => invoke<void>("check_for_update"),
 };
 
-// ---- the operations (lot 3): one exported function per command of `commands/ops.rs` ----
+// ---- Lot 3, task 7: the operations' intents the views send ----
+// Named after the Rust `Core` methods (crates/hold-core/src/state/ops.rs), each invoking the
+// command of the same name in snake_case; the commands themselves come with task 6.
 
-/** A button of « Ce nom existe déjà »: `{ rename: "neuf.pdf" }` is « Renommer… » with the name typed, `cancel` « Annuler la copie » (Escape). */
-export type ConflictChoice = "replace" | "skip" | "keepBoth" | { rename: string } | "cancel";
+/** A button of the conflict window (`ConflictChoice` in Rust): « Renommer… » carries the name typed. */
+export type ConflictChoice = "replace" | "skip" | "keepBoth" | "cancel" | { rename: string };
 
-/** « Copier quand même » or « Réessayer » in « Pas assez de place ». */
+/** A button of « Pas assez de place » (`RoomChoice` in Rust); `null` is « Annuler la copie ». */
 export type RoomChoice = "anyway" | "retry";
 
 /**
- * The main button of the operation window open (Enter): `text` is its field (`""` without one), `onConflict`
- * « Si un fichier existe », `queued` « File d'attente » (F2). A refusal keeps the window open with its sentence.
+ * The operation window's main button (Entrée), or « File d'attente » (F2).
+ * @param text - Its field, `""` without one.
+ * @param onConflict - « Si un fichier existe » (the Copy and Move windows; `ask` otherwise).
+ * @param queued - « File d'attente »: behind every operation of the queue.
+ * @returns The command's pending result.
  */
-export function dialogSubmit(text: string, onConflict: OnConflict, queued: boolean): Promise<void> {
-  return invoke<void>("dialog_submit", { text, onConflict, queued });
-}
+export const dialogSubmit = (text: string, onConflict: OnConflict, queued: boolean) => invoke<void>("dialog_submit", { text, onConflict, queued });
 
-/** Escape, « Annuler », « Continuer les copies »: the operation window closes, nothing is done. */
-export function dialogCancel(): Promise<void> {
-  return invoke<void>("dialog_cancel");
-}
+/**
+ * Échap, « Annuler », « Continuer les copies »: the operation window closes.
+ * @returns The command's pending result.
+ */
+export const dialogCancel = () => invoke<void>("dialog_cancel");
 
-/** Enter in tab `tab`'s rename field; `next` is Tab, which then renames the next row. */
-export function renameEntry(tab: TabId, text: string, next: boolean): Promise<void> {
-  return invoke<void>("rename_entry", { tab, text, next });
-}
+/**
+ * Entrée (`next` false) or Tab (`next` true, the next row is renamed then) in the rename field.
+ * @param tab - The tab whose row is renamed.
+ * @param text - The name typed.
+ * @param next - Tab.
+ * @returns The command's pending result.
+ */
+export const renameCommit = (tab: TabId, text: string, next: boolean) => invoke<void>("rename_commit", { tab, text, next });
 
-/** Escape or a click elsewhere: tab `tab`'s rename field closes, the name stays. */
-export function renameCancel(tab: TabId): Promise<void> {
-  return invoke<void>("rename_cancel", { tab });
-}
+/**
+ * Échap or a click elsewhere: the rename field closes.
+ * @param tab - Its tab.
+ * @returns The command's pending result.
+ */
+export const renameCancel = (tab: TabId) => invoke<void>("rename_cancel", { tab });
 
-/** « Pause » on operation `op`'s card. */
-export function opPause(op: number): Promise<void> {
-  return invoke<void>("op_pause", { op });
-}
+/**
+ * A button of « Ce nom existe déjà ».
+ * @param op - The operation asking.
+ * @param choice - The button.
+ * @param all - « Faire de même pour les … autres conflits ».
+ * @returns The command's pending result.
+ */
+export const answerConflict = (op: number, choice: ConflictChoice, all: boolean) => invoke<void>("answer_conflict", { op, choice, all });
 
-/** « Reprendre » on operation `op`'s card. */
-export function opResume(op: number): Promise<void> {
-  return invoke<void>("op_resume", { op });
-}
+/**
+ * A button of « Pas assez de place ».
+ * @param op - The operation asking.
+ * @param choice - « Copier quand même », « Réessayer », or `null` for « Annuler la copie ».
+ * @returns The command's pending result.
+ */
+export const answerRoom = (op: number, choice: RoomChoice | null) => invoke<void>("answer_room", { op, choice });
 
-/** « Annuler » on operation `op`'s card: a waiting one leaves the queue, one under way stops. */
-export function opCancel(op: number): Promise<void> {
-  return invoke<void>("op_cancel", { op });
-}
+/**
+ * « Pause » on a card.
+ * @param id - The operation.
+ * @returns The command's pending result.
+ */
+export const opPause = (id: number) => invoke<void>("op_pause", { id });
 
-/** « Fermer » on operation `op`'s card in error. */
-export function opDismiss(op: number): Promise<void> {
-  return invoke<void>("op_dismiss", { op });
-}
+/**
+ * « Reprendre » on a card.
+ * @param id - The operation.
+ * @returns The command's pending result.
+ */
+export const opResume = (id: number) => invoke<void>("op_resume", { id });
 
-/** « Réduire dans la barre de titre » or Escape in the copies window (`minimized`), a click on the indicator (`open`). */
-export function opsWindow(window: OpsWindow): Promise<void> {
-  return invoke<void>("ops_window", { window });
-}
+/**
+ * « Annuler » on a card, running or waiting.
+ * @param id - The operation.
+ * @returns The command's pending result.
+ */
+export const opCancel = (id: number) => invoke<void>("op_cancel", { id });
 
-/** A button of « Ce nom existe déjà » for the conflict shown of operation `op`; `all` is the box « Faire de même pour les … autres conflits ». */
-export function answerConflict(op: number, choice: ConflictChoice, all: boolean): Promise<void> {
-  return invoke<void>("answer_conflict", { op, choice, all });
-}
+/**
+ * « Fermer » on a card in error.
+ * @param id - The operation.
+ * @returns The command's pending result.
+ */
+export const opDismiss = (id: number) => invoke<void>("op_dismiss", { id });
 
-/** A button of « Pas assez de place » for operation `op`; `null` is « Annuler la copie ». */
-export function answerRoom(op: number, choice: RoomChoice | null): Promise<void> {
-  return invoke<void>("answer_room", { op, choice });
-}
+/**
+ * « Réduire dans la barre de titre » (`minimized`), a click on the indicator (`open`).
+ * @param window - Where the copies window goes.
+ * @returns The command's pending result.
+ */
+export const opsWindow = (window: OpsWindow) => invoke<void>("ops_window", { window });

@@ -1,0 +1,151 @@
+import { useEffect, useRef, useState } from "react";
+import { answerRoom, dialogCancel, dialogSubmit, type RoomChoice } from "../lib/ipc";
+import { matchKey, pressOf } from "../lib/keyboard";
+import { send } from "../lib/send";
+import type { DialogView, KeyBinding, OnConflict, QuestionView } from "../lib/snapshot";
+import { focusField, modalKey } from "./modalKeys";
+
+/** « Si un fichier existe : »'s choices, in the spec's order. */
+const ON_CONFLICT: readonly [OnConflict, string][] = [
+  ["ask", "demander"],
+  ["replace", "remplacer"],
+  ["skip", "ignorer"],
+  ["keepBoth", "garder les deux"],
+];
+
+/**
+ * An operation window (Copier, Déplacer, Dupliquer, Nouveau dossier, Nouveau fichier texte,
+ * Supprimer, Supprimer définitivement, Des copies sont en cours): the prototype's 460 px modal
+ * over the window, whose texts, field and buttons the snapshot gives (`dialog`, held by Rust).
+ * The field keeps what is typed until the window closes (a refusal, written under it in coral,
+ * leaves it open); the Copy and Move windows add « Si un fichier existe : » and « File
+ * d'attente » (F2). Entrée is the main button (from a button, the one that has the focus),
+ * Échap « Annuler ». Without a field the main button has the focus; « Des copies sont en
+ * cours » gives it to « Continuer les copies », the default there.
+ * @param props - `dialog`, the snapshot's; `keymap`, for F2 (« File d'attente », context `copyDialog`).
+ * @returns The window over the panes.
+ */
+export function OpDialog({ dialog, keymap }: { dialog: DialogView; keymap: readonly KeyBinding[] }) {
+  const [text, setText] = useState(dialog.field?.value ?? "");
+  const [onConflict, setOnConflict] = useState<OnConflict>(dialog.onConflict ?? "ask");
+  const field = useRef<HTMLInputElement>(null);
+  const main = useRef<HTMLButtonElement>(null);
+  const stay = useRef<HTMLButtonElement>(null);
+  const quit = dialog.kind === "quit";
+  const transfer = dialog.kind === "copy" || dialog.kind === "move";
+  const select = dialog.field?.select;
+  useEffect(() => {
+    if (select) focusField(field.current, select);
+    else (quit ? stay : main).current?.focus();
+    // (once, as the window opens: a refusal later leaves the caret where it is)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const submit = (queued: boolean) => send("dialog_submit", dialogSubmit(text, onConflict, queued));
+  const cancel = () => send("dialog_cancel", dialogCancel());
+  const onKeyDown = (event: React.KeyboardEvent) => {
+    if (modalKey(event, cancel, () => submit(false))) return;
+    if (transfer && matchKey(keymap, pressOf(event.nativeEvent), "copyDialog") === "queue") {
+      event.preventDefault();
+      submit(true);
+    }
+  };
+  return (
+    <div className="hold-modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && e.preventDefault()}>
+      <div role="dialog" aria-modal="true" aria-label={dialog.title} className="hold-modal" onKeyDown={onKeyDown}>
+        <div className="hold-modal-title">{dialog.title}</div>
+        <div className="hold-modal-text">{dialog.text}</div>
+        {dialog.field && (
+          <input
+            ref={field}
+            aria-label={dialog.text}
+            className="hold-modal-field"
+            value={text}
+            spellCheck={false}
+            onChange={(e) => setText(e.target.value)}
+          />
+        )}
+        {dialog.refusal !== null && <div className="hold-modal-refusal">{dialog.refusal}</div>}
+        {dialog.onConflict !== null && (
+          <label className="hold-modal-choice">
+            <span>Si un fichier existe :</span>
+            <select className="hold-modal-select" value={onConflict} onChange={(e) => setOnConflict(e.target.value as OnConflict)}>
+              {ON_CONFLICT.map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {dialog.note !== null && (
+          <div className="hold-modal-note">
+            <div className="hold-modal-text">{dialog.note}</div>
+            {dialog.names.length > 0 && (
+              <ul aria-label="Supprimés définitivement" className="hold-modal-names">
+                {dialog.names.map((name) => (
+                  <li key={name}>{name}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+        <div className="hold-modal-buttons">
+          <button ref={stay} type="button" className={`hold-modal-button${quit ? " is-primary" : ""}`} onClick={cancel}>
+            {dialog.cancel}
+          </button>
+          {transfer && (
+            <button type="button" className="hold-modal-button" onClick={() => submit(true)}>
+              File d&apos;attente
+            </button>
+          )}
+          <button
+            ref={main}
+            type="button"
+            className={`hold-modal-button${dialog.danger ? " is-danger" : quit ? "" : " is-primary"}`}
+            onClick={() => submit(false)}
+          >
+            {dialog.button}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * « Pas assez de place »: the room an operation needs and what is free, before it writes; the
+ * same modal, with « Annuler la copie » (Échap), « Copier quand même » and « Réessayer » (the
+ * focus, in coral).
+ * @param props - `question`, the snapshot's room question.
+ * @returns The window over the panes.
+ */
+export function RoomDialog({ question }: { question: Extract<QuestionView, { kind: "room" }> }) {
+  const retry = useRef<HTMLButtonElement>(null);
+  useEffect(() => retry.current?.focus(), []);
+  const answer = (choice: RoomChoice | null) => send("answer_room", answerRoom(question.op, choice));
+  return (
+    <div className="hold-modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && e.preventDefault()}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Pas assez de place"
+        className="hold-modal"
+        onKeyDown={(event) => modalKey(event, () => answer(null))}
+      >
+        <div className="hold-modal-title">Pas assez de place</div>
+        <div className="hold-modal-text">{question.text}</div>
+        <div className="hold-modal-buttons">
+          <button type="button" className="hold-modal-button is-left" onClick={() => answer(null)}>
+            Annuler la copie
+          </button>
+          <button type="button" className="hold-modal-button" onClick={() => answer("anyway")}>
+            Copier quand même
+          </button>
+          <button ref={retry} type="button" className="hold-modal-button is-primary" onClick={() => answer("retry")}>
+            Réessayer
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
