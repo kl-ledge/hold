@@ -175,6 +175,8 @@ impl Core {
             }
             Action::ToggleHidden => self.toggle_hidden(&mut fx),
             Action::Quit => fx.quit = true,
+            // the view's popup
+            Action::DrivesLeft | Action::DrivesRight => {}
         }
         fx
     }
@@ -254,7 +256,8 @@ impl Core {
         fx
     }
 
-    /// A drive of the sidebar: its root in the active tab.
+    /// A drive of the drives popup: its root in the active tab (a locked tab opens it in a
+    /// new tab).
     pub fn drive_open(&mut self, root: &str) -> Effects {
         let (p, t) = self.active();
         self.navigate(self.tab(p, t).id, root)

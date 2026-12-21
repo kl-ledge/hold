@@ -927,7 +927,10 @@ fn drives_show_their_free_space_and_the_current_one() {
     let s = core.snapshot();
     assert_eq!(s.drives[1].name, "Disque local (D:)");
     assert!(s.drives[1].current && !s.drives[0].current);
-    assert_eq!(s.drives[0].free.as_deref(), Some("250\u{a0}o libres"));
+    assert_eq!(
+        s.drives[0].free.as_deref(),
+        Some("250\u{a0}o libres sur 1000\u{a0}o")
+    );
     assert_eq!(
         s.panes[0].tab.free.as_deref(),
         Some("612,0\u{a0}Go libres sur 1,8\u{a0}To")

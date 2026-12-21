@@ -35,6 +35,8 @@ export type Action =
   | "back"
   | "forward"
   | "driveRoot"
+  | "drivesLeft"
+  | "drivesRight"
   | "editPath"
   | "refresh"
   | "first"
@@ -161,14 +163,16 @@ export interface PaneView {
   tab: TabView;
 }
 
-/** A drive of the sidebar. */
+/** A drive of the drives popup. */
 export interface DriveView {
   /** `C:\`, for `drive_open`. */
   root: string;
   /** `Système (C:)`. */
   name: string;
-  /** `188,0 Go libres`, or `null` when unknown. */
+  /** `188,0 Go libres sur 1,0 To`, or `null` when unknown. */
   free: string | null;
+  /** Its icon. */
+  kind: "disk" | "usb" | "net";
   /** Share in use, 0 to 1. */
   used: number;
   /** The active tab is on it. */
