@@ -2,10 +2,12 @@
 //! and handed to the state in growing snapshots, never on the window's thread nor under the
 //! state's lock.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
 use hold_core::entry::{Entry, Filter};
@@ -49,18 +51,33 @@ pub const BATCH: usize = 256;
 /// The least time between two publications of a listing in progress (at most ten a second).
 pub const PUBLISH_EVERY: Duration = Duration::from_millis(100);
 
-/// How many folders are listed at once; more wait their turn.
+/// How many folders are listed at once; more wait their turn. A listing given up (its tab
+/// went elsewhere) no longer counts, even while its thread is still stuck in the disk.
 pub const MAX_RUNNING: usize = 4;
+
+/// How many listing threads may live at once, given-up ones still stuck in the disk
+/// included: a hard cap, so that a dead drive clicked again and again cannot pile up threads.
+pub const MAX_THREADS: usize = 16;
 
 /// One listing's switches, shared by the service and its thread.
 #[derive(Clone)]
 struct Job {
     generation: u64,
-    /// Asked by the source between batches.
+    /// Set when the listing is given up. Asked by the source between batches, and under
+    /// `live` before every hand-over to the sink.
     cancelled: Arc<AtomicBool>,
     /// Held while the thread hands a result to the sink; set to false, under it, by a
-    /// cancel. Once a cancel has it, no result of the job can reach the sink any more.
+    /// cancel from another thread. Once a cancel has it, no result of the job can reach the
+    /// sink any more.
     live: Arc<Mutex<bool>>,
+    /// The thread running the listing, once it runs: a cancel from that very thread (the
+    /// sink starting the tab again from inside `failed` or `progress`) must not wait on
+    /// `live`, which that thread holds.
+    thread: Arc<OnceLock<ThreadId>>,
+    /// Whether the job takes one of the [`MAX_RUNNING`] places: from its start until it ends
+    /// or is given up, whichever comes first (the flag makes sure only one of them gives the
+    /// place back).
+    counted: Arc<AtomicBool>,
 }
 
 impl Job {
@@ -69,6 +86,8 @@ impl Job {
             generation,
             cancelled: Arc::new(AtomicBool::new(false)),
             live: Arc::new(Mutex::new(true)),
+            thread: Arc::new(OnceLock::new()),
+            counted: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -76,11 +95,37 @@ impl Job {
         Arc::ptr_eq(&self.live, &other.live)
     }
 
+    fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+
+    /// Gives the job's place back if it still has it; true when it did. Under `Inner`'s lock.
+    fn release(&self, inner: &mut Inner) -> bool {
+        let had = self.counted.swap(false, Ordering::SeqCst);
+        if had {
+            inner.running -= 1;
+        }
+        had
+    }
+
     /// Stops the job: the source stops at its next batch, and nothing more reaches the sink
-    /// once this returns (it waits for a hand-over in progress to end).
+    /// once this returns. From another thread it waits for a hand-over in progress to end;
+    /// from the job's own thread (inside the sink) the hand-over in progress is this call's
+    /// caller, and every later one sees the flag.
     fn kill(&self) {
-        self.cancelled.store(true, Ordering::Relaxed);
-        *lock(&self.live) = false;
+        self.cancelled.store(true, Ordering::SeqCst);
+        if self.thread.get() != Some(&std::thread::current().id()) {
+            *lock(&self.live) = false;
+        }
+    }
+
+    /// Hands something to the sink unless the job was given up: under `live`, so that a
+    /// cancel from another thread waits for it to end.
+    fn deliver(&self, hand_over: impl FnOnce()) {
+        let live = lock(&self.live);
+        if *live && !self.is_cancelled() {
+            hand_over();
+        }
     }
 }
 
@@ -99,8 +144,10 @@ struct Inner {
     /// The listing each tab has, waiting or running.
     current: HashMap<TabId, Job>,
     queue: VecDeque<Pending>,
-    /// Threads alive, killed ones still reading included.
+    /// Listings running and not given up: at most [`MAX_RUNNING`].
     running: usize,
+    /// Listing threads alive, given-up ones still in the disk included: at most [`MAX_THREADS`].
+    threads: usize,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -111,7 +158,8 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// per tab.
 ///
 /// [`start`](Self::start) and [`cancel`](Self::cancel) wait for a hand-over to the sink in
-/// progress, and the sink takes the state's lock: never call them while holding that lock.
+/// progress on another thread, and the sink takes the state's lock: never call them while
+/// holding that lock. The sink itself may call them (from inside `failed` or `progress`).
 pub struct Lister {
     source: Arc<dyn DirSource>,
     inner: Arc<Mutex<Inner>>,
@@ -127,7 +175,8 @@ impl Lister {
     }
 
     /// Lists `dir` for `tab` at `generation`, replacing the tab's listing in progress, if any:
-    /// nothing more of that one reaches the sink once this returns.
+    /// nothing more of that one reaches the sink once this returns, and it is stopped before
+    /// the new one starts.
     ///
     /// The entries come to `sink` as they are read: the first batch at once, then at most every
     /// [`PUBLISH_EVERY`], each time with the order of every entry received so far sorted by
@@ -146,6 +195,18 @@ impl Lister {
             let mut inner = lock(&self.inner);
             inner.queue.retain(|p| p.tab != tab);
             let old = inner.current.insert(tab, job.clone());
+            if let Some(old) = &old {
+                old.release(&mut inner);
+            }
+            old
+        };
+        // (outside `Inner`'s lock: the old job may be in its sink, which may call the service)
+        if let Some(old) = old {
+            old.kill();
+        }
+        let mut inner = lock(&self.inner);
+        // (another start for the tab came in meanwhile: it wins)
+        if inner.current.get(&tab).is_some_and(|j| j.same(&job)) {
             inner.queue.push_back(Pending {
                 tab,
                 job,
@@ -154,55 +215,66 @@ impl Lister {
                 filter,
                 sink,
             });
-            pump(&self.inner, &mut inner, &self.source);
+        }
+        pump(&self.inner, &mut inner, &self.source);
+    }
+
+    /// Abandons the listing of `tab`, if any: nothing more of it reaches the sink once this
+    /// returns, and its place goes to a waiting listing even while its thread is still stuck.
+    pub fn cancel(&self, tab: TabId) {
+        let old = {
+            let mut inner = lock(&self.inner);
+            inner.queue.retain(|p| p.tab != tab);
+            let old = inner.current.remove(&tab);
+            if let Some(old) = &old {
+                old.release(&mut inner);
+            }
             old
         };
         if let Some(old) = old {
             old.kill();
         }
-    }
-
-    /// Abandons the listing of `tab`, if any: nothing more of it reaches the sink once this returns.
-    pub fn cancel(&self, tab: TabId) {
-        let old = {
-            let mut inner = lock(&self.inner);
-            inner.queue.retain(|p| p.tab != tab);
-            inner.current.remove(&tab)
-        };
-        if let Some(old) = old {
-            old.kill();
-        }
+        let mut inner = lock(&self.inner);
+        pump(&self.inner, &mut inner, &self.source);
     }
 }
 
-/// Starts waiting listings while threads are free.
+/// Starts waiting listings while places and threads are free.
 fn pump(shared: &Arc<Mutex<Inner>>, inner: &mut Inner, source: &Arc<dyn DirSource>) {
-    while inner.running < MAX_RUNNING {
+    while inner.running < MAX_RUNNING && inner.threads < MAX_THREADS {
         let Some(pending) = inner.queue.pop_front() else {
             return;
         };
+        if pending.job.is_cancelled() {
+            continue;
+        }
+        pending.job.counted.store(true, Ordering::SeqCst);
         inner.running += 1;
-        let (shared, source) = (shared.clone(), source.clone());
+        inner.threads += 1;
+        let (shared_there, source_there) = (shared.clone(), source.clone());
+        let job = pending.job.clone();
         let spawned = std::thread::Builder::new()
             .name("hold-list".into())
             .spawn(move || {
+                let _ = pending.job.thread.set(std::thread::current().id());
                 let _done = Finished {
-                    shared,
+                    shared: shared_there,
                     tab: pending.tab,
                     job: pending.job.clone(),
-                    source: source.clone(),
+                    source: source_there.clone(),
                 };
-                run(source.as_ref(), &pending);
+                run(source_there.as_ref(), &pending);
             });
         if spawned.is_err() {
-            inner.running -= 1;
+            inner.threads -= 1;
+            job.release(inner);
             return;
         }
     }
 }
 
-/// Ends a listing's thread, even one whose source panicked: frees its place, forgets the
-/// job, and starts a waiting listing.
+/// Ends a listing's thread, even one whose source panicked: frees its thread and, if it
+/// still has one, its place; forgets the job, and starts a waiting listing.
 struct Finished {
     shared: Arc<Mutex<Inner>>,
     tab: TabId,
@@ -213,7 +285,8 @@ struct Finished {
 impl Drop for Finished {
     fn drop(&mut self) {
         let mut inner = lock(&self.shared);
-        inner.running -= 1;
+        inner.threads -= 1;
+        self.job.release(&mut inner);
         if inner
             .current
             .get(&self.tab)
@@ -226,27 +299,51 @@ impl Drop for Finished {
     }
 }
 
+/// What a listing has received, and whether some of it waits for the throttle.
+struct Received {
+    entries: Vec<Entry>,
+    /// When the last publication went out.
+    last: Option<Instant>,
+    /// Entries came in since the last publication.
+    held: bool,
+}
+
 /// One listing, on its own thread.
 fn run(source: &dyn DirSource, p: &Pending) {
-    let cancelled = || p.job.cancelled.load(Ordering::Relaxed);
-    let mut entries: Vec<Entry> = Vec::new();
-    let mut last: Option<Instant> = None;
-    let result = source.list(&p.dir, BATCH, &cancelled, &mut |batch| {
-        entries.extend(batch);
-        if !cancelled() && last.is_none_or(|t| t.elapsed() >= PUBLISH_EVERY) {
-            publish(p, &entries, false);
-            last = Some(Instant::now());
+    let received = RefCell::new(Received {
+        entries: Vec::new(),
+        last: None,
+        held: false,
+    });
+    // Publishes what the throttle held back once its time has come; called after each batch
+    // and at each `cancelled()` the source asks, so that a source stalled after a batch still
+    // shows it.
+    let catch_up = || {
+        let mut r = received.borrow_mut();
+        if r.held && !p.job.is_cancelled() && r.last.is_none_or(|t| t.elapsed() >= PUBLISH_EVERY) {
+            publish(p, &r.entries, false);
+            r.last = Some(Instant::now());
+            r.held = false;
         }
+    };
+    let cancelled = || {
+        catch_up();
+        p.job.is_cancelled()
+    };
+    let result = source.list(&p.dir, BATCH, &cancelled, &mut |batch| {
+        {
+            let mut r = received.borrow_mut();
+            r.entries.extend(batch);
+            r.held = true;
+        }
+        catch_up();
     });
     match result {
-        Ok(_) => publish(p, &entries, true),
+        Ok(_) => publish(p, &received.borrow().entries, true),
         Err(ListError::Cancelled) => {}
-        Err(error) => {
-            let live = lock(&p.job.live);
-            if *live {
-                p.sink.failed(p.tab, p.job.generation, error);
-            }
-        }
+        Err(error) => p
+            .job
+            .deliver(|| p.sink.failed(p.tab, p.job.generation, error)),
     }
 }
 
@@ -257,11 +354,10 @@ fn publish(p: &Pending, entries: &[Entry], done: bool) {
         .filter(|&i| p.filter.accepts(&all[i as usize]))
         .collect();
     p.sort.sort_indices(&all, &mut order);
-    let live = lock(&p.job.live);
-    if *live {
+    p.job.deliver(|| {
         p.sink
-            .progress(p.tab, p.job.generation, all, order.into(), done);
-    }
+            .progress(p.tab, p.job.generation, all, order.into(), done)
+    });
 }
 
 #[cfg(test)]
@@ -397,6 +493,13 @@ mod tests {
             if name.starts_with("denied") {
                 return Err(ListError::AccessDenied);
             }
+            if name.starts_with("stuck") {
+                // a drive that does not answer: deaf to `cancelled` until it gives up
+                std::thread::sleep(Duration::from_millis(1500));
+                return Err(ListError::NotReady);
+            }
+            let deaf = name.starts_with("deaf");
+            let stall = name.starts_with("stall");
             let mut sent = 0;
             let mut first = true;
             while sent < self.n {
@@ -421,7 +524,17 @@ mod tests {
                         .collect(),
                 );
                 sent = end;
-                if cancelled() {
+                if stall && sent == 2 * batch {
+                    // two batches at once, then nothing for a second, asking `cancelled` meanwhile
+                    let until = Instant::now() + Duration::from_secs(1);
+                    while Instant::now() < until {
+                        if cancelled() {
+                            return Err(ListError::Cancelled);
+                        }
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                }
+                if !deaf && cancelled() {
                     return Err(ListError::Cancelled);
                 }
             }
@@ -495,6 +608,15 @@ mod tests {
 
     #[test]
     fn late_batch_of_cancelled_listing_is_dropped() {
+        late_batch_is_dropped("ancien");
+    }
+
+    #[test]
+    fn late_batch_of_a_listing_deaf_to_cancel_is_dropped() {
+        late_batch_is_dropped("deaf-ancien");
+    }
+
+    fn late_batch_is_dropped(old: &str) {
         let fake = Fake::new(2000, Duration::ZERO);
         let (open, gate) = mpsc::channel();
         *fake.gate.lock().unwrap() = Some(gate);
@@ -503,7 +625,7 @@ mod tests {
         lister.start(
             T1,
             1,
-            "ancien".into(),
+            old.into(),
             SortSpec::default(),
             Filter::default(),
             sink.clone(),
@@ -819,5 +941,234 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert_eq!(sink.seen().len(), 1);
+    }
+
+    /// A sink that starts the tab again from inside `failed` or `progress`, as the state does
+    /// when a folder has gone (it lists the parent instead).
+    struct Restarter {
+        lister: std::sync::OnceLock<Arc<Lister>>,
+        inner: Arc<Recorder>,
+        /// Restart from the first progress of generation 1 instead of from `failed`.
+        from_progress: bool,
+    }
+
+    impl ListingSink for Restarter {
+        fn progress(
+            &self,
+            tab: TabId,
+            generation: u64,
+            entries: Arc<[Entry]>,
+            order: Arc<[u32]>,
+            done: bool,
+        ) {
+            self.inner.progress(tab, generation, entries, order, done);
+            if self.from_progress && generation == 1 {
+                self.restart(tab);
+            }
+        }
+
+        fn failed(&self, tab: TabId, generation: u64, error: ListError) {
+            self.inner.failed(tab, generation, error);
+            if generation == 1 {
+                self.restart(tab);
+            }
+        }
+    }
+
+    impl Restarter {
+        /// Lists the tab's parent folder at generation 2, into the plain recorder.
+        fn restart(&self, tab: TabId) {
+            let sink: Arc<dyn ListingSink> = self.inner.clone();
+            self.lister.get().unwrap().start(
+                tab,
+                2,
+                "parent".into(),
+                SortSpec::default(),
+                Filter::default(),
+                sink,
+            );
+        }
+    }
+
+    fn restarts_from_inside_the_sink(first: &str, from_progress: bool) {
+        let fake = Fake::new(1000, Duration::from_millis(1));
+        let lister = Arc::new(Lister::new(fake.clone()));
+        let (recorder, rx) = Recorder::new();
+        let sink = Arc::new(Restarter {
+            lister: std::sync::OnceLock::new(),
+            inner: recorder.clone(),
+            from_progress,
+        });
+        let _ = sink.lister.set(lister.clone());
+        lister.start(
+            T1,
+            1,
+            first.into(),
+            SortSpec::default(),
+            Filter::default(),
+            sink,
+        );
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            let seen = rx
+                .recv_timeout(until.saturating_duration_since(Instant::now()))
+                .expect("generation 2 ends");
+            if let Seen::Progress {
+                generation: 2,
+                done: true,
+                entries,
+                ..
+            } = seen
+            {
+                assert_eq!(entries, 1000);
+                break;
+            }
+        }
+        // the first listing's thread ended and gave its place back
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while lock(&lister.inner).threads > 0 {
+            assert!(Instant::now() < deadline, "a listing thread hangs");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        let after_two = recorder
+            .seen()
+            .iter()
+            .skip_while(|s| !matches!(s, Seen::Progress { generation: 2, .. }))
+            .any(|s| {
+                matches!(
+                    s,
+                    Seen::Progress { generation: 1, .. } | Seen::Failed { generation: 1, .. }
+                )
+            });
+        assert!(
+            !after_two,
+            "nothing of generation 1 after generation 2 began"
+        );
+    }
+
+    #[test]
+    fn a_sink_that_starts_again_from_failed_does_not_hang() {
+        restarts_from_inside_the_sink("denied", false);
+    }
+
+    #[test]
+    fn a_sink_that_starts_again_from_progress_does_not_hang() {
+        restarts_from_inside_the_sink("dossier", true);
+    }
+
+    #[test]
+    fn abandoned_stuck_listings_do_not_block_other_tabs() {
+        let fake = Fake::new(300, Duration::ZERO);
+        let lister = Lister::new(fake.clone());
+        let (sink, rx) = Recorder::new();
+        for tab in 10..14 {
+            lister.start(
+                TabId(tab),
+                1,
+                "stuck".into(),
+                SortSpec::default(),
+                Filter::default(),
+                sink.clone(),
+            );
+            lister.cancel(TabId(tab));
+        }
+        let t = Instant::now();
+        lister.start(
+            T2,
+            1,
+            "local".into(),
+            SortSpec::default(),
+            Filter::default(),
+            sink.clone(),
+        );
+        match wait_done(&rx, T2) {
+            Seen::Progress { entries: 300, .. } => {}
+            other => panic!("{other:?}"),
+        }
+        assert!(
+            t.elapsed() < Duration::from_millis(1000),
+            "took {:?}",
+            t.elapsed()
+        );
+        std::thread::sleep(Duration::from_millis(1700));
+        assert!(
+            sink.seen()
+                .iter()
+                .all(|s| matches!(s, Seen::Progress { tab: T2, .. })),
+            "nothing of the abandoned ones"
+        );
+    }
+
+    #[test]
+    fn abandoned_threads_are_capped() {
+        let fake = Fake::new(10, Duration::ZERO);
+        let lister = Lister::new(fake.clone());
+        let (sink, rx) = Recorder::new();
+        for tab in 100..100 + MAX_THREADS as u64 {
+            lister.start(
+                TabId(tab),
+                1,
+                "stuck".into(),
+                SortSpec::default(),
+                Filter::default(),
+                sink.clone(),
+            );
+            lister.cancel(TabId(tab));
+        }
+        assert_eq!(lock(&lister.inner).threads, MAX_THREADS);
+        lister.start(
+            T2,
+            1,
+            "local".into(),
+            SortSpec::default(),
+            Filter::default(),
+            sink.clone(),
+        );
+        assert!(
+            rx.recv_timeout(Duration::from_millis(300)).is_err(),
+            "no thread left until a stuck one ends"
+        );
+        assert!(matches!(
+            wait_done(&rx, T2),
+            Seen::Progress { done: true, .. }
+        ));
+    }
+
+    #[test]
+    fn held_back_entries_are_published_when_the_source_stalls() {
+        let fake = Fake::new(1000, Duration::ZERO);
+        let lister = Lister::new(fake.clone());
+        let (sink, rx) = Recorder::new();
+        let t = Instant::now();
+        lister.start(
+            T1,
+            1,
+            "stall".into(),
+            SortSpec::default(),
+            Filter::default(),
+            sink.clone(),
+        );
+        // the first batch at once; the second, held back by the throttle, once 100 ms have passed
+        let mut got = Vec::new();
+        while t.elapsed() < Duration::from_millis(600) {
+            if let Ok(Seen::Progress {
+                entries,
+                done: false,
+                ..
+            }) = rx.recv_timeout(Duration::from_millis(50))
+            {
+                got.push(entries);
+            }
+        }
+        assert_eq!(
+            got,
+            [256, 512],
+            "the held-back batch shows while the source is still stalled"
+        );
+        assert!(matches!(
+            wait_done(&rx, T1),
+            Seen::Progress { entries: 1000, .. }
+        ));
     }
 }
