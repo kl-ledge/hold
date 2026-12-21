@@ -4,8 +4,6 @@
 :root {
   --hold-font: "Geist", system-ui, sans-serif;
   --hold-mono: "Geist Mono", ui-monospace, monospace;
-  /* The title bar and the sidebar: opaque --at-side, or slightly see-through over Mica. */
-  --hold-chrome: var(--at-side);
   /* The cursor's row: a coral wash and edge (Main.dc.html). */
   --hold-cursor: color-mix(in oklab, var(--at-coral) 16%, transparent);
   --hold-cursor-ring: inset 0 0 0 1px color-mix(in oklab, var(--at-coral) 60%, transparent);
@@ -21,10 +19,6 @@
   --hold-folder: #d9a35a;
 }
 
-:root[data-backdrop="mica"] {
-  --hold-chrome: color-mix(in oklab, var(--at-side) 72%, transparent);
-}
-
 html,
 body,
 #root {
@@ -38,13 +32,8 @@ body {
   font-size: var(--text-base);
   line-height: 20px;
   color: var(--at-ink);
-  /* Opaque unless Mica is behind the window: then only the chrome lets it through, the bench and panes paint their own. */
   background: var(--at-pane);
   user-select: none;
-}
-
-:root[data-backdrop="mica"] body {
-  background: transparent;
 }
 
 button {
@@ -93,7 +82,7 @@ input:focus-visible {
   gap: 12px;
   flex: none;
   height: 40px;
-  background: var(--hold-chrome);
+  background: var(--at-side);
   border-bottom: 1px solid var(--at-line);
 }
 
@@ -179,7 +168,7 @@ input:focus-visible {
   flex-direction: column;
   gap: 2px;
   overflow: hidden auto;
-  background: var(--hold-chrome);
+  background: var(--at-side);
   border-right: 1px solid var(--at-line);
 }
 

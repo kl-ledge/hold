@@ -22,9 +22,6 @@ const server = http.createServer((req, res) => {
   res.writeHead(200, { "content-type": MIME[path.extname(file)] || "application/octet-stream" }).end(fs.readFileSync(file));
 });
 
-/** The desktop colour behind Mica in the mockup (`--mica`). */
-const MICA = { dark: "#1d2330", light: "#e6ebf3" };
-
 /**
  * Renders one state.
  * @param browser - Chromium.
@@ -62,8 +59,7 @@ async function render(browser, base, shot) {
   const page = await context.newPage();
   page.on("pageerror", (e) => console.log("pageerror:", e.message));
   page.on("console", (m) => m.type() === "error" && console.log("console:", m.text()));
-  await page.goto(`${base}/index.html?theme=${theme}${shot.mica ? "&backdrop=mica" : ""}`);
-  if (shot.mica) await page.addStyleTag({ content: `html{background:${MICA[theme]} !important}` });
+  await page.goto(`${base}/index.html?theme=${theme}`);
   await page.waitForSelector(".hold-pane");
   await page.evaluate(() => document.fonts.ready);
   if (shot.state === "verrou") await page.click('[role="tab"] >> nth=0', { button: "right" });
