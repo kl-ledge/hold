@@ -119,6 +119,12 @@ pub struct Settings {
     pub session: Session,
     /// Where the window was; `None` until it has been closed once.
     pub window: Option<WindowPlace>,
+    /// The keys changed from the defaults, `{"action": "tabNew", "keys": ["Ctrl+N"]}` each
+    /// (`docs/shortcuts.md`). Kept as written, so that an entry this Hold does not understand
+    /// is neither an error nor lost when the file is saved again: `keymap::effective` reads it.
+    /// `null` (absent) when no key is changed.
+    #[serde(skip_serializing_if = "serde_json::Value::is_null")]
+    pub keymap: serde_json::Value,
 }
 
 impl Default for Settings {
@@ -128,6 +134,7 @@ impl Default for Settings {
             show_hidden: false,
             session: Session::default(),
             window: None,
+            keymap: serde_json::Value::Null,
         }
     }
 }
