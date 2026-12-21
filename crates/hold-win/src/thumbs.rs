@@ -744,10 +744,18 @@ impl ThumbPool {
         }
     }
 
-    /// Drops the queued requests (a navigation: they were for the folder left), each
-    /// answered as dropped.
+    /// Drops the queued requests for files (a navigation: they were for the folder left),
+    /// each answered as dropped. A type's icon ([`stand_in`]) stays: the next folder wants it
+    /// too.
     pub fn clear(&self) {
-        let dropped: Vec<Request> = lock(&self.stack).drain(..).collect();
+        let dropped: Vec<Request> = {
+            let mut stack = lock(&self.stack);
+            let (types, files) = stack
+                .drain(..)
+                .partition(|r: &Request| r.path.starts_with(stand_in_dir()));
+            *stack = types;
+            files
+        };
         for d in dropped {
             (self.on_done)(Response {
                 key: d.key,
@@ -960,9 +968,15 @@ mod tests {
                 Kind::Thumbnail,
             ));
         }
+        // a type's icon stays queued (a thumbnail of a stand-in: no worker takes it either)
+        pool.request(Request::new(9, stand_in(false, "jpg"), 96, Kind::Thumbnail));
         pool.clear();
         let mut answers: Vec<_> = (0..3).map(|_| seen.recv_timeout(WAIT).unwrap()).collect();
         answers.sort_unstable();
         assert_eq!(answers, vec![(1, true), (2, true), (3, true)]);
+        assert!(
+            seen.recv_timeout(Duration::from_millis(200)).is_err(),
+            "the type's stays"
+        );
     }
 }

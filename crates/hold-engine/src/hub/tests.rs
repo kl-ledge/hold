@@ -16,9 +16,11 @@ use hold_core::snapshot::{ListingState, Snapshot};
 use hold_core::state::{Core, Effects, Env, Refusal};
 
 use super::{Hub, HubConfig, Outside};
+use crate::icons::{Done, Icons, Job, Painter, Target};
 use crate::lister::DirSource;
 
-/// Folders: `D:\x` has three files and a folder `sous`; `D:\x\sous` one file; `D:\interdit`
+/// Folders: `D:\x` has three files and a folder `sous`; `D:\x\sous` one file;
+/// `D:\programmes` a program; `D:\interdit`
 /// is refused; `D:\grand` has 600 files, in two batches of 300 with `gate` between them;
 /// anything else does not exist. Notes a call made on a forbidden thread.
 #[derive(Default)]
@@ -66,6 +68,7 @@ impl DirSource for Disk {
                 Entry::new("sous", EntryKind::Dir, 0, 0, 0),
             ],
             r"D:\x\sous" => vec![f("dedans.txt")],
+            r"D:\programmes" => vec![f("setup.exe")],
             r"D:\interdit" => return Err(ListError::AccessDenied),
             _ => return Err(ListError::NotFound),
         };
@@ -108,8 +111,27 @@ impl Outside for App {
     }
 }
 
+/// A painter that notes its jobs and its clears, and answers nothing.
+#[derive(Default)]
+struct Brush {
+    jobs: Mutex<Vec<Job>>,
+    clears: AtomicUsize,
+}
+
+impl Painter for Brush {
+    fn paint(&self, job: Job, _done: Done) {
+        self.jobs.lock().unwrap().push(job);
+    }
+
+    fn clear(&self) {
+        self.clears.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
 struct Rig {
     hub: Hub,
+    brush: Arc<Brush>,
+    icons: Arc<Icons>,
     disk: Arc<Disk>,
     app: Arc<App>,
     snapshots: Receiver<Snapshot>,
@@ -130,6 +152,8 @@ fn rig_with(settings_path: Option<PathBuf>, frame: Duration) -> Rig {
         logs: Mutex::new(Vec::new()),
     });
     let core = Core::new(Settings::default(), PathBuf::from(r"D:\x"), Env::plain());
+    let brush = Arc::new(Brush::default());
+    let icons = Arc::new(Icons::new(brush.clone()));
     let hub = Hub::new(
         core,
         disk.clone(),
@@ -139,11 +163,14 @@ fn rig_with(settings_path: Option<PathBuf>, frame: Duration) -> Rig {
             trace: true,
             started: Instant::now(),
             frame,
+            icons: Some(icons.clone()),
         },
     );
     hub.intent(Core::start);
     Rig {
         hub,
+        brush,
+        icons,
         disk,
         app,
         snapshots: rx,
@@ -174,6 +201,29 @@ impl Rig {
     fn settle(&self, quiet: Duration) {
         while self.snapshots.recv_timeout(quiet).is_ok() {}
     }
+}
+
+#[test]
+fn a_navigation_drops_the_icons_queued_and_rows_teach_the_files_of_their_keys() {
+    let r = rig(None);
+    r.ready();
+    let clears = r.brush.clears.load(Ordering::SeqCst);
+    assert!(clears >= 1, "the first listing cleared the icons' queue");
+    let tab = r.hub.snapshot().panes[0].tab.id;
+    r.hub
+        .intent(move |core| core.navigate(tab, r"D:\programmes"));
+    let s = r.until(|s| {
+        s.panes[0].tab.path == r"D:\programmes" && s.panes[0].tab.listing == ListingState::Ready
+    });
+    assert!(r.brush.clears.load(Ordering::SeqCst) > clears);
+    let page = r.hub.rows(tab, s.panes[0].tab.generation, 0, 10).unwrap();
+    let key = page.rows[1].5.clone().expect("a key");
+    assert!(key.starts_with("f:"), "{key}");
+    r.icons.get(&key, 1.0, Box::new(|_| {}));
+    assert_eq!(
+        r.brush.jobs.lock().unwrap()[0].target,
+        Target::File(PathBuf::from(r"D:\programmes").join("setup.exe"))
+    );
 }
 
 #[test]

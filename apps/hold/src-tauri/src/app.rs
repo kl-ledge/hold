@@ -16,7 +16,8 @@ use hold_core::settings::{self, LoadOutcome, Settings};
 use hold_core::state::{Core, Effects, Env};
 use hold_engine::drives::{DrivesRefresher, REFRESH_EVERY};
 use hold_engine::hub::{FRAME, Hub, HubConfig};
-use hold_engine::windows::{WinDirs, WinDrives};
+use hold_engine::icons::Icons;
+use hold_engine::windows::{ShellPainter, WinDirs, WinDrives};
 use tauri::{App, Manager, WindowEvent};
 
 use crate::publish::TauriOut;
@@ -31,6 +32,18 @@ fn settings_dir() -> Option<PathBuf> {
         "Hold"
     };
     Some(PathBuf::from(appdata).join(name))
+}
+
+/// The folder of the thumbnails kept on disk: `%LOCALAPPDATA%\Hold\thumbs`,
+/// `%LOCALAPPDATA%\Hold-dev\thumbs` for a debug build.
+fn thumbs_dir() -> Option<PathBuf> {
+    let local = std::env::var_os("LOCALAPPDATA")?;
+    let name = if cfg!(debug_assertions) {
+        "Hold-dev"
+    } else {
+        "Hold"
+    };
+    Some(PathBuf::from(local).join(name).join("thumbs"))
 }
 
 /// The personal folder, opened at the first launch.
@@ -110,6 +123,10 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
         icons: Arc::new(hold_win::thumbs::WindowsKinds),
     };
     let core = Core::new(settings, home(), env);
+    // (no disk here: the folder is made by the first thumbnail written, on a worker)
+    hold_win::thumb_disk::configure(thumbs_dir(), true, hold_win::thumb_disk::DEFAULT_LIMIT_MB);
+    let icons = Arc::new(Icons::new(Arc::new(ShellPainter::new())));
+    app.manage(icons.clone());
     let hub = Hub::new(
         core,
         Arc::new(WinDirs),
@@ -119,6 +136,7 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
             trace,
             started,
             frame: FRAME,
+            icons: Some(icons),
         },
     );
     let arg = folder_argument();

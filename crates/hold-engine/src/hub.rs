@@ -29,6 +29,7 @@ use hold_core::snapshot::Snapshot;
 use hold_core::state::{Core, Effects, ListJob, Refusal, SortJob};
 
 use crate::drives::DrivesSink;
+use crate::icons::Icons;
 use crate::lister::{DirSource, Lister, ListingSink};
 
 /// The least time between two snapshots: one a frame. Intents and batches within it share
@@ -62,6 +63,9 @@ pub struct HubConfig {
     pub started: Instant,
     /// The least time between two snapshots: [`FRAME`].
     pub frame: Duration,
+    /// The icon service: a listing started drops the icons still queued, and the pages of
+    /// rows teach it the files of their keys.
+    pub icons: Option<Arc<Icons>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -83,6 +87,7 @@ struct Inner {
     pacer: Arc<Pacer>,
     saver: Option<Saver>,
     trace: Option<Trace>,
+    icons: Option<Arc<Icons>>,
     /// The intents' queue; taken away when the hub goes, which ends its thread.
     queue: Mutex<Option<Sender<Task>>>,
     /// Each tab's sort: the one to run next, and whether its thread runs.
@@ -124,6 +129,7 @@ impl Hub {
             pacer: pacer.clone(),
             saver,
             trace: config.trace.then(|| Trace::new(config.started)),
+            icons: config.icons,
             queue: Mutex::new(Some(send)),
             sorts: Mutex::default(),
             sorts_run: AtomicUsize::new(0),
@@ -180,7 +186,8 @@ impl Hub {
         lock(&self.inner.core).settings()
     }
 
-    /// A page of rows (see [`Core::rows`]).
+    /// A page of rows (see [`Core::rows`]); the files of its icon keys go to the icon
+    /// service once the lock is released.
     ///
     /// # Errors
     ///
@@ -192,7 +199,11 @@ impl Hub {
         start: u32,
         count: u32,
     ) -> Result<RowsPage, Refusal> {
-        lock(&self.inner.core).rows(tab, generation, start, count)
+        let page = lock(&self.inner.core).rows(tab, generation, start, count)?;
+        if let Some(icons) = &self.inner.icons {
+            icons.learn(&page.paths);
+        }
+        Ok(page)
     }
 
     /// Where the drives go: into the state, then a snapshot.
@@ -335,6 +346,10 @@ impl Inner {
     fn start(&self, job: ListJob) {
         if let Some(trace) = &self.trace {
             trace.listing(job.tab, job.generation, &job.dir);
+        }
+        // (the pictures still queued were for the folder left)
+        if let Some(icons) = &self.icons {
+            icons.navigated();
         }
         let sink: Arc<dyn ListingSink> = Arc::new(ListingTo(self.me.clone()));
         self.lister

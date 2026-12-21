@@ -1,4 +1,5 @@
-//! The real sources, read from Windows by `hold-win`.
+//! The real sources, read from Windows by `hold-win`: folders, drives, and the shell's
+//! pictures.
 
 use std::path::Path;
 
@@ -6,7 +7,12 @@ use hold_core::drive::Drive;
 use hold_core::entry::Entry;
 use hold_core::listing::ListError;
 
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+
 use crate::drives::DriveSource;
+use crate::icons::{Done, Job, Painter, Png, Target};
 use crate::lister::DirSource;
 
 /// Folders read from the disk.
@@ -41,6 +47,74 @@ pub struct WinDrives;
 impl DriveSource for WinDrives {
     fn drives(&self) -> Vec<Drive> {
         hold_win::drives::visible_drives()
+    }
+}
+
+/// The shell's pictures, painted by `hold-win`'s pool: newest first, on worker threads in
+/// background mode, each a COM single-threaded apartment; encoded as PNG there too.
+pub struct ShellPainter {
+    pool: hold_win::thumbs::ThumbPool,
+    waiting: Arc<Mutex<HashMap<u64, Done>>>,
+    next: AtomicU64,
+}
+
+/// How many workers paint thumbnails (one more paints only icons).
+const PAINTERS: usize = 3;
+
+impl ShellPainter {
+    /// The pool and its workers.
+    pub fn new() -> Self {
+        let waiting: Arc<Mutex<HashMap<u64, Done>>> = Arc::default();
+        let answers = waiting.clone();
+        let pool = hold_win::thumbs::ThumbPool::new(PAINTERS, move |r| {
+            let done = answers
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&r.key);
+            if let Some(done) = done {
+                done(
+                    r.image
+                        .and_then(|b| hold_win::thumbs::png(&b))
+                        .map(Png::from),
+                );
+            }
+        });
+        Self {
+            pool,
+            waiting,
+            next: AtomicU64::new(1),
+        }
+    }
+}
+
+impl Default for ShellPainter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Painter for ShellPainter {
+    fn paint(&self, job: Job, done: Done) {
+        use hold_win::thumbs::{Kind, Request, stand_in};
+        let key = self.next.fetch_add(1, Ordering::Relaxed);
+        let path = match job.target {
+            Target::Type { ext, folder } => stand_in(folder, &ext),
+            Target::File(path) => path,
+        };
+        let kind = if job.thumbnail {
+            Kind::Thumbnail
+        } else {
+            Kind::Icon
+        };
+        self.waiting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key, done);
+        self.pool.request(Request::new(key, path, job.px, kind));
+    }
+
+    fn clear(&self) {
+        self.pool.clear();
     }
 }
 
@@ -99,6 +173,30 @@ mod tests {
             names,
             ["Zeta", "Alpha.txt", "fichier2.txt", "fichier10.txt"]
         );
+    }
+
+    #[test]
+    fn the_shell_paints_a_type_s_icon_as_png() {
+        let painter = ShellPainter::new();
+        let (tx, rx) = mpsc::channel();
+        painter.paint(
+            Job {
+                target: Target::Type {
+                    ext: "txt".into(),
+                    folder: false,
+                },
+                px: 16,
+                thumbnail: false,
+            },
+            Box::new(move |png| {
+                let _ = tx.send(png);
+            }),
+        );
+        let png = rx
+            .recv_timeout(Duration::from_secs(30))
+            .unwrap()
+            .expect("a picture");
+        assert_eq!(&png[1..4], b"PNG");
     }
 
     #[test]
