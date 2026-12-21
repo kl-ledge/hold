@@ -11,7 +11,7 @@ use super::hub;
 /// shows, for PgUp and PgDn.
 #[tauri::command]
 pub async fn act(app: AppHandle, action: Action, page_rows: u32) {
-    hub(&app).intent(|core| core.act(action, page_rows));
+    hub(&app).intent(move |core| core.act(action, page_rows));
 }
 
 /// A click on a row of the list drawn at `generation`: the cursor goes there (nothing
@@ -31,5 +31,5 @@ pub async fn open_row(app: AppHandle, tab: TabId, generation: u64, row: u32) {
 /// A click on a column header.
 #[tauri::command]
 pub async fn sort_by(app: AppHandle, tab: TabId, column: SortKey) {
-    hub(&app).intent(|core| core.sort_by(tab, column));
+    hub(&app).intent(move |core| core.sort_by(tab, column));
 }

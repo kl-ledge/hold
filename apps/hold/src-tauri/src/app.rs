@@ -1,6 +1,7 @@
 //! Assembly of the application: the settings, the state and its hub, the drives, the
-//! window. Every command goes through the [`Hub`]: lock, intent, unlock, then the work
-//! it asks for on the workers, and a snapshot at the next frame.
+//! window. Every command queues its intent on the [`Hub`], whose `hold-intents` thread
+//! applies intents in order: lock, intent, unlock, then the work it asks for on the workers,
+//! and a snapshot at the next frame.
 //!
 //! Lock rule (see `hold_engine::hub`): no listing, sort, file opening or settings write
 //! runs under the state's lock, and commands are `async` so that none runs on the window's
@@ -107,7 +108,7 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
         },
     );
     let arg = folder_argument();
-    hub.intent(|core| {
+    hub.intent(move |core| {
         let mut fx = arg.as_deref().map(|a| core.open_arg(a)).unwrap_or_default();
         fx.merge(core.start());
         fx
@@ -123,7 +124,7 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
         WindowEvent::CloseRequested { .. } => {
             let hub = handle.state::<Hub>();
             if let Some(place) = window::place_of(&follower, hub.settings().window) {
-                hub.intent(|core| {
+                hub.intent(move |core| {
                     core.set_window(place);
                     Effects::default()
                 });
