@@ -17,9 +17,10 @@
  * are the field's, and ↑ ↓ PgPréc PgSuiv, the function keys and Ctrl or Alt keys give the keyboard
  * back to the list, where they act.
  *
- * The quick jump (Ctrl Alt lettre, or a letter with `letters: "quickJump"`): while its badge
- * shows, the characters typed, Retour arrière, ↓ ↑, Échap and Entrée are its own; any other key
- * closes it and acts as it would.
+ * The quick jump (Ctrl Alt lettre, or a letter with `letters: "quickJump"`) and the quick filter
+ * (Ctrl S), two modes of one badge: while it shows, the characters typed, Retour arrière, ↓ ↑,
+ * Échap, Entrée and the quick filter's key (Ctrl S, which changes the mode) are its own; any
+ * other key closes it and acts as it would.
  */
 
 import type { Action, KeyBinding, Letters } from "./snapshot";
@@ -183,8 +184,11 @@ function leavesLine(press: KeyPress): boolean {
   return press.ctrl || press.alt;
 }
 
-/** A key of the quick jump while its badge shows: a letter erased, the next or previous name, closed, closed and the entry opened. */
-export type JumpKey = "erase" | "next" | "previous" | "close" | "open";
+/**
+ * A key of the badge while it shows: a letter erased, the next or previous name, Échap, closed by
+ * another key or a click, closed and the entry opened, the other mode (the quick filter's key).
+ */
+export type JumpKey = "erase" | "next" | "previous" | "escape" | "close" | "open" | "mode";
 
 /** The command line, as the keyboard sees it. */
 export interface CommandLineKeys {
@@ -211,13 +215,13 @@ const JUMP_KEYS: Readonly<Record<string, JumpKey>> = {
   Backspace: "erase",
   ArrowDown: "next",
   ArrowUp: "previous",
-  Escape: "close",
+  Escape: "escape",
   Enter: "open",
 };
 
 /**
- * Whether `press` is a key of the quick jump while it shows, which it then takes: a character
- * typed (Ctrl Alt and a letter too), Retour arrière, ↓ ↑, Échap, Entrée.
+ * Whether `press` is a key of the badge while it shows, which it then takes: a character typed
+ * (Ctrl Alt and a letter too), Retour arrière, ↓ ↑, Échap, Entrée, the quick filter's key.
  * @param press - The key pressed.
  * @param action - What the key table makes of it.
  * @param line - The command line, the quick jump's side of it.
@@ -227,6 +231,10 @@ function jumpKey(press: KeyPress, action: Action | null, line: CommandLineKeys):
   const own = JUMP_KEYS[press.key];
   if (own && !press.ctrl && !press.alt && !press.shift) {
     line.jump(own);
+    return true;
+  }
+  if (action === "quickFilter") {
+    line.jump("mode");
     return true;
   }
   if (typesCharacter(press) || (action !== null && typeof action === "object" && "quickJump" in action)) {
