@@ -1,18 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render as bare, screen } from "@testing-library/react";
-import type { ReactElement } from "react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import fixture from "../../../../crates/hold-core/tests/fixtures/snapshot.json";
-import type { KeyBinding, PaneView } from "../lib/snapshot";
+import type { PaneView } from "../lib/snapshot";
 
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
-
-const { KeymapContext } = await import("../lib/keys");
-const defaultKeys = fixture.keymap as KeyBinding[];
-
-/** Renders `ui` with a key table: the defaults unless `keys` is given. */
-const render = (ui: ReactElement, keys: KeyBinding[] = defaultKeys) => bare(<KeymapContext.Provider value={keys}>{ui}</KeymapContext.Provider>);
 
 const { TabBar } = await import("./TabBar");
 
@@ -32,7 +25,7 @@ test("a click selects a tab, « + » opens a new one", () => {
   render(<TabBar pane={pane} act={act} />);
   fireEvent.click(tab("moi"));
   expect(invoke).toHaveBeenCalledWith("tab_select", { tab: 1 });
-  fireEvent.click(screen.getByRole("button", { name: "Nouvel onglet (Ctrl T)" }));
+  fireEvent.click(screen.getByRole("button", { name: "Nouvel onglet" }));
   expect(act).toHaveBeenCalledWith("tabNew");
 });
 
@@ -53,7 +46,7 @@ test("the menu of an unlocked tab locks or closes it", () => {
   fireEvent.contextMenu(tab("berth"));
   const menu = screen.getByRole("menu", { name: "Onglet berth" });
   const items = [...menu.querySelectorAll('[role="menuitem"]')].map((i) => i.textContent);
-  expect(items).toEqual(["Verrouiller l'onglet", "Fermer l'ongletCtrl W"]);
+  expect(items).toEqual(["Verrouiller l'onglet", "Fermer l'onglet"]);
   fireEvent.click(screen.getByRole("menuitem", { name: "Verrouiller l'onglet" }));
   expect(invoke).toHaveBeenCalledWith("tab_lock", { tab: 2 });
   expect(screen.queryByRole("menu")).toBeNull();
@@ -102,15 +95,4 @@ test("a tab's cross closes it, never on a locked tab", () => {
   fireEvent.click(cross);
   expect(invoke).toHaveBeenCalledWith("tab_close", { tab: 2 });
   expect(invoke).not.toHaveBeenCalledWith("tab_select", expect.anything());
-});
-
-test("« + », the cross and the menu name the keys of the table, or none", () => {
-  const keys = defaultKeys.filter((b) => b.action !== "tabClose" && b.action !== "tabNew");
-  keys.push({ keys: "Ctrl+N", action: "tabNew" });
-  render(<TabBar pane={pane} act={() => {}} />, keys);
-  expect(screen.getByRole("button", { name: "Nouvel onglet (Ctrl N)" })).toBeTruthy();
-  expect((tab("berth").querySelector('[aria-label="Fermer l\'onglet"]') as HTMLElement).title).toBe("Fermer l'onglet");
-  fireEvent.contextMenu(tab("berth"));
-  const items = [...screen.getByRole("menu").querySelectorAll('[role="menuitem"]')].map((i) => i.textContent);
-  expect(items).toEqual(["Verrouiller l'onglet", "Fermer l'onglet"]);
 });

@@ -63,14 +63,16 @@
     {
       "root": "C:\\",
       "name": "Système (C:)",
-      "free": "188,0 Go libres",
+      "free": "188,0 Go libres sur 476,0 Go",
+      "kind": "disk",
       "used": 0.605042,
       "current": false
     },
     {
       "root": "D:\\",
       "name": "Disque local (D:)",
-      "free": "612,0 Go libres",
+      "free": "612,0 Go libres sur 1,8 To",
+      "kind": "disk",
       "used": 0.66796875,
       "current": true
     }
@@ -100,6 +102,14 @@
     {
       "keys": "Ctrl+\\",
       "action": "driveRoot"
+    },
+    {
+      "keys": "Alt+F1",
+      "action": "drivesLeft"
+    },
+    {
+      "keys": "Alt+F2",
+      "action": "drivesRight"
     },
     {
       "keys": "Ctrl+L",

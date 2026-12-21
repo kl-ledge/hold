@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { intents } from "../lib/ipc";
 import type { Steer } from "../lib/followCursor";
 import { RowCache, listKeyOf } from "../lib/rowCache";
-import type { Action, PaneView, TabView } from "../lib/snapshot";
+import type { Action, DriveView, PaneView, TabView } from "../lib/snapshot";
 import { AlertLine } from "./AlertLine";
 import { ColumnHeaders } from "./ColumnHeaders";
+import { DrivesMenu } from "./DrivesMenu";
 import { FileList } from "./FileList";
 import { IconGrid } from "./IconGrid";
 import { PathLine } from "./PathLine";
@@ -27,8 +28,9 @@ function useRowCache(tab: TabView): RowCache {
 /**
  * A pane: its tab bar, its path line, the alert, the list (Détails) or the grid (Icônes), and
  * the summary. In two panes (lot 2) the active one has the coral edge; a single pane has the
- * neutral one.
- * @param props - `pane`, `active`, `split` (two panes shown), `act` (runs an action on the active pane), `onLayout`
+ * neutral one. The drives popup hangs under the path line's drive chip.
+ * @param props - `pane`, `active`, `split` (two panes shown), `drives`, `drivesOpen` (the
+ * drives popup is open on this pane), `onDrives` (opens or closes it), `act` (runs an action on the active pane), `onLayout`
  * (how many rows a page of the list holds, and tiles a line of the grid), `steer` (the keys and clicks sent).
  * @returns The pane.
  */
@@ -36,6 +38,9 @@ export function Pane({
   pane,
   active,
   split = false,
+  drives = [],
+  drivesOpen = false,
+  onDrives = () => {},
   act,
   onLayout,
   steer,
@@ -43,16 +48,28 @@ export function Pane({
   pane: PaneView;
   active: boolean;
   split?: boolean;
+  drives?: DriveView[];
+  drivesOpen?: boolean;
+  onDrives?: (open: boolean) => void;
   act: (action: Action) => void;
   onLayout: (pageRows: number, columns: number) => void;
   steer: Steer;
 }) {
   const tab = pane.tab;
   const cache = useRowCache(tab);
+  const section = useRef<HTMLElement>(null);
+  const chip = useRef<HTMLButtonElement>(null);
+  const [left, setLeft] = useState(6);
+  useLayoutEffect(() => {
+    if (!drivesOpen || !chip.current || !section.current) return;
+    setLeft(Math.round(chip.current.getBoundingClientRect().left - section.current.getBoundingClientRect().left));
+  }, [drivesOpen]);
+  const close = useCallback(() => onDrives(false), [onDrives]);
   return (
-    <section aria-label="Volet gauche" className={`hold-pane${split && active ? " is-active" : ""}`}>
+    <section ref={section} aria-label="Volet gauche" className={`hold-pane${split && active ? " is-active" : ""}`}>
       <TabBar pane={pane} act={act} />
-      <PathLine tab={tab} act={act} />
+      <PathLine tab={tab} act={act} drivesOpen={drivesOpen} onDrives={() => onDrives(!drivesOpen)} chipRef={chip} />
+      {drivesOpen && <DrivesMenu drives={drives} current={tab.drive} pane="Volet gauche" left={left} onClose={close} />}
       {tab.alert && <AlertLine alert={tab.alert} />}
       {tab.view === "details" ? (
         <>

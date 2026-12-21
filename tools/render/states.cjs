@@ -16,14 +16,15 @@ const up = ["..", "", "<HAUT>", "", "up", null, 0];
 const D = (name, date, hidden) => [name, "", "<DOSSIER>", date, "dir", null, hidden ? HIDDEN : 0];
 const F = (name, ext, size, date, hidden) => [name, ext, sz(size), date, "file", null, hidden ? HIDDEN : 0];
 
+// the drives of the mockup's popup (`drivesData()`): root, name, free, total, use, icon
 const drives = [
-  ["C:\\", "Système (C:)", "188,0 Go libres", 0.81],
-  ["D:\\", "Données (D:)", "612,0 Go libres", 0.66],
-  ["E:\\", "Sauvegarde (E:)", "1,1 To libres", 0.45],
-  ["F:\\", "Lecteur USB (F:)", "12,4 Go libres", 0.22],
-  ["W:\\", "work (\\\\bxlvdevfs01) (W:)", "162,3 Go libres", 0.58],
-  ["X:\\", "work (\\\\bxlvaccfs02) (X:)", "198,6 Go libres", 0.47],
-  ["Z:\\", "partage (\\\\nas) (Z:)", "2,4 To libres", 0.4],
+  ["C:\\", "Système (C:)", "188,0 Go", "1,0 To", 0.81, "disk"],
+  ["D:\\", "Données (D:)", "612,0 Go", "1,8 To", 0.66, "disk"],
+  ["E:\\", "Sauvegarde (E:)", "1,1 To", "2,0 To", 0.45, "disk"],
+  ["F:\\", "Lecteur USB (F:)", "12,4 Go", "15,9 Go", 0.22, "usb"],
+  ["W:\\", "work (\\\\bxlvdevfs01) (W:)", "162,3 Go", "400,0 Go", 0.59, "net"],
+  ["X:\\", "work (\\\\bxlvaccfs02) (X:)", "198,6 Go", "375,0 Go", 0.47, "net"],
+  ["Z:\\", "partage (\\\\nas) (Z:)", "2,4 To", "4,0 To", 0.4, "net"],
 ];
 
 /** The path line's segments of `p`, root first, as `path::breadcrumb` gives them. */
@@ -147,7 +148,14 @@ function scenario(state, hidden = false) {
   const snapshot = {
     panes: [{ tabs: tabs.map((title, n) => ({ id: n + 1, title, locked: state === "verrou" && n === 0 })), activeTab: 0, tab }],
     activePane: 0,
-    drives: drives.map(([r, name, f, used]) => ({ root: r, name, free: f, used, current: r.startsWith(drive) })),
+    drives: drives.map(([r, name, f, total, used, kind]) => ({
+      root: r,
+      name,
+      free: `${sz(f)} libres sur ${sz(total)}`,
+      kind,
+      used,
+      current: r.startsWith(drive),
+    })),
     showHidden: hidden,
     keymap: fixture.keymap,
   };
@@ -202,6 +210,8 @@ const STATES = [
   { name: "ctrll", state: "ctrll" },
   { name: "verrou", state: "verrou" },
   { name: "icones", state: "icones" },
+  // the drives popup, open from the drive's chip (V2Lecteurs.dc.html)
+  { name: "lecteurs", state: "normal", popup: "lecteurs" },
 ];
 
 module.exports = { scenario, STATES, THUMBS, thumbOf };

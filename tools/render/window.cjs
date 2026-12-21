@@ -63,6 +63,7 @@ async function render(browser, base, shot) {
   await page.waitForSelector(".hold-pane");
   await page.evaluate(() => document.fonts.ready);
   if (shot.state === "verrou") await page.click('[role="tab"] >> nth=0', { button: "right" });
+  if (shot.popup === "lecteurs") await page.click(".hold-crumb.is-root");
   // the summary's « Lecture… » comes after 100 ms; the rows after their page; a file's own
   // picture once the list stands still (100 ms), then its painting
   await page.waitForTimeout(300);

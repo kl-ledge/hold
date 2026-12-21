@@ -1,18 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render as bare, screen } from "@testing-library/react";
-import type { ReactElement } from "react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import fixture from "../../../../crates/hold-core/tests/fixtures/snapshot.json";
-import type { KeyBinding, TabView } from "../lib/snapshot";
+import type { TabView } from "../lib/snapshot";
 
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
-
-const { KeymapContext } = await import("../lib/keys");
-const defaultKeys = fixture.keymap as KeyBinding[];
-
-/** Renders `ui` with a key table: the defaults unless `keys` is given. */
-const render = (ui: ReactElement, keys: KeyBinding[] = defaultKeys) => bare(<KeymapContext.Provider value={keys}>{ui}</KeymapContext.Provider>);
 
 const { PathLine } = await import("./PathLine");
 
@@ -31,13 +24,44 @@ test("the path's segments lead to their folders, the last in full ink", () => {
   fireEvent.click(screen.getByRole("button", { name: "Projets" }));
   expect(invoke).toHaveBeenCalledWith("navigate", { tab: 2, path: "D:\\Projets" });
   expect(screen.getByRole("button", { name: "berth" }).className).toContain("is-last");
-  expect(screen.getByRole("button", { name: "D:" }).title).toBe("Aller à D:\\ · Ctrl L pour taper un chemin");
+  expect(screen.getByRole("button", { name: "Projets" }).title).toBe("Aller à D:\\Projets");
 });
 
-test("the drive is the path's first segment, drawn as a chip, and is not repeated", () => {
+test("the drive is the path's first segment, a chip that opens the drives popup", () => {
+  const onDrives = vi.fn();
+  const { rerender } = render(<PathLine tab={tab} act={() => {}} onDrives={onDrives} />);
+  const chip = screen.getByRole("button", { name: "D:" });
+  expect(chip.className).toContain("is-root");
+  expect(chip.title).toBe("Lecteurs");
+  expect(chip.getAttribute("aria-haspopup")).toBe("menu");
+  expect(chip.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(chip);
+  expect(onDrives).toHaveBeenCalledOnce();
+  expect(invoke).not.toHaveBeenCalled();
+  rerender(<PathLine tab={tab} act={() => {}} drivesOpen onDrives={onDrives} />);
+  expect(screen.getByRole("button", { name: "D:" }).getAttribute("aria-expanded")).toBe("true");
+});
+
+test("a UNC path's chip is the share", () => {
+  const unc: TabView = {
+    ...tab,
+    path: "\\\\nas\\partage\\photos",
+    crumbs: [
+      { name: "\\\\nas\\partage", path: "\\\\nas\\partage" },
+      { name: "photos", path: "\\\\nas\\partage\\photos" },
+    ],
+  };
+  render(<PathLine tab={unc} act={() => {}} />);
+  expect(screen.getByRole("button", { name: "\\\\nas\\partage" }).className).toContain("is-root");
+});
+
+test("no tooltip or label names a key", () => {
   const { container } = render(<PathLine tab={tab} act={() => {}} />);
-  expect(container.querySelector(".hold-chip")).toBeNull();
-  expect(screen.getByRole("button", { name: "D:" }).className).toContain("is-root");
+  const texts = [...container.querySelectorAll("[title], [aria-label]")].flatMap((e) => [
+    e.getAttribute("title") ?? "",
+    e.getAttribute("aria-label") ?? "",
+  ]);
+  expect(texts.filter((t) => /Ctrl|Alt|Maj|F[0-9]|Échap|Entrée|Retour/.test(t))).toEqual([]);
 });
 
 test("a click on the empty area right of the segments opens the Ctrl L field", () => {
@@ -60,12 +84,12 @@ test("a click on the empty area right of the segments opens the Ctrl L field", (
 test("navigation buttons are greyed when they lead nowhere, and act", () => {
   const act = vi.fn();
   render(<PathLine tab={tab} act={act} />);
-  expect((screen.getByRole("button", { name: "Précédent (Alt ←)" }) as HTMLButtonElement).disabled).toBe(true);
-  fireEvent.click(screen.getByRole("button", { name: "Dossier parent (Retour arrière)" }));
+  expect((screen.getByRole("button", { name: "Précédent" }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Dossier parent" }));
   expect(act).toHaveBeenCalledWith("parent");
-  fireEvent.click(screen.getByRole("button", { name: "Vue icônes (Ctrl F1)" }));
+  fireEvent.click(screen.getByRole("button", { name: "Vue icônes" }));
   expect(act).toHaveBeenCalledWith("viewIcons");
-  expect(screen.getByRole("button", { name: "Vue détails (Ctrl F2)" }).getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByRole("button", { name: "Vue détails" }).getAttribute("aria-pressed")).toBe("true");
 });
 
 test("Ctrl L: the path line is a field with the path, all selected", () => {
@@ -74,7 +98,7 @@ test("Ctrl L: the path line is a field with the path, all selected", () => {
   expect(field.value).toBe("D:\\Projets\\berth");
   expect(document.activeElement).toBe(field);
   expect([field.selectionStart, field.selectionEnd]).toEqual([0, field.value.length]);
-  expect(screen.getByText("Entrée pour y aller · Échap pour annuler")).toBeTruthy();
+  expect(screen.queryByText(/Entrée|Échap/)).toBeNull();
 });
 
 test("Enter goes to the path typed", () => {
@@ -93,7 +117,7 @@ test("Escape gives the path line back without going anywhere", () => {
   expect(invoke).toHaveBeenCalledWith("cancel_edit", { tab: 2 });
   expect(invoke).not.toHaveBeenCalledWith("navigate", expect.anything());
   invoke.mockClear();
-  fireEvent.click(screen.getByRole("button", { name: "Échap" }));
+  fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
   expect(invoke).toHaveBeenCalledWith("cancel_edit", { tab: 2 });
 });
 
@@ -111,16 +135,4 @@ test("leaving the window keeps the field", () => {
   vi.spyOn(document, "hasFocus").mockReturnValue(false);
   fireEvent.blur(field);
   expect(invoke).not.toHaveBeenCalled();
-});
-
-test("the tooltips name the keys of the table, and no key when the action has none", () => {
-  const keys = defaultKeys.filter((b) => b.action !== "viewIcons" && b.action !== "editPath");
-  keys.push({ keys: "Ctrl+Shift+D", action: "viewDetails" });
-  render(
-    <PathLine tab={tab} act={() => {}} />,
-    keys.filter((b) => b.keys !== "Ctrl+F2"),
-  );
-  expect(screen.getByRole("button", { name: "Vue icônes" }).title).toBe("Icônes");
-  expect(screen.getByRole("button", { name: "Vue détails (Ctrl Maj D)" }).title).toBe("Détails (Ctrl Maj D)");
-  expect(screen.getByRole("button", { name: "D:" }).title).toBe("Aller à D:\\");
 });

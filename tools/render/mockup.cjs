@@ -84,7 +84,12 @@ const server = http.createServer((req, res) => {
   const base = `http://127.0.0.1:${server.address().port}`;
   const browser = await launch();
   for (const shot of STATES.filter((s) => only.length === 0 || only.includes(s.name))) {
-    const props = { theme: theme === "dark" ? "sombre" : "clair", state: shot.state, hidden: !!shot.hidden };
+    const props = {
+      theme: theme === "dark" ? "sombre" : "clair",
+      state: shot.state,
+      hidden: !!shot.hidden,
+      ...(shot.popup && { popup: shot.popup }),
+    };
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2, colorScheme: theme, locale: "fr-FR" });
     const page = await context.newPage();
     page.on("pageerror", (e) => console.log("pageerror:", e.message));

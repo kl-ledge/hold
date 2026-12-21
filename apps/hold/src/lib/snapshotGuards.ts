@@ -27,6 +27,8 @@ const UNIT_ACTIONS: readonly string[] = [
   "back",
   "forward",
   "driveRoot",
+  "drivesLeft",
+  "drivesRight",
   "editPath",
   "refresh",
   "first",
@@ -132,6 +134,7 @@ function isDrive(value: unknown): value is DriveView {
     typeof value.root === "string" &&
     typeof value.name === "string" &&
     isNullableString(value.free) &&
+    (value.kind === "disk" || value.kind === "usb" || value.kind === "net") &&
     typeof value.used === "number" &&
     typeof value.current === "boolean"
   );
