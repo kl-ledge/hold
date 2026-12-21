@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use hold_core::command::has_scheme;
 use windows::Win32::Foundation::GetLastError;
 use windows::Win32::UI::Shell::{
     SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW,
@@ -81,8 +82,11 @@ fn launch_shown(
 /// The program to hand the shell, as typed in `dir`: a relative path with a folder in it
 /// (`outils\x.exe`, `.\build.bat`) and a name that is a file of `dir` (`rapport.pdf`) are
 /// taken from `dir`; anything else is left to the shell, which looks in App Paths and the
-/// `PATH` (`notepad`).
+/// `PATH` (`notepad`), and so is a URL (`https://…`, see [`has_scheme`]).
 pub fn program_in(program: &str, dir: &Path) -> String {
+    if has_scheme(program) {
+        return program.to_string();
+    }
     let typed = Path::new(program);
     let has_folder = program.contains(['\\', '/']);
     let in_dir = dir.join(program);
@@ -153,6 +157,11 @@ mod tests {
         assert_eq!(program_in(r".\build.bat", &dir), in_dir(r".\build.bat"));
         assert_eq!(program_in("notepad", &dir), "notepad");
         assert_eq!(program_in(r"C:\x\y.exe", &dir), r"C:\x\y.exe");
+        assert_eq!(
+            program_in("https://example.com/a/b", &dir),
+            "https://example.com/a/b"
+        );
+        assert_eq!(program_in("mailto:a@b.fr", &dir), "mailto:a@b.fr");
         assert!(is_folder(&dir));
         assert!(!is_folder(&dir.join("rapport.txt")));
         assert!(!is_folder(&dir.join("nulle-part")));

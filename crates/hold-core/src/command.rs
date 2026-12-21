@@ -5,7 +5,8 @@
 //!   cmd's `/d` is skipped.
 //! - `X:` alone goes to the root of drive X.
 //! - A path typed alone (a single word with a `\`, a `/` or a `%`, or `.` and `..`) goes to
-//!   its folder if it is one; otherwise it is launched.
+//!   its folder if it is one; otherwise it is launched. A URL (`https://…`, `mailto:…`) is no
+//!   path: it is launched as typed.
 //! - Anything else is launched as Windows' Run box does: the first word (quoted if it has a
 //!   space) is the program, the rest its arguments.
 //!
@@ -62,11 +63,24 @@ pub fn parse(text: &str) -> Command {
     }
     let (program, args) = split_program(text);
     let pathlike = program.contains(['\\', '/', '%']) || program == "." || program == "..";
-    if args.is_empty() && pathlike {
+    if args.is_empty() && pathlike && !has_scheme(&program) {
         Command::Path(program)
     } else {
         Command::Launch { program, args }
     }
+}
+
+/// Whether `text` starts with a URL scheme and its `:` (`https:`, `mailto:`, `ms-settings:`):
+/// a letter, then letters, digits, `+`, `-` or `.`, two characters at least, so that a drive
+/// (`C:`) is not one. Such a text is handed to the shell as typed, never made a path.
+pub fn has_scheme(text: &str) -> bool {
+    let Some((scheme, _)) = text.split_once(':') else {
+        return false;
+    };
+    let mut chars = scheme.chars();
+    scheme.len() >= 2
+        && chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
 }
 
 /// What follows `cd` in `text`, `None` when `text` is not a `cd`: `cd` and a space, as
@@ -238,6 +252,27 @@ mod tests {
         // not understood before lot 3: Windows refuses it
         assert_eq!(parse("md nouveau"), launch("md", "nouveau"));
         assert_eq!(parse("rapport.pdf"), launch("rapport.pdf", ""));
+    }
+
+    #[test]
+    fn a_url_is_handed_to_the_shell_as_typed() {
+        assert_eq!(
+            parse("https://example.com/a/b"),
+            launch("https://example.com/a/b", "")
+        );
+        assert_eq!(parse("mailto:a@b.fr"), launch("mailto:a@b.fr", ""));
+        assert_eq!(
+            parse("ms-settings:display"),
+            launch("ms-settings:display", "")
+        );
+        assert!(has_scheme("https://example.com"));
+        assert!(has_scheme("ms-settings:"));
+        assert!(!has_scheme(r"C:\x"), "a drive is not a scheme");
+        assert!(!has_scheme("C:"));
+        assert!(!has_scheme(r"\\srv\a:b"));
+        assert!(!has_scheme("notepad"));
+        assert!(!has_scheme("1x:y"));
+        assert_eq!(parse(r"C:\x"), Command::Path(r"C:\x".into()));
     }
 
     #[test]
