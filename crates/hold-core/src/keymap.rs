@@ -1,6 +1,28 @@
 //! The actions a key can do, and the default keys (Total Commander's), as `docs/shortcuts.md`
 //! lists them. The views translate a key into an action with this table, which the
 //! snapshot carries, so that lot 6 can make keys editable without touching the views.
+//!
+//! # The format of a combination
+//!
+//! `KeyBinding::keys` is the modifiers, in the order `Ctrl+Alt+Shift+`, then one key token:
+//!
+//! - `Digit1` … `Digit9`, `Digit0`: a digit key, by its place on the keyboard, whatever the
+//!   layout types there. It matches `KeyboardEvent.code` `DigitN` (AZERTY's `&` key is
+//!   `Digit1`), or `NumpadN` when the keypad types the digit (Num Lock on).
+//! - any other token matches `KeyboardEvent.key`: a key name (`Enter`, `ArrowLeft`, `F3`,
+//!   `PageUp`) or the character typed, letters compared in upper case (`Ctrl+W` is the key
+//!   that types W on the layout in use, `Ctrl+\` the key or chord that types `\`).
+//!
+//! # AltGr
+//!
+//! Windows sends AltGr as Ctrl and Alt together, and a browser cannot tell AltGr from
+//! Ctrl + AltGr. So when `getModifierState("AltGraph")` is true and the key types a character
+//! (`key` is one character), Alt is dropped and Ctrl kept: AltGr 8, which types `\` on
+//! AZERTY, and Ctrl AltGr 8 both match `Ctrl+\`. AltGr never gives Alt: AltGr 1 is not
+//! `Alt+Digit1`.
+//!
+//! [`match_key`] applies these rules; the views apply the same ones, and its tests are the
+//! cases they must give.
 
 use serde::{Deserialize, Serialize};
 
@@ -80,9 +102,8 @@ pub enum Action {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KeyBinding {
-    /// The combination: modifiers in the order `Ctrl+Alt+Shift+`, then the key as
-    /// `KeyboardEvent.key` names it, letters in upper case (`Ctrl+Shift+F3`, `Alt+ArrowLeft`,
-    /// `Ctrl+\`, `Alt+1`).
+    /// The combination: modifiers in the order `Ctrl+Alt+Shift+`, then the key token (see
+    /// the module: `Ctrl+Shift+F3`, `Alt+ArrowLeft`, `Ctrl+\`, `Alt+Digit1`).
     pub keys: String,
     /// What it does.
     pub action: Action,
@@ -129,11 +150,60 @@ pub fn default_keymap() -> Vec<KeyBinding> {
     .into_iter()
     .map(|(k, a)| (k.to_string(), a))
     .collect();
-    table.extend((1..=9).map(|n| (format!("Alt+{n}"), TabGo(n))));
+    table.extend((1..=9).map(|n| (format!("Alt+Digit{n}"), TabGo(n))));
     table
         .into_iter()
         .map(|(keys, action)| KeyBinding { keys, action })
         .collect()
+}
+
+/// A key press, with the fields of `KeyboardEvent` the matching reads.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KeyPress {
+    /// `KeyboardEvent.key`: the key's name or the character typed.
+    pub key: String,
+    /// `KeyboardEvent.code`: the key's place on the keyboard.
+    pub code: String,
+    /// `ctrlKey`.
+    pub ctrl: bool,
+    /// `altKey`.
+    pub alt: bool,
+    /// `shiftKey`.
+    pub shift: bool,
+    /// `getModifierState("AltGraph")`.
+    pub alt_graph: bool,
+}
+
+/// What `press` does with `keymap`, by the rules of the module's documentation.
+pub fn match_key(keymap: &[KeyBinding], press: &KeyPress) -> Option<Action> {
+    let typed = press.key.chars().count() == 1;
+    let alt = press.alt && !(press.alt_graph && typed);
+    keymap
+        .iter()
+        .find(|b| matches(&b.keys, press, alt))
+        .map(|b| b.action)
+}
+
+fn matches(keys: &str, press: &KeyPress, alt: bool) -> bool {
+    let mut parts: Vec<&str> = keys.split('+').collect();
+    // `Ctrl++` would bind the + key
+    let token = if keys.ends_with("++") {
+        parts.truncate(parts.len() - 2);
+        "+"
+    } else {
+        parts.pop().unwrap_or_default()
+    };
+    let has = |m: &str| parts.contains(&m);
+    if has("Ctrl") != press.ctrl || has("Alt") != alt || has("Shift") != press.shift {
+        return false;
+    }
+    match token.strip_prefix("Digit") {
+        Some(d) if d.len() == 1 && d.chars().all(|c| c.is_ascii_digit()) => {
+            press.code == token || (press.code == format!("Numpad{d}") && press.key == d)
+        }
+        _ if token.chars().count() == 1 => press.key.to_uppercase() == token.to_uppercase(),
+        _ => press.key == token,
+    }
 }
 
 #[cfg(test)]
@@ -259,7 +329,7 @@ mod tests {
                     (
                         (1..=9).map(Action::TabGo).collect(),
                         (1..=9)
-                            .map(|n| BTreeSet::from([format!("Alt+{n}")]))
+                            .map(|n| BTreeSet::from([format!("Alt+Digit{n}")]))
                             .collect(),
                     )
                 }
@@ -281,6 +351,114 @@ mod tests {
                 "{b:?} has no line in docs/shortcuts.md"
             );
         }
+    }
+
+    /// A key press: `key` and `code` as `KeyboardEvent` gives them, then Ctrl, Alt, Shift,
+    /// AltGraph.
+    fn press(
+        key: &str,
+        code: &str,
+        ctrl: bool,
+        alt: bool,
+        shift: bool,
+        alt_graph: bool,
+    ) -> Option<Action> {
+        match_key(
+            &default_keymap(),
+            &KeyPress {
+                key: key.into(),
+                code: code.into(),
+                ctrl,
+                alt,
+                shift,
+                alt_graph,
+            },
+        )
+    }
+
+    #[test]
+    fn digits_match_by_their_physical_key() {
+        // QWERTY
+        assert_eq!(
+            press("1", "Digit1", false, true, false, false),
+            Some(Action::TabGo(1))
+        );
+        // AZERTY: Alt and the 1 key gives `&`
+        assert_eq!(
+            press("&", "Digit1", false, true, false, false),
+            Some(Action::TabGo(1))
+        );
+        assert_eq!(
+            press("ç", "Digit9", false, true, false, false),
+            Some(Action::TabGo(9))
+        );
+        // the keypad, Num Lock on
+        assert_eq!(
+            press("4", "Numpad4", false, true, false, false),
+            Some(Action::TabGo(4))
+        );
+        // the keypad, Num Lock off, is not a digit
+        assert_eq!(press("End", "Numpad1", false, true, false, false), None);
+        assert_eq!(
+            press("End", "Numpad1", false, false, false, false),
+            Some(Action::Last)
+        );
+        // without Alt a digit does nothing
+        assert_eq!(press("1", "Digit1", false, false, false, false), None);
+    }
+
+    #[test]
+    fn ctrl_backslash_is_ctrl_altgr_8_on_azerty() {
+        // QWERTY: the \ key
+        assert_eq!(
+            press("\\", "Backslash", true, false, false, false),
+            Some(Action::DriveRoot)
+        );
+        // AZERTY: AltGr 8 types \, and Windows reports AltGr as Ctrl and Alt
+        assert_eq!(
+            press("\\", "Digit8", true, true, false, true),
+            Some(Action::DriveRoot)
+        );
+        // another character typed with AltGr is not bound
+        assert_eq!(press("€", "KeyE", true, true, false, true), None);
+        // AltGr does not make Alt: AltGr 1 is not Alt 1
+        assert_eq!(press("~", "Digit2", true, true, false, true), None);
+    }
+
+    #[test]
+    fn letters_follow_the_layout_and_named_keys_their_name() {
+        // AZERTY: the W of the layout is where QWERTY has Z
+        assert_eq!(
+            press("w", "KeyZ", true, false, false, false),
+            Some(Action::TabClose)
+        );
+        assert_eq!(press("z", "KeyW", true, false, false, false), None);
+        assert_eq!(
+            press("W", "KeyZ", true, false, true, false),
+            Some(Action::TabCloseOthers)
+        );
+        assert_eq!(
+            press("T", "KeyT", true, false, true, false),
+            Some(Action::TabReopen)
+        );
+        assert_eq!(
+            press("F3", "F3", true, false, true, false),
+            Some(Action::SortReverse)
+        );
+        assert_eq!(
+            press("Enter", "Enter", false, false, false, false),
+            Some(Action::Open)
+        );
+        assert_eq!(
+            press("ArrowLeft", "ArrowLeft", false, true, false, false),
+            Some(Action::Back)
+        );
+        assert_eq!(
+            press("Tab", "Tab", true, false, true, false),
+            Some(Action::TabPrev)
+        );
+        assert_eq!(press("F5", "F5", false, false, false, false), None);
+        assert_eq!(press("a", "KeyQ", false, false, false, false), None);
     }
 
     #[test]

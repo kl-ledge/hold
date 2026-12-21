@@ -210,55 +210,55 @@
       "action": "quit"
     },
     {
-      "keys": "Alt+1",
+      "keys": "Alt+Digit1",
       "action": {
         "tabGo": 1
       }
     },
     {
-      "keys": "Alt+2",
+      "keys": "Alt+Digit2",
       "action": {
         "tabGo": 2
       }
     },
     {
-      "keys": "Alt+3",
+      "keys": "Alt+Digit3",
       "action": {
         "tabGo": 3
       }
     },
     {
-      "keys": "Alt+4",
+      "keys": "Alt+Digit4",
       "action": {
         "tabGo": 4
       }
     },
     {
-      "keys": "Alt+5",
+      "keys": "Alt+Digit5",
       "action": {
         "tabGo": 5
       }
     },
     {
-      "keys": "Alt+6",
+      "keys": "Alt+Digit6",
       "action": {
         "tabGo": 6
       }
     },
     {
-      "keys": "Alt+7",
+      "keys": "Alt+Digit7",
       "action": {
         "tabGo": 7
       }
     },
     {
-      "keys": "Alt+8",
+      "keys": "Alt+Digit8",
       "action": {
         "tabGo": 8
       }
     },
     {
-      "keys": "Alt+9",
+      "keys": "Alt+Digit9",
       "action": {
         "tabGo": 9
       }

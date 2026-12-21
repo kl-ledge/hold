@@ -41,7 +41,17 @@ test("the key table carries known actions only", () => {
 
 test("the key table has Alt 1 to Alt 9", () => {
   const tabGo = fixture.keymap.filter((b) => typeof b.action === "object").map((b) => b.keys);
-  expect(tabGo).toEqual(["Alt+1", "Alt+2", "Alt+3", "Alt+4", "Alt+5", "Alt+6", "Alt+7", "Alt+8", "Alt+9"]);
+  expect(tabGo).toEqual([
+    "Alt+Digit1",
+    "Alt+Digit2",
+    "Alt+Digit3",
+    "Alt+Digit4",
+    "Alt+Digit5",
+    "Alt+Digit6",
+    "Alt+Digit7",
+    "Alt+Digit8",
+    "Alt+Digit9",
+  ]);
 });
 
 test("a malformed row is refused", () => {
