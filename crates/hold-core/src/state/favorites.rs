@@ -22,7 +22,9 @@ impl Core {
 
     /// « Ajouter le dossier courant », in the menu of the pane whose active tab is `tab`.
     pub fn favorite_add(&mut self, tab: TabId) -> Effects {
-        self.edit_favorites(tab, favorites::add)
+        self.edit_favorites(tab, |written, dir, resolve| {
+            favorites::add(written, dir, resolve);
+        })
     }
 
     /// « Retirer des favoris », in the menu of the pane whose active tab is `tab`.
