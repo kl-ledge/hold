@@ -34,7 +34,8 @@ impl Core {
         fx
     }
 
-    /// `hold.exe "<dossier>"`: the folder in a new tab, right of the session's tabs, active.
+    /// `hold.exe "<dossier>"`: the folder in a new tab, right of the session's tabs, active;
+    /// a tab of the session already on that very folder becomes the active one instead.
     /// Call it before [`start`](Self::start), so that the tab it replaces is not listed.
     pub fn open_arg(&mut self, text: &str) -> Effects {
         let mut fx = Effects::default();
@@ -44,6 +45,17 @@ impl Core {
             self.tab_mut(p, t).alert = Some(messages::invalid_path(text));
             return fx;
         };
+        let open = self.panes.iter().enumerate().find_map(|(p, pane)| {
+            pane.tabs
+                .iter()
+                .position(|t| path::same(t.path(), &dir))
+                .map(|t| (p, t))
+        });
+        if let Some((p, t)) = open {
+            self.active_pane = p;
+            self.panes[p].active = t;
+            return fx;
+        }
         let at = self.panes[p].tabs.len();
         let (sort, view) = {
             let (p, t) = self.active();

@@ -866,6 +866,30 @@ fn a_folder_passed_in_opens_in_a_new_tab_right_of_the_session() {
 }
 
 #[test]
+fn a_folder_passed_in_that_a_tab_shows_activates_that_tab() {
+    let mut core = Core::new(
+        session_settings(),
+        PathBuf::from(r"C:\Users\moi"),
+        Env::plain(),
+    );
+    let fx = core.open_arg(r"\\NAS\partage\photos\");
+    assert!(fx.list.is_empty());
+    let fx = core.start();
+    assert_eq!(fx.list[0].dir, PathBuf::from(r"\\nas\partage\photos"));
+    let s = core.snapshot();
+    assert_eq!(s.panes[0].tabs.len(), 3);
+    assert_eq!(s.panes[0].active_tab, 2);
+    // a parent or a child of an open folder is another folder
+    let mut core = Core::new(
+        session_settings(),
+        PathBuf::from(r"C:\Users\moi"),
+        Env::plain(),
+    );
+    core.open_arg(r"D:\Projets\berth");
+    assert_eq!(core.snapshot().panes[0].tabs.len(), 4);
+}
+
+#[test]
 fn a_bad_folder_passed_in_alerts() {
     let mut core = Core::new(
         Settings::default(),
