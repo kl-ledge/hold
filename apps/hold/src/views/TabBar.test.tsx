@@ -67,6 +67,17 @@ test("the menu of a locked tab unlocks it, and greys « Fermer l'onglet »", () 
   expect(screen.getByRole("menu")).toBeTruthy();
 });
 
+test("the only tab left greys « Fermer l'onglet », with no tooltip", () => {
+  const berth = pane.tabs.find((t) => t.title === "berth")!;
+  render(<TabBar pane={{ ...pane, tabs: [{ ...berth, locked: false }] }} active act={() => {}} />);
+  fireEvent.contextMenu(tab("berth"));
+  const close = screen.getByRole("menuitem", { name: /Fermer l'onglet/ });
+  expect(close.getAttribute("aria-disabled")).toBe("true");
+  expect(close.hasAttribute("title")).toBe(false);
+  fireEvent.click(close);
+  expect(invoke).not.toHaveBeenCalledWith("tab_close", expect.anything());
+});
+
 test("Escape or a click elsewhere closes the menu", () => {
   render(<TabBar pane={pane} active act={() => {}} />);
   fireEvent.contextMenu(tab("berth"));

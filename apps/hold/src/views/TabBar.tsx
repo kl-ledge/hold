@@ -54,7 +54,7 @@ export function TabBar({ pane, active, act }: { pane: PaneView; active: boolean;
           +
         </button>
       </div>
-      {menu && menuTab && <TabMenu tab={menuTab} left={menu.left} onClose={close} />}
+      {menu && menuTab && <TabMenu tab={menuTab} only={pane.tabs.length === 1} left={menu.left} onClose={close} />}
     </>
   );
 }
