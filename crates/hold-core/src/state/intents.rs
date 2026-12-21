@@ -293,7 +293,8 @@ impl Core {
             | Action::InsertPanePath
             | Action::CommandHistory
             | Action::Complete
-            | Action::ClearLine => {}
+            | Action::ClearLine
+            | Action::Favorites => {}
             // the function keys of lots 3 and 4: greyed in the bar
             Action::View
             | Action::Edit

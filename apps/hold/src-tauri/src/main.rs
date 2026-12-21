@@ -43,6 +43,9 @@ fn main() {
             commands::tabs::tab_close,
             commands::tabs::tab_lock,
             commands::drives::drive_open,
+            commands::favorites::favorite_open,
+            commands::favorites::favorite_add,
+            commands::favorites::favorite_remove,
             commands::update::check_for_update,
             commands::update::install_update,
         ])

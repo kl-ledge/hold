@@ -131,3 +131,28 @@ test("the command line and the function key bar are checked", () => {
   (context.keymap[0] as { context: unknown }).context = "partout";
   expect(isSnapshot(context)).toBe(false);
 });
+
+test("the favourites' tree and the folder's star are checked", () => {
+  expect(fixture.panes[0]!.tab.favorite).toBe(true);
+  expect(fixture.favorites.map((f) => f.name)).toEqual(["Projets", "Documents"]);
+  expect(fixture.favorites[0]!.items?.[0]?.panes).toEqual([0]);
+  expect(isAction("favorites")).toBe(true);
+  const noStar = structuredClone(fixture);
+  delete (noStar.panes[0]!.tab as { favorite?: boolean }).favorite;
+  expect(isSnapshot(noStar)).toBe(false);
+  expect(isSnapshot({ ...fixture, favorites: undefined })).toBe(false);
+  expect(isSnapshot({ ...fixture, favorites: [] })).toBe(true);
+  const nested = {
+    name: "a",
+    accel: null,
+    path: null,
+    drive: null,
+    tip: "a : 1 favori",
+    panes: [],
+    items: [{ name: "b", accel: 0, path: "D:\\b", drive: "D:", tip: "D:\\b", panes: [1], items: null }],
+  };
+  expect(isSnapshot({ ...fixture, favorites: [nested] })).toBe(true);
+  expect(isSnapshot({ ...fixture, favorites: [{ ...nested, items: [{ ...nested.items[0], panes: ["0"] }] }] })).toBe(false);
+  expect(isSnapshot({ ...fixture, favorites: [{ ...nested, accel: -1 }] })).toBe(false);
+  expect(isSnapshot({ ...fixture, favorites: [{ ...nested, tip: undefined }] })).toBe(false);
+});

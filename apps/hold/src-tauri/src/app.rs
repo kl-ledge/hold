@@ -122,6 +122,10 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
         use hold_engine::hub::Outside;
         out.log(&format!("settings: keymap: {note}"));
     }
+    for note in hold_core::favorites::read(&settings.favorites).1 {
+        use hold_engine::hub::Outside;
+        out.log(&format!("settings: favorites: {note}"));
+    }
     let env = Env {
         tz: Arc::new(hold_win::time::WindowsTime),
         os_message: Arc::new(hold_win::open::system_message),

@@ -150,6 +150,11 @@ pub struct Settings {
     /// The commands run, the most recent first, [`COMMAND_HISTORY`] at most, never the same
     /// twice in a row.
     pub command_history: Vec<String>,
+    /// The favourites menu (Ctrl D): `{"name", "path"?, "items"?}` each, first level first
+    /// (`docs/shortcuts.md`); none at the first launch. Kept as written, as `keymap` is:
+    /// `favorites::read` takes what it can use, and an entry it cannot is neither an error nor
+    /// lost.
+    pub favorites: serde_json::Value,
 }
 
 impl Default for Settings {
@@ -163,6 +168,7 @@ impl Default for Settings {
             letters: Letters::CommandLine,
             function_bar: true,
             command_history: Vec::new(),
+            favorites: serde_json::Value::Array(Vec::new()),
         }
     }
 }
@@ -237,6 +243,38 @@ mod tests {
         .unwrap();
         assert_eq!(read.letters, Letters::QuickJump);
         assert!(!read.function_bar);
+    }
+
+    #[test]
+    fn favourites_default_to_none_and_read_nested_groups() {
+        let s = Settings::default();
+        assert_eq!(s.favorites, serde_json::json!([]));
+        assert_eq!(
+            serde_json::to_value(&s).unwrap()["favorites"],
+            serde_json::json!([])
+        );
+        let read: Settings = serde_json::from_value(serde_json::json!({
+            "version": 2,
+            "favorites": [
+                {"name": "Projets", "items": [
+                    {"name": "berth", "path": "D:\\Projets\\berth"},
+                    {"name": "Clients", "items": [{"name": "Acme", "path": "E:\\Acme"}]}
+                ]},
+                {"name": "Documents", "path": "%USERPROFILE%\\Documents"}
+            ]
+        }))
+        .unwrap();
+        let (tree, notes) = crate::favorites::read(&read.favorites);
+        assert!(notes.is_empty());
+        assert_eq!(tree.len(), 2);
+        let projets = tree[0].items.as_ref().unwrap();
+        assert_eq!(projets[1].items.as_ref().unwrap()[0].name, "Acme");
+        assert_eq!(tree[1].path.as_deref(), Some(r"%USERPROFILE%\Documents"));
+        // an entry this Hold cannot read is no error, and kept
+        let odd = serde_json::json!([{"nom": "x"}, 3]);
+        let read: Settings =
+            serde_json::from_value(serde_json::json!({"version": 2, "favorites": odd})).unwrap();
+        assert_eq!(read.favorites, odd);
     }
 
     #[test]

@@ -52,6 +52,7 @@
         "empty": false,
         "marked": 0,
         "summary": "1 dossier · 2 fichiers, 24,3 Ko",
+        "favorite": true,
         "alert": {
           "before": "Accès refusé : ",
           "subject": "D:\\System Volume Information",
@@ -363,6 +364,11 @@
       "context": "list"
     },
     {
+      "keys": "Ctrl+D",
+      "action": "favorites",
+      "context": "list"
+    },
+    {
       "keys": "F3",
       "action": "view",
       "context": "list"
@@ -538,6 +544,47 @@
       "action": "quit",
       "key": "Alt F4",
       "enabled": true
+    }
+  ],
+  "favorites": [
+    {
+      "name": "Projets",
+      "accel": 0,
+      "path": null,
+      "drive": null,
+      "tip": "Projets : 2 favoris",
+      "panes": [],
+      "items": [
+        {
+          "name": "berth",
+          "accel": 0,
+          "path": "D:\\Projets\\berth",
+          "drive": "D:",
+          "tip": "D:\\Projets\\berth",
+          "panes": [
+            0
+          ],
+          "items": null
+        },
+        {
+          "name": "hold",
+          "accel": 0,
+          "path": "D:\\Projets\\hold",
+          "drive": "D:",
+          "tip": "D:\\Projets\\hold",
+          "panes": [],
+          "items": null
+        }
+      ]
+    },
+    {
+      "name": "Documents",
+      "accel": 0,
+      "path": "C:\\Users\\moi\\Documents",
+      "drive": "C:",
+      "tip": "C:\\Users\\moi\\Documents",
+      "panes": [],
+      "items": null
     }
   ]
 }

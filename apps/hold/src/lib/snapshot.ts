@@ -83,6 +83,7 @@ export type Action =
   | "markSameExt"
   | "restoreMarks"
   | "folderSizes"
+  | "favorites"
   | "view"
   | "edit"
   | "copyToOther"
@@ -191,6 +192,8 @@ export interface TabView {
   marked: number;
   /** The line under the list, the marks before it when there are some (`3 marqués sur 14, 1,2 Mo · …`); empty when the listing failed. */
   summary: string;
+  /** The folder is a favourite: the star is full, the menu offers « Retirer des favoris ». */
+  favorite: boolean;
   /** The alert line, until the next action. */
   alert: Alert | null;
 }
@@ -258,6 +261,26 @@ export interface Snapshot {
   functionBar: boolean;
   /** The function key bar's seven buttons, left to right. */
   functionKeys: FunctionKey[];
+  /** The favourites menu (Ctrl D, the star), first level first. */
+  favorites: FavoriteView[];
+}
+
+/** A row of the favourites menu: a favourite (`path`), a group (`items`), or both. */
+export interface FavoriteView {
+  /** Its name. */
+  name: string;
+  /** The underlined letter, as an index among the name's characters (code points, not UTF-16 units); `null` when none is free. */
+  accel: number | null;
+  /** The folder it opens, as Hold reads it; `null` for a group alone. */
+  path: string | null;
+  /** The drive letter at its right (`D:`); `null` for a group alone and a share. */
+  drive: string | null;
+  /** Its tip: the path, or `Projets : 3 favoris`. */
+  tip: string;
+  /** The panes shown whose folder it is: they show a check. */
+  panes: number[];
+  /** Its submenu, or `null`. */
+  items: FavoriteView[] | null;
 }
 
 /** Where letters typed in a pane go (`letters` in `settings.json`). */

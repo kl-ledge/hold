@@ -11,6 +11,7 @@ import type {
   Alert,
   Crumb,
   DriveView,
+  FavoriteView,
   FunctionKey,
   KeyBinding,
   PaneView,
@@ -89,6 +90,7 @@ const UNIT_ACTIONS: readonly string[] = [
   "markSameExt",
   "restoreMarks",
   "folderSizes",
+  "favorites",
   "view",
   "edit",
   "copyToOther",
@@ -125,6 +127,20 @@ function isBinding(value: unknown): value is KeyBinding {
 
 function isFunctionKey(value: unknown): value is FunctionKey {
   return isRecord(value) && isAction(value.action) && isNullableString(value.key) && typeof value.enabled === "boolean";
+}
+
+function isFavorite(value: unknown): value is FavoriteView {
+  return (
+    isRecord(value) &&
+    typeof value.name === "string" &&
+    (value.accel === null || isCount(value.accel)) &&
+    isNullableString(value.path) &&
+    isNullableString(value.drive) &&
+    typeof value.tip === "string" &&
+    Array.isArray(value.panes) &&
+    value.panes.every(isCount) &&
+    (value.items === null || (Array.isArray(value.items) && value.items.every(isFavorite)))
+  );
 }
 
 function isAlert(value: unknown): value is Alert {
@@ -164,6 +180,7 @@ function isTabView(value: unknown): value is TabView {
     typeof value.empty === "boolean" &&
     isCount(value.marked) &&
     typeof value.summary === "string" &&
+    typeof value.favorite === "boolean" &&
     (value.alert === null || isAlert(value.alert))
   );
 }
@@ -226,7 +243,9 @@ export function isSnapshot(value: unknown): value is Snapshot {
     (value.letters === "commandLine" || value.letters === "quickJump") &&
     typeof value.functionBar === "boolean" &&
     Array.isArray(value.functionKeys) &&
-    value.functionKeys.every(isFunctionKey)
+    value.functionKeys.every(isFunctionKey) &&
+    Array.isArray(value.favorites) &&
+    value.favorites.every(isFavorite)
   );
 }
 

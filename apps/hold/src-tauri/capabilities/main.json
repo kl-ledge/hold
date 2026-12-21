@@ -30,6 +30,9 @@
     "allow-tab-close",
     "allow-tab-lock",
     "allow-drive-open",
+    "allow-favorite-open",
+    "allow-favorite-add",
+    "allow-favorite-remove",
     "allow-check-for-update",
     "allow-install-update"
   ]

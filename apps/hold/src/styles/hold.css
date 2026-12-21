@@ -1132,3 +1132,108 @@ input:focus-visible {
 .hold-fkey[aria-disabled="true"] .hold-fkey-key {
   color: color-mix(in oklab, var(--at-ink2) 50%, transparent);
 }
+
+/* The favourites' star in the path line (lot 2): full on a favourite; the menu open, raised. */
+.hold-star svg {
+  stroke-linejoin: round;
+}
+
+.hold-star.is-favorite {
+  color: var(--at-ink);
+}
+
+.hold-star.is-favorite svg {
+  fill: currentColor;
+}
+
+.hold-star.is-open {
+  background: var(--at-raise);
+  color: var(--at-ink);
+}
+
+/* The favourites menu, under the star: 300 px, its groups' submenus of 220 px on their right. */
+.hold-favorites {
+  top: 72px;
+  width: 300px;
+  box-sizing: border-box;
+}
+
+.hold-menu-sep {
+  flex: none;
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--at-line);
+}
+
+.hold-fav-place {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.hold-fav-sub {
+  top: -4px;
+  left: 100%;
+  z-index: 4;
+  width: 220px;
+  box-sizing: border-box;
+}
+
+.hold-fav.is-open {
+  background: var(--at-raise);
+}
+
+.hold-fav u {
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+.hold-menu-item .hold-fav-icon {
+  fill: var(--hold-folder);
+  fill-opacity: 0.85;
+  stroke: none;
+}
+
+.hold-menu-item .hold-fav-icon.is-group {
+  fill: none;
+  stroke: var(--hold-folder);
+  stroke-linejoin: round;
+}
+
+.hold-fav-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hold-fav-here,
+.hold-fav-drive {
+  font-family: var(--hold-mono);
+  font-size: var(--text-xs);
+  color: var(--at-ink2);
+  white-space: nowrap;
+}
+
+.hold-fav-here {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hold-fav-drive {
+  flex: none;
+}
+
+.hold-menu-item .hold-fav-check {
+  stroke: var(--at-ink);
+  stroke-width: 2.2;
+  stroke-linejoin: round;
+}
+
+.hold-menu-item .hold-fav-chevron {
+  stroke: var(--at-ink2);
+  stroke-width: 2.2;
+  stroke-linejoin: round;
+}
