@@ -49,24 +49,34 @@ fn combining(c: char) -> bool {
     ('\u{0300}'..='\u{036F}').contains(&c)
 }
 
+/// The characters of `text` without case and without accents, one at a time.
+fn folded(text: &str) -> impl Iterator<Item = char> + '_ {
+    text.chars()
+        .flat_map(char::to_lowercase)
+        .filter(|&c| !combining(c))
+        .flat_map(|c| {
+            let (one, many) = match plain(c) {
+                Some(s) => (None, s.chars()),
+                None => (Some(c), "".chars()),
+            };
+            one.into_iter().chain(many)
+        })
+}
+
 /// `text` without case and without accents: `Écoles` is `ecoles`, `Œuvre` `oeuvre`.
 pub fn fold(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars().flat_map(char::to_lowercase) {
-        if combining(c) {
-            continue;
-        }
-        match plain(c) {
-            Some(s) => out.push_str(s),
-            None => out.push(c),
-        }
-    }
-    out
+    folded(text).collect()
 }
 
 /// Whether `name` starts with `prefix`, already [`fold`]ed. An empty prefix matches nothing.
+/// Reads `name` only as far as `prefix` goes, without allocating: the quick jump asks it of
+/// every name of the list on each key, under the state's lock.
 pub fn starts_with(name: &str, prefix: &str) -> bool {
-    !prefix.is_empty() && fold(name).starts_with(prefix)
+    if prefix.is_empty() {
+        return false;
+    }
+    let mut name = folded(name);
+    prefix.chars().all(|p| name.next() == Some(p))
 }
 
 #[cfg(test)]
@@ -93,5 +103,12 @@ mod tests {
         assert!(!starts_with("Le cercle", &p));
         assert!(starts_with("élan", &fold("É")));
         assert!(!starts_with("anything", ""), "no text, no match");
+        assert!(
+            starts_with("Œuvre", "o"),
+            "a prefix that ends inside a letter's two"
+        );
+        assert!(starts_with("Œuvre", "oe"));
+        assert!(!starts_with("Œ", "oeu"), "the name ends first");
+        assert!(starts_with("e\u{0301}te\u{0301}", "et"));
     }
 }

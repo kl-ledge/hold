@@ -200,8 +200,11 @@ impl Core {
                     // Space on a folder also walks it for its size
                     let tab = self.tab(p, t);
                     if action == Action::Mark
-                        && tab.list.entries.get(i as usize).is_some_and(Entry::is_dir)
-                        && tab.sizes.get(i).is_none()
+                        && tab
+                            .list
+                            .entries
+                            .get(i as usize)
+                            .is_some_and(|e| walkable(e) && tab.sizes.get(&e.name).is_none())
                     {
                         self.walk(p, t, i, &mut fx);
                         self.rows_changed(p, t);
@@ -274,8 +277,10 @@ impl Core {
                     .iter()
                     .copied()
                     .filter(|&i| {
-                        tab.list.entries.get(i as usize).is_some_and(Entry::is_dir)
-                            && tab.sizes.get(i).is_none()
+                        tab.list
+                            .entries
+                            .get(i as usize)
+                            .is_some_and(|e| walkable(e) && tab.sizes.get(&e.name).is_none())
                     })
                     .collect();
                 for i in walk {
@@ -509,12 +514,13 @@ impl Core {
         let old = std::mem::replace(&mut tab.list, Listing::new(entries, order, done));
         tab.marks.follow(&old.entries, &tab.list.entries, done);
         tab.generation = rows_generation;
+        tab.order_from = rows_generation;
         // a listing (not a sort) sorted by size as it came in, without the folder sizes
         // known meanwhile: sorted again with them (`size_sort`)
         if done
             && tab.reading == Some(generation)
             && tab.sort.key == SortKey::Size
-            && !tab.sizes.known().is_empty()
+            && tab.sizes.any_known()
         {
             tab.sizes.sort_pending = true;
         }
@@ -597,6 +603,7 @@ impl Core {
                 tab.alert = alert;
                 tab.list = saved.list;
                 tab.marks = saved.marks;
+                let sizes = saved.sizes;
                 if reading {
                     // it was itself still coming in: list it again, the cursor and the marks
                     // kept
@@ -604,6 +611,8 @@ impl Core {
                 } else {
                     self.bump(p, t);
                 }
+                // the sizes known come back with their list
+                self.tab_mut(p, t).sizes.extend(sizes);
             }
             Some(Fallback::Close { origin }) => {
                 self.remove(p, t, false, &mut fx);
@@ -626,30 +635,29 @@ impl Core {
         fx
     }
 
-    /// A folder's size, walked for tab `tab` at `epoch`: shown on its row (and counted in a
-    /// sort by size, which runs again off the lock). Dropped when late: the tab listed its
-    /// folder again since, or closed.
-    pub fn on_size(&mut self, tab: TabId, epoch: u64, index: u32, size: FolderSize) -> Effects {
+    /// A folder's size, walk `walk` of tab `tab` at `epoch`: shown on its folder's row (and
+    /// counted in a sort by size, which runs again off the lock once no walk of the tab is
+    /// left). Dropped when late: the tab listed its folder again since, or closed.
+    pub fn on_size(&mut self, tab: TabId, epoch: u64, walk: u32, size: FolderSize) -> Effects {
         let mut fx = Effects::default();
         let Some((p, t)) = self.locate(tab) else {
             return fx;
         };
         let sizes = &mut self.tab_mut(p, t).sizes;
-        if sizes.epoch != epoch || sizes.get(index) != Some(DirSize::Computing) {
+        let known = DirSize::Known {
+            bytes: size.bytes,
+            partial: size.partial,
+        };
+        if sizes.epoch != epoch || !sizes.finish(walk, known) {
             return fx;
         }
-        sizes.by_index.insert(
-            index,
-            DirSize::Known {
-                bytes: size.bytes,
-                partial: size.partial,
-            },
-        );
         self.rows_changed(p, t);
         let tab = self.tab(p, t);
+        // one sort for a batch of walks (Alt Shift Enter), not one per folder
         if tab.sort.key == SortKey::Size
             && tab.reading.is_none()
             && tab.list.state == ListState::Ready
+            && !tab.sizes.computing()
         {
             self.reorder(p, t, &mut fx);
         }
@@ -677,10 +685,13 @@ impl Core {
         }
     }
 
-    /// Tab `tab`, if its rows are still those of `generation`.
+    /// Tab `tab`, if the rows drawn at `generation` are still in the same order: a mark or a
+    /// size since changes the rows' content, not which entry each row holds.
     fn drawn(&self, tab: TabId, generation: u64) -> Option<(usize, usize)> {
-        self.locate(tab)
-            .filter(|&(p, t)| self.tab(p, t).generation == generation)
+        self.locate(tab).filter(|&(p, t)| {
+            let tab = self.tab(p, t);
+            tab.order_from <= generation && generation <= tab.generation
+        })
     }
 
     // ---- moving about ----------------------------------------------------------------
@@ -690,13 +701,20 @@ impl Core {
         self.panes[p].active = t;
         if self.tab(p, t).list.state == ListState::Idle {
             let tab = self.tab_mut(p, t);
-            tab.missing = Missing::Climb { alert: None };
+            if !tab.listed {
+                // a folder of the session: gone, it gives its first parent, silently
+                tab.missing = Missing::Climb { alert: None };
+            }
             self.list(p, t, fx);
         }
     }
 
-    /// Makes the pane and the tab active.
+    /// Makes the pane and the tab active. A hidden pane never becomes the active one: nothing
+    /// changes then.
     pub(super) fn focus(&mut self, p: usize, t: usize, fx: &mut Effects) {
+        if p >= self.shown() {
+            return;
+        }
         self.active_pane = p;
         if self.panes[p].active != t || self.tab(p, t).list.state == ListState::Idle {
             self.show(p, t, fx);
@@ -712,7 +730,9 @@ impl Core {
         let tab = self.tab_mut(p, t);
         tab.awaiting = job;
         tab.generation = rows;
+        tab.order_from = rows;
         tab.reading = Some(job);
+        tab.listed = true;
         if tab.sizes.clear() {
             fx.cancel_sizes.push(tab.id);
         }
@@ -740,7 +760,7 @@ impl Core {
         tab.reading = Some(job);
         tab.marks.fresh = true;
         // the folder may have changed: the sizes go at once, from the list shown too
-        let had = !tab.sizes.by_index.is_empty();
+        let had = !tab.sizes.is_empty();
         if tab.sizes.clear() {
             fx.cancel_sizes.push(tab.id);
         }
@@ -765,6 +785,7 @@ impl Core {
         let tab = self.tab_mut(p, t);
         tab.awaiting = g;
         tab.generation = g;
+        tab.order_from = g;
         tab.reading = None;
     }
 
@@ -883,12 +904,13 @@ impl Core {
         let Some(e) = tab.list.entries.get(i as usize) else {
             return;
         };
-        let path = path::join(tab.path(), &e.name);
-        tab.sizes.by_index.insert(i, DirSize::Computing);
+        let name = e.name.clone();
+        let path = path::join(tab.path(), &name);
+        let walk = tab.sizes.start(name);
         fx.sizes.push(SizeJob {
             tab: tab.id,
             epoch: tab.sizes.epoch,
-            index: i,
+            walk,
             path,
         });
     }
@@ -937,8 +959,9 @@ impl Core {
     }
 
     /// The marks or the folder sizes changed: the rows carry them, so they get a new
-    /// generation, and the view asks for them again. A listing or a sort under way keeps its
-    /// own.
+    /// generation, and the view asks for them again; the order stays, so a click on rows
+    /// drawn before still lands ([`drawn`](Self::drawn)). A listing or a sort under way keeps
+    /// its own.
     fn rows_changed(&mut self, p: usize, t: usize) {
         let g = self.next_generation();
         let tab = self.tab_mut(p, t);
@@ -998,6 +1021,7 @@ impl Core {
                 tab.list = Listing::idle();
                 tab.awaiting = g;
                 tab.generation = g;
+                tab.order_from = g;
             }
         }
     }
@@ -1079,7 +1103,7 @@ impl Core {
                     entries: tab.list.entries.clone(),
                     sort: tab.sort,
                     filter,
-                    sizes: Arc::new(tab.sizes.known()),
+                    sizes: Arc::new(tab.sizes.known(&tab.list.entries)),
                 });
             }
         }
@@ -1126,13 +1150,7 @@ impl Core {
         let origin = tab.id;
         let (dir, sort, view) = (tab.path().to_path_buf(), tab.sort, tab.view);
         let (list, cursor, settled) = (tab.list.clone(), tab.cursor.clone(), tab.settled());
-        let known: Vec<(u32, DirSize)> = tab
-            .sizes
-            .by_index
-            .iter()
-            .filter(|(_, s)| **s != DirSize::Computing)
-            .map(|(&i, &s)| (i, s))
-            .collect();
+        let known = tab.sizes.known_by_name();
         self.open_tab(
             p,
             t + 1,
@@ -1152,7 +1170,7 @@ impl Core {
             let new = self.tab_mut(p, at);
             new.list = list;
             new.cursor = cursor;
-            new.sizes.by_index.extend(known);
+            new.sizes.extend(known);
             new.fallback = None;
             new.missing = Missing::Alert;
         }
@@ -1259,6 +1277,12 @@ impl Core {
             self.panes[p].active = next;
         }
     }
+}
+
+/// Whether Space and Alt Shift Enter walk `e` for its size: a folder, not a link or a junction
+/// (Space still marks it).
+fn walkable(e: &Entry) -> bool {
+    e.is_dir() && !e.link
 }
 
 /// The row a line above `row` (`line` tiles a line, 1 in Details): the first line stays.

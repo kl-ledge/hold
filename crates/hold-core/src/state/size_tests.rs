@@ -40,7 +40,7 @@ fn size_of(core: &Core, name: &str) -> String {
 fn answer(core: &mut Core, fx: &Effects, size: impl Fn(&SizeJob) -> FolderSize) -> Effects {
     let mut out = Effects::default();
     for job in &fx.sizes {
-        out.merge(core.on_size(job.tab, job.epoch, job.index, size(job)));
+        out.merge(core.on_size(job.tab, job.epoch, job.walk, size(job)));
     }
     out
 }
@@ -310,4 +310,102 @@ fn a_new_tab_keeps_the_sizes_known() {
         "<DOSSIER>",
         "a walk under way stays the other tab's"
     );
+}
+
+#[test]
+fn a_size_asked_during_a_refresh_lands_on_its_folder() {
+    let mut core = listed(r"D:\x", vec![dir("a"), dir("c"), file("z", 1)]);
+    let mut feed = Feed::of(&act(&mut core, Action::Refresh));
+    // the old list still shown: Space on c, at its old index
+    act(&mut core, Action::Down);
+    act(&mut core, Action::Down);
+    assert_eq!(under_cursor(&core), "c");
+    let walk = act(&mut core, Action::Mark);
+    assert_eq!(walk.sizes.len(), 1);
+    // the fresh listing puts b where c was
+    feed.batch(&mut core, vec![dir("a"), dir("b")], false);
+    assert_eq!(size_of(&core, "b"), "<DOSSIER>");
+    feed.batch(&mut core, vec![dir("c"), file("z", 1)], true);
+    assert_eq!(size_of(&core, "c"), "…");
+    assert_eq!(size_of(&core, "b"), "<DOSSIER>");
+    answer(&mut core, &walk, |_| bytes(10));
+    assert_eq!(size_of(&core, "c"), "10\u{a0}o");
+    assert_eq!(size_of(&core, "b"), "<DOSSIER>");
+    assert_eq!(size_of(&core, "a"), "<DOSSIER>");
+}
+
+#[test]
+fn a_size_asked_during_a_refresh_lands_on_its_folder_after_a_walk_of_the_new_list() {
+    let mut core = listed(r"D:\x", vec![dir("a"), dir("c")]);
+    let mut feed = Feed::of(&act(&mut core, Action::Refresh));
+    act(&mut core, Action::Down);
+    act(&mut core, Action::Down);
+    let old = act(&mut core, Action::Mark);
+    feed.batch(&mut core, vec![dir("a"), dir("b"), dir("c")], true);
+    // Space on b, which is where c was
+    act(&mut core, Action::First);
+    act(&mut core, Action::Down);
+    act(&mut core, Action::Down);
+    assert_eq!(under_cursor(&core), "b");
+    let new = act(&mut core, Action::Mark);
+    answer(&mut core, &new, |_| bytes(20));
+    answer(&mut core, &old, |_| bytes(10));
+    assert_eq!(size_of(&core, "b"), "20\u{a0}o");
+    assert_eq!(size_of(&core, "c"), "10\u{a0}o");
+}
+
+#[test]
+fn links_are_marked_but_not_walked() {
+    let mut link = dir("lien");
+    link.link = true;
+    let mut core = listed(r"D:\x", vec![dir("docs"), link]);
+    act(&mut core, Action::Last);
+    assert_eq!(under_cursor(&core), "lien");
+    let fx = act(&mut core, Action::Mark);
+    assert!(fx.sizes.is_empty(), "a link is not walked");
+    assert_eq!(tab_view(&core).marked, 1, "but it is marked");
+    assert_eq!(size_of(&core, "lien"), "<DOSSIER>");
+    let fx = act(&mut core, Action::FolderSizes);
+    let paths: Vec<_> = fx.sizes.iter().map(|j| j.path.clone()).collect();
+    assert_eq!(paths, [PathBuf::from(r"D:\x\docs")]);
+}
+
+#[test]
+fn sorted_by_size_the_list_is_sorted_again_once_the_walks_are_done() {
+    let mut core = listed(r"D:\x", vec![dir("petit"), dir("gros"), file("a", 50)]);
+    let fx = act(&mut core, Action::SortSize);
+    run_sorts(&mut core, &fx);
+    let walks = act(&mut core, Action::FolderSizes);
+    assert_eq!(walks.sizes.len(), 2);
+    let first = Effects {
+        sizes: vec![walks.sizes[0].clone()],
+        ..Effects::default()
+    };
+    let rest = Effects {
+        sizes: vec![walks.sizes[1].clone()],
+        ..Effects::default()
+    };
+    let size = |j: &SizeJob| bytes(if is(j, "gros") { 9_000 } else { 10 });
+    assert!(
+        answer(&mut core, &first, size).sort.is_empty(),
+        "a walk is still under way: no sort yet"
+    );
+    let sorts = answer(&mut core, &rest, size);
+    assert_eq!(sorts.sort.len(), 1, "one sort when the last walk is in");
+    run_sorts(&mut core, &sorts);
+    assert_eq!(names(&core), ["..", "gros", "petit", "a"]);
+}
+
+#[test]
+fn a_failed_navigation_brings_the_sizes_back() {
+    let mut core = sample();
+    act(&mut core, Action::Down);
+    let walk = act(&mut core, Action::Mark);
+    answer(&mut core, &walk, |_| bytes(10));
+    // Enter on src, which cannot be opened
+    let fx = act(&mut core, Action::Open);
+    assert_eq!(fx.list[0].dir, PathBuf::from(r"D:\x\src"));
+    Feed::of(&fx).fail(&mut core, crate::listing::ListError::AccessDenied);
+    assert_eq!(tab_view(&core).path, r"D:\x");
+    assert_eq!(size_of(&core, "docs"), "10\u{a0}o");
 }
