@@ -165,6 +165,8 @@ La règle de Berth tient : un seul processus Rust possède l'état, la vue dessi
 
 `%APPDATA%\Hold\settings.json` (`Hold-dev` pour une version de développement), version 1, écrit de façon atomique ; un fichier abîmé est mis de côté en `settings.json.bad-<secondes>` ; un fichier d'une version plus récente n'est pas réécrit. Code repris de `berth-core/src/settings/store.rs` et `migrate.rs`. Contenu en version 1 : fichiers cachés affichés, session (onglets avec leur dossier, tri, vue, verrou ; onglet actif), position et taille de la fenêtre.
 
+Les réglages s'écrivent sur un fil à part, jamais sur celui de la fenêtre. À la fermeture, la fenêtre note sa position, se cache, puis un fil écrit les réglages et quitte Hold. Seule exception : `settings.json` est lu au démarrage, avant que la fenêtre existe.
+
 ### Ce qui vient de rustyfiles
 
 Copié dans les crates de Hold avec la mention MIT (ADR 0002), et réduit à ce que fait le lot :
