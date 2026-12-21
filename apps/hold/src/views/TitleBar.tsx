@@ -1,6 +1,7 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { intents } from "../lib/ipc";
 import type { UpdateView } from "../lib/snapshot";
+import { Logo } from "./Logo";
 
 /**
  * Runs a window call without waiting; a failure is logged.
@@ -39,7 +40,7 @@ function UpdatePill({ update }: { update: UpdateView }) {
 }
 
 /**
- * The 40 px title bar Hold draws: the coral folder, « Fichiers », the active tab's path, the
+ * The 40 px title bar Hold draws: Hold's coral mark, « Fichiers », the active tab's path, the
  * update's pill when there is one, then Réduire, Agrandir and Fermer. The grip (everything left
  * of the pill and the buttons) drags the window and maximises it on a double click; its children
  * let the press through to it.
@@ -51,9 +52,7 @@ export function TitleBar({ path, update }: { path: string; update: UpdateView })
   return (
     <header className="hold-titlebar">
       <div className="hold-titlebar-grip" data-tauri-drag-region>
-        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" className="hold-titlebar-icon">
-          <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-        </svg>
+        <Logo size={16} className="hold-titlebar-icon" />
         <span className="hold-titlebar-name">Fichiers</span>
         <span className="hold-titlebar-path">{path}</span>
       </div>
