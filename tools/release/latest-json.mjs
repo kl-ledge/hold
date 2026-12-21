@@ -1,14 +1,15 @@
 // Copyright (c) 2026 kl-ledge. MIT License: see https://github.com/kl-ledge/berth/blob/main/LICENSE.
 // From Berth tools/release/latest-json.mjs at 34129a2, adapted for Hold.
 
-// `node tools/release/latest-json.mjs <nsis dir> <download base URL> <notes file>`: writes
-// latest.json, the update manifest tauri-plugin-updater reads, next to the signed NSIS installer
-// of the version in apps/hold/src-tauri/tauri.conf.json. Its notes are the release's, cut from
-// CHANGELOG.md by changelog-notes.mjs. The base URL is where the release serves its assets,
-// such as https://github.com/kl-ledge/hold/releases/download/v0.3.0. See ADR 0006.
+// `node tools/release/latest-json.mjs <nsis dir> <download base URL>`: writes latest.json, the
+// update manifest tauri-plugin-updater reads, next to the signed NSIS installer of the version
+// in apps/hold/src-tauri/tauri.conf.json. The base URL is where the release serves its assets,
+// such as https://github.com/kl-ledge/hold/releases/download/v0.3.0. Its notes are the version's
+// CHANGELOG.md section (release-notes.mjs). See ADR 0006.
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { repoReleaseNotes } from "./release-notes.mjs";
 
 const VERSION = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
 // The installer's name becomes a path segment of the URL every installed Hold downloads:
@@ -17,19 +18,18 @@ const INSTALLER_NAME = /^[A-Za-z0-9._-]+$/;
 
 /**
  * The update manifest for one Windows x64 installer.
- * @param {{version: string, pubDate: Date, signature: string, url: string, notes: string}} release
+ * @param {{version: string, notes: string, pubDate: Date, signature: string, url: string}} release
  * @returns {object} The latest.json content.
  */
-export function updateManifest({ version, pubDate, signature, url, notes }) {
+export function updateManifest({ version, notes, pubDate, signature, url }) {
   if (!VERSION.test(version)) throw new Error(`bad version: ${version}`);
   const sig = signature.trim();
   if (sig === "") throw new Error("empty signature");
   if (!url.startsWith("https://")) throw new Error(`the installer URL must be https: ${url}`);
-  const text = (notes ?? "").trim();
-  if (text === "") throw new Error("empty notes");
+  if (!notes?.trim()) throw new Error("empty notes");
   return {
     version,
-    notes: text,
+    notes: notes.trim(),
     pub_date: pubDate.toISOString(),
     platforms: { "windows-x86_64": { signature: sig, url } },
   };
@@ -62,20 +62,20 @@ export function assetUrl(base, file) {
   return `${base.replace(/\/+$/, "")}/${encodeURIComponent(file)}`;
 }
 
-function main([dir, base, notesFile]) {
-  if (!dir || !base || !notesFile) {
-    console.error("usage: node tools/release/latest-json.mjs <nsis dir> <download base URL> <notes file>");
+function main([dir, base]) {
+  if (!dir || !base) {
+    console.error("usage: node tools/release/latest-json.mjs <nsis dir> <download base URL>");
     process.exit(2);
   }
   const root = resolve(fileURLToPath(import.meta.url), "../../..");
-  const conf = JSON.parse(readFileSync(join(root, "apps/hold/src-tauri/tauri.conf.json"), "utf8"));
-  const { exe, sig } = pickInstaller(readdirSync(dir), conf.version);
+  const { version, notes } = repoReleaseNotes(root);
+  const { exe, sig } = pickInstaller(readdirSync(dir), version);
   const manifest = updateManifest({
-    version: conf.version,
+    version,
+    notes,
     pubDate: new Date(),
     signature: readFileSync(join(dir, sig), "utf8"),
     url: assetUrl(base, exe),
-    notes: readFileSync(notesFile, "utf8"),
   });
   const out = join(dir, "latest.json");
   writeFileSync(out, `${JSON.stringify(manifest, null, 2)}\n`);
