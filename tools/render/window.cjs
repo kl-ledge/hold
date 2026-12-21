@@ -1,0 +1,78 @@
+// Renders Hold's window, the built views with a fake Tauri bridge fed the mockup's states
+// (states.cjs), to PNGs at 1280 × 800 and device scale 2. Modelled on Berth's tools/render.
+// Usage: pnpm --filter @hold/app build && node tools/render/window.cjs <outDir> [theme=dark|light] [state…]
+const path = require("path");
+const fs = require("fs");
+const http = require("http");
+const { launch } = require("./browser.cjs");
+const { scenario, STATES } = require("./states.cjs");
+
+const root = path.resolve(__dirname, "../..");
+const [outDir, theme = "dark", ...only] = process.argv.slice(2);
+if (!outDir) throw new Error("usage: window.cjs <outDir> [theme] [state…]");
+fs.mkdirSync(outDir, { recursive: true });
+
+const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2", ".woff": "font/woff" };
+const dist = path.join(root, "apps/hold/dist");
+const server = http.createServer((req, res) => {
+  const name = new URL(req.url, "http://x").pathname;
+  const file = path.join(dist, name === "/" ? "index.html" : name);
+  if (!file.startsWith(dist) || !fs.existsSync(file)) return res.writeHead(404).end();
+  res.writeHead(200, { "content-type": MIME[path.extname(file)] || "application/octet-stream" }).end(fs.readFileSync(file));
+});
+
+/** The desktop colour behind Mica in the mockup (`--mica`). */
+const MICA = { dark: "#1d2330", light: "#e6ebf3" };
+
+/**
+ * Renders one state.
+ * @param browser - Chromium.
+ * @param base - The server's address.
+ * @param shot - An entry of STATES.
+ * @returns The PNG's path.
+ */
+async function render(browser, base, shot) {
+  const { snapshot, rows, rowCount } = scenario(shot.state, shot.hidden);
+  const served = Array.from({ length: Math.min(rowCount, 1024) }, (_, i) => rows(i));
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2, colorScheme: theme, locale: "fr-FR" });
+  await context.addInitScript(
+    ({ snap, served }) => {
+      let callbacks = 0;
+      window.__TAURI_INTERNALS__ = {
+        metadata: { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } },
+        transformCallback: () => ++callbacks,
+        invoke: async (cmd, args) => {
+          if (cmd === "get_snapshot") return snap;
+          if (cmd === "rows") return { generation: args.generation, start: args.start, rows: served.slice(args.start, args.start + args.count) };
+          return null;
+        },
+      };
+      window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
+    },
+    { snap: snapshot, served },
+  );
+  const page = await context.newPage();
+  page.on("pageerror", (e) => console.log("pageerror:", e.message));
+  page.on("console", (m) => m.type() === "error" && console.log("console:", m.text()));
+  await page.goto(`${base}/index.html?theme=${theme}${shot.mica ? "&backdrop=mica" : ""}`);
+  if (shot.mica) await page.addStyleTag({ content: `html{background:${MICA[theme]} !important}` });
+  await page.waitForSelector(".hold-pane");
+  await page.evaluate(() => document.fonts.ready);
+  if (shot.state === "verrou") await page.click('[role="tab"] >> nth=0', { button: "right" });
+  // the summary's « Lecture… » comes after 100 ms; the rows after their page
+  await page.waitForTimeout(300);
+  await page.mouse.move(1279, 799);
+  const file = path.join(outDir, `app-${shot.name}-${theme}.png`);
+  await page.screenshot({ path: file });
+  await context.close();
+  return file;
+}
+
+(async () => {
+  await new Promise((resolve) => server.listen(0, resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const browser = await launch();
+  for (const shot of STATES.filter((s) => only.length === 0 || only.includes(s.name))) console.log(await render(browser, base, shot));
+  await browser.close();
+  server.close();
+})();

@@ -31,6 +31,7 @@ apps/hold/src        React views (Vite, port 1421: Berth's dev server keeps 1420
 | `cargo clippy --workspace`, `cargo test --workspace` (hold-win, the app) | Windows only: `tools/win/hold-build cargo …` or `.github/workflows/ci-windows.yml` |
 | `cargo check --target x86_64-pc-windows-msvc` | WSL with the msvc rust-std, as a quick check without linking |
 | The window | `tools/win/hold-build tauri dev` (Windows) |
+| The views against the mockup | `pnpm --filter @hold/app build`, then `node tools/render/{mockup,window,compare}.cjs docs/recette/captures/lot-1 dark` (PNGs, not committed) |
 
 `tools/win/hold-build` mirrors the tree to `%USERPROFILE%\Workspace\hold` and runs there, with cargo's target in `%TEMP%\hold-target`; overrides go in an untracked `.hold-build.env`. `tools/check.sh` runs the whole gate. Never install GTK in WSL to build the app on Linux.
 
