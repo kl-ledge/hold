@@ -5,12 +5,15 @@ import type { TabTitle } from "../lib/snapshot";
 
 /**
  * A tab's menu, opened by a right click on it: « Verrouiller l'onglet » or « Déverrouiller
- * l'onglet », then « Fermer l'onglet », greyed on a locked tab. The only menu of lot 1. Escape,
+ * l'onglet », then « Fermer l'onglet », greyed on a locked tab (with why) and on the only tab
+ * left. The only menu of lot 1. Escape,
  * a click elsewhere or a choice closes it; ↑ and ↓ move between its items.
- * @param props - `tab` (the tab), `left` (its place in the pane, in pixels), `onClose`.
+ * @param props - `tab` (the tab), `only` (it is the pane's only tab), `left` (its place in the
+ * pane, in pixels), `onClose`.
  * @returns The menu.
  */
-export function TabMenu({ tab, left, onClose }: { tab: TabTitle; left: number; onClose: () => void }) {
+export function TabMenu({ tab, only, left, onClose }: { tab: TabTitle; only: boolean; left: number; onClose: () => void }) {
+  const closable = !tab.locked && !only;
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     ref.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
@@ -50,10 +53,10 @@ export function TabMenu({ tab, left, onClose }: { tab: TabTitle; left: number; o
         type="button"
         role="menuitem"
         className="hold-menu-item hold-menu-plain"
-        aria-disabled={tab.locked}
+        aria-disabled={!closable}
         title={tab.locked ? "Un onglet verrouillé ne se ferme pas" : undefined}
         onClick={() => {
-          if (tab.locked) return;
+          if (!closable) return;
           send("tab_close", intents.tabClose(tab.id));
           onClose();
         }}
