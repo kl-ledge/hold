@@ -10,12 +10,18 @@
 //! Lock rule: the state's lock is held only while the state changes or is read. Listings
 //! and folder walks are started and cancelled, sorts run, files open, the command line's
 //! folders are looked for and its programs launched, folders' watches set and dropped,
-//! settings are written and snapshots published after it is released ([`Lister::start`] may wait for a hand-over
-//! to the sink, which takes the lock).
+//! operations started, paused, answered and cancelled, settings are written and snapshots
+//! published after it is released ([`Lister::start`] may wait for a hand-over to the sink,
+//! which takes the lock).
+//!
+//! Operations (lot 3): each runs on a thread of its own ([`Operations`]); what it reports
+//! comes back as intents, except its progress, which a `hold-ops-tick` thread takes
+//! [`TICK`] after [`TICK`] while the state has operations, with the copies window's clock
+//! ([`Core::tick_ops`]): progress never sends more than ten snapshots a second.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
@@ -24,22 +30,29 @@ use hold_core::drive::Drive;
 use hold_core::entry::Entry;
 use hold_core::listing::{FolderSize, ListError, TabId};
 use hold_core::messages::OpenFailure;
+use hold_core::ops::queue::Lanes;
+use hold_core::ops::{OpId, Outcome};
 use hold_core::rows::RowsPage;
 use hold_core::settings::{self, Settings};
 use hold_core::snapshot::Snapshot;
 use hold_core::state::{
-    CommandJob, CommandKind, Core, Effects, ListJob, Refusal, SortJob, WatchJob,
+    CommandJob, CommandKind, Conflict, Core, Effects, ListJob, Refusal, SortJob, WatchJob,
 };
 
 use crate::drives::DrivesSink;
 use crate::icons::Icons;
 use crate::lister::{DirSource, Lister, ListingSink};
+use crate::ops::{OpSink, OpSource, Operations};
 use crate::sizes::{SizeSink, SizeSource, Sizer};
 use crate::watcher::{WatchSink, WatchSource, Watcher};
 
 /// The least time between two snapshots: one a frame. Intents and batches within it share
 /// one snapshot.
 pub const FRAME: Duration = Duration::from_millis(16);
+
+/// How often the operations' progress is taken and the copies window's clock read, while
+/// the state has operations: ten times a second at most.
+pub const TICK: Duration = Duration::from_millis(100);
 
 /// What the hub needs from the app around it.
 pub trait Outside: Send + Sync + 'static {
@@ -85,6 +98,8 @@ pub struct HubConfig {
     pub sizes: Arc<dyn SizeSource>,
     /// Where folders are watched, so that the lists follow the disk; `None` watches nothing.
     pub watch: Option<Arc<dyn WatchSource>>,
+    /// Where operations are carried out; `None` carries none out (they wait forever).
+    pub ops: Option<Arc<dyn OpSource>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -105,6 +120,12 @@ struct Inner {
     sizer: Sizer,
     /// The folders' watches, when there is a source.
     watcher: Option<Watcher>,
+    /// The operations under way, when there is a source.
+    ops: Option<Operations>,
+    /// The `hold-ops-tick` thread runs.
+    ticking: Mutex<bool>,
+    /// Hold was told to quit: the window's close goes through.
+    quitting: AtomicBool,
     out: Arc<dyn Outside>,
     pacer: Arc<Pacer>,
     saver: Option<Saver>,
@@ -155,6 +176,12 @@ impl Hub {
                 let sink: Arc<dyn WatchSink> = Arc::new(WatchTo(me.clone()));
                 Watcher::new(source, sink)
             }),
+            ops: config.ops.map(|source| {
+                let sink: Arc<dyn OpSink> = Arc::new(OpsTo(me.clone()));
+                Operations::new(source, sink)
+            }),
+            ticking: Mutex::new(false),
+            quitting: AtomicBool::new(false),
             out,
             pacer: pacer.clone(),
             saver,
@@ -253,6 +280,22 @@ impl Hub {
         Arc::new(DrivesTo(self.inner.me.clone()))
     }
 
+    /// Whether Hold was told to quit (Alt F4, « Quitter quand même », the window's close
+    /// with no operation under way): the window's close then goes through.
+    pub fn quitting(&self) -> bool {
+        self.inner.quitting.load(Ordering::SeqCst)
+    }
+
+    /// Cancels every operation under way and waits for their threads, at most `limit`:
+    /// before Hold exits, so that each ends between two chunks (a replace keeps the old
+    /// file). Returns whether all ended. Never on the window's thread.
+    pub fn close_ops(&self, limit: Duration) -> bool {
+        self.inner.ops.as_ref().is_none_or(|ops| {
+            ops.cancel_all();
+            ops.wait_idle(limit)
+        })
+    }
+
     /// Writes the settings now if they changed since the last write, and waits for it:
     /// before Hold exits. The intents sent before are applied first. Blocks on the disk:
     /// never on the window's thread.
@@ -266,6 +309,9 @@ impl Hub {
 
 impl Drop for Hub {
     fn drop(&mut self) {
+        if let Some(ops) = &self.inner.ops {
+            ops.cancel_all();
+        }
         self.inner.pacer.stop();
         lock(&self.inner.queue).take();
     }
@@ -313,6 +359,7 @@ impl Inner {
     }
 
     fn apply(&self, fx: Effects) {
+        self.operations(&fx);
         for tab in fx.cancel {
             self.lister.cancel(tab);
         }
@@ -362,11 +409,95 @@ impl Inner {
             self.command(job);
         }
         if fx.quit {
+            self.quitting.store(true, Ordering::SeqCst);
+            if let Some(ops) = &self.ops {
+                ops.cancel_all();
+            }
             if let Some(saver) = &self.saver {
                 saver.flush();
             }
             self.out.quit();
         }
+    }
+
+    /// Hands the operations' effects to the service: operations to start, those the queue
+    /// lets run, pauses, resumes, cancels, answers, and the recycle bin's checks.
+    fn operations(&self, fx: &Effects) {
+        let Some(ops) = &self.ops else {
+            return;
+        };
+        for job in &fx.ops {
+            ops.start(job.clone());
+        }
+        for &id in &fx.op_run {
+            ops.run(id);
+        }
+        for &(id, control) in &fx.op_control {
+            ops.control(id, control);
+        }
+        for (id, answer) in &fx.op_answers {
+            ops.answer(*id, answer.clone());
+        }
+        for job in &fx.bin_checks {
+            ops.check_bin(job.clone());
+        }
+        if !fx.ops.is_empty() {
+            self.tick_on();
+        }
+    }
+
+    /// Starts the `hold-ops-tick` thread if it does not run.
+    fn tick_on(&self) {
+        let mut ticking = lock(&self.ticking);
+        if *ticking {
+            return;
+        }
+        *ticking = true;
+        let me = self.me.clone();
+        let spawned = std::thread::Builder::new()
+            .name("hold-ops-tick".into())
+            .spawn(move || {
+                loop {
+                    std::thread::sleep(TICK);
+                    let Some(inner) = me.upgrade() else {
+                        return;
+                    };
+                    if !inner.tick() {
+                        return;
+                    }
+                }
+            });
+        if spawned.is_err() {
+            *ticking = false;
+        }
+    }
+
+    /// One tick of the operations: their progress into the state, the copies window's
+    /// clock, a snapshot if something shows differently. Returns whether to tick again: the
+    /// thread ends with the state's last operation.
+    fn tick(&self) -> bool {
+        let progress = self
+            .ops
+            .as_ref()
+            .map(Operations::take_progress)
+            .unwrap_or_default();
+        // (`ticking` before the state's lock: `tick_on` takes it with the lock released)
+        let mut ticking = lock(&self.ticking);
+        let (changed, alive) = {
+            let mut core = lock(&self.core);
+            let moved = !progress.is_empty();
+            for (id, p) in progress {
+                core.on_op_progress(id, p);
+            }
+            (core.tick_ops() || moved, core.has_ops())
+        };
+        if changed {
+            self.pacer.request(Instant::now());
+        }
+        if !alive {
+            *ticking = false;
+        }
+        alive
     }
 
     /// Carries out a line of the command line on a `hold-command` thread: a folder looked
@@ -556,6 +687,49 @@ impl WatchSink for WatchTo {
         if let Some(inner) = self.0.upgrade() {
             inner.intent(move |core| core.on_changes(tab, epoch, changes));
         }
+    }
+}
+
+/// The operations' news, into the state: through the queue, as intents (an operation that
+/// ends lets the next one start).
+struct OpsTo(Weak<Inner>);
+
+impl OpsTo {
+    fn intent(&self, f: impl FnOnce(&mut Core) -> Effects + Send + 'static) {
+        if let Some(inner) = self.0.upgrade() {
+            inner.intent(f);
+        }
+    }
+}
+
+impl OpSink for OpsTo {
+    fn lanes(&self, id: OpId, lanes: Lanes) {
+        self.intent(move |core| core.on_op_lanes(id, lanes));
+    }
+
+    fn conflicts(&self, id: OpId, list: Vec<Conflict>) {
+        self.intent(move |core| {
+            core.on_op_conflicts(id, list);
+            Effects::default()
+        });
+    }
+
+    fn room(&self, id: OpId, need: u64, free: u64, drive: String) {
+        self.intent(move |core| {
+            core.on_op_room(id, need, free, &drive);
+            Effects::default()
+        });
+    }
+
+    fn done(&self, id: OpId, outcome: Outcome) {
+        self.intent(move |core| core.on_op_done(id, outcome));
+    }
+
+    fn bin_check(&self, check: u64, refused: Vec<PathBuf>) {
+        self.intent(move |core| {
+            core.on_bin_check(check, refused);
+            Effects::default()
+        });
     }
 }
 

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-answer-room"
+description = "Enables the answer_room command without any pre-configured scope."
+commands.allow = ["answer_room"]
+
+[[permission]]
+identifier = "deny-answer-room"
+description = "Denies the answer_room command without any pre-configured scope."
+commands.deny = ["answer_room"]

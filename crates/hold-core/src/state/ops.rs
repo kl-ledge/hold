@@ -11,6 +11,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
+use serde::{Deserialize, Serialize};
+
 use super::tab::Target;
 use super::{Core, Effects};
 use crate::format::datetime_fr;
@@ -55,7 +57,8 @@ pub enum OpControl {
 }
 
 /// « Pas assez de place »'s buttons.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum RoomChoice {
     /// « Copier quand même ».
     Anyway,
@@ -72,8 +75,9 @@ pub enum OpAnswer {
     Room(RoomChoice),
 }
 
-/// A button of the conflict window.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A button of the conflict window (`"skip"`, `{"rename": "neuf.pdf"}`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum ConflictChoice {
     /// « Remplacer ».
     Replace,
@@ -921,6 +925,7 @@ impl Core {
             Origin::Redo => self.ops.history.push(record(title.clone())),
         }
         self.op_alerts(&work, &outcome, tab);
+        self.forget_touched_sizes(&work, &outcome.done);
         self.follow_done(&outcome.done, &work);
         self.run_queue(&mut fx);
         self.tick_ops();
@@ -950,6 +955,47 @@ impl Core {
             let (p, t) = self.locate(tab).unwrap_or_else(|| self.active());
             self.tab_mut(p, t).alert = Some(alert);
         }
+    }
+
+    /// The folder sizes an operation made wrong are forgotten: in every list, the row of the
+    /// folder that holds a path it wrote, moved or took away shows `<DOSSIER>` again.
+    fn forget_touched_sizes(&mut self, work: &Work, done: &[Done]) {
+        let mut touched: Vec<PathBuf> = done
+            .iter()
+            .flat_map(|d| match d {
+                Done::Copied { to, .. } | Done::Restored { to, .. } => vec![to.clone()],
+                Done::Moved { from, to } | Done::Renamed { from, to } => {
+                    vec![from.clone(), to.clone()]
+                }
+                Done::Binned { from, .. } => vec![from.clone()],
+                Done::Created { path } => vec![path.clone()],
+            })
+            .collect();
+        if let Work::Delete { sources } = work {
+            touched.extend(sources.iter().map(|s| s.path.clone()));
+        }
+        for p in 0..self.panes.len() {
+            for t in 0..self.panes[p].tabs.len() {
+                let dir = self.tab(p, t).path().to_path_buf();
+                let tab = self.tab_mut(p, t);
+                let mut changed = false;
+                for name in touched.iter().filter_map(|x| name_under(&dir, x)) {
+                    if tab.sizes.get(&name).is_some() {
+                        tab.sizes.forget(&name);
+                        changed = true;
+                    }
+                }
+                if changed {
+                    self.rows_changed(p, t);
+                }
+            }
+        }
+    }
+
+    /// Whether operations are in the state (under way, waiting, or a card still shown): the
+    /// engine calls [`tick_ops`](Self::tick_ops) a few times a second while there are.
+    pub fn has_ops(&self) -> bool {
+        !self.ops.list.is_empty()
     }
 
     /// The cursor goes to what an operation made, renamed or brought back, in every tab
@@ -1438,4 +1484,20 @@ impl Core {
             }
         })
     }
+}
+
+/// The name of the entry of folder `dir` that holds `path` (or is it), if `path` is under
+/// `dir`.
+fn name_under(dir: &std::path::Path, path: &std::path::Path) -> Option<String> {
+    let mut cur = path.to_path_buf();
+    while let Some(up) = path::parent(&cur) {
+        if path::same(&up, dir) {
+            return path::file_name(&cur).map(str::to_string);
+        }
+        if up == cur {
+            return None;
+        }
+        cur = up;
+    }
+    None
 }

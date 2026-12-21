@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dialog-cancel"
+description = "Enables the dialog_cancel command without any pre-configured scope."
+commands.allow = ["dialog_cancel"]
+
+[[permission]]
+identifier = "deny-dialog-cancel"
+description = "Denies the dialog_cancel command without any pre-configured scope."
+commands.deny = ["dialog_cancel"]

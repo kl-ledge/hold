@@ -1,5 +1,9 @@
-//! The real sources, read from Windows by `hold-win`: folders, their sizes, drives, and the
-//! shell's pictures.
+//! The real sources, read from Windows by `hold-win`: folders, their sizes, drives, the
+//! shell's pictures, and the file operations ([`WinOps`]).
+
+mod ops;
+
+pub use ops::WinOps;
 
 use std::path::Path;
 

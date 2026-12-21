@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-op-pause"
+description = "Enables the op_pause command without any pre-configured scope."
+commands.allow = ["op_pause"]
+
+[[permission]]
+identifier = "deny-op-pause"
+description = "Denies the op_pause command without any pre-configured scope."
+commands.deny = ["op_pause"]
