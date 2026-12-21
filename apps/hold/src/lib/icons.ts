@@ -3,7 +3,7 @@
  * which WebView2 reaches as `http://hold-icon.localhost/`. The key is the row's
  * (`crates/hold-core/src/icons.rs`); the scale is the display's, so that a 16 px icon is
  * painted at 24 px on a screen at 150 %.
- * @param key - `t:md:16`, `f:<hash>:16`, `m:<hash>:96`.
+ * @param key - `t:md:16`, `f:<hash>:16`, `m:<hash>:96x80`.
  * @param scale - `devicePixelRatio`.
  * @returns The URL.
  */

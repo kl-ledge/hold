@@ -192,12 +192,17 @@ pub fn stand_in(is_dir: bool, ext: &str) -> PathBuf {
     })
 }
 
-/// The picture of `path`, `size` pixels at most on its longer side. Blocking: from a worker.
+/// The picture of `path`, fitted in a box of `bounds` pixels (width, height) with its shape
+/// kept. Blocking: from a worker.
 ///
 /// # Errors
 ///
 /// When the shell has no picture, or did not answer in time ([`thumb_limit`]).
-pub fn get_image(path: &Path, size: u32, kind: Kind) -> Result<Bgra, windows::core::Error> {
+pub fn get_image(
+    path: &Path,
+    bounds: (u32, u32),
+    kind: Kind,
+) -> Result<Bgra, windows::core::Error> {
     if path.starts_with(stand_in_dir()) && !path.exists() {
         let _ = std::fs::create_dir_all(stand_in_dir());
         let _ = if path.file_name().is_some_and(|n| n == "folder") {
@@ -208,13 +213,13 @@ pub fn get_image(path: &Path, size: u32, kind: Kind) -> Result<Bgra, windows::co
     }
     keep_gdiplus_alive();
     match kind {
-        Kind::Icon => shell_image(path, size, kind),
+        Kind::Icon => shell_image(path, bounds, kind),
         // A provider that never answers must not hold a worker for good: the shell call is
         // made on a thread of its own, with a time limit, and a root that gave two calls that
         // never came back is left alone (see `thumb_limit`).
         Kind::Thumbnail => {
             let p = path.to_path_buf();
-            thumb_limit::run(path, move || shell_image(&p, size, kind))
+            thumb_limit::run(path, move || shell_image(&p, bounds, kind))
                 .unwrap_or_else(|_| Err(windows::Win32::Foundation::E_ABORT.into()))
         }
     }
@@ -222,8 +227,11 @@ pub fn get_image(path: &Path, size: u32, kind: Kind) -> Result<Bgra, windows::co
 
 /// The shell's picture for `path`: blocking, so only from a worker thread (see
 /// [`get_image`]).
-fn shell_image(path: &Path, size: u32, kind: Kind) -> Result<Bgra, windows::core::Error> {
+fn shell_image(path: &Path, bounds: (u32, u32), kind: Kind) -> Result<Bgra, windows::core::Error> {
     ensure_com();
+    // (the shell fits a thumbnail in a square: asked at the box's longer side, it is brought
+    // into the box below)
+    let size = bounds.0.max(bounds.1);
     let w = wide(path);
     // SAFETY: `w` is a NUL-terminated UTF-16 path that outlives the call; COM is initialised
     // on this thread (above).
@@ -263,7 +271,7 @@ fn shell_image(path: &Path, size: u32, kind: Kind) -> Result<Bgra, windows::core
     unsafe {
         let _ = DeleteObject(HGDIOBJ(hbmp.0));
     }
-    r.map(|b| fit_to(b, size))
+    r.map(|b| fit_to(b, bounds))
 }
 
 /// The sizes icons come in (Windows' image lists and the usual .ico sizes): an icon asked
@@ -279,21 +287,28 @@ fn icon_step(size: u32) -> u32 {
         .unwrap_or(size)
 }
 
-/// A picture that came out bigger than its box, made to fit `size` (its longer side); any
-/// other is handed back as it is. Every pixel of the result is the weighted mean of all the
+/// A picture that came out bigger than its box of `bounds` pixels (width, height), made to
+/// fit in it with its shape kept; any other is handed back as it is. Every pixel of the result is the weighted mean of all the
 /// pixels it stands for, the colours weighted by their alpha (a transparent pixel's colour is
 /// black, and it would darken the picture's edge otherwise).
-fn fit_to(b: Bgra, size: u32) -> Bgra {
-    let longest = b.width.max(b.height);
-    if size == 0 || longest <= size || b.data.len() != (b.width as usize) * (b.height as usize) * 4
+fn fit_to(b: Bgra, bounds: (u32, u32)) -> Bgra {
+    let (bw, bh) = bounds;
+    if bw == 0
+        || bh == 0
+        || (b.width <= bw && b.height <= bh)
+        || b.data.len() != (b.width as usize) * (b.height as usize) * 4
     {
         return b;
     }
-    let side = |v: u32| {
-        ((u64::from(v) * u64::from(size) + u64::from(longest) / 2) / u64::from(longest)).max(1)
-            as u32
+    // the side that meets its edge of the box first sets the scale: width × bw / b.width
+    // against height × bh / b.height, compared without dividing
+    let (num, den) = if u64::from(bw) * u64::from(b.height) <= u64::from(bh) * u64::from(b.width) {
+        (u64::from(bw), u64::from(b.width))
+    } else {
+        (u64::from(bh), u64::from(b.height))
     };
-    let (w, h) = (side(b.width), side(b.height));
+    let side = |v: u32| ((u64::from(v) * num + den / 2) / den).max(1) as u32;
+    let (w, h) = (side(b.width).min(bw), side(b.height).min(bh));
     let mut data = b.data;
     for p in data.as_chunks_mut::<4>().0 {
         let a = u32::from(p[3]);
@@ -544,8 +559,8 @@ pub struct Request {
     pub key: u64,
     /// The file, or a [`stand_in`] for a type's icon.
     pub path: PathBuf,
-    /// Its longer side, in pixels.
-    pub size: u32,
+    /// The box it fits in, in pixels: width and height.
+    pub bounds: (u32, u32),
     /// Icon or thumbnail.
     pub kind: Kind,
     /// When it was handed to the pool (see `take_next`).
@@ -554,11 +569,11 @@ pub struct Request {
 
 impl Request {
     /// A request, made now.
-    pub fn new(key: u64, path: PathBuf, size: u32, kind: Kind) -> Self {
+    pub fn new(key: u64, path: PathBuf, bounds: (u32, u32), kind: Kind) -> Self {
         Self {
             key,
             path,
-            size,
+            bounds,
             kind,
             queued: std::time::Instant::now(),
         }
@@ -581,11 +596,16 @@ pub struct Response {
 /// for next time. Icons are not kept on disk: a type's is made once per run, a file's own is
 /// quick.
 fn make_or_read(req: &Request) -> Option<Arc<Bgra>> {
-    let make = || get_image(&req.path, req.size, req.kind).ok().map(Arc::new);
+    let make = || {
+        get_image(&req.path, req.bounds, req.kind)
+            .ok()
+            .map(Arc::new)
+    };
     if req.kind == Kind::Icon {
         return make();
     }
-    let Some((store, key)) = crate::thumb_disk::key_for(&req.path, req.size, req.size, 1) else {
+    let Some((store, key)) = crate::thumb_disk::key_for(&req.path, req.bounds.0, req.bounds.1, 1)
+    else {
         return make();
     };
     if let Some(b) = crate::thumb_disk::get_safe(&store, &key) {
@@ -858,7 +878,7 @@ mod tests {
                 height: h,
                 data,
             },
-            168,
+            (168, 168),
         );
         assert_eq!((b.width, b.height, b.data.len()), (168, 168, 168 * 168 * 4));
         let at = |x: u32, y: u32| -> [u8; 4] {
@@ -888,9 +908,31 @@ mod tests {
                 height: 48,
                 data: vec![7; 48 * 48 * 4],
             },
-            168,
+            (168, 168),
         );
         assert_eq!((small.width, small.height, small.data[0]), (48, 48, 7));
+    }
+
+    /// A thumbnail fits the tile's art box (96 × 80 at 150 %: 144 × 120) with its shape
+    /// kept, whichever side meets the box first.
+    #[test]
+    fn a_thumbnail_fits_its_box_and_keeps_its_shape() {
+        let fit = |w: u32, h: u32| {
+            let b = fit_to(
+                Bgra {
+                    width: w,
+                    height: h,
+                    data: vec![9; (w * h * 4) as usize],
+                },
+                (144, 120),
+            );
+            (b.width, b.height)
+        };
+        assert_eq!(fit(300, 400), (90, 120), "portrait: its height");
+        assert_eq!(fit(400, 300), (144, 108), "landscape: its width");
+        assert_eq!(fit(256, 256), (120, 120), "square: the box's height");
+        assert_eq!(fit(1600, 900), (144, 81));
+        assert_eq!(fit(100, 60), (100, 60), "smaller: as it is");
     }
 
     #[test]
@@ -910,7 +952,7 @@ mod tests {
     /// The plan's check: a text file's type icon, 16 × 16, is not empty.
     #[test]
     fn a_text_file_s_icon_is_16_pixels_and_not_empty() {
-        let img = get_image(&stand_in(false, "txt"), 16, Kind::Icon).expect("an icon");
+        let img = get_image(&stand_in(false, "txt"), (16, 16), Kind::Icon).expect("an icon");
         assert_eq!((img.width, img.height), (16, 16));
         assert!(
             img.data.as_chunks::<4>().0.iter().any(|p| p[3] > 0),
@@ -921,10 +963,10 @@ mod tests {
     #[test]
     fn icon_for_exe_and_folder() {
         let exe = PathBuf::from(r"C:\Windows\explorer.exe");
-        let img = get_image(&exe, 32, Kind::Icon).unwrap();
+        let img = get_image(&exe, (32, 32), Kind::Icon).unwrap();
         assert!(img.width >= 32 && img.height >= 32);
         assert!(img.data.as_chunks::<4>().0.iter().any(|p| p[3] > 0));
-        let dir = get_image(Path::new(r"C:\Windows"), 32, Kind::Icon).unwrap();
+        let dir = get_image(Path::new(r"C:\Windows"), (32, 32), Kind::Icon).unwrap();
         assert!(dir.width > 0);
     }
 
@@ -950,7 +992,12 @@ mod tests {
     #[test]
     fn every_request_is_answered_and_an_icon_is_made() {
         let (pool, seen) = pool(1);
-        pool.request(Request::new(7, stand_in(false, "txt"), 16, Kind::Icon));
+        pool.request(Request::new(
+            7,
+            stand_in(false, "txt"),
+            (16, 16),
+            Kind::Icon,
+        ));
         assert_eq!(seen.recv_timeout(WAIT).unwrap(), (7, false));
     }
 
@@ -964,12 +1011,17 @@ mod tests {
             pool.request(Request::new(
                 key,
                 std::env::temp_dir().join("hold-no-such-file.jpg"),
-                96,
+                (96, 80),
                 Kind::Thumbnail,
             ));
         }
         // a type's icon stays queued (a thumbnail of a stand-in: no worker takes it either)
-        pool.request(Request::new(9, stand_in(false, "jpg"), 96, Kind::Thumbnail));
+        pool.request(Request::new(
+            9,
+            stand_in(false, "jpg"),
+            (96, 80),
+            Kind::Thumbnail,
+        ));
         pool.clear();
         let mut answers: Vec<_> = (0..3).map(|_| seen.recv_timeout(WAIT).unwrap()).collect();
         answers.sort_unstable();

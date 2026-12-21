@@ -90,7 +90,14 @@ export function IconGrid({
         {drawn && (
           <>
             <span className="hold-tile-art">
-              <RowIcon kind={drawn.row[4]} size={drawn.row[4] === "file" ? 56 : 72} box={ART} dim={hidden} generation={generation} src={pictureOf(drawn.row[5], i)} />
+              <RowIcon
+                kind={drawn.row[4]}
+                size={drawn.row[4] === "file" ? 56 : 72}
+                box={ART}
+                dim={hidden}
+                generation={generation}
+                src={pictureOf(drawn.row[5], i)}
+              />
             </span>
             <span className="hold-tile-label">{label(drawn.row)}</span>
           </>

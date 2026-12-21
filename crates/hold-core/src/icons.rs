@@ -1,7 +1,8 @@
 //! The key of a row's picture: which icon or thumbnail the view asks the `hold-icon`
 //! protocol for. A type's icon is shared by every file of the type (`t:md:16`); a file whose
 //! icon is its own (a program, a shortcut, a folder with an icon of its own) has a key of
-//! its own (`f:<hash>:16`), and so has a thumbnail (`m:<hash>:96`, Icons view only).
+//! its own (`f:<hash>:16`), and so has a thumbnail (`m:<hash>:96x80`, Icons view only: the
+//! box the picture fits in, its shape kept).
 //!
 //! A file's key is a hash of its path, size and last write: a changed file has another key,
 //! so the view and the WebView's cache never show an old picture. The key carries no path;
@@ -16,8 +17,10 @@ use crate::state::View;
 
 /// The size of a row's icon in Details, in CSS pixels.
 pub const DETAILS_PX: u32 = 16;
-/// The size of a tile's picture in Icons, in CSS pixels.
-pub const ICONS_PX: u32 = 96;
+/// The size of a tile's icon in Icons, in CSS pixels: square, it fits the tile's art box.
+pub const ICONS_PX: u32 = 80;
+/// The tile's art box in Icons, in CSS pixels: a thumbnail fits in it, its shape kept.
+pub const THUMB_BOX: (u32, u32) = (96, 80);
 
 /// The extension that stands for a folder in a type key: a real extension never starts
 /// with a dot.
@@ -46,16 +49,19 @@ pub enum IconKey {
     Thumb {
         /// The hash of the file's path, size and last write.
         hash: u64,
-        /// Its size, in CSS pixels.
-        size: u32,
+        /// The width of the box it fits in, in CSS pixels.
+        width: u32,
+        /// The height of the box it fits in, in CSS pixels.
+        height: u32,
     },
 }
 
 impl IconKey {
-    /// Its size, in CSS pixels.
-    pub fn size(&self) -> u32 {
+    /// The box the picture fits in, in CSS pixels: width and height (a square for an icon).
+    pub fn bounds(&self) -> (u32, u32) {
         match self {
-            Self::Type { size, .. } | Self::File { size, .. } | Self::Thumb { size, .. } => *size,
+            Self::Type { size, .. } | Self::File { size, .. } => (*size, *size),
+            Self::Thumb { width, height, .. } => (*width, *height),
         }
     }
 }
@@ -68,7 +74,11 @@ impl fmt::Display for IconKey {
             } => write!(f, "t:{FOLDER}:{size}"),
             Self::Type { ext, size, .. } => write!(f, "t:{ext}:{size}"),
             Self::File { hash, size } => write!(f, "f:{hash:016x}:{size}"),
-            Self::Thumb { hash, size } => write!(f, "m:{hash:016x}:{size}"),
+            Self::Thumb {
+                hash,
+                width,
+                height,
+            } => write!(f, "m:{hash:016x}:{width}x{height}"),
         }
     }
 }
@@ -87,10 +97,24 @@ impl FromStr for IconKey {
         else {
             return Err(BadKey);
         };
-        let size: u32 = size.parse().map_err(|_| BadKey)?;
-        if size == 0 || size > 256 {
-            return Err(BadKey);
+        let px = |text: &str| match text.parse::<u32>() {
+            Ok(n) if (1..=256).contains(&n) && !text.starts_with('0') => Ok(n),
+            _ => Err(BadKey),
+        };
+        if kind == "m" {
+            let (width, height) = size.split_once('x').ok_or(BadKey)?;
+            let (width, height) = (px(width)?, px(height)?);
+            let hash = (what.len() == 16)
+                .then(|| u64::from_str_radix(what, 16).ok())
+                .flatten()
+                .ok_or(BadKey)?;
+            return Ok(Self::Thumb {
+                hash,
+                width,
+                height,
+            });
         }
+        let size = px(size)?;
         let hash = || {
             (what.len() == 16)
                 .then(|| u64::from_str_radix(what, 16).ok())
@@ -109,10 +133,6 @@ impl FromStr for IconKey {
                 size,
             }),
             "f" => Ok(Self::File {
-                hash: hash()?,
-                size,
-            }),
-            "m" => Ok(Self::Thumb {
                 hash: hash()?,
                 size,
             }),
@@ -203,7 +223,12 @@ pub fn key_for(
     let path = dir.join(&*entry.name);
     let hash = file_hash(&path, entry.size, entry.modified_ms);
     let key = if thumb {
-        IconKey::Thumb { hash, size }
+        let (width, height) = THUMB_BOX;
+        IconKey::Thumb {
+            hash,
+            width,
+            height,
+        }
     } else {
         IconKey::File { hash, size }
     };
@@ -249,7 +274,7 @@ mod tests {
         assert_eq!(key(&folder, View::Details), ("t:.folder:16".into(), None));
         assert_eq!(
             key(&file("README.md"), View::Icons),
-            ("t:md:96".into(), None)
+            ("t:md:80".into(), None)
         );
     }
 
@@ -276,7 +301,7 @@ mod tests {
             ("t:jpg:16".into(), None)
         );
         let (k, path) = key(&file("IMG_4102.jpg"), View::Icons);
-        assert!(k.starts_with("m:") && k.ends_with(":96"), "{k}");
+        assert!(k.starts_with("m:") && k.ends_with(":96x80"), "{k}");
         assert!(path.is_some());
     }
 
@@ -298,9 +323,9 @@ mod tests {
         for text in [
             "t:md:16",
             "t::16",
-            "t:.folder:96",
+            "t:.folder:80",
             "f:00ff00ff00ff00ff:16",
-            "m:0123456789abcdef:96",
+            "m:0123456789abcdef:96x80",
         ] {
             assert_eq!(text.parse::<IconKey>().unwrap().to_string(), text);
         }
@@ -314,6 +339,10 @@ mod tests {
             "f:12:16",
             "x:md:16",
             "t:md:16:1",
+            "m:0123456789abcdef:96",
+            "m:0123456789abcdef:96x0",
+            "m:0123456789abcdef:x80",
+            "t:md:016",
         ] {
             assert_eq!(bad.parse::<IconKey>(), Err(BadKey), "{bad}");
         }

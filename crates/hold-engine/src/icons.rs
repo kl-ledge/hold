@@ -44,8 +44,11 @@ pub enum Target {
 pub struct Job {
     /// Of what.
     pub target: Target,
-    /// Its longer side, in device pixels.
-    pub px: u32,
+    /// The box it fits in, in device pixels: its width (an icon is square, a thumbnail keeps
+    /// its shape)…
+    pub width: u32,
+    /// … and its height.
+    pub height: u32,
     /// The thumbnail if the shell has one (else the icon), rather than the icon.
     pub thumbnail: bool,
 }
@@ -135,9 +138,10 @@ impl Icons {
         let Ok(key) = key.parse::<IconKey>() else {
             return done(None);
         };
-        let px = device_px(key.size(), scale);
+        let (width, height) = key.bounds();
+        let (width, height) = (device_px(width, scale), device_px(height, scale));
         match key {
-            IconKey::Type { ext, folder, .. } => self.type_icon((ext, folder, px), done),
+            IconKey::Type { ext, folder, .. } => self.type_icon((ext, folder, width), done),
             IconKey::File { .. } | IconKey::Thumb { .. } => {
                 let Some(path) = lock(&self.paths).find(&key.to_string()) else {
                     return done(None);
@@ -146,7 +150,8 @@ impl Icons {
                 self.painter.paint(
                     Job {
                         target: Target::File(path),
-                        px,
+                        width,
+                        height,
                         thumbnail,
                     },
                     done,
@@ -175,7 +180,8 @@ impl Icons {
                 ext: key.0.clone(),
                 folder: key.1,
             },
-            px: key.2,
+            width: key.2,
+            height: key.2,
             thumbnail: false,
         };
         self.painter.paint(
@@ -252,7 +258,7 @@ mod tests {
         fn answer_all(&self) {
             let jobs: Vec<_> = lock(&self.jobs).drain(..).collect();
             for (job, done) in jobs {
-                done(Some(Arc::from(vec![job.px as u8])));
+                done(Some(Arc::from(vec![job.width as u8])));
             }
         }
     }
@@ -287,7 +293,8 @@ mod tests {
                     ext: "md".into(),
                     folder: false
                 },
-                px: 16,
+                width: 16,
+                height: 16,
                 thumbnail: false
             }],
             "one painting for both"
@@ -303,7 +310,7 @@ mod tests {
         let _ = ask(&icons, "t:md:16", 1.5);
         let _ = ask(&icons, "t:.folder:16", 1.0);
         let jobs = fake.jobs();
-        assert_eq!(jobs[0].px, 24, "16 px at 150 %");
+        assert_eq!(jobs[0].width, 24, "16 px at 150 %");
         assert_eq!(
             jobs[1].target,
             Target::Type {
@@ -322,23 +329,25 @@ mod tests {
                 PathBuf::from(r"D:\x\setup.exe"),
             ),
             (
-                "m:00000000000000bb:96".into(),
+                "m:00000000000000bb:96x80".into(),
                 PathBuf::from(r"D:\x\IMG.jpg"),
             ),
         ]);
         let _ = ask(&icons, "f:00000000000000aa:16", 2.0);
-        let _ = ask(&icons, "m:00000000000000bb:96", 1.0);
+        let _ = ask(&icons, "m:00000000000000bb:96x80", 1.5);
         assert_eq!(
             fake.jobs(),
             vec![
                 Job {
                     target: Target::File(PathBuf::from(r"D:\x\setup.exe")),
-                    px: 32,
+                    width: 32,
+                    height: 32,
                     thumbnail: false
                 },
                 Job {
                     target: Target::File(PathBuf::from(r"D:\x\IMG.jpg")),
-                    px: 96,
+                    width: 144,
+                    height: 120,
                     thumbnail: true
                 },
             ]
