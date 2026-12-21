@@ -688,10 +688,22 @@ impl Core {
             bytes: size.bytes,
             partial: size.partial,
         };
-        if sizes.epoch != epoch || !sizes.finish(walk, known) {
+        if sizes.epoch != epoch {
             return fx;
         }
-        self.rows_changed(p, t);
+        let was = sizes.walk_of(walk).and_then(|n| sizes.get(&n));
+        let Some(name) = sizes.finish(walk, known) else {
+            return fx;
+        };
+        // kept on disk too, for the next lists that show the folder (lot 3)
+        self.keep_size(p, t, &name, size);
+        if was != Some(known) {
+            self.rows_changed(p, t);
+        }
+        self.pump_checks(p, t, &mut fx);
+        if was == Some(known) {
+            return fx;
+        }
         let tab = self.tab(p, t);
         // one sort for a batch of walks (Alt Shift Enter), not one per folder
         if tab.sort.key == SortKey::Size
@@ -727,7 +739,7 @@ impl Core {
 
     /// Tab `tab`, if the rows drawn at `generation` are still in the same order: a mark or a
     /// size since changes the rows' content, not which entry each row holds.
-    fn drawn(&self, tab: TabId, generation: u64) -> Option<(usize, usize)> {
+    pub(super) fn drawn(&self, tab: TabId, generation: u64) -> Option<(usize, usize)> {
         self.locate(tab).filter(|&(p, t)| {
             let tab = self.tab(p, t);
             tab.order_from <= generation && generation <= tab.generation
@@ -898,7 +910,18 @@ impl Core {
     /// Ctrl R, F2: the folder listed again, the cursor kept on its entry. The list shown stays
     /// until the first batch comes in. A folder gone since gives its first parent that exists,
     /// with the alert.
-    fn refresh(&mut self, p: usize, t: usize, fx: &mut Effects) {
+    pub(super) fn refresh(&mut self, p: usize, t: usize, fx: &mut Effects) {
+        // the folder sizes shown or asked for are walked again (lot 3: Ctrl R recomputes
+        // them, where lot 2 forgot them)
+        let again = self.tab(p, t).sizes.names();
+        self.list_again(p, t, fx);
+        for name in again {
+            self.walk_name(p, t, name, fx);
+        }
+    }
+
+    /// Ctrl R's listing, the sizes dropped.
+    fn list_again(&mut self, p: usize, t: usize, fx: &mut Effects) {
         let tab = self.tab_mut(p, t);
         if tab.list.state == ListState::Ready {
             tab.fallback = Some(Fallback::Restore(Box::new(tab.saved())));
@@ -970,6 +993,20 @@ impl Core {
             return;
         };
         let name = e.name.clone();
+        let path = path::join(tab.path(), &name);
+        let walk = tab.sizes.start(name);
+        fx.sizes.push(SizeJob {
+            tab: tab.id,
+            epoch: tab.sizes.epoch,
+            walk,
+            path,
+        });
+    }
+
+    /// Walks the folder named `name` of the tab for its size, as [`walk`](Self::walk) does;
+    /// it need not be in the list shown (a listing under way brings it).
+    pub(super) fn walk_name(&mut self, p: usize, t: usize, name: Arc<str>, fx: &mut Effects) {
+        let tab = self.tab_mut(p, t);
         let path = path::join(tab.path(), &name);
         let walk = tab.sizes.start(name);
         fx.sizes.push(SizeJob {
@@ -1115,6 +1152,13 @@ impl Core {
             Some(e) if e.is_dir() && !(up && row == 0) => path::join(tab.path(), &e.name),
             _ => tab.path().to_path_buf(),
         };
+        self.open_dir_in_pane(to, dir, fx);
+    }
+
+    /// Folder `dir` in pane `to`'s active tab, as [`open_in_pane`](Self::open_in_pane)
+    /// does (the menu's « Ouvrir dans l'autre volet »).
+    pub(super) fn open_dir_in_pane(&mut self, to: usize, dir: PathBuf, fx: &mut Effects) {
+        let (p, _) = self.active();
         if to == 1 && self.shown() == 1 {
             if self.panes.len() < 2 {
                 // the first time: the right pane opens on the folder
@@ -1149,7 +1193,7 @@ impl Core {
 
     /// The tab's order changes (sort, hidden files): a listing under way takes the new order
     /// as it goes, without reading the disk again; a listing done is sorted again off the lock.
-    fn reorder(&mut self, p: usize, t: usize, fx: &mut Effects) {
+    pub(super) fn reorder(&mut self, p: usize, t: usize, fx: &mut Effects) {
         self.reorder_within(p, t, None, fx);
     }
 
@@ -1285,6 +1329,19 @@ impl Core {
         let Some(to) = to else {
             return;
         };
+        self.open_dir_in_new_tab(p, t, to, fx);
+    }
+
+    /// Folder `to` in a new tab right of tab `t` (Ctrl ↑, the menu's « Ouvrir dans un nouvel
+    /// onglet »).
+    pub(super) fn open_dir_in_new_tab(
+        &mut self,
+        p: usize,
+        t: usize,
+        to: PathBuf,
+        fx: &mut Effects,
+    ) {
+        let tab = self.tab(p, t);
         let target = came_from(tab.path(), &to).map_or(Target::Top, |n| Target::Entry(n.into()));
         let (sort, view, origin) = (tab.sort, tab.view, tab.id);
         self.open_tab(
@@ -1356,7 +1413,7 @@ impl Core {
             pane.remember(t, &tab);
         }
         fx.cancel.push(tab.id);
-        if tab.sizes.computing() {
+        if tab.sizes.busy() {
             fx.cancel_sizes.push(tab.id);
         }
         let was_active = pane.active == t;

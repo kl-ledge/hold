@@ -130,7 +130,7 @@ pub struct BinCheckJob {
 
 /// Where an operation came from, for the history when it ends.
 #[derive(Debug, Clone)]
-enum Origin {
+pub(super) enum Origin {
     /// Asked: it can be undone once done.
     New,
     /// The undo of this record: it can be redone once done.
@@ -165,6 +165,8 @@ struct Op {
     fatal: Option<String>,
     /// « Fermer » on its error card.
     dismissed: bool,
+    /// A paste of a cut: the clipboard is emptied once it is done, as Explorer does.
+    clear_clip: bool,
     /// The stage its card had at the last tick: a change to a question or an error reopens
     /// the window.
     seen: Stage,
@@ -357,8 +359,14 @@ impl Core {
                     fx.op_control.push((id, OpControl::Cancel));
                 }
             }
-            // task 8 wires the clipboard, the context menu and the properties; F2 « File
-            // d'attente » is the Copy window's own
+            Action::ClipCopy
+            | Action::ClipCut
+            | Action::ClipPaste
+            | Action::CopyPath
+            | Action::CopyNames
+            | Action::Properties
+            | Action::ContextMenu => self.clip_action(action, fx),
+            // F2 « File d'attente » is the Copy window's own
             _ => {}
         }
         self.tick_ops();
@@ -419,7 +427,7 @@ impl Core {
     }
 
     /// F7, Shift F4.
-    fn open_create(&mut self, p: usize, t: usize, kind: DialogKind) {
+    pub(super) fn open_create(&mut self, p: usize, t: usize, kind: DialogKind) {
         let (value, select) = match kind {
             DialogKind::NewFolder => ("Nouveau dossier", names::selection("Nouveau dossier", true)),
             _ => ("nouveau.txt", names::selection("nouveau.txt", false)),
@@ -434,6 +442,18 @@ impl Core {
     /// F8, Delete, Shift Delete: the bin's refusals are asked for while the window opens.
     fn open_delete(&mut self, p: usize, t: usize, permanent: bool, fx: &mut Effects) {
         let sources = self.selection(p, t);
+        self.open_delete_of(p, t, sources, permanent, fx);
+    }
+
+    /// The Delete window for `sources` of tab `t` (F8, the menu's « Supprimer »).
+    pub(super) fn open_delete_of(
+        &mut self,
+        p: usize,
+        t: usize,
+        sources: Vec<Source>,
+        permanent: bool,
+        fx: &mut Effects,
+    ) {
         if sources.is_empty() {
             return;
         }
@@ -597,7 +617,7 @@ impl Core {
     }
 
     /// Starts `work`: a short one at once, the others in the queue.
-    fn start_op(
+    pub(super) fn start_op(
         &mut self,
         work: Work,
         tab: TabId,
@@ -634,6 +654,7 @@ impl Core {
             failures: Vec::new(),
             fatal: None,
             dismissed: false,
+            clear_clip: false,
             seen: Stage::Hidden,
         });
         if !short {
@@ -645,6 +666,13 @@ impl Core {
 
     fn op_mut(&mut self, id: OpId) -> Option<&mut Op> {
         self.ops.list.iter_mut().find(|o| o.id == id)
+    }
+
+    /// Operation `id` is the paste of a cut: the clipboard is emptied once it is done.
+    pub(super) fn clears_clipboard(&mut self, id: OpId) {
+        if let Some(op) = self.op_mut(id) {
+            op.clear_clip = true;
+        }
     }
 
     /// Starts what the queue lets start.
@@ -924,8 +952,11 @@ impl Core {
             }
             Origin::Redo => self.ops.history.push(record(title.clone())),
         }
+        if self.ops.list[at].clear_clip && result == pace::Outcome::Done {
+            fx.clip.push(super::ClipJob::Clear);
+        }
         self.op_alerts(&work, &outcome, tab);
-        self.forget_touched_sizes(&work, &outcome.done);
+        self.forget_touched_sizes(&work, &outcome.done, &mut fx);
         self.follow_done(&outcome.done, &work);
         self.run_queue(&mut fx);
         self.tick_ops();
@@ -958,8 +989,10 @@ impl Core {
     }
 
     /// The folder sizes an operation made wrong are forgotten: in every list, the row of the
-    /// folder that holds a path it wrote, moved or took away shows `<DOSSIER>` again.
-    fn forget_touched_sizes(&mut self, work: &Work, done: &[Done]) {
+    /// folder that holds a path it wrote, moved or took away shows « … » and its folder is
+    /// walked again (`<DOSSIER>` if it is no longer in the list); the kept sizes of those
+    /// paths and of every folder above them go.
+    fn forget_touched_sizes(&mut self, work: &Work, done: &[Done], fx: &mut Effects) {
         let mut touched: Vec<PathBuf> = done
             .iter()
             .flat_map(|d| match d {
@@ -974,15 +1007,28 @@ impl Core {
         if let Work::Delete { sources } = work {
             touched.extend(sources.iter().map(|s| s.path.clone()));
         }
+        for x in &touched {
+            self.forget_kept_with_parents(x);
+        }
         for p in 0..self.panes.len() {
             for t in 0..self.panes[p].tabs.len() {
                 let dir = self.tab(p, t).path().to_path_buf();
-                let tab = self.tab_mut(p, t);
                 let mut changed = false;
                 for name in touched.iter().filter_map(|x| name_under(&dir, x)) {
-                    if tab.sizes.get(&name).is_some() {
-                        tab.sizes.forget(&name);
-                        changed = true;
+                    let tab = self.tab_mut(p, t);
+                    if tab.sizes.get(&name).is_none() {
+                        continue;
+                    }
+                    changed = true;
+                    let shown = tab
+                        .list
+                        .entries
+                        .iter()
+                        .find(|e| e.is_dir() && *e.name == *name)
+                        .map(|e| e.name.clone());
+                    match shown {
+                        Some(name) => self.walk_name(p, t, name, fx),
+                        None => tab.sizes.forget(&name),
                     }
                 }
                 if changed {
@@ -1081,7 +1127,7 @@ impl Core {
     }
 
     /// Shift F6: the entry under the cursor is renamed in the list.
-    fn rename_begin(&mut self, p: usize, t: usize) {
+    pub(super) fn rename_begin(&mut self, p: usize, t: usize) {
         let tab = self.tab(p, t);
         let Some(e) = tab.list.entry_at(tab.cursor.row, tab.up()) else {
             return;

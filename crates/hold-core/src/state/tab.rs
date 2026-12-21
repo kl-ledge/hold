@@ -358,6 +358,12 @@ pub(crate) struct Sizes {
     by_name: HashMap<Arc<str>, DirSize>,
     /// The walks under way, by the number their job carries: the folder each one is for.
     walks: HashMap<u32, Arc<str>>,
+    /// Those of `walks` that check a size shown already (a kept one, lot 3): the row keeps it
+    /// meanwhile, without « … ».
+    checks: HashSet<u32>,
+    /// The folders whose kept size is to be checked, one at a time, once no walk asked for
+    /// is under way.
+    pub to_check: std::collections::VecDeque<Arc<str>>,
     /// The number of the next walk.
     next_walk: u32,
     /// The listing just done was sorted by size without the sizes known: it is to be sorted
@@ -371,8 +377,13 @@ impl Sizes {
         self.by_name.get(name).copied()
     }
 
-    /// Whether a walk is under way.
+    /// Whether a walk asked for (Space, Alt Shift Enter, Ctrl R) is under way.
     pub fn computing(&self) -> bool {
+        self.walks.len() > self.checks.len()
+    }
+
+    /// Whether any walk is under way, a check included.
+    pub fn busy(&self) -> bool {
         !self.walks.is_empty()
     }
 
@@ -390,6 +401,17 @@ impl Sizes {
 
     /// The folder named `name` is being walked: the number its walk's job carries.
     pub fn start(&mut self, name: Arc<str>) -> u32 {
+        // (an older walk of the same folder is dropped: this one's size is the one wanted)
+        let older: Vec<u32> = self
+            .walks
+            .iter()
+            .filter(|(_, n)| **n == name)
+            .map(|(w, _)| *w)
+            .collect();
+        for w in older {
+            self.walks.remove(&w);
+            self.checks.remove(&w);
+        }
         let walk = self.next_walk;
         self.next_walk = self.next_walk.wrapping_add(1);
         self.by_name.insert(name.clone(), DirSize::Computing);
@@ -397,16 +419,46 @@ impl Sizes {
         walk
     }
 
-    /// Walk `walk` is done: its folder's size is `size`. Returns whether it was under way.
-    pub fn finish(&mut self, walk: u32, size: DirSize) -> bool {
-        let Some(name) = self.walks.remove(&walk) else {
-            return false;
-        };
-        if self.by_name.get(&name) != Some(&DirSize::Computing) {
-            return false;
+    /// The folder named `name`, whose size is shown already, is walked again to check it:
+    /// the number its walk's job carries. The row keeps its size meanwhile.
+    pub fn start_check(&mut self, name: Arc<str>) -> u32 {
+        let walk = self.next_walk;
+        self.next_walk = self.next_walk.wrapping_add(1);
+        self.walks.insert(walk, name);
+        self.checks.insert(walk);
+        walk
+    }
+
+    /// Shows `size` for the folder named `name` (a kept size) and asks for it to be checked.
+    pub fn adopt(&mut self, name: Arc<str>, size: DirSize) {
+        self.by_name.insert(name.clone(), size);
+        if !self.to_check.contains(&name) {
+            self.to_check.push_back(name);
         }
-        self.by_name.insert(name, size);
-        true
+    }
+
+    /// Walk `walk` is done: its folder's size is `size`. Returns the folder's name if the
+    /// walk was under way and its folder still waits for it (a check: still shows a size).
+    pub fn finish(&mut self, walk: u32, size: DirSize) -> Option<Arc<str>> {
+        let name = self.walks.remove(&walk)?;
+        let check = self.checks.remove(&walk);
+        match self.by_name.get(&name) {
+            Some(DirSize::Computing) if !check => {}
+            Some(DirSize::Known { .. }) if check => {}
+            _ => return None,
+        }
+        self.by_name.insert(name.clone(), size);
+        Some(name)
+    }
+
+    /// The folder walk `walk` is for, while it is under way.
+    pub fn walk_of(&self, walk: u32) -> Option<Arc<str>> {
+        self.walks.get(&walk).cloned()
+    }
+
+    /// The names of the folders whose size is known or asked for.
+    pub fn names(&self) -> Vec<Arc<str>> {
+        self.by_name.keys().cloned().collect()
     }
 
     /// The sizes known, without the walks under way: for a new tab, or to come back with a
@@ -444,13 +496,16 @@ impl Sizes {
     /// `<DOSSIER>` again; a walk of it under way is dropped when it ends.
     pub fn forget(&mut self, name: &str) {
         self.by_name.remove(name);
+        self.to_check.retain(|n| **n != *name);
     }
 
     /// Drops every size; walks under way become late. Returns whether some were under way.
     pub fn clear(&mut self) -> bool {
-        let computing = self.computing();
+        let computing = self.busy();
         self.by_name.clear();
         self.walks.clear();
+        self.checks.clear();
+        self.to_check.clear();
         self.sort_pending = false;
         self.epoch += 1;
         computing

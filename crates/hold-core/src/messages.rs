@@ -127,6 +127,17 @@ pub fn create_failed(name: &str, reason: &str) -> Alert {
     Alert::new("Impossible de créer « ", name, &format!(" » : {reason}"))
 }
 
+/// The alert for a paste of a folder into itself or one of its subfolders (Ctrl V):
+/// `Impossible de copier « docs » dans lui-même.`, `déplacer` after a cut.
+pub fn paste_into_itself(name: &str, cut: bool) -> Alert {
+    let verb = if cut { "déplacer" } else { "copier" };
+    Alert::new(
+        &format!("Impossible de {verb} « "),
+        name,
+        " » dans lui-même.",
+    )
+}
+
 /// The alert for an undo that skipped items changed since: `Annulation incomplète : 2
 /// éléments ont changé depuis.`
 pub fn undo_incomplete(n: u32) -> Alert {
