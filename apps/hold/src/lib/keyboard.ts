@@ -14,8 +14,8 @@
  * The command line: a character typed in a pane (no key of the table) goes into it, and it takes
  * the keyboard (or to the quick jump, with `letters: "quickJump"`). In the line, its own keys
  * (the table's keys of context `line` or `both`, and Entrée) stay there, the field's editing keys
- * are the field's, and ↑ ↓ PgPréc PgSuiv, the function keys and Ctrl or Alt keys give the keyboard
- * back to the list, where they act.
+ * are the field's (Ctrl C, X, V, Z and Y only while it holds text), and ↑ ↓ PgPréc PgSuiv, the
+ * function keys and Ctrl or Alt keys give the keyboard back to the list, where they act.
  *
  * The quick jump (Ctrl Alt lettre, or a letter with `letters: "quickJump"`) and the quick filter
  * (Ctrl S), two modes of one badge: while it shows, the characters typed, Retour arrière, ↓ ↑,
@@ -101,12 +101,14 @@ function matches(keys: string, press: KeyPress): boolean {
  * Alt and the letter, the quick jump.
  * @param keymap - The key table of the snapshot.
  * @param press - The key pressed.
- * @param where - In the list (the default) or in the command line.
+ * @param where - In the list (the default), in the command line, or in the Copy and Move windows
+ * (only their own keys there: F2 « File d'attente »).
  * @returns The action, or `null` when the key is not bound there.
  */
-export function matchKey(keymap: readonly KeyBinding[], press: KeyPress, where: "list" | "line" = "list"): Action | null {
+export function matchKey(keymap: readonly KeyBinding[], press: KeyPress, where: "list" | "line" | "copyDialog" = "list"): Action | null {
   if (isAltGrCharacter(press)) return null;
-  return keymap.find((b) => (b.context === "both" || b.context === where) && matches(b.keys, press))?.action ?? null;
+  const seen = (context: KeyBinding["context"]) => context === where || (context === "both" && where !== "copyDialog");
+  return keymap.find((b) => seen(b.context) && matches(b.keys, press))?.action ?? null;
 }
 
 /**
@@ -169,18 +171,25 @@ function typesCharacter(press: KeyPress): boolean {
   return isAltGrCharacter(press) || (!press.ctrl && !press.alt);
 }
 
+/** Ctrl and these letters: the text's in a line that holds some, the list's in an empty one (copy, cut, paste, undo, redo). */
+const CLIPBOARD_LETTERS = new Set(["c", "x", "v", "z", "y"]);
+
 /**
  * Whether a key pressed in the command line gives the keyboard back to the list: ↑ ↓ PgPréc
  * PgSuiv, the function keys, and Ctrl or Alt keys but the field's editing keys and AltGr's
- * characters.
+ * characters. Ctrl C, X, V, Z and Y are the field's while it holds text, the list's when it is
+ * empty (files copied, pasted, an operation undone).
  * @param press - The key pressed.
+ * @param text - The line's text.
  * @returns `true` when the list takes it.
  */
-function leavesLine(press: KeyPress): boolean {
+function leavesLine(press: KeyPress, text: string): boolean {
   if (LIST_KEYS.has(press.key) || /^F[0-9]+$/.test(press.key)) return true;
   if (MODIFIER_KEYS.has(press.key)) return false;
   if (isAltGrCharacter(press)) return false;
-  if (press.ctrl && !press.alt && isFieldCtrlKey(press)) return false;
+  if (press.ctrl && !press.alt && isFieldCtrlKey(press)) {
+    return text === "" && !press.shift && CLIPBOARD_LETTERS.has(press.key.toLowerCase());
+  }
   return press.ctrl || press.alt;
 }
 
@@ -276,7 +285,7 @@ export function handleKey(event: KeyboardEvent, keymap: readonly KeyBinding[], r
     } else if (press.key === "Enter" && !press.ctrl && !press.alt && !press.shift) {
       event.preventDefault();
       line.submit();
-    } else if (leavesLine(press)) {
+    } else if (leavesLine(press, line.field.value)) {
       event.preventDefault();
       line.leave();
       const action = matchKey(keymap, press);
