@@ -1,6 +1,6 @@
 # Hold, lot 1 : une fenêtre qui liste
 
-Date : 2026-12-21 · État : décisions prises le 2026-12-21, maquette des états (tâche 0 du plan) à valider · Spec générale : [`2026-12-21-hold-design.md`](2026-12-21-hold-design.md) · Plan : [`../plans/2026-12-21-hold-lot-1.md`](../plans/2026-12-21-hold-lot-1.md)
+Date : 2026-12-21 · État : décisions prises et maquette validée le 2026-12-21 (`docs/mockups/lot-1/`) · Spec générale : [`2026-12-21-hold-design.md`](2026-12-21-hold-design.md) · Plan : [`../plans/2026-12-21-hold-lot-1.md`](../plans/2026-12-21-hold-lot-1.md)
 
 ## Intention
 
@@ -36,7 +36,7 @@ C'est aussi le lot qui pose ce que les sept suivants réutilisent : l'état en R
 
 ### La fenêtre
 
-La disposition de `Main.dc.html`, réduite à ce que fait le lot 1, de haut en bas :
+La disposition de `Main.dc.html`, réduite à ce que fait le lot 1 et dessinée dans [`docs/mockups/lot-1/`](../mockups/lot-1/), de haut en bas :
 
 1. **Barre de titre** (40 px, dessinée par Hold) : icône dossier corail, « Fichiers », chemin de l'onglet actif en texte secondaire ; à droite Réduire, Agrandir, Fermer. Un glisser déplace la fenêtre, un double clic l'agrandit.
 2. **Barre d'outils** : Précédent, Suivant, Parent (grisés quand ils ne mènent nulle part), le fil d'Ariane, le groupe « Détails | Icônes ».
@@ -85,7 +85,7 @@ Le volet porte le liseré corail du volet actif (il est seul, il est toujours ac
 
 ### Quand ça ne marche pas
 
-Un dossier qu'on ne peut pas lire ne remplace pas la liste : l'onglet reste sur le dossier d'où l'on venait, et une ligne d'alerte s'affiche au-dessus de la liste, jusqu'à la prochaine action. Textes :
+Le prototype montrait ces erreurs en messages brefs en bas de la fenêtre ; le lot 1 les met dans une ligne d'alerte, qui reste lisible. Un dossier qu'on ne peut pas lire ne remplace pas la liste : l'onglet reste sur le dossier d'où l'on venait, et une ligne d'alerte s'affiche au-dessus de la liste, jusqu'à la prochaine action. Textes :
 
 | Cas | Texte |
 |---|---|
