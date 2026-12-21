@@ -1,5 +1,6 @@
 //! The hub with a fake disk and a fake app around it.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -9,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use hold_core::entry::{Entry, EntryKind};
 use hold_core::keymap::Action;
-use hold_core::listing::{FolderSize, ListError};
+use hold_core::listing::{Changed, FolderSize, ListError};
 use hold_core::messages::OpenFailure;
 use hold_core::settings::{self, LoadOutcome, Settings};
 use hold_core::snapshot::{ListingState, Snapshot};
@@ -19,6 +20,7 @@ use super::{Hub, HubConfig, Outside};
 use crate::icons::{Done, Icons, Job, Painter, Target};
 use crate::lister::DirSource;
 use crate::sizes::SizeSource;
+use crate::watcher::{WatchEvent, WatchSource};
 
 /// Folders: `D:\x` has three files and a folder `sous`; `D:\x\sous` one file;
 /// `D:\programmes` a program; `D:\interdit`
@@ -32,6 +34,54 @@ struct Disk {
     /// How many times `D:\grand` was read.
     grand: AtomicUsize,
     gate: Mutex<Option<Receiver<()>>>,
+    /// The folders watched, each with where its notifications go.
+    watched: Arc<Mutex<HashMap<PathBuf, OnEvent>>>,
+}
+
+type OnEvent = Box<dyn Fn(WatchEvent) + Send>;
+
+/// Drops its folder's watch when the service lets it go.
+struct Unwatch(Arc<Mutex<HashMap<PathBuf, OnEvent>>>, PathBuf);
+
+impl Drop for Unwatch {
+    fn drop(&mut self) {
+        self.0.lock().unwrap().remove(&self.1);
+    }
+}
+
+/// Every folder can be watched; a name read again is a file of 10 bytes, or gone when it
+/// ends with `parti`.
+impl WatchSource for Disk {
+    fn watch(&self, dir: &Path, on_event: OnEvent) -> Option<Box<dyn Send>> {
+        self.watched
+            .lock()
+            .unwrap()
+            .insert(dir.to_path_buf(), on_event);
+        Some(Box::new(Unwatch(self.watched.clone(), dir.to_path_buf())))
+    }
+
+    fn stat(&self, _dir: &Path, names: &[Arc<str>]) -> Result<Vec<Changed>, ListError> {
+        Ok(names
+            .iter()
+            .map(|n| Changed {
+                name: n.clone(),
+                entry: (!n.ends_with("parti")).then(|| Entry::new(n, EntryKind::File, 10, 0, 0)),
+            })
+            .collect())
+    }
+}
+
+impl Disk {
+    /// Sends `event` as `dir`'s watch would; false when `dir` is not watched.
+    fn notify(&self, dir: &str, event: WatchEvent) -> bool {
+        match self.watched.lock().unwrap().get(Path::new(dir)) {
+            Some(on_event) => {
+                on_event(event);
+                true
+            }
+            None => false,
+        }
+    }
 }
 
 impl DirSource for Disk {
@@ -213,6 +263,7 @@ fn rig_with(settings_path: Option<PathBuf>, frame: Duration) -> Rig {
             frame,
             icons: Some(icons.clone()),
             sizes: disk.clone(),
+            watch: Some(disk.clone()),
         },
     );
     hub.intent(Core::start);
@@ -666,4 +717,41 @@ fn a_command_line_runs_off_the_intents_thread_in_the_open_folder() {
                     .into(),
             )
     });
+}
+
+#[test]
+fn a_file_made_on_disk_shows_in_the_list_and_a_folder_left_is_no_longer_watched() {
+    let rig = rig(None);
+    rig.until(|s| s.panes[0].tab.listing == ListingState::Ready);
+    // (the watch is set with the listing)
+    let start = Instant::now();
+    while !rig
+        .disk
+        .notify(r"D:\x", WatchEvent::Names(vec!["neuf.txt".into()]))
+    {
+        assert!(start.elapsed() < Duration::from_secs(5), "D:\\x watched");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let s = rig.until(|s| s.panes[0].tab.row_count == 6);
+    let tab = s.panes[0].tab.clone();
+    let rows = rig.hub.rows(tab.id, tab.generation, 0, 10).unwrap().rows;
+    assert!(
+        rows.iter().any(|r| r.0 == "neuf" && r.1 == "txt"),
+        "{rows:?}"
+    );
+    // into `sous`: D:\x is no longer watched, D:\x\sous is
+    let id = tab.id;
+    rig.hub.intent(move |core| core.navigate(id, r"D:\x\sous"));
+    rig.until(|s| {
+        s.panes[0].tab.path == r"D:\x\sous" && s.panes[0].tab.listing == ListingState::Ready
+    });
+    rig.hub.flush();
+    let watched: Vec<PathBuf> = rig.disk.watched.lock().unwrap().keys().cloned().collect();
+    let start = Instant::now();
+    let mut watched = watched;
+    while watched != [PathBuf::from(r"D:\x\sous")] && start.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(10));
+        watched = rig.disk.watched.lock().unwrap().keys().cloned().collect();
+    }
+    assert_eq!(watched, [PathBuf::from(r"D:\x\sous")]);
 }
