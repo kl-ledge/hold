@@ -15,6 +15,7 @@ La maquette de Hold a été faite sur une toile de design Claude, « Berth Fichi
 | [`canvas/Raccourcis.dc.html`](canvas/Raccourcis.dc.html) | Paramètres › Raccourcis clavier : 106 actions, schémas, import depuis Total Commander | oui : catégories, saisie d'une combinaison, import |
 | [`canvas/Prototype.dc.html`](canvas/Prototype.dc.html) | Le prototype : une fausse arborescence de quatre lecteurs, le clavier de Total Commander, les copies qui avancent | oui, entièrement |
 | [`canvas/canvas.json`](canvas/canvas.json) | La disposition de la toile | |
+| [`lot-1/`](lot-1/) | La fenêtre du lot 1 et ses états : clair, Mica, lecture en cours, dossier vide, accès refusé, Ctrl L, onglet verrouillé, vue Icônes. Toile à part, validée le 2026-12-21 | oui : curseur, onglets, Détails et Icônes, Ctrl L |
 
 Ces fichiers sont au format des toiles Claude (`.dc.html` : du HTML avec des gabarits `{{…}}` et une classe de logique). Ils ne s'ouvrent pas tels quels dans un navigateur : ils servent de référence pour les couleurs, les tailles, les textes et les comportements. Le prototype se teste sur la toile.
 
