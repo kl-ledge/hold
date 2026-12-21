@@ -61,7 +61,13 @@ export function RowIcon({
     <span className={`hold-pic${loaded ? " is-loaded" : ""}${dim ? " is-dim" : ""}`} style={{ width: `${box.width}px`, height: `${box.height}px` }}>
       {!loaded && <StandIn kind={kind} size={size} dim={dim} />}
       {src !== undefined && !failed && (
-        <img src={src} alt="" draggable={false} onLoad={() => setState({ src, generation, done: "loaded" })} onError={() => setState({ src, generation, done: "failed" })} />
+        <img
+          src={src}
+          alt=""
+          draggable={false}
+          onLoad={() => setState({ src, generation, done: "loaded" })}
+          onError={() => setState({ src, generation, done: "failed" })}
+        />
       )}
     </span>
   );

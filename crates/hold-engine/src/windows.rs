@@ -110,7 +110,8 @@ impl Painter for ShellPainter {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(key, done);
-        self.pool.request(Request::new(key, path, job.px, kind));
+        self.pool
+            .request(Request::new(key, path, (job.width, job.height), kind));
     }
 
     fn clear(&self) {
@@ -185,7 +186,8 @@ mod tests {
                     ext: "txt".into(),
                     folder: false,
                 },
-                px: 16,
+                width: 16,
+                height: 16,
                 thumbnail: false,
             },
             Box::new(move |png| {
