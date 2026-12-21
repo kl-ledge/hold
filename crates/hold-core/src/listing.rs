@@ -27,5 +27,8 @@ pub enum ListError {
 
 /// A tab, as the listing service and the state name it. Stays the same while the tab lives,
 /// whatever its place in the tab bar.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(transparent)]
 pub struct TabId(pub u64);

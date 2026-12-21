@@ -6,10 +6,13 @@
 
 use std::cmp::Ordering;
 
+use serde::{Deserialize, Serialize};
+
 use crate::entry::Entry;
 
 /// The column the list is sorted by.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum SortKey {
     /// Name (Ctrl F3).
     #[default]
@@ -25,7 +28,8 @@ pub enum SortKey {
 }
 
 /// Ascending or descending.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum SortDir {
     /// A to Z, smallest and oldest first.
     #[default]
@@ -45,7 +49,7 @@ impl SortDir {
 }
 
 /// How a list is sorted. Folders stay first in both directions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub struct SortSpec {
     /// The column.
     pub key: SortKey,
