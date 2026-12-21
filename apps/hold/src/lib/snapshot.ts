@@ -179,6 +179,19 @@ export interface DriveView {
   current: boolean;
 }
 
+/**
+ * Where Hold's own update stands (ADR 0006): `ready` shows « Mise à jour prête » in the title bar,
+ * `installing` « Installation de … ». `upToDate` is « nothing newer », `idle` « not checked yet ».
+ */
+export type UpdateView =
+  | { state: "idle" }
+  | { state: "checking" }
+  | { state: "upToDate" }
+  | { state: "downloading"; version: string }
+  | { state: "ready"; version: string }
+  | { state: "installing"; version: string }
+  | { state: "failed" };
+
 /** Everything the views render. */
 export interface Snapshot {
   /** The panes, left to right. */
@@ -191,6 +204,8 @@ export interface Snapshot {
   showHidden: boolean;
   /** Which key does what. */
   keymap: KeyBinding[];
+  /** Where Hold's own update stands. */
+  update: UpdateView;
 }
 
 /** What a row is. */
