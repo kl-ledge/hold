@@ -19,8 +19,8 @@ test("the window's root renders its title bar", () => {
 });
 
 test("the window shows the snapshot: drives, tabs, path, rows, alert and summary", async () => {
-  const { container, getByText, getByRole } = render(<App />);
-  await waitFor(() => expect(getByText("Système (C:)")).toBeTruthy());
+  const { container, getByText, getByTitle, getByRole } = render(<App />);
+  await waitFor(() => expect(getByTitle("Système (C:)")).toBeTruthy());
   expect(container.querySelector(".hold-titlebar-path")?.textContent).toBe("D:\\Projets\\berth");
   expect([...container.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(["moi", "berth"]);
   expect(getByRole("alert").textContent).toBe("Accès refusé : D:\\System Volume Information");
@@ -30,8 +30,8 @@ test("the window shows the snapshot: drives, tabs, path, rows, alert and summary
 });
 
 test("a key of the table goes to Rust as an action", async () => {
-  const { getByText } = render(<App />);
-  await waitFor(() => expect(getByText("Système (C:)")).toBeTruthy());
+  const { getByTitle } = render(<App />);
+  await waitFor(() => expect(getByTitle("Système (C:)")).toBeTruthy());
   window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", cancelable: true }));
   expect(invoke).toHaveBeenCalledWith("act", { action: "down", pageRows: expect.any(Number), columns: 1 });
 });

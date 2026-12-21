@@ -201,6 +201,23 @@ input:focus-visible {
   width: 100%;
 }
 
+/* A drive's name: the label cut with an ellipsis before the letter, which always shows. */
+.hold-drive-name {
+  display: flex;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.hold-drive-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hold-drive-letter {
+  flex: none;
+}
+
 .hold-drive-free {
   flex: none;
   font-size: var(--text-sm);
