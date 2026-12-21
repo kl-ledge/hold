@@ -2,7 +2,8 @@
  * The keyboard: a key pressed anywhere in the window becomes an action of the key table the
  * snapshot carries (`keymap`), and the WebView never gets to do its own thing with it (F5,
  * Ctrl F, Ctrl P, Ctrl R, Ctrl + and −, the arrows scrolling the list, the native context
- * menu, Ctrl wheel zoom, the middle button's scroll).
+ * menu, the middle button's scroll). Ctrl wheel zoom is WebView2's `IsZoomControlEnabled`, off
+ * in Rust (`window.rs`): no wheel listener here, which would take scrolling off the compositor.
  *
  * The matching mirrors `match_key` in `crates/hold-core/src/keymap.rs`, whose module
  * documentation gives the rules: digits by their physical key (`code`), other keys by what
@@ -135,8 +136,8 @@ export function handleKey(event: KeyboardEvent, keymap: readonly KeyBinding[], r
 }
 
 /**
- * Listens to the window's keys, and swallows the native context menu, Ctrl wheel zoom and the
- * middle button's scroll.
+ * Listens to the window's keys, and swallows the native context menu and the middle button's
+ * scroll.
  * @param target - The window.
  * @param current - The key table and the action runner of the moment.
  * @returns A function that stops listening.
@@ -147,20 +148,15 @@ export function installKeyboard(target: Window, current: () => { keymap: readonl
     handleKey(event, keymap, run);
   };
   const onMenu = (event: MouseEvent) => event.preventDefault();
-  const onWheel = (event: WheelEvent) => {
-    if (event.ctrlKey) event.preventDefault();
-  };
   const onDown = (event: MouseEvent) => {
     if (event.button === 1) event.preventDefault();
   };
   target.addEventListener("keydown", onKey);
   target.addEventListener("contextmenu", onMenu);
-  target.addEventListener("wheel", onWheel, { passive: false });
   target.addEventListener("mousedown", onDown);
   return () => {
     target.removeEventListener("keydown", onKey);
     target.removeEventListener("contextmenu", onMenu);
-    target.removeEventListener("wheel", onWheel);
     target.removeEventListener("mousedown", onDown);
   };
 }
