@@ -20,7 +20,18 @@ impl DirSource for WinDirs {
         cancelled: &dyn Fn() -> bool,
         on_batch: &mut dyn FnMut(Vec<Entry>),
     ) -> Result<usize, ListError> {
-        hold_win::listing::list_dir(dir, batch, cancelled, on_batch)
+        // each new type's registry entries are read here, on the listing's worker, so that
+        // the rows' icon keys never read the registry under the state's lock
+        let mut types = std::collections::HashSet::<std::sync::Arc<str>>::new();
+        hold_win::listing::list_dir(dir, batch, cancelled, &mut |entries| {
+            for e in &entries {
+                if !e.ext.is_empty() && !types.contains(&e.ext) {
+                    hold_win::thumbs::learn_type(&e.ext);
+                    types.insert(e.ext.clone());
+                }
+            }
+            on_batch(entries);
+        })
     }
 }
 
