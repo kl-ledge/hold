@@ -7,5 +7,5 @@ use super::hub;
 /// A click on a drive: its root in the active tab.
 #[tauri::command]
 pub async fn drive_open(app: AppHandle, root: String) {
-    hub(&app).intent(|core| core.drive_open(&root));
+    hub(&app).intent(move |core| core.drive_open(&root));
 }

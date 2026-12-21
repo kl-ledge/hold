@@ -8,11 +8,11 @@ use super::hub;
 /// Goes to `path` in tab `tab`; a text that is not a path gives the alert.
 #[tauri::command]
 pub async fn navigate(app: AppHandle, tab: TabId, path: String) {
-    hub(&app).intent(|core| core.navigate(tab, &path));
+    hub(&app).intent(move |core| core.navigate(tab, &path));
 }
 
 /// Escape in the path line: it shows the path again.
 #[tauri::command]
 pub async fn cancel_edit(app: AppHandle, tab: TabId) {
-    hub(&app).intent(|core| core.cancel_edit(tab));
+    hub(&app).intent(move |core| core.cancel_edit(tab));
 }

@@ -2,6 +2,11 @@
 //! and work back into snapshots. The app (Tauri) hands it intents and gets snapshots out
 //! through [`Outside`]; nothing here knows Tauri, so it runs in the Linux tests.
 //!
+//! Order rule: every intent goes through one queue, run by the `hold-intents` thread, so
+//! intents are applied in the order they were sent, and never on the caller's thread (a
+//! Tauri command's worker, the window's thread). Pages of rows and the snapshot are read
+//! directly, under the lock.
+//!
 //! Lock rule: the state's lock is held only while the state changes or is read. Listings
 //! are started and cancelled, sorts run, files open, settings are written and snapshots
 //! published after it is released ([`Lister::start`] may wait for a hand-over to the sink,
@@ -9,6 +14,8 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
@@ -19,7 +26,7 @@ use hold_core::messages::OpenFailure;
 use hold_core::rows::RowsPage;
 use hold_core::settings::{self, Settings};
 use hold_core::snapshot::Snapshot;
-use hold_core::state::{Core, Effects, ListJob, Refusal};
+use hold_core::state::{Core, Effects, ListJob, Refusal, SortJob};
 
 use crate::drives::DrivesSink;
 use crate::lister::{DirSource, Lister, ListingSink};
@@ -66,6 +73,9 @@ pub struct Hub {
     inner: Arc<Inner>,
 }
 
+/// Something for the `hold-intents` thread to do.
+type Task = Box<dyn FnOnce(&Inner) + Send>;
+
 struct Inner {
     core: Mutex<Core>,
     lister: Lister,
@@ -73,7 +83,20 @@ struct Inner {
     pacer: Arc<Pacer>,
     saver: Option<Saver>,
     trace: Option<Trace>,
+    /// The intents' queue; taken away when the hub goes, which ends its thread.
+    queue: Mutex<Option<Sender<Task>>>,
+    /// Each tab's sort: the one to run next, and whether its thread runs.
+    sorts: Mutex<HashMap<TabId, SortSlot>>,
+    /// How many sorts ran, for the tests.
+    sorts_run: AtomicUsize,
     me: Weak<Inner>,
+}
+
+/// A tab's sorting: one thread at most, running the latest sort asked.
+#[derive(Default)]
+struct SortSlot {
+    next: Option<SortJob>,
+    running: bool,
 }
 
 impl Hub {
@@ -93,6 +116,7 @@ impl Hub {
         let saver = config
             .settings_path
             .map(|path| Saver::start(path, out.clone()));
+        let (send, tasks) = mpsc::channel::<Task>();
         let inner = Arc::new_cyclic(|me| Inner {
             core: Mutex::new(core),
             lister: Lister::new(dirs),
@@ -100,19 +124,50 @@ impl Hub {
             pacer: pacer.clone(),
             saver,
             trace: config.trace.then(|| Trace::new(config.started)),
+            queue: Mutex::new(Some(send)),
+            sorts: Mutex::default(),
+            sorts_run: AtomicUsize::new(0),
             me: me.clone(),
         });
         let weak = Arc::downgrade(&inner);
         let _ = std::thread::Builder::new()
             .name("hold-publish".into())
             .spawn(move || publish_loop(&pacer, &weak));
+        let weak = Arc::downgrade(&inner);
+        let _ = std::thread::Builder::new()
+            .name("hold-intents".into())
+            .spawn(move || {
+                for task in tasks {
+                    let Some(inner) = weak.upgrade() else {
+                        return;
+                    };
+                    task(&inner);
+                }
+            });
         Self { inner }
     }
 
-    /// Runs an intent on the state, then does what it asks once the lock is released, and
-    /// publishes.
-    pub fn intent(&self, f: impl FnOnce(&mut Core) -> Effects) {
+    /// Queues an intent: the `hold-intents` thread runs it on the state after those sent
+    /// before it, then does what it asks once the lock is released, and publishes. Returns
+    /// at once.
+    pub fn intent(&self, f: impl FnOnce(&mut Core) -> Effects + Send + 'static) {
         self.inner.intent(f);
+    }
+
+    /// Queues an intent and waits until it is applied, with those sent before it. Never call
+    /// it from an intent.
+    pub fn intent_wait(&self, f: impl FnOnce(&mut Core) -> Effects + Send + 'static) {
+        let (done, applied) = mpsc::channel();
+        self.inner.enqueue(move |inner| {
+            inner.apply_intent(f);
+            let _ = done.send(());
+        });
+        let _ = applied.recv();
+    }
+
+    /// How many sorts ran since the hub started.
+    pub fn sorts_run(&self) -> usize {
+        self.inner.sorts_run.load(Ordering::SeqCst)
     }
 
     /// The snapshot now, for a view's first paint.
@@ -146,11 +201,11 @@ impl Hub {
     }
 
     /// Writes the settings now if they changed since the last write, and waits for it:
-    /// before Hold exits.
+    /// before Hold exits. The intents sent before are applied first. Blocks on the disk:
+    /// never on the window's thread.
     pub fn flush(&self) {
-        let settings = lock(&self.inner.core).settings();
+        self.intent_wait(|_| Effects::default());
         if let Some(saver) = &self.inner.saver {
-            saver.offer(settings);
             saver.flush();
         }
     }
@@ -159,28 +214,38 @@ impl Hub {
 impl Drop for Hub {
     fn drop(&mut self) {
         self.inner.pacer.stop();
+        lock(&self.inner.queue).take();
     }
 }
 
 impl Inner {
-    fn intent(&self, f: impl FnOnce(&mut Core) -> Effects) {
-        let asked = Instant::now();
-        let (fx, settings) = {
-            let mut core = lock(&self.core);
-            let fx = f(&mut core);
-            (fx, core.settings())
-        };
-        self.after(fx, settings, asked);
+    fn enqueue(&self, task: impl FnOnce(&Inner) + Send + 'static) {
+        if let Some(queue) = lock(&self.queue).as_ref() {
+            let _ = queue.send(Box::new(task));
+        }
     }
 
-    /// What follows a change of the state, off its lock: the settings offered to the
-    /// writer, the effects done, a snapshot asked for.
-    fn after(&self, fx: Effects, settings: Settings, asked: Instant) {
-        if let Some(saver) = &self.saver {
-            saver.offer(settings);
-        }
+    fn intent(&self, f: impl FnOnce(&mut Core) -> Effects + Send + 'static) {
+        self.enqueue(move |inner| inner.apply_intent(f));
+    }
+
+    /// An intent, on the `hold-intents` thread.
+    fn apply_intent(&self, f: impl FnOnce(&mut Core) -> Effects) {
+        let asked = Instant::now();
+        let fx = self.change(f);
         self.apply(fx);
         self.pacer.request(asked);
+    }
+
+    /// Changes the state under its lock, and offers its settings to the writer there: the
+    /// offer does no I/O, and offers so made follow the changes' order.
+    fn change(&self, f: impl FnOnce(&mut Core) -> Effects) -> Effects {
+        let mut core = lock(&self.core);
+        let fx = f(&mut core);
+        if let Some(saver) = &self.saver {
+            saver.offer(core.settings());
+        }
+        fx
     }
 
     fn apply(&self, fx: Effects) {
@@ -200,15 +265,7 @@ impl Inner {
             }
         }
         for job in fx.sort {
-            let me = self.me.clone();
-            let _ = std::thread::Builder::new()
-                .name("hold-sort".into())
-                .spawn(move || {
-                    let order = job.order();
-                    if let Some(inner) = me.upgrade() {
-                        inner.progress(job.tab, job.generation, job.entries, order, true);
-                    }
-                });
+            self.sort(job);
         }
         for job in fx.open {
             let me = self.me.clone();
@@ -219,7 +276,7 @@ impl Inner {
                     if let Err(failure) = out.open(&job.path)
                         && let Some(inner) = me.upgrade()
                     {
-                        inner.intent(|core| {
+                        inner.intent(move |core| {
                             core.on_open_failed(job.tab, &job.name, &failure);
                             Effects::default()
                         });
@@ -231,6 +288,47 @@ impl Inner {
                 saver.flush();
             }
             self.out.quit();
+        }
+    }
+
+    /// Sorts `job` on its tab's sort thread, started if none runs; a sort asked meanwhile
+    /// for the same tab replaces it if it has not started.
+    fn sort(&self, job: SortJob) {
+        let tab = job.tab;
+        {
+            let mut sorts = lock(&self.sorts);
+            let slot = sorts.entry(tab).or_default();
+            slot.next = Some(job);
+            if slot.running {
+                return;
+            }
+            slot.running = true;
+        }
+        let me = self.me.clone();
+        let spawned = std::thread::Builder::new()
+            .name("hold-sort".into())
+            .spawn(move || {
+                loop {
+                    let Some(inner) = me.upgrade() else {
+                        return;
+                    };
+                    let job = {
+                        let mut sorts = lock(&inner.sorts);
+                        match sorts.get_mut(&tab).and_then(|s| s.next.take()) {
+                            Some(job) => job,
+                            None => {
+                                sorts.remove(&tab);
+                                return;
+                            }
+                        }
+                    };
+                    let order = job.order();
+                    inner.sorts_run.fetch_add(1, Ordering::SeqCst);
+                    inner.progress(job.tab, job.generation, job.entries, order, true);
+                }
+            });
+        if spawned.is_err() {
+            lock(&self.sorts).remove(&tab);
         }
     }
 
@@ -261,13 +359,9 @@ impl Inner {
         }
     }
 
+    /// A listing failed: through the queue, as an intent.
     fn failed(&self, tab: TabId, generation: u64, error: ListError) {
-        let (fx, settings) = {
-            let mut core = lock(&self.core);
-            let fx = core.on_failed(tab, generation, error);
-            (fx, core.settings())
-        };
-        self.after(fx, settings, Instant::now());
+        self.intent(move |core| core.on_failed(tab, generation, error));
     }
 }
 
