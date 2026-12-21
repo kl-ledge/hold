@@ -1,0 +1,706 @@
+//! The intents: what keys, clicks and the workers' results do to the state.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use super::tab::{Cursor, Fallback, ListState, Listing, Missing, Target};
+use super::{Core, Effects, ListJob, OpenJob, SortJob, Tab, View};
+use crate::entry::Entry;
+use crate::history::came_from;
+use crate::keymap::Action;
+use crate::listing::{ListError, TabId};
+use crate::messages::{self, OpenFailure};
+use crate::path;
+use crate::sort::{SortKey, SortSpec};
+
+/// How a tab moves in its history.
+#[derive(Debug, Clone)]
+enum Step {
+    To(PathBuf),
+    Back,
+    Forward,
+}
+
+impl Core {
+    /// Lists the active tab of each pane, the first time the state runs; tabs of the
+    /// session are listed when they are first shown. A folder of the session that no
+    /// longer exists opens its first parent that exists.
+    pub fn start(&mut self) -> Effects {
+        let mut fx = Effects::default();
+        for p in 0..self.panes.len() {
+            let t = self.panes[p].active;
+            self.show(p, t, &mut fx);
+        }
+        fx
+    }
+
+    /// `hold.exe "<dossier>"`: the folder in a new tab, right of the session's tabs, active.
+    /// Call it before [`start`](Self::start), so that the tab it replaces is not listed.
+    pub fn open_arg(&mut self, text: &str) -> Effects {
+        let mut fx = Effects::default();
+        let p = self.active_pane;
+        let Some(dir) = path::clean(text) else {
+            let (p, t) = self.active();
+            self.tab_mut(p, t).alert = Some(messages::invalid_path(text));
+            return fx;
+        };
+        let at = self.panes[p].tabs.len();
+        let (sort, view) = {
+            let (p, t) = self.active();
+            (self.tab(p, t).sort, self.tab(p, t).view)
+        };
+        self.open_tab(p, at, dir, sort, view, Target::Top, None, &mut fx);
+        fx
+    }
+
+    /// Clears the alert of the active tab: the first action after an alert takes it away.
+    fn begin(&mut self) {
+        let (p, t) = self.active();
+        self.tab_mut(p, t).alert = None;
+    }
+
+    /// A key, a button or a menu, on the active pane. `page_rows` is how many rows the
+    /// list shows, for PgUp and PgDn.
+    pub fn act(&mut self, action: Action, page_rows: u32) -> Effects {
+        self.begin();
+        let mut fx = Effects::default();
+        let (p, t) = self.active();
+        let page = page_rows.max(1);
+        match action {
+            Action::Open => {
+                let row = self.tab(p, t).cursor.row;
+                self.open_at(p, t, row, &mut fx);
+            }
+            Action::Parent => {
+                if let Some(up) = path::parent(self.tab(p, t).path()) {
+                    self.go(p, t, Step::To(up), &mut fx);
+                }
+            }
+            Action::Back => {
+                if self.tab(p, t).history.can_back() {
+                    self.go(p, t, Step::Back, &mut fx);
+                }
+            }
+            Action::Forward => {
+                if self.tab(p, t).history.can_forward() {
+                    self.go(p, t, Step::Forward, &mut fx);
+                }
+            }
+            Action::DriveRoot => {
+                if let Some(root) = path::root(self.tab(p, t).path())
+                    && !path::same(&root, self.tab(p, t).path())
+                {
+                    self.go(p, t, Step::To(root), &mut fx);
+                }
+            }
+            Action::EditPath => self.tab_mut(p, t).editing = true,
+            Action::Refresh => self.refresh(p, t, &mut fx),
+            Action::First => self.move_cursor(p, t, |_, _| 0),
+            Action::Last => self.move_cursor(p, t, |_, rows| rows.saturating_sub(1)),
+            Action::Up => self.move_cursor(p, t, |row, _| row.saturating_sub(1)),
+            Action::Down => self.move_cursor(p, t, |row, _| row.saturating_add(1)),
+            Action::PageUp => self.move_cursor(p, t, |row, _| row.saturating_sub(page)),
+            Action::PageDown => self.move_cursor(p, t, |row, _| row.saturating_add(page)),
+            Action::TabNew => self.tab_new(p, t, &mut fx),
+            Action::TabOpenUnderCursor => self.tab_under_cursor(p, t, &mut fx),
+            Action::TabClose => self.close(p, t, &mut fx),
+            Action::TabCloseOthers => self.close_others(p, &mut fx),
+            Action::TabReopen => self.reopen(p, &mut fx),
+            Action::TabNext => {
+                let n = self.panes[p].tabs.len();
+                self.show(p, (t + 1) % n, &mut fx);
+            }
+            Action::TabPrev => {
+                let n = self.panes[p].tabs.len();
+                self.show(p, (t + n - 1) % n, &mut fx);
+            }
+            Action::TabGo(n) => {
+                let len = self.panes[p].tabs.len();
+                let to = if n >= 9 {
+                    len - 1
+                } else {
+                    usize::from(n.max(1)) - 1
+                };
+                if to < len {
+                    self.show(p, to, &mut fx);
+                }
+            }
+            Action::TabLock => {
+                let tab = self.tab_mut(p, t);
+                tab.locked = !tab.locked;
+            }
+            Action::ViewDetails => self.tab_mut(p, t).view = View::Details,
+            Action::ViewIcons => self.tab_mut(p, t).view = View::Icons,
+            Action::SortName => self.sort_key(p, t, SortKey::Name, &mut fx),
+            Action::SortExt => self.sort_key(p, t, SortKey::Ext, &mut fx),
+            Action::SortDate => self.sort_key(p, t, SortKey::Modified, &mut fx),
+            Action::SortSize => self.sort_key(p, t, SortKey::Size, &mut fx),
+            Action::SortNone => self.sort_key(p, t, SortKey::Unsorted, &mut fx),
+            Action::SortReverse => {
+                let sort = self.tab(p, t).sort.reversed();
+                self.set_sort(p, t, sort, &mut fx);
+            }
+            Action::ToggleHidden => self.toggle_hidden(&mut fx),
+            Action::Quit => fx.quit = true,
+        }
+        fx
+    }
+
+    /// A click on a row: the cursor goes there, and the tab and its pane become active.
+    pub fn cursor_to(&mut self, tab: TabId, row: u32) -> Effects {
+        let mut fx = Effects::default();
+        let Some((p, t)) = self.locate(tab) else {
+            return fx;
+        };
+        self.focus(p, t, &mut fx);
+        self.begin();
+        self.move_cursor(p, t, |_, _| row);
+        fx
+    }
+
+    /// A double click on a row: the cursor goes there and the row opens.
+    pub fn open_row(&mut self, tab: TabId, row: u32) -> Effects {
+        let mut fx = Effects::default();
+        let Some((p, t)) = self.locate(tab) else {
+            return fx;
+        };
+        self.focus(p, t, &mut fx);
+        self.begin();
+        self.move_cursor(p, t, |_, _| row);
+        let row = self.tab(p, t).cursor.row;
+        self.open_at(p, t, row, &mut fx);
+        fx
+    }
+
+    /// A folder typed in the path line, or a segment of it clicked: the tab goes there.
+    /// Text that is not an absolute path gives the alert « Ce chemin n'est pas valide ».
+    pub fn navigate(&mut self, tab: TabId, text: &str) -> Effects {
+        let mut fx = Effects::default();
+        let Some((p, t)) = self.locate(tab) else {
+            return fx;
+        };
+        self.focus(p, t, &mut fx);
+        self.begin();
+        self.tab_mut(p, t).editing = false;
+        match path::clean(text.trim()) {
+            Some(dir) => {
+                if !path::same(&dir, self.tab(p, t).path()) {
+                    self.go(p, t, Step::To(dir), &mut fx);
+                }
+            }
+            None => self.tab_mut(p, t).alert = Some(messages::invalid_path(text)),
+        }
+        fx
+    }
+
+    /// Escape in the path line: it shows the path again, nothing else changes.
+    pub fn cancel_edit(&mut self, tab: TabId) -> Effects {
+        if let Some((p, t)) = self.locate(tab) {
+            self.tab_mut(p, t).editing = false;
+        }
+        Effects::default()
+    }
+
+    /// A click on a column header: that column, or the other direction if it is the one.
+    pub fn sort_by(&mut self, tab: TabId, key: SortKey) -> Effects {
+        let mut fx = Effects::default();
+        let Some((p, t)) = self.locate(tab) else {
+            return fx;
+        };
+        self.focus(p, t, &mut fx);
+        self.begin();
+        let sort = self.tab(p, t).sort.clicked(key);
+        self.set_sort(p, t, sort, &mut fx);
+        fx
+    }
+
+    /// A drive of the sidebar: its root in the active tab.
+    pub fn drive_open(&mut self, root: &str) -> Effects {
+        let (p, t) = self.active();
+        self.navigate(self.tab(p, t).id, root)
+    }
+
+    /// A click on a tab.
+    pub fn tab_select(&mut self, tab: TabId) -> Effects {
+        let mut fx = Effects::default();
+        if let Some((p, t)) = self.locate(tab) {
+            self.begin();
+            self.focus(p, t, &mut fx);
+        }
+        fx
+    }
+
+    /// A middle click on a tab, or « Fermer l'onglet » in its menu.
+    pub fn tab_close(&mut self, tab: TabId) -> Effects {
+        let mut fx = Effects::default();
+        if let Some((p, t)) = self.locate(tab) {
+            self.begin();
+            self.close(p, t, &mut fx);
+        }
+        fx
+    }
+
+    /// « Verrouiller l'onglet » / « Déverrouiller l'onglet » in a tab's menu.
+    pub fn tab_lock(&mut self, tab: TabId) -> Effects {
+        if let Some((p, t)) = self.locate(tab) {
+            self.begin();
+            let tab = self.tab_mut(p, t);
+            tab.locked = !tab.locked;
+        }
+        Effects::default()
+    }
+
+    /// A listing's results so far (or a sort's): taken if they are the tab's current
+    /// listing, dropped if late. Returns whether the state changed.
+    pub fn on_progress(
+        &mut self,
+        tab: TabId,
+        generation: u64,
+        entries: Arc<[Entry]>,
+        order: Arc<[u32]>,
+        done: bool,
+    ) -> bool {
+        let Some((p, t)) = self.locate(tab) else {
+            return false;
+        };
+        if self.tab(p, t).awaiting != generation {
+            return false;
+        }
+        let rows_generation = self.next_generation();
+        let tab = self.tab_mut(p, t);
+        tab.list = Listing::new(entries, order, done);
+        tab.generation = rows_generation;
+        if done {
+            tab.fallback = None;
+            tab.missing = Missing::Alert;
+        }
+        let up = tab.up();
+        tab.cursor.resolve(&tab.list, up);
+        true
+    }
+
+    /// A listing failed. The tab goes back to the folder it came from with the alert; after
+    /// a refresh, or for a folder of the session, a folder that no longer exists gives its
+    /// first parent that exists instead. A late failure is dropped.
+    pub fn on_failed(&mut self, tab: TabId, generation: u64, error: ListError) -> Effects {
+        let mut fx = Effects::default();
+        let Some((p, t)) = self.locate(tab) else {
+            return fx;
+        };
+        if self.tab(p, t).awaiting != generation || error == ListError::Cancelled {
+            return fx;
+        }
+        let dir = self.tab(p, t).path().to_path_buf();
+        if error == ListError::NotFound
+            && let Missing::Climb { alert } = self.tab(p, t).missing.clone()
+        {
+            let os = self.env.os_message.clone();
+            let tab = self.tab_mut(p, t);
+            if let Some(gone) = &alert {
+                tab.alert = messages::list_failed(ListError::NotFound, gone, &*os);
+            }
+            tab.fallback = None;
+            match path::parent(&dir) {
+                Some(up) => {
+                    tab.history.replace_current(up);
+                    tab.cursor = Cursor::on(Target::Top);
+                    self.list(p, t, &mut fx);
+                }
+                None => {
+                    tab.list = Listing::ready_empty();
+                    tab.cursor = Cursor::on(Target::Top);
+                    self.bump(p, t);
+                }
+            }
+            return fx;
+        }
+        let alert = messages::list_failed(error, &dir, &*self.env.os_message);
+        let fallback = self.tab_mut(p, t).fallback.take();
+        match fallback {
+            Some(Fallback::Restore(saved)) => {
+                let tab = self.tab_mut(p, t);
+                tab.history = saved.history;
+                tab.cursor = saved.cursor;
+                tab.missing = Missing::Alert;
+                tab.alert = alert;
+                if saved.list.state == ListState::Ready {
+                    tab.list = saved.list;
+                    self.bump(p, t);
+                } else {
+                    // it was itself still coming in: list it again, the cursor kept
+                    self.list(p, t, &mut fx);
+                }
+            }
+            Some(Fallback::Close { origin }) => {
+                self.remove(p, t, false, &mut fx);
+                if let Some((op, ot)) = self.locate(origin) {
+                    self.focus(op, ot, &mut fx);
+                    self.tab_mut(op, ot).alert = alert;
+                }
+            }
+            None => {
+                let tab = self.tab_mut(p, t);
+                tab.list = Listing::ready_empty();
+                tab.alert = alert;
+                let up = tab.up();
+                tab.cursor.resolve(&tab.list, up);
+                self.bump(p, t);
+            }
+        }
+        fx
+    }
+
+    /// A file did not open: the alert goes to the tab it was opened from.
+    pub fn on_open_failed(&mut self, tab: TabId, name: &str, failure: &OpenFailure) {
+        if let Some((p, t)) = self.locate(tab) {
+            self.tab_mut(p, t).alert = Some(messages::open_failed(name, failure));
+        }
+    }
+
+    // ---- moving about ----------------------------------------------------------------
+
+    /// Makes tab `t` of pane `p` the active one, listing it the first time it shows.
+    fn show(&mut self, p: usize, t: usize, fx: &mut Effects) {
+        self.panes[p].active = t;
+        if self.tab(p, t).list.state == ListState::Idle {
+            let tab = self.tab_mut(p, t);
+            tab.missing = Missing::Climb { alert: None };
+            self.list(p, t, fx);
+        }
+    }
+
+    /// Makes the pane and the tab active.
+    fn focus(&mut self, p: usize, t: usize, fx: &mut Effects) {
+        self.active_pane = p;
+        if self.panes[p].active != t || self.tab(p, t).list.state == ListState::Idle {
+            self.show(p, t, fx);
+        }
+    }
+
+    /// Starts listing the tab's folder again: a new generation, an empty list coming in, the
+    /// cursor waiting for its entry.
+    fn list(&mut self, p: usize, t: usize, fx: &mut Effects) {
+        let job = self.next_generation();
+        let rows = self.next_generation();
+        let filter = self.filter();
+        let tab = self.tab_mut(p, t);
+        tab.awaiting = job;
+        tab.generation = rows;
+        tab.list = Listing::reading();
+        let up = tab.up();
+        tab.cursor.resolve(&tab.list, up);
+        fx.list.push(ListJob {
+            tab: tab.id,
+            generation: job,
+            dir: tab.path().to_path_buf(),
+            sort: tab.sort,
+            filter,
+        });
+    }
+
+    /// A new generation for the rows, the content having changed without a listing.
+    fn bump(&mut self, p: usize, t: usize) {
+        let g = self.next_generation();
+        let tab = self.tab_mut(p, t);
+        tab.awaiting = g;
+        tab.generation = g;
+    }
+
+    /// The tab goes to another folder. A locked tab stays where it is: the folder opens in a
+    /// new tab right of it.
+    fn go(&mut self, p: usize, t: usize, step: Step, fx: &mut Effects) {
+        let tab = self.tab(p, t);
+        let from = tab.path().to_path_buf();
+        if tab.locked {
+            let mut history = tab.history.clone();
+            let to = match step {
+                Step::To(to) => Some(to),
+                Step::Back => history.back().map(Path::to_path_buf),
+                Step::Forward => history.forward().map(Path::to_path_buf),
+            };
+            if let Some(to) = to {
+                let target = came_from(&from, &to).map_or(Target::Top, |n| Target::Entry(n.into()));
+                let (sort, view, id) = (tab.sort, tab.view, tab.id);
+                self.open_tab(
+                    p,
+                    t + 1,
+                    to,
+                    sort,
+                    view,
+                    target,
+                    Some(Fallback::Close { origin: id }),
+                    fx,
+                );
+            }
+            return;
+        }
+        let tab = self.tab_mut(p, t);
+        // Going on from a folder whose first entries have not come in yet: the place to go
+        // back to on failure stays the one before it.
+        let unseen = tab.list.state != ListState::Ready && tab.list.entries.is_empty();
+        if !(unseen && tab.fallback.is_some()) && tab.list.state != ListState::Idle {
+            tab.fallback = Some(Fallback::Restore(Box::new(tab.saved())));
+        }
+        match step {
+            Step::To(to) => tab.history.navigate(to),
+            Step::Back => {
+                tab.history.back();
+            }
+            Step::Forward => {
+                tab.history.forward();
+            }
+        }
+        let to = tab.path().to_path_buf();
+        tab.cursor =
+            Cursor::on(came_from(&from, &to).map_or(Target::Top, |n| Target::Entry(n.into())));
+        tab.missing = Missing::Alert;
+        tab.editing = false;
+        self.list(p, t, fx);
+    }
+
+    /// Ctrl R, F2: the folder listed again, the cursor kept on its entry. A folder gone since
+    /// gives its first parent that exists, with the alert.
+    fn refresh(&mut self, p: usize, t: usize, fx: &mut Effects) {
+        let tab = self.tab_mut(p, t);
+        if tab.list.state == ListState::Ready {
+            tab.fallback = Some(Fallback::Restore(Box::new(tab.saved())));
+        }
+        tab.missing = Missing::Climb {
+            alert: Some(tab.path().to_path_buf()),
+        };
+        self.list(p, t, fx);
+    }
+
+    /// Enter on `row`: into a folder, `..` up, a file opened.
+    fn open_at(&mut self, p: usize, t: usize, row: u32, fx: &mut Effects) {
+        let tab = self.tab(p, t);
+        let up = tab.up();
+        if up && row == 0 {
+            if let Some(parent) = path::parent(tab.path()) {
+                self.go(p, t, Step::To(parent), fx);
+            }
+            return;
+        }
+        let Some(entry) = tab.list.entry_at(row, up) else {
+            return;
+        };
+        let to = path::join(tab.path(), &entry.name);
+        if entry.is_dir() {
+            self.go(p, t, Step::To(to), fx);
+        } else {
+            fx.open.push(OpenJob {
+                tab: tab.id,
+                path: to,
+                name: entry.name.to_string(),
+            });
+        }
+    }
+
+    fn move_cursor(&mut self, p: usize, t: usize, to: impl FnOnce(u32, u32) -> u32) {
+        let tab = self.tab_mut(p, t);
+        let up = tab.up();
+        let rows = tab.list.rows(up);
+        let row = to(tab.cursor.row, rows);
+        tab.cursor.place(row, &tab.list, up);
+    }
+
+    // ---- sorting and filtering -------------------------------------------------------
+
+    fn sort_key(&mut self, p: usize, t: usize, key: SortKey, fx: &mut Effects) {
+        let sort = self.tab(p, t).sort.with_key(key);
+        self.set_sort(p, t, sort, fx);
+    }
+
+    fn set_sort(&mut self, p: usize, t: usize, sort: SortSpec, fx: &mut Effects) {
+        if self.tab(p, t).sort == sort {
+            return;
+        }
+        self.tab_mut(p, t).sort = sort;
+        self.reorder(p, t, fx);
+    }
+
+    /// The tab's order changes (sort, hidden files): a listing done is sorted again off the
+    /// lock; one coming in is started again with the new order.
+    fn reorder(&mut self, p: usize, t: usize, fx: &mut Effects) {
+        match self.tab(p, t).list.state {
+            ListState::Idle => {}
+            ListState::Reading => self.list(p, t, fx),
+            ListState::Ready => {
+                let job = self.next_generation();
+                let filter = self.filter();
+                let tab = self.tab_mut(p, t);
+                tab.awaiting = job;
+                fx.sort.push(SortJob {
+                    tab: tab.id,
+                    generation: job,
+                    entries: tab.list.entries.clone(),
+                    sort: tab.sort,
+                    filter,
+                });
+            }
+        }
+    }
+
+    fn toggle_hidden(&mut self, fx: &mut Effects) {
+        self.show_hidden = !self.show_hidden;
+        for p in 0..self.panes.len() {
+            for t in 0..self.panes[p].tabs.len() {
+                self.reorder(p, t, fx);
+            }
+        }
+    }
+
+    // ---- tabs --------------------------------------------------------------------------
+
+    /// Opens `dir` in a new tab at index `at` of pane `p`, and makes it active.
+    #[allow(clippy::too_many_arguments)]
+    fn open_tab(
+        &mut self,
+        p: usize,
+        at: usize,
+        dir: PathBuf,
+        sort: SortSpec,
+        view: View,
+        target: Target,
+        fallback: Option<Fallback>,
+        fx: &mut Effects,
+    ) {
+        let id = self.new_tab_id();
+        let mut tab = Tab::new(id, dir, sort, view, false);
+        tab.cursor = Cursor::on(target);
+        tab.fallback = fallback;
+        let at = at.min(self.panes[p].tabs.len());
+        self.panes[p].tabs.insert(at, tab);
+        self.active_pane = p;
+        self.panes[p].active = at;
+        self.list(p, at, fx);
+    }
+
+    /// Ctrl T: the same folder in a new tab right of this one, with its sort, view and cursor.
+    fn tab_new(&mut self, p: usize, t: usize, fx: &mut Effects) {
+        let tab = self.tab(p, t);
+        let origin = tab.id;
+        let (dir, sort, view) = (tab.path().to_path_buf(), tab.sort, tab.view);
+        let (list, cursor) = (tab.list.clone(), tab.cursor.clone());
+        self.open_tab(
+            p,
+            t + 1,
+            dir,
+            sort,
+            view,
+            cursor.target.clone(),
+            Some(Fallback::Close { origin }),
+            fx,
+        );
+        if list.state == ListState::Ready {
+            // a folder listed already: the new tab shows the same entries, no listing
+            fx.list.pop();
+            let at = t + 1;
+            self.bump(p, at);
+            let new = self.tab_mut(p, at);
+            new.list = list;
+            new.cursor = cursor;
+            new.fallback = None;
+            new.missing = Missing::Alert;
+        }
+    }
+
+    /// Ctrl ↑: the folder under the cursor (`..`: the parent) in a new tab right of this one.
+    fn tab_under_cursor(&mut self, p: usize, t: usize, fx: &mut Effects) {
+        let tab = self.tab(p, t);
+        let up = tab.up();
+        let row = tab.cursor.row;
+        let to = if up && row == 0 {
+            path::parent(tab.path())
+        } else {
+            tab.list
+                .entry_at(row, up)
+                .filter(|e| e.is_dir())
+                .map(|e| path::join(tab.path(), &e.name))
+        };
+        let Some(to) = to else {
+            return;
+        };
+        let target = came_from(tab.path(), &to).map_or(Target::Top, |n| Target::Entry(n.into()));
+        let (sort, view, origin) = (tab.sort, tab.view, tab.id);
+        self.open_tab(
+            p,
+            t + 1,
+            to,
+            sort,
+            view,
+            target,
+            Some(Fallback::Close { origin }),
+            fx,
+        );
+    }
+
+    /// Ctrl W: closes the tab, unless it is the last one or locked.
+    fn close(&mut self, p: usize, t: usize, fx: &mut Effects) {
+        if self.panes[p].tabs.len() > 1 && !self.tab(p, t).locked {
+            self.remove(p, t, true, fx);
+        }
+    }
+
+    /// Ctrl Shift W: closes every tab but the active one and the locked ones.
+    fn close_others(&mut self, p: usize, fx: &mut Effects) {
+        let active = self.panes[p].tabs[self.panes[p].active].id;
+        let doomed: Vec<TabId> = self.panes[p]
+            .tabs
+            .iter()
+            .filter(|tab| tab.id != active && !tab.locked)
+            .map(|tab| tab.id)
+            .collect();
+        for id in doomed {
+            if let Some((p, t)) = self.locate(id) {
+                self.remove(p, t, true, fx);
+            }
+        }
+        if let Some((p, t)) = self.locate(active) {
+            self.show(p, t, fx);
+        }
+    }
+
+    /// Ctrl Shift T: the last tab closed, back where it was.
+    fn reopen(&mut self, p: usize, fx: &mut Effects) {
+        let Some(closed) = self.panes[p].closed.pop_back() else {
+            return;
+        };
+        let at = closed.index.min(self.panes[p].tabs.len());
+        self.open_tab(
+            p,
+            at,
+            closed.path,
+            closed.sort,
+            closed.view,
+            Target::Top,
+            None,
+            fx,
+        );
+        self.tab_mut(p, at).locked = closed.locked;
+    }
+
+    /// Takes tab `t` out of pane `p` (remembered for Ctrl Shift T when `remember`), gives up
+    /// its listing, and shows the tab that takes its place when it was the active one.
+    fn remove(&mut self, p: usize, t: usize, remember: bool, fx: &mut Effects) {
+        let pane = &mut self.panes[p];
+        if pane.tabs.len() <= 1 {
+            return;
+        }
+        let tab = pane.tabs.remove(t);
+        if remember {
+            pane.remember(t, &tab);
+        }
+        fx.cancel.push(tab.id);
+        let was_active = pane.active == t;
+        if pane.active > t {
+            pane.active -= 1;
+        }
+        let next = pane.active.min(pane.tabs.len() - 1);
+        if was_active {
+            self.show(p, next, fx);
+        } else {
+            self.panes[p].active = next;
+        }
+    }
+}

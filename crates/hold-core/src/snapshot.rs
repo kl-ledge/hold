@@ -1,0 +1,228 @@
+//! The typed snapshot the state publishes to the views (event `hold://snapshot`, a few
+//! kilobytes). Views render it and send intents back; they keep no state of their own.
+//! It never carries the rows: the view asks for the ones it shows ([`Core::rows`], ADR 0005).
+//!
+//! The JSON shape is the contract with the TypeScript side (`apps/hold/src/lib/snapshot.ts`),
+//! pinned by `tests/fixtures/snapshot.json`.
+
+use serde::{Deserialize, Serialize};
+
+use crate::format::{free_fr, free_of_fr};
+use crate::keymap::KeyBinding;
+use crate::listing::TabId;
+use crate::messages::{self, Alert};
+use crate::path;
+use crate::sort::SortSpec;
+use crate::state::{Core, ListState, Tab, View};
+
+/// Everything the views render.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Snapshot {
+    /// The panes, left to right (one in lot 1).
+    pub panes: Vec<PaneView>,
+    /// The index of the active pane.
+    pub active_pane: usize,
+    /// The sidebar's drives.
+    pub drives: Vec<DriveView>,
+    /// Hidden files are shown (Ctrl H), in every tab.
+    pub show_hidden: bool,
+    /// Which key does what.
+    pub keymap: Vec<KeyBinding>,
+}
+
+/// One pane: its tab bar, and its active tab in full.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PaneView {
+    /// The tab bar, left to right.
+    pub tabs: Vec<TabTitle>,
+    /// The index of the active tab in `tabs`.
+    pub active_tab: usize,
+    /// The active tab: what the path line, the list and the summary show.
+    pub tab: TabView,
+}
+
+/// A tab in the tab bar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TabTitle {
+    /// The tab, for intents.
+    pub id: TabId,
+    /// The folder's name, or the drive (`D:`) for a root.
+    pub title: String,
+    /// Locked: a padlock before the title.
+    pub locked: bool,
+}
+
+/// One segment of the path line, clickable.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Crumb {
+    /// What it shows: `D:`, a folder's name, `\\server\share`.
+    pub name: String,
+    /// The folder a click opens.
+    pub path: String,
+}
+
+/// Where the listing of the tab stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ListingState {
+    /// Entries are coming in.
+    Reading,
+    /// The folder is listed.
+    Ready,
+}
+
+/// The active tab of a pane.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TabView {
+    /// The tab, for intents and [`Core::rows`].
+    pub id: TabId,
+    /// Its folder: `D:\Projets\berth`.
+    pub path: String,
+    /// The drive's chip: `D:`, or `\\server\share`.
+    pub drive: String,
+    /// The path line's segments, root first; the last is the folder.
+    pub crumbs: Vec<Crumb>,
+    /// The free space at the right of the path line, `612,0 Go libres sur 1,8 To`; `None`
+    /// when the drive's size is not known.
+    pub free: Option<String>,
+    /// The sort, for the column headers' arrow.
+    pub sort: SortSpec,
+    /// Details or Icons.
+    pub view: View,
+    /// The path line is a field (Ctrl L).
+    pub editing: bool,
+    /// Back leads somewhere.
+    pub can_back: bool,
+    /// Forward leads somewhere.
+    pub can_forward: bool,
+    /// There is a parent folder.
+    pub can_parent: bool,
+    /// The list's first row is `..`.
+    pub parent_row: bool,
+    /// How many rows the list has, `..` included.
+    pub row_count: u32,
+    /// The cursor's row.
+    pub cursor: u32,
+    /// The generation of the rows: [`Core::rows`] refuses any other.
+    pub generation: u64,
+    /// Reading or ready.
+    pub listing: ListingState,
+    /// Entries received so far.
+    pub received: u64,
+    /// The folder is listed and has nothing to show: « Ce dossier est vide. » under `..`.
+    pub empty: bool,
+    /// The line under the list.
+    pub summary: String,
+    /// The alert line above the list, until the next action.
+    pub alert: Option<Alert>,
+}
+
+/// A drive of the sidebar.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DriveView {
+    /// Its root, for `drive_open`: `C:\`.
+    pub root: String,
+    /// `C: Système`, `Disque local (D:)`.
+    pub name: String,
+    /// `188,0 Go libres`; `None` when the size is not known.
+    pub free: Option<String>,
+    /// The share of it in use, 0 to 1, for the gauge.
+    pub used: f32,
+    /// The active tab is on this drive.
+    pub current: bool,
+}
+
+impl Core {
+    /// What the views render now.
+    pub fn snapshot(&self) -> Snapshot {
+        let (ap, at) = self.active();
+        let current = path::drive_label(self.tab(ap, at).path());
+        Snapshot {
+            panes: self
+                .panes
+                .iter()
+                .map(|pane| PaneView {
+                    tabs: pane
+                        .tabs
+                        .iter()
+                        .map(|t| TabTitle {
+                            id: t.id,
+                            title: path::title(t.path()),
+                            locked: t.locked,
+                        })
+                        .collect(),
+                    active_tab: pane.active,
+                    tab: self.tab_view(&pane.tabs[pane.active]),
+                })
+                .collect(),
+            active_pane: self.active_pane,
+            drives: self
+                .drives
+                .iter()
+                .map(|d| DriveView {
+                    root: d.root.to_string_lossy().into_owned(),
+                    name: d.name_fr(),
+                    free: (d.total > 0).then(|| free_fr(d.free)),
+                    used: d.used_fraction(),
+                    current: current.eq_ignore_ascii_case(&format!("{}:", d.letter)),
+                })
+                .collect(),
+            show_hidden: self.show_hidden,
+            keymap: self.keymap.clone(),
+        }
+    }
+
+    fn tab_view(&self, tab: &Tab) -> TabView {
+        let dir = tab.path();
+        let drive = path::drive_label(dir);
+        let up = tab.up();
+        let list = &tab.list;
+        let ready = list.state == ListState::Ready;
+        TabView {
+            id: tab.id,
+            path: dir.to_string_lossy().into_owned(),
+            crumbs: path::breadcrumb(dir)
+                .into_iter()
+                .map(|s| Crumb {
+                    name: s.name,
+                    path: s.path.to_string_lossy().into_owned(),
+                })
+                .collect(),
+            free: self
+                .drives
+                .iter()
+                .find(|d| d.total > 0 && drive.eq_ignore_ascii_case(&format!("{}:", d.letter)))
+                .map(|d| free_of_fr(d.free, d.total)),
+            drive,
+            sort: tab.sort,
+            view: tab.view,
+            editing: tab.editing,
+            can_back: tab.history.can_back(),
+            can_forward: tab.history.can_forward(),
+            can_parent: up,
+            parent_row: up,
+            row_count: list.rows(up),
+            cursor: tab.cursor.row,
+            generation: tab.generation,
+            listing: if ready {
+                ListingState::Ready
+            } else {
+                ListingState::Reading
+            },
+            received: list.entries.len() as u64,
+            empty: ready && list.order.is_empty(),
+            summary: if ready {
+                messages::summary(list.dirs, list.files, list.bytes)
+            } else {
+                messages::reading(list.entries.len() as u64)
+            },
+            alert: tab.alert.clone(),
+        }
+    }
+}

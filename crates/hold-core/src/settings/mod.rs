@@ -1,0 +1,18 @@
+// Copyright (c) 2026 kl-ledge. MIT License: see https://github.com/kl-ledge/berth/blob/main/LICENSE.
+// From Berth crates/berth-core/src/settings/mod.rs at fde6d58, adapted for Hold.
+
+//! The typed, versioned settings file (`%APPDATA%\Hold\settings.json`).
+//!
+//! `schema` defines the data and its defaults, `migrate` upgrades old documents, and
+//! `store` reads and writes the file on disk. Nothing here decides what to do with a
+//! recovered or newer file: the caller does.
+
+mod migrate;
+mod schema;
+mod store;
+
+pub use migrate::migrate;
+pub use schema::{
+    PaneSession, SETTINGS_VERSION, Session, Settings, SettingsError, TabSession, WindowPlace,
+};
+pub use store::{LoadOutcome, load, save, write_atomic};
