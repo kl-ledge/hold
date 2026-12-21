@@ -40,6 +40,11 @@ const MAX_SHELL_PATH: usize = 259;
 /// thread, never on the window's. Windows' own error dialogs are not shown
 /// (`SEE_MASK_FLAG_NO_UI`): a failure comes back as an [`OpenError`] for the alert line.
 ///
+/// A file of a type no program is registered for opens Windows' own "how do you want to open
+/// this file?" dialog, as a double click in Explorer does (Windows 10 and 11 register a
+/// handler for unknown types); [`OpenError::NoAssociation`] is left for a Windows that says
+/// so (`ERROR_NO_ASSOCIATION`).
+///
 /// A path longer than the shell takes is handed over in its short (8.3) form when the volume
 /// has one.
 pub fn open_with_default(path: &Path) -> Result<(), OpenError> {
@@ -74,17 +79,22 @@ pub fn open_with_default(path: &Path) -> Result<(), OpenError> {
     }
     match opened {
         Ok(()) => Ok(()),
-        Err(_) if code == ERROR_NO_ASSOCIATION.0 => Err(OpenError::NoAssociation),
-        Err(e) => {
-            let code = if code == 0 {
-                e.code().0 as u32 & 0xFFFF
-            } else {
-                code
-            };
-            Err(OpenError::Os {
-                code,
-                message: system_message(code),
-            })
+        Err(e) => Err(error_of(if code == 0 {
+            e.code().0 as u32 & 0xFFFF
+        } else {
+            code
+        })),
+    }
+}
+
+/// The [`OpenError`] of a Windows error code.
+fn error_of(code: u32) -> OpenError {
+    if code == ERROR_NO_ASSOCIATION.0 {
+        OpenError::NoAssociation
+    } else {
+        OpenError::Os {
+            code,
+            message: system_message(code),
         }
     }
 }
@@ -159,15 +169,11 @@ mod tests {
         }
     }
 
+    /// (not tried for real: Windows answers an unknown type with its "open with" dialog, which a test must not show)
     #[test]
-    fn a_file_of_an_unknown_type_has_no_program() {
-        let dir = std::env::temp_dir().join(format!("hold-open-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("rapport.holdxyz");
-        std::fs::write(&file, b"x").unwrap();
-        let got = open_with_default(&file);
-        let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(got, Err(OpenError::NoAssociation));
+    fn no_association_is_told_apart_from_other_failures() {
+        assert_eq!(error_of(1155), OpenError::NoAssociation);
+        assert!(matches!(error_of(5), OpenError::Os { code: 5, message } if !message.is_empty()));
     }
 
     #[test]
