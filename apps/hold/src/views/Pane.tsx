@@ -26,20 +26,23 @@ function useRowCache(tab: TabView): RowCache {
 
 /**
  * A pane: its tab bar, its path line, the alert, the list (Détails) or the grid (Icônes), and
- * the summary. The active pane has the coral edge; lot 1 has one pane, always active.
- * @param props - `pane`, `active`, `act` (runs an action on the active pane), `onLayout`
+ * the summary. In two panes (lot 2) the active one has the coral edge; a single pane has the
+ * neutral one.
+ * @param props - `pane`, `active`, `split` (two panes shown), `act` (runs an action on the active pane), `onLayout`
  * (how many rows a page of the list holds, and tiles a line of the grid), `steer` (the keys and clicks sent).
  * @returns The pane.
  */
 export function Pane({
   pane,
   active,
+  split = false,
   act,
   onLayout,
   steer,
 }: {
   pane: PaneView;
   active: boolean;
+  split?: boolean;
   act: (action: Action) => void;
   onLayout: (pageRows: number, columns: number) => void;
   steer: Steer;
@@ -47,7 +50,7 @@ export function Pane({
   const tab = pane.tab;
   const cache = useRowCache(tab);
   return (
-    <section aria-label="Volet gauche" className={`hold-pane${active ? " is-active" : ""}`}>
+    <section aria-label="Volet gauche" className={`hold-pane${split && active ? " is-active" : ""}`}>
       <TabBar pane={pane} active={active} act={act} />
       <PathLine tab={tab} act={act} />
       {tab.alert && <AlertLine alert={tab.alert} />}

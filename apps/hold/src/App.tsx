@@ -44,7 +44,15 @@ export function App() {
         <Sidebar drives={snapshot?.drives ?? []} />
         <main className="hold-bench">
           {snapshot?.panes.map((pane, i) => (
-            <Pane key={i} pane={pane} active={i === snapshot.activePane} act={act} onLayout={onLayout} steer={steer} />
+            <Pane
+              key={i}
+              pane={pane}
+              active={i === snapshot.activePane}
+              split={snapshot.panes.length > 1}
+              act={act}
+              onLayout={onLayout}
+              steer={steer}
+            />
           ))}
         </main>
       </div>
