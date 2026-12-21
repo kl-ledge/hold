@@ -1,7 +1,14 @@
 target/
 node_modules/
 dist/
+apps/hold/src-tauri/gen/
+.hold-build.env
+.worktrees/
 *.log
 .DS_Store
 Thumbs.db
 .env
+
+# Screenshots from the bench and from mockups never enter git: they can show the
+# desktop, its wallpaper and personal windows (Berth's rule).
+docs/recette/captures/
