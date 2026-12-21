@@ -79,7 +79,7 @@ test("the key table carries known actions only", () => {
 });
 
 test("the key table has Alt 1 to Alt 9", () => {
-  const tabGo = fixture.keymap.filter((b) => typeof b.action === "object").map((b) => b.keys);
+  const tabGo = fixture.keymap.filter((b) => typeof b.action === "object" && "tabGo" in b.action).map((b) => b.keys);
   expect(tabGo).toEqual([
     "Alt+Digit1",
     "Alt+Digit2",
@@ -155,4 +155,27 @@ test("the favourites' tree and the folder's star are checked", () => {
   expect(isSnapshot({ ...fixture, favorites: [{ ...nested, items: [{ ...nested.items[0], panes: ["0"] }] }] })).toBe(false);
   expect(isSnapshot({ ...fixture, favorites: [{ ...nested, accel: -1 }] })).toBe(false);
   expect(isSnapshot({ ...fixture, favorites: [{ ...nested, tip: undefined }] })).toBe(false);
+});
+
+test("the key table has Alt ↓ and Ctrl Alt A to Z; a tab carries its history", () => {
+  expect(isAction("history")).toBe(true);
+  expect(isAction({ quickJump: "A" })).toBe(true);
+  expect(isAction({ quickJump: "" })).toBe(false);
+  expect(isAction({ quickJump: "AB" })).toBe(false);
+  expect(isAction({ quickJump: 1 })).toBe(false);
+  const jumps = fixture.keymap.filter((b) => typeof b.action === "object" && "quickJump" in b.action).map((b) => b.keys);
+  expect(jumps).toHaveLength(26);
+  expect(jumps[0]).toBe("Ctrl+Alt+A");
+  expect(jumps[25]).toBe("Ctrl+Alt+Z");
+  expect(fixture.keymap.find((b) => b.action === "history")?.keys).toBe("Alt+ArrowDown");
+  expect(fixture.panes[0]!.tab.history).toEqual([{ name: "berth", path: "D:\\Projets\\berth", step: 0 }]);
+  const noHistory = structuredClone(fixture);
+  delete (noHistory.panes[0]!.tab as { history?: unknown }).history;
+  expect(isSnapshot(noHistory)).toBe(false);
+  const badStep = structuredClone(fixture);
+  (badStep.panes[0]!.tab.history[0] as { step: unknown }).step = 0.5;
+  expect(isSnapshot(badStep)).toBe(false);
+  const back = structuredClone(fixture);
+  back.panes[0]!.tab.history.push({ name: "Projets", path: "D:\\Projets", step: -1 });
+  expect(isSnapshot(back)).toBe(true);
 });

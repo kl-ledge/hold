@@ -1237,3 +1237,69 @@ input:focus-visible {
   stroke-width: 2.2;
   stroke-linejoin: round;
 }
+
+/* The history popup (Alt ↓), under the path line, in the favourites menu's style: a row's name,
+   then its path in Geist Mono, the open folder checked. */
+.hold-history {
+  top: 72px;
+  left: 6px;
+  width: 360px;
+  max-height: calc(100% - 80px);
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+
+.hold-history .hold-menu-item {
+  flex: none;
+}
+
+.hold-history-name {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hold-history-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--hold-mono);
+  font-size: var(--text-xs);
+  color: var(--at-ink2);
+}
+
+/* The quick jump's badge, at the bottom left of the pane above the summary. */
+.hold-jump {
+  position: absolute;
+  left: 12px;
+  bottom: 40px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: var(--at-raise);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--at-coral) 60%, transparent);
+  font-size: 12px;
+}
+
+.hold-jump-label {
+  color: var(--at-ink2);
+}
+
+.hold-jump-text {
+  font-family: var(--hold-mono);
+  white-space: pre;
+}
+
+.hold-jump-caret {
+  width: 1px;
+  height: 14px;
+  margin-left: -7px;
+  background: var(--at-ink);
+}

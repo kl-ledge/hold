@@ -20,6 +20,8 @@ pub(super) enum Step {
     To(PathBuf),
     Back,
     Forward,
+    /// That many places back (negative) or forward (positive): a place of the history popup.
+    Jump(i32),
 }
 
 impl Core {
@@ -294,7 +296,9 @@ impl Core {
             | Action::CommandHistory
             | Action::Complete
             | Action::ClearLine
-            | Action::Favorites => {}
+            | Action::Favorites
+            | Action::History
+            | Action::QuickJump(_) => {}
             // the function keys of lots 3 and 4: greyed in the bar
             Action::View
             | Action::Edit
@@ -775,6 +779,7 @@ impl Core {
                 Step::To(to) => Some(to),
                 Step::Back => history.back().map(Path::to_path_buf),
                 Step::Forward => history.forward().map(Path::to_path_buf),
+                Step::Jump(n) => history.go(n).map(Path::to_path_buf),
             };
             if let Some(to) = to {
                 let target = came_from(&from, &to).map_or(Target::Top, |n| Target::Entry(n.into()));
@@ -806,6 +811,9 @@ impl Core {
             }
             Step::Forward => {
                 tab.history.forward();
+            }
+            Step::Jump(n) => {
+                tab.history.go(n);
             }
         }
         let to = tab.path().to_path_buf();
@@ -940,7 +948,7 @@ impl Core {
         tab.generation = g;
     }
 
-    fn move_cursor(&mut self, p: usize, t: usize, to: impl FnOnce(u32, u32) -> u32) {
+    pub(super) fn move_cursor(&mut self, p: usize, t: usize, to: impl FnOnce(u32, u32) -> u32) {
         let tab = self.tab_mut(p, t);
         let up = tab.up();
         let rows = tab.list.rows(up);

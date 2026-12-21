@@ -33,6 +33,8 @@
     "allow-favorite-open",
     "allow-favorite-add",
     "allow-favorite-remove",
+    "allow-history-go",
+    "allow-quick-jump",
     "allow-check-for-update",
     "allow-install-update"
   ]

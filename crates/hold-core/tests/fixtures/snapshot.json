@@ -57,7 +57,14 @@
           "before": "Accès refusé : ",
           "subject": "D:\\System Volume Information",
           "after": ""
-        }
+        },
+        "history": [
+          {
+            "name": "berth",
+            "path": "D:\\Projets\\berth",
+            "step": 0
+          }
+        ]
       }
     }
   ],
@@ -369,6 +376,11 @@
       "context": "list"
     },
     {
+      "keys": "Alt+ArrowDown",
+      "action": "history",
+      "context": "list"
+    },
+    {
       "keys": "F3",
       "action": "view",
       "context": "list"
@@ -498,6 +510,188 @@
       "keys": "Alt+Digit9",
       "action": {
         "tabGo": 9
+      },
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Alt+A",
+      "action": {
+        "quickJump": "A"
+      },
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Alt+B",
+      "action": {
+        "quickJump": "B"
+      },
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Alt+C",
+      "action": {
+        "quickJump": "C"
+      },
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Alt+D",
+      "action": {
+        "quickJump": "D"
+      },
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Alt+E",
+      "action": {
+        "quickJump": "E"
+      },
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Alt+F",
+      "action": {
+        "quickJump": "F"
+      },
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Alt+G",
+      "action": {
+        "quickJump": "G"
+      },
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Alt+H",
+      "action": {
+        "quickJump": "H"
+      },
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Alt+I",
+      "action": {
+        "quickJump": "I"
+      },
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Alt+J",
+      "action": {
+        "quickJump": "J"
+      },
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Alt+K",
+      "action": {
+        "quickJump": "K"
+      },
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Alt+L",
+      "action": {
+        "quickJump": "L"
+      },
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Alt+M",
+      "action": {
+        "quickJump": "M"
+      },
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Alt+N",
+      "action": {
+        "quickJump": "N"
+      },
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Alt+O",
+      "action": {
+        "quickJump": "O"
+      },
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Alt+P",
+      "action": {
+        "quickJump": "P"
+      },
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Alt+Q",
+      "action": {
+        "quickJump": "Q"
+      },
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Alt+R",
+      "action": {
+        "quickJump": "R"
+      },
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Alt+S",
+      "action": {
+        "quickJump": "S"
+      },
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Alt+T",
+      "action": {
+        "quickJump": "T"
+      },
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Alt+U",
+      "action": {
+        "quickJump": "U"
+      },
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Alt+V",
+      "action": {
+        "quickJump": "V"
+      },
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Alt+W",
+      "action": {
+        "quickJump": "W"
+      },
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Alt+X",
+      "action": {
+        "quickJump": "X"
+      },
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Alt+Y",
+      "action": {
+        "quickJump": "Y"
+      },
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Alt+Z",
+      "action": {
+        "quickJump": "Z"
       },
       "context": "list"
     }

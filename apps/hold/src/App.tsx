@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { intents } from "./lib/ipc";
-import { installKeyboard, matchKey, pressOf, type CommandLineKeys } from "./lib/keyboard";
+import { installKeyboard, matchKey, pressOf, type CommandLineKeys, type JumpKey } from "./lib/keyboard";
 import { send } from "./lib/send";
-import type { Action, Letters, TabView } from "./lib/snapshot";
+import type { Action, Letters, TabId, TabView } from "./lib/snapshot";
 import { useSnapshot } from "./lib/useSnapshot";
 import { useRootTheme } from "./lib/theme";
 import { CommandLine } from "./views/CommandLine";
@@ -26,6 +26,14 @@ const quoted = (text: string) => (text.includes(" ") ? `"${text}"` : text);
  */
 const joined = (dir: string, name: string) => `${dir.replace(/\\+$/, "")}\\${name}`;
 
+/** The quick jump while its badge shows: its pane, the tab and folder it jumps in (another one closes it), the text typed. */
+interface Jump {
+  pane: number;
+  tab: TabId;
+  path: string;
+  text: string;
+}
+
 /**
  * Root view of Hold's window: the title bar; the bench with its one or two panes, side by side
  * in equal parts (the drives are a popup of a pane, Alt F1 and Alt F2, and so are the favourites,
@@ -33,7 +41,9 @@ const joined = (dir: string, name: string) => `${dir.replace(/\\+$/, "")}\\${nam
  * them; the function key bar; the mask dialog over them (Num+, Num-). The theme follows Windows'
  * (the Theme setting arrives with Paramètres, lot 6). Keys go through the snapshot's key table to
  * Rust; the WebView's own keys never act. The command line's text stays here until Entrée
- * (`run_command`), Tab (`complete`) or a command of its history.
+ * (`run_command`), Tab (`complete`) or a command of its history. The history popup (Alt ↓) hangs
+ * under a pane's path line; the quick jump's text stays here too, Rust moving the cursor
+ * (`quick_jump`), and a folder change, a click or a key not its own closes it.
  * @returns The window's content.
  */
 export function App() {
@@ -62,18 +72,99 @@ export function App() {
   const [drivesOn, setDrivesOn] = useState<number | null>(null);
   // the pane whose favourites menu is open (Ctrl D, the star)
   const [favoritesOn, setFavoritesOn] = useState<number | null>(null);
+  // the pane whose history popup is open (Alt ↓)
+  const [foldersOn, setFoldersOn] = useState<number | null>(null);
   const showDrives = useCallback((pane: number | null) => {
     setDrivesOn(pane);
-    if (pane !== null) setFavoritesOn(null);
+    if (pane !== null) {
+      setFavoritesOn(null);
+      setFoldersOn(null);
+    }
   }, []);
   const showFavorites = useCallback((pane: number | null) => {
     setFavoritesOn(pane);
-    if (pane !== null) setDrivesOn(null);
+    if (pane !== null) {
+      setDrivesOn(null);
+      setFoldersOn(null);
+    }
   }, []);
+  const showFolders = useCallback((pane: number | null) => {
+    setFoldersOn(pane);
+    if (pane !== null) {
+      setDrivesOn(null);
+      setFavoritesOn(null);
+    }
+  }, []);
+  // the key that opens the history closes it (Alt ↓ by default)
+  const closesFolders = useCallback((event: KeyboardEvent) => matchKey(keymap.current, pressOf(event)) === "history", []);
   // the key that opens the favourites closes them (Ctrl D by default)
   const closesFavorites = useCallback((event: KeyboardEvent) => matchKey(keymap.current, pressOf(event)) === "favorites", []);
   // the mask dialog: « Marquer » (true) or « Démarquer » (false), on the active tab then
   const [maskOn, setMaskOn] = useState<{ mark: boolean; tab: number } | null>(null);
+
+  // ---- the quick jump ----
+  // (the ref answers the keys pressed before the next render)
+  const [jump, setJumpShown] = useState<Jump | null>(null);
+  const jumpNow = useRef<Jump | null>(null);
+  const setJump = useCallback((next: Jump | null) => {
+    jumpNow.current = next;
+    setJumpShown(next);
+  }, []);
+  // a letter: it opens on the active pane's tab with it, or adds it; the cursor goes to the first name with the text
+  const typeJump = useCallback(
+    (letter: string) => {
+      const tab = activeView.current;
+      const now = jumpNow.current ?? (tab ? { pane: activePane.current, tab: tab.id, path: tab.path, text: "" } : null);
+      if (!now) return;
+      const text = now.text + letter;
+      setJump({ ...now, text });
+      send("quick_jump", intents.quickJump(now.tab, text, "first"));
+    },
+    [setJump],
+  );
+  const jumpKey = useCallback(
+    (key: JumpKey) => {
+      const now = jumpNow.current;
+      if (!now) return;
+      switch (key) {
+        case "erase": {
+          const text = Array.from(now.text).slice(0, -1).join("");
+          setJump({ ...now, text });
+          if (text) send("quick_jump", intents.quickJump(now.tab, text, "first"));
+          return;
+        }
+        case "next":
+        case "previous":
+          steer.current++;
+          if (now.text) send("quick_jump", intents.quickJump(now.tab, now.text, key));
+          return;
+        case "close":
+          setJump(null);
+          return;
+        case "open":
+          setJump(null);
+          steer.current++;
+          send("act", intents.act("open", layout.current.pageRows, layout.current.columns));
+          return;
+      }
+    },
+    [setJump],
+  );
+  // another folder, tab or pane closes it
+  useEffect(() => {
+    const now = jumpNow.current;
+    if (!now) return;
+    const tab = snapshot?.panes[now.pane]?.tab;
+    if (snapshot?.activePane !== now.pane || tab?.id !== now.tab || tab.path !== now.path) setJump(null);
+  }, [snapshot, setJump]);
+  // a click anywhere closes it
+  const jumping = jump !== null;
+  useEffect(() => {
+    if (!jumping) return;
+    const close = () => setJump(null);
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [jumping, setJump]);
 
   // ---- the command line ----
   const [line, setLine] = useState("");
@@ -140,6 +231,8 @@ export function App() {
     letters: "commandLine",
     type: () => {},
     quickJump: () => {},
+    jumping: false,
+    jump: () => {},
     submit: () => {},
     leave: () => {},
   });
@@ -151,8 +244,12 @@ export function App() {
         takeKeyboard();
         setText(lineText.current + text);
       },
-      // the quick jump arrives with task 6
-      quickJump: () => {},
+      quickJump: typeJump,
+      // (read when the key comes, not when the line was drawn)
+      get jumping() {
+        return jumpNow.current !== null;
+      },
+      jump: jumpKey,
       submit,
       leave,
     };
@@ -167,6 +264,14 @@ export function App() {
       }
       if (action === "favorites") {
         showFavorites(activePane.current);
+        return;
+      }
+      if (action === "history") {
+        showFolders(activePane.current);
+        return;
+      }
+      if (typeof action === "object" && "quickJump" in action) {
+        typeJump(action.quickJump.toLowerCase());
         return;
       }
       const tab = activeView.current;
@@ -202,7 +307,7 @@ export function App() {
       steer.current++;
       send("act", intents.act(action, layout.current.pageRows, layout.current.columns));
     },
-    [complete, insert, leave, setText, showDrives, showFavorites],
+    [complete, insert, leave, setText, showDrives, showFavorites, showFolders, typeJump],
   );
   const onLayout = useCallback((pageRows: number, columns: number) => {
     layout.current = { pageRows, columns };
@@ -253,6 +358,10 @@ export function App() {
               favoritesOpen={favoritesOn === i}
               onFavorites={(open) => showFavorites(open ? i : null)}
               closesFavorites={closesFavorites}
+              foldersOpen={foldersOn === i}
+              onFolders={(open) => showFolders(open ? i : null)}
+              closesFolders={closesFolders}
+              jump={jump?.pane === i ? jump.text : null}
               act={act}
               onLayout={onLayout}
               steer={steer}

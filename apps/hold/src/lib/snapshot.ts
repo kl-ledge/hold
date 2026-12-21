@@ -84,6 +84,8 @@ export type Action =
   | "restoreMarks"
   | "folderSizes"
   | "favorites"
+  | "history"
+  | { quickJump: string }
   | "view"
   | "edit"
   | "copyToOther"
@@ -196,6 +198,18 @@ export interface TabView {
   favorite: boolean;
   /** The alert line, until the next action. */
   alert: Alert | null;
+  /** The history popup (Alt ↓): the tab's last 20 distinct folders, the most recent first, the open one at step 0. */
+  history: HistoryPlace[];
+}
+
+/** A folder of the history popup. */
+export interface HistoryPlace {
+  /** `berth`, or `D:` for a root. */
+  name: string;
+  /** `D:\Projets\berth`. */
+  path: string;
+  /** What `history_go` takes: places back (negative) or forward (positive); 0 for the open folder, checked. */
+  step: number;
 }
 
 /** A pane: its tab bar and its active tab. */
@@ -285,6 +299,9 @@ export interface FavoriteView {
 
 /** Where letters typed in a pane go (`letters` in `settings.json`). */
 export type Letters = "commandLine" | "quickJump";
+
+/** Where the quick jump looks: the first name with its text, or the next or previous one from the cursor (↓ ↑). */
+export type JumpFrom = "first" | "next" | "previous";
 
 /** A button of the function key bar. */
 export interface FunctionKey {

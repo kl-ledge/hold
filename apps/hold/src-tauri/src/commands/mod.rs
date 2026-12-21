@@ -9,6 +9,7 @@
 pub mod act;
 pub mod drives;
 pub mod favorites;
+pub mod jumps;
 pub mod line;
 pub mod navigate;
 pub mod rows;

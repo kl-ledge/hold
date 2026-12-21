@@ -228,6 +228,8 @@ function lineKeys(letters: "commandLine" | "quickJump" = "commandLine") {
     letters,
     type: vi.fn(),
     quickJump: vi.fn(),
+    jumping: false,
+    jump: vi.fn(),
     submit: vi.fn(),
     leave: vi.fn(),
   } satisfies CommandLineKeys;
@@ -268,9 +270,63 @@ test("no key of the table goes to the line: Space marks, the keypad's + opens th
   const line = lineKeys();
   expect(keydownWith(line, { key: " ", code: "Space" }).ran).toEqual(["mark"]);
   expect(keydownWith(line, { key: "+", code: "NumpadAdd" }).ran).toEqual(["markMask"]);
-  // Ctrl Alt and a letter is the quick jump's (task 6), not the line's
-  expect(keydownWith(line, { key: "n", code: "KeyN", ctrlKey: true, altKey: true }).ran).toEqual([]);
+  // Ctrl Alt and a letter is the quick jump's, not the line's
+  expect(keydownWith(line, { key: "n", code: "KeyN", ctrlKey: true, altKey: true }).ran).toEqual([{ quickJump: "N" }]);
   expect(line.type).not.toHaveBeenCalled();
+});
+
+test("Ctrl Alt and a letter is the quick jump on QWERTY and AZERTY; AltGr types in the line instead", () => {
+  const line = lineKeys();
+  // AZERTY: the A of the layout is where QWERTY has Q
+  expect(keydownWith(line, { key: "a", code: "KeyQ", ctrlKey: true, altKey: true }).ran).toEqual([{ quickJump: "A" }]);
+  expect(matchKey(keymap, press("e", "KeyE", { ctrl: true, alt: true }))).toEqual({ quickJump: "E" });
+  // AltGr E types €: the line gets it, the quick jump does not open
+  expect(keydownWith(line, { key: "€", code: "KeyE", ctrlKey: true, altKey: true }, document.body, true).ran).toEqual([]);
+  expect(line.type).toHaveBeenLastCalledWith("€");
+  expect(matchKey(keymap, press("a", "KeyQ", { ctrl: true, alt: true, altGraph: true }))).not.toEqual({ quickJump: "A" });
+  expect(line.quickJump).not.toHaveBeenCalled();
+  expect(matchKey(keymap, press("ArrowDown", "ArrowDown", { alt: true }))).toBe("history");
+});
+
+test("while the quick jump shows, letters, Retour arrière, ↓ ↑, Échap and Entrée are its keys", () => {
+  const line = { ...lineKeys(), jumping: true };
+  for (const [init, call] of [
+    [{ key: "c", code: "KeyC" }, ["quickJump", "c"]],
+    [{ key: "C", code: "KeyC", shiftKey: true }, ["quickJump", "C"]],
+    [{ key: " ", code: "Space" }, ["quickJump", " "]],
+    [{ key: "Backspace", code: "Backspace" }, ["jump", "erase"]],
+    [{ key: "ArrowDown", code: "ArrowDown" }, ["jump", "next"]],
+    [{ key: "ArrowUp", code: "ArrowUp" }, ["jump", "previous"]],
+    [{ key: "Escape", code: "Escape" }, ["jump", "close"]],
+    [{ key: "Enter", code: "Enter" }, ["jump", "open"]],
+  ] as const) {
+    line.quickJump.mockClear();
+    line.jump.mockClear();
+    const { event, ran } = keydownWith(line, init);
+    expect(ran, init.key).toEqual([]);
+    expect(event.defaultPrevented, init.key).toBe(true);
+    expect(line[call[0]], init.key).toHaveBeenCalledWith(call[1]);
+  }
+  expect(line.type).not.toHaveBeenCalled();
+  // Ctrl Alt and a letter goes on typing
+  line.quickJump.mockClear();
+  expect(keydownWith(line, { key: "d", code: "KeyD", ctrlKey: true, altKey: true }).ran).toEqual([]);
+  expect(line.quickJump).toHaveBeenCalledWith("d");
+});
+
+test("any other key closes the quick jump and acts as it would", () => {
+  for (const [init, action] of [
+    [{ key: "End", code: "End" }, "last"],
+    [{ key: "F5", code: "F5" }, "copyToOther"],
+    [{ key: "ArrowLeft", code: "ArrowLeft", altKey: true }, "back"],
+    [{ key: "ArrowDown", code: "ArrowDown", shiftKey: true }, "markDown"],
+    [{ key: "Tab", code: "Tab" }, "otherPane"],
+  ] as const) {
+    const line = { ...lineKeys(), jumping: true };
+    const { ran } = keydownWith(line, init);
+    expect(line.jump, init.key).toHaveBeenCalledWith("close");
+    expect(ran, init.key).toEqual([action]);
+  }
 });
 
 test("with letters: quickJump, a letter goes to the quick jump instead", () => {
