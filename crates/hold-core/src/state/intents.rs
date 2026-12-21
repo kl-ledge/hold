@@ -77,7 +77,10 @@ impl Core {
     pub(super) fn begin(&mut self) {
         self.mark_run = None;
         let (p, t) = self.active();
-        self.tab_mut(p, t).alert = None;
+        let tab = self.tab_mut(p, t);
+        tab.alert = None;
+        // any other action closes the rename field (a click elsewhere)
+        tab.rename = None;
     }
 
     /// A key, a button or a menu, on the active pane. `page_rows` is how many rows the
@@ -169,7 +172,7 @@ impl Core {
                 self.set_sort(p, t, sort, &mut fx);
             }
             Action::ToggleHidden => self.toggle_hidden(&mut fx),
-            Action::Quit => fx.quit = true,
+            Action::Quit => self.quit(&mut fx),
             Action::OtherPane => {
                 if self.shown() == 2 {
                     let o = 1 - p;
@@ -309,13 +312,30 @@ impl Core {
             | Action::History
             | Action::QuickJump(_)
             | Action::QuickFilter => {}
-            // the function keys of lots 3 and 4: greyed in the bar
-            Action::View
-            | Action::Edit
-            | Action::CopyToOther
+            // F3 and F4: lot 4, greyed in the bar
+            Action::View | Action::Edit => {}
+            // lot 3's operations (`state/ops.rs`)
+            Action::CopyToOther
             | Action::MoveToOther
             | Action::NewFolder
-            | Action::Delete => {}
+            | Action::Delete
+            | Action::NewFile
+            | Action::Duplicate
+            | Action::RenameInPlace
+            | Action::DeletePermanent
+            | Action::ClipCopy
+            | Action::ClipCut
+            | Action::ClipPaste
+            | Action::CopyPath
+            | Action::CopyNames
+            | Action::Properties
+            | Action::ContextMenu
+            | Action::Undo
+            | Action::Redo
+            | Action::ShowQueue
+            | Action::PauseAll
+            | Action::CancelCurrent
+            | Action::Queue => self.op_action(action, &mut fx),
         }
         fx
     }
@@ -1007,7 +1027,7 @@ impl Core {
     /// generation, and the view asks for them again; the order stays, so a click on rows
     /// drawn before still lands ([`drawn`](Self::drawn)). A listing or a sort under way keeps
     /// its own.
-    fn rows_changed(&mut self, p: usize, t: usize) {
+    pub(super) fn rows_changed(&mut self, p: usize, t: usize) {
         let g = self.next_generation();
         let tab = self.tab_mut(p, t);
         if tab.settled() {

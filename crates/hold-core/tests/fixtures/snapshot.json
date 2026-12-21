@@ -65,7 +65,8 @@
             "path": "D:\\Projets\\berth",
             "step": 0
           }
-        ]
+        ],
+        "rename": null
       }
     }
   ],
@@ -422,6 +423,91 @@
       "context": "list"
     },
     {
+      "keys": "Shift+F4",
+      "action": "newFile",
+      "context": "list"
+    },
+    {
+      "keys": "Shift+F5",
+      "action": "duplicate",
+      "context": "list"
+    },
+    {
+      "keys": "Shift+F6",
+      "action": "renameInPlace",
+      "context": "list"
+    },
+    {
+      "keys": "Shift+Delete",
+      "action": "deletePermanent",
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+C",
+      "action": "clipCopy",
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+X",
+      "action": "clipCut",
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+V",
+      "action": "clipPaste",
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Shift+C",
+      "action": "copyPath",
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Alt+C",
+      "action": "copyNames",
+      "context": "list"
+    },
+    {
+      "keys": "Alt+Enter",
+      "action": "properties",
+      "context": "list"
+    },
+    {
+      "keys": "Shift+F10",
+      "action": "contextMenu",
+      "context": "list"
+    },
+    {
+      "keys": "ContextMenu",
+      "action": "contextMenu",
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Z",
+      "action": "undo",
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Y",
+      "action": "redo",
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+J",
+      "action": "showQueue",
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Alt+P",
+      "action": "pauseAll",
+      "context": "list"
+    },
+    {
+      "keys": "F2",
+      "action": "queue",
+      "context": "copyDialog"
+    },
+    {
       "keys": "Ctrl+Enter",
       "action": "insertName",
       "context": "both"
@@ -534,13 +620,6 @@
       "context": "list"
     },
     {
-      "keys": "Ctrl+Alt+C",
-      "action": {
-        "quickJump": "C"
-      },
-      "context": "list"
-    },
-    {
       "keys": "Ctrl+Alt+D",
       "action": {
         "quickJump": "D"
@@ -621,13 +700,6 @@
       "keys": "Ctrl+Alt+O",
       "action": {
         "quickJump": "O"
-      },
-      "context": "list"
-    },
-    {
-      "keys": "Ctrl+Alt+P",
-      "action": {
-        "quickJump": "P"
       },
       "context": "list"
     },
@@ -723,22 +795,22 @@
     {
       "action": "copyToOther",
       "key": "F5",
-      "enabled": false
+      "enabled": true
     },
     {
       "action": "moveToOther",
       "key": "F6",
-      "enabled": false
+      "enabled": true
     },
     {
       "action": "newFolder",
       "key": "F7",
-      "enabled": false
+      "enabled": true
     },
     {
       "action": "delete",
       "key": "F8",
-      "enabled": false
+      "enabled": true
     },
     {
       "action": "quit",
@@ -786,5 +858,17 @@
       "panes": [],
       "items": null
     }
-  ]
+  ],
+  "ops": {
+    "window": "closed",
+    "header": "Copies · 0 sur 0",
+    "cards": [],
+    "waiting": [],
+    "waitingButton": null,
+    "indicator": null,
+    "question": null,
+    "canUndo": false,
+    "canRedo": false
+  },
+  "dialog": null
 }

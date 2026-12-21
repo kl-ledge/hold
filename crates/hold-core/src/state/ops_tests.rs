@@ -1,0 +1,1089 @@
+//! The operations in the state (lot 3, task 5): what they act on, the windows, the queue,
+//! the copies window and its indicator, the questions, quitting. The engine is played by
+//! hand: a test hands the state what the engine would report.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use super::tests::{dir, file, listed, names, run_sorts, tab_view, under_cursor};
+use super::*;
+use crate::format::NBSP;
+use crate::keymap::Action;
+use crate::listing::{Changed, Changes};
+use crate::ops::queue::Lanes;
+use crate::ops::view::{CardState, DialogKind, OpsView, OpsWindow, QuestionView};
+use crate::ops::{Done, Failure, Mode, OnConflict, OpId, Outcome, Progress, Resolve, Work};
+
+fn act(core: &mut Core, action: Action) -> Effects {
+    core.act(action, 10, 1)
+}
+
+/// A clock the test moves by hand.
+pub(super) fn clocked(core: &mut Core) -> Arc<Mutex<Instant>> {
+    let at = Arc::new(Mutex::new(Instant::now()));
+    let read = at.clone();
+    core.set_clock(Arc::new(move || *read.lock().unwrap()));
+    at
+}
+
+pub(super) fn advance(clock: &Mutex<Instant>, ms: u64) {
+    *clock.lock().unwrap() += Duration::from_millis(ms);
+}
+
+/// `D:\x` with `..`, a folder and three files.
+pub(super) fn sample() -> Core {
+    listed(
+        r"D:\x",
+        vec![
+            dir("docs"),
+            file("a.txt", 1),
+            file("b.txt", 2),
+            file("c.txt", 3),
+        ],
+    )
+}
+
+pub(super) fn ops(core: &Core) -> OpsView {
+    core.snapshot().ops
+}
+
+fn dialog(core: &Core) -> crate::ops::view::DialogView {
+    core.snapshot().dialog.expect("a window is open")
+}
+
+fn sources_of(work: &Work) -> Vec<String> {
+    match work {
+        Work::Transfer { sources, .. }
+        | Work::Duplicate { sources, .. }
+        | Work::Recycle { sources }
+        | Work::Delete { sources } => sources.iter().map(|s| s.name.clone()).collect(),
+        other => panic!("no sources: {other:?}"),
+    }
+}
+
+/// F5 with `dest` typed: the job of the copy started.
+pub(super) fn copy_to(core: &mut Core, dest: &str) -> OpJob {
+    act(core, Action::CopyToOther);
+    let fx = core.dialog_submit(dest, OnConflict::Ask, false);
+    fx.ops.into_iter().next().expect("an operation started")
+}
+
+/// A copy started, its lanes given (disk 1), running.
+pub(super) fn running_copy(core: &mut Core, dest: &str, disk: u32) -> OpId {
+    let job = copy_to(core, dest);
+    let fx = core.on_op_lanes(
+        job.id,
+        Lanes {
+            disks: vec![disk],
+            network: false,
+        },
+    );
+    assert!(fx.op_run.contains(&job.id));
+    job.id
+}
+
+fn marked_names(core: &Core) -> Vec<String> {
+    let v = tab_view(core);
+    let rows = core.rows(v.id, v.generation, 0, 10_000).unwrap().rows;
+    names(core)
+        .into_iter()
+        .zip(rows)
+        .filter(|(_, r)| r.6 & crate::rows::MARKED != 0)
+        .map(|(n, _)| n)
+        .collect()
+}
+
+// ---- what an operation acts on ----------------------------------------------------------
+
+#[test]
+fn selection_is_shown_marks_else_cursor_never_parent() {
+    let mut core = sample();
+    assert_eq!(under_cursor(&core), "..");
+    let (p, t) = core.active();
+    assert!(core.selection(p, t).is_empty(), "`..` never");
+    assert!(act(&mut core, Action::CopyToOther).is_empty());
+    assert!(
+        core.snapshot().dialog.is_none(),
+        "nothing to copy: no window"
+    );
+    act(&mut core, Action::Down);
+    act(&mut core, Action::Down);
+    let names: Vec<String> = core.selection(p, t).into_iter().map(|s| s.name).collect();
+    assert_eq!(names, ["a.txt"], "the cursor's entry");
+    act(&mut core, Action::MarkNoSize);
+    act(&mut core, Action::Down);
+    act(&mut core, Action::MarkNoSize);
+    let picked = core.selection(p, t);
+    let names: Vec<&str> = picked.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["a.txt", "c.txt"], "the marks, not the cursor");
+    assert_eq!(picked[0].path, PathBuf::from(r"D:\x\a.txt"));
+    assert!(!picked[0].is_dir);
+}
+
+#[test]
+fn hidden_by_filter_not_taken() {
+    let mut core = sample();
+    act(&mut core, Action::MarkAll);
+    let tab = tab_view(&core).id;
+    let fx = core.quick_filter(tab, "a");
+    run_sorts(&mut core, &fx);
+    let (p, t) = core.active();
+    let names: Vec<String> = core.selection(p, t).into_iter().map(|s| s.name).collect();
+    assert_eq!(
+        names,
+        ["a.txt"],
+        "b.txt, c.txt and docs are hidden: not taken"
+    );
+    act(&mut core, Action::Delete);
+    assert_eq!(dialog(&core).text, "Envoyer « a.txt » à la corbeille ?");
+}
+
+#[test]
+fn marks_cleared_when_started() {
+    let mut core = sample();
+    act(&mut core, Action::MarkAll);
+    let tab = tab_view(&core).id;
+    let fx = core.quick_filter(tab, "a");
+    run_sorts(&mut core, &fx);
+    act(&mut core, Action::CopyToOther);
+    // a refusal: the marks stay
+    core.dialog_submit("", OnConflict::Ask, false);
+    assert!(core.snapshot().dialog.is_some());
+    core.dialog_submit(r"E:\Sauvegarde", OnConflict::Ask, false);
+    assert!(core.snapshot().dialog.is_none());
+    let fx = core.quick_filter(tab, "");
+    run_sorts(&mut core, &fx);
+    assert_eq!(
+        marked_names(&core),
+        ["docs", "b.txt", "c.txt"],
+        "only the sources' marks go; those the filter hid stay"
+    );
+}
+
+// ---- the windows --------------------------------------------------------------------------
+
+#[test]
+fn copy_window_texts_field_and_refusals() {
+    let mut core = sample();
+    act(&mut core, Action::Down);
+    act(&mut core, Action::Down);
+    act(&mut core, Action::CopyToOther);
+    let d = dialog(&core);
+    assert_eq!(d.kind, DialogKind::Copy);
+    assert_eq!(d.title, "Copier");
+    assert_eq!(d.text, "Copier « a.txt » vers :");
+    let field = d.field.unwrap();
+    assert_eq!(
+        field.value, r"D:\x\",
+        "the other pane's folder (one pane: its own)"
+    );
+    assert_eq!(field.select, [0, 5], "all selected");
+    assert_eq!(d.on_conflict, Some(OnConflict::Ask));
+    assert_eq!(
+        (d.button.as_str(), d.cancel.as_str()),
+        ("Copier", "Annuler")
+    );
+    core.dialog_submit("E:\\a*b", OnConflict::Ask, false);
+    assert_eq!(
+        dialog(&core).refusal.as_deref(),
+        Some(r#"Un nom ne peut pas contenir \ / : * ? " < > |"#)
+    );
+    core.dialog_cancel();
+    assert!(core.snapshot().dialog.is_none());
+    act(&mut core, Action::MarkAll);
+    act(&mut core, Action::MoveToOther);
+    assert_eq!(dialog(&core).text, "Déplacer 4 éléments vers :");
+    core.dialog_submit(r"D:\x\docs\sous", OnConflict::Ask, false);
+    assert_eq!(
+        dialog(&core).refusal.as_deref(),
+        Some("Impossible de déplacer « docs » dans lui-même.")
+    );
+    core.dialog_submit(r"D:\x", OnConflict::Ask, false);
+    assert_eq!(
+        dialog(&core).refusal.as_deref(),
+        Some("Ces éléments sont déjà dans ce dossier.")
+    );
+}
+
+#[test]
+fn copy_window_offers_the_hidden_other_pane() {
+    let mut core = sample();
+    act(&mut core, Action::TwoPanes);
+    let right = core.snapshot().panes[1].tab.id;
+    core.navigate(right, r"E:\Sauvegarde");
+    act(&mut core, Action::TwoPanes);
+    assert_eq!(core.snapshot().panes.len(), 1, "hidden");
+    act(&mut core, Action::Last);
+    act(&mut core, Action::CopyToOther);
+    assert_eq!(dialog(&core).field.unwrap().value, r"E:\Sauvegarde\");
+    let fx = core.dialog_submit(r"E:\Sauvegarde\", OnConflict::Replace, true);
+    let job = &fx.ops[0];
+    assert!(!job.short);
+    match &job.work {
+        Work::Transfer {
+            mode,
+            dest,
+            on_conflict,
+            ..
+        } => {
+            assert_eq!(*mode, Mode::Copy);
+            assert_eq!(dest, &PathBuf::from(r"E:\Sauvegarde"));
+            assert_eq!(*on_conflict, OnConflict::Replace);
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn copy_to_its_own_folder_duplicates() {
+    let mut core = sample();
+    act(&mut core, Action::Last);
+    let job = copy_to(&mut core, r"D:\x\");
+    assert_eq!(
+        job.work,
+        Work::Duplicate {
+            sources: vec![crate::ops::Source::new(
+                std::path::Path::new(r"D:\x"),
+                "c.txt",
+                false
+            )],
+            name: None
+        }
+    );
+}
+
+#[test]
+fn duplicate_one_opens_a_window_many_go_at_once() {
+    let mut core = listed(
+        r"D:\x",
+        vec![file("rapport.pdf", 1), file("rapport (2).pdf", 1)],
+    );
+    act(&mut core, Action::Last);
+    assert_eq!(under_cursor(&core), "rapport.pdf");
+    act(&mut core, Action::Duplicate);
+    let d = dialog(&core);
+    assert_eq!(d.kind, DialogKind::Duplicate);
+    assert_eq!(
+        (d.title.as_str(), d.text.as_str()),
+        ("Dupliquer", "Nom de la copie :")
+    );
+    let field = d.field.unwrap();
+    assert_eq!(field.value, "rapport (3).pdf");
+    assert_eq!(field.select, [0, 11], "the name without its extension");
+    core.dialog_submit("rapport (2).pdf", OnConflict::Ask, false);
+    assert_eq!(
+        dialog(&core).refusal.as_deref(),
+        Some("« rapport (2).pdf » existe déjà ici.")
+    );
+    let fx = core.dialog_submit("copie.pdf", OnConflict::Ask, false);
+    assert!(matches!(&fx.ops[0].work, Work::Duplicate { name: Some(n), .. } if n == "copie.pdf"));
+    act(&mut core, Action::MarkAll);
+    let fx = act(&mut core, Action::Duplicate);
+    assert!(core.snapshot().dialog.is_none(), "several: no window");
+    assert_eq!(sources_of(&fx.ops[0].work).len(), 2);
+    assert!(marked_names(&core).is_empty());
+}
+
+#[test]
+fn new_folder_and_new_file_windows() {
+    let mut core = sample();
+    act(&mut core, Action::NewFolder);
+    let d = dialog(&core);
+    assert_eq!(
+        (d.title.as_str(), d.text.as_str(), d.button.as_str()),
+        ("Nouveau dossier", "Nom du dossier :", "Créer")
+    );
+    let field = d.field.unwrap();
+    assert_eq!(
+        (field.value.as_str(), field.select),
+        ("Nouveau dossier", [0, 15])
+    );
+    core.dialog_submit("docs", OnConflict::Ask, false);
+    assert_eq!(
+        dialog(&core).refusal.as_deref(),
+        Some("« docs » existe déjà ici.")
+    );
+    // `docs\b` makes b in docs, which exists
+    let fx = core.dialog_submit(r"docs\b\c", OnConflict::Ask, false);
+    assert_eq!(
+        fx.ops[0],
+        OpJob {
+            id: fx.ops[0].id,
+            work: Work::NewFolder {
+                path: PathBuf::from(r"D:\x\docs\b\c")
+            },
+            short: true
+        },
+        "made at once, outside the queue"
+    );
+    act(&mut core, Action::NewFile);
+    let d = dialog(&core);
+    assert_eq!(
+        (d.title.as_str(), d.text.as_str()),
+        ("Nouveau fichier texte", "Nom du fichier :")
+    );
+    assert_eq!(d.field.unwrap().select, [0, 7], "« nouveau » selected");
+    core.dialog_submit(r"a\b.txt", OnConflict::Ask, false);
+    assert!(dialog(&core).refusal.is_some(), "no `\\` in a file's name");
+    core.dialog_submit("CON", OnConflict::Ask, false);
+    assert_eq!(
+        dialog(&core).refusal.as_deref(),
+        Some("« CON » est un nom réservé par Windows.")
+    );
+    let fx = core.dialog_submit("notes.txt", OnConflict::Ask, false);
+    assert_eq!(
+        fx.ops[0].work,
+        Work::NewFile {
+            path: PathBuf::from(r"D:\x\notes.txt")
+        }
+    );
+}
+
+#[test]
+fn delete_windows_and_what_the_bin_refuses() {
+    let mut core = sample();
+    act(&mut core, Action::MarkAll);
+    let fx = act(&mut core, Action::Delete);
+    let d = dialog(&core);
+    assert_eq!(
+        (d.title.as_str(), d.button.as_str()),
+        ("Supprimer", "Corbeille")
+    );
+    assert_eq!(d.text, "Envoyer 4 éléments à la corbeille ?");
+    assert!(!d.danger);
+    let check = fx.bin_checks[0].clone();
+    assert_eq!(check.paths.len(), 4);
+    // the bin refuses docs: said before asking, then two operations
+    core.on_bin_check(check.check, vec![PathBuf::from(r"D:\x\docs")]);
+    let d = dialog(&core);
+    assert_eq!(d.text, "Envoyer 3 éléments à la corbeille ?");
+    assert_eq!(
+        d.note.as_deref(),
+        Some(
+            "Ces éléments ne peuvent pas aller à la corbeille : ils seront supprimés définitivement."
+        )
+    );
+    assert_eq!(d.names, ["docs"]);
+    let fx = core.dialog_submit("", OnConflict::Ask, false);
+    assert_eq!(fx.ops.len(), 2);
+    assert!(matches!(&fx.ops[0].work, Work::Recycle { sources } if sources.len() == 3));
+    assert!(matches!(&fx.ops[1].work, Work::Delete { sources } if sources[0].name == "docs"));
+    // a late check is dropped
+    act(&mut core, Action::Last);
+    act(&mut core, Action::Delete);
+    core.on_bin_check(check.check, vec![PathBuf::from(r"D:\x\c.txt")]);
+    assert_eq!(dialog(&core).button, "Corbeille");
+    // all refused: « Supprimer définitivement »
+    let check = act(&mut core, Action::Delete).bin_checks[0].check;
+    core.on_bin_check(check, vec![PathBuf::from(r"D:\x\c.txt")]);
+    let d = dialog(&core);
+    assert_eq!(
+        (d.title.as_str(), d.button.as_str(), d.danger),
+        ("Supprimer définitivement", "Supprimer", true)
+    );
+    // Shift Delete always asks, and says it does not undo
+    core.dialog_cancel();
+    act(&mut core, Action::DeletePermanent);
+    let d = dialog(&core);
+    assert_eq!(
+        d.text,
+        "Supprimer définitivement « c.txt » ? Cette suppression ne s'annule pas."
+    );
+    assert!(d.danger);
+    let fx = core.dialog_submit("", OnConflict::Ask, false);
+    assert!(matches!(&fx.ops[0].work, Work::Delete { .. }));
+}
+
+// ---- rename in the list --------------------------------------------------------------------
+
+#[test]
+fn rename_in_the_list() {
+    let mut core = sample();
+    act(&mut core, Action::Down);
+    act(&mut core, Action::RenameInPlace);
+    let r = tab_view(&core).rename.expect("the field");
+    assert_eq!((r.row, r.value.as_str(), r.select), (1, "docs", [0, 4]));
+    let tab = tab_view(&core).id;
+    // unchanged: closes, nothing done
+    assert!(core.rename_commit(tab, "docs", false).ops.is_empty());
+    assert!(tab_view(&core).rename.is_none());
+    act(&mut core, Action::Down);
+    act(&mut core, Action::RenameInPlace);
+    assert_eq!(tab_view(&core).rename.unwrap().select, [0, 1], "the stem");
+    core.rename_commit(tab, "b.txt", false);
+    assert_eq!(
+        tab_view(&core).rename.unwrap().refusal.as_deref(),
+        Some("« b.txt » existe déjà ici.")
+    );
+    core.rename_commit(tab, "a.", false);
+    assert_eq!(
+        tab_view(&core).rename.unwrap().refusal.as_deref(),
+        Some("Un nom ne peut pas finir par un point ou une espace.")
+    );
+    // a change of case alone renames; Tab goes on to the next row
+    let fx = core.rename_commit(tab, "A.txt", true);
+    assert_eq!(
+        fx.ops[0].work,
+        Work::Rename {
+            from: PathBuf::from(r"D:\x\a.txt"),
+            to: PathBuf::from(r"D:\x\A.txt")
+        }
+    );
+    assert!(fx.ops[0].short);
+    assert_eq!(tab_view(&core).rename.unwrap().value, "b.txt");
+    core.rename_cancel(tab);
+    assert!(tab_view(&core).rename.is_none());
+    // another action closes it
+    act(&mut core, Action::RenameInPlace);
+    act(&mut core, Action::Up);
+    assert!(tab_view(&core).rename.is_none());
+}
+
+#[test]
+fn renamed_entry_takes_the_cursor_and_failure_alerts() {
+    let mut core = sample();
+    act(&mut core, Action::Last);
+    act(&mut core, Action::RenameInPlace);
+    let tab = tab_view(&core).id;
+    let job = core.rename_commit(tab, "z.txt", false).ops.remove(0);
+    core.on_op_done(
+        job.id,
+        Outcome {
+            done: vec![Done::Renamed {
+                from: PathBuf::from(r"D:\x\c.txt"),
+                to: PathBuf::from(r"D:\x\z.txt"),
+            }],
+            ..Outcome::default()
+        },
+    );
+    act(&mut core, Action::First);
+    // the watch brings the new name
+    let w = core.watches().into_iter().find(|w| w.tab == tab).unwrap();
+    core.on_changes(
+        w.tab,
+        w.epoch,
+        Changes::Names {
+            changed: vec![
+                Changed {
+                    name: "c.txt".into(),
+                    entry: None,
+                },
+                Changed {
+                    name: "z.txt".into(),
+                    entry: Some(file("z.txt", 3)),
+                },
+            ],
+            renamed: Vec::new(),
+        },
+    );
+    assert_eq!(under_cursor(&core), "z.txt");
+    // Windows refuses: the alert line
+    act(&mut core, Action::RenameInPlace);
+    let job = core.rename_commit(tab, "y.txt", false).ops.remove(0);
+    core.on_op_done(
+        job.id,
+        Outcome {
+            failed: vec![Failure {
+                name: "z.txt".into(),
+                message: "Accès refusé.".into(),
+            }],
+            ..Outcome::default()
+        },
+    );
+    assert_eq!(
+        tab_view(&core).alert.unwrap().text(),
+        "Impossible de renommer « z.txt » : Accès refusé."
+    );
+}
+
+// ---- the queue ----------------------------------------------------------------------------
+
+#[test]
+fn short_ops_skip_queue() {
+    let mut core = sample();
+    act(&mut core, Action::NewFolder);
+    let fx = core.dialog_submit("neuf", OnConflict::Ask, false);
+    assert!(fx.ops[0].short);
+    act(&mut core, Action::Last);
+    act(&mut core, Action::MoveToOther);
+    let fx = core.dialog_submit(r"D:\ailleurs", OnConflict::Ask, false);
+    assert!(fx.ops[0].short, "a move on the same volume is a rename");
+    act(&mut core, Action::MoveToOther);
+    let fx = core.dialog_submit(r"E:\ailleurs", OnConflict::Ask, false);
+    assert!(!fx.ops[0].short, "to another volume: the queue");
+    let id = fx.ops[0].id;
+    let fx = core.on_op_lanes(
+        id,
+        Lanes {
+            disks: vec![0, 1],
+            network: false,
+        },
+    );
+    assert_eq!(fx.op_run, [id]);
+}
+
+#[test]
+fn queue_runs_by_lanes_and_says_why_one_waits() {
+    let mut core = sample();
+    let clock = clocked(&mut core);
+    act(&mut core, Action::Last);
+    let first = running_copy(&mut core, r"E:\a", 1);
+    let second = copy_to(&mut core, r"E:\b");
+    let fx = core.on_op_lanes(
+        second.id,
+        Lanes {
+            disks: vec![1],
+            network: false,
+        },
+    );
+    assert!(fx.op_run.is_empty(), "the same disk: it waits");
+    advance(&clock, 700);
+    core.tick_ops();
+    let v = ops(&core);
+    assert_eq!(v.waiting.len(), 1);
+    assert_eq!(v.waiting[0].detail, "après la copie en cours");
+    assert_eq!(v.waiting[0].status, "en attente");
+    assert_eq!(v.waiting_button.as_deref(), Some("File d'attente (1)"));
+    assert_eq!(v.header, "Copies · 1 sur 2");
+    // cancel the waiting one: it leaves, its card with it
+    let fx = core.op_cancel(second.id);
+    assert_eq!(fx.op_control, [(second.id, OpControl::Cancel)]);
+    assert!(ops(&core).waiting.is_empty());
+    let fx = core.on_op_done(first, Outcome::default());
+    assert!(fx.op_run.is_empty());
+}
+
+#[test]
+fn pause_resume_and_pause_all() {
+    let mut core = sample();
+    act(&mut core, Action::Last);
+    let a = running_copy(&mut core, r"E:\a", 1);
+    let b = running_copy(&mut core, r"F:\b", 2);
+    let fx = act(&mut core, Action::PauseAll);
+    assert_eq!(
+        fx.op_control,
+        [(a, OpControl::Pause), (b, OpControl::Pause)]
+    );
+    let fx = core.op_resume(a);
+    assert_eq!(fx.op_control, [(a, OpControl::Resume)]);
+    // not all paused: Ctrl Alt P pauses the one running
+    let fx = act(&mut core, Action::PauseAll);
+    assert_eq!(fx.op_control, [(a, OpControl::Pause)]);
+    let fx = act(&mut core, Action::PauseAll);
+    assert_eq!(
+        fx.op_control,
+        [(a, OpControl::Resume), (b, OpControl::Resume)],
+        "all paused: all resumed"
+    );
+    let fx = act(&mut core, Action::CancelCurrent);
+    assert_eq!(fx.op_control, [(a, OpControl::Cancel)]);
+}
+
+// ---- the copies window and the indicator ---------------------------------------------------
+
+#[test]
+fn window_opens_after_600ms_only() {
+    let mut core = sample();
+    let clock = clocked(&mut core);
+    act(&mut core, Action::Last);
+    let id = running_copy(&mut core, r"E:\Sauvegarde", 1);
+    advance(&clock, 500);
+    core.tick_ops();
+    assert_eq!(ops(&core).window, OpsWindow::Closed);
+    assert!(ops(&core).cards.is_empty());
+    advance(&clock, 100);
+    assert!(core.tick_ops());
+    let v = ops(&core);
+    assert_eq!(v.window, OpsWindow::Open);
+    assert_eq!(v.cards.len(), 1);
+    assert_eq!(v.cards[0].title, r"c.txt → E:\Sauvegarde");
+    assert_eq!(v.cards[0].detail, "préparation…");
+    // a short one never shows
+    let mut quick = sample();
+    let clock = clocked(&mut quick);
+    act(&mut quick, Action::Last);
+    let q = running_copy(&mut quick, r"E:\x", 1);
+    advance(&clock, 300);
+    quick.on_op_done(q, Outcome::default());
+    advance(&clock, 600);
+    quick.tick_ops();
+    assert_eq!(ops(&quick).window, OpsWindow::Closed);
+    assert!(ops(&quick).cards.is_empty());
+    let _ = id;
+}
+
+#[test]
+fn running_card_speed_time_left_and_pause() {
+    let mut core = sample();
+    let clock = clocked(&mut core);
+    act(&mut core, Action::Last);
+    let id = running_copy(&mut core, r"E:\Sauvegarde", 1);
+    let mib = 1024 * 1024;
+    for i in 0..=10u64 {
+        if i > 0 {
+            advance(&clock, 500);
+        }
+        core.on_op_progress(
+            id,
+            Progress {
+                planning: false,
+                bytes: i * 92 * mib,
+                total_bytes: 9_000 * mib,
+                items: 0,
+                total_items: 10,
+            },
+        );
+    }
+    let card = ops(&core).cards[0].clone();
+    assert_eq!(card.state, CardState::Running);
+    assert_eq!(card.percent, 10);
+    assert_eq!(card.status, format!("10{NBSP}%"));
+    assert!(
+        card.detail.starts_with(&format!("184{NBSP}Mo/s · encore ")),
+        "{}",
+        card.detail
+    );
+    core.op_pause(id);
+    let card = ops(&core).cards[0].clone();
+    assert_eq!(
+        (card.state, card.detail.as_str()),
+        (CardState::Paused, "en pause")
+    );
+}
+
+#[test]
+fn done_card_stays_4s() {
+    let mut core = sample();
+    let clock = clocked(&mut core);
+    act(&mut core, Action::Last);
+    let id = running_copy(&mut core, r"E:\Sauvegarde", 1);
+    advance(&clock, 700);
+    core.tick_ops();
+    core.on_op_done(id, Outcome::default());
+    let card = ops(&core).cards[0].clone();
+    assert_eq!(card.state, CardState::Done);
+    assert_eq!(card.status, "fini");
+    assert_eq!(card.detail, r"Copié : c.txt → E:\Sauvegarde");
+    assert_eq!(card.percent, 100);
+    advance(&clock, 3_900);
+    core.tick_ops();
+    assert_eq!(ops(&core).cards.len(), 1);
+    advance(&clock, 200);
+    core.tick_ops();
+    let v = ops(&core);
+    assert!(v.cards.is_empty());
+    assert_eq!(
+        v.window,
+        OpsWindow::Closed,
+        "its last card gone, the window closes"
+    );
+}
+
+#[test]
+fn minimized_stays_minimized_for_new_ops() {
+    let mut core = sample();
+    let clock = clocked(&mut core);
+    act(&mut core, Action::Last);
+    running_copy(&mut core, r"E:\a", 1);
+    advance(&clock, 700);
+    core.tick_ops();
+    core.ops_window(OpsWindow::Minimized);
+    assert_eq!(ops(&core).window, OpsWindow::Minimized);
+    running_copy(&mut core, r"F:\b", 2);
+    advance(&clock, 700);
+    core.tick_ops();
+    let v = ops(&core);
+    assert_eq!(v.window, OpsWindow::Minimized);
+    assert_eq!(v.cards.len(), 2);
+    assert!(v.indicator.is_some());
+    // Ctrl J shows it, and tucks it away again
+    act(&mut core, Action::ShowQueue);
+    assert_eq!(ops(&core).window, OpsWindow::Open);
+    assert!(
+        ops(&core).indicator.is_none(),
+        "the indicator only while tucked away"
+    );
+    act(&mut core, Action::ShowQueue);
+    assert_eq!(ops(&core).window, OpsWindow::Minimized);
+}
+
+#[test]
+fn reopens_for_question_and_error() {
+    let mut core = sample();
+    let clock = clocked(&mut core);
+    act(&mut core, Action::Last);
+    let a = running_copy(&mut core, r"E:\a", 1);
+    advance(&clock, 700);
+    core.tick_ops();
+    core.ops_window(OpsWindow::Minimized);
+    core.on_op_room(a, 13_314_398_618, 3_328_599_654, "E:");
+    let v = ops(&core);
+    assert_eq!(v.window, OpsWindow::Open, "a question reopens it");
+    assert_eq!(
+        v.question,
+        Some(QuestionView::Room {
+            op: a,
+            text: format!("Il faut 12,4{NBSP}Go sur E: ; 3,1{NBSP}Go sont libres.")
+        })
+    );
+    let fx = core.answer_room(a, Some(RoomChoice::Anyway));
+    assert_eq!(fx.op_answers, [(a, OpAnswer::Room(RoomChoice::Anyway))]);
+    core.ops_window(OpsWindow::Minimized);
+    core.on_op_done(
+        a,
+        Outcome {
+            failed: vec![
+                Failure {
+                    name: "x".into(),
+                    message: "Accès refusé.".into(),
+                };
+                3
+            ],
+            ..Outcome::default()
+        },
+    );
+    let v = ops(&core);
+    assert_eq!(v.window, OpsWindow::Open, "an error reopens it");
+    let card = &v.cards[0];
+    assert_eq!(
+        (card.state, card.status.as_str(), card.detail.as_str()),
+        (CardState::Errors, "erreurs", "3 éléments non copiés")
+    );
+    assert_eq!(card.errors.len(), 3);
+    advance(&clock, 60_000);
+    core.tick_ops();
+    assert_eq!(ops(&core).cards.len(), 1, "an error stays until « Fermer »");
+    core.op_dismiss(a);
+    assert!(ops(&core).cards.is_empty());
+    // nothing could be done
+    let b = running_copy(&mut core, r"E:\b", 1);
+    core.on_op_done(
+        b,
+        Outcome {
+            fatal: Some("Le chemin d'accès spécifié est introuvable.".into()),
+            ..Outcome::default()
+        },
+    );
+    assert_eq!(
+        ops(&core).cards[0].detail,
+        "Impossible de copier : Le chemin d'accès spécifié est introuvable."
+    );
+}
+
+#[test]
+fn indicator_sums_running_ops_and_counts_waiting() {
+    let mut core = sample();
+    let clock = clocked(&mut core);
+    act(&mut core, Action::Last);
+    let a = running_copy(&mut core, r"E:\a", 1);
+    let b = running_copy(&mut core, r"F:\b", 2);
+    for c in 0..2 {
+        let w = copy_to(&mut core, &format!(r"E:\w{c}"));
+        core.on_op_lanes(
+            w.id,
+            Lanes {
+                disks: vec![1],
+                network: false,
+            },
+        );
+    }
+    let progress = |bytes, total_bytes| Progress {
+        planning: false,
+        bytes,
+        total_bytes,
+        items: 0,
+        total_items: 0,
+    };
+    core.on_op_progress(a, progress(60, 100));
+    core.on_op_progress(b, progress(64, 100));
+    advance(&clock, 700);
+    core.tick_ops();
+    core.ops_window(OpsWindow::Minimized);
+    let i = ops(&core).indicator.expect("tucked away");
+    assert_eq!(i.percent, 62);
+    assert_eq!(i.percent_text, format!("62{NBSP}%"));
+    assert_eq!(i.more.as_deref(), Some("+2"));
+    assert_eq!(
+        i.label,
+        format!("Copies en cours : 62{NBSP}%, 2 en attente")
+    );
+    core.op_pause(a);
+    core.op_pause(b);
+    assert_eq!(
+        ops(&core).indicator.unwrap().time.as_deref(),
+        Some("en pause")
+    );
+}
+
+#[test]
+fn progress_does_not_bump_generation() {
+    let mut core = sample();
+    act(&mut core, Action::Last);
+    let before = tab_view(&core).generation;
+    let id = running_copy(&mut core, r"E:\a", 1);
+    core.on_op_progress(
+        id,
+        Progress {
+            bytes: 10,
+            total_bytes: 100,
+            ..Progress::default()
+        },
+    );
+    core.tick_ops();
+    assert_eq!(tab_view(&core).generation, before);
+}
+
+// ---- conflicts --------------------------------------------------------------------------
+
+fn conflict(name: &str, mismatched: bool) -> Conflict {
+    Conflict {
+        name: name.into(),
+        folder: PathBuf::from(r"E:\Sauvegarde"),
+        new: Facts {
+            size: 1_258_291,
+            modified_ms: 1_766_245_980_000,
+        },
+        existing: Facts {
+            size: 1_153_434,
+            modified_ms: 1_766_050_860_000,
+        },
+        mismatched,
+        free_name: format!("{name} (2)"),
+    }
+}
+
+#[test]
+fn conflicts_one_by_one_apply_to_rest() {
+    let mut core = sample();
+    act(&mut core, Action::Last);
+    let id = running_copy(&mut core, r"E:\Sauvegarde", 1);
+    core.on_op_conflicts(
+        id,
+        vec![
+            conflict("a.txt", false),
+            conflict("b.txt", false),
+            conflict("c.txt", false),
+        ],
+    );
+    let Some(QuestionView::Conflict {
+        text,
+        new_line,
+        existing_line,
+        for_rest,
+        free_name,
+        ..
+    }) = ops(&core).question
+    else {
+        panic!("a conflict is asked");
+    };
+    assert_eq!(text, r"« a.txt » existe déjà dans E:\Sauvegarde.");
+    assert_eq!(
+        new_line,
+        format!("Nouveau : 1,2{NBSP}Mo · 20/12/2025 15:53 · plus récent")
+    );
+    assert_eq!(
+        existing_line,
+        format!("Existant : 1,1{NBSP}Mo · 18/12/2025 09:41")
+    );
+    assert_eq!(
+        for_rest.as_deref(),
+        Some("Faire de même pour les 2 autres conflits")
+    );
+    assert_eq!(free_name, "a.txt (2)");
+    assert_eq!(
+        ops(&core).window,
+        OpsWindow::Open,
+        "a question shows at once"
+    );
+    let fx = core.answer_conflict(id, ConflictChoice::Skip, false);
+    assert!(fx.op_answers.is_empty(), "two left");
+    let Some(QuestionView::Conflict { text, for_rest, .. }) = ops(&core).question else {
+        panic!();
+    };
+    assert_eq!(text, r"« b.txt » existe déjà dans E:\Sauvegarde.");
+    assert_eq!(
+        for_rest.as_deref(),
+        Some("Faire de même pour l'autre conflit")
+    );
+    let fx = core.answer_conflict(id, ConflictChoice::KeepBoth, true);
+    let e = |n: &str| PathBuf::from(format!(r"E:\Sauvegarde\{n}"));
+    assert_eq!(
+        fx.op_answers,
+        [(
+            id,
+            OpAnswer::Conflicts(vec![
+                (e("a.txt"), Resolve::Skip),
+                (e("b.txt"), Resolve::KeepBoth),
+                (e("c.txt"), Resolve::KeepBoth),
+            ])
+        )]
+    );
+    assert!(ops(&core).question.is_none());
+}
+
+#[test]
+fn mismatched_cannot_replace() {
+    let mut core = sample();
+    act(&mut core, Action::Last);
+    let id = running_copy(&mut core, r"E:\Sauvegarde", 1);
+    core.on_op_conflicts(id, vec![conflict("a", false), conflict("b", true)]);
+    let fx = core.answer_conflict(id, ConflictChoice::Replace, true);
+    assert!(
+        fx.op_answers.is_empty(),
+        "« pour tous » does not replace a folder"
+    );
+    let Some(QuestionView::Conflict {
+        can_replace,
+        replace_tip,
+        ..
+    }) = ops(&core).question
+    else {
+        panic!();
+    };
+    assert!(!can_replace);
+    assert_eq!(
+        replace_tip.as_deref(),
+        Some("Un dossier et un fichier ne se remplacent pas")
+    );
+    assert!(
+        core.answer_conflict(id, ConflictChoice::Replace, false)
+            .op_answers
+            .is_empty()
+    );
+    core.answer_conflict(id, ConflictChoice::Rename("b?".into()), false);
+    let Some(QuestionView::Conflict { refusal, .. }) = ops(&core).question else {
+        panic!();
+    };
+    assert!(refusal.is_some(), "« Renommer… » checks its name");
+    let fx = core.answer_conflict(id, ConflictChoice::Rename("b2".into()), false);
+    assert_eq!(fx.op_answers.len(), 1);
+}
+
+#[test]
+fn escape_cancels_operation() {
+    let mut core = sample();
+    act(&mut core, Action::Last);
+    let id = running_copy(&mut core, r"E:\Sauvegarde", 1);
+    core.on_op_conflicts(id, vec![conflict("a", false)]);
+    let fx = core.answer_conflict(id, ConflictChoice::Cancel, false);
+    assert_eq!(fx.op_control, [(id, OpControl::Cancel)]);
+    assert!(ops(&core).question.is_none());
+}
+
+#[test]
+fn questions_queued_in_order() {
+    let mut core = sample();
+    act(&mut core, Action::Last);
+    let a = running_copy(&mut core, r"E:\a", 1);
+    let b = running_copy(&mut core, r"F:\b", 2);
+    core.on_op_room(b, 10, 1, "F:");
+    core.on_op_conflicts(a, vec![conflict("x", false)]);
+    assert!(matches!(ops(&core).question, Some(QuestionView::Room { op, .. }) if op == b));
+    assert!(
+        core.answer_conflict(a, ConflictChoice::Skip, false)
+            .op_answers
+            .is_empty(),
+        "one window at a time: a's turn has not come"
+    );
+    core.answer_room(b, None);
+    assert!(matches!(ops(&core).question, Some(QuestionView::Conflict { op, .. }) if op == a));
+}
+
+// ---- the command line and quitting ---------------------------------------------------------
+
+#[test]
+fn md_and_mkdir_in_command_line() {
+    let mut core = sample();
+    let fx = core.run_command(r"md neuf\sous");
+    assert_eq!(
+        fx.ops[0].work,
+        Work::NewFolder {
+            path: PathBuf::from(r"D:\x\neuf\sous")
+        }
+    );
+    let fx = core.run_command(r"MKDIR E:\ailleurs");
+    assert_eq!(
+        fx.ops[0].work,
+        Work::NewFolder {
+            path: PathBuf::from(r"E:\ailleurs")
+        }
+    );
+    assert!(
+        core.run_command("md").ops.is_empty(),
+        "md alone does nothing"
+    );
+    assert!(core.run_command("md   ").ops.is_empty());
+    let fx = core.run_command("md a?b");
+    assert!(fx.ops.is_empty());
+    assert_eq!(
+        tab_view(&core).alert.unwrap().text(),
+        r#"Impossible de créer « a?b » : Un nom ne peut pas contenir \ / : * ? " < > |"#
+    );
+    // the cursor goes to the folder made, once the watch brings it
+    let job = core.run_command("md neuf").ops.remove(0);
+    core.on_op_done(
+        job.id,
+        Outcome {
+            done: vec![Done::Created {
+                path: PathBuf::from(r"D:\x\neuf"),
+            }],
+            ..Outcome::default()
+        },
+    );
+    let tab = tab_view(&core).id;
+    let w = core.watches().into_iter().find(|w| w.tab == tab).unwrap();
+    core.on_changes(
+        w.tab,
+        w.epoch,
+        Changes::Names {
+            changed: vec![Changed {
+                name: "neuf".into(),
+                entry: Some(dir("neuf")),
+            }],
+            renamed: Vec::new(),
+        },
+    );
+    assert_eq!(under_cursor(&core), "neuf");
+}
+
+#[test]
+fn quit_with_running_ops_asks() {
+    let mut core = sample();
+    assert!(
+        act(&mut core, Action::Quit).quit,
+        "nothing under way: quits"
+    );
+    act(&mut core, Action::Last);
+    let a = running_copy(&mut core, r"E:\a", 1);
+    let b = copy_to(&mut core, r"E:\b").id;
+    let fx = act(&mut core, Action::Quit);
+    assert!(!fx.quit);
+    let d = dialog(&core);
+    assert_eq!(d.kind, DialogKind::Quit);
+    assert_eq!(d.title, "Des copies sont en cours");
+    assert_eq!(
+        d.text,
+        "Quitter arrête 2 opérations. Ce qui est déjà copié reste."
+    );
+    assert_eq!(
+        (d.button.as_str(), d.cancel.as_str()),
+        ("Quitter quand même", "Continuer les copies")
+    );
+    core.dialog_cancel();
+    assert!(!act(&mut core, Action::Quit).quit);
+    let fx = core.dialog_submit("", OnConflict::Ask, false);
+    assert!(fx.quit);
+    assert_eq!(
+        fx.op_control,
+        [(a, OpControl::Cancel), (b, OpControl::Cancel)]
+    );
+}
+
+#[test]
+fn function_keys_f5_to_f8_work() {
+    let core = sample();
+    let keys = core.snapshot().function_keys;
+    let enabled: Vec<bool> = keys.iter().map(|k| k.enabled).collect();
+    assert_eq!(enabled, [false, false, true, true, true, true, true]);
+}

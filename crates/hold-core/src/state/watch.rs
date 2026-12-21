@@ -196,6 +196,10 @@ impl Core {
         tab.list = super::tab::Listing::new(applied.entries, applied.order, true);
         let up = tab.up();
         tab.cursor.resolve(&tab.list, up);
+        // an operation's result came: the cursor goes to it
+        if let Some(name) = tab.expect.clone() {
+            self.expect(p, t, name);
+        }
         self.bump(p, t);
     }
 }

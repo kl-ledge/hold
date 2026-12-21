@@ -1,0 +1,18 @@
+//! The operations' pure rules (lot 3): what an operation is asked to do and what it did
+//! ([`request`]), the destination typed in the Copy window ([`dest`]), the names Hold gives
+//! ([`names`]), the queue's lanes ([`queue`]), the speed and time left ([`pace`]), undo and
+//! redo ([`undo`]), and their French words ([`messages`]). The state that holds them is in
+//! [`crate::state`]; the threads that carry them out are `hold-engine`'s.
+
+pub mod dest;
+pub mod messages;
+pub mod names;
+pub mod pace;
+pub mod queue;
+pub mod request;
+pub mod undo;
+pub mod view;
+
+pub use request::{
+    Done, Failure, Mode, OnConflict, OpId, Outcome, Progress, Resolve, Source, Step, Work,
+};

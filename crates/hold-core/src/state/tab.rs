@@ -515,6 +515,16 @@ pub(crate) struct Unfiltered {
     pub show_hidden: bool,
 }
 
+/// The entry renamed in the list (Shift F6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Renaming {
+    /// Its name now.
+    pub name: Arc<str>,
+    pub is_dir: bool,
+    /// Why the name typed last is refused: the bubble under the field.
+    pub refusal: Option<String>,
+}
+
 /// What a tab goes back to when the folder it was going to cannot be listed.
 #[derive(Debug, Clone)]
 pub(crate) enum Fallback {
@@ -591,6 +601,11 @@ pub(crate) struct Tab {
     pub filter_first: bool,
     /// The order before the quick filter, while it holds.
     pub unfiltered: Option<Unfiltered>,
+    /// The entry renamed in the list (Shift F6).
+    pub rename: Option<Renaming>,
+    /// The entry an operation made, renamed or brought back: the cursor goes to it as soon
+    /// as the watch brings it.
+    pub expect: Option<Arc<str>>,
 }
 
 impl Tab {
@@ -619,6 +634,8 @@ impl Tab {
             filter: None,
             filter_first: false,
             unfiltered: None,
+            rename: None,
+            expect: None,
         }
     }
 
