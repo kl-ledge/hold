@@ -1,0 +1,311 @@
+//! Folder sizes: Space on a folder and Alt Shift Enter start them, the rows show « … » then
+//! the size, the size sort and the marked weight count them, and a folder change or Ctrl R
+//! drops them (lot 2, task 3).
+
+use super::tests::{Feed, at, dir, file, listed, names, run_sorts, tab_view, under_cursor};
+use super::*;
+use crate::keymap::Action;
+use crate::listing::FolderSize;
+
+fn act(core: &mut Core, action: Action) -> Effects {
+    core.act(action, 10, 1)
+}
+
+/// `D:\x` with `..`, two folders and two files.
+fn sample() -> Core {
+    listed(
+        r"D:\x",
+        vec![
+            dir("docs"),
+            dir("src"),
+            file("a.rs", 100),
+            file("b.rs", 200),
+        ],
+    )
+}
+
+/// The Size column of the row named `name`.
+fn size_of(core: &Core, name: &str) -> String {
+    let v = tab_view(core);
+    let rows = core.rows(v.id, v.generation, 0, 10_000).unwrap().rows;
+    let at = names(core)
+        .iter()
+        .position(|n| n == name)
+        .unwrap_or_else(|| panic!("no row {name}"));
+    rows[at].2.clone()
+}
+
+/// Hands every walk of `fx` its size, as the size service would; returns what the results
+/// ask for.
+fn answer(core: &mut Core, fx: &Effects, size: impl Fn(&SizeJob) -> FolderSize) -> Effects {
+    let mut out = Effects::default();
+    for job in &fx.sizes {
+        out.merge(core.on_size(job.tab, job.epoch, job.index, size(job)));
+    }
+    out
+}
+
+fn bytes(bytes: u64) -> FolderSize {
+    FolderSize {
+        bytes,
+        partial: false,
+    }
+}
+
+#[test]
+fn space_on_a_folder_starts_its_size_and_the_row_shows_dots_then_the_size() {
+    let mut core = sample();
+    act(&mut core, Action::Down);
+    let fx = act(&mut core, Action::Mark);
+    assert_eq!(fx.sizes.len(), 1, "one walk");
+    let job = &fx.sizes[0];
+    assert_eq!(job.path, PathBuf::from(r"D:\x\docs"));
+    assert_eq!(job.tab, tab_view(&core).id);
+    assert_eq!(size_of(&core, "docs"), "…");
+    assert_eq!(size_of(&core, "src"), "<DOSSIER>");
+    let generation = tab_view(&core).generation;
+    answer(&mut core, &fx, |_| bytes(1_258_291));
+    assert_eq!(size_of(&core, "docs"), "1,2\u{a0}Mo");
+    assert_ne!(
+        tab_view(&core).generation,
+        generation,
+        "the view asks for the rows again"
+    );
+}
+
+#[test]
+fn a_partial_size_ends_with_plus() {
+    let mut core = sample();
+    act(&mut core, Action::Down);
+    let fx = act(&mut core, Action::Mark);
+    answer(&mut core, &fx, |_| FolderSize {
+        bytes: 1_258_291,
+        partial: true,
+    });
+    assert_eq!(size_of(&core, "docs"), "1,2\u{a0}Mo+");
+}
+
+#[test]
+fn insert_and_space_on_a_file_start_no_size() {
+    let mut core = sample();
+    act(&mut core, Action::Down);
+    let fx = act(&mut core, Action::MarkNoSize);
+    assert!(fx.sizes.is_empty());
+    assert_eq!(size_of(&core, "docs"), "<DOSSIER>");
+    act(&mut core, Action::Last);
+    let fx = act(&mut core, Action::Mark);
+    assert!(fx.sizes.is_empty());
+    // `..`
+    act(&mut core, Action::First);
+    let fx = act(&mut core, Action::Mark);
+    assert!(fx.sizes.is_empty());
+}
+
+#[test]
+fn a_size_known_or_under_way_is_not_walked_again() {
+    let mut core = sample();
+    act(&mut core, Action::Down);
+    let first = act(&mut core, Action::Mark);
+    act(&mut core, Action::Up);
+    // unmarked, still being walked
+    assert!(act(&mut core, Action::Mark).sizes.is_empty());
+    answer(&mut core, &first, |_| bytes(10));
+    act(&mut core, Action::Up);
+    assert!(act(&mut core, Action::Mark).sizes.is_empty());
+    assert_eq!(size_of(&core, "docs"), "10\u{a0}o");
+}
+
+#[test]
+fn alt_shift_enter_computes_every_folder() {
+    let mut core = sample();
+    act(&mut core, Action::Down);
+    let one = act(&mut core, Action::Mark);
+    answer(&mut core, &one, |_| bytes(5));
+    let fx = act(&mut core, Action::FolderSizes);
+    let paths: Vec<_> = fx.sizes.iter().map(|j| j.path.clone()).collect();
+    assert_eq!(paths, [PathBuf::from(r"D:\x\src")], "docs is known already");
+    assert_eq!(size_of(&core, "src"), "…");
+    assert_eq!(size_of(&core, "a.rs"), "100\u{a0}o");
+    assert_eq!(under_cursor(&core), "src", "the cursor stays");
+    assert_eq!(tab_view(&core).marked, 1, "the marks stay");
+}
+
+#[test]
+fn size_sort_uses_the_computed_sizes() {
+    let mut core = listed(
+        r"D:\x",
+        vec![
+            dir("petit"),
+            dir("gros"),
+            dir("inconnu"),
+            file("a", 50),
+            file("b", 70),
+        ],
+    );
+    let fx = act(&mut core, Action::FolderSizes);
+    assert_eq!(fx.sizes.len(), 3);
+    let fx = Effects {
+        sizes: fx
+            .sizes
+            .into_iter()
+            .filter(|j| !j.path.ends_with("inconnu"))
+            .collect(),
+        ..Effects::default()
+    };
+    answer(&mut core, &fx, |j| {
+        bytes(if j.path.ends_with("gros") { 9_000 } else { 10 })
+    });
+    // Ctrl F6: biggest first; a folder without its size counts as 0
+    let fx = act(&mut core, Action::SortSize);
+    run_sorts(&mut core, &fx);
+    assert_eq!(names(&core), ["..", "gros", "petit", "inconnu", "b", "a"]);
+    // the other direction: smallest first, folders still first
+    let fx = act(&mut core, Action::SortReverse);
+    run_sorts(&mut core, &fx);
+    assert_eq!(names(&core), ["..", "inconnu", "petit", "gros", "a", "b"]);
+}
+
+#[test]
+fn a_size_coming_in_sorted_by_size_sorts_again() {
+    let mut core = listed(r"D:\x", vec![dir("petit"), dir("gros"), file("a", 50)]);
+    let fx = act(&mut core, Action::SortSize);
+    run_sorts(&mut core, &fx);
+    assert_eq!(
+        names(&core),
+        ["..", "petit", "gros", "a"],
+        "both at 0: by name, reversed"
+    );
+    let walks = act(&mut core, Action::FolderSizes);
+    let sorts = answer(&mut core, &walks, |j| {
+        bytes(if j.path.ends_with("gros") { 9_000 } else { 10 })
+    });
+    assert!(!sorts.sort.is_empty(), "a sort off the lock");
+    run_sorts(&mut core, &sorts);
+    assert_eq!(names(&core), ["..", "gros", "petit", "a"]);
+}
+
+#[test]
+fn a_listing_done_sorted_by_size_is_sorted_again_with_the_sizes() {
+    let (mut core, mut feed) = at(r"D:\x");
+    let fx = act(&mut core, Action::SortSize);
+    feed.resort(&fx);
+    feed.batch(&mut core, vec![dir("petit"), dir("gros")], false);
+    let walks = act(&mut core, Action::FolderSizes);
+    assert_eq!(walks.sizes.len(), 2);
+    let during = answer(&mut core, &walks, |j| {
+        bytes(if j.path.ends_with("gros") { 9_000 } else { 10 })
+    });
+    assert!(during.sort.is_empty(), "the listing under way goes on");
+    let id = tab_view(&core).id;
+    assert!(
+        core.size_sort(id).is_none(),
+        "not before the listing is done"
+    );
+    feed.batch(&mut core, vec![file("a", 1)], true);
+    let job = core.size_sort(id).expect("sorted again with the sizes");
+    assert!(core.size_sort(id).is_none(), "once");
+    let fx = Effects {
+        sort: vec![job],
+        ..Effects::default()
+    };
+    run_sorts(&mut core, &fx);
+    assert_eq!(names(&core), ["..", "gros", "petit", "a"]);
+    assert!(core.size_sort(id).is_none(), "a sort's result asks no sort");
+}
+
+#[test]
+fn marked_weight_counts_the_sizes() {
+    let mut core = sample();
+    act(&mut core, Action::Down);
+    let fx = act(&mut core, Action::Mark);
+    answer(&mut core, &fx, |_| bytes(1_258_291 - 100));
+    // and a.rs (100 o)
+    act(&mut core, Action::Down);
+    act(&mut core, Action::Mark);
+    assert_eq!(
+        tab_view(&core).summary,
+        "2 marqués sur 4, 1,2\u{a0}Mo · 2 dossiers · 2 fichiers, 300\u{a0}o"
+    );
+}
+
+#[test]
+fn sizes_dropped_on_folder_change_and_late_results_ignored() {
+    let mut core = sample();
+    act(&mut core, Action::Down);
+    let walk = act(&mut core, Action::Mark);
+    let id = tab_view(&core).id;
+    // Enter on docs
+    act(&mut core, Action::Up);
+    let fx = act(&mut core, Action::Open);
+    assert_eq!(fx.cancel_sizes, [id], "the walks of the tab are given up");
+    let mut feed = Feed::of(&fx);
+    feed.batch(&mut core, vec![dir("docs"), dir("autre")], true);
+    let generation = tab_view(&core).generation;
+    // the old folder's walk comes in late: dropped, even on an entry of the same index
+    let late = answer(&mut core, &walk, |_| bytes(7));
+    assert!(late.is_empty());
+    assert_eq!(tab_view(&core).generation, generation);
+    assert_eq!(size_of(&core, "docs"), "<DOSSIER>");
+    // back: the sizes are gone
+    let fx = act(&mut core, Action::Parent);
+    Feed::of(&fx).batch(
+        &mut core,
+        vec![dir("docs"), dir("src"), file("a.rs", 100)],
+        true,
+    );
+    assert_eq!(size_of(&core, "docs"), "<DOSSIER>");
+}
+
+#[test]
+fn refresh_drops_the_sizes() {
+    let mut core = sample();
+    act(&mut core, Action::Down);
+    let walk = act(&mut core, Action::Mark);
+    answer(&mut core, &walk, |_| bytes(10));
+    let pending = act(&mut core, Action::Mark);
+    let id = tab_view(&core).id;
+    let fx = act(&mut core, Action::Refresh);
+    assert_eq!(fx.cancel_sizes, [id]);
+    assert_eq!(size_of(&core, "docs"), "<DOSSIER>", "dropped at once");
+    let mut feed = Feed::of(&fx);
+    feed.batch(
+        &mut core,
+        vec![
+            dir("docs"),
+            dir("src"),
+            file("a.rs", 100),
+            file("b.rs", 200),
+        ],
+        true,
+    );
+    assert!(answer(&mut core, &pending, |_| bytes(3)).is_empty());
+    assert_eq!(size_of(&core, "src"), "<DOSSIER>");
+    assert_eq!(tab_view(&core).marked, 2, "the marks stay over Ctrl R");
+}
+
+#[test]
+fn closing_a_tab_gives_up_its_walks() {
+    let mut core = sample();
+    act(&mut core, Action::Down);
+    act(&mut core, Action::Mark);
+    let id = tab_view(&core).id;
+    act(&mut core, Action::TabNew);
+    let fx = core.tab_close(id);
+    assert_eq!(fx.cancel_sizes, [id]);
+}
+
+#[test]
+fn a_new_tab_keeps_the_sizes_known() {
+    let mut core = sample();
+    act(&mut core, Action::Down);
+    let walk = act(&mut core, Action::Mark);
+    answer(&mut core, &walk, |_| bytes(10));
+    act(&mut core, Action::Mark);
+    act(&mut core, Action::TabNew);
+    assert_eq!(size_of(&core, "docs"), "10\u{a0}o");
+    assert_eq!(
+        size_of(&core, "src"),
+        "<DOSSIER>",
+        "a walk under way stays the other tab's"
+    );
+}
