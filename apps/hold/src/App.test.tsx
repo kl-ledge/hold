@@ -342,6 +342,69 @@ test("with letters: quickJump a letter opens it; Entrée closes it and opens, an
   }
 });
 
+test("Ctrl S opens the badge as « Filtre »: letters filter in Rust, ↓ ↑ move, Retour arrière widens, Ctrl S changes mode, Échap takes the filter away", async () => {
+  const { getByRole, queryByRole } = render(<App />);
+  await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+  invoke.mockClear();
+  down({ key: "s", code: "KeyS", ctrlKey: true });
+  const pane = getByRole("region", { name: "Volet gauche" });
+  expect(pane.querySelector('[role="status"][aria-label="Filtre"]')).not.toBeNull();
+  expect(jumpText()).toBe("");
+  expect(invoke).not.toHaveBeenCalledWith("act", expect.anything());
+  down({ key: "r", code: "KeyR" });
+  down({ key: "a", code: "KeyA" });
+  expect(jumpText()).toBe("ra");
+  expect(lastOf("quick_filter")).toEqual({ tab: 2, text: "ra" });
+  expect(lastOf("quick_jump")).toBeUndefined();
+  down({ key: "ArrowDown", code: "ArrowDown" });
+  expect(lastOf("act")).toEqual({ action: "down", pageRows: expect.any(Number), columns: 1 });
+  down({ key: "ArrowUp", code: "ArrowUp" });
+  expect(lastOf("act")).toEqual({ action: "up", pageRows: expect.any(Number), columns: 1 });
+  down({ key: "Backspace", code: "Backspace" });
+  expect(lastOf("quick_filter")).toEqual({ tab: 2, text: "r" });
+  // Ctrl S: the quick jump, the text kept; the filter goes, then the cursor jumps
+  down({ key: "s", code: "KeyS", ctrlKey: true });
+  expect(queryByRole("status", { name: "Saut rapide" })).not.toBeNull();
+  expect(jumpText()).toBe("r");
+  expect(lastOf("quick_filter")).toEqual({ tab: 2, text: "" });
+  await waitFor(() => expect(lastOf("quick_jump")).toEqual({ tab: 2, text: "r", from: "first" }));
+  down({ key: "s", code: "KeyS", ctrlKey: true });
+  expect(queryByRole("status", { name: "Filtre" })).not.toBeNull();
+  expect(lastOf("quick_filter")).toEqual({ tab: 2, text: "r" });
+  invoke.mockClear();
+  down({ key: "Escape", code: "Escape" });
+  expect(queryByRole("status", { name: "Filtre" })).toBeNull();
+  expect(lastOf("quick_filter")).toEqual({ tab: 2, text: "" });
+  expect(invoke).not.toHaveBeenCalledWith("act", expect.anything());
+});
+
+test("Ctrl S reopens the tab's filter; another key closes the badge and keeps it; Entrée opens, then takes it away", async () => {
+  const filtered = structuredClone(fixture) as unknown as { panes: { tab: { filter: string | null } }[] };
+  filtered.panes[0]!.tab.filter = "rap";
+  answers.get_snapshot = filtered;
+  try {
+    const { getByRole, queryByRole } = render(<App />);
+    await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+    invoke.mockClear();
+    down({ key: "s", code: "KeyS", ctrlKey: true });
+    expect(jumpText()).toBe("rap");
+    down({ key: "End", code: "End" });
+    expect(queryByRole("status", { name: "Filtre" })).toBeNull();
+    expect(lastOf("act")).toEqual({ action: "last", pageRows: expect.any(Number), columns: 1 });
+    expect(lastOf("quick_filter")).toBeUndefined();
+    down({ key: "s", code: "KeyS", ctrlKey: true });
+    invoke.mockClear();
+    down({ key: "Enter", code: "Enter" });
+    expect(queryByRole("status", { name: "Filtre" })).toBeNull();
+    expect(lastOf("act")).toEqual({ action: "open", pageRows: expect.any(Number), columns: 1 });
+    await waitFor(() => expect(lastOf("quick_filter")).toEqual({ tab: 2, text: "" }));
+    const order = invoke.mock.calls.map(([c]) => c).filter((c) => c === "act" || c === "quick_filter");
+    expect(order).toEqual(["act", "quick_filter"]);
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
 test("a folder change or a click closes the quick jump", async () => {
   const { getByRole, queryByRole } = render(<App />);
   await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());

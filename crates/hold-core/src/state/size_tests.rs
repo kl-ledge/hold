@@ -58,6 +58,13 @@ fn bytes(bytes: u64) -> FolderSize {
     }
 }
 
+/// Space then ↓: what Space did before it stopped moving the cursor (2026-12-21).
+fn space_down(core: &mut Core) -> Effects {
+    let fx = act(core, Action::Mark);
+    act(core, Action::Down);
+    fx
+}
+
 #[test]
 fn space_on_a_folder_starts_its_size_and_the_row_shows_dots_then_the_size() {
     let mut core = sample();
@@ -125,7 +132,7 @@ fn a_size_known_or_under_way_is_not_walked_again() {
 fn alt_shift_enter_computes_every_folder() {
     let mut core = sample();
     act(&mut core, Action::Down);
-    let one = act(&mut core, Action::Mark);
+    let one = space_down(&mut core);
     answer(&mut core, &one, |_| bytes(5));
     let fx = act(&mut core, Action::FolderSizes);
     let paths: Vec<_> = fx.sizes.iter().map(|j| j.path.clone()).collect();
@@ -234,7 +241,7 @@ fn marked_weight_counts_the_sizes() {
 fn sizes_dropped_on_folder_change_and_late_results_ignored() {
     let mut core = sample();
     act(&mut core, Action::Down);
-    let walk = act(&mut core, Action::Mark);
+    let walk = space_down(&mut core);
     let id = tab_view(&core).id;
     // Enter on docs
     act(&mut core, Action::Up);
@@ -262,9 +269,9 @@ fn sizes_dropped_on_folder_change_and_late_results_ignored() {
 fn refresh_drops_the_sizes() {
     let mut core = sample();
     act(&mut core, Action::Down);
-    let walk = act(&mut core, Action::Mark);
+    let walk = space_down(&mut core);
     answer(&mut core, &walk, |_| bytes(10));
-    let pending = act(&mut core, Action::Mark);
+    let pending = space_down(&mut core);
     let id = tab_view(&core).id;
     let fx = act(&mut core, Action::Refresh);
     assert_eq!(fx.cancel_sizes, [id]);
@@ -400,7 +407,7 @@ fn sorted_by_size_the_list_is_sorted_again_once_the_walks_are_done() {
 fn a_failed_navigation_brings_the_sizes_back() {
     let mut core = sample();
     act(&mut core, Action::Down);
-    let walk = act(&mut core, Action::Mark);
+    let walk = space_down(&mut core);
     answer(&mut core, &walk, |_| bytes(10));
     // Enter on src, which cannot be opened
     let fx = act(&mut core, Action::Open);

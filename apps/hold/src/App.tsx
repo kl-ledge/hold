@@ -9,6 +9,7 @@ import { CommandLine } from "./views/CommandLine";
 import { FunctionBar } from "./views/FunctionBar";
 import { MaskDialog } from "./views/MaskDialog";
 import { Pane } from "./views/Pane";
+import type { JumpMode } from "./views/QuickJump";
 import { TitleBar } from "./views/TitleBar";
 
 /**
@@ -26,12 +27,13 @@ const quoted = (text: string) => (text.includes(" ") ? `"${text}"` : text);
  */
 const joined = (dir: string, name: string) => `${dir.replace(/\\+$/, "")}\\${name}`;
 
-/** The quick jump while its badge shows: its pane, the tab and folder it jumps in (another one closes it), the text typed. */
+/** The badge while it shows: its pane, the tab and folder it works in (another one closes it), the text typed, the quick jump or the quick filter. */
 interface Jump {
   pane: number;
   tab: TabId;
   path: string;
   text: string;
+  mode: JumpMode;
 }
 
 /**
@@ -42,8 +44,10 @@ interface Jump {
  * (the Theme setting arrives with Paramètres, lot 6). Keys go through the snapshot's key table to
  * Rust; the WebView's own keys never act. The command line's text stays here until Entrée
  * (`run_command`), Tab (`complete`) or a command of its history. The history popup (Alt ↓) hangs
- * under a pane's path line; the quick jump's text stays here too, Rust moving the cursor
- * (`quick_jump`), and a folder change, a click or a key not its own closes it.
+ * under a pane's path line; the text of the quick jump and of the quick filter (one badge, two
+ * modes, Ctrl S between them) stays here too, Rust moving the cursor (`quick_jump`) or filtering
+ * the list (`quick_filter`), and a folder change, a click or a key not its own closes it (the
+ * filter stays: Échap takes it away).
  * @returns The window's content.
  */
 export function App() {
@@ -110,45 +114,78 @@ export function App() {
     jumpNow.current = next;
     setJumpShown(next);
   }, []);
-  // a letter: it opens on the active pane's tab with it, or adds it; the cursor goes to the first name with the text
+  // the text of the badge in its mode: the cursor to the first name that starts with it, or the list filtered
+  const sendText = useCallback((now: Jump, text: string) => {
+    if (now.mode === "filter") {
+      steer.current++;
+      send("quick_filter", intents.quickFilter(now.tab, text));
+    } else if (text) send("quick_jump", intents.quickJump(now.tab, text, "first"));
+  }, []);
+  // a letter: it opens on the active pane's tab with it (the quick jump), or adds it
   const typeJump = useCallback(
     (letter: string) => {
       const tab = activeView.current;
-      const now = jumpNow.current ?? (tab ? { pane: activePane.current, tab: tab.id, path: tab.path, text: "" } : null);
+      const now = jumpNow.current ?? (tab ? { pane: activePane.current, tab: tab.id, path: tab.path, text: "", mode: "jump" as const } : null);
       if (!now) return;
       const text = now.text + letter;
       setJump({ ...now, text });
-      send("quick_jump", intents.quickJump(now.tab, text, "first"));
+      sendText(now, text);
     },
-    [setJump],
+    [sendText, setJump],
   );
+  // Ctrl S from the list: the badge in the quick filter's mode, on the tab's filter if it has one
+  const openFilter = useCallback(() => {
+    const tab = activeView.current;
+    if (tab) setJump({ pane: activePane.current, tab: tab.id, path: tab.path, text: tab.filter ?? "", mode: "filter" });
+  }, [setJump]);
   const jumpKey = useCallback(
     (key: JumpKey) => {
       const now = jumpNow.current;
       if (!now) return;
+      const filtering = now.mode === "filter";
       switch (key) {
         case "erase": {
           const text = Array.from(now.text).slice(0, -1).join("");
           setJump({ ...now, text });
-          if (text) send("quick_jump", intents.quickJump(now.tab, text, "first"));
+          // (an empty filter shows every name again)
+          if (text !== now.text) sendText(now, text);
           return;
         }
         case "next":
         case "previous":
           steer.current++;
-          if (now.text) send("quick_jump", intents.quickJump(now.tab, now.text, key));
+          // filtered, the list holds only the names that answer: the next row
+          if (filtering) send("act", intents.act(key === "next" ? "down" : "up", layout.current.pageRows, layout.current.columns));
+          else if (now.text) send("quick_jump", intents.quickJump(now.tab, now.text, key));
+          return;
+        case "escape":
+          setJump(null);
+          if (filtering) send("quick_filter", intents.quickFilter(now.tab, ""));
           return;
         case "close":
           setJump(null);
           return;
-        case "open":
+        case "open": {
           setJump(null);
           steer.current++;
-          send("act", intents.act("open", layout.current.pageRows, layout.current.columns));
+          const open = intents.act("open", layout.current.pageRows, layout.current.columns);
+          // (the filter goes once the entry is opened: the intents keep their order)
+          send("act", filtering ? open.then(() => intents.quickFilter(now.tab, "")) : open);
           return;
+        }
+        case "mode": {
+          const next = { ...now, mode: filtering ? ("jump" as const) : ("filter" as const) };
+          setJump(next);
+          steer.current++;
+          if (filtering) {
+            const cleared = intents.quickFilter(now.tab, "");
+            send("quick_filter", now.text ? cleared.then(() => intents.quickJump(now.tab, now.text, "first")) : cleared);
+          } else if (now.text) send("quick_filter", intents.quickFilter(now.tab, now.text));
+          return;
+        }
       }
     },
-    [setJump],
+    [sendText, setJump],
   );
   // another folder, tab or pane closes it
   useEffect(() => {
@@ -274,6 +311,10 @@ export function App() {
         typeJump(action.quickJump.toLowerCase());
         return;
       }
+      if (action === "quickFilter") {
+        openFilter();
+        return;
+      }
       const tab = activeView.current;
       switch (action) {
         case "markMask":
@@ -307,7 +348,7 @@ export function App() {
       steer.current++;
       send("act", intents.act(action, layout.current.pageRows, layout.current.columns));
     },
-    [complete, insert, leave, setText, showDrives, showFavorites, showFolders, typeJump],
+    [complete, insert, leave, openFilter, setText, showDrives, showFavorites, showFolders, typeJump],
   );
   const onLayout = useCallback((pageRows: number, columns: number) => {
     layout.current = { pageRows, columns };
@@ -361,7 +402,7 @@ export function App() {
               foldersOpen={foldersOn === i}
               onFolders={(open) => showFolders(open ? i : null)}
               closesFolders={closesFolders}
-              jump={jump?.pane === i ? jump.text : null}
+              jump={jump?.pane === i ? { text: jump.text, mode: jump.mode } : null}
               act={act}
               onLayout={onLayout}
               steer={steer}

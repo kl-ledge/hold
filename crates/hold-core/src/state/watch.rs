@@ -131,7 +131,7 @@ impl Core {
         changed: &[Changed],
         renamed: &[(Arc<str>, Arc<str>)],
     ) {
-        let filter = self.filter();
+        let filter = self.filter(p, t);
         let tab = self.tab_mut(p, t);
         let sizes = &tab.sizes;
         let folder_size = |e: &Entry| match sizes.get(&e.name) {

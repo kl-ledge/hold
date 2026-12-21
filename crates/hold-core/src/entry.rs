@@ -98,16 +98,35 @@ pub fn split_name_and_ext(name: &str, kind: EntryKind) -> (&str, &str) {
 }
 
 /// Which items of a listing the list shows.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Filter {
     /// Show hidden items, the hidden system ones included (Ctrl H).
     pub show_hidden: bool,
+    /// The quick filter (Ctrl S): only the names that contain this text, already
+    /// [`fold`](crate::jump::fold)ed (without case or accents). `None` shows every name.
+    pub name: Option<Arc<str>>,
 }
 
 impl Filter {
     /// Whether the list shows `e`.
     pub fn accepts(&self, e: &Entry) -> bool {
-        self.show_hidden || !e.is_hidden()
+        (self.show_hidden || !e.is_hidden())
+            && self
+                .name
+                .as_deref()
+                .is_none_or(|n| crate::jump::contains(&e.name, n))
+    }
+
+    /// Whether every entry this filter shows, `other` shows too: the same hidden files, and a
+    /// quick filter's text that contains `other`'s. The entries `other` shows, filtered by
+    /// this one, are then all this one shows.
+    pub fn narrows(&self, other: &Filter) -> bool {
+        self.show_hidden == other.show_hidden
+            && match (&self.name, &other.name) {
+                (_, None) => true,
+                (None, Some(_)) => false,
+                (Some(a), Some(b)) => a.contains(&**b),
+            }
     }
 }
 
@@ -205,10 +224,37 @@ mod tests {
         let f = Filter::default();
         assert!(!f.accepts(&hidden) && !f.accepts(&system));
         assert!(f.accepts(&normal) && f.accepts(&only_system));
-        let f = Filter { show_hidden: true };
+        let f = Filter {
+            show_hidden: true,
+            ..Filter::default()
+        };
         assert!(
             f.accepts(&hidden) && f.accepts(&system),
             "hidden system files follow the same setting"
         );
+    }
+
+    #[test]
+    fn filter_by_name() {
+        let named = |n: &str| Filter {
+            name: Some(crate::jump::fold(n).into()),
+            ..Filter::default()
+        };
+        let f = named("RAP");
+        assert!(f.accepts(&file("mon-rapport.pdf")));
+        assert!(!f.accepts(&file("notes.md")));
+        assert!(
+            !f.accepts(&Entry::new("rapide", EntryKind::File, 0, 0, attrs::HIDDEN)),
+            "a hidden name stays hidden"
+        );
+        assert!(named("rapp").narrows(&named("rap")));
+        assert!(named("rap").narrows(&Filter::default()));
+        assert!(!named("ra").narrows(&named("rap")), "a shorter text widens");
+        assert!(!Filter::default().narrows(&named("rap")));
+        let shown = Filter {
+            show_hidden: true,
+            ..named("rapp")
+        };
+        assert!(!shown.narrows(&named("rap")), "the hidden files changed");
     }
 }

@@ -133,7 +133,7 @@ pub enum Action {
     OpenLeft,
     /// Ctrl →: the same in the right pane, shown if it was not.
     OpenRight,
-    /// Space: mark or unmark the entry under the cursor, then the next one; on a folder, also
+    /// Space: mark or unmark the entry under the cursor, which stays there; on a folder, also
     /// walk it for its size.
     Mark,
     /// Insert: mark or unmark the entry under the cursor, then the next one.
@@ -168,6 +168,10 @@ pub enum Action {
     /// Ctrl Alt A to Ctrl Alt Z: the quick jump, its text starting with the letter. The view
     /// opens it (the badge, the text typed) and sends `quick_jump`; the state does nothing.
     QuickJump(char),
+    /// Ctrl S: the quick jump's badge in « Filtre » mode, the list showing only the names
+    /// that contain its text; in the badge, the other mode. The view opens it and sends
+    /// `quick_filter`; the state does nothing.
+    QuickFilter,
     /// F3: view the file (lot 4). The function key bar shows it, greyed; it does nothing yet.
     View,
     /// F4: edit the file (lot 4). Greyed in the bar; nothing yet.
@@ -318,6 +322,7 @@ pub fn default_keymap() -> Vec<KeyBinding> {
         ("Alt+Shift+Enter", FolderSizes),
         ("Ctrl+D", Favorites),
         ("Alt+ArrowDown", History),
+        ("Ctrl+S", QuickFilter),
         ("F3", View),
         ("F4", Edit),
         ("F5", CopyToOther),
@@ -702,6 +707,7 @@ mod tests {
         ("Dossiers favoris", Action::Favorites),
         ("Historique des dossiers", Action::History),
         ("Saut rapide par nom", Action::QuickJump('A')),
+        ("Filtrer le volet", Action::QuickFilter),
         ("Voir", Action::View),
         ("Modifier", Action::Edit),
         ("Copier vers l’autre volet", Action::CopyToOther),
@@ -963,6 +969,30 @@ mod tests {
             serde_json::to_value(Action::History).unwrap(),
             serde_json::json!("history")
         );
+    }
+
+    #[test]
+    fn ctrl_s_is_the_quick_filter_and_can_be_moved() {
+        let table = default_keymap();
+        let b = table
+            .iter()
+            .find(|b| b.keys == "Ctrl+S")
+            .expect("Ctrl+S bound");
+        assert_eq!(b.action, Action::QuickFilter);
+        assert_eq!(
+            serde_json::to_value(Action::QuickFilter).unwrap(),
+            serde_json::json!("quickFilter")
+        );
+        let (moved, notes) = effective(&serde_json::json!([
+            { "action": "quickFilter", "keys": ["Ctrl+Shift+F"] }
+        ]));
+        assert!(notes.is_empty(), "{notes:?}");
+        let keys: Vec<&str> = moved
+            .iter()
+            .filter(|b| b.action == Action::QuickFilter)
+            .map(|b| b.keys.as_str())
+            .collect();
+        assert_eq!(keys, ["Ctrl+Shift+F"]);
     }
 
     #[test]

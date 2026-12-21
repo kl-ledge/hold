@@ -12,3 +12,10 @@ test("the badge: « Saut rapide », then the text typed and a caret", () => {
   expect(badge.querySelector(".hold-jump-text")?.textContent).toBe("éc");
   expect(badge.querySelector(".hold-jump-caret")).not.toBeNull();
 });
+
+test("in the quick filter's mode the badge says « Filtre »", () => {
+  render(<QuickJump text="rap" mode="filter" />);
+  const badge = screen.getByRole("status", { name: "Filtre" });
+  expect(badge.querySelector(".hold-jump-label")?.textContent).toBe("Filtre");
+  expect(badge.querySelector(".hold-jump-text")?.textContent).toBe("rap");
+});

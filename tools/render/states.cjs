@@ -155,6 +155,7 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     received: state === "lecture" ? 41_200 : rowCount,
     empty: state === "vide",
     summary,
+    filter: null,
     alert: state === "alerte" ? { before: "Accès refusé : ", subject: "D:\\System Volume Information", after: "" } : null,
   };
   if (more.split) tab.free = free.split(" sur ")[0];
