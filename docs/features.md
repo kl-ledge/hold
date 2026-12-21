@@ -48,10 +48,10 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 | Fonctionnalité | Source | Lot | Maquette |
 |---|---|---|---|
 | Entrée ouvre, Retour arrière remonte, Alt ← → dans l'historique, Ctrl \ racine du lecteur | TC | 1 | proto |
-| Historique des dossiers (Alt ↓), dossiers favoris (Ctrl D) avec sous-menus | TC | 2 | proto, écran |
+| Historique des dossiers (Alt ↓), dossiers favoris (Ctrl D) avec sous-menus : `Ctrl D` ouvre le menu des favoris sur le volet actif, choisir un favori l'ouvre dans ce volet, et le menu commence par « Ajouter le dossier courant » | TC | 2 | proto, écran |
 | Saut rapide par nom (Ctrl Alt lettre, ou lettres seules au choix) | TC | 2 | proto |
 | Début, Fin, Page préc., Page suiv. | TC | 1 | proto |
-| Choisir le lecteur d'un volet (Alt F1, Alt F2) | TC | 2 | — |
+| Choisir le lecteur d'un volet (Alt F1, Alt F2) : `Alt F1` ouvre la liste des lecteurs pour le volet gauche, `Alt F2` pour le volet droit ; une lettre ou les flèches puis Entrée choisissent, et le lecteur s'ouvre dans ce volet | TC | 2 | — |
 | Partages réseau, FTP et SFTP comme des dossiers | RF, TC | 8 | — |
 
 ## Sélection
