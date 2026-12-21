@@ -1,0 +1,84 @@
+//! What the hub needs from the app: snapshots sent to the window, files opened by the
+//! shell, quitting, and the log.
+
+use std::fs::{File, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use hold_core::messages::OpenFailure;
+use hold_core::snapshot::Snapshot;
+use hold_engine::hub::Outside;
+use hold_win::open::{OpenError, open_with_default};
+use tauri::{AppHandle, Emitter, Manager};
+
+use crate::window::MAIN;
+
+/// Event carrying a [`Snapshot`], sent to the window after each change.
+pub const SNAPSHOT_EVENT: &str = "hold://snapshot";
+
+/// The app, as the hub sees it.
+pub struct TauriOut {
+    app: AppHandle,
+    /// `HOLD_TRACE=1`: the log also goes to this file (a release build has no console).
+    log_file: Option<Mutex<File>>,
+}
+
+impl TauriOut {
+    /// The app's side of the hub; with `trace_file`, the log is also appended there.
+    pub fn new(app: AppHandle, trace_file: Option<PathBuf>) -> Self {
+        let log_file = trace_file.and_then(|path| {
+            if let Some(dir) = path.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+                .ok()
+                .map(Mutex::new)
+        });
+        Self { app, log_file }
+    }
+}
+
+impl Outside for TauriOut {
+    fn publish(&self, snapshot: &Snapshot) {
+        if let Err(e) = self.app.emit(SNAPSHOT_EVENT, snapshot) {
+            self.log(&format!("publish: {e}"));
+        }
+    }
+
+    fn open(&self, path: &Path) -> Result<(), OpenFailure> {
+        open_with_default(path).map_err(|e| match e {
+            OpenError::NoAssociation => OpenFailure::NoAssociation,
+            OpenError::Os { code, message } if message.is_empty() => {
+                OpenFailure::Os(format!("erreur {code}"))
+            }
+            OpenError::Os { message, .. } => OpenFailure::Os(message),
+        })
+    }
+
+    fn quit(&self) {
+        // Closing the window saves its place and ends the app, as its close button does.
+        match self.app.get_webview_window(MAIN) {
+            Some(window) => {
+                if let Err(e) = window.close() {
+                    self.log(&format!("quit: {e}"));
+                    self.app.exit(0);
+                }
+            }
+            None => self.app.exit(0),
+        }
+    }
+
+    fn log(&self, line: &str) {
+        eprintln!("{line}");
+        if let Some(file) = &self.log_file {
+            let mut file = file
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let _ = writeln!(file, "{line}");
+        }
+    }
+}

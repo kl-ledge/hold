@@ -1,5 +1,6 @@
 //! Everything in Hold that talks to Windows: listing folders, drives, the network probe,
-//! opening a file, environment variables, the window's frame and backdrop.
+//! opening a file, environment variables, the local time zone, the window's frame and
+//! backdrop.
 //!
 //! All of Hold's `unsafe` lives here, each block with a `// SAFETY:` comment and a link to
 //! the API's documentation on Microsoft Learn. The crate is empty on other platforms, so
@@ -14,5 +15,6 @@ pub mod listing;
 pub mod netprobe;
 pub mod open;
 pub mod osver;
+pub mod time;
 pub mod wide;
 pub mod window;

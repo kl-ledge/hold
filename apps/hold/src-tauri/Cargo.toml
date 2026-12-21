@@ -10,6 +10,8 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
+hold-core.workspace = true
+hold-engine.workspace = true
 hold-win.workspace = true
 
 [lints]

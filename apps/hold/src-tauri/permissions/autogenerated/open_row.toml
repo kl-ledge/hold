@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-open-row"
+description = "Enables the open_row command without any pre-configured scope."
+commands.allow = ["open_row"]
+
+[[permission]]
+identifier = "deny-open-row"
+description = "Denies the open_row command without any pre-configured scope."
+commands.deny = ["open_row"]
