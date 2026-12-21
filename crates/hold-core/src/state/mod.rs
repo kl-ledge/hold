@@ -14,6 +14,7 @@ mod favorites;
 mod filters;
 mod intents;
 mod jumps;
+mod ops;
 mod pane;
 mod tab;
 mod watch;
@@ -31,6 +32,8 @@ mod list_tests;
 #[cfg(test)]
 mod mark_tests;
 #[cfg(test)]
+mod ops_tests;
+#[cfg(test)]
 mod pane_tests;
 #[cfg(test)]
 mod path_tests;
@@ -40,6 +43,8 @@ mod size_tests;
 mod tab_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod undo_tests;
 #[cfg(test)]
 mod watch_tests;
 
@@ -58,6 +63,9 @@ use crate::settings::{Letters, PaneSession, Session, Settings, TabSession, Windo
 use crate::sort::SortSpec;
 use crate::update::UpdateView;
 
+pub use ops::{
+    BinCheckJob, Conflict, ConflictChoice, Facts, OpAnswer, OpControl, OpJob, RoomChoice,
+};
 pub use pane::MAX_CLOSED;
 pub use tab::View;
 pub use watch::WatchJob;
@@ -240,6 +248,17 @@ pub struct Effects {
     pub cancel_sizes: Vec<TabId>,
     /// Lines of the command line to carry out.
     pub commands: Vec<CommandJob>,
+    /// Operations to carry out (lot 3): the short ones start now, the others find their
+    /// lanes first ([`Core::on_op_lanes`]).
+    pub ops: Vec<OpJob>,
+    /// Queued operations whose lanes are free: they start now.
+    pub op_run: Vec<crate::ops::OpId>,
+    /// Pause, resume or cancel operations under way.
+    pub op_control: Vec<(crate::ops::OpId, OpControl)>,
+    /// Answers an operation's thread waits for.
+    pub op_answers: Vec<(crate::ops::OpId, OpAnswer)>,
+    /// What the recycle bin refuses, for the Delete window.
+    pub bin_checks: Vec<BinCheckJob>,
     /// Hold is to quit.
     pub quit: bool,
 }
@@ -255,6 +274,11 @@ impl Effects {
         self.sizes.extend(other.sizes);
         self.cancel_sizes.extend(other.cancel_sizes);
         self.commands.extend(other.commands);
+        self.ops.extend(other.ops);
+        self.op_run.extend(other.op_run);
+        self.op_control.extend(other.op_control);
+        self.op_answers.extend(other.op_answers);
+        self.bin_checks.extend(other.bin_checks);
         self.quit |= other.quit;
     }
 
@@ -268,6 +292,11 @@ impl Effects {
             && self.sizes.is_empty()
             && self.cancel_sizes.is_empty()
             && self.commands.is_empty()
+            && self.ops.is_empty()
+            && self.op_run.is_empty()
+            && self.op_control.is_empty()
+            && self.op_answers.is_empty()
+            && self.bin_checks.is_empty()
             && !self.quit
     }
 }
@@ -362,6 +391,10 @@ pub struct Core {
     pub(crate) command_history: Vec<String>,
     /// The settings' `favorites`, as written (see [`crate::favorites`]).
     pub(crate) favorites: serde_json::Value,
+    /// The operations, their queue, the copies window, the questions, undo and redo.
+    pub(crate) ops: ops::Ops,
+    /// The clock the operations' times are read on.
+    clock: ops::Clock,
     /// The last tab id and the last generation given out.
     next_tab: u64,
     next_generation: u64,
@@ -392,6 +425,8 @@ impl Core {
                 .cloned()
                 .collect(),
             favorites: settings.favorites.clone(),
+            ops: ops::Ops::default(),
+            clock: ops::Clock(Arc::new(std::time::Instant::now)),
             next_tab: 0,
             next_generation: 0,
         };

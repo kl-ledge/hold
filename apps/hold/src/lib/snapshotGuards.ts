@@ -10,12 +10,18 @@ import type {
   Action,
   Alert,
   Crumb,
+  DialogView,
   DriveView,
   FavoriteView,
   FunctionKey,
   HistoryPlace,
+  Indicator,
   KeyBinding,
+  OpCard,
+  OpsView,
   PaneView,
+  QuestionView,
+  RenameView,
   Row,
   RowsPage,
   Snapshot,
@@ -100,6 +106,23 @@ const UNIT_ACTIONS: readonly string[] = [
   "moveToOther",
   "newFolder",
   "delete",
+  "newFile",
+  "duplicate",
+  "renameInPlace",
+  "deletePermanent",
+  "clipCopy",
+  "clipCut",
+  "clipPaste",
+  "copyPath",
+  "copyNames",
+  "properties",
+  "contextMenu",
+  "undo",
+  "redo",
+  "showQueue",
+  "pauseAll",
+  "cancelCurrent",
+  "queue",
   "insertName",
   "insertPath",
   "insertPanePath",
@@ -108,7 +131,7 @@ const UNIT_ACTIONS: readonly string[] = [
   "clearLine",
 ];
 
-const KEY_CONTEXTS: readonly unknown[] = ["list", "line", "both"];
+const KEY_CONTEXTS: readonly unknown[] = ["list", "line", "both", "copyDialog"];
 
 function isSort(value: unknown): value is SortSpec {
   return isRecord(value) && typeof value.key === "string" && SORT_KEYS.includes(value.key) && (value.dir === "asc" || value.dir === "desc");
@@ -193,7 +216,99 @@ function isTabView(value: unknown): value is TabView {
     typeof value.favorite === "boolean" &&
     (value.alert === null || isAlert(value.alert)) &&
     Array.isArray(value.history) &&
-    value.history.every(isHistoryPlace)
+    value.history.every(isHistoryPlace) &&
+    (value.rename === null || isRename(value.rename))
+  );
+}
+
+const isSelect = (value: unknown) => Array.isArray(value) && value.length === 2 && value.every(isCount);
+const isStrings = (value: unknown) => Array.isArray(value) && value.every((s) => typeof s === "string");
+
+function isRename(value: unknown): value is RenameView {
+  return isRecord(value) && isCount(value.row) && typeof value.value === "string" && isSelect(value.select) && isNullableString(value.refusal);
+}
+
+const CARD_STATES: readonly unknown[] = ["running", "paused", "waiting", "asking", "done", "cancelled", "errors"];
+
+function isFailure(value: unknown): boolean {
+  return isRecord(value) && typeof value.name === "string" && typeof value.message === "string";
+}
+
+function isCard(value: unknown): value is OpCard {
+  return (
+    isRecord(value) &&
+    isCount(value.id) &&
+    typeof value.title === "string" &&
+    CARD_STATES.includes(value.state) &&
+    isCount(value.percent) &&
+    value.percent <= 100 &&
+    typeof value.status === "string" &&
+    typeof value.detail === "string" &&
+    Array.isArray(value.errors) &&
+    value.errors.every(isFailure)
+  );
+}
+
+function isIndicator(value: unknown): value is Indicator {
+  return (
+    isRecord(value) &&
+    isCount(value.percent) &&
+    typeof value.percentText === "string" &&
+    isNullableString(value.time) &&
+    isNullableString(value.more) &&
+    typeof value.label === "string"
+  );
+}
+
+function isQuestion(value: unknown): value is QuestionView {
+  if (!isRecord(value) || !isCount(value.op) || typeof value.text !== "string") return false;
+  if (value.kind === "room") return true;
+  return (
+    value.kind === "conflict" &&
+    typeof value.newLine === "string" &&
+    typeof value.existingLine === "string" &&
+    typeof value.canReplace === "boolean" &&
+    isNullableString(value.replaceTip) &&
+    typeof value.freeName === "string" &&
+    isNullableString(value.forRest) &&
+    isNullableString(value.refusal)
+  );
+}
+
+function isOps(value: unknown): value is OpsView {
+  return (
+    isRecord(value) &&
+    (value.window === "closed" || value.window === "open" || value.window === "minimized") &&
+    typeof value.header === "string" &&
+    Array.isArray(value.cards) &&
+    value.cards.every(isCard) &&
+    Array.isArray(value.waiting) &&
+    value.waiting.every(isCard) &&
+    isNullableString(value.waitingButton) &&
+    (value.indicator === null || isIndicator(value.indicator)) &&
+    (value.question === null || isQuestion(value.question)) &&
+    typeof value.canUndo === "boolean" &&
+    typeof value.canRedo === "boolean"
+  );
+}
+
+const DIALOG_KINDS: readonly unknown[] = ["copy", "move", "duplicate", "newFolder", "newFile", "recycle", "delete", "quit"];
+const ON_CONFLICTS: readonly unknown[] = ["ask", "replace", "skip", "keepBoth"];
+
+function isDialog(value: unknown): value is DialogView {
+  return (
+    isRecord(value) &&
+    DIALOG_KINDS.includes(value.kind) &&
+    typeof value.title === "string" &&
+    typeof value.text === "string" &&
+    (value.field === null || (isRecord(value.field) && typeof value.field.value === "string" && isSelect(value.field.select))) &&
+    (value.onConflict === null || ON_CONFLICTS.includes(value.onConflict)) &&
+    isNullableString(value.refusal) &&
+    typeof value.button === "string" &&
+    typeof value.cancel === "string" &&
+    typeof value.danger === "boolean" &&
+    isNullableString(value.note) &&
+    isStrings(value.names)
   );
 }
 
@@ -257,7 +372,9 @@ export function isSnapshot(value: unknown): value is Snapshot {
     Array.isArray(value.functionKeys) &&
     value.functionKeys.every(isFunctionKey) &&
     Array.isArray(value.favorites) &&
-    value.favorites.every(isFavorite)
+    value.favorites.every(isFavorite) &&
+    isOps(value.ops) &&
+    (value.dialog === null || isDialog(value.dialog))
   );
 }
 
