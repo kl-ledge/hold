@@ -95,7 +95,7 @@ Le prototype montrait ces erreurs en messages brefs en bas de la fenêtre ; le l
 | Lecteur pas prêt | « Le lecteur E: n'est pas prêt. » |
 | Réseau | « \\\\NAS\\partage ne répond pas. » |
 | Nom invalide (Ctrl L) | « Ce chemin n'est pas valide : … » |
-| Ouvrir un fichier échoue | « Impossible d'ouvrir rapport.xyz : aucun programme associé. » ou le message de Windows |
+| Ouvrir un fichier échoue | « Impossible d'ouvrir rapport.pdf : » suivi du message de Windows, ou « Impossible d'ouvrir rapport.xyz : aucun programme associé. » quand Windows dit qu'aucun programme n'est associé. Un type que Windows ne connaît pas n'est pas un échec : Windows ouvre sa boîte « Ouvrir avec », comme l'Explorateur. |
 
 - Un partage réseau est sondé avant d'être listé (2 s au plus) ; un serveur qui ne répond pas donne l'alerte réseau sans attendre le délai de Windows.
 - Un dossier vide montre « Ce dossier est vide. » au milieu de la liste, sous `..`.
