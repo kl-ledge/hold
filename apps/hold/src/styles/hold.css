@@ -1300,3 +1300,365 @@ input:focus-visible {
   margin-left: -7px;
   background: var(--at-ink);
 }
+
+/* ---- Lot 3: the operations ---- */
+
+/* The operation windows share the mask dialog's modal: a refusal under the field in coral,
+   « Si un fichier existe : » as a drop-down styled like the buttons, what the bin refuses. */
+.hold-modal-refusal {
+  margin-top: -4px;
+  color: var(--at-coral);
+  font-size: var(--text-sm);
+}
+
+.hold-modal-choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--at-ink2);
+}
+
+.hold-modal-select {
+  height: 32px;
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: var(--at-raise);
+  color: var(--at-ink);
+  font: inherit;
+}
+
+.hold-modal-note {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hold-modal-names {
+  max-height: 120px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+  font-family: var(--hold-mono);
+  font-size: var(--text-sm);
+}
+
+/* The button on the left of its row: « Annuler la copie ». */
+.hold-modal-button.is-left {
+  margin-right: auto;
+}
+
+/* « Supprimer » for good: #d6543d, white ink (spec, F8 et Suppr). */
+.hold-modal-button.is-danger {
+  background: #d6543d;
+  color: #fff;
+  font-weight: 600;
+}
+
+.hold-modal-button[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.hold-modal-button:focus-visible,
+.hold-modal-select:focus-visible,
+.hold-copy-button:focus-visible,
+.hold-copies-tuck:focus-visible,
+.hold-chip:focus-visible {
+  outline: 2px solid var(--at-coral);
+  outline-offset: 1px;
+}
+
+/* « Ce nom existe déjà »: five buttons in a row need more than the 460 px of the other windows. */
+.hold-modal.is-wide {
+  width: 620px;
+}
+
+.hold-modal-button {
+  white-space: nowrap;
+}
+
+.hold-conflict-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-family: var(--hold-mono);
+  font-size: var(--text-sm);
+}
+
+.hold-modal-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--at-ink2);
+}
+
+.hold-modal-check input {
+  accent-color: var(--at-coral);
+}
+
+/* The copies window (canvas/Main.dc.html): a floating card at the bottom right, over the panes,
+   above the function key bar; a card per operation (Apercu.dc.html). */
+.hold-copies {
+  position: fixed;
+  right: 16px;
+  bottom: 96px;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 340px;
+  max-height: calc(100% - 160px);
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--at-card);
+  box-shadow:
+    0 0 0 1px var(--at-line2),
+    var(--shadow-overlay);
+  color: var(--at-ink);
+}
+
+.hold-copies-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.hold-copies-title {
+  flex: 1;
+  font-weight: 600;
+}
+
+.hold-copies-tuck {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  color: var(--at-ink2);
+}
+
+.hold-copies-tuck svg {
+  stroke: currentColor;
+  stroke-width: 1.4;
+}
+
+.hold-copies-tuck:hover {
+  background: var(--at-raise);
+  color: var(--at-ink);
+}
+
+.hold-copy-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border-radius: var(--radius-md);
+  background: var(--at-raise);
+}
+
+.hold-copy-head {
+  display: flex;
+  gap: 8px;
+}
+
+.hold-copy-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.hold-copy-status {
+  color: var(--at-ink2);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.hold-copy-status.is-error {
+  color: var(--at-coral);
+}
+
+.hold-copy-bar {
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--at-well);
+}
+
+.hold-copy-bar > span {
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--at-coral);
+}
+
+.hold-copy-bar.is-waiting > span {
+  background: var(--at-ink2);
+}
+
+.hold-copy-detail {
+  color: var(--at-ink2);
+  font-family: var(--hold-mono);
+  font-size: var(--text-sm);
+}
+
+.hold-copy-errors {
+  max-height: 120px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+  color: var(--at-ink2);
+  font-family: var(--hold-mono);
+  font-size: var(--text-sm);
+}
+
+.hold-copy-error-name {
+  color: var(--at-ink);
+}
+
+.hold-copy-buttons {
+  display: flex;
+  gap: 8px;
+}
+
+.hold-copy-button {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  color: var(--at-ink2);
+}
+
+.hold-copy-button:hover {
+  color: var(--at-ink);
+}
+
+/* « Pause », « Détails »: raised from the window, and from the card they sit on. */
+.hold-copy-button.is-raised {
+  background: var(--at-raise);
+  color: var(--at-ink);
+}
+
+.hold-copy-card .hold-copy-button.is-raised {
+  background: var(--at-card);
+}
+
+/* The copies' indicator in the title bar (canvas/Main.dc.html): 28 px, the copy icon, the percent,
+   a 64 × 4 bar, the time left, « +2 ». */
+.hold-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: var(--at-card);
+  color: var(--at-ink);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+
+.hold-chip svg {
+  fill: none;
+  stroke: var(--at-coral);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.hold-chip-percent,
+.hold-chip-time {
+  font-variant-numeric: tabular-nums;
+}
+
+.hold-chip-bar {
+  display: block;
+  width: 64px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--at-well);
+}
+
+.hold-chip-bar > span {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--at-coral);
+}
+
+.hold-chip-time {
+  color: var(--at-ink2);
+}
+
+.hold-chip-more {
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--at-raise);
+  color: color-mix(in oklab, var(--at-ink) 60%, var(--at-ink2));
+}
+
+/* The rename field in the list (Maj F6): over Nom and Ext., on the well, with a coral edge; the
+   refusal's bubble under it, over the next rows. */
+.hold-row.is-renaming {
+  z-index: 2;
+}
+
+.hold-row-name.is-renaming {
+  grid-column: 1 / span 2;
+}
+
+.hold-rename-place {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+
+.hold-rename {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  box-sizing: border-box;
+  padding: 0 6px;
+  border: 1px solid var(--at-coral);
+  border-radius: 4px;
+  outline: none;
+  background: var(--at-well);
+  color: var(--at-ink);
+  font: inherit;
+  user-select: text;
+}
+
+.hold-tile .hold-rename-place {
+  width: 100%;
+}
+
+.hold-tile .hold-rename {
+  height: 22px;
+  font-size: var(--text-sm);
+  text-align: center;
+}
+
+.hold-rename-refusal {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 3;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--at-raise);
+  box-shadow:
+    0 0 0 1px var(--at-line2),
+    var(--shadow-overlay);
+  color: var(--at-ink);
+  font-size: var(--text-sm);
+  font-weight: 400;
+  white-space: nowrap;
+}
