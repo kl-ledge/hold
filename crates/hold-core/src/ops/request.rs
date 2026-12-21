@@ -144,7 +144,7 @@ impl Work {
             } => sources.iter().all(|s| same_volume(&s.path, dest)),
             Work::Steps(steps) => steps.iter().all(|s| match s {
                 Step::Rename { .. } => true,
-                Step::Move { from, to } => same_volume(from, to),
+                Step::Move { from, to, .. } => same_volume(from, to),
                 _ => false,
             }),
             _ => false,
@@ -169,9 +169,9 @@ impl Work {
             Work::Steps(steps) => steps
                 .iter()
                 .flat_map(|s| match s {
-                    Step::Recycle(p) => vec![p.clone()],
+                    Step::Recycle(p, _) => vec![p.clone()],
                     Step::Restore { bin, to } => vec![bin.clone(), to.clone()],
-                    Step::Move { from, to } | Step::Rename { from, to } => {
+                    Step::Move { from, to, .. } | Step::Rename { from, to, .. } => {
                         vec![from.clone(), to.clone()]
                     }
                 })
@@ -189,12 +189,44 @@ pub fn same_volume(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// What an item an operation left looked like then: an undo leaves alone an item that is
+/// no longer it (spec, « Annuler et rétablir » : « un élément changé depuis »).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stamp {
+    /// A folder.
+    pub dir: bool,
+    /// Its size (a file's).
+    pub size: u64,
+    /// Its modification time, in milliseconds since 1970 (a file's).
+    pub modified_ms: i64,
+    /// Its volume and file number, where the file system gives one.
+    pub id: Option<u128>,
+}
+
+impl Stamp {
+    /// Whether `now` is still the item stamped: the same file number when both have one,
+    /// and for a file the same size and time. A folder's time changes with what it holds:
+    /// only its number counts.
+    pub fn same_item(&self, now: &Stamp) -> bool {
+        if self.dir != now.dir {
+            return false;
+        }
+        if let (Some(a), Some(b)) = (self.id, now.id)
+            && a != b
+        {
+            return false;
+        }
+        self.dir || (self.size == now.size && self.modified_ms == now.modified_ms)
+    }
+}
+
 /// One step of an undo. None deletes for good: what an undo takes away goes to the recycle
 /// bin (spec, « Ne rien perdre », rule 4).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
-    /// To the recycle bin (a copy made, a folder created, an item restored).
-    Recycle(PathBuf),
+    /// To the recycle bin (a copy made, a folder created, an item restored), unless the item
+    /// is no longer the one stamped.
+    Recycle(PathBuf, Option<Stamp>),
     /// Back from the recycle bin: `bin` is where it lies there, `to` where it goes.
     Restore {
         /// Its place in the bin.
@@ -208,6 +240,8 @@ pub enum Step {
         from: PathBuf,
         /// Where it was.
         to: PathBuf,
+        /// What the move left at `from`.
+        seen: Option<Stamp>,
     },
     /// Its old name back.
     Rename {
@@ -215,6 +249,8 @@ pub enum Step {
         from: PathBuf,
         /// Its old name.
         to: PathBuf,
+        /// What the rename left at `from`.
+        seen: Option<Stamp>,
     },
 }
 
@@ -286,6 +322,9 @@ pub struct Outcome {
     pub fatal: Option<String>,
     /// An undo skipped this many items, changed since (a name taken, an item gone).
     pub changed: u32,
+    /// What it left at each result (a copy, an item moved, renamed, brought back or made),
+    /// for its undo.
+    pub seen: Vec<(PathBuf, Stamp)>,
 }
 
 /// Where an operation stands, as the engine reports it while it runs.

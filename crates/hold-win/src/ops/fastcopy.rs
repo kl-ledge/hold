@@ -179,6 +179,14 @@ fn file_id(p: &Path) -> Option<(u32, u32, u32)> {
     ))
 }
 
+/// The volume serial and file index of `p` as one number (links are not followed): what
+/// tells an item from another that took its name. `None` where the file system gives none.
+pub fn file_number(p: &Path) -> Option<u128> {
+    let (volume, high, low) = file_id(p)?;
+    let index = (u64::from(high) << 32) | u64::from(low);
+    (index != 0 && index != u64::MAX).then_some((u128::from(volume) << 64) | u128::from(index))
+}
+
 /// Whether two paths are the same file or folder (volume serial and file index): another
 /// spelling of its name (case, short name), another hard link, another path to its volume.
 pub fn same_file(a: &Path, b: &Path) -> bool {
