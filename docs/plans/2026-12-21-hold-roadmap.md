@@ -30,6 +30,7 @@ Accepté quand : on parcourt tout son disque au clavier, et le banc tient la cib
 - Ligne de commande et barre des touches de fonction.
 - Favoris en arborescence (bouton étoile de la ligne du chemin et Ctrl D), historique (Alt ↓), saut rapide.
 - `Ctrl D` ouvre le menu des dossiers favoris sur le volet actif. Choisir un favori l'ouvre dans ce volet. Le menu commence par « Ajouter le dossier courant ».
+- Une ligne de favori à la fois dossier et groupe ouvre le dossier au clic, et son sous-menu avec → ou au survol (décision du 2026-12-21).
 
 ## Lot 3, les opérations
 
@@ -38,7 +39,7 @@ Accepté quand : on parcourt tout son disque au clavier, et le banc tient la cib
 - Surveillance du dossier ouvert : la liste suit les changements faits par Hold et par les autres programmes (`rf-win/src/watch.rs`).
 - Conflits de noms, corbeille (`fastrecycle.rs`), annuler et rétablir (`rf-core/src/history.rs`, `transfer.rs`).
 - Presse-papiers avec les autres programmes ; élévation pour une opération (`rf-elevate`).
-- Clic droit : menu contextuel de l'Explorateur (`rf-win/src/ctxmenu.rs`), avec les articles de Hold ; Couper, Copier, Coller, Supprimer, Renommer et Nouveau dossier passent par les opérations de Hold.
+- Clic droit : menu contextuel de l'Explorateur (`rf-win/src/ctxmenu.rs`), avec les articles de Hold ; Couper, Copier, Coller, Supprimer, Renommer et Nouveau dossier passent par les opérations de Hold. « Affichage ▸ » est fait par Hold (`ExtraItem` étendu dans sa copie) ; ordre de la maquette, « N éléments » en tête ; libellé « Propriétés » (décisions du 2026-12-21).
 
 ## Lot 4, aperçu et archives
 
