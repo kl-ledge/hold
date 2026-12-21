@@ -17,7 +17,7 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 | Un seul dossier à l'écran par défaut ; « Deux volets » (bouton ou Ctrl F11) partage la fenêtre | Hold | 1–2 | proto |
 | Deux volets côte à côte, chacun avec ses onglets ; Tab passe de l'un à l'autre | TC, RF | 2 | proto |
 | Volet actif marqué par un liseré corail à deux volets ; onglets en pastilles, l'actif rempli | Hold | 1 | proto |
-| Échanger les volets (Ctrl U), ouvrir le dossier sous le curseur dans l'autre volet (Ctrl →) | TC | 2 | proto |
+| Échanger les volets (Ctrl U), ouvrir le dossier sous le curseur dans le volet gauche ou droit (Ctrl ←, Ctrl →) | TC | 2 | proto |
 | Onglets : nouveau, fermer, rouvrir le dernier fermé, verrouiller, Alt 1 à 9 | TC, RF | 1 | proto |
 | Onglets glissés hors de la fenêtre pour en faire une nouvelle ; sessions d'onglets enregistrées | RF | 8 | — |
 | Ligne du chemin au-dessus de chaque liste (`D:\Projets\berth\*.*`), avec la navigation, l'espace libre et la vue du volet | TC | 1 | proto |
@@ -35,7 +35,7 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 | Listage hors du fil de la fenêtre : un dossier lent ou énorme ne la fige jamais | RF | 1 | — |
 | Colonnes Nom, Ext. (séparée, comme TC), Taille, Modifié ; tri au clic, inverse au second clic | TC | 1 | proto |
 | Dossiers d'abord, `..` en tête, `<DOSSIER>` et `<HAUT>` dans la colonne Taille | TC | 1 | proto |
-| Taille d'un dossier calculée à la demande (Espace sur un dossier), gardée entre deux lancements | TC, RF | 2 | proto |
+| Taille d'un dossier calculée à la demande (Espace sur un dossier, Alt Maj Entrée pour tous) ; gardée en mémoire au lot 2, entre deux lancements avec la surveillance des dossiers | TC, RF | 2, 3 | proto |
 | Vues Détails et Icônes ; plus tard liste, colonnes, Photos | RF | 1, 8 | écran |
 | Icônes et miniatures du shell, en cache disque | RF | 1 | — |
 | Colonne d'état Git, étiquettes de couleur, regroupement | RF | 8 | — |
@@ -60,7 +60,7 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 |---|---|---|---|
 | Espace et Inser marquent et descendent ; fichiers marqués en corail | TC | 2 | proto |
 | Maj ↑ ↓, Ctrl A, Ctrl Maj A, inverser (*), même extension (Alt +), Ctrl clic, Maj clic | TC | 2 | proto |
-| Sélectionner ou désélectionner par masque (Num + / Num −), restaurer la sélection précédente (Num /) | TC | 2 | — |
+| Sélectionner ou désélectionner par masque (Num + / Num −), restaurer la sélection précédente (Num /) | TC | 2 | proto (fenêtre) |
 | Résumé sous la liste : marqués, taille marquée, dossiers et fichiers | TC | 1 | proto |
 
 ## Opérations sur les fichiers
@@ -116,9 +116,9 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 
 | Fonctionnalité | Source | Lot | Maquette |
 |---|---|---|---|
-| Invite avec le dossier du volet actif ; `cd`, `md`, lettre de lecteur | TC | 2 | proto |
+| Invite avec le dossier du volet actif ; `cd`, lettre de lecteur (lot 2) ; `md` (lot 3, avec F7) | TC | 2, 3 | proto |
 | Un mot qui n'est pas un chemin lance le programme dans le dossier ouvert, sans droits administrateur | RF, TC | 2 | proto (simulé) |
-| Ctrl Entrée colle le nom sous le curseur ; ↑ ↓ rappellent les commandes | TC | 2 | — |
+| Ctrl Entrée colle le nom sous le curseur, Ctrl P le chemin du volet ; Ctrl E ou Ctrl ↓ rappellent les 50 dernières commandes ; Tab complète un nom | TC | 2 | — |
 
 ## Paramètres
 
