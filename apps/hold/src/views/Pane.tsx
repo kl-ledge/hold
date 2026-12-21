@@ -12,7 +12,7 @@ import { FileList } from "./FileList";
 import { HistoryMenu } from "./HistoryMenu";
 import { IconGrid } from "./IconGrid";
 import { PathLine } from "./PathLine";
-import { QuickJump } from "./QuickJump";
+import { QuickJump, type JumpMode } from "./QuickJump";
 import { Summary } from "./Summary";
 import { TabBar } from "./TabBar";
 
@@ -42,7 +42,7 @@ function useRowCache(tab: TabView): RowCache {
  * `favoritesOpen` (the favourites menu is open on this pane), `onFavorites` (opens or closes
  * it), `closesFavorites` (the key that closes the menu), `foldersOpen` (the history popup is open
  * on this pane), `onFolders` (opens or closes it), `closesFolders` (the key that closes it),
- * `jump` (the quick jump's text, while it shows on this pane), `act` (runs an action on the active
+ * `jump` (the badge's text and mode, while it shows on this pane), `act` (runs an action on the active
  * pane), `onLayout` (how many rows a
  * page of the list holds, and tiles a line of the grid), `steer` (the keys and clicks sent).
  * @returns The pane.
@@ -83,7 +83,7 @@ export function Pane({
   foldersOpen?: boolean;
   onFolders?: (open: boolean) => void;
   closesFolders?: (event: KeyboardEvent) => boolean;
-  jump?: string | null;
+  jump?: { text: string; mode: JumpMode } | null;
   act: (action: Action) => void;
   onLayout: (pageRows: number, columns: number) => void;
   steer: Steer;
@@ -149,7 +149,7 @@ export function Pane({
       ) : (
         <IconGrid tab={tab} cache={cache} onLayout={onLayout} steer={steer} />
       )}
-      {jump !== null && <QuickJump text={jump} />}
+      {jump !== null && <QuickJump text={jump.text} mode={jump.mode} />}
       <Summary tab={tab} />
     </section>
   );

@@ -93,6 +93,7 @@ const UNIT_ACTIONS: readonly string[] = [
   "folderSizes",
   "favorites",
   "history",
+  "quickFilter",
   "view",
   "edit",
   "copyToOther",
@@ -188,6 +189,7 @@ function isTabView(value: unknown): value is TabView {
     typeof value.empty === "boolean" &&
     isCount(value.marked) &&
     typeof value.summary === "string" &&
+    isNullableString(value.filter) &&
     typeof value.favorite === "boolean" &&
     (value.alert === null || isAlert(value.alert)) &&
     Array.isArray(value.history) &&

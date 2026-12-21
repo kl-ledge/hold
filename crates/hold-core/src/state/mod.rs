@@ -11,6 +11,7 @@
 
 mod command;
 mod favorites;
+mod filters;
 mod intents;
 mod jumps;
 mod pane;
@@ -21,6 +22,8 @@ mod watch;
 mod command_tests;
 #[cfg(test)]
 mod favorite_tests;
+#[cfg(test)]
+mod filter_tests;
 #[cfg(test)]
 mod jump_tests;
 #[cfg(test)]
@@ -95,14 +98,26 @@ pub struct SortJob {
     /// The folders' sizes known, by index in `entries`: a sort by size takes them instead of
     /// the folders' 0.
     pub sizes: Arc<HashMap<u32, u64>>,
+    /// An order of `entries` already sorted with `sort`, which holds every entry `filter`
+    /// shows: the quick filter's text grew. The order is then this one, filtered, not sorted
+    /// again.
+    pub within: Option<Arc<[u32]>>,
 }
 
 impl SortJob {
     /// The order of the entries the filter shows, sorted. Takes time on a big folder: run it
     /// on a worker thread.
     pub fn order(&self) -> Arc<[u32]> {
+        let accepts = |i: u32| {
+            self.entries
+                .get(i as usize)
+                .is_some_and(|e| self.filter.accepts(e))
+        };
+        if let Some(within) = &self.within {
+            return within.iter().copied().filter(|&i| accepts(i)).collect();
+        }
         let mut order: Vec<u32> = (0..self.entries.len() as u32)
-            .filter(|&i| self.filter.accepts(&self.entries[i as usize]))
+            .filter(|&i| accepts(i))
             .collect();
         self.sort
             .sort_indices_sized(&self.entries, &mut order, &self.sizes);
@@ -153,7 +168,7 @@ impl ResortJob {
             generation: self.generation,
             dir: self.dir.clone(),
             sort: self.sort,
-            filter: self.filter,
+            filter: self.filter.clone(),
         }
     }
 }
@@ -500,10 +515,12 @@ impl Core {
         self.update = update;
     }
 
-    /// Which entries the lists show.
-    pub(crate) fn filter(&self) -> Filter {
+    /// Which entries tab `t` of pane `p` shows: the hidden files as set, and its quick
+    /// filter.
+    pub(crate) fn filter(&self, p: usize, t: usize) -> Filter {
         Filter {
             show_hidden: self.show_hidden,
+            name: self.tab(p, t).filter.as_ref().map(|f| f.folded.clone()),
         }
     }
 

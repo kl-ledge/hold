@@ -320,10 +320,13 @@ impl Inner {
             self.start(job);
         }
         for job in fx.resort {
-            if !self
-                .lister
-                .resort(job.tab, job.from, job.generation, job.sort, job.filter)
-            {
+            if !self.lister.resort(
+                job.tab,
+                job.from,
+                job.generation,
+                job.sort,
+                job.filter.clone(),
+            ) {
                 // the listing was over already: list again with the new sort
                 self.start(job.list());
             }
