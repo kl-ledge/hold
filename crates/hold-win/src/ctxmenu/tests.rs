@@ -283,6 +283,26 @@ fn state_wait_only_for_unexplained_grey_rows() {
 }
 
 #[test]
+fn rows_left_out_leave_no_doubled_separator() {
+    // (an empty "Send to" is left out of the data: its two separators met, on CI's runner)
+    let sep = || ShellItem {
+        separator: true,
+        ..leaf(0, "", false)
+    };
+    let mut items = vec![
+        sep(),
+        leaf(1, "open", true),
+        sep(),
+        sep(),
+        leaf(2, "properties", true),
+        sep(),
+    ];
+    trim_separators(&mut items);
+    let shape: Vec<bool> = items.iter().map(|i| i.separator).collect();
+    assert_eq!(shape, [false, true, false]);
+}
+
+#[test]
 fn labels() {
     assert_eq!(
         parse_label("&Open\tCtrl+O"),
