@@ -1,10 +1,13 @@
 //! The rows the view asks for (command `rows`, ADR 0005): a page of the active listing,
 //! formatted in French, as arrays rather than objects to keep a page small.
 
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
 
 use crate::entry::{EntryKind, split_name_and_ext};
 use crate::format::{datetime_fr, size_fr};
+use crate::icons;
 use crate::listing::TabId;
 use crate::state::{Core, Refusal};
 
@@ -17,8 +20,8 @@ pub const HIDDEN: u8 = 1;
 pub const LINK: u8 = 2;
 
 /// One row: `[name, ext, size, modified, kind, icon, flags]`. `kind` is `up` (`..`), `dir`
-/// or `file`; `icon` is the key of the shell's icon, `None` until icons come (task 11);
-/// `flags` are [`HIDDEN`] and [`LINK`].
+/// or `file`; `icon` is the key of its picture for the `hold-icon` protocol (see
+/// [`icons`]), `None` for `..`; `flags` are [`HIDDEN`] and [`LINK`].
 pub type Row = (String, String, String, String, RowKind, Option<String>, u8);
 
 /// What a row is.
@@ -43,6 +46,10 @@ pub struct RowsPage {
     pub start: u32,
     /// The rows, from `start` on; fewer than asked at the end of the list.
     pub rows: Vec<Row>,
+    /// The file of each key of a file in the page, for the icon service: the `rows` command
+    /// hands them over once the state's lock is released. Not sent to the view.
+    #[serde(skip)]
+    pub paths: Vec<(String, PathBuf)>,
 }
 
 impl Core {
@@ -70,6 +77,9 @@ impl Core {
             .saturating_add(count.min(MAX_PAGE))
             .min(tab.list.rows(up));
         let tz = &*self.env.tz;
+        let kinds = &*self.env.icons;
+        let dir = tab.path();
+        let mut paths = Vec::new();
         let rows = (start..end)
             .map(|row| match tab.list.entry_at(row, up) {
                 None => (
@@ -83,20 +93,25 @@ impl Core {
                 ),
                 Some(e) => {
                     let (name, ext) = split_name_and_ext(&e.name, e.kind);
-                    let dir = e.kind == EntryKind::Dir;
+                    let is_dir = e.kind == EntryKind::Dir;
                     let flags =
                         if e.is_hidden() { HIDDEN } else { 0 } | if e.link { LINK } else { 0 };
+                    let (key, path) = icons::key_for(e, dir, tab.view, kinds);
+                    let key = key.to_string();
+                    if let Some(path) = path {
+                        paths.push((key.clone(), path));
+                    }
                     (
                         name.to_string(),
                         ext.to_string(),
-                        if dir {
+                        if is_dir {
                             "<DOSSIER>".to_string()
                         } else {
                             size_fr(e.size)
                         },
                         datetime_fr(e.modified_ms, tz),
-                        if dir { RowKind::Dir } else { RowKind::File },
-                        None,
+                        if is_dir { RowKind::Dir } else { RowKind::File },
+                        Some(key),
                         flags,
                     )
                 }
@@ -106,6 +121,7 @@ impl Core {
             generation,
             start,
             rows,
+            paths,
         })
     }
 }

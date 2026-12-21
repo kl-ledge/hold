@@ -10,6 +10,7 @@ pub mod drive;
 pub mod entry;
 pub mod format;
 pub mod history;
+pub mod icons;
 pub mod keymap;
 pub mod listing;
 pub mod messages;
