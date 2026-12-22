@@ -46,6 +46,12 @@ pub fn size_fr(bytes: u64) -> String {
     format!("{},{}{NBSP}{}", tenths / 10, tenths % 10, UNITS[unit])
 }
 
+/// A size as a sentence writes it: [`size_fr`] without a decimal that says nothing
+/// (`2 Mo`, `1,5 Mo`).
+pub fn size_short_fr(bytes: u64) -> String {
+    size_fr(bytes).replacen(",0", "", 1)
+}
+
 /// A drive's free space as the sidebar writes it: `188,0 Go libres` (the size rule, one
 /// decimal).
 pub fn free_fr(free: u64) -> String {
@@ -108,6 +114,14 @@ mod tests {
         assert_eq!(size_fr(1_258_291), nb("1,2 Mo"));
         assert_eq!(size_fr(5 * 1024 * 1024 * 1024), nb("5,0 Go"));
         assert_eq!(size_fr(1_979_120_929_996), nb("1,8 To"));
+    }
+
+    #[test]
+    fn a_sentence_drops_an_empty_decimal() {
+        assert_eq!(size_short_fr(2 << 20), nb("2 Mo"));
+        assert_eq!(size_short_fr(1_572_864), nb("1,5 Mo"));
+        assert_eq!(size_short_fr(10 << 20), nb("10 Mo"));
+        assert_eq!(size_short_fr(260), nb("260 o"));
     }
 
     #[test]
