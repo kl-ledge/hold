@@ -19,7 +19,7 @@ impl PreviewSource for Reader {
     fn load(&self, job: &PreviewJob, _cancelled: &dyn Fn() -> bool) -> Loaded {
         Loaded {
             facts: vec![["Lu".into(), "oui".into()]],
-            text: Some(job.entry.name.to_string()),
+            text: Some(job.entry.name.clone()),
             bytes: Some(("image/png", Arc::from(&b"PNG"[..]))),
             ..Loaded::new(Content::Text { note: None })
         }

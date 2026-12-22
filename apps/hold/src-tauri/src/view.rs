@@ -53,8 +53,9 @@ fn number<T: std::str::FromStr>(text: &str) -> Option<T> {
 }
 
 /// An SVG opened as a page of its own, not drawn as an image, would run its scripts: it may do
-/// nothing but style itself.
-const CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+/// nothing but style itself and draw the pictures and fonts it holds.
+const CSP: &str =
+    "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; sandbox";
 
 /// The answer: the picture, or 404; never kept by the WebView, whose memory would hold what
 /// a preview showed long after it closed.
@@ -170,7 +171,7 @@ mod tests {
         for answered in [found, none] {
             assert_eq!(
                 answered.headers()[header::CONTENT_SECURITY_POLICY],
-                "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+                "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; sandbox"
             );
         }
     }

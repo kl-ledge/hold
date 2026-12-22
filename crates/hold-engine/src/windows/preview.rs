@@ -90,7 +90,7 @@ impl WinPreview {
                     head = read(TEXT_MAX)?;
                 }
                 Loaded {
-                    text: Some(decode(&head.bytes).text),
+                    text: Some(decode(&head.bytes).text.into()),
                     ..Loaded::new(Content::Text {
                         note: truncated_line(head.bytes.len() as u64, head.size),
                     })
