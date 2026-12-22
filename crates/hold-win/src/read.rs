@@ -1,0 +1,102 @@
+//! Reading a file for the preview without standing in anyone's way: other programs may
+//! write, rename or delete it meanwhile.
+
+use std::fs::{File, OpenOptions};
+use std::io::{self, Read};
+use std::os::windows::fs::OpenOptionsExt;
+use std::path::Path;
+
+use windows::Win32::Storage::FileSystem::{
+    FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
+    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+};
+
+/// The first `max` bytes of the file at `path`, or all of it when it is shorter. The file is
+/// shared for reading, writing and deleting while it is read.
+///
+/// Reading a file that is online only downloads it: see [`is_online_only`] first.
+pub fn read_head(path: &Path, max: u64) -> io::Result<Vec<u8>> {
+    let mut head = Vec::new();
+    open_shared(path)?.take(max).read_to_end(&mut head)?;
+    Ok(head)
+}
+
+/// Whether a file's attributes say its content lives only in the cloud (OneDrive and the
+/// like): reading it would download it.
+pub fn is_online_only(attrs: u32) -> bool {
+    let cloud = FILE_ATTRIBUTE_OFFLINE
+        | FILE_ATTRIBUTE_RECALL_ON_OPEN
+        | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
+    attrs & cloud.0 != 0
+}
+
+/// Opens `path` for reading, shared for reading, writing and deleting.
+fn open_shared(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .read(true)
+        .share_mode((FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE).0)
+        .open(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn temp(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("hold-read-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn the_head_stops_at_the_limit_or_the_end() {
+        let dir = temp("head");
+        let file = dir.join("a.txt");
+        std::fs::write(&file, b"0123456789").unwrap();
+        let read = |max| read_head(&file, max).unwrap();
+        assert_eq!(read(4), b"0123");
+        assert_eq!(read(10), b"0123456789");
+        assert_eq!(read(u64::MAX), b"0123456789");
+        assert_eq!(read(0), b"");
+        assert!(read_head(&dir, 4).is_err(), "a folder has no bytes");
+        let gone = read_head(&dir.join("nulle-part"), 4).unwrap_err();
+        assert_eq!(gone.kind(), io::ErrorKind::NotFound);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reading_does_not_lock_the_file() {
+        let dir = temp("lock");
+        let file = dir.join("a.txt");
+        std::fs::write(&file, b"0123456789").unwrap();
+        // a program that is writing the file does not stop it from being read
+        let mut writer = OpenOptions::new().append(true).open(&file).unwrap();
+        writer.write_all(b"ab").unwrap();
+        assert_eq!(read_head(&file, 64).unwrap(), b"0123456789ab");
+        drop(writer);
+        // and the file goes while it is read, which goes on
+        let mut reading = open_shared(&file).unwrap();
+        let mut first = [0; 4];
+        reading.read_exact(&mut first).unwrap();
+        std::fs::write(&file, b"9876543210").unwrap();
+        let moved = dir.join("b.txt");
+        std::fs::rename(&file, &moved).unwrap();
+        std::fs::remove_file(&moved).unwrap();
+        assert!(!moved.exists());
+        let mut rest = Vec::new();
+        reading.read_to_end(&mut rest).unwrap();
+        assert_eq!((&first, rest.as_slice()), (b"0123", &b"543210"[..]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn online_only_attributes_are_known() {
+        assert!(is_online_only(0x40_0000));
+        assert!(is_online_only(0x40000 | 0x20));
+        assert!(is_online_only(0x1000));
+        assert!(!is_online_only(0x20));
+        assert!(!is_online_only(0));
+    }
+}
