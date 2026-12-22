@@ -24,6 +24,7 @@ function copy(more: Partial<DialogView> = {}): DialogView {
     title: "Copier",
     text: "Copier « rapport.pdf » vers :",
     field: { value: "E:\\Sauvegarde\\", select: [0, 14] },
+    secret: false,
     onConflict: "ask",
     refusal: null,
     button: "Copier",
@@ -235,4 +236,47 @@ test("a key of the WebView pressed on a button does nothing", () => {
   screen.getByRole("button", { name: "Corbeille" }).dispatchEvent(event);
   expect(event.defaultPrevented).toBe(true);
   expect(invoke).not.toHaveBeenCalled();
+});
+
+/** The password window as `password_view` gives it, with `more` over it. */
+const password = (more: Partial<DialogView> = {}) =>
+  copy({
+    kind: "password",
+    title: "Mot de passe",
+    text: "Mot de passe de « a.7z » :",
+    field: { value: "", select: [0, 0] },
+    secret: true,
+    onConflict: null,
+    button: "Valider",
+    ...more,
+  });
+
+test("Mot de passe: a masked field with the keyboard, sent with its own command, then cleared", () => {
+  const { container, rerender } = render(<OpDialog dialog={password()} keymap={keymap} />);
+  const field = screen.getByLabelText("Mot de passe de « a.7z » :") as HTMLInputElement;
+  expect(field.type).toBe("password");
+  expect(field.autocomplete).toBe("off");
+  expect(document.activeElement).toBe(field);
+  expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Annuler", "Valider"]);
+  fireEvent.change(field, { target: { value: "sésame" } });
+  fireEvent.keyDown(field, { key: "Enter", code: "Enter" });
+  expect(invoke.mock.calls).toEqual([["password_submit", { shown: 7, password: "sésame" }]]);
+  expect(field.value).toBe("");
+  expect(container.innerHTML).not.toContain("sésame");
+  // a wrong one: the window stays, its field ready
+  rerender(<OpDialog dialog={password({ refusal: "Mot de passe incorrect." })} keymap={keymap} />);
+  expect(screen.getByText("Mot de passe incorrect.").className).toContain("hold-modal-refusal");
+  fireEvent.change(field, { target: { value: "sésame 2" } });
+  fireEvent.click(screen.getByRole("button", { name: "Valider" }));
+  expect(invoke).toHaveBeenLastCalledWith("password_submit", { shown: 7, password: "sésame 2" });
+  expect(document.activeElement).toBe(field);
+});
+
+test("Mot de passe: Échap gives up, and F2 queues nothing", () => {
+  render(<OpDialog dialog={password()} keymap={keymap} />);
+  const field = screen.getByLabelText("Mot de passe de « a.7z » :");
+  fireEvent.keyDown(field, { key: "F2", code: "F2" });
+  expect(invoke).not.toHaveBeenCalled();
+  fireEvent.keyDown(field, { key: "Escape", code: "Escape" });
+  expect(invoke.mock.calls).toEqual([["dialog_cancel"]]);
 });

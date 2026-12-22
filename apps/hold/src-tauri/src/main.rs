@@ -55,6 +55,7 @@ fn main() {
             commands::update::install_update,
             commands::ops::dialog_submit,
             commands::ops::dialog_cancel,
+            commands::ops::password_submit,
             commands::ops::rename_commit,
             commands::ops::rename_cancel,
             commands::ops::op_pause,

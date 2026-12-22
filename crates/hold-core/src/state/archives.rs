@@ -4,17 +4,21 @@
 //! it knows itself: the file it just entered, or an archive a tab is in already.
 //!
 //! Nothing is written inside an archive, and no path of one is handed to Windows, whose shell
-//! would go into a zip and change it. [`Core::refused_inside`] is asked by every command first.
+//! would go into a zip and change it. The keys are refused by [`Core::refused_key`], every other
+//! way to write by [`Core::refused_inside`], both before anything is done.
 //! What the state cannot know (a destination typed, a hidden pane's folder), the operation's
 //! worker looks at on the disk before it starts (`hold-engine`).
 
 use std::path::{Path, PathBuf};
 
 use super::intents::Step;
-use super::tab::{ListState, Target};
+use super::tab::{Cursor, ListState, Target};
 use super::{Core, Effects, LookJob};
 use crate::archive::{ArchivePlace, Place, opens_on_enter};
+use crate::keymap::Action;
 use crate::listing::TabId;
+use crate::messages;
+use crate::ops::Source;
 use crate::path;
 
 impl Core {
@@ -121,10 +125,65 @@ impl Core {
     }
 
     /// Whether tab `t` is inside an archive, where the command asked is not done: the archive is
-    /// read only. Every command that writes, or hands the entries' paths to Windows, asks this
-    /// first. The refusal is silent for now: its text is to be said here (task 10).
+    /// read only, and the alert line says so. Every command that writes asks this first.
     pub(super) fn refused_inside(&mut self, p: usize, t: usize) -> bool {
-        self.tab(p, t).inside()
+        let inside = self.tab(p, t).inside();
+        if inside {
+            self.say(p, t, messages::ARCHIVE_READ_ONLY);
+        }
+        inside
+    }
+
+    /// Whether `action` is not done because tab `t` is inside an archive, said in the alert line;
+    /// Alt Enter does nothing, without a word.
+    pub(super) fn refused_key(&mut self, p: usize, t: usize, action: Action) -> bool {
+        match action {
+            Action::MoveToOther
+            | Action::NewFolder
+            | Action::NewFile
+            | Action::Delete
+            | Action::DeletePermanent
+            | Action::Duplicate
+            | Action::RenameInPlace
+            | Action::ClipCut
+            | Action::ClipPaste => self.refused_inside(p, t),
+            Action::ClipCopy if self.tab(p, t).inside() => {
+                self.say(p, t, messages::COPY_OUT_INSTEAD);
+                true
+            }
+            Action::Properties => self.tab(p, t).inside(),
+            _ => false,
+        }
+    }
+
+    /// F5 inside an archive, and its menu's « Copier vers l'autre volet »: `sources` copied out
+    /// of it. Refused until Hold extracts (task 11): this is the one place to change.
+    pub(super) fn copy_out(&mut self, p: usize, t: usize, _sources: Vec<Source>) {
+        self.refused_inside(p, t);
+    }
+
+    fn say(&mut self, p: usize, t: usize, text: &str) {
+        self.tab_mut(p, t).alert = Some(messages::sentence(text));
+    }
+
+    /// « Annuler » in the password window of `archive`, which tab `t` was entering: the tab goes
+    /// back to where it was, or to the archive's folder when it was nowhere (the session, a
+    /// folder passed in). No alert.
+    pub(super) fn leave_unread(&mut self, p: usize, t: usize, archive: &Path, fx: &mut Effects) {
+        let dir = self.tab(p, t).path().to_path_buf();
+        if self.goes_back(p, t) {
+            self.go_back(p, t, dir, None, fx);
+            return;
+        }
+        let (Some(up), Some(name)) = (path::parent(archive), path::file_name(archive)) else {
+            return;
+        };
+        let tab = self.tab_mut(p, t);
+        tab.fallback = None;
+        tab.history.replace_current(up);
+        tab.cursor = Cursor::on(Target::Entry(name.into()));
+        tab.marks.clear();
+        self.list(p, t, fx);
     }
 
     /// The folder of the disk tab `t` is in: inside an archive, the archive's.

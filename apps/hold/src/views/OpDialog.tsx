@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { answerRoom, dialogCancel, dialogSubmit, type RoomChoice } from "../lib/ipc";
+import { answerRoom, dialogCancel, dialogSubmit, passwordSubmit, type RoomChoice } from "../lib/ipc";
 import { matchKey, pressOf } from "../lib/keyboard";
 import { send } from "../lib/send";
 import type { DialogView, KeyBinding, OnConflict, QuestionView } from "../lib/snapshot";
@@ -21,7 +21,9 @@ const ON_CONFLICT: readonly [OnConflict, string][] = [
  * leaves it open); the Copy and Move windows add « Si un fichier existe : » and « File
  * d'attente » (F2). Entrée is the main button (from a button, the one that has the focus),
  * Échap « Annuler ». Without a field the main button has the focus; « Des copies sont en
- * cours » gives it to « Continuer les copies », the default there.
+ * cours » gives it to « Continuer les copies », the default there. « Mot de passe » is the same
+ * window with its field masked: what is typed there goes with its own command and is forgotten
+ * here at once.
  * @param props - `dialog`, the snapshot's; `keymap`, for F2 (« File d'attente », context `copyDialog`).
  * @returns The window over the panes.
  */
@@ -40,7 +42,15 @@ export function OpDialog({ dialog, keymap }: { dialog: DialogView; keymap: reado
     // (once, as the window opens: a refusal later leaves the caret where it is)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const submit = (queued: boolean) => send("dialog_submit", dialogSubmit(text, onConflict, queued, dialog.shown));
+  const submit = (queued: boolean) => {
+    if (dialog.secret) {
+      send("password_submit", passwordSubmit(dialog.shown, text));
+      setText("");
+      field.current?.focus();
+      return;
+    }
+    send("dialog_submit", dialogSubmit(text, onConflict, queued, dialog.shown));
+  };
   const cancel = () => send("dialog_cancel", dialogCancel());
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (modalKey(event, cancel, () => submit(false))) return;
@@ -57,6 +67,8 @@ export function OpDialog({ dialog, keymap }: { dialog: DialogView; keymap: reado
         {dialog.field && (
           <input
             ref={field}
+            type={dialog.secret ? "password" : "text"}
+            autoComplete="off"
             aria-label={dialog.text}
             className="hold-modal-field"
             value={text}

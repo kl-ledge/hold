@@ -113,6 +113,14 @@ export const dialogSubmit = (text: string, onConflict: OnConflict, queued: boole
 export const dialogCancel = () => invoke<void>("dialog_cancel");
 
 /**
+ * The password window's main button (Entrée). The view forgets the password once it is sent.
+ * @param shown - The window's `shown` as drawn: nothing happens for a window replaced since.
+ * @param password - Its field.
+ * @returns The command's pending result.
+ */
+export const passwordSubmit = (shown: number, password: string) => invoke<void>("password_submit", { shown, password });
+
+/**
  * Entrée (`next` false) or Tab (`next` true, the next row is renamed then) in the rename field.
  * @param tab - The tab whose row is renamed.
  * @param text - The name typed.

@@ -165,6 +165,10 @@ impl Rig {
             }
             fx.merge(core.act(Action::CopyToOther, 10, 1));
             fx.merge(core.dialog_submit(&dest, OnConflict::Ask, false, core.dialog_shown()));
+            // (its destination will do: `archives.rs` has the look at it)
+            for job in std::mem::take(&mut fx.dest_checks) {
+                fx.merge(core.on_dest_check(job.check, None));
+            }
             fx
         });
         ids[0]
