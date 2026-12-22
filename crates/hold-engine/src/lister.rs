@@ -2,7 +2,7 @@
 //! and handed to the state in growing snapshots, never on the window's thread nor under the
 //! state's lock.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
+use hold_core::archive::Place;
 use hold_core::entry::{Entry, Filter};
 use hold_core::listing::{ListError, TabId};
 use hold_core::sort::SortSpec;
@@ -26,10 +27,27 @@ pub trait DirSource: Send + Sync + 'static {
         cancelled: &dyn Fn() -> bool,
         on_batch: &mut dyn FnMut(Vec<Entry>),
     ) -> Result<usize, ListError>;
+
+    /// [`list`](Self::list), telling `on_place` where `dir` is before the first batch: on the
+    /// disk unless it is told otherwise. It may be told again as more is known.
+    fn list_placed(
+        &self,
+        dir: &Path,
+        batch: usize,
+        cancelled: &dyn Fn() -> bool,
+        on_place: &mut dyn FnMut(Place),
+        on_batch: &mut dyn FnMut(Vec<Entry>),
+    ) -> Result<usize, ListError> {
+        let _ = on_place;
+        self.list(dir, batch, cancelled, on_batch)
+    }
 }
 
 /// Where a listing's results go: the state, in the app.
 pub trait ListingSink: Send + Sync {
+    /// Where the folder `tab` lists at `generation` is: before its first progress, and again
+    /// when more is known or the generation changed.
+    fn place(&self, tab: TabId, generation: u64, place: Place);
     /// The listing of `tab` at `generation` so far: every entry received, and the order of
     /// the ones the filter shows (indices into `entries`), fully sorted. `done` on the last.
     fn progress(
@@ -52,7 +70,8 @@ pub const BATCH: usize = 256;
 pub const PUBLISH_EVERY: Duration = Duration::from_millis(100);
 
 /// How many folders are listed at once; more wait their turn. A listing given up (its tab
-/// went elsewhere) no longer counts, even while its thread is still stuck in the disk.
+/// went elsewhere) no longer counts, even while its thread is still stuck in the disk; nor does
+/// one that turned out to be inside an archive, which may take long to read.
 pub const MAX_RUNNING: usize = 4;
 
 /// How many listing threads may live at once, given-up ones still stuck in the disk
@@ -85,8 +104,8 @@ struct Job {
     /// sink starting the tab again from inside `failed` or `progress`) must not wait on
     /// `live`, which that thread holds.
     thread: Arc<OnceLock<ThreadId>>,
-    /// Whether the job takes one of the [`MAX_RUNNING`] places: from its start until it ends
-    /// or is given up, whichever comes first (the flag makes sure only one of them gives the
+    /// Whether the job takes one of the [`MAX_RUNNING`] places: from its start until it ends,
+    /// is given up or is known to be inside an archive, whichever comes first (the flag makes sure only one of them gives the
     /// place back).
     counted: Arc<AtomicBool>,
 }
@@ -300,6 +319,7 @@ fn pump(shared: &Arc<Mutex<Inner>>, inner: &mut Inner, source: &Arc<dyn DirSourc
         inner.running += 1;
         inner.threads += 1;
         let (shared_there, source_there) = (shared.clone(), source.clone());
+        let shared_run = shared.clone();
         let job = pending.job.clone();
         let spawned = std::thread::Builder::new()
             .name("hold-list".into())
@@ -311,7 +331,7 @@ fn pump(shared: &Arc<Mutex<Inner>>, inner: &mut Inner, source: &Arc<dyn DirSourc
                     job: pending.job.clone(),
                     source: source_there.clone(),
                 };
-                run(source_there.as_ref(), &pending);
+                run(&source_there, &shared_run, &pending);
             });
         if spawned.is_err() {
             inner.threads -= 1;
@@ -356,8 +376,25 @@ struct Received {
     held: bool,
 }
 
+/// Where a listing's folder is, and the generation the sink was told it under.
+#[derive(Default)]
+struct Told {
+    place: RefCell<Place>,
+    at: Cell<Option<u64>>,
+}
+
+impl Told {
+    /// Tells the sink, if it was not at this generation. Inside [`Job::deliver`].
+    fn tell(&self, p: &Pending, generation: u64) {
+        if self.at.replace(Some(generation)) != Some(generation) {
+            p.sink.place(p.tab, generation, self.place.borrow().clone());
+        }
+    }
+}
+
 /// One listing, on its own thread.
-fn run(source: &dyn DirSource, p: &Pending) {
+fn run(source: &Arc<dyn DirSource>, shared: &Arc<Mutex<Inner>>, p: &Pending) {
+    let told = Told::default();
     let received = RefCell::new(Received {
         entries: Vec::new(),
         last: None,
@@ -369,7 +406,7 @@ fn run(source: &dyn DirSource, p: &Pending) {
     let catch_up = || {
         let mut r = received.borrow_mut();
         if r.held && !p.job.is_cancelled() && r.last.is_none_or(|t| t.elapsed() >= PUBLISH_EVERY) {
-            publish(p, &r.entries, false);
+            publish(p, &told, &r.entries, false);
             r.last = Some(Instant::now());
             r.held = false;
         }
@@ -378,16 +415,30 @@ fn run(source: &dyn DirSource, p: &Pending) {
         catch_up();
         p.job.is_cancelled()
     };
-    let result = source.list(&p.dir, BATCH, &cancelled, &mut |batch| {
+    let mut on_place = |place: Place| {
+        // (an archive may take long to read: it leaves its place to another folder)
+        if place != Place::Disk {
+            let mut inner = lock(shared);
+            if p.job.release(&mut inner) {
+                pump(shared, &mut inner, source);
+            }
+        }
+        let (generation, _, _) = p.job.spec(false);
+        *told.place.borrow_mut() = place;
+        told.at.set(None);
+        p.job.deliver(|| told.tell(p, generation));
+    };
+    let mut on_batch = |batch| {
         {
             let mut r = received.borrow_mut();
             r.entries.extend(batch);
             r.held = true;
         }
         catch_up();
-    });
+    };
+    let result = source.list_placed(&p.dir, BATCH, &cancelled, &mut on_place, &mut on_batch);
     match result {
-        Ok(_) => publish(p, &received.borrow().entries, true),
+        Ok(_) => publish(p, &told, &received.borrow().entries, true),
         Err(ListError::Cancelled) => {}
         Err(error) => {
             let (generation, _, _) = p.job.spec(true);
@@ -399,15 +450,17 @@ fn run(source: &dyn DirSource, p: &Pending) {
 /// Sorts what was received so far, off every lock, with the sort the job has now, then hands
 /// it over if the job still lives. A resort between the two makes this result late: the
 /// state drops it, and the next one, the last at least, comes with the new sort.
-fn publish(p: &Pending, entries: &[Entry], done: bool) {
+fn publish(p: &Pending, told: &Told, entries: &[Entry], done: bool) {
     let (generation, sort, filter) = p.job.spec(done);
     let all: Arc<[Entry]> = entries.into();
     let mut order: Vec<u32> = (0..all.len() as u32)
         .filter(|&i| filter.accepts(&all[i as usize]))
         .collect();
     sort.sort_indices(&all, &mut order);
-    p.job
-        .deliver(|| p.sink.progress(p.tab, generation, all, order.into(), done));
+    p.job.deliver(|| {
+        told.tell(p, generation);
+        p.sink.progress(p.tab, generation, all, order.into(), done);
+    });
 }
 
 #[cfg(test)]
@@ -438,6 +491,8 @@ mod tests {
     /// A sink that records everything and tells a channel.
     struct Recorder {
         seen: Mutex<Vec<Seen>>,
+        /// Where each listing was told to be, and how many results came before that.
+        places: Mutex<Vec<(TabId, u64, Place, usize)>>,
         tell: Mutex<mpsc::Sender<Seen>>,
     }
 
@@ -447,6 +502,7 @@ mod tests {
             (
                 Arc::new(Self {
                     seen: Mutex::new(Vec::new()),
+                    places: Mutex::default(),
                     tell: Mutex::new(tx),
                 }),
                 rx,
@@ -464,6 +520,14 @@ mod tests {
     }
 
     impl ListingSink for Recorder {
+        fn place(&self, tab: TabId, generation: u64, place: Place) {
+            let before = self.seen().len();
+            self.places
+                .lock()
+                .unwrap()
+                .push((tab, generation, place, before));
+        }
+
         fn progress(
             &self,
             tab: TabId,
@@ -1063,6 +1127,8 @@ mod tests {
     }
 
     impl ListingSink for Restarter {
+        fn place(&self, _: TabId, _: u64, _: Place) {}
+
         fn progress(
             &self,
             tab: TabId,
@@ -1280,5 +1346,125 @@ mod tests {
             wait_done(&rx, T1),
             Seen::Progress { entries: 1000, .. }
         ));
+    }
+
+    fn in_zip(kind: &str) -> Place {
+        Place::Archive(hold_core::archive::ArchivePlace {
+            file: "a.zip".into(),
+            inner: String::new(),
+            kind: kind.into(),
+        })
+    }
+
+    /// Archives, by the names that start with `zip`: told to be, then read until the gate
+    /// opens, then two batches with the gate between them. The rest is `Fake`'s.
+    struct Zips {
+        gate: Mutex<mpsc::Receiver<()>>,
+        disk: Arc<Fake>,
+    }
+
+    impl DirSource for Zips {
+        fn list(
+            &self,
+            dir: &Path,
+            batch: usize,
+            cancelled: &dyn Fn() -> bool,
+            on_batch: &mut dyn FnMut(Vec<Entry>),
+        ) -> Result<usize, ListError> {
+            self.disk.list(dir, batch, cancelled, on_batch)
+        }
+
+        fn list_placed(
+            &self,
+            dir: &Path,
+            batch: usize,
+            cancelled: &dyn Fn() -> bool,
+            on_place: &mut dyn FnMut(Place),
+            on_batch: &mut dyn FnMut(Vec<Entry>),
+        ) -> Result<usize, ListError> {
+            if !dir.to_string_lossy().starts_with("zip") {
+                return self.list(dir, batch, cancelled, on_batch);
+            }
+            let wait = || {
+                let gate = self.gate.lock().unwrap();
+                while gate.recv_timeout(Duration::from_millis(5)).is_err() {
+                    if cancelled() {
+                        return Err(ListError::Cancelled);
+                    }
+                }
+                Ok(())
+            };
+            on_place(in_zip(""));
+            wait()?;
+            on_place(in_zip("zip"));
+            let one = |n: &str| vec![Entry::new(n, EntryKind::File, 1, 0, 0)];
+            on_batch(one("a"));
+            wait()?;
+            on_batch(one("b"));
+            Ok(2)
+        }
+    }
+
+    fn zips(n: usize) -> (Lister, mpsc::Sender<()>) {
+        let (open, gate) = mpsc::channel();
+        let disk = Fake::new(n, Duration::ZERO);
+        let gate = Mutex::new(gate);
+        (Lister::new(Arc::new(Zips { gate, disk })), open)
+    }
+
+    fn start(lister: &Lister, tab: TabId, dir: &str, sink: &Arc<Recorder>) {
+        let (sort, filter) = (SortSpec::default(), Filter::default());
+        lister.start(tab, 1, dir.into(), sort, filter, sink.clone());
+    }
+
+    #[test]
+    fn a_folder_is_told_to_be_on_the_disk_before_its_entries() {
+        let lister = Lister::new(Fake::new(10, Duration::ZERO));
+        let (sink, rx) = Recorder::new();
+        start(&lister, T1, "dossier", &sink);
+        wait_done(&rx, T1);
+        assert_eq!(*sink.places.lock().unwrap(), [(T1, 1, Place::Disk, 0)]);
+    }
+
+    #[test]
+    fn an_archive_is_told_before_it_is_read_and_again_after_a_resort() {
+        let (lister, open) = zips(10);
+        let (sink, rx) = Recorder::new();
+        start(&lister, T1, "zip", &sink);
+        open.send(()).unwrap();
+        assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok());
+        assert!(lister.resort(T1, 1, 2, SortSpec::default(), Filter::default()));
+        open.send(()).unwrap();
+        wait_done(&rx, T1);
+        let places = sink.places.lock().unwrap().clone();
+        assert_eq!(
+            places[..2],
+            [(T1, 1, in_zip(""), 0), (T1, 1, in_zip("zip"), 0)]
+        );
+        let (tab, generation, place, _) = places.last().unwrap();
+        assert_eq!((*tab, *generation, place), (T1, 2, &in_zip("zip")));
+    }
+
+    #[test]
+    fn archives_being_read_hold_no_folder_back() {
+        let (lister, _open) = zips(10);
+        let (sink, rx) = Recorder::new();
+        for i in 0..MAX_RUNNING as u64 + 2 {
+            start(&lister, TabId(100 + i), "zip", &sink);
+        }
+        start(&lister, T1, "dossier", &sink);
+        assert!(matches!(
+            wait_done(&rx, T1),
+            Seen::Progress { done: true, .. }
+        ));
+        for i in 0..MAX_RUNNING as u64 + 2 {
+            lister.cancel(TabId(100 + i));
+        }
+        // (every place given back once: as many listings as before run at once)
+        let until = Instant::now() + Duration::from_secs(10);
+        while lock(&lister.inner).running != 0 {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 }

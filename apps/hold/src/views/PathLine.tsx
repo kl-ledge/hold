@@ -76,7 +76,7 @@ function PathField({ tab }: { tab: TabView }) {
  * The pane's path line, 38 px, left to right: Précédent, Suivant, Parent, the favourites' star
  * (full when the folder is a favourite; it opens the favourites menu), the path in Geist
  * Mono with each segment a link to its folder (the last one in full ink) and `*.*` (a field
- * instead with Ctrl L), the free space, and the view switch (Détails, Icônes). The first
+ * instead with Ctrl L), the free space (inside an archive, what it is), and the view switch (Détails, Icônes). The first
  * segment, the drive (`D:`, `\\nas\partage`), is a chip with a chevron that opens the drives
  * popup.
  * @param props - `tab` (the active tab's view), `act` (runs an action on the active pane),
@@ -105,6 +105,7 @@ export function PathLine({
   starRef?: Ref<HTMLButtonElement>;
 }) {
   const last = tab.crumbs.length - 1;
+  const note = tab.archive ?? tab.free;
   return (
     <div className="hold-pathline">
       <div role="group" aria-label="Navigation" className="hold-navs">
@@ -170,7 +171,7 @@ export function PathLine({
           <span className="hold-crumb-sep hold-crumb-tail">*.*</span>
         </span>
       )}
-      {tab.free !== null && <span className="hold-free">{tab.free}</span>}
+      {note !== null && <span className="hold-free">{note}</span>}
       <div role="group" aria-label="Affichage" className="hold-views">
         <button
           type="button"

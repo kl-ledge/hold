@@ -1697,6 +1697,7 @@ name = "hold-engine"
 version = "0.2.0"
 dependencies = [
  "anyhow",
+ "hold-archive",
  "hold-core",
  "hold-win",
 ]

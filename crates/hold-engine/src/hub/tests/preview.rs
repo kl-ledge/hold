@@ -5,7 +5,7 @@ use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use hold_core::keymap::Action;
-use hold_core::snapshot::Snapshot;
+use hold_core::snapshot::{ListingState, Snapshot};
 use hold_core::state::{Content, Core, PreviewJob, ViewToken};
 
 use super::{Rig, rig};
@@ -87,8 +87,10 @@ fn a_program_s_preview_finds_its_icon() {
     r.hub
         .intent(move |core| core.navigate(tab, r"D:\programmes"));
     let on = |s: &Snapshot| s.preview.as_ref().is_some_and(|p| p.name == "setup.exe");
-    r.act(Action::Down);
-    r.until(|s| s.panes[0].tab.path == r"D:\programmes");
+    // (listed first: until then there is no row to go down to)
+    r.until(|s| {
+        s.panes[0].tab.path == r"D:\programmes" && s.panes[0].tab.listing == ListingState::Ready
+    });
     r.act(Action::Down);
     let icon = r.until(on).preview.unwrap().icon;
     assert!(icon.starts_with("f:"), "{icon}");

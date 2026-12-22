@@ -90,6 +90,8 @@ pub enum Content {
 struct Subject {
     folder: PathBuf,
     entry: Entry,
+    /// In an archive: no path of the disk leads to it.
+    inside: bool,
 }
 
 /// What the views show.
@@ -269,10 +271,10 @@ impl Core {
     /// F4: the file under the cursor in the editor; nothing on a folder or `..`, nor while the
     /// cursor's entry has not come in.
     pub(super) fn edit_cursor(&mut self, fx: &mut Effects) {
-        if !self.cursor_is_in() {
+        let (p, t) = self.active();
+        if !self.cursor_is_in() || self.refused_inside(p, t) {
             return;
         }
-        let (p, t) = self.active();
         let tab = self.tab(p, t);
         if let Some(e) = tab.list.entry_at(tab.cursor.row, tab.up())
             && !e.is_dir()
@@ -332,6 +334,22 @@ impl Core {
                 if self.preview.shown.is_none() {
                     let (p, t) = self.active();
                     self.show_nothing(self.tab(p, t).path().to_path_buf(), false);
+                }
+            }
+            // (its details only, all in the list: task 11 reads it)
+            Some(Next::Entry(subject)) if subject.inside => {
+                self.stop_preview(fx);
+                let same = matches!(
+                    self.preview.shown.as_ref().map(|s| &s.item),
+                    Some(Item::Entry(s)) if *s == subject
+                );
+                if !same {
+                    self.preview.shown = Some(Shown {
+                        token: self.new_token(),
+                        item: Item::Entry(subject),
+                        content: Content::Info { line: None },
+                        facts: Vec::new(),
+                    });
                 }
             }
             Some(Next::Entry(subject)) => {
@@ -422,6 +440,7 @@ impl Core {
         match entry {
             _ if !self.cursor_is_in() => Next::Wait,
             Some(entry) => Next::Entry(Subject {
+                inside: tab.inside(),
                 folder,
                 entry: entry.clone(),
             }),
@@ -507,6 +526,10 @@ impl Core {
     }
 
     fn icon_of(&self, s: &Subject) -> (String, Option<PathBuf>) {
+        if s.inside {
+            let key = icons::type_key(&s.entry, View::Icons, &*self.env.icons);
+            return (key.to_string(), None);
+        }
         let (key, path) = icons::key_for(&s.entry, &s.folder, View::Icons, &*self.env.icons);
         (key.to_string(), path)
     }

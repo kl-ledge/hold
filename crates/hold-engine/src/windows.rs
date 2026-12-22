@@ -16,7 +16,7 @@ use hold_core::drive::Drive;
 use hold_core::entry::Entry;
 use hold_core::listing::{Changed, FolderSize, ListError};
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -39,16 +39,21 @@ impl DirSource for WinDirs {
     ) -> Result<usize, ListError> {
         // each new type's registry entries are read here, on the listing's worker, so that
         // the rows' icon keys never read the registry under the state's lock
-        let mut types = std::collections::HashSet::<std::sync::Arc<str>>::new();
+        let mut types = HashSet::new();
         hold_win::listing::list_dir(dir, batch, cancelled, &mut |entries| {
-            for e in &entries {
-                if !e.ext.is_empty() && !types.contains(&e.ext) {
-                    hold_win::thumbs::learn_type(&e.ext);
-                    types.insert(e.ext.clone());
-                }
-            }
+            learn_types(&entries, &mut types);
             on_batch(entries);
         })
+    }
+}
+
+/// Reads the registry entries of the types of `entries` that are not in `seen` yet.
+pub(crate) fn learn_types(entries: &[Entry], seen: &mut HashSet<Arc<str>>) {
+    for e in entries {
+        if !e.ext.is_empty() && !seen.contains(&e.ext) {
+            hold_win::thumbs::learn_type(&e.ext);
+            seen.insert(e.ext.clone());
+        }
     }
 }
 
@@ -183,6 +188,8 @@ mod tests {
     struct Sink(Mutex<mpsc::Sender<(Vec<String>, bool)>>);
 
     impl ListingSink for Sink {
+        fn place(&self, _: TabId, _: u64, _: hold_core::archive::Place) {}
+
         fn progress(&self, _: TabId, _: u64, entries: Arc<[Entry]>, order: Arc<[u32]>, done: bool) {
             let names = order
                 .iter()

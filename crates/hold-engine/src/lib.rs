@@ -12,6 +12,7 @@
 
 #![warn(missing_docs)]
 
+pub mod archives;
 pub mod clip;
 pub mod drives;
 pub mod hub;

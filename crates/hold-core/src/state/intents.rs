@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use super::tab::{Cursor, DirSize, Fallback, ListState, Listing, Missing, Target};
 use super::{Core, Effects, ListJob, OpenJob, Pane, ResortJob, SizeJob, SortJob, Tab, View};
+use crate::archive::{ArchivePlace, Place, opens_on_enter};
 use crate::entry::Entry;
 use crate::history::{History, came_from};
 use crate::keymap::Action;
@@ -18,6 +19,8 @@ use crate::sort::{SortKey, SortSpec};
 #[derive(Debug, Clone)]
 pub(super) enum Step {
     To(PathBuf),
+    /// Into this file, known to be an archive.
+    Into(PathBuf),
     Back,
     Forward,
     /// That many places back (negative) or forward (positive): a place of the history popup.
@@ -114,6 +117,7 @@ impl Core {
                     self.go(p, t, Step::To(up), &mut fx);
                 }
             }
+            Action::EnterArchive => self.enter_cursor(p, t, &mut fx),
             Action::Back => {
                 if self.tab(p, t).history.can_back() {
                     self.go(p, t, Step::Back, &mut fx);
@@ -689,6 +693,7 @@ impl Core {
                 let reading = saved.list.state == ListState::Reading;
                 let tab = self.tab_mut(p, t);
                 tab.history = saved.history;
+                tab.place = saved.place;
                 tab.cursor = saved.cursor;
                 tab.missing = Missing::Alert;
                 tab.alert = alert;
@@ -833,7 +838,9 @@ impl Core {
         let job = self.next_generation();
         let rows = self.next_generation();
         let filter = self.filter(p, t);
+        let place = self.place_known(p, t);
         let tab = self.tab_mut(p, t);
+        tab.place = place;
         tab.awaiting = job;
         tab.generation = rows;
         tab.order_from = rows;
@@ -905,10 +912,18 @@ impl Core {
     pub(super) fn go(&mut self, p: usize, t: usize, step: Step, fx: &mut Effects) {
         let tab = self.tab(p, t);
         let from = tab.path().to_path_buf();
+        let known = match &step {
+            Step::Into(file) => Some(Place::Archive(ArchivePlace {
+                file: file.clone(),
+                inner: String::new(),
+                kind: String::new(),
+            })),
+            _ => None,
+        };
         if tab.locked {
             let mut history = tab.history.clone();
             let to = match step {
-                Step::To(to) => Some(to),
+                Step::To(to) | Step::Into(to) => Some(to),
                 Step::Back => history.back().map(Path::to_path_buf),
                 Step::Forward => history.forward().map(Path::to_path_buf),
                 Step::Jump(n) => history.go(n).map(Path::to_path_buf),
@@ -926,6 +941,9 @@ impl Core {
                     Some(Fallback::Close { origin: id }),
                     fx,
                 );
+                if let Some(place) = known {
+                    self.tab_mut(p, t + 1).place = place;
+                }
             }
             return;
         }
@@ -937,7 +955,7 @@ impl Core {
             tab.fallback = Some(Fallback::Restore(Box::new(tab.saved())));
         }
         match step {
-            Step::To(to) => tab.history.navigate(to),
+            Step::To(to) | Step::Into(to) => tab.history.navigate(to),
             Step::Back => {
                 tab.history.back();
             }
@@ -958,6 +976,9 @@ impl Core {
             Cursor::on(came_from(&from, &to).map_or(Target::Top, |n| Target::Entry(n.into())));
         tab.missing = Missing::Alert;
         tab.editing = false;
+        if let Some(place) = known {
+            tab.place = place;
+        }
         self.list(p, t, fx);
     }
 
@@ -1004,7 +1025,16 @@ impl Core {
         tab.missing = Missing::Climb {
             alert: Some(tab.path().to_path_buf()),
         };
-        self.relist(p, t, true, fx);
+        // (inside an archive the sizes are the table's: asked again of the new one)
+        let again = match tab.place {
+            Place::Disk => Vec::new(),
+            Place::Archive(_) => tab.sizes.names(),
+        };
+        let keep_sizes = again.is_empty();
+        self.relist(p, t, keep_sizes, fx);
+        for name in again {
+            self.walk_name(p, t, name, fx);
+        }
     }
 
     /// Enter on `row`: into a folder, `..` up, a file opened.
@@ -1023,6 +1053,10 @@ impl Core {
         let to = path::join(tab.path(), &entry.name);
         if entry.is_dir() {
             self.go(p, t, Step::To(to), fx);
+        } else if tab.inside() {
+            // (a file of an archive: task 11 extracts it and opens it)
+        } else if opens_on_enter(&entry.name) {
+            self.go(p, t, Step::Into(to), fx);
         } else {
             fx.open.push(OpenJob {
                 tab: tab.id,

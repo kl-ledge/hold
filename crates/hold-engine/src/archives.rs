@@ -1,0 +1,583 @@
+//! Archives browsed like folders: the listing of a path inside one ([`ArchiveDirs`]), what its
+//! folders weigh ([`ArchiveSizes`]), and the tables of the last archives read, which both share
+//! ([`Tables`]).
+//!
+//! The disk is always asked first: a real folder named `x.zip` stays one, and an ordinary folder
+//! costs nothing more. Only a path the disk has no folder for is looked for inside an archive.
+//!
+//! A table is read once, by the first thread that asks for it, however many wait for it; the
+//! reading is given up when nobody waits any more. The tables kept go once no tab is inside an
+//! archive ([`Tables::in_use`]).
+
+use std::cell::Cell;
+use std::io::{self, ErrorKind};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::{Duration, Instant, SystemTime};
+
+use hold_archive::{ArchiveError, Table};
+use hold_core::archive::{ArchiveFault, ArchivePlace, Place, opens_on_enter};
+use hold_core::entry::{Entry, EntryKind};
+use hold_core::listing::{FolderSize, ListError};
+
+use crate::lister::DirSource;
+use crate::sizes::SizeSource;
+
+/// How many tables are kept: those of the last archives read.
+pub const TABLES_KEPT: usize = 4;
+
+/// How long the tables are kept once no tab is inside an archive.
+pub const FORGET_AFTER: Duration = Duration::from_secs(10);
+
+/// How often a thread that waits for another's reading asks whether it is still wanted.
+const ASK_EVERY: Duration = Duration::from_millis(50);
+
+/// How many times an archive that changes while it is read is read again.
+const READ_AGAIN: usize = 2;
+
+/// Finds archives from paths, without reading what they hold (the hub's needs): [`Tables`], or a
+/// fake in tests. Blocks on the disk: never on the window's thread nor under the state's lock.
+pub trait ArchiveFinder: Send + Sync + 'static {
+    /// The archive `path` is, or is in, and where in it; nothing says yet that the archive has
+    /// such a folder. `None` for a folder of the disk, or a path with no archive on it.
+    fn locate(&self, path: &Path) -> Option<ArchivePlace>;
+
+    /// Whether a tab is inside an archive now. Returns at once.
+    fn in_use(&self, in_use: bool);
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// An archive's parts as they are on the disk, by size and date: another one, another table.
+type Stamp = Vec<(u64, Option<SystemTime>)>;
+
+fn stamp_of(file: &Path) -> Result<Stamp, ListError> {
+    hold_archive::volume_set(file)
+        .iter()
+        .map(|part| {
+            let meta = std::fs::metadata(part).map_err(io_error)?;
+            Ok((meta.len(), meta.modified().ok()))
+        })
+        .collect()
+}
+
+fn io_error(e: io::Error) -> ListError {
+    match (e.kind(), e.raw_os_error()) {
+        (ErrorKind::NotFound | ErrorKind::NotADirectory, _) => ListError::NotFound,
+        (ErrorKind::PermissionDenied, _) => ListError::AccessDenied,
+        (_, Some(code)) => ListError::Os(code as u32),
+        _ => ListError::Archive(ArchiveFault::Damaged),
+    }
+}
+
+/// Why `file`'s table was not read, for the state.
+fn list_error(e: ArchiveError, file: &Path) -> ListError {
+    ListError::Archive(match e {
+        ArchiveError::Cancelled => return ListError::Cancelled,
+        ArchiveError::PasswordNeeded => ArchiveFault::PasswordNeeded,
+        ArchiveError::PasswordWrong => ArchiveFault::PasswordWrong,
+        ArchiveError::Unsupported(_) | ArchiveError::TooBig => ArchiveFault::Unsupported,
+        // (the system's message has lost its code: the file itself is asked again)
+        ArchiveError::Io(_) => match std::fs::File::open(file) {
+            Err(e) => return io_error(e),
+            Ok(_) => ArchiveFault::Damaged,
+        },
+        ArchiveError::Damaged(_) | ArchiveError::DangerousName => ArchiveFault::Damaged,
+    })
+}
+
+/// Reads the table of an archive; asks now and then whether to stop.
+type Read = dyn Fn(&Path, &dyn Fn() -> bool) -> hold_archive::Result<Table> + Send + Sync;
+
+/// A table kept.
+struct Held {
+    file: PathBuf,
+    stamp: Stamp,
+    table: Arc<Table>,
+}
+
+/// A table being read, by the thread that asked for it first.
+struct Reading {
+    file: PathBuf,
+    stamp: Stamp,
+    state: Mutex<ReadState>,
+    done: Condvar,
+}
+
+struct ReadState {
+    /// How many want it, the thread that reads it included.
+    waiting: usize,
+    /// Nobody did, and the reading was told to stop: too late to join it.
+    given_up: bool,
+    result: Option<Result<Arc<Table>, ListError>>,
+}
+
+impl Reading {
+    fn is(&self, file: &Path, stamp: &Stamp) -> bool {
+        self.stamp == *stamp && hold_core::path::same(&self.file, file)
+    }
+
+    /// One more wants it; false when it was given up.
+    fn join(&self) -> bool {
+        let mut s = lock(&self.state);
+        if s.given_up {
+            return false;
+        }
+        s.waiting += 1;
+        true
+    }
+
+    fn leave(&self) {
+        lock(&self.state).waiting -= 1;
+    }
+
+    /// Whether nobody wants it any more; it is then given up for good.
+    fn unwanted(&self) -> bool {
+        let mut s = lock(&self.state);
+        s.given_up |= s.waiting == 0;
+        s.given_up
+    }
+
+    fn finish(&self, result: Result<Arc<Table>, ListError>) {
+        lock(&self.state).result.get_or_insert(result);
+        self.done.notify_all();
+    }
+
+    /// What another thread reads, for one that joined.
+    fn wait(&self, cancelled: &dyn Fn() -> bool) -> Result<Arc<Table>, ListError> {
+        loop {
+            {
+                let s = lock(&self.state);
+                let (s, _) = self
+                    .done
+                    .wait_timeout_while(s, ASK_EVERY, |s| s.result.is_none())
+                    .unwrap_or_else(PoisonError::into_inner);
+                if let Some(result) = &s.result {
+                    return result.clone();
+                }
+            }
+            if cancelled() {
+                self.leave();
+                return Err(ListError::Cancelled);
+            }
+        }
+    }
+}
+
+/// Takes a reading out of the list and answers those who wait, even when its thread panicked.
+struct Finish<'a> {
+    tables: &'a Tables,
+    reading: &'a Arc<Reading>,
+}
+
+impl Drop for Finish<'_> {
+    fn drop(&mut self) {
+        let mut inner = lock(&self.tables.inner);
+        inner.reading.retain(|r| !Arc::ptr_eq(r, self.reading));
+        drop(inner);
+        let panicked = ListError::Archive(ArchiveFault::Damaged);
+        self.reading.finish(Err(panicked));
+    }
+}
+
+#[derive(Default)]
+struct Inner {
+    /// The tables kept, the one asked last at the end.
+    kept: Vec<Held>,
+    reading: Vec<Arc<Reading>>,
+    in_use: bool,
+    /// When the tables kept go; `None` while a tab is inside an archive.
+    forget_at: Option<Instant>,
+    /// The thread that waits for that moment runs.
+    forgetting: bool,
+}
+
+impl Inner {
+    fn take(&mut self, file: &Path, stamp: &Stamp) -> Option<Arc<Table>> {
+        let same = |h: &Held| h.stamp == *stamp && hold_core::path::same(&h.file, file);
+        let at = self.kept.iter().position(same)?;
+        let held = self.kept.remove(at);
+        let table = held.table.clone();
+        self.kept.push(held);
+        Some(table)
+    }
+
+    /// Keeps a table; gives those that leave their place, to free once the lock is released.
+    fn keep(&mut self, new: Held) -> Vec<Held> {
+        let (mut gone, kept): (Vec<Held>, Vec<Held>) = std::mem::take(&mut self.kept)
+            .into_iter()
+            .partition(|h| hold_core::path::same(&h.file, &new.file));
+        self.kept = kept;
+        self.kept.push(new);
+        let extra = self.kept.len().saturating_sub(TABLES_KEPT);
+        gone.extend(self.kept.drain(..extra));
+        gone
+    }
+}
+
+/// The tables of the last archives read. All its functions but [`in_use`](ArchiveFinder::in_use)
+/// block on the disk.
+pub struct Tables {
+    read: Box<Read>,
+    forget_after: Duration,
+    inner: Mutex<Inner>,
+    me: Weak<Tables>,
+}
+
+impl Tables {
+    /// No table yet.
+    pub fn new() -> Arc<Self> {
+        Self::with(FORGET_AFTER, |file, stop| Table::read(file, None, stop))
+    }
+
+    /// Tables read by `read`, kept `forget_after` once no tab is inside an archive.
+    fn with(
+        forget_after: Duration,
+        read: impl Fn(&Path, &dyn Fn() -> bool) -> hold_archive::Result<Table> + Send + Sync + 'static,
+    ) -> Arc<Self> {
+        Arc::new_cyclic(|me| Self {
+            read: Box::new(read),
+            forget_after,
+            inner: Mutex::default(),
+            me: me.clone(),
+        })
+    }
+
+    /// The table of the archive `file`, as it is on the disk now: kept, or read here, or by the
+    /// thread that reads it already. `cancelled` is asked meanwhile; the reading goes on for the
+    /// others who want it.
+    ///
+    /// # Errors
+    ///
+    /// [`ListError::Archive`] for an archive that cannot be read, [`ListError::Cancelled`], or
+    /// the disk's.
+    pub fn table(
+        &self,
+        file: &Path,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Arc<Table>, ListError> {
+        let stamp = stamp_of(file)?;
+        let mine = {
+            let mut inner = lock(&self.inner);
+            if let Some(table) = inner.take(file, &stamp) {
+                return Ok(table);
+            }
+            let other = inner
+                .reading
+                .iter()
+                .find(|r| r.is(file, &stamp) && r.join())
+                .cloned();
+            if let Some(other) = other {
+                drop(inner);
+                return other.wait(cancelled);
+            }
+            let mine = Arc::new(Reading {
+                file: file.to_path_buf(),
+                stamp,
+                state: Mutex::new(ReadState {
+                    waiting: 1,
+                    given_up: false,
+                    result: None,
+                }),
+                done: Condvar::new(),
+            });
+            inner.reading.push(mine.clone());
+            mine
+        };
+        let _finish = Finish {
+            tables: self,
+            reading: &mine,
+        };
+        let left = Cell::new(false);
+        let stop = || {
+            if !left.get() && cancelled() {
+                left.set(true);
+                mine.leave();
+            }
+            mine.unwanted()
+        };
+        let result = self.read_settled(&mine, &stop);
+        mine.finish(result.clone());
+        if left.get() {
+            return Err(ListError::Cancelled);
+        }
+        result
+    }
+
+    /// Reads `mine`'s table, again if the archive changed meanwhile, and keeps it.
+    fn read_settled(
+        &self,
+        mine: &Reading,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Arc<Table>, ListError> {
+        let file = &mine.file;
+        let mut stamp = mine.stamp.clone();
+        let mut read = (self.read)(file, stop);
+        for _ in 0..READ_AGAIN {
+            match stamp_of(file) {
+                Ok(now) if now != stamp && !stop() => {
+                    stamp = now;
+                    read = (self.read)(file, stop);
+                }
+                _ => break,
+            }
+        }
+        let table = Arc::new(read.map_err(|e| list_error(e, file))?);
+        let mut inner = lock(&self.inner);
+        let gone = inner.keep(Held {
+            file: file.clone(),
+            stamp,
+            table: table.clone(),
+        });
+        if !inner.in_use {
+            self.forget_later(&mut inner);
+        }
+        drop(inner);
+        drop(gone);
+        Ok(table)
+    }
+
+    /// The tables kept go in a while, on a thread of their own, unless a tab is inside an archive
+    /// again by then.
+    fn forget_later(&self, inner: &mut Inner) {
+        inner.forget_at = Some(Instant::now() + self.forget_after);
+        if inner.forgetting {
+            return;
+        }
+        let me = self.me.clone();
+        inner.forgetting = std::thread::Builder::new()
+            .name("hold-archives".into())
+            .spawn(move || forget(&me))
+            .is_ok();
+    }
+
+    /// Whether `file` is an archive: by its name, or by its content whatever its name.
+    fn is_archive(&self, file: &Path, meta: &std::fs::Metadata) -> bool {
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        opens_on_enter(&name)
+            || lock(&self.inner)
+                .kept
+                .iter()
+                .any(|h| hold_core::path::same(&h.file, file))
+            || (!online_only(meta) && hold_archive::sniff(file))
+    }
+
+    /// How many tables are kept.
+    #[cfg(test)]
+    fn kept(&self) -> usize {
+        lock(&self.inner).kept.len()
+    }
+
+    /// How many threads want a table being read.
+    #[cfg(test)]
+    fn waiting(&self) -> usize {
+        let inner = lock(&self.inner);
+        inner.reading.iter().map(|r| lock(&r.state).waiting).sum()
+    }
+}
+
+/// Whether reading the file would download it (OneDrive): its content is then not looked at.
+fn online_only(meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        hold_win::read::is_online_only(meta.file_attributes())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = meta;
+        false
+    }
+}
+
+/// The `hold-archives` thread: frees the tables once their time has come.
+fn forget(tables: &Weak<Tables>) {
+    loop {
+        let wait = {
+            let Some(tables) = tables.upgrade() else {
+                return;
+            };
+            let mut inner = lock(&tables.inner);
+            let now = Instant::now();
+            match inner.forget_at {
+                Some(at) if at > now => at - now,
+                due => {
+                    inner.forgetting = false;
+                    inner.forget_at = None;
+                    let gone = match due {
+                        Some(_) => std::mem::take(&mut inner.kept),
+                        None => Vec::new(),
+                    };
+                    drop(inner);
+                    drop(gone);
+                    return;
+                }
+            }
+        };
+        // (in short steps, to notice that Hold quits)
+        std::thread::sleep(wait.min(Duration::from_secs(1)));
+    }
+}
+
+impl ArchiveFinder for Tables {
+    fn locate(&self, path: &Path) -> Option<ArchivePlace> {
+        for file in path.ancestors() {
+            // (not there: what is above it may be the archive)
+            let Ok(meta) = std::fs::metadata(file) else {
+                continue;
+            };
+            if meta.is_dir() {
+                return None;
+            }
+            if self.is_archive(file, &meta) {
+                let inner = path.strip_prefix(file).ok()?;
+                let names: Vec<_> = inner.iter().map(|n| n.to_string_lossy()).collect();
+                return Some(ArchivePlace {
+                    file: file.to_path_buf(),
+                    inner: names.join("/"),
+                    kind: String::new(),
+                });
+            }
+        }
+        None
+    }
+
+    fn in_use(&self, in_use: bool) {
+        let mut inner = lock(&self.inner);
+        match (std::mem::replace(&mut inner.in_use, in_use), in_use) {
+            (_, true) => inner.forget_at = None,
+            (true, false) => self.forget_later(&mut inner),
+            (false, false) => {}
+        }
+    }
+}
+
+/// The folders of the disk and, where it has none, those of archives.
+pub struct ArchiveDirs {
+    disk: Arc<dyn DirSource>,
+    tables: Arc<Tables>,
+}
+
+impl ArchiveDirs {
+    /// `disk`'s folders, and those inside the archives `tables` reads.
+    pub fn new(disk: Arc<dyn DirSource>, tables: Arc<Tables>) -> Self {
+        Self { disk, tables }
+    }
+
+    fn list_inside(
+        &self,
+        mut place: ArchivePlace,
+        batch: usize,
+        cancelled: &dyn Fn() -> bool,
+        on_place: &mut dyn FnMut(Place),
+        on_batch: &mut dyn FnMut(Vec<Entry>),
+    ) -> Result<usize, ListError> {
+        on_place(Place::Archive(place.clone()));
+        let table = self.tables.table(&place.file, cancelled)?;
+        place.kind = table.kind.to_string();
+        let Some(children) = table.children(&place.inner) else {
+            return Err(if table.is_file(&place.inner) {
+                ListError::NotADirectory
+            } else {
+                ListError::NotFound
+            });
+        };
+        on_place(Place::Archive(place));
+        #[cfg(windows)]
+        let mut types = std::collections::HashSet::new();
+        for some in children.chunks(batch.max(1)) {
+            if cancelled() {
+                return Err(ListError::Cancelled);
+            }
+            let entries: Vec<Entry> = some.iter().map(entry).collect();
+            // (as the disk's listing does: the rows' icon keys read no registry)
+            #[cfg(windows)]
+            crate::windows::learn_types(&entries, &mut types);
+            on_batch(entries);
+        }
+        Ok(children.len())
+    }
+}
+
+fn entry(e: &hold_archive::Entry) -> Entry {
+    let name = e.path.rsplit('/').next().unwrap_or_default();
+    let kind = if e.is_dir {
+        EntryKind::Dir
+    } else {
+        EntryKind::File
+    };
+    Entry::new(name, kind, e.size, e.modified_ms, 0)
+}
+
+impl DirSource for ArchiveDirs {
+    fn list(
+        &self,
+        dir: &Path,
+        batch: usize,
+        cancelled: &dyn Fn() -> bool,
+        on_batch: &mut dyn FnMut(Vec<Entry>),
+    ) -> Result<usize, ListError> {
+        self.list_placed(dir, batch, cancelled, &mut |_| {}, on_batch)
+    }
+
+    fn list_placed(
+        &self,
+        dir: &Path,
+        batch: usize,
+        cancelled: &dyn Fn() -> bool,
+        on_place: &mut dyn FnMut(Place),
+        on_batch: &mut dyn FnMut(Vec<Entry>),
+    ) -> Result<usize, ListError> {
+        let error = match self.disk.list(dir, batch, cancelled, on_batch) {
+            // (a name the disk does not take may be one an archive has)
+            Err(e @ (ListError::NotADirectory | ListError::NotFound | ListError::InvalidName)) => e,
+            other => return other,
+        };
+        match self.tables.locate(dir) {
+            Some(place) => self.list_inside(place, batch, cancelled, on_place, on_batch),
+            None => Err(error),
+        }
+    }
+}
+
+/// What folders weigh: walked on the disk, or told by the table inside an archive.
+pub struct ArchiveSizes {
+    disk: Arc<dyn SizeSource>,
+    tables: Arc<Tables>,
+}
+
+impl ArchiveSizes {
+    /// `disk`'s sizes, and those of the archives `tables` reads.
+    pub fn new(disk: Arc<dyn SizeSource>, tables: Arc<Tables>) -> Self {
+        Self { disk, tables }
+    }
+}
+
+impl SizeSource for ArchiveSizes {
+    fn size(&self, dir: &Path, cancelled: &dyn Fn() -> bool) -> FolderSize {
+        let on_disk = std::fs::metadata(dir).is_ok_and(|m| m.is_dir());
+        let inside = if on_disk {
+            None
+        } else {
+            self.tables.locate(dir)
+        };
+        let Some(place) = inside else {
+            return self.disk.size(dir, cancelled);
+        };
+        match self.tables.table(&place.file, cancelled) {
+            Ok(table) => FolderSize {
+                bytes: table.weight(&place.inner),
+                partial: false,
+            },
+            Err(_) => FolderSize {
+                bytes: 0,
+                partial: true,
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

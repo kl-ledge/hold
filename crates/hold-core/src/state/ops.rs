@@ -308,6 +308,20 @@ impl Core {
     pub(super) fn op_action(&mut self, action: Action, fx: &mut Effects) {
         let (p, t) = self.active();
         match action {
+            Action::CopyToOther
+            | Action::MoveToOther
+            | Action::NewFolder
+            | Action::NewFile
+            | Action::Delete
+            | Action::DeletePermanent
+            | Action::Duplicate
+            | Action::RenameInPlace
+            | Action::ClipCopy
+            | Action::ClipCut
+            | Action::ClipPaste
+            | Action::Properties
+            | Action::ContextMenu
+                if self.refused_inside(p, t) => {}
             Action::CopyToOther => self.open_transfer(p, t, Mode::Copy),
             Action::MoveToOther => self.open_transfer(p, t, Mode::Move),
             Action::NewFolder => self.open_create(p, t, DialogKind::NewFolder),
@@ -615,6 +629,10 @@ impl Core {
                 return fx;
             }
         };
+        // (a destination inside an archive: the window stays, without its reason until task 10)
+        if work.iter().any(|w| self.touches_archive(w)) {
+            return fx;
+        }
         self.ops.dialog = None;
         if let Some((p, t)) = place {
             self.unmark_sources(p, t, &d.sources);
@@ -642,7 +660,8 @@ impl Core {
         }
     }
 
-    /// Starts `work`: a short one at once, the others in the queue.
+    /// Starts `work`: a short one at once, the others in the queue. `None`, and nothing starts,
+    /// when it is about the inside of an archive.
     pub(super) fn start_op(
         &mut self,
         work: Work,
@@ -650,7 +669,10 @@ impl Core {
         origin: Origin,
         queued: bool,
         fx: &mut Effects,
-    ) -> OpId {
+    ) -> Option<OpId> {
+        if self.touches_archive(&work) {
+            return None;
+        }
         self.ops.next_id += 1;
         let id = OpId(self.ops.next_id);
         let short = work.is_short();
@@ -687,7 +709,7 @@ impl Core {
             self.ops.queue.add(id, queued);
         }
         fx.ops.push(OpJob { id, work, short });
-        id
+        Some(id)
     }
 
     fn op_mut(&mut self, id: OpId) -> Option<&mut Op> {
@@ -1234,6 +1256,9 @@ impl Core {
     /// the alert line.
     pub(super) fn make_dir(&mut self, typed: &str, fx: &mut Effects) {
         let (p, t) = self.active();
+        if self.refused_inside(p, t) {
+            return;
+        }
         let cwd = self.tab(p, t).path().to_path_buf();
         let typed = self.env.vars.expand(typed);
         // the names under the root, as typed

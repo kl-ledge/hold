@@ -83,6 +83,7 @@ impl Core {
         let tz = &*self.env.tz;
         let kinds = &*self.env.icons;
         let dir = tab.path();
+        let inside = tab.inside();
         let mut paths = Vec::new();
         let rows = (start..end)
             .map(|row| {
@@ -106,7 +107,11 @@ impl Core {
                         let flags = if e.is_hidden() { HIDDEN } else { 0 }
                             | if e.link { LINK } else { 0 }
                             | if tab.marks.is(i) { MARKED } else { 0 };
-                        let (key, path) = icons::key_for(e, dir, tab.view, kinds);
+                        let (key, path) = if inside {
+                            (icons::type_key(e, tab.view, kinds), None)
+                        } else {
+                            icons::key_for(e, dir, tab.view, kinds)
+                        };
                         let key = key.to_string();
                         if let Some(path) = path {
                             paths.push((key.clone(), path));

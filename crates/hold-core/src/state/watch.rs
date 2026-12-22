@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use super::tab::{DirSize, Target};
 use super::{Core, Effects, ListState};
+use crate::archive::{Place, same_archive};
 use crate::entry::Entry;
 use crate::listing::{Changed, Changes, TabId, apply_changes};
 use crate::path;
@@ -40,7 +41,8 @@ impl Core {
                 if !tab.listed || !matches!(tab.list.state, ListState::Reading | ListState::Ready) {
                     continue;
                 }
-                let dir = tab.path().to_path_buf();
+                // (an archive changes in its folder)
+                let dir = self.disk_folder(p, t);
                 let epoch = match &tab.watch {
                     Some((watched, epoch)) if path::same(watched, &dir) => *epoch,
                     _ => {
@@ -82,6 +84,24 @@ impl Core {
         {
             return fx;
         }
+        let changes = match &self.tab(p, t).place {
+            Place::Disk => changes,
+            // the archive changed, or may have: its table tells. Its folder's other changes do
+            // not show here
+            Place::Archive(a) => {
+                let name = path::file_name(&a.file).unwrap_or_default();
+                let about = match &changes {
+                    Changes::Rescan => true,
+                    Changes::Names { changed, .. } => {
+                        changed.iter().any(|c| same_archive(name, &c.name))
+                    }
+                };
+                if !about {
+                    return fx;
+                }
+                Changes::Rescan
+            }
+        };
         let tab = self.tab_mut(p, t);
         match tab.list.state {
             ListState::Ready if tab.reading.is_none() && tab.settled() => {}

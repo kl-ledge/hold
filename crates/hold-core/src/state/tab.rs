@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use crate::archive::Place;
 use crate::entry::Entry;
 use crate::history::History;
 use crate::listing::{Changed, Changes, MAX_CHANGED_NAMES, TabId};
@@ -593,6 +594,7 @@ pub(crate) enum Fallback {
 #[derive(Debug, Clone)]
 pub(crate) struct Saved {
     pub history: History,
+    pub place: Place,
     pub list: Listing,
     pub cursor: Cursor,
     pub marks: Marks,
@@ -617,6 +619,9 @@ pub(crate) enum Missing {
 pub(crate) struct Tab {
     pub id: TabId,
     pub history: History,
+    /// Where its folder is, as its listing says ([`Core::on_place`](super::Core::on_place));
+    /// until then, as far as the state can tell.
+    pub place: Place,
     pub sort: SortSpec,
     pub view: View,
     pub locked: bool,
@@ -668,6 +673,7 @@ impl Tab {
         Self {
             id,
             history: History::new(path),
+            place: Place::Disk,
             sort,
             view,
             locked,
@@ -703,6 +709,17 @@ impl Tab {
         crate::path::has_parent_row(self.path())
     }
 
+    /// Whether the tab shows the inside of an archive, or may: a folder whose first entries
+    /// have not come in, under a name that is an archive's.
+    pub fn inside(&self) -> bool {
+        self.place != Place::Disk
+            || (self.list.state == ListState::Reading
+                && self.list.entries.is_empty()
+                && crate::path::breadcrumb(self.path())
+                    .iter()
+                    .any(|s| crate::archive::opens_on_enter(&s.name)))
+    }
+
     /// Whether nothing is under way: no listing, no sort.
     pub fn settled(&self) -> bool {
         self.awaiting == self.generation
@@ -711,6 +728,7 @@ impl Tab {
     pub fn saved(&self) -> Saved {
         Saved {
             history: self.history.clone(),
+            place: self.place.clone(),
             list: self.list.clone(),
             cursor: self.cursor.clone(),
             marks: self.marks.clone(),

@@ -7,6 +7,7 @@
 
 #![warn(missing_docs)]
 
+pub mod archive;
 pub mod command;
 pub mod ctxmenu;
 pub mod drive;

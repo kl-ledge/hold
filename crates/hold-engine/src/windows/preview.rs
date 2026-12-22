@@ -239,6 +239,7 @@ fn list_message(e: ListError) -> String {
         ListError::NotADirectory => 267,
         ListError::Os(code) => code,
         ListError::Cancelled => 995,
+        ListError::Archive(fault) => return messages::archive_fault(fault).to_string(),
     };
     open::system_message(code)
 }
