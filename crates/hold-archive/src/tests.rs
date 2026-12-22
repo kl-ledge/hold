@@ -22,9 +22,22 @@ pub(crate) use upstream::{
 
 mod extract_tests;
 mod hold_tests;
+mod hostile_tests;
 mod samples;
 mod table_tests;
 mod upstream;
+
+/// Whether nothing is left in `dir`. On Windows an antivirus keeps a file of its own (`F0.tmp`) for
+/// a few milliseconds in a folder where one was just removed: it has a second to go.
+pub(crate) fn is_empty(dir: &Path) -> bool {
+    let empty = || fs::read_dir(dir).unwrap().next().is_none();
+    (0..100).any(|_| {
+        empty() || {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            false
+        }
+    })
+}
 
 #[test]
 fn numbered_tar_downloads_keep_the_compressed_tar_format() {

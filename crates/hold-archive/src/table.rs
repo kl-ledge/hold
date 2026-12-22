@@ -16,10 +16,13 @@ use crate::{Entry, Secret, fs, messages};
 
 /// The most members a table holds, and the most folders and files. More is no archive anyone made
 /// for a file manager.
-const MAX_MEMBERS: usize = 2_000_000;
+pub(crate) const MAX_MEMBERS: usize = 2_000_000;
 const MAX_NODES: usize = 4_000_000;
 /// The most bytes of names: a small crafted archive can name terabytes.
-const MAX_NAMES: usize = 256 << 20;
+pub(crate) const MAX_NAMES: usize = 256 << 20;
+/// The most folders above a member, and the most UTF-16 units of its path (Windows takes no more).
+const MAX_DEPTH: usize = 1000;
+const MAX_PATH: usize = 32_000;
 
 const ROOT: u32 = 0;
 const NONE: u32 = u32::MAX;
@@ -95,11 +98,59 @@ struct Node {
 /// `name` with `/` only and without its empty and `.` parts, in lower case: two names Windows takes
 /// for one are equal.
 pub(crate) fn normal(name: &str) -> String {
-    let parts: Vec<&str> = name
-        .split(['/', '\\'])
-        .filter(|p| !p.is_empty() && *p != ".")
-        .collect();
+    let parts: Vec<&str> = plain_parts(name).collect();
     parts.join("/").to_lowercase()
+}
+
+fn plain_parts(name: &str) -> impl Iterator<Item = &str> {
+    name.split(['/', '\\'])
+        .filter(|p| !p.is_empty() && *p != ".")
+}
+
+/// Paths, as [`normal`] gives them, and whether one is above another. All the folders of a path are
+/// looked up in one pass over it, however deep it is.
+#[derive(Default)]
+pub(crate) struct Paths {
+    keys: [RandomState; 2],
+    held: HashSet<u128>,
+}
+
+impl Paths {
+    /// A key for the root, for each folder of `path`, and for `path` itself.
+    fn ends<'a>(&'a self, path: &'a str) -> impl Iterator<Item = u128> + 'a {
+        let parts = path.split('/').filter(|p| !p.is_empty());
+        std::iter::once(0).chain(parts.scan(0, |above, part| {
+            *above = hash(&self.keys, (*above, part));
+            Some(*above)
+        }))
+    }
+
+    pub(crate) fn insert(&mut self, path: &str) {
+        if let Some(end) = self.ends(path).last() {
+            self.held.insert(end);
+        }
+    }
+
+    /// Adds `path` and every folder above it.
+    pub(crate) fn insert_all(&mut self, path: &str) {
+        let ends: Vec<u128> = self.ends(path).collect();
+        self.held.extend(ends);
+    }
+
+    pub(crate) fn contains(&self, path: &str) -> bool {
+        let end = self.ends(path).last();
+        end.is_some_and(|end| self.held.contains(&end))
+    }
+
+    /// Whether `path`, or a folder above it, is held.
+    pub(crate) fn covers(&self, path: &str) -> bool {
+        !self.held.is_empty() && self.ends(path).any(|end| self.held.contains(&end))
+    }
+}
+
+/// 128 bits of a hash whose keys no archive can know: two values never share one.
+fn hash(keys: &[RandomState; 2], what: impl std::hash::Hash) -> u128 {
+    u128::from(keys[0].hash_one(&what)) << 64 | u128::from(keys[1].hash_one(&what))
 }
 
 impl Table {
@@ -110,7 +161,9 @@ impl Table {
     ///
     /// [`PasswordNeeded`](ArchiveError::PasswordNeeded) and
     /// [`PasswordWrong`](ArchiveError::PasswordWrong) when the names themselves are encrypted;
-    /// [`TooBig`](ArchiveError::TooBig) past two million members; what
+    /// [`TooBig`](ArchiveError::TooBig) past two million members;
+    /// [`Damaged`](ArchiveError::Damaged) for a member under more than a thousand folders, or whose
+    /// path is longer than any Windows takes; what
     /// [`ArchiveError`] says for the rest.
     pub fn read(
         file: &Path,
@@ -286,11 +339,8 @@ impl Table {
 
     // ------------------------------------------------------------ making it
 
-    /// 128 bits of a hash whose keys no archive can know: two names never share one.
     fn key(&self, parent: u32, folder: bool, name: &str) -> u128 {
-        let [a, b] = &self.keys;
-        let what = (parent, folder, name);
-        u128::from(a.hash_one(what)) << 64 | u128::from(b.hash_one(what))
+        hash(&self.keys, (parent, folder, name))
     }
 
     /// Adds the archive's next member; gives its node when it shows. A member's name depends on
@@ -299,6 +349,12 @@ impl Table {
         making.names += found.name.len();
         if self.members.len() >= MAX_MEMBERS || making.names > MAX_NAMES {
             return Err(ArchiveError::TooBig);
+        }
+        // (a name of so many units has at least as many bytes)
+        let too_long = found.name.len() > MAX_PATH && found.name.encode_utf16().count() > MAX_PATH;
+        let above = usize::from(found.what != What::Folder);
+        if too_long || plain_parts(&found.name).count() > MAX_DEPTH + above {
+            return Err(ArchiveError::Damaged(None));
         }
         let i = self.members.len() as u32;
         self.members.push(Member {
@@ -314,7 +370,7 @@ impl Table {
         let Some(mut parts) = parts.filter(|_| !link) else {
             let path = normal(&found.name);
             if link {
-                making.links.insert(path.clone());
+                making.links.insert(&path);
             }
             self.hidden.push(Hidden { path, link });
             return Ok(None);
@@ -437,23 +493,14 @@ pub(crate) struct Making {
     /// The next number to try for a name that is taken (one name a million times costs no more
     /// than a million names).
     next: HashMap<u128, u32>,
-    links: HashSet<String>,
+    links: Paths,
 }
 
 impl Making {
     /// Whether a link of the archive is one of the folders of this name.
     fn behind_a_link(&self, parts: &[&str]) -> bool {
-        if self.links.is_empty() {
-            return false;
-        }
-        let mut path = String::new();
-        parts.iter().take(parts.len().saturating_sub(1)).any(|p| {
-            if !path.is_empty() {
-                path.push('/');
-            }
-            path.push_str(&p.to_lowercase());
-            self.links.contains(&path)
-        })
+        let above = parts.len().saturating_sub(1);
+        !self.links.held.is_empty() && self.links.covers(&parts[..above].join("/").to_lowercase())
     }
 }
 

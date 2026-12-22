@@ -66,9 +66,11 @@ pub fn read_member(
             (Mutex::new(Some(one)), member.encrypted)
         };
         let source = Source::open(file, kind, password, &|| one.go_on())?;
-        if encrypted {
-            source.verify(file, password)?;
-        }
+        let sure = encrypted
+            && source.verify(file, password, &|| match cancelled() {
+                true => Err(ArchiveError::Cancelled),
+                false => Ok(()),
+            })?;
         let number = match &*which.lock().unwrap_or_else(|p| p.into_inner()) {
             Some(Which::Number(i, size)) => Some((*i, *size)),
             _ => None,
@@ -106,7 +108,13 @@ pub fn read_member(
         if one.done.load(Ordering::Relaxed) {
             return Ok(one.got.into_inner().unwrap_or_else(|p| p.into_inner()));
         }
-        res.and(Err(not_there(inner)))
+        match res {
+            // (the password was seen to be right)
+            Err(ArchiveError::PasswordWrong) if sure => {
+                Err(ArchiveError::Damaged(Some(inner.to_string())))
+            }
+            res => res.and(Err(not_there(inner))),
+        }
     })
 }
 

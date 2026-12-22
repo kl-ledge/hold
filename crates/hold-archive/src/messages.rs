@@ -27,8 +27,20 @@ pub(crate) const DAMAGED_MEMBER: &str = "Ce fichier est abîmé dans l'archive."
 /// An archive that is no longer the one whose table was read.
 pub(crate) const ARCHIVE_CHANGED: &str = "l'archive a changé depuis sa lecture.";
 
-/// A dictionary bigger than the free memory.
-pub(crate) const NO_MEMORY_FOR_IT: &str = "dictionnaire plus grand que la mémoire libre";
+/// A dictionary that would not leave enough of the free memory.
+pub(crate) const NO_MEMORY_FOR_IT: &str = "dictionnaire trop grand pour la mémoire libre";
+/// A dictionary bigger than Hold accepts for any archive.
+pub(crate) const HUGE_DICTIONARY: &str = "dictionnaire de plus de 1 Go";
+
+/// A folder of the destination that became a link while files were put in it.
+pub(crate) const FOLDER_MOVED: &str =
+    "Le dossier de ce fichier a été déplacé ou remplacé pendant l'extraction.";
+
+/// A new file that could not take the name of the one it replaces, already moved away: `text` is
+/// the system's message.
+pub(crate) fn kept_as(text: &str, name: &str) -> String {
+    format!("{text} Le nouveau fichier est gardé sous le nom « {name} ».")
+}
 
 /// What a person reads for `e`.
 pub fn text(e: &ArchiveError) -> String {

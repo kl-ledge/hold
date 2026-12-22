@@ -464,7 +464,7 @@ fn gz_stops_before_filling_the_disk() {
         run.keep_free = keep;
         let e = run.go(&w).unwrap_err();
         assert!(matches!(e, ArchiveError::Io(_)), "{name}: {e:?}");
-        assert_eq!(fs::read_dir(&dest).unwrap().count(), 0, "{name}");
+        assert!(is_empty(&dest), "{name}");
         fs::remove_dir_all(&dest).unwrap();
     }
     // the others say their size: nothing is begun when it cannot fit

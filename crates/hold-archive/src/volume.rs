@@ -449,14 +449,14 @@ fn at_path(e: io::Error, path: &Path) -> io::Error {
 
 /// What tells a file from any other: its device and inode, on Windows its volume and its index there.
 #[cfg(unix)]
-fn file_id(f: &File) -> io::Result<(u64, u64)> {
+pub(crate) fn file_id(f: &File) -> io::Result<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
     let m = f.metadata()?;
     Ok((m.dev(), m.ino()))
 }
 
 #[cfg(windows)]
-fn file_id(f: &File) -> io::Result<(u64, u64)> {
+pub(crate) fn file_id(f: &File) -> io::Result<(u64, u64)> {
     let (volume, index) = hold_win::archive_sys::file_id(f)?;
     Ok((volume.into(), index))
 }

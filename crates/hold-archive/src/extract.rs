@@ -7,7 +7,7 @@ use crate::disk::{Aim, Job};
 use crate::error::{ArchiveError, Result, guarded};
 use crate::list::mtime_ms;
 use crate::names_on_disk::{on_disk, parts};
-use crate::table::{normal, not_there, numbered};
+use crate::table::{Paths, normal, not_there, numbered};
 use crate::{Clash, Failure, Secret, Table, Taken, Watcher, fs};
 
 /// An extraction to make.
@@ -74,35 +74,44 @@ pub(crate) enum How {
 pub(crate) struct Plan {
     pub targets: Vec<Option<Target>>,
     pub links: u64,
+    /// A file that is there is to be replaced.
+    pub replaces: bool,
     /// A dangerous name is part of it.
     dangerous: bool,
     /// Something asked for that the archive does not hold.
     missing: Option<String>,
 }
 
-fn plan(x: &Extract, table: &Table) -> Plan {
+fn plan(x: &Extract, table: &Table, go_on: &dyn Fn() -> Result<()>) -> Result<Plan> {
     let mut plan = Plan {
         targets: table.members.iter().map(|_| None).collect(),
         ..Plan::default()
     };
     let all = [x.strip.to_string()];
     let only = if x.only.is_empty() { &all } else { x.only };
-
-    let chosen: HashSet<String> = only.iter().map(|s| normal(s)).collect();
-    let is_chosen = |path: &str| {
-        let ends = path.match_indices('/').map(|(i, _)| i);
-        chosen.contains("")
-            || ends
-                .chain([path.len()])
-                .any(|i| chosen.contains(&path[..i]))
-    };
-    let mut hidden = HashSet::new();
-    for h in table.hidden.iter().filter(|h| is_chosen(&h.path)) {
-        match h.link {
-            true => plan.links += 1,
-            false => plan.dangerous = true,
+    let mut asked = 0u32;
+    let mut go_on = || {
+        asked = asked.wrapping_add(1);
+        if asked.is_multiple_of(256) {
+            go_on()
+        } else {
+            Ok(())
         }
-        hidden.insert(h.path.as_str());
+    };
+
+    let mut chosen = Paths::default();
+    only.iter().for_each(|s| chosen.insert(&normal(s)));
+    // what was chosen may be, or hold, only what does not show
+    let mut hidden = Paths::default();
+    for h in &table.hidden {
+        go_on()?;
+        if chosen.covers(&h.path) {
+            match h.link {
+                true => plan.links += 1,
+                false => plan.dangerous = true,
+            }
+            hidden.insert_all(&h.path);
+        }
     }
 
     let strip = table.find(x.strip);
@@ -111,44 +120,56 @@ fn plan(x: &Extract, table: &Table) -> Plan {
     for path in only {
         let Some(top) = table.find(path) else {
             let path = normal(path);
-            // (what was chosen may be, or hold, only what does not show)
-            let below = |h: &&str| h.starts_with(&path) && h[path.len()..].starts_with('/');
-            if plan.missing.is_none()
-                && !hidden.contains(path.as_str())
-                && !hidden.iter().any(below)
-            {
+            if plan.missing.is_none() && !hidden.contains(&path) {
                 plan.missing = Some(path);
             }
             continue;
         };
-        let above = folder_of(table, top, strip);
-        let mut left = vec![(top, above)];
-        while let Some((n, above)) = left.pop() {
+        // the folder of the item at hand: one path that grows and shrinks, however deep it goes
+        let mut dir = folder_of(table, top, strip);
+        let mut left = vec![Step::In(top)];
+        while let Some(step) = left.pop() {
+            go_on()?;
+            let n = match step {
+                Step::In(n) => n,
+                Step::Out => {
+                    dir.pop();
+                    continue;
+                }
+            };
             if !seen.insert(n) {
                 continue;
             }
             let Some(inside) = table.inside(n) else {
                 if let Some(i) = table.member(n) {
-                    let rel = names.free(&above, &on_disk(table.name(n)));
+                    let rel = names.free(&dir, &on_disk(table.name(n)));
                     plan.targets[i] = target(x, rel);
                 }
                 continue;
             };
-            let rel = match Some(n) == strip || table.parent(n).is_none() {
-                true => above,
-                false => above.join(on_disk(table.name(n))),
-            };
-            left.extend(inside.iter().rev().map(|&c| (c, rel.clone())));
-            if let Some(i) = table.member(n).filter(|_| !rel.as_os_str().is_empty()) {
-                plan.targets[i] = Some(Target {
-                    rel,
-                    folder: true,
-                    how: How::New,
-                });
+            if Some(n) != strip && table.parent(n).is_some() {
+                dir.push(on_disk(table.name(n)));
+                left.push(Step::Out);
+                if let Some(i) = table.member(n) {
+                    plan.targets[i] = Some(Target {
+                        rel: dir.clone(),
+                        folder: true,
+                        how: How::New,
+                    });
+                }
             }
+            left.extend(inside.iter().rev().map(|&c| Step::In(c)));
         }
     }
-    plan
+    plan.replaces = plan.targets.iter().flatten().any(|t| t.how == How::Replace);
+    Ok(plan)
+}
+
+/// One step of the way through a tree.
+enum Step {
+    In(u32),
+    /// Back to the folder above.
+    Out,
 }
 
 /// The folder the item `top` is written in: the way to it from `strip`, or from the root when it is
@@ -217,7 +238,10 @@ fn target(x: &Extract, rel: PathBuf) -> Option<Target> {
 /// [`Extract::taken`] is not looked at.
 pub fn clashes(x: &Extract, table: &Table) -> Vec<Clash> {
     let none = HashMap::new();
-    let plan = plan(&Extract { taken: &none, ..*x }, table);
+    let x = &Extract { taken: &none, ..*x };
+    let Ok(plan) = plan(x, table, &|| Ok(())) else {
+        return Vec::new();
+    };
     let mut real = HashMap::new();
     let mut found = Vec::new();
     for (i, target) in plan.targets.iter().enumerate() {
@@ -242,18 +266,19 @@ pub fn clashes(x: &Extract, table: &Table) -> Vec<Clash> {
     found
 }
 
-/// Whether `dir` is a folder of `dest`, no part of it being a link.
+/// Whether `dir` is a folder of `dest`, no part of it being a link. From the top: most often the
+/// first part that is not there answers for all below.
 fn is_real(dest: &Path, dir: &Path, seen: &mut HashMap<PathBuf, bool>) -> bool {
-    if dir.as_os_str().is_empty() {
-        return true;
-    }
-    if let Some(&real) = seen.get(dir) {
-        return real;
-    }
-    let real = is_real(dest, dir.parent().unwrap_or(Path::new("")), seen)
-        && fs::symlink_metadata(dest.join(dir)).is_ok_and(|m| m.is_dir());
-    seen.insert(dir.to_path_buf(), real);
-    real
+    let mut at = PathBuf::new();
+    dir.components().all(|part| {
+        at.push(part);
+        if let Some(&real) = seen.get(&at) {
+            return real;
+        }
+        let real = fs::symlink_metadata(dest.join(&at)).is_ok_and(|m| m.is_dir());
+        seen.insert(at.clone(), real);
+        real
+    })
 }
 
 /// Extracts what `x` says, by the table read from the same archive. Blocks: the work is done on
@@ -267,10 +292,10 @@ fn is_real(dest: &Path, dir: &Path, seen: &mut HashMap<PathBuf, bool>) -> bool {
 /// # Errors
 ///
 /// What ended it before its end. The files finished until then stay, each told to
-/// [`Watcher::wrote`]; no half-written file does.
+/// [`Watcher::wrote`]; no half-written file does, and no folder made for a file that did not come.
 pub fn extract(x: &Extract, table: &Table, w: &dyn Watcher) -> Result<Stats> {
     guarded(|| {
-        let plan = plan(x, table);
+        let plan = plan(x, table, &|| w.check())?;
         // (every part of a target was made valid: a second look costs little)
         let leaves = |t: &Target| {
             t.rel

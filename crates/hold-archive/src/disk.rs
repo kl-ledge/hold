@@ -5,7 +5,7 @@
 //! which follows them, gives finished files the place of those they replace, and tells the
 //! [`Watcher`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -17,14 +17,13 @@ use std::time::{Duration, Instant};
 use crate::drive::{Source, Taker};
 use crate::error::{ArchiveError, Result, guarded};
 use crate::extract::{How, Plan, Stats, Target};
-use crate::format::Kind;
 use crate::list::{CHUNK, Found};
-use crate::names_on_disk::{unique_path, unlinked};
+use crate::names_on_disk::{is_within, unique_path, unlinked};
 use crate::own::{IoPriority, failed_at};
 use crate::parwrite::{Pool, SMALL, threads};
 use crate::place::rename_free;
-use crate::table::Stamp;
-use crate::volume::source_len;
+use crate::table::{Stamp, numbered};
+use crate::volume::{file_id, source_len};
 use crate::{Failure, Secret, Table, Watcher, fs, messages, timeconv};
 
 /// How often the calling thread looks up.
@@ -74,6 +73,9 @@ pub(crate) struct Job<'a> {
     folders: Mutex<Folders>,
     /// Bytes that may be written before the next look at the free space.
     room: Mutex<u64>,
+    /// The files made here, when some that are there are to be replaced: two names that differ for
+    /// Hold can be one for the disk, and what was just extracted is never what is to be replaced.
+    made: Mutex<HashSet<(u64, u64)>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -82,18 +84,17 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// What a thread did on the disk, for the calling one to tell.
 enum Event {
-    Made(PathBuf),
+    /// A folder made here, and whether the one above it was there before.
+    Made { at: PathBuf, highest: bool },
+    /// A folder that is to be there, even empty.
+    Folder(PathBuf),
     Wrote {
         at: PathBuf,
         bytes: u64,
         renamed: bool,
     },
     /// The member `i` is whole in `new`, and takes the place of `old`.
-    Replace {
-        i: usize,
-        new: Out,
-        old: PathBuf,
-    },
+    Replace { i: usize, new: Out, old: PathBuf },
 }
 
 impl<'a> Job<'a> {
@@ -121,6 +122,7 @@ impl<'a> Job<'a> {
             decrypted: AtomicBool::new(false),
             folders: Mutex::default(),
             room: Mutex::default(),
+            made: Mutex::default(),
         }
     }
 
@@ -266,9 +268,8 @@ impl<'a> Job<'a> {
             }
         }
         if files().any(|i| self.table.members[i].encrypted) {
-            source.verify(self.file, self.password)?;
-            // (a zip's check lets some wrong passwords through)
-            self.decrypted.store(kind != Kind::Zip, Ordering::Relaxed);
+            let sure = source.verify(self.file, self.password, &|| self.ask())?;
+            self.decrypted.store(sure, Ordering::Relaxed);
         }
         let sum = files().fold(0u64, |sum, i| sum.saturating_add(self.size(i)));
         if let Aim::Write { dest, .. } = &self.aim
@@ -291,6 +292,7 @@ impl<'a> Job<'a> {
         };
 
         let mut stats = Stats::default();
+        let mut empty = Empty::default();
         std::thread::scope(|s| {
             // (made here: were this thread to panic, those at work would find it gone and end)
             let (tx, rx) = sync_channel(256);
@@ -302,7 +304,7 @@ impl<'a> Job<'a> {
             let mut told = Instant::now();
             loop {
                 match rx.recv_timeout(TICK) {
-                    Ok(event) => self.settle(event, &mut stats),
+                    Ok(event) => self.settle(event, &mut stats, &mut empty),
                     Err(RecvTimeoutError::Timeout) => {}
                     Err(RecvTimeoutError::Disconnected) => break,
                 }
@@ -315,6 +317,7 @@ impl<'a> Job<'a> {
                 }
             }
         });
+        self.sweep(empty);
         if self.stopped.load(Ordering::Relaxed) {
             return Err(self.why());
         }
@@ -341,7 +344,8 @@ impl<'a> Job<'a> {
         self.ask()?;
         if let Aim::Write { dest, .. } = &self.aim {
             let made = lock(&self.folders).enter(dest, Path::new(""), tx);
-            made.map_err(|e| failed_at(e, dest))?;
+            let dest = made.map_err(|e| failed_at(e, dest))?;
+            let _ = tx.send(Event::Folder(dest));
         }
         let read = |pool: Option<&Pool>| {
             source.drive(self.file, self.password, &self.read, &|| Writer {
@@ -395,8 +399,8 @@ impl<'a> Job<'a> {
             loop {
                 let n = N.fetch_add(1, Ordering::Relaxed);
                 let new = wanted.with_file_name(format!(".hold-{}-{n}.tmp", std::process::id()));
-                match fs::create_new(&new) {
-                    Ok(file) => return Ok(Out::new(file, new, Some(wanted), false)),
+                match self.create_new(&new) {
+                    Ok(file) => return Ok(Out::new(file, dest, new, Some(wanted), false)),
                     Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
                     Err(e) => return Err(e),
                 }
@@ -409,10 +413,10 @@ impl<'a> Job<'a> {
         // never over anything: `create_new` closes the race with whoever takes the name
         let mut at = unique_path(&wanted, true);
         loop {
-            match fs::create_new(&at) {
+            match self.create_new(&at) {
                 Ok(file) => {
                     let renamed = at != wanted;
-                    return Ok(Out::new(file, at, None, renamed));
+                    return Ok(Out::new(file, dest, at, None, renamed));
                 }
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
                     // (every free name taken: the same one again would loop for ever)
@@ -425,6 +429,29 @@ impl<'a> Job<'a> {
                 Err(e) => return Err(e),
             }
         }
+    }
+
+    /// Makes a file, and remembers it where [`made`](Self::made) matters.
+    fn create_new(&self, at: &Path) -> io::Result<File> {
+        if !matches!(&self.aim, Aim::Write { plan, .. } if plan.replaces) {
+            return fs::create_new(at);
+        }
+        // (held meanwhile: no file is there that is ours and not known to be)
+        let mut made = lock(&self.made);
+        let file = fs::create_new(at)?;
+        if let Ok(id) = file_id(&file) {
+            made.insert(id);
+        }
+        Ok(file)
+    }
+
+    /// Whether this extraction made the file `at`.
+    fn is_ours(&self, at: &Path) -> bool {
+        let made = lock(&self.made);
+        !made.is_empty()
+            && fs::open(at)
+                .and_then(|f| file_id(&f))
+                .is_ok_and(|id| made.contains(&id))
     }
 
     /// The file is whole: closes it, dated, and tells.
@@ -451,24 +478,23 @@ impl<'a> Job<'a> {
     }
 
     /// On the calling thread: what another did on the disk.
-    fn settle(&self, event: Event, stats: &mut Stats) {
+    fn settle(&self, event: Event, stats: &mut Stats, empty: &mut Empty) {
         let (at, bytes, renamed) = match event {
-            Event::Made(at) => return self.watcher.wrote(&at),
+            Event::Made { at, highest } => {
+                empty.0.insert(at, highest);
+                return;
+            }
+            Event::Folder(at) => return self.fill(Some(&at), empty),
             Event::Wrote { at, bytes, renamed } => (at, bytes, renamed),
-            // (dropped, `new` is removed)
             Event::Replace { i, new, old } => {
+                // (dropped, `new` is removed)
                 if self.ask().is_err() {
                     return;
                 }
-                let moved = match is_plain_file(&old) {
-                    true => self.watcher.replacing(&old),
-                    // (gone since, or no longer what the answer was about)
-                    false => Ok(()),
-                };
-                match moved.and_then(|()| rename_free(&new.at, &old, true)) {
+                let bytes = new.bytes;
+                match self.replace(i, new, &old) {
                     Ok(at) => {
-                        let (renamed, bytes) = (at != old, new.bytes);
-                        new.keep();
+                        let renamed = at != old;
                         (at, bytes, renamed)
                     }
                     Err(e) => {
@@ -479,12 +505,75 @@ impl<'a> Job<'a> {
                 }
             }
         };
+        self.fill(at.parent(), empty);
         stats.files += 1;
         stats.bytes += bytes;
         stats.renamed += u64::from(renamed);
         self.watcher.wrote(&at);
     }
+
+    /// Gives `new`, the member `i`, the place of `old`, or a free name after it when it cannot have
+    /// it; gives the name.
+    fn replace(&self, i: usize, new: Out, old: &Path) -> io::Result<PathBuf> {
+        // (between this look and the moves only an instant is left to whoever changes the folder)
+        if !is_within(&new.dest, old) {
+            let text = messages::FOLDER_MOVED.to_string();
+            return Err(io::Error::other(ArchiveError::Io(text)));
+        }
+        // (it may be gone since, or no longer be what the answer was about)
+        let moved = is_plain_file(old) && !self.is_ours(old);
+        if moved {
+            self.watcher.replacing(old)?;
+        }
+        let e = match rename_free(&new.at, old, true) {
+            Ok(at) => {
+                new.keep();
+                return Ok(at);
+            }
+            Err(e) if !moved || !is_plain_file(&new.at) => return Err(e),
+            Err(e) => e,
+        };
+        // the old one is gone: the new one is all there is
+        let at = new.keep();
+        let name = old.file_name().unwrap_or_default().to_string_lossy();
+        let other = old.with_file_name(numbered(&name, 2, false));
+        let at = rename_free(&at, &other, true).unwrap_or(at);
+        let name = at.file_name().unwrap_or_default().to_string_lossy();
+        self.note(i, messages::kept_as(&messages::os_text(&e), &name));
+        Ok(at)
+    }
+
+    /// Something stays in the folder `dir`: tells the highest one made for it.
+    fn fill(&self, dir: Option<&Path>, empty: &mut Empty) {
+        for dir in dir.into_iter().flat_map(Path::ancestors) {
+            match empty.0.remove(dir) {
+                Some(true) => self.watcher.wrote(dir),
+                Some(false) => {}
+                None => break,
+            }
+        }
+    }
+
+    /// Removes the folders made for files that did not come, the deepest first. One that holds
+    /// something, which is not ours, stays.
+    fn sweep(&self, empty: Empty) {
+        let Aim::Write { dest, .. } = &self.aim else {
+            return;
+        };
+        let mut empty: Vec<_> = empty.0.into_iter().collect();
+        empty.sort_by_cached_key(|(dir, _)| std::cmp::Reverse(dir.components().count()));
+        for (dir, highest) in empty {
+            let gone = is_within(dest, &dir) && fs::remove_dir(&dir).is_ok();
+            if !gone && highest && fs::symlink_metadata(&dir).is_ok() {
+                self.watcher.wrote(&dir);
+            }
+        }
+    }
 }
+
+/// The folders made here in which nothing stays yet, and whether each is the highest one made.
+#[derive(Default)]
+struct Empty(HashMap<PathBuf, bool>);
 
 fn is_plain_file(p: &Path) -> bool {
     fs::symlink_metadata(p).is_ok_and(|m| m.is_file())
@@ -494,6 +583,8 @@ fn is_plain_file(p: &Path) -> bool {
 struct Out {
     /// `None` once closed.
     file: Option<BufWriter<File>>,
+    /// The destination.
+    dest: PathBuf,
     /// Empty once kept.
     at: PathBuf,
     /// The file whose place it takes.
@@ -504,9 +595,10 @@ struct Out {
 }
 
 impl Out {
-    fn new(file: File, at: PathBuf, over: Option<PathBuf>, renamed: bool) -> Out {
+    fn new(file: File, dest: &Path, at: PathBuf, over: Option<PathBuf>, renamed: bool) -> Out {
         Out {
             file: Some(BufWriter::with_capacity(1 << 20, file)),
+            dest: dest.to_path_buf(),
             at,
             over,
             renamed,
@@ -549,7 +641,10 @@ impl Drop for Out {
             // (without writing what is still in the buffer)
             drop(file.into_parts());
         }
-        let _ = fs::remove_file(&self.at);
+        // (behind a link that came meanwhile, the file of that name is not this one)
+        if is_within(&self.dest, &self.at) {
+            let _ = fs::remove_file(&self.at);
+        }
     }
 }
 
@@ -600,8 +695,11 @@ impl Taker for Writer<'_> {
             && target.folder
         {
             let made = lock(&job.folders).enter(dest, &target.rel, &self.tx);
-            if let Err(e) = made {
-                job.unwritable(i, e)?;
+            match made {
+                Ok(dir) => {
+                    let _ = self.tx.send(Event::Folder(dir));
+                }
+                Err(e) => job.unwritable(i, e)?,
             }
             return Ok(false);
         }
@@ -692,8 +790,8 @@ struct Folders {
 
 impl Folders {
     /// The folder `rel` of `dest` for a file to be made in: itself, or its stand-in where a link or
-    /// a file holds a name of it. What is missing is made, its highest folder told before anything
-    /// can be put in it (the caller holds the lock).
+    /// a file holds a name of it. What is missing is made, each folder told before anything can be
+    /// put in it (the caller holds the lock).
     fn enter(&mut self, dest: &Path, rel: &Path, tx: &SyncSender<Event>) -> io::Result<PathBuf> {
         let real = unlinked(dest, rel, &mut self.relinked).map_err(io::Error::other)?;
         let dir = match real.as_os_str().is_empty() {
@@ -725,10 +823,11 @@ impl Folders {
         for at in missing.into_iter().rev() {
             match fs::create_dir(at) {
                 Ok(()) => {
-                    if !above {
-                        // (no one left to tell: all is stopping)
-                        let _ = tx.send(Event::Made(at.to_path_buf()));
-                    }
+                    // (no one left to tell: all is stopping)
+                    let _ = tx.send(Event::Made {
+                        at: at.to_path_buf(),
+                        highest: !above,
+                    });
                     above = true;
                 }
                 // (made by another program meanwhile)

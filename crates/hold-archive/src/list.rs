@@ -11,6 +11,7 @@ use std::time::SystemTime;
 
 use crate::error::{ArchiveError, At, Result, guarded};
 use crate::format::{Kind, known_kind, split_name};
+use crate::table::MAX_MEMBERS;
 use crate::volume::{ReadSeek, open_source, source_len};
 use crate::{Secret, drive, fs, iso, messages, names, names_on_disk, own, sevenz, timeconv};
 
@@ -143,14 +144,22 @@ pub(crate) fn sz_password(password: Option<&Secret>) -> sevenz_rust2::Password {
     }
 }
 
-/// Reads the 7z header. Header-encrypted archives need the password already here.
+/// Reads the 7z header, once what it asks of memory is known to be reasonable. Header-encrypted
+/// archives need the password already here.
 pub(crate) fn open_7z_archive(
     path: &Path,
     password: Option<&Secret>,
 ) -> Result<sevenz_rust2::Archive> {
     let mut src = BufReader::new(open_source(path).at(path)?);
+    sevenz::header_is_sane(&mut src)?;
+    src.rewind()?;
     let given = Secret::given(password).is_some();
-    sevenz_rust2::Archive::read(&mut src, &sz_password(password)).map_err(|e| map_7z_pw(e, given))
+    let ar = sevenz_rust2::Archive::read(&mut src, &sz_password(password))
+        .map_err(|e| map_7z_pw(e, given))?;
+    match ar.files.len() > MAX_MEMBERS {
+        true => Err(ArchiveError::TooBig),
+        false => Ok(ar),
+    }
 }
 
 /// Whether any block of the archive uses AES (content encrypted).
@@ -315,8 +324,11 @@ pub fn check_password(path: &Path, password: &Secret) -> Result<()> {
     guarded(|| {
         let kind = known_kind(path)?;
         if matches!(kind, Kind::Zip | Kind::SevenZ | Kind::Rar) {
-            drive::Source::open(path, kind, Some(password), &|| Ok(()))?
-                .verify(path, Some(password))?;
+            drive::Source::open(path, kind, Some(password), &|| Ok(()))?.verify(
+                path,
+                Some(password),
+                &|| Ok(()),
+            )?;
         }
         Ok(())
     })

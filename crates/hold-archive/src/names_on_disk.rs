@@ -79,6 +79,20 @@ pub(crate) fn unlinked(
     Ok(out)
 }
 
+/// Whether the folder of `at` is still a folder of `dest`, and no link on the way to it: what
+/// [`unlinked`] saw when `at` was made may have changed since, and nothing outside `dest` is ever
+/// to be moved or removed.
+pub(crate) fn is_within(dest: &Path, at: &Path) -> bool {
+    let Some(dir) = at.strip_prefix(dest).ok().and_then(Path::parent) else {
+        return false;
+    };
+    let mut full = dest.to_path_buf();
+    dir.components().all(|part| {
+        full.push(part);
+        fs::symlink_metadata(&full).is_ok_and(|m| m.is_dir())
+    })
+}
+
 /// A folder that is not there yet, in `into`, named after the archive (`photos.tar.gz` ->
 /// `photos`, `photos (2)`).
 pub fn named_dir(archive: &Path, into: &Path) -> PathBuf {

@@ -15,7 +15,7 @@ use std::sync::atomic::AtomicU64;
 use crate::error::{ArchiveError, At, Result};
 use crate::format::Kind;
 use crate::list::{
-    CHUNK, Found, What, open_7z_archive, open_counted, open_stream, open_zip, single_found,
+    CHUNK, Found, What, Zip, open_7z_archive, open_counted, open_stream, open_zip, single_found,
     sz_is_encrypted, tar_mtime, zip_found,
 };
 use crate::volume::source_len;
@@ -46,7 +46,7 @@ pub(crate) trait Taker {
 /// An archive about to be read, found readable and its password checked.
 pub(crate) enum Source {
     /// By rarchive, on several threads.
-    Own(Box<rarchive::Archive>, Kind, usize),
+    Own(Box<rarchive::Archive>, Kind, own::Way),
     /// By the other readers, member after member; each opens the file itself.
     Other(Kind),
 }
@@ -61,35 +61,37 @@ impl Source {
         let Some(mut a) = own::open(path, kind, password)? else {
             return Ok(Source::Other(kind));
         };
-        let threads = own::prepare(&mut a, path, kind, password, go_on)?;
-        Ok(Source::Own(Box::new(a), kind, threads))
+        let way = own::prepare(&mut a, path, kind, password, go_on)?;
+        Ok(Source::Own(Box::new(a), kind, way))
     }
 
-    /// Checks the password on a member: a wrong one is refused before anything is written.
-    pub(crate) fn verify(&self, path: &Path, password: Option<&Secret>) -> Result<()> {
+    /// Checks the password on some members: a wrong one is refused before anything is written. Gives
+    /// whether it is known to be right: a member that then does not decrypt is a damaged one.
+    pub(crate) fn verify(
+        &self,
+        path: &Path,
+        password: Option<&Secret>,
+        go_on: &dyn Fn() -> Result<()>,
+    ) -> Result<bool> {
         if Secret::given(password).is_none() {
             return Err(ArchiveError::PasswordNeeded);
         }
         match self {
+            Source::Own(a, Kind::Zip, _) => match open_zip(path) {
+                Ok(za) => zip_verify(za, password, go_on),
+                Err(_) => own::verify(a).map(|_| false),
+            },
             Source::Own(a, ..) => own::verify(a),
-            Source::Other(Kind::Zip) => {
-                let mut za = open_zip(path)?;
-                for i in 0..za.len() {
-                    if za.by_index_raw(i)?.encrypted() {
-                        return zip_member(&mut za, i, password).map(|_| ());
-                    }
-                }
-                Ok(())
-            }
+            Source::Other(Kind::Zip) => zip_verify(open_zip(path)?, password, go_on),
             Source::Other(Kind::SevenZ) => {
                 // (with encrypted names this alone checks it)
                 let ar = open_7z_archive(path, password)?;
-                match sz_is_encrypted(&ar) {
-                    true => sevenz::verify(&ar, path, password),
-                    false => Ok(()),
+                if sz_is_encrypted(&ar) {
+                    sevenz::verify(&ar, path, password, go_on)?;
                 }
+                Ok(true)
             }
-            Source::Other(_) => Ok(()),
+            Source::Other(_) => Ok(true),
         }
     }
 
@@ -112,8 +114,8 @@ impl Source {
         make: &(dyn Fn() -> T + Sync),
     ) -> Result<()> {
         let kind = match self {
-            Source::Own(a, kind, threads) => {
-                match own::drive(a, *kind, *threads, make)? {
+            Source::Own(a, kind, way) => {
+                match own::drive(a, *kind, way, make)? {
                     own::Rest::Nothing => return Ok(()),
                     // members of a broken 7z that another reader may still have
                     own::Rest::ToRead => return sevenz::drive(path, password, &mut make()),
@@ -153,7 +155,7 @@ pub(crate) fn pour<T: Taker>(t: &mut T, i: usize, name: &str, r: &mut dyn Read) 
 }
 
 /// Reads past the rest of `r`, which has to be decoded all the same.
-fn drain(r: &mut dyn Read, go_on: &dyn Fn() -> Result<()>) -> Result<()> {
+pub(crate) fn drain(r: &mut dyn Read, go_on: &dyn Fn() -> Result<()>) -> Result<()> {
     let mut buf = vec![0; CHUNK];
     loop {
         go_on()?;
@@ -190,6 +192,41 @@ fn zip<T: Taker>(path: &Path, password: Option<&Secret>, t: &mut T) -> Result<()
         }
     }
     Ok(())
+}
+
+/// How many members a password is tried on.
+const TRIES: usize = 8;
+
+/// Tries a password on the first encrypted members of a zip: a damaged one refuses the right
+/// password, and with ZipCrypto one in 256 takes a wrong one. So one that takes it is enough, and
+/// it is known to be right when two do, or all that there are.
+fn zip_verify(
+    mut za: Zip,
+    password: Option<&Secret>,
+    go_on: &dyn Fn() -> Result<()>,
+) -> Result<bool> {
+    let (mut tried, mut taken) = (0, 0);
+    for i in 0..za.len() {
+        go_on()?;
+        // (one whose start cannot be read says nothing)
+        if !za.by_index_raw(i).is_ok_and(|f| f.encrypted()) {
+            continue;
+        }
+        match zip_member(&mut za, i, password).map(|_| ()) {
+            Ok(()) => taken += 1,
+            Err(ArchiveError::PasswordWrong) => {}
+            Err(_) => continue,
+        }
+        tried += 1;
+        if tried == TRIES || taken == 2 {
+            break;
+        }
+    }
+    match (tried, taken) {
+        (0, _) => Ok(false),
+        (_, 0) => Err(ArchiveError::PasswordWrong),
+        (tried, taken) => Ok(taken == 2 || taken == tried),
+    }
 }
 
 struct Decrypted<R>(R);
