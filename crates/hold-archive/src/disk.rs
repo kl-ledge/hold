@@ -19,7 +19,7 @@ use crate::error::{ArchiveError, Result, guarded};
 use crate::extract::{How, Plan, Stats, Target};
 use crate::list::{CHUNK, Found};
 use crate::names_on_disk::{is_within, unique_path, unlinked};
-use crate::own::{IoPriority, failed_at};
+use crate::own::failed_at;
 use crate::parwrite::{Pool, SMALL, threads};
 use crate::place::rename_free;
 use crate::table::{Stamp, numbered};
@@ -391,8 +391,6 @@ impl<'a> Job<'a> {
         let dir = target.rel.parent().unwrap_or(Path::new(""));
         let name = target.rel.file_name().unwrap_or_default();
         let wanted = lock(&self.folders).enter(dest, dir, tx)?.join(name);
-        // (a finished file, closed, is scanned by the antivirus: at the priority of any other)
-        let _io = IoPriority::raise();
         if target.how == How::Replace && is_plain_file(&wanted) {
             // under a name of its own until it is whole
             static N: AtomicU32 = AtomicU32::new(0);
@@ -456,7 +454,6 @@ impl<'a> Job<'a> {
 
     /// The file is whole: closes it, dated, and tells.
     fn close(&self, i: usize, mut out: Out, tx: &SyncSender<Event>) -> Result<()> {
-        let _io = IoPriority::raise();
         let bytes = match out.finish(self.table.members[i].modified) {
             Ok(bytes) => bytes,
             Err(e) => {
