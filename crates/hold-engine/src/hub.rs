@@ -9,10 +9,11 @@
 //!
 //! Lock rule: the state's lock is held only while the state changes or is read. Listings
 //! and folder walks are started and cancelled, sorts run, files open, the editor starts, files
-//! are looked at for archives, the command line's folders are looked for and its programs
-//! launched, folders' watches set and dropped, operations started, paused, answered and
-//! cancelled, settings are written and snapshots published after it is released ([`Lister::start`] may wait for a hand-over to
-//! the sink, which takes the lock). Three things are only noted under it, by services that
+//! are looked at for archives, passwords tried on them, the destinations typed looked at, the
+//! command line's folders are looked for and its programs launched, folders' watches set and
+//! dropped, operations started, paused, answered and cancelled, settings are written and
+//! snapshots published after it is released ([`Lister::start`] may wait for a hand-over to the
+//! sink, which takes the lock). Three things are only noted under it, by services that
 //! neither wait nor touch the disk there, so that they come in the changes' order: the
 //! settings and the folder sizes to write, and the preview to read ([`Previews::show`]). The
 //! preview service in turn never takes the state's lock: what it read comes back through the
@@ -43,8 +44,8 @@ use hold_core::rows::RowsPage;
 use hold_core::settings::{self, Settings};
 use hold_core::snapshot::Snapshot;
 use hold_core::state::{
-    CommandJob, CommandKind, Conflict, Content, Core, EditJob, Effects, ListJob, LookJob, Refusal,
-    SortJob, ViewToken, WatchJob,
+    CommandJob, CommandKind, Conflict, Content, Core, EditJob, Effects, ListJob, LookJob,
+    PasswordJob, Refusal, SortJob, ViewToken, WatchJob,
 };
 
 use crate::archives::{ArchiveFinder, InArchive};
@@ -526,6 +527,9 @@ impl Inner {
         for job in fx.look {
             self.look(job);
         }
+        for job in fx.passwords {
+            self.unlock(job);
+        }
         for job in fx.commands {
             self.command(job);
         }
@@ -561,7 +565,8 @@ impl Inner {
     }
 
     /// Hands the operations' effects to the service: operations to start, those the queue
-    /// lets run, pauses, resumes, cancels, answers, and the recycle bin's checks.
+    /// lets run, pauses, resumes, cancels, answers, and the checks of the recycle bin and of a
+    /// destination.
     fn operations(&self, fx: &Effects) {
         let Some(ops) = &self.ops else {
             return;
@@ -580,6 +585,9 @@ impl Inner {
         }
         for job in &fx.bin_checks {
             ops.check_bin(job.clone());
+        }
+        for job in &fx.dest_checks {
+            ops.check_dest(job.clone());
         }
         if !fx.ops.is_empty() {
             self.tick_on();
@@ -657,6 +665,23 @@ impl Inner {
             });
     }
 
+    /// Tries a password on its archive on a `hold-password` thread, and tells the state whether it
+    /// is the right one. Nothing here prints it.
+    fn unlock(&self, job: PasswordJob) {
+        let Some(archives) = self.archives.clone() else {
+            return;
+        };
+        let me = self.me.clone();
+        let _ = std::thread::Builder::new()
+            .name("hold-password".into())
+            .spawn(move || {
+                let result = archives.unlock(&job.archive, &job.password);
+                if let Some(inner) = me.upgrade() {
+                    inner.intent(move |core| core.on_password(job.ask, result));
+                }
+            });
+    }
+
     /// Carries out a line of the command line on a `hold-command` thread: a folder looked
     /// for, a program launched; what comes of it goes back to the state as an intent.
     fn command(&self, job: CommandJob) {
@@ -713,7 +738,18 @@ impl Inner {
                     }
                     CommandKind::Launch { program, args } => (program, args),
                 };
-                if let Err(message) = out.launch(&program, &args, &dir) {
+                // (a program of an archive: Windows would look for it in the zip itself)
+                let folder = path::clean(&program).and_then(|p| path::parent(&p));
+                let in_archive = folder.is_some_and(|f| {
+                    let archives = archives.as_ref().filter(|_| !out.is_dir(&f));
+                    archives.is_some_and(|a| a.locate(&f).is_some())
+                });
+                let launched = if in_archive {
+                    Err(messages::PROGRAM_IN_ARCHIVE.to_string())
+                } else {
+                    out.launch(&program, &args, &dir)
+                };
+                if let Err(message) = launched {
                     back(Box::new(move |core| {
                         core.on_launch_failed(tab, &program, &message);
                         Effects::default()
@@ -945,6 +981,10 @@ impl OpSink for OpsTo {
             core.on_bin_check(check, refused);
             Effects::default()
         });
+    }
+
+    fn dest_check(&self, check: u64, refused: Option<String>) {
+        self.intent(move |core| core.on_dest_check(check, refused));
     }
 }
 

@@ -16,14 +16,15 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
-use hold_archive::{ArchiveError, Table};
-use hold_core::archive::{ArchiveFault, ArchivePlace, Place, opens_on_enter};
+use hold_archive::{ArchiveError, Secret, Table};
+use hold_core::archive::{ArchiveFault, ArchivePlace, Password, Place, opens_on_enter};
 use hold_core::entry::{Entry, EntryKind};
 use hold_core::listing::{FolderSize, ListError};
 use hold_core::messages;
 use hold_core::ops::Work;
 
 use crate::lister::DirSource;
+use crate::passwords::Passwords;
 use crate::sizes::SizeSource;
 
 /// How many tables are kept: those of the last archives read.
@@ -61,6 +62,13 @@ pub trait ArchiveFinder: Send + Sync + 'static {
     /// What the archive of `place` has there; reads its table if it is not kept.
     fn entry(&self, place: &ArchivePlace) -> InArchive;
 
+    /// Tries `password` on the archive `file`, and keeps it if it is the right one.
+    ///
+    /// # Errors
+    ///
+    /// [`ArchiveFault::PasswordWrong`], or why the archive cannot be read.
+    fn unlock(&self, file: &Path, password: &Password) -> Result<(), ListError>;
+
     /// Whether a tab is inside an archive now. Returns at once.
     fn in_use(&self, in_use: bool);
 }
@@ -69,10 +77,11 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// An archive's parts as they are on the disk, by size and date: another one, another table.
-type Stamp = Vec<(u64, Option<SystemTime>)>;
+/// An archive's parts as they are on the disk, by size and date: another one, another table, and
+/// another password.
+pub(crate) type Stamp = Vec<(u64, Option<SystemTime>)>;
 
-fn stamp_of(file: &Path) -> Result<Stamp, ListError> {
+pub(crate) fn stamp_of(file: &Path) -> Result<Stamp, ListError> {
     hold_archive::volume_set(file)
         .iter()
         .map(|part| {
@@ -91,8 +100,8 @@ fn io_error(e: io::Error) -> ListError {
     }
 }
 
-/// Why `file`'s table was not read, for the state.
-fn list_error(e: ArchiveError, file: &Path) -> ListError {
+/// Why `file` was not read, for the state.
+pub(crate) fn list_error(e: ArchiveError, file: &Path) -> ListError {
     ListError::Archive(match e {
         ArchiveError::Cancelled => return ListError::Cancelled,
         ArchiveError::PasswordNeeded => ArchiveFault::PasswordNeeded,
@@ -107,8 +116,10 @@ fn list_error(e: ArchiveError, file: &Path) -> ListError {
     })
 }
 
-/// Reads the table of an archive; asks now and then whether to stop.
-type Read = dyn Fn(&Path, &dyn Fn() -> bool) -> hold_archive::Result<Table> + Send + Sync;
+/// Reads the table of an archive, with its password if it is known; asks now and then whether to
+/// stop.
+type Read =
+    dyn Fn(&Path, Option<&Secret>, &dyn Fn() -> bool) -> hold_archive::Result<Table> + Send + Sync;
 
 /// A table kept.
 struct Held {
@@ -250,24 +261,36 @@ impl Inner {
 /// block on the disk.
 pub struct Tables {
     read: Box<Read>,
+    passwords: Arc<Passwords>,
     forget_after: Duration,
     inner: Mutex<Inner>,
     me: Weak<Tables>,
 }
 
 impl Tables {
-    /// No table yet.
+    /// No table yet, and no password.
     pub fn new() -> Arc<Self> {
-        Self::with(FORGET_AFTER, |file, stop| Table::read(file, None, stop))
+        Self::with(FORGET_AFTER, |file, secret, stop| {
+            Table::read(file, secret, stop)
+        })
+    }
+
+    /// The archives' passwords, which the tables are read with.
+    pub fn passwords(&self) -> &Arc<Passwords> {
+        &self.passwords
     }
 
     /// Tables read by `read`, kept `forget_after` once no tab is inside an archive.
     fn with(
         forget_after: Duration,
-        read: impl Fn(&Path, &dyn Fn() -> bool) -> hold_archive::Result<Table> + Send + Sync + 'static,
+        read: impl Fn(&Path, Option<&Secret>, &dyn Fn() -> bool) -> hold_archive::Result<Table>
+        + Send
+        + Sync
+        + 'static,
     ) -> Arc<Self> {
         Arc::new_cyclic(|me| Self {
             read: Box::new(read),
+            passwords: Arc::default(),
             forget_after,
             inner: Mutex::default(),
             me: me.clone(),
@@ -322,11 +345,16 @@ impl Tables {
             waits();
             // (a change since it began: it looks, and reads again)
             if other.join() {
-                let table = other.wait(cancelled)?;
-                if waited {
-                    return Ok(table);
+                let read = other.wait(cancelled);
+                // (the file changed once more since the reader looked, or its password came
+                // since: looked at again, once)
+                let old = matches!(
+                    read,
+                    Ok(_) | Err(ListError::Archive(ArchiveFault::PasswordNeeded))
+                );
+                if waited || !old {
+                    return read;
                 }
-                // (it changed once more since the reader looked: compared here, once)
                 waited = true;
                 continue;
             }
@@ -371,12 +399,13 @@ impl Tables {
         mut stamp: Stamp,
         stop: &dyn Fn() -> bool,
     ) -> Result<Arc<Table>, ListError> {
-        let mut read = (self.read)(file, stop);
+        let read_now = || (self.read)(file, self.passwords.get(file).as_ref(), stop);
+        let mut read = read_now();
         for _ in 0..READ_AGAIN {
             match stamp_of(file) {
                 Ok(now) if now != stamp && !stop() => {
                     stamp = now;
-                    read = (self.read)(file, stop);
+                    read = read_now();
                 }
                 _ => break,
             }
@@ -517,6 +546,10 @@ impl ArchiveFinder for Tables {
         }
     }
 
+    fn unlock(&self, file: &Path, password: &Password) -> Result<(), ListError> {
+        self.passwords.unlock(file, Secret::new(password.expose()))
+    }
+
     fn in_use(&self, in_use: bool) {
         let mut inner = lock(&self.inner);
         match (std::mem::replace(&mut inner.in_use, in_use), in_use) {
@@ -561,6 +594,21 @@ pub(crate) fn refused(work: &Work) -> Option<String> {
         }
     }
     None
+}
+
+/// Why the Copy or Move window refuses `work`: what [`refused`] says, and an archive typed as the
+/// destination, however it is typed. (Another file typed is the copy's new name.) Blocks on the
+/// disk.
+pub(crate) fn refused_as_typed(work: &Work) -> Option<String> {
+    let archive = || {
+        let Work::Transfer { dest, .. } = work else {
+            return None;
+        };
+        let name = dest.file_name()?.to_string_lossy();
+        let is_one = opens_on_enter(&name) && std::fs::metadata(dest).ok()?.is_file();
+        is_one.then(|| messages::ARCHIVE_READ_ONLY.to_string())
+    };
+    refused(work).or_else(archive)
 }
 
 /// The folders of the disk and, where it has none, those of archives.

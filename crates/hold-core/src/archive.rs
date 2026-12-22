@@ -5,6 +5,8 @@
 
 use std::path::{Path, PathBuf};
 
+use serde::Deserialize;
+
 use crate::path;
 
 /// Where the folder a tab shows is.
@@ -56,6 +58,35 @@ pub enum ArchiveFault {
     Damaged,
     /// A format or a feature Hold does not read.
     Unsupported,
+}
+
+/// An archive's password, as typed. No text ever shows it, and it cannot be written: it goes from
+/// the view to the engine, which alone keeps it.
+#[derive(Clone, Deserialize)]
+#[serde(transparent)]
+pub struct Password(String);
+
+impl Password {
+    /// The password `typed`.
+    pub fn new(typed: impl Into<String>) -> Self {
+        Self(typed.into())
+    }
+
+    /// Whether nothing was typed.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The password itself, for the reader of the archive.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Password {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("***")
+    }
 }
 
 /// The extensions of the archives Enter opens like folders. `hold-archive` has the rule itself

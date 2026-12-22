@@ -59,7 +59,7 @@ pub fn list_failed(
         }
         // (a file's path opens its folder instead: this is only for a file without one)
         ListError::InvalidName | ListError::NotADirectory => invalid_path(&shown),
-        ListError::Archive(fault) => Alert::new(archive_fault(fault), "", ""),
+        ListError::Archive(fault) => sentence(archive_fault(fault)),
         // The spec has no sentence for other errors: Windows' message, in the form the spec
         // gives a file that does not open. See the open questions of task 6.
         ListError::Os(code) => Alert::new(
@@ -76,14 +76,35 @@ pub fn list_failed(
 pub fn archive_fault(fault: ArchiveFault) -> &'static str {
     match fault {
         ArchiveFault::PasswordNeeded => "Cette archive est protégée par un mot de passe.",
-        ArchiveFault::PasswordWrong => "Mot de passe incorrect.",
+        ArchiveFault::PasswordWrong => WRONG_PASSWORD,
         ArchiveFault::Damaged => "Cette archive est abîmée ou incomplète.",
         ArchiveFault::Unsupported => "Cette archive n'est pas prise en charge.",
     }
 }
 
+/// What the password window says of a password that is not the archive's.
+pub const WRONG_PASSWORD: &str = "Mot de passe incorrect.";
+
+/// The password window's text: `Mot de passe de « photos.7z » :`.
+pub fn password_prompt(archive: &str) -> String {
+    format!("Mot de passe de « {archive} » :")
+}
+
 /// Why nothing is written in an archive.
 pub const ARCHIVE_READ_ONLY: &str = "Cette archive est en lecture seule.";
+
+/// What Ctrl C says in an archive, whose files no other program can be given.
+pub const COPY_OUT_INSTEAD: &str =
+    "Pour sortir ces fichiers de l'archive, copiez-les vers l'autre volet.";
+
+/// Why the command line does not launch a program that is in an archive, after
+/// `Impossible de lancer « … » : `.
+pub const PROGRAM_IN_ARCHIVE: &str = "ce programme est dans une archive.";
+
+/// The alert that is one sentence, `text`.
+pub fn sentence(text: &str) -> Alert {
+    Alert::new(text, "", "")
+}
 
 /// Why nothing goes into the file `name`: `« notes.txt » est un fichier, pas un dossier.`
 pub fn not_a_folder(name: &str) -> String {
