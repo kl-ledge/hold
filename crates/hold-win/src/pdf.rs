@@ -1,11 +1,13 @@
 //! The pages of a PDF as pictures, by Windows' own reader (`Windows.Data.Pdf`).
 
 use std::path::Path;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Mutex, MutexGuard, Once, PoisonError};
+use std::time::Duration;
 
 use windows::Data::Pdf::{PdfDocument, PdfPageRenderOptions};
 use windows::Storage::Streams::{DataReader, IRandomAccessStream, InMemoryRandomAccessStream};
-use windows::Win32::Foundation::{E_OUTOFMEMORY, ERROR_WRONG_PASSWORD};
+use windows::Win32::Foundation::{E_FAIL, E_OUTOFMEMORY, ERROR_WRONG_PASSWORD};
 use windows::Win32::System::Com::{CoIncrementMTAUsage, IStream, STGM_READ, STGM_SHARE_DENY_NONE};
 use windows::Win32::System::WinRT::{BSOS_DEFAULT, CreateRandomAccessStreamOverStream};
 use windows::Win32::UI::Shell::{SHCreateMemStream, SHCreateStreamOnFileEx};
@@ -42,6 +44,12 @@ const MIN_WIDTH: u32 = 64;
 const MAX_WIDTH: u32 = 4096;
 const MAX_HEIGHT: u32 = 16384;
 
+/// The most pages a document may have: a file of a few KB can claim millions of them.
+const MAX_PAGES: u32 = 10_000;
+
+/// How long a PDF may take to open.
+const OPENING: Duration = Duration::from_secs(10);
+
 /// An A4 sheet, in 1/96 inch.
 const A4: (f32, f32) = (793.7, 1122.5);
 
@@ -53,61 +61,100 @@ const A4: (f32, f32) = (793.7, 1122.5);
 /// window's.
 pub struct Document {
     pdf: Mutex<PdfDocument>,
+    pages: u32,
 }
 
 impl Document {
-    /// Opens the PDF at `path` (its full path). The file is read as its pages are asked for, and stays open
-    /// as long as the document, shared for reading, writing and deleting.
+    /// Opens the PDF at `path` (its full path). The file is read as its pages are asked
+    /// for, and stays open as long as the document, shared for reading, writing and
+    /// deleting.
+    ///
+    /// Refused: more than 10 000 pages, or more than 10 seconds to open.
     pub fn open(path: &Path) -> Result<Document, PdfError> {
         let name = long_path(path);
-        Self::load(|| {
-            let mode = STGM_READ | STGM_SHARE_DENY_NONE;
-            // SAFETY: `name` is NUL-terminated UTF-16 that outlives the call; an existing file
-            // is opened (no creation, no attributes) and no template is given.
-            // https://learn.microsoft.com/windows/win32/api/shlwapi/nf-shlwapi-shcreatestreamonfileex
-            unsafe { SHCreateStreamOnFileEx(PCWSTR(name.as_ptr()), mode.0, 0, false, None) }
-        })
+        Self::load(
+            move || {
+                let mode = STGM_READ | STGM_SHARE_DENY_NONE;
+                // SAFETY: `name` is NUL-terminated UTF-16 that outlives the call; an existing file
+                // is opened (no creation, no attributes) and no template is given.
+                // https://learn.microsoft.com/windows/win32/api/shlwapi/nf-shlwapi-shcreatestreamonfileex
+                unsafe { SHCreateStreamOnFileEx(PCWSTR(name.as_ptr()), mode.0, 0, false, None) }
+            },
+            OPENING,
+        )
     }
 
-    /// Opens a PDF held in memory (under 4 GB).
+    /// Opens a PDF held in memory (under 4 GB), within the limits of [`open`](Self::open).
     pub fn from_bytes(bytes: Vec<u8>) -> Result<Document, PdfError> {
         if u32::try_from(bytes.len()).is_err() {
             return Err(PdfError::Failed("ce PDF est trop gros".into()));
         }
-        Self::load(move || {
-            // SAFETY: the call copies `bytes`, whose length (checked to fit) goes with it.
-            // https://learn.microsoft.com/windows/win32/api/shlwapi/nf-shlwapi-shcreatememstream
-            unsafe { SHCreateMemStream(Some(&bytes)) }.ok_or_else(|| Error::from(E_OUTOFMEMORY))
-        })
+        Self::load(
+            move || {
+                // SAFETY: the call copies `bytes`, whose length (checked to fit) goes with it.
+                // https://learn.microsoft.com/windows/win32/api/shlwapi/nf-shlwapi-shcreatememstream
+                unsafe { SHCreateMemStream(Some(&bytes)) }.ok_or_else(|| Error::from(E_OUTOFMEMORY))
+            },
+            OPENING,
+        )
     }
 
-    /// Opens the PDF that `stream` makes. On a thread of its own, which never initialises COM
-    /// and so works in the multithreaded apartment: Windows reads the stream from its own
-    /// threads, and one made on a caller in a single-threaded apartment would be called back
-    /// there, where the caller is waiting for the answer.
+    /// Opens the PDF that `stream` makes, and waits for it at most `wait`.
+    ///
+    /// On a thread of its own, which never initialises COM and so works in the multithreaded
+    /// apartment: Windows reads the stream from its own threads, and one made on a caller in
+    /// a single-threaded apartment would be called back there, where the caller is waiting
+    /// for the answer.
+    ///
+    /// That thread can outlive the call: past `wait` the opening is cancelled, but Windows 11
+    /// only marks it so and goes on to the end, with the memory and the processor it takes.
+    /// The thread, and the file it holds open (shared), go when Windows is done.
     fn load(
-        stream: impl FnOnce() -> windows::core::Result<IStream> + Send,
+        stream: impl FnOnce() -> windows::core::Result<IStream> + Send + 'static,
+        wait: Duration,
     ) -> Result<Document, PdfError> {
         enter_mta();
-        let open = || {
+        let (tell_started, started) = mpsc::channel();
+        let (tell_opened, opened) = mpsc::channel();
+        let open = move || -> windows::core::Result<(PdfDocument, u32)> {
             // SAFETY: a live stream, to which the wrapper takes its own reference.
             // https://learn.microsoft.com/windows/win32/api/shcore/nf-shcore-createrandomaccessstreamoverstream
             let stream: IRandomAccessStream =
                 unsafe { CreateRandomAccessStreamOverStream(&stream()?, BSOS_DEFAULT) }?;
-            PdfDocument::LoadFromStreamAsync(&stream)?.join()
+            let opening = PdfDocument::LoadFromStreamAsync(&stream)?;
+            let _ = tell_started.send(opening.clone());
+            let pdf = opening.join()?;
+            let pages = pdf.PageCount()?;
+            Ok((pdf, pages))
         };
-        let pdf = std::thread::scope(|s| {
-            let opening = std::thread::Builder::new()
-                .name("hold-pdf-open".into())
-                .spawn_scoped(s, open)
-                .map_err(|e| PdfError::Failed(e.to_string()))?;
-            match opening.join() {
-                Ok(opened) => opened.map_err(PdfError::from),
-                Err(panic) => std::panic::resume_unwind(panic),
+        std::thread::Builder::new()
+            .name("hold-pdf-open".into())
+            .spawn(move || {
+                // (nobody listens any more once the caller has given up)
+                let _ = tell_opened.send(open());
+            })
+            .map_err(|e| PdfError::Failed(e.to_string()))?;
+        let (pdf, pages) = match opened.recv_timeout(wait) {
+            Ok(opened) => opened?,
+            Err(RecvTimeoutError::Timeout) => {
+                if let Ok(opening) = started.try_recv() {
+                    let _ = opening.Cancel();
+                }
+                return Err(PdfError::Failed(
+                    "Ce PDF met trop de temps à s'ouvrir.".into(),
+                ));
             }
-        })?;
+            // the thread ended without an answer
+            Err(RecvTimeoutError::Disconnected) => return Err(Error::from(E_FAIL).into()),
+        };
+        if pages > MAX_PAGES {
+            return Err(PdfError::Failed(
+                "Ce PDF a trop de pages pour l'aperçu.".into(),
+            ));
+        }
         Ok(Document {
             pdf: Mutex::new(pdf),
+            pages,
         })
     }
 
@@ -121,7 +168,7 @@ impl Document {
     /// [`render`](Self::render) says why.
     pub fn pages(&self) -> Vec<(f32, f32)> {
         let pdf = self.lock();
-        (0..pdf.PageCount().unwrap_or(0))
+        (0..self.pages)
             .map(|n| {
                 pdf.GetPage(n)
                     .and_then(|page| page.Size())
@@ -134,13 +181,13 @@ impl Document {
     /// Page `page` (from 0) as a PNG `width` pixels wide, kept within 64 to 4096. A page
     /// that would be higher than 16384 pixels comes narrower, at that height.
     pub fn render(&self, page: u32, width: u32) -> Result<Vec<u8>, PdfError> {
-        let pdf = self.lock();
-        if page >= pdf.PageCount()? {
+        if page >= self.pages {
             return Err(PdfError::Failed(format!(
                 "la page {} n'existe pas",
                 u64::from(page) + 1
             )));
         }
+        let pdf = self.lock();
         let page = pdf.GetPage(page)?;
         let size = page.Size()?;
         let (width, height) = fit((size.Width, size.Height), width)
@@ -195,7 +242,7 @@ mod tests {
     use super::*;
     use crate::open::with_com;
     use std::path::PathBuf;
-    use std::time::Duration;
+    use std::time::Instant;
 
     const THREE: &[u8] = include_bytes!("../tests/data/trois-pages.pdf");
     const PROTECTED: &[u8] = include_bytes!("../tests/data/protege.pdf");
@@ -226,26 +273,42 @@ mod tests {
 
     /// A PDF of one empty page of `width` by `height` points.
     fn one_page(width: u32, height: u32) -> Vec<u8> {
-        let mut out = b"%PDF-1.4\n".to_vec();
-        let mut offsets = Vec::new();
-        for (i, body) in [
+        pdf_of(&[
             "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
             "<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_string(),
             format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width} {height}] >>"),
-        ]
-        .iter()
-        .enumerate()
-        {
+        ])
+    }
+
+    /// A small PDF that says it has many pages: nodes that each name the next one as many
+    /// times as `levels` says, down to a single page.
+    fn many_pages(levels: &[usize]) -> Vec<u8> {
+        let mut objects = vec!["<< /Type /Catalog /Pages 2 0 R >>".to_string()];
+        for (i, times) in levels.iter().enumerate() {
+            let count: usize = levels[i..].iter().product();
+            let kids = format!("{} 0 R ", i + 3).repeat(*times);
+            objects.push(format!("<< /Type /Pages /Count {count} /Kids [{kids}] >>"));
+        }
+        objects.push("<< /Type /Page /MediaBox [0 0 72 72] >>".to_string());
+        pdf_of(&objects)
+    }
+
+    /// A PDF of `objects`, numbered from 1, the first one its catalog.
+    fn pdf_of(objects: &[String]) -> Vec<u8> {
+        let mut out = b"%PDF-1.4\n".to_vec();
+        let mut offsets = Vec::new();
+        for (i, body) in objects.iter().enumerate() {
             offsets.push(out.len());
             out.extend(format!("{} 0 obj\n{body}\nendobj\n", i + 1).bytes());
         }
         let xref = out.len();
-        out.extend(b"xref\n0 4\n0000000000 65535 f \n");
+        let size = objects.len() + 1;
+        out.extend(format!("xref\n0 {size}\n0000000000 65535 f \n").bytes());
         for offset in offsets {
             out.extend(format!("{offset:010} 00000 n \n").bytes());
         }
         out.extend(
-            format!("trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").bytes(),
+            format!("trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").bytes(),
         );
         out
     }
@@ -326,6 +389,36 @@ mod tests {
         failed(b"ceci n'est pas un PDF");
         failed(b"%PDF-1.4\n");
         failed(&[0xFF; 4096]);
+    }
+
+    #[test]
+    fn too_many_pages_are_refused() {
+        let most = Document::from_bytes(many_pages(&[100, 100])).unwrap();
+        assert_eq!(most.pages().len(), 10_000);
+        assert_eq!(
+            Document::from_bytes(many_pages(&[73, 137])).err(), // 10 001
+            Some(PdfError::Failed(
+                "Ce PDF a trop de pages pour l'aperçu.".into()
+            ))
+        );
+    }
+
+    /// (a stream slow to come stands for the PDFs Windows takes minutes to open)
+    #[test]
+    fn an_opening_that_lasts_is_given_up() {
+        let start = Instant::now();
+        let slow = || {
+            std::thread::sleep(Duration::from_secs(3));
+            Err(Error::from(E_OUTOFMEMORY))
+        };
+        let got = Document::load(slow, Duration::from_millis(100)).err();
+        assert!(start.elapsed() < Duration::from_secs(2));
+        assert_eq!(
+            got,
+            Some(PdfError::Failed(
+                "Ce PDF met trop de temps à s'ouvrir.".into()
+            ))
+        );
     }
 
     /// A PDF cut or damaged anywhere opens or not, and draws or not: it never panics.
