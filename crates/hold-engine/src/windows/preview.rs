@@ -13,6 +13,7 @@ use hold_core::preview::{
 use hold_core::state::{Content, PreviewJob};
 use hold_win::pdf::{self, Document, PdfError};
 use hold_win::read::{is_online_only, read_head};
+use hold_win::wide::verbatim;
 use hold_win::{listing, open, thumbs};
 
 use crate::preview::{FileId, Loaded, PdfGate, PreviewSource, Refused};
@@ -175,7 +176,7 @@ fn present(path: &Path, listed: &Entry) -> Present {
         Err(e) => return Present::Unknown(list_message(e)),
     };
     if entry.link {
-        match std::fs::metadata(path) {
+        match std::fs::metadata(verbatim(path)) {
             Ok(target) => entry.attrs |= target.file_attributes(),
             Err(e) => return Present::Unknown(io_message(e)),
         }
@@ -211,7 +212,8 @@ fn image(mime: &'static str, bytes: Vec<u8>, size: Option<(u32, u32)>) -> Loaded
     }
 }
 
-/// The shell's picture of the file, as PNG. Bounded in time ([`thumbs::get_image`]).
+/// The shell's picture of the file, as PNG; none for a name the shell takes for another's (it
+/// ends in a dot or a space). Bounded in time ([`thumbs::get_image`]).
 fn thumbnail(path: &Path) -> Option<Vec<u8>> {
     let bounds = (SHELL_SIDE, SHELL_SIDE);
     let picture = thumbs::get_image(path, bounds, thumbs::Kind::ThumbnailOnly).ok()?;
@@ -279,7 +281,6 @@ mod tests {
             token: ViewToken(1),
             path: dir.join(&*entry.name),
             entry,
-            in_viewer: false,
         }
     }
 
@@ -336,6 +337,61 @@ mod tests {
         take_offline(&folder.path);
         let got = load(&folder);
         assert_eq!((got.content, got.facts), (info(None), vec![]));
+    }
+
+    /// Windows drops a final dot or space from a plain path: another file's name.
+    #[test]
+    fn a_name_ending_in_a_dot_or_a_space_shows_that_file() {
+        let dir = Temp::new("dot");
+        let long = Temp(verbatim(&dir.0));
+        let asked = |name: &str, bytes: &[u8]| {
+            let file = long.0.join(name);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, bytes).unwrap();
+            let (folder, name) = name.rsplit_once('\\').unwrap_or(("", name));
+            let entry = Entry::new(name, EntryKind::File, 0, 0, 0);
+            job(&dir.0.join(folder), entry)
+        };
+        let jobs = [("a.txt", "un"), ("a.txt.", "deux"), ("a.txt ", "trois")]
+            .map(|(name, text)| (asked(name, text.as_bytes()), text));
+        for (job, text) in &jobs {
+            assert_eq!(load(job).text.as_deref(), Some(*text), "{:?}", job.path);
+        }
+        // the shell's picture is of that file, or there is none: never the other's
+        for (name, twin) in [("grande.bmp.", "grande.bmp"), (r"d.\b.bmp", r"d\b.bmp")] {
+            asked(twin, &bitmap(10_016, 5_008));
+            let got = load(&asked(name, &bitmap(5_008, 10_016)));
+            assert_eq!(got.facts, [messages::dimensions_fact(5_008, 10_016)]);
+            if let Some((_, png)) = &got.bytes {
+                assert_eq!(png_size(png), (1024, 2048), "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_link_ending_in_a_dot_is_asked_itself() {
+        let dir = Temp::new("link");
+        let long = Temp(verbatim(&dir.0));
+        for (target, name) in [("ici", "a"), ("nuage", "a.")] {
+            std::fs::create_dir(dir.0.join(target)).unwrap();
+            // (a junction: a symbolic link asks for a right; made under a plain name, then renamed)
+            let made = std::process::Command::new("cmd")
+                .args(["/d", "/c", "mklink", "/J"])
+                .args([dir.0.join("lien"), dir.0.join(target)])
+                .output()
+                .unwrap();
+            assert!(made.status.success(), "{made:?}");
+            std::fs::rename(long.0.join("lien"), long.0.join(name)).unwrap();
+        }
+        take_offline(&dir.0.join("nuage"));
+        let link = |name: &str| {
+            let entry = listing::stat_entry(&dir.0, name).unwrap().unwrap();
+            assert!(entry.link, "{name}");
+            load(&job(&dir.0, entry)).facts
+        };
+        assert_eq!(link("a"), [messages::folder_fact(0, 0)]);
+        // online only: not listed
+        assert_eq!(link("a."), Vec::<[String; 2]>::new());
     }
 
     #[test]

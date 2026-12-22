@@ -33,7 +33,7 @@ use windows::core::PCWSTR;
 
 use crate::shell::ensure_com;
 use crate::thumb_limit;
-use crate::wide::wide;
+use crate::wide::{may_name_another, wide};
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -199,12 +199,17 @@ pub fn stand_in(is_dir: bool, ext: &str) -> PathBuf {
 ///
 /// # Errors
 ///
-/// When the shell has no picture, or did not answer in time ([`thumb_limit`]).
+/// When the shell has no picture, or did not answer in time ([`thumb_limit`]); for a path with
+/// a name that ends in a dot or a space, whose picture would be another file's
+/// ([`may_name_another`]).
 pub fn get_image(
     path: &Path,
     bounds: (u32, u32),
     kind: Kind,
 ) -> Result<Bgra, windows::core::Error> {
+    if may_name_another(path) {
+        return Err(windows::Win32::Foundation::E_INVALIDARG.into());
+    }
     if path.starts_with(stand_in_dir()) && !path.exists() {
         let _ = std::fs::create_dir_all(stand_in_dir());
         let _ = if path.file_name().is_some_and(|n| n == "folder") {
@@ -1075,6 +1080,30 @@ mod tests {
         assert!(
             img.data.as_chunks::<4>().0.iter().any(|p| p[3] > 0),
             "all transparent"
+        );
+    }
+
+    /// The shell refuses the `\\?\` form of a name and gives, for the plain one, the picture of
+    /// the file without the final dot or space: there is no picture of `a.bmp.` to be had.
+    #[test]
+    fn a_name_ending_in_a_dot_or_a_space_never_gets_another_file_s_picture() {
+        let dir = std::env::temp_dir().join(format!("hold-thumbs-dot-{}", std::process::id()));
+        let long = crate::wide::verbatim(&dir);
+        let _ = std::fs::remove_dir_all(&long);
+        let exe = r"C:\Windows\explorer.exe";
+        for name in ["a.exe", "a.exe.", "a.exe ", r"d\b.exe", r"d.\b.exe"] {
+            let file = long.join(name);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::copy(exe, &file).unwrap();
+        }
+        let picture = |name: &str| get_image(&dir.join(name), (32, 32), Kind::Icon);
+        let got = ["a.exe", r"d\b.exe", "a.exe.", "a.exe ", r"d.\b.exe"]
+            .map(|name| (name, picture(name).is_ok()));
+        let _ = std::fs::remove_dir_all(&long);
+        assert_eq!(
+            got.map(|(_, ok)| ok),
+            [true, true, false, false, false],
+            "{got:?}"
         );
     }
 

@@ -36,8 +36,6 @@ pub struct PreviewJob {
     pub path: PathBuf,
     /// Its entry in the list.
     pub entry: Entry,
-    /// For the viewer, whose limits are larger than the quick view's.
-    pub in_viewer: bool,
 }
 
 /// Opens a file in the editor, without administrator rights (F4, Shift F4). A failure comes
@@ -87,12 +85,11 @@ pub enum Content {
     },
 }
 
-/// What a request is for: another one is asked when any of it changes.
+/// What a request is for, whichever view shows it: another one is asked when any of it changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Subject {
     folder: PathBuf,
     entry: Entry,
-    in_viewer: bool,
 }
 
 /// What the views show.
@@ -351,7 +348,6 @@ impl Core {
                     token,
                     path: path::join(&subject.folder, &subject.entry.name),
                     entry: subject.entry.clone(),
-                    in_viewer: subject.in_viewer,
                 }));
                 if self.preview.shown.is_none() {
                     // nothing to keep meanwhile: the entry's own details
@@ -428,7 +424,6 @@ impl Core {
             Some(entry) => Next::Entry(Subject {
                 folder,
                 entry: entry.clone(),
-                in_viewer: self.viewing(),
             }),
             None => Next::Nothing(folder, up),
         }

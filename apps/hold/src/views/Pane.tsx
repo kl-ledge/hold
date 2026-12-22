@@ -42,7 +42,7 @@ function useRowCache(tab: TabView): RowCache {
  * `favoritesOpen` (the favourites menu is open on this pane), `onFavorites` (opens or closes
  * it), `closesFavorites` (the key that closes the menu), `foldersOpen` (the history popup is open
  * on this pane), `onFolders` (opens or closes it), `closesFolders` (the key that closes it),
- * `quietAlert` (the viewer, open over the pane, says its alert),
+ * `quietAlert` (the viewer, open over the active pane, says its alert),
  * `jump` (the badge's text and mode, while it shows on this pane), `act` (runs an action on the active
  * pane), `onLayout` (how many rows a
  * page of the list holds, and tiles a line of the grid), `steer` (the keys and clicks sent).

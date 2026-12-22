@@ -14,7 +14,7 @@ use windows::Win32::UI::WindowsAndMessaging::{SHOW_WINDOW_CMD, SW_SHOWNORMAL};
 use windows::core::PCWSTR;
 
 use crate::open::{system_message, with_com};
-use crate::wide::{from_wide, wide};
+use crate::wide::{ends_in_dot_or_space, from_wide, may_name_another, wide};
 
 /// Why a program did not launch.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,7 +89,9 @@ fn launch_shown(
 ///
 /// A file whose path holds a `%` is refused, before anything starts, unless the editor is an
 /// `.exe`: Windows runs a script (`.cmd`, `.bat`) through cmd, which replaces `%NAME%` in the
-/// arguments it is given, quoted or not, and has no way to write the `%` itself.
+/// arguments it is given, quoted or not, and has no way to write the `%` itself. So is, whatever
+/// the editor, a path with a name that ends in a dot or a space: most programs would open, and
+/// save over, the file without it.
 pub fn edit(editor: Option<&str>, file: &Path) -> Result<(), LaunchError> {
     edit_shown(editor, file, SW_SHOWNORMAL)
 }
@@ -105,10 +107,9 @@ fn edit_command(
     file: &Path,
 ) -> Result<(String, OsString, PathBuf), LaunchError> {
     let editor = editor.filter(|e| !e.trim().is_empty());
-    if let Some(editor) = editor
-        && !is_exe(editor)
-        && let Some(message) = percent_refused(file)
-    {
+    let script = editor.is_some_and(|e| !is_exe(e));
+    let refused = another_refused(file).or_else(|| percent_refused(file).filter(|_| script));
+    if let Some(message) = refused {
         return Err(LaunchError {
             code: ERROR_INVALID_NAME.0,
             message: message.to_string(),
@@ -132,6 +133,24 @@ fn is_exe(editor: &str) -> bool {
     Path::new(editor)
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+}
+
+/// Why `file` is not handed to any editor: its name, or a folder's above it, ends in a dot or a
+/// space.
+fn another_refused(file: &Path) -> Option<&'static str> {
+    if file.file_name().is_some_and(ends_in_dot_or_space) {
+        Some(
+            "Le nom de ce fichier finit par un point ou une espace : \
+             l'éditeur ouvrirait un autre fichier.",
+        )
+    } else if may_name_another(file) {
+        Some(
+            "Le chemin de ce fichier contient un nom qui finit par un point ou une espace : \
+             l'éditeur ouvrirait un autre fichier.",
+        )
+    } else {
+        None
+    }
 }
 
 /// Why `file` is not handed to a script: its name, or a folder above it, holds a `%`.
@@ -333,6 +352,32 @@ mod tests {
         }
         assert!(!dir.join("vu.txt").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Windows drops them from a plain path: the editor would open, then save over, `a.txt`
+    /// for `a.txt.`.
+    #[test]
+    fn a_name_ending_in_a_dot_or_a_space_is_refused_to_every_editor() {
+        let name = "Le nom de ce fichier finit par un point ou une espace : \
+                    l'éditeur ouvrirait un autre fichier.";
+        let path = "Le chemin de ce fichier contient un nom qui finit par un point ou une \
+                    espace : l'éditeur ouvrirait un autre fichier.";
+        for (file, message) in [
+            (r"C:\notes\a.txt.", name),
+            (r"C:\notes\a.txt ", name),
+            (r"C:\notes.\a.txt.", name),
+            (r"C:\notes.\a.txt", path),
+            (r"C:\notes \sous\a.txt", path),
+            (r"C:\notes\100%.", name),
+        ] {
+            for editor in [None, Some(r"D:\ed.exe"), Some("code")] {
+                let err = edit_command(editor, Path::new(file)).unwrap_err();
+                assert_eq!(err.message, message, "{editor:?} {file:?}");
+            }
+        }
+        for file in [r"C:\.notes\a.txt", r"C:\a. b\.txt", r"\\nas\partage\a.txt"] {
+            assert!(edit_command(None, Path::new(file)).is_ok(), "{file}");
+        }
     }
 
     #[test]
