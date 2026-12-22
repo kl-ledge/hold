@@ -93,10 +93,11 @@ export function usePreview(preview: PreviewView): Shown {
   else if (!waits || here) now = { preview, text: here ? ready.text : null, attempt };
   const waiting = now === null;
   useEffect(() => {
-    if (!waiting || refusals > 0) return;
+    // (refused: what is drawn stays until the next content, or the second asking)
+    if (!waiting || refusals > attempt) return;
     const timer = setTimeout(() => setLate(token), LATE_MS);
     return () => clearTimeout(timer);
-  }, [waiting, token, refusals]);
+  }, [waiting, token, refusals, attempt]);
 
   if (now && (last?.preview.token !== token || last.preview.content.kind !== now.preview.content.kind || last.text !== now.text)) setLast(now);
   let drawn = now ?? last;

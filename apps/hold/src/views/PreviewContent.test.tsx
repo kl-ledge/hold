@@ -253,6 +253,34 @@ test("the content scrolls by its keys, and starts at the top with another file",
   expect(box().scrollTop).toBe(700);
 });
 
+test("a second asking 300 ms late shows « Lecture… »", async () => {
+  texts[2] = "le premier";
+  const { rerender } = render(<Harness preview={previewOf(2, TEXT, { name: "a.txt" })} />);
+  await pass();
+  rerender(<Harness preview={previewOf(3, PNG, { name: "b.png" })} />);
+  fireEvent.error(images()[0]!);
+  await pass(500);
+  expect(name()).toBe("a.txt");
+  await pass(290);
+  expect(name()).toBe("a.txt");
+  await pass(20);
+  expect([name(), box().textContent]).toEqual(["b.png", "Lecture…"]);
+  arrive(images()[0]!);
+  expect(visible()).toHaveLength(1);
+});
+
+test("Ctrl A selects the text shown, without its note; nothing on another content", async () => {
+  texts[2] = "un\ndeux";
+  const { rerender } = render(<Harness preview={previewOf(2, { kind: "text", note: "Début du fichier" })} />);
+  await pass();
+  act(() => handle.current!.selectAll());
+  expect(document.getSelection()!.toString()).toBe("un\ndeux");
+  document.getSelection()!.removeAllRanges();
+  rerender(<Harness preview={previewOf(3, { kind: "info", line: "Dossier parent" })} />);
+  act(() => handle.current!.selectAll());
+  expect(document.getSelection()!.rangeCount).toBe(0);
+});
+
 test("a selection does not stay on the next text", async () => {
   texts[2] = "un";
   texts[3] = "deux";

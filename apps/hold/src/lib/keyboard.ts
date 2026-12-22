@@ -236,6 +236,8 @@ export interface ViewKeys {
   tab: (back: boolean) => void;
   /** An arrow in the quick view: its content moves by so many pixels. */
   scroll: (dx: number, dy: number) => void;
+  /** Ctrl A in the quick view: its text selected, when it shows one. */
+  selectAll: () => void;
 }
 
 /** What an arrow scrolls the quick view by, in pixels. */
@@ -258,6 +260,15 @@ const REPEATED: readonly unknown[] = ["viewerPrevious", "viewerNext", "zoomIn", 
  */
 function isCopy(press: KeyPress): boolean {
   return press.ctrl && !press.alt && !press.shift && (press.key.toLowerCase() === "c" || press.key === "Insert");
+}
+
+/**
+ * Whether the selection, or its caret, is in the text a preview shows.
+ * @returns `false` too without a selection.
+ */
+function inText(): boolean {
+  const node = document.getSelection()?.anchorNode;
+  return !!(node instanceof Element ? node : node?.parentElement)?.closest(".hold-view-text");
 }
 
 /**
@@ -290,7 +301,8 @@ function viewerKey(event: KeyboardEvent, press: KeyPress, keymap: readonly KeyBi
 
 /**
  * A key while the quick view has the keyboard: the arrows, its keys of the table (Tab and Échap
- * leave it) and Ctrl C on a selection are its own.
+ * leave it) and a text's own keys (Ctrl C, X and A, Shift and the arrows) are its own, whatever
+ * it shows: meant for the text, they must touch no file.
  * @param event - The `keydown`.
  * @param press - Its press.
  * @param keymap - The key table.
@@ -299,8 +311,23 @@ function viewerKey(event: KeyboardEvent, press: KeyPress, keymap: readonly KeyBi
  * @returns `true` when it took the key; the others are the list's.
  */
 function quickViewKey(event: KeyboardEvent, press: KeyPress, keymap: readonly KeyBinding[], run: (action: Action) => void, views: ViewKeys): boolean {
-  if (isCopy(press) && document.getSelection()?.isCollapsed === false) return true;
-  const arrow = press.ctrl || press.alt || press.shift ? undefined : ARROWS[press.key];
+  const letter = press.ctrl && !press.alt && !press.shift ? press.key.toLowerCase() : "";
+  if (isCopy(press) || letter === "x") {
+    // (the WebView copies what is selected)
+    if (letter === "x" || !inText() || document.getSelection()?.isCollapsed !== false) event.preventDefault();
+    return true;
+  }
+  if (letter === "a") {
+    event.preventDefault();
+    views.selectAll();
+    return true;
+  }
+  const arrow = press.ctrl || press.alt ? undefined : ARROWS[press.key];
+  if (arrow && press.shift) {
+    // (the WebView moves the end of the selection)
+    if (!inText()) event.preventDefault();
+    return true;
+  }
   if (arrow) {
     event.preventDefault();
     views.scroll(arrow[0] * ARROW_SCROLL, arrow[1] * ARROW_SCROLL);
@@ -427,7 +454,8 @@ export function handleKey(
 
 /**
  * Listens to the window's keys, and swallows the native context menu and the middle button's
- * scroll. Shift let go is told to `released`: it ends a run of Shift ↑ ↓.
+ * scroll. Shift let go is told to `released`: it ends a run of Shift ↑ ↓. A key pressed in the
+ * viewer and still held once it has closed does nothing more: F3 would open it again.
  * @param target - The window.
  * @param current - The key table, the action runner, what to do when Shift is let go, the command line and the views, of the moment.
  * @returns A function that stops listening.
@@ -436,11 +464,20 @@ export function installKeyboard(
   target: Window,
   current: () => { keymap: readonly KeyBinding[]; run: (action: Action) => void; released?: () => void; line?: CommandLineKeys; views?: ViewKeys },
 ): () => void {
+  // the keys pressed in the viewer, until they are let go
+  const held = new Set<string>();
   const onKey = (event: KeyboardEvent) => {
     const { keymap, run, line, views } = current();
+    if (!event.repeat) held.delete(event.code);
+    if (views && views.viewer !== null) held.add(event.code);
+    else if (held.has(event.code)) {
+      event.preventDefault();
+      return;
+    }
     handleKey(event, keymap, run, line, views);
   };
   const onKeyUp = (event: KeyboardEvent) => {
+    held.delete(event.code);
     if (event.key === "Shift") current().released?.();
   };
   const onMenu = (event: MouseEvent) => event.preventDefault();

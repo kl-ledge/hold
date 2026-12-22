@@ -61,7 +61,10 @@ export function IconGrid({
 
   useEffect(() => onLayout(pageLines * columns, columns), [pageLines, columns, onLayout]);
   useEffect(() => cache.ensure(first, last), [cache, first, last, tab.generation, tab.rowCount]);
-  useFollowCursor(ref, listKey, TILE.pad + Math.floor(tab.cursor / columns) * pitchY, TILE.height, view.height, steer, scrolled);
+  useFollowCursor(ref, listKey, TILE.pad + Math.floor(tab.cursor / columns) * pitchY, TILE.height, view.height, steer, scrolled, {
+    tab: `${tab.id}:icons`,
+    rows: `${tab.path}:${tab.generation}`,
+  });
 
   // only the tiles in view ask for a picture: a type's at once, a file's own once the grid
   // stands still (see useSettled)

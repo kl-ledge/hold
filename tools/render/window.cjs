@@ -45,6 +45,7 @@ async function act(page, name) {
   if (name === "erreurs") await page.click("text=Détails");
   // lot 4: the keyboard in the quick view, the viewer's zoom
   if (name === "apercuclavier") await page.keyboard.press("Tab");
+  if (name === "visionneusepagerefusee") await page.waitForSelector("text=Impossible d'afficher cette page.");
   if (name === "visionneusezoom") {
     await page.waitForSelector(".hold-view-image:not(.is-coming)");
     for (let i = 0; i < 4; i++) await page.keyboard.press("+");
@@ -99,6 +100,7 @@ async function render(browser, base, shot) {
   // the images and the pages of the previews
   await context.route("http://hold-view.localhost/**", async (route) => {
     const page = /\/page\/(\d+)\?/.exec(route.request().url());
+    if (shot.name === "visionneusepagerefusee") return route.fulfill({ status: 404, body: "" });
     await route.fulfill({ status: 200, contentType: "image/svg+xml", body: page ? views.page(Number(page[1])) : views.image() });
   });
   const page = await context.newPage();

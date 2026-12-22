@@ -50,7 +50,10 @@ export function FileList({
 
   useEffect(() => onLayout(page, 1), [page, onLayout]);
   useEffect(() => cache.ensure(first, last), [cache, first, last, tab.generation, tab.rowCount]);
-  useFollowCursor(ref, listKey, PAD + tab.cursor * ROW_HEIGHT, ROW_HEIGHT, view.height, steer, scrolled);
+  useFollowCursor(ref, listKey, PAD + tab.cursor * ROW_HEIGHT, ROW_HEIGHT, view.height, steer, scrolled, {
+    tab: `${tab.id}:details`,
+    rows: `${tab.path}:${tab.generation}`,
+  });
 
   // only the rows in view ask for a picture: a type's at once, a file's own once the list
   // stands still (see useSettled)

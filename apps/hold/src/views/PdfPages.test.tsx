@@ -38,6 +38,7 @@ test("a page refused is asked again while it is on screen, and when it comes bac
   act(() => vi.advanceTimersByTime(500));
   expect(first()).not.toBe(one);
   expect(first().getAttribute("src")).toBe(url(7, 0, 400));
+  expect(document.querySelector(".hold-page")!.textContent).toBe("");
   for (let i = 0; i < 20; i++) {
     fireEvent.error(first());
     act(() => vi.advanceTimersByTime(60_000));
@@ -47,6 +48,9 @@ test("a page refused is asked again while it is on screen, and when it comes bac
   act(() => vi.advanceTimersByTime(600_000));
   // (given up: Windows cannot draw it)
   expect(first()).toBe(last);
+  const sheet = document.querySelector(".hold-page")!;
+  expect(sheet.textContent).toBe("Impossible d'afficher cette page.");
+  expect(sheet.getAttribute("aria-label")).toBe("Page 1 sur 30 : Impossible d'afficher cette page.");
   rerender(<PdfPages token={7} pages={pages(30)} view={{ ...view, top: 10_000 }} />);
   rerender(<PdfPages token={7} pages={pages(30)} view={view} />);
   expect(first()).not.toBe(last);
