@@ -15,9 +15,9 @@ use crate::volume::source_len;
 use crate::{Entry, Secret, fs, messages};
 
 /// The most members a table holds, and the most folders and files. More is no archive anyone made
-/// for a file manager.
+/// for a file manager. (A folder takes some 200 bytes: a few names can make a thousand each.)
 pub(crate) const MAX_MEMBERS: usize = 2_000_000;
-const MAX_NODES: usize = 4_000_000;
+const MAX_NODES: usize = 3_000_000;
 /// The most bytes of names: a small crafted archive can name terabytes.
 pub(crate) const MAX_NAMES: usize = 256 << 20;
 /// The most folders above a member, and the most UTF-16 units of its path (Windows takes no more).
@@ -149,7 +149,7 @@ impl Paths {
 }
 
 /// 128 bits of a hash whose keys no archive can know: two values never share one.
-fn hash(keys: &[RandomState; 2], what: impl std::hash::Hash) -> u128 {
+pub(crate) fn hash(keys: &[RandomState; 2], what: impl std::hash::Hash) -> u128 {
     u128::from(keys[0].hash_one(&what)) << 64 | u128::from(keys[1].hash_one(&what))
 }
 

@@ -15,8 +15,8 @@ use std::sync::atomic::AtomicU64;
 use crate::error::{ArchiveError, At, Result};
 use crate::format::Kind;
 use crate::list::{
-    CHUNK, Found, What, Zip, open_7z_archive, open_counted, open_stream, open_zip, single_found,
-    sz_is_encrypted, tar_mtime, zip_found,
+    CHUNK, Found, What, Zip, open_counted, open_stream, open_zip, single_found, sz_is_encrypted,
+    tar_mtime, zip_found,
 };
 use crate::volume::source_len;
 use crate::{Secret, iso, own, sevenz};
@@ -85,7 +85,7 @@ impl Source {
             Source::Other(Kind::Zip) => zip_verify(open_zip(path)?, password, go_on),
             Source::Other(Kind::SevenZ) => {
                 // (with encrypted names this alone checks it)
-                let ar = open_7z_archive(path, password)?;
+                let ar = sevenz::open_to_decode(path, password)?;
                 if sz_is_encrypted(&ar) {
                     sevenz::verify(&ar, path, password, go_on)?;
                 }

@@ -6,7 +6,9 @@
 //! [`Watcher`].
 
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::fs::File;
+use std::hash::RandomState;
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -22,7 +24,7 @@ use crate::names_on_disk::{is_within, unique_path, unlinked};
 use crate::own::failed_at;
 use crate::parwrite::{Pool, SMALL, threads};
 use crate::place::rename_free;
-use crate::table::{Stamp, numbered};
+use crate::table::{Stamp, hash, numbered};
 use crate::volume::{file_id, source_len};
 use crate::{Failure, Secret, Table, Watcher, fs, messages, timeconv};
 
@@ -478,7 +480,7 @@ impl<'a> Job<'a> {
     fn settle(&self, event: Event, stats: &mut Stats, empty: &mut Empty) {
         let (at, bytes, renamed) = match event {
             Event::Made { at, highest } => {
-                empty.0.insert(at, highest);
+                empty.made(&at, highest);
                 return;
             }
             Event::Folder(at) => return self.fill(Some(&at), empty),
@@ -543,7 +545,7 @@ impl<'a> Job<'a> {
     /// Something stays in the folder `dir`: tells the highest one made for it.
     fn fill(&self, dir: Option<&Path>, empty: &mut Empty) {
         for dir in dir.into_iter().flat_map(Path::ancestors) {
-            match empty.0.remove(dir) {
+            match empty.fill(dir) {
                 Some(true) => self.watcher.wrote(dir),
                 Some(false) => {}
                 None => break,
@@ -557,20 +559,86 @@ impl<'a> Job<'a> {
         let Aim::Write { dest, .. } = &self.aim else {
             return;
         };
-        let mut empty: Vec<_> = empty.0.into_iter().collect();
-        empty.sort_by_cached_key(|(dir, _)| std::cmp::Reverse(dir.components().count()));
-        for (dir, highest) in empty {
-            let gone = is_within(dest, &dir) && fs::remove_dir(&dir).is_ok();
-            if !gone && highest && fs::symlink_metadata(&dir).is_ok() {
+        // (the look at a folder is one at those above it too: it is good for an instant)
+        let mut looked: Option<(PathBuf, Instant)> = None;
+        for (i, made) in empty.dirs.iter().enumerate().rev() {
+            if made.filled {
+                continue;
+            }
+            let dir = empty.path(i);
+            let known = looked
+                .as_ref()
+                .is_some_and(|(at, when)| when.elapsed() < LOOK_AGAIN && at.starts_with(&dir));
+            let within = known || is_within(dest, &dir);
+            if within && !known {
+                looked = Some((dir.clone(), Instant::now()));
+            }
+            let gone = within && fs::remove_dir(&dir).is_ok();
+            if !gone && made.highest && fs::symlink_metadata(&dir).is_ok() {
                 self.watcher.wrote(&dir);
             }
         }
     }
 }
 
-/// The folders made here in which nothing stays yet, and whether each is the highest one made.
+/// How long the folders above one that is removed are held to be no links.
+const LOOK_AGAIN: Duration = Duration::from_millis(10);
+
+/// The folders made here, in the order they were, and those in which nothing stays yet. An archive
+/// can ask for millions, each a thousand deep: only their names are held.
 #[derive(Default)]
-struct Empty(HashMap<PathBuf, bool>);
+struct Empty {
+    dirs: Vec<Made>,
+    /// Where each is in `dirs`, by its path.
+    at: HashMap<u128, usize>,
+    keys: [RandomState; 2],
+}
+
+struct Made {
+    /// The one it is in, when that was made here too.
+    above: Option<usize>,
+    /// Its name; its path when `above` does not say it.
+    name: OsString,
+    /// Whether it is the highest one made.
+    highest: bool,
+    filled: bool,
+}
+
+impl Empty {
+    fn made(&mut self, dir: &Path, highest: bool) {
+        let above = dir.parent().map(|dir| hash(&self.keys, dir));
+        let above = above.and_then(|key| self.at.get(&key).copied());
+        let name = match above {
+            Some(_) => dir.file_name().unwrap_or_default(),
+            None => dir.as_os_str(),
+        };
+        self.at.insert(hash(&self.keys, dir), self.dirs.len());
+        self.dirs.push(Made {
+            above,
+            name: name.into(),
+            highest,
+            filled: false,
+        });
+    }
+
+    /// Something stays in `dir`: whether it is the highest one made, if nothing did before and it
+    /// was made here.
+    fn fill(&mut self, dir: &Path) -> Option<bool> {
+        let made = &mut self.dirs[*self.at.get(&hash(&self.keys, dir))?];
+        let first = !std::mem::replace(&mut made.filled, true);
+        first.then_some(made.highest)
+    }
+
+    fn path(&self, i: usize) -> PathBuf {
+        let mut names = Vec::new();
+        let mut next = Some(i);
+        while let Some(i) = next {
+            names.push(&self.dirs[i].name);
+            next = self.dirs[i].above;
+        }
+        names.iter().rev().collect()
+    }
+}
 
 fn is_plain_file(p: &Path) -> bool {
     fs::symlink_metadata(p).is_ok_and(|m| m.is_file())
@@ -781,8 +849,10 @@ struct Folders {
     /// Folders whose name a link or a file held, and the free name each is made under (see
     /// [`unlinked`]).
     relinked: HashMap<PathBuf, PathBuf>,
-    /// Those known to be there, and whether this extraction made them.
-    known: HashMap<PathBuf, bool>,
+    /// Those known to be there, by a hash of their path (it can be long, and they can be many), and
+    /// whether this extraction made them.
+    known: HashMap<u128, bool>,
+    keys: [RandomState; 2],
 }
 
 impl Folders {
@@ -801,18 +871,18 @@ impl Folders {
 
     /// Makes `dir`; gives whether this extraction made it, now or before.
     fn make(&mut self, dir: &Path, tx: &SyncSender<Event>) -> io::Result<bool> {
-        if let Some(&ours) = self.known.get(dir) {
+        if let Some(&ours) = self.known.get(&hash(&self.keys, dir)) {
             return Ok(ours);
         }
         let mut missing = Vec::new();
         let mut above = false;
         for at in dir.ancestors() {
-            if let Some(&ours) = self.known.get(at) {
+            if let Some(&ours) = self.known.get(&hash(&self.keys, at)) {
                 above = ours;
                 break;
             }
             if fs::metadata(at).is_ok_and(|m| m.is_dir()) {
-                self.known.insert(at.to_path_buf(), false);
+                self.known.insert(hash(&self.keys, at), false);
                 break;
             }
             missing.push(at);
@@ -831,7 +901,7 @@ impl Folders {
                 Err(_) if fs::metadata(at).is_ok_and(|m| m.is_dir()) => above = false,
                 Err(e) => return Err(e),
             }
-            self.known.insert(at.to_path_buf(), above);
+            self.known.insert(hash(&self.keys, at), above);
         }
         Ok(above)
     }
