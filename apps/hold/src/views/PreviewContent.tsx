@@ -15,6 +15,8 @@ export interface ContentHandle {
   run: (action: Action) => void;
   /** Scrolls by so many pixels. */
   scroll: (dx: number, dy: number) => void;
+  /** Selects the text shown, if it is one. */
+  selectAll: () => void;
 }
 
 /** What a page of the content keeps of the one before. */
@@ -124,6 +126,10 @@ export function PreviewContent({
         else if (action === "zoomReset") zoomer.current?.zoom("real");
       },
       scroll: (dx, dy) => to(now() + dy, dx),
+      selectAll: () => {
+        const text = box.current?.querySelector(".hold-view-text");
+        if (text) document.getSelection()?.selectAllChildren(text);
+      },
     };
   }, [movable]);
 

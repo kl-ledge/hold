@@ -32,6 +32,7 @@ export function PreviewPane({ preview, paused = false, ref }: { preview: Preview
     () => ({
       run: (action) => content.current?.run(action),
       scroll: (dx, dy) => content.current?.scroll(dx, dy),
+      selectAll: () => content.current?.selectAll(),
       focus: () => root.current?.focus(),
       leave: () => {
         document.getSelection()?.removeAllRanges();

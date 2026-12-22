@@ -64,13 +64,61 @@ test("its buttons and the veil", () => {
   fireEvent.click(screen.getByRole("button", { name: "Fermer l'aperçu" }));
   expect(invoke.mock.calls.map(([c]) => c)).toEqual(["viewer_open", "viewer_close"]);
   invoke.mockClear();
-  // in the card: no; a selection ending on the veil: no; a press on the veil: yes
-  fireEvent.mouseDown(screen.getByRole("dialog"));
-  fireEvent.mouseUp(document.querySelector(".hold-viewer-veil")!);
-  fireEvent.click(document.querySelector(".hold-viewer-veil")!);
+  const veil = document.querySelector(".hold-viewer-veil")!;
+  const card = screen.getByRole("dialog");
+  /** A press on one element and a release on another: the click goes to what holds both. */
+  const press = (from: Element, to: Element) => {
+    fireEvent.mouseDown(from);
+    fireEvent.mouseUp(to);
+    fireEvent.click(from === to ? from : veil);
+  };
+  press(card, card);
+  press(card, veil);
+  press(veil, card);
   expect(invoke).not.toHaveBeenCalled();
-  fireEvent.mouseDown(document.querySelector(".hold-viewer-veil")!);
+  fireEvent.mouseDown(veil);
+  expect(invoke).not.toHaveBeenCalled();
+  fireEvent.mouseUp(veil);
+  fireEvent.click(veil);
   expect(invoke.mock.calls.map(([c]) => c)).toEqual(["viewer_close"]);
+});
+
+test("the second press of a double click that closes reaches no pane; another one does", () => {
+  vi.useFakeTimers();
+  const pane = document.createElement("div");
+  const reached = vi.fn();
+  for (const type of ["mousedown", "click", "dblclick"]) pane.addEventListener(type, (e) => reached(e.type));
+  document.body.append(pane);
+  try {
+    const { unmount } = render(<Viewer viewer={view()} />);
+    const veil = document.querySelector(".hold-viewer-veil")!;
+    const at = { clientX: 10, clientY: 10, detail: 1 };
+    fireEvent.mouseDown(veil, at);
+    fireEvent.mouseUp(veil, at);
+    fireEvent.click(veil, at);
+    unmount();
+    vi.advanceTimersByTime(150);
+    for (const fire of [fireEvent.mouseDown, fireEvent.click, fireEvent.dblClick]) fire(pane, { ...at, clientX: 11 });
+    expect(reached).not.toHaveBeenCalled();
+    fireEvent.mouseDown(pane, { ...at, clientX: 200 });
+    expect(reached).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(500);
+    fireEvent.mouseDown(pane, at);
+    expect(reached).toHaveBeenCalledTimes(2);
+  } finally {
+    pane.remove();
+    vi.useRealTimers();
+  }
+});
+
+test("an alert (F4, Ouvrir) is read under the header", () => {
+  const alert = { before: "Impossible d'ouvrir ", subject: "D:\\x\\a.bin", after: " : accès refusé." };
+  const { rerender } = render(<Viewer viewer={view()} alert={alert} />);
+  const line = screen.getByRole("alert");
+  expect(line.textContent).toBe("Impossible d'ouvrir D:\\x\\a.bin : accès refusé.");
+  expect(line.previousElementSibling!.className).toBe("hold-viewer-head");
+  rerender(<Viewer viewer={view()} alert={null} />);
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 test("on a folder: no place, no neighbour", () => {
