@@ -1145,6 +1145,15 @@ impl PreviewSink for PreviewTo {
             });
         }
     }
+
+    fn locked(&self, token: ViewToken, wrong: bool) {
+        if let Some(inner) = self.0.upgrade() {
+            inner.intent(move |core| {
+                core.on_preview_locked(token, wrong);
+                Effects::default()
+            });
+        }
+    }
 }
 
 /// The menus' choices, into the state: through the queue, as intents.

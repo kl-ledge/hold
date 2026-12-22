@@ -3,20 +3,28 @@
 
 use std::io;
 use std::path::Path;
+use std::sync::Arc;
 
-use hold_core::entry::Entry;
+use hold_archive::ArchiveError;
+use hold_core::entry::{Entry, EntryKind};
 use hold_core::listing::ListError;
 use hold_core::messages;
+use hold_core::ops::Member;
 use hold_core::preview::{
-    IMAGE_MAX_BYTES, Kind, TEXT_MAX, decode, image_size, kind_of, truncated_line,
+    IMAGE_MAX_BYTES, Kind, MEMBER_QUICK_MAX, TEXT_MAX, decode, image_size, kind_of, truncated_line,
 };
 use hold_core::state::{Content, PreviewJob};
 use hold_win::pdf::{self, Document, PdfError};
 use hold_win::read::{is_online_only, read_head};
 use hold_win::wide::verbatim;
-use hold_win::{listing, open, thumbs};
+use hold_win::{drives, listing, open, thumbs, zone};
 
+use super::extract::{
+    Follow, KEEP_FREE, Stop, is_single, needs_password, temp_copy, zone_of_archive,
+};
+use crate::archives::Tables;
 use crate::preview::{FileId, Loaded, PdfGate, PreviewSource, Refused};
+use crate::temp::TempDir;
 
 /// How much of a file is read to tell what it is.
 const HEAD: u64 = 64 << 10;
@@ -28,18 +36,21 @@ const SHELL_SIDE: u32 = 2048;
 const BATCH: usize = 256;
 
 /// Files and folders of the disk.
-#[derive(Default)]
 pub struct WinPreview {
     pdfs: PdfGate,
+    /// The archives' tables and passwords.
+    tables: Arc<Tables>,
+    /// Where a file of an archive goes when Windows wants one, or when it is too big.
+    temp: Arc<TempDir>,
 }
 
 impl PreviewSource for WinPreview {
-    fn load(&self, job: &PreviewJob, cancelled: &dyn Fn() -> bool) -> Loaded {
-        let is_dir = job.entry.is_dir();
-        match self.read(job, cancelled) {
-            Ok(loaded) => loaded,
-            Err(why) => Loaded::failed(messages::read_failed(is_dir, &why)),
-        }
+    fn load(&self, job: &PreviewJob, cancelled: &(dyn Fn() -> bool + Sync)) -> Loaded {
+        let read = match &job.member {
+            None => self.read(job, cancelled),
+            Some((archive, member)) => self.member(job, archive, member, cancelled),
+        };
+        read.unwrap_or_else(|why| Loaded::failed(messages::read_failed(job.entry.is_dir(), &why)))
     }
 
     fn page(&self, doc: &Loaded, page: u32, width: u32) -> Option<Vec<u8>> {
@@ -49,6 +60,15 @@ impl PreviewSource for WinPreview {
 }
 
 impl WinPreview {
+    /// Reading the archives through `tables`, with temporary copies in `temp`.
+    pub fn new(tables: Arc<Tables>, temp: Arc<TempDir>) -> Self {
+        Self {
+            pdfs: PdfGate::default(),
+            tables,
+            temp,
+        }
+    }
+
     /// Windows' message, when it did not read it.
     fn read(&self, job: &PreviewJob, cancelled: &dyn Fn() -> bool) -> Result<Loaded, String> {
         // (before anything opens the file: that alone may download it)
@@ -101,10 +121,7 @@ impl WinPreview {
             Kind::ShellImage => {
                 // (as much as 64 MB, of no use to the shell)
                 drop(head);
-                match thumbnail(&job.path) {
-                    Some(png) => image("image/png", png, size),
-                    None => Loaded::info(None),
-                }
+                shell_image(&job.path, size)
             }
             Kind::Pdf => {
                 let file = FileId {
@@ -112,7 +129,8 @@ impl WinPreview {
                     size: head.size,
                     modified_ms: entry.modified_ms,
                 };
-                return self.pdf(file, cancelled);
+                let path = job.path.clone();
+                return self.pdf(file, || Document::open(&path), cancelled);
             }
             Kind::Other => Loaded::info(None),
         };
@@ -122,15 +140,165 @@ impl WinPreview {
         Ok(loaded)
     }
 
-    fn pdf(&self, file: FileId, cancelled: &dyn Fn() -> bool) -> Result<Loaded, String> {
-        let path = file.path.clone();
+    /// The file `member` of `archive`, by the rules of a file of the disk: decoded in memory up to
+    /// [`MEMBER_QUICK_MAX`], through a temporary copy past it or when Windows wants a file; only
+    /// its details past the job's limit. A folder: its count.
+    fn member(
+        &self,
+        job: &PreviewJob,
+        archive: &Path,
+        member: &Member,
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Loaded, String> {
+        match self.unpacked(job, archive, member, cancelled) {
+            Ok(loaded) => Ok(loaded),
+            Err(Stop::Cancelled | Stop::TooBig) => Ok(Loaded::info(None)),
+            Err(Stop::Locked(wrong)) => Ok(Loaded::locked(wrong)),
+            Err(Stop::Because(why)) => Err(why),
+        }
+    }
+
+    fn unpacked(
+        &self,
+        job: &PreviewJob,
+        archive: &Path,
+        member: &Member,
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Loaded, Stop> {
+        let table = self.tables.table(archive, &|| cancelled())?;
+        if member.is_dir {
+            let inside = table.children(&member.path);
+            let inside = inside.ok_or_else(|| Stop::Because(open::system_message(2)))?;
+            let folders = inside.iter().filter(|e| e.is_dir).count() as u64;
+            return Ok(Loaded {
+                facts: vec![messages::folder_fact(
+                    folders,
+                    inside.len() as u64 - folders,
+                )],
+                ..Loaded::info(None)
+            });
+        }
+        let password = self.tables.passwords().get(archive);
+        if password.is_none() && needs_password(&table, std::slice::from_ref(member), "") {
+            return Err(Stop::Locked(false));
+        }
+        let size = table.weight(&member.path);
+        if size > job.limit {
+            return Err(Stop::TooBig);
+        }
+        if size <= MEMBER_QUICK_MAX {
+            let max = job.limit.min(MEMBER_QUICK_MAX);
+            let (path, key) = (&member.path, password.as_ref());
+            match hold_archive::read_member(archive, path, max, key, &|| cancelled()) {
+                Ok(bytes) => return self.in_memory(job, archive, bytes, cancelled),
+                // (one whose size nobody knew, and that may be bigger)
+                Err(ArchiveError::TooBig) if is_single(&table) && job.limit > max => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        // (a size that is only announced is held to the limit by the room it may take)
+        let mut keep = KEEP_FREE;
+        if is_single(&table) {
+            let free = drives::space_of(&std::env::temp_dir()).map_or(0, |(free, _)| free);
+            keep = keep.max(free.saturating_sub(job.limit));
+        }
+        let (go, quiet) = (|| false, |_, _| {});
+        let follow = Follow::new(archive, cancelled, &go, &quiet);
+        let (temp, key) = (&self.temp, password.as_ref());
+        let copy = temp_copy(temp, archive, &table, key, &member.path, keep, follow);
+        let (folder, file) = match copy {
+            Err(Stop::Because(_)) if is_single(&table) => return Err(Stop::TooBig),
+            copy => copy?,
+        };
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        let copied = PreviewJob {
+            token: job.token,
+            entry: Entry::new(&name, EntryKind::File, size, job.entry.modified_ms, 0),
+            path: file.clone(),
+            member: None,
+            limit: u64::MAX,
+        };
+        let mut loaded = self.read(&copied, cancelled).map_err(Stop::Because)?;
+        // (a PDF reads its pages as they are asked for; all the rest is read)
+        if loaded.pdf.is_some() {
+            loaded.keep = Some(Box::new(folder));
+        }
+        Ok(loaded)
+    }
+
+    /// A member decoded whole, `bytes`.
+    fn in_memory(
+        &self,
+        job: &PreviewJob,
+        archive: &Path,
+        mut bytes: Vec<u8>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Loaded, Stop> {
+        let (name, len) = (&job.entry.name, bytes.len() as u64);
+        let head = |max: u64| &bytes[..bytes.len().min(max as usize)];
+        let mut kind = kind_of(name, len, head(HEAD));
+        if kind == Kind::Image("image/jpeg") {
+            kind = kind_of(name, len, &bytes);
+        }
+        let size = image_size(&bytes);
+        let mut loaded = match kind {
+            Kind::Text => {
+                bytes.truncate(TEXT_MAX as usize);
+                Loaded {
+                    text: Some(decode(&bytes).text.into()),
+                    ..Loaded::new(Content::Text {
+                        note: truncated_line(bytes.len() as u64, len),
+                    })
+                }
+            }
+            Kind::Image(mime) => image(mime, bytes, size),
+            Kind::ShellImage => {
+                let folder = self.temp.folder()?;
+                // (never its own name, which may say anything)
+                let ext = job.entry.ext.to_lowercase();
+                let drawn = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico"];
+                let known = drawn.contains(&&*ext)
+                    || kind_of(&format!("a.{ext}"), 0, &[0]) == Kind::ShellImage;
+                let ext = if known { &ext } else { "img" };
+                let file = folder.path().join(format!("image.{ext}"));
+                std::fs::write(&file, &bytes)?;
+                drop(bytes);
+                if let Some(zone) = zone_of_archive(archive) {
+                    zone::set_zone(&file, &zone)?;
+                }
+                shell_image(&file, size)
+            }
+            Kind::Pdf => {
+                let file = FileId {
+                    path: job.path.clone(),
+                    size: len,
+                    modified_ms: job.entry.modified_ms,
+                };
+                let open = || Document::from_bytes(bytes);
+                return self.pdf(file, open, cancelled).map_err(Stop::Because);
+            }
+            Kind::Other => Loaded::info(None),
+        };
+        if let Some((width, height)) = size {
+            loaded.facts.push(messages::dimensions_fact(width, height));
+        }
+        Ok(loaded)
+    }
+
+    /// The PDF `open` opens, known as `file`.
+    fn pdf(
+        &self,
+        file: FileId,
+        open: impl FnOnce() -> Result<Document, PdfError>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Loaded, String> {
         let alive = || pdf::given_up_alive() > 0;
         let turn = match self.pdfs.enter(file, cancelled, &alive) {
             Ok(turn) => turn,
             Err(Refused::Cancelled) => return Ok(Loaded::info(None)),
             Err(Refused::Because(why)) => return Ok(Loaded::failed(why)),
         };
-        let document = match Document::open(&path) {
+        let document = match open() {
             Ok(document) => document,
             Err(PdfError::Protected) => return Ok(Loaded::info(Some(messages::PDF_PROTECTED))),
             Err(PdfError::GivenUp(why)) => {
@@ -212,6 +380,14 @@ fn image(mime: &'static str, bytes: Vec<u8>, size: Option<(u32, u32)>) -> Loaded
     }
 }
 
+/// The shell's picture of the image `path`, of `size` pixels; its details when there is none.
+fn shell_image(path: &Path, size: Option<(u32, u32)>) -> Loaded {
+    match thumbnail(path) {
+        Some(png) => image("image/png", png, size),
+        None => Loaded::info(None),
+    }
+}
+
 /// The shell's picture of the file, as PNG; none for a name the shell takes for another's (it
 /// ends in a dot or a space). Bounded in time ([`thumbs::get_image`]).
 fn thumbnail(path: &Path) -> Option<Vec<u8>> {
@@ -229,25 +405,12 @@ fn io_message(e: io::Error) -> String {
 
 /// Windows' message for a folder's error, by the code it stands for.
 fn list_message(e: ListError) -> String {
-    let code = match e {
-        ListError::AccessDenied => 5,
-        ListError::NotFound => 2,
-        ListError::NoMedia => 1112,
-        ListError::NotReady => 21,
-        ListError::NetworkPath | ListError::ServerSilent => 53,
-        ListError::InvalidName => 123,
-        ListError::NotADirectory => 267,
-        ListError::Os(code) => code,
-        ListError::Cancelled => 995,
-        ListError::Archive(fault) => return messages::archive_fault(fault).to_string(),
-    };
-    open::system_message(code)
+    messages::error_text(e, &open::system_message)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hold_core::entry::EntryKind;
     use hold_core::state::ViewToken;
     use std::path::PathBuf;
 
@@ -282,11 +445,19 @@ mod tests {
             token: ViewToken(1),
             path: dir.join(&*entry.name),
             entry,
+            member: None,
+            limit: u64::MAX,
         }
     }
 
+    /// With no temporary copy: these files are on the disk.
+    fn source() -> WinPreview {
+        let nowhere = std::env::temp_dir().join("hold-preview-nowhere");
+        WinPreview::new(Tables::new(), TempDir::new(nowhere, 0, 0))
+    }
+
     fn load(job: &PreviewJob) -> Loaded {
-        WinPreview::default().load(job, &|| false)
+        source().load(job, &|| false)
     }
 
     fn info(line: Option<&str>) -> Content {
@@ -573,7 +744,7 @@ mod tests {
         let dir = Temp::new("pdf");
         let three = include_bytes!("../../../hold-win/tests/data/trois-pages.pdf");
         let asked = dir.file("a.pdf", three);
-        let source = WinPreview::default();
+        let source = source();
         let got = source.load(&asked, &|| false);
         let Content::Pdf { pages } = &got.content else {
             panic!("{:?}", got.content);
@@ -591,5 +762,249 @@ mod tests {
         let locked = include_bytes!("../../../hold-win/tests/data/protege.pdf");
         let got = source.load(&dir.file("b.pdf", locked), &|| false);
         assert_eq!(got.content, info(Some(messages::PDF_PROTECTED)));
+    }
+
+    // ---- files of an archive ----
+
+    use hold_core::ops::Member;
+    use hold_core::preview::MEMBER_VIEWER_MAX;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+
+    /// An archive of files made here, and a source whose temporary copies are beside it.
+    struct Packed {
+        dir: Temp,
+        archive: PathBuf,
+        source: WinPreview,
+    }
+
+    impl Packed {
+        fn new(name: &str, format: hold_archive::Format, files: &[(&str, Vec<u8>)]) -> Self {
+            Self::with(name, format, files, None)
+        }
+
+        fn with(
+            name: &str,
+            format: hold_archive::Format,
+            files: &[(&str, Vec<u8>)],
+            password: Option<&str>,
+        ) -> Self {
+            let dir = Temp::new(name);
+            let from = dir.0.join("d");
+            std::fs::create_dir(&from).unwrap();
+            for (name, bytes) in files {
+                std::fs::write(from.join(name), bytes).unwrap();
+            }
+            let archive = dir.0.join(format!("a.{}", format.extension()));
+            let options = hold_archive::CompressOptions {
+                password: password.map(Into::into),
+                ..Default::default()
+            };
+            let no = || false;
+            hold_archive::compress_with(&[from], &archive, format, 1, &options, &mut |_| {}, &no)
+                .unwrap();
+            let temp = TempDir::new(dir.0.join("Hold"), 1, 2);
+            let source = WinPreview::new(Tables::new(), temp);
+            Self {
+                dir,
+                archive,
+                source,
+            }
+        }
+
+        fn job(&self, name: &str, is_dir: bool, size: u64, limit: u64) -> PreviewJob {
+            let kind = if is_dir {
+                EntryKind::Dir
+            } else {
+                EntryKind::File
+            };
+            let path = if name.is_empty() {
+                "d".into()
+            } else {
+                format!("d/{name}")
+            };
+            let entry = Entry::new(name, kind, size, 0, 0);
+            PreviewJob {
+                token: ViewToken(1),
+                path: self.archive.join("d").join(name),
+                entry,
+                member: Some((self.archive.clone(), Member { path, is_dir, size })),
+                limit,
+            }
+        }
+
+        fn load(&self, name: &str, size: u64, limit: u64) -> Loaded {
+            let job = self.job(name, false, size, limit);
+            self.source.load(&job, &|| false)
+        }
+
+        /// The temporary copies there now.
+        fn copies(&self) -> usize {
+            std::fs::read_dir(self.dir.0.join("Hold").join("1-2")).map_or(0, |d| d.count())
+        }
+    }
+
+    const ZIP: hold_archive::Format = hold_archive::Format::Zip;
+
+    #[test]
+    fn a_member_is_shown_as_the_file_it_is() {
+        let three = include_bytes!("../../../hold-win/tests/data/trois-pages.pdf");
+        let locked = include_bytes!("../../../hold-win/tests/data/protege.pdf");
+        let picture = bitmap(2_000, 1_000);
+        let long = vec![b'a'; TEXT_MAX as usize * 2];
+        let far = jpeg(20, 800, 600);
+        let files = [
+            ("a.txt", b"bonjour".to_vec()),
+            ("b.bmp", picture.clone()),
+            ("c.pdf", three.to_vec()),
+            ("d.pdf", locked.to_vec()),
+            ("e.log", long),
+            ("f.jpg", far.clone()),
+            ("g.bin", vec![0, 1, 2]),
+        ];
+        let p = Packed::new("member", ZIP, &files);
+        let quick = |name: &str| p.load(name, 1, MEMBER_QUICK_MAX);
+        let got = quick("a.txt");
+        assert_eq!(got.content, Content::Text { note: None });
+        assert_eq!(got.text.as_deref(), Some("bonjour"));
+        let got = quick("b.bmp");
+        let (mime, bytes) = got.bytes.unwrap();
+        assert!(mime == "image/bmp" && bytes[..] == picture[..]);
+        assert_eq!(got.facts, [messages::dimensions_fact(2_000, 1_000)]);
+        let got = quick("c.pdf");
+        assert_eq!(got.facts, [messages::pages_fact(3)]);
+        assert_eq!(png_size(&p.source.page(&got, 2, 800).unwrap()), (800, 600));
+        assert_eq!(quick("d.pdf").content, info(Some(messages::PDF_PROTECTED)));
+        let got = quick("e.log");
+        assert!(matches!(&got.content, Content::Text { note: Some(_) }));
+        assert_eq!(got.text.unwrap().len() as u64, TEXT_MAX);
+        let got = quick("f.jpg");
+        assert_eq!(got.facts, [messages::dimensions_fact(800, 600)]);
+        assert!(got.bytes.unwrap().1[..] == far[..]);
+        assert_eq!(quick("g.bin").content, info(None));
+        // all of it in memory
+        assert_eq!(p.copies(), 0);
+        // the folder: its count, from the table
+        let job = p.job("", true, 0, MEMBER_QUICK_MAX);
+        let got = p.source.load(&job, &|| false);
+        assert_eq!(got.facts, [messages::folder_fact(0, 7)]);
+        // one that is not there
+        let gone = p.load("z.txt", 1, MEMBER_QUICK_MAX);
+        assert!(matches!(gone.content, Content::Failed { .. }));
+    }
+
+    /// Windows wants a file for some images: a copy, which goes as soon as the picture is made.
+    #[test]
+    fn an_image_for_the_shell_goes_through_a_copy() {
+        let files = [("a.bmp", bitmap(10_016, 5_008)), ("b.tif", vec![0; 4])];
+        let p = Packed::new("shell-member", ZIP, &files);
+        let got = p.load("a.bmp", 1, MEMBER_QUICK_MAX);
+        assert_eq!(png_size(&got.bytes.unwrap().1), (2048, 1024));
+        assert_eq!(got.facts, [messages::dimensions_fact(10_016, 5_008)]);
+        let got = p.load("b.tif", 1, MEMBER_QUICK_MAX);
+        assert_eq!(got.content, info(None));
+        assert_eq!(p.copies(), 0);
+    }
+
+    #[test]
+    fn preview_limits_64_and_512_mib() {
+        let over = MEMBER_QUICK_MAX as usize + 1;
+        let text = vec![b'a'; over];
+        let mut pdf = include_bytes!("../../../hold-win/tests/data/trois-pages.pdf").to_vec();
+        // (what follows its end is not read)
+        pdf.resize(over, b' ');
+        let files = [("a.txt", text), ("b.pdf", pdf)];
+        let p = Packed::new("limits", ZIP, &files);
+        let size = over as u64;
+        assert_eq!(p.load("a.txt", size, MEMBER_QUICK_MAX).content, info(None));
+        // the viewer: through a copy, which goes with what was read
+        let got = p.load("a.txt", size, MEMBER_VIEWER_MAX);
+        assert!(matches!(&got.content, Content::Text { note: Some(_) }));
+        assert_eq!(p.copies(), 0);
+        // (whatever the list says its size is: the archive's word counts)
+        assert_eq!(p.load("a.txt", 1, MEMBER_QUICK_MAX).content, info(None));
+        assert_eq!(p.load("a.txt", 1, size - 1).content, info(None));
+        // a PDF reads its file as its pages are asked for
+        let got = p.load("b.pdf", size, MEMBER_VIEWER_MAX);
+        assert_eq!(got.facts, [messages::pages_fact(3)], "{:?}", got.content);
+        assert_eq!(p.copies(), 1);
+        assert!(p.source.page(&got, 1, 100).is_some());
+        drop(got);
+        assert_eq!(p.copies(), 0);
+    }
+
+    #[test]
+    fn a_protected_member_says_so() {
+        for format in [ZIP, hold_archive::Format::SevenZ] {
+            let name = format!("secret-{}", format.extension());
+            let files = [("a.txt", b"secret".to_vec())];
+            let p = Packed::with(&name, format, &files, Some("sésame"));
+            let got = p.load("a.txt", 6, MEMBER_VIEWER_MAX);
+            assert_eq!(got.locked, Some(false), "{name}");
+            assert_eq!(got.content, info(Some("Protégé par un mot de passe.")));
+            use crate::archives::ArchiveFinder;
+            let password = hold_core::archive::Password::new("sésame");
+            let tables = &p.source.tables;
+            tables.unlock(&p.archive, &password, &|| false).unwrap();
+            let got = p.load("a.txt", 6, MEMBER_VIEWER_MAX);
+            assert_eq!(got.text.as_deref(), Some("secret"));
+        }
+    }
+
+    /// The service gives up a reading as soon as another entry is asked for.
+    #[test]
+    fn moving_on_cancels_and_removes_the_copy() {
+        use crate::preview::{PreviewSink, Previews};
+        /// The tokens whose content came.
+        struct Came(std::sync::Mutex<Vec<u64>>);
+        impl PreviewSink for Came {
+            fn preview(&self, token: ViewToken, content: Content, _: Vec<[String; 2]>) {
+                if content != Content::Reading {
+                    self.0.lock().unwrap().push(token.0);
+                }
+            }
+            fn locked(&self, _: ViewToken, _: bool) {}
+        }
+        /// Counts the readings that ended.
+        struct Ended(WinPreview, Arc<AtomicBool>);
+        impl PreviewSource for Ended {
+            fn load(&self, job: &PreviewJob, cancelled: &(dyn Fn() -> bool + Sync)) -> Loaded {
+                let got = self.0.load(job, cancelled);
+                if job.token.0 == 1 {
+                    assert!(cancelled(), "it was read to its end");
+                    self.1.store(true, Ordering::SeqCst);
+                }
+                got
+            }
+            fn page(&self, _: &Loaded, _: u32, _: u32) -> Option<Vec<u8>> {
+                None
+            }
+        }
+        let big = 200 << 20;
+        let files = [("a.txt", vec![b'a'; big]), ("b.txt", b"b".to_vec())];
+        let p = Packed::new("moving", hold_archive::Format::TarGz, &files);
+        let first = p.job("a.txt", false, big as u64, MEMBER_VIEWER_MAX);
+        let mut second = p.job("b.txt", false, 1, MEMBER_VIEWER_MAX);
+        second.token = ViewToken(2);
+        // (the table first: what is given up is the copy)
+        p.source.tables.table(&p.archive, &|| false).unwrap();
+        let (came, ended) = (Arc::new(Came(Default::default())), Arc::default());
+        let Packed { dir, source, .. } = p;
+        let copies = || std::fs::read_dir(dir.0.join("Hold").join("1-2")).map_or(0, |d| d.count());
+        let previews = Previews::new(Arc::new(Ended(source, Arc::clone(&ended))), came.clone());
+        let wait = |what: &str, ok: &dyn Fn() -> bool| {
+            let end = Instant::now() + Duration::from_secs(60);
+            while !ok() {
+                assert!(Instant::now() < end, "{what}");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        previews.show(Some(first));
+        wait("a copy is being made", &|| copies() == 1);
+        previews.show(Some(second));
+        wait("given up", &|| ended.load(Ordering::SeqCst));
+        wait("the copy is gone", &|| copies() == 0);
+        wait("the other came", &|| !came.0.lock().unwrap().is_empty());
+        assert_eq!(*came.0.lock().unwrap(), [2]);
     }
 }

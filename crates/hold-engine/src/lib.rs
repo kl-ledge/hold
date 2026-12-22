@@ -23,6 +23,7 @@ pub mod ops;
 pub mod passwords;
 pub mod preview;
 pub mod sizes;
+pub mod temp;
 pub mod watcher;
 #[cfg(windows)]
 pub mod windows;

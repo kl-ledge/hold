@@ -53,7 +53,7 @@ const NOTICE_STOP: Duration = Duration::from_secs(1);
 pub trait PreviewSource: Send + Sync + 'static {
     /// Reads `job`'s entry. Blocks: called on a thread of its own. Once `cancelled` says yes
     /// the answer is thrown away, so it should come soon, whatever it is.
-    fn load(&self, job: &PreviewJob, cancelled: &dyn Fn() -> bool) -> Loaded;
+    fn load(&self, job: &PreviewJob, cancelled: &(dyn Fn() -> bool + Sync)) -> Loaded;
     /// Page `page` (from 0) of the PDF `doc` holds, as a PNG `width` pixels wide. Blocks:
     /// called on a worker thread.
     fn page(&self, doc: &Loaded, page: u32, width: u32) -> Option<Vec<u8>>;
@@ -71,6 +71,10 @@ pub struct Loaded {
     pub bytes: Option<(&'static str, Arc<[u8]>)>,
     /// An open PDF, of the source's own type ([`PreviewSource::page`] gets it back).
     pub pdf: Option<Box<dyn Any + Send + Sync>>,
+    /// What lives as long as the content, freed after its PDF: the temporary copy that is read.
+    pub keep: Option<Box<dyn Any + Send + Sync>>,
+    /// It could not be read for want of its archive's password; `true`: the one known is wrong.
+    pub locked: Option<bool>,
 }
 
 impl Loaded {
@@ -82,6 +86,16 @@ impl Loaded {
             text: None,
             bytes: None,
             pdf: None,
+            keep: None,
+            locked: None,
+        }
+    }
+
+    /// A file of an archive that needs a password; `wrong`: the one known is not its own.
+    pub fn locked(wrong: bool) -> Self {
+        Self {
+            locked: Some(wrong),
+            ..Self::info(Some(messages::MEMBER_LOCKED))
         }
     }
 
@@ -105,6 +119,10 @@ pub trait PreviewSink: Send + Sync + 'static {
     /// What `token` shows now. Called under the service's lock, so that « Lecture… » never
     /// comes after the content: returns at once, and never calls the service.
     fn preview(&self, token: ViewToken, content: Content, facts: Vec<[String; 2]>);
+
+    /// What `token` asked for needs its archive's password ([`Loaded::locked`]); called just before
+    /// [`preview`](Self::preview), as it is.
+    fn locked(&self, token: ViewToken, wrong: bool);
 }
 
 /// A picture the protocol serves.
@@ -364,6 +382,9 @@ impl Shared {
         s.wanted = None;
         s.retire_shown();
         let (content, facts) = (loaded.content.clone(), loaded.facts.clone());
+        if let Some(wrong) = loaded.locked {
+            self.sink.locked(token, wrong);
+        }
         s.shown = Some(Shown::new(token, loaded));
         self.sink.preview(token, content, facts);
     }

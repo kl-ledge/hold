@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use super::request::{Mode, Source, Work};
+use super::request::{Member, Mode, Source, Work};
 use crate::format::{NBSP, size_fr};
 use crate::messages::count_fr;
 
@@ -20,11 +20,23 @@ fn counted(n: usize, singular: &str, plural: &str) -> String {
 /// What a card's title names: the entry's name for one, else `3 dossiers`, `1 248 fichiers`,
 /// or `5 éléments` when folders and files mix.
 pub fn what(sources: &[Source]) -> String {
-    match sources {
-        [one] => one.name.clone(),
-        _ if sources.iter().all(|s| s.is_dir) => counted(sources.len(), "dossier", "dossiers"),
-        _ if sources.iter().all(|s| !s.is_dir) => counted(sources.len(), "fichier", "fichiers"),
-        _ => counted(sources.len(), "élément", "éléments"),
+    let items: Vec<_> = sources.iter().map(|s| (&*s.name, s.is_dir)).collect();
+    what_of(&items)
+}
+
+/// [`what`], of what comes out of an archive.
+fn what_members(members: &[Member]) -> String {
+    let items: Vec<_> = members.iter().map(|m| (m.name(), m.is_dir)).collect();
+    what_of(&items)
+}
+
+/// [`what`], from names and whether each is a folder.
+fn what_of(items: &[(&str, bool)]) -> String {
+    match items {
+        [(name, _)] => name.to_string(),
+        _ if items.iter().all(|i| i.1) => counted(items.len(), "dossier", "dossiers"),
+        _ if items.iter().all(|i| !i.1) => counted(items.len(), "fichier", "fichiers"),
+        _ => counted(items.len(), "élément", "éléments"),
     }
 }
 
@@ -55,6 +67,10 @@ pub fn title(work: &Work) -> String {
         Work::Delete { sources } => format!("Supprimer : {}", items_or_name(sources)),
         Work::Rename { from, .. } => format!("Renommer {}", name_of(from)),
         Work::NewFolder { path } | Work::NewFile { path } => format!("Créer {}", name_of(path)),
+        Work::Extract { members, dest, .. } => {
+            format!("{} → {}", what_members(members), dest.to_string_lossy())
+        }
+        Work::OpenMember { member, .. } => format!("Extraire {} pour l'ouvrir", member.name()),
         Work::Steps(_) => "Annuler".to_string(),
     }
 }
@@ -83,7 +99,9 @@ pub fn done_detail(work: &Work, title: &str) -> String {
     match work {
         Work::Transfer {
             mode: Mode::Copy, ..
-        } => format!("Copié : {title}"),
+        }
+        | Work::Extract { .. } => format!("Copié : {title}"),
+        Work::OpenMember { member, .. } => format!("Extrait : {}", member.name()),
         Work::Transfer {
             mode: Mode::Move,
             sources,
@@ -119,6 +137,8 @@ fn not_done_word(work: &Work, plural: bool) -> &'static str {
         (Work::Recycle { .. }, true) => "non envoyés à la corbeille",
         (Work::Delete { .. }, false) => "non supprimé",
         (Work::Delete { .. }, true) => "non supprimés",
+        (Work::Extract { .. } | Work::OpenMember { .. }, false) => "non extrait",
+        (Work::Extract { .. } | Work::OpenMember { .. }, true) => "non extraits",
         (Work::Steps(_), false) => "non annulé",
         (Work::Steps(_), true) => "non annulés",
         (_, false) => "non copié",
@@ -131,8 +151,25 @@ pub fn not_done(work: &Work, n: usize) -> String {
     format!("{} {}", items(n), not_done_word(work, n > 1))
 }
 
+/// What is said of an archive that holds a name which would leave the destination, when nothing
+/// was extracted; `hold_archive::messages` has the same words.
+pub const DANGEROUS_NAME: &str = "Cette archive contient un nom dangereux : rien n'a été extrait.";
+
+/// The links of an archive left out, after a card's detail: ` · 2 liens ignorés`.
+pub fn links_skipped(n: u64) -> String {
+    let n = usize::try_from(n).unwrap_or(usize::MAX);
+    format!(" · {}", counted(n, "lien ignoré", "liens ignorés"))
+}
+
 /// A card whose operation could do nothing: `Impossible de copier : ` and Windows' message.
+/// A dangerous name has its own sentence.
 pub fn impossible(work: &Work, message: &str) -> String {
+    if message == DANGEROUS_NAME {
+        return message.to_string();
+    }
+    if work.archive().is_some() {
+        return format!("Impossible d'extraire : {message}");
+    }
     let verb = match work {
         Work::Transfer {
             mode: Mode::Move, ..

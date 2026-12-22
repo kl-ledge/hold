@@ -9,7 +9,8 @@
 //!
 //! Closing goes through the state, as Alt F4 does: with operations under way it asks first
 //! (« Des copies sont en cours »); once Hold is to quit, the operations are cancelled and
-//! their threads waited for (a little) before the settings are written and Hold exits.
+//! their threads waited for (a little) before the settings are written, the temporary copies
+//! removed, and Hold exits.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -25,6 +26,7 @@ use hold_engine::hub::{FRAME, Hub, HubConfig};
 use hold_engine::icons::Icons;
 use hold_engine::windows::{
     ShellPainter, WinClip, WinDirs, WinDrives, WinMenu, WinOps, WinPreview, WinSizes, WinWatch,
+    sweep_temp, temp_dir,
 };
 use tauri::{App, Manager, WindowEvent};
 
@@ -185,6 +187,9 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
         });
     }
     let tables = Tables::new();
+    // (what the Holds that ended badly left there goes, on a worker)
+    sweep_temp();
+    let temp = temp_dir();
     let hub = Hub::new(
         core,
         Arc::new(ArchiveDirs::new(Arc::new(WinDirs), tables.clone())),
@@ -196,12 +201,12 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
             frame: FRAME,
             icons: Some(icons),
             sizes: Arc::new(ArchiveSizes::new(Arc::new(WinSizes), tables.clone())),
-            archives: Some(tables),
+            archives: Some(tables.clone()),
             watch: Some(Arc::new(WinWatch)),
-            ops: Some(Arc::new(WinOps)),
+            ops: Some(Arc::new(WinOps::new(tables.clone(), temp.clone()))),
             clipboard: Some(Arc::new(WinClip)),
             menus: Some(Arc::new(WinMenu)),
-            previews: Some(Arc::new(WinPreview::default())),
+            previews: Some(Arc::new(WinPreview::new(tables, temp.clone()))),
             kept_sizes: kept_sizes_file(),
         },
     );
@@ -244,6 +249,7 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
             let place = window::place_of(&follower, handle.state::<Hub>().settings().window);
             let _ = follower.hide();
             let app = handle.clone();
+            let temp = temp.clone();
             let spawned = std::thread::Builder::new()
                 .name("hold-close".into())
                 .spawn(move || {
@@ -256,6 +262,8 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
                         });
                     }
                     hub.flush();
+                    // (the files of archives that were opened: they do not outlive Hold)
+                    temp.clear();
                     app.exit(0);
                 });
             if spawned.is_err() {

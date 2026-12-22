@@ -16,7 +16,7 @@ use crate::preview::{Loaded, PreviewSource};
 pub(in crate::hub) struct Reader;
 
 impl PreviewSource for Reader {
-    fn load(&self, job: &PreviewJob, _cancelled: &dyn Fn() -> bool) -> Loaded {
+    fn load(&self, job: &PreviewJob, _cancelled: &(dyn Fn() -> bool + Sync)) -> Loaded {
         Loaded {
             facts: vec![["Lu".into(), "oui".into()]],
             text: Some(job.entry.name.clone()),

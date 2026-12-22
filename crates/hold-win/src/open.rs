@@ -12,8 +12,8 @@ use windows::Win32::System::Diagnostics::Debug::{
 };
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
-    ILFree, SEE_MASK_FLAG_NO_UI, SEE_MASK_IDLIST, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW,
-    SHParseDisplayName, ShellExecuteExW,
+    AssocIsDangerous, ILFree, SEE_MASK_FLAG_NO_UI, SEE_MASK_IDLIST, SEE_MASK_NOASYNC,
+    SHELLEXECUTEINFOW, SHParseDisplayName, ShellExecuteExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{PCWSTR, PWSTR};
@@ -93,6 +93,18 @@ pub fn open_with_default(path: &Path) -> Result<(), OpenError> {
             })),
         }
     })
+}
+
+/// Whether Windows holds a file of this name for one that can run something, by its extension: its
+/// own list, and what a policy adds to it.
+pub fn is_dangerous(name: &str) -> bool {
+    let Some((_, ext)) = name.rsplit_once('.') else {
+        return false;
+    };
+    let ext = wide(format!(".{ext}"));
+    // SAFETY: `ext` is NUL-terminated UTF-16 that outlives the call, which only reads it.
+    // https://learn.microsoft.com/windows/win32/api/shlwapi/nf-shlwapi-associsdangerous
+    unsafe { AssocIsDangerous(PCWSTR(ext.as_ptr())) }.as_bool()
 }
 
 /// Runs `f` with COM initialised on this thread for the shell's handlers, as ShellExecuteEx
@@ -231,6 +243,31 @@ mod tests {
     fn no_association_is_told_apart_from_other_failures() {
         assert_eq!(error_of(1155), OpenError::NoAssociation);
         assert!(matches!(error_of(5), OpenError::Os { code: 5, message } if !message.is_empty()));
+    }
+
+    /// Windows' word on a type, held against what people open every day.
+    #[test]
+    fn windows_knows_the_dangerous_types_and_leaves_documents_alone() {
+        for name in [
+            "a.exe",
+            "a.bat",
+            "a.vbs",
+            "a.LNK",
+            "a.hta",
+            "a.msi",
+            "a.pdf.scr",
+        ] {
+            assert!(is_dangerous(name), "{name}");
+        }
+        let documents = "pdf doc docx docm xls xlsx xlsm ppt pptx odt ods rtf txt md csv log json \
+            xml html htm svg jpg jpeg png gif webp bmp tif tiff heic psd ico mp3 wav flac m4a mp4 \
+            mkv avi mov webm zip 7z rar tar gz epub cbz eml msg ics vcf ttf css c rs ts yml toml ini";
+        let refused: Vec<&str> = documents
+            .split_whitespace()
+            .filter(|ext| is_dangerous(&format!("a.{ext}")))
+            .collect();
+        assert!(refused.is_empty(), "{refused:?}");
+        assert!(!is_dangerous("LICENSE"));
     }
 
     #[test]
