@@ -80,7 +80,7 @@ fn undo_redo_each_kind() {
     assert_eq!(
         u.work,
         Work::Steps(vec![
-            Step::Recycle(p(r"E:\S\c.txt")),
+            Step::Recycle(p(r"E:\S\c.txt"), None),
             Step::Restore {
                 bin: p(r"E:\$R1.txt"),
                 to: p(r"E:\S\c.txt")
@@ -148,7 +148,8 @@ fn undo_redo_each_kind() {
         u.work,
         Work::Steps(vec![Step::Rename {
             from: p(r"D:\x\z.txt"),
-            to: p(r"D:\x\c.txt")
+            to: p(r"D:\x\c.txt"),
+            seen: None
         }])
     );
     done(
@@ -171,7 +172,10 @@ fn undo_redo_each_kind() {
 
     // the bin: brought back
     act(&mut core, Action::Delete);
-    let job = core.dialog_submit("", OnConflict::Ask, false).ops.remove(0);
+    let job = core
+        .dialog_submit("", OnConflict::Ask, false, core.dialog_shown())
+        .ops
+        .remove(0);
     done(
         &mut core,
         job.id,
@@ -194,7 +198,10 @@ fn undo_never_permanent() {
     let mut core = sample();
     act(&mut core, Action::Last);
     act(&mut core, Action::DeletePermanent);
-    let job = core.dialog_submit("", OnConflict::Ask, false).ops.remove(0);
+    let job = core
+        .dialog_submit("", OnConflict::Ask, false, core.dialog_shown())
+        .ops
+        .remove(0);
     done(&mut core, job.id, vec![Done::Created { path: p("unused") }]);
     assert!(
         !ops(&core).can_undo,
@@ -202,8 +209,9 @@ fn undo_never_permanent() {
     );
     // a new folder's undo sends it to the bin, never deletes it
     act(&mut core, Action::NewFolder);
+    let shown = core.dialog_shown();
     let job = core
-        .dialog_submit("neuf", OnConflict::Ask, false)
+        .dialog_submit("neuf", OnConflict::Ask, false, shown)
         .ops
         .remove(0);
     done(
@@ -214,15 +222,19 @@ fn undo_never_permanent() {
         }],
     );
     let u = undo(&mut core);
-    assert_eq!(u.work, Work::Steps(vec![Step::Recycle(p(r"D:\x\neuf"))]));
+    assert_eq!(
+        u.work,
+        Work::Steps(vec![Step::Recycle(p(r"D:\x\neuf"), None)])
+    );
 }
 
 #[test]
 fn undo_skips_changed_items_and_says_so() {
     let mut core = sample();
     act(&mut core, Action::NewFolder);
+    let shown = core.dialog_shown();
     let job = core
-        .dialog_submit("neuf", OnConflict::Ask, false)
+        .dialog_submit("neuf", OnConflict::Ask, false, shown)
         .ops
         .remove(0);
     done(
@@ -251,8 +263,9 @@ fn undo_skips_changed_items_and_says_so() {
 fn new_op_clears_redo() {
     let mut core = sample();
     act(&mut core, Action::NewFolder);
+    let shown = core.dialog_shown();
     let job = core
-        .dialog_submit("neuf", OnConflict::Ask, false)
+        .dialog_submit("neuf", OnConflict::Ask, false, shown)
         .ops
         .remove(0);
     done(
@@ -273,7 +286,7 @@ fn new_op_clears_redo() {
     );
     assert!(ops(&core).can_redo);
     act(&mut core, Action::NewFolder);
-    core.dialog_submit("autre", OnConflict::Ask, false);
+    core.dialog_submit("autre", OnConflict::Ask, false, core.dialog_shown());
     assert!(
         !ops(&core).can_redo,
         "a new operation forgets what could be redone"
@@ -328,7 +341,7 @@ fn cancelled_copy_undoes_what_it_did() {
     );
     assert_eq!(
         undo(&mut core).work,
-        Work::Steps(vec![Step::Recycle(p(r"E:\S\c.txt"))])
+        Work::Steps(vec![Step::Recycle(p(r"E:\S\c.txt"), None)])
     );
 }
 
@@ -337,7 +350,10 @@ fn cursor_on_restored_item() {
     let mut core = sample();
     act(&mut core, Action::Last);
     act(&mut core, Action::Delete);
-    let job = core.dialog_submit("", OnConflict::Ask, false).ops.remove(0);
+    let job = core
+        .dialog_submit("", OnConflict::Ask, false, core.dialog_shown())
+        .ops
+        .remove(0);
     done(
         &mut core,
         job.id,

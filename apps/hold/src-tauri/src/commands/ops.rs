@@ -11,11 +11,19 @@ use tauri::{AppHandle, WebviewWindow};
 use super::hub;
 
 /// The main button of the operation window open (Enter): `text` is its field (`""` without
-/// one), `on_conflict` « Si un fichier existe », `queued` « File d'attente » (F2). A refusal
-/// keeps the window open with its sentence; otherwise the operation starts.
+/// one), `on_conflict` « Si un fichier existe », `queued` « File d'attente » (F2), `shown`
+/// the window's `shown` as the view drew it. A refusal keeps the window open with its
+/// sentence; a window that says something else since stays open; otherwise the operation
+/// starts.
 #[tauri::command]
-pub async fn dialog_submit(app: AppHandle, text: String, on_conflict: OnConflict, queued: bool) {
-    hub(&app).intent(move |core| core.dialog_submit(&text, on_conflict, queued));
+pub async fn dialog_submit(
+    app: AppHandle,
+    text: String,
+    on_conflict: OnConflict,
+    queued: bool,
+    shown: u64,
+) {
+    hub(&app).intent(move |core| core.dialog_submit(&text, on_conflict, queued, shown));
 }
 
 /// Escape, « Annuler », « Continuer les copies »: the window closes, nothing is done.
