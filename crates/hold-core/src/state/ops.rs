@@ -997,12 +997,16 @@ impl Core {
                 }
             }
             Origin::New => {}
+            // (refused before it did anything: it can be asked again)
+            Origin::Undo(asked) if outcome.fatal.is_some() && outcome.done.is_empty() => {
+                self.ops.history.push(*asked);
+            }
             Origin::Undo(undone) => {
                 if !outcome.done.is_empty() {
                     self.ops.history.push_redo(*undone);
                 }
             }
-            // (refused before it did anything: it can be asked again)
+            // (the same)
             Origin::Redo(asked) if outcome.fatal.is_some() && outcome.done.is_empty() => {
                 self.ops.history.push_redo(*asked);
             }

@@ -3,13 +3,14 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use super::archives::folder_on_disk;
 use super::tab::{Cursor, DirSize, Fallback, ListState, Listing, Missing, Target};
 use super::{Core, Effects, ListJob, OpenJob, Pane, ResortJob, SizeJob, SortJob, Tab, View};
 use crate::archive::{ArchivePlace, Place, opens_on_enter};
 use crate::entry::Entry;
 use crate::history::{History, came_from};
 use crate::keymap::Action;
-use crate::listing::{FolderSize, ListError, TabId};
+use crate::listing::{Changes, FolderSize, ListError, TabId};
 use crate::mask::Mask;
 use crate::messages::{self, OpenFailure};
 use crate::path;
@@ -649,10 +650,20 @@ impl Core {
         }
         let dir = self.tab(p, t).path().to_path_buf();
         let by_watch = std::mem::take(&mut self.tab_mut(p, t).by_watch);
-        // the disk still changes: nothing is said, it is read again
+        // the disk still changes: nothing is said, the folder the tab goes back to is read again
+        let tab = self.tab(p, t);
         let again = by_watch
-            && !self.tab(p, t).pending.is_empty()
-            && matches!(self.tab(p, t).fallback, Some(Fallback::Restore(_)));
+            && !tab.pending.is_empty()
+            && match (&tab.fallback, &tab.watch) {
+                (Some(Fallback::Restore(back)), Some((watched, _))) => path::same(
+                    watched,
+                    &folder_on_disk(&back.place, back.history.current()),
+                ),
+                _ => false,
+            };
+        if again {
+            self.tab_mut(p, t).pending.add(Changes::Rescan);
+        }
         if !again
             && error == ListError::NotADirectory
             && let (Some(up), Some(name)) = (path::parent(&dir), path::file_name(&dir))
@@ -711,7 +722,9 @@ impl Core {
                 tab.cursor = saved.cursor;
                 tab.missing = Missing::Alert;
                 if !again {
-                    tab.said = alert.clone().filter(|_| by_watch).map(|a| (dir, a));
+                    // (about the folder shown: a good listing of it takes it back)
+                    let here = path::same(&dir, tab.path());
+                    tab.said = alert.clone().filter(|_| here).map(|a| (dir, a));
                     tab.alert = alert;
                 }
                 tab.list = saved.list;

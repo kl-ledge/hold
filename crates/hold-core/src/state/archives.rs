@@ -8,7 +8,7 @@
 //! What the state cannot know (a destination typed, a hidden pane's folder), the operation's
 //! worker looks at on the disk before it starts (`hold-engine`).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::intents::Step;
 use super::tab::{ListState, Target};
@@ -36,7 +36,16 @@ impl Core {
         if tab.awaiting != generation {
             return false;
         }
-        tab.told = Some(tab.path().to_path_buf());
+        match &place {
+            Place::Disk => tab.on_disk = Some(tab.path().to_path_buf()),
+            // (what is told to be the archive, or in it, is no folder of the disk any more)
+            Place::Archive(a) => {
+                let within = |d: &PathBuf| path::below(&a.file, d).is_some();
+                if tab.on_disk.as_ref().is_some_and(within) {
+                    tab.on_disk = None;
+                }
+            }
+        }
         if tab.place == place {
             return false;
         }
@@ -121,9 +130,14 @@ impl Core {
     /// The folder of the disk tab `t` is in: inside an archive, the archive's.
     pub(super) fn disk_folder(&self, p: usize, t: usize) -> PathBuf {
         let tab = self.tab(p, t);
-        tab.place
-            .archive()
-            .and_then(|a| path::parent(&a.file))
-            .unwrap_or_else(|| tab.path().to_path_buf())
+        folder_on_disk(&tab.place, tab.path())
     }
+}
+
+/// The folder of the disk that shows `path`, which is at `place`: itself, or its archive's.
+pub(super) fn folder_on_disk(place: &Place, path: &Path) -> PathBuf {
+    place
+        .archive()
+        .and_then(|a| path::parent(&a.file))
+        .unwrap_or_else(|| path.to_path_buf())
 }

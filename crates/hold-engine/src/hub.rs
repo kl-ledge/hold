@@ -666,11 +666,15 @@ impl Inner {
         let _ = std::thread::Builder::new()
             .name("hold-command".into())
             .spawn(move || {
-                // what an archive has at a path, and whether the path is the archive's own
+                // what an archive has at a path; its table is not read for the archive itself
                 let inside = |path: &Path| {
                     let archives = archives.as_ref()?;
                     let place = archives.locate(path)?;
-                    Some((archives.entry(&place), place))
+                    let entry = match place.inner.as_str() {
+                        "" => InArchive::Folder,
+                        _ => archives.entry(&place),
+                    };
+                    Some((entry, place))
                 };
                 let CommandJob { tab, dir, kind } = job;
                 let back = |f: Box<dyn FnOnce(&mut Core) -> Effects + Send>| {

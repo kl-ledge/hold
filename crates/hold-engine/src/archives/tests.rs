@@ -557,6 +557,147 @@ fn an_archive_is_never_read_twice_at_once() {
     assert_eq!(most.load(Ordering::SeqCst), 1);
 }
 
+/// An archive that changes at every reading: the reader gives up on it after a few, and its table
+/// is of an older version than the file. One who waited looks, and has it read again.
+#[test]
+fn one_who_waited_never_gets_an_older_version() {
+    let dir = Arc::new(Dir::new("late"));
+    let zip = photos(&dir, "a.zip");
+    let (open, gate) = mpsc::channel::<()>();
+    let (gate, there) = (Mutex::new(gate), dir.clone());
+    let reads = AtomicUsize::new(0);
+    let tables = Tables::with(LONG, move |file, stop| {
+        let n = reads.fetch_add(1, Ordering::SeqCst);
+        if n == 0 {
+            let _ = gate.lock().unwrap().recv_timeout(Duration::from_secs(20));
+        }
+        let table = Table::read(file, None, stop);
+        if n <= READ_AGAIN {
+            there.zip("a.zip", &[(&format!("v{n}.txt"), &"x".repeat(n + 1))]);
+        }
+        table
+    });
+    let ask = || {
+        let (tables, zip) = (tables.clone(), zip.clone());
+        std::thread::spawn(move || tables.table(&zip, &|| false))
+    };
+    let first = ask();
+    until("it reads", || tables.waiting() == 1);
+    let late = ask();
+    until("both wait", || tables.waiting() == 2);
+    open.send(()).unwrap();
+    assert!(first.join().unwrap().is_ok());
+    let last = format!("v{READ_AGAIN}.txt");
+    assert!(late.join().unwrap().unwrap().is_file(&last));
+}
+
+/// An archive known by its content only, being written over: it is still the archive.
+#[test]
+fn an_archive_emptied_for_a_moment_stays_one() {
+    let dir = Dir::new("moment");
+    let docx = photos(&dir, "b.docx");
+    let dirs = dirs(&Tables::new());
+    std::fs::write(dir.0.join("c.docx"), "").unwrap();
+    assert_eq!(
+        list(&dirs, &dir.0.join("c.docx")),
+        Err(ListError::NotADirectory),
+        "never read"
+    );
+    list(&dirs, &docx).unwrap();
+    std::fs::write(&docx, "").unwrap();
+    for path in [docx.clone(), docx.join("photos")] {
+        assert!(matches!(list(&dirs, &path), Err(ListError::Archive(_))));
+    }
+    // another content is another file
+    std::fs::write(&docx, "du texte, désormais").unwrap();
+    assert_eq!(list(&dirs, &docx), Err(ListError::NotADirectory));
+}
+
+/// The same, held by the program that writes it.
+#[cfg(windows)]
+#[test]
+fn an_archive_held_for_a_moment_stays_one() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = Dir::new("held");
+    let docx = photos(&dir, "b.docx");
+    let dirs = ArchiveDirs::new(Arc::new(crate::windows::WinDirs), Tables::new());
+    list(&dirs, &docx).unwrap();
+    let mut alone = std::fs::OpenOptions::new();
+    let held = alone.write(true).share_mode(0).open(&docx).unwrap();
+    let read = list(&dirs, &docx);
+    assert!(!matches!(read, Err(ListError::NotADirectory)), "{read:?}");
+    drop(held);
+    assert!(list(&dirs, &docx).is_ok());
+}
+
+/// Windows' folders say where they are once opened, before their entries.
+#[cfg(windows)]
+#[test]
+fn a_folder_of_windows_is_told_as_it_opens() {
+    let dir = Dir::new("opens");
+    std::fs::write(dir.0.join("a.txt"), "1").unwrap();
+    let dirs = ArchiveDirs::new(Arc::new(crate::windows::WinDirs), Tables::new());
+    let told = Cell::new(0);
+    dirs.list_placed(
+        &dir.0,
+        1,
+        &|| false,
+        &mut |p| {
+            assert_eq!(p, Place::Disk);
+            told.set(told.get() + 1);
+        },
+        &mut |_| assert_eq!(told.get(), 1),
+    )
+    .unwrap();
+    let missing = dirs.list_placed(
+        &dir.0.join("rien"),
+        1,
+        &|| false,
+        &mut |_| panic!("not there"),
+        &mut |_| {},
+    );
+    assert!(missing.is_err());
+}
+
+/// What the disk's source says of a folder it has opened reaches the listing at once.
+#[test]
+fn the_disk_s_own_place_passes_through() {
+    struct Slow;
+    impl DirSource for Slow {
+        fn list(
+            &self,
+            _: &Path,
+            _: usize,
+            _: &dyn Fn() -> bool,
+            _: &mut dyn FnMut(Vec<Entry>),
+        ) -> Result<usize, ListError> {
+            Ok(0)
+        }
+        fn list_placed(
+            &self,
+            _: &Path,
+            _: usize,
+            _: &dyn Fn() -> bool,
+            on_place: &mut dyn FnMut(Place),
+            _: &mut dyn FnMut(Vec<Entry>),
+        ) -> Result<usize, ListError> {
+            on_place(Place::Disk);
+            Ok(0)
+        }
+    }
+    let dirs = ArchiveDirs::new(Arc::new(Slow), Tables::new());
+    let mut told = Vec::new();
+    dirs.list_placed(
+        Path::new("x.zip"),
+        1,
+        &|| false,
+        &mut |p| told.push(p),
+        &mut |_| {},
+    )
+    .unwrap();
+    assert_eq!(told, [Place::Disk]);
+}
+
 mod refusals {
     use hold_core::messages;
     use hold_core::ops::{Mode, OnConflict, Source, Step, Work};

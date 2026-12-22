@@ -17,6 +17,8 @@ pub(super) struct FakeArchives {
     pub threads: Mutex<Vec<Option<String>>>,
     /// While set, looking at a path waits.
     pub held: (Mutex<bool>, Condvar),
+    /// The paths in archives asked for, which reads their tables.
+    pub read: Mutex<Vec<String>>,
 }
 
 pub(super) fn place(path: &Path) -> Option<ArchivePlace> {
@@ -48,6 +50,7 @@ impl ArchiveFinder for FakeArchives {
 
     /// `photos` and `lisez.txt`.
     fn entry(&self, place: &ArchivePlace) -> InArchive {
+        self.read.lock().unwrap().push(place.inner.clone());
         match place.inner.as_str() {
             "" | "photos" => InArchive::Folder,
             "lisez.txt" => InArchive::File,
@@ -159,6 +162,8 @@ fn the_command_line_goes_into_archives() {
         r.app.launched.lock().unwrap()[0].0,
         r"D:\programmes\setup.exe"
     );
+    // its table was not read for that, nor any archive's typed by its own path
+    assert_eq!(*r.archives.read.lock().unwrap(), ["photos"]);
 }
 
 #[test]

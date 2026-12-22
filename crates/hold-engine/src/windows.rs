@@ -12,6 +12,7 @@ pub use shell::{WinClip, WinMenu};
 
 use std::path::Path;
 
+use hold_core::archive::Place;
 use hold_core::drive::Drive;
 use hold_core::entry::Entry;
 use hold_core::listing::{Changed, FolderSize, ListError};
@@ -37,10 +38,23 @@ impl DirSource for WinDirs {
         cancelled: &dyn Fn() -> bool,
         on_batch: &mut dyn FnMut(Vec<Entry>),
     ) -> Result<usize, ListError> {
+        self.list_placed(dir, batch, cancelled, &mut |_| {}, on_batch)
+    }
+
+    /// On the disk, told as soon as Windows opens the folder: its entries may be slow to come.
+    fn list_placed(
+        &self,
+        dir: &Path,
+        batch: usize,
+        cancelled: &dyn Fn() -> bool,
+        on_place: &mut dyn FnMut(Place),
+        on_batch: &mut dyn FnMut(Vec<Entry>),
+    ) -> Result<usize, ListError> {
         // each new type's registry entries are read here, on the listing's worker, so that
         // the rows' icon keys never read the registry under the state's lock
         let mut types = HashSet::new();
-        hold_win::listing::list_dir(dir, batch, cancelled, &mut |entries| {
+        let mut opened = || on_place(Place::Disk);
+        hold_win::listing::list_dir_opened(dir, batch, cancelled, &mut opened, &mut |entries| {
             learn_types(&entries, &mut types);
             on_batch(entries);
         })
