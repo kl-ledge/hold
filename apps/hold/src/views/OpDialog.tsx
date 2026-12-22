@@ -27,7 +27,8 @@ export const LOOKING_DELAY = 300;
  * cours » gives it to « Continuer les copies », the default there. « Mot de passe » is the same
  * window with its field masked: what is typed there goes with its own command and is forgotten
  * here at once; while it is tried the window says « Vérification… » and only gives up. Another
- * destination proposed by the snapshot takes the place of the text, all selected.
+ * destination proposed by the snapshot takes the place of the one before, all selected, but never
+ * of what was typed since.
  * @param props - `dialog`, the snapshot's; `keymap`, for F2 (« File d'attente », context
  * `copyDialog`); `behind`, a question is drawn over it: the keyboard is the question's, and comes
  * back after.
@@ -46,14 +47,14 @@ export function OpDialog({ dialog, keymap, behind = false }: { dialog: DialogVie
   const [shownValue, setShownValue] = useState(proposed);
   if (shownValue !== proposed) {
     setShownValue(proposed);
-    setText(proposed);
+    if (text === shownValue) setText(proposed);
   }
   // the text the field was last selected for
   const selected = useRef<string | null>(null);
   useEffect(() => {
     if (behind) return;
     if (!select) (quit ? stay : main).current?.focus();
-    else if (selected.current === proposed) field.current?.focus();
+    else if (selected.current === proposed || text !== proposed) field.current?.focus();
     else focusField(field.current, select);
     selected.current = proposed;
     // (as the window opens, or proposes something else: a refusal leaves the caret where it is)

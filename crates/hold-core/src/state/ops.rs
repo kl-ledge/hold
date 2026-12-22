@@ -533,8 +533,8 @@ impl Core {
 
     /// Whether the destination of the operation asked with `check` will do: the operation starts,
     /// or the window stays open with `refused` under its field, the marks kept. Proposed by the
-    /// window itself and in an archive, the archive's folder takes its place in the field, to be
-    /// confirmed. Late (another press, the window closed): nothing.
+    /// window itself and in an archive, the archive's folder takes its place as what the window
+    /// proposes, to be confirmed. Late (another press, the window closed): nothing.
     pub fn on_dest_check(&mut self, check: u64, refused: Option<DestRefused>) -> Effects {
         let mut fx = Effects::default();
         let Some(d) = &mut self.ops.dialog else {
@@ -551,14 +551,12 @@ impl Core {
                         && refused.archive.as_ref().is_some_and(|a| path::below(a, dest).is_some()))
             });
             let folder = refused.archive.as_deref().and_then(path::parent);
-            match (field, folder) {
-                (Some(field), Some(folder)) => {
-                    *field = destination(&folder);
-                    self.ops.next_check += 1;
-                    d.shown = self.ops.next_check;
-                }
-                _ => d.refusal = Some(refused.text),
+            if let (Some(field), Some(folder)) = (field, folder) {
+                *field = destination(&folder);
+                self.ops.next_check += 1;
+                d.shown = self.ops.next_check;
             }
+            d.refusal = Some(refused.text);
             return fx;
         }
         self.start_asked(vec![asked.work], asked.queued, &mut fx);

@@ -764,6 +764,38 @@ fn names_in_clear_prove_nothing() {
     assert!(tables.passwords().get(&file).is_some());
 }
 
+/// Names that asked for a password, then an archive in clear under the same name: that it opens
+/// proves nothing.
+#[test]
+fn an_archive_replaced_meanwhile_proves_nothing() {
+    let dir = Dir::new("replaced");
+    let source = dir.0.join("a.txt");
+    std::fs::write(&source, "un").unwrap();
+    let clear = dir.0.join("clear.zip");
+    let options = hold_archive::CompressOptions {
+        password: Some(SECRET.into()),
+        ..Default::default()
+    };
+    let (sources, zip) = ([source], Format::Zip);
+    hold_archive::compress_with(&sources, &clear, zip, 1, &options, &mut |_| {}, &|| false)
+        .unwrap();
+    let file = dir.0.join("a.zip");
+    std::fs::write(&file, "0").unwrap();
+    let reads = AtomicUsize::new(0);
+    let tables = Tables::with(LONG, move |file, secret, stop| {
+        // (it changes under each reading of the first look, and is in clear after the last)
+        match reads.fetch_add(1, Ordering::SeqCst) {
+            n if n < READ_AGAIN => std::fs::write(file, "0".repeat(n + 2)).unwrap(),
+            READ_AGAIN => std::fs::rename(&clear, file).unwrap(),
+            _ => return Table::read(file, secret, stop),
+        }
+        Err(ArchiveError::PasswordNeeded)
+    });
+    assert_eq!(unlock(&tables, &file, "faux"), Err(WRONG));
+    assert_eq!(tables.passwords().get(&file), None);
+    assert_eq!(unlock(&tables, &file, SECRET), Ok(()));
+}
+
 /// The right one, but no longer wanted.
 #[test]
 fn a_password_given_up_is_not_kept() {

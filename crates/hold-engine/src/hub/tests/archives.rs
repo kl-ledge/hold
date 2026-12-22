@@ -24,6 +24,8 @@ pub(super) struct FakeArchives {
     pub tries: (AtomicUsize, AtomicUsize),
     /// A try does not hear that it is given up.
     pub deaf: AtomicBool,
+    /// A try panics.
+    pub panics: AtomicBool,
     /// The paths in archives asked for, which reads their tables.
     pub read: Mutex<Vec<String>>,
 }
@@ -74,6 +76,7 @@ impl ArchiveFinder for FakeArchives {
     ) -> Result<(), ListError> {
         let thread = std::thread::current().name().map(String::from);
         self.threads.lock().unwrap().push(thread);
+        assert!(!self.panics.load(Ordering::SeqCst), "on purpose");
         let now = self.tries.0.fetch_add(1, Ordering::SeqCst) + 1;
         self.tries.1.fetch_max(now, Ordering::SeqCst);
         let end = Instant::now() + Duration::from_secs(20);
@@ -322,6 +325,13 @@ fn a_program_of_an_archive_is_not_launched() {
         // (quotes a variable had)
         r#""D:\x\a.zip\prog.exe""#,
         r#""a.zip"\prog.exe"#,
+        // (the shell opens such an address as the path it is)
+        "file:///D:/x/a.zip/prog.exe",
+        "FILE:///d:/x/a.zip/photos/prog.exe",
+        "file://localhost/D:/x/a%2Ezip/prog%2eexe",
+        r"file:\\\D:\x\a.zip\prog.exe",
+        "file:a.zip/prog.exe",
+        "file:///D|/x/a.zip/prog.exe?a#b",
     ] {
         r.hub.intent(move |core| {
             // (the alert before it goes)
@@ -366,6 +376,7 @@ fn a_program_of_an_archive_is_not_launched() {
         r"..\programmes\setup.exe",
         r"a.zip\..\sous\x.exe",
         "https://exemple.fr/a.zip/x",
+        "file:///D:/x/notes.txt",
         "notepad",
     ];
     for (i, program) in others.into_iter().enumerate() {
@@ -432,6 +443,51 @@ fn an_archive_is_tried_by_one_thread_at_a_time() {
     assert_eq!(r.archives.tries.1.load(Ordering::SeqCst), 1);
     // those given up were never tried: the first, then the last
     assert_eq!(r.archives.threads.lock().unwrap().len(), 2);
+}
+
+/// A try that ends without an answer still gives one, and leaves the next password its turn.
+#[test]
+fn a_try_that_panics_answers_and_blocks_nothing() {
+    let r = rig(None);
+    r.ready();
+    r.archives.locked.store(true, Ordering::SeqCst);
+    r.archives.panics.store(true, Ordering::SeqCst);
+    asked(&r);
+    typed(&r, SECRET);
+    let s = r.until(|s| s.dialog.is_none());
+    assert!(s.panes[0].tab.alert.is_some(), "it says why");
+    wait("its try is over", || {
+        r.hub.inner.tries.lock().unwrap().is_empty()
+    });
+    r.archives.panics.store(false, Ordering::SeqCst);
+    asked(&r);
+    typed(&r, SECRET);
+    r.until(|s| s.dialog.is_none() && s.panes[0].tab.archive.is_some());
+}
+
+/// The thread never started: the window is ready for another password, those that waited for
+/// that thread too.
+#[test]
+fn a_try_that_never_starts_leaves_the_window_ready() {
+    let r = rig(None);
+    r.ready();
+    r.archives.locked.store(true, Ordering::SeqCst);
+    *r.archives.held.0.lock().unwrap() = true;
+    let shown = asked(&r);
+    // (its job is taken here, so that no thread has it)
+    r.hub.intent(move |core| {
+        core.password_submit(shown, Password::new(SECRET));
+        Effects::default()
+    });
+    r.until(|s| s.dialog.as_ref().is_some_and(|d| d.busy.is_some()));
+    let trying = r.hub.inner.begin_try(&hold_core::state::PasswordJob {
+        ask: shown,
+        archive: r"D:\x\a.zip".into(),
+        password: Password::new(SECRET),
+    });
+    drop(trying.expect("no other try"));
+    r.until(|s| s.dialog.as_ref().is_some_and(|d| d.busy.is_none()));
+    assert!(r.hub.inner.tries.lock().unwrap().is_empty());
 }
 
 /// The Copy window's answer comes under its field.
