@@ -34,6 +34,8 @@ oem_cp.workspace = true
 hadris-iso = { workspace = true, features = ["write"] }
 hadris-fs = { workspace = true, features = ["std"] }
 hadris-udf = { workspace = true, features = ["write"] }
+# (so does the xz writer: Hold only reads that format)
+lzma-rust2 = { workspace = true, features = ["encoder"] }
 
 [lints]
 workspace = true

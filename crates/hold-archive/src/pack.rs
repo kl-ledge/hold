@@ -290,13 +290,8 @@ pub fn compress_with(
         Some(v) => Part::Split(volume::VolumeWriter::new(&final_path, v)?),
         None => Part::One(create_part(&part_path).at(&part_path)?, part_path.clone()),
     };
-    let res = match format {
-        Format::Zip => write_zip(&items, &mut part, level, password, &mut ctx),
-        Format::SevenZ => write_7z(&items, &mut part, level, password, opts.dict_size, &mut ctx),
-        Format::TarZst => write_tar_zst(&items, &mut part, level, &mut ctx),
-        Format::Tar => write_tar(&items, &mut part, &mut ctx),
-        Format::TarGz => write_tar_gz(&items, &mut part, level, &mut ctx),
-    };
+    let dict = opts.dict_size;
+    let res = write_items(&items, &mut part, format, level, password, dict, &mut ctx);
     match res {
         Ok(()) => {
             let (path, archive_bytes) = match part {
@@ -361,6 +356,25 @@ fn unique_split_path(p: &Path) -> PathBuf {
         .map(|n| dir.join(format!("{stem} ({n}){ext}")))
         .find(|c| free(c))
         .unwrap_or_else(|| p.to_path_buf())
+}
+
+/// Writes `items` as an archive of `format` into `part`. A file's size may have changed since it was collected.
+pub(crate) fn write_items(
+    items: &[Item],
+    part: &mut Part,
+    format: Format,
+    level: u32,
+    password: Option<&str>,
+    dict: Option<u64>,
+    ctx: &mut CompressCtx,
+) -> Result<()> {
+    match format {
+        Format::Zip => write_zip(items, part, level, password, ctx),
+        Format::SevenZ => write_7z(items, part, level, password, dict, ctx),
+        Format::TarZst => write_tar_zst(items, part, level, ctx),
+        Format::Tar => write_tar(items, part, ctx),
+        Format::TarGz => write_tar_gz(items, part, level, ctx),
+    }
 }
 
 fn feed<'a, 'b>(item: &Item, ctx: &'a mut CompressCtx<'b>) -> Result<Feed<'a, 'b>> {
@@ -639,7 +653,11 @@ fn write_7z(
     let mut sw = sevenz_rust2::ArchiveWriter::new(out)?;
     sw.set_content_methods(sz_content_methods(level, password, true, dict));
     // folders and empty files carry no data
-    for item in items.iter().filter(|i| i.is_dir || i.size == 0) {
+    // (asked again: an empty log may have been written to since it was collected)
+    let holds_data =
+        |i: &&Item| !i.is_dir && (i.size > 0 || fs::metadata(&i.path).is_ok_and(|m| m.len() > 0));
+    let (files, empty): (Vec<&Item>, Vec<&Item>) = items.iter().partition(holds_data);
+    for item in empty {
         if (ctx.cancelled)() {
             ctx.was_cancelled = true;
             return Err(ArchiveError::Cancelled);
@@ -648,7 +666,6 @@ fn write_7z(
         sw.push_archive_entry::<&[u8]>(entry, None)?;
     }
     // the rest solid (like 7-Zip), in blocks; LZMA2 compresses each block on several threads
-    let files: Vec<&Item> = items.iter().filter(|i| !i.is_dir && i.size > 0).collect();
     let cell = RefCell::new(ctx);
     let mut start = 0;
     while start < files.len() {
@@ -699,20 +716,53 @@ pub(crate) fn tar_put<W: Write>(
         ctx.was_cancelled = true;
         return Err(ArchiveError::Cancelled);
     }
-    let meta = fs::metadata(&item.path).at(&item.path)?;
     let mut h = tar::Header::new_gnu();
-    h.set_metadata(&meta);
     if item.is_dir {
+        h.set_metadata(&fs::metadata(&item.path).at(&item.path)?);
         h.set_entry_type(tar::EntryType::Directory);
         h.set_size(0);
         tb.append_data(&mut h, format!("{}/", item.name), io::empty())?;
     } else {
-        h.set_entry_type(tar::EntryType::Regular);
-        h.set_size(item.size);
+        // the size of the file as it is open: a log may have grown since it was collected
         let src = feed(item, ctx)?;
+        let meta = src.file.metadata().at(&item.path)?;
+        let size = meta.len();
+        h.set_metadata(&meta);
+        h.set_entry_type(tar::EntryType::Regular);
+        h.set_size(size);
+        let src = Exactly {
+            inner: src,
+            left: size,
+            path: &item.path,
+        };
         tb.append_data(&mut h, &item.name, BufReader::with_capacity(CHUNK, src))?;
     }
     Ok(())
+}
+
+/// The bytes a tar header announced, no more and no less: the tar crate copies what it is given without comparing, and every
+/// entry after a file that grew or shrank meanwhile would be out of its place. What was added since is left out; a file that
+/// ends early is an error.
+struct Exactly<'a, R> {
+    inner: R,
+    left: u64,
+    path: &'a Path,
+}
+
+impl<R: Read> Read for Exactly<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let want = usize::try_from(self.left).map_or(buf.len(), |left| buf.len().min(left));
+        if want == 0 {
+            return Ok(0);
+        }
+        let n = self.inner.read(&mut buf[..want])?;
+        if n == 0 {
+            let text = messages::at_path(self.path, messages::FILE_SHRANK);
+            return Err(io::Error::other(ArchiveError::Io(text)));
+        }
+        self.left -= n as u64;
+        Ok(n)
+    }
 }
 
 fn write_tar_zst(items: &[Item], part: &mut Part, level: u32, ctx: &mut CompressCtx) -> Result<()> {

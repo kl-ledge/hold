@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Özer Güzel (gelenmedya). MIT License: see vendor/rustyfiles/LICENSE.
+// From rustyfiles crates/rf-archive/src/own.rs at 00303a5, adapted for Hold.
+
 //! The French texts of this crate: what a person reads when an archive cannot be read or
 //! written, and the names given to what has none. Windows' own messages pass as they are.
 
@@ -17,6 +20,9 @@ pub(crate) const NOTHING_TO_PACK: &str = "Rien à compresser.";
 
 /// The threads that write the files are gone, with no error of their own.
 pub(crate) const WRITING_STOPPED: &str = "L'écriture s'est arrêtée.";
+
+/// A file being packed that became shorter than the archive already says.
+pub(crate) const FILE_SHRANK: &str = "le fichier a raccourci pendant la compression.";
 
 /// What a person reads for `e`.
 pub fn text(e: &ArchiveError) -> String {
@@ -69,6 +75,9 @@ pub(crate) fn feature(what: &str) -> Option<&'static str> {
         "RAR compression method" | "unknown RAR 5 compression version" => {
             "méthode de compression RAR inconnue"
         }
+        "RAR unpack version" => "version de compression RAR inconnue",
+        "custom RAR filter program" => "filtre RAR particulier",
+        "distance beyond 32 GB" => "dictionnaire RAR de plus de 32 Go",
         "ZIP volume set" => "zip en plusieurs morceaux",
         "ZIP compression or encryption method" | "ZIP compression method" => {
             "méthode de compression ou de chiffrement zip"
@@ -119,6 +128,26 @@ mod tests {
     fn a_feature_without_a_french_name_is_not_shown_in_english() {
         assert_eq!(feature("7z filter"), feature("7z header"));
         assert!(feature("7z filter").is_some());
+        // every feature rarchive 0.1.2 names outside 7z ("missing volume" is a damaged archive)
+        for known in [
+            "RAR compression method",
+            "RAR unpack version",
+            "ZIP AES strength",
+            "ZIP compression method",
+            "ZIP compression or encryption method",
+            "ZIP volume set",
+            "custom RAR filter program",
+            "dictionary larger than 4 GB",
+            "distance beyond 32 GB",
+            "encryption method",
+            "encryption version",
+            "members of unknown size",
+            "old RAR encryption",
+            "unknown RAR 5 compression version",
+            "unknown header type",
+        ] {
+            assert!(feature(known).is_some(), "{known}");
+        }
         assert_eq!(feature("something new"), None);
     }
 }

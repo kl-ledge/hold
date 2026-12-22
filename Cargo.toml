@@ -39,7 +39,7 @@ hadris-io = "3.0.0-rc.3"
 hadris-iso = { version = "3.0.0-rc.3", default-features = false, features = ["std", "sync"] }
 hadris-storage = "3.0.0-rc.3"
 hadris-udf = { version = "3.0.0-rc.3", default-features = false, features = ["std", "sync"] }
-lzma-rust2 = { version = "0.25", default-features = false, features = ["std", "xz", "encoder"] }
+lzma-rust2 = { version = "0.25", default-features = false, features = ["std", "xz"] }
 oem_cp = "2"
 rarchive = "0.1"
 sevenz-rust2 = { version = "0.24", default-features = false, features = ["compress", "aes256"] }
