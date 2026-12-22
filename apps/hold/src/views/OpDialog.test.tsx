@@ -31,6 +31,7 @@ function copy(more: Partial<DialogView> = {}): DialogView {
     danger: false,
     note: null,
     names: [],
+    shown: 7,
     ...more,
   };
 }
@@ -62,16 +63,16 @@ test("Entrée copies with the folder typed and the choice made", () => {
   fireEvent.change(field, { target: { value: "D:\\x\\" } });
   fireEvent.change(screen.getByRole("combobox"), { target: { value: "keepBoth" } });
   fireEvent.keyDown(field, { key: "Enter", code: "Enter" });
-  expect(invoke).toHaveBeenCalledWith("dialog_submit", { text: "D:\\x\\", onConflict: "keepBoth", queued: false });
+  expect(invoke).toHaveBeenCalledWith("dialog_submit", { text: "D:\\x\\", onConflict: "keepBoth", queued: false, shown: 7 });
 });
 
 test("F2 and « File d'attente » put it behind the queue", () => {
   render(<OpDialog dialog={copy()} keymap={keymap} />);
   fireEvent.keyDown(screen.getByRole("textbox"), { key: "F2", code: "F2" });
-  expect(invoke).toHaveBeenLastCalledWith("dialog_submit", { text: "E:\\Sauvegarde\\", onConflict: "ask", queued: true });
+  expect(invoke).toHaveBeenLastCalledWith("dialog_submit", { text: "E:\\Sauvegarde\\", onConflict: "ask", queued: true, shown: 7 });
   fireEvent.click(screen.getByRole("button", { name: "File d'attente" }));
   expect(invoke).toHaveBeenCalledTimes(2);
-  expect(invoke).toHaveBeenLastCalledWith("dialog_submit", { text: "E:\\Sauvegarde\\", onConflict: "ask", queued: true });
+  expect(invoke).toHaveBeenLastCalledWith("dialog_submit", { text: "E:\\Sauvegarde\\", onConflict: "ask", queued: true, shown: 7 });
 });
 
 test("Échap and « Annuler » close it", () => {
@@ -122,7 +123,7 @@ test("Supprimer: no field, « Corbeille » in coral, Entrée sends it to the bin
   expect(bin.className).toContain("is-primary");
   expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Annuler", "Corbeille"]);
   fireEvent.keyDown(bin, { key: "Enter", code: "Enter" });
-  expect(invoke).toHaveBeenCalledWith("dialog_submit", { text: "", onConflict: "ask", queued: false });
+  expect(invoke).toHaveBeenCalledWith("dialog_submit", { text: "", onConflict: "ask", queued: false, shown: 7 });
 });
 
 test("Supprimer définitivement: « ne s'annule pas », the red button", () => {
@@ -203,7 +204,7 @@ test("Nouveau dossier and Nouveau fichier texte: the name, the selection the sna
   expect(field.value).toBe("nouveau.txt");
   expect([field.selectionStart, field.selectionEnd]).toEqual([0, 7]);
   fireEvent.keyDown(field, { key: "Enter", code: "Enter" });
-  expect(invoke).toHaveBeenCalledWith("dialog_submit", { text: "nouveau.txt", onConflict: "ask", queued: false });
+  expect(invoke).toHaveBeenCalledWith("dialog_submit", { text: "nouveau.txt", onConflict: "ask", queued: false, shown: 7 });
 });
 
 test("Des copies sont en cours: « Continuer les copies » has the focus", () => {

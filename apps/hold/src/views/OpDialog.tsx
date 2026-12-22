@@ -40,7 +40,7 @@ export function OpDialog({ dialog, keymap }: { dialog: DialogView; keymap: reado
     // (once, as the window opens: a refusal later leaves the caret where it is)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const submit = (queued: boolean) => send("dialog_submit", dialogSubmit(text, onConflict, queued));
+  const submit = (queued: boolean) => send("dialog_submit", dialogSubmit(text, onConflict, queued, dialog.shown));
   const cancel = () => send("dialog_cancel", dialogCancel());
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (modalKey(event, cancel, () => submit(false))) return;

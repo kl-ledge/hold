@@ -13,13 +13,13 @@ use hold_core::ops::dest::{self, Found};
 use hold_core::ops::queue::Lanes;
 use hold_core::ops::request::same_volume;
 use hold_core::ops::{
-    Done, Failure, Mode, OnConflict, Outcome, Progress, Resolve, Source, Step, Work,
+    Done, Failure, Mode, OnConflict, Outcome, Progress, Resolve, Source, Stamp, Step, Work,
 };
 use hold_core::path;
 use hold_core::state::{Conflict, Facts, RoomChoice};
 use hold_win::ops::engine_guard::{EngineStalled, NoShellEngine, PartlyDone};
 use hold_win::ops::fastcopy::{self, NotVerified};
-use hold_win::ops::fileops::{self, IntoOwnFolder, Kept, NoRoom, Tracker, Transfer};
+use hold_win::ops::fileops::{self, IntoOwnFolder, NoRoom, Tracker, Transfer};
 use hold_win::ops::{fastrecycle, recycle};
 
 use crate::ops::{OpCtl, OpSource, words};
@@ -69,6 +69,7 @@ impl OpSource for WinOps {
             Work::NewFile { path } => run.new_file(path),
             Work::Steps(steps) => run.steps(steps),
         }
+        run.stamp();
         run.out.cancelled |= ctl.cancelled();
         run.out
     }
@@ -116,6 +117,22 @@ fn exists(p: &Path) -> bool {
 
 fn name_of(p: &Path) -> String {
     path::file_name(p).unwrap_or_default().to_string()
+}
+
+/// What is at `p` now, for an undo to know it later ([`Stamp`]).
+fn stamp_of(p: &Path) -> Option<Stamp> {
+    let m = std::fs::symlink_metadata(p).ok()?;
+    Some(Stamp {
+        dir: m.is_dir(),
+        size: if m.is_dir() { 0 } else { m.len() },
+        modified_ms: ms(m.modified().ok()),
+        id: fastcopy::file_number(p),
+    })
+}
+
+/// Whether `p` is still the item an operation left there (no stamp: nothing to compare).
+fn unchanged(p: &Path, seen: Option<&Stamp>) -> bool {
+    seen.is_none_or(|s| stamp_of(p).is_some_and(|now| s.same_item(&now)))
 }
 
 /// Milliseconds since 1970, for a conflict's dates.
@@ -215,6 +232,28 @@ struct Run<'a> {
 }
 
 impl Run<'_> {
+    /// What the operation left at each of its results, for its undo.
+    fn stamp(&mut self) {
+        let left: Vec<PathBuf> = self
+            .out
+            .done
+            .iter()
+            .filter_map(|d| match d {
+                Done::Copied { to, .. }
+                | Done::Moved { to, .. }
+                | Done::Renamed { to, .. }
+                | Done::Restored { to, .. } => Some(to.clone()),
+                Done::Created { path } => Some(path.clone()),
+                Done::Binned { .. } => None,
+            })
+            .collect();
+        for p in left {
+            if let Some(s) = stamp_of(&p) {
+                self.out.seen.push((p, s));
+            }
+        }
+    }
+
     fn fail(&mut self, name: impl Into<String>, message: impl Into<String>) {
         self.out.failed.push(Failure {
             name: name.into(),
@@ -356,7 +395,8 @@ impl Run<'_> {
             Mode::Move => Transfer::Move,
         };
         match (&target.name, sources) {
-            (Some(name), [one]) if !name.eq_ignore_ascii_case(&one.name) => {
+            // (another name, or the same in another case: `rapport.pdf` → `Rapport.pdf`)
+            (Some(name), [one]) if *name != one.name => {
                 self.transfer_as(mode, one, &target.folder, name, &t);
             }
             _ => {
@@ -369,7 +409,9 @@ impl Run<'_> {
 
     /// One entry copied or moved into `folder` under another name: through a staging
     /// folder there (the engine keeps names), then renamed into place. A name taken asks
-    /// first, as the engine asks its own conflicts.
+    /// first, as the engine asks its own conflicts. A name that is the entry itself (another
+    /// case, a short name, another hard link) is no conflict: a move renames it, a copy goes
+    /// beside it. Nothing that was there goes before the new item is in its place.
     fn transfer_as(
         &mut self,
         mode: Mode,
@@ -380,7 +422,20 @@ impl Run<'_> {
     ) {
         let mut to = path::join(folder, name);
         let mut replace = false;
-        if exists(&to) {
+        if exists(&to) && fastcopy::same_file(&src.path, &to) {
+            if mode == Mode::Move {
+                // (a change of case: Windows renames a file onto its own name)
+                match fileops::rename_no_replace(&src.path, &to) {
+                    Ok(()) => self.out.done.push(Done::Renamed {
+                        from: src.path.clone(),
+                        to,
+                    }),
+                    Err(e) => self.fail(&src.name, code_text(e.raw_os_error().unwrap_or(0))),
+                }
+                return;
+            }
+            to = free_path(folder, name, src.is_dir);
+        } else if exists(&to) {
             let there = std::fs::symlink_metadata(&to).ok();
             let here = std::fs::symlink_metadata(&src.path).ok();
             let conflict = fastcopy::Conflict {
@@ -411,31 +466,29 @@ impl Run<'_> {
                 _ => to = free_path(folder, name, src.is_dir),
             }
         }
-        let keep_old = |run: &mut Self, t: &Tracker| -> bool {
-            if !replace {
-                return true;
-            }
-            let kept = t.on_replaced.as_ref().map_or(Kept::No, |f| f(&to));
+        // `from` into the place `to`: what was there goes only once the new item is in it
+        // (put back from the bin, or replaced in one step, when the move fails)
+        let place = |run: &mut Self, from: &Path, to: &Path| -> bool {
+            let r = if replace {
+                fastcopy::replace_with(from, to, t)
+            } else {
+                fileops::rename_no_replace(from, to)
+            };
             run.take_binned(t);
-            if kept == Kept::No
-                && exists(&to)
-                && let Err(e) = std::fs::remove_file(&to)
-            {
-                run.fail(&src.name, code_text(e.raw_os_error().unwrap_or(0)));
-                return false;
+            match r {
+                Ok(()) => true,
+                Err(e) => {
+                    run.fail(&src.name, code_text(e.raw_os_error().unwrap_or(0)));
+                    false
+                }
             }
-            true
         };
         if mode == Mode::Move && same_volume(&src.path, folder) {
-            if !keep_old(self, t) {
-                return;
-            }
-            match fileops::rename_no_replace(&src.path, &to) {
-                Ok(()) => self.out.done.push(Done::Moved {
+            if place(self, &src.path, &to) {
+                self.out.done.push(Done::Moved {
                     from: src.path.clone(),
                     to,
-                }),
-                Err(e) => self.fail(&src.name, code_text(e.raw_os_error().unwrap_or(0))),
+                });
             }
             return;
         }
@@ -454,27 +507,50 @@ impl Run<'_> {
         };
         let result = fastcopy::transfer(kind, std::slice::from_ref(&src.path), &stage, t.clone());
         let staged = path::join(&stage, &src.name);
-        if exists(&staged) && !self.ctl.cancelled() && keep_old(self, t) {
-            match fileops::rename_no_replace(&staged, &to) {
-                Ok(()) => self.out.done.push(match mode {
-                    Mode::Copy => Done::Copied {
-                        from: src.path.clone(),
-                        to,
-                    },
-                    Mode::Move => Done::Moved {
-                        from: src.path.clone(),
-                        to,
-                    },
-                }),
-                Err(e) => self.fail(&src.name, code_text(e.raw_os_error().unwrap_or(0))),
-            }
+        let placed = exists(&staged) && !self.ctl.cancelled() && place(self, &staged, &to);
+        if placed {
+            self.out.done.push(match mode {
+                Mode::Copy => Done::Copied {
+                    from: src.path.clone(),
+                    to,
+                },
+                Mode::Move => Done::Moved {
+                    from: src.path.clone(),
+                    to,
+                },
+            });
         }
         self.result(t, result, std::slice::from_ref(src));
+        if !placed && mode == Mode::Move && exists(&staged) {
+            self.move_back(src, &staged, &stage);
+        }
         // (a copy cut short is only a copy: it goes; what a move left there is the item
         // itself, and stays)
         if std::fs::remove_dir(&stage).is_err() && mode == Mode::Copy {
             let _ = std::fs::remove_dir_all(&stage);
         }
+    }
+
+    /// A move onto another volume that reached its staging folder but not its place (the
+    /// name in use, cancelled at the end): the item goes back where it was. When even that
+    /// fails it stays in the staging folder, which the error names, and the undo knows it.
+    /// (With its source still there, what the staging folder holds is a copy: it is named,
+    /// and left.)
+    fn move_back(&mut self, src: &Source, staged: &Path, stage: &Path) {
+        if !exists(&src.path) {
+            let back = path::parent(&src.path).unwrap_or_default();
+            // (its own tracker: the operation's may be cancelled, and nothing is asked)
+            let t = Arc::new(Tracker::new(Box::new(|_, _, _| {}), Arc::default()));
+            let _ = fastcopy::transfer(Transfer::Move, &[staged.to_path_buf()], &back, t);
+            if exists(&src.path) && !exists(staged) {
+                return;
+            }
+            self.out.done.push(Done::Moved {
+                from: src.path.clone(),
+                to: staged.to_path_buf(),
+            });
+        }
+        self.fail(&src.name, words::staged(stage));
     }
 
     fn duplicate(&mut self, sources: &[Source], name: Option<&str>) {
@@ -576,7 +652,7 @@ impl Run<'_> {
                 ..Progress::default()
             });
             match step {
-                Step::Recycle(p) => self.undo_recycle(p),
+                Step::Recycle(p, seen) => self.undo_recycle(p, seen.as_ref()),
                 Step::Restore { bin, to } => {
                     let back = recycle::restore_moved(&[(to.clone(), bin.clone())], &|| {
                         self.ctl.cancelled()
@@ -590,10 +666,13 @@ impl Run<'_> {
                         self.out.changed += 1;
                     }
                 }
-                Step::Move { from, to } => self.undo_move(from, to),
-                Step::Rename { from, to } => {
+                Step::Move { from, to, seen } => self.undo_move(from, to, seen.as_ref()),
+                Step::Rename { from, to, seen } => {
                     let case_only = path::same(from, to);
-                    if !exists(from) || (exists(to) && !case_only) {
+                    if !exists(from)
+                        || (exists(to) && !case_only)
+                        || !unchanged(from, seen.as_ref())
+                    {
                         self.out.changed += 1;
                     } else {
                         self.rename(from, to);
@@ -603,8 +682,8 @@ impl Run<'_> {
         }
     }
 
-    fn undo_recycle(&mut self, p: &Path) {
-        if !exists(p) {
+    fn undo_recycle(&mut self, p: &Path, seen: Option<&Stamp>) {
+        if !exists(p) || !unchanged(p, seen) {
             self.out.changed += 1;
             return;
         }
@@ -620,8 +699,8 @@ impl Run<'_> {
         self.recycle(&[source]);
     }
 
-    fn undo_move(&mut self, from: &Path, to: &Path) {
-        if !exists(from) || exists(to) {
+    fn undo_move(&mut self, from: &Path, to: &Path, seen: Option<&Stamp>) {
+        if !exists(from) || exists(to) || !unchanged(from, seen) {
             self.out.changed += 1;
             return;
         }
@@ -770,5 +849,314 @@ mod tests {
             drive_of(Path::new(r"\\serveur\partage\x")),
             r"\\serveur\partage"
         );
+    }
+
+    /// The real engine on folders of the test's own; the bin keeps nothing of them.
+    mod on_disk {
+        use super::*;
+        use crate::ops::OpCtl;
+
+        struct Scratch(PathBuf);
+
+        impl Scratch {
+            fn new(name: &str) -> Self {
+                Self::under(&std::env::temp_dir(), name)
+            }
+
+            fn under(root: &Path, name: &str) -> Self {
+                let b = root.join(format!("hold-winops-{name}-{}", std::process::id()));
+                let _ = std::fs::remove_dir_all(&b);
+                std::fs::create_dir_all(&b).unwrap();
+                Scratch(b)
+            }
+        }
+
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
+        /// A folder on a network path (`\\localhost\C$\…\Temp`), or `None` and why: the
+        /// share's tests run only with `HOLD_TEST_NETWORK`.
+        fn network(test: &str) -> Option<PathBuf> {
+            let dir = std::env::var_os("HOLD_TEST_NETWORK").map(PathBuf::from);
+            if dir.is_none() {
+                eprintln!("NOT RUN: {test} needs HOLD_TEST_NETWORK, a folder on a network path");
+            }
+            dir
+        }
+
+        fn source(p: &Path) -> Source {
+            Source {
+                path: p.to_path_buf(),
+                name: name_of(p),
+                is_dir: p.is_dir(),
+            }
+        }
+
+        /// Removes for good what `out` sent to the bin (the test's own items only).
+        fn out_of_bin(out: &Outcome) {
+            for d in &out.done {
+                if let Done::Binned { bin, .. } = d {
+                    if bin.is_dir() {
+                        let _ = std::fs::remove_dir_all(bin);
+                    } else {
+                        let _ = std::fs::remove_file(bin);
+                    }
+                    if let Some(info) = recycle::info_record_of(bin) {
+                        let _ = std::fs::remove_file(info);
+                    }
+                }
+            }
+        }
+
+        /// `from` copied or moved to `dest`, every conflict answered `answer`.
+        fn transfer(mode: Mode, from: &Path, dest: &Path, answer: Resolve) -> Outcome {
+            let ctl = OpCtl::answering(move |list| {
+                list.iter()
+                    .map(|c| (path::join(&c.folder, &c.name), answer.clone()))
+                    .collect()
+            });
+            let work = Work::Transfer {
+                mode,
+                sources: vec![source(from)],
+                dest: dest.to_path_buf(),
+                on_conflict: OnConflict::Ask,
+                answers: Vec::new(),
+            };
+            let out = WinOps.run(&work, &ctl);
+            out_of_bin(&out);
+            out
+        }
+
+        fn names(dir: &Path) -> Vec<String> {
+            let mut names: Vec<String> = std::fs::read_dir(dir)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+        }
+
+        /// `p` opened for reading and writing but not deleting: a rename of it fails.
+        fn held_open(p: &Path) -> std::fs::File {
+            use std::os::windows::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(1 | 2)
+                .open(p)
+                .unwrap()
+        }
+
+        /// F6 to the same name in another case renames, whatever the conflict's answer,
+        /// and never takes the item for a file in its way.
+        fn case_only(dir: &Path) {
+            for (old, new) in [("rapport.pdf", "Rapport.pdf"), ("été.txt", "Été.txt")] {
+                std::fs::write(dir.join(old), old).unwrap();
+                let out = transfer(Mode::Move, &dir.join(old), &dir.join(new), Resolve::Replace);
+                assert_eq!(names(dir), [new], "{out:?}");
+                assert_eq!(std::fs::read_to_string(dir.join(new)).unwrap(), old);
+                assert!(out.failed.is_empty() && out.fatal.is_none(), "{out:?}");
+                // a copy under the other case is a copy beside it
+                let out = transfer(Mode::Copy, &dir.join(new), &dir.join(old), Resolve::Replace);
+                assert_eq!(
+                    std::fs::read_to_string(dir.join(new)).unwrap(),
+                    old,
+                    "{out:?}"
+                );
+                assert_eq!(names(dir).len(), 2, "{out:?}");
+                for n in names(dir) {
+                    assert_eq!(std::fs::read_to_string(dir.join(&n)).unwrap(), old);
+                    std::fs::remove_file(dir.join(n)).unwrap();
+                }
+            }
+        }
+
+        #[test]
+        fn a_change_of_case_alone_renames_and_never_deletes() {
+            let b = Scratch::new("case");
+            case_only(&b.0);
+        }
+
+        #[test]
+        fn a_change_of_case_alone_on_a_share_never_deletes() {
+            let Some(net) = network("a_change_of_case_alone_on_a_share_never_deletes") else {
+                return;
+            };
+            let b = Scratch::under(&net, "case-share");
+            case_only(&b.0);
+        }
+
+        /// A destination that is another hard link of the source: nothing is lost, whatever
+        /// the answer.
+        #[test]
+        fn a_hard_link_as_the_destination_loses_nothing() {
+            let b = Scratch::new("hardlink");
+            let (a, l) = (b.0.join("a.txt"), b.0.join("lien.txt"));
+            std::fs::write(&a, b"contenu").unwrap();
+            std::fs::hard_link(&a, &l).unwrap();
+            for mode in [Mode::Copy, Mode::Move] {
+                let out = transfer(mode, &a, &l, Resolve::Replace);
+                let left = names(&b.0);
+                assert!(!left.is_empty(), "{mode:?}: {out:?}");
+                for n in &left {
+                    assert_eq!(std::fs::read(b.0.join(n)).unwrap(), b"contenu", "{n}");
+                }
+                assert!(left.contains(&"lien.txt".to_string()), "{mode:?}: {left:?}");
+                if mode == Mode::Copy {
+                    assert!(left.contains(&"a.txt".to_string()), "{left:?}");
+                    assert_eq!(left.len(), 3, "a copy beside them: {left:?}");
+                }
+            }
+        }
+
+        /// The source in use: the move fails and the file that was in its way is still there.
+        fn replace_fails(src_dir: &Path, dst_dir: &Path) {
+            let (a, old) = (src_dir.join("a.txt"), dst_dir.join("b.txt"));
+            std::fs::write(&a, b"neuf").unwrap();
+            std::fs::write(&old, b"ancien").unwrap();
+            let held = held_open(&a);
+            let out = transfer(Mode::Move, &a, &old, Resolve::Replace);
+            drop(held);
+            assert!(!out.failed.is_empty(), "the move failed: {out:?}");
+            assert_eq!(std::fs::read(&old).unwrap(), b"ancien", "{out:?}");
+            assert_eq!(std::fs::read(&a).unwrap(), b"neuf");
+        }
+
+        #[test]
+        fn a_move_that_fails_keeps_the_file_it_would_replace() {
+            let b = Scratch::new("replacefails");
+            replace_fails(&b.0, &b.0);
+        }
+
+        #[test]
+        fn a_move_that_fails_on_a_share_keeps_the_file_it_would_replace() {
+            let Some(net) = network("a_move_that_fails_on_a_share_keeps_the_file_it_would_replace")
+            else {
+                return;
+            };
+            let b = Scratch::under(&net, "replacefails-share");
+            replace_fails(&b.0, &b.0);
+        }
+
+        /// Onto another volume (a share), the move's last step fails (the file in its way is
+        /// in use): the item goes back where it was, not left in the hidden staging folder.
+        #[test]
+        fn a_move_to_another_volume_that_fails_puts_the_item_back() {
+            let Some(net) = network("a_move_to_another_volume_that_fails_puts_the_item_back")
+            else {
+                return;
+            };
+            let here = Scratch::new("staged");
+            let there = Scratch::under(&net, "staged-there");
+            let (a, old) = (here.0.join("a.txt"), there.0.join("b.txt"));
+            std::fs::write(&a, b"neuf").unwrap();
+            std::fs::write(&old, b"ancien").unwrap();
+            let held = held_open(&old);
+            let out = transfer(Mode::Move, &a, &old, Resolve::Replace);
+            drop(held);
+            assert_eq!(
+                std::fs::read(&a).unwrap(),
+                b"neuf",
+                "back in place: {out:?}"
+            );
+            assert_eq!(std::fs::read(&old).unwrap(), b"ancien");
+            assert_eq!(
+                names(&there.0),
+                ["b.txt"],
+                "no staging folder left: {out:?}"
+            );
+            assert!(!out.failed.is_empty(), "{out:?}");
+            assert!(
+                !out.done.iter().any(|d| matches!(d, Done::Moved { .. })),
+                "{out:?}"
+            );
+        }
+
+        /// The same, when the item can't go back either (its folder refuses new files): it
+        /// stays in the staging folder, which the error names, and the undo knows it.
+        #[test]
+        fn a_move_that_can_neither_land_nor_go_back_is_named_and_undoable() {
+            let Some(net) =
+                network("a_move_that_can_neither_land_nor_go_back_is_named_and_undoable")
+            else {
+                return;
+            };
+            let here = Scratch::new("stuck");
+            let there = Scratch::under(&net, "stuck-there");
+            let (a, old) = (here.0.join("a.txt"), there.0.join("b.txt"));
+            std::fs::write(&a, b"neuf").unwrap();
+            std::fs::write(&old, b"ancien").unwrap();
+            let icacls = |args: &[&std::ffi::OsStr]| {
+                std::process::Command::new("icacls")
+                    .args(args)
+                    .output()
+                    .is_ok_and(|o| o.status.success())
+            };
+            // Everyone (S-1-1-0) refused new files in the source's folder
+            let folder = here.0.as_os_str();
+            if !icacls(&[folder, "/deny".as_ref(), "*S-1-1-0:(WD)".as_ref()]) {
+                eprintln!("icacls did not run here: skipped");
+                return;
+            }
+            let held = held_open(&old);
+            let out = hold_win::ops::engine_guard::with_no_shell(|| {
+                transfer(Mode::Move, &a, &old, Resolve::Replace)
+            });
+            drop(held);
+            let _ = icacls(&[folder, "/remove:d".as_ref(), "*S-1-1-0".as_ref()]);
+            assert_eq!(std::fs::read(&old).unwrap(), b"ancien");
+            let stage = std::fs::read_dir(&there.0)
+                .unwrap()
+                .flatten()
+                .map(|e| e.path())
+                .find(|p| name_of(p).ends_with(".holdstage"))
+                .unwrap_or_else(|| panic!("the staging folder stays: {out:?}"));
+            let staged = stage.join("a.txt");
+            assert_eq!(std::fs::read(&staged).unwrap(), b"neuf", "{out:?}");
+            assert!(
+                out.done.contains(&Done::Moved {
+                    from: a.clone(),
+                    to: staged.clone()
+                }),
+                "{out:?}"
+            );
+            assert!(
+                out.failed
+                    .iter()
+                    .any(|f| f.message.contains(&stage.display().to_string())),
+                "{out:?}"
+            );
+        }
+
+        /// Ctrl Z leaves an item that is no longer the one the operation left (another file
+        /// took its name): it is counted as changed, not sent to the bin nor moved back.
+        #[test]
+        fn an_undo_leaves_an_item_changed_since() {
+            let b = Scratch::new("changed");
+            let (src, dst) = (b.0.join("source"), b.0.join("cible"));
+            std::fs::create_dir_all(&src).unwrap();
+            std::fs::create_dir_all(&dst).unwrap();
+            for mode in [Mode::Copy, Mode::Move] {
+                std::fs::write(src.join("a.txt"), b"neuf").unwrap();
+                let out = transfer(mode, &src.join("a.txt"), &dst, Resolve::Skip);
+                assert_eq!(out.done.len(), 1, "{mode:?}: {out:?}");
+                // another file under its name since
+                std::fs::remove_file(dst.join("a.txt")).unwrap();
+                std::fs::write(dst.join("a.txt"), "plus récent").unwrap();
+                let undo = Work::Steps(hold_core::ops::undo::inverse(&out.done, &out.seen));
+                let back = WinOps.run(&undo, &OpCtl::answering(|_| Vec::new()));
+                out_of_bin(&back);
+                assert_eq!(back.changed, 1, "{mode:?}: {back:?}");
+                assert_eq!(
+                    std::fs::read(dst.join("a.txt")).unwrap(),
+                    "plus récent".as_bytes(),
+                    "{mode:?}"
+                );
+                std::fs::remove_file(dst.join("a.txt")).unwrap();
+                let _ = std::fs::remove_file(src.join("a.txt"));
+            }
+        }
     }
 }
