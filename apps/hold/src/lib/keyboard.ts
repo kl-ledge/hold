@@ -7,9 +7,9 @@
  *
  * The matching mirrors `match_key` in `crates/hold-core/src/keymap.rs`, whose module
  * documentation gives the rules: digits and the keypad's + - * / by their physical key (`code`),
- * other keys by what they type (`key`, letters without case, Shift not counting for a sign), and with AltGr a character of its
- * own (`\`, `€`, `@`) is typed text, while a key that types its plain letter is Ctrl Alt and the
- * letter.
+ * other keys by what they type (`key`, letters without case, Shift not counting for a sign), and
+ * with AltGr a character of its own (`\`, `€`, `@`) is typed text, while a key that types its
+ * plain letter is Ctrl Alt and the letter.
  *
  * The command line: a character typed in a pane (no key of the table) goes into it, and it takes
  * the keyboard (or to the quick jump, with `letters: "quickJump"`). In the line, its own keys

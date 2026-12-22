@@ -188,7 +188,8 @@ pub enum Action {
     NewFolder,
     /// F8, Delete: the « Supprimer » window (to the recycle bin).
     Delete,
-    /// Shift F4: the « Nouveau fichier texte » window; the file is made empty, not opened.
+    /// Shift F4: the « Nouveau fichier texte » window; the file is made empty, then opens in the
+    /// editor.
     NewFile,
     /// Shift F5: the « Dupliquer » window for one entry; several are copied in place at once.
     Duplicate,

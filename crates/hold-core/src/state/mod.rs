@@ -5,10 +5,10 @@
 //! Nothing here touches the disk: an intent changes the state and returns the
 //! [`Effects`] the caller hands to the workers once the state's lock is released
 //! (listings to start or cancel, sorts to run, files to open, folders to walk for their
-//! size, lines of the command line to carry out, an entry to preview). Their results come back through
-//! [`Core::on_progress`], [`Core::on_failed`], [`Core::on_open_failed`], [`Core::on_size`],
-//! [`Core::on_command_folder`], [`Core::on_folder_missing`], [`Core::on_launch_failed`] and
-//! [`Core::on_preview`].
+//! size, lines of the command line to carry out, an entry to preview). Their results come
+//! back through [`Core::on_progress`], [`Core::on_failed`], [`Core::on_open_failed`],
+//! [`Core::on_size`], [`Core::on_command_folder`], [`Core::on_folder_missing`],
+//! [`Core::on_launch_failed`] and [`Core::on_preview`].
 
 mod clip;
 mod command;
