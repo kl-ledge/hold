@@ -629,6 +629,14 @@ const LOT4 = {
   visionneusetexte: (s) =>
     (s.viewer = VIEWER(PREVIEW("AGENTS.md", { kind: "text", note: `Début du fichier : 2${NBSP}Mo sur 480${NBSP}Mo` }, MD_FACTS))),
   visionneusepdf: (s) => (s.viewer = VIEWER(PDF)),
+  visionneusealerte: (s) => {
+    s.viewer = VIEWER(FILM);
+    s.panes[0].tab.alert = {
+      before: "Impossible d'ouvrir ",
+      subject: "D:\\Projets\\berth\\film.mkv",
+      after: " : aucune application n'est associée à ce fichier.",
+    };
+  },
   visionneusefiche: (s) => (s.viewer = VIEWER(FILM)),
   visionneuselongue: (s) => (s.viewer = VIEWER(PREVIEW(LONG, TEXT, MD_FACTS, { folder: "D:\\Projets\\berth\\documents\\réunions\\2026" }))),
 };
@@ -651,6 +659,9 @@ STATES.push(
   { name: "visionneusetexte", state: "normal", ops4: "visionneusetexte" },
   { name: "visionneusepdf", state: "normal", ops4: "visionneusepdf" },
   { name: "visionneusezoom", state: "normal", ops4: "visionneuse" },
+  // a file that did not open, a page Windows cannot draw (window.cjs refuses it)
+  { name: "visionneusealerte", state: "normal", ops4: "visionneusealerte" },
+  { name: "visionneusepagerefusee", state: "normal", ops4: "visionneusepdf" },
   { name: "visionneusefiche", state: "normal", ops4: "visionneusefiche" },
   // small windows: no column under 900 px, a long name cut
   { name: "visionneuseetroite", state: "normal", ops4: "visionneusefiche", size: [800, 560] },

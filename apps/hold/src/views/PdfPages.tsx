@@ -14,7 +14,8 @@ const TIMES = 5;
 
 /**
  * A page: an empty sheet at its place, then its picture. The picture drawn stays while
- * another one comes (the zoom); a refused one is asked again.
+ * another one comes (the zoom); a refused one is asked again, then the sheet says that it
+ * cannot be shown.
  * @param props - `src`, its address at the width to draw; `label`; its place.
  * @returns The page.
  */
@@ -32,11 +33,12 @@ function Page({ src, label, place }: { src: string; label: string; place: { top:
     return () => clearTimeout(timer);
   }, [src, times, refused]);
   const next = { key: `${src}#${times}`, src };
+  const failure = refused && times >= TIMES && !drawn ? "Impossible d'afficher cette page." : null;
   const pictures = drawn && drawn.key !== next.key ? [drawn, next] : [next];
   return (
     <div
       role="img"
-      aria-label={label}
+      aria-label={failure === null ? label : `${label} : ${failure}`}
       className={`hold-page${drawn ? " is-loaded" : ""}`}
       style={{ top: `${place.top}px`, left: `${place.left}px`, width: `${place.width}px`, height: `${place.height}px` }}
     >
@@ -52,6 +54,7 @@ function Page({ src, label, place }: { src: string; label: string; place: { top:
           onError={() => setAsked((a) => (a.src === picture.src ? { ...a, refused: true } : a))}
         />
       ))}
+      {failure}
     </div>
   );
 }

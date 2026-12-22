@@ -1,9 +1,11 @@
 import { useEffect, useImperativeHandle, useRef, type Ref } from "react";
 import { viewerClose, viewerOpen, viewerStep } from "../lib/ipc";
 import { send } from "../lib/send";
-import type { Action, ViewerView } from "../lib/snapshot";
+import type { Action, Alert, ViewerView } from "../lib/snapshot";
+import { swallowSecondPress } from "../lib/secondPress";
 import { useNarrow } from "../lib/useNarrow";
 import { usePreview } from "../lib/usePreview";
+import { AlertLine } from "./AlertLine";
 import { Facts, PreviewContent, type ContentHandle } from "./PreviewContent";
 
 /** What the window's keyboard asks of the viewer. */
@@ -42,11 +44,22 @@ function Step({ label, enabled, delta, path }: { label: string; enabled: boolean
  * a window of 900 px or more. A dialog: it takes the focus and gives it back as it closes. Its
  * keys are the window's (`handleKey`), so that they work wherever the focus is; a click never
  * leaves the focus on a button, whose Entrée and Espace would then not be the viewer's.
- * @param props - `viewer`, the snapshot's; `covered`: another window is over it and has the
+ * @param props - `viewer`, the snapshot's; `alert`, the active tab's (a file that did not open),
+ * whose own line is behind the viewer; `covered`: another window is over it and has the
  * focus; `ref`.
  * @returns The viewer over the window.
  */
-export function Viewer({ viewer, covered = false, ref }: { viewer: ViewerView; covered?: boolean; ref?: Ref<ViewerHandle> }) {
+export function Viewer({
+  viewer,
+  alert = null,
+  covered = false,
+  ref,
+}: {
+  viewer: ViewerView;
+  alert?: Alert | null;
+  covered?: boolean;
+  ref?: Ref<ViewerHandle>;
+}) {
   const shown = usePreview(viewer.preview);
   const narrow = useNarrow();
   const card = useRef<HTMLDivElement>(null);
@@ -73,16 +86,27 @@ export function Viewer({ viewer, covered = false, ref }: { viewer: ViewerView; c
     }),
     [],
   );
-  const close = () => send("viewer_close", viewerClose());
+  // the press in progress began on the veil
+  const pressed = useRef(false);
+  const close = (event: React.MouseEvent) => {
+    swallowSecondPress(event);
+    send("viewer_close", viewerClose());
+  };
   const { name, folder, facts } = (shown.drawn ?? viewer).preview;
   return (
     <div
       className="hold-viewer-veil"
       onMouseDown={(event) => {
-        // (a press on the veil: a selection or a drag that ends there closes nothing)
-        if (event.target !== event.currentTarget) return;
-        event.preventDefault();
-        if (event.button === 0) close();
+        const onVeil = event.target === event.currentTarget;
+        pressed.current = onVeil && event.button === 0;
+        if (onVeil) event.preventDefault();
+      }}
+      onMouseUp={(event) => {
+        if (event.target !== event.currentTarget) pressed.current = false;
+      }}
+      // (pressed and let go on the veil: a selection or a drag that begins or ends there closes nothing)
+      onClick={(event) => {
+        if (event.target === event.currentTarget && pressed.current) close(event);
       }}
     >
       <div ref={card} role="dialog" aria-modal="true" aria-label={`Aperçu de ${name}`} tabIndex={-1} className="hold-viewer">
@@ -105,6 +129,7 @@ export function Viewer({ viewer, covered = false, ref }: { viewer: ViewerView; c
             </svg>
           </button>
         </div>
+        {alert && <AlertLine alert={alert} />}
         <div className="hold-viewer-body">
           <PreviewContent ref={content} shown={shown} zoomable facts={narrow} />
           {!narrow && (

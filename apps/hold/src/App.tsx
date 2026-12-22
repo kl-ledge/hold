@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { intents } from "./lib/ipc";
 import { installKeyboard, matchKey, pressOf, type CommandLineKeys, type JumpKey, type ViewKeys } from "./lib/keyboard";
+import type { Steer } from "./lib/followCursor";
 import { menuKey } from "./lib/contextMenu";
 import { send } from "./lib/send";
 import type { Action, Letters, TabId, TabView } from "./lib/snapshot";
@@ -66,7 +67,7 @@ export function App() {
   // the active list's page and the grid's line, for PgUp, PgDn, ↑ and ↓
   const layout = useRef({ pageRows: 1, columns: 1 });
   // every key or click sent: the list scrolls to the cursor after one (useFollowCursor)
-  const steer = useRef(0);
+  const [steer] = useState<Steer>(() => ({ current: 0, places: new Map() }));
   const keymap = useRef(snapshot?.keymap ?? []);
   const paneCount = useRef(1);
   const activePane = useRef(0);
@@ -131,12 +132,15 @@ export function App() {
     setJumpShown(next);
   }, []);
   // the text of the badge in its mode: the cursor to the first name that starts with it, or the list filtered
-  const sendText = useCallback((now: Jump, text: string) => {
-    if (now.mode === "filter") {
-      steer.current++;
-      send("quick_filter", intents.quickFilter(now.tab, text));
-    } else if (text) send("quick_jump", intents.quickJump(now.tab, text, "first"));
-  }, []);
+  const sendText = useCallback(
+    (now: Jump, text: string) => {
+      if (now.mode === "filter") {
+        steer.current++;
+        send("quick_filter", intents.quickFilter(now.tab, text));
+      } else if (text) send("quick_jump", intents.quickJump(now.tab, text, "first"));
+    },
+    [steer],
+  );
   // a letter: it opens on the active pane's tab with it (the quick jump), or adds it
   const typeJump = useCallback(
     (letter: string) => {
@@ -201,7 +205,7 @@ export function App() {
         }
       }
     },
-    [sendText, setJump],
+    [sendText, setJump, steer],
   );
   // another folder, tab or pane closes it
   useEffect(() => {
@@ -390,7 +394,7 @@ export function App() {
       steer.current++;
       send("act", intents.act(action, layout.current.pageRows, layout.current.columns));
     },
-    [complete, insert, leave, openFilter, setText, showDrives, showFavorites, showFolders, typeJump],
+    [complete, insert, leave, openFilter, setText, showDrives, showFavorites, showFolders, steer, typeJump],
   );
   const onLayout = useCallback((pageRows: number, columns: number) => {
     layout.current = { pageRows, columns };
@@ -405,6 +409,7 @@ export function App() {
       quick: quickView.current?.hasKeyboard() ?? false,
       tab: (back) => viewer.current?.tab(back),
       scroll: (dx, dy) => quickView.current?.scroll(dx, dy),
+      selectAll: () => quickView.current?.selectAll(),
     });
     return installKeyboard(window, () => ({ keymap: keymap.current, run: act, released, line: lineKeys.current, views: views() }));
   }, [act, released]);
@@ -485,7 +490,7 @@ export function App() {
       {snapshot?.functionBar && <FunctionBar keys={snapshot.functionKeys} act={act} />}
       {maskOn && <MaskDialog key={`${maskOn.mark}`} tab={maskOn.tab} mark={maskOn.mark} onClose={closeMask} />}
       {snapshot && <CopiesWindow ops={snapshot.ops} />}
-      {snapshot?.viewer && <Viewer ref={viewer} viewer={snapshot.viewer} covered={covered} />}
+      {snapshot?.viewer && <Viewer ref={viewer} viewer={snapshot.viewer} alert={active?.tab.alert ?? null} covered={covered} />}
       {snapshot?.dialog && <OpDialog key={snapshot.dialog.kind} dialog={snapshot.dialog} keymap={snapshot.keymap} />}
       {snapshot?.ops.question?.kind === "conflict" && (
         <ConflictDialog key={`${snapshot.ops.question.op}:${snapshot.ops.question.text}`} question={snapshot.ops.question} />

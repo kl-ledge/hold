@@ -567,3 +567,36 @@ test("the viewer: its keys go to Rust, no other does, and the panes are not touc
     answers.get_snapshot = fixture;
   }
 });
+
+test("an alert of the active tab shows in the viewer", async () => {
+  answers.get_snapshot = { ...fixture, viewer };
+  try {
+    const { findByRole } = render(<App />);
+    const card = await findByRole("dialog", { name: "Aperçu de README.md" });
+    expect(card.querySelector('[role="alert"]')?.textContent).toBe("Accès refusé : D:\\System Volume Information");
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
+test("the pane the quick view hid comes back at the scroll it had; a list read again starts at the cursor", async () => {
+  answers.get_snapshot = split();
+  try {
+    const { getByRole, queryByRole } = render(<App />);
+    await waitFor(() => expect(getByRole("region", { name: "Volet droit" })).toBeTruthy());
+    const list = () => getByRole("region", { name: "Volet droit" }).querySelector('[role="listbox"]')!;
+    const hide = () => act(() => listeners["hold://snapshot"]!({ payload: { ...(split() as object), preview: quickView } }));
+    list().scrollTop = 300;
+    hide();
+    expect(queryByRole("region", { name: "Volet droit" })).toBeNull();
+    act(() => listeners["hold://snapshot"]!({ payload: split() }));
+    expect(list().scrollTop).toBe(300);
+    hide();
+    const again = split() as typeof fixture;
+    again.panes[1]!.tab.generation++;
+    act(() => listeners["hold://snapshot"]!({ payload: again }));
+    expect(list().scrollTop).toBe(0);
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
