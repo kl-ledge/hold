@@ -58,6 +58,7 @@ impl OpSource for WinOps {
                 mode,
                 sources,
                 dest,
+                folder: _,
                 on_conflict,
                 answers,
             } => run.transfer(*mode, sources, dest, *on_conflict, answers),
@@ -922,6 +923,7 @@ mod tests {
                 mode,
                 sources: vec![source(from)],
                 dest: dest.to_path_buf(),
+                folder: false,
                 on_conflict: OnConflict::Ask,
                 answers: Vec::new(),
             };

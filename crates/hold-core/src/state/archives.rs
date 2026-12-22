@@ -4,17 +4,17 @@
 //! it knows itself: the file it just entered, or an archive a tab is in already.
 //!
 //! Nothing is written inside an archive, and no path of one is handed to Windows, whose shell
-//! would go into a zip and change it. Two guards: [`Core::refused_inside`], asked by every
-//! command first, and [`Core::touches_archive`], by [`Core::start_op`] for every operation.
+//! would go into a zip and change it. [`Core::refused_inside`] is asked by every command first.
+//! What the state cannot know (a destination typed, a hidden pane's folder), the operation's
+//! worker looks at on the disk before it starts (`hold-engine`).
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use super::intents::Step;
 use super::tab::{ListState, Target};
 use super::{Core, Effects, LookJob};
 use crate::archive::{ArchivePlace, Place, opens_on_enter};
 use crate::listing::TabId;
-use crate::ops::Work;
 use crate::path;
 
 impl Core {
@@ -33,7 +33,11 @@ impl Core {
         {
             new.kind.clone_from(&old.kind);
         }
-        if tab.awaiting != generation || tab.place == place {
+        if tab.awaiting != generation {
+            return false;
+        }
+        tab.told = Some(tab.path().to_path_buf());
+        if tab.place == place {
             return false;
         }
         tab.place = place;
@@ -42,22 +46,19 @@ impl Core {
 
     /// Whether a tab is inside an archive: the tables read are worth keeping.
     pub fn in_archives(&self) -> bool {
-        self.places().any(|p| *p != Place::Disk)
-    }
-
-    fn places(&self) -> impl Iterator<Item = &Place> {
         self.panes
             .iter()
             .flat_map(|pane| &pane.tabs)
-            .map(|t| &t.place)
+            .any(|t| t.place != Place::Disk)
     }
 
     /// Where tab `t`'s folder is, before its listing says: in the archive it is in already, or
-    /// one another tab is in.
+    /// one another tab is in (of a pane shown: a hidden one is not kept up to date).
     pub(super) fn place_known(&self, p: usize, t: usize) -> Place {
         let tab = self.tab(p, t);
+        let others = self.panes[..self.shown()].iter().flat_map(|p| &p.tabs);
         let known: Vec<ArchivePlace> = std::iter::once(&tab.place)
-            .chain(self.places())
+            .chain(others.map(|t| &t.place))
             .filter_map(|place| place.at(tab.path()))
             .collect();
         // (one whose kind is read, rather)
@@ -100,6 +101,10 @@ impl Core {
             && matches!(&tab.cursor.target,
                 Target::Entry(name) if path::same(&path::join(tab.path(), name), &path));
         if is_archive && still {
+            // (as any action: a rename begun meanwhile closes, the alert goes)
+            let tab = self.tab_mut(p, t);
+            tab.rename = None;
+            tab.alert = None;
             self.go(p, t, Step::Into(path), &mut fx);
             self.follow_preview(&mut fx);
         }
@@ -111,32 +116,6 @@ impl Core {
     /// first. The refusal is silent for now: its text is to be said here (task 10).
     pub(super) fn refused_inside(&mut self, p: usize, t: usize) -> bool {
         self.tab(p, t).inside()
-    }
-
-    /// Whether `path` is inside an archive a tab is in; the archive itself is not.
-    pub(super) fn in_an_archive(&self, path: &Path) -> bool {
-        self.places()
-            .filter_map(|place| place.at(path))
-            .any(|a| !a.inner.is_empty())
-    }
-
-    /// Whether `work` would read or write inside an archive a tab is in: the operations' engine
-    /// takes paths of the disk only.
-    pub(super) fn touches_archive(&self, work: &Work) -> bool {
-        let inside = |p: &PathBuf| self.in_an_archive(p);
-        match work {
-            Work::Transfer { sources, dest, .. } => {
-                self.places().any(|place| place.at(dest).is_some())
-                    || sources.iter().any(|s| inside(&s.path))
-            }
-            Work::Duplicate { sources, .. }
-            | Work::Recycle { sources }
-            | Work::Delete { sources } => sources.iter().any(|s| inside(&s.path)),
-            Work::Rename { from, to } => inside(from) || inside(to),
-            Work::NewFolder { path } | Work::NewFile { path } => inside(path),
-            // (an undo goes back over paths that were taken when it was done)
-            Work::Steps(_) => false,
-        }
     }
 
     /// The folder of the disk tab `t` is in: inside an archive, the archive's.

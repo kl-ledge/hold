@@ -7,7 +7,7 @@
 //! watch (task 3): nothing is listed again here.
 
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -135,8 +135,8 @@ pub(super) enum Origin {
     New,
     /// The undo of this record: it can be redone once done.
     Undo(Box<Record>),
-    /// A redo: it can be undone again, what could be redone kept.
-    Redo,
+    /// The redo of this record: it can be undone again, what could be redone kept.
+    Redo(Box<Record>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -568,6 +568,11 @@ impl Core {
                         name: None,
                     }],
                     Ok(Dest::To(dest)) => vec![Work::Transfer {
+                        // the other pane's folder, as the window proposed it, or typed as one
+                        folder: typed.trim_end().ends_with(['\\', '/'])
+                            || d.field
+                                .as_ref()
+                                .is_some_and(|f| path::same(Path::new(&f.value), &dest)),
                         mode,
                         sources: d.sources.clone(),
                         dest,
@@ -629,10 +634,6 @@ impl Core {
                 return fx;
             }
         };
-        // (a destination inside an archive: the window stays, without its reason until task 10)
-        if work.iter().any(|w| self.touches_archive(w)) {
-            return fx;
-        }
         self.ops.dialog = None;
         if let Some((p, t)) = place {
             self.unmark_sources(p, t, &d.sources);
@@ -660,8 +661,7 @@ impl Core {
         }
     }
 
-    /// Starts `work`: a short one at once, the others in the queue. `None`, and nothing starts,
-    /// when it is about the inside of an archive.
+    /// Starts `work`: a short one at once, the others in the queue.
     pub(super) fn start_op(
         &mut self,
         work: Work,
@@ -669,10 +669,7 @@ impl Core {
         origin: Origin,
         queued: bool,
         fx: &mut Effects,
-    ) -> Option<OpId> {
-        if self.touches_archive(&work) {
-            return None;
-        }
+    ) -> OpId {
         self.ops.next_id += 1;
         let id = OpId(self.ops.next_id);
         let short = work.is_short();
@@ -709,7 +706,7 @@ impl Core {
             self.ops.queue.add(id, queued);
         }
         fx.ops.push(OpJob { id, work, short });
-        Some(id)
+        id
     }
 
     fn op_mut(&mut self, id: OpId) -> Option<&mut Op> {
@@ -1005,7 +1002,11 @@ impl Core {
                     self.ops.history.push_redo(*undone);
                 }
             }
-            Origin::Redo => self.ops.history.push(record(title.clone())),
+            // (refused before it did anything: it can be asked again)
+            Origin::Redo(asked) if outcome.fatal.is_some() && outcome.done.is_empty() => {
+                self.ops.history.push_redo(*asked);
+            }
+            Origin::Redo(_) => self.ops.history.push(record(title.clone())),
         }
         if self.ops.list[at].clear_clip && result == pace::Outcome::Done {
             fx.clip.push(super::ClipJob::Clear);
@@ -1191,11 +1192,15 @@ impl Core {
             return;
         };
         let tab = self.tab(self.active().0, self.active().1).id;
-        self.start_op(record.work, tab, Origin::Redo, false, fx);
+        let work = record.work.clone();
+        self.start_op(work, tab, Origin::Redo(Box::new(record)), false, fx);
     }
 
     /// Shift F6: the entry under the cursor is renamed in the list.
     pub(super) fn rename_begin(&mut self, p: usize, t: usize) {
+        if self.refused_inside(p, t) {
+            return;
+        }
         let tab = self.tab(p, t);
         let Some(e) = tab.list.entry_at(tab.cursor.row, tab.up()) else {
             return;
