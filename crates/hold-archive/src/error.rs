@@ -66,7 +66,11 @@ impl From<io::Error> for ArchiveError {
                     if io.raw_os_error().is_some() {
                         return Self::Io(messages::os_text(io));
                     }
-                    unsupported |= io.kind() == io::ErrorKind::Unsupported;
+                    // (out of memory: a dictionary over the limit given to the decoder)
+                    unsupported |= matches!(
+                        io.kind(),
+                        io::ErrorKind::Unsupported | io::ErrorKind::OutOfMemory
+                    );
                     // (its `source` would skip the error it wraps)
                     io.get_ref().map(|inner| inner as _)
                 }
@@ -111,6 +115,13 @@ impl From<sevenz_rust2::Error> for ArchiveError {
             _ => Self::Damaged(None),
         }
     }
+}
+
+/// Runs `read`, which decodes data someone else made: a panic of a decoder is a damaged archive.
+pub(crate) fn guarded<T>(read: impl FnOnce() -> Result<T>) -> Result<T> {
+    // (what a panic leaves half changed is dropped with `read`, or is behind a lock that says so)
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(read))
+        .unwrap_or(Err(ArchiveError::Damaged(None)))
 }
 
 /// Puts the path a call was about before the system's message.

@@ -25,9 +25,11 @@ hadris-storage.workspace = true
 hold-win.workspace = true
 
 [target.'cfg(not(windows))'.dependencies]
-# (Windows answers these itself: the time zone, and the OEM code pages of old zip names)
+# (Windows answers these itself: the time zone, the OEM code pages of old zip names)
 chrono.workspace = true
 oem_cp.workspace = true
+# (and the free space of a disk)
+rustix = { workspace = true, features = ["fs"] }
 
 [dev-dependencies]
 # (the disc image writers only build the tests' images)

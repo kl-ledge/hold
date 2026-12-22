@@ -1,5 +1,7 @@
 //! What Hold changed in the copy, and what upstream tested through the parts Hold left out.
 
+use std::cell::Cell;
+
 use super::*;
 
 /// A stored zip of one empty file whose name is `name` as given, without the UTF-8 flag.
@@ -46,14 +48,14 @@ fn old_zip_names_read_in_the_oem_code_page() {
     let _ = fs::remove_dir_all(&out);
 }
 
-fn xz(data: &[u8]) -> Vec<u8> {
+pub(super) fn xz(data: &[u8]) -> Vec<u8> {
     let options = lzma_rust2::XzOptions::with_preset(1);
     let mut w = lzma_rust2::XzWriter::new(Vec::new(), options).unwrap();
     w.write_all(data).unwrap();
     w.finish().unwrap()
 }
 
-fn bz2(data: &[u8]) -> Vec<u8> {
+pub(super) fn bz2(data: &[u8]) -> Vec<u8> {
     let mut w = bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::new(6));
     w.write_all(data).unwrap();
     w.finish().unwrap()
@@ -131,15 +133,17 @@ fn a_damaged_archive_never_panics() {
         fs::write(&arch, bytes).unwrap();
         let opts = Options {
             password: password.map(Into::into),
-            max_bytes: Some(64 << 20),
             ..Default::default()
         };
         let dest = out.join("d");
+        let secret = password.map(crate::Secret::new);
         let errors = [
             list_with(&arch, &opts).err(),
             needs_password(&arch).err(),
             check_password(&arch, &opts).err(),
             extract_with(&arch, &dest, &opts, &mut |_| {}, &|| false).err(),
+            crate::check(&arch, secret.as_ref(), &table_tests::Quiet).err(),
+            crate::read_member(&arch, "src/a.txt", 1 << 20, secret.as_ref(), &|| false).err(),
         ];
         for text in errors.iter().flatten().map(ToString::to_string) {
             assert!(!text.is_empty(), "{name}");
@@ -192,8 +196,8 @@ fn long_paths_and_names_ending_in_a_dot_work() {
         );
         let dest = deep.join(format!("to-{}", format.extension()));
         let opts = Options::default();
-        let (_, at) = extract_smart_with(&arch, &dest, &opts, &mut |_| {}, &|| false).unwrap();
-        assert_eq!(at, dest.join(&d), "{format:?}");
+        extract_with(&arch, &dest, &opts, &mut |_| {}, &|| false).unwrap();
+        let at = dest.join(&d);
         let got = crate::fs::read(at.join(&e).join("a.txt")).unwrap();
         assert_eq!(got, b"loin", "{format:?}");
         crate::fs::remove_dir_all(&dest).unwrap();
@@ -243,7 +247,6 @@ fn a_damaged_member_is_named() {
 
 #[test]
 fn a_password_is_in_no_debug_text() {
-    assert!(!format!("{:?}", pw_opts("secret")).contains("secret"));
     let opts = CompressOptions {
         password: Some("secret".into()),
         ..Default::default()

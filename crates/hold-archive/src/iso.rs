@@ -23,11 +23,10 @@ use hadris_storage::ReadOnly;
 use hadris_storage::sync::StreamDevice;
 use hadris_udf::sync::UdfFs;
 
+use crate::drive::{Taker, pour};
 use crate::error::{ArchiveError, At, Result};
-use crate::extract::Extractor;
-use crate::names_on_disk::sanitize;
+use crate::list::{Found, What};
 use crate::volume::{ReadSeek, open_source};
-use crate::{ArchiveEntry, ExtractStats, Options, Progress};
 
 const MAX_DEPTH: usize = 64;
 const MAX_ENTRIES: usize = 2_000_000;
@@ -37,7 +36,7 @@ type Device = StreamDevice<ReadOnly<StdIo<Box<dyn ReadSeek>>>>;
 struct Node {
     path: String,
     id: NodeId,
-    is_dir: bool,
+    what: What,
     size: u64,
     mtime: Option<SystemTime>,
 }
@@ -64,9 +63,9 @@ fn open_udf(path: &Path) -> Result<UdfFs<Device>> {
     UdfFs::mount(device(path)?, MountOptions::new()).map_err(device_error)
 }
 
-/// Walks the whole tree (depth-first, directories before their children); links and special
-/// files are left out.
-fn walk<F: FileSystem>(fs: &mut F) -> Result<Vec<Node>> {
+/// Walks the whole tree (depth-first, directories before their children); special files are left
+/// out. `go_on` is asked for each item.
+fn walk<F: FileSystem>(fs: &mut F, go_on: &dyn Fn() -> Result<()>) -> Result<Vec<Node>> {
     let mut out = Vec::new();
     let mut stack: Vec<(NodeId, String, usize)> = vec![(fs.root(), String::new(), 0)];
     while let Some((dir, prefix, depth)) = stack.pop() {
@@ -76,6 +75,7 @@ fn walk<F: FileSystem>(fs: &mut F) -> Result<Vec<Node>> {
         let mut children = Vec::new();
         let mut cursor = DirCursor::START;
         while let Some(e) = fs.readdir(dir, cursor).map_err(device_error)? {
+            go_on()?;
             cursor = e.next_cursor();
             let name = String::from_utf8_lossy(e.name().as_bytes()).into_owned();
             if name == "." || name == ".." || name.is_empty() {
@@ -90,23 +90,19 @@ fn walk<F: FileSystem>(fs: &mut F) -> Result<Vec<Node>> {
             let mtime = meta
                 .modified()
                 .and_then(|d| crate::timeconv::from_unix(d.unix_seconds()));
-            match meta.file_type() {
-                FileType::Dir => children.push(Node {
-                    path,
-                    id: e.node(),
-                    is_dir: true,
-                    size: 0,
-                    mtime,
-                }),
-                FileType::File => children.push(Node {
-                    path,
-                    id: e.node(),
-                    is_dir: false,
-                    size: meta.len(),
-                    mtime,
-                }),
-                _ => {}
-            }
+            let (what, size) = match meta.file_type() {
+                FileType::Dir => (What::Folder, 0),
+                FileType::File => (What::File, meta.len()),
+                FileType::Symlink => (What::Link, 0),
+                _ => continue,
+            };
+            children.push(Node {
+                path,
+                id: e.node(),
+                what,
+                size,
+                mtime,
+            });
             if out.len() + children.len() > MAX_ENTRIES {
                 return Err(ArchiveError::TooBig);
             }
@@ -114,7 +110,7 @@ fn walk<F: FileSystem>(fs: &mut F) -> Result<Vec<Node>> {
         // Emit in directory order; descend afterwards (stack keeps listing order).
         let mut dirs = Vec::new();
         for c in children {
-            if c.is_dir {
+            if c.what == What::Folder {
                 dirs.push((c.id, c.path.clone(), depth + 1));
             }
             out.push(c);
@@ -124,25 +120,27 @@ fn walk<F: FileSystem>(fs: &mut F) -> Result<Vec<Node>> {
     Ok(out)
 }
 
-fn entries(nodes: Vec<Node>) -> Vec<ArchiveEntry> {
-    nodes
-        .into_iter()
-        .map(|n| ArchiveEntry {
-            path: n.path,
-            size: n.size,
-            packed: 0,
-            is_dir: n.is_dir,
-            modified_ms: n.mtime.map_or(0, crate::list::mtime_ms),
-            encrypted: false,
-        })
-        .collect()
+fn found(n: &Node) -> Found {
+    Found {
+        name: n.path.clone(),
+        what: n.what,
+        size: n.size,
+        packed: 0,
+        modified: n.mtime,
+        encrypted: false,
+    }
 }
 
-pub fn list(path: &Path, _opts: &Options) -> Result<Vec<ArchiveEntry>> {
-    if let Ok(mut udf) = open_udf(path) {
-        return Ok(entries(walk(&mut udf)?));
-    }
-    Ok(entries(walk(&mut open_iso(path)?)?))
+pub(crate) fn list(
+    path: &Path,
+    go_on: &dyn Fn() -> Result<()>,
+    each: &mut dyn FnMut(Found) -> Result<()>,
+) -> Result<()> {
+    let nodes = match open_udf(path) {
+        Ok(mut udf) => walk(&mut udf, go_on)?,
+        Err(_) => walk(&mut open_iso(path)?, go_on)?,
+    };
+    nodes.iter().try_for_each(|n| each(found(n)))
 }
 
 /// Adapts an open ISO node to `std::io::Read`.
@@ -167,67 +165,35 @@ impl<F: FileSystem> std::io::Read for NodeReader<'_, F> {
     }
 }
 
-pub fn extract(
-    path: &Path,
-    dest: &Path,
-    opts: &Options,
-    progress: &mut dyn FnMut(Progress),
-    cancelled: &dyn Fn() -> bool,
-) -> Result<ExtractStats> {
-    if let Ok(mut udf) = open_udf(path) {
-        return extract_fs(&mut udf, dest, &crate::Only::new(opts), progress, cancelled);
+/// Hands the files over one by one.
+pub(crate) fn drive<T: Taker>(path: &Path, t: &mut T) -> Result<()> {
+    match open_udf(path) {
+        Ok(mut udf) => drive_fs(&mut udf, t),
+        Err(_) => drive_fs(&mut open_iso(path)?, t),
     }
-    extract_fs(
-        &mut open_iso(path)?,
-        dest,
-        &crate::Only::new(opts),
-        progress,
-        cancelled,
-    )
 }
 
-fn extract_fs<F: FileSystem>(
-    fs: &mut F,
-    dest: &Path,
-    only: &crate::Only,
-    progress: &mut dyn FnMut(Progress),
-    cancelled: &dyn Fn() -> bool,
-) -> Result<ExtractStats> {
-    let nodes = walk(fs)?;
-    let mut total = 0u64;
-    for n in &nodes {
-        sanitize(&n.path)?;
-        total = total.saturating_add(n.size);
-    }
-    let mut ex = Extractor::new(dest, total, None, progress, cancelled).only(only.clone());
-    for n in &nodes {
-        let Some(rel) = sanitize(&n.path)? else {
+fn drive_fs<F: FileSystem, T: Taker>(fs: &mut F, t: &mut T) -> Result<()> {
+    let nodes = walk(fs, &|| t.ask())?;
+    for (i, n) in nodes.iter().enumerate() {
+        if !t.begin(i, Some(&found(n)))? {
             continue;
+        }
+        if let Err(e) = fs.open(n.id, OpenMode::Read) {
+            t.failed(i, device_error(e).in_member(&n.path))?;
+            continue;
+        }
+        let mut reader = NodeReader {
+            fs: &mut *fs,
+            node: n.id,
+            off: 0,
+            size: n.size,
         };
-        if n.is_dir {
-            ex.dir(&rel, &n.path)?;
-            continue;
-        }
-        if !only.wants(&rel) {
-            continue;
-        }
-        fs.open(n.id, OpenMode::Read).map_err(device_error)?;
-        let res = ex.file(
-            &rel,
-            &n.path,
-            &mut NodeReader {
-                fs: &mut *fs,
-                node: n.id,
-                off: 0,
-                size: n.size,
-            },
-            n.mtime,
-        );
+        let res = pour(t, i, &n.path, &mut reader);
         let _ = fs.close(n.id);
         res?;
     }
-    ex.emit("", true);
-    Ok(ex.stats)
+    Ok(())
 }
 
 #[cfg(test)]

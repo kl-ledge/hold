@@ -5,11 +5,11 @@
 //! of a file whose own is taken, and the folder an archive is extracted into.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use crate::error::{ArchiveError, Result};
 use crate::format::split_name;
-use crate::{ArchiveEntry, fs, messages};
+use crate::{fs, messages};
 
 /// First free `dir\name`, `dir\name (2)`, ... If `keep_ext`, the number goes before the
 /// extension (`name (2).ext`, known archive suffixes such as `.tar.gz` count as one extension).
@@ -36,9 +36,9 @@ pub(crate) fn unique_path(p: &Path, keep_ext: bool) -> PathBuf {
     p.to_path_buf()
 }
 
-/// `rel` with every folder of it that a link already holds in `dest` made under a free name instead (`sub (2)`), the same name for
-/// every member below it (`relinked` remembers them for one extraction). `last` says whether `rel`'s own last part is a folder to look at too (a folder member);
-/// a file's last part is left to `create_new`, which never opens through a link.
+/// The folder `rel` with every part of it that a link or a file already holds in `dest` made under a free name instead (`sub (2)`),
+/// the same name for every member below it (`relinked` remembers them for one extraction). A file's own name is left to
+/// `create_new`, which never opens through a link.
 ///
 /// WHY (a private security report): the member names are checked (no `..`, nothing absolute, no link
 /// members), but the folders between `dest` and a member were not. An archive member `sub/x.txt` extracted into a folder that
@@ -49,27 +49,21 @@ pub(crate) fn unique_path(p: &Path, keep_ext: bool) -> PathBuf {
 pub(crate) fn unlinked(
     dest: &Path,
     rel: &Path,
-    last: bool,
     relinked: &mut HashMap<PathBuf, PathBuf>,
 ) -> Result<PathBuf> {
-    let parts: Vec<_> = rel.components().collect();
-    let checked = if last {
-        parts.len()
-    } else {
-        parts.len().saturating_sub(1)
-    };
     let mut out = PathBuf::new();
-    for (i, part) in parts.iter().enumerate() {
-        out.push(part);
-        if i >= checked {
-            continue;
+    for part in rel.components() {
+        // (the table lets no other through: a second barrier)
+        if !matches!(part, Component::Normal(_)) {
+            return Err(ArchiveError::DangerousName);
         }
+        out.push(part);
         if let Some(moved) = relinked.get(&out) {
             out = moved.clone();
             continue;
         }
         let full = dest.join(&out);
-        if fs::symlink_metadata(&full).is_ok_and(|m| m.file_type().is_symlink()) {
+        if fs::symlink_metadata(&full).is_ok_and(|m| m.file_type().is_symlink() || !m.is_dir()) {
             let free = unique_path(&full, false);
             let moved = free
                 .strip_prefix(dest)
@@ -85,75 +79,9 @@ pub(crate) fn unlinked(
     Ok(out)
 }
 
-/// Files' "Extract to <name>\" target: a folder next to the archive, named after it without the
-/// archive extension (`photos.tar.gz` -> `photos`), made unique (`photos (2)`) if it exists.
-pub fn smart_extract_dir(archive: &Path) -> PathBuf {
-    let name = archive
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let (stem, _) = split_name(&name);
-    let stem = if stem.is_empty() {
-        messages::UNNAMED_ARCHIVE
-    } else {
-        stem
-    };
-    let dir = archive.parent().unwrap_or(Path::new("")).join(stem);
-    unique_path(&dir, false)
-}
-
-/// The one top-level name everything in the archive is under (`photos/a.jpg`, `photos/b/c.jpg`
-/// -> `photos`), when it is a folder. None for loose members, several top-level names, a
-/// single file, or an empty archive.
-pub fn single_root(entries: &[ArchiveEntry]) -> Option<String> {
-    let mut root: Option<&str> = None;
-    let mut is_dir = false;
-    for e in entries {
-        let p = e.path.trim_matches(|c| c == '/' || c == '\\');
-        if p.is_empty() {
-            continue;
-        }
-        let (top, rest) = match p.find(['/', '\\']) {
-            Some(i) => (&p[..i], true),
-            None => (p, false),
-        };
-        match root {
-            None => root = Some(top),
-            Some(r) if r.eq_ignore_ascii_case(top) => {}
-            Some(_) => return None,
-        }
-        is_dir |= rest || e.is_dir;
-    }
-    root.filter(|_| is_dir).map(str::to_string)
-}
-
-/// Where a "smart" extraction into `into` writes, and the folder that then holds the result.
-/// An archive whose members are all under one folder is extracted as is (no second wrapper
-/// folder around it); one with a single file too; anything else goes into a new folder named
-/// after the archive.
-pub fn smart_dest(archive: &Path, into: &Path, entries: &[ArchiveEntry]) -> (PathBuf, PathBuf) {
-    if let Some(root) = single_root(entries) {
-        return (into.to_path_buf(), into.join(windows_safe(&root)));
-    }
-    let files = entries.iter().filter(|e| !e.is_dir).count();
-    if files == 1
-        && entries
-            .iter()
-            .all(|e| !e.path.trim_matches('/').contains(['/', '\\']))
-    {
-        return (into.to_path_buf(), into.to_path_buf());
-    }
-    let d = named_dir(archive, into);
-    (d.clone(), d)
-}
-
-/// A new folder in `into` named after the archive (`photos.tar.gz` -> `photos`, `photos (2)`).
+/// A folder that is not there yet, in `into`, named after the archive (`photos.tar.gz` ->
+/// `photos`, `photos (2)`).
 pub fn named_dir(archive: &Path, into: &Path) -> PathBuf {
-    unique_path(&own_dir(archive, into), false)
-}
-
-/// [`named_dir`] without the number, whether it is there or not.
-pub(crate) fn own_dir(archive: &Path, into: &Path) -> PathBuf {
     let name = archive
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -164,7 +92,7 @@ pub(crate) fn own_dir(archive: &Path, into: &Path) -> PathBuf {
     } else {
         stem
     };
-    into.join(stem)
+    unique_path(&into.join(stem), false)
 }
 
 /// A device name of Windows (CON, NUL, COM1… with or without an extension) can't be a file:
@@ -216,30 +144,33 @@ pub(crate) fn legal_chars(comp: &str) -> String {
     out
 }
 
-/// Validates an archive member name and turns it into a relative path. `Ok(None)` for names
-/// that denote the archive root (`./`, empty). Errors on anything that could escape the target.
-pub(crate) fn sanitize(name: &str) -> Result<Option<PathBuf>> {
-    let n = name.replace('\\', "/");
-    if n.starts_with('/') {
-        return Err(ArchiveError::DangerousName);
+/// The parts of a member's name, both `/` and `\\` separating them; none for the archive's root (`./`, empty). `None` for a name that
+/// could leave the destination: absolute, on a drive or a share, or with a `..`.
+pub(crate) fn parts(name: &str) -> Option<Vec<&str>> {
+    let is_sep = |c: &u8| matches!(c, b'/' | b'\\');
+    if let [first, rest @ ..] = name.as_bytes() {
+        let drive = first.is_ascii_alphabetic()
+            && rest.first() == Some(&b':')
+            && rest.get(1).is_none_or(is_sep);
+        if is_sep(first) || drive {
+            return None;
+        }
     }
-    let mut out = PathBuf::new();
-    for comp in n.split('/') {
-        if comp.is_empty() || comp == "." {
+    let mut out = Vec::new();
+    for part in name.split(['/', '\\']) {
+        if part.is_empty() || part == "." {
             continue;
         }
-        if comp == ".." || comp.contains('\0') {
-            return Err(ArchiveError::DangerousName);
+        // Win32 strips trailing dots and spaces: ".. " would be ".."
+        if part.contains('\0') || part.trim_end_matches(['.', ' ']).is_empty() {
+            return None;
         }
-        // Win32 strips trailing dots/spaces, so ".. " would resolve to "..".
-        if comp.trim_end_matches(['.', ' ']).is_empty() {
-            return Err(ArchiveError::DangerousName);
-        }
-        out.push(windows_safe(&legal_chars(comp)));
+        out.push(part);
     }
-    Ok(if out.as_os_str().is_empty() {
-        None
-    } else {
-        Some(out)
-    })
+    Some(out)
+}
+
+/// A part of a member's name as Windows takes it.
+pub(crate) fn on_disk(part: &str) -> String {
+    windows_safe(&legal_chars(part))
 }

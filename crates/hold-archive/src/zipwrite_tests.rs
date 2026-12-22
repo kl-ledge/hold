@@ -89,7 +89,7 @@ fn check(arch: &Path, root: &Path) {
     // and with our own reader (rarchive), through extract
     let out = arch.with_extension("out");
     let _ = fs::remove_dir_all(&out);
-    crate::extract(arch, &out, &mut |_| {}, &|| false).unwrap();
+    crate::tests::extract(arch, &out, &mut |_| {}, &|| false).unwrap();
     let a = out.join(&base).join("alt klasör/büyük-rastgele.bin");
     assert_eq!(
         fs::read(a).unwrap(),
@@ -293,21 +293,22 @@ fn aes_reads_back_with_both_readers() {
         }
     }
 
-    let opts = |p: &str| crate::Options {
+    let opts = |p: &str| crate::tests::Options {
         password: Some(p.into()),
         ..Default::default()
     };
-    let e = crate::check_password(&arch, &opts("gizli şifre")).unwrap_err();
+    let e = crate::tests::check_password(&arch, &opts("gizli şifre")).unwrap_err();
     assert_eq!(e, ArchiveError::PasswordWrong);
     let out = b.join("out");
     assert!(
-        crate::extract_with(&arch, &out, &opts("gizli şifre"), &mut |_| {}, &|| false).is_err()
+        crate::tests::extract_with(&arch, &out, &opts("gizli şifre"), &mut |_| {}, &|| false)
+            .is_err()
     );
-    crate::check_password(&arch, &opts(PW)).unwrap();
-    let listed = crate::list_with(&arch, &opts(PW)).unwrap();
+    crate::tests::check_password(&arch, &opts(PW)).unwrap();
+    let listed = crate::tests::list_with(&arch, &opts(PW)).unwrap();
     assert_eq!(listed.len(), items.len());
     assert!(listed.iter().all(|e| e.encrypted != e.is_dir), "{listed:?}");
-    let st = crate::extract_with(&arch, &out, &opts(PW), &mut |_| {}, &|| false).unwrap();
+    let st = crate::tests::extract_with(&arch, &out, &opts(PW), &mut |_| {}, &|| false).unwrap();
     assert_eq!(st.files, 203);
     for item in items.iter().filter(|i| !i.is_dir) {
         assert_eq!(
@@ -382,13 +383,12 @@ fn aes_zip64_past_4_gib() {
             assert_eq!(got, fs::read(&item.path).unwrap(), "{}", item.name);
         }
     }
-    let opts = crate::Options {
+    let opts = crate::tests::Options {
         password: Some(PW.into()),
         only: vec!["kaynak/sonra".into()],
-        ..Default::default()
     };
     let out = b.join("out");
-    let st = crate::extract_with(&arch, &out, &opts, &mut |_| {}, &|| false).unwrap();
+    let st = crate::tests::extract_with(&arch, &out, &opts, &mut |_| {}, &|| false).unwrap();
     assert_eq!(st.files, 20);
     for item in items.iter().filter(|i| !i.is_dir && i.size != big) {
         assert_eq!(

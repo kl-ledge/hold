@@ -7,7 +7,7 @@
 //! ([`read_dir`]) keep the form they were given in.
 
 use std::ffi::OsString;
-use std::fs::{File, FileType, Metadata, Permissions};
+use std::fs::{File, Metadata};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -67,11 +67,6 @@ pub(crate) fn canonicalize(p: impl AsRef<Path>) -> io::Result<PathBuf> {
     std::fs::canonicalize(system(p.as_ref()))
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
-pub(crate) fn set_permissions(p: impl AsRef<Path>, perm: Permissions) -> io::Result<()> {
-    std::fs::set_permissions(system(p.as_ref()), perm)
-}
-
 pub(crate) fn create_dir(p: impl AsRef<Path>) -> io::Result<()> {
     std::fs::create_dir(system(p.as_ref()))
 }
@@ -84,20 +79,12 @@ pub(crate) fn remove_file(p: impl AsRef<Path>) -> io::Result<()> {
     std::fs::remove_file(system(p.as_ref()))
 }
 
-pub(crate) fn remove_dir(p: impl AsRef<Path>) -> io::Result<()> {
-    std::fs::remove_dir(system(p.as_ref()))
-}
-
+#[cfg(test)]
 pub(crate) fn remove_dir_all(p: impl AsRef<Path>) -> io::Result<()> {
     std::fs::remove_dir_all(system(p.as_ref()))
 }
 
-/// Replaces what is at `to`: only for a caller that decided so. See [`rename_new`].
-pub(crate) fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
-    std::fs::rename(system(from.as_ref()), system(to.as_ref()))
-}
-
-/// [`rename`], failing with `AlreadyExists` where that would replace a file.
+/// Renames, failing with `AlreadyExists` where that would replace a file.
 #[cfg(windows)]
 pub(crate) fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
     let (from, to) = (system(from), system(to));
@@ -119,13 +106,12 @@ pub(crate) fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
     if symlink_metadata(to).is_ok() {
         return Err(io::ErrorKind::AlreadyExists.into());
     }
-    rename(from, to)
+    std::fs::rename(from, to)
 }
 
 /// One item of a folder.
 pub(crate) struct Item {
     pub name: OsString,
-    pub kind: FileType,
 }
 
 pub(crate) fn read_dir(p: impl AsRef<Path>) -> io::Result<impl Iterator<Item = io::Result<Item>>> {
@@ -133,7 +119,6 @@ pub(crate) fn read_dir(p: impl AsRef<Path>) -> io::Result<impl Iterator<Item = i
         let e = e?;
         Ok(Item {
             name: e.file_name(),
-            kind: e.file_type()?,
         })
     }))
 }
