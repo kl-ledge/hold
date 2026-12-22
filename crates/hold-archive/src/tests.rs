@@ -4,21 +4,27 @@
 //! rustyfiles' tests of the formats, through the crate's functions. Their Turkish names are test
 //! data: they do not survive a wrong encoding.
 
-use std::cell::Cell;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::format::{Kind, kind_of, kind_of_name};
-#[cfg(windows)]
-use crate::fs::rename_new;
-use crate::names_on_disk::{legal_chars, sanitize, windows_safe};
+use crate::names_on_disk::{legal_chars, windows_safe};
 use crate::pack::{create_part, sz_content_methods};
-use crate::place::{children, keep_both, place_dir};
-use crate::*;
+use crate::{
+    ArchiveError, CompressOptions, Format, Progress, Result, compress, compress_with, formats,
+    is_supported, messages, named_dir, needs_password, rar, volume, volume_set,
+};
+pub(crate) use upstream::{
+    Options, check_password, extract, extract_with, list, list_with, sanitize,
+};
 
+mod extract_tests;
 mod hold_tests;
+mod samples;
+mod table_tests;
+mod upstream;
 
 #[test]
 fn numbered_tar_downloads_keep_the_compressed_tar_format() {
@@ -74,85 +80,6 @@ fn the_part_file_never_writes_through_a_link_put_at_its_name() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-fn ent(path: &str, is_dir: bool) -> ArchiveEntry {
-    ArchiveEntry {
-        path: path.into(),
-        size: 1,
-        packed: 0,
-        is_dir,
-        modified_ms: 0,
-        encrypted: false,
-    }
-}
-
-#[test]
-fn smart_extraction_wraps_only_loose_members() {
-    // everything under one folder: no wrapper
-    let one = [
-        ent("photos/", true),
-        ent("photos/a.jpg", false),
-        ent("photos/sub/b.jpg", false),
-    ];
-    assert_eq!(single_root(&one).as_deref(), Some("photos"));
-    // (no directory entry of its own, back slashes)
-    assert_eq!(
-        single_root(&[ent(r"Photos\a.jpg", false), ent(r"photos\b.jpg", false)]).as_deref(),
-        Some("Photos")
-    );
-    // loose members, a single file, nothing
-    assert_eq!(
-        single_root(&[ent("a.txt", false), ent("b/c.txt", false)]),
-        None
-    );
-    assert_eq!(single_root(&[ent("a.txt", false)]), None);
-    assert_eq!(single_root(&[]), None);
-
-    let dir = std::env::temp_dir().join(format!("hold-smart-{}", std::process::id()));
-    let _ = fs::create_dir_all(&dir);
-    let arc = dir.join("stuff.tar.gz");
-    assert_eq!(
-        smart_dest(&arc, &dir, &one),
-        (dir.clone(), dir.join("photos"))
-    );
-    assert_eq!(
-        smart_dest(&arc, &dir, &[ent("a.txt", false)]),
-        (dir.clone(), dir.clone())
-    );
-    let loose = [ent("a.txt", false), ent("b.txt", false)];
-    assert_eq!(
-        smart_dest(&arc, &dir, &loose),
-        (dir.join("stuff"), dir.join("stuff"))
-    );
-    // the name is taken: a new one
-    fs::create_dir_all(dir.join("stuff")).unwrap();
-    assert_eq!(smart_dest(&arc, &dir, &loose).0, dir.join("stuff (2)"));
-    let _ = fs::remove_dir_all(&dir);
-}
-
-/// A tar.gz of `members` with their names as written (set_path would drop a "./"); a name ending in `/` is a folder.
-fn tgz(path: &Path, members: &[&str]) {
-    let mut tb = tar::Builder::new(flate2::write::GzEncoder::new(
-        File::create(path).unwrap(),
-        flate2::Compression::fast(),
-    ));
-    for m in members {
-        let dir = m.ends_with('/');
-        let data = if dir { &b""[..] } else { m.as_bytes() };
-        let mut h = tar::Header::new_gnu();
-        h.as_old_mut().name[..m.len()].copy_from_slice(m.as_bytes());
-        h.set_entry_type(if dir {
-            tar::EntryType::Directory
-        } else {
-            tar::EntryType::Regular
-        });
-        h.set_size(data.len() as u64);
-        h.set_mode(0o644);
-        h.set_cksum();
-        tb.append(&h, data).unwrap();
-    }
-    tb.into_inner().unwrap().finish().unwrap();
-}
-
 /// Every item under `d` (relative, `/`-separated) with a file's bytes; a link is listed, not followed.
 fn tree(d: &Path) -> Vec<(String, Option<Vec<u8>>)> {
     fn walk(root: &Path, d: &Path, out: &mut Vec<(String, Option<Vec<u8>>)>) {
@@ -191,429 +118,6 @@ fn junction(link: &Path, target: &Path) -> bool {
     #[cfg(unix)]
     let made = std::os::unix::fs::symlink(target, link).is_ok();
     made
-}
-
-/// Each layout ends where a listing's decision ([`smart_dest`]) puts it, also where a folder, a file or a link takes the name.
-#[test]
-fn a_smart_tar_extraction_ends_where_its_listing_put_it() {
-    let layouts: [&[&str]; 7] = [
-        &["proje/", "proje/a.txt", "proje/sub/b.txt"],
-        &["proje/a.txt", "proje/sub/b.txt"],
-        &["a.txt", "b/c.txt"],
-        &["only.txt"],
-        &["e/", "only.txt"],
-        &[],
-        &["./", "./a.txt", "./b.txt"],
-    ];
-    let base = tmp("smart-tar");
-    for (i, members) in layouts.iter().enumerate() {
-        let arch = base.join(format!("stuff{i}.tar.gz"));
-        tgz(&arch, members);
-        for pass in ["empty", "taken", "link"] {
-            let (old, new, outside) = (
-                base.join(format!("{i}-{pass}-old")),
-                base.join(format!("{i}-{pass}-new")),
-                base.join(format!("{i}-{pass}-outside")),
-            );
-            fs::create_dir_all(&outside).unwrap();
-            for d in [&old, &new] {
-                fs::create_dir_all(d).unwrap();
-                if pass == "taken" {
-                    fs::create_dir_all(d.join("proje")).unwrap();
-                    fs::write(d.join("proje/a.txt"), b"old").unwrap();
-                    fs::create_dir_all(d.join(format!("stuff{i}"))).unwrap();
-                    fs::write(d.join("only.txt"), b"old").unwrap();
-                } else if pass == "link" {
-                    assert!(
-                        junction(&d.join("proje"), &outside),
-                        "the link could be made"
-                    );
-                }
-            }
-            // the reference: the listing decides, then one extraction
-            let (dest, was) = smart_dest(&arch, &old, &list(&arch).unwrap());
-            extract(&arch, &dest, &mut |_| {}, &|| false).unwrap();
-            let (_, is) =
-                extract_smart_with(&arch, &new, &Options::default(), &mut |_| {}, &|| false)
-                    .unwrap();
-            let what = format!("{members:?}, {pass}");
-            assert_eq!(tree(&old), tree(&new), "{what}");
-            assert_eq!(
-                fs::read_dir(&outside).unwrap().count(),
-                0,
-                "{what}: nothing went through the link"
-            );
-            let (was, is) = (
-                was.strip_prefix(&old).unwrap().to_path_buf(),
-                is.strip_prefix(&new).unwrap().to_path_buf(),
-            );
-            // (the listing's answer is the link itself, not the folder the members went to)
-            if pass == "link" && was == Path::new("proje") {
-                assert_eq!(is, Path::new("proje (2)"), "{what}");
-            } else {
-                assert_eq!(was, is, "{what}");
-            }
-        }
-    }
-    // one folder named in two spellings (NTFS does not tell them apart)
-    if cfg!(windows) {
-        let case = base.join("case.tar.gz");
-        tgz(&case, &["Proje/a.txt", "proje/b.txt"]);
-        let into = base.join("case");
-        let (_, is) =
-            extract_smart_with(&case, &into, &Options::default(), &mut |_| {}, &|| false).unwrap();
-        assert_eq!(children(&into).unwrap().len(), 1);
-        assert!(
-            is.join("a.txt").is_file() && is.join("b.txt").is_file(),
-            "{}",
-            is.display()
-        );
-    }
-    // a file holding the top folder's name: the folder takes a free one
-    let into = base.join("file-in-the-way");
-    fs::create_dir_all(&into).unwrap();
-    fs::write(into.join("proje"), b"a file").unwrap();
-    let (_, is) = extract_smart_with(
-        &base.join("stuff0.tar.gz"),
-        &into,
-        &Options::default(),
-        &mut |_| {},
-        &|| false,
-    )
-    .unwrap();
-    assert_eq!(is, into.join("proje (2)"));
-    assert_eq!(
-        fs::read(into.join("proje (2)/sub/b.txt")).unwrap(),
-        b"proje/sub/b.txt"
-    );
-    // other formats: a zip with one folder (listed first), a single compressed file (not listed)
-    let zip = base.join("z.zip");
-    {
-        let mut zw = zip::ZipWriter::new(File::create(&zip).unwrap());
-        zw.start_file("proje/a.txt", zip::write::SimpleFileOptions::default())
-            .unwrap();
-        zw.write_all(b"z").unwrap();
-        zw.finish().unwrap();
-    }
-    let gz = base.join("not.txt.gz");
-    {
-        let mut e = flate2::write::GzEncoder::new(
-            File::create(&gz).unwrap(),
-            flate2::Compression::default(),
-        );
-        e.write_all(b"gz").unwrap();
-        e.finish().unwrap();
-    }
-    let into = base.join("others");
-    assert_eq!(
-        extract_smart_with(&zip, &into, &Options::default(), &mut |_| {}, &|| false)
-            .unwrap()
-            .1,
-        into.join("proje")
-    );
-    assert_eq!(
-        extract_smart_with(&gz, &into, &Options::default(), &mut |_| {}, &|| false)
-            .unwrap()
-            .1,
-        into
-    );
-    assert_eq!(fs::read(into.join("not.txt")).unwrap(), b"gz");
-    let _ = fs::remove_dir_all(&base);
-}
-
-/// Cancelled or failed, what was written stays in the folder named after the archive, and no work folder is left.
-#[test]
-fn a_stopped_smart_tar_extraction_keeps_what_it_wrote_and_no_work_folder() {
-    let base = tmp("smart-tar-stop");
-    let arch = base.join("big.tar.gz");
-    // bigger than parwrite::SMALL, so each member is written in the order it is read
-    let data = vec![7u8; parwrite::SMALL as usize + 1];
-    {
-        let mut tb = tar::Builder::new(flate2::write::GzEncoder::new(
-            File::create(&arch).unwrap(),
-            flate2::Compression::fast(),
-        ));
-        for name in ["proje/one.bin", "proje/two.bin", "proje/three.bin"] {
-            let mut h = tar::Header::new_gnu();
-            h.set_size(data.len() as u64);
-            h.set_mode(0o644);
-            tb.append_data(&mut h, name, &data[..]).unwrap();
-        }
-        tb.into_inner().unwrap().finish().unwrap();
-    }
-    let work_left = |d: &Path| {
-        fs::read_dir(d)
-            .unwrap()
-            .flatten()
-            .any(|e| e.file_name().to_string_lossy().starts_with(".hold-extract"))
-    };
-    // cancelled as the second member begins
-    let into = base.join("cancel");
-    let stop = Cell::new(false);
-    let err = extract_smart_with(
-        &arch,
-        &into,
-        &Options::default(),
-        &mut |p| stop.set(stop.get() || p.current.ends_with("two.bin")),
-        &|| stop.get(),
-    )
-    .unwrap_err();
-    assert!(err == ArchiveError::Cancelled, "{err}");
-    assert!(!work_left(&into));
-    assert_eq!(fs::read(into.join("big/proje/one.bin")).unwrap(), data);
-    assert!(!into.join("big/proje/two.bin").exists());
-    // cancelled before anything was written: nothing at all
-    let into = base.join("at-once");
-    assert!(extract_smart_with(&arch, &into, &Options::default(), &mut |_| {}, &|| true).is_err());
-    assert_eq!(fs::read_dir(&into).unwrap().count(), 0);
-    // a damaged archive: its error, and no work folder either
-    let bytes = fs::read(&arch).unwrap();
-    let cut = base.join("cut.tar.gz");
-    fs::write(&cut, &bytes[..bytes.len() / 2]).unwrap();
-    let into = base.join("cut");
-    let err =
-        extract_smart_with(&cut, &into, &Options::default(), &mut |_| {}, &|| false).unwrap_err();
-    assert!(err != ArchiveError::Cancelled, "{err}");
-    assert!(!work_left(&into));
-    let _ = fs::remove_dir_all(&base);
-}
-
-/// Files whose names are taken are asked about once, all together, and each answer holds; in every kind of archive.
-#[test]
-fn taken_names_are_asked_about_and_the_answers_hold() {
-    let base = tmp("asking");
-    let src = base.join("proje");
-    fs::create_dir_all(src.join("sub")).unwrap();
-    for f in ["a.txt", "b.txt", "c.txt", "sub/d.txt"] {
-        fs::write(src.join(f), format!("new {f}")).unwrap();
-    }
-    // three of the four are there
-    let there = |d: &Path| {
-        fs::create_dir_all(d.join("proje/sub")).unwrap();
-        for f in ["a.txt", "b.txt", "sub/d.txt"] {
-            fs::write(d.join("proje").join(f), "old").unwrap();
-        }
-    };
-    let files = |d: &Path| -> Vec<String> {
-        tree(d)
-            .into_iter()
-            .filter_map(|(p, data)| Some(format!("{p}={}", String::from_utf8(data?).unwrap())))
-            .collect()
-    };
-    for (name, format) in [
-        ("x.zip", Format::Zip),
-        ("x.7z", Format::SevenZ),
-        ("x.tar.zst", Format::TarZst),
-    ] {
-        let arch = base.join(name);
-        compress(
-            std::slice::from_ref(&src),
-            &arch,
-            format,
-            1,
-            &mut |_| {},
-            &|| false,
-        )
-        .unwrap();
-        let run = |into: &Path, place: Place, ask: Ask| {
-            extract_asking(
-                &arch,
-                into,
-                place,
-                &Options::default(),
-                ask,
-                &mut |_| {},
-                &|| false,
-            )
-        };
-
-        let into = base.join(format!("{name}-each"));
-        there(&into);
-        let mut asked = Vec::new();
-        let mut each = |found: &[Clash]| {
-            asked.extend(
-                found
-                    .iter()
-                    .map(|c| (c.name.clone(), c.size, c.there.clone())),
-            );
-            Some(
-                found
-                    .iter()
-                    .map(|c| match &*c.name {
-                        "proje/a.txt" => Taken::Replace,
-                        "proje/b.txt" => Taken::Skip,
-                        _ => Taken::As("e.txt".into()),
-                    })
-                    .collect(),
-            )
-        };
-        let (_, at) = run(&into, Place::Smart, &mut each).unwrap();
-        asked.sort();
-        let want = |f: &str, size| (format!("proje/{f}"), size, into.join("proje").join(f));
-        assert_eq!(
-            asked,
-            [want("a.txt", 9), want("b.txt", 9), want("sub/d.txt", 13)],
-            "{name}"
-        );
-        assert_eq!(at, into.join("proje"), "{name}");
-        let mut is = files(&into);
-        is.sort();
-        assert_eq!(
-            is,
-            [
-                "proje/a.txt=new a.txt",
-                "proje/b.txt=old",
-                "proje/c.txt=new c.txt",
-                "proje/sub/d.txt=old",
-                "proje/sub/e.txt=new sub/d.txt"
-            ],
-            "{name}"
-        );
-
-        // stopped at the question: as it was
-        let into = base.join(format!("{name}-stop"));
-        there(&into);
-        let before = tree(&into);
-        let err = run(&into, Place::Folder, &mut |_| None).unwrap_err();
-        assert!(err == ArchiveError::Cancelled, "{name}: {err}");
-        assert_eq!(tree(&into), before, "{name}");
-
-        // both kept: the number the writers always gave
-        run(&into, Place::Folder, &mut keep_both).unwrap();
-        assert_eq!(
-            fs::read(into.join("proje/a (2).txt")).unwrap(),
-            b"new a.txt",
-            "{name}"
-        );
-        assert_eq!(
-            fs::read(into.join("proje/a.txt")).unwrap(),
-            b"old",
-            "{name}"
-        );
-
-        // a folder of its own: the one that is there is used only to replace or to leave out
-        let into = base.join(format!("{name}-named"));
-        there(&into.join("x"));
-        let (_, at) = run(&into, Place::Named, &mut keep_both).unwrap();
-        assert_eq!(at, into.join("x (2)"), "{name}");
-        assert_eq!(
-            fs::read(into.join("x/proje/a.txt")).unwrap(),
-            b"old",
-            "{name}"
-        );
-        let (_, at) = run(&into, Place::Named, &mut |found| {
-            Some(vec![Taken::Replace; found.len()])
-        })
-        .unwrap();
-        assert_eq!(at, into.join("x"), "{name}");
-        assert_eq!(files(&into.join("x")), files(&into.join("x (2)")), "{name}");
-        assert_eq!(
-            fs::read_dir(&into).unwrap().count(),
-            2,
-            "{name}: no work folder is left"
-        );
-
-        // behind a link nothing is asked about and nothing is written
-        let (into, outside) = (
-            base.join(format!("{name}-link")),
-            base.join(format!("{name}-outside")),
-        );
-        fs::create_dir_all(&into).unwrap();
-        there(&outside);
-        assert!(
-            junction(&into.join("proje"), &outside.join("proje")),
-            "the link could be made"
-        );
-        let before = tree(&outside);
-        run(&into, Place::Folder, &mut |_| panic!("{name}: asked")).unwrap();
-        assert_eq!(tree(&outside), before, "{name}");
-    }
-    let _ = fs::remove_dir_all(&base);
-}
-
-/// A file that is to be replaced is there until the new one is whole: a damaged archive leaves it as it was.
-#[test]
-fn a_damaged_member_does_not_replace_the_file() {
-    let base = tmp("asking-damaged");
-    let file = base.join("a.txt");
-    let data = vec![b'n'; 200_000];
-    fs::write(&file, &data).unwrap();
-    let zip = base.join("z.zip");
-    compress(
-        std::slice::from_ref(&file),
-        &zip,
-        Format::Zip,
-        0,
-        &mut |_| {},
-        &|| false,
-    )
-    .unwrap();
-    let mut replace = |found: &[Clash]| Some(vec![Taken::Replace; found.len()]);
-    let into = base.join("into");
-    fs::create_dir_all(&into).unwrap();
-    fs::write(into.join("a.txt"), b"old").unwrap();
-    let bytes = fs::read(&zip).unwrap();
-    let mut bad = bytes.clone();
-    bad[100_000] ^= 1;
-    fs::write(&zip, &bad).unwrap();
-    assert!(
-        extract_asking(
-            &zip,
-            &into,
-            Place::Folder,
-            &Options::default(),
-            &mut replace,
-            &mut |_| {},
-            &|| false
-        )
-        .is_err()
-    );
-    assert_eq!(fs::read(into.join("a.txt")).unwrap(), b"old");
-    assert_eq!(
-        fs::read_dir(&into).unwrap().count(),
-        1,
-        "no part of the new one stays"
-    );
-    // the good one does, a read-only file too
-    fs::write(&zip, &bytes).unwrap();
-    let mut ro = fs::metadata(into.join("a.txt")).unwrap().permissions();
-    ro.set_readonly(true);
-    fs::set_permissions(into.join("a.txt"), ro).unwrap();
-    extract_asking(
-        &zip,
-        &into,
-        Place::Folder,
-        &Options::default(),
-        &mut replace,
-        &mut |_| {},
-        &|| false,
-    )
-    .unwrap();
-    assert_eq!(fs::read(into.join("a.txt")).unwrap(), data);
-    let _ = fs::remove_dir_all(&base);
-}
-
-/// Windows refuses to rename a folder while a file in it is open: the folder is then placed item by item.
-#[test]
-fn a_folder_with_a_file_open_in_it_is_still_placed() {
-    let base = tmp("place-open");
-    let from = base.join("from");
-    fs::create_dir_all(from.join("sub")).unwrap();
-    fs::write(from.join("sub/f.txt"), b"f").unwrap();
-    fs::write(from.join("g.txt"), b"g").unwrap();
-    let open = File::open(from.join("sub/f.txt")).unwrap();
-    #[cfg(windows)]
-    assert!(
-        rename_new(&from, &base.join("plain")).is_err(),
-        "the folder itself cannot be renamed"
-    );
-    let at = place_dir(&from, &base.join("to"), &mut 0).unwrap();
-    drop(open);
-    assert_eq!(at, base.join("to"));
-    assert_eq!(fs::read(at.join("sub/f.txt")).unwrap(), b"f");
-    assert_eq!(fs::read(at.join("g.txt")).unwrap(), b"g");
-    assert!(!from.exists());
-    let _ = fs::remove_dir_all(&base);
 }
 
 #[test]
@@ -770,7 +274,7 @@ fn roundtrip(format: Format, name: &str) {
     let big = listed.iter().find(|e| e.path.ends_with("big.bin")).unwrap();
     assert_eq!(big.size, 700_000);
 
-    let dest = smart_extract_dir(&arch);
+    let dest = named_dir(&arch, arch.parent().unwrap());
     assert_eq!(
         dest.file_name().unwrap().to_string_lossy(),
         name.split('.').next().unwrap()
@@ -807,7 +311,7 @@ fn roundtrip(format: Format, name: &str) {
         b"merhaba dunya"
     );
     assert_eq!(
-        smart_extract_dir(&arch)
+        named_dir(&arch, arch.parent().unwrap())
             .file_name()
             .unwrap()
             .to_string_lossy(),
@@ -1064,64 +568,6 @@ fn a_leftover_part_is_not_packed() {
     let _ = fs::remove_dir_all(&root);
 }
 
-/// A tar's small files go through the writer pool; `Options::max_bytes` must count those too, or a crafted `.tar.gz`
-/// of many small files fills TEMP for the preview (the pool once wrote them without looking at the limit).
-#[test]
-fn a_limit_stops_small_tar_members_written_by_the_pool() {
-    let out = tmp("tar-bomb");
-    let arch = out.join("bomb.tar");
-    {
-        let mut tb = tar::Builder::new(File::create(&arch).unwrap());
-        for name in ["one.bin", "two.bin"] {
-            let mut h = tar::Header::new_gnu();
-            h.set_size(3 << 20);
-            h.set_mode(0o644);
-            tb.append_data(&mut h, name, vec![0u8; (3 << 20) as usize].as_slice())
-                .unwrap();
-        }
-        tb.finish().unwrap();
-    }
-    let dest = out.join("capped");
-    let opts = Options {
-        max_bytes: Some(4 << 20),
-        ..Default::default()
-    };
-    let err = extract_with(&arch, &dest, &opts, &mut |_| {}, &|| false).unwrap_err();
-    assert_eq!(err, ArchiveError::TooBig);
-    let free = out.join("free");
-    let st = extract_with(&arch, &free, &Options::default(), &mut |_| {}, &|| false).unwrap();
-    assert_eq!((st.files, st.bytes), (2, 6 << 20));
-    let _ = fs::remove_dir_all(&out);
-}
-
-/// A member that writes more than the extraction may (a private security report: a small archive decoding to gigabytes for the
-/// preview) stops it, and leaves no half file; the same archive extracts without a limit.
-#[test]
-fn a_limit_on_the_bytes_written_stops_the_extraction() {
-    let out = tmp("bomb");
-    let arch = out.join("bomb.zip");
-    {
-        let mut zw = zip::ZipWriter::new(File::create(&arch).unwrap());
-        let o = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Deflated);
-        zw.start_file("big.bin", o).unwrap();
-        zw.write_all(&vec![0u8; 4 << 20]).unwrap();
-        zw.finish().unwrap();
-    }
-    let dest = out.join("capped");
-    let opts = Options {
-        max_bytes: Some(1 << 20),
-        ..Default::default()
-    };
-    let err = extract_with(&arch, &dest, &opts, &mut |_| {}, &|| false).unwrap_err();
-    assert_eq!(err, ArchiveError::TooBig);
-    assert!(!dest.join("big.bin").exists(), "no half file");
-    let free = out.join("free");
-    extract_with(&arch, &free, &Options::default(), &mut |_| {}, &|| false).unwrap();
-    assert_eq!(fs::metadata(free.join("big.bin")).unwrap().len(), 4 << 20);
-    let _ = fs::remove_dir_all(&out);
-}
-
 /// Packs `files` into one solid 7z (its small members are written by the pool).
 fn solid_7z(out: &Path, files: &[(String, Vec<u8>)]) -> PathBuf {
     let src = out.join("src");
@@ -1270,7 +716,7 @@ fn a_single_file_7z_stops_soon_after_a_cancel() {
 }
 
 #[test]
-fn a_limit_a_failed_write_and_a_cancel_stop_a_solid_7z() {
+fn a_failed_write_and_a_cancel_stop_a_solid_7z() {
     let out = tmp("solid-stop");
     let arch = solid_7z(
         &out,
@@ -1279,21 +725,10 @@ fn a_limit_a_failed_write_and_a_cancel_stop_a_solid_7z() {
             ("b/two.bin".into(), vec![1; 3 << 20]),
         ],
     );
-    let opts = Options {
-        max_bytes: Some(4 << 20),
-        ..Default::default()
-    };
-    let err = extract_with(&arch, &out.join("capped"), &opts, &mut |_| {}, &|| false).unwrap_err();
-    assert_eq!(err, ArchiveError::TooBig);
-    // a folder can't be made where a file is: the pool fails on the last member, after the decoder is done
+    // the destination is a file: the pool can write nothing
     let blocked = out.join("blocked");
-    fs::create_dir_all(&blocked).unwrap();
-    fs::write(blocked.join("b"), b"a file").unwrap();
-    let opts = Options {
-        only: vec!["a/one.bin".into(), "b/two.bin".into()],
-        ..Default::default()
-    };
-    let err = extract_with(&arch, &blocked, &opts, &mut |_| {}, &|| false).unwrap_err();
+    fs::write(&blocked, b"a file").unwrap();
+    let err = extract(&arch, &blocked, &mut |_| {}, &|| false).unwrap_err();
     assert!(
         matches!(&err, ArchiveError::Io(text) if text.contains("blocked")),
         "{err:?}"
@@ -1521,11 +956,10 @@ fn sanitize_cases() {
     assert!(sanitize("/etc/passwd").is_err());
     assert!(sanitize("a\\..\\b").is_err());
     assert!(sanitize(".. /x").is_err());
-    // (no drive prefix and no stream is written: the colon becomes an underscore, so both stay inside the target)
-    assert_eq!(
-        sanitize("C:/Windows/x").unwrap().unwrap(),
-        PathBuf::from("C_").join("Windows").join("x")
-    );
+    // (a drive is refused, where upstream writes `C_`; no stream is written: the colon becomes an underscore)
+    assert!(sanitize("C:/Windows/x").is_err() && sanitize(r"c:\x").is_err());
+    assert!(sanitize("C:").is_err() && sanitize(r"\\nas\x").is_err());
+    assert_eq!(sanitize("C:x").unwrap().unwrap(), PathBuf::from("C_x"));
     assert_eq!(
         sanitize("file.txt:stream").unwrap().unwrap(),
         PathBuf::from("file.txt_stream")
@@ -1591,7 +1025,7 @@ fn gz_and_tar_gz_read() {
         tb.into_inner().unwrap().finish().unwrap();
     }
     assert_eq!(list(&tgz).unwrap()[0].path, "k/x.txt");
-    let dest = smart_extract_dir(&tgz);
+    let dest = named_dir(&tgz, tgz.parent().unwrap());
     assert_eq!(dest.file_name().unwrap(), "p");
     extract(&tgz, &dest, &mut |_| {}, &|| false).unwrap();
     assert_eq!(fs::read(dest.join("k/x.txt")).unwrap(), b"abc");
@@ -1933,7 +1367,7 @@ fn split_tar_zst_volumes_and_extract_dir_name() {
     .unwrap();
     let first = split_into(&arch, &out, "t.tar.zst", 2);
     assert_eq!(
-        smart_extract_dir(&first)
+        named_dir(&first, first.parent().unwrap())
             .file_name()
             .unwrap()
             .to_string_lossy(),
@@ -2008,7 +1442,7 @@ fn rar_list_extract_single_volume() {
         .unwrap();
     assert_eq!((b.size, b.is_dir), (300_000, false));
 
-    let dest = smart_extract_dir(&arch);
+    let dest = named_dir(&arch, arch.parent().unwrap());
     assert_eq!(dest.file_name().unwrap(), "proje");
     let es = extract(&arch, &dest, &mut |_| {}, &|| false).unwrap();
     assert_eq!(es.files, 2);
@@ -2135,7 +1569,7 @@ fn rar_multi_volume_part_naming() {
     }
     assert_eq!(volume_set(&out.join("m.part2.rar")).len(), 2);
     assert_eq!(
-        smart_extract_dir(&out.join("m.part1.rar"))
+        named_dir(&out.join("m.part1.rar"), &out)
             .file_name()
             .unwrap(),
         "m"

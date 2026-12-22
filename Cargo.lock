@@ -1676,6 +1676,7 @@ dependencies = [
  "lzma-rust2 0.25.0",
  "oem_cp",
  "rarchive",
+ "rustix",
  "sevenz-rust2",
  "tar",
  "zip",

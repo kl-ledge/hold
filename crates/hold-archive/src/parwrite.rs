@@ -7,17 +7,8 @@
 //! The archive stream is still read in order by one thread; it hands each small file's bytes
 //! here (bounded by a byte budget) and keeps going.
 
-use std::collections::HashSet;
-use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
-use std::sync::{Arc, Condvar, Mutex};
-use std::time::SystemTime;
-
-use crate::error::{ArchiveError, At, Result};
-use crate::names_on_disk::unique_path;
-use crate::{fs, messages, timeconv};
+use std::sync::mpsc::{SyncSender, sync_channel};
+use std::sync::{Condvar, Mutex, MutexGuard};
 
 /// Files up to this size go to the pool (bigger ones are streamed by the caller).
 pub(crate) const SMALL: u64 = 4 << 20;
@@ -33,206 +24,72 @@ pub(crate) fn threads() -> usize {
 /// Bytes waiting in the queue at most.
 const BUDGET: u64 = 64 << 20;
 
-struct Job {
-    wanted: PathBuf,
-    data: Vec<u8>,
-    mtime: Option<SystemTime>,
+/// The way to the writers.
+pub(crate) struct Pool<'a> {
+    tx: SyncSender<(usize, Vec<u8>)>,
+    queue: &'a Queue,
 }
 
 #[derive(Default)]
-struct Shared {
-    files: AtomicU64,
-    bytes: AtomicU64,
-    renamed: AtomicU64,
-    /// The first error a writer hit; the reader stops at its next entry.
-    error: Mutex<Option<ArchiveError>>,
-    failed: AtomicBool,
-    /// Stop writing queued files (cancelled).
-    stop: AtomicBool,
-    queued: Mutex<u64>,
+struct Queue {
+    bytes: Mutex<u64>,
     room: Condvar,
-    /// Folders already created.
-    made: Mutex<HashSet<PathBuf>>,
 }
 
-pub(crate) struct ParWriter {
-    tx: Option<SyncSender<Job>>,
-    threads: Vec<std::thread::JoinHandle<()>>,
-    sh: Arc<Shared>,
-}
-
-/// Creates `wanted` (or a free variant of its name: never overwrites) with `data`.
-/// Returns whether the name had to change.
-pub(crate) fn write_new(
-    wanted: &Path,
-    data: &[u8],
-    mtime: Option<SystemTime>,
-    made: &Mutex<HashSet<PathBuf>>,
-) -> Result<bool> {
-    // each folder once (asking the file system again per file costs two calls through the
-    // antivirus filter)
-    if let Some(parent) = wanted.parent()
-        && !made.lock().unwrap().contains(parent)
-    {
-        fs::create_dir_all(parent).at(parent)?;
-        made.lock().unwrap().insert(parent.to_path_buf());
+impl Queue {
+    fn lock(&self) -> MutexGuard<'_, u64> {
+        self.bytes.lock().unwrap_or_else(|p| p.into_inner())
     }
-    // the plain name first; only a clash looks for a free one
-    let mut target = wanted.to_path_buf();
-    let mut file = loop {
-        match fs::create_new(&target) {
-            Ok(f) => break f,
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                let next = unique_path(wanted, true);
-                if next == target {
-                    // unique_path saw nothing there yet create_new did: someone else's race
-                    return Err(e).at(&target);
-                }
-                target = next;
+}
+
+impl Pool<'_> {
+    /// Runs `read` with a pool of `threads` that calls `write` for each file it is given, and waits
+    /// for the last one. `write` must not panic, and must come back quickly once all is to stop:
+    /// every file of the queue still goes through it.
+    pub(crate) fn run<R>(
+        threads: usize,
+        write: &(dyn Fn(usize, Vec<u8>) + Sync),
+        read: impl FnOnce(&Pool) -> R,
+    ) -> R {
+        let (tx, rx) = sync_channel(1024);
+        let (rx, queue) = (Mutex::new(rx), Queue::default());
+        std::thread::scope(|s| {
+            // (dropped when `read` returns or panics: the writers then end)
+            let pool = Pool { tx, queue: &queue };
+            for _ in 0..threads.max(1) {
+                s.spawn(|| {
+                    loop {
+                        let next = rx.lock().unwrap_or_else(|p| p.into_inner()).recv();
+                        let Ok((i, data)): Result<(usize, Vec<u8>), _> = next else {
+                            return;
+                        };
+                        let n = data.len() as u64;
+                        write(i, data);
+                        *queue.lock() -= n;
+                        queue.room.notify_all();
+                    }
+                });
             }
-            Err(e) => return Err(e).at(&target),
-        }
-    };
-    let res = file.write_all(data).at(&target);
-    if res.is_ok()
-        && let Some(t) = mtime
-    {
-        timeconv::set_created(&file, t);
-        let _ = file.set_modified(t);
-    }
-    drop(file);
-    if let Err(e) = res {
-        let _ = fs::remove_file(&target); // partial file
-        return Err(e);
-    }
-    Ok(target != wanted)
-}
-
-/// The writers stopped, and another call already took their own error.
-fn stopped() -> ArchiveError {
-    ArchiveError::Io(messages::WRITING_STOPPED.into())
-}
-
-impl ParWriter {
-    pub(crate) fn new(threads: usize) -> Self {
-        let sh = Arc::new(Shared::default());
-        let (tx, rx) = sync_channel::<Job>(1024);
-        let rx = Arc::new(Mutex::new(rx));
-        let threads = (0..threads.max(1))
-            .map(|i| {
-                let (rx, sh) = (rx.clone(), sh.clone());
-                std::thread::Builder::new()
-                    .name(format!("hold-unpack-write-{i}"))
-                    .spawn(move || worker(&rx, &sh))
-                    .expect("writer thread")
-            })
-            .collect();
-        Self {
-            tx: Some(tx),
-            threads,
-            sh,
-        }
+            read(&pool)
+        })
     }
 
     /// Queues a file; waits while the queue holds more than the byte budget.
-    pub(crate) fn submit(
-        &self,
-        wanted: PathBuf,
-        data: Vec<u8>,
-        mtime: Option<SystemTime>,
-    ) -> Result<()> {
-        self.check()?;
+    pub(crate) fn submit(&self, i: usize, data: Vec<u8>) {
         let n = data.len() as u64;
         {
-            let mut q = self.sh.queued.lock().unwrap();
-            while *q > 0 && *q + n > BUDGET && !self.sh.failed.load(Ordering::Relaxed) {
-                q = self.sh.room.wait(q).unwrap();
+            let mut bytes = self.queue.lock();
+            while *bytes > 0 && *bytes + n > BUDGET {
+                bytes = self
+                    .queue
+                    .room
+                    .wait(bytes)
+                    .unwrap_or_else(|p| p.into_inner());
             }
-            *q += n;
+            *bytes += n;
         }
-        self.check()?;
-        if let Some(tx) = &self.tx {
-            tx.send(Job {
-                wanted,
-                data,
-                mtime,
-            })
-            .map_err(|_| stopped())?;
-        }
-        Ok(())
-    }
-
-    /// A writer's error, if one happened.
-    pub(crate) fn check(&self) -> Result<()> {
-        if self.sh.failed.load(Ordering::Relaxed) {
-            if let Some(e) = self.sh.error.lock().unwrap().take() {
-                return Err(e);
-            }
-            return Err(stopped());
-        }
-        Ok(())
-    }
-
-    /// Queued files are dropped instead of written (cancel).
-    pub(crate) fn abandon(&self) {
-        self.sh.stop.store(true, Ordering::Relaxed);
-    }
-
-    /// Waits for the queue to drain; (files, bytes, renamed) written by the pool.
-    pub(crate) fn finish(mut self) -> Result<(u64, u64, u64)> {
-        self.tx.take();
-        for t in self.threads.drain(..) {
-            let _ = t.join();
-        }
-        self.check()?;
-        let sh = &self.sh;
-        Ok((
-            sh.files.load(Ordering::Relaxed),
-            sh.bytes.load(Ordering::Relaxed),
-            sh.renamed.load(Ordering::Relaxed),
-        ))
-    }
-}
-
-impl Drop for ParWriter {
-    /// An early return (error / cancel) still joins the writers: no thread outlives the call.
-    fn drop(&mut self) {
-        self.sh.stop.store(true, Ordering::Relaxed);
-        self.tx.take();
-        for t in self.threads.drain(..) {
-            let _ = t.join();
-        }
-    }
-}
-
-fn worker(rx: &Mutex<Receiver<Job>>, sh: &Shared) {
-    loop {
-        let job = match rx.lock().unwrap().recv() {
-            Ok(j) => j,
-            Err(_) => return,
-        };
-        let n = job.data.len() as u64;
-        if !sh.stop.load(Ordering::Relaxed) && !sh.failed.load(Ordering::Relaxed) {
-            match write_new(&job.wanted, &job.data, job.mtime, &sh.made) {
-                Ok(renamed) => {
-                    sh.files.fetch_add(1, Ordering::Relaxed);
-                    sh.bytes.fetch_add(n, Ordering::Relaxed);
-                    if renamed {
-                        sh.renamed.fetch_add(1, Ordering::Relaxed);
-                    }
-                }
-                Err(e) => {
-                    let mut slot = sh.error.lock().unwrap();
-                    if slot.is_none() {
-                        *slot = Some(e);
-                    }
-                    sh.failed.store(true, Ordering::Relaxed);
-                }
-            }
-        }
-        drop(job);
-        *sh.queued.lock().unwrap() -= n;
-        sh.room.notify_all();
+        // (the receiver outlives the pool)
+        let _ = self.tx.send((i, data));
     }
 }
 

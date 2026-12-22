@@ -18,11 +18,17 @@ pub(crate) const NO_PASSWORD_HERE: &str = "ce format n'a pas de mot de passe";
 /// Nothing was given to pack.
 pub(crate) const NOTHING_TO_PACK: &str = "Rien à compresser.";
 
-/// The threads that write the files are gone, with no error of their own.
-pub(crate) const WRITING_STOPPED: &str = "L'écriture s'est arrêtée.";
-
 /// A file being packed that became shorter than the archive already says.
 pub(crate) const FILE_SHRANK: &str = "le fichier a raccourci pendant la compression.";
+
+/// Beside the name of a member whose content is not what was packed.
+pub(crate) const DAMAGED_MEMBER: &str = "Ce fichier est abîmé dans l'archive.";
+
+/// An archive that is no longer the one whose table was read.
+pub(crate) const ARCHIVE_CHANGED: &str = "l'archive a changé depuis sa lecture.";
+
+/// A dictionary bigger than the free memory.
+pub(crate) const NO_MEMORY_FOR_IT: &str = "dictionnaire plus grand que la mémoire libre";
 
 /// What a person reads for `e`.
 pub fn text(e: &ArchiveError) -> String {
