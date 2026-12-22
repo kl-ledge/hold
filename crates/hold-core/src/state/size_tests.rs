@@ -1,6 +1,6 @@
 //! Folder sizes: Space on a folder and Alt Shift Enter start them, the rows show « … » then
-//! the size, the size sort and the marked weight count them, and a folder change or Ctrl R
-//! drops them (lot 2, task 3).
+//! the size, the size sort and the marked weight count them, a folder change drops them
+//! and Ctrl R walks them again (lot 2, task 3; lot 3, task 8).
 
 use super::tests::{Feed, at, dir, file, listed, names, run_sorts, tab_view, under_cursor};
 use super::*;
@@ -266,7 +266,8 @@ fn sizes_dropped_on_folder_change_and_late_results_ignored() {
 }
 
 #[test]
-fn refresh_drops_the_sizes() {
+fn refresh_walks_the_sizes_again() {
+    // lot 3: Ctrl R recomputes the sizes shown (lot 2 dropped them)
     let mut core = sample();
     act(&mut core, Action::Down);
     let walk = space_down(&mut core);
@@ -275,7 +276,13 @@ fn refresh_drops_the_sizes() {
     let id = tab_view(&core).id;
     let fx = act(&mut core, Action::Refresh);
     assert_eq!(fx.cancel_sizes, [id]);
-    assert_eq!(size_of(&core, "docs"), "<DOSSIER>", "dropped at once");
+    assert_eq!(size_of(&core, "docs"), "…", "walked again at once");
+    let mut paths: Vec<PathBuf> = fx.sizes.iter().map(|j| j.path.clone()).collect();
+    paths.sort();
+    assert_eq!(
+        paths,
+        [PathBuf::from(r"D:\x\docs"), PathBuf::from(r"D:\x\src")]
+    );
     let mut feed = Feed::of(&fx);
     feed.batch(
         &mut core,
@@ -287,8 +294,11 @@ fn refresh_drops_the_sizes() {
         ],
         true,
     );
-    assert!(answer(&mut core, &pending, |_| bytes(3)).is_empty());
-    assert_eq!(size_of(&core, "src"), "<DOSSIER>");
+    assert!(answer(&mut core, &pending, |_| bytes(3)).is_empty(), "late");
+    assert_eq!(size_of(&core, "src"), "…");
+    answer(&mut core, &fx, |_| bytes(7));
+    assert_eq!(size_of(&core, "src"), "7\u{a0}o");
+    assert_eq!(size_of(&core, "docs"), "7\u{a0}o");
     assert_eq!(tab_view(&core).marked, 2, "the marks stay over Ctrl R");
 }
 

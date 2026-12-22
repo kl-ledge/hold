@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::entry::Entry;
 use crate::history::History;
-use crate::listing::TabId;
+use crate::listing::{Changed, Changes, MAX_CHANGED_NAMES, TabId};
 use crate::messages::Alert;
 use crate::sort::SortSpec;
 
@@ -287,6 +287,17 @@ impl Marks {
         }
     }
 
+    /// The entries were changed in place (the watch): `moved` gives each old index its new
+    /// one, `None` for an entry gone, whose mark goes with it.
+    pub fn remap(&mut self, moved: &[Option<u32>]) {
+        let on = std::mem::take(&mut self.on);
+        for (old, marked) in on.into_iter().enumerate() {
+            if let (true, Some(Some(new))) = (marked, moved.get(old)) {
+                self.set(*new, true);
+            }
+        }
+    }
+
     /// Unmarks everything, the names still to carry over included.
     pub fn unmark_all(&mut self) {
         self.on.clear();
@@ -347,6 +358,12 @@ pub(crate) struct Sizes {
     by_name: HashMap<Arc<str>, DirSize>,
     /// The walks under way, by the number their job carries: the folder each one is for.
     walks: HashMap<u32, Arc<str>>,
+    /// Those of `walks` that check a size shown already (a kept one, lot 3): the row keeps it
+    /// meanwhile, without « … ».
+    checks: HashSet<u32>,
+    /// The folders whose kept size is to be checked, one at a time, once no walk asked for
+    /// is under way.
+    pub to_check: std::collections::VecDeque<Arc<str>>,
     /// The number of the next walk.
     next_walk: u32,
     /// The listing just done was sorted by size without the sizes known: it is to be sorted
@@ -360,8 +377,13 @@ impl Sizes {
         self.by_name.get(name).copied()
     }
 
-    /// Whether a walk is under way.
+    /// Whether a walk asked for (Space, Alt Shift Enter, Ctrl R) is under way.
     pub fn computing(&self) -> bool {
+        self.walks.len() > self.checks.len()
+    }
+
+    /// Whether any walk is under way, a check included.
+    pub fn busy(&self) -> bool {
         !self.walks.is_empty()
     }
 
@@ -379,6 +401,17 @@ impl Sizes {
 
     /// The folder named `name` is being walked: the number its walk's job carries.
     pub fn start(&mut self, name: Arc<str>) -> u32 {
+        // (an older walk of the same folder is dropped: this one's size is the one wanted)
+        let older: Vec<u32> = self
+            .walks
+            .iter()
+            .filter(|(_, n)| **n == name)
+            .map(|(w, _)| *w)
+            .collect();
+        for w in older {
+            self.walks.remove(&w);
+            self.checks.remove(&w);
+        }
         let walk = self.next_walk;
         self.next_walk = self.next_walk.wrapping_add(1);
         self.by_name.insert(name.clone(), DirSize::Computing);
@@ -386,16 +419,46 @@ impl Sizes {
         walk
     }
 
-    /// Walk `walk` is done: its folder's size is `size`. Returns whether it was under way.
-    pub fn finish(&mut self, walk: u32, size: DirSize) -> bool {
-        let Some(name) = self.walks.remove(&walk) else {
-            return false;
-        };
-        if self.by_name.get(&name) != Some(&DirSize::Computing) {
-            return false;
+    /// The folder named `name`, whose size is shown already, is walked again to check it:
+    /// the number its walk's job carries. The row keeps its size meanwhile.
+    pub fn start_check(&mut self, name: Arc<str>) -> u32 {
+        let walk = self.next_walk;
+        self.next_walk = self.next_walk.wrapping_add(1);
+        self.walks.insert(walk, name);
+        self.checks.insert(walk);
+        walk
+    }
+
+    /// Shows `size` for the folder named `name` (a kept size) and asks for it to be checked.
+    pub fn adopt(&mut self, name: Arc<str>, size: DirSize) {
+        self.by_name.insert(name.clone(), size);
+        if !self.to_check.contains(&name) {
+            self.to_check.push_back(name);
         }
-        self.by_name.insert(name, size);
-        true
+    }
+
+    /// Walk `walk` is done: its folder's size is `size`. Returns the folder's name if the
+    /// walk was under way and its folder still waits for it (a check: still shows a size).
+    pub fn finish(&mut self, walk: u32, size: DirSize) -> Option<Arc<str>> {
+        let name = self.walks.remove(&walk)?;
+        let check = self.checks.remove(&walk);
+        match self.by_name.get(&name) {
+            Some(DirSize::Computing) if !check => {}
+            Some(DirSize::Known { .. }) if check => {}
+            _ => return None,
+        }
+        self.by_name.insert(name.clone(), size);
+        Some(name)
+    }
+
+    /// The folder walk `walk` is for, while it is under way.
+    pub fn walk_of(&self, walk: u32) -> Option<Arc<str>> {
+        self.walks.get(&walk).cloned()
+    }
+
+    /// The names of the folders whose size is known or asked for.
+    pub fn names(&self) -> Vec<Arc<str>> {
+        self.by_name.keys().cloned().collect()
     }
 
     /// The sizes known, without the walks under way: for a new tab, or to come back with a
@@ -429,14 +492,61 @@ impl Sizes {
             .collect()
     }
 
+    /// Forgets the size of the folder named `name` (gone, or changed): its row shows
+    /// `<DOSSIER>` again; a walk of it under way is dropped when it ends.
+    pub fn forget(&mut self, name: &str) {
+        self.by_name.remove(name);
+        self.to_check.retain(|n| **n != *name);
+    }
+
     /// Drops every size; walks under way become late. Returns whether some were under way.
     pub fn clear(&mut self) -> bool {
-        let computing = self.computing();
+        let computing = self.busy();
         self.by_name.clear();
         self.walks.clear();
+        self.checks.clear();
+        self.to_check.clear();
         self.sort_pending = false;
         self.epoch += 1;
         computing
+    }
+}
+
+/// The changes of a watched folder that came while its listing or a sort was under way:
+/// applied once it is over ([`Core::settle_changes`](super::Core::settle_changes)).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Pending {
+    pub changed: Vec<Changed>,
+    pub renamed: Vec<(Arc<str>, Arc<str>)>,
+    /// The folder is to be listed again: the names no longer matter.
+    pub rescan: bool,
+}
+
+impl Pending {
+    pub fn is_empty(&self) -> bool {
+        !self.rescan && self.changed.is_empty()
+    }
+
+    /// Adds a packet after those kept: a name read later counts over the same name read
+    /// before. Too many names make a rescan.
+    pub fn add(&mut self, changes: Changes) {
+        match changes {
+            Changes::Rescan => self.rescan = true,
+            Changes::Names { changed, renamed } => {
+                if self.rescan {
+                    return;
+                }
+                self.changed.extend(changed);
+                self.renamed.extend(renamed);
+                if self.changed.len() > MAX_CHANGED_NAMES {
+                    self.rescan = true;
+                }
+            }
+        }
+        if self.rescan {
+            self.changed.clear();
+            self.renamed.clear();
+        }
     }
 }
 
@@ -458,6 +568,16 @@ pub(crate) struct Unfiltered {
     pub entries: Arc<[Entry]>,
     pub sort: SortSpec,
     pub show_hidden: bool,
+}
+
+/// The entry renamed in the list (Shift F6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Renaming {
+    /// Its name now.
+    pub name: Arc<str>,
+    pub is_dir: bool,
+    /// Why the name typed last is refused: the bubble under the field.
+    pub refusal: Option<String>,
 }
 
 /// What a tab goes back to when the folder it was going to cannot be listed.
@@ -524,6 +644,11 @@ pub(crate) struct Tab {
     pub marks: Marks,
     /// The folder sizes asked for.
     pub sizes: Sizes,
+    /// The folder its watch is for and the watch's epoch, which changes with the folder: a
+    /// packet of another epoch is late ([`Core::watches`](super::Core::watches)).
+    pub watch: Option<(PathBuf, u64)>,
+    /// The changes that came while a listing or a sort was under way.
+    pub pending: Pending,
     /// The quick filter (Ctrl S), if one is set.
     pub filter: Option<QuickFilter>,
     /// The quick filter's text changed: the cursor goes to the first entry of the next order
@@ -531,6 +656,11 @@ pub(crate) struct Tab {
     pub filter_first: bool,
     /// The order before the quick filter, while it holds.
     pub unfiltered: Option<Unfiltered>,
+    /// The entry renamed in the list (Shift F6).
+    pub rename: Option<Renaming>,
+    /// The entry an operation made, renamed or brought back: the cursor goes to it as soon
+    /// as the watch brings it.
+    pub expect: Option<Arc<str>>,
 }
 
 impl Tab {
@@ -554,9 +684,13 @@ impl Tab {
             editing: false,
             marks: Marks::default(),
             sizes: Sizes::default(),
+            watch: None,
+            pending: Pending::default(),
             filter: None,
             filter_first: false,
             unfiltered: None,
+            rename: None,
+            expect: None,
         }
     }
 

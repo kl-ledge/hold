@@ -266,10 +266,10 @@ fn the_function_keys_come_from_the_key_table() {
         [
             f(Action::View, "F3", false),
             f(Action::Edit, "F4", false),
-            f(Action::CopyToOther, "F5", false),
-            f(Action::MoveToOther, "F6", false),
-            f(Action::NewFolder, "F7", false),
-            f(Action::Delete, "F8", false),
+            f(Action::CopyToOther, "F5", true),
+            f(Action::MoveToOther, "F6", true),
+            f(Action::NewFolder, "F7", true),
+            f(Action::Delete, "F8", true),
             f(Action::Quit, "Alt F4", true),
         ]
     );

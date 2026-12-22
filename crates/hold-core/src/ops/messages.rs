@@ -1,0 +1,432 @@
+//! The French words of the operations, word for word from the spec: the windows' texts and
+//! refusals, the cards' titles and details, the wait reasons, the copies window's header, the
+//! title bar's indicator, the conflict and room questions.
+
+use std::path::Path;
+
+use super::request::{Mode, Source, Work};
+use crate::format::{NBSP, size_fr};
+use crate::messages::count_fr;
+
+/// `n` and its noun, singular for 0 and 1.
+fn counted(n: usize, singular: &str, plural: &str) -> String {
+    format!(
+        "{} {}",
+        count_fr(n as u64),
+        if n <= 1 { singular } else { plural }
+    )
+}
+
+/// What a card's title names: the entry's name for one, else `3 dossiers`, `1 248 fichiers`,
+/// or `5 éléments` when folders and files mix.
+pub fn what(sources: &[Source]) -> String {
+    match sources {
+        [one] => one.name.clone(),
+        _ if sources.iter().all(|s| s.is_dir) => counted(sources.len(), "dossier", "dossiers"),
+        _ if sources.iter().all(|s| !s.is_dir) => counted(sources.len(), "fichier", "fichiers"),
+        _ => counted(sources.len(), "élément", "éléments"),
+    }
+}
+
+/// `3 éléments`, whatever they are: the windows' texts.
+fn items(n: usize) -> String {
+    counted(n, "élément", "éléments")
+}
+
+/// A card's title: a copy has no verb (`rapport.pdf → E:\Sauvegarde`), the others have one
+/// (`Déplacer 3 éléments → D:\Archives`, `Dupliquer rapport.pdf`, `Corbeille : 3 éléments`,
+/// `Supprimer : 3 éléments`). An undo's title is [`undo_title`] of the operation undone.
+pub fn title(work: &Work) -> String {
+    match work {
+        Work::Transfer {
+            mode,
+            sources,
+            dest,
+            ..
+        } => {
+            let body = format!("{} → {}", what(sources), dest.to_string_lossy());
+            match mode {
+                Mode::Copy => body,
+                Mode::Move => format!("Déplacer {body}"),
+            }
+        }
+        Work::Duplicate { sources, .. } => format!("Dupliquer {}", what(sources)),
+        Work::Recycle { sources } => format!("Corbeille : {}", items_or_name(sources)),
+        Work::Delete { sources } => format!("Supprimer : {}", items_or_name(sources)),
+        Work::Rename { from, .. } => format!("Renommer {}", name_of(from)),
+        Work::NewFolder { path } | Work::NewFile { path } => format!("Créer {}", name_of(path)),
+        Work::Steps(_) => "Annuler".to_string(),
+    }
+}
+
+fn items_or_name(sources: &[Source]) -> String {
+    match sources {
+        [one] => one.name.clone(),
+        _ => items(sources.len()),
+    }
+}
+
+fn name_of(path: &Path) -> String {
+    crate::path::file_name(path)
+        .map(str::to_string)
+        .unwrap_or_else(|| path.to_string_lossy().into_owned())
+}
+
+/// An undo's title: `Annuler : ` and the title of the operation undone.
+pub fn undo_title(undone: &str) -> String {
+    format!("Annuler : {undone}")
+}
+
+/// A finished card's detail: `Copié : 1 248 fichiers → E:\Sauvegarde`, `Déplacé : …`,
+/// `Envoyé à la corbeille : 3 éléments`, `Supprimé : 3 éléments`.
+pub fn done_detail(work: &Work, title: &str) -> String {
+    match work {
+        Work::Transfer {
+            mode: Mode::Copy, ..
+        } => format!("Copié : {title}"),
+        Work::Transfer {
+            mode: Mode::Move,
+            sources,
+            dest,
+            ..
+        } => format!("Déplacé : {} → {}", what(sources), dest.to_string_lossy()),
+        Work::Duplicate { sources, .. } => format!("Dupliqué : {}", what(sources)),
+        Work::Recycle { sources } => {
+            format!("Envoyé à la corbeille : {}", items_or_name(sources))
+        }
+        Work::Delete { sources } => format!("Supprimé : {}", items_or_name(sources)),
+        Work::Steps(_) => "Annulé".to_string(),
+        Work::Rename { .. } | Work::NewFolder { .. } | Work::NewFile { .. } => "fini".to_string(),
+    }
+}
+
+/// The participle of an operation's items not done: `non copiés`.
+fn not_done_word(work: &Work, plural: bool) -> &'static str {
+    match (work, plural) {
+        (
+            Work::Transfer {
+                mode: Mode::Move, ..
+            },
+            false,
+        ) => "non déplacé",
+        (
+            Work::Transfer {
+                mode: Mode::Move, ..
+            },
+            true,
+        ) => "non déplacés",
+        (Work::Recycle { .. }, false) => "non envoyé à la corbeille",
+        (Work::Recycle { .. }, true) => "non envoyés à la corbeille",
+        (Work::Delete { .. }, false) => "non supprimé",
+        (Work::Delete { .. }, true) => "non supprimés",
+        (Work::Steps(_), false) => "non annulé",
+        (Work::Steps(_), true) => "non annulés",
+        (_, false) => "non copié",
+        (_, true) => "non copiés",
+    }
+}
+
+/// A card ended with errors: `3 éléments non copiés`.
+pub fn not_done(work: &Work, n: usize) -> String {
+    format!("{} {}", items(n), not_done_word(work, n > 1))
+}
+
+/// A card whose operation could do nothing: `Impossible de copier : ` and Windows' message.
+pub fn impossible(work: &Work, message: &str) -> String {
+    let verb = match work {
+        Work::Transfer {
+            mode: Mode::Move, ..
+        } => "déplacer",
+        Work::Recycle { .. } => "envoyer à la corbeille",
+        Work::Delete { .. } => "supprimer",
+        Work::Steps(_) => "annuler",
+        _ => "copier",
+    };
+    format!("Impossible de {verb} : {message}")
+}
+
+/// While the plan is made.
+pub const PREPARING: &str = "préparation…";
+/// A paused operation's detail; also the indicator's in place of the time left.
+pub const PAUSED: &str = "en pause";
+/// A waiting card's state, at its right.
+pub const WAITING: &str = "en attente";
+
+/// A running copy's detail: `184 Mo/s · encore 0:41`; the speed alone while the time left
+/// is not known.
+pub fn running_detail(speed: &str, eta: Option<&str>) -> String {
+    match eta {
+        Some(eta) => format!("{speed} · encore {eta}"),
+        None => speed.to_string(),
+    }
+}
+
+/// A deletion's detail: `1 204 sur 3 410 éléments`.
+pub fn items_detail(done: u64, total: u64) -> String {
+    format!(
+        "{} sur {}",
+        count_fr(done),
+        counted(total as usize, "élément", "éléments")
+    )
+}
+
+/// A percentage: `62 %`.
+pub fn percent(p: u8) -> String {
+    format!("{p}{NBSP}%")
+}
+
+/// The copies window's header: `Copies · 1 sur 3`.
+pub fn header(running: usize, all: usize) -> String {
+    format!("Copies · {running} sur {all}")
+}
+
+/// The button that unfolds the waiting cards: `File d'attente (2)`.
+pub fn waiting_button(n: usize) -> String {
+    format!("File d'attente ({n})")
+}
+
+/// The indicator's label and tip: `Copies en cours : 62 %, 2 en attente`.
+pub fn indicator_label(p: u8, waiting: usize) -> String {
+    if waiting == 0 {
+        format!("Copies en cours : {}", percent(p))
+    } else {
+        format!("Copies en cours : {}, {waiting} en attente", percent(p))
+    }
+}
+
+/// The Copy and Move windows' text: `Copier « rapport.pdf » vers :`, `Copier 3 éléments vers :`.
+pub fn transfer_prompt(mode: Mode, sources: &[Source]) -> String {
+    let verb = match mode {
+        Mode::Copy => "Copier",
+        Mode::Move => "Déplacer",
+    };
+    match sources {
+        [one] => format!("{verb} « {} » vers :", one.name),
+        _ => format!("{verb} {} vers :", items(sources.len())),
+    }
+}
+
+/// The Delete window's text: `Envoyer « rapport.pdf » à la corbeille ?`.
+pub fn recycle_prompt(sources: &[Source]) -> String {
+    match sources {
+        [one] => format!("Envoyer « {} » à la corbeille ?", one.name),
+        _ => format!("Envoyer {} à la corbeille ?", items(sources.len())),
+    }
+}
+
+/// The « Supprimer définitivement » window's text.
+pub fn delete_prompt(sources: &[Source]) -> String {
+    let what = match sources {
+        [one] => format!("« {} »", one.name),
+        _ => items(sources.len()),
+    };
+    format!("Supprimer définitivement {what} ? Cette suppression ne s'annule pas.")
+}
+
+/// What the recycle bin does not take, said before asking.
+pub const BIN_REFUSES: &str =
+    "Ces éléments ne peuvent pas aller à la corbeille : ils seront supprimés définitivement.";
+
+/// Quitting with operations under way: `Quitter arrête 2 opérations. Ce qui est déjà copié
+/// reste.`
+pub fn quit_prompt(n: usize) -> String {
+    format!(
+        "Quitter arrête {}. Ce qui est déjà copié reste.",
+        counted(n, "opération", "opérations")
+    )
+}
+
+/// A conflict: `« rapport.pdf » existe déjà dans E:\Sauvegarde.`
+pub fn conflict_text(name: &str, folder: &Path) -> String {
+    format!("« {name} » existe déjà dans {}.", folder.to_string_lossy())
+}
+
+/// A line of a conflict: `Nouveau : 1,2 Mo · 20/12/2026 15:33`, `· plus récent` after the
+/// newer one.
+pub fn conflict_line(label: &str, bytes: u64, date: &str, newer: bool) -> String {
+    let mut line = format!("{label} : {} · {date}", size_fr(bytes));
+    if newer {
+        line.push_str(" · plus récent");
+    }
+    line
+}
+
+/// The conflict window's box: `Faire de même pour les 11 autres conflits`; `None` for the
+/// last one.
+pub fn for_the_rest(others: usize) -> Option<String> {
+    match others {
+        0 => None,
+        1 => Some("Faire de même pour l'autre conflit".to_string()),
+        n => Some(format!("Faire de même pour les {n} autres conflits")),
+    }
+}
+
+/// The tip of « Remplacer », greyed between a file and a folder.
+pub const MISMATCHED: &str = "Un dossier et un fichier ne se remplacent pas";
+
+/// Not enough room: `Il faut 12,4 Go sur E: ; 3,1 Go sont libres.`
+pub fn room_text(need: u64, free: u64, drive: &str) -> String {
+    format!(
+        "Il faut {} sur {drive} ; {} sont libres.",
+        size_fr(need),
+        size_fr(free)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::ops::request::OnConflict;
+
+    fn srcs(names: &[(&str, bool)]) -> Vec<Source> {
+        names
+            .iter()
+            .map(|(n, d)| Source::new(Path::new(r"D:\x"), n, *d))
+            .collect()
+    }
+
+    fn files(n: usize) -> Vec<Source> {
+        (0..n)
+            .map(|i| Source::new(Path::new(r"D:\x"), &format!("f{i}"), false))
+            .collect()
+    }
+
+    fn transfer(mode: Mode, sources: Vec<Source>, dest: &str) -> Work {
+        Work::Transfer {
+            mode,
+            sources,
+            dest: PathBuf::from(dest),
+            on_conflict: OnConflict::Ask,
+            answers: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn titles_and_details_per_spec() {
+        let n = NBSP;
+        assert_eq!(
+            title(&transfer(
+                Mode::Copy,
+                srcs(&[("rapport.pdf", false)]),
+                r"E:\Sauvegarde"
+            )),
+            r"rapport.pdf → E:\Sauvegarde"
+        );
+        assert_eq!(
+            title(&transfer(
+                Mode::Copy,
+                srcs(&[("a", true), ("b", true), ("c", true)]),
+                r"E:\Sauvegarde"
+            )),
+            r"3 dossiers → E:\Sauvegarde"
+        );
+        let many = transfer(Mode::Copy, files(1248), r"E:\Sauvegarde");
+        assert_eq!(title(&many), format!(r"1{n}248 fichiers → E:\Sauvegarde"));
+        assert_eq!(
+            done_detail(&many, &title(&many)),
+            format!(r"Copié : 1{n}248 fichiers → E:\Sauvegarde")
+        );
+        assert_eq!(
+            title(&transfer(
+                Mode::Copy,
+                srcs(&[("a", true), ("b", false)]),
+                r"E:\S"
+            )),
+            r"2 éléments → E:\S"
+        );
+        let moved = transfer(
+            Mode::Move,
+            srcs(&[("a", true), ("b", false), ("c", false)]),
+            r"D:\Archives",
+        );
+        assert_eq!(title(&moved), r"Déplacer 3 éléments → D:\Archives");
+        assert_eq!(
+            done_detail(&moved, &title(&moved)),
+            r"Déplacé : 3 éléments → D:\Archives"
+        );
+        let dup = Work::Duplicate {
+            sources: srcs(&[("rapport.pdf", false)]),
+            name: None,
+        };
+        assert_eq!(title(&dup), "Dupliquer rapport.pdf");
+        let bin = Work::Recycle { sources: files(3) };
+        assert_eq!(title(&bin), "Corbeille : 3 éléments");
+        assert_eq!(
+            done_detail(&bin, &title(&bin)),
+            "Envoyé à la corbeille : 3 éléments"
+        );
+        let del = Work::Delete { sources: files(3) };
+        assert_eq!(title(&del), "Supprimer : 3 éléments");
+        assert_eq!(done_detail(&del, &title(&del)), "Supprimé : 3 éléments");
+        assert_eq!(
+            undo_title(r"rapport.pdf → E:\Sauvegarde"),
+            r"Annuler : rapport.pdf → E:\Sauvegarde"
+        );
+        assert_eq!(PREPARING, "préparation…");
+        assert_eq!(PAUSED, "en pause");
+        assert_eq!(
+            running_detail(&format!("184{n}Mo/s"), Some("0:41")),
+            format!("184{n}Mo/s · encore 0:41")
+        );
+        assert_eq!(
+            items_detail(1204, 3410),
+            format!("1{n}204 sur 3{n}410 éléments")
+        );
+        assert_eq!(not_done(&many, 3), "3 éléments non copiés");
+        assert_eq!(not_done(&moved, 1), "1 élément non déplacé");
+        assert_eq!(
+            impossible(&many, "Le chemin d'accès spécifié est introuvable."),
+            "Impossible de copier : Le chemin d'accès spécifié est introuvable."
+        );
+        assert_eq!(header(1, 3), "Copies · 1 sur 3");
+        assert_eq!(waiting_button(2), "File d'attente (2)");
+    }
+
+    #[test]
+    fn windows_texts() {
+        let one = srcs(&[("rapport.pdf", false)]);
+        assert_eq!(
+            transfer_prompt(Mode::Copy, &one),
+            "Copier « rapport.pdf » vers :"
+        );
+        assert_eq!(
+            transfer_prompt(Mode::Move, &files(3)),
+            "Déplacer 3 éléments vers :"
+        );
+        assert_eq!(
+            recycle_prompt(&one),
+            "Envoyer « rapport.pdf » à la corbeille ?"
+        );
+        assert_eq!(
+            recycle_prompt(&files(3)),
+            "Envoyer 3 éléments à la corbeille ?"
+        );
+        assert_eq!(
+            delete_prompt(&one),
+            "Supprimer définitivement « rapport.pdf » ? Cette suppression ne s'annule pas."
+        );
+        assert_eq!(
+            quit_prompt(2),
+            "Quitter arrête 2 opérations. Ce qui est déjà copié reste."
+        );
+        assert_eq!(
+            conflict_text("rapport.pdf", Path::new(r"E:\Sauvegarde")),
+            r"« rapport.pdf » existe déjà dans E:\Sauvegarde."
+        );
+        assert_eq!(
+            conflict_line("Nouveau", 1_258_291, "20/12/2026 15:33", true),
+            format!("Nouveau : 1,2{NBSP}Mo · 20/12/2026 15:33 · plus récent")
+        );
+        assert_eq!(
+            for_the_rest(11).as_deref(),
+            Some("Faire de même pour les 11 autres conflits")
+        );
+        assert_eq!(for_the_rest(0), None);
+        assert_eq!(
+            room_text(13_314_398_618, 3_328_599_654, "E:"),
+            format!("Il faut 12,4{NBSP}Go sur E: ; 3,1{NBSP}Go sont libres.")
+        );
+    }
+}

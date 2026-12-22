@@ -3,6 +3,8 @@
 //! - `cd <chemin>` goes to a folder: absolute, relative to the open folder, UNC, `..`,
 //!   `\` for the root; `cd` alone does nothing. `cd..` and `cd\` read as cmd reads them, and
 //!   cmd's `/d` is skipped.
+//! - `md <nom>` and `mkdir <nom>` make a folder (lot 3), as F7 does: relative to the open
+//!   folder or absolute, `\` making the folders between; `md` alone does nothing.
 //! - `X:` alone goes to the root of drive X.
 //! - A path typed alone (a single word with a `\`, a `/` or a `%`, or `.` and `..`) goes to
 //!   its folder if it is one; otherwise it is launched. A URL (`https://…`, `mailto:…`) is no
@@ -28,6 +30,8 @@ pub enum Command {
     Cd(String),
     /// `X:` alone: the drive's root.
     Drive(char),
+    /// `md <nom>`, `mkdir <nom>`: the folder as typed, quotes taken off.
+    MakeDir(String),
     /// A path typed alone, quotes taken off: its folder if it is one, else launched.
     Path(String),
     /// A program, quotes taken off, and its arguments as typed.
@@ -55,6 +59,14 @@ pub fn parse(text: &str) -> Command {
             Command::Stay
         } else {
             Command::Cd(folder.to_string())
+        };
+    }
+    if let Some(name) = md_argument(text) {
+        let name = unquoted(name.trim());
+        return if name.is_empty() {
+            Command::Stay
+        } else {
+            Command::MakeDir(name.to_string())
         };
     }
     let b = text.as_bytes();
@@ -100,6 +112,12 @@ fn cd_argument(text: &str) -> Option<&str> {
     } else {
         None
     }
+}
+
+/// What follows `md` or `mkdir` and a space in `text`, any case; `None` when it is neither.
+fn md_argument(text: &str) -> Option<&str> {
+    let (word, rest) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
+    (word.eq_ignore_ascii_case("md") || word.eq_ignore_ascii_case("mkdir")).then_some(rest)
 }
 
 /// `text` without the quotes around it.
@@ -217,6 +235,15 @@ mod tests {
     }
 
     #[test]
+    fn md_and_mkdir_make_a_folder() {
+        assert_eq!(parse("md neuf"), Command::MakeDir("neuf".into()));
+        assert_eq!(parse(r#"MKDIR "a b\c""#), Command::MakeDir(r"a b\c".into()));
+        assert_eq!(parse("md"), Command::Stay);
+        assert_eq!(parse("mkdir   "), Command::Stay);
+        assert_eq!(parse("mdx"), launch("mdx", ""), "another program");
+    }
+
+    #[test]
     fn a_drive_letter_alone_is_its_root() {
         assert_eq!(parse("d:"), Command::Drive('D'));
         assert_eq!(parse(" E: "), Command::Drive('E'));
@@ -249,8 +276,8 @@ mod tests {
             launch(r"C:\Program Files\x.exe", r#"-a "b c""#)
         );
         assert_eq!(parse("cdrom.exe /x"), launch("cdrom.exe", "/x"));
-        // not understood before lot 3: Windows refuses it
-        assert_eq!(parse("md nouveau"), launch("md", "nouveau"));
+        // `md` makes a folder since lot 3; a program named so is launched by its path
+        assert_eq!(parse("md.exe nouveau"), launch("md.exe", "nouveau"));
         assert_eq!(parse("rapport.pdf"), launch("rapport.pdf", ""));
     }
 

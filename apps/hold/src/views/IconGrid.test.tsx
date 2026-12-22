@@ -142,3 +142,16 @@ test("a tile shows its thumbnail in the art box once the grid stands still", asy
   expect(arts()[1]!.querySelector("img")?.getAttribute("src")).toBe("http://hold-icon.localhost/m%3A0000000000000abc%3A96x80?scale=1");
   vi.useRealTimers();
 });
+
+test("a right-click opens Windows' menu for the tile, or under the tiles for the folder", async () => {
+  const tab: TabView = { ...base, rowCount: 10, cursor: 0, generation: 9 };
+  const cache = instant(tab);
+  cache.ensure(0, 9);
+  await act(async () => {});
+  const { container } = render(<IconGrid tab={tab} cache={cache} onLayout={() => {}} steer={{ current: 0 }} />);
+  fireEvent.contextMenu(container.querySelectorAll('[role="option"]')[3]!, { clientX: 12, clientY: 34 });
+  expect(invoke).toHaveBeenCalledWith("context_menu", { tab: tab.id, generation: 9, at: { row: 3 }, x: 12, y: 34 });
+  expect(invoke).toHaveBeenCalledTimes(1);
+  fireEvent.contextMenu(container.querySelector(".hold-grid")!, { clientX: 1, clientY: 2 });
+  expect(invoke).toHaveBeenCalledWith("context_menu", { tab: tab.id, generation: 9, at: "background", x: 1, y: 2 });
+});

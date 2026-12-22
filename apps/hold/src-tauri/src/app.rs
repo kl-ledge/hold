@@ -3,21 +3,28 @@
 //! applies intents in order: lock, intent, unlock, then the work it asks for on the workers,
 //! and a snapshot at the next frame.
 //!
-//! Lock rule (see `hold_engine::hub`): no listing, sort, file opening or settings write
-//! runs under the state's lock, and commands are `async` so that none runs on the window's
-//! thread.
+//! Lock rule (see `hold_engine::hub`): no listing, sort, file opening, folder watch,
+//! operation or settings write runs under the state's lock, and commands are `async` so
+//! that none runs on the window's thread.
+//!
+//! Closing goes through the state, as Alt F4 does: with operations under way it asks first
+//! (« Des copies sont en cours »); once Hold is to quit, the operations are cancelled and
+//! their threads waited for (a little) before the settings are written and Hold exits.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use hold_core::keymap::Action;
 use hold_core::settings::{self, LoadOutcome, Settings};
 use hold_core::state::{Core, Effects, Env};
 use hold_engine::drives::{DrivesRefresher, REFRESH_EVERY};
 use hold_engine::hub::{FRAME, Hub, HubConfig};
 use hold_engine::icons::Icons;
-use hold_engine::windows::{ShellPainter, WinDirs, WinDrives, WinSizes};
+use hold_engine::windows::{
+    ShellPainter, WinClip, WinDirs, WinDrives, WinMenu, WinOps, WinSizes, WinWatch,
+};
 use tauri::{App, Manager, WindowEvent};
 
 use crate::publish::TauriOut;
@@ -42,10 +49,30 @@ fn thumbs_dir() -> Option<PathBuf> {
     Some(thumbs_dir_in(&PathBuf::from(local), cfg!(debug_assertions)))
 }
 
+/// The folder sizes kept from one launch to the next (lot 3): `sizes.json` beside the
+/// thumbnails, out of the installer's folder for the same reason (the spec said
+/// `%LOCALAPPDATA%\Hold\sizes.json`, which an update would empty).
+fn kept_sizes_file() -> Option<PathBuf> {
+    thumbs_dir()?.parent().map(|d| d.join("sizes.json"))
+}
+
 /// [`thumbs_dir`] under `local`.
 fn thumbs_dir_in(local: &std::path::Path, debug: bool) -> PathBuf {
     let name = if debug { "Hold-dev" } else { "dev.hold.app" };
     local.join(name).join("thumbs")
+}
+
+/// How long Hold waits, as it exits, for its operations to stop between two chunks.
+const OPS_STOP: Duration = Duration::from_secs(3);
+/// How much longer it waits, its window hidden, for an operation that has not stopped by
+/// then (a slow share, the shell's engine): a copy stopped by the exit itself would leave a
+/// part-written file under its final name, which a copy that stops on its own removes.
+const OPS_STOP_MORE: Duration = Duration::from_secs(60);
+
+/// Cancels the operations and waits for them to stop through `close` ([`Hub::close_ops`]):
+/// [`OPS_STOP`], then [`OPS_STOP_MORE`] if they have not. Whether they all stopped.
+fn stop_ops(close: impl Fn(Duration) -> bool) -> bool {
+    close(OPS_STOP) || close(OPS_STOP_MORE)
 }
 
 /// The personal folder, opened at the first launch.
@@ -150,6 +177,11 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
         app.manage(Arc::new(crate::icons::IconTrace::new(move |line| {
             hold_engine::hub::Outside::log(&*log, line);
         })));
+        // (the engine's lines, taken from rustyfiles' `log::` calls)
+        let log = out.clone();
+        hold_win::trace::set_sink(move |line| {
+            hold_engine::hub::Outside::log(&*log, &format!("engine: {line}"));
+        });
     }
     let hub = Hub::new(
         core,
@@ -162,6 +194,11 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
             frame: FRAME,
             icons: Some(icons),
             sizes: Arc::new(WinSizes),
+            watch: Some(Arc::new(WinWatch)),
+            ops: Some(Arc::new(WinOps)),
+            clipboard: Some(Arc::new(WinClip)),
+            menus: Some(Arc::new(WinMenu)),
+            kept_sizes: kept_sizes_file(),
         },
     );
     let arg = folder_argument();
@@ -175,6 +212,11 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
     app.manage(drives);
     crate::update::start(app.handle());
     let main = window::create_main(app.handle(), place)?;
+    // (the shell engine's own windows, its request for administrator rights among them,
+    // belong to Hold's: in front of it, never behind)
+    if let Ok(hwnd) = main.hwnd() {
+        hold_win::ops::fileops::set_dialog_owner(hwnd.0 as isize);
+    }
     let handle = app.handle().clone();
     let follower = main.clone();
     let closing = Arc::new(AtomicBool::new(false));
@@ -185,6 +227,13 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
             // read here, the window hidden, and the settings written on a worker, which then
             // ends Hold.
             api.prevent_close();
+            if !handle.state::<Hub>().quitting() {
+                // as Alt F4: the state quits, or asks first with operations under way
+                handle
+                    .state::<Hub>()
+                    .intent(|core| core.act(Action::Quit, 0, 1));
+                return;
+            }
             if closing.swap(true, Ordering::SeqCst) {
                 return;
             }
@@ -195,6 +244,7 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
                 .name("hold-close".into())
                 .spawn(move || {
                     let hub = app.state::<Hub>();
+                    stop_ops(|limit| hub.close_ops(limit));
                     if let Some(place) = place {
                         hub.intent(move |core| {
                             core.set_window(place);
@@ -217,6 +267,21 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn closing_waits_longer_for_operations_that_did_not_stop() {
+        let waits = std::cell::RefCell::new(Vec::new());
+        let close = |stopped: bool| {
+            waits.borrow_mut().clear();
+            let ok = stop_ops(|limit| {
+                waits.borrow_mut().push(limit);
+                stopped || waits.borrow().len() > 1
+            });
+            (ok, waits.borrow().clone())
+        };
+        assert_eq!(close(true), (true, vec![OPS_STOP]));
+        assert_eq!(close(false), (true, vec![OPS_STOP, OPS_STOP_MORE]));
+    }
+
     fn arg(args: &[&str]) -> Option<String> {
         folder_argument_from(args.iter().map(|a| (*a).to_string()))
     }
@@ -233,6 +298,11 @@ mod tests {
             local.join("Hold-dev").join("thumbs")
         );
         assert!(!thumbs_dir_in(&local, false).starts_with(local.join("Hold")));
+        // the kept folder sizes beside them
+        let sizes = thumbs_dir_in(&local, false)
+            .parent()
+            .map(|d| d.join("sizes.json"));
+        assert_eq!(sizes, Some(local.join("dev.hold.app").join("sizes.json")));
     }
 
     #[test]

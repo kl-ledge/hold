@@ -8,6 +8,7 @@
 #![warn(missing_docs)]
 
 pub mod command;
+pub mod ctxmenu;
 pub mod drive;
 pub mod entry;
 pub mod favorites;
@@ -19,9 +20,11 @@ pub mod keymap;
 pub mod listing;
 pub mod mask;
 pub mod messages;
+pub mod ops;
 pub mod path;
 pub mod rows;
 pub mod settings;
+pub mod sizes_cache;
 pub mod snapshot;
 pub mod sort;
 pub mod state;

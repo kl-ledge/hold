@@ -88,11 +88,17 @@ fn showing_again_restores_its_tabs() {
     let fx = core.act(Action::TwoPanes, 10, 1);
     assert_eq!(fx.cancel, [new_right]);
     assert!(!late.batch(&mut core, vec![file("tard.txt", 1)], true));
-    // shown again: its tabs as they were; the listing it stopped starts again
+    // shown again: its tabs as they were; the listing it stopped starts again, and the tab
+    // listed, not watched while hidden, reads its folder again (lot 3)
     let fx = core.act(Action::TwoPanes, 10, 1);
-    assert_eq!(fx.list.len(), 1);
-    assert_eq!(fx.list[0].tab, new_right);
-    assert_eq!(fx.list[0].dir, PathBuf::from(r"D:\c"));
+    let jobs: Vec<_> = fx.list.iter().map(|j| (j.tab, j.dir.clone())).collect();
+    assert_eq!(
+        jobs,
+        [
+            (first_right, PathBuf::from(r"D:\b")),
+            (new_right, PathBuf::from(r"D:\c"))
+        ]
+    );
     let s = core.snapshot();
     let titles: Vec<_> = s.panes[1].tabs.iter().map(|t| t.title.as_str()).collect();
     assert_eq!(titles, ["b", "c"]);

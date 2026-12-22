@@ -1,0 +1,356 @@
+//! What an operation is asked to do ([`Work`]), what the engine says it did ([`Outcome`],
+//! [`Done`]), and the choices around it (the rule when a file exists, the answers to a
+//! conflict). Plain data: the engine (`hold-engine`, `hold-win`) carries it out.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::path;
+
+/// An operation's number, the same for its whole life; never given twice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct OpId(pub u64);
+
+/// « Si un fichier existe » in the Copy and Move windows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum OnConflict {
+    /// « demander », every time: the default.
+    #[default]
+    Ask,
+    /// « remplacer »: the old file goes to the recycle bin when it takes it.
+    Replace,
+    /// « ignorer ».
+    Skip,
+    /// « garder les deux »: the copy takes a free name.
+    KeepBoth,
+}
+
+/// The answer to one conflict.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Resolve {
+    /// « Remplacer ».
+    Replace,
+    /// « Ignorer ».
+    Skip,
+    /// « Garder les deux »: `rapport (2).pdf`.
+    KeepBoth,
+    /// « Renommer… »: the copy takes this name.
+    As(String),
+}
+
+/// An entry an operation acts on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Source {
+    /// Its full path.
+    pub path: PathBuf,
+    /// Its name, as the list shows it.
+    pub name: String,
+    /// A folder.
+    pub is_dir: bool,
+}
+
+impl Source {
+    /// The entry `name` of folder `dir`.
+    pub fn new(dir: &Path, name: &str, is_dir: bool) -> Self {
+        Self {
+            path: path::join(dir, name),
+            name: name.to_string(),
+            is_dir,
+        }
+    }
+}
+
+/// Copy or move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// The sources stay.
+    Copy,
+    /// Each source goes once its copy is checked (a rename on the same volume).
+    Move,
+}
+
+/// What an operation does: what the engine is handed.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Work {
+    /// Copy or move `sources` to `dest`, as typed in the window: the engine reads it with
+    /// [`super::dest::target`] once it knows what is on the disk.
+    Transfer {
+        /// Copy or move.
+        mode: Mode,
+        /// The entries.
+        sources: Vec<Source>,
+        /// The destination, a folder or (one entry, its folder there) the copy's new path.
+        dest: PathBuf,
+        /// The rule when a file exists.
+        on_conflict: OnConflict,
+        /// The conflicts answered, by the path of the file that existed: given again when
+        /// the operation is redone (Ctrl Y), « avec les mêmes choix de conflit ».
+        answers: Vec<(PathBuf, Resolve)>,
+    },
+    /// Copies of `sources` in their own folder, each under its free name (`nom (2).ext`), or
+    /// `name` for a single one (Shift F5's window).
+    Duplicate {
+        /// The entries.
+        sources: Vec<Source>,
+        /// The name of the copy of a single entry.
+        name: Option<String>,
+    },
+    /// To the recycle bin.
+    Recycle {
+        /// The entries.
+        sources: Vec<Source>,
+    },
+    /// Deleted for good (Shift Delete, or what the bin does not take).
+    Delete {
+        /// The entries.
+        sources: Vec<Source>,
+    },
+    /// A new name in the same folder.
+    Rename {
+        /// The entry.
+        from: PathBuf,
+        /// Its new path.
+        to: PathBuf,
+    },
+    /// A new folder; with `\` in its name, the folders between made at once.
+    NewFolder {
+        /// The folder.
+        path: PathBuf,
+    },
+    /// A new empty file.
+    NewFile {
+        /// The file.
+        path: PathBuf,
+    },
+    /// The steps that undo an operation (Ctrl Z), in order.
+    Steps(Vec<Step>),
+}
+
+impl Work {
+    /// Whether it starts at once on a worker, outside the queue: a rename, a creation, a move
+    /// on the same volume (a rename too), and an undo made of those only.
+    pub fn is_short(&self) -> bool {
+        match self {
+            Work::Rename { .. } | Work::NewFolder { .. } | Work::NewFile { .. } => true,
+            Work::Transfer {
+                mode: Mode::Move,
+                sources,
+                dest,
+                ..
+            } => sources.iter().all(|s| same_volume(&s.path, dest)),
+            Work::Steps(steps) => steps.iter().all(|s| match s {
+                Step::Rename { .. } => true,
+                Step::Move { from, to, .. } => same_volume(from, to),
+                _ => false,
+            }),
+            _ => false,
+        }
+    }
+
+    /// The paths an operation reads or writes, for the queue's lanes: the sources, then the
+    /// destination.
+    pub fn paths(&self) -> Vec<PathBuf> {
+        let of = |s: &[Source]| s.iter().map(|s| s.path.clone()).collect::<Vec<_>>();
+        match self {
+            Work::Transfer { sources, dest, .. } => {
+                let mut all = of(sources);
+                all.push(dest.clone());
+                all
+            }
+            Work::Duplicate { sources, .. }
+            | Work::Recycle { sources }
+            | Work::Delete { sources } => of(sources),
+            Work::Rename { from, to } => vec![from.clone(), to.clone()],
+            Work::NewFolder { path } | Work::NewFile { path } => vec![path.clone()],
+            Work::Steps(steps) => steps
+                .iter()
+                .flat_map(|s| match s {
+                    Step::Recycle(p, _) => vec![p.clone()],
+                    Step::Restore { bin, to } => vec![bin.clone(), to.clone()],
+                    Step::Move { from, to, .. } | Step::Rename { from, to, .. } => {
+                        vec![from.clone(), to.clone()]
+                    }
+                })
+                .collect(),
+        }
+    }
+}
+
+/// Whether two paths are on the same volume, as far as their text tells: the same drive or
+/// the same share.
+pub fn same_volume(a: &Path, b: &Path) -> bool {
+    match (path::root(a), path::root(b)) {
+        (Some(a), Some(b)) => path::same(&a, &b),
+        _ => false,
+    }
+}
+
+/// What an item an operation left looked like then: an undo leaves alone an item that is
+/// no longer it (spec, « Annuler et rétablir » : « un élément changé depuis »).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stamp {
+    /// A folder.
+    pub dir: bool,
+    /// Its size (a file's).
+    pub size: u64,
+    /// Its modification time, in milliseconds since 1970 (a file's).
+    pub modified_ms: i64,
+    /// Its volume and file number, where the file system gives one.
+    pub id: Option<u128>,
+}
+
+impl Stamp {
+    /// Whether `now` is still the item stamped: the same file number when both have one,
+    /// and for a file the same size and time. A folder's time changes with what it holds:
+    /// only its number counts.
+    pub fn same_item(&self, now: &Stamp) -> bool {
+        if self.dir != now.dir {
+            return false;
+        }
+        if let (Some(a), Some(b)) = (self.id, now.id)
+            && a != b
+        {
+            return false;
+        }
+        self.dir || (self.size == now.size && self.modified_ms == now.modified_ms)
+    }
+}
+
+/// One step of an undo. None deletes for good: what an undo takes away goes to the recycle
+/// bin (spec, « Ne rien perdre », rule 4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Step {
+    /// To the recycle bin (a copy made, a folder created, an item restored), unless the item
+    /// is no longer the one stamped.
+    Recycle(PathBuf, Option<Stamp>),
+    /// Back from the recycle bin: `bin` is where it lies there, `to` where it goes.
+    Restore {
+        /// Its place in the bin.
+        bin: PathBuf,
+        /// Its place before.
+        to: PathBuf,
+    },
+    /// Back where it was, after a move.
+    Move {
+        /// Where it is.
+        from: PathBuf,
+        /// Where it was.
+        to: PathBuf,
+        /// What the move left at `from`.
+        seen: Option<Stamp>,
+    },
+    /// Its old name back.
+    Rename {
+        /// Its name now.
+        from: PathBuf,
+        /// Its old name.
+        to: PathBuf,
+        /// What the rename left at `from`.
+        seen: Option<Stamp>,
+    },
+}
+
+/// One thing an operation did, in the order it happened: what the undo is built on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Done {
+    /// A copy made (copy, duplicate, paste): `to` is the copy.
+    Copied {
+        /// The source.
+        from: PathBuf,
+        /// The copy.
+        to: PathBuf,
+    },
+    /// An item moved.
+    Moved {
+        /// Where it was.
+        from: PathBuf,
+        /// Where it is.
+        to: PathBuf,
+    },
+    /// An item renamed.
+    Renamed {
+        /// Its old path.
+        from: PathBuf,
+        /// Its new one.
+        to: PathBuf,
+    },
+    /// An item sent to the recycle bin; also a file a copy replaced (it went there first).
+    Binned {
+        /// Where it was.
+        from: PathBuf,
+        /// Where it lies in the bin.
+        bin: PathBuf,
+    },
+    /// An item brought back from the recycle bin.
+    Restored {
+        /// Where it lay in the bin.
+        bin: PathBuf,
+        /// Where it is now.
+        to: PathBuf,
+    },
+    /// An item created: for `a\b\c`, the highest folder made.
+    Created {
+        /// The item.
+        path: PathBuf,
+    },
+}
+
+/// An item an operation could not do, for the card's « Détails ».
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Failure {
+    /// The item's name.
+    pub name: String,
+    /// Windows' message.
+    pub message: String,
+}
+
+/// How an operation ended, as the engine says it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Outcome {
+    /// What it did, in order.
+    pub done: Vec<Done>,
+    /// The items it could not do.
+    pub failed: Vec<Failure>,
+    /// It was cancelled (its button, « Annuler la copie », or quitting).
+    pub cancelled: bool,
+    /// Nothing could be done (the destination is gone): Windows' message.
+    pub fatal: Option<String>,
+    /// An undo skipped this many items, changed since (a name taken, an item gone).
+    pub changed: u32,
+    /// What it left at each result (a copy, an item moved, renamed, brought back or made),
+    /// for its undo.
+    pub seen: Vec<(PathBuf, Stamp)>,
+}
+
+/// Where an operation stands, as the engine reports it while it runs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Progress {
+    /// The plan is being made: nothing counted yet.
+    pub planning: bool,
+    /// Bytes done.
+    pub bytes: u64,
+    /// Bytes in all.
+    pub total_bytes: u64,
+    /// Items done (a deletion counts these).
+    pub items: u64,
+    /// Items in all.
+    pub total_items: u64,
+}
+
+impl Progress {
+    /// Done, from 0 to 1: by bytes when there are some, else by items.
+    pub fn fraction(&self) -> f64 {
+        if self.total_bytes > 0 {
+            (self.bytes as f64 / self.total_bytes as f64).min(1.0)
+        } else if self.total_items > 0 {
+            (self.items as f64 / self.total_items as f64).min(1.0)
+        } else {
+            0.0
+        }
+    }
+}

@@ -4,10 +4,12 @@ import { iconUrl, isTypeKey } from "../lib/icons";
 import { intents } from "../lib/ipc";
 import { send } from "../lib/send";
 import { clickRow } from "../lib/clickRow";
+import { rightClick } from "../lib/contextMenu";
 import type { RowCache } from "../lib/rowCache";
 import { ROW_HIDDEN, ROW_MARKED, type TabView } from "../lib/snapshot";
 import { useSettled } from "../lib/useSettled";
 import { useViewport } from "../lib/useViewport";
+import { RenameField } from "./RenameField";
 import { RowIcon } from "./RowIcon";
 
 /** A row's height in Détails, fixed: the list knows which rows to ask for without having them. */
@@ -18,7 +20,8 @@ const PAD = 4;
 /**
  * The list in Détails, virtualised: a box as tall as all its rows, with only the rows in view
  * and a page on either side in the DOM. A row not received yet is drawn empty at its place,
- * so that nothing moves when it comes.
+ * so that nothing moves when it comes. The row being renamed (Maj F6) holds the rename field
+ * over its Nom and Ext. columns.
  * @param props - `tab` (the active tab's view), `cache` (its rows), `onLayout` (how many
  * rows a page holds, for PgUp and PgDn, and one column), `steer` (the keys and clicks sent, see `useFollowCursor`).
  * @returns The list.
@@ -60,13 +63,14 @@ export function FileList({
     const hidden = drawn !== undefined && (drawn.row[6] & ROW_HIDDEN) !== 0;
     const marked = drawn !== undefined && (drawn.row[6] & ROW_MARKED) !== 0;
     const generation = drawn?.generation ?? tab.generation;
+    const renaming = tab.rename !== null && tab.rename.row === i ? tab.rename : null;
     rows.push(
       <div
         key={i}
         role="option"
         aria-selected={marked}
         aria-current={cursor ? "true" : undefined}
-        className={`hold-row${cursor ? " is-cursor" : ""}${hidden ? " is-hidden" : ""}${marked ? " is-marked" : ""}`}
+        className={`hold-row${cursor ? " is-cursor" : ""}${hidden ? " is-hidden" : ""}${marked ? " is-marked" : ""}${renaming ? " is-renaming" : ""}`}
         style={{ top: `${i * ROW_HEIGHT}px` }}
         onMouseDown={(e) => {
           if (e.button !== 0) return;
@@ -77,14 +81,18 @@ export function FileList({
           steer.current++;
           send("open_row", intents.openRow(tab.id, generation, i));
         }}
+        onContextMenu={(e) => {
+          steer.current++;
+          rightClick(e, tab.id, generation, { row: i });
+        }}
       >
         {drawn && (
           <>
-            <span className="hold-row-name">
+            <span className={`hold-row-name${renaming ? " is-renaming" : ""}`}>
               <RowIcon kind={drawn.row[4]} size={16} dim={hidden} generation={generation} scale={scale} src={pictureOf(drawn.row[5], i)} />
-              <span className="hold-ellipsis">{drawn.row[0]}</span>
+              {renaming ? <RenameField tab={tab.id} rename={renaming} /> : <span className="hold-ellipsis">{drawn.row[0]}</span>}
             </span>
-            <span className="hold-row-ext">{drawn.row[1]}</span>
+            {!renaming && <span className="hold-row-ext">{drawn.row[1]}</span>}
             <span className="hold-row-size">{drawn.row[2]}</span>
             <span className="hold-row-date">{drawn.row[3]}</span>
           </>
@@ -94,7 +102,14 @@ export function FileList({
   }
 
   return (
-    <div ref={ref} role="listbox" aria-label="Fichiers" aria-multiselectable="true" className="hold-list">
+    <div
+      ref={ref}
+      role="listbox"
+      aria-label="Fichiers"
+      aria-multiselectable="true"
+      className="hold-list"
+      onContextMenu={(e) => rightClick(e, tab.id, tab.generation, "background")}
+    >
       <div className="hold-list-body" style={{ height: `${tab.rowCount * ROW_HEIGHT}px` }}>
         {rows}
       </div>
