@@ -136,3 +136,23 @@ test("leaving the window keeps the field", () => {
   fireEvent.blur(field);
   expect(invoke).not.toHaveBeenCalled();
 });
+
+test("the star comes after Précédent, Suivant and Parent; full on a favourite; it opens the favourites", () => {
+  const onFavorites = vi.fn();
+  const { container, rerender } = render(<PathLine tab={tab} act={() => {}} onFavorites={onFavorites} />);
+  const star = screen.getByRole("button", { name: "Favoris" });
+  expect(star.previousElementSibling?.getAttribute("aria-label")).toBe("Navigation");
+  expect(star.title).toBe("Favoris");
+  expect(star.getAttribute("aria-haspopup")).toBe("menu");
+  expect(star.getAttribute("aria-expanded")).toBe("false");
+  expect(star.classList.contains("is-favorite")).toBe(true);
+  fireEvent.click(star);
+  expect(onFavorites).toHaveBeenCalledOnce();
+  rerender(<PathLine tab={{ ...tab, favorite: false }} act={() => {}} favoritesOpen onFavorites={onFavorites} />);
+  const open = screen.getByRole("button", { name: "Favoris" });
+  expect(open.classList.contains("is-favorite")).toBe(false);
+  expect(open.classList.contains("is-open")).toBe(true);
+  expect(open.getAttribute("aria-expanded")).toBe("true");
+  expect(container.querySelectorAll(".hold-star")).toHaveLength(1);
+  expect(invoke).not.toHaveBeenCalled();
+});

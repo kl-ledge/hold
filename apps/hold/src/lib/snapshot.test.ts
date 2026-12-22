@@ -14,6 +14,8 @@ test("a page of rows Rust answers passes the check", () => {
 test("a snapshot without panes or with a bad active index is refused", () => {
   expect(isSnapshot({ ...fixture, panes: [] })).toBe(false);
   expect(isSnapshot({ ...fixture, activePane: 1 })).toBe(false);
+  expect(isSnapshot({ ...fixture, split: "non" })).toBe(false);
+  expect(isSnapshot({ ...fixture, split: true, panes: [fixture.panes[0], fixture.panes[0]], activePane: 1 })).toBe(true);
   expect(isSnapshot(null)).toBe(false);
 });
 
@@ -27,6 +29,9 @@ test("a tab's fields are checked", () => {
   const failed = structuredClone(fixture);
   failed.panes[0]!.tab.listing = "failed";
   expect(isSnapshot(failed)).toBe(true);
+  const noMarks = structuredClone(fixture);
+  delete (noMarks.panes[0]!.tab as { marked?: number }).marked;
+  expect(isSnapshot(noMarks)).toBe(false);
   const noAlert = structuredClone(fixture);
   (noAlert.panes[0]!.tab as { alert: unknown }).alert = null;
   expect(isSnapshot(noAlert)).toBe(true);
@@ -34,6 +39,37 @@ test("a tab's fields are checked", () => {
 
 test("the key table carries known actions only", () => {
   expect(isAction("sortReverse")).toBe(true);
+  for (const action of ["otherPane", "twoPanes", "swapPanes", "openLeft", "openRight"]) expect(isAction(action)).toBe(true);
+  for (const action of [
+    "mark",
+    "markNoSize",
+    "markUp",
+    "markDown",
+    "markAll",
+    "unmarkAll",
+    "markMask",
+    "unmarkMask",
+    "invertMarks",
+    "markSameExt",
+    "restoreMarks",
+    "folderSizes",
+  ])
+    expect(isAction(action)).toBe(true);
+  for (const action of [
+    "view",
+    "edit",
+    "copyToOther",
+    "moveToOther",
+    "newFolder",
+    "delete",
+    "insertName",
+    "insertPath",
+    "insertPanePath",
+    "commandHistory",
+    "complete",
+    "clearLine",
+  ])
+    expect(isAction(action)).toBe(true);
   expect(isAction({ tabGo: 9 })).toBe(true);
   expect(isAction({ tabGo: 0 })).toBe(false);
   expect(isAction("copy")).toBe(false);
@@ -43,7 +79,7 @@ test("the key table carries known actions only", () => {
 });
 
 test("the key table has Alt 1 to Alt 9", () => {
-  const tabGo = fixture.keymap.filter((b) => typeof b.action === "object").map((b) => b.keys);
+  const tabGo = fixture.keymap.filter((b) => typeof b.action === "object" && "tabGo" in b.action).map((b) => b.keys);
   expect(tabGo).toEqual([
     "Alt+Digit1",
     "Alt+Digit2",
@@ -76,4 +112,70 @@ test("Hold's own update is checked by its state", () => {
   expect(isSnapshot({ ...fixture, update: { state: "ready" } })).toBe(false);
   expect(isSnapshot({ ...fixture, update: { state: "done" } })).toBe(false);
   expect(isSnapshot({ ...fixture, update: undefined })).toBe(false);
+});
+
+test("the command line and the function key bar are checked", () => {
+  expect(fixture.prompt).toBe("D:\\Projets\\berth>");
+  expect(fixture.functionKeys.map((k) => k.key)).toEqual(["F3", "F4", "F5", "F6", "F7", "F8", "Alt F4"]);
+  expect(fixture.panes[0]!.tab.cursorName).toBe("src");
+  expect(isSnapshot({ ...fixture, letters: "quickJump" })).toBe(true);
+  expect(isSnapshot({ ...fixture, letters: "partout" })).toBe(false);
+  expect(isSnapshot({ ...fixture, prompt: undefined })).toBe(false);
+  expect(isSnapshot({ ...fixture, functionBar: "oui" })).toBe(false);
+  expect(isSnapshot({ ...fixture, functionKeys: [{ action: "quit", key: null, enabled: true }] })).toBe(true);
+  expect(isSnapshot({ ...fixture, functionKeys: [{ action: "quit", key: 4, enabled: true }] })).toBe(false);
+  const noName = structuredClone(fixture);
+  (noName.panes[0]!.tab as { cursorName: unknown }).cursorName = null;
+  expect(isSnapshot(noName)).toBe(true);
+  const context = structuredClone(fixture);
+  (context.keymap[0] as { context: unknown }).context = "partout";
+  expect(isSnapshot(context)).toBe(false);
+});
+
+test("the favourites' tree and the folder's star are checked", () => {
+  expect(fixture.panes[0]!.tab.favorite).toBe(true);
+  expect(fixture.favorites.map((f) => f.name)).toEqual(["Projets", "Documents"]);
+  expect(fixture.favorites[0]!.items?.[0]?.panes).toEqual([0]);
+  expect(isAction("favorites")).toBe(true);
+  const noStar = structuredClone(fixture);
+  delete (noStar.panes[0]!.tab as { favorite?: boolean }).favorite;
+  expect(isSnapshot(noStar)).toBe(false);
+  expect(isSnapshot({ ...fixture, favorites: undefined })).toBe(false);
+  expect(isSnapshot({ ...fixture, favorites: [] })).toBe(true);
+  const nested = {
+    name: "a",
+    accel: null,
+    path: null,
+    drive: null,
+    tip: "a : 1 favori",
+    panes: [],
+    items: [{ name: "b", accel: 0, path: "D:\\b", drive: "D:", tip: "D:\\b", panes: [1], items: null }],
+  };
+  expect(isSnapshot({ ...fixture, favorites: [nested] })).toBe(true);
+  expect(isSnapshot({ ...fixture, favorites: [{ ...nested, items: [{ ...nested.items[0], panes: ["0"] }] }] })).toBe(false);
+  expect(isSnapshot({ ...fixture, favorites: [{ ...nested, accel: -1 }] })).toBe(false);
+  expect(isSnapshot({ ...fixture, favorites: [{ ...nested, tip: undefined }] })).toBe(false);
+});
+
+test("the key table has Alt ↓ and Ctrl Alt A to Z; a tab carries its history", () => {
+  expect(isAction("history")).toBe(true);
+  expect(isAction({ quickJump: "A" })).toBe(true);
+  expect(isAction({ quickJump: "" })).toBe(false);
+  expect(isAction({ quickJump: "AB" })).toBe(false);
+  expect(isAction({ quickJump: 1 })).toBe(false);
+  const jumps = fixture.keymap.filter((b) => typeof b.action === "object" && "quickJump" in b.action).map((b) => b.keys);
+  expect(jumps).toHaveLength(26);
+  expect(jumps[0]).toBe("Ctrl+Alt+A");
+  expect(jumps[25]).toBe("Ctrl+Alt+Z");
+  expect(fixture.keymap.find((b) => b.action === "history")?.keys).toBe("Alt+ArrowDown");
+  expect(fixture.panes[0]!.tab.history).toEqual([{ name: "berth", path: "D:\\Projets\\berth", step: 0 }]);
+  const noHistory = structuredClone(fixture);
+  delete (noHistory.panes[0]!.tab as { history?: unknown }).history;
+  expect(isSnapshot(noHistory)).toBe(false);
+  const badStep = structuredClone(fixture);
+  (badStep.panes[0]!.tab.history[0] as { step: unknown }).step = 0.5;
+  expect(isSnapshot(badStep)).toBe(false);
+  const back = structuredClone(fixture);
+  back.panes[0]!.tab.history.push({ name: "Projets", path: "D:\\Projets", step: -1 });
+  expect(isSnapshot(back)).toBe(true);
 });

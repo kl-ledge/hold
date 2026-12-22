@@ -137,6 +137,31 @@ impl SortSpec {
         matches!(self.key, SortKey::Name | SortKey::Ext)
     }
 
+    /// [`sort_indices`](Self::sort_indices), with the folders' sizes known: by index in
+    /// `entries`, they stand for the folders' 0 in a sort by size. Other sorts ignore them.
+    pub fn sort_indices_sized(
+        &self,
+        entries: &[Entry],
+        idx: &mut [u32],
+        sizes: &std::collections::HashMap<u32, u64>,
+    ) {
+        if self.key != SortKey::Size || sizes.is_empty() {
+            self.sort_indices(entries, idx);
+            return;
+        }
+        let size = |i: u32| sizes.get(&i).copied().unwrap_or(entries[i as usize].size);
+        idx.sort_unstable_by(|&x, &y| {
+            let (a, b) = (&entries[x as usize], &entries[y as usize]);
+            Self::folder_order(a, b).unwrap_or_else(|| {
+                self.directed(
+                    size(x)
+                        .cmp(&size(y))
+                        .then_with(|| natural_cmp(&a.name, &b.name)),
+                )
+            })
+        });
+    }
+
     /// Sorts indices into `entries` (indices, not entries, so re-sorting is cheap). Without
     /// a sort the indices keep the order they are in (the disk's when they come ascending),
     /// folders first.

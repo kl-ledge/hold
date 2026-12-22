@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use hold_core::drive::{Drive, DriveKind};
 use hold_core::entry::{Entry, EntryKind, attrs};
+use hold_core::favorites::{Favorite, written};
 use hold_core::keymap::Action;
 use hold_core::listing::ListError;
 use hold_core::settings::{PaneSession, Session, Settings, TabSession};
@@ -44,7 +45,8 @@ fn check(path: &Path, got: &str) {
 
 /// Two tabs, the first locked; the second on `D:\Projets\berth`, listed, its cursor on the
 /// folder `src`, with an alert left by a folder it could not enter; two drives; Hold 0.2.0
-/// downloaded and ready to install.
+/// downloaded and ready to install; a group of favourites holding the second tab's folder,
+/// and a favourite.
 fn state() -> Core {
     let tab = |path: &str, locked| TabSession {
         path: path.into(),
@@ -59,7 +61,18 @@ fn state() -> Core {
                 active: 1,
             }],
             active_pane: 0,
+            split: false,
         },
+        favorites: written(&[
+            Favorite::group(
+                "Projets",
+                vec![
+                    Favorite::folder("berth", r"D:\Projets\berth"),
+                    Favorite::folder("hold", r"D:\Projets\hold"),
+                ],
+            ),
+            Favorite::folder("Documents", r"C:\Users\moi\Documents"),
+        ]),
         ..Settings::default()
     };
     let mut core = Core::new(settings, PathBuf::from(r"C:\Users\moi"), Env::plain());

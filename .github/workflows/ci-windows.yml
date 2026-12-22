@@ -14,6 +14,8 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - "rust-toolchain.toml"
+      # read by keymap_matches_shortcuts_md
+      - "docs/shortcuts.md"
       - "package.json"
       - "pnpm-lock.yaml"
       - ".github/workflows/ci-windows.yml"
@@ -28,6 +30,8 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - "rust-toolchain.toml"
+      # read by keymap_matches_shortcuts_md
+      - "docs/shortcuts.md"
       - "package.json"
       - "pnpm-lock.yaml"
       - ".github/workflows/ci-windows.yml"

@@ -6,11 +6,24 @@
  * in Rust (`window.rs`): no wheel listener here, which would take scrolling off the compositor.
  *
  * The matching mirrors `match_key` in `crates/hold-core/src/keymap.rs`, whose module
- * documentation gives the rules: digits by their physical key (`code`), other keys by what
- * they type (`key`, letters without case), and with AltGr a typed character drops Alt.
+ * documentation gives the rules: digits and the keypad's + - * / by their physical key (`code`),
+ * other keys by what they type (`key`, letters without case), and with AltGr a character of its
+ * own (`\`, `€`, `@`) is typed text, while a key that types its plain letter is Ctrl Alt and the
+ * letter.
+ *
+ * The command line: a character typed in a pane (no key of the table) goes into it, and it takes
+ * the keyboard (or to the quick jump, with `letters: "quickJump"`). In the line, its own keys
+ * (the table's keys of context `line` or `both`, and Entrée) stay there, the field's editing keys
+ * are the field's, and ↑ ↓ PgPréc PgSuiv, the function keys and Ctrl or Alt keys give the keyboard
+ * back to the list, where they act.
+ *
+ * The quick jump (Ctrl Alt lettre, or a letter with `letters: "quickJump"`) and the quick filter
+ * (Ctrl S), two modes of one badge: while it shows, the characters typed, Retour arrière, ↓ ↑,
+ * Échap, Entrée and the quick filter's key (Ctrl S, which changes the mode) are its own; any
+ * other key closes it and acts as it would.
  */
 
-import type { Action, KeyBinding } from "./snapshot";
+import type { Action, KeyBinding, Letters } from "./snapshot";
 
 /** A key press, with the fields of `KeyboardEvent` the matching reads (`KeyPress` in Rust). */
 export interface KeyPress {
@@ -35,14 +48,32 @@ export interface KeyPress {
  */
 const charCount = (text: string) => [...text].length;
 
+/** The keypad's + - * /, matched by `code`: the main keyboard's characters are not them. */
+const KEYPAD_KEYS: readonly string[] = ["NumpadAdd", "NumpadSubtract", "NumpadMultiply", "NumpadDivide"];
+
+/**
+ * Whether `key` is a plain letter, A to Z in either case: what a key types with AltGr when AltGr
+ * has no character of its own there.
+ * @param key - A `KeyboardEvent.key`.
+ * @returns `true` for `a` or `A`, not for `é`, `€` or `\`.
+ */
+const isPlainLetter = (key: string) => /^[a-z]$/i.test(key);
+
+/**
+ * Whether `press` is AltGr typing a character of its own (`\` and `@` on AZERTY, `€`): typed
+ * text, for the command line, whatever Ctrl and Alt Windows reports with it.
+ * @param press - The key pressed.
+ * @returns `true` for AltGr and a character other than a plain letter.
+ */
+const isAltGrCharacter = (press: KeyPress) => press.altGraph && charCount(press.key) === 1 && !isPlainLetter(press.key);
+
 /**
  * Whether the combination `keys` matches `press`.
  * @param keys - `Ctrl+Shift+F3`, `Alt+Digit1`, `Ctrl+\\`.
  * @param press - The key pressed.
- * @param alt - Whether Alt counts as held (not when it only comes with AltGr).
  * @returns `true` when it matches.
  */
-function matches(keys: string, press: KeyPress, alt: boolean): boolean {
+function matches(keys: string, press: KeyPress): boolean {
   let parts = keys.split("+");
   let token: string;
   // `Ctrl++` would bind the + key
@@ -53,23 +84,29 @@ function matches(keys: string, press: KeyPress, alt: boolean): boolean {
     token = parts.pop() ?? "";
   }
   const has = (m: string) => parts.includes(m);
-  if (has("Ctrl") !== press.ctrl || has("Alt") !== alt || has("Shift") !== press.shift) return false;
+  if (has("Ctrl") !== press.ctrl || has("Alt") !== press.alt || has("Shift") !== press.shift) return false;
   const digit = /^Digit([0-9])$/.exec(token);
   if (digit) return press.code === token || (press.code === `Numpad${digit[1]}` && press.key === digit[1]);
+  if (KEYPAD_KEYS.includes(token)) return press.code === token;
+  if (token === "Space") return press.key === " ";
   if (charCount(token) === 1) return press.key.toUpperCase() === token.toUpperCase();
   return press.key === token;
 }
 
 /**
- * What `press` does with `keymap`, by the rules of `match_key` in Rust.
+ * What `press` does with `keymap` where the keyboard is, by the rules of `match_key_in` in Rust:
+ * a key of the other context only is not seen (Tab completes in the line, changes pane in the list).
+ * AltGr and a character of its own is no key: it is typed. AltGr on a key that types its plain
+ * letter (no AltGr character there, or a real Ctrl Alt that Chromium reports as AltGraph) is Ctrl
+ * Alt and the letter, the quick jump.
  * @param keymap - The key table of the snapshot.
  * @param press - The key pressed.
- * @returns The action, or `null` when the key is not bound.
+ * @param where - In the list (the default) or in the command line.
+ * @returns The action, or `null` when the key is not bound there.
  */
-export function matchKey(keymap: readonly KeyBinding[], press: KeyPress): Action | null {
-  const typed = charCount(press.key) === 1;
-  const alt = press.alt && !(press.altGraph && typed);
-  return keymap.find((b) => matches(b.keys, press, alt))?.action ?? null;
+export function matchKey(keymap: readonly KeyBinding[], press: KeyPress, where: "list" | "line" = "list"): Action | null {
+  if (isAltGrCharacter(press)) return null;
+  return keymap.find((b) => (b.context === "both" || b.context === where) && matches(b.keys, press))?.action ?? null;
 }
 
 /**
@@ -92,6 +129,24 @@ export function pressOf(event: KeyboardEvent): KeyPress {
 const FIELD_CTRL_KEYS = new Set(["a", "c", "v", "x", "z", "y", "ArrowLeft", "ArrowRight", "Backspace", "Delete", "Home", "End", "Insert"]);
 
 /**
+ * Whether a key pressed with Ctrl is one of a text field's editing keys. A letter with Shift is
+ * not (Ctrl Maj A unmarks all), but Ctrl Maj Z (redo) and Shift with a move by word (selecting) are.
+ * @param press - The key pressed.
+ * @returns `true` for Ctrl A, C, V, X, Z, Y and the moves by word.
+ */
+function isFieldCtrlKey(press: KeyPress): boolean {
+  if (charCount(press.key) !== 1) return FIELD_CTRL_KEYS.has(press.key);
+  const letter = press.key.toLowerCase();
+  return FIELD_CTRL_KEYS.has(letter) && (!press.shift || letter === "z");
+}
+
+/** The modifier keys themselves, pressed alone. */
+const MODIFIER_KEYS = new Set(["Control", "Alt", "AltGraph", "Shift", "Meta"]);
+
+/** The keys that, pressed in the command line, give the keyboard back to the list whatever the modifiers. */
+const LIST_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown"]);
+
+/**
  * Whether a key pressed in a text field is one of the WebView's own (F5, Ctrl P, Ctrl F…),
  * which the field must not let through either; editing keys are the field's.
  * @param press - The key pressed.
@@ -99,9 +154,94 @@ const FIELD_CTRL_KEYS = new Set(["a", "c", "v", "x", "z", "y", "ArrowLeft", "Arr
  */
 function webViewKeyInField(press: KeyPress): boolean {
   if (/^F[0-9]+$/.test(press.key)) return true;
-  if (press.ctrl && !press.altGraph) return !FIELD_CTRL_KEYS.has(press.key.length === 1 ? press.key.toLowerCase() : press.key);
+  if (press.ctrl && !press.altGraph) return !isFieldCtrlKey(press);
   // Alt alone and Alt + a key: the WebView's menu keys; AltGr types characters
   return press.alt && !press.altGraph && press.key !== "Alt";
+}
+
+/**
+ * Whether `press` types a character: one character without Ctrl or Alt, or one of AltGr's own.
+ * @param press - The key pressed.
+ * @returns `true` for a letter, a digit, a sign.
+ */
+function typesCharacter(press: KeyPress): boolean {
+  if (charCount(press.key) !== 1) return false;
+  return isAltGrCharacter(press) || (!press.ctrl && !press.alt);
+}
+
+/**
+ * Whether a key pressed in the command line gives the keyboard back to the list: ↑ ↓ PgPréc
+ * PgSuiv, the function keys, and Ctrl or Alt keys but the field's editing keys and AltGr's
+ * characters.
+ * @param press - The key pressed.
+ * @returns `true` when the list takes it.
+ */
+function leavesLine(press: KeyPress): boolean {
+  if (LIST_KEYS.has(press.key) || /^F[0-9]+$/.test(press.key)) return true;
+  if (MODIFIER_KEYS.has(press.key)) return false;
+  if (isAltGrCharacter(press)) return false;
+  if (press.ctrl && !press.alt && isFieldCtrlKey(press)) return false;
+  return press.ctrl || press.alt;
+}
+
+/**
+ * A key of the badge while it shows: a letter erased, the next or previous name, Échap, closed by
+ * another key or a click, closed and the entry opened, the other mode (the quick filter's key).
+ */
+export type JumpKey = "erase" | "next" | "previous" | "escape" | "close" | "open" | "mode";
+
+/** The command line, as the keyboard sees it. */
+export interface CommandLineKeys {
+  /** Its field: a key pressed there is the line's. */
+  field: HTMLInputElement | null;
+  /** Where characters typed in a pane go. */
+  letters: Letters;
+  /** Types `text` at the end of the line, which takes the keyboard. */
+  type: (text: string) => void;
+  /** A letter for the quick jump (`letters: "quickJump"`, or typed while it shows): it opens with it, or adds it. */
+  quickJump: (letter: string) => void;
+  /** The quick jump's badge shows: its keys come first. */
+  jumping: boolean;
+  /** A key of the quick jump while it shows. */
+  jump: (key: JumpKey) => void;
+  /** Entrée: runs the line. */
+  submit: () => void;
+  /** Gives the keyboard back to the list. */
+  leave: () => void;
+}
+
+/** The quick jump's own keys, without a modifier. */
+const JUMP_KEYS: Readonly<Record<string, JumpKey>> = {
+  Backspace: "erase",
+  ArrowDown: "next",
+  ArrowUp: "previous",
+  Escape: "escape",
+  Enter: "open",
+};
+
+/**
+ * Whether `press` is a key of the badge while it shows, which it then takes: a character typed
+ * (Ctrl Alt and a letter too), Retour arrière, ↓ ↑, Échap, Entrée, the quick filter's key.
+ * @param press - The key pressed.
+ * @param action - What the key table makes of it.
+ * @param line - The command line, the quick jump's side of it.
+ * @returns `true` when the quick jump took the key.
+ */
+function jumpKey(press: KeyPress, action: Action | null, line: CommandLineKeys): boolean {
+  const own = JUMP_KEYS[press.key];
+  if (own && !press.ctrl && !press.alt && !press.shift) {
+    line.jump(own);
+    return true;
+  }
+  if (action === "quickFilter") {
+    line.jump("mode");
+    return true;
+  }
+  if (typesCharacter(press) || (action !== null && typeof action === "object" && "quickJump" in action)) {
+    line.quickJump(press.key);
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -114,48 +254,90 @@ function isField(target: EventTarget | null): boolean {
 }
 
 /**
- * What a `keydown` does: in a text field, the field's editing keys work and the WebView's are
- * swallowed; in a menu, the menu handles its keys; anywhere else every key is swallowed but Tab
- * (the focus moves), and a key of the table runs its action.
+ * What a `keydown` does: in the command line, its own keys run, Entrée runs the line, and the
+ * list's keys give the keyboard back to the list and act there; in another text field, the
+ * field's editing keys work and the WebView's are swallowed; in a menu or a dialog, it handles
+ * its keys; anywhere else every key is swallowed but Tab (the focus moves), a key of the table
+ * runs its action, and a character goes to the command line (or the quick jump). While the quick
+ * jump shows, its keys go to it first.
  * @param event - The `keydown`.
  * @param keymap - The key table of the snapshot.
  * @param run - Runs an action.
+ * @param line - The command line, when there is one.
  */
-export function handleKey(event: KeyboardEvent, keymap: readonly KeyBinding[], run: (action: Action) => void): void {
+export function handleKey(event: KeyboardEvent, keymap: readonly KeyBinding[], run: (action: Action) => void, line?: CommandLineKeys): void {
   if (event.isComposing) return;
   const press = pressOf(event);
+  if (line?.field && event.target === line.field) {
+    const own = matchKey(keymap, press, "line");
+    if (own !== null) {
+      event.preventDefault();
+      run(own);
+    } else if (press.key === "Enter" && !press.ctrl && !press.alt && !press.shift) {
+      event.preventDefault();
+      line.submit();
+    } else if (leavesLine(press)) {
+      event.preventDefault();
+      line.leave();
+      const action = matchKey(keymap, press);
+      if (action !== null) run(action);
+    } else if (webViewKeyInField(press)) {
+      event.preventDefault();
+    }
+    return;
+  }
   if (isField(event.target)) {
     if (webViewKeyInField(press)) event.preventDefault();
     return;
   }
-  if (event.target instanceof Element && event.target.closest('[role="menu"]')) return;
+  if (event.target instanceof Element && event.target.closest('[role="menu"], [role="dialog"]')) return;
   const action = matchKey(keymap, press);
+  if (line?.jumping) {
+    if (MODIFIER_KEYS.has(press.key)) return;
+    if (jumpKey(press, action, line)) {
+      event.preventDefault();
+      return;
+    }
+    line.jump("close");
+  }
   if (action === null && press.key === "Tab" && !press.ctrl && !press.alt) return;
   event.preventDefault();
   if (action !== null) run(action);
+  else if (line && typesCharacter(press)) {
+    if (line.letters === "quickJump") line.quickJump(press.key);
+    else line.type(press.key);
+  }
 }
 
 /**
  * Listens to the window's keys, and swallows the native context menu and the middle button's
- * scroll.
+ * scroll. Shift let go is told to `released`: it ends a run of Shift ↑ ↓.
  * @param target - The window.
- * @param current - The key table and the action runner of the moment.
+ * @param current - The key table, the action runner, what to do when Shift is let go and the command line, of the moment.
  * @returns A function that stops listening.
  */
-export function installKeyboard(target: Window, current: () => { keymap: readonly KeyBinding[]; run: (action: Action) => void }): () => void {
+export function installKeyboard(
+  target: Window,
+  current: () => { keymap: readonly KeyBinding[]; run: (action: Action) => void; released?: () => void; line?: CommandLineKeys },
+): () => void {
   const onKey = (event: KeyboardEvent) => {
-    const { keymap, run } = current();
-    handleKey(event, keymap, run);
+    const { keymap, run, line } = current();
+    handleKey(event, keymap, run, line);
+  };
+  const onKeyUp = (event: KeyboardEvent) => {
+    if (event.key === "Shift") current().released?.();
   };
   const onMenu = (event: MouseEvent) => event.preventDefault();
   const onDown = (event: MouseEvent) => {
     if (event.button === 1) event.preventDefault();
   };
   target.addEventListener("keydown", onKey);
+  target.addEventListener("keyup", onKeyUp);
   target.addEventListener("contextmenu", onMenu);
   target.addEventListener("mousedown", onDown);
   return () => {
     target.removeEventListener("keydown", onKey);
+    target.removeEventListener("keyup", onKeyUp);
     target.removeEventListener("contextmenu", onMenu);
     target.removeEventListener("mousedown", onDown);
   };

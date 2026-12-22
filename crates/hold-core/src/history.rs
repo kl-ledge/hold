@@ -19,6 +19,19 @@ pub fn came_from(from: &Path, to: &Path) -> Option<String> {
 /// The most places Back keeps; the oldest go first.
 const MAX_BACK: usize = 200;
 
+/// The most folders the history popup (Alt ↓) lists.
+pub const PLACES: usize = 20;
+
+/// A folder of the history popup: where it is and how far, in steps of Alt ← (negative) or
+/// Alt → (positive), from the folder the tab shows (0).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    /// The folder.
+    pub path: PathBuf,
+    /// Steps from the current folder: `-2` is Alt ← twice, `1` Alt → once, `0` here.
+    pub step: i32,
+}
+
 /// Browser-style back/forward history of a tab.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct History {
@@ -105,6 +118,74 @@ impl History {
     pub fn forward_entries(&self) -> impl Iterator<Item = &Path> {
         self.forward.iter().rev().map(PathBuf::as_path)
     }
+
+    /// The history popup's folders (Alt ↓), the most recent at the top: the places ahead
+    /// (the farthest first), the current folder, then the places behind (the nearest
+    /// first). A folder met twice shows once, at its place nearest the current folder (the
+    /// current folder only at 0). At most `max`: past that, the far ends go, the longer
+    /// side first (ahead on a tie), so that the current folder stays in the list.
+    pub fn places(&self, max: usize) -> Vec<Place> {
+        let mut seen: Vec<&Path> = vec![&self.current];
+        let (mut ahead, mut behind) = (Vec::new(), Vec::new());
+        // nearest first on each side, so that a folder met twice keeps its nearest place
+        let near = self.forward_entries().zip(1..).chain(
+            self.back_entries()
+                .zip(1..)
+                .map(|(p, n): (&Path, i32)| (p, -n)),
+        );
+        for (p, step) in near {
+            if seen.iter().any(|q| path::same(q, p)) {
+                continue;
+            }
+            seen.push(p);
+            let place = Place {
+                path: p.to_path_buf(),
+                step,
+            };
+            if step > 0 {
+                ahead.push(place);
+            } else {
+                behind.push(place);
+            }
+        }
+        while ahead.len() + behind.len() + 1 > max.max(1) {
+            // (a tie keeps the places behind: they are the folders last left)
+            if ahead.len() >= behind.len() {
+                ahead.pop();
+            } else {
+                behind.pop();
+            }
+        }
+        ahead.reverse();
+        let here = Place {
+            path: self.current.clone(),
+            step: 0,
+        };
+        ahead.into_iter().chain([here]).chain(behind).collect()
+    }
+
+    /// Goes `step` places back (negative) or forward (positive), as that many Alt ← or
+    /// Alt → would; the new current folder, or `None` when the history does not go that far
+    /// (or `step` is 0), nothing moved then.
+    pub fn go(&mut self, step: i32) -> Option<&Path> {
+        let n = step.unsigned_abs() as usize;
+        let room = if step < 0 {
+            self.back.len()
+        } else {
+            self.forward.len()
+        };
+        if step == 0 || n > room {
+            return None;
+        }
+        for _ in 0..n {
+            if step < 0 {
+                self.back();
+            } else {
+                self.forward();
+            }
+        }
+        Some(&self.current)
+    }
 }
 
 #[cfg(test)]
@@ -169,6 +250,94 @@ mod tests {
         assert_eq!(h.back_entries().next(), Some(at(r"C:\249").as_path()));
         h.back();
         assert_eq!(h.forward_entries().next(), Some(at(r"C:\250").as_path()));
+    }
+
+    fn steps(h: &History) -> Vec<(PathBuf, i32)> {
+        h.places(PLACES)
+            .into_iter()
+            .map(|q| (q.path, q.step))
+            .collect()
+    }
+
+    #[test]
+    fn places_newest_first_the_current_one_at_zero() {
+        let mut h = History::new(at(r"C:\"));
+        h.navigate(at(r"C:\A"));
+        h.navigate(at(r"C:\A\B"));
+        h.navigate(at(r"D:\"));
+        h.back();
+        assert_eq!(
+            steps(&h),
+            [
+                (at(r"D:\"), 1),
+                (at(r"C:\A\B"), 0),
+                (at(r"C:\A"), -1),
+                (at(r"C:\"), -2),
+            ]
+        );
+    }
+
+    #[test]
+    fn places_are_distinct_at_their_nearest_step() {
+        let mut h = History::new(at(r"C:\A"));
+        for p in [r"C:\B", r"C:\A", r"C:\C", r"c:\b", r"C:\D"] {
+            h.navigate(at(p));
+        }
+        // behind D: b (-1), C (-2), A (-3); B (-4) and A (-5) are met already
+        assert_eq!(
+            steps(&h),
+            [
+                (at(r"C:\D"), 0),
+                (at(r"c:\b"), -1),
+                (at(r"C:\C"), -2),
+                (at(r"C:\A"), -3),
+            ]
+        );
+        // the current folder met behind too: it shows once, at 0
+        let mut h = History::new(at(r"C:\A"));
+        h.navigate(at(r"C:\B"));
+        h.navigate(at(r"c:\a"));
+        assert_eq!(steps(&h), [(at(r"c:\a"), 0), (at(r"C:\B"), -1)]);
+    }
+
+    #[test]
+    fn places_keep_twenty_the_current_one_in() {
+        let mut h = History::new(at(r"C:\0"));
+        for i in 1..=30 {
+            h.navigate(at(&format!(r"C:\{i}")));
+        }
+        let all = h.places(PLACES);
+        assert_eq!(all.len(), PLACES);
+        assert_eq!(all[0].step, 0, "nothing ahead: the current folder on top");
+        assert_eq!(all[19].path, at(r"C:\11"));
+        // back in the middle: the longer side loses its far end first
+        for _ in 0..15 {
+            h.back();
+        }
+        let all = h.places(PLACES);
+        assert_eq!(all.len(), PLACES);
+        let zero = all.iter().position(|q| q.step == 0).unwrap();
+        assert_eq!(zero, 9, "9 ahead, the current one, 10 behind");
+        assert_eq!(all[0].step, 9);
+        assert_eq!(all[19].step, -10);
+    }
+
+    #[test]
+    fn go_moves_as_many_alt_arrows_would() {
+        let mut h = History::new(at(r"C:\"));
+        h.navigate(at(r"C:\A"));
+        h.navigate(at(r"C:\B"));
+        h.navigate(at(r"C:\C"));
+        let mut by_hand = h.clone();
+        by_hand.back();
+        by_hand.back();
+        assert_eq!(h.go(-2), Some(at(r"C:\A").as_path()));
+        assert_eq!(h, by_hand, "the same history as Alt ← twice");
+        assert_eq!(h.go(2), Some(at(r"C:\C").as_path()));
+        assert_eq!(h.go(1), None, "nothing ahead");
+        assert_eq!(h.go(-4), None, "not that far back");
+        assert_eq!(h.go(0), None);
+        assert_eq!(h.current(), at(r"C:\C"));
     }
 
     #[test]

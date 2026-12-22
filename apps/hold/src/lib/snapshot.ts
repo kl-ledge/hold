@@ -65,20 +65,62 @@ export type Action =
   | "sortNone"
   | "sortReverse"
   | "toggleHidden"
-  | "quit";
+  | "quit"
+  | "otherPane"
+  | "twoPanes"
+  | "swapPanes"
+  | "openLeft"
+  | "openRight"
+  | "mark"
+  | "markNoSize"
+  | "markUp"
+  | "markDown"
+  | "markAll"
+  | "unmarkAll"
+  | "markMask"
+  | "unmarkMask"
+  | "invertMarks"
+  | "markSameExt"
+  | "restoreMarks"
+  | "folderSizes"
+  | "favorites"
+  | "history"
+  | { quickJump: string }
+  | "quickFilter"
+  | "view"
+  | "edit"
+  | "copyToOther"
+  | "moveToOther"
+  | "newFolder"
+  | "delete"
+  | "insertName"
+  | "insertPath"
+  | "insertPanePath"
+  | "commandHistory"
+  | "complete"
+  | "clearLine";
+
+/**
+ * Where a key works: in the list (from the command line it gives the keyboard back to the list
+ * first), in the command line only (Tab completes there), or in both (Ctrl Entrée).
+ */
+export type KeyContext = "list" | "line" | "both";
 
 /** One key of the table: `Ctrl+Shift+F3`, `Alt+ArrowLeft`, `Alt+Digit1`. */
 export interface KeyBinding {
   /**
    * Modifiers in the order `Ctrl+Alt+Shift+`, then a key token. `DigitN` matches `KeyboardEvent.code`
-   * `DigitN`, or `NumpadN` when `key` is the digit; any other token matches `KeyboardEvent.key`, a single
-   * character compared in upper case. With `getModifierState("AltGraph")` and a one-character `key`, Alt is
-   * dropped and Ctrl kept (AltGr 8 on AZERTY is `Ctrl+\\`). The rules and their cases: `match_key` in
+   * `DigitN`, or `NumpadN` when `key` is the digit; `NumpadAdd`, `NumpadSubtract`, `NumpadMultiply` and
+   * `NumpadDivide` match `code` (the keypad's, not the main keyboard's characters); `Space` is the `" "`
+   * key; any other token matches `KeyboardEvent.key`, a single character compared in upper case. With `getModifierState("AltGraph")`, a one-character `key` other than a
+   * plain letter is typed text, no key (AltGr 8 on AZERTY types `\\`), and a plain letter is Ctrl Alt and the letter. The rules and their cases: `match_key` in
    * `crates/hold-core/src/keymap.rs`.
    */
   keys: string;
   /** What it does. */
   action: Action;
+  /** Where it works. */
+  context: KeyContext;
 }
 
 /** The alert line: `before + subject + after`, the subject (a path, a name) in Geist Mono. */
@@ -119,7 +161,7 @@ export interface TabView {
   drive: string;
   /** The path line's segments, root first. */
   crumbs: Crumb[];
-  /** `612,0 Go libres sur 1,8 To`, or `null` when unknown. */
+  /** `612,0 Go libres sur 1,8 To` (`612,0 Go libres` in two panes), or `null` when unknown. */
   free: string | null;
   /** The sort. */
   sort: SortSpec;
@@ -139,6 +181,8 @@ export interface TabView {
   rowCount: number;
   /** The cursor's row. */
   cursor: number;
+  /** The name of the entry under the cursor, for Ctrl Entrée; `null` on `..` and in an empty list. */
+  cursorName: string | null;
   /** The rows' generation: `rows` refuses any other. */
   generation: number;
   /** Reading, ready or failed. */
@@ -147,10 +191,28 @@ export interface TabView {
   received: number;
   /** Listed, and nothing to show: « Ce dossier est vide. ». */
   empty: boolean;
-  /** The line under the list; empty when the listing failed. */
+  /** How many entries shown are marked. */
+  marked: number;
+  /** The line under the list, the marks before it when there are some (`3 marqués sur 14, 1,2 Mo · …`), the quick filter after it when set (`… · filtre « rap »`); empty when the listing failed. */
   summary: string;
+  /** The quick filter's text as typed (Ctrl S), while the list shows only the names that contain it. */
+  filter: string | null;
+  /** The folder is a favourite: the star is full, the menu offers « Retirer des favoris ». */
+  favorite: boolean;
   /** The alert line, until the next action. */
   alert: Alert | null;
+  /** The history popup (Alt ↓): the tab's last 20 distinct folders, the most recent first, the open one at step 0. */
+  history: HistoryPlace[];
+}
+
+/** A folder of the history popup. */
+export interface HistoryPlace {
+  /** `berth`, or `D:` for a root. */
+  name: string;
+  /** `D:\Projets\berth`. */
+  path: string;
+  /** What `history_go` takes: places back (negative) or forward (positive); 0 for the open folder, checked. */
+  step: number;
 }
 
 /** A pane: its tab bar and its active tab. */
@@ -194,8 +256,10 @@ export type UpdateView =
 
 /** Everything the views render. */
 export interface Snapshot {
-  /** The panes, left to right. */
+  /** The panes shown, left to right: one, or two with `split`. */
   panes: PaneView[];
+  /** Two panes shown (Ctrl F11, « Deux volets »). */
+  split: boolean;
   /** Index of the active pane. */
   activePane: number;
   /** The drives. */
@@ -206,6 +270,50 @@ export interface Snapshot {
   keymap: KeyBinding[];
   /** Where Hold's own update stands. */
   update: UpdateView;
+  /** The command line's prompt: the active pane's folder and `>`. */
+  prompt: string;
+  /** Where letters typed in a pane go: the command line, or the quick jump. */
+  letters: Letters;
+  /** The function key bar is shown. */
+  functionBar: boolean;
+  /** The function key bar's seven buttons, left to right. */
+  functionKeys: FunctionKey[];
+  /** The favourites menu (Ctrl D, the star), first level first. */
+  favorites: FavoriteView[];
+}
+
+/** A row of the favourites menu: a favourite (`path`), a group (`items`), or both. */
+export interface FavoriteView {
+  /** Its name. */
+  name: string;
+  /** The underlined letter, as an index among the name's characters (code points, not UTF-16 units); `null` when none is free. */
+  accel: number | null;
+  /** The folder it opens, as Hold reads it; `null` for a group alone. */
+  path: string | null;
+  /** The drive letter at its right (`D:`); `null` for a group alone and a share. */
+  drive: string | null;
+  /** Its tip: the path, or `Projets : 3 favoris`. */
+  tip: string;
+  /** The panes shown whose folder it is: they show a check. */
+  panes: number[];
+  /** Its submenu, or `null`. */
+  items: FavoriteView[] | null;
+}
+
+/** Where letters typed in a pane go (`letters` in `settings.json`). */
+export type Letters = "commandLine" | "quickJump";
+
+/** Where the quick jump looks: the first name with its text, or the next or previous one from the cursor (↓ ↑). */
+export type JumpFrom = "first" | "next" | "previous";
+
+/** A button of the function key bar. */
+export interface FunctionKey {
+  /** What a click does. */
+  action: Action;
+  /** Its key as a person reads it (`F3`, `Alt F4`), or `null`: the label shows alone. */
+  key: string | null;
+  /** It works (Quitter); F3 to F8 are greyed until their lot. */
+  enabled: boolean;
 }
 
 /** What a row is. */
@@ -215,6 +323,8 @@ export type RowKind = "up" | "dir" | "file";
 export const ROW_HIDDEN = 1;
 /** Flag of a row: a link or a junction. */
 export const ROW_LINK = 2;
+/** Flag of a row: marked, written in coral, weight 600. */
+export const ROW_MARKED = 4;
 
 /** One row: name, ext., size, modified, kind, icon key (`null` until icons come), flags. */
 export type Row = [name: string, ext: string, size: string, modified: string, kind: RowKind, icon: string | null, flags: number];

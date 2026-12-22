@@ -4,22 +4,43 @@
 //!
 //! Nothing here touches the disk: an intent changes the state and returns the
 //! [`Effects`] the caller hands to the workers once the state's lock is released
-//! (listings to start or cancel, sorts to run, files to open). Their results come back
-//! through [`Core::on_progress`], [`Core::on_failed`] and [`Core::on_open_failed`].
+//! (listings to start or cancel, sorts to run, files to open, folders to walk for their
+//! size, lines of the command line to carry out). Their results come back through
+//! [`Core::on_progress`], [`Core::on_failed`], [`Core::on_open_failed`], [`Core::on_size`],
+//! [`Core::on_command_folder`], [`Core::on_folder_missing`] and [`Core::on_launch_failed`].
 
+mod command;
+mod favorites;
+mod filters;
 mod intents;
+mod jumps;
 mod pane;
 mod tab;
 
 #[cfg(test)]
+mod command_tests;
+#[cfg(test)]
+mod favorite_tests;
+#[cfg(test)]
+mod filter_tests;
+#[cfg(test)]
+mod jump_tests;
+#[cfg(test)]
 mod list_tests;
 #[cfg(test)]
+mod mark_tests;
+#[cfg(test)]
+mod pane_tests;
+#[cfg(test)]
 mod path_tests;
+#[cfg(test)]
+mod size_tests;
 #[cfg(test)]
 mod tab_tests;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -30,7 +51,7 @@ use crate::entry::{Entry, Filter};
 use crate::format::{FixedOffset, LocalOffset};
 use crate::keymap::{KeyBinding, effective};
 use crate::listing::TabId;
-use crate::settings::{PaneSession, Session, Settings, TabSession, WindowPlace};
+use crate::settings::{Letters, PaneSession, Session, Settings, TabSession, WindowPlace};
 use crate::sort::SortSpec;
 use crate::update::UpdateView;
 
@@ -38,6 +59,7 @@ pub use pane::MAX_CLOSED;
 pub use tab::View;
 
 pub(crate) use pane::Pane;
+pub(crate) use tab::DirSize;
 pub(crate) use tab::{ListState, Tab};
 
 /// Lists `dir` for `tab`; its results come back with `generation`.
@@ -69,18 +91,49 @@ pub struct SortJob {
     pub sort: SortSpec,
     /// Which entries the list shows.
     pub filter: Filter,
+    /// The folders' sizes known, by index in `entries`: a sort by size takes them instead of
+    /// the folders' 0.
+    pub sizes: Arc<HashMap<u32, u64>>,
+    /// An order of `entries` already sorted with `sort`, which holds every entry `filter`
+    /// shows: the quick filter's text grew. The order is then this one, filtered, not sorted
+    /// again.
+    pub within: Option<Arc<[u32]>>,
 }
 
 impl SortJob {
     /// The order of the entries the filter shows, sorted. Takes time on a big folder: run it
     /// on a worker thread.
     pub fn order(&self) -> Arc<[u32]> {
+        let accepts = |i: u32| {
+            self.entries
+                .get(i as usize)
+                .is_some_and(|e| self.filter.accepts(e))
+        };
+        if let Some(within) = &self.within {
+            return within.iter().copied().filter(|&i| accepts(i)).collect();
+        }
         let mut order: Vec<u32> = (0..self.entries.len() as u32)
-            .filter(|&i| self.filter.accepts(&self.entries[i as usize]))
+            .filter(|&i| accepts(i))
             .collect();
-        self.sort.sort_indices(&self.entries, &mut order);
+        self.sort
+            .sort_indices_sized(&self.entries, &mut order, &self.sizes);
         order.into()
     }
+}
+
+/// Walks a folder for its size, off the window's thread and the state's lock; the size
+/// comes back through [`Core::on_size`] with `tab`, `epoch` and `walk`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SizeJob {
+    /// The tab whose list shows the folder.
+    pub tab: TabId,
+    /// The tab's sizes when it was asked: a folder change or Ctrl R makes it late.
+    pub epoch: u64,
+    /// The walk's number in the tab's sizes, given back with the size: the folder it is for
+    /// may sit at another index by then (a refresh replaced the entries).
+    pub walk: u32,
+    /// The folder.
+    pub path: PathBuf,
 }
 
 /// The listing under way takes another sort or filter, without reading the disk again: from
@@ -111,7 +164,7 @@ impl ResortJob {
             generation: self.generation,
             dir: self.dir.clone(),
             sort: self.sort,
-            filter: self.filter,
+            filter: self.filter.clone(),
         }
     }
 }
@@ -128,6 +181,41 @@ pub struct OpenJob {
     pub name: String,
 }
 
+/// A line of the command line to carry out off the window's thread and the state's lock:
+/// a folder to look for, a program to launch. A folder found comes back through
+/// [`Core::on_command_folder`], one missing through [`Core::on_folder_missing`], a launch
+/// that failed through [`Core::on_launch_failed`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandJob {
+    /// The tab the line was run in, where a folder opens and the alert goes.
+    pub tab: TabId,
+    /// Its folder: the program's working folder.
+    pub dir: PathBuf,
+    /// What to do.
+    pub kind: CommandKind,
+}
+
+/// What a [`CommandJob`] does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommandKind {
+    /// `cd`: the folder if it is one, else « Dossier introuvable ».
+    Cd(PathBuf),
+    /// A path typed alone: `folder` if it is one, else `program` launched without arguments.
+    FolderOrLaunch {
+        /// The folder the path names.
+        folder: PathBuf,
+        /// The path as typed, variables expanded.
+        program: String,
+    },
+    /// A program and its arguments, launched in `dir` without administrator rights.
+    Launch {
+        /// The program, variables expanded.
+        program: String,
+        /// Its arguments, variables expanded.
+        args: String,
+    },
+}
+
 /// What an intent asks of the workers, to do once the state's lock is released.
 #[derive(Debug, Default)]
 pub struct Effects {
@@ -141,6 +229,13 @@ pub struct Effects {
     pub resort: Vec<ResortJob>,
     /// Files to open.
     pub open: Vec<OpenJob>,
+    /// Folder sizes to walk for: a new epoch of a tab gives up that tab's older walks.
+    pub sizes: Vec<SizeJob>,
+    /// Tabs whose folder walks are given up (a folder change, Ctrl R, the tab closed), before
+    /// the walks to start.
+    pub cancel_sizes: Vec<TabId>,
+    /// Lines of the command line to carry out.
+    pub commands: Vec<CommandJob>,
     /// Hold is to quit.
     pub quit: bool,
 }
@@ -153,6 +248,9 @@ impl Effects {
         self.sort.extend(other.sort);
         self.resort.extend(other.resort);
         self.open.extend(other.open);
+        self.sizes.extend(other.sizes);
+        self.cancel_sizes.extend(other.cancel_sizes);
+        self.commands.extend(other.commands);
         self.quit |= other.quit;
     }
 
@@ -163,6 +261,9 @@ impl Effects {
             && self.sort.is_empty()
             && self.resort.is_empty()
             && self.open.is_empty()
+            && self.sizes.is_empty()
+            && self.cancel_sizes.is_empty()
+            && self.commands.is_empty()
             && !self.quit
     }
 }
@@ -231,8 +332,12 @@ impl std::fmt::Debug for Env {
 /// The state holder views render from and send intents to.
 #[derive(Debug)]
 pub struct Core {
+    /// The left pane, and the right one once it has been shown: hidden, it keeps its tabs.
     pub(crate) panes: Vec<Pane>,
+    /// Always a pane shown.
     pub(crate) active_pane: usize,
+    /// Two panes shown (Ctrl F11).
+    pub(crate) split: bool,
     pub(crate) drives: Vec<Drive>,
     pub(crate) show_hidden: bool,
     pub(crate) window: Option<WindowPlace>,
@@ -242,6 +347,17 @@ pub struct Core {
     pub(crate) env: Env,
     /// Where Hold's own update stands (ADR 0006).
     pub(crate) update: UpdateView,
+    /// Shift ↑ ↓ under way: they mark (`true`) or unmark, until Shift is let go or another
+    /// intent comes.
+    pub(crate) mark_run: Option<bool>,
+    /// Where letters typed in a pane go (`letters`).
+    pub(crate) letters: Letters,
+    /// The function key bar is shown (`functionBar`).
+    pub(crate) function_bar: bool,
+    /// The commands run, the most recent first.
+    pub(crate) command_history: Vec<String>,
+    /// The settings' `favorites`, as written (see [`crate::favorites`]).
+    pub(crate) favorites: serde_json::Value,
     /// The last tab id and the last generation given out.
     next_tab: u64,
     next_generation: u64,
@@ -254,6 +370,7 @@ impl Core {
         let mut core = Self {
             panes: Vec::new(),
             active_pane: 0,
+            split: false,
             drives: Vec::new(),
             show_hidden: settings.show_hidden,
             window: settings.window,
@@ -261,6 +378,16 @@ impl Core {
             keymap_overrides: settings.keymap.clone(),
             env,
             update: UpdateView::default(),
+            mark_run: None,
+            letters: settings.letters,
+            function_bar: settings.function_bar,
+            command_history: settings
+                .command_history
+                .iter()
+                .take(crate::settings::COMMAND_HISTORY)
+                .cloned()
+                .collect(),
+            favorites: settings.favorites.clone(),
             next_tab: 0,
             next_generation: 0,
         };
@@ -290,7 +417,13 @@ impl Core {
                 0,
             ));
         }
-        core.active_pane = session.active_pane.min(core.panes.len() - 1);
+        core.split = session.split;
+        if core.split && core.panes.len() == 1 {
+            // two panes asked for, one written: the second on the left one's folder
+            let tab = core.new_right_tab();
+            core.panes.push(Pane::new(vec![tab], 0));
+        }
+        core.active_pane = session.active_pane.min(core.shown() - 1);
         core
     }
 
@@ -317,9 +450,14 @@ impl Core {
                     })
                     .collect(),
                 active_pane: self.active_pane,
+                split: self.split,
             },
             window: self.window,
             keymap: self.keymap_overrides.clone(),
+            letters: self.letters,
+            function_bar: self.function_bar,
+            command_history: self.command_history.clone(),
+            favorites: self.favorites.clone(),
             ..Settings::default()
         }
     }
@@ -373,10 +511,12 @@ impl Core {
         self.update = update;
     }
 
-    /// Which entries the lists show.
-    pub(crate) fn filter(&self) -> Filter {
+    /// Which entries tab `t` of pane `p` shows: the hidden files as set, and its quick
+    /// filter.
+    pub(crate) fn filter(&self, p: usize, t: usize) -> Filter {
         Filter {
             show_hidden: self.show_hidden,
+            name: self.tab(p, t).filter.as_ref().map(|f| f.folded.clone()),
         }
     }
 
@@ -404,6 +544,25 @@ impl Core {
 
     pub(crate) fn tab_mut(&mut self, p: usize, t: usize) -> &mut Tab {
         &mut self.panes[p].tabs[t]
+    }
+
+    /// How many panes are shown: the first `shown()` of `panes`.
+    pub(crate) fn shown(&self) -> usize {
+        if self.split {
+            self.panes.len().min(2)
+        } else {
+            1
+        }
+    }
+
+    /// The second pane's first tab: on the left pane's folder, with its sort and view; not
+    /// listed yet.
+    pub(crate) fn new_right_tab(&mut self) -> Tab {
+        let left = &self.panes[0];
+        let tab = &left.tabs[left.active];
+        let (dir, sort, view) = (tab.path().to_path_buf(), tab.sort, tab.view);
+        let id = self.new_tab_id();
+        Tab::new(id, dir, sort, view, false)
     }
 
     /// The active pane and its active tab.

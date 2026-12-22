@@ -57,17 +57,20 @@ input:focus-visible {
   height: 100%;
 }
 
-/* Below the title bar: the bench. */
+/* Below the title bar: the bench, and the command line under the panes, of their width. */
 .hold-body {
   flex: 1;
   min-height: 0;
   display: flex;
+  flex-direction: column;
+  background: var(--at-bench);
 }
 
 /* The bench: opaque, for legibility and speed. */
 .hold-bench {
   flex: 1;
   min-width: 0;
+  min-height: 0;
   display: flex;
   gap: 6px;
   padding: 6px;
@@ -117,6 +120,32 @@ input:focus-visible {
   white-space: nowrap;
   text-overflow: ellipsis;
   color: var(--at-ink2);
+}
+
+/* « Deux volets » (Ctrl F11): an icon button before Réduire; lit with two panes. */
+.hold-titlebtn {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 28px;
+  border-radius: 8px;
+  color: var(--at-ink2);
+}
+
+.hold-titlebtn svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+}
+
+.hold-titlebtn:hover {
+  color: var(--at-ink);
+}
+
+.hold-titlebtn[aria-pressed="true"] {
+  background: var(--at-raise);
+  color: var(--at-ink);
 }
 
 /* Hold's own update (mockup lot-1/MiseAJour): a coral pill, then the window's buttons. */
@@ -526,9 +555,26 @@ input:focus-visible {
   box-shadow: var(--hold-cursor-ring);
 }
 
+/* The other pane's cursor: a plain line, no edge. */
+.hold-pane.is-inactive .hold-row.is-cursor,
+.hold-pane.is-inactive .hold-tile.is-cursor {
+  background: var(--at-card);
+  box-shadow: none;
+}
+
 .hold-row.is-hidden,
 .hold-tile.is-hidden {
   color: var(--at-ink2);
+}
+
+/* A marked entry: coral, weight 600, its Ext. and Modifié too (Prototype.dc.html); under the
+   cursor it keeps the cursor's wash and edge. */
+.hold-row.is-marked,
+.hold-row.is-marked .hold-row-ext,
+.hold-row.is-marked .hold-row-date,
+.hold-tile.is-marked {
+  color: var(--at-coral);
+  font-weight: 600;
 }
 
 .hold-row-name {
@@ -909,4 +955,348 @@ input:focus-visible {
   font-size: var(--text-xs);
   color: var(--at-ink2);
   font-variant-numeric: tabular-nums;
+}
+
+/* The mask dialog (Num+, Num-): the prototype's 460 px modal, over the whole window. */
+.hold-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  background: rgba(10, 8, 6, 0.55);
+}
+
+.hold-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 460px;
+  box-sizing: border-box;
+  padding: 18px;
+  border-radius: var(--radius-xl);
+  background: var(--at-card);
+  box-shadow:
+    0 0 0 1px var(--at-line2),
+    var(--shadow-overlay);
+  color: var(--at-ink);
+}
+
+.hold-modal-title {
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.hold-modal-text {
+  color: var(--at-ink2);
+}
+
+.hold-modal-field {
+  height: 34px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  border: 1px solid var(--at-line2);
+  border-radius: var(--radius-sm);
+  background: var(--at-field);
+  color: var(--at-ink);
+  font-family: var(--hold-mono);
+  font-size: var(--text-sm);
+  user-select: text;
+}
+
+.hold-modal-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.hold-modal-button {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
+  background: var(--at-raise);
+  color: var(--at-ink);
+}
+
+.hold-modal-button.is-primary {
+  background: var(--at-coral);
+  color: var(--at-coral-ink);
+  font-weight: 600;
+}
+
+/* The command line (lot 2): under the panes, 32 px, Geist Mono 12 px; the prompt in secondary
+   ink; the edge coral at 60 % while it holds text. « COMMANDES » opens over it. */
+.hold-cmdline-place {
+  position: relative;
+  flex: none;
+  margin: 0 6px 6px;
+}
+
+.hold-cmdline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 10px;
+  background: var(--at-well);
+  box-shadow: 0 0 0 1px var(--at-line);
+  font-family: var(--hold-mono);
+  font-size: 12px;
+}
+
+.hold-cmdline.has-text {
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--at-coral) 60%, transparent);
+}
+
+.hold-cmdline-prompt {
+  flex: none;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--at-ink2);
+}
+
+.hold-cmdline input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--at-ink);
+  font: inherit;
+  outline: none;
+}
+
+.hold-cmdline input:focus-visible {
+  outline: none;
+}
+
+/* « COMMANDES »: the favourites menu's look, over the line (there is no room under it). */
+.hold-cmd-history {
+  top: auto;
+  bottom: calc(100% + 4px);
+  left: 0;
+  width: min(480px, 100%);
+  box-sizing: border-box;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.hold-cmd-history-item {
+  flex: none;
+  font-family: var(--hold-mono);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The function key bar (lot 2): seven buttons in equal parts, the key in coral; F3 to F8 greyed
+   until their lot. */
+.hold-fkeys {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  padding: 6px;
+  background: var(--at-side);
+  border-top: 1px solid var(--at-line);
+}
+
+.hold-fkey {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--at-card);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.hold-fkey-key {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--at-coral);
+}
+
+.hold-fkey[aria-disabled="true"],
+.hold-fkey[aria-disabled="true"] .hold-fkey-key {
+  color: color-mix(in oklab, var(--at-ink2) 50%, transparent);
+}
+
+/* The favourites' star in the path line (lot 2): full on a favourite; the menu open, raised. */
+.hold-star svg {
+  stroke-linejoin: round;
+}
+
+.hold-star.is-favorite {
+  color: var(--at-ink);
+}
+
+.hold-star.is-favorite svg {
+  fill: currentColor;
+}
+
+.hold-star.is-open {
+  background: var(--at-raise);
+  color: var(--at-ink);
+}
+
+/* The favourites menu, under the star: 300 px, its groups' submenus of 220 px on their right. */
+.hold-favorites {
+  top: 72px;
+  width: 300px;
+  box-sizing: border-box;
+}
+
+.hold-menu-sep {
+  flex: none;
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--at-line);
+}
+
+.hold-fav-place {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.hold-fav-sub {
+  top: -4px;
+  left: 100%;
+  z-index: 4;
+  width: 220px;
+  box-sizing: border-box;
+}
+
+.hold-fav.is-open {
+  background: var(--at-raise);
+}
+
+.hold-fav u {
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+.hold-menu-item .hold-fav-icon {
+  fill: var(--hold-folder);
+  fill-opacity: 0.85;
+  stroke: none;
+}
+
+.hold-menu-item .hold-fav-icon.is-group {
+  fill: none;
+  stroke: var(--hold-folder);
+  stroke-linejoin: round;
+}
+
+.hold-fav-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hold-fav-here,
+.hold-fav-drive {
+  font-family: var(--hold-mono);
+  font-size: var(--text-xs);
+  color: var(--at-ink2);
+  white-space: nowrap;
+}
+
+.hold-fav-here {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hold-fav-drive {
+  flex: none;
+}
+
+.hold-menu-item .hold-fav-check {
+  stroke: var(--at-ink);
+  stroke-width: 2.2;
+  stroke-linejoin: round;
+}
+
+.hold-menu-item .hold-fav-chevron {
+  stroke: var(--at-ink2);
+  stroke-width: 2.2;
+  stroke-linejoin: round;
+}
+
+/* The history popup (Alt ↓), under the path line, in the favourites menu's style: a row's name,
+   then its path in Geist Mono, the open folder checked. */
+.hold-history {
+  top: 72px;
+  left: 6px;
+  width: 360px;
+  max-height: calc(100% - 80px);
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+
+.hold-history .hold-menu-item {
+  flex: none;
+}
+
+.hold-history-name {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hold-history-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--hold-mono);
+  font-size: var(--text-xs);
+  color: var(--at-ink2);
+}
+
+/* The quick jump's badge, at the bottom left of the pane above the summary. */
+.hold-jump {
+  position: absolute;
+  left: 12px;
+  bottom: 40px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: var(--at-raise);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--at-coral) 60%, transparent);
+  font-size: 12px;
+}
+
+.hold-jump-label {
+  color: var(--at-ink2);
+}
+
+.hold-jump-text {
+  font-family: var(--hold-mono);
+  white-space: pre;
+}
+
+.hold-jump-caret {
+  width: 1px;
+  height: 14px;
+  margin-left: -7px;
+  background: var(--at-ink);
 }

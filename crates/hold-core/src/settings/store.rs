@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::migrate::migrate;
-use super::schema::{SETTINGS_VERSION, Settings, SettingsError};
+use super::schema::{SETTINGS_VERSION, Settings, SettingsError, lenient_notes};
 
 /// What `load` found on disk.
 ///
@@ -22,8 +22,10 @@ use super::schema::{SETTINGS_VERSION, Settings, SettingsError};
 /// (normally [`Settings::default`]) and whether to save.
 #[derive(Debug)]
 pub enum LoadOutcome {
-    /// A valid file, migrated and clamped. Boxed: the settings outweigh the other variants.
-    Loaded(Box<Settings>),
+    /// A valid file, migrated and clamped, and a note for each setting written by hand that
+    /// could not be read as written and took its default ([`lenient_notes`]). Boxed: the
+    /// settings outweigh the other variants.
+    Loaded(Box<Settings>, Vec<String>),
     /// No file exists yet.
     FirstRun,
     /// The file was unreadable as settings and has been renamed to `backup`; the original
@@ -64,8 +66,9 @@ pub fn load(path: &Path) -> Result<LoadOutcome, SettingsError> {
     if version > SETTINGS_VERSION {
         return Ok(LoadOutcome::Newer { found: version });
     }
+    let notes = lenient_notes(&value);
     match migrate(value, version) {
-        Ok(settings) => Ok(LoadOutcome::Loaded(Box::new(settings))),
+        Ok(settings) => Ok(LoadOutcome::Loaded(Box::new(settings), notes)),
         Err(SettingsError::Io(e)) => Err(e.into()),
         Err(_) => recover(path),
     }
@@ -201,6 +204,7 @@ mod tests {
                     active: 1,
                 }],
                 active_pane: 0,
+                split: false,
             },
             ..Settings::default()
         }
@@ -212,7 +216,10 @@ mod tests {
         let s = some_settings();
         save(&path, &s).unwrap();
         match load(&path).unwrap() {
-            LoadOutcome::Loaded(got) => assert_eq!(*got, s),
+            LoadOutcome::Loaded(got, notes) => {
+                assert_eq!(*got, s);
+                assert!(notes.is_empty());
+            }
             other => panic!("unexpected {other:?}"),
         }
     }
@@ -228,7 +235,7 @@ mod tests {
         let (_d, path) = file();
         fs::write(&path, r#"{"version":1}"#).unwrap();
         match load(&path).unwrap() {
-            LoadOutcome::Loaded(s) => assert_eq!(*s, Settings::default()),
+            LoadOutcome::Loaded(s, _) => assert_eq!(*s, Settings::default()),
             other => panic!("unexpected {other:?}"),
         }
     }
@@ -314,11 +321,33 @@ mod tests {
     }
 
     #[test]
+    fn a_typo_in_a_setting_keeps_the_session() {
+        let (d, path) = file();
+        let text = r#"{"version":2,"showHidden":true,"letters":"quickjump","functionBar":"non",
+            "commandHistory":["dir",3,"notepad"],
+            "session":{"panes":[{"tabs":[{"path":"D:\\Projets"}]}]}}"#;
+        fs::write(&path, text).unwrap();
+        match load(&path).unwrap() {
+            LoadOutcome::Loaded(s, notes) => {
+                assert!(s.show_hidden);
+                assert_eq!(s.session.panes[0].tabs[0].path, r"D:\Projets");
+                assert_eq!(s.letters, super::super::Letters::CommandLine);
+                assert!(s.function_bar);
+                assert_eq!(s.command_history, ["dir", "notepad"]);
+                assert_eq!(notes.len(), 3, "{notes:?}");
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        let names: Vec<_> = fs::read_dir(&d.0).unwrap().collect();
+        assert_eq!(names.len(), 1, "no .bad file");
+    }
+
+    #[test]
     fn v1_file_loads_without_being_rewritten() {
         let (_d, path) = file();
         let text = r#"{"version":1,"showHidden":true}"#;
         fs::write(&path, text).unwrap();
-        assert!(matches!(load(&path).unwrap(), LoadOutcome::Loaded(_)));
+        assert!(matches!(load(&path).unwrap(), LoadOutcome::Loaded(..)));
         assert_eq!(fs::read_to_string(&path).unwrap(), text);
     }
 }
