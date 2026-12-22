@@ -9,7 +9,8 @@
 //! - The pages of a PDF are drawn one at a time, the newest asked first, on a thread that
 //!   lives while there are some; the last [`PAGES_KEPT`] are kept.
 //! - Everything of a content is freed, off the caller's thread, as soon as another takes its
-//!   place or no view needs it.
+//!   place or no view needs it; a PDF on a thread of its own, for closing its file may never
+//!   end on a dead share.
 //!
 //! What to do and when is decided by [`Shared::step`], run by the `hold-preview` thread; the
 //! tests run it themselves, with a clock of their own.
@@ -192,15 +193,6 @@ impl Shown {
     }
 }
 
-/// The pages still waiting are answered: the view does not wait for them for ever.
-impl Drop for Shown {
-    fn drop(&mut self) {
-        for ask in self.waiting.drain(..) {
-            (ask.respond)(None);
-        }
-    }
-}
-
 fn png(bytes: Arc<[u8]>) -> Picture {
     Picture {
         mime: "image/png",
@@ -218,6 +210,8 @@ struct State {
     threads: usize,
     /// What is shown no more, to free on the service's thread.
     gone: Vec<Shown>,
+    /// The PDFs shown no more, to free on a thread of their own.
+    gone_pdfs: Vec<Shown>,
     /// Answers to give on the service's thread (an image is copied as it is handed over).
     answers: Vec<(Respond, Option<Picture>)>,
 }
@@ -231,7 +225,17 @@ impl State {
     }
 
     fn retire_shown(&mut self) {
-        self.gone.extend(self.shown.take());
+        let Some(mut shown) = self.shown.take() else {
+            return;
+        };
+        // (the view does not wait for ever for the pages not drawn)
+        let waiting = shown.waiting.drain(..);
+        self.answers.extend(waiting.map(|ask| (ask.respond, None)));
+        if shown.loaded.pdf.is_some() {
+            self.gone_pdfs.push(shown);
+        } else {
+            self.gone.push(shown);
+        }
     }
 
     /// The content shown, if it is `token`'s.
@@ -248,7 +252,8 @@ impl State {
                 .shown
                 .as_ref()
                 .is_some_and(|s| !s.drawing && !s.waiting.is_empty());
-        if draw || !self.gone.is_empty() || !self.answers.is_empty() {
+        let close = free && !self.gone_pdfs.is_empty();
+        if draw || close || !self.gone.is_empty() || !self.answers.is_empty() {
             return Some(now);
         }
         let w = self.wanted.as_ref()?;
@@ -297,6 +302,7 @@ impl Shared {
                 self.sink.preview(token, Content::Reading, Vec::new());
             }
             self.start_drawing(s);
+            self.start_closing(s);
             (std::mem::take(&mut s.gone), std::mem::take(&mut s.answers))
         };
         for (respond, picture) in answers {
@@ -325,7 +331,10 @@ impl Shared {
                 // (a panic would leave « Lecture… » for ever, and its thread counted)
                 let loaded = catch_unwind(AssertUnwindSafe(|| me.source.load(&job, &asked)))
                     .unwrap_or_else(|_| {
-                        Loaded::failed(messages::read_failed(job.entry.is_dir(), "erreur interne"))
+                        Loaded::failed(messages::read_failed(
+                            job.entry.is_dir(),
+                            messages::INTERNAL_ERROR,
+                        ))
                     });
                 drop(me.finish(token, loaded));
                 me.thread_over();
@@ -337,15 +346,15 @@ impl Shared {
         }
     }
 
-    /// A reading is over: shows it if it is still wanted. Gives back what is then to free,
-    /// once the lock is released.
-    fn finish(&self, token: ViewToken, loaded: Loaded) -> (Option<Loaded>, Vec<Shown>) {
+    /// A reading is over: shows it if it is still wanted, else gives it back, to free once the
+    /// lock is released.
+    fn finish(&self, token: ViewToken, loaded: Loaded) -> Option<Loaded> {
         let mut s = lock(&self.state);
         if self.stopped() || s.wanted.as_ref().is_none_or(|w| w.token != token) {
-            return (Some(loaded), Vec::new());
+            return Some(loaded);
         }
         self.put(&mut s, token, loaded);
-        (None, std::mem::take(&mut s.gone))
+        None
     }
 
     fn put(&self, s: &mut State, token: ViewToken, loaded: Loaded) {
@@ -390,6 +399,27 @@ impl Shared {
             for ask in shown.waiting.drain(..) {
                 s.answers.push((ask.respond, None));
             }
+        }
+    }
+
+    /// Frees the PDFs shown no more. Without a free thread they wait, their files open.
+    fn start_closing(self: &Arc<Self>, s: &mut State) {
+        if s.threads >= MAX_THREADS || s.gone_pdfs.is_empty() {
+            return;
+        }
+        let me = self.clone();
+        s.threads += 1;
+        let spawned = std::thread::Builder::new()
+            .name("hold-preview-close".into())
+            .spawn(move || {
+                let gone = std::mem::take(&mut lock(&me.state).gone_pdfs);
+                drop(gone);
+                me.thread_over();
+            });
+        if spawned.is_err() {
+            s.threads -= 1;
+            // (on the service's thread then, once the lock is released)
+            s.gone.append(&mut s.gone_pdfs);
         }
     }
 
