@@ -26,7 +26,7 @@ use std::sync::{Arc, Mutex};
 use windows::Win32::Foundation::{E_ABORT, ERROR_CANCELLED};
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
 use windows::Win32::UI::Shell::{
-    FILEOPERATION_FLAGS, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOCONFIRMMKDIR,
+    FILEOPERATION_FLAGS, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOCONFIRMMKDIR, FOF_NOERRORUI,
     FOF_RENAMEONCOLLISION, FOF_SILENT, FOFX_ADDUNDORECORD, FOFX_RECYCLEONDELETE, FileOperation,
     IFileOperation, IFileOperationProgressSink, IFileOperationProgressSink_Impl, IShellItem,
     SHCreateItemFromParsingName, SIGDN_FILESYSPATH, SIGDN_NORMALDISPLAY,
@@ -739,6 +739,13 @@ fn recycle_flags() -> u32 {
     FOF_ALLOWUNDO.0 | FOFX_RECYCLEONDELETE.0 | FOFX_ADDUNDORECORD.0 | FOF_NOCONFIRMATION.0
 }
 
+/// Flags of the recycle a "Replace" makes on the way: it shows no window at all. A file in use is
+/// for the copy to say, with the others that failed, not for a "File In Use" window whose answer
+/// would change nothing.
+fn replaced_flags() -> u32 {
+    recycle_flags() | FOF_SILENT.0 | FOF_NOERRORUI.0
+}
+
 /// The engine's word, in what it tells its sink before a delete, that the item goes to the
 /// Recycle Bin (`TSF_DELETE_RECYCLE_IF_POSSIBLE`). Without it the item is about to be
 /// deleted for good.
@@ -981,7 +988,7 @@ pub fn recycle_replaced(old: &Path) -> Option<PathBuf> {
         if guard::plan(Op::RecycleDelete, guard::shell_present()) != Plan::Shell {
             return None;
         }
-        let flags = recycle_flags() | FOF_SILENT.0;
+        let flags = replaced_flags();
         let t2 = t.clone();
         let run = move |items: &[PathBuf], _ask: bool| {
             engine_delete(Op::RecycleDelete, items, flags, t2.clone())
@@ -989,7 +996,8 @@ pub fn recycle_replaced(old: &Path) -> Option<PathBuf> {
         // (what the bin does not take is spared: the replace then removes it)
         let (result, _spared) = recycle_sparing(&rest, &t, &run);
         if let Err(e) = result {
-            trace!("replace: {} not recycled ({e})", old.display());
+            // (never the name: a copy's, or a file's of an archive)
+            trace!("replace: not recycled ({e})");
             return None;
         }
     }
@@ -1227,6 +1235,19 @@ pub fn unique_name(dir: &Path, stem: &str, ext: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The bin's part of a "Replace" shows nothing, not even the "File In Use" window; a delete the
+    /// person asked for still says why it stops.
+    #[test]
+    fn the_silent_recycle_shows_no_window() {
+        let nothing = FOF_SILENT.0 | FOF_NOCONFIRMATION.0 | FOF_NOERRORUI.0;
+        assert_eq!(replaced_flags() & nothing, nothing);
+        assert_eq!(
+            replaced_flags() & !FOF_NOERRORUI.0 & !FOF_SILENT.0,
+            recycle_flags()
+        );
+        assert_eq!(recycle_flags() & FOF_NOERRORUI.0, 0);
+    }
 
     /// A folder into itself or below itself is told by its name in every spelling Windows
     /// reads the same.
