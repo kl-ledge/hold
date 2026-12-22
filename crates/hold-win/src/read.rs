@@ -11,13 +11,25 @@ use windows::Win32::Storage::FileSystem::{
     FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
 };
 
-/// The first `max` bytes of the file at `path`, or all of it when it is shorter. The file is
-/// shared for reading, writing and deleting while it is read.
+/// How much is read before asking whether the file is still wanted.
+const CHUNK: u64 = 1 << 20;
+
+/// The first `max` bytes of the file at `path`, or all of it when it is shorter; what was
+/// read so far once `cancelled` says yes. The file is shared for reading, writing and
+/// deleting while it is read.
 ///
 /// Reading a file that is online only downloads it: see [`is_online_only`] first.
-pub fn read_head(path: &Path, max: u64) -> io::Result<Vec<u8>> {
+pub fn read_head(path: &Path, max: u64, cancelled: &dyn Fn() -> bool) -> io::Result<Vec<u8>> {
+    let mut file = open_shared(path)?;
     let mut head = Vec::new();
-    open_shared(path)?.take(max).read_to_end(&mut head)?;
+    while !cancelled() {
+        let left = max - head.len() as u64;
+        // (`read_to_end` goes on after a short read: only the end of the file gives nothing)
+        let read = (&mut file).take(left.min(CHUNK)).read_to_end(&mut head)?;
+        if read == 0 {
+            break;
+        }
+    }
     Ok(head)
 }
 
@@ -55,14 +67,32 @@ mod tests {
         let dir = temp("head");
         let file = dir.join("a.txt");
         std::fs::write(&file, b"0123456789").unwrap();
-        let read = |max| read_head(&file, max).unwrap();
+        let read = |max| read_head(&file, max, &|| false).unwrap();
         assert_eq!(read(4), b"0123");
         assert_eq!(read(10), b"0123456789");
         assert_eq!(read(u64::MAX), b"0123456789");
         assert_eq!(read(0), b"");
-        assert!(read_head(&dir, 4).is_err(), "a folder has no bytes");
-        let gone = read_head(&dir.join("nulle-part"), 4).unwrap_err();
+        assert!(
+            read_head(&dir, 4, &|| false).is_err(),
+            "a folder has no bytes"
+        );
+        let gone = read_head(&dir.join("nulle-part"), 4, &|| false).unwrap_err();
         assert_eq!(gone.kind(), io::ErrorKind::NotFound);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_long_reading_stops_when_it_is_no_longer_wanted() {
+        let dir = temp("cancel");
+        let file = dir.join("a.bin");
+        let bytes: Vec<u8> = (0..3 * CHUNK + 5).map(|n| (n % 251) as u8).collect();
+        std::fs::write(&file, &bytes).unwrap();
+        assert!(read_head(&file, u64::MAX, &|| false).unwrap() == bytes);
+        assert!(read_head(&file, CHUNK + 7, &|| false).unwrap() == bytes[..CHUNK as usize + 7]);
+        let asked = std::cell::Cell::new(0);
+        let after_one = || asked.replace(asked.get() + 1) >= 1;
+        let read = read_head(&file, u64::MAX, &after_one).unwrap();
+        assert_eq!(read.len() as u64, CHUNK);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -74,7 +104,7 @@ mod tests {
         // a program that is writing the file does not stop it from being read
         let mut writer = OpenOptions::new().append(true).open(&file).unwrap();
         writer.write_all(b"ab").unwrap();
-        assert_eq!(read_head(&file, 64).unwrap(), b"0123456789ab");
+        assert_eq!(read_head(&file, 64, &|| false).unwrap(), b"0123456789ab");
         drop(writer);
         // and the file goes while it is read, which goes on
         let mut reading = open_shared(&file).unwrap();

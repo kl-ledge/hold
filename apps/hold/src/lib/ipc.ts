@@ -192,3 +192,51 @@ export const opsWindow = (window: OpsWindow) => invoke<void>("ops_window", { win
  */
 export const contextMenu = (tab: TabId, generation: number, at: MenuAt, x: number, y: number) =>
   invoke<void>("context_menu", { tab, generation, at, x, y });
+
+// ---- Lot 4: the quick view and the viewer ----
+// They open and close by their keys (`intents.act`); what they show is asked for with the
+// token the snapshot gives with it, never by path.
+
+/**
+ * The text of a preview whose content is `text`.
+ * @param token - The preview's token.
+ * @returns The text, or `null` when another content took its place: the next snapshot tells it.
+ */
+export const previewText = (token: number) => invoke<string | null>("preview_text", { token });
+
+/**
+ * « Précédent » (-1) or « Suivant » (1): the viewer goes to a neighbouring file, the pane's cursor with it.
+ * @param delta - How many files down the list, up when negative.
+ * @returns The command's pending result.
+ */
+export const viewerStep = (delta: number) => invoke<void>("viewer_step", { delta });
+
+/**
+ * « Fermer », a click beside the viewer.
+ * @returns The command's pending result.
+ */
+export const viewerClose = () => invoke<void>("viewer_close");
+
+/**
+ * « Ouvrir »: the viewer's file, with its default program.
+ * @returns The command's pending result.
+ */
+export const viewerOpen = () => invoke<void>("viewer_open");
+
+/**
+ * The address of a preview's image (the `hold-view` protocol, `apps/hold/src-tauri/src/view.rs`); a 404 once another content is shown.
+ * @param token - The preview's token.
+ * @returns The URL, for an `<img>`.
+ */
+export const previewImageUrl = (token: number) => `http://hold-view.localhost/${token}/image`;
+
+/**
+ * The address of a page of a preview's PDF, as a picture. A 404 once another content is shown, and
+ * for a page scrolled past before its turn came: it is asked again when it is back on screen.
+ * @param token - The preview's token.
+ * @param page - The page, from 0.
+ * @param width - Its width on the display, in device pixels (Rust keeps it within 64 to 4096).
+ * @returns The URL, for an `<img>`.
+ */
+export const previewPageUrl = (token: number, page: number, width: number) =>
+  `http://hold-view.localhost/${token}/page/${page}?width=${Math.round(width)}`;

@@ -13,6 +13,7 @@ mod icons;
 mod publish;
 mod startup;
 mod update;
+mod view;
 mod window;
 
 fn main() {
@@ -23,6 +24,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .register_asynchronous_uri_scheme_protocol(icons::SCHEME, icons::handle)
+        .register_asynchronous_uri_scheme_protocol(view::SCHEME, view::handle)
         .invoke_handler(tauri::generate_handler![
             commands::get_snapshot,
             commands::rows::rows,
@@ -63,6 +65,10 @@ fn main() {
             commands::ops::answer_conflict,
             commands::ops::answer_room,
             commands::ops::context_menu,
+            commands::preview::preview_text,
+            commands::preview::viewer_step,
+            commands::preview::viewer_close,
+            commands::preview::viewer_open,
         ])
         .setup(move |app| {
             app::setup(app, started)?;
