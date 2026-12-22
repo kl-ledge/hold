@@ -1,0 +1,494 @@
+//! The quick view (Ctrl Q), the viewer (F3) and the editor (F4) (lot 4). One request at a
+//! time serves both views: the entry under the active pane's cursor. The state asks
+//! ([`Effects::preview`]), the engine waits for the cursor to rest, reads, and answers
+//! through [`Core::on_preview`]; the previous content stays, under its own name, until then.
+//! Nothing here touches the disk, and [`Content`] describes: the text and the bytes never
+//! enter the state.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use super::tab::{DirSize, ListState, Target};
+use super::{Core, Effects, View};
+use crate::entry::Entry;
+use crate::format::{datetime_fr, size_fr};
+use crate::icons;
+use crate::keymap::Action;
+use crate::listing::TabId;
+use crate::messages;
+use crate::path;
+use crate::preview::type_name;
+use crate::snapshot::{PreviewView, ViewerView};
+
+/// A preview asked for: its content is served under this token and no other, never by path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ViewToken(pub u64);
+
+/// Reads an entry for the quick view or the viewer; what it is comes back through
+/// [`Core::on_preview`] with `token`. Tokens only grow: a job of a smaller one is late.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviewJob {
+    /// Given back with the content.
+    pub token: ViewToken,
+    /// The file or the folder.
+    pub path: PathBuf,
+    /// Its entry in the list.
+    pub entry: Entry,
+    /// For the viewer, whose limits are larger than the quick view's.
+    pub in_viewer: bool,
+}
+
+/// Opens a file in the editor, without administrator rights (F4, Shift F4). A failure comes
+/// back through [`Core::on_launch_failed`] with `tab`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditJob {
+    /// The tab it was asked from, where the alert goes.
+    pub tab: TabId,
+    /// The file.
+    pub path: PathBuf,
+    /// The settings' `editor`, a program's path; `None` for Notepad.
+    pub editor: Option<String>,
+}
+
+/// What a preview shows. The view asks for the text and the bytes themselves with the token.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Content {
+    /// « Lecture… »: the reading takes more than 300 ms.
+    Reading,
+    /// Text.
+    Text {
+        /// `Début du fichier : 2 Mo sur 480 Mo`, when it is not whole.
+        note: Option<String>,
+    },
+    /// An image.
+    Image {
+        /// Its width in pixels, when known.
+        width: Option<u32>,
+        /// Its height in pixels, when known.
+        height: Option<u32>,
+    },
+    /// A PDF.
+    Pdf {
+        /// The width and height of each page.
+        pages: Vec<[f32; 2]>,
+    },
+    /// Only the details: the icon and the facts.
+    Info {
+        /// A sentence with them (`Ce fichier est en ligne seulement.`).
+        line: Option<String>,
+    },
+    /// The file could not be read.
+    Failed {
+        /// The whole sentence.
+        message: String,
+    },
+}
+
+/// What a request is for: another one is asked when any of it changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Subject {
+    folder: PathBuf,
+    entry: Entry,
+    in_viewer: bool,
+}
+
+/// What the views show.
+#[derive(Debug, Clone)]
+struct Shown {
+    token: ViewToken,
+    item: Item,
+    content: Content,
+    /// What the engine adds to the entry's own facts.
+    facts: Vec<[String; 2]>,
+}
+
+#[derive(Debug, Clone)]
+enum Item {
+    Entry(Subject),
+    /// The cursor is on `..`, or on nothing (an empty list without `..`, a folder whose
+    /// entries have not come in).
+    None {
+        folder: PathBuf,
+        parent: bool,
+    },
+}
+
+/// The previews' part of the state.
+#[derive(Debug, Default)]
+pub(crate) struct Previews {
+    /// The quick view is open, in the place of the inactive pane (of the second one with a
+    /// single pane). Never saved.
+    pub quick: bool,
+    /// The viewer is open, above the panes.
+    pub viewer: bool,
+    last_token: u64,
+    /// The last request, answered or not.
+    asked: Option<(ViewToken, Subject)>,
+    shown: Option<Shown>,
+}
+
+/// Where the preview goes next.
+enum Next {
+    /// The cursor's entry has not come in yet: what is shown stays.
+    Wait,
+    /// On `..` (`true`), or on nothing.
+    Nothing(PathBuf, bool),
+    Entry(Subject),
+}
+
+impl Core {
+    /// What the engine read for `token`: shown if it is the last request, dropped if late.
+    /// `facts` are those only the reading gives (`Dimensions`, `Pages`, a folder's counts):
+    /// the type, the size and the date are the state's.
+    pub fn on_preview(&mut self, token: ViewToken, content: Content, facts: Vec<[String; 2]>) {
+        if let Some((asked, subject)) = &self.preview.asked
+            && *asked == token
+        {
+            self.preview.shown = Some(Shown {
+                token,
+                item: Item::Entry(subject.clone()),
+                content,
+                facts,
+            });
+        }
+    }
+
+    /// The viewer goes `delta` files down the list (up when negative), folders skipped, as
+    /// far as there are any; the pane's cursor goes with it.
+    pub fn viewer_step(&mut self, delta: i32) -> Effects {
+        let mut fx = Effects::default();
+        if self.preview.viewer
+            && let Some(row) = self.neighbour(delta)
+        {
+            self.begin();
+            let (p, t) = self.active();
+            self.move_cursor(p, t, |_, _| row);
+            self.follow_preview(&mut fx);
+        }
+        fx
+    }
+
+    /// The viewer closes; the cursor stays on the last file it showed.
+    pub fn viewer_close(&mut self) -> Effects {
+        let mut fx = Effects::default();
+        self.preview.viewer = false;
+        self.follow_preview(&mut fx);
+        fx
+    }
+
+    /// Enter in the viewer, its « Ouvrir » button: the file opens with its default program,
+    /// the viewer staying; a folder opens in its pane, the viewer closed.
+    pub fn viewer_open_file(&mut self) -> Effects {
+        let mut fx = Effects::default();
+        if !self.preview.viewer {
+            return fx;
+        }
+        let (p, t) = self.active();
+        let tab = self.tab(p, t);
+        let row = tab.cursor.row;
+        if tab.list.entry_at(row, tab.up()).is_some_and(Entry::is_dir) {
+            self.preview.viewer = false;
+        }
+        self.begin();
+        self.open_at(p, t, row, &mut fx);
+        self.follow_preview(&mut fx);
+        fx
+    }
+
+    /// The file of the icon key the previews show, for the icon service, as
+    /// [`RowsPage::paths`](crate::rows::RowsPage::paths) gives those of a page of rows; `None`
+    /// for a type's icon, or without a preview.
+    pub fn preview_icon(&self) -> Option<(String, PathBuf)> {
+        let Item::Entry(s) = &self.preview.shown.as_ref()?.item else {
+            return None;
+        };
+        let (key, path) = self.icon_of(s);
+        Some((key, path?))
+    }
+
+    /// A key while the viewer is open: its own ones, and nothing reaches the panes.
+    pub(super) fn viewer_action(&mut self, action: Action) -> Effects {
+        let mut fx = Effects::default();
+        match action {
+            Action::ViewerPrevious => return self.viewer_step(-1),
+            Action::ViewerNext => return self.viewer_step(1),
+            Action::ViewerOpen => return self.viewer_open_file(),
+            Action::ViewerClose | Action::View | Action::QuickView => return self.viewer_close(),
+            Action::Edit => {
+                self.begin();
+                self.edit_cursor(&mut fx);
+            }
+            Action::Quit => self.quit(&mut fx),
+            // the zoom and the scroll are the view's
+            _ => {}
+        }
+        fx
+    }
+
+    /// F3: the entry under the cursor, the marks not counting; nothing on `..`.
+    pub(super) fn open_viewer(&mut self) {
+        self.preview.viewer = matches!(self.next_preview(), Next::Entry(_));
+    }
+
+    /// F4: the file under the cursor in the editor; nothing on a folder or `..`.
+    pub(super) fn edit_cursor(&mut self, fx: &mut Effects) {
+        let (p, t) = self.active();
+        let tab = self.tab(p, t);
+        if let Some(e) = tab.list.entry_at(tab.cursor.row, tab.up())
+            && !e.is_dir()
+        {
+            let at = path::join(tab.path(), &e.name);
+            let id = tab.id;
+            self.edit(id, at, fx);
+        }
+    }
+
+    /// Asks for `path` in the editor.
+    pub(super) fn edit(&self, tab: TabId, path: PathBuf, fx: &mut Effects) {
+        fx.edit.push(EditJob {
+            tab,
+            path,
+            editor: self.editor.clone(),
+        });
+    }
+
+    /// A command is for pane `to`: when the quick view hides it, the quick view closes.
+    pub(super) fn uncover(&mut self, to: usize) {
+        if to != self.active_pane {
+            self.preview.quick = false;
+        }
+    }
+
+    /// Asks for the entry now under the cursor, if a view is open and it is another one than
+    /// the last asked for, or changed on the disk; stops the reading when no view needs it.
+    /// To call at the end of whatever may move the cursor, change its entry, or open or
+    /// close a view.
+    pub(super) fn follow_preview(&mut self, fx: &mut Effects) {
+        let mut next = None;
+        if self.preview.viewer || self.preview.quick {
+            next = Some(self.next_preview());
+        }
+        if matches!(next, Some(Next::Nothing(..))) {
+            // its file is gone, and no entry took its row
+            self.preview.viewer = false;
+            if !self.preview.quick {
+                next = None;
+            }
+        }
+        match next {
+            Some(Next::Wait) => {
+                // opened while the folder is read: nothing to show yet
+                if self.preview.shown.is_none() {
+                    let (p, t) = self.active();
+                    self.show_nothing(self.tab(p, t).path().to_path_buf(), false);
+                }
+            }
+            Some(Next::Entry(subject)) => {
+                if self
+                    .preview
+                    .asked
+                    .as_ref()
+                    .is_some_and(|(_, s)| *s == subject)
+                {
+                    return;
+                }
+                let token = self.new_token();
+                fx.preview = Some(Some(PreviewJob {
+                    token,
+                    path: path::join(&subject.folder, &subject.entry.name),
+                    entry: subject.entry.clone(),
+                    in_viewer: subject.in_viewer,
+                }));
+                if self.preview.shown.is_none() {
+                    // nothing to keep meanwhile: the entry's own details
+                    self.preview.shown = Some(Shown {
+                        token,
+                        item: Item::Entry(subject.clone()),
+                        content: Content::Info { line: None },
+                        facts: Vec::new(),
+                    });
+                }
+                self.preview.asked = Some((token, subject));
+            }
+            Some(Next::Nothing(folder, parent)) => {
+                self.stop_preview(fx);
+                self.show_nothing(folder, parent);
+            }
+            None => {
+                self.stop_preview(fx);
+                self.preview.shown = None;
+            }
+        }
+    }
+
+    fn show_nothing(&mut self, folder: PathBuf, parent: bool) {
+        let same = matches!(
+            self.preview.shown.as_ref().map(|s| &s.item),
+            Some(Item::None { folder: f, parent: p }) if *f == folder && *p == parent
+        );
+        if !same {
+            let line = parent.then(|| messages::PARENT_FOLDER.to_string());
+            self.preview.shown = Some(Shown {
+                token: self.new_token(),
+                item: Item::None { folder, parent },
+                content: Content::Info { line },
+                facts: Vec::new(),
+            });
+        }
+    }
+
+    fn stop_preview(&mut self, fx: &mut Effects) {
+        if self.preview.asked.take().is_some() {
+            fx.preview = Some(None);
+        }
+    }
+
+    fn new_token(&mut self) -> ViewToken {
+        self.preview.last_token += 1;
+        ViewToken(self.preview.last_token)
+    }
+
+    /// Whether the active cursor's row holds its entry: while entries come in, it is the top
+    /// one until its own is there.
+    fn cursor_is_in(&self) -> bool {
+        let (p, t) = self.active();
+        let tab = self.tab(p, t);
+        match (tab.list.state, &tab.cursor.target) {
+            (ListState::Ready | ListState::Failed, _) => true,
+            (_, Target::Entry(name)) => tab
+                .list
+                .entry_at(tab.cursor.row, tab.up())
+                .is_some_and(|e| e.name == *name),
+            (_, Target::Top) => false,
+        }
+    }
+
+    fn next_preview(&self) -> Next {
+        let (p, t) = self.active();
+        let tab = self.tab(p, t);
+        let up = tab.up();
+        let entry = tab.list.entry_at(tab.cursor.row, up);
+        let folder = tab.path().to_path_buf();
+        match entry {
+            _ if !self.cursor_is_in() => Next::Wait,
+            Some(entry) => Next::Entry(Subject {
+                folder,
+                entry: entry.clone(),
+                in_viewer: self.preview.viewer,
+            }),
+            None => Next::Nothing(folder, up),
+        }
+    }
+
+    /// The row `delta` files away from the cursor, or the last file that way.
+    fn neighbour(&self, delta: i32) -> Option<u32> {
+        if !self.cursor_is_in() {
+            return None;
+        }
+        let (p, t) = self.active();
+        let tab = self.tab(p, t);
+        let up = tab.up();
+        let row = tab.cursor.row;
+        let is_file = |r: &u32| tab.list.entry_at(*r, up).is_some_and(|e| !e.is_dir());
+        let steps = delta.unsigned_abs() as usize;
+        if delta < 0 {
+            (0..row).rev().filter(is_file).take(steps).last()
+        } else {
+            (row.saturating_add(1)..tab.list.rows(up))
+                .filter(is_file)
+                .take(steps)
+                .last()
+        }
+    }
+
+    /// The quick view, for the snapshot.
+    pub(crate) fn quick_view(&self) -> Option<PreviewView> {
+        self.preview.quick.then(|| self.preview_view()).flatten()
+    }
+
+    /// The viewer, for the snapshot. Its position and neighbours are the cursor's, ahead of
+    /// the content while that one is read.
+    pub(crate) fn viewer_view(&self) -> Option<ViewerView> {
+        if !self.preview.viewer {
+            return None;
+        }
+        let preview = self.preview_view()?;
+        let (p, t) = self.active();
+        let tab = self.tab(p, t);
+        let up = tab.up();
+        let is_file = |r: u32| tab.list.entry_at(r, up).is_some_and(|e| !e.is_dir());
+        let row = tab.cursor.row;
+        let position = (is_file(row) && self.cursor_is_in()).then(|| {
+            let at = (0..=row).filter(|&r| is_file(r)).count() as u64;
+            messages::position(at, tab.list.files)
+        });
+        Some(ViewerView {
+            preview,
+            position,
+            can_previous: self.neighbour(-1).is_some(),
+            can_next: self.neighbour(1).is_some(),
+            open_label: messages::OPEN.to_string(),
+        })
+    }
+
+    fn preview_view(&self) -> Option<PreviewView> {
+        let shown = self.preview.shown.as_ref()?;
+        let view = |name: &str, folder: &Path, facts, icon| PreviewView {
+            token: shown.token,
+            name: name.to_string(),
+            folder: folder.to_string_lossy().into_owned(),
+            content: shown.content.clone(),
+            facts,
+            icon,
+        };
+        Some(match &shown.item {
+            Item::Entry(s) => view(
+                &s.entry.name,
+                &s.folder,
+                self.facts_of(s, &shown.facts),
+                self.icon_of(s).0,
+            ),
+            Item::None { folder, parent } => view(
+                if *parent { ".." } else { "" },
+                folder,
+                Vec::new(),
+                icons::folder_key(View::Icons).to_string(),
+            ),
+        })
+    }
+
+    fn icon_of(&self, s: &Subject) -> (String, Option<PathBuf>) {
+        let (key, path) = icons::key_for(&s.entry, &s.folder, View::Icons, &*self.env.icons);
+        (key.to_string(), path)
+    }
+
+    /// Type, size (a folder's when the list knows it), what the reading gave, date.
+    fn facts_of(&self, s: &Subject, read: &[[String; 2]]) -> Vec<[String; 2]> {
+        let e = &s.entry;
+        let size = if e.is_dir() {
+            let (p, t) = self.active();
+            let tab = self.tab(p, t);
+            match tab.sizes.get(&e.name) {
+                Some(DirSize::Known { bytes, partial }) if path::same(tab.path(), &s.folder) => {
+                    let more = if partial { "+" } else { "" };
+                    Some(format!("{}{more}", size_fr(bytes)))
+                }
+                _ => None,
+            }
+        } else {
+            Some(size_fr(e.size))
+        };
+        let modified = datetime_fr(e.modified_ms, &*self.env.tz);
+        let fact = |label: &str, value: String| [label.to_string(), value];
+        let mut facts = vec![fact("Type", type_name(&e.name, e.is_dir()))];
+        facts.extend(size.map(|s| fact("Taille", s)));
+        facts.extend_from_slice(read);
+        if !modified.is_empty() {
+            facts.push(fact("Modifié", modified));
+        }
+        facts
+    }
+}

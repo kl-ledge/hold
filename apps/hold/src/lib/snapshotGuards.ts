@@ -9,6 +9,7 @@
 import type {
   Action,
   Alert,
+  Content,
   Crumb,
   DialogView,
   DriveView,
@@ -20,6 +21,7 @@ import type {
   OpCard,
   OpsView,
   PaneView,
+  PreviewView,
   QuestionView,
   RenameView,
   Row,
@@ -29,6 +31,7 @@ import type {
   TabTitle,
   TabView,
   UpdateView,
+  ViewerView,
 } from "./snapshot";
 
 /**
@@ -129,9 +132,22 @@ const UNIT_ACTIONS: readonly string[] = [
   "commandHistory",
   "complete",
   "clearLine",
+  "quickView",
+  "viewerPrevious",
+  "viewerNext",
+  "viewerOpen",
+  "viewerClose",
+  "zoomIn",
+  "zoomOut",
+  "zoomReset",
+  "scrollPageUp",
+  "scrollPageDown",
+  "scrollTop",
+  "scrollBottom",
+  "focusPreview",
 ];
 
-const KEY_CONTEXTS: readonly unknown[] = ["list", "line", "both", "copyDialog"];
+const KEY_CONTEXTS: readonly unknown[] = ["list", "line", "both", "copyDialog", "preview", "viewer"];
 
 function isSort(value: unknown): value is SortSpec {
   return isRecord(value) && typeof value.key === "string" && SORT_KEYS.includes(value.key) && (value.dir === "asc" || value.dir === "desc");
@@ -313,6 +329,52 @@ function isDialog(value: unknown): value is DialogView {
   );
 }
 
+const isPair = (value: unknown, is: (v: unknown) => boolean) => Array.isArray(value) && value.length === 2 && value.every(is);
+
+function isContent(value: unknown): value is Content {
+  if (!isRecord(value)) return false;
+  switch (value.kind) {
+    case "reading":
+      return true;
+    case "text":
+      return isNullableString(value.note);
+    case "image":
+      return [value.width, value.height].every((v) => v === null || isCount(v));
+    case "pdf":
+      return Array.isArray(value.pages) && value.pages.every((page) => isPair(page, (v) => typeof v === "number"));
+    case "info":
+      return isNullableString(value.line);
+    case "failed":
+      return typeof value.message === "string";
+    default:
+      return false;
+  }
+}
+
+function isPreview(value: unknown): value is PreviewView {
+  return (
+    isRecord(value) &&
+    isCount(value.token) &&
+    typeof value.name === "string" &&
+    typeof value.folder === "string" &&
+    isContent(value.content) &&
+    Array.isArray(value.facts) &&
+    value.facts.every((fact) => isPair(fact, (v) => typeof v === "string")) &&
+    typeof value.icon === "string"
+  );
+}
+
+function isViewer(value: unknown): value is ViewerView {
+  return (
+    isRecord(value) &&
+    isPreview(value.preview) &&
+    isNullableString(value.position) &&
+    typeof value.canPrevious === "boolean" &&
+    typeof value.canNext === "boolean" &&
+    typeof value.openLabel === "string"
+  );
+}
+
 function isPane(value: unknown): value is PaneView {
   return (
     isRecord(value) &&
@@ -375,7 +437,9 @@ export function isSnapshot(value: unknown): value is Snapshot {
     Array.isArray(value.favorites) &&
     value.favorites.every(isFavorite) &&
     isOps(value.ops) &&
-    (value.dialog === null || isDialog(value.dialog))
+    (value.dialog === null || isDialog(value.dialog)) &&
+    (value.preview === null || isPreview(value.preview)) &&
+    (value.viewer === null || isViewer(value.viewer))
   );
 }
 

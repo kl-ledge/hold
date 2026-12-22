@@ -36,7 +36,7 @@ docs/plans/          the plan, one lot after another (French)
 docs/adr/            decisions already taken
 docs/mockups/        the design canvas: four screens, one of them a working prototype
 docs/features.md     every feature, with its source and its lot
-docs/shortcuts.md    the 106 actions and their default keys
+docs/shortcuts.md    the 117 actions and their default keys
 vendor/rustyfiles/   rustyfiles' engine crates at commit 00303a5, unchanged, MIT
 tools/               sync-rustyfiles.sh: refresh the copy from upstream
 ```
