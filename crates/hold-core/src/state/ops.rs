@@ -1,0 +1,1577 @@
+//! The operations in the state (lot 3): the window asked for (Copier, Supprimer…), the
+//! rename in the list, the operations and their queue, the copies window and its indicator,
+//! the questions, undo and redo. Nothing here touches the disk: an operation started is an
+//! [`OpJob`] the engine carries out; what it reports comes back through
+//! [`Core::on_op_lanes`], [`Core::on_op_progress`], [`Core::on_op_conflicts`],
+//! [`Core::on_op_room`] and [`Core::on_op_done`]. Its results reach the lists through the
+//! watch (task 3): nothing is listed again here.
+
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
+
+use serde::{Deserialize, Serialize};
+
+use super::tab::Target;
+use super::{Core, Effects};
+use crate::format::datetime_fr;
+use crate::keymap::Action;
+use crate::listing::TabId;
+use crate::messages as alerts;
+use crate::ops::dest::{self, Dest};
+use crate::ops::messages as words;
+use crate::ops::names::{self, NameRefusal};
+use crate::ops::pace::{self, CardIn, SpeedMeter, Stage};
+use crate::ops::queue::{Lanes, Queue};
+use crate::ops::undo::{History, Record, inverse};
+use crate::ops::view::{
+    CardState, DialogKind, DialogView, FieldView, Indicator, OpCard, OpsView, OpsWindow,
+    QuestionView,
+};
+use crate::ops::{Done, Failure, Mode, OnConflict, OpId, Outcome, Progress, Resolve, Source, Work};
+use crate::path;
+
+/// An operation to carry out: `short` ones start at once on a worker (a rename, a creation, a
+/// move on one volume); the others wait for their lanes ([`Core::on_op_lanes`]) and start
+/// when [`Effects::op_run`] names them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpJob {
+    /// The operation.
+    pub id: OpId,
+    /// What to do.
+    pub work: Work,
+    /// It starts now, outside the queue.
+    pub short: bool,
+}
+
+/// What a button or a key does to an operation under way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpControl {
+    /// Stop between two chunks; it keeps its lanes.
+    Pause,
+    /// Carry on.
+    Resume,
+    /// Stop: what is done stays.
+    Cancel,
+}
+
+/// « Pas assez de place »'s buttons.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RoomChoice {
+    /// « Copier quand même ».
+    Anyway,
+    /// « Réessayer »: the room is looked at again.
+    Retry,
+}
+
+/// The answer an operation's thread waits for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpAnswer {
+    /// Every conflict answered, by the path of the file that existed.
+    Conflicts(Vec<(PathBuf, Resolve)>),
+    /// The room question answered.
+    Room(RoomChoice),
+}
+
+/// A button of the conflict window (`"skip"`, `{"rename": "neuf.pdf"}`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ConflictChoice {
+    /// « Remplacer ».
+    Replace,
+    /// « Ignorer ».
+    Skip,
+    /// « Garder les deux ».
+    KeepBoth,
+    /// « Renommer… », the name typed.
+    Rename(String),
+    /// « Annuler la copie », or Escape.
+    Cancel,
+}
+
+/// What a file of a conflict is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Facts {
+    /// Its size.
+    pub size: u64,
+    /// Its date, in milliseconds since 1970 (UTC).
+    pub modified_ms: i64,
+}
+
+/// A name a copy meets at its destination, as the engine plans it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Conflict {
+    /// The name.
+    pub name: String,
+    /// The folder where it exists.
+    pub folder: PathBuf,
+    /// The file copied.
+    pub new: Facts,
+    /// The file there.
+    pub existing: Facts,
+    /// A file against a folder, or the other way: « Remplacer » is greyed.
+    pub mismatched: bool,
+    /// The name « Garder les deux » would give (`rapport (2).pdf`).
+    pub free_name: String,
+}
+
+/// Ask what the recycle bin refuses of `paths` (a network drive, a USB key, an item larger
+/// than the bin), while the Delete window opens; the answer comes back through
+/// [`Core::on_bin_check`] with `check`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BinCheckJob {
+    /// The window's check: a later window makes it late.
+    pub check: u64,
+    /// The items.
+    pub paths: Vec<PathBuf>,
+}
+
+/// Where an operation came from, for the history when it ends.
+#[derive(Debug, Clone)]
+pub(super) enum Origin {
+    /// Asked: it can be undone once done.
+    New,
+    /// The undo of this record: it can be redone once done.
+    Undo(Box<Record>),
+    /// A redo: it can be undone again, what could be redone kept.
+    Redo,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OpState {
+    /// In the queue (its lanes not known yet, or busy).
+    Waiting,
+    Running,
+    Paused,
+    Ended(pace::Outcome),
+}
+
+#[derive(Debug, Clone)]
+struct Op {
+    id: OpId,
+    work: Work,
+    title: String,
+    origin: Origin,
+    /// The tab it was asked from: where its alerts go.
+    tab: TabId,
+    state: OpState,
+    started: Option<Instant>,
+    ended: Option<Instant>,
+    progress: Progress,
+    meter: SpeedMeter,
+    failures: Vec<Failure>,
+    fatal: Option<String>,
+    /// « Fermer » on its error card.
+    dismissed: bool,
+    /// A paste of a cut: the clipboard is emptied once it is done, as Explorer does.
+    clear_clip: bool,
+    /// The stage its card had at the last tick: a change to a question or an error reopens
+    /// the window.
+    seen: Stage,
+}
+
+impl Op {
+    fn secs(&self, now: Instant) -> f64 {
+        self.started
+            .map_or(0.0, |s| now.saturating_duration_since(s).as_secs_f64())
+    }
+
+    fn stage(&self, now: Instant, asking: bool) -> Stage {
+        let ms = |a: Instant, b: Instant| b.saturating_duration_since(a).as_millis() as u64;
+        let (outcome, ran, since_end) = match (self.state, self.started, self.ended) {
+            (OpState::Waiting, ..) => return Stage::Hidden,
+            (OpState::Ended(o), Some(s), Some(e)) => (Some(o), ms(s, e), ms(e, now)),
+            (OpState::Ended(o), None, Some(e)) => (Some(o), 0, ms(e, now)),
+            (_, Some(s), _) => (None, ms(s, now), 0),
+            _ => (None, 0, 0),
+        };
+        pace::card_stage(&CardIn {
+            outcome,
+            ran_ms: ran,
+            since_end_ms: since_end,
+            asking,
+            dismissed: self.dismissed,
+        })
+    }
+
+    fn running(&self) -> bool {
+        matches!(self.state, OpState::Running | OpState::Paused)
+    }
+
+    fn ended(&self) -> bool {
+        matches!(self.state, OpState::Ended(_))
+    }
+
+    /// Counted by bytes, or by items (a deletion).
+    fn by_items(&self) -> bool {
+        matches!(self.work, Work::Recycle { .. } | Work::Delete { .. })
+    }
+}
+
+#[derive(Debug, Clone)]
+enum Question {
+    Conflicts {
+        op: OpId,
+        list: Vec<Conflict>,
+        answers: Vec<Option<Resolve>>,
+        refusal: Option<String>,
+    },
+    Room {
+        op: OpId,
+        text: String,
+    },
+}
+
+impl Question {
+    fn op(&self) -> OpId {
+        match self {
+            Question::Conflicts { op, .. } | Question::Room { op, .. } => *op,
+        }
+    }
+}
+
+/// An operation window open, with what it acts on.
+#[derive(Debug, Clone)]
+struct Dialog {
+    kind: DialogKind,
+    tab: TabId,
+    base: PathBuf,
+    sources: Vec<Source>,
+    field: Option<FieldView>,
+    refusal: Option<String>,
+    /// The Delete window's check of the recycle bin, and what it refuses (`None` until known).
+    check: u64,
+    refused: Option<Vec<PathBuf>>,
+    /// What the window says, as a number that changes when that changes (the bin's answer
+    /// turning items to a permanent deletion): its main button counts only for what the view
+    /// showed ([`DialogView::shown`]).
+    shown: u64,
+}
+
+/// The operations' part of the state.
+#[derive(Debug, Default)]
+pub(crate) struct Ops {
+    next_id: u64,
+    next_check: u64,
+    list: Vec<Op>,
+    queue: Queue,
+    window: OpsWindow,
+    questions: VecDeque<Question>,
+    history: History,
+    dialog: Option<Dialog>,
+}
+
+/// The clock the operations' times are read on: [`Instant::now`], or a test's.
+#[derive(Clone)]
+pub(crate) struct Clock(pub Arc<dyn Fn() -> Instant + Send + Sync>);
+
+impl std::fmt::Debug for Clock {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Clock")
+    }
+}
+
+impl Core {
+    /// Sets the clock the operations read their times on (a test's own).
+    pub fn set_clock(&mut self, clock: Arc<dyn Fn() -> Instant + Send + Sync>) {
+        self.clock = Clock(clock);
+    }
+
+    fn now(&self) -> Instant {
+        (self.clock.0)()
+    }
+
+    /// The entries an operation of tab `t` of pane `p` acts on: the marked ones the list shows
+    /// (those the quick filter hides do not count), else the one under the cursor; never `..`.
+    pub(crate) fn selection(&self, p: usize, t: usize) -> Vec<Source> {
+        let tab = self.tab(p, t);
+        let dir = tab.path();
+        let list = &tab.list;
+        let marked: Vec<Source> = list
+            .order
+            .iter()
+            .filter(|&&i| tab.marks.is(i))
+            .filter_map(|&i| list.entries.get(i as usize))
+            .map(|e| Source::new(dir, &e.name, e.is_dir()))
+            .collect();
+        if !marked.is_empty() {
+            return marked;
+        }
+        list.entry_at(tab.cursor.row, tab.up())
+            .map(|e| vec![Source::new(dir, &e.name, e.is_dir())])
+            .unwrap_or_default()
+    }
+
+    /// The keys of lot 3, on the active pane (from [`act`](Self::act)).
+    pub(super) fn op_action(&mut self, action: Action, fx: &mut Effects) {
+        let (p, t) = self.active();
+        match action {
+            Action::CopyToOther => self.open_transfer(p, t, Mode::Copy),
+            Action::MoveToOther => self.open_transfer(p, t, Mode::Move),
+            Action::NewFolder => self.open_create(p, t, DialogKind::NewFolder),
+            Action::NewFile => self.open_create(p, t, DialogKind::NewFile),
+            Action::Delete => self.open_delete(p, t, false, fx),
+            Action::DeletePermanent => self.open_delete(p, t, true, fx),
+            Action::Duplicate => {
+                let sources = self.selection(p, t);
+                match sources.as_slice() {
+                    [] => {}
+                    [one] => {
+                        let tab = self.tab(p, t);
+                        let free = names::free_name_in(&tab.list.entries, &one.name, one.is_dir);
+                        let (a, b) = names::selection(&free, one.is_dir);
+                        let field = FieldView {
+                            value: free,
+                            select: [a, b],
+                        };
+                        self.open_dialog(p, t, DialogKind::Duplicate, sources, Some(field));
+                    }
+                    _ => {
+                        self.unmark_sources(p, t, &sources);
+                        let tab = self.tab(p, t).id;
+                        self.start_op(
+                            Work::Duplicate {
+                                sources,
+                                name: None,
+                            },
+                            tab,
+                            Origin::New,
+                            false,
+                            fx,
+                        );
+                    }
+                }
+            }
+            Action::RenameInPlace => self.rename_begin(p, t),
+            Action::Undo => self.undo(fx),
+            Action::Redo => self.redo(fx),
+            Action::ShowQueue => {
+                self.ops.window = match self.ops.window {
+                    OpsWindow::Open => OpsWindow::Minimized,
+                    OpsWindow::Minimized => OpsWindow::Open,
+                    OpsWindow::Closed if self.ops.list.iter().any(|o| !o.ended()) => {
+                        OpsWindow::Open
+                    }
+                    OpsWindow::Closed => OpsWindow::Closed,
+                };
+            }
+            Action::PauseAll => self.pause_all(fx),
+            Action::CancelCurrent => {
+                if let Some(id) = self.ops.list.iter().find(|o| o.running()).map(|o| o.id) {
+                    fx.op_control.push((id, OpControl::Cancel));
+                }
+            }
+            Action::ClipCopy
+            | Action::ClipCut
+            | Action::ClipPaste
+            | Action::CopyPath
+            | Action::CopyNames
+            | Action::Properties
+            | Action::ContextMenu => self.clip_action(action, fx),
+            // F2 « File d'attente » is the Copy window's own
+            _ => {}
+        }
+        self.tick_ops();
+    }
+
+    /// Alt F4, « Quitter »: with operations under way, the window « Des copies sont en
+    /// cours » asks first.
+    pub(super) fn quit(&mut self, fx: &mut Effects) {
+        if self.ops.list.iter().any(|o| !o.ended()) {
+            let (p, t) = self.active();
+            self.open_dialog(p, t, DialogKind::Quit, Vec::new(), None);
+        } else {
+            fx.quit = true;
+        }
+    }
+
+    fn open_dialog(
+        &mut self,
+        p: usize,
+        t: usize,
+        kind: DialogKind,
+        sources: Vec<Source>,
+        field: Option<FieldView>,
+    ) {
+        self.ops.next_check += 1;
+        self.ops.dialog = Some(Dialog {
+            kind,
+            tab: self.tab(p, t).id,
+            base: self.tab(p, t).path().to_path_buf(),
+            sources,
+            field,
+            refusal: None,
+            check: self.ops.next_check,
+            refused: None,
+            shown: self.ops.next_check,
+        });
+    }
+
+    /// F5, F6: the other pane's folder (even hidden), and `\`, all selected.
+    fn open_transfer(&mut self, p: usize, t: usize, mode: Mode) {
+        let sources = self.selection(p, t);
+        if sources.is_empty() {
+            return;
+        }
+        let other = if self.panes.len() > 1 { 1 - p } else { p };
+        let pane = &self.panes[other];
+        let dir = pane.tabs[pane.active].path().to_string_lossy();
+        let value = format!("{}\\", dir.trim_end_matches('\\'));
+        let len = value.encode_utf16().count() as u32;
+        let kind = match mode {
+            Mode::Copy => DialogKind::Copy,
+            Mode::Move => DialogKind::Move,
+        };
+        let field = FieldView {
+            value,
+            select: [0, len],
+        };
+        self.open_dialog(p, t, kind, sources, Some(field));
+    }
+
+    /// F7, Shift F4.
+    pub(super) fn open_create(&mut self, p: usize, t: usize, kind: DialogKind) {
+        let (value, select) = match kind {
+            DialogKind::NewFolder => ("Nouveau dossier", names::selection("Nouveau dossier", true)),
+            _ => ("nouveau.txt", names::selection("nouveau.txt", false)),
+        };
+        let field = FieldView {
+            value: value.to_string(),
+            select: [select.0, select.1],
+        };
+        self.open_dialog(p, t, kind, Vec::new(), Some(field));
+    }
+
+    /// F8, Delete, Shift Delete: the bin's refusals are asked for while the window opens.
+    fn open_delete(&mut self, p: usize, t: usize, permanent: bool, fx: &mut Effects) {
+        let sources = self.selection(p, t);
+        self.open_delete_of(p, t, sources, permanent, fx);
+    }
+
+    /// The Delete window for `sources` of tab `t` (F8, the menu's « Supprimer »).
+    pub(super) fn open_delete_of(
+        &mut self,
+        p: usize,
+        t: usize,
+        sources: Vec<Source>,
+        permanent: bool,
+        fx: &mut Effects,
+    ) {
+        if sources.is_empty() {
+            return;
+        }
+        let kind = if permanent {
+            DialogKind::Delete
+        } else {
+            DialogKind::Recycle
+        };
+        let paths = sources.iter().map(|s| s.path.clone()).collect();
+        self.open_dialog(p, t, kind, sources, None);
+        if !permanent {
+            fx.bin_checks.push(BinCheckJob {
+                check: self.ops.next_check,
+                paths,
+            });
+        }
+    }
+
+    /// What the recycle bin refuses of the Delete window's items: the window says so before
+    /// asking. A late answer (another window since) is dropped.
+    pub fn on_bin_check(&mut self, check: u64, refused: Vec<PathBuf>) {
+        if let Some(d) = &mut self.ops.dialog
+            && d.check == check
+            && d.kind == DialogKind::Recycle
+        {
+            // (items turned to a permanent deletion: the window says something else now)
+            if !refused.is_empty() {
+                self.ops.next_check += 1;
+                d.shown = self.ops.next_check;
+            }
+            d.refused = Some(refused);
+        }
+    }
+
+    /// What the window open says ([`DialogView::shown`]); 0 without one.
+    pub fn dialog_shown(&self) -> u64 {
+        self.ops.dialog.as_ref().map_or(0, |d| d.shown)
+    }
+
+    /// Escape, « Annuler », « Continuer les copies »: the window closes, nothing is done.
+    pub fn dialog_cancel(&mut self) {
+        self.ops.dialog = None;
+    }
+
+    /// The window's main button (Enter): `text` is its field (empty without one),
+    /// `on_conflict` « Si un fichier existe », `queued` « File d'attente » (F2), `shown`
+    /// what the view showed of the window ([`DialogView::shown`]). A refusal keeps the window
+    /// open with its sentence under the field; otherwise the operation starts and the
+    /// sources' marks go. A press on a window that says something else since (« Corbeille »
+    /// become « Supprimer définitivement ») does nothing: the view shows the window as it is.
+    pub fn dialog_submit(
+        &mut self,
+        text: &str,
+        on_conflict: OnConflict,
+        queued: bool,
+        shown: u64,
+    ) -> Effects {
+        let mut fx = Effects::default();
+        let Some(d) = self.ops.dialog.clone() else {
+            return fx;
+        };
+        if d.shown != shown {
+            return fx;
+        }
+        let place = self.locate(d.tab);
+        let entries = place.map(|(p, t)| self.tab(p, t).list.entries.clone());
+        let exists = |name: &str| {
+            entries
+                .as_deref()
+                .and_then(|e| names::exists_here(e, name, None))
+                .map(|e| e.name.to_string())
+        };
+        let refuse = |core: &mut Core, refusal: String| {
+            if let Some(d) = &mut core.ops.dialog {
+                d.refusal = Some(refusal);
+            }
+        };
+        let work = match d.kind {
+            DialogKind::Copy | DialogKind::Move => {
+                let mode = if d.kind == DialogKind::Copy {
+                    Mode::Copy
+                } else {
+                    Mode::Move
+                };
+                let typed = self.env.vars.expand(text);
+                match dest::read(&typed, &d.base, &d.sources, mode) {
+                    Err(e) => {
+                        refuse(self, e.text());
+                        return fx;
+                    }
+                    Ok(Dest::Duplicate) => vec![Work::Duplicate {
+                        sources: d.sources.clone(),
+                        name: None,
+                    }],
+                    Ok(Dest::To(dest)) => vec![Work::Transfer {
+                        mode,
+                        sources: d.sources.clone(),
+                        dest,
+                        on_conflict,
+                        answers: Vec::new(),
+                    }],
+                }
+            }
+            DialogKind::Duplicate | DialogKind::NewFile | DialogKind::NewFolder => {
+                let nested = d.kind == DialogKind::NewFolder;
+                let name = text.trim_end_matches(['\r', '\n']);
+                let first = names::first_level(name);
+                let refusal = match names::check(name, nested) {
+                    Err(e) => Some(e),
+                    // `a\b` where `a` exists makes `b` in it
+                    Ok(()) if first == name => exists(name).map(NameRefusal::Exists),
+                    Ok(()) => None,
+                };
+                if let Some(r) = refusal {
+                    refuse(self, r.text());
+                    return fx;
+                }
+                let at = path::join(&d.base, name);
+                let work = match d.kind {
+                    DialogKind::Duplicate => Work::Duplicate {
+                        sources: d.sources.clone(),
+                        name: Some(name.to_string()),
+                    },
+                    DialogKind::NewFolder => Work::NewFolder { path: at },
+                    _ => Work::NewFile { path: at },
+                };
+                vec![work]
+            }
+            DialogKind::Recycle => {
+                let refused = d.refused.clone().unwrap_or_default();
+                let (bin, gone): (Vec<Source>, Vec<Source>) = d
+                    .sources
+                    .iter()
+                    .cloned()
+                    .partition(|s| !refused.iter().any(|r| path::same(r, &s.path)));
+                let mut works = Vec::new();
+                if !bin.is_empty() {
+                    works.push(Work::Recycle { sources: bin });
+                }
+                if !gone.is_empty() {
+                    works.push(Work::Delete { sources: gone });
+                }
+                works
+            }
+            DialogKind::Delete => vec![Work::Delete {
+                sources: d.sources.clone(),
+            }],
+            DialogKind::Quit => {
+                for o in self.ops.list.iter().filter(|o| !o.ended()) {
+                    fx.op_control.push((o.id, OpControl::Cancel));
+                }
+                self.ops.dialog = None;
+                fx.quit = true;
+                return fx;
+            }
+        };
+        self.ops.dialog = None;
+        if let Some((p, t)) = place {
+            self.unmark_sources(p, t, &d.sources);
+        }
+        for work in work {
+            self.start_op(work, d.tab, Origin::New, queued, &mut fx);
+        }
+        self.tick_ops();
+        fx
+    }
+
+    /// The sources' marks go when their operation starts.
+    fn unmark_sources(&mut self, p: usize, t: usize, sources: &[Source]) {
+        let tab = self.tab_mut(p, t);
+        let entries = tab.list.entries.clone();
+        let mut changed = false;
+        for (i, e) in entries.iter().enumerate() {
+            if tab.marks.is(i as u32) && sources.iter().any(|s| *s.name == *e.name) {
+                tab.marks.unmark(i as u32, &e.name);
+                changed = true;
+            }
+        }
+        if changed {
+            self.rows_changed(p, t);
+        }
+    }
+
+    /// Starts `work`: a short one at once, the others in the queue.
+    pub(super) fn start_op(
+        &mut self,
+        work: Work,
+        tab: TabId,
+        origin: Origin,
+        queued: bool,
+        fx: &mut Effects,
+    ) -> OpId {
+        self.ops.next_id += 1;
+        let id = OpId(self.ops.next_id);
+        let short = work.is_short();
+        let title = match &origin {
+            Origin::Undo(r) => words::undo_title(&r.title),
+            _ => words::title(&work),
+        };
+        if matches!(origin, Origin::New) {
+            self.ops.history.new_op();
+        }
+        let now = self.now();
+        self.ops.list.push(Op {
+            id,
+            work: work.clone(),
+            title,
+            origin,
+            tab,
+            state: if short {
+                OpState::Running
+            } else {
+                OpState::Waiting
+            },
+            started: short.then_some(now),
+            ended: None,
+            progress: Progress::default(),
+            meter: SpeedMeter::default(),
+            failures: Vec::new(),
+            fatal: None,
+            dismissed: false,
+            clear_clip: false,
+            seen: Stage::Hidden,
+        });
+        if !short {
+            self.ops.queue.add(id, queued);
+        }
+        fx.ops.push(OpJob { id, work, short });
+        id
+    }
+
+    fn op_mut(&mut self, id: OpId) -> Option<&mut Op> {
+        self.ops.list.iter_mut().find(|o| o.id == id)
+    }
+
+    /// Operation `id` is the paste of a cut: the clipboard is emptied once it is done.
+    pub(super) fn clears_clipboard(&mut self, id: OpId) {
+        if let Some(op) = self.op_mut(id) {
+            op.clear_clip = true;
+        }
+    }
+
+    /// Starts what the queue lets start.
+    fn run_queue(&mut self, fx: &mut Effects) {
+        let now = self.now();
+        for id in self.ops.queue.start_ready() {
+            if let Some(op) = self.op_mut(id) {
+                op.state = OpState::Running;
+                op.started = Some(now);
+            }
+            fx.op_run.push(id);
+        }
+    }
+
+    /// The disks of operation `id` are known: it starts if they are free.
+    pub fn on_op_lanes(&mut self, id: OpId, lanes: Lanes) -> Effects {
+        let mut fx = Effects::default();
+        self.ops.queue.set_lanes(id, lanes);
+        self.run_queue(&mut fx);
+        self.tick_ops();
+        fx
+    }
+
+    /// Where operation `id` stands. Only the copies window changes: never a list.
+    pub fn on_op_progress(&mut self, id: OpId, progress: Progress) {
+        let now = self.now();
+        if let Some(op) = self.op_mut(id) {
+            op.progress = progress;
+            let t = op.secs(now);
+            let counter = if op.by_items() {
+                progress.items
+            } else {
+                progress.bytes
+            };
+            op.meter.push(t, counter);
+        }
+        self.tick_ops();
+    }
+
+    /// Operation `id` meets these names at its destination: « Ce nom existe déjà » asks,
+    /// after the questions already asked.
+    pub fn on_op_conflicts(&mut self, id: OpId, list: Vec<Conflict>) {
+        if list.is_empty() {
+            return;
+        }
+        let answers = vec![None; list.len()];
+        self.ops.questions.push_back(Question::Conflicts {
+            op: id,
+            list,
+            answers,
+            refusal: None,
+        });
+        self.tick_ops();
+    }
+
+    /// Operation `id` needs `need` bytes on `drive`, where `free` are: « Pas assez de place ».
+    pub fn on_op_room(&mut self, id: OpId, need: u64, free: u64, drive: &str) {
+        self.ops.questions.push_back(Question::Room {
+            op: id,
+            text: words::room_text(need, free, drive),
+        });
+        self.tick_ops();
+    }
+
+    /// A button of the conflict window, for the conflict shown; `all` is the box « Faire de
+    /// même pour les … autres conflits ». Once every conflict is answered, the operation's
+    /// thread gets the answers.
+    pub fn answer_conflict(&mut self, op: OpId, choice: ConflictChoice, all: bool) -> Effects {
+        let mut fx = Effects::default();
+        let Some(Question::Conflicts {
+            op: asked,
+            list,
+            answers,
+            refusal,
+        }) = self.ops.questions.front_mut()
+        else {
+            return fx;
+        };
+        if *asked != op {
+            return fx;
+        }
+        let Some(at) = answers.iter().position(Option::is_none) else {
+            return fx;
+        };
+        let resolve = match choice {
+            ConflictChoice::Cancel => {
+                self.ops.questions.retain(|q| q.op() != op);
+                fx.op_control.push((op, OpControl::Cancel));
+                self.tick_ops();
+                return fx;
+            }
+            ConflictChoice::Replace if list[at].mismatched => return fx,
+            ConflictChoice::Replace => Resolve::Replace,
+            ConflictChoice::Skip => Resolve::Skip,
+            ConflictChoice::KeepBoth => Resolve::KeepBoth,
+            ConflictChoice::Rename(name) => match names::check(&name, false) {
+                Err(e) => {
+                    *refusal = Some(e.text());
+                    return fx;
+                }
+                Ok(()) => Resolve::As(name),
+            },
+        };
+        *refusal = None;
+        let for_rest = all && !matches!(resolve, Resolve::As(_));
+        answers[at] = Some(resolve.clone());
+        if for_rest {
+            for (i, a) in answers.iter_mut().enumerate().skip(at + 1) {
+                let fits = resolve != Resolve::Replace || !list[i].mismatched;
+                if a.is_none() && fits {
+                    *a = Some(resolve.clone());
+                }
+            }
+        }
+        if answers.iter().all(Option::is_some) {
+            let given: Vec<(PathBuf, Resolve)> = list
+                .iter()
+                .zip(answers.iter())
+                .map(|(c, a)| {
+                    (
+                        path::join(&c.folder, &c.name),
+                        a.clone().unwrap_or(Resolve::Skip),
+                    )
+                })
+                .collect();
+            self.ops.questions.pop_front();
+            if let Some(Op {
+                work: Work::Transfer { answers, .. },
+                ..
+            }) = self.op_mut(op)
+            {
+                answers.extend(given.iter().cloned());
+            }
+            fx.op_answers.push((op, OpAnswer::Conflicts(given)));
+        }
+        self.tick_ops();
+        fx
+    }
+
+    /// A button of « Pas assez de place »: `None` is « Annuler la copie ».
+    pub fn answer_room(&mut self, op: OpId, choice: Option<RoomChoice>) -> Effects {
+        let mut fx = Effects::default();
+        if !matches!(self.ops.questions.front(), Some(Question::Room { op: o, .. }) if *o == op) {
+            return fx;
+        }
+        self.ops.questions.pop_front();
+        match choice {
+            Some(c) => fx.op_answers.push((op, OpAnswer::Room(c))),
+            None => fx.op_control.push((op, OpControl::Cancel)),
+        }
+        self.tick_ops();
+        fx
+    }
+
+    /// « Pause » on a card.
+    pub fn op_pause(&mut self, id: OpId) -> Effects {
+        let mut fx = Effects::default();
+        if self.ops.queue.pause(id) {
+            if let Some(op) = self.op_mut(id) {
+                op.state = OpState::Paused;
+                op.meter.pause();
+            }
+            fx.op_control.push((id, OpControl::Pause));
+        }
+        fx
+    }
+
+    /// « Reprendre » on a card.
+    pub fn op_resume(&mut self, id: OpId) -> Effects {
+        let mut fx = Effects::default();
+        let now = self.now();
+        if self.ops.queue.resume(id) {
+            if let Some(op) = self.op_mut(id) {
+                op.state = OpState::Running;
+                let t = op.secs(now);
+                op.meter.resume(t);
+            }
+            fx.op_control.push((id, OpControl::Resume));
+        }
+        fx
+    }
+
+    /// Ctrl Alt P: every operation under way paused, or all resumed when all are paused.
+    fn pause_all(&mut self, fx: &mut Effects) {
+        let running: Vec<(OpId, bool)> = self
+            .ops
+            .list
+            .iter()
+            .filter(|o| o.running())
+            .map(|o| (o.id, o.state == OpState::Paused))
+            .collect();
+        let resume = !running.is_empty() && running.iter().all(|(_, paused)| *paused);
+        for (id, paused) in running {
+            if resume {
+                fx.merge(self.op_resume(id));
+            } else if !paused {
+                fx.merge(self.op_pause(id));
+            }
+        }
+    }
+
+    /// « Annuler » on a card: a waiting operation leaves the queue, its card with it; one
+    /// under way stops, what it did staying (its end comes through
+    /// [`on_op_done`](Self::on_op_done)).
+    pub fn op_cancel(&mut self, id: OpId) -> Effects {
+        let mut fx = Effects::default();
+        if self.ops.queue.is_waiting(id) {
+            self.ops.queue.remove(id);
+            self.ops.list.retain(|o| o.id != id);
+            self.ops.questions.retain(|q| q.op() != id);
+            fx.op_control.push((id, OpControl::Cancel));
+            self.run_queue(&mut fx);
+        } else if self.ops.list.iter().any(|o| o.id == id && o.running()) {
+            fx.op_control.push((id, OpControl::Cancel));
+        }
+        self.tick_ops();
+        fx
+    }
+
+    /// « Fermer » on a card in error.
+    pub fn op_dismiss(&mut self, id: OpId) {
+        if let Some(op) = self.op_mut(id)
+            && op.ended()
+        {
+            op.dismissed = true;
+        }
+        self.tick_ops();
+    }
+
+    /// « Réduire dans la barre de titre » (`Minimized`), a click on the indicator (`Open`).
+    pub fn ops_window(&mut self, window: OpsWindow) {
+        if self.ops.window != OpsWindow::Closed && window != OpsWindow::Closed {
+            self.ops.window = window;
+        }
+    }
+
+    /// Operation `id` is over: its card says how; what it did goes to the history (a
+    /// permanent deletion does not undo); its alerts go to its tab's alert line; the cursor
+    /// goes to what it made, renamed or brought back in the folder open.
+    pub fn on_op_done(&mut self, id: OpId, outcome: Outcome) -> Effects {
+        let mut fx = Effects::default();
+        let now = self.now();
+        self.ops.queue.remove(id);
+        self.ops.questions.retain(|q| q.op() != id);
+        let Some(at) = self.ops.list.iter().position(|o| o.id == id) else {
+            self.run_queue(&mut fx);
+            return fx;
+        };
+        let result = if outcome.fatal.is_some() || !outcome.failed.is_empty() {
+            pace::Outcome::Failed
+        } else if outcome.cancelled {
+            pace::Outcome::Cancelled
+        } else {
+            pace::Outcome::Done
+        };
+        let op = &mut self.ops.list[at];
+        op.state = OpState::Ended(result);
+        op.ended = Some(now);
+        op.failures = outcome.failed.clone();
+        op.fatal = outcome.fatal.clone();
+        let (work, title, origin, tab) =
+            (op.work.clone(), op.title.clone(), op.origin.clone(), op.tab);
+        let record = |title: String| Record {
+            work: work.clone(),
+            title,
+            done: outcome.done.clone(),
+            seen: outcome.seen.clone(),
+        };
+        match origin {
+            Origin::New if !matches!(work, Work::Delete { .. }) => {
+                self.ops.history.push(record(title.clone()));
+            }
+            Origin::New => {}
+            Origin::Undo(undone) => {
+                if !outcome.done.is_empty() {
+                    self.ops.history.push_redo(*undone);
+                }
+            }
+            Origin::Redo => self.ops.history.push(record(title.clone())),
+        }
+        if self.ops.list[at].clear_clip && result == pace::Outcome::Done {
+            fx.clip.push(super::ClipJob::Clear);
+        }
+        self.op_alerts(&work, &outcome, tab);
+        self.forget_touched_sizes(&work, &outcome.done, &mut fx);
+        self.follow_done(&outcome.done, &work);
+        self.run_queue(&mut fx);
+        self.tick_ops();
+        fx
+    }
+
+    fn op_alerts(&mut self, work: &Work, outcome: &Outcome, tab: TabId) {
+        let failure = outcome
+            .failed
+            .first()
+            .map(|f| f.message.clone())
+            .or(outcome.fatal.clone());
+        let alert = match (work, failure) {
+            (Work::Rename { from, .. }, Some(message)) => Some(alerts::rename_failed(
+                path::file_name(from).unwrap_or_default(),
+                &message,
+            )),
+            (Work::NewFolder { path: at } | Work::NewFile { path: at }, Some(message)) => Some(
+                alerts::create_failed(path::file_name(at).unwrap_or_default(), &message),
+            ),
+            (Work::Steps(_), _) if outcome.changed > 0 => {
+                Some(alerts::undo_incomplete(outcome.changed))
+            }
+            _ => None,
+        };
+        if let Some(alert) = alert {
+            let (p, t) = self.locate(tab).unwrap_or_else(|| self.active());
+            self.tab_mut(p, t).alert = Some(alert);
+        }
+    }
+
+    /// The folder sizes an operation made wrong are forgotten: in every list, the row of the
+    /// folder that holds a path it wrote, moved or took away shows « … » and its folder is
+    /// walked again (`<DOSSIER>` if it is no longer in the list); the kept sizes of those
+    /// paths and of every folder above them go.
+    fn forget_touched_sizes(&mut self, work: &Work, done: &[Done], fx: &mut Effects) {
+        let mut touched: Vec<PathBuf> = done
+            .iter()
+            .flat_map(|d| match d {
+                Done::Copied { to, .. } | Done::Restored { to, .. } => vec![to.clone()],
+                Done::Moved { from, to } | Done::Renamed { from, to } => {
+                    vec![from.clone(), to.clone()]
+                }
+                Done::Binned { from, .. } => vec![from.clone()],
+                Done::Created { path } => vec![path.clone()],
+            })
+            .collect();
+        if let Work::Delete { sources } = work {
+            touched.extend(sources.iter().map(|s| s.path.clone()));
+        }
+        for x in &touched {
+            self.forget_kept_with_parents(x);
+        }
+        for p in 0..self.panes.len() {
+            for t in 0..self.panes[p].tabs.len() {
+                let dir = self.tab(p, t).path().to_path_buf();
+                let mut changed = false;
+                for name in touched.iter().filter_map(|x| name_under(&dir, x)) {
+                    let tab = self.tab_mut(p, t);
+                    if tab.sizes.get(&name).is_none() {
+                        continue;
+                    }
+                    changed = true;
+                    let shown = tab
+                        .list
+                        .entries
+                        .iter()
+                        .find(|e| e.is_dir() && *e.name == *name)
+                        .map(|e| e.name.clone());
+                    match shown {
+                        Some(name) => self.walk_name(p, t, name, fx),
+                        None => tab.sizes.forget(&name),
+                    }
+                }
+                if changed {
+                    self.rows_changed(p, t);
+                }
+            }
+        }
+    }
+
+    /// Whether operations are in the state (under way, waiting, or a card still shown): the
+    /// engine calls [`tick_ops`](Self::tick_ops) a few times a second while there are.
+    pub fn has_ops(&self) -> bool {
+        !self.ops.list.is_empty()
+    }
+
+    /// The cursor goes to what an operation made, renamed or brought back, in every tab
+    /// whose folder holds it: at once if its entry is there, else when the watch brings it.
+    fn follow_done(&mut self, done: &[Done], work: &Work) {
+        let made: Vec<PathBuf> = match work {
+            Work::Rename { .. }
+            | Work::NewFolder { .. }
+            | Work::NewFile { .. }
+            | Work::Steps(_) => done
+                .iter()
+                .filter_map(|d| match d {
+                    Done::Renamed { to, .. }
+                    | Done::Moved { to, .. }
+                    | Done::Restored { to, .. } => Some(to.clone()),
+                    Done::Created { path } => Some(path.clone()),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        let Some(first) = made.first() else {
+            return;
+        };
+        let (Some(folder), Some(name)) = (path::parent(first), path::file_name(first)) else {
+            return;
+        };
+        let name: Arc<str> = name.into();
+        for p in 0..self.panes.len() {
+            for t in 0..self.panes[p].tabs.len() {
+                if path::same(self.tab(p, t).path(), &folder) {
+                    self.expect(p, t, name.clone());
+                }
+            }
+        }
+    }
+
+    /// The cursor of tab `t` of pane `p` goes to the entry `name`: now if the list shows it,
+    /// else as soon as a change of the watch brings it.
+    pub(super) fn expect(&mut self, p: usize, t: usize, name: Arc<str>) {
+        let tab = self.tab_mut(p, t);
+        let shown = tab.list.order.iter().any(|&i| {
+            tab.list
+                .entries
+                .get(i as usize)
+                .is_some_and(|e| *e.name == *name)
+        });
+        if shown {
+            tab.expect = None;
+            tab.cursor.target = Target::Entry(name);
+            let up = tab.up();
+            tab.cursor.resolve(&tab.list, up);
+        } else {
+            tab.expect = Some(name);
+        }
+    }
+
+    /// Ctrl Z: the last operation done is undone, as an operation of its own (« Annuler :
+    /// … »). Nothing to undo: nothing.
+    fn undo(&mut self, fx: &mut Effects) {
+        let Some(record) = self.ops.history.take_undo() else {
+            return;
+        };
+        let steps = inverse(&record.done, &record.seen);
+        let tab = self.tab(self.active().0, self.active().1).id;
+        self.start_op(
+            Work::Steps(steps),
+            tab,
+            Origin::Undo(Box::new(record)),
+            false,
+            fx,
+        );
+    }
+
+    /// Ctrl Y: the last operation undone is done again as it was asked, its conflicts
+    /// answered as they were.
+    fn redo(&mut self, fx: &mut Effects) {
+        let Some(record) = self.ops.history.take_redo() else {
+            return;
+        };
+        let tab = self.tab(self.active().0, self.active().1).id;
+        self.start_op(record.work, tab, Origin::Redo, false, fx);
+    }
+
+    /// Shift F6: the entry under the cursor is renamed in the list.
+    pub(super) fn rename_begin(&mut self, p: usize, t: usize) {
+        let tab = self.tab(p, t);
+        let Some(e) = tab.list.entry_at(tab.cursor.row, tab.up()) else {
+            return;
+        };
+        let renaming = super::tab::Renaming {
+            name: e.name.clone(),
+            is_dir: e.is_dir(),
+            refusal: None,
+        };
+        self.tab_mut(p, t).rename = Some(renaming);
+    }
+
+    /// Enter in the rename field (`next`: Tab, which then renames the next row). A name
+    /// unchanged closes the field; a refused one keeps it open with its bubble.
+    pub fn rename_commit(&mut self, tab: TabId, text: &str, next: bool) -> Effects {
+        let mut fx = Effects::default();
+        let Some((p, t)) = self.locate(tab) else {
+            return fx;
+        };
+        let Some(r) = self.tab(p, t).rename.clone() else {
+            return fx;
+        };
+        if text != &*r.name {
+            let refusal = names::check(text, false).err().or_else(|| {
+                names::exists_here(&self.tab(p, t).list.entries, text, Some(&r.name))
+                    .map(|e| NameRefusal::Exists(e.name.to_string()))
+            });
+            if let Some(refusal) = refusal {
+                if let Some(r) = &mut self.tab_mut(p, t).rename {
+                    r.refusal = Some(refusal.text());
+                }
+                return fx;
+            }
+            let dir = self.tab(p, t).path().to_path_buf();
+            let work = Work::Rename {
+                from: path::join(&dir, &r.name),
+                to: path::join(&dir, text),
+            };
+            self.start_op(work, tab, Origin::New, false, &mut fx);
+        }
+        self.tab_mut(p, t).rename = None;
+        if next {
+            self.move_cursor(p, t, |row, _| row.saturating_add(1));
+            self.rename_begin(p, t);
+        }
+        fx
+    }
+
+    /// Escape, a click elsewhere: the field closes, the name stays.
+    pub fn rename_cancel(&mut self, tab: TabId) {
+        if let Some((p, t)) = self.locate(tab) {
+            self.tab_mut(p, t).rename = None;
+        }
+    }
+
+    /// `md <nom>`: the folder made as F7 makes it, without a window; a name refused goes to
+    /// the alert line.
+    pub(super) fn make_dir(&mut self, typed: &str, fx: &mut Effects) {
+        let (p, t) = self.active();
+        let cwd = self.tab(p, t).path().to_path_buf();
+        let typed = self.env.vars.expand(typed);
+        // the names under the root, as typed
+        let body = match typed.as_bytes() {
+            [l, b':', ..] if l.is_ascii_alphabetic() => &typed[2..],
+            _ => typed.trim_start_matches(['\\', '/']),
+        };
+        let checked = body
+            .split(['\\', '/'])
+            .filter(|n| !n.is_empty() && *n != "." && *n != "..")
+            .try_for_each(|n| names::check(n, false));
+        let at = crate::command::resolve(&cwd, &typed);
+        match (checked, at) {
+            (Ok(()), Some(at)) if !path::same(&at, &cwd) => {
+                let tab = self.tab(p, t).id;
+                self.start_op(Work::NewFolder { path: at }, tab, Origin::New, false, fx);
+            }
+            (Err(e), _) => {
+                self.tab_mut(p, t).alert = Some(alerts::create_failed(&typed, &e.text()))
+            }
+            _ => {
+                self.tab_mut(p, t).alert = Some(alerts::create_failed(
+                    &typed,
+                    &NameRefusal::Forbidden.text(),
+                ));
+            }
+        }
+    }
+
+    /// The copies window follows its cards: it opens when a card shows (an operation past
+    /// 600 ms), stays tucked away once tucked, except for a question or an error, and
+    /// closes when its last card goes. Ended operations whose card is gone are forgotten.
+    /// The engine calls it a few times a second while operations exist. Returns whether the
+    /// window or a card changed.
+    pub fn tick_ops(&mut self) -> bool {
+        let now = self.now();
+        let asking: Vec<OpId> = self.ops.questions.iter().map(Question::op).collect();
+        let mut changed = false;
+        let mut reopen = false;
+        let mut shows = false;
+        for op in &mut self.ops.list {
+            let stage = op.stage(now, asking.contains(&op.id));
+            if stage != op.seen {
+                changed = true;
+                let alarm = matches!(stage, Stage::Asking | Stage::Result(pace::Outcome::Failed));
+                if alarm || op.seen == Stage::Hidden {
+                    reopen |= alarm;
+                    shows |= stage != Stage::Hidden;
+                }
+                op.seen = stage;
+            }
+        }
+        let before = self.ops.list.len();
+        self.ops
+            .list
+            .retain(|o| !(o.ended() && o.seen == Stage::Hidden));
+        changed |= before != self.ops.list.len();
+        let window = self.ops.window;
+        let visible = self.ops.list.iter().any(|o| o.seen != Stage::Hidden);
+        let waiting = self
+            .ops
+            .list
+            .iter()
+            .any(|o| self.ops.queue.is_waiting(o.id));
+        self.ops.window = match window {
+            _ if !visible && !waiting => OpsWindow::Closed,
+            OpsWindow::Closed if shows => OpsWindow::Open,
+            OpsWindow::Minimized if reopen => OpsWindow::Open,
+            w => w,
+        };
+        changed || window != self.ops.window
+    }
+
+    /// What the snapshot shows of the operations, at this moment.
+    pub(crate) fn ops_view(&self) -> OpsView {
+        let now = self.now();
+        let asking: Vec<OpId> = self.ops.questions.iter().map(Question::op).collect();
+        let mut cards = Vec::new();
+        let mut waiting = Vec::new();
+        for op in &self.ops.list {
+            if self.ops.queue.is_waiting(op.id) {
+                if let Some(reason) = self.ops.queue.wait_reason(op.id) {
+                    waiting.push(OpCard {
+                        id: op.id,
+                        title: op.title.clone(),
+                        state: CardState::Waiting,
+                        percent: 0,
+                        status: words::WAITING.to_string(),
+                        detail: reason.text().to_string(),
+                        errors: Vec::new(),
+                    });
+                }
+                continue;
+            }
+            let stage = op.stage(now, asking.contains(&op.id));
+            if stage == Stage::Hidden {
+                continue;
+            }
+            cards.push(self.card(op, stage, now));
+        }
+        let running: Vec<&Op> = self
+            .ops
+            .list
+            .iter()
+            .filter(|o| o.running() && cards.iter().any(|c| c.id == o.id))
+            .collect();
+        let all = cards.len() + waiting.len();
+        let indicator = (self.ops.window == OpsWindow::Minimized && all > 0).then(|| {
+            let (done, total) = running.iter().fold((0.0, 0.0), |(d, t), o| {
+                let (a, b) = if o.by_items() {
+                    (o.progress.items, o.progress.total_items)
+                } else {
+                    (o.progress.bytes, o.progress.total_bytes)
+                };
+                (d + a as f64, t + b as f64)
+            });
+            let percent = if total > 0.0 {
+                ((done / total) * 100.0).floor().min(100.0) as u8
+            } else {
+                0
+            };
+            let paused = !running.is_empty() && running.iter().all(|o| o.state == OpState::Paused);
+            let time = if paused {
+                Some(words::PAUSED.to_string())
+            } else {
+                let rate: f64 = running
+                    .iter()
+                    .filter(|o| !o.by_items())
+                    .filter_map(|o| o.meter.rate(o.secs(now)))
+                    .sum();
+                let left: u64 = running
+                    .iter()
+                    .filter(|o| !o.by_items())
+                    .map(|o| o.progress.total_bytes.saturating_sub(o.progress.bytes))
+                    .sum();
+                pace::eta_secs(left, (rate > 0.0).then_some(rate)).map(pace::eta_fr)
+            };
+            Indicator {
+                percent,
+                percent_text: words::percent(percent),
+                time,
+                more: (!waiting.is_empty()).then(|| format!("+{}", waiting.len())),
+                label: words::indicator_label(percent, waiting.len()),
+            }
+        });
+        OpsView {
+            window: self.ops.window,
+            header: words::header(running.len(), all),
+            waiting_button: (!waiting.is_empty()).then(|| words::waiting_button(waiting.len())),
+            cards,
+            waiting,
+            indicator,
+            question: self.ops.questions.front().map(|q| self.question_view(q)),
+            can_undo: self.ops.history.can_undo(),
+            can_redo: self.ops.history.can_redo(),
+        }
+    }
+
+    fn card(&self, op: &Op, stage: Stage, now: Instant) -> OpCard {
+        let percent = match op.state {
+            OpState::Ended(pace::Outcome::Done) => 100,
+            _ => (op.progress.fraction() * 100.0).floor() as u8,
+        };
+        let (state, status, detail) = match (stage, op.state) {
+            (Stage::Result(pace::Outcome::Done), _) => (
+                CardState::Done,
+                "fini".to_string(),
+                words::done_detail(&op.work, &op.title),
+            ),
+            (Stage::Result(pace::Outcome::Cancelled), _) => {
+                (CardState::Cancelled, "annulé".to_string(), String::new())
+            }
+            (Stage::Result(pace::Outcome::Failed), _) => (
+                CardState::Errors,
+                "erreurs".to_string(),
+                match &op.fatal {
+                    Some(m) => words::impossible(&op.work, m),
+                    None => words::not_done(&op.work, op.failures.len()),
+                },
+            ),
+            (Stage::Asking, _) => (CardState::Asking, words::percent(percent), String::new()),
+            (_, OpState::Paused) => (
+                CardState::Paused,
+                words::percent(percent),
+                words::PAUSED.to_string(),
+            ),
+            _ => {
+                let nothing = op.progress.total_bytes == 0 && op.progress.total_items == 0;
+                let detail = if op.progress.planning || nothing {
+                    words::PREPARING.to_string()
+                } else if op.by_items() {
+                    words::items_detail(op.progress.items, op.progress.total_items)
+                } else {
+                    match op.meter.rate(op.secs(now)) {
+                        Some(rate) => {
+                            let left = op.progress.total_bytes.saturating_sub(op.progress.bytes);
+                            let eta = pace::eta_secs(left, Some(rate)).map(pace::eta_fr);
+                            words::running_detail(&pace::speed_fr(rate), eta.as_deref())
+                        }
+                        None => words::PREPARING.to_string(),
+                    }
+                };
+                (CardState::Running, words::percent(percent), detail)
+            }
+        };
+        OpCard {
+            id: op.id,
+            title: op.title.clone(),
+            state,
+            percent,
+            status,
+            detail,
+            errors: op.failures.clone(),
+        }
+    }
+
+    fn question_view(&self, q: &Question) -> QuestionView {
+        match q {
+            Question::Room { op, text } => QuestionView::Room {
+                op: *op,
+                text: text.clone(),
+            },
+            Question::Conflicts {
+                op,
+                list,
+                answers,
+                refusal,
+            } => {
+                let at = answers.iter().position(Option::is_none).unwrap_or(0);
+                let c = &list[at];
+                let others = answers.iter().skip(at + 1).filter(|a| a.is_none()).count();
+                let tz = &*self.env.tz;
+                let newer_new = c.new.modified_ms > c.existing.modified_ms;
+                let newer_old = c.existing.modified_ms > c.new.modified_ms;
+                QuestionView::Conflict {
+                    op: *op,
+                    text: words::conflict_text(&c.name, &c.folder),
+                    new_line: words::conflict_line(
+                        "Nouveau",
+                        c.new.size,
+                        &datetime_fr(c.new.modified_ms, tz),
+                        newer_new,
+                    ),
+                    existing_line: words::conflict_line(
+                        "Existant",
+                        c.existing.size,
+                        &datetime_fr(c.existing.modified_ms, tz),
+                        newer_old,
+                    ),
+                    can_replace: !c.mismatched,
+                    replace_tip: c.mismatched.then(|| words::MISMATCHED.to_string()),
+                    free_name: c.free_name.clone(),
+                    for_rest: words::for_the_rest(others),
+                    refusal: refusal.clone(),
+                }
+            }
+        }
+    }
+
+    /// The operation window open, for the snapshot.
+    pub(crate) fn dialog_view(&self) -> Option<DialogView> {
+        let d = self.ops.dialog.as_ref()?;
+        let cancel = "Annuler".to_string();
+        let plain = |title: &str, text: String, button: &str| DialogView {
+            kind: d.kind,
+            title: title.to_string(),
+            text,
+            field: d.field.clone(),
+            on_conflict: None,
+            refusal: d.refusal.clone(),
+            button: button.to_string(),
+            cancel: cancel.clone(),
+            danger: false,
+            note: None,
+            names: Vec::new(),
+            shown: d.shown,
+        };
+        Some(match d.kind {
+            DialogKind::Copy => DialogView {
+                on_conflict: Some(OnConflict::Ask),
+                ..plain(
+                    "Copier",
+                    words::transfer_prompt(Mode::Copy, &d.sources),
+                    "Copier",
+                )
+            },
+            DialogKind::Move => DialogView {
+                on_conflict: Some(OnConflict::Ask),
+                ..plain(
+                    "Déplacer",
+                    words::transfer_prompt(Mode::Move, &d.sources),
+                    "Déplacer",
+                )
+            },
+            DialogKind::Duplicate => plain("Dupliquer", "Nom de la copie :".into(), "Dupliquer"),
+            DialogKind::NewFolder => plain("Nouveau dossier", "Nom du dossier :".into(), "Créer"),
+            DialogKind::NewFile => {
+                plain("Nouveau fichier texte", "Nom du fichier :".into(), "Créer")
+            }
+            DialogKind::Delete => DialogView {
+                danger: true,
+                ..plain(
+                    "Supprimer définitivement",
+                    words::delete_prompt(&d.sources),
+                    "Supprimer",
+                )
+            },
+            DialogKind::Recycle => {
+                let refused = d.refused.as_deref().unwrap_or_default();
+                let (bin, gone): (Vec<&Source>, Vec<&Source>) = d
+                    .sources
+                    .iter()
+                    .partition(|s| !refused.iter().any(|r| path::same(r, &s.path)));
+                if bin.is_empty() {
+                    DialogView {
+                        danger: true,
+                        ..plain(
+                            "Supprimer définitivement",
+                            words::BIN_REFUSES.into(),
+                            "Supprimer",
+                        )
+                    }
+                } else {
+                    let bin: Vec<Source> = bin.into_iter().cloned().collect();
+                    DialogView {
+                        note: (!gone.is_empty()).then(|| words::BIN_REFUSES.to_string()),
+                        names: gone.iter().map(|s| s.name.clone()).collect(),
+                        ..plain("Supprimer", words::recycle_prompt(&bin), "Corbeille")
+                    }
+                }
+            }
+            DialogKind::Quit => {
+                let n = self.ops.list.iter().filter(|o| !o.ended()).count();
+                DialogView {
+                    cancel: "Continuer les copies".into(),
+                    ..plain(
+                        "Des copies sont en cours",
+                        words::quit_prompt(n),
+                        "Quitter quand même",
+                    )
+                }
+            }
+        })
+    }
+}
+
+/// The name of the entry of folder `dir` that holds `path` (or is it), if `path` is under
+/// `dir`.
+fn name_under(dir: &std::path::Path, path: &std::path::Path) -> Option<String> {
+    let mut cur = path.to_path_buf();
+    while let Some(up) = path::parent(&cur) {
+        if path::same(&up, dir) {
+            return path::file_name(&cur).map(str::to_string);
+        }
+        if up == cur {
+            return None;
+        }
+        cur = up;
+    }
+    None
+}

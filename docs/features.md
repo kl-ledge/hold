@@ -35,7 +35,7 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 | Listage hors du fil de la fenêtre : un dossier lent ou énorme ne la fige jamais | RF | 1 | — |
 | Colonnes Nom, Ext. (séparée, comme TC), Taille, Modifié ; tri au clic, inverse au second clic | TC | 1 | proto |
 | Dossiers d'abord, `..` en tête, `<DOSSIER>` et `<HAUT>` dans la colonne Taille | TC | 1 | proto |
-| Taille d'un dossier calculée à la demande (Espace sur un dossier, Alt Maj Entrée pour tous) ; gardée en mémoire au lot 2, entre deux lancements avec la surveillance des dossiers | TC, RF | 2, 3 | proto |
+| Taille d'un dossier calculée à la demande (Espace sur un dossier, Alt Maj Entrée pour tous) ; gardée en mémoire au lot 2 ; au lot 3, gardée sur disque (10 000 dossiers), montrée aussitôt puis vérifiée en arrière-plan | TC, RF | 2, 3 | proto |
 | Vues Détails et Icônes ; plus tard liste, colonnes, Photos | RF | 1, 8 | écran |
 | Icônes et miniatures du shell, en cache disque | RF | 1 | — |
 | Colonne d'état Git, étiquettes de couleur, regroupement | RF | 8 | — |
@@ -71,15 +71,15 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 | Moteur de copie de rustyfiles (17× l'Explorateur sur 10 000 petits fichiers), copies réseau une à la fois | RF | 3 | — |
 | Copies en arrière-plan, en file d'attente : pause, reprise, annulation | RF | 3 | proto |
 | La copie s'ouvre d'abord dans une fenêtre ; Réduire la range dans un indicateur de la barre de titre (pourcentage, temps restant, nombre en attente), qui ne décale jamais les volets | Hold | 3 | proto, écran |
-| Conflits de noms : demander, remplacer, renommer, ignorer, « pour tous » | TC, RF | 3 | — |
+| Conflits de noms : demander, remplacer (l'ancien à la corbeille), ignorer, garder les deux, renommer, « pour tous » ; un par un | TC, RF | 3 | — |
 | Maj F5 dupliquer sur place, Maj F6 renommer sur place, F7 nouveau dossier, Maj F4 nouveau fichier texte | TC | 3 | proto |
-| F8 et Suppr vers la corbeille, Maj Suppr définitivement ; Ctrl Z annule | TC, RF | 3 | proto |
+| F8 et Suppr vers la corbeille, Maj Suppr définitivement ; Ctrl Z annule, Ctrl Y rétablit | TC, RF | 3 | proto |
 | Annuler et rétablir les renommages, copies, déplacements et suppressions | RF | 3 | proto (suppression) |
-| Ctrl C, X, V entre Hold et les autres programmes ; copier le chemin (Ctrl Maj C) | TC, RF | 3 | proto |
-| Élévation pour une seule opération dans un dossier protégé | RF | 3 | — |
+| Ctrl C, X, V entre Hold et les autres programmes ; copier le chemin (Ctrl Maj C), les noms (Ctrl Alt C) | TC, RF | 3 | proto |
+| Élévation pour une seule opération dans un dossier protégé, par la fenêtre de Windows (moteur du shell) | RF | 3 | — |
 | Renommage multiple (Ctrl M) | TC, RF | 8 | — |
 | Comparer les deux volets et sélectionner ce qui diffère ; synchroniser | TC, RF | 8 | — |
-| Clic droit : menu contextuel de l'Explorateur (`rf-win/src/ctxmenu.rs`), avec les articles de Hold ; Couper, Copier, Coller, Supprimer, Renommer et Nouveau dossier passent par les opérations de Hold | RF | 3 | — |
+| Clic droit : menu contextuel de l'Explorateur (`rf-win/src/ctxmenu.rs`), avec les articles de Hold ; Couper, Copier, Coller, Supprimer, Renommer et Nouveau dossier passent par les opérations de Hold ; Maj F10, Menu, Alt Entrée | RF | 3 | écran |
 | Glisser-déposer avec les autres programmes | RF | 8 | — |
 | Utilisation du disque avec treemap, doublons | RF | 8 | — |
 | Convertir (images, son, vidéo, documents, tableaux) | RF | 8 | — |

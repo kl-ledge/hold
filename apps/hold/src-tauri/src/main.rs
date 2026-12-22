@@ -51,6 +51,18 @@ fn main() {
             commands::jumps::quick_filter,
             commands::update::check_for_update,
             commands::update::install_update,
+            commands::ops::dialog_submit,
+            commands::ops::dialog_cancel,
+            commands::ops::rename_commit,
+            commands::ops::rename_cancel,
+            commands::ops::op_pause,
+            commands::ops::op_resume,
+            commands::ops::op_cancel,
+            commands::ops::op_dismiss,
+            commands::ops::ops_window,
+            commands::ops::answer_conflict,
+            commands::ops::answer_room,
+            commands::ops::context_menu,
         ])
         .setup(move |app| {
             app::setup(app, started)?;

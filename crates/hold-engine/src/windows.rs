@@ -1,11 +1,18 @@
-//! The real sources, read from Windows by `hold-win`: folders, their sizes, drives, and the
-//! shell's pictures.
+//! The real sources, read from Windows by `hold-win`: folders, their sizes, drives, the
+//! shell's pictures, the file operations ([`WinOps`]), the clipboard ([`WinClip`]) and the
+//! right-click menu ([`WinMenu`]).
+
+mod ops;
+mod shell;
+
+pub use ops::WinOps;
+pub use shell::{WinClip, WinMenu};
 
 use std::path::Path;
 
 use hold_core::drive::Drive;
 use hold_core::entry::Entry;
-use hold_core::listing::{FolderSize, ListError};
+use hold_core::listing::{Changed, FolderSize, ListError};
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -15,6 +22,7 @@ use crate::drives::DriveSource;
 use crate::icons::{Done, Job, Painter, Png, Target};
 use crate::lister::DirSource;
 use crate::sizes::SizeSource;
+use crate::watcher::{WatchEvent, WatchSource};
 
 /// Folders read from the disk.
 pub struct WinDirs;
@@ -39,6 +47,37 @@ impl DirSource for WinDirs {
             }
             on_batch(entries);
         })
+    }
+}
+
+/// Folders watched by Windows (`ReadDirectoryChangesW`), their names read again as the
+/// listing reads them.
+pub struct WinWatch;
+
+impl WatchSource for WinWatch {
+    fn watch(&self, dir: &Path, on_event: Box<dyn Fn(WatchEvent) + Send>) -> Option<Box<dyn Send>> {
+        let watch = hold_win::watch::watch_dir(dir, move |e| {
+            on_event(match e {
+                hold_win::watch::Event::Names(names) => WatchEvent::Names(names),
+                hold_win::watch::Event::Renamed { from, to } => WatchEvent::Renamed { from, to },
+                hold_win::watch::Event::Rescan => WatchEvent::Rescan,
+            });
+        })
+        .ok()?;
+        Some(Box::new(watch))
+    }
+
+    fn stat(&self, dir: &Path, names: &[Arc<str>]) -> Result<Vec<Changed>, ListError> {
+        let changed = hold_win::stat::stat_names(dir, names)?;
+        // as the listing does: a new type's registry entries read here, off the state's lock
+        for c in &changed {
+            if let Some(e) = &c.entry
+                && !e.ext.is_empty()
+            {
+                hold_win::thumbs::learn_type(&e.ext);
+            }
+        }
+        Ok(changed)
     }
 }
 

@@ -9,13 +9,19 @@
 //!
 //! Lock rule: the state's lock is held only while the state changes or is read. Listings
 //! and folder walks are started and cancelled, sorts run, files open, the command line's
-//! folders are looked for and its programs launched, settings are written
-//! and snapshots published after it is released ([`Lister::start`] may wait for a hand-over
-//! to the sink, which takes the lock).
+//! folders are looked for and its programs launched, folders' watches set and dropped,
+//! operations started, paused, answered and cancelled, settings are written and snapshots
+//! published after it is released ([`Lister::start`] may wait for a hand-over to the sink,
+//! which takes the lock).
+//!
+//! Operations (lot 3): each runs on a thread of its own ([`Operations`]); what it reports
+//! comes back as intents, except its progress, which a `hold-ops-tick` thread takes
+//! [`TICK`] after [`TICK`] while the state has operations, with the copies window's clock
+//! ([`Core::tick_ops`]): progress never sends more than ten snapshots a second.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
@@ -24,19 +30,31 @@ use hold_core::drive::Drive;
 use hold_core::entry::Entry;
 use hold_core::listing::{FolderSize, ListError, TabId};
 use hold_core::messages::OpenFailure;
+use hold_core::ops::queue::Lanes;
+use hold_core::ops::{OpId, Outcome};
 use hold_core::rows::RowsPage;
 use hold_core::settings::{self, Settings};
 use hold_core::snapshot::Snapshot;
-use hold_core::state::{CommandJob, CommandKind, Core, Effects, ListJob, Refusal, SortJob};
+use hold_core::state::{
+    CommandJob, CommandKind, Conflict, Core, Effects, ListJob, Refusal, SortJob, WatchJob,
+};
 
+use crate::clip::{ClipSink, ClipSource, Clipboard};
 use crate::drives::DrivesSink;
 use crate::icons::Icons;
 use crate::lister::{DirSource, Lister, ListingSink};
-use crate::sizes::{SizeSink, SizeSource, Sizer};
+use crate::menu::{MenuSink, MenuSource, Menus};
+use crate::ops::{OpSink, OpSource, Operations};
+use crate::sizes::{KeptWriter, SizeSink, SizeSource, Sizer};
+use crate::watcher::{WatchSink, WatchSource, Watcher};
 
 /// The least time between two snapshots: one a frame. Intents and batches within it share
 /// one snapshot.
 pub const FRAME: Duration = Duration::from_millis(16);
+
+/// How often the operations' progress is taken and the copies window's clock read, while
+/// the state has operations: ten times a second at most.
+pub const TICK: Duration = Duration::from_millis(100);
 
 /// What the hub needs from the app around it.
 pub trait Outside: Send + Sync + 'static {
@@ -80,6 +98,17 @@ pub struct HubConfig {
     pub icons: Option<Arc<Icons>>,
     /// Where folders are walked for their size.
     pub sizes: Arc<dyn SizeSource>,
+    /// Where folders are watched, so that the lists follow the disk; `None` watches nothing.
+    pub watch: Option<Arc<dyn WatchSource>>,
+    /// Where operations are carried out; `None` carries none out (they wait forever).
+    pub ops: Option<Arc<dyn OpSource>>,
+    /// Where the clipboard is (lot 3); `None` leaves Ctrl C, X, V doing nothing.
+    pub clipboard: Option<Arc<dyn ClipSource>>,
+    /// Where right-click menus and properties are shown (lot 3); `None` shows none.
+    pub menus: Option<Arc<dyn MenuSource>>,
+    /// Where the folder sizes are kept from one launch to the next (`sizes.json`, lot 3); read
+    /// before the first intent, written after changes. `None` keeps them in memory only.
+    pub kept_sizes: Option<PathBuf>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -98,6 +127,20 @@ struct Inner {
     core: Mutex<Core>,
     lister: Lister,
     sizer: Sizer,
+    /// The folders' watches, when there is a source.
+    watcher: Option<Watcher>,
+    /// The operations under way, when there is a source.
+    ops: Option<Operations>,
+    /// The clipboard, when there is one.
+    clipboard: Option<Arc<Clipboard>>,
+    /// The menus, when there is a source.
+    menus: Option<Menus>,
+    /// The kept sizes' writer, and the table's revision last handed to it.
+    kept: Option<(KeptWriter, Mutex<u64>)>,
+    /// The `hold-ops-tick` thread runs.
+    ticking: Mutex<bool>,
+    /// Hold was told to quit: the window's close goes through.
+    quitting: AtomicBool,
     out: Arc<dyn Outside>,
     pacer: Arc<Pacer>,
     saver: Option<Saver>,
@@ -140,25 +183,64 @@ impl Hub {
             .settings_path
             .map(|path| Saver::start(path, out.clone()));
         let (send, tasks) = mpsc::channel::<Task>();
-        let inner = Arc::new_cyclic(|me| Inner {
-            core: Mutex::new(core),
-            lister: Lister::new(dirs),
-            sizer: Sizer::new(config.sizes),
-            out,
-            pacer: pacer.clone(),
-            saver,
-            trace: config.trace.then(|| Trace::new(config.started)),
-            icons: config.icons,
-            listed: Mutex::default(),
-            queue: Mutex::new(Some(send)),
-            sorts: Mutex::default(),
-            sorts_run: AtomicUsize::new(0),
-            me: me.clone(),
+        let kept_path = config.kept_sizes.clone();
+        let kept = config.kept_sizes.map(|path| {
+            let log = out.clone();
+            let writer = KeptWriter::start(path, move |line| log.log(line));
+            (writer, Mutex::new(0))
+        });
+        let inner = Arc::new_cyclic(|me| {
+            let clipboard = config.clipboard.map(|source| {
+                let sink: Arc<dyn ClipSink> = Arc::new(ClipTo(me.clone()));
+                Arc::new(Clipboard::new(source, sink))
+            });
+            let menus = config.menus.map(|source| {
+                let sink: Arc<dyn MenuSink> = Arc::new(MenusTo(me.clone()));
+                Menus::new(source, sink, clipboard.clone())
+            });
+            Inner {
+                core: Mutex::new(core),
+                lister: Lister::new(dirs),
+                sizer: Sizer::new(config.sizes),
+                watcher: config.watch.map(|source| {
+                    let sink: Arc<dyn WatchSink> = Arc::new(WatchTo(me.clone()));
+                    Watcher::new(source, sink)
+                }),
+                ops: config.ops.map(|source| {
+                    let sink: Arc<dyn OpSink> = Arc::new(OpsTo(me.clone()));
+                    Operations::new(source, sink)
+                }),
+                clipboard,
+                menus,
+                kept,
+                ticking: Mutex::new(false),
+                quitting: AtomicBool::new(false),
+                out,
+                pacer: pacer.clone(),
+                saver,
+                trace: config.trace.then(|| Trace::new(config.started)),
+                icons: config.icons,
+                listed: Mutex::default(),
+                queue: Mutex::new(Some(send)),
+                sorts: Mutex::default(),
+                sorts_run: AtomicUsize::new(0),
+                me: me.clone(),
+            }
         });
         let weak = Arc::downgrade(&inner);
         let _ = std::thread::Builder::new()
             .name("hold-publish".into())
             .spawn(move || publish_loop(&pacer, &weak));
+        // the kept sizes are read first, on the intents' thread: before any listing ends
+        if let (Some(path), Some(queue)) = (kept_path, lock(&inner.queue).as_ref()) {
+            let _ = queue.send(Box::new(move |inner: &Inner| {
+                let (table, note) = hold_core::sizes_cache::load(&path);
+                if let Some(note) = note {
+                    inner.out.log(&note);
+                }
+                inner.apply_intent(move |core| core.set_kept(table));
+            }));
+        }
         let weak = Arc::downgrade(&inner);
         let _ = std::thread::Builder::new()
             .name("hold-intents".into())
@@ -242,6 +324,22 @@ impl Hub {
         Arc::new(DrivesTo(self.inner.me.clone()))
     }
 
+    /// Whether Hold was told to quit (Alt F4, « Quitter quand même », the window's close
+    /// with no operation under way): the window's close then goes through.
+    pub fn quitting(&self) -> bool {
+        self.inner.quitting.load(Ordering::SeqCst)
+    }
+
+    /// Cancels every operation under way and waits for their threads, at most `limit`:
+    /// before Hold exits, so that each ends between two chunks (a replace keeps the old
+    /// file). Returns whether all ended. Never on the window's thread.
+    pub fn close_ops(&self, limit: Duration) -> bool {
+        self.inner.ops.as_ref().is_none_or(|ops| {
+            ops.cancel_all();
+            ops.wait_idle(limit)
+        })
+    }
+
     /// Writes the settings now if they changed since the last write, and waits for it:
     /// before Hold exits. The intents sent before are applied first. Blocks on the disk:
     /// never on the window's thread.
@@ -250,11 +348,17 @@ impl Hub {
         if let Some(saver) = &self.inner.saver {
             saver.flush();
         }
+        if let Some((writer, _)) = &self.inner.kept {
+            writer.flush();
+        }
     }
 }
 
 impl Drop for Hub {
     fn drop(&mut self) {
+        if let Some(ops) = &self.inner.ops {
+            ops.cancel_all();
+        }
         self.inner.pacer.stop();
         lock(&self.inner.queue).take();
     }
@@ -274,23 +378,42 @@ impl Inner {
     /// An intent, on the `hold-intents` thread.
     fn apply_intent(&self, f: impl FnOnce(&mut Core) -> Effects) {
         let asked = Instant::now();
-        let fx = self.change(f);
+        let (fx, watches) = self.change(f);
+        // (the watches first: a change made as a listing starts is then not missed)
+        self.watch(watches);
         self.apply(fx);
         self.pacer.request(asked);
     }
 
     /// Changes the state under its lock, and offers its settings to the writer there: the
-    /// offer does no I/O, and offers so made follow the changes' order.
-    fn change(&self, f: impl FnOnce(&mut Core) -> Effects) -> Effects {
+    /// offer does no I/O, and offers so made follow the changes' order. Gives the folders to
+    /// watch now too, when there is a watch service.
+    fn change(&self, f: impl FnOnce(&mut Core) -> Effects) -> (Effects, Option<Vec<WatchJob>>) {
         let mut core = lock(&self.core);
         let fx = f(&mut core);
         if let Some(saver) = &self.saver {
             saver.offer(core.settings());
         }
-        fx
+        if let Some((writer, offered)) = &self.kept {
+            let mut offered = lock(offered);
+            if core.kept_revision() != *offered {
+                *offered = core.kept_revision();
+                writer.offer(core.kept_entries());
+            }
+        }
+        let watches = self.watcher.is_some().then(|| core.watches());
+        (fx, watches)
+    }
+
+    /// Hands the folders to watch to the watch service, once the lock is released.
+    fn watch(&self, watches: Option<Vec<WatchJob>>) {
+        if let (Some(watcher), Some(watches)) = (&self.watcher, watches) {
+            watcher.set(&watches);
+        }
     }
 
     fn apply(&self, fx: Effects) {
+        self.operations(&fx);
         for tab in fx.cancel {
             self.lister.cancel(tab);
         }
@@ -339,12 +462,112 @@ impl Inner {
         for job in fx.commands {
             self.command(job);
         }
+        if let Some(clipboard) = &self.clipboard {
+            for job in fx.clip {
+                clipboard.run(job);
+            }
+        }
+        if let Some(menus) = &self.menus {
+            for job in fx.menus {
+                menus.show(job);
+            }
+            for job in fx.properties {
+                menus.properties(job);
+            }
+        }
         if fx.quit {
+            self.quitting.store(true, Ordering::SeqCst);
+            if let Some(ops) = &self.ops {
+                ops.cancel_all();
+            }
             if let Some(saver) = &self.saver {
                 saver.flush();
             }
+            if let Some((writer, _)) = &self.kept {
+                writer.flush();
+            }
             self.out.quit();
         }
+    }
+
+    /// Hands the operations' effects to the service: operations to start, those the queue
+    /// lets run, pauses, resumes, cancels, answers, and the recycle bin's checks.
+    fn operations(&self, fx: &Effects) {
+        let Some(ops) = &self.ops else {
+            return;
+        };
+        for job in &fx.ops {
+            ops.start(job.clone());
+        }
+        for &id in &fx.op_run {
+            ops.run(id);
+        }
+        for &(id, control) in &fx.op_control {
+            ops.control(id, control);
+        }
+        for (id, answer) in &fx.op_answers {
+            ops.answer(*id, answer.clone());
+        }
+        for job in &fx.bin_checks {
+            ops.check_bin(job.clone());
+        }
+        if !fx.ops.is_empty() {
+            self.tick_on();
+        }
+    }
+
+    /// Starts the `hold-ops-tick` thread if it does not run.
+    fn tick_on(&self) {
+        let mut ticking = lock(&self.ticking);
+        if *ticking {
+            return;
+        }
+        *ticking = true;
+        let me = self.me.clone();
+        let spawned = std::thread::Builder::new()
+            .name("hold-ops-tick".into())
+            .spawn(move || {
+                loop {
+                    std::thread::sleep(TICK);
+                    let Some(inner) = me.upgrade() else {
+                        return;
+                    };
+                    if !inner.tick() {
+                        return;
+                    }
+                }
+            });
+        if spawned.is_err() {
+            *ticking = false;
+        }
+    }
+
+    /// One tick of the operations: their progress into the state, the copies window's
+    /// clock, a snapshot if something shows differently. Returns whether to tick again: the
+    /// thread ends with the state's last operation.
+    fn tick(&self) -> bool {
+        let progress = self
+            .ops
+            .as_ref()
+            .map(Operations::take_progress)
+            .unwrap_or_default();
+        // (`ticking` before the state's lock: `tick_on` takes it with the lock released)
+        let mut ticking = lock(&self.ticking);
+        let (changed, alive) = {
+            let mut core = lock(&self.core);
+            let moved = !progress.is_empty();
+            for (id, p) in progress {
+                core.on_op_progress(id, p);
+            }
+            (core.tick_ops() || moved, core.has_ops())
+        };
+        if changed {
+            self.pacer.request(Instant::now());
+        }
+        if !alive {
+            *ticking = false;
+        }
+        alive
     }
 
     /// Carries out a line of the command line on a `hold-command` thread: a folder looked
@@ -458,15 +681,24 @@ impl Inner {
         done: bool,
     ) {
         let received = entries.len();
-        let (changed, sort) = {
+        let (changed, sort, settled) = {
             let mut core = lock(&self.core);
             let changed = core.on_progress(tab, generation, entries, order, done);
             // (a listing sorted by size as it came in, sorted again with the folder sizes)
-            (changed, core.size_sort(tab))
+            let sort = core.size_sort(tab);
+            // (the folder's changes that came meanwhile, once its listing or sort is over, and
+            // its folders' kept sizes)
+            let settled = if done {
+                core.on_listed(tab)
+            } else {
+                Effects::default()
+            };
+            (changed, sort, settled)
         };
         if let Some(job) = sort {
             self.sort(job);
         }
+        self.apply(settled);
         if changed {
             if let Some(trace) = &self.trace {
                 trace.progress(&*self.out, tab, generation, received, done);
@@ -513,6 +745,89 @@ impl SizeSink for SizesTo {
     fn size(&self, tab: TabId, epoch: u64, index: u32, size: FolderSize) {
         if let Some(inner) = self.0.upgrade() {
             inner.intent(move |core| core.on_size(tab, epoch, index, size));
+        }
+    }
+}
+
+/// The folders' changes, into the state: through the queue, as intents (a rescan starts a
+/// listing).
+struct WatchTo(Weak<Inner>);
+
+impl WatchSink for WatchTo {
+    fn changes(&self, tab: TabId, epoch: u64, changes: hold_core::listing::Changes) {
+        if let Some(inner) = self.0.upgrade() {
+            inner.intent(move |core| core.on_changes(tab, epoch, changes));
+        }
+    }
+}
+
+/// The operations' news, into the state: through the queue, as intents (an operation that
+/// ends lets the next one start).
+struct OpsTo(Weak<Inner>);
+
+impl OpsTo {
+    fn intent(&self, f: impl FnOnce(&mut Core) -> Effects + Send + 'static) {
+        if let Some(inner) = self.0.upgrade() {
+            inner.intent(f);
+        }
+    }
+}
+
+impl OpSink for OpsTo {
+    fn lanes(&self, id: OpId, lanes: Lanes) {
+        self.intent(move |core| core.on_op_lanes(id, lanes));
+    }
+
+    fn conflicts(&self, id: OpId, list: Vec<Conflict>) {
+        self.intent(move |core| {
+            core.on_op_conflicts(id, list);
+            Effects::default()
+        });
+    }
+
+    fn room(&self, id: OpId, need: u64, free: u64, drive: String) {
+        self.intent(move |core| {
+            core.on_op_room(id, need, free, &drive);
+            Effects::default()
+        });
+    }
+
+    fn done(&self, id: OpId, outcome: Outcome) {
+        self.intent(move |core| core.on_op_done(id, outcome));
+    }
+
+    fn bin_check(&self, check: u64, refused: Vec<PathBuf>) {
+        self.intent(move |core| {
+            core.on_bin_check(check, refused);
+            Effects::default()
+        });
+    }
+}
+
+/// The clipboard's pastes, into the state: through the queue, as intents.
+struct ClipTo(Weak<Inner>);
+
+impl ClipSink for ClipTo {
+    fn pasted(&self, tab: TabId, items: Vec<(PathBuf, bool)>, cut: bool) {
+        if let Some(inner) = self.0.upgrade() {
+            inner.intent(move |core| core.on_paste(tab, items, cut));
+        }
+    }
+
+    fn log(&self, line: &str) {
+        if let Some(inner) = self.0.upgrade() {
+            inner.out.log(line);
+        }
+    }
+}
+
+/// The menus' choices, into the state: through the queue, as intents.
+struct MenusTo(Weak<Inner>);
+
+impl MenuSink for MenusTo {
+    fn chosen(&self, menu: u64, choice: hold_core::state::MenuChoice) {
+        if let Some(inner) = self.0.upgrade() {
+            inner.intent(move |core| core.on_menu(menu, choice));
         }
     }
 }

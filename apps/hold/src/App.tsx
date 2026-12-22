@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { intents } from "./lib/ipc";
 import { installKeyboard, matchKey, pressOf, type CommandLineKeys, type JumpKey } from "./lib/keyboard";
+import { menuKey } from "./lib/contextMenu";
 import { send } from "./lib/send";
 import type { Action, Letters, TabId, TabView } from "./lib/snapshot";
 import { useSnapshot } from "./lib/useSnapshot";
 import { useRootTheme } from "./lib/theme";
 import { CommandLine } from "./views/CommandLine";
+import { ConflictDialog } from "./views/ConflictDialog";
+import { CopiesWindow } from "./views/CopiesWindow";
 import { FunctionBar } from "./views/FunctionBar";
 import { MaskDialog } from "./views/MaskDialog";
+import { OpDialog, RoomDialog } from "./views/OpDialog";
 import { Pane } from "./views/Pane";
 import type { JumpMode } from "./views/QuickJump";
 import { TitleBar } from "./views/TitleBar";
@@ -47,7 +51,9 @@ interface Jump {
  * under a pane's path line; the text of the quick jump and of the quick filter (one badge, two
  * modes, Ctrl S between them) stays here too, Rust moving the cursor (`quick_jump`) or filtering
  * the list (`quick_filter`), and a folder change, a click or a key not its own closes it (the
- * filter stays: Échap takes it away).
+ * filter stays: Échap takes it away). The operations' windows are Rust's: the one open
+ * (`dialog`: Copier, Supprimer…), the question asked (a conflict, the room), the copies window
+ * and its indicator in the title bar (`ops`).
  * @returns The window's content.
  */
 export function App() {
@@ -344,6 +350,14 @@ export function App() {
           setText("");
           leave();
           return;
+        case "contextMenu":
+          // (the menu opens under the cursor's row: the view knows where it is drawn)
+          if (tab) {
+            const pane = document.querySelectorAll(".hold-pane")[activePane.current];
+            const list = pane?.querySelector('[role="listbox"]') ?? null;
+            menuKey(tab.id, tab.generation, list?.querySelector('[role="option"][aria-current="true"]') ?? null, list);
+          }
+          return;
       }
       steer.current++;
       send("act", intents.act(action, layout.current.pageRows, layout.current.columns));
@@ -381,6 +395,7 @@ export function App() {
         update={snapshot?.update ?? { state: "idle" }}
         split={snapshot?.split ?? false}
         onSplit={() => act("twoPanes")}
+        indicator={snapshot?.ops.indicator ?? null}
       />
       <div className="hold-body">
         <main className="hold-bench">
@@ -423,6 +438,12 @@ export function App() {
       </div>
       {snapshot?.functionBar && <FunctionBar keys={snapshot.functionKeys} act={act} />}
       {maskOn && <MaskDialog key={`${maskOn.mark}`} tab={maskOn.tab} mark={maskOn.mark} onClose={closeMask} />}
+      {snapshot && <CopiesWindow ops={snapshot.ops} />}
+      {snapshot?.dialog && <OpDialog key={snapshot.dialog.kind} dialog={snapshot.dialog} keymap={snapshot.keymap} />}
+      {snapshot?.ops.question?.kind === "conflict" && (
+        <ConflictDialog key={`${snapshot.ops.question.op}:${snapshot.ops.question.text}`} question={snapshot.ops.question} />
+      )}
+      {snapshot?.ops.question?.kind === "room" && <RoomDialog key={snapshot.ops.question.op} question={snapshot.ops.question} />}
     </div>
   );
 }

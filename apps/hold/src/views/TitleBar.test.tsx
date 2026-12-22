@@ -14,6 +14,7 @@ vi.mock("@tauri-apps/api/window", () => ({
 const installs: string[] = [];
 vi.mock("../lib/ipc", () => ({
   intents: { installUpdate: () => (installs.push("install"), Promise.resolve()) },
+  opsWindow: () => Promise.resolve(),
 }));
 
 const { TitleBar } = await import("./TitleBar");

@@ -157,16 +157,19 @@ test("the favourites' tree and the folder's star are checked", () => {
   expect(isSnapshot({ ...fixture, favorites: [{ ...nested, tip: undefined }] })).toBe(false);
 });
 
-test("the key table has Alt ↓ and Ctrl Alt A to Z; a tab carries its history", () => {
+test("the key table has Alt ↓ and Ctrl Alt A to Z but C and P; a tab carries its history", () => {
   expect(isAction("history")).toBe(true);
   expect(isAction({ quickJump: "A" })).toBe(true);
   expect(isAction({ quickJump: "" })).toBe(false);
   expect(isAction({ quickJump: "AB" })).toBe(false);
   expect(isAction({ quickJump: 1 })).toBe(false);
   const jumps = fixture.keymap.filter((b) => typeof b.action === "object" && "quickJump" in b.action).map((b) => b.keys);
-  expect(jumps).toHaveLength(26);
+  // Ctrl Alt C copies the names, Ctrl Alt P pauses the copies (lot 3)
+  expect(jumps).toHaveLength(24);
+  expect(jumps).not.toContain("Ctrl+Alt+C");
+  expect(jumps).not.toContain("Ctrl+Alt+P");
   expect(jumps[0]).toBe("Ctrl+Alt+A");
-  expect(jumps[25]).toBe("Ctrl+Alt+Z");
+  expect(jumps[23]).toBe("Ctrl+Alt+Z");
   expect(fixture.keymap.find((b) => b.action === "history")?.keys).toBe("Alt+ArrowDown");
   expect(fixture.panes[0]!.tab.history).toEqual([{ name: "berth", path: "D:\\Projets\\berth", step: 0 }]);
   const noHistory = structuredClone(fixture);

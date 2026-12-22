@@ -93,6 +93,23 @@ export type Action =
   | "moveToOther"
   | "newFolder"
   | "delete"
+  | "newFile"
+  | "duplicate"
+  | "renameInPlace"
+  | "deletePermanent"
+  | "clipCopy"
+  | "clipCut"
+  | "clipPaste"
+  | "copyPath"
+  | "copyNames"
+  | "properties"
+  | "contextMenu"
+  | "undo"
+  | "redo"
+  | "showQueue"
+  | "pauseAll"
+  | "cancelCurrent"
+  | "queue"
   | "insertName"
   | "insertPath"
   | "insertPanePath"
@@ -102,9 +119,10 @@ export type Action =
 
 /**
  * Where a key works: in the list (from the command line it gives the keyboard back to the list
- * first), in the command line only (Tab completes there), or in both (Ctrl Entrée).
+ * first), in the command line only (Tab completes there), in both (Ctrl Entrée), or in the Copy
+ * and Move windows only (F2 « File d'attente »).
  */
-export type KeyContext = "list" | "line" | "both";
+export type KeyContext = "list" | "line" | "both" | "copyDialog";
 
 /** One key of the table: `Ctrl+Shift+F3`, `Alt+ArrowLeft`, `Alt+Digit1`. */
 export interface KeyBinding {
@@ -203,6 +221,20 @@ export interface TabView {
   alert: Alert | null;
   /** The history popup (Alt ↓): the tab's last 20 distinct folders, the most recent first, the open one at step 0. */
   history: HistoryPlace[];
+  /** The entry being renamed in the list (Shift F6), or `null`. */
+  rename: RenameView | null;
+}
+
+/** The rename field in the list: its row, the name, what is selected, the refusal's bubble. */
+export interface RenameView {
+  /** The row it covers. */
+  row: number;
+  /** The name now. */
+  value: string;
+  /** The selection, in UTF-16 units: the stem of a file, a folder's whole name. */
+  select: [number, number];
+  /** Why the name typed last is refused, or `null`. */
+  refusal: string | null;
 }
 
 /** A folder of the history popup. */
@@ -280,6 +312,121 @@ export interface Snapshot {
   functionKeys: FunctionKey[];
   /** The favourites menu (Ctrl D, the star), first level first. */
   favorites: FavoriteView[];
+  /** The operations: the copies window, its indicator, the question asked, undo and redo. */
+  ops: OpsView;
+  /** The operation window open (Copier, Supprimer, Nouveau dossier…), or `null`. */
+  dialog: DialogView | null;
+}
+
+/** The copies window: open, tucked away in the title bar (the indicator), or closed. */
+export type OpsWindow = "closed" | "open" | "minimized";
+
+/** Where the right-click menu opens (lot 3): a row, under the rows, or the selection (Maj F10). */
+export type MenuAt = { row: number } | "background" | "selection";
+
+/** What a card shows. */
+export type CardState = "running" | "paused" | "waiting" | "asking" | "done" | "cancelled" | "errors";
+
+/** An item an operation could not do. */
+export interface Failure {
+  /** Its name. */
+  name: string;
+  /** Windows' message. */
+  message: string;
+}
+
+/** A card of the copies window. */
+export interface OpCard {
+  /** The operation, for `op_pause`, `op_cancel`… */
+  id: number;
+  /** `rapport.pdf → E:\Sauvegarde`. */
+  title: string;
+  /** What it shows. */
+  state: CardState;
+  /** The bar, 0 to 100. */
+  percent: number;
+  /** At the right: `62 %`, `fini`, `en attente`… */
+  status: string;
+  /** Under the bar: speed and time left, `préparation…`, the reason it waits… */
+  detail: string;
+  /** What could not be done, for « Détails ». */
+  errors: Failure[];
+}
+
+/** The indicator in the title bar, while the window is tucked away. */
+export interface Indicator {
+  /** 0 to 100. */
+  percent: number;
+  /** `62 %`. */
+  percentText: string;
+  /** `1:12`, `en pause`, or `null` while unknown. */
+  time: string | null;
+  /** `+2` for the waiting ones, or `null`. */
+  more: string | null;
+  /** What a screen reader says. */
+  label: string;
+}
+
+/** The question asked: a name that exists, or not enough room. */
+export type QuestionView =
+  | {
+      kind: "conflict";
+      op: number;
+      text: string;
+      newLine: string;
+      existingLine: string;
+      canReplace: boolean;
+      replaceTip: string | null;
+      freeName: string;
+      forRest: string | null;
+      refusal: string | null;
+    }
+  | { kind: "room"; op: number; text: string };
+
+/** The operations' part of the snapshot. */
+export interface OpsView {
+  window: OpsWindow;
+  /** `Copies · 1 sur 3`. */
+  header: string;
+  cards: OpCard[];
+  /** The queue's cards, under « File d'attente (N) ». */
+  waiting: OpCard[];
+  waitingButton: string | null;
+  /** Shown while the window is tucked away. */
+  indicator: Indicator | null;
+  /** One window at a time, in order. */
+  question: QuestionView | null;
+  canUndo: boolean;
+  canRedo: boolean;
+}
+
+/** « Si un fichier existe ». */
+export type OnConflict = "ask" | "replace" | "skip" | "keepBoth";
+
+/** Which operation window. */
+export type DialogKind = "copy" | "move" | "duplicate" | "newFolder" | "newFile" | "recycle" | "delete" | "quit";
+
+/** An operation window: its texts, its field, its buttons. */
+export interface DialogView {
+  kind: DialogKind;
+  title: string;
+  text: string;
+  /** The field and what is selected in it (UTF-16 units), or `null`. */
+  field: { value: string; select: [number, number] } | null;
+  /** The Copy and Move windows' « Si un fichier existe », or `null`. */
+  onConflict: OnConflict | null;
+  /** The sentence under the field, or `null`. */
+  refusal: string | null;
+  button: string;
+  cancel: string;
+  /** The main button is red. */
+  danger: boolean;
+  /** « Ces éléments ne peuvent pas aller à la corbeille… », or `null`. */
+  note: string | null;
+  /** The names the note lists. */
+  names: string[];
+  /** What the window says, as a number: sent back with the main button, which counts only for the window drawn. */
+  shown: number;
 }
 
 /** A row of the favourites menu: a favourite (`path`), a group (`items`), or both. */
@@ -312,7 +459,7 @@ export interface FunctionKey {
   action: Action;
   /** Its key as a person reads it (`F3`, `Alt F4`), or `null`: the label shows alone. */
   key: string | null;
-  /** It works (Quitter); F3 to F8 are greyed until their lot. */
+  /** It works: F5 to F8 and Quitter; F3 and F4 are greyed until lot 4. */
   enabled: boolean;
 }
 

@@ -1,0 +1,1029 @@
+// Copyright (c) 2026 Özer Güzel (gelenmedya). MIT License: see vendor/rustyfiles/LICENSE.
+// From rustyfiles crates/rf-win/src/fastrecycle.rs at 00303a5, adapted for Hold.
+// (with the bin's settings from rf-win/src/organize.rs, the user's SID from
+// rf-win/src/dock/startuser.rs and a folder's owner from rf-win/src/security.rs)
+
+//! Sending items to the Recycle Bin in one rename each, the way the bin stores them, instead
+//! of through the shell's engine.
+//!
+//! WHY: Windows' engine handles a folder file by file (it measures, checks and notes every
+//! one), so 20,000 files took 47 s in File Explorer. On an NTFS drive the bin is a folder,
+//! `X:\$Recycle.Bin\<user's SID>`: a recycled item is the item itself renamed to
+//! `$R<6 characters><extension>` there, next to a small `$I<same>` file that says where it
+//! came from, when, and how big it is. A rename within the drive is one step for a whole
+//! folder. The items are then the bin's like any other: Explorer lists them, restores them,
+//! and empties them, and Hold's undo finds them by that `$R` path (`recycle::restore_moved`).
+//!
+//! Taken only where nothing can go differently than with the shell's engine; everything else
+//! is left to it (the caller passes what is returned): a fixed NTFS drive, a bin folder that
+//! Windows has already made for this user, the bin switched on, and room for the items in
+//! the bin's maximum size. An item that cannot be renamed (a file in use) is left to the
+//! engine too, which says why. An item whose content lives only in the cloud is left to it
+//! too: renaming it out of its sync folder would fetch the whole content first (rustyfiles
+//! issue 2833).
+//!
+//! The `$I` format (version 2, Windows 10 and later): 8 bytes version (2), 8 bytes size in
+//! bytes, 8 bytes deletion time (FILETIME, UTC), 4 bytes the path's length in UTF-16 units
+//! with its ending NUL, then the path in UTF-16 with that NUL.
+//!
+//! Blocking: call from a worker thread.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use windows::Win32::Foundation::{HLOCAL, LocalFree};
+use windows::Win32::Storage::FileSystem::{
+    GetDiskFreeSpaceExW, GetDriveTypeW, GetVolumeInformationW, GetVolumeNameForVolumeMountPointW,
+    MOVE_FILE_FLAGS, MoveFileExW,
+};
+use windows::core::{PCWSTR, PWSTR};
+
+use super::fileops::{Tracker, lock};
+use crate::trace::trace;
+use crate::wide::{from_wide, long_path, wide};
+
+/// The `$I` file's content for an item of `size` bytes that came from `original`, recycled
+/// at `deleted` (FILETIME).
+pub fn info_bytes(size: u64, deleted: u64, original: &str) -> Vec<u8> {
+    let path: Vec<u16> = original.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut b = Vec::with_capacity(28 + path.len() * 2);
+    b.extend_from_slice(&2u64.to_le_bytes());
+    b.extend_from_slice(&size.to_le_bytes());
+    b.extend_from_slice(&deleted.to_le_bytes());
+    b.extend_from_slice(&u32::try_from(path.len()).unwrap_or(u32::MAX).to_le_bytes());
+    for u in path {
+        b.extend_from_slice(&u.to_le_bytes());
+    }
+    b
+}
+
+/// The name an item gets in the bin, from six characters: `$R` + them + the item's
+/// extension (as Windows names them; a folder with a dot in its name keeps that "extension"
+/// too).
+pub fn bin_names(item: &Path, six: &str) -> (String, String) {
+    let ext = item
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+    (format!("$R{six}{ext}"), format!("$I{six}{ext}"))
+}
+
+/// Six characters of the bin's alphabet (A-Z, 0-9) from a number.
+fn six_of(mut n: u64) -> String {
+    const A: &[u8; 36] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    (0..6)
+        .map(|_| {
+            let c = A[(n % 36) as usize] as char;
+            n /= 36;
+            c
+        })
+        .collect()
+}
+
+/// Whether the attributes say the content lives only in the cloud (OneDrive and the like).
+fn online_only(attrs: u32) -> bool {
+    // FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_OPEN, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
+    attrs & (0x1000 | 0x40000 | 0x40_0000) != 0
+}
+
+fn attrs_of(m: &std::fs::Metadata) -> u32 {
+    use std::os::windows::fs::MetadataExt;
+    m.file_attributes()
+}
+
+/// Bytes in a file or a folder and everything under it (links and junctions are not
+/// followed: their targets are not moved). The second answer says whether the item or
+/// anything under it lives only in the cloud. Such a folder is not entered.
+fn size_of(p: &Path) -> (u64, bool) {
+    let Ok(m) = std::fs::symlink_metadata(p) else {
+        return (0, false);
+    };
+    let cloud = online_only(attrs_of(&m));
+    if !m.is_dir() || cloud {
+        return (m.len(), cloud);
+    }
+    let mut total = 0;
+    let mut cloud = false;
+    let mut stack = vec![p.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            // (on Windows the entry's metadata comes from the listing itself)
+            let Ok(m) = e.metadata() else { continue };
+            let entry_cloud = online_only(attrs_of(&m));
+            cloud |= entry_cloud;
+            if m.is_dir() && !m.file_type().is_symlink() && !entry_cloud {
+                stack.push(e.path());
+            } else {
+                total += m.len();
+            }
+        }
+    }
+    (total, cloud)
+}
+
+/// [`size_of`] with a folder's subfolders shared among a few threads.
+pub(crate) fn size_of_parallel(p: &Path) -> (u64, bool) {
+    let Ok(m) = std::fs::symlink_metadata(p) else {
+        return (0, false);
+    };
+    let cloud = online_only(attrs_of(&m));
+    if !m.is_dir() || cloud {
+        return (m.len(), cloud);
+    }
+    let Ok(rd) = std::fs::read_dir(p) else {
+        return (0, false);
+    };
+    let mut total = 0;
+    let mut cloud = false;
+    let mut dirs = Vec::new();
+    for e in rd.flatten() {
+        let Ok(m) = e.metadata() else { continue };
+        let entry_cloud = online_only(attrs_of(&m));
+        cloud |= entry_cloud;
+        if m.is_dir() && !m.file_type().is_symlink() && !entry_cloud {
+            dirs.push(e.path());
+        } else {
+            total += m.len();
+        }
+    }
+    let add = |(b, c): (u64, bool), (db, dc): (u64, bool)| (b + db, c || dc);
+    let threads = std::thread::available_parallelism()
+        .map_or(2, std::num::NonZero::get)
+        .min(8)
+        .min(dirs.len());
+    if threads <= 1 {
+        let (bytes, inner) = dirs.iter().map(|d| size_of(d)).fold((0, false), add);
+        return (total + bytes, cloud || inner);
+    }
+    let groups: Vec<&[PathBuf]> = dirs.chunks(dirs.len().div_ceil(threads)).collect();
+    let (bytes, inner) = std::thread::scope(|s| {
+        let handles: Vec<_> = groups
+            .into_iter()
+            .map(|g| s.spawn(move || g.iter().map(|d| size_of(d)).fold((0, false), add)))
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap_or((0, false)))
+            .fold((0, false), add)
+    });
+    (total + bytes, cloud || inner)
+}
+
+/// `X:\` of a plain drive-letter path, `None` for anything else (a share, a device path).
+fn drive_root(p: &Path) -> Option<String> {
+    let s = p.to_string_lossy();
+    let s = s.strip_prefix(r"\\?\").unwrap_or(&s);
+    let b = s.as_bytes();
+    (b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\')
+        .then(|| format!("{}:\\", (b[0] as char).to_ascii_uppercase()))
+}
+
+fn is_ntfs(root: &str) -> bool {
+    let w = wide(root);
+    let mut fs = [0u16; 32];
+    // SAFETY: `w` is a NUL-terminated root path; `fs` is a writable buffer whose length the
+    // slice gives; the other answers are not asked for.
+    // https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-getvolumeinformationw
+    unsafe { GetVolumeInformationW(PCWSTR(w.as_ptr()), None, None, None, None, Some(&mut fs)) }
+        .is_ok()
+        && from_wide(&fs).eq_ignore_ascii_case("NTFS")
+}
+
+/// Whether `path` is on a fixed drive (by its drive letter; a share is not).
+pub(crate) fn on_fixed_drive(path: &Path) -> bool {
+    let Some(root) = drive_root(path) else {
+        return false;
+    };
+    let root = wide(root);
+    // SAFETY: `root` is a NUL-terminated root path read during the call.
+    // https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-getdrivetypew
+    // (DRIVE_FIXED)
+    unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) == 3 }
+}
+
+/// What a drive's Recycle Bin is set to take.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct BinSettings {
+    /// "Don't move files to the Recycle Bin. Remove files immediately when deleted."
+    pub disabled: bool,
+    /// The bin's maximum size in bytes, when the drive has a custom one.
+    pub max_bytes: Option<u64>,
+    /// The size of the drive (0 = unknown).
+    pub drive_bytes: u64,
+}
+
+/// Would the bin take a file of this size? When the drive has no custom maximum the shell's
+/// default is about a tenth of the drive; a bigger file is not recycled either, to be safe.
+pub fn bin_accepts(s: BinSettings, size: u64) -> bool {
+    if s.disabled {
+        return false;
+    }
+    match (s.max_bytes, s.drive_bytes) {
+        (Some(max), _) => size <= max,
+        (None, 0) => true,
+        (None, drive) => size <= drive / 10,
+    }
+}
+
+/// Reads the Recycle Bin settings of the drive `path` is on (read only: nothing is written).
+pub fn bin_settings(path: &Path) -> BinSettings {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+    let mut out = BinSettings::default();
+    let Some(root) = drive_root(path) else {
+        return out;
+    };
+    let root = wide(root);
+    let (mut free, mut total) = (0u64, 0u64);
+    // SAFETY: `root` is a NUL-terminated root path; the two answers are writable u64s.
+    // https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-getdiskfreespaceexw
+    let _ = unsafe {
+        GetDiskFreeSpaceExW(
+            PCWSTR(root.as_ptr()),
+            Some(&mut free),
+            Some(&mut total),
+            None,
+        )
+    };
+    out.drive_bytes = total;
+    // the group policy "Do not move deleted files to the Recycle Bin"
+    const POLICY: &str = r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer";
+    let policy_on = |root| {
+        crate::drives::registry_dword(root, POLICY, "NoRecycleFiles").is_some_and(|v| v != 0)
+    };
+    if policy_on(HKEY_CURRENT_USER) || policy_on(HKEY_LOCAL_MACHINE) {
+        out.disabled = true;
+        return out;
+    }
+    // the per-drive settings live under the volume's GUID
+    let mut name = [0u16; 64];
+    // SAFETY: `root` is a NUL-terminated root path ending in a backslash, as the call wants;
+    // `name` is a writable buffer whose length the slice gives.
+    // https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-getvolumenameforvolumemountpointw
+    if unsafe { GetVolumeNameForVolumeMountPointW(PCWSTR(root.as_ptr()), &mut name) }.is_ok() {
+        let n = from_wide(&name);
+        if let Some(guid) = n
+            .split_once('{')
+            .and_then(|(_, r)| r.split_once('}'))
+            .map(|(g, _)| g)
+        {
+            let key = format!(
+                r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\{{{guid}}}"
+            );
+            let read = |value| crate::drives::registry_dword(HKEY_CURRENT_USER, &key, value);
+            out.disabled = read("NukeOnDelete").is_some_and(|v| v != 0);
+            out.max_bytes = read("MaxCapacity").map(|mb| u64::from(mb) * 1024 * 1024);
+        }
+    }
+    out
+}
+
+/// Bytes in the bin folder `bin` (this user's on one drive), from its records: each `$I`
+/// file gives the size of its item at byte 8. `None` when the folder can't be read.
+fn held_in(bin: &Path) -> Option<u64> {
+    use std::io::Read;
+    let mut total = 0u64;
+    for e in std::fs::read_dir(bin).ok()?.flatten() {
+        if !e.file_name().to_string_lossy().starts_with("$I") {
+            continue;
+        }
+        let mut head = [0u8; 16];
+        if std::fs::File::open(e.path())
+            .and_then(|mut f| f.read_exact(&mut head))
+            .is_ok()
+        {
+            let mut size = [0u8; 8];
+            size.copy_from_slice(&head[8..16]);
+            total += u64::from_le_bytes(size);
+        }
+    }
+    Some(total)
+}
+
+/// Bytes already in the bin of the drive `root`.
+fn bin_size(root: &str) -> Option<u64> {
+    use windows::Win32::UI::Shell::{SHQUERYRBINFO, SHQueryRecycleBinW};
+    let w = wide(root);
+    let mut info = SHQUERYRBINFO {
+        cbSize: std::mem::size_of::<SHQUERYRBINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `w` is a NUL-terminated root path; `info` is writable with its size set.
+    // https://learn.microsoft.com/windows/win32/api/shellapi/nf-shellapi-shqueryrecyclebinw
+    unsafe { SHQueryRecycleBinW(PCWSTR(w.as_ptr()), &mut info) }.ok()?;
+    Some(info.i64Size.max(0).cast_unsigned())
+}
+
+fn now_filetime() -> u64 {
+    // SAFETY: no arguments; returns the time by value.
+    // https://learn.microsoft.com/windows/win32/api/sysinfoapi/nf-sysinfoapi-getsystemtimeasfiletime
+    let f = unsafe { windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime() };
+    (u64::from(f.dwHighDateTime) << 32) | u64::from(f.dwLowDateTime)
+}
+
+/// Whether `p` is a link or junction (a reparse point), not a plain folder.
+fn is_reparse(p: &Path) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    std::fs::symlink_metadata(p).map_or(true, |m| {
+        m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    })
+}
+
+/// Whether a bin folder's owner (`owner`, a SID string) is the user it belongs to (`user`),
+/// the system or the Administrators group: what Windows sets. An unknown owner is refused.
+fn owned_by_user_or_system(owner: Option<&str>, user: &str) -> bool {
+    matches!(owner, Some(o) if o.eq_ignore_ascii_case(user) || o == "S-1-5-18" || o == "S-1-5-32-544")
+}
+
+/// The text of a SID ("S-1-5-21-...").
+///
+/// # Safety
+///
+/// `sid` points to a valid SID for the length of the call.
+unsafe fn sid_string(sid: windows::Win32::Security::PSID) -> Option<String> {
+    use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
+    let mut text = PWSTR::null();
+    // SAFETY: `sid` is valid (the caller's promise); the text Windows allocates is read, then
+    // freed with LocalFree as the documentation asks.
+    // https://learn.microsoft.com/windows/win32/api/sddl/nf-sddl-convertsidtostringsidw
+    unsafe {
+        ConvertSidToStringSidW(sid, &mut text).ok()?;
+        let s = text.to_string().ok();
+        let _ = LocalFree(Some(HLOCAL(text.0.cast())));
+        s
+    }
+}
+
+/// The signed-in user's SID, from the process's token.
+pub(crate) fn current_sid() -> Option<String> {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    let mut token = HANDLE::default();
+    // SAFETY: the process's own pseudo handle; `token` receives a handle closed below.
+    // https://learn.microsoft.com/windows/win32/api/processthreadsapi/nf-processthreadsapi-openprocesstoken
+    unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }.ok()?;
+    let mut need = 0u32;
+    // SAFETY: the first call only says how big the answer is (no buffer).
+    // https://learn.microsoft.com/windows/win32/api/securitybaseapi/nf-securitybaseapi-gettokeninformation
+    let _ = unsafe { GetTokenInformation(token, TokenUser, None, 0, &mut need) };
+    let sid = (need > 0 && need <= 4096)
+        .then(|| {
+            // (8-byte aligned: TOKEN_USER holds a pointer)
+            let mut buf = vec![0u64; (need as usize).div_ceil(8)];
+            // SAFETY: `buf` is writable, aligned for TOKEN_USER and `need` bytes long; once the
+            // call succeeded it holds a TOKEN_USER whose SID points inside `buf`, which lives
+            // until the text is made.
+            unsafe {
+                GetTokenInformation(
+                    token,
+                    TokenUser,
+                    Some(buf.as_mut_ptr().cast()),
+                    need,
+                    &mut need,
+                )
+                .ok()?;
+                let user = &*buf.as_ptr().cast::<TOKEN_USER>();
+                sid_string(user.User.Sid)
+            }
+        })
+        .flatten();
+    // SAFETY: the handle OpenProcessToken gave, closed once.
+    // https://learn.microsoft.com/windows/win32/api/handleapi/nf-handleapi-closehandle
+    let _ = unsafe { CloseHandle(token) };
+    sid
+}
+
+/// The owner of a file or folder, as a SID string (`S-1-5-...`).
+fn owner_sid(path: &Path) -> Option<String> {
+    use windows::Win32::Security::Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT};
+    use windows::Win32::Security::{OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID};
+    let name = wide(path);
+    let mut owner = PSID::default();
+    let mut sd = PSECURITY_DESCRIPTOR::default();
+    // SAFETY: `name` is a NUL-terminated path; `owner` points into the descriptor `sd`, which
+    // Windows allocates and which is freed with LocalFree once the owner's text is made.
+    // https://learn.microsoft.com/windows/win32/api/aclapi/nf-aclapi-getnamedsecurityinfow
+    unsafe {
+        let r = GetNamedSecurityInfoW(
+            PCWSTR(name.as_ptr()),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            Some(&mut owner),
+            None,
+            None,
+            None,
+            &mut sd,
+        );
+        if r.0 != 0 {
+            return None;
+        }
+        let out = if owner.0.is_null() {
+            None
+        } else {
+            sid_string(owner)
+        };
+        let _ = LocalFree(Some(HLOCAL(sd.0)));
+        out
+    }
+}
+
+/// This user's bin folder on the drive `root` (`X:\`), when it is one this way is sure for:
+/// it exists (Windows makes it the first time something is recycled there), neither it nor
+/// `$Recycle.Bin` is a link to elsewhere, and it is owned by this user or the system (a
+/// private report to rustyfiles: another local user who made that folder first would have
+/// had the recycled items renamed into a folder they control).
+pub(crate) fn user_bin(root: &str) -> Option<PathBuf> {
+    let sid = current_sid()?;
+    let bin = PathBuf::from(format!(r"{root}$Recycle.Bin\{sid}"));
+    if !bin.is_dir() {
+        return None;
+    }
+    let top = PathBuf::from(format!(r"{root}$Recycle.Bin"));
+    if is_reparse(&top)
+        || is_reparse(&bin)
+        || !owned_by_user_or_system(owner_sid(&bin).as_deref(), &sid)
+    {
+        trace!(
+            "recycle: the Recycle Bin folder of {root} is not the one Windows makes; the shell's engine recycles"
+        );
+        return None;
+    }
+    Some(bin)
+}
+
+/// Sends what it can of `paths` to the Recycle Bin by renaming (see the module notes) and
+/// returns the rest, for the shell's engine. Each item done is added to `tracker.results` as
+/// (original, its `$R` path), as the engine does. Nothing at all is done (all of `paths`
+/// come back) when the drive or the bin is not one this way is sure for.
+pub fn recycle(paths: &[PathBuf], tracker: &Arc<Tracker>) -> Vec<PathBuf> {
+    let all = || paths.to_vec();
+    let Some(root) = paths.first().and_then(|p| drive_root(p)) else {
+        return all();
+    };
+    if paths
+        .iter()
+        .any(|p| drive_root(p).as_deref() != Some(root.as_str()))
+        || !on_fixed_drive(Path::new(&root))
+        || !is_ntfs(&root)
+    {
+        return all();
+    }
+    let Some(bin) = user_bin(&root) else {
+        return all();
+    };
+    let bin_lower = format!(r"{root}$recycle.bin").to_lowercase();
+    if paths
+        .iter()
+        .any(|p| p.to_string_lossy().to_lowercase().starts_with(&bin_lower) || p.parent().is_none())
+    {
+        return all();
+    }
+    let sizes: Vec<(u64, bool)> = paths.iter().map(|p| size_of_parallel(p)).collect();
+    let settings = bin_settings(Path::new(&root));
+    let Some(already) = held_in(&bin).or_else(|| bin_size(&root)) else {
+        return all();
+    };
+    let adding: u64 = sizes
+        .iter()
+        .filter(|(_, cloud)| !cloud)
+        .map(|(size, _)| size)
+        .sum();
+    if !bin_accepts(settings, already + adding) {
+        return all();
+    }
+
+    let mut rest = Vec::new();
+    let deleted = now_filetime();
+    let mut seed = deleted ^ u64::from(std::process::id()).rotate_left(32);
+    let count = u32::try_from(paths.len()).unwrap_or(u32::MAX);
+    for (i, (p, &(size, cloud))) in paths.iter().zip(&sizes).enumerate() {
+        if tracker.cancelled() {
+            rest.extend_from_slice(&paths[i..]);
+            break;
+        }
+        (tracker.on_progress)(
+            count,
+            u32::try_from(i).unwrap_or(u32::MAX),
+            p.file_name().map(|n| n.to_string_lossy().into_owned()),
+        );
+        if cloud {
+            // the shell's engine takes it: renaming it into the bin would fetch it first
+            rest.push(p.clone());
+            continue;
+        }
+        let original = p.to_string_lossy();
+        let original = original
+            .strip_prefix(r"\\?\")
+            .unwrap_or(&original)
+            .to_string();
+        match recycle_one(p, &original, size, deleted, &bin, &mut seed) {
+            Some(r) => {
+                notify_gone(p, r.is_dir);
+                lock(&tracker.results).push((p.clone(), r.path));
+            }
+            None => rest.push(p.clone()),
+        }
+    }
+    (tracker.on_progress)(
+        count,
+        u32::try_from(paths.len() - rest.len()).unwrap_or(u32::MAX),
+        None,
+    );
+    if rest.len() < paths.len() {
+        notify_bin();
+    }
+    rest
+}
+
+/// Whether Windows is sure not to put an item of `size` bytes in the Recycle Bin, with the
+/// drive's bin `settings` and whether the drive is a fixed one: the bin is switched off, the
+/// item is bigger than the bin's set maximum, or the drive has no bin (a network or
+/// removable drive). Only what is sure: a drive without a set maximum says nothing.
+pub fn bin_refuses(settings: BinSettings, fixed: bool, size: u64) -> bool {
+    !fixed || settings.disabled || settings.max_bytes.is_some_and(|max| size > max)
+}
+
+/// Whether Windows will not recycle at least one of `paths` (see [`bin_refuses`]). Reads
+/// the bin's settings and the items' sizes: not for the window's thread.
+pub fn bin_refuses_any(paths: &[PathBuf]) -> bool {
+    paths.iter().any(|p| {
+        if !on_fixed_drive(p) {
+            return true;
+        }
+        let settings = bin_settings(p);
+        settings.disabled
+            || settings
+                .max_bytes
+                .is_some_and(|_| bin_refuses(settings, true, size_of(p).0))
+    })
+}
+
+struct Done {
+    path: PathBuf,
+    is_dir: bool,
+}
+
+/// One item: its `$I` written first, then the item renamed to its `$R` name; when the
+/// rename fails the `$I` goes again and `None` says the engine is to try.
+fn recycle_one(
+    p: &Path,
+    original: &str,
+    size: u64,
+    deleted: u64,
+    bin: &Path,
+    seed: &mut u64,
+) -> Option<Done> {
+    let is_dir = std::fs::symlink_metadata(p).ok()?.is_dir();
+    for _ in 0..20 {
+        *seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        let (r, i) = bin_names(p, &six_of(*seed >> 16));
+        let (r, i) = (bin.join(r), bin.join(i));
+        if r.exists() || i.exists() {
+            continue;
+        }
+        // (create_new: never over another item's record)
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&i)
+            .ok()?;
+        if std::io::Write::write_all(&mut f, &info_bytes(size, deleted, original)).is_err() {
+            drop(f);
+            let _ = std::fs::remove_file(&i);
+            return None;
+        }
+        drop(f);
+        let (from, to) = (long_path(p), long_path(&r));
+        // SAFETY: both are NUL-terminated paths read during the call. No flags: a rename on
+        // the same drive, never over something, never a copy.
+        // https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-movefileexw
+        if unsafe {
+            MoveFileExW(
+                PCWSTR(from.as_ptr()),
+                PCWSTR(to.as_ptr()),
+                MOVE_FILE_FLAGS(0),
+            )
+        }
+        .is_ok()
+        {
+            return Some(Done { path: r, is_dir });
+        }
+        let _ = std::fs::remove_file(&i);
+        return None;
+    }
+    None
+}
+
+/// `SHUpdateRecycleBinIcon`: Windows looks at the bins again and sets the bin's full / empty
+/// state, which the desktop's icon and "Empty Recycle Bin" read. shell32.dll exports it by
+/// name, but neither the `windows` crate nor the SDK's shell32.lib has it, so it is looked up
+/// at run time.
+fn update_bin_icon() {
+    use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
+    use windows::core::{s, w};
+    // SAFETY: shell32.dll is looked up (or loaded, and then kept for the process's life) by
+    // its name; the export, when there is one, is `void SHUpdateRecycleBinIcon(void)`, the
+    // type it is called with.
+    // https://learn.microsoft.com/windows/win32/api/libloaderapi/nf-libloaderapi-getprocaddress
+    unsafe {
+        let module =
+            GetModuleHandleW(w!("shell32.dll")).or_else(|_| LoadLibraryW(w!("shell32.dll")));
+        let Ok(module) = module else { return };
+        if let Some(f) = GetProcAddress(module, s!("SHUpdateRecycleBinIcon")) {
+            let f: unsafe extern "system" fn() = std::mem::transmute(f);
+            f();
+        }
+    }
+}
+
+/// Tells the Recycle Bin's views and its icon (desktop, sidebar) that items came in or went
+/// out. Without the icon update File Explorer kept showing an empty bin after items had come
+/// in this way while it was empty.
+pub(crate) fn notify_bin() {
+    use windows::Win32::UI::Shell::{
+        FOLDERID_RecycleBinFolder, KF_FLAG_DEFAULT, SHCNE_UPDATEDIR, SHCNE_UPDATEITEM,
+        SHCNF_IDLIST, SHChangeNotify, SHGetKnownFolderIDList,
+    };
+    update_bin_icon();
+    // SAFETY: asks the bin's item ID list, given to SHChangeNotify, then freed with
+    // CoTaskMemFree as the documentation asks.
+    // https://learn.microsoft.com/windows/win32/api/shlobj_core/nf-shlobj_core-shgetknownfolderidlist
+    // https://learn.microsoft.com/windows/win32/api/shlobj_core/nf-shlobj_core-shchangenotify
+    unsafe {
+        if let Ok(pidl) =
+            SHGetKnownFolderIDList(&FOLDERID_RecycleBinFolder, KF_FLAG_DEFAULT.0 as u32, None)
+        {
+            SHChangeNotify(SHCNE_UPDATEDIR, SHCNF_IDLIST, Some(pidl as *const _), None);
+            SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_IDLIST, Some(pidl as *const _), None);
+            windows::Win32::System::Com::CoTaskMemFree(Some(pidl as *const _));
+        }
+    }
+}
+
+/// Tells open folder windows (Explorer's, the desktop) that the item is gone, as the engine
+/// does.
+fn notify_gone(p: &Path, is_dir: bool) {
+    use windows::Win32::UI::Shell::{SHCNE_DELETE, SHCNE_RMDIR, SHCNF_PATHW, SHChangeNotify};
+    let w = wide(p);
+    // SAFETY: a NUL-terminated path, read during the call.
+    // https://learn.microsoft.com/windows/win32/api/shlobj_core/nf-shlobj_core-shchangenotify
+    unsafe {
+        SHChangeNotify(
+            if is_dir { SHCNE_RMDIR } else { SHCNE_DELETE },
+            SHCNF_PATHW,
+            Some(w.as_ptr().cast()),
+            None,
+        );
+    }
+}
+
+/// For tests that put their own items in the real Recycle Bin.
+#[cfg(test)]
+pub(crate) mod testing {
+    use super::*;
+
+    /// Held by every test that changes or reads the state of the real bin: they run in
+    /// parallel, and one's item in the bin changes what another sees.
+    pub(crate) fn hold_bin() -> std::sync::MutexGuard<'static, ()> {
+        static BIN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        BIN.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// A folder of the test's own in the temp folder, removed when dropped.
+    pub(crate) struct Scratch(pub PathBuf);
+
+    impl Scratch {
+        pub(crate) fn new(name: &str) -> Self {
+            let b = std::env::temp_dir().join(format!("hold-bin-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&b);
+            std::fs::create_dir_all(&b).unwrap();
+            Scratch(b)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// True (after saying why) when items in `dir` cannot take the fast way here: the test
+    /// then returns, as `engine_guard::not_run_without_shell` does.
+    pub(crate) fn not_run_without_fast_bin(test: &str, dir: &Path) -> bool {
+        let fast = drive_root(dir)
+            .is_some_and(|root| on_fixed_drive(dir) && is_ntfs(&root) && user_bin(&root).is_some());
+        if !fast {
+            eprintln!(
+                "NOT RUN: {test} needs this user's Recycle Bin folder on the fixed NTFS drive of {} (Windows makes it the first time something is recycled there)",
+                dir.display()
+            );
+        }
+        !fast
+    }
+
+    /// Takes back from the bin what a test put there (and only that): each `$R` item and its
+    /// `$I` record are removed for good.
+    pub(crate) fn take_out_of_bin(pairs: &[(PathBuf, PathBuf)]) {
+        for (_, r) in pairs {
+            if std::fs::symlink_metadata(r).is_ok_and(|m| m.is_dir()) {
+                let _ = std::fs::remove_dir_all(r);
+            } else {
+                let _ = std::fs::remove_file(r);
+            }
+            if let Some(i) = super::super::recycle::info_record_of(r) {
+                let _ = std::fs::remove_file(i);
+            }
+        }
+        notify_bin();
+    }
+
+    /// Whether Explorer's Recycle Bin (the shell's namespace) lists the item stored at `r`.
+    pub(crate) fn listed_by_explorer(r: &Path) -> bool {
+        use windows::Win32::UI::Shell::{
+            BHID_EnumItems, IEnumShellItems, IShellItem, SHCreateItemFromParsingName,
+            SIGDN_DESKTOPABSOLUTEPARSING,
+        };
+        use windows::core::w;
+        let _com = crate::shell::Apartment::enter();
+        let wanted = r.to_string_lossy().to_lowercase();
+        // SAFETY: the bin's shell item and its enumerator are live objects of this thread's
+        // apartment; each name the shell allocates is read, then freed with CoTaskMemFree.
+        // https://learn.microsoft.com/windows/win32/api/shobjidl_core/nf-shobjidl_core-ishellitem-bindtohandler
+        unsafe {
+            let Ok(bin) =
+                SHCreateItemFromParsingName::<_, _, IShellItem>(w!("shell:RecycleBinFolder"), None)
+            else {
+                return false;
+            };
+            let Ok(items) = bin.BindToHandler::<_, IEnumShellItems>(None, &BHID_EnumItems) else {
+                return false;
+            };
+            let mut one = [None];
+            while items.Next(&mut one, None).is_ok() {
+                let Some(it) = one[0].take() else { break };
+                if let Ok(name) = it.GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING) {
+                    let s = name.to_string().unwrap_or_default().to_lowercase();
+                    windows::Win32::System::Com::CoTaskMemFree(Some(name.0 as *const _));
+                    if s == wanted {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testing::*;
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+
+    fn tracker() -> Arc<Tracker> {
+        Arc::new(Tracker::new(
+            Box::new(|_, _, _| {}),
+            Arc::new(AtomicBool::new(false)),
+        ))
+    }
+
+    /// What the bin holds is read from its records, and a folder's size is walked on several
+    /// threads; both give what the slower ways gave.
+    #[test]
+    fn the_bin_and_the_items_are_measured_from_the_disk() {
+        let s = Scratch::new("held");
+        let dir = &s.0;
+        std::fs::write(dir.join("$IABC123.txt"), info_bytes(1000, 0, r"C:\a.txt")).unwrap();
+        std::fs::write(dir.join("$IDEF456"), info_bytes(2500, 0, r"C:\b")).unwrap();
+        std::fs::write(dir.join("$RABC123.txt"), [0u8; 77]).unwrap();
+        assert_eq!(held_in(dir), Some(3500), "the sizes the $I records give");
+        let tree = dir.join("tree");
+        for f in 0..5 {
+            let d = tree.join(format!("part {f}"));
+            std::fs::create_dir_all(d.join("deeper")).unwrap();
+            std::fs::write(d.join("a.bin"), vec![1u8; 100 + f]).unwrap();
+            std::fs::write(d.join("deeper").join("b.bin"), vec![1u8; 10]).unwrap();
+        }
+        std::fs::write(tree.join("top.bin"), [1u8; 7]).unwrap();
+        assert_eq!(size_of_parallel(&tree), size_of(&tree));
+        assert_eq!(
+            size_of(&tree),
+            (7 + (100 + 101 + 102 + 103 + 104) + 5 * 10, false)
+        );
+    }
+
+    #[test]
+    fn online_only_attributes_are_known() {
+        assert!(online_only(0x40_0000));
+        assert!(online_only(0x40000 | 0x20));
+        assert!(online_only(0x1000));
+        assert!(!online_only(0x20));
+        assert!(!online_only(0));
+    }
+
+    /// The bin's refusals Hold says before it asks (spec, F8): a drive with no bin, a bin
+    /// switched off, an item bigger than its set maximum; only what is sure.
+    #[test]
+    fn bin_refuses_network_and_removable() {
+        let gb = 1024 * 1024 * 1024;
+        let set = BinSettings {
+            disabled: false,
+            max_bytes: Some(10 * gb),
+            drive_bytes: 500 * gb,
+        };
+        assert!(!bin_refuses(set, true, 2 * gb));
+        assert!(bin_refuses(set, true, 11 * gb));
+        assert!(bin_refuses(
+            BinSettings {
+                disabled: true,
+                ..set
+            },
+            true,
+            1
+        ));
+        // no bin on a network or removable drive
+        assert!(bin_refuses(set, false, 1));
+        // no set maximum: not sure, so nothing is said
+        assert!(!bin_refuses(
+            BinSettings {
+                max_bytes: None,
+                ..set
+            },
+            true,
+            400 * gb
+        ));
+        // a share has no bin: known by its name, nothing is read there
+        assert!(bin_refuses_any(&[PathBuf::from(
+            r"\\hold-test-nobody\share\a.txt"
+        )]));
+        assert!(bin_refuses_any(&[
+            std::env::temp_dir().join("x"),
+            PathBuf::from(r"\\hold-test-nobody\share\b")
+        ]));
+        // the temp folder is on a fixed drive: refused only if its bin is off or too small
+        let t = std::env::temp_dir();
+        let s = bin_settings(&t);
+        assert_eq!(bin_refuses_any(&[t.join("absent")]), s.disabled);
+    }
+
+    /// The bin's icon state in the registry is what Windows' own count says after an update.
+    #[test]
+    fn the_bins_icon_state_follows_its_content_after_an_update() {
+        use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
+        use windows::Win32::UI::Shell::{SHQUERYRBINFO, SHQueryRecycleBinW};
+        let _bin = hold_bin();
+        update_bin_icon();
+        let mut q = SHQUERYRBINFO {
+            cbSize: std::mem::size_of::<SHQUERYRBINFO>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: a null root asks all the bins; `q` is writable with its size set.
+        unsafe { SHQueryRecycleBinW(PCWSTR::null(), &mut q) }.unwrap();
+        let key = wide(
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\CLSID\{645FF040-5081-101B-9F08-00AA002F954E}\DefaultIcon",
+        );
+        let read = |value: &str| {
+            let v = wide(value);
+            let mut buf = [0u16; 512];
+            let mut len = std::mem::size_of_val(&buf) as u32;
+            // SAFETY: NUL-terminated key and value names; `buf` is writable, `len` its size.
+            let r = unsafe {
+                RegGetValueW(
+                    HKEY_CURRENT_USER,
+                    PCWSTR(key.as_ptr()),
+                    PCWSTR(v.as_ptr()),
+                    RRF_RT_REG_SZ,
+                    None,
+                    Some(buf.as_mut_ptr().cast()),
+                    Some(&mut len),
+                )
+            };
+            r.is_ok().then(|| from_wide(&buf).to_lowercase())
+        };
+        let (Some(now), Some(full), Some(empty)) = (read(""), read("full"), read("empty")) else {
+            eprintln!("NOT RUN: the bin's icon keys are not there");
+            return;
+        };
+        let expected = if q.i64NumItems > 0 { full } else { empty };
+        assert_eq!(now, expected, "{} items", q.i64NumItems);
+    }
+
+    #[test]
+    fn only_a_bin_of_the_user_or_the_system_is_used() {
+        let me = "S-1-5-21-1-2-3-1001";
+        assert!(owned_by_user_or_system(Some(me), me));
+        assert!(owned_by_user_or_system(Some("S-1-5-18"), me));
+        assert!(owned_by_user_or_system(Some("S-1-5-32-544"), me));
+        assert!(!owned_by_user_or_system(Some("S-1-5-21-1-2-3-1002"), me));
+        assert!(!owned_by_user_or_system(None, me));
+    }
+
+    #[test]
+    fn the_users_sid_is_read() {
+        let sid = current_sid().expect("the process's token has a user");
+        assert!(sid.starts_with("S-1-5-"), "{sid}");
+    }
+
+    #[test]
+    fn the_record_is_windows_own_format() {
+        let b = info_bytes(1234, 0x01DB_0000_0000_0001, r"C:\a\ğ.txt");
+        assert_eq!(&b[0..8], &2u64.to_le_bytes());
+        assert_eq!(&b[8..16], &1234u64.to_le_bytes());
+        assert_eq!(&b[16..24], &0x01DB_0000_0000_0001u64.to_le_bytes());
+        let n = u32::from_le_bytes(b[24..28].try_into().unwrap()) as usize;
+        assert_eq!(n, r"C:\a\ğ.txt".encode_utf16().count() + 1);
+        assert_eq!(b.len(), 28 + n * 2);
+        let units: Vec<u16> = b[28..]
+            .chunks(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        assert_eq!(String::from_utf16(&units[..n - 1]).unwrap(), r"C:\a\ğ.txt");
+        assert_eq!(units[n - 1], 0);
+    }
+
+    #[test]
+    fn names_keep_the_extension() {
+        assert_eq!(
+            bin_names(Path::new(r"C:\x\a.tar.gz"), "ABC123"),
+            ("$RABC123.gz".into(), "$IABC123.gz".into())
+        );
+        assert_eq!(
+            bin_names(Path::new(r"C:\x\folder"), "ABC123"),
+            ("$RABC123".into(), "$IABC123".into())
+        );
+        let s = six_of(u64::MAX);
+        assert_eq!(s.len(), 6);
+        assert!(
+            s.bytes()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+        );
+    }
+
+    #[test]
+    fn only_drive_letter_paths() {
+        assert_eq!(drive_root(Path::new(r"c:\a")), Some(r"C:\".into()));
+        assert_eq!(drive_root(Path::new(r"\\?\D:\a")), Some(r"D:\".into()));
+        assert_eq!(drive_root(Path::new(r"\\server\share\a")), None);
+    }
+
+    /// A folder and a file go to the real bin, one rename each: each is in this user's
+    /// `$Recycle.Bin` with its `$I` record, and Explorer lists it. Then taken back out (only
+    /// the test's own items).
+    #[test]
+    fn recycle_ntfs_one_rename_per_item() {
+        let _bin = hold_bin();
+        let s = Scratch::new("fast");
+        if not_run_without_fast_bin("fastrecycle::tests::recycle_ntfs_one_rename_per_item", &s.0) {
+            return;
+        }
+        let dir = s.0.join("dossier.d");
+        std::fs::create_dir_all(dir.join("dedans")).unwrap();
+        for i in 0..300 {
+            std::fs::write(dir.join("dedans").join(format!("f{i}.txt")), format!("{i}")).unwrap();
+        }
+        let file = s.0.join("rapport.pdf");
+        std::fs::write(&file, b"pdf").unwrap();
+        let t = tracker();
+        let rest = recycle(&[dir.clone(), file.clone()], &t);
+        let pairs = lock(&t.results).clone();
+        let check = || {
+            assert!(rest.is_empty(), "left to the engine: {rest:?}");
+            assert!(!dir.exists() && !file.exists());
+            assert_eq!(pairs.len(), 2, "{pairs:?}");
+            let sid = current_sid().unwrap();
+            for (orig, r) in &pairs {
+                let parent = r.parent().unwrap().to_string_lossy().to_lowercase();
+                assert!(parent.ends_with(&format!(r"$recycle.bin\{}", sid.to_lowercase())));
+                let name = r.file_name().unwrap().to_string_lossy().into_owned();
+                assert!(name.starts_with("$R"), "{name}");
+                let record = std::fs::read(super::super::recycle::info_record_of(r).unwrap())
+                    .expect("its $I record is beside it");
+                let path = orig.to_string_lossy();
+                assert_eq!(
+                    super::super::recycle::parse_info_record(&record).map(|r| r.original),
+                    Some(path.strip_prefix(r"\\?\").unwrap_or(&path).to_string())
+                );
+                assert!(listed_by_explorer(r), "Explorer lists {}", r.display());
+            }
+            // one rename for the whole folder: its files came along inside it
+            let (_, rdir) = &pairs[0];
+            assert!(rdir.extension().is_some_and(|e| e == "d"));
+            assert_eq!(
+                std::fs::read(rdir.join(r"dedans\f299.txt")).unwrap(),
+                b"299"
+            );
+        };
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(check));
+        take_out_of_bin(&pairs);
+        if let Err(e) = r {
+            std::panic::resume_unwind(e);
+        }
+    }
+}

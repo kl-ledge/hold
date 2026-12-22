@@ -185,6 +185,9 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     showHidden: hidden,
     keymap: fixture.keymap,
     update: UPDATES[update],
+    // lot 3: no operation, no window (the lot 3 states put theirs with `ops3`)
+    ops: fixture.ops,
+    dialog: null,
   };
   return { snapshot, rows, rowCount, generation };
 }
@@ -412,4 +415,157 @@ const STATES = [
   { name: "historique", state: "normal", popup: "favoris" },
 ];
 
-module.exports = { scenario, STATES, THUMBS, thumbOf };
+// ---- Lot 3: the operation windows, the copies window and its indicator, the rename field ----
+// Texts of the spec (docs/specs/2026-12-21-hold-lot-3-design.md), as `dialog_view` and
+// `ops_view` in crates/hold-core/src/state/ops.rs give them.
+
+/** A card of the copies window. */
+const card = (id, title, state, percent, status, detail, errors = []) => ({ id, title, state, percent, status, detail, errors });
+const RUNNING = card(1, "1\u00a0248 fichiers → E:\\Sauvegarde", "running", 62, "62 %", "184 Mo/s · encore 0:41");
+const WAITING = [
+  card(2, "Déplacer 3 éléments → D:\\Archives", "waiting", 0, "en attente", "après la copie en cours"),
+  card(3, "3 dossiers → Z:\\Partage famille", "waiting", 0, "en attente", "réseau, une copie à la fois"),
+];
+/** The ops of the snapshot with the copies window `window`. */
+const OPS = (window, more = {}) => ({
+  ...fixture.ops,
+  window,
+  header: "Copies · 1 sur 3",
+  cards: [RUNNING],
+  waiting: WAITING,
+  waitingButton: "File d'attente (2)",
+  indicator: null,
+  ...more,
+});
+/** An operation window of the snapshot. */
+const DIALOG = (kind, title, text, button, more = {}) => ({
+  kind,
+  title,
+  text,
+  field: null,
+  onConflict: null,
+  refusal: null,
+  button,
+  cancel: "Annuler",
+  danger: false,
+  note: null,
+  names: [],
+  shown: 1,
+  ...more,
+});
+
+/** What each lot 3 state puts in the snapshot (`ops3` of its entry in STATES). */
+const LOT3 = {
+  copier: (s) => {
+    s.dialog = DIALOG("copy", "Copier", "Copier « rapport.pdf » vers :", "Copier", {
+      field: { value: "E:\\Sauvegarde\\2026-12\\", select: [0, 23] },
+      onConflict: "ask",
+    });
+  },
+  copierrefus: (s) => {
+    s.dialog = DIALOG("copy", "Copier", "Copier 3 éléments vers :", "Copier", {
+      field: { value: "E:\\Sauve:garde\\", select: [0, 16] },
+      onConflict: "ask",
+      refusal: 'Un nom ne peut pas contenir \\ / : * ? " < > |',
+    });
+  },
+  supprimer: (s) => {
+    s.dialog = DIALOG("recycle", "Supprimer", "Envoyer « rapport.pdf » à la corbeille ?", "Corbeille");
+  },
+  definitif: (s) => {
+    s.dialog = DIALOG(
+      "delete",
+      "Supprimer définitivement",
+      "Supprimer définitivement « rapport.pdf » ? Cette suppression ne s'annule pas.",
+      "Supprimer",
+      { danger: true },
+    );
+  },
+  dossier: (s) => {
+    s.dialog = DIALOG("newFolder", "Nouveau dossier", "Nom du dossier :", "Créer", { field: { value: "Nouveau dossier", select: [0, 15] } });
+  },
+  conflit: (s) => {
+    s.ops = OPS("open", {
+      cards: [{ ...RUNNING, state: "asking", percent: 0, status: "0 %", detail: "préparation…" }],
+      waiting: [],
+      waitingButton: null,
+      header: "Copies · 1 sur 1",
+      question: {
+        kind: "conflict",
+        op: 1,
+        text: "« rapport.pdf » existe déjà dans E:\\Sauvegarde.",
+        newLine: "Nouveau : 1,2\u00a0Mo · 20/12/2026 15:33 · plus récent",
+        existingLine: "Existant : 1,1\u00a0Mo · 18/12/2026 09:41",
+        canReplace: true,
+        replaceTip: null,
+        freeName: "rapport (2).pdf",
+        forRest: "Faire de même pour les 11 autres conflits",
+        refusal: null,
+      },
+    });
+  },
+  copies: (s) => {
+    s.ops = OPS("open");
+  },
+  erreurs: (s) => {
+    s.ops = OPS("open", {
+      header: "Copies · 0 sur 1",
+      cards: [
+        card(1, "1\u00a0248 fichiers → E:\\Sauvegarde", "errors", 100, "erreurs", "3 éléments non copiés", [
+          { name: "notes.db", message: "Le processus ne peut pas accéder au fichier car ce fichier est utilisé par un autre processus." },
+          { name: "cles.pem", message: "Accès refusé." },
+          { name: "pagefile.sys", message: "Accès refusé." },
+        ]),
+      ],
+      waiting: [],
+      waitingButton: null,
+    });
+  },
+  indicateur: (s) => {
+    s.ops = OPS("minimized", {
+      indicator: { percent: 62, percentText: "62 %", time: "0:41", more: "+2", label: "Copies en cours : 62 %, 2 en attente" },
+    });
+  },
+  renommer: (s) => {
+    const tab = s.panes[0].tab;
+    tab.rename = { row: tab.cursor, value: "Cargo.toml", select: [0, 5], refusal: "« Cargo.toml » existe déjà ici." };
+  },
+};
+
+STATES.push(
+  // the operation windows: the prototype's 460 px dialog (canvas/Prototype.dc.html)
+  {
+    name: "copier",
+    state: "normal",
+    ops3: "copier",
+    mockup: {
+      file: "canvas/Prototype.dc.html",
+      setup:
+        "c => { c.s.modal = { kind: 'copy', title: 'Copier', text: 'Copier « rapport.pdf » vers :', value: 'E:\\\\Sauvegarde\\\\2026-12\\\\', ok: 'Copier' }; }",
+    },
+  },
+  { name: "copierrefus", state: "normal", ops3: "copierrefus" },
+  {
+    name: "supprimer",
+    state: "normal",
+    ops3: "supprimer",
+    mockup: {
+      file: "canvas/Prototype.dc.html",
+      setup:
+        "c => { c.s.modal = { kind: 'delete', perm: false, names: ['rapport.pdf'], title: 'Supprimer', text: 'Envoyer à la corbeille « rapport.pdf » ?', ok: 'Corbeille' }; }",
+    },
+  },
+  { name: "definitif", state: "normal", ops3: "definitif" },
+  { name: "dossier", state: "normal", ops3: "dossier" },
+  // no mockup: the conflict window, the rename field, a card in error
+  { name: "conflit", state: "normal", ops3: "conflit" },
+  { name: "renommer", state: "normal", ops3: "renommer" },
+  { name: "erreurs", state: "normal", ops3: "erreurs" },
+  // the copies window and its indicator (canvas/Main.dc.html; the queue unfolded, Apercu.dc.html)
+  { name: "copies", state: "normal", ops3: "copies", mockup: { file: "canvas/Main.dc.html", setup: "c => { c.state.min = false; }" } },
+  { name: "indicateur", state: "normal", ops3: "indicateur", mockup: { file: "canvas/Main.dc.html", setup: "c => { c.state.min = true; }" } },
+  // the same copies window, its queue unfolded, against the overview's queue (canvas/Apercu.dc.html)
+  { name: "attente", state: "normal", ops3: "copies", mockup: { file: "canvas/Apercu.dc.html" } },
+);
+
+module.exports = { scenario, STATES, THUMBS, thumbOf, LOT3 };

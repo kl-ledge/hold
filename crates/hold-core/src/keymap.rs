@@ -176,14 +176,49 @@ pub enum Action {
     View,
     /// F4: edit the file (lot 4). Greyed in the bar; nothing yet.
     Edit,
-    /// F5: copy to the other pane (lot 3). Greyed in the bar; nothing yet.
+    /// F5: the « Copier » window, the other pane's folder as destination.
     CopyToOther,
-    /// F6: move to the other pane (lot 3). Greyed in the bar; nothing yet.
+    /// F6: the « Déplacer » window.
     MoveToOther,
-    /// F7: a new folder (lot 3). Greyed in the bar; nothing yet.
+    /// F7: the « Nouveau dossier » window.
     NewFolder,
-    /// F8, Delete: to the recycle bin (lot 3). Greyed in the bar; nothing yet.
+    /// F8, Delete: the « Supprimer » window (to the recycle bin).
     Delete,
+    /// Shift F4: the « Nouveau fichier texte » window; the file is made empty, not opened.
+    NewFile,
+    /// Shift F5: the « Dupliquer » window for one entry; several are copied in place at once.
+    Duplicate,
+    /// Shift F6: the entry under the cursor renamed in the list.
+    RenameInPlace,
+    /// Shift Delete: the « Supprimer définitivement » window.
+    DeletePermanent,
+    /// Ctrl C: the selection into Windows' clipboard, to copy (task 8 wires it).
+    ClipCopy,
+    /// Ctrl X: the selection into the clipboard, to move (task 8).
+    ClipCut,
+    /// Ctrl V: pastes into the active pane's folder (task 8).
+    ClipPaste,
+    /// Ctrl Shift C: the selection's full paths into the clipboard, one per line (task 8).
+    CopyPath,
+    /// Ctrl Alt C: the selection's names alone into the clipboard (task 8).
+    CopyNames,
+    /// Alt Enter: Windows' properties of the selection (task 8).
+    Properties,
+    /// Shift F10, the Menu key: the context menu of the selection, under the cursor's row
+    /// (task 8).
+    ContextMenu,
+    /// Ctrl Z: undoes the last operation done.
+    Undo,
+    /// Ctrl Y: does again the last operation undone.
+    Redo,
+    /// Ctrl J: shows or tucks away the copies window.
+    ShowQueue,
+    /// Ctrl Alt P: pauses every operation under way, or resumes them all when all are paused.
+    PauseAll,
+    /// Cancels the first operation under way (no key).
+    CancelCurrent,
+    /// F2, in the Copy and Move windows only: « File d'attente ». The view does it.
+    Queue,
     /// Ctrl Enter: the name under the cursor into the command line, quoted if it has a
     /// space, then a space. From the list too: the line takes the keyboard. The view does it.
     InsertName,
@@ -213,12 +248,19 @@ pub enum KeyContext {
     Line,
     /// In both: from the list, the command line takes the keyboard (Ctrl Enter).
     Both,
+    /// In the Copy and Move windows only (F2 « File d'attente »): neither the list nor the
+    /// command line.
+    CopyDialog,
 }
 
 impl KeyContext {
     /// Whether a key bound in `self` and in `other` would be one key for two actions.
     pub fn overlaps(self, other: KeyContext) -> bool {
-        self == other || self == KeyContext::Both || other == KeyContext::Both
+        match (self, other) {
+            (a, b) if a == b => true,
+            (KeyContext::CopyDialog, _) | (_, KeyContext::CopyDialog) => false,
+            _ => self == KeyContext::Both || other == KeyContext::Both,
+        }
     }
 }
 
@@ -227,6 +269,7 @@ impl Action {
     pub fn context(self) -> KeyContext {
         match self {
             Action::Complete | Action::ClearLine => KeyContext::Line,
+            Action::Queue => KeyContext::CopyDialog,
             Action::InsertName
             | Action::InsertPath
             | Action::InsertPanePath
@@ -330,6 +373,23 @@ pub fn default_keymap() -> Vec<KeyBinding> {
         ("F7", NewFolder),
         ("F8", Delete),
         ("Delete", Delete),
+        ("Shift+F4", NewFile),
+        ("Shift+F5", Duplicate),
+        ("Shift+F6", RenameInPlace),
+        ("Shift+Delete", DeletePermanent),
+        ("Ctrl+C", ClipCopy),
+        ("Ctrl+X", ClipCut),
+        ("Ctrl+V", ClipPaste),
+        ("Ctrl+Shift+C", CopyPath),
+        ("Ctrl+Alt+C", CopyNames),
+        ("Alt+Enter", Properties),
+        ("Shift+F10", ContextMenu),
+        ("ContextMenu", ContextMenu),
+        ("Ctrl+Z", Undo),
+        ("Ctrl+Y", Redo),
+        ("Ctrl+J", ShowQueue),
+        ("Ctrl+Alt+P", PauseAll),
+        ("F2", Queue),
         ("Ctrl+Enter", InsertName),
         ("Ctrl+Shift+Enter", InsertPath),
         ("Ctrl+P", InsertPanePath),
@@ -342,7 +402,11 @@ pub fn default_keymap() -> Vec<KeyBinding> {
     .map(|(k, a)| (k.to_string(), a))
     .collect();
     table.extend((1..=9).map(|n| (format!("Alt+Digit{n}"), TabGo(n))));
-    table.extend(('A'..='Z').map(|c| (format!("Ctrl+Alt+{c}"), QuickJump(c))));
+    table.extend(
+        ('A'..='Z')
+            .filter(|c| !TAKEN_FROM_QUICK_JUMP.contains(c))
+            .map(|c| (format!("Ctrl+Alt+{c}"), QuickJump(c))),
+    );
     table
         .into_iter()
         .map(|(keys, action)| KeyBinding::new(keys, action))
@@ -350,6 +414,10 @@ pub fn default_keymap() -> Vec<KeyBinding> {
 }
 
 /// The modifiers' names, in the order a combination writes them.
+/// The letters whose `Ctrl Alt` another action of `docs/shortcuts.md` has, left out of the
+/// quick jump: Ctrl Alt C copies the names, Ctrl Alt P pauses the copies (lot 3).
+pub const TAKEN_FROM_QUICK_JUMP: [char; 2] = ['C', 'P'];
+
 const MODIFIERS: [&str; 3] = ["Ctrl", "Alt", "Shift"];
 
 /// The key names a combination may end with, besides a digit (`Digit0`…`Digit9`), a function
@@ -374,6 +442,7 @@ const NAMED_KEYS: &[&str] = &[
     "NumpadSubtract",
     "NumpadMultiply",
     "NumpadDivide",
+    "ContextMenu",
 ];
 
 /// The keypad's keys, matched by where they are (`KeyboardEvent.code`), so that the main
@@ -607,6 +676,7 @@ pub fn shown(keys: &str) -> String {
         "NumpadSubtract" => "Num-",
         "NumpadMultiply" => "Num*",
         "NumpadDivide" => "Num/",
+        "ContextMenu" => "Menu",
         other => other.strip_prefix("Digit").unwrap_or(other),
     };
     words.push(token);
@@ -714,6 +784,23 @@ mod tests {
         ("Déplacer vers l’autre volet", Action::MoveToOther),
         ("Nouveau dossier", Action::NewFolder),
         ("Supprimer (corbeille)", Action::Delete),
+        ("Nouveau fichier texte", Action::NewFile),
+        ("Dupliquer sur place", Action::Duplicate),
+        ("Renommer sur place", Action::RenameInPlace),
+        ("Supprimer définitivement", Action::DeletePermanent),
+        ("Copier dans le presse-papiers", Action::ClipCopy),
+        ("Couper", Action::ClipCut),
+        ("Coller", Action::ClipPaste),
+        ("Copier le chemin complet", Action::CopyPath),
+        ("Copier les noms seuls", Action::CopyNames),
+        ("Propriétés", Action::Properties),
+        ("Menu contextuel", Action::ContextMenu),
+        ("Annuler", Action::Undo),
+        ("Rétablir", Action::Redo),
+        ("Mettre en file d’attente (fenêtre de copie)", Action::Queue),
+        ("Afficher la file d’attente", Action::ShowQueue),
+        ("Mettre en pause ou reprendre", Action::PauseAll),
+        ("Annuler la copie en cours", Action::CancelCurrent),
         ("Insérer le nom sous le curseur", Action::InsertName),
         ("Insérer le chemin complet", Action::InsertPath),
         ("Insérer le chemin du volet", Action::InsertPanePath),
@@ -750,6 +837,7 @@ mod tests {
                         "Num-" => "NumpadSubtract",
                         "Num*" => "NumpadMultiply",
                         "Num/" => "NumpadDivide",
+                        "Menu" => "ContextMenu",
                         k => k,
                     }
                     .to_string()
@@ -778,6 +866,75 @@ mod tests {
             lines.insert(cells[1].to_string(), keys);
         }
         lines
+    }
+
+    #[test]
+    fn shortcuts_md_counts_its_actions() {
+        let text = include_str!("../../../docs/shortcuts.md");
+        assert!(text.contains("112 actions au total."));
+        assert_eq!(shortcuts_md().len(), 112, "one line per action");
+        for label in ["Annuler", "Rétablir", "Menu contextuel"] {
+            assert!(shortcuts_md().contains_key(label), "{label}");
+        }
+        let keys = |a: Action| -> Vec<String> {
+            default_keymap()
+                .into_iter()
+                .filter(|b| b.action == a)
+                .map(|b| b.keys)
+                .collect()
+        };
+        assert_eq!(keys(Action::Undo), ["Ctrl+Z"]);
+        assert_eq!(keys(Action::Redo), ["Ctrl+Y"]);
+        assert_eq!(keys(Action::ContextMenu), ["Shift+F10", "ContextMenu"]);
+        assert_eq!(shown("ContextMenu"), "Menu");
+        assert_eq!(parse_keys("contextmenu").as_deref(), Some("ContextMenu"));
+        assert!(keys(Action::CancelCurrent).is_empty());
+    }
+
+    #[test]
+    fn queue_s_f2_works_in_the_copy_window_only() {
+        let table = default_keymap();
+        let f2: Vec<(Action, KeyContext)> = table
+            .iter()
+            .filter(|b| b.keys == "F2")
+            .map(|b| (b.action, b.context))
+            .collect();
+        assert_eq!(
+            f2,
+            [
+                (Action::Refresh, KeyContext::List),
+                (Action::Queue, KeyContext::CopyDialog)
+            ]
+        );
+        let press = KeyPress {
+            key: "F2".into(),
+            code: "F2".into(),
+            ..KeyPress::default()
+        };
+        assert_eq!(match_key(&table, &press), Some(Action::Refresh));
+        assert_eq!(
+            match_key_in(&table, &press, KeyContext::CopyDialog),
+            Some(Action::Queue)
+        );
+        assert!(!KeyContext::Both.overlaps(KeyContext::CopyDialog));
+        assert_eq!(
+            serde_json::to_value(KeyContext::CopyDialog).unwrap(),
+            serde_json::json!("copyDialog")
+        );
+        // Ctrl Alt C and P are lot 3's, not the quick jump's
+        let ctrl_alt = |key: &str| KeyPress {
+            key: key.into(),
+            code: format!("Key{}", key.to_uppercase()),
+            ctrl: true,
+            alt: true,
+            ..KeyPress::default()
+        };
+        assert_eq!(match_key(&table, &ctrl_alt("c")), Some(Action::CopyNames));
+        assert_eq!(match_key(&table, &ctrl_alt("p")), Some(Action::PauseAll));
+        assert_eq!(
+            match_key(&table, &ctrl_alt("d")),
+            Some(Action::QuickJump('D'))
+        );
     }
 
     #[test]
@@ -824,9 +981,10 @@ mod tests {
                 }
                 (Action::QuickJump(_), _) => {
                     assert_eq!(md_keys, &["Ctrl Alt lettre"]);
+                    let letters = || ('A'..='Z').filter(|c| !TAKEN_FROM_QUICK_JUMP.contains(c));
                     (
-                        ('A'..='Z').map(Action::QuickJump).collect(),
-                        ('A'..='Z')
+                        letters().map(Action::QuickJump).collect(),
+                        letters()
                             .map(|c| BTreeSet::from([format!("Ctrl+Alt+{c}")]))
                             .collect(),
                     )
@@ -1016,7 +1174,12 @@ mod tests {
             press("w", "KeyZ", true, false, false, false),
             Some(Action::TabClose)
         );
-        assert_eq!(press("z", "KeyW", true, false, false, false), None);
+        // the Z of the layout is Ctrl Z, undo, wherever it is
+        assert_eq!(
+            press("z", "KeyW", true, false, false, false),
+            Some(Action::Undo)
+        );
+        assert_eq!(press("q", "KeyA", true, false, false, false), None);
         assert_eq!(
             press("W", "KeyZ", true, false, true, false),
             Some(Action::TabCloseOthers)

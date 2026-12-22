@@ -7,7 +7,7 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
-import type { Action, JumpFrom, Refusal, RowsPage, Snapshot, SortKey, TabId } from "./snapshot";
+import type { Action, JumpFrom, MenuAt, OnConflict, OpsWindow, Refusal, RowsPage, Snapshot, SortKey, TabId } from "./snapshot";
 import { isRowsPage } from "./snapshotGuards";
 
 const REFUSALS: readonly unknown[] = ["stale", "unknownTab"] satisfies Refusal[];
@@ -84,3 +84,111 @@ export const intents = {
   /** Looks for an update now (« Rechercher », for a page Hold does not have yet); the snapshot shows what it finds. */
   checkForUpdate: () => invoke<void>("check_for_update"),
 };
+
+// ---- Lot 3, task 7: the operations' intents the views send ----
+// Named after the Rust `Core` methods (crates/hold-core/src/state/ops.rs), each invoking the
+// command of the same name in snake_case; the commands themselves come with task 6.
+
+/** A button of the conflict window (`ConflictChoice` in Rust): « Renommer… » carries the name typed. */
+export type ConflictChoice = "replace" | "skip" | "keepBoth" | "cancel" | { rename: string };
+
+/** A button of « Pas assez de place » (`RoomChoice` in Rust); `null` is « Annuler la copie ». */
+export type RoomChoice = "anyway" | "retry";
+
+/**
+ * The operation window's main button (Entrée), or « File d'attente » (F2).
+ * @param text - Its field, `""` without one.
+ * @param onConflict - « Si un fichier existe » (the Copy and Move windows; `ask` otherwise).
+ * @param queued - « File d'attente »: behind every operation of the queue.
+ * @param shown - The window's `shown` as drawn: a window that says something else since stays open.
+ * @returns The command's pending result.
+ */
+export const dialogSubmit = (text: string, onConflict: OnConflict, queued: boolean, shown: number) =>
+  invoke<void>("dialog_submit", { text, onConflict, queued, shown });
+
+/**
+ * Échap, « Annuler », « Continuer les copies »: the operation window closes.
+ * @returns The command's pending result.
+ */
+export const dialogCancel = () => invoke<void>("dialog_cancel");
+
+/**
+ * Entrée (`next` false) or Tab (`next` true, the next row is renamed then) in the rename field.
+ * @param tab - The tab whose row is renamed.
+ * @param text - The name typed.
+ * @param next - Tab.
+ * @returns The command's pending result.
+ */
+export const renameCommit = (tab: TabId, text: string, next: boolean) => invoke<void>("rename_commit", { tab, text, next });
+
+/**
+ * Échap or a click elsewhere: the rename field closes.
+ * @param tab - Its tab.
+ * @returns The command's pending result.
+ */
+export const renameCancel = (tab: TabId) => invoke<void>("rename_cancel", { tab });
+
+/**
+ * A button of « Ce nom existe déjà ».
+ * @param op - The operation asking.
+ * @param choice - The button.
+ * @param all - « Faire de même pour les … autres conflits ».
+ * @returns The command's pending result.
+ */
+export const answerConflict = (op: number, choice: ConflictChoice, all: boolean) => invoke<void>("answer_conflict", { op, choice, all });
+
+/**
+ * A button of « Pas assez de place ».
+ * @param op - The operation asking.
+ * @param choice - « Copier quand même », « Réessayer », or `null` for « Annuler la copie ».
+ * @returns The command's pending result.
+ */
+export const answerRoom = (op: number, choice: RoomChoice | null) => invoke<void>("answer_room", { op, choice });
+
+/**
+ * « Pause » on a card.
+ * @param id - The operation.
+ * @returns The command's pending result.
+ */
+export const opPause = (id: number) => invoke<void>("op_pause", { id });
+
+/**
+ * « Reprendre » on a card.
+ * @param id - The operation.
+ * @returns The command's pending result.
+ */
+export const opResume = (id: number) => invoke<void>("op_resume", { id });
+
+/**
+ * « Annuler » on a card, running or waiting.
+ * @param id - The operation.
+ * @returns The command's pending result.
+ */
+export const opCancel = (id: number) => invoke<void>("op_cancel", { id });
+
+/**
+ * « Fermer » on a card in error.
+ * @param id - The operation.
+ * @returns The command's pending result.
+ */
+export const opDismiss = (id: number) => invoke<void>("op_dismiss", { id });
+
+/**
+ * « Réduire dans la barre de titre » (`minimized`), a click on the indicator (`open`).
+ * @param window - Where the copies window goes.
+ * @returns The command's pending result.
+ */
+export const opsWindow = (window: OpsWindow) => invoke<void>("ops_window", { window });
+
+/**
+ * A right-click on tab `tab`'s list drawn at `generation`, or Maj F10 and the menu key
+ * (`selection`): Windows' menu opens at `x`, `y`, in the page's pixels.
+ * @param tab - The tab.
+ * @param generation - The generation the list was drawn at.
+ * @param at - A row, under the rows, or the selection.
+ * @param x - Where, from the page's left.
+ * @param y - Where, from the page's top.
+ * @returns The command's pending result.
+ */
+export const contextMenu = (tab: TabId, generation: number, at: MenuAt, x: number, y: number) =>
+  invoke<void>("context_menu", { tab, generation, at, x, y });

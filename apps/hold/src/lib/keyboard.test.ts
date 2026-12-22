@@ -45,7 +45,9 @@ test("AltGr ← is not Alt ←: a key that types nothing keeps every modifier", 
 
 test("letters follow the layout and named keys their name", () => {
   expect(matchKey(keymap, press("w", "KeyZ", { ctrl: true }))).toBe("tabClose");
-  expect(matchKey(keymap, press("z", "KeyW", { ctrl: true }))).toBeNull();
+  // the Z of the layout is Ctrl Z, undo (lot 3), wherever it is
+  expect(matchKey(keymap, press("z", "KeyW", { ctrl: true }))).toBe("undo");
+  expect(matchKey(keymap, press("q", "KeyA", { ctrl: true }))).toBeNull();
   expect(matchKey(keymap, press("W", "KeyZ", { ctrl: true, shift: true }))).toBe("tabCloseOthers");
   expect(matchKey(keymap, press("F3", "F3", { ctrl: true, shift: true }))).toBe("sortReverse");
   expect(matchKey(keymap, press("ArrowLeft", "ArrowLeft", { alt: true }))).toBe("back");
@@ -78,11 +80,10 @@ test("AZERTY: Alt & is Alt 1, AltGr 8 and € no action", () => {
 });
 
 test("the WebView's own keys are swallowed and do nothing", () => {
-  // (F5 and Ctrl P are Hold's now: Copier and the pane's path in the command line)
+  // (F5, Ctrl P and Ctrl J are Hold's now: Copier, the pane's path in the command line, the copies window)
   for (const init of [
     { key: "F9", code: "F9" },
     { key: "f", code: "KeyF", ctrlKey: true },
-    { key: "j", code: "KeyJ", ctrlKey: true },
     { key: "+", code: "Equal", ctrlKey: true, shiftKey: true },
     { key: "-", code: "Minus", ctrlKey: true },
     { key: "F12", code: "F12" },
@@ -422,7 +423,8 @@ test("in the line, its own keys stay there", () => {
   expect(enter.ran).toEqual([]);
   expect(enter.event.defaultPrevented).toBe(true);
   expect(line.submit).toHaveBeenCalledTimes(1);
-  // editing keys are the field's
+  // editing keys are the field's (the line holds text: Ctrl V pastes in it)
+  line.field.value = "dir";
   for (const init of [
     { key: "a", code: "KeyA" },
     { key: " ", code: "Space" },
@@ -448,4 +450,41 @@ test("from the list, Ctrl Entrée inserts the name and Tab still changes pane", 
   expect(keydownWith(line, { key: "Escape", code: "Escape" }).ran).toEqual([]);
   expect(matchKey(keymap, press("Tab", "Tab"), "line")).toBe("complete");
   expect(matchKey(keymap, press("Tab", "Tab"))).toBe("otherPane");
+});
+
+test("Ctrl C, X, V, Z and Y act on the line's text when it has some, and go to the list when it is empty", () => {
+  const keys = [
+    ["c", "clipCopy"],
+    ["x", "clipCut"],
+    ["v", "clipPaste"],
+    ["z", "undo"],
+    ["y", "redo"],
+  ] as const;
+  for (const [key, action] of keys) {
+    const typed = lineKeys();
+    typed.field.value = "notepad";
+    const kept = keydownWith(typed, { key, code: `Key${key.toUpperCase()}`, ctrlKey: true }, typed.field);
+    expect(kept.ran, key).toEqual([]);
+    expect(kept.event.defaultPrevented, key).toBe(false);
+    expect(typed.leave, key).not.toHaveBeenCalled();
+    const empty = lineKeys();
+    const left = keydownWith(empty, { key, code: `Key${key.toUpperCase()}`, ctrlKey: true }, empty.field);
+    expect(left.ran, key).toEqual([action]);
+    expect(left.event.defaultPrevented, key).toBe(true);
+    expect(empty.leave, key).toHaveBeenCalledTimes(1);
+  }
+  // Ctrl A still selects the line's text, empty or not
+  const empty = lineKeys();
+  expect(keydownWith(empty, { key: "a", code: "KeyA", ctrlKey: true }, empty.field).ran).toEqual([]);
+  // from the list, they act there
+  expect(keydownWith(lineKeys(), { key: "c", code: "KeyC", ctrlKey: true }).ran).toEqual(["clipCopy"]);
+  expect(keydownWith(lineKeys(), { key: "z", code: "KeyZ", ctrlKey: true }).ran).toEqual(["undo"]);
+});
+
+test("Shift F10 and the Menu key open the context menu; F2 is « File d'attente » in the Copy window only", () => {
+  expect(keydown({ key: "F10", code: "F10", shiftKey: true }).ran).toEqual(["contextMenu"]);
+  expect(keydown({ key: "ContextMenu", code: "ContextMenu" }).ran).toEqual(["contextMenu"]);
+  expect(matchKey(keymap, press("F2", "F2"))).toBe("refresh");
+  expect(matchKey(keymap, press("F2", "F2"), "copyDialog")).toBe("queue");
+  expect(matchKey(keymap, press("F5", "F5"), "copyDialog")).toBeNull();
 });

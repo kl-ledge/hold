@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-op-resume"
+description = "Enables the op_resume command without any pre-configured scope."
+commands.allow = ["op_resume"]
+
+[[permission]]
+identifier = "deny-op-resume"
+description = "Denies the op_resume command without any pre-configured scope."
+commands.deny = ["op_resume"]

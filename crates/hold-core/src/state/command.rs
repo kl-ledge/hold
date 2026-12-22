@@ -39,6 +39,7 @@ impl Core {
         };
         match command::parse(line) {
             Command::Empty | Command::Stay => {}
+            Command::MakeDir(name) => self.make_dir(&name, &mut fx),
             Command::Drive(letter) => fx.merge(self.navigate(tab, &format!("{letter}:"))),
             Command::Cd(typed) => match command::resolve(&cwd, &vars.expand(&typed)) {
                 Some(dir) if path::same(&dir, &cwd) => {}

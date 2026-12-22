@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-rename-cancel"
+description = "Enables the rename_cancel command without any pre-configured scope."
+commands.allow = ["rename_cancel"]
+
+[[permission]]
+identifier = "deny-rename-cancel"
+description = "Denies the rename_cancel command without any pre-configured scope."
+commands.deny = ["rename_cancel"]

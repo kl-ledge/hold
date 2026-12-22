@@ -454,3 +454,26 @@ test("Alt ↓ opens « HISTORIQUE » under the path line of the active pane; a f
     answers.get_snapshot = fixture;
   }
 });
+
+test("Maj F10 opens Windows' menu for the selection, under the cursor's row; Alt Entrée goes to Rust", async () => {
+  const { getByRole } = render(<App />);
+  await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+  invoke.mockClear();
+  act(() => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "F10", code: "F10", shiftKey: true, cancelable: true }));
+  });
+  const tab = fixture.panes[0]!.tab;
+  expect(invoke).toHaveBeenCalledWith("context_menu", {
+    tab: tab.id,
+    generation: tab.generation,
+    at: "selection",
+    x: expect.any(Number),
+    y: expect.any(Number),
+  });
+  expect(invoke).not.toHaveBeenCalledWith("act", expect.anything());
+  invoke.mockClear();
+  act(() => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", altKey: true, cancelable: true }));
+  });
+  expect(invoke).toHaveBeenCalledWith("act", { action: "properties", pageRows: expect.any(Number), columns: 1 });
+});

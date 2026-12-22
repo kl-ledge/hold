@@ -5,6 +5,7 @@ const invoke = vi.fn();
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
 
+import * as ipc from "./ipc";
 import { intents } from "./ipc";
 
 beforeEach(() => {
@@ -61,4 +62,27 @@ test("rows rejects a page of the wrong shape and other errors", async () => {
   await expect(intents.rows(2, 1, 0, 10)).rejects.toThrow("invalid rows page");
   invoke.mockRejectedValueOnce("broken pipe");
   await expect(intents.rows(2, 1, 0, 10)).rejects.toBe("broken pipe");
+});
+
+test("the operations' intents (lot 3) name the Core method in snake_case, with its arguments", async () => {
+  const calls: [() => Promise<unknown>, string, Record<string, unknown> | undefined][] = [
+    [() => ipc.dialogSubmit("E:\\", "keepBoth", true, 3), "dialog_submit", { text: "E:\\", onConflict: "keepBoth", queued: true, shown: 3 }],
+    [() => ipc.dialogCancel(), "dialog_cancel", undefined],
+    [() => ipc.renameCommit(3, "a.txt", true), "rename_commit", { tab: 3, text: "a.txt", next: true }],
+    [() => ipc.renameCancel(3), "rename_cancel", { tab: 3 }],
+    [() => ipc.answerConflict(7, { rename: "b.txt" }, false), "answer_conflict", { op: 7, choice: { rename: "b.txt" }, all: false }],
+    [() => ipc.answerRoom(7, null), "answer_room", { op: 7, choice: null }],
+    [() => ipc.opPause(7), "op_pause", { id: 7 }],
+    [() => ipc.opResume(7), "op_resume", { id: 7 }],
+    [() => ipc.opCancel(7), "op_cancel", { id: 7 }],
+    [() => ipc.opDismiss(7), "op_dismiss", { id: 7 }],
+    [() => ipc.opsWindow("minimized"), "ops_window", { window: "minimized" }],
+    [() => ipc.contextMenu(3, 12, { row: 4 }, 10, 20), "context_menu", { tab: 3, generation: 12, at: { row: 4 }, x: 10, y: 20 }],
+    [() => ipc.contextMenu(3, 12, "background", 1, 2), "context_menu", { tab: 3, generation: 12, at: "background", x: 1, y: 2 }],
+  ];
+  for (const [call, command, args] of calls) {
+    invoke.mockClear();
+    await call();
+    expect(invoke).toHaveBeenCalledWith(...(args === undefined ? [command] : [command, args]));
+  }
 });

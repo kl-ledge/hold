@@ -14,6 +14,8 @@ use crate::history;
 use crate::keymap::{self, Action, KeyBinding};
 use crate::listing::TabId;
 use crate::messages::{self, Alert};
+use crate::ops::names;
+use crate::ops::view::{DialogView, OpsView, RenameView};
 use crate::path;
 use crate::settings::Letters;
 use crate::sort::SortSpec;
@@ -49,6 +51,11 @@ pub struct Snapshot {
     pub function_keys: Vec<FunctionKey>,
     /// The favourites menu (Ctrl D, the star), first level first.
     pub favorites: Vec<FavoriteView>,
+    /// The operations: the copies window, its indicator, the question asked, undo and redo
+    /// (lot 3).
+    pub ops: OpsView,
+    /// The operation window open (Copier, Supprimer, Nouveau dossier…), if one is.
+    pub dialog: Option<DialogView>,
 }
 
 /// A row of the favourites menu: a favourite, a group, or both.
@@ -93,7 +100,7 @@ pub struct FunctionKey {
     /// Its key in the table in use, as a person reads it (`F3`, `Alt F4`); `None` when the
     /// action has none: the label shows alone.
     pub key: Option<String>,
-    /// It works: Quitter; F3 to F8 are greyed until their lot.
+    /// It works: F5 to F8 and Quitter; F3 and F4 are greyed until lot 4.
     pub enabled: bool,
 }
 
@@ -205,6 +212,8 @@ pub struct TabView {
     /// The history popup (Alt ↓): the tab's last 20 distinct folders, the most recent at
     /// the top, the open one at step 0.
     pub history: Vec<HistoryPlace>,
+    /// The entry being renamed in the list (Shift F6).
+    pub rename: Option<RenameView>,
 }
 
 /// A folder of the history popup.
@@ -306,10 +315,12 @@ impl Core {
                         .iter()
                         .find(|b| b.action == action)
                         .map(|b| keymap::shown(&b.keys)),
-                    enabled: action == Action::Quit,
+                    enabled: !matches!(action, Action::View | Action::Edit),
                 })
                 .collect(),
             favorites: self.favorite_views(&tree, &favorites::RESERVED),
+            ops: self.ops_view(),
+            dialog: self.dialog_view(),
         }
     }
 
@@ -439,6 +450,20 @@ impl Core {
                     step: h.step,
                 })
                 .collect(),
+            rename: tab.rename.as_ref().and_then(|r| {
+                let at = list.order.iter().position(|&i| {
+                    list.entries
+                        .get(i as usize)
+                        .is_some_and(|e| e.name == r.name)
+                })?;
+                let (a, b) = names::selection(&r.name, r.is_dir);
+                Some(RenameView {
+                    row: at as u32 + u32::from(up),
+                    value: r.name.to_string(),
+                    select: [a, b],
+                    refusal: r.refusal.clone(),
+                })
+            }),
         }
     }
 }

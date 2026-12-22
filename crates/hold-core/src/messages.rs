@@ -111,6 +111,44 @@ pub fn launch_failed(program: &str, message: &str) -> Alert {
     )
 }
 
+/// The alert for a rename Windows refused: `Impossible de renommer « a.txt » : ` and
+/// Windows' message.
+pub fn rename_failed(name: &str, message: &str) -> Alert {
+    Alert::new(
+        "Impossible de renommer « ",
+        name,
+        &format!(" » : {message}"),
+    )
+}
+
+/// The alert for a folder or file not made (`md` refused, Windows' failure):
+/// `Impossible de créer « … » : ` and the reason.
+pub fn create_failed(name: &str, reason: &str) -> Alert {
+    Alert::new("Impossible de créer « ", name, &format!(" » : {reason}"))
+}
+
+/// The alert for a paste of a folder into itself or one of its subfolders (Ctrl V):
+/// `Impossible de copier « docs » dans lui-même.`, `déplacer` after a cut.
+pub fn paste_into_itself(name: &str, cut: bool) -> Alert {
+    let verb = if cut { "déplacer" } else { "copier" };
+    Alert::new(
+        &format!("Impossible de {verb} « "),
+        name,
+        " » dans lui-même.",
+    )
+}
+
+/// The alert for an undo that skipped items changed since: `Annulation incomplète : 2
+/// éléments ont changé depuis.`
+pub fn undo_incomplete(n: u32) -> Alert {
+    let what = if n <= 1 {
+        format!("{n} élément a changé depuis.")
+    } else {
+        format!("{} éléments ont changé depuis.", count_fr(u64::from(n)))
+    };
+    Alert::new("Annulation incomplète : ", "", &what)
+}
+
 /// A group's tip in the favourites menu: `Projets : 3 favoris` (`1 favori`).
 pub fn favorites_tip(group: &str, count: usize) -> String {
     let word = if count == 1 { "favori" } else { "favoris" };

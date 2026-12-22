@@ -37,6 +37,18 @@
     "allow-quick-jump",
     "allow-quick-filter",
     "allow-check-for-update",
-    "allow-install-update"
+    "allow-install-update",
+    "allow-dialog-submit",
+    "allow-dialog-cancel",
+    "allow-rename-commit",
+    "allow-rename-cancel",
+    "allow-op-pause",
+    "allow-op-resume",
+    "allow-op-cancel",
+    "allow-op-dismiss",
+    "allow-ops-window",
+    "allow-answer-conflict",
+    "allow-answer-room",
+    "allow-context-menu"
   ]
 }

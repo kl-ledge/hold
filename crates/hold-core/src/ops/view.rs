@@ -1,0 +1,216 @@
+//! What the snapshot carries of the operations (the JSON contract with
+//! `apps/hold/src/lib/snapshot.ts`): the copies window and its cards, the title bar's
+//! indicator, the question asked (a conflict, the room), the operation window open (Copier,
+//! Supprimer…), and the rename in the list.
+
+use serde::{Deserialize, Serialize};
+
+use super::request::{Failure, OnConflict, OpId};
+
+/// The copies window.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum OpsWindow {
+    /// Not shown: nothing in it.
+    #[default]
+    Closed,
+    /// The floating card, bottom right.
+    Open,
+    /// Tucked into the title bar: the indicator shows.
+    Minimized,
+}
+
+/// Where a card's operation stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CardState {
+    /// Under way.
+    Running,
+    /// Paused: « Reprendre » instead of « Pause ».
+    Paused,
+    /// In the queue.
+    Waiting,
+    /// Stopped on a question.
+    Asking,
+    /// Done: « fini ».
+    Done,
+    /// Cancelled.
+    Cancelled,
+    /// Ended with items not done, or nothing done: « erreurs », in coral.
+    Errors,
+}
+
+/// A card of the copies window.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpCard {
+    /// The operation, for its buttons.
+    pub id: OpId,
+    /// One line, cut by the view: `rapport.pdf → E:\Sauvegarde`.
+    pub title: String,
+    /// Where it stands.
+    pub state: CardState,
+    /// 0 to 100, for the bar.
+    pub percent: u8,
+    /// The words at the right of the title: `62 %`, `en attente`, `fini`, `erreurs`.
+    pub status: String,
+    /// The line under the bar, in Geist Mono: `184 Mo/s · encore 0:41`, the wait reason, the
+    /// result.
+    pub detail: String,
+    /// The items not done, for « Détails »: name, then Windows' message.
+    pub errors: Vec<Failure>,
+}
+
+/// The title bar's indicator, while the copies window is tucked away.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Indicator {
+    /// Of every operation under way together, 0 to 100.
+    pub percent: u8,
+    /// `62 %`.
+    pub percent_text: String,
+    /// The time left of them together (`0:41`), `en pause` when all are paused, `None` when
+    /// it is not known.
+    pub time: Option<String>,
+    /// `+2` when operations wait.
+    pub more: Option<String>,
+    /// Its `aria-label` and tip: `Copies en cours : 62 %, 2 en attente`.
+    pub label: String,
+}
+
+/// The question an operation waits on, one at a time, in the order they were asked.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum QuestionView {
+    /// « Ce nom existe déjà ».
+    #[serde(rename_all = "camelCase")]
+    Conflict {
+        /// The operation.
+        op: OpId,
+        /// `« rapport.pdf » existe déjà dans E:\Sauvegarde.`
+        text: String,
+        /// `Nouveau : 1,2 Mo · 20/12/2026 15:33`.
+        new_line: String,
+        /// `Existant : 1,1 Mo · 18/12/2026 09:41 · plus récent`.
+        existing_line: String,
+        /// « Remplacer » works: not between a file and a folder.
+        can_replace: bool,
+        /// The tip of « Remplacer » greyed.
+        replace_tip: Option<String>,
+        /// The name « Garder les deux » gives, and « Renommer… »'s field.
+        free_name: String,
+        /// `Faire de même pour les 11 autres conflits`; `None` for the last one.
+        for_rest: Option<String>,
+        /// A name typed in « Renommer… » refused, under the field.
+        refusal: Option<String>,
+    },
+    /// « Pas assez de place ».
+    #[serde(rename_all = "camelCase")]
+    Room {
+        /// The operation.
+        op: OpId,
+        /// `Il faut 12,4 Go sur E: ; 3,1 Go sont libres.`
+        text: String,
+    },
+}
+
+/// What the copies window, its indicator and Ctrl Z show.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpsView {
+    /// Open, tucked away or closed.
+    pub window: OpsWindow,
+    /// `Copies · 1 sur 3`.
+    pub header: String,
+    /// The cards: under way, asking, ended (4 s, or until « Fermer » for errors).
+    pub cards: Vec<OpCard>,
+    /// The waiting operations, under « File d'attente (2) ».
+    pub waiting: Vec<OpCard>,
+    /// `File d'attente (2)`; `None` when nothing waits.
+    pub waiting_button: Option<String>,
+    /// The title bar's indicator: only while the window is tucked away.
+    pub indicator: Option<Indicator>,
+    /// The question asked.
+    pub question: Option<QuestionView>,
+    /// Ctrl Z does something.
+    pub can_undo: bool,
+    /// Ctrl Y does something.
+    pub can_redo: bool,
+}
+
+/// Which operation window is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DialogKind {
+    /// F5.
+    Copy,
+    /// F6.
+    Move,
+    /// Shift F5 on one entry.
+    Duplicate,
+    /// F7.
+    NewFolder,
+    /// Shift F4.
+    NewFile,
+    /// F8, Delete: to the recycle bin.
+    Recycle,
+    /// Shift Delete, or what the bin does not take.
+    Delete,
+    /// « Des copies sont en cours », quitting.
+    Quit,
+}
+
+/// A text field of an operation window.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FieldView {
+    /// What it holds when it opens.
+    pub value: String,
+    /// What is selected, in UTF-16 units: `[start, end]`.
+    pub select: [u32; 2],
+}
+
+/// The operation window open: the prototype's 460 px window, its texts given here.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DialogView {
+    /// Which one.
+    pub kind: DialogKind,
+    /// `Copier`, `Supprimer définitivement`.
+    pub title: String,
+    /// `Copier « rapport.pdf » vers :`.
+    pub text: String,
+    /// The field, for Copy, Move, Duplicate and the new items.
+    pub field: Option<FieldView>,
+    /// « Si un fichier existe », for Copy and Move: `ask` when it opens.
+    pub on_conflict: Option<OnConflict>,
+    /// Why the last « Copier » was refused, under the field in coral.
+    pub refusal: Option<String>,
+    /// The main button: `Copier`, `Corbeille`, `Supprimer`, `Quitter quand même`.
+    pub button: String,
+    /// The other button, at its left: `Annuler`, or `Continuer les copies`.
+    pub cancel: String,
+    /// The main button is the red « Supprimer ».
+    pub danger: bool,
+    /// A note under the text: what the recycle bin does not take.
+    pub note: Option<String>,
+    /// The names the note is about.
+    pub names: Vec<String>,
+    /// What the window says, as a number: sent back with its main button, which counts only
+    /// for the window the view showed.
+    pub shown: u64,
+}
+
+/// The entry being renamed in the list (Shift F6): its Name cell is a field.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenameView {
+    /// Its row.
+    pub row: u32,
+    /// Its whole name.
+    pub value: String,
+    /// The stem selected (the whole name of a folder), in UTF-16 units.
+    pub select: [u32; 2],
+    /// The bubble under the field: why the name typed is refused.
+    pub refusal: Option<String>,
+}
