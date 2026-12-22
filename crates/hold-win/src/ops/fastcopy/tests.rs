@@ -1034,10 +1034,11 @@ fn a_shell_merge_records_only_what_it_made() {
     eprintln!("shell merge results: {results:#?} ({ok:?})");
     assert!(ok.is_ok_and(|ok| ok));
     assert_eq!(std::fs::read(dst.join("source/neuf.txt")).unwrap(), b"neuf");
+    // (by file number: the temp folder may be named by its short name, as on CI)
     let there_before = [dst.join("source"), dst.join("source").join("sous")];
     for (_, to) in &results {
         assert!(
-            !there_before.iter().any(|p| key(p) == key(to)),
+            !there_before.iter().any(|p| same_file(p, to)),
             "{} was there before the copy: {results:?}",
             to.display()
         );
@@ -1045,7 +1046,7 @@ fn a_shell_merge_records_only_what_it_made() {
     assert!(
         results
             .iter()
-            .any(|(_, to)| key(to) == key(&dst.join("source").join("neuf.txt"))),
+            .any(|(_, to)| same_file(to, &dst.join("source").join("neuf.txt"))),
         "what the copy made is recorded: {results:?}"
     );
 }
