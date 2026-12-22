@@ -363,7 +363,7 @@ impl OpCtl {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 impl OpCtl {
     /// A handle for a test of a source alone: its conflicts answered by `answer`, the room
     /// question by « Copier quand même ».
