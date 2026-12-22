@@ -51,51 +51,68 @@ impl WinPreview {
     /// Windows' message, when it did not read it.
     fn read(&self, job: &PreviewJob, cancelled: &dyn Fn() -> bool) -> Result<Loaded, String> {
         // (before anything opens the file: that alone may download it)
-        if is_online_only(job.entry.attrs) {
-            return Ok(online_only(job.entry.is_dir()));
-        }
-        let entry = present(&job.path, &job.entry)?;
-        if is_online_only(entry.attrs) {
-            return Ok(online_only(entry.is_dir()));
-        }
+        let entry = match present(&job.path, &job.entry) {
+            Present::Here(entry) if is_online_only(entry.attrs) => {
+                return Ok(online_only(entry.is_dir()));
+            }
+            Present::Here(entry) => entry,
+            Present::Gone => return Err(open::system_message(2)),
+            // (what it is now cannot be told: it is not read, and the list says why if it can)
+            Present::Unknown(_) if is_online_only(job.entry.attrs) => {
+                return Ok(online_only(job.entry.is_dir()));
+            }
+            Present::Unknown(why) => return Err(why),
+        };
         if entry.is_dir() {
             return count(&job.path, cancelled);
         }
         let read = |max| read_head(&job.path, max, cancelled).map_err(io_message);
         let mut head = read(HEAD)?;
-        let mut kind = kind_of(&entry.name, entry.size, &head);
-        if kind == Kind::Image("image/jpeg") && image_size(&head).is_none() && entry.size > HEAD {
+        let mut kind = kind_of(&entry.name, head.size, &head.bytes);
+        if kind == Kind::Image("image/jpeg") && image_size(&head.bytes).is_none() && head.is_cut() {
             head = read(JPEG_HEAD)?;
-            kind = kind_of(&entry.name, entry.size, &head);
+            kind = kind_of(&entry.name, head.size, &head.bytes);
         }
-        let size = image_size(&head);
+        if let Kind::Image(_) = kind
+            && head.is_cut()
+        {
+            head = read(IMAGE_MAX_BYTES)?;
+            // (a JPEG may tell its size this far only, and the file may have grown)
+            kind = kind_of(&entry.name, head.size, &head.bytes);
+        }
+        if cancelled() {
+            return Ok(Loaded::info(None));
+        }
+        let size = image_size(&head.bytes);
         let mut loaded = match kind {
-            _ if cancelled() => return Ok(Loaded::info(None)),
             Kind::Text => {
-                let bytes = if entry.size > HEAD {
-                    read(TEXT_MAX)?
-                } else {
-                    head
-                };
-                let note = truncated_line(bytes.len() as u64, entry.size);
+                if head.is_cut() {
+                    head = read(TEXT_MAX)?;
+                }
                 Loaded {
-                    text: Some(decode(&bytes).text),
-                    ..Loaded::new(Content::Text { note })
+                    text: Some(decode(&head.bytes).text),
+                    ..Loaded::new(Content::Text {
+                        note: truncated_line(head.bytes.len() as u64, head.size),
+                    })
                 }
             }
-            Kind::Image(mime) => {
-                let bytes = if entry.size > head.len() as u64 {
-                    read(IMAGE_MAX_BYTES)?
-                } else {
-                    head
-                };
-                image(mime, bytes, size)
+            Kind::Image(mime) => image(mime, head.bytes, size),
+            Kind::ShellImage => {
+                // (as much as 64 MB, of no use to the shell)
+                drop(head);
+                match thumbnail(&job.path) {
+                    Some(png) => image("image/png", png, size),
+                    None => Loaded::info(None),
+                }
             }
-            Kind::ShellImage => match thumbnail(&job.path) {
-                Some(png) => image("image/png", png, size),
-                None => Loaded::info(None),
-            },
-            Kind::Pdf => return self.pdf(&job.path, &entry, cancelled),
+            Kind::Pdf => {
+                let file = FileId {
+                    path: job.path.clone(),
+                    size: head.size,
+                    modified_ms: entry.modified_ms,
+                };
+                return self.pdf(file, cancelled);
+            }
             Kind::Other => Loaded::info(None),
         };
         if let Some((width, height)) = size {
@@ -104,24 +121,15 @@ impl WinPreview {
         Ok(loaded)
     }
 
-    fn pdf(
-        &self,
-        path: &Path,
-        entry: &Entry,
-        cancelled: &dyn Fn() -> bool,
-    ) -> Result<Loaded, String> {
-        let file = FileId {
-            path: path.to_path_buf(),
-            size: entry.size,
-            modified_ms: entry.modified_ms,
-        };
+    fn pdf(&self, file: FileId, cancelled: &dyn Fn() -> bool) -> Result<Loaded, String> {
+        let path = file.path.clone();
         let alive = || pdf::given_up_alive() > 0;
         let turn = match self.pdfs.enter(file, cancelled, &alive) {
             Ok(turn) => turn,
             Err(Refused::Cancelled) => return Ok(Loaded::info(None)),
             Err(Refused::Because(why)) => return Ok(Loaded::failed(why)),
         };
-        let document = match Document::open(path) {
+        let document = match Document::open(&path) {
             Ok(document) => document,
             Err(PdfError::Protected) => return Ok(Loaded::info(Some(messages::PDF_PROTECTED))),
             Err(PdfError::GivenUp(why)) => {
@@ -145,21 +153,34 @@ fn online_only(is_dir: bool) -> Loaded {
     Loaded::info((!is_dir).then_some(messages::ONLINE_ONLY))
 }
 
-/// The entry as it is now: the list's may be old. Read from its folder, which does not open
-/// the file; for a link, what it leads to is told by a handle that reads nothing.
-fn present(path: &Path, listed: &Entry) -> Result<Entry, String> {
-    let gone = || open::system_message(2);
-    let dir = path.parent().ok_or_else(gone)?;
-    let mut entry = listing::stat_entry(dir, &listed.name)
-        .map_err(list_message)?
-        .ok_or_else(gone)?;
+/// An entry now: the list's may be old.
+enum Present {
+    Here(Entry),
+    Gone,
+    /// It cannot be told, with Windows' message.
+    Unknown(String),
+}
+
+/// `listed` as it is now. Read from its folder, which does not open the file; for a link, what
+/// it leads to is told by a handle that reads nothing. The size may be behind what a program
+/// is writing: the file itself says it ([`read_head`]).
+fn present(path: &Path, listed: &Entry) -> Present {
+    use std::os::windows::fs::MetadataExt;
+    let Some(dir) = path.parent() else {
+        return Present::Gone;
+    };
+    let mut entry = match listing::stat_entry(dir, &listed.name) {
+        Ok(Some(entry)) => entry,
+        Ok(None) => return Present::Gone,
+        Err(e) => return Present::Unknown(list_message(e)),
+    };
     if entry.link {
-        use std::os::windows::fs::MetadataExt;
-        let target = std::fs::metadata(path).map_err(io_message)?;
-        entry.attrs |= target.file_attributes();
-        entry.size = target.len();
+        match std::fs::metadata(path) {
+            Ok(target) => entry.attrs |= target.file_attributes(),
+            Err(e) => return Present::Unknown(io_message(e)),
+        }
     }
-    Ok(entry)
+    Present::Here(entry)
 }
 
 /// How many folders and files the folder holds, the hidden ones too.
@@ -223,7 +244,7 @@ fn list_message(e: ListError) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hold_core::entry::{EntryKind, attrs};
+    use hold_core::entry::EntryKind;
     use hold_core::state::ViewToken;
     use std::path::PathBuf;
 
@@ -293,32 +314,93 @@ mod tests {
         b
     }
 
+    /// Sets the attribute of a file that is online only.
+    fn take_offline(path: &Path) {
+        let mut attrib = std::process::Command::new("attrib");
+        let done = attrib.arg("+O").arg(path).status().unwrap();
+        assert!(done.success());
+    }
+
     #[test]
     fn online_only_is_not_read() {
         let dir = Temp::new("online");
-        let mut asked = dir.file("a.txt", b"bonjour");
-        assert_eq!(load(&asked).content, Content::Text { note: None });
-        // the list says it
-        asked.entry.attrs = OFFLINE;
-        let got = load(&asked);
-        assert_eq!(got.content, info(Some(messages::ONLINE_ONLY)));
-        assert!(got.text.is_none());
         // the list is old, the file says it
-        asked.entry.attrs = 0;
-        let done = std::process::Command::new("attrib")
-            .arg("+O")
-            .arg(&asked.path)
-            .status()
-            .unwrap();
-        assert!(done.success());
+        let asked = dir.file("a.txt", b"bonjour");
+        take_offline(&asked.path);
         let got = load(&asked);
         assert_eq!(got.content, info(Some(messages::ONLINE_ONLY)));
         assert!(got.text.is_none());
         // a folder is not listed either
-        let mut folder = job(&dir.0, Entry::new("d", EntryKind::Dir, 0, 0, OFFLINE));
-        folder.entry.attrs |= attrs::DIRECTORY;
+        let folder = job(&dir.0, Entry::new("d", EntryKind::Dir, 0, 0, 0));
+        std::fs::create_dir(&folder.path).unwrap();
+        take_offline(&folder.path);
         let got = load(&folder);
         assert_eq!((got.content, got.facts), (info(None), vec![]));
+    }
+
+    #[test]
+    fn a_file_downloaded_since_the_list_is_read() {
+        let dir = Temp::new("downloaded");
+        let mut asked = dir.file("a.txt", b"bonjour");
+        asked.entry.attrs = OFFLINE;
+        assert_eq!(load(&asked).content, Content::Text { note: None });
+    }
+
+    #[test]
+    fn a_file_whose_attributes_cannot_be_told_is_not_read() {
+        let dir = Temp::new("doubt");
+        // (no name: Windows is not even asked)
+        let entry = |attrs| Entry::new("a?.txt", EntryKind::File, 1, 0, attrs);
+        let got = load(&job(&dir.0, entry(OFFLINE)));
+        assert_eq!(got.content, info(Some(messages::ONLINE_ONLY)));
+        let got = load(&job(&dir.0, entry(0)));
+        assert!(matches!(got.content, Content::Failed { .. }));
+    }
+
+    /// The folder does not know the size of a file while a program writes it.
+    #[test]
+    fn a_file_being_written_is_read_to_its_present_end() {
+        use std::io::Write;
+        let dir = Temp::new("written");
+        let write = |name: &str, bytes: &[u8]| {
+            let mut file = std::fs::File::create(dir.0.join(name)).unwrap();
+            file.write_all(bytes).unwrap();
+            (
+                file,
+                job(&dir.0, Entry::new(name, EntryKind::File, 0, 0, 0)),
+            )
+        };
+        let (_log, asked) = write("a.log", &[b'a'; 200_000]);
+        let got = load(&asked);
+        assert_eq!(got.content, Content::Text { note: None });
+        assert_eq!(got.text.unwrap().len(), 200_000);
+
+        let (_log, asked) = write("b.log", &vec![b'a'; 5 << 20]);
+        let got = load(&asked);
+        let note = Some(format!(
+            "Début du fichier : 2{n}Mo sur 5{n}Mo",
+            n = '\u{a0}'
+        ));
+        assert_eq!(got.content, Content::Text { note });
+        assert_eq!(got.text.unwrap().len() as u64, TEXT_MAX);
+
+        let picture = bitmap(2_000, 1_000);
+        let (_image, asked) = write("c.bmp", &picture);
+        assert!(load(&asked).bytes.unwrap().1[..] == picture[..]);
+    }
+
+    #[test]
+    fn a_file_that_shrank_has_no_note() {
+        let dir = Temp::new("shrank");
+        let asked = dir.file("a.log", &vec![b'a'; 3 << 20]);
+        let writer = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&asked.path)
+            .unwrap();
+        writer.set_len(10).unwrap();
+        let got = load(&asked);
+        assert_eq!(got.content, Content::Text { note: None });
+        assert_eq!(got.text.unwrap().len(), 10);
     }
 
     #[test]
@@ -351,23 +433,37 @@ mod tests {
         assert_eq!(got.facts, [messages::dimensions_fact(2_000, 1_000)]);
     }
 
-    #[test]
-    fn a_jpeg_whose_size_is_far_is_still_told_too_big() {
-        let dir = Temp::new("jpeg");
-        // 180 KiB of metadata, then the size
+    /// A JPEG of `segments` times 60 KiB of metadata, then its size.
+    fn jpeg(segments: usize, width: u16, height: u16) -> Vec<u8> {
         let mut bytes = b"\xff\xd8".to_vec();
-        for _ in 0..3 {
+        for _ in 0..segments {
             bytes.extend(b"\xff\xe1\xf0\x00");
             bytes.resize(bytes.len() + 0xf000 - 2, 0);
         }
-        bytes.extend(
-            b"\xff\xc0\x00\x11\x08\x1f\x40\x1f\x40\x03\x01\x11\x00\x02\x11\x00\x03\x11\x00",
-        );
-        let got = load(&dir.file("a.jpg", &bytes));
-        assert_eq!(got.facts, [messages::dimensions_fact(8_000, 8_000)]);
-        // 64 megapixels: the shell's, which has no picture of this broken one
-        assert_eq!(got.content, info(None));
-        assert!(got.bytes.is_none());
+        bytes.extend(b"\xff\xc0\x00\x11\x08");
+        bytes.extend(height.to_be_bytes());
+        bytes.extend(width.to_be_bytes());
+        bytes.extend(b"\x03\x01\x11\x00\x02\x11\x00\x03\x11\x00");
+        bytes
+    }
+
+    #[test]
+    fn a_jpeg_whose_size_is_far_is_still_told_too_big() {
+        let dir = Temp::new("jpeg");
+        for segments in [3, 20] {
+            // 64 megapixels: the shell's, which has no picture of this broken one
+            let bytes = jpeg(segments, 8_000, 8_000);
+            assert_eq!(bytes.len() as u64 > JPEG_HEAD, segments == 20);
+            let got = load(&dir.file("a.jpg", &bytes));
+            assert_eq!(got.facts, [messages::dimensions_fact(8_000, 8_000)]);
+            assert_eq!(got.content, info(None));
+            assert!(got.bytes.is_none());
+            // a smaller one is served
+            let bytes = jpeg(segments, 800, 600);
+            let got = load(&dir.file("b.jpg", &bytes));
+            assert_eq!(got.facts, [messages::dimensions_fact(800, 600)]);
+            assert!(got.bytes.unwrap().1[..] == bytes[..]);
+        }
     }
 
     #[test]

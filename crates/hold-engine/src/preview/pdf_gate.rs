@@ -74,7 +74,7 @@ impl PdfGate {
                 return Err(Refused::Because(why.clone()));
             }
             if given_up_alive() {
-                return Err(Refused::Because(messages::PDF_TOO_SLOW.into()));
+                return Err(Refused::Because(messages::PDF_BLOCKED.into()));
             }
             if !s.opening {
                 s.opening = true;

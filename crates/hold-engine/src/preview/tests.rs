@@ -23,8 +23,19 @@ impl PreviewSink for Sink {
     }
 }
 
-/// What a fake PDF is: it tells when it is freed.
-struct FakePdf(Arc<()>);
+/// An open PDF: `_alive` tells when it is freed, which waits for `closing` if there is one.
+struct FakePdf {
+    _alive: Arc<()>,
+    closing: Mutex<Option<Receiver<()>>>,
+}
+
+impl Drop for FakePdf {
+    fn drop(&mut self) {
+        if let Some(gate) = lock(&self.closing).take() {
+            let _ = gate.recv_timeout(SOON);
+        }
+    }
+}
 
 /// Reads by name: `bloqué…` waits for its gate, `parti` fails, `x.png` is an image, `x.pdf`
 /// a PDF of 100 pages, `panique` panics, anything else is a text, its own name.
@@ -35,6 +46,8 @@ struct Source {
     cancelled: Mutex<Vec<String>>,
     /// Alive as long as what was read last holds it.
     alive: Mutex<Weak<()>>,
+    /// Holds the closing of the next PDF read.
+    closing: Mutex<Option<Receiver<()>>>,
     pages: Mutex<Vec<(u32, u32)>>,
     /// Holds each page drawn: a pass to start, a pass to end.
     page_gate: Mutex<Option<Arc<Barrier>>>,
@@ -68,7 +81,10 @@ impl PreviewSource for Source {
                 *lock(&self.alive) = Arc::downgrade(&alive);
                 Loaded {
                     facts: vec![["Pages".into(), "100".into()]],
-                    pdf: Some(Box::new(FakePdf(alive))),
+                    pdf: Some(Box::new(FakePdf {
+                        _alive: alive,
+                        closing: Mutex::new(lock(&self.closing).take()),
+                    })),
                     ..Loaded::new(Content::Pdf {
                         pages: vec![[10.0, 20.0]; 100],
                     })
@@ -82,7 +98,7 @@ impl PreviewSource for Source {
     }
 
     fn page(&self, doc: &Loaded, page: u32, width: u32) -> Option<Vec<u8>> {
-        let FakePdf(_alive) = doc.pdf.as_ref()?.downcast_ref()?;
+        let FakePdf { .. } = doc.pdf.as_ref()?.downcast_ref()?;
         lock(&self.pages).push((page, width));
         let gate = lock(&self.page_gate).clone();
         if let Some(gate) = gate {
@@ -108,6 +124,7 @@ fn rig() -> Rig {
         gates: Mutex::default(),
         cancelled: Mutex::default(),
         alive: Mutex::default(),
+        closing: Mutex::default(),
         pages: Mutex::default(),
         page_gate: Mutex::default(),
         reads: AtomicUsize::new(0),
@@ -306,7 +323,9 @@ fn stuck_threads_are_capped() {
     assert_eq!(r.told(), (last, Content::Reading, vec![]));
     // one thread ends: the last request takes its place
     gates.pop();
+    let end = Instant::now() + SOON;
     while r.threads() == MAX_THREADS {
+        assert!(Instant::now() < end, "its thread ends");
         std::thread::sleep(Duration::from_millis(1));
     }
     r.after(0);
@@ -323,6 +342,7 @@ fn gone_file_replaces_the_old_content() {
     assert!(alive.upgrade().is_some());
     let message = "Impossible de lire ce fichier : introuvable.".to_string();
     assert_eq!(r.show(2, "parti"), Content::Failed { message });
+    r.after(0);
     r.idle();
     assert!(alive.upgrade().is_none(), "the old content is freed");
     assert_eq!(r.page(1, 0, 100), None);
@@ -374,6 +394,7 @@ fn stop_frees_the_content() {
         "freed by the service's thread, not by the caller's"
     );
     r.after(0);
+    r.idle();
     assert!(alive.upgrade().is_none());
     assert_eq!(r.page(1, 0, 100), None);
     // a reading under way when it stops is thrown away
@@ -387,6 +408,25 @@ fn stop_frees_the_content() {
     r.after(1000);
     assert!(r.told.try_recv().is_err());
     assert_eq!(r.previews.text(ViewToken(2)), None);
+}
+
+/// Closing a file on a dead share may never end.
+#[test]
+fn a_pdf_stuck_as_it_closes_does_not_hold_the_next_preview() {
+    let r = rig();
+    let (close, gate) = mpsc::channel();
+    *lock(&r.source.closing) = Some(gate);
+    r.show(1, "x.pdf");
+    r.idle();
+    let alive = lock(&r.source.alive).clone();
+    r.previews.show(None);
+    r.after(0);
+    assert!(alive.upgrade().is_some(), "still closing, the step is over");
+    assert_eq!(r.threads(), 1, "counted with the threads that may be stuck");
+    r.show(2, "suivant");
+    close.send(()).unwrap();
+    r.idle();
+    assert!(alive.upgrade().is_none());
 }
 
 #[test]
@@ -549,8 +589,8 @@ fn a_pdf_given_up_is_never_opened_again() {
 fn no_pdf_opens_while_a_given_up_one_lives() {
     let gate = PdfGate::default();
     let refused = gate.enter(pdf("b", 1), &|| false, &|| true).err();
-    let slow = Refused::Because(messages::PDF_TOO_SLOW.into());
-    assert_eq!(refused, Some(slow));
+    let blocked = Refused::Because(messages::PDF_BLOCKED.into());
+    assert_eq!(refused, Some(blocked));
     // it was not tried: it opens once the other one is over
     assert!(gate.enter(pdf("b", 1), &|| false, &|| false).is_ok());
 }
@@ -578,7 +618,7 @@ fn pdfs_open_one_at_a_time() {
         waiting.recv_timeout(SOON).unwrap();
         alive.store(true, Ordering::SeqCst);
         first.give_up("trop long");
-        let slow = Refused::Because(messages::PDF_TOO_SLOW.into());
-        assert_eq!(second.join().unwrap(), Some(slow));
+        let blocked = Refused::Because(messages::PDF_BLOCKED.into());
+        assert_eq!(second.join().unwrap(), Some(blocked));
     });
 }

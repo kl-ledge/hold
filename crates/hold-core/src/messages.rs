@@ -227,8 +227,14 @@ pub const ONLINE_ONLY: &str = "Ce fichier est en ligne seulement.";
 /// The details of a PDF that needs a password.
 pub const PDF_PROTECTED: &str = "Ce PDF est protégé par un mot de passe.";
 
-/// A PDF Hold did not wait for any longer, or did not open because of that one.
+/// A PDF Hold did not wait for any longer.
 pub const PDF_TOO_SLOW: &str = "Ce PDF met trop de temps à s'ouvrir.";
+
+/// A PDF not tried, because Windows is still busy with one Hold did not wait for.
+pub const PDF_BLOCKED: &str = "Un autre PDF bloque l'aperçu des PDF pour le moment.";
+
+/// What [`read_failed`] says of a fault of Hold's own, for which Windows has no message.
+pub const INTERNAL_ERROR: &str = "erreur interne";
 
 /// A PDF Hold does not open: past ten thousand pages.
 pub const PDF_TOO_MANY_PAGES: &str = "Ce PDF a trop de pages pour l'aperçu.";
