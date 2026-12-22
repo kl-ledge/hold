@@ -2,6 +2,31 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; edit it before the release commit if a line needs it.
 
+## 0.2.0 - 2026-12-22
+
+### Features
+
+- two panes: Tab, Ctrl U, Ctrl ← →, Ctrl F11, command line and function key bar (#7)
+- marking with Space and Insert, masks and the marked summary; Space marks without moving the cursor (#7)
+- folder sizes on demand, kept from one launch to the next (#7, #8)
+- favourites menu with nested groups, folder history popup and quick jump by typing (#7)
+- quick filter on Ctrl S: shows only the entries that contain the typed text (#7)
+- copy and move (F5, F6), duplicate and rename (Maj F5, Maj F6), new folder and file (F7, Maj F4), recycle bin and delete (F8, Maj Suppr) (#8)
+- a queue with a copies window, a title bar indicator, conflict and room windows (#8)
+- undo and redo (Ctrl Z, Ctrl Y) of Hold's own operations, never a permanent delete (#8)
+- Explorer's clipboard both ways, Windows' context menu with Hold's rows, Alt Entrée (#8)
+- the list follows changes made on disk by other programs (#8)
+- the filing-tray logo and app icon (#6)
+
+### Fixes
+
+- an item copied or moved under its own name in another case is renamed, never deleted (#8)
+- « Remplacer » keeps the old file when the move onto it fails (#8)
+- a move to another drive that cannot land goes back where it was (#8)
+- undo leaves alone an item changed since, and a folder the shell merged into (#8)
+- the Delete window never deletes for good what it did not show (#8)
+- closing waits for copies still running (#8)
+
 ## 0.1.0 - 2026-12-21
 
 ### Features
