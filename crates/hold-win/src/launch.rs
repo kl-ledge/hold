@@ -5,7 +5,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use hold_core::command::has_scheme;
-use windows::Win32::Foundation::GetLastError;
+use windows::Win32::Foundation::{ERROR_INVALID_NAME, GetLastError};
 use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows::Win32::UI::Shell::{
     SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW,
@@ -86,19 +86,36 @@ fn launch_shown(
 ///
 /// The editor starts in its own folder, not in the file's: it would keep that folder from
 /// being renamed or deleted, and a program lying there could be taken for the editor.
+///
+/// A file whose path holds a `%` is refused, before anything starts, unless the editor is an
+/// `.exe`: Windows runs a script (`.cmd`, `.bat`) through cmd, which replaces `%NAME%` in the
+/// arguments it is given, quoted or not, and has no way to write the `%` itself.
 pub fn edit(editor: Option<&str>, file: &Path) -> Result<(), LaunchError> {
     edit_shown(editor, file, SW_SHOWNORMAL)
 }
 
 fn edit_shown(editor: Option<&str>, file: &Path, show: SHOW_WINDOW_CMD) -> Result<(), LaunchError> {
-    let (program, args, dir) = edit_command(editor, file);
+    let (program, args, dir) = edit_command(editor, file)?;
     launch_shown(&program, &args, &dir, show)
 }
 
 /// What [`edit`] launches: the program, its arguments and its working folder.
-fn edit_command(editor: Option<&str>, file: &Path) -> (String, OsString, PathBuf) {
+fn edit_command(
+    editor: Option<&str>,
+    file: &Path,
+) -> Result<(String, OsString, PathBuf), LaunchError> {
+    let editor = editor.filter(|e| !e.trim().is_empty());
+    if let Some(editor) = editor
+        && !is_exe(editor)
+        && let Some(message) = percent_refused(file)
+    {
+        return Err(LaunchError {
+            code: ERROR_INVALID_NAME.0,
+            message: message.to_string(),
+        });
+    }
     let system = system_dir();
-    let program = match editor.filter(|e| !e.trim().is_empty()) {
+    let program = match editor {
         Some(editor) => editor.to_string(),
         None => system.join("notepad.exe").to_string_lossy().into_owned(),
     };
@@ -106,7 +123,27 @@ fn edit_command(editor: Option<&str>, file: &Path) -> (String, OsString, PathBuf
         Some(own) if own.is_absolute() => own.to_path_buf(),
         _ => system,
     };
-    (program, argument(file.as_os_str()), dir)
+    Ok((program, argument(file.as_os_str()), dir))
+}
+
+/// Whether `editor` names an `.exe`. Anything else may be a script, a bare `code` too: the
+/// shell finds `code.cmd` for it in the `PATH`.
+fn is_exe(editor: &str) -> bool {
+    Path::new(editor)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+}
+
+/// Why `file` is not handed to a script: its name, or a folder above it, holds a `%`.
+fn percent_refused(file: &Path) -> Option<&'static str> {
+    let has_percent = |text: &OsStr| text.as_encoded_bytes().contains(&b'%');
+    if file.file_name().is_some_and(has_percent) {
+        Some("Le nom de ce fichier contient « % » : cet éditeur ne peut pas l'ouvrir.")
+    } else if has_percent(file.as_os_str()) {
+        Some("Le chemin de ce fichier contient « % » : cet éditeur ne peut pas l'ouvrir.")
+    } else {
+        None
+    }
 }
 
 /// Windows' own folder of programs (`C:\Windows\System32`).
@@ -255,7 +292,7 @@ mod tests {
         let program = dir.join("mon éditeur & co").join("ed 1.cmd");
         std::fs::create_dir_all(program.parent().unwrap()).unwrap();
         std::fs::write(&program, "@echo %1> \"%~dp0vu.txt\"\r\n").unwrap();
-        let file = dir.join("mes notes").join("a & b 100%.txt");
+        let file = dir.join("mes notes").join("a & b.txt");
         edit_shown(program.to_str(), &file, SW_HIDE).unwrap();
         let seen = written_by_cmd(&program.with_file_name("vu.txt"));
         let _ = std::fs::remove_dir_all(&dir);
@@ -272,12 +309,58 @@ mod tests {
         }
     }
 
+    /// cmd replaces `%NAME%` in the arguments of a script, between quotes too: the name of a
+    /// file could open another one, or give the editor options.
+    #[test]
+    fn a_percent_in_the_path_never_reaches_a_script() {
+        let dir = temp("percent");
+        let script = dir.join("ed.cmd");
+        std::fs::write(&script, "@echo %*> \"%~dp0vu.txt\"\r\n").unwrap();
+        let name = "Le nom de ce fichier contient « % » : cet éditeur ne peut pas l'ouvrir.";
+        let path = "Le chemin de ce fichier contient « % » : cet éditeur ne peut pas l'ouvrir.";
+        for (file, message) in [
+            ("a %USERNAME% b.txt", name),
+            ("x%CMDCMDLINE% --install-extension evil.txt", name),
+            ("100%.txt", name),
+            (r"%CMDCMDLINE% --x\a.txt", path),
+            (r"%A%\%B%.txt", name),
+        ] {
+            let file = dir.join(file);
+            for editor in [script.to_str().unwrap(), "hold-no-such-editor"] {
+                let err = edit_shown(Some(editor), &file, SW_HIDE).unwrap_err();
+                assert_eq!(err.message, message, "{editor} {file:?}");
+            }
+        }
+        assert!(!dir.join("vu.txt").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_percent_is_only_refused_to_what_may_be_a_script() {
+        let file = Path::new(r"C:\notes\x%CMDCMDLINE% --x.txt");
+        for editor in [None, Some(r"D:\Mes outils\ed.exe"), Some("Code.EXE")] {
+            let (_, args, _) = edit_command(editor, file).unwrap();
+            assert_eq!(argv(&args), [file.to_str().unwrap()]);
+        }
+        for editor in [
+            "code",
+            r"D:\ed.bat",
+            r"D:\ed.exe.cmd",
+            r"D:\ed.com",
+            r"D:\a.exe\ed",
+        ] {
+            assert!(edit_command(Some(editor), file).is_err(), "{editor}");
+            let plain = Path::new(r"C:\notes\a & b.txt");
+            assert!(edit_command(Some(editor), plain).is_ok(), "{editor}");
+        }
+    }
+
     /// (only the command line: a real Notepad would stay on the screen)
     #[test]
     fn without_an_editor_it_is_windows_notepad() {
         let file = Path::new(r"C:\Mes notes\a.txt");
         for editor in [None, Some(""), Some("  ")] {
-            let (program, args, dir) = edit_command(editor, file);
+            let (program, args, dir) = edit_command(editor, file).unwrap();
             assert!(Path::new(&program).is_file(), "{program}");
             assert!(program.to_lowercase().ends_with(r"\notepad.exe"));
             assert_eq!(args, OsStr::new(r#""C:\Mes notes\a.txt""#));
@@ -288,10 +371,10 @@ mod tests {
     #[test]
     fn the_editor_never_starts_in_the_file_s_folder() {
         let file = Path::new(r"C:\Mes notes\a.txt");
-        let (program, _, dir) = edit_command(Some(r"D:\Mes outils\ed.exe"), file);
+        let (program, _, dir) = edit_command(Some(r"D:\Mes outils\ed.exe"), file).unwrap();
         assert_eq!(program, r"D:\Mes outils\ed.exe");
         assert_eq!(dir, Path::new(r"D:\Mes outils"));
-        let (program, _, dir) = edit_command(Some("ed.exe"), file);
+        let (program, _, dir) = edit_command(Some("ed.exe"), file).unwrap();
         assert_eq!((program.as_str(), dir), ("ed.exe", system_dir()));
     }
 
