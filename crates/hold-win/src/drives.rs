@@ -26,7 +26,7 @@ pub fn letter_bit(letter: char) -> Option<u32> {
 }
 
 /// Reads a DWORD value of the registry, `None` when it is not there.
-fn registry_dword(
+pub(crate) fn registry_dword(
     root: windows::Win32::System::Registry::HKEY,
     key: &str,
     value: &str,

@@ -1,6 +1,7 @@
 //! Everything in Hold that talks to Windows: listing folders, walking them for their size,
-//! drives, the network probe, opening a file, launching a program, environment variables, the local time zone,
-//! the window's frame, the shell's icons and thumbnails.
+//! drives and their disks, the network probe, copying and moving files, opening a file,
+//! launching a program, environment variables, the local time zone, the window's frame, the
+//! shell's icons and thumbnails.
 //!
 //! All of Hold's `unsafe` lives here, each block with a `// SAFETY:` comment and a link to
 //! the API's documentation on Microsoft Learn. The crate is empty on other platforms, so
@@ -9,17 +10,28 @@
 #![cfg(windows)]
 #![warn(missing_docs)]
 
+pub mod clipboard;
+pub mod ctxmenu;
 pub mod dirsize;
+pub mod disk;
 pub mod drives;
 pub mod env;
+pub mod extpin;
 pub mod launch;
 pub mod listing;
+pub mod menu_theme;
 pub mod netprobe;
 pub mod open;
+pub mod ops;
+pub mod osver;
 pub mod shell;
+pub mod sta;
+pub mod stat;
 pub mod thumb_disk;
 pub mod thumb_limit;
 pub mod thumbs;
 pub mod time;
+pub mod trace;
+pub mod watch;
 pub mod wide;
 pub mod window;

@@ -203,3 +203,25 @@ test("only the rows in view ask for their picture; a file's own waits for the li
   expect(now.slice(22).every((p) => p === null)).toBe(true);
   vi.useRealTimers();
 });
+
+test("a right-click opens Windows' menu for the row, or under the rows for the folder; never the browser's", async () => {
+  const tab: TabView = { ...base, rowCount: 4, cursor: 0, generation: 9 };
+  const cache = instant();
+  cache.setList(`${tab.id}:${tab.path}`, tab.id, tab.generation, tab.rowCount);
+  cache.ensure(0, 3);
+  await act(async () => {});
+  const { container } = render(<FileList tab={tab} cache={cache} onLayout={() => {}} steer={{ current: 0 }} />);
+  const third = container.querySelectorAll('[role="option"]')[2]!;
+  const onRow = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 70 });
+  third.dispatchEvent(onRow);
+  expect(onRow.defaultPrevented).toBe(true);
+  expect(invoke).toHaveBeenCalledWith("context_menu", { tab: tab.id, generation: 9, at: { row: 2 }, x: 40, y: 70 });
+  expect(invoke).toHaveBeenCalledTimes(1);
+  invoke.mockClear();
+  fireEvent.contextMenu(container.querySelector(".hold-list")!, { clientX: 5, clientY: 300 });
+  expect(invoke).toHaveBeenCalledWith("context_menu", { tab: tab.id, generation: 9, at: "background", x: 5, y: 300 });
+  // a right button down does not move the cursor: the menu says what it is for
+  invoke.mockClear();
+  fireEvent.mouseDown(third, { button: 2 });
+  expect(invoke).not.toHaveBeenCalled();
+});

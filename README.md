@@ -2,7 +2,7 @@
 
 Hold is a file manager for Windows 11, made for [Berth](https://github.com/kl-ledge/berth). In a ship, the hold is where the cargo is stowed; in Berth, it is where your files are. It takes what makes [rustyfiles](https://github.com/gelenmedya/rustyfiles) fast (listing, copies and previews that never wait on the window) and what makes [Total Commander](https://www.ghisler.com) quick to drive (two panes, function keys, marking, a command line), in Berth's look.
 
-**Status: design.** The repository holds the specification, the mockups, the feature list, the shortcut list, the decisions taken so far, the plan in lots, and a copy of the rustyfiles code Hold starts from. There is no Hold code yet: lot 1 of the [plan](docs/plans/2026-12-21-hold-roadmap.md) starts it.
+**Status: lot 1 released (0.1.0); lots 2 and 3 built, waiting for the owner's acceptance.** Lot 1 lists folders; lot 2 adds two panes, marking, the command line and favourites; lot 3 the file operations (copy, move, delete, the queue, undo, the clipboard, the context menu). The [plan](docs/plans/2026-12-21-hold-roadmap.md) has the lots that follow.
 
 The UI is in French; code and code docs are in English, as in Berth.
 

@@ -24,7 +24,23 @@ test("seven buttons, their keys read from the key table, then their labels", () 
   expect(screen.getByRole("group", { name: "Touches de fonction" })).toBeTruthy();
 });
 
-test("F3 to F8 are greyed and do nothing; Quitter quits", () => {
+test("F5 to F8 work (lot 3): each click is its key's action", () => {
+  const act = vi.fn();
+  render(<FunctionBar keys={keys} act={act} />);
+  for (const [name, action] of [
+    ["F5 Copier", "copyToOther"],
+    ["F6 Déplacer", "moveToOther"],
+    ["F7 Nouveau dossier", "newFolder"],
+    ["F8 Supprimer", "delete"],
+  ] as const) {
+    const button = screen.getByRole("button", { name });
+    expect(button.getAttribute("aria-disabled"), name).toBeNull();
+    fireEvent.click(button);
+    expect(act, name).toHaveBeenLastCalledWith(action);
+  }
+});
+
+test("F3 and F4 are greyed and do nothing; Quitter quits", () => {
   const act = vi.fn();
   render(<FunctionBar keys={keys} act={act} />);
   const view = screen.getByRole("button", { name: "F3 Voir" });

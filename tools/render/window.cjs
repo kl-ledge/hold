@@ -5,7 +5,7 @@ const path = require("path");
 const fs = require("fs");
 const http = require("http");
 const { launch } = require("./browser.cjs");
-const { scenario, STATES } = require("./states.cjs");
+const { scenario, STATES, LOT3 } = require("./states.cjs");
 const { painter } = require("./fixtures.cjs");
 
 const root = path.resolve(__dirname, "../..");
@@ -40,6 +40,9 @@ async function act(page, name) {
   if (name === "masque") await page.keyboard.press("NumpadAdd");
   if (name === "saut") await page.keyboard.press("Control+Alt+KeyC");
   if (name === "historique") await page.keyboard.press("Alt+ArrowDown");
+  // lot 3: the queue unfolded, a card's « Détails »
+  if (name === "copies" || name === "attente") await page.click("text=File d'attente (2)");
+  if (name === "erreurs") await page.click("text=Détails");
 }
 
 /**
@@ -55,6 +58,7 @@ async function render(browser, base, shot) {
     active: shot.popupPane === "droit" ? 1 : 0,
     marked: shot.marked,
   });
+  if (shot.ops3) LOT3[shot.ops3](snapshot);
   const served = Object.fromEntries(
     snapshot.panes.map(({ tab }) => [tab.id, Array.from({ length: Math.min(tab.rowCount, 1024) }, (_, i) => rows(tab.id, i))]),
   );

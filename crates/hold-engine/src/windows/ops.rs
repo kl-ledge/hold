@@ -1,0 +1,1162 @@
+//! The operations carried out on the disk by `hold-win`'s engine (taken from rustyfiles):
+//! copy and move ([`fastcopy`]), the recycle bin ([`fastrecycle`]), restore ([`recycle`]),
+//! rename and new items ([`fileops`]). What the engine reports is put in the state's words
+//! here: its results become [`Done`], its errors French texts ([`words`]) or Windows' own
+//! messages.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use hold_core::ops::dest::{self, Found};
+use hold_core::ops::queue::Lanes;
+use hold_core::ops::request::same_volume;
+use hold_core::ops::{
+    Done, Failure, Mode, OnConflict, Outcome, Progress, Resolve, Source, Stamp, Step, Work,
+};
+use hold_core::path;
+use hold_core::state::{Conflict, Facts, RoomChoice};
+use hold_win::ops::engine_guard::{EngineStalled, NoShellEngine, PartlyDone};
+use hold_win::ops::fastcopy::{self, NotVerified};
+use hold_win::ops::fileops::{self, IntoOwnFolder, NoRoom, Tracker, Transfer};
+use hold_win::ops::{fastrecycle, recycle};
+
+use crate::ops::{OpCtl, OpSource, words};
+
+/// The disk, through `hold-win`.
+pub struct WinOps;
+
+impl OpSource for WinOps {
+    fn lanes(&self, paths: &[PathBuf]) -> Lanes {
+        let mut lanes = Lanes::default();
+        for p in paths {
+            let p = existing(p);
+            if hold_win::disk::is_network_path(&p) {
+                lanes.network = true;
+                continue;
+            }
+            let disk = hold_win::disk::disk_number(&p).unwrap_or_else(|| volume_lane(&p));
+            if !lanes.disks.contains(&disk) {
+                lanes.disks.push(disk);
+            }
+        }
+        lanes
+    }
+
+    fn run(&self, work: &Work, ctl: &OpCtl) -> Outcome {
+        let mut run = Run {
+            ctl,
+            out: Outcome::default(),
+        };
+        ctl.progress(Progress {
+            planning: true,
+            ..Progress::default()
+        });
+        match work {
+            Work::Transfer {
+                mode,
+                sources,
+                dest,
+                on_conflict,
+                answers,
+            } => run.transfer(*mode, sources, dest, *on_conflict, answers),
+            Work::Duplicate { sources, name } => run.duplicate(sources, name.as_deref()),
+            Work::Recycle { sources } => run.recycle(sources),
+            Work::Delete { sources } => run.delete(sources),
+            Work::Rename { from, to } => run.rename(from, to),
+            Work::NewFolder { path } => run.new_folder(path),
+            Work::NewFile { path } => run.new_file(path),
+            Work::Steps(steps) => run.steps(steps),
+        }
+        run.stamp();
+        run.out.cancelled |= ctl.cancelled();
+        run.out
+    }
+
+    fn bin_refused(&self, paths: &[PathBuf]) -> Vec<PathBuf> {
+        paths
+            .iter()
+            .filter(|p| fastrecycle::bin_refuses_any(std::slice::from_ref(*p)))
+            .cloned()
+            .collect()
+    }
+}
+
+/// `p`, or the nearest folder above it that exists (a destination not made yet).
+fn existing(p: &Path) -> PathBuf {
+    let mut cur = p.to_path_buf();
+    while std::fs::symlink_metadata(&cur).is_err() {
+        match path::parent(&cur) {
+            Some(up) => cur = up,
+            None => break,
+        }
+    }
+    cur
+}
+
+/// A lane for a volume whose physical disk Windows does not say (a volume over several
+/// disks, a RAM disk): its own, by drive letter, so that two operations there still wait
+/// for each other.
+fn volume_lane(p: &Path) -> u32 {
+    let letter = p
+        .to_string_lossy()
+        .chars()
+        .next()
+        .map_or(0, |c| u32::from(c.to_ascii_uppercase()));
+    10_000 + letter
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn exists(p: &Path) -> bool {
+    std::fs::symlink_metadata(p).is_ok()
+}
+
+fn name_of(p: &Path) -> String {
+    path::file_name(p).unwrap_or_default().to_string()
+}
+
+/// What is at `p` now, for an undo to know it later ([`Stamp`]).
+fn stamp_of(p: &Path) -> Option<Stamp> {
+    let m = std::fs::symlink_metadata(p).ok()?;
+    Some(Stamp {
+        dir: m.is_dir(),
+        size: if m.is_dir() { 0 } else { m.len() },
+        modified_ms: ms(m.modified().ok()),
+        id: fastcopy::file_number(p),
+    })
+}
+
+/// Whether `p` is still the item an operation left there (no stamp: nothing to compare).
+fn unchanged(p: &Path, seen: Option<&Stamp>) -> bool {
+    seen.is_none_or(|s| stamp_of(p).is_some_and(|now| s.same_item(&now)))
+}
+
+/// Milliseconds since 1970, for a conflict's dates.
+fn ms(t: Option<SystemTime>) -> i64 {
+    t.and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+/// `E:` for a path on E:, `\\serveur\partage` for a share.
+fn drive_of(p: &Path) -> String {
+    path::root(p).map_or_else(String::new, |r| {
+        r.to_string_lossy().trim_end_matches('\\').to_string()
+    })
+}
+
+/// The first free `name (n).ext` beside `name` in `folder` (`name` itself when free).
+fn free_path(folder: &Path, name: &str, is_dir: bool) -> PathBuf {
+    let (stem, ext) = split_name(name, is_dir);
+    fileops::unique_name(folder, &stem, &ext)
+}
+
+/// `rapport.pdf` → (`rapport`, `.pdf`); a folder, or a name without a dot after its first
+/// letter, keeps its whole name.
+fn split_name(name: &str, is_dir: bool) -> (String, String) {
+    match name.rfind('.') {
+        Some(at) if !is_dir && at > 0 => (name[..at].to_string(), name[at..].to_string()),
+        _ => (name.to_string(), String::new()),
+    }
+}
+
+/// Windows' message for an error code (an `HRESULT` or a Win32 code).
+fn code_text(code: i32) -> String {
+    let text = words::os_text(&hold_win::open::system_message(code as u32));
+    if !text.is_empty() {
+        return text;
+    }
+    let text = words::os_text(&hold_win::open::system_message((code & 0xFFFF) as u32));
+    if text.is_empty() {
+        format!("erreur 0x{code:08X}")
+    } else {
+        text
+    }
+}
+
+/// Windows' message for an engine error, without Rust's code.
+fn error_text(e: &anyhow::Error) -> String {
+    if let Some(io) = e.downcast_ref::<std::io::Error>()
+        && let Some(code) = io.raw_os_error()
+    {
+        return code_text(code);
+    }
+    words::os_text(&e.to_string())
+}
+
+/// A folder made with those above it that were missing: the highest one made (`None` when
+/// it existed).
+fn make_dirs(folder: &Path) -> std::io::Result<Option<PathBuf>> {
+    if folder.is_dir() {
+        return Ok(None);
+    }
+    let mut highest = folder.to_path_buf();
+    while let Some(up) = path::parent(&highest) {
+        if up.is_dir() || up == highest {
+            break;
+        }
+        highest = up;
+    }
+    std::fs::create_dir_all(folder)?;
+    Ok(Some(highest))
+}
+
+/// Folder and the names under it, `a\b\c`, for the highest folder of `path` that is missing.
+fn split_existing(p: &Path) -> (PathBuf, String) {
+    let mut dir = path::parent(p).unwrap_or_else(|| p.to_path_buf());
+    while !dir.is_dir() {
+        match path::parent(&dir) {
+            Some(up) if up != dir => dir = up,
+            _ => break,
+        }
+    }
+    let full = p.to_string_lossy();
+    let base = dir.to_string_lossy();
+    let rest = full
+        .get(base.trim_end_matches('\\').len()..)
+        .unwrap_or_default()
+        .trim_start_matches('\\')
+        .to_string();
+    (dir, rest)
+}
+
+static STAGE: AtomicU64 = AtomicU64::new(0);
+
+/// One operation being carried out, and what it did so far.
+struct Run<'a> {
+    ctl: &'a OpCtl,
+    out: Outcome,
+}
+
+impl Run<'_> {
+    /// What the operation left at each of its results, for its undo.
+    fn stamp(&mut self) {
+        let left: Vec<PathBuf> = self
+            .out
+            .done
+            .iter()
+            .filter_map(|d| match d {
+                Done::Copied { to, .. }
+                | Done::Moved { to, .. }
+                | Done::Renamed { to, .. }
+                | Done::Restored { to, .. } => Some(to.clone()),
+                Done::Created { path } => Some(path.clone()),
+                Done::Binned { .. } => None,
+            })
+            .collect();
+        for p in left {
+            if let Some(s) = stamp_of(&p) {
+                self.out.seen.push((p, s));
+            }
+        }
+    }
+
+    fn fail(&mut self, name: impl Into<String>, message: impl Into<String>) {
+        self.out.failed.push(Failure {
+            name: name.into(),
+            message: message.into(),
+        });
+    }
+
+    /// A tracker for the engine: the operation's flags, its progress, and (for a copy) its
+    /// questions, every file a « Replace » writes over kept in the recycle bin.
+    fn tracker(&self, questions: Option<(OnConflict, &[(PathBuf, Resolve)])>) -> Arc<Tracker> {
+        let mut t = Tracker::new(Box::new(|_, _, _| {}), self.ctl.cancel_flag());
+        t.paused = self.ctl.pause_flag();
+        let (bytes, ctl) = (t.bytes.clone(), self.ctl.clone());
+        t.on_progress = Box::new(move |total, done, _| {
+            let (b, tb) = bytes.get();
+            ctl.progress(Progress {
+                planning: false,
+                bytes: b,
+                total_bytes: tb,
+                items: u64::from(done),
+                total_items: u64::from(total),
+            });
+        });
+        let Some((rule, answers)) = questions else {
+            return Arc::new(t);
+        };
+        let (ctl, answers) = (self.ctl.clone(), answers.to_vec());
+        t.ask = Some(Box::new(move |list| ask(&ctl, rule, &answers, list)));
+        let ctl = self.ctl.clone();
+        t.no_room = Some(Box::new(move |dest, need, free| {
+            match ctl.room(need, free, &drive_of(dest)) {
+                Some(RoomChoice::Retry) => NoRoom::Retry,
+                Some(RoomChoice::Anyway) => NoRoom::Anyway,
+                None => NoRoom::Cancel,
+            }
+        }));
+        Arc::new(t.keeping_replaced_in_bin())
+    }
+
+    /// What the engine did and said: the files replaced (to the bin) first, then the copies
+    /// or the items moved, so that the undo takes the copies away before it brings the old
+    /// files back.
+    fn collect(
+        &mut self,
+        t: &Tracker,
+        mode: Mode,
+        result: anyhow::Result<bool>,
+        sources: &[Source],
+    ) {
+        self.take_binned(t);
+        for (from, to) in lock(&t.results).iter().cloned() {
+            self.out.done.push(match mode {
+                Mode::Copy => Done::Copied { from, to },
+                Mode::Move => Done::Moved { from, to },
+            });
+        }
+        self.result(t, result, sources);
+    }
+
+    fn take_binned(&mut self, t: &Tracker) {
+        for (from, bin) in lock(&t.binned).drain(..) {
+            self.out.done.push(Done::Binned { from, bin });
+        }
+    }
+
+    /// An engine's answer: its errors, and what the shell's engine could not do.
+    fn result(&mut self, t: &Tracker, result: anyhow::Result<bool>, sources: &[Source]) {
+        for (hr, item) in lock(&t.failures).iter() {
+            let name = item.as_deref().map(name_of).unwrap_or_default();
+            self.out.failed.push(Failure {
+                name,
+                message: code_text(hr.0),
+            });
+        }
+        match result {
+            Ok(true) => {}
+            Ok(false) => {
+                if !self.ctl.cancelled() && lock(&t.failures).is_empty() {
+                    // the shell's engine left them: its window for the rights was declined
+                    for s in sources {
+                        self.fail(&s.name, words::ACCESS_DENIED);
+                    }
+                }
+            }
+            Err(e) => self.error(&e, sources),
+        }
+    }
+
+    fn error(&mut self, e: &anyhow::Error, sources: &[Source]) {
+        if e.downcast_ref::<IntoOwnFolder>().is_some() {
+            self.out.fatal = Some(words::INTO_ITSELF.into());
+        } else if e.downcast_ref::<NoShellEngine>().is_some() {
+            for s in sources {
+                self.fail(&s.name, words::NO_SHELL);
+            }
+        } else if let Some(p) = e.downcast_ref::<PartlyDone>() {
+            let left = p.left.unwrap_or(sources.len());
+            self.fail(words::left(left), words::NO_SHELL);
+        } else if let Some(n) = e.downcast_ref::<NotVerified>() {
+            for s in &n.sources {
+                self.fail(name_of(s), words::NOT_VERIFIED);
+            }
+        } else if e.downcast_ref::<EngineStalled>().is_some() {
+            self.out.fatal = Some(words::STALLED.into());
+        } else {
+            self.out.fatal = Some(error_text(e));
+        }
+    }
+
+    fn transfer(
+        &mut self,
+        mode: Mode,
+        sources: &[Source],
+        dest: &Path,
+        rule: OnConflict,
+        answers: &[(PathBuf, Resolve)],
+    ) {
+        let found = match std::fs::metadata(dest) {
+            Ok(m) if m.is_dir() => Found::Folder,
+            Ok(_) => Found::File,
+            Err(_) => Found::Nothing {
+                parent: path::parent(dest).is_some_and(|p| p.is_dir()),
+            },
+        };
+        let target = dest::target(dest, sources.len() == 1, found);
+        if target.create {
+            match make_dirs(&target.folder) {
+                Ok(Some(made)) => self.out.done.push(Done::Created { path: made }),
+                Ok(None) => {}
+                Err(e) => {
+                    self.out.fatal = Some(code_text(e.raw_os_error().unwrap_or(0)));
+                    return;
+                }
+            }
+        }
+        let t = self.tracker(Some((rule, answers)));
+        let kind = match mode {
+            Mode::Copy => Transfer::Copy,
+            Mode::Move => Transfer::Move,
+        };
+        match (&target.name, sources) {
+            // (another name, or the same in another case: `rapport.pdf` → `Rapport.pdf`)
+            (Some(name), [one]) if *name != one.name => {
+                self.transfer_as(mode, one, &target.folder, name, &t);
+            }
+            _ => {
+                let paths: Vec<PathBuf> = sources.iter().map(|s| s.path.clone()).collect();
+                let result = fastcopy::transfer(kind, &paths, &target.folder, t.clone());
+                self.collect(&t, mode, result, sources);
+            }
+        }
+    }
+
+    /// One entry copied or moved into `folder` under another name: through a staging
+    /// folder there (the engine keeps names), then renamed into place. A name taken asks
+    /// first, as the engine asks its own conflicts. A name that is the entry itself (another
+    /// case, a short name, another hard link) is no conflict: a move renames it, a copy goes
+    /// beside it. Nothing that was there goes before the new item is in its place.
+    fn transfer_as(
+        &mut self,
+        mode: Mode,
+        src: &Source,
+        folder: &Path,
+        name: &str,
+        t: &Arc<Tracker>,
+    ) {
+        let mut to = path::join(folder, name);
+        let mut replace = false;
+        if exists(&to) && fastcopy::same_file(&src.path, &to) {
+            if mode == Mode::Move {
+                // (a change of case: Windows renames a file onto its own name)
+                match fileops::rename_no_replace(&src.path, &to) {
+                    Ok(()) => self.out.done.push(Done::Renamed {
+                        from: src.path.clone(),
+                        to,
+                    }),
+                    Err(e) => self.fail(&src.name, code_text(e.raw_os_error().unwrap_or(0))),
+                }
+                return;
+            }
+            to = free_path(folder, name, src.is_dir);
+        } else if exists(&to) {
+            let there = std::fs::symlink_metadata(&to).ok();
+            let here = std::fs::symlink_metadata(&src.path).ok();
+            let conflict = fastcopy::Conflict {
+                src: src.path.clone(),
+                dst: to.clone(),
+                src_dir: src.is_dir,
+                dst_dir: there.as_ref().is_some_and(std::fs::Metadata::is_dir),
+                src_size: here.as_ref().map_or(0, std::fs::Metadata::len),
+                dst_size: there.as_ref().map_or(0, std::fs::Metadata::len),
+                src_time: here.as_ref().and_then(|m| m.modified().ok()),
+                dst_time: there.as_ref().and_then(|m| m.modified().ok()),
+            };
+            let mismatched = conflict.mismatched();
+            let answer = t.ask.as_ref().and_then(|ask| ask(&[conflict]));
+            let Some(answer) = answer.and_then(|a| a.into_iter().next()) else {
+                self.out.cancelled = true;
+                return;
+            };
+            match answer {
+                fastcopy::Resolve::Skip => return,
+                fastcopy::Resolve::Replace if !mismatched => replace = true,
+                fastcopy::Resolve::As(other) => {
+                    to = path::join(folder, &other);
+                    if exists(&to) {
+                        to = free_path(folder, &other, src.is_dir);
+                    }
+                }
+                _ => to = free_path(folder, name, src.is_dir),
+            }
+        }
+        // `from` into the place `to`: what was there goes only once the new item is in it
+        // (put back from the bin, or replaced in one step, when the move fails)
+        let place = |run: &mut Self, from: &Path, to: &Path| -> bool {
+            let r = if replace {
+                fastcopy::replace_with(from, to, t)
+            } else {
+                fileops::rename_no_replace(from, to)
+            };
+            run.take_binned(t);
+            match r {
+                Ok(()) => true,
+                Err(e) => {
+                    run.fail(&src.name, code_text(e.raw_os_error().unwrap_or(0)));
+                    false
+                }
+            }
+        };
+        if mode == Mode::Move && same_volume(&src.path, folder) {
+            if place(self, &src.path, &to) {
+                self.out.done.push(Done::Moved {
+                    from: src.path.clone(),
+                    to,
+                });
+            }
+            return;
+        }
+        let stage = folder.join(format!(
+            ".{name}.{}-{}.holdstage",
+            std::process::id(),
+            STAGE.fetch_add(1, Ordering::Relaxed)
+        ));
+        if let Err(e) = std::fs::create_dir(&stage) {
+            self.out.fatal = Some(code_text(e.raw_os_error().unwrap_or(0)));
+            return;
+        }
+        let kind = match mode {
+            Mode::Copy => Transfer::Copy,
+            Mode::Move => Transfer::Move,
+        };
+        let result = fastcopy::transfer(kind, std::slice::from_ref(&src.path), &stage, t.clone());
+        let staged = path::join(&stage, &src.name);
+        let placed = exists(&staged) && !self.ctl.cancelled() && place(self, &staged, &to);
+        if placed {
+            self.out.done.push(match mode {
+                Mode::Copy => Done::Copied {
+                    from: src.path.clone(),
+                    to,
+                },
+                Mode::Move => Done::Moved {
+                    from: src.path.clone(),
+                    to,
+                },
+            });
+        }
+        self.result(t, result, std::slice::from_ref(src));
+        if !placed && mode == Mode::Move && exists(&staged) {
+            self.move_back(src, &staged, &stage);
+        }
+        // (a copy cut short is only a copy: it goes; what a move left there is the item
+        // itself, and stays)
+        if std::fs::remove_dir(&stage).is_err() && mode == Mode::Copy {
+            let _ = std::fs::remove_dir_all(&stage);
+        }
+    }
+
+    /// A move onto another volume that reached its staging folder but not its place (the
+    /// name in use, cancelled at the end): the item goes back where it was. When even that
+    /// fails it stays in the staging folder, which the error names, and the undo knows it.
+    /// (With its source still there, what the staging folder holds is a copy: it is named,
+    /// and left.)
+    fn move_back(&mut self, src: &Source, staged: &Path, stage: &Path) {
+        if !exists(&src.path) {
+            let back = path::parent(&src.path).unwrap_or_default();
+            // (its own tracker: the operation's may be cancelled, and nothing is asked)
+            let t = Arc::new(Tracker::new(Box::new(|_, _, _| {}), Arc::default()));
+            let _ = fastcopy::transfer(Transfer::Move, &[staged.to_path_buf()], &back, t);
+            if exists(&src.path) && !exists(staged) {
+                return;
+            }
+            self.out.done.push(Done::Moved {
+                from: src.path.clone(),
+                to: staged.to_path_buf(),
+            });
+        }
+        self.fail(&src.name, words::staged(stage));
+    }
+
+    fn duplicate(&mut self, sources: &[Source], name: Option<&str>) {
+        let t = self.tracker(Some((OnConflict::Ask, &[])));
+        if let (Some(name), [one]) = (name, sources) {
+            let folder = path::parent(&one.path).unwrap_or_default();
+            self.transfer_as(Mode::Copy, one, &folder, name, &t);
+            return;
+        }
+        // each in its own folder, under its free name (`nom (2).ext`)
+        let mut folders: Vec<(PathBuf, Vec<Source>)> = Vec::new();
+        for s in sources {
+            let folder = path::parent(&s.path).unwrap_or_default();
+            match folders.iter_mut().find(|(f, _)| path::same(f, &folder)) {
+                Some((_, v)) => v.push(s.clone()),
+                None => folders.push((folder, vec![s.clone()])),
+            }
+        }
+        for (folder, group) in folders {
+            if self.ctl.cancelled() {
+                break;
+            }
+            let paths: Vec<PathBuf> = group.iter().map(|s| s.path.clone()).collect();
+            lock(&t.results).clear();
+            lock(&t.failures).clear();
+            let result = fastcopy::transfer(Transfer::Copy, &paths, &folder, t.clone());
+            let mut sub = Run {
+                ctl: self.ctl,
+                out: Outcome::default(),
+            };
+            sub.collect(&t, Mode::Copy, result, &group);
+            self.merge(sub.out);
+        }
+    }
+
+    fn merge(&mut self, other: Outcome) {
+        self.out.done.extend(other.done);
+        self.out.failed.extend(other.failed);
+        self.out.fatal = self.out.fatal.take().or(other.fatal);
+        self.out.changed += other.changed;
+    }
+
+    fn recycle(&mut self, sources: &[Source]) {
+        let t = self.tracker(None);
+        let paths: Vec<PathBuf> = sources.iter().map(|s| s.path.clone()).collect();
+        let result = fileops::delete_tracked(&paths, false, t.clone());
+        for (from, bin) in lock(&t.results).iter().cloned() {
+            self.out.done.push(Done::Binned { from, bin });
+        }
+        self.result(&t, result, sources);
+    }
+
+    fn delete(&mut self, sources: &[Source]) {
+        let t = self.tracker(None);
+        let paths: Vec<PathBuf> = sources.iter().map(|s| s.path.clone()).collect();
+        let result = fileops::delete_tracked(&paths, true, t.clone());
+        self.result(&t, result, sources);
+    }
+
+    fn rename(&mut self, from: &Path, to: &Path) {
+        match fileops::rename(from, &name_of(to)) {
+            Ok(true) => self.out.done.push(Done::Renamed {
+                from: from.to_path_buf(),
+                to: to.to_path_buf(),
+            }),
+            Ok(false) => self.fail(name_of(from), words::ACCESS_DENIED),
+            Err(e) => self.fail(name_of(from), error_text(&e)),
+        }
+    }
+
+    fn new_folder(&mut self, at: &Path) {
+        let (dir, names) = split_existing(at);
+        match fileops::new_folder(&dir, &names) {
+            Ok(made) => self.out.done.push(Done::Created { path: made.made }),
+            Err(e) => self.fail(name_of(at), error_text(&e)),
+        }
+    }
+
+    fn new_file(&mut self, at: &Path) {
+        let dir = path::parent(at).unwrap_or_default();
+        match fileops::new_text_file(&dir, &name_of(at)) {
+            Ok(p) => self.out.done.push(Done::Created { path: p }),
+            Err(e) => self.fail(name_of(at), error_text(&e)),
+        }
+    }
+
+    /// An undo: each step on what is there now; an item changed since (gone, its place
+    /// taken) is skipped and counted. Nothing is deleted for good: what the recycle bin
+    /// does not take is left.
+    fn steps(&mut self, steps: &[Step]) {
+        let total = steps.len() as u64;
+        for (i, step) in steps.iter().enumerate() {
+            if self.ctl.cancelled() {
+                break;
+            }
+            self.ctl.progress(Progress {
+                items: i as u64,
+                total_items: total,
+                ..Progress::default()
+            });
+            match step {
+                Step::Recycle(p, seen) => self.undo_recycle(p, seen.as_ref()),
+                Step::Restore { bin, to } => {
+                    let back = recycle::restore_moved(&[(to.clone(), bin.clone())], &|| {
+                        self.ctl.cancelled()
+                    });
+                    if back.done == 1 {
+                        self.out.done.push(Done::Restored {
+                            bin: bin.clone(),
+                            to: to.clone(),
+                        });
+                    } else {
+                        self.out.changed += 1;
+                    }
+                }
+                Step::Move { from, to, seen } => self.undo_move(from, to, seen.as_ref()),
+                Step::Rename { from, to, seen } => {
+                    let case_only = path::same(from, to);
+                    if !exists(from)
+                        || (exists(to) && !case_only)
+                        || !unchanged(from, seen.as_ref())
+                    {
+                        self.out.changed += 1;
+                    } else {
+                        self.rename(from, to);
+                    }
+                }
+            }
+        }
+    }
+
+    fn undo_recycle(&mut self, p: &Path, seen: Option<&Stamp>) {
+        if !exists(p) || !unchanged(p, seen) {
+            self.out.changed += 1;
+            return;
+        }
+        if fastrecycle::bin_refuses_any(&[p.to_path_buf()]) {
+            self.fail(name_of(p), words::BIN_REFUSES);
+            return;
+        }
+        let source = Source {
+            path: p.to_path_buf(),
+            name: name_of(p),
+            is_dir: p.is_dir(),
+        };
+        self.recycle(&[source]);
+    }
+
+    fn undo_move(&mut self, from: &Path, to: &Path, seen: Option<&Stamp>) {
+        if !exists(from) || exists(to) || !unchanged(from, seen) {
+            self.out.changed += 1;
+            return;
+        }
+        let Some(folder) = path::parent(to) else {
+            self.out.changed += 1;
+            return;
+        };
+        if same_volume(from, to) {
+            let _ = std::fs::create_dir_all(&folder);
+            match fileops::rename_no_replace(from, to) {
+                Ok(()) => self.out.done.push(Done::Moved {
+                    from: from.to_path_buf(),
+                    to: to.to_path_buf(),
+                }),
+                Err(e) => self.fail(name_of(from), code_text(e.raw_os_error().unwrap_or(0))),
+            }
+            return;
+        }
+        let source = Source {
+            path: from.to_path_buf(),
+            name: name_of(from),
+            is_dir: from.is_dir(),
+        };
+        let t = self.tracker(Some((OnConflict::KeepBoth, &[])));
+        let _ = make_dirs(&folder);
+        let name = name_of(to);
+        if name.eq_ignore_ascii_case(&source.name) {
+            let result =
+                fastcopy::transfer(Transfer::Move, &[from.to_path_buf()], &folder, t.clone());
+            self.take_binned(&t);
+            if !exists(from) && exists(to) {
+                self.out.done.push(Done::Moved {
+                    from: from.to_path_buf(),
+                    to: to.to_path_buf(),
+                });
+            }
+            self.result(&t, result, std::slice::from_ref(&source));
+        } else {
+            self.transfer_as(Mode::Move, &source, &folder, &name, &t);
+        }
+    }
+}
+
+/// The engine's conflicts answered: those given before (a redo's), those the rule « Si un
+/// fichier existe » settles, then the rest asked of the view; `None` cancels the copy.
+fn ask(
+    ctl: &OpCtl,
+    rule: OnConflict,
+    given: &[(PathBuf, Resolve)],
+    list: &[fastcopy::Conflict],
+) -> Option<Vec<fastcopy::Resolve>> {
+    let preset = |c: &fastcopy::Conflict| -> Option<Resolve> {
+        if let Some((_, r)) = given.iter().find(|(p, _)| path::same(p, &c.dst)) {
+            return Some(r.clone());
+        }
+        match rule {
+            OnConflict::Ask => None,
+            OnConflict::Replace if c.mismatched() => Some(Resolve::KeepBoth),
+            OnConflict::Replace => Some(Resolve::Replace),
+            OnConflict::Skip => Some(Resolve::Skip),
+            OnConflict::KeepBoth => Some(Resolve::KeepBoth),
+        }
+    };
+    let mut answers: Vec<Option<Resolve>> = list.iter().map(preset).collect();
+    let open: Vec<Conflict> = list
+        .iter()
+        .zip(&answers)
+        .filter(|(_, a)| a.is_none())
+        .map(|(c, _)| conflict_of(c))
+        .collect();
+    if !open.is_empty() {
+        let given = ctl.ask(open)?;
+        for (c, a) in list.iter().zip(answers.iter_mut()) {
+            if a.is_none() {
+                *a = given
+                    .iter()
+                    .find(|(p, _)| path::same(p, &c.dst))
+                    .map(|(_, r)| r.clone());
+            }
+        }
+    }
+    Some(
+        answers
+            .into_iter()
+            .map(|a| match a.unwrap_or(Resolve::Skip) {
+                Resolve::Replace => fastcopy::Resolve::Replace,
+                Resolve::Skip => fastcopy::Resolve::Skip,
+                Resolve::KeepBoth => fastcopy::Resolve::KeepBoth,
+                Resolve::As(name) => fastcopy::Resolve::As(name),
+            })
+            .collect(),
+    )
+}
+
+/// The engine's conflict, as the state shows it.
+fn conflict_of(c: &fastcopy::Conflict) -> Conflict {
+    let folder = path::parent(&c.dst).unwrap_or_default();
+    let name = name_of(&c.dst);
+    let free = free_path(&folder, &name, c.dst_dir);
+    Conflict {
+        free_name: name_of(&free),
+        name,
+        folder,
+        new: Facts {
+            size: c.src_size,
+            modified_ms: ms(c.src_time),
+        },
+        existing: Facts {
+            size: c.dst_size,
+            modified_ms: ms(c.dst_time),
+        },
+        mismatched: c.mismatched(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_split_at_their_last_dot() {
+        assert_eq!(
+            split_name("rapport.pdf", false),
+            ("rapport".into(), ".pdf".into())
+        );
+        assert_eq!(
+            split_name(".gitignore", false),
+            (".gitignore".into(), String::new())
+        );
+        assert_eq!(split_name("v1.2", true), ("v1.2".into(), String::new()));
+    }
+
+    #[test]
+    fn a_new_folder_s_missing_part_is_split_from_what_exists() {
+        let root = std::env::temp_dir();
+        let at = root.join("hold-missing-a").join("b").join("c");
+        let (dir, rest) = split_existing(&at);
+        assert!(path::same(&dir, &root), "{}", dir.display());
+        assert_eq!(rest, r"hold-missing-a\b\c");
+    }
+
+    #[test]
+    fn the_drive_of_a_path() {
+        assert_eq!(drive_of(Path::new(r"E:\Sauvegarde")), "E:");
+        assert_eq!(
+            drive_of(Path::new(r"\\serveur\partage\x")),
+            r"\\serveur\partage"
+        );
+    }
+
+    /// The real engine on folders of the test's own; the bin keeps nothing of them.
+    mod on_disk {
+        use super::*;
+        use crate::ops::OpCtl;
+
+        struct Scratch(PathBuf);
+
+        impl Scratch {
+            fn new(name: &str) -> Self {
+                Self::under(&std::env::temp_dir(), name)
+            }
+
+            fn under(root: &Path, name: &str) -> Self {
+                let b = root.join(format!("hold-winops-{name}-{}", std::process::id()));
+                let _ = std::fs::remove_dir_all(&b);
+                std::fs::create_dir_all(&b).unwrap();
+                Scratch(b)
+            }
+        }
+
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
+        /// A folder on a network path (`\\localhost\C$\…\Temp`), or `None` and why: the
+        /// share's tests run only with `HOLD_TEST_NETWORK`.
+        fn network(test: &str) -> Option<PathBuf> {
+            let dir = std::env::var_os("HOLD_TEST_NETWORK").map(PathBuf::from);
+            if dir.is_none() {
+                eprintln!("NOT RUN: {test} needs HOLD_TEST_NETWORK, a folder on a network path");
+            }
+            dir
+        }
+
+        fn source(p: &Path) -> Source {
+            Source {
+                path: p.to_path_buf(),
+                name: name_of(p),
+                is_dir: p.is_dir(),
+            }
+        }
+
+        /// Removes for good what `out` sent to the bin (the test's own items only).
+        fn out_of_bin(out: &Outcome) {
+            for d in &out.done {
+                if let Done::Binned { bin, .. } = d {
+                    if bin.is_dir() {
+                        let _ = std::fs::remove_dir_all(bin);
+                    } else {
+                        let _ = std::fs::remove_file(bin);
+                    }
+                    if let Some(info) = recycle::info_record_of(bin) {
+                        let _ = std::fs::remove_file(info);
+                    }
+                }
+            }
+        }
+
+        /// `from` copied or moved to `dest`, every conflict answered `answer`.
+        fn transfer(mode: Mode, from: &Path, dest: &Path, answer: Resolve) -> Outcome {
+            let ctl = OpCtl::answering(move |list| {
+                list.iter()
+                    .map(|c| (path::join(&c.folder, &c.name), answer.clone()))
+                    .collect()
+            });
+            let work = Work::Transfer {
+                mode,
+                sources: vec![source(from)],
+                dest: dest.to_path_buf(),
+                on_conflict: OnConflict::Ask,
+                answers: Vec::new(),
+            };
+            let out = WinOps.run(&work, &ctl);
+            out_of_bin(&out);
+            out
+        }
+
+        fn names(dir: &Path) -> Vec<String> {
+            let mut names: Vec<String> = std::fs::read_dir(dir)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+        }
+
+        /// `p` opened for reading and writing but not deleting: a rename of it fails.
+        fn held_open(p: &Path) -> std::fs::File {
+            use std::os::windows::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(1 | 2)
+                .open(p)
+                .unwrap()
+        }
+
+        /// F6 to the same name in another case renames, whatever the conflict's answer,
+        /// and never takes the item for a file in its way.
+        fn case_only(dir: &Path) {
+            for (old, new) in [("rapport.pdf", "Rapport.pdf"), ("été.txt", "Été.txt")] {
+                std::fs::write(dir.join(old), old).unwrap();
+                let out = transfer(Mode::Move, &dir.join(old), &dir.join(new), Resolve::Replace);
+                assert_eq!(names(dir), [new], "{out:?}");
+                assert_eq!(std::fs::read_to_string(dir.join(new)).unwrap(), old);
+                assert!(out.failed.is_empty() && out.fatal.is_none(), "{out:?}");
+                // a copy under the other case is a copy beside it
+                let out = transfer(Mode::Copy, &dir.join(new), &dir.join(old), Resolve::Replace);
+                assert_eq!(
+                    std::fs::read_to_string(dir.join(new)).unwrap(),
+                    old,
+                    "{out:?}"
+                );
+                assert_eq!(names(dir).len(), 2, "{out:?}");
+                for n in names(dir) {
+                    assert_eq!(std::fs::read_to_string(dir.join(&n)).unwrap(), old);
+                    std::fs::remove_file(dir.join(n)).unwrap();
+                }
+            }
+        }
+
+        #[test]
+        fn a_change_of_case_alone_renames_and_never_deletes() {
+            let b = Scratch::new("case");
+            case_only(&b.0);
+        }
+
+        #[test]
+        fn a_change_of_case_alone_on_a_share_never_deletes() {
+            let Some(net) = network("a_change_of_case_alone_on_a_share_never_deletes") else {
+                return;
+            };
+            let b = Scratch::under(&net, "case-share");
+            case_only(&b.0);
+        }
+
+        /// A destination that is another hard link of the source: nothing is lost, whatever
+        /// the answer.
+        #[test]
+        fn a_hard_link_as_the_destination_loses_nothing() {
+            let b = Scratch::new("hardlink");
+            let (a, l) = (b.0.join("a.txt"), b.0.join("lien.txt"));
+            std::fs::write(&a, b"contenu").unwrap();
+            std::fs::hard_link(&a, &l).unwrap();
+            for mode in [Mode::Copy, Mode::Move] {
+                let out = transfer(mode, &a, &l, Resolve::Replace);
+                let left = names(&b.0);
+                assert!(!left.is_empty(), "{mode:?}: {out:?}");
+                for n in &left {
+                    assert_eq!(std::fs::read(b.0.join(n)).unwrap(), b"contenu", "{n}");
+                }
+                assert!(left.contains(&"lien.txt".to_string()), "{mode:?}: {left:?}");
+                if mode == Mode::Copy {
+                    assert!(left.contains(&"a.txt".to_string()), "{left:?}");
+                    assert_eq!(left.len(), 3, "a copy beside them: {left:?}");
+                }
+            }
+        }
+
+        /// The source in use: the move fails and the file that was in its way is still there.
+        fn replace_fails(src_dir: &Path, dst_dir: &Path) {
+            let (a, old) = (src_dir.join("a.txt"), dst_dir.join("b.txt"));
+            std::fs::write(&a, b"neuf").unwrap();
+            std::fs::write(&old, b"ancien").unwrap();
+            let held = held_open(&a);
+            let out = transfer(Mode::Move, &a, &old, Resolve::Replace);
+            drop(held);
+            assert!(!out.failed.is_empty(), "the move failed: {out:?}");
+            assert_eq!(std::fs::read(&old).unwrap(), b"ancien", "{out:?}");
+            assert_eq!(std::fs::read(&a).unwrap(), b"neuf");
+        }
+
+        #[test]
+        fn a_move_that_fails_keeps_the_file_it_would_replace() {
+            let b = Scratch::new("replacefails");
+            replace_fails(&b.0, &b.0);
+        }
+
+        #[test]
+        fn a_move_that_fails_on_a_share_keeps_the_file_it_would_replace() {
+            let Some(net) = network("a_move_that_fails_on_a_share_keeps_the_file_it_would_replace")
+            else {
+                return;
+            };
+            let b = Scratch::under(&net, "replacefails-share");
+            replace_fails(&b.0, &b.0);
+        }
+
+        /// Onto another volume (a share), the move's last step fails (the file in its way is
+        /// in use): the item goes back where it was, not left in the hidden staging folder.
+        #[test]
+        fn a_move_to_another_volume_that_fails_puts_the_item_back() {
+            let Some(net) = network("a_move_to_another_volume_that_fails_puts_the_item_back")
+            else {
+                return;
+            };
+            let here = Scratch::new("staged");
+            let there = Scratch::under(&net, "staged-there");
+            let (a, old) = (here.0.join("a.txt"), there.0.join("b.txt"));
+            std::fs::write(&a, b"neuf").unwrap();
+            std::fs::write(&old, b"ancien").unwrap();
+            let held = held_open(&old);
+            let out = transfer(Mode::Move, &a, &old, Resolve::Replace);
+            drop(held);
+            assert_eq!(
+                std::fs::read(&a).unwrap(),
+                b"neuf",
+                "back in place: {out:?}"
+            );
+            assert_eq!(std::fs::read(&old).unwrap(), b"ancien");
+            assert_eq!(
+                names(&there.0),
+                ["b.txt"],
+                "no staging folder left: {out:?}"
+            );
+            assert!(!out.failed.is_empty(), "{out:?}");
+            assert!(
+                !out.done.iter().any(|d| matches!(d, Done::Moved { .. })),
+                "{out:?}"
+            );
+        }
+
+        /// The same, when the item can't go back either (its folder refuses new files): it
+        /// stays in the staging folder, which the error names, and the undo knows it.
+        #[test]
+        fn a_move_that_can_neither_land_nor_go_back_is_named_and_undoable() {
+            let Some(net) =
+                network("a_move_that_can_neither_land_nor_go_back_is_named_and_undoable")
+            else {
+                return;
+            };
+            let here = Scratch::new("stuck");
+            let there = Scratch::under(&net, "stuck-there");
+            let (a, old) = (here.0.join("a.txt"), there.0.join("b.txt"));
+            std::fs::write(&a, b"neuf").unwrap();
+            std::fs::write(&old, b"ancien").unwrap();
+            let icacls = |args: &[&std::ffi::OsStr]| {
+                std::process::Command::new("icacls")
+                    .args(args)
+                    .output()
+                    .is_ok_and(|o| o.status.success())
+            };
+            // Everyone (S-1-1-0) refused new files in the source's folder
+            let folder = here.0.as_os_str();
+            if !icacls(&[folder, "/deny".as_ref(), "*S-1-1-0:(WD)".as_ref()]) {
+                eprintln!("icacls did not run here: skipped");
+                return;
+            }
+            let held = held_open(&old);
+            let out = hold_win::ops::engine_guard::with_no_shell(|| {
+                transfer(Mode::Move, &a, &old, Resolve::Replace)
+            });
+            drop(held);
+            let _ = icacls(&[folder, "/remove:d".as_ref(), "*S-1-1-0".as_ref()]);
+            assert_eq!(std::fs::read(&old).unwrap(), b"ancien");
+            let stage = std::fs::read_dir(&there.0)
+                .unwrap()
+                .flatten()
+                .map(|e| e.path())
+                .find(|p| name_of(p).ends_with(".holdstage"))
+                .unwrap_or_else(|| panic!("the staging folder stays: {out:?}"));
+            let staged = stage.join("a.txt");
+            assert_eq!(std::fs::read(&staged).unwrap(), b"neuf", "{out:?}");
+            assert!(
+                out.done.contains(&Done::Moved {
+                    from: a.clone(),
+                    to: staged.clone()
+                }),
+                "{out:?}"
+            );
+            assert!(
+                out.failed
+                    .iter()
+                    .any(|f| f.message.contains(&stage.display().to_string())),
+                "{out:?}"
+            );
+        }
+
+        /// Ctrl Z leaves an item that is no longer the one the operation left (another file
+        /// took its name): it is counted as changed, not sent to the bin nor moved back.
+        #[test]
+        fn an_undo_leaves_an_item_changed_since() {
+            let b = Scratch::new("changed");
+            let (src, dst) = (b.0.join("source"), b.0.join("cible"));
+            std::fs::create_dir_all(&src).unwrap();
+            std::fs::create_dir_all(&dst).unwrap();
+            for mode in [Mode::Copy, Mode::Move] {
+                std::fs::write(src.join("a.txt"), b"neuf").unwrap();
+                let out = transfer(mode, &src.join("a.txt"), &dst, Resolve::Skip);
+                assert_eq!(out.done.len(), 1, "{mode:?}: {out:?}");
+                // another file under its name since
+                std::fs::remove_file(dst.join("a.txt")).unwrap();
+                std::fs::write(dst.join("a.txt"), "plus récent").unwrap();
+                let undo = Work::Steps(hold_core::ops::undo::inverse(&out.done, &out.seen));
+                let back = WinOps.run(&undo, &OpCtl::answering(|_| Vec::new()));
+                out_of_bin(&back);
+                assert_eq!(back.changed, 1, "{mode:?}: {back:?}");
+                assert_eq!(
+                    std::fs::read(dst.join("a.txt")).unwrap(),
+                    "plus récent".as_bytes(),
+                    "{mode:?}"
+                );
+                std::fs::remove_file(dst.join("a.txt")).unwrap();
+                let _ = std::fs::remove_file(src.join("a.txt"));
+            }
+        }
+    }
+}

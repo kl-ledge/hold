@@ -5,9 +5,11 @@ import { intents } from "../lib/ipc";
 import type { RowCache } from "../lib/rowCache";
 import { send } from "../lib/send";
 import { clickRow } from "../lib/clickRow";
+import { rightClick } from "../lib/contextMenu";
 import { ROW_HIDDEN, ROW_MARKED, type Row, type TabView } from "../lib/snapshot";
 import { useSettled } from "../lib/useSettled";
 import { useViewport } from "../lib/useViewport";
+import { RenameField } from "./RenameField";
 import { RowIcon } from "./RowIcon";
 
 /** A tile of the Icons view: 112 × 132 px, 8 px apart, 12 px from the edges (the mockup's grid). */
@@ -72,6 +74,7 @@ export function IconGrid({
     const hidden = drawn !== undefined && (drawn.row[6] & ROW_HIDDEN) !== 0;
     const marked = drawn !== undefined && (drawn.row[6] & ROW_MARKED) !== 0;
     const generation = drawn?.generation ?? tab.generation;
+    const renaming = tab.rename !== null && tab.rename.row === i ? tab.rename : null;
     tiles.push(
       <div
         key={i}
@@ -89,6 +92,10 @@ export function IconGrid({
           steer.current++;
           send("open_row", intents.openRow(tab.id, generation, i));
         }}
+        onContextMenu={(e) => {
+          steer.current++;
+          rightClick(e, tab.id, generation, { row: i });
+        }}
       >
         {drawn && (
           <>
@@ -103,7 +110,7 @@ export function IconGrid({
                 src={pictureOf(drawn.row[5], i)}
               />
             </span>
-            <span className="hold-tile-label">{label(drawn.row)}</span>
+            {renaming ? <RenameField tab={tab.id} rename={renaming} /> : <span className="hold-tile-label">{label(drawn.row)}</span>}
           </>
         )}
       </div>,
@@ -111,7 +118,14 @@ export function IconGrid({
   }
 
   return (
-    <div ref={ref} role="listbox" aria-label="Fichiers" aria-multiselectable="true" className="hold-grid">
+    <div
+      ref={ref}
+      role="listbox"
+      aria-label="Fichiers"
+      aria-multiselectable="true"
+      className="hold-grid"
+      onContextMenu={(e) => rightClick(e, tab.id, tab.generation, "background")}
+    >
       <div className="hold-grid-body" style={{ height: `${lines > 0 ? 2 * TILE.pad + lines * pitchY - TILE.gap : 0}px` }}>
         {tiles}
       </div>
