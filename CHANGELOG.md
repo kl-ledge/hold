@@ -1,6 +1,15 @@
 # Changelog
 
-Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; edit it before the release commit if a line needs it.
+Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; edit it before the release commit if a line needs it, and move what `Unreleased` holds into it.
+
+## Unreleased
+
+### Features
+
+- quick view on Ctrl Q: the file under the cursor shown in place of the other pane, following the cursor; Tab gives it the keyboard to scroll
+- viewer on F3: the file in large with its details, ↑ ↓ for the next file, zoom on images and PDFs, Entrée to open it
+- previews of text and code, images and PDFs without opening them; the details for everything else, and an online-only file is never downloaded
+- editor on F4, and on a file just made with Maj F4: Notepad, or the program named by `"editor"` in settings.json
 
 ## 0.2.0 - 2026-12-22
 
