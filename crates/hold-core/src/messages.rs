@@ -95,6 +95,28 @@ pub fn open_failed(name: &str, failure: &OpenFailure) -> Alert {
     }
 }
 
+/// The alert for `cd` (or a folder typed alone) to a folder that is not there:
+/// `Dossier introuvable : D:\Projets\nulle-part`.
+pub fn folder_not_found(path: &str) -> Alert {
+    Alert::new("Dossier introuvable : ", path, "")
+}
+
+/// The alert for a command Windows did not launch: `Impossible de lancer « setup.exe » : `
+/// followed by Windows' message.
+pub fn launch_failed(program: &str, message: &str) -> Alert {
+    Alert::new(
+        "Impossible de lancer « ",
+        program,
+        &format!(" » : {message}"),
+    )
+}
+
+/// A group's tip in the favourites menu: `Projets : 3 favoris` (`1 favori`).
+pub fn favorites_tip(group: &str, count: usize) -> String {
+    let word = if count == 1 { "favori" } else { "favoris" };
+    format!("{group} : {count} {word}")
+}
+
 /// A count as the summary writes it: digits grouped by three with a no-break space
 /// (`41 200`).
 pub fn count_fr(n: u64) -> String {
@@ -122,6 +144,24 @@ pub fn summary(dirs: u64, files: u64, bytes: u64) -> String {
         counted(files, "fichier", "fichiers"),
         size_fr(bytes)
     )
+}
+
+/// The summary of a listed folder with marks: `3 marqués sur 14, 1,2 Mo · ` before the
+/// summary without marks (`1 marqué sur 14`). `total` counts the entries shown, `..` left
+/// out; `bytes` is what the marked entries weigh.
+pub fn summary_marked(marked: u64, total: u64, bytes: u64, summary: &str) -> String {
+    format!(
+        "{} sur {}, {} · {summary}",
+        counted(marked, "marqué", "marqués"),
+        count_fr(total),
+        size_fr(bytes)
+    )
+}
+
+/// The summary of a list the quick filter narrows: `summary` (which counts what the list
+/// shows), then ` · filtre « rap »`.
+pub fn summary_filtered(summary: &str, text: &str) -> String {
+    format!("{summary} · filtre « {text} »")
 }
 
 /// The summary while a folder is read: `Lecture… 41 200 éléments`.
@@ -183,6 +223,20 @@ mod tests {
     }
 
     #[test]
+    fn the_command_line_s_failures_have_the_spec_s_sentences() {
+        assert_eq!(
+            folder_not_found(r"D:\Projets\nulle-part").text(),
+            r"Dossier introuvable : D:\Projets\nulle-part"
+        );
+        let a = launch_failed("setup.exe", "Le fichier spécifié est introuvable.");
+        assert_eq!(
+            a.text(),
+            "Impossible de lancer « setup.exe » : Le fichier spécifié est introuvable."
+        );
+        assert_eq!(a.subject, "setup.exe");
+    }
+
+    #[test]
     fn the_path_is_apart_for_the_mono_font() {
         let a = list_failed(ListError::AccessDenied, Path::new(r"D:\x"), &no_os).unwrap();
         assert_eq!(
@@ -201,5 +255,21 @@ mod tests {
         assert_eq!(reading(41_200), format!("Lecture… 41{NBSP}200 éléments"));
         assert_eq!(count_fr(1_234_567), format!("1{NBSP}234{NBSP}567"));
         assert_eq!(count_fr(999), "999");
+    }
+
+    #[test]
+    fn the_marks_come_before_the_summary() {
+        assert_eq!(
+            summary_marked(3, 14, 1_258_291, &summary(6, 8, 324_403)),
+            format!("3 marqués sur 14, 1,2{NBSP}Mo · 6 dossiers · 8 fichiers, 316,8{NBSP}Ko")
+        );
+        assert_eq!(
+            summary_marked(1, 14, 0, "x"),
+            format!("1 marqué sur 14, 0{NBSP}o · x")
+        );
+        assert_eq!(
+            summary_marked(1_200, 41_200, 0, "x"),
+            format!("1{NBSP}200 marqués sur 41{NBSP}200, 0{NBSP}o · x")
+        );
     }
 }

@@ -8,11 +8,14 @@
 use serde::{Deserialize, Serialize};
 
 use crate::drive::DriveKind;
-use crate::format::free_of_fr;
-use crate::keymap::KeyBinding;
+use crate::favorites::{self, Favorite};
+use crate::format::{free_fr, free_of_fr};
+use crate::history;
+use crate::keymap::{self, Action, KeyBinding};
 use crate::listing::TabId;
 use crate::messages::{self, Alert};
 use crate::path;
+use crate::settings::Letters;
 use crate::sort::SortSpec;
 use crate::state::{Core, ListState, Tab, View};
 use crate::update::UpdateView;
@@ -21,8 +24,10 @@ use crate::update::UpdateView;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
-    /// The panes, left to right (one in lot 1).
+    /// The panes shown, left to right: one, or two with `split`.
     pub panes: Vec<PaneView>,
+    /// Two panes shown (Ctrl F11, « Deux volets »).
+    pub split: bool,
     /// The index of the active pane.
     pub active_pane: usize,
     /// The drives, for the drives popup.
@@ -33,6 +38,63 @@ pub struct Snapshot {
     pub keymap: Vec<KeyBinding>,
     /// Where Hold's own update stands: the title bar's « Mise à jour prête » pill.
     pub update: UpdateView,
+    /// The command line's prompt: the active pane's folder and `>` (`D:\Projets\berth>`).
+    pub prompt: String,
+    /// Where letters typed in a pane go (`letters` in `settings.json`).
+    pub letters: Letters,
+    /// The function key bar is shown (`functionBar` in `settings.json`).
+    pub function_bar: bool,
+    /// The function key bar's seven buttons, left to right: Voir, Modifier, Copier,
+    /// Déplacer, Nouveau dossier, Supprimer, Quitter.
+    pub function_keys: Vec<FunctionKey>,
+    /// The favourites menu (Ctrl D, the star), first level first.
+    pub favorites: Vec<FavoriteView>,
+}
+
+/// A row of the favourites menu: a favourite, a group, or both.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FavoriteView {
+    /// Its name.
+    pub name: String,
+    /// The underlined letter that picks it, as an index among the name's characters (not
+    /// UTF-16 units); `None` when every letter of the name is taken.
+    pub accel: Option<u32>,
+    /// The folder it opens, as Hold reads it (`%NAME%` expanded); as written when it is not
+    /// a path. `None` for a group alone.
+    pub path: Option<String>,
+    /// The drive letter shown at its right (`D:`); `None` for a group alone and a share.
+    pub drive: Option<String>,
+    /// Its tip: the path, or `Projets : 3 favoris` for a group alone.
+    pub tip: String,
+    /// The panes shown whose folder it is: they show a check.
+    pub panes: Vec<usize>,
+    /// Its submenu; `None` without one.
+    pub items: Option<Vec<FavoriteView>>,
+}
+
+/// The function key bar's actions, left to right (the spec's « Libellés »).
+const FUNCTION_KEYS: [Action; 7] = [
+    Action::View,
+    Action::Edit,
+    Action::CopyToOther,
+    Action::MoveToOther,
+    Action::NewFolder,
+    Action::Delete,
+    Action::Quit,
+];
+
+/// A button of the function key bar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FunctionKey {
+    /// What a click does: the action of its key.
+    pub action: Action,
+    /// Its key in the table in use, as a person reads it (`F3`, `Alt F4`); `None` when the
+    /// action has none: the label shows alone.
+    pub key: Option<String>,
+    /// It works: Quitter; F3 to F8 are greyed until their lot.
+    pub enabled: bool,
 }
 
 /// One pane: its tab bar, and its active tab in full.
@@ -94,8 +156,8 @@ pub struct TabView {
     pub drive: String,
     /// The path line's segments, root first; the last is the folder.
     pub crumbs: Vec<Crumb>,
-    /// The free space at the right of the path line, `612,0 Go libres sur 1,8 To`; `None`
-    /// when the drive's size is not known.
+    /// The free space at the right of the path line, `612,0 Go libres sur 1,8 To`, or
+    /// `612,0 Go libres` in two panes; `None` when the drive's size is not known.
     pub free: Option<String>,
     /// The sort, for the column headers' arrow.
     pub sort: SortSpec,
@@ -115,6 +177,9 @@ pub struct TabView {
     pub row_count: u32,
     /// The cursor's row.
     pub cursor: u32,
+    /// The name of the entry under the cursor (`Cargo.toml`), for Ctrl Entrée and Ctrl Maj
+    /// Entrée; `None` on `..` and in an empty list.
+    pub cursor_name: Option<String>,
     /// The generation of the rows: [`Core::rows`] refuses any other.
     pub generation: u64,
     /// Reading, ready or failed.
@@ -122,11 +187,37 @@ pub struct TabView {
     /// Entries received so far.
     pub received: u64,
     /// The folder is listed and has nothing to show: « Ce dossier est vide. » under `..`.
+    /// Never while the quick filter is set: a filter that keeps nothing is not an empty
+    /// folder.
     pub empty: bool,
-    /// The line under the list; empty when the listing failed.
+    /// How many entries shown are marked.
+    pub marked: u64,
+    /// The line under the list, with the marks before it when there are some and the quick
+    /// filter after it when it is set; empty when the listing failed.
     pub summary: String,
+    /// The quick filter's text as typed (Ctrl S), while the list is filtered.
+    pub filter: Option<String>,
+    /// The folder is a favourite: the path line's star is full, and the menu offers
+    /// « Retirer des favoris ».
+    pub favorite: bool,
     /// The alert line above the list, until the next action.
     pub alert: Option<Alert>,
+    /// The history popup (Alt ↓): the tab's last 20 distinct folders, the most recent at
+    /// the top, the open one at step 0.
+    pub history: Vec<HistoryPlace>,
+}
+
+/// A folder of the history popup.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryPlace {
+    /// Its name: `berth`, or the drive (`D:`) for a root.
+    pub name: String,
+    /// Its path: `D:\Projets\berth`.
+    pub path: String,
+    /// What to send to `history_go`: places back (negative) or forward (positive); 0 for
+    /// the folder open, which has the check.
+    pub step: i32,
 }
 
 /// A drive of the sidebar.
@@ -164,9 +255,9 @@ impl Core {
     pub fn snapshot(&self) -> Snapshot {
         let (ap, at) = self.active();
         let current = path::drive_label(self.tab(ap, at).path());
+        let tree = favorites::read(&self.favorites).0;
         Snapshot {
-            panes: self
-                .panes
+            panes: self.panes[..self.shown()]
                 .iter()
                 .map(|pane| PaneView {
                     tabs: pane
@@ -179,10 +270,11 @@ impl Core {
                         })
                         .collect(),
                     active_tab: pane.active,
-                    tab: self.tab_view(&pane.tabs[pane.active]),
+                    tab: self.tab_view(&pane.tabs[pane.active], &tree),
                 })
                 .collect(),
             active_pane: self.active_pane,
+            split: self.shown() == 2,
             drives: self
                 .drives
                 .iter()
@@ -202,16 +294,79 @@ impl Core {
             show_hidden: self.show_hidden,
             keymap: self.keymap.clone(),
             update: self.update.clone(),
+            prompt: format!("{}>", self.tab(ap, at).path().to_string_lossy()),
+            letters: self.letters,
+            function_bar: self.function_bar,
+            function_keys: FUNCTION_KEYS
+                .iter()
+                .map(|&action| FunctionKey {
+                    action,
+                    key: self
+                        .keymap
+                        .iter()
+                        .find(|b| b.action == action)
+                        .map(|b| keymap::shown(&b.keys)),
+                    enabled: action == Action::Quit,
+                })
+                .collect(),
+            favorites: self.favorite_views(&tree, &favorites::RESERVED),
         }
     }
 
-    fn tab_view(&self, tab: &Tab) -> TabView {
+    /// One level of the favourites menu; `reserved`, the letters its own rows keep.
+    fn favorite_views(&self, level: &[Favorite], reserved: &[char]) -> Vec<FavoriteView> {
+        let accels = favorites::accelerators(level.iter().map(|f| f.name.as_str()), reserved);
+        level
+            .iter()
+            .zip(accels)
+            .map(|(f, accel)| {
+                let dir = f.path.as_deref().and_then(|p| self.favorite_path(p));
+                let path = dir
+                    .as_ref()
+                    .map(|d| d.to_string_lossy().into_owned())
+                    .or_else(|| f.path.clone());
+                let drive = dir
+                    .as_deref()
+                    .map(path::drive_label)
+                    .filter(|d| d.len() == 2 && d.ends_with(':'));
+                let tip = match (&path, &f.items) {
+                    (Some(p), _) => p.clone(),
+                    (None, items) => {
+                        messages::favorites_tip(&f.name, items.as_ref().map_or(0, Vec::len))
+                    }
+                };
+                FavoriteView {
+                    name: f.name.clone(),
+                    accel: accel.map(|i| i as u32),
+                    path,
+                    drive,
+                    tip,
+                    panes: dir.as_deref().map_or_else(Vec::new, |d| {
+                        (0..self.shown())
+                            .filter(|&p| {
+                                let pane = &self.panes[p];
+                                path::same(pane.tabs[pane.active].path(), d)
+                            })
+                            .collect()
+                    }),
+                    items: f
+                        .items
+                        .as_ref()
+                        .map(|items| self.favorite_views(items, &[])),
+                }
+            })
+            .collect()
+    }
+
+    /// A pane's active tab; `tree`, the favourites, for its star.
+    fn tab_view(&self, tab: &Tab, tree: &[Favorite]) -> TabView {
         let dir = tab.path();
         let drive = path::drive_label(dir);
         let up = tab.up();
         let list = &tab.list;
         let ready = list.state == ListState::Ready;
         let failed = list.state == ListState::Failed;
+        let (marked, marked_bytes) = tab.marked();
         TabView {
             id: tab.id,
             path: dir.to_string_lossy().into_owned(),
@@ -226,7 +381,13 @@ impl Core {
                 .drives
                 .iter()
                 .find(|d| d.total > 0 && drive.eq_ignore_ascii_case(&format!("{}:", d.letter)))
-                .map(|d| free_of_fr(d.free, d.total)),
+                .map(|d| {
+                    if self.shown() == 2 {
+                        free_fr(d.free)
+                    } else {
+                        free_of_fr(d.free, d.total)
+                    }
+                }),
             drive,
             sort: tab.sort,
             view: tab.view,
@@ -237,6 +398,9 @@ impl Core {
             parent_row: up,
             row_count: list.rows(up),
             cursor: tab.cursor.row,
+            cursor_name: list
+                .entry_at(tab.cursor.row, up)
+                .map(|e| e.name.to_string()),
             generation: tab.generation,
             listing: match list.state {
                 ListState::Ready => ListingState::Ready,
@@ -244,15 +408,37 @@ impl Core {
                 ListState::Idle | ListState::Reading => ListingState::Reading,
             },
             received: list.entries.len() as u64,
-            empty: ready && list.order.is_empty(),
+            empty: ready && list.order.is_empty() && tab.filter.is_none(),
+            marked,
             summary: if ready {
-                messages::summary(list.dirs, list.files, list.bytes)
+                let summary = messages::summary(list.dirs, list.files, list.bytes);
+                let summary = if marked > 0 {
+                    messages::summary_marked(marked, list.dirs + list.files, marked_bytes, &summary)
+                } else {
+                    summary
+                };
+                match &tab.filter {
+                    Some(f) => messages::summary_filtered(&summary, &f.text),
+                    None => summary,
+                }
             } else if failed {
                 String::new()
             } else {
                 messages::reading(list.entries.len() as u64)
             },
+            filter: tab.filter.as_ref().map(|f| f.text.clone()),
             alert: tab.alert.clone(),
+            favorite: favorites::contains(tree, dir, &|p| self.favorite_path(p)),
+            history: tab
+                .history
+                .places(history::PLACES)
+                .into_iter()
+                .map(|h| HistoryPlace {
+                    name: path::title(&h.path),
+                    path: h.path.to_string_lossy().into_owned(),
+                    step: h.step,
+                })
+                .collect(),
         }
     }
 }

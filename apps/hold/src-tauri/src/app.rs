@@ -17,7 +17,7 @@ use hold_core::state::{Core, Effects, Env};
 use hold_engine::drives::{DrivesRefresher, REFRESH_EVERY};
 use hold_engine::hub::{FRAME, Hub, HubConfig};
 use hold_engine::icons::Icons;
-use hold_engine::windows::{ShellPainter, WinDirs, WinDrives};
+use hold_engine::windows::{ShellPainter, WinDirs, WinDrives, WinSizes};
 use tauri::{App, Manager, WindowEvent};
 
 use crate::publish::TauriOut;
@@ -80,7 +80,12 @@ fn load_settings(out: &TauriOut, path: Option<PathBuf>) -> (Settings, Option<Pat
         return (Settings::default(), None);
     };
     match settings::load(&path) {
-        Ok(LoadOutcome::Loaded(s)) => (*s, Some(path)),
+        Ok(LoadOutcome::Loaded(s, notes)) => {
+            for note in notes {
+                out.log(&format!("settings: {note}"));
+            }
+            (*s, Some(path))
+        }
         Ok(LoadOutcome::FirstRun) => (Settings::default(), Some(path)),
         Ok(LoadOutcome::Recovered { backup }) => {
             out.log(&format!(
@@ -122,6 +127,10 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
         use hold_engine::hub::Outside;
         out.log(&format!("settings: keymap: {note}"));
     }
+    for note in hold_core::favorites::read(&settings.favorites).1 {
+        use hold_engine::hub::Outside;
+        out.log(&format!("settings: favorites: {note}"));
+    }
     let env = Env {
         tz: Arc::new(hold_win::time::WindowsTime),
         os_message: Arc::new(hold_win::open::system_message),
@@ -152,6 +161,7 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
             started,
             frame: FRAME,
             icons: Some(icons),
+            sizes: Arc::new(WinSizes),
         },
     );
     let arg = folder_argument();

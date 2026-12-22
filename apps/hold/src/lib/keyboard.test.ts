@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test, vi } from "vitest";
 import fixture from "../../../../crates/hold-core/tests/fixtures/snapshot.json";
-import { handleKey, installKeyboard, matchKey, type KeyPress } from "./keyboard";
+import { handleKey, installKeyboard, matchKey, type CommandLineKeys, type KeyPress } from "./keyboard";
 import type { Action, KeyBinding } from "./snapshot";
 
 const keymap = fixture.keymap as KeyBinding[];
@@ -23,11 +23,17 @@ test("digits match by their physical key, as in Rust", () => {
   expect(matchKey(keymap, press("1", "Digit1"))).toBeNull();
 });
 
-test("Ctrl \\ is Ctrl AltGr 8 on AZERTY, and AltGr never makes Alt", () => {
+test("AltGr's characters are typed text, and AltGr never makes Alt", () => {
   expect(matchKey(keymap, press("\\", "Backslash", { ctrl: true }))).toBe("driveRoot");
-  expect(matchKey(keymap, press("\\", "Digit8", { ctrl: true, alt: true, altGraph: true }))).toBe("driveRoot");
+  // AZERTY: AltGr 8 types \ (Ctrl and Alt for Windows): not Ctrl \
+  expect(matchKey(keymap, press("\\", "Digit8", { ctrl: true, alt: true, altGraph: true }))).toBeNull();
   expect(matchKey(keymap, press("€", "KeyE", { ctrl: true, alt: true, altGraph: true }))).toBeNull();
+  expect(matchKey(keymap, press("@", "Digit0", { ctrl: true, alt: true, altGraph: true }))).toBeNull();
   expect(matchKey(keymap, press("~", "Digit2", { ctrl: true, alt: true, altGraph: true }))).toBeNull();
+  // AltGr on a key that types its own letter: Ctrl Alt and the letter, never Ctrl A
+  expect(matchKey(keymap, press("a", "KeyQ", { ctrl: true, alt: true, altGraph: true }))).toEqual({ quickJump: "A" });
+  // a real left Ctrl Alt A that Chromium reports with AltGraph
+  expect(matchKey(keymap, press("a", "KeyA", { ctrl: true, alt: true, altGraph: true }))).toEqual({ quickJump: "A" });
 });
 
 test("AltGr ← is not Alt ←: a key that types nothing keeps every modifier", () => {
@@ -44,7 +50,8 @@ test("letters follow the layout and named keys their name", () => {
   expect(matchKey(keymap, press("F3", "F3", { ctrl: true, shift: true }))).toBe("sortReverse");
   expect(matchKey(keymap, press("ArrowLeft", "ArrowLeft", { alt: true }))).toBe("back");
   expect(matchKey(keymap, press("Tab", "Tab", { ctrl: true, shift: true }))).toBe("tabPrev");
-  expect(matchKey(keymap, press("F5", "F5"))).toBeNull();
+  expect(matchKey(keymap, press("F5", "F5"))).toBe("copyToOther");
+  expect(matchKey(keymap, press("F9", "F9"))).toBeNull();
 });
 
 /** Dispatches a keydown on `target` and returns the event and what `handleKey` ran. */
@@ -64,21 +71,21 @@ test("Alt 1 goes to tab 1 and Ctrl Shift F3 reverses the sort", () => {
   expect(keydown({ key: "F3", code: "F3", ctrlKey: true, shiftKey: true }).ran).toEqual(["sortReverse"]);
 });
 
-test("AZERTY: Alt & is Alt 1, Ctrl AltGr 8 the drive's root, € nothing", () => {
+test("AZERTY: Alt & is Alt 1, AltGr 8 and € no action", () => {
   expect(keydown({ key: "&", code: "Digit1", altKey: true }).ran).toEqual([{ tabGo: 1 }]);
-  expect(keydown({ key: "\\", code: "Digit8", ctrlKey: true, altKey: true }, document.body, true).ran).toEqual(["driveRoot"]);
+  expect(keydown({ key: "\\", code: "Digit8", ctrlKey: true, altKey: true }, document.body, true).ran).toEqual([]);
   expect(keydown({ key: "€", code: "KeyE", ctrlKey: true, altKey: true }, document.body, true).ran).toEqual([]);
 });
 
 test("the WebView's own keys are swallowed and do nothing", () => {
+  // (F5 and Ctrl P are Hold's now: Copier and the pane's path in the command line)
   for (const init of [
-    { key: "F5", code: "F5" },
+    { key: "F9", code: "F9" },
     { key: "f", code: "KeyF", ctrlKey: true },
-    { key: "p", code: "KeyP", ctrlKey: true },
-    { key: "+", code: "NumpadAdd", ctrlKey: true },
+    { key: "j", code: "KeyJ", ctrlKey: true },
+    { key: "+", code: "Equal", ctrlKey: true, shiftKey: true },
     { key: "-", code: "Minus", ctrlKey: true },
     { key: "F12", code: "F12" },
-    { key: " ", code: "Space" },
   ]) {
     const { event, ran } = keydown(init);
     expect(ran, init.key).toEqual([]);
@@ -105,9 +112,64 @@ test("Ctrl R refreshes the folder, not the page", () => {
   expect(event.defaultPrevented).toBe(true);
 });
 
-test("Tab still moves the focus", () => {
-  expect(keydown({ key: "Tab", code: "Tab" }).event.defaultPrevented).toBe(false);
+test("Tab goes to the other pane; Shift Tab still moves the focus", () => {
+  const tab = keydown({ key: "Tab", code: "Tab" });
+  expect(tab.ran).toEqual(["otherPane"]);
+  expect(tab.event.defaultPrevented).toBe(true);
   expect(keydown({ key: "Tab", code: "Tab", shiftKey: true }).event.defaultPrevented).toBe(false);
+});
+
+test("Ctrl F11, Ctrl U, Ctrl ← and Ctrl → are the two panes' keys", () => {
+  expect(matchKey(keymap, press("F11", "F11", { ctrl: true }))).toBe("twoPanes");
+  expect(matchKey(keymap, press("u", "KeyU", { ctrl: true }))).toBe("swapPanes");
+  expect(matchKey(keymap, press("ArrowLeft", "ArrowLeft", { ctrl: true }))).toBe("openLeft");
+  expect(matchKey(keymap, press("ArrowRight", "ArrowRight", { ctrl: true }))).toBe("openRight");
+});
+
+test("Space, Insert and Shift ↑ ↓ mark; the keypad's + - * / are told from the main keyboard's", () => {
+  expect(matchKey(keymap, press(" ", "Space"))).toBe("mark");
+  expect(matchKey(keymap, press("Insert", "Insert"))).toBe("markNoSize");
+  expect(matchKey(keymap, press("ArrowUp", "ArrowUp", { shift: true }))).toBe("markUp");
+  expect(matchKey(keymap, press("ArrowDown", "ArrowDown", { shift: true }))).toBe("markDown");
+  expect(matchKey(keymap, press("a", "KeyQ", { ctrl: true }))).toBe("markAll");
+  expect(matchKey(keymap, press("A", "KeyQ", { ctrl: true, shift: true }))).toBe("unmarkAll");
+  expect(matchKey(keymap, press("+", "NumpadAdd"))).toBe("markMask");
+  expect(matchKey(keymap, press("-", "NumpadSubtract"))).toBe("unmarkMask");
+  expect(matchKey(keymap, press("*", "NumpadMultiply"))).toBe("invertMarks");
+  expect(matchKey(keymap, press("/", "NumpadDivide"))).toBe("restoreMarks");
+  expect(matchKey(keymap, press("+", "NumpadAdd", { ctrl: true }))).toBe("markAll");
+  expect(matchKey(keymap, press("-", "NumpadSubtract", { ctrl: true }))).toBe("unmarkAll");
+  expect(matchKey(keymap, press("+", "NumpadAdd", { alt: true }))).toBe("markSameExt");
+  // the main keyboard's + - * / are characters, for the command line (task 4)
+  expect(matchKey(keymap, press("+", "Equal", { shift: true }))).toBeNull();
+  expect(matchKey(keymap, press("+", "BracketRight"))).toBeNull();
+  expect(matchKey(keymap, press("*", "Backslash"))).toBeNull();
+  expect(matchKey(keymap, press("-", "Digit6"))).toBeNull();
+  expect(matchKey(keymap, press("/", "Slash", { shift: true }))).toBeNull();
+  expect(matchKey(keymap, press("-", "Minus", { ctrl: true }))).toBeNull();
+  const space = keydown({ key: " ", code: "Space" });
+  expect(space.ran).toEqual(["mark"]);
+  expect(space.event.defaultPrevented, "the list does not scroll").toBe(true);
+});
+
+test("Alt Shift Enter computes the folders' sizes, Enter still opens", () => {
+  expect(matchKey(keymap, press("Enter", "Enter", { alt: true, shift: true }))).toBe("folderSizes");
+  expect(matchKey(keymap, press("Enter", "Enter"))).toBe("open");
+  const sizes = keydown({ key: "Enter", code: "Enter", altKey: true, shiftKey: true });
+  expect(sizes.ran).toEqual(["folderSizes"]);
+});
+
+test("letting Shift go ends a run of Shift ↑ ↓", () => {
+  const run = vi.fn();
+  const released = vi.fn();
+  const stop = installKeyboard(window, () => ({ keymap, run, released }));
+  document.body.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: "ArrowDown", code: "ArrowDown", shiftKey: true }));
+  expect(released).not.toHaveBeenCalled();
+  document.body.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: "Shift", code: "ShiftLeft" }));
+  expect(released).toHaveBeenCalledTimes(1);
+  stop();
+  document.body.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: "Shift", code: "ShiftLeft" }));
+  expect(released).toHaveBeenCalledTimes(1);
 });
 
 test("Backspace in the Ctrl L field edits the field and does not go up", () => {
@@ -162,4 +224,228 @@ test("the window swallows the native context menu and the middle button's scroll
   stop();
   document.body.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Enter", code: "Enter" }));
   expect(run).toHaveBeenCalledTimes(1);
+});
+
+/** The command line's side of the keyboard, every call noted. */
+function lineKeys(letters: "commandLine" | "quickJump" = "commandLine") {
+  const field = document.createElement("input");
+  const line = {
+    field,
+    letters,
+    type: vi.fn(),
+    quickJump: vi.fn(),
+    jumping: false,
+    jump: vi.fn(),
+    submit: vi.fn(),
+    leave: vi.fn(),
+  } satisfies CommandLineKeys;
+  return line;
+}
+
+/** Dispatches a keydown on `target` with the command line `line`; returns the event and the actions run. */
+function keydownWith(line: CommandLineKeys, init: KeyboardEventInit, target: EventTarget = document.body, altGraph = false) {
+  const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+  if (altGraph) Object.defineProperty(event, "getModifierState", { value: (m: string) => m === "AltGraph" });
+  Object.defineProperty(event, "target", { value: target });
+  const ran: Action[] = [];
+  handleKey(event, keymap, (action) => ran.push(action), line);
+  return { event, ran };
+}
+
+test("a letter typed in a pane goes to the command line, which takes the keyboard", () => {
+  const line = lineKeys();
+  for (const [key, code] of [
+    ["n", "KeyN"],
+    ["N", "KeyN"],
+    ["é", "Digit2"],
+    ["+", "Equal"],
+    ["*", "Backslash"],
+  ] as const) {
+    const { event, ran } = keydownWith(line, { key, code, shiftKey: key === "N" });
+    expect(ran, key).toEqual([]);
+    expect(event.defaultPrevented, key).toBe(true);
+    expect(line.type).toHaveBeenLastCalledWith(key);
+  }
+  // AltGr types a character too
+  keydownWith(line, { key: "€", code: "KeyE", ctrlKey: true, altKey: true }, document.body, true);
+  expect(line.type).toHaveBeenLastCalledWith("€");
+  const backslash = keydownWith(line, { key: "\\", code: "Digit8", ctrlKey: true, altKey: true }, document.body, true);
+  expect(backslash.ran).toEqual([]);
+  expect(line.type).toHaveBeenLastCalledWith("\\");
+  expect(line.quickJump).not.toHaveBeenCalled();
+});
+
+test("no key of the table goes to the line: Space marks, the keypad's + opens the mask", () => {
+  const line = lineKeys();
+  expect(keydownWith(line, { key: " ", code: "Space" }).ran).toEqual(["mark"]);
+  expect(keydownWith(line, { key: "+", code: "NumpadAdd" }).ran).toEqual(["markMask"]);
+  // Ctrl Alt and a letter is the quick jump's, not the line's
+  expect(keydownWith(line, { key: "n", code: "KeyN", ctrlKey: true, altKey: true }).ran).toEqual([{ quickJump: "N" }]);
+  expect(line.type).not.toHaveBeenCalled();
+});
+
+test("Ctrl Alt and a letter is the quick jump on QWERTY and AZERTY; AltGr's characters go to the line instead", () => {
+  const line = lineKeys();
+  // AZERTY: the A of the layout is where QWERTY has Q
+  expect(keydownWith(line, { key: "a", code: "KeyQ", ctrlKey: true, altKey: true }).ran).toEqual([{ quickJump: "A" }]);
+  expect(matchKey(keymap, press("e", "KeyE", { ctrl: true, alt: true }))).toEqual({ quickJump: "E" });
+  // AltGr E types €: the line gets it, the quick jump does not open
+  expect(keydownWith(line, { key: "€", code: "KeyE", ctrlKey: true, altKey: true }, document.body, true).ran).toEqual([]);
+  expect(line.type).toHaveBeenLastCalledWith("€");
+  expect(line.quickJump).not.toHaveBeenCalled();
+  // AltGr on a key without an AltGr character: the quick jump, not Ctrl A
+  expect(keydownWith(line, { key: "a", code: "KeyQ", ctrlKey: true, altKey: true }, document.body, true).ran).toEqual([{ quickJump: "A" }]);
+  expect(matchKey(keymap, press("ArrowDown", "ArrowDown", { alt: true }))).toBe("history");
+});
+
+test("while the quick jump shows, letters, Retour arrière, ↓ ↑, Échap and Entrée are its keys", () => {
+  const line = { ...lineKeys(), jumping: true };
+  for (const [init, call] of [
+    [{ key: "c", code: "KeyC" }, ["quickJump", "c"]],
+    [{ key: "C", code: "KeyC", shiftKey: true }, ["quickJump", "C"]],
+    [{ key: " ", code: "Space" }, ["quickJump", " "]],
+    [{ key: "Backspace", code: "Backspace" }, ["jump", "erase"]],
+    [{ key: "ArrowDown", code: "ArrowDown" }, ["jump", "next"]],
+    [{ key: "ArrowUp", code: "ArrowUp" }, ["jump", "previous"]],
+    [{ key: "Escape", code: "Escape" }, ["jump", "escape"]],
+    [{ key: "s", code: "KeyS", ctrlKey: true }, ["jump", "mode"]],
+    [{ key: "Enter", code: "Enter" }, ["jump", "open"]],
+  ] as const) {
+    line.quickJump.mockClear();
+    line.jump.mockClear();
+    const { event, ran } = keydownWith(line, init);
+    expect(ran, init.key).toEqual([]);
+    expect(event.defaultPrevented, init.key).toBe(true);
+    expect(line[call[0]], init.key).toHaveBeenCalledWith(call[1]);
+  }
+  expect(line.type).not.toHaveBeenCalled();
+  // Ctrl Alt and a letter goes on typing
+  line.quickJump.mockClear();
+  expect(keydownWith(line, { key: "d", code: "KeyD", ctrlKey: true, altKey: true }).ran).toEqual([]);
+  expect(line.quickJump).toHaveBeenCalledWith("d");
+});
+
+test("any other key closes the quick jump and acts as it would", () => {
+  for (const [init, action] of [
+    [{ key: "End", code: "End" }, "last"],
+    [{ key: "F5", code: "F5" }, "copyToOther"],
+    [{ key: "ArrowLeft", code: "ArrowLeft", altKey: true }, "back"],
+    [{ key: "ArrowDown", code: "ArrowDown", shiftKey: true }, "markDown"],
+    [{ key: "Tab", code: "Tab" }, "otherPane"],
+  ] as const) {
+    const line = { ...lineKeys(), jumping: true };
+    const { ran } = keydownWith(line, init);
+    expect(line.jump, init.key).toHaveBeenCalledWith("close");
+    expect(ran, init.key).toEqual([action]);
+  }
+});
+
+test("Ctrl S is the quick filter: from the list it runs, in the badge it changes the mode", () => {
+  expect(matchKey(keymap, press("s", "KeyS", { ctrl: true }))).toBe("quickFilter");
+  const line = lineKeys();
+  expect(keydownWith(line, { key: "s", code: "KeyS", ctrlKey: true }).ran).toEqual(["quickFilter"]);
+  const jumping = { ...lineKeys(), jumping: true };
+  expect(keydownWith(jumping, { key: "s", code: "KeyS", ctrlKey: true }).ran).toEqual([]);
+  expect(jumping.jump).toHaveBeenCalledWith("mode");
+  expect(jumping.jump).not.toHaveBeenCalledWith("close");
+});
+
+test("with letters: quickJump, a letter goes to the quick jump instead", () => {
+  const line = lineKeys("quickJump");
+  const { event } = keydownWith(line, { key: "b", code: "KeyB" });
+  expect(event.defaultPrevented).toBe(true);
+  expect(line.quickJump).toHaveBeenCalledWith("b");
+  expect(line.type).not.toHaveBeenCalled();
+});
+
+test("in the line, ↑ ↓ PgPréc PgSuiv, the function keys and Ctrl or Alt keys go back to the list and act there", () => {
+  for (const [init, action] of [
+    [{ key: "ArrowDown", code: "ArrowDown" }, "down"],
+    [{ key: "ArrowUp", code: "ArrowUp" }, "up"],
+    [{ key: "PageDown", code: "PageDown" }, "pageDown"],
+    [{ key: "PageUp", code: "PageUp" }, "pageUp"],
+    [{ key: "F5", code: "F5" }, "copyToOther"],
+    [{ key: "F11", code: "F11", ctrlKey: true }, "twoPanes"],
+    [{ key: "t", code: "KeyT", ctrlKey: true }, "tabNew"],
+    [{ key: "ArrowLeft", code: "ArrowLeft", altKey: true }, "back"],
+    [{ key: "1", code: "Digit1", altKey: true }, { tabGo: 1 }],
+    [{ key: "A", code: "KeyQ", ctrlKey: true, shiftKey: true }, "unmarkAll"],
+    [{ key: "n", code: "KeyN", ctrlKey: true, altKey: true }, { quickJump: "N" }],
+  ] as const) {
+    const line = lineKeys();
+    const { event, ran } = keydownWith(line, init, line.field);
+    expect(line.leave, init.key).toHaveBeenCalledTimes(1);
+    expect(ran, init.key).toEqual([action]);
+    expect(event.defaultPrevented, init.key).toBe(true);
+  }
+  // AltGr on a key without an AltGr character is Ctrl Alt and the letter: the quick jump
+  const jump = lineKeys();
+  const altGrA = keydownWith(jump, { key: "a", code: "KeyQ", ctrlKey: true, altKey: true }, jump.field, true);
+  expect(jump.leave).toHaveBeenCalledTimes(1);
+  expect(altGrA.ran).toEqual([{ quickJump: "A" }]);
+  // AltGr's characters stay in the line, as typed
+  const typed = lineKeys();
+  for (const [key, code] of [
+    ["\\", "Digit8"],
+    ["€", "KeyE"],
+    ["@", "Digit0"],
+  ] as const) {
+    const { event, ran } = keydownWith(typed, { key, code, ctrlKey: true, altKey: true }, typed.field, true);
+    expect(ran, key).toEqual([]);
+    expect(event.defaultPrevented, key).toBe(false);
+  }
+  expect(typed.leave).not.toHaveBeenCalled();
+  // a key that is no action still leaves: the keyboard is the list's again
+  const line = lineKeys();
+  const { ran } = keydownWith(line, { key: "F9", code: "F9" }, line.field);
+  expect(line.leave).toHaveBeenCalled();
+  expect(ran).toEqual([]);
+});
+
+test("in the line, its own keys stay there", () => {
+  const line = lineKeys();
+  for (const [init, action] of [
+    [{ key: "Tab", code: "Tab" }, "complete"],
+    [{ key: "Escape", code: "Escape" }, "clearLine"],
+    [{ key: "Enter", code: "Enter", ctrlKey: true }, "insertName"],
+    [{ key: "Enter", code: "Enter", ctrlKey: true, shiftKey: true }, "insertPath"],
+    [{ key: "p", code: "KeyP", ctrlKey: true }, "insertPanePath"],
+    [{ key: "e", code: "KeyE", ctrlKey: true }, "commandHistory"],
+    [{ key: "ArrowDown", code: "ArrowDown", ctrlKey: true }, "commandHistory"],
+  ] as const) {
+    const { event, ran } = keydownWith(line, init, line.field);
+    expect(ran, init.key).toEqual([action]);
+    expect(event.defaultPrevented, init.key).toBe(true);
+  }
+  expect(line.leave).not.toHaveBeenCalled();
+  const enter = keydownWith(line, { key: "Enter", code: "Enter" }, line.field);
+  expect(enter.ran).toEqual([]);
+  expect(enter.event.defaultPrevented).toBe(true);
+  expect(line.submit).toHaveBeenCalledTimes(1);
+  // editing keys are the field's
+  for (const init of [
+    { key: "a", code: "KeyA" },
+    { key: " ", code: "Space" },
+    { key: "Backspace", code: "Backspace" },
+    { key: "Home", code: "Home" },
+    { key: "End", code: "End" },
+    { key: "ArrowLeft", code: "ArrowLeft" },
+    { key: "ArrowLeft", code: "ArrowLeft", ctrlKey: true },
+    { key: "v", code: "KeyV", ctrlKey: true },
+    { key: "a", code: "KeyA", ctrlKey: true },
+  ]) {
+    const { event, ran } = keydownWith(line, init, line.field);
+    expect(ran, init.key).toEqual([]);
+    expect(event.defaultPrevented, `${init.key} ${String(init.ctrlKey)}`).toBe(false);
+  }
+  expect(line.leave).not.toHaveBeenCalled();
+});
+
+test("from the list, Ctrl Entrée inserts the name and Tab still changes pane", () => {
+  const line = lineKeys();
+  expect(keydownWith(line, { key: "Enter", code: "Enter", ctrlKey: true }).ran).toEqual(["insertName"]);
+  expect(keydownWith(line, { key: "Tab", code: "Tab" }).ran).toEqual(["otherPane"]);
+  expect(keydownWith(line, { key: "Escape", code: "Escape" }).ran).toEqual([]);
+  expect(matchKey(keymap, press("Tab", "Tab"), "line")).toBe("complete");
+  expect(matchKey(keymap, press("Tab", "Tab"))).toBe("otherPane");
 });

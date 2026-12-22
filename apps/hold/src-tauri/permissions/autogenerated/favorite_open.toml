@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-favorite-open"
+description = "Enables the favorite_open command without any pre-configured scope."
+commands.allow = ["favorite_open"]
+
+[[permission]]
+identifier = "deny-favorite-open"
+description = "Denies the favorite_open command without any pre-configured scope."
+commands.deny = ["favorite_open"]

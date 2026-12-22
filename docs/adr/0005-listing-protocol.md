@@ -23,6 +23,7 @@ A.
 - L'instantané (événement `hold://snapshot`) porte pour chaque onglet `rowCount`, `cursor`, `generation` et l'état du listage ; jamais les lignes.
 - La commande `rows(tab, generation, start, count)` rend une page de lignes formatées, en tableaux plutôt qu'en objets (`[nom, ext, taille, date, genre, icône, drapeaux]`). Une génération qui n'est plus celle de l'onglet donne le refus `Stale` ; la vue redemande avec la génération de l'instantané suivant.
 - La génération change quand le contenu ou l'ordre change (nouveau dossier, nouveau morceau, tri, cachés). Le curseur seul ne la change pas.
+- Un clic porte la génération des lignes dessinées. Une marque ou une taille de dossier (lot 2) change la génération sans changer l'ordre : l'état garde la première génération de l'ordre en cours et prend un clic de toute génération depuis celle-là ; il refuse un clic d'avant le dernier changement d'ordre. `rows`, lui, refuse toujours toute autre génération que la courante.
 - La vue garde un cache des pages de la génération en cours et demande la page voisine avant d'y arriver.
 - Le tri d'un gros listage se fait sur le fil de travail du listage, hors du verrou de l'état ; l'état reçoit l'ordre fini et l'échange.
 

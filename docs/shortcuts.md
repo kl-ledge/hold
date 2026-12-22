@@ -21,7 +21,8 @@ Une case vide veut dire « pas de touche par défaut » : l’action existe, à 
 | Aller à la barre d’adresse | `Ctrl L` | `Alt D` |
 | Historique des dossiers | `Alt ↓` |  |
 | Dossiers favoris | `Ctrl D` |  |
-| Ouvrir le dossier sous le curseur dans l’autre volet | `Ctrl →` |  |
+| Ouvrir le dossier sous le curseur dans le volet gauche | `Ctrl ←` |  |
+| Ouvrir le dossier sous le curseur dans le volet droit | `Ctrl →` |  |
 | Échanger les volets | `Ctrl U` |  |
 | Première entrée | `Début` |  |
 | Dernière entrée | `Fin` |  |
@@ -174,8 +175,11 @@ Une case vide veut dire « pas de touche par défaut » : l’action existe, à 
 - Une combinaison déjà prise est signalée à la saisie : la garder ailleurs, l’échanger, ou annuler.
 - Les touches propres à un contexte (aperçu, ligne de commande, fenêtre de copie) peuvent reprendre une combinaison des volets : elles ne s’appliquent que là.
 - Les lettres tapées seules vont dans la ligne de commande, comme dans Total Commander. Un réglage les envoie au saut rapide par nom à la place.
+- `Ctrl S` ouvre le badge du saut rapide en mode « Filtre » : la liste ne montre que les noms qui contiennent le texte tapé. Dans le badge, `Ctrl S` passe de « Filtre » à « Saut rapide » et retour, le texte gardé ; `Échap` enlève le filtre, `Entrée` ouvre l’entrée et l’enlève.
+- AltGr tape son caractère : une touche qui donne avec AltGr autre chose que sa simple lettre (`\` et `@` sur AZERTY, `€`) écrit ce caractère dans la ligne de commande, sans raccourci (AltGr 8 n’est pas `Ctrl \`). Une lettre seule avec AltGr vaut `Ctrl Alt lettre` : le saut rapide, jamais `Ctrl A`.
+- Les touches du pavé numérique (`Num+`, `Num-`, `Num*`, `Num/`) ne servent qu’avec Verr Num ; `+` et `*` du clavier principal tapent dans la ligne de commande.
 
-106 actions au total.
+107 actions au total.
 
 ## Changer les touches dans `settings.json`
 
@@ -183,7 +187,7 @@ En attendant l’écran Paramètres (lot 6), les touches se changent à la main 
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "keymap": [
     { "action": "tabNew", "keys": ["Ctrl+N"] },
     { "action": "editPath", "keys": [] },
@@ -194,7 +198,37 @@ En attendant l’écran Paramètres (lot 6), les touches se changent à la main 
 
 - Une entrée remplace **toutes** les touches par défaut de son action. `"keys": []` laisse l’action sans touche.
 - Une touche prise par une entrée est retirée de l’action qui l’avait par défaut : avec `Ctrl+R` donné à `tabNew`, Actualiser garde seulement `F2`.
-- L’écriture d’une combinaison : les modificateurs `Ctrl`, `Alt`, `Shift` joints par `+`, puis la touche. La touche est une lettre ou un caractère (`Ctrl+\`), un chiffre par sa place sur le clavier (`Alt+Digit1`), `F1` à `F24`, ou l’un des noms `Enter`, `Backspace`, `Tab`, `Escape`, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight`. L’ordre des modificateurs et la casse ne comptent pas.
+- L’écriture d’une combinaison : les modificateurs `Ctrl`, `Alt`, `Shift` joints par `+`, puis la touche. La touche est une lettre ou un caractère (`Ctrl+\`), un chiffre par sa place sur le clavier (`Alt+Digit1`), `F1` à `F24`, ou l’un des noms `Enter`, `Backspace`, `Tab`, `Escape`, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight`, `Space`. Les touches `+`, `-`, `*` et `/` du pavé numérique s’écrivent `NumpadAdd`, `NumpadSubtract`, `NumpadMultiply` et `NumpadDivide` : ce ne sont pas celles du clavier principal. L’ordre des modificateurs et la casse ne comptent pas.
 - Les actions du lot 1 : `open`, `parent`, `back`, `forward`, `driveRoot`, `drivesLeft`, `drivesRight`, `editPath`, `refresh`, `first`, `last`, `pageUp`, `pageDown`, `up`, `down`, `left`, `right`, `tabNew`, `tabOpenUnderCursor`, `tabClose`, `tabCloseOthers`, `tabReopen`, `tabNext`, `tabPrev`, `{ "tabGo": 1 }` à `{ "tabGo": 9 }`, `tabLock`, `viewDetails`, `viewIcons`, `sortName`, `sortExt`, `sortDate`, `sortSize`, `sortNone`, `sortReverse`, `toggleHidden`, `quit`.
+- Les actions du lot 2 : `otherPane`, `twoPanes`, `swapPanes`, `openLeft`, `openRight`, `mark`, `markNoSize`, `markUp`, `markDown`, `markAll`, `unmarkAll`, `markMask`, `unmarkMask`, `invertMarks`, `markSameExt`, `restoreMarks`, `folderSizes`, `favorites`, `history`, `{ "quickJump": "A" }` à `{ "quickJump": "Z" }`, `quickFilter` ; pour la ligne de commande, `insertName`, `insertPath`, `insertPanePath`, `commandHistory`, `complete`, `clearLine` ; et les touches de la barre, qui n’agissent pas encore (leur lot les branche) : `view`, `edit`, `copyToOther`, `moveToOther`, `newFolder`, `delete`.
+- Où une touche agit dépend de son action, pas du fichier : `complete` et `clearLine` n’agissent que dans la ligne de commande ; `insertName`, `insertPath`, `insertPanePath` et `commandHistory` dans la liste comme dans la ligne ; toutes les autres dans la liste (tapées dans la ligne, elles rendent le clavier à la liste et y agissent). Une même combinaison peut donc servir une fois dans la liste et une fois dans la ligne : `Tab` passe à l’autre volet dans la liste et complète dans la ligne. Deux actions qui agissent au même endroit ne partagent pas une touche.
 - Une action inconnue, une combinaison mal écrite ou une touche déjà prise par une entrée précédente sont ignorées et notées dans le journal (`trace.log` avec `HOLD_TRACE=1`). Hold démarre quand même, et l’entrée reste dans le fichier telle qu’elle est écrite.
+- Deux autres clés touchent au clavier, sans attendre Paramètres : `"letters"` dit où vont les lettres tapées dans un volet, `"commandLine"` (la ligne de commande, par défaut) ou `"quickJump"` (le saut rapide par nom, lot 2) ; `"functionBar"` montre (`true`, par défaut) ou cache (`false`) la barre des touches de fonction.
 - Aucune touche n’est écrite dans l’interface (info-bulles, menus) : seules la barre des touches de fonction (lot 2), qui montre les touches en vigueur, et Paramètres › Raccourcis (lot 6) en affichent.
+
+## Écrire ses favoris dans `settings.json`
+
+Le menu des favoris (`Ctrl D`, l’étoile de la ligne du chemin) ajoute et retire le dossier ouvert ; les groupes s’écrivent à la main en attendant Paramètres (lot 6), dans le même fichier et de la même façon que `keymap`, Hold fermé. La clé `favorites` est une liste d’articles `{ "name", "path"?, "items"? }` : un favori a un chemin, un groupe a des articles (un sous-menu), une ligne peut avoir les deux ; les groupes s’emboîtent sur autant de niveaux qu’on veut.
+
+```json
+{
+  "version": 2,
+  "favorites": [
+    {
+      "name": "Projets",
+      "items": [
+        { "name": "berth", "path": "D:\\Projets\\berth" },
+        { "name": "Clients", "items": [{ "name": "Acme", "path": "E:\\Clients\\Acme" }] }
+      ]
+    },
+    { "name": "Recette", "path": "\\\\nas\\recette", "items": [{ "name": "Lot 2", "path": "X:\\recette\\lot-2" }] },
+    { "name": "Documents", "path": "%USERPROFILE%\\Documents" }
+  ]
+}
+```
+
+- `name` est ce que montre le menu ; sa première lettre libre est soulignée et la choisit au clavier (`a` et `r` sont gardées au premier niveau pour « Ajouter » et « Retirer »).
+- `path` se lit comme un chemin tapé dans la ligne du chemin : absolu, UNC, variables `%NOM%`. Les `\` s’écrivent `\\` en JSON.
+- Une ligne à la fois dossier et groupe ouvre son dossier au clic, et son sous-menu avec `→` ou au survol.
+- « Ajouter le dossier courant » ajoute à la fin du premier niveau ; « Retirer des favoris » retire le dossier ouvert partout où il est (une ligne qui est aussi un groupe garde son sous-menu).
+- Sans `favorites`, le menu n’offre que « Ajouter le dossier courant ». Un article que Hold ne sait pas lire (sans `name`, un `path` qui n’est pas un texte, des `items` qui ne sont pas une liste) est ignoré et noté dans le journal (`trace.log` avec `HOLD_TRACE=1`) ; il reste dans le fichier tel qu’il est écrit, même quand le menu ajoute ou retire un favori.

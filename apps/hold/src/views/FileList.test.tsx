@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import fixture from "../../../../crates/hold-core/tests/fixtures/snapshot.json";
 import { RowCache } from "../lib/rowCache";
-import type { Row, TabView } from "../lib/snapshot";
+import { ROW_MARKED, type Row, type TabView } from "../lib/snapshot";
 
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
@@ -70,13 +70,41 @@ test("a click puts the cursor on the row drawn, with the generation it was drawn
   expect(invoke).toHaveBeenCalledWith("open_row", { tab: tab.id, generation: 9, row: 2 });
 });
 
-test("the cursor's row is marked selected", async () => {
+test("the cursor's row is the current one; aria-selected follows the marks", async () => {
   const tab: TabView = { ...base, rowCount: 4, cursor: 1, generation: 9 };
+  const cache = new RowCache(
+    async (_tab, generation, start, count) => ({
+      generation,
+      start,
+      rows: Array.from({ length: count }, (_, n): Row => [`fichier-${start + n}`, "dat", "0 o", "", "file", null, start + n === 2 ? ROW_MARKED : 0]),
+    }),
+    () => {},
+  );
+  cache.setList(`${tab.id}:${tab.path}`, tab.id, tab.generation, tab.rowCount);
+  cache.ensure(0, 3);
+  await act(async () => {});
+  const { container } = render(<FileList tab={tab} cache={cache} onLayout={() => {}} steer={{ current: 0 }} />);
+  const options = [...container.querySelectorAll('[role="option"]')];
+  expect(options.map((o) => o.getAttribute("aria-selected"))).toEqual(["false", "false", "true", "false"]);
+  expect(options.map((o) => o.getAttribute("aria-current"))).toEqual([null, "true", null, null]);
+  expect(options[2]!.classList.contains("is-marked")).toBe(true);
+  expect(options[1]!.classList.contains("is-marked")).toBe(false);
+  expect(container.querySelector('[role="listbox"]')!.getAttribute("aria-multiselectable")).toBe("true");
+});
+
+test("Ctrl click marks the row, Shift click the rows from the cursor's", async () => {
+  const tab: TabView = { ...base, rowCount: 4, cursor: 0, generation: 9 };
   const cache = instant();
   cache.setList(`${tab.id}:${tab.path}`, tab.id, tab.generation, tab.rowCount);
+  cache.ensure(0, 3);
+  await act(async () => {});
   const { container } = render(<FileList tab={tab} cache={cache} onLayout={() => {}} steer={{ current: 0 }} />);
-  const selected = [...container.querySelectorAll('[role="option"]')].map((o) => o.getAttribute("aria-selected"));
-  expect(selected).toEqual(["false", "true", "false", "false"]);
+  const third = container.querySelectorAll('[role="option"]')[2]!;
+  fireEvent.mouseDown(third, { button: 0, ctrlKey: true });
+  expect(invoke).toHaveBeenCalledWith("mark_row", { tab: tab.id, generation: 9, row: 2 });
+  fireEvent.mouseDown(third, { button: 0, shiftKey: true });
+  expect(invoke).toHaveBeenCalledWith("mark_range", { tab: tab.id, generation: 9, row: 2 });
+  expect(invoke).not.toHaveBeenCalledWith("cursor_to", expect.anything());
 });
 
 test("an empty folder says so under ..", () => {

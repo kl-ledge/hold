@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import fixture from "../../../../crates/hold-core/tests/fixtures/snapshot.json";
 import { RowCache } from "../lib/rowCache";
-import type { Row, TabView } from "../lib/snapshot";
+import { ROW_MARKED, type Row, type TabView } from "../lib/snapshot";
 
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
@@ -71,6 +71,30 @@ test("a click puts the cursor on the tile, a double click opens it", async () =>
   expect(steer.current).toBe(2);
 });
 
+test("Ctrl click marks a tile, Shift click the tiles from the cursor's; a marked tile is selected", async () => {
+  const tab: TabView = { ...base, rowCount: 4, cursor: 0, generation: 9 };
+  const cache = new RowCache(
+    async (_tab, generation, start, count) => ({
+      generation,
+      start,
+      rows: Array.from({ length: count }, (_, n): Row => [`f${start + n}`, "txt", "1 Ko", "", "file", null, start + n === 1 ? ROW_MARKED : 0]),
+    }),
+    () => {},
+  );
+  cache.setList(`${tab.id}:${tab.path}`, tab.id, tab.generation, tab.rowCount);
+  cache.ensure(0, 3);
+  await act(async () => {});
+  const { container } = render(<IconGrid tab={tab} cache={cache} onLayout={() => {}} steer={{ current: 0 }} />);
+  const tiles = [...container.querySelectorAll('[role="option"]')];
+  expect(tiles.map((t) => t.getAttribute("aria-selected"))).toEqual(["false", "true", "false", "false"]);
+  expect(tiles[1]!.classList.contains("is-marked")).toBe(true);
+  expect(container.querySelector('[role="listbox"]')!.getAttribute("aria-multiselectable")).toBe("true");
+  fireEvent.mouseDown(tiles[3]!, { button: 0, ctrlKey: true });
+  expect(invoke).toHaveBeenCalledWith("mark_row", { tab: tab.id, generation: 9, row: 3 });
+  fireEvent.mouseDown(tiles[3]!, { button: 0, shiftKey: true });
+  expect(invoke).toHaveBeenCalledWith("mark_range", { tab: tab.id, generation: 9, row: 3 });
+});
+
 test("a key brings the cursor's line into view", () => {
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
   const steer = { current: 0 };
@@ -83,7 +107,7 @@ test("a key brings the cursor's line into view", () => {
   // entry 70 is on line 10
   rerender(<IconGrid tab={{ ...tab, cursor: 70 }} cache={cache} onLayout={() => {}} steer={steer} />);
   expect(grid.scrollTop).toBe(TILE.pad + 10 * pitchY + TILE.height + 4 - 600);
-  const selected = container.querySelector('[aria-selected="true"]') as HTMLElement;
+  const selected = container.querySelector('[aria-current="true"]') as HTMLElement;
   expect(selected.style.top).toBe(`${TILE.pad + 10 * pitchY}px`);
 });
 

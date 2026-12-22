@@ -11,6 +11,9 @@ import type {
   Alert,
   Crumb,
   DriveView,
+  FavoriteView,
+  FunctionKey,
+  HistoryPlace,
   KeyBinding,
   PaneView,
   Row,
@@ -71,7 +74,41 @@ const UNIT_ACTIONS: readonly string[] = [
   "sortReverse",
   "toggleHidden",
   "quit",
+  "otherPane",
+  "twoPanes",
+  "swapPanes",
+  "openLeft",
+  "openRight",
+  "mark",
+  "markNoSize",
+  "markUp",
+  "markDown",
+  "markAll",
+  "unmarkAll",
+  "markMask",
+  "unmarkMask",
+  "invertMarks",
+  "markSameExt",
+  "restoreMarks",
+  "folderSizes",
+  "favorites",
+  "history",
+  "quickFilter",
+  "view",
+  "edit",
+  "copyToOther",
+  "moveToOther",
+  "newFolder",
+  "delete",
+  "insertName",
+  "insertPath",
+  "insertPanePath",
+  "commandHistory",
+  "complete",
+  "clearLine",
 ];
+
+const KEY_CONTEXTS: readonly unknown[] = ["list", "line", "both"];
 
 function isSort(value: unknown): value is SortSpec {
   return isRecord(value) && typeof value.key === "string" && SORT_KEYS.includes(value.key) && (value.dir === "asc" || value.dir === "desc");
@@ -84,11 +121,35 @@ function isSort(value: unknown): value is SortSpec {
  */
 export function isAction(value: unknown): value is Action {
   if (typeof value === "string") return UNIT_ACTIONS.includes(value);
-  return isRecord(value) && Object.keys(value).length === 1 && isCount(value.tabGo) && value.tabGo >= 1 && value.tabGo <= 9;
+  if (!isRecord(value) || Object.keys(value).length !== 1) return false;
+  if ("quickJump" in value) return typeof value.quickJump === "string" && [...value.quickJump].length === 1;
+  return isCount(value.tabGo) && value.tabGo >= 1 && value.tabGo <= 9;
 }
 
 function isBinding(value: unknown): value is KeyBinding {
-  return isRecord(value) && typeof value.keys === "string" && value.keys.length > 0 && isAction(value.action);
+  return isRecord(value) && typeof value.keys === "string" && value.keys.length > 0 && isAction(value.action) && KEY_CONTEXTS.includes(value.context);
+}
+
+function isFunctionKey(value: unknown): value is FunctionKey {
+  return isRecord(value) && isAction(value.action) && isNullableString(value.key) && typeof value.enabled === "boolean";
+}
+
+function isFavorite(value: unknown): value is FavoriteView {
+  return (
+    isRecord(value) &&
+    typeof value.name === "string" &&
+    (value.accel === null || isCount(value.accel)) &&
+    isNullableString(value.path) &&
+    isNullableString(value.drive) &&
+    typeof value.tip === "string" &&
+    Array.isArray(value.panes) &&
+    value.panes.every(isCount) &&
+    (value.items === null || (Array.isArray(value.items) && value.items.every(isFavorite)))
+  );
+}
+
+function isHistoryPlace(value: unknown): value is HistoryPlace {
+  return isRecord(value) && typeof value.name === "string" && typeof value.path === "string" && Number.isInteger(value.step);
 }
 
 function isAlert(value: unknown): value is Alert {
@@ -121,12 +182,18 @@ function isTabView(value: unknown): value is TabView {
     typeof value.parentRow === "boolean" &&
     isCount(value.rowCount) &&
     isCount(value.cursor) &&
+    isNullableString(value.cursorName) &&
     isCount(value.generation) &&
     (value.listing === "reading" || value.listing === "ready" || value.listing === "failed") &&
     isCount(value.received) &&
     typeof value.empty === "boolean" &&
+    isCount(value.marked) &&
     typeof value.summary === "string" &&
-    (value.alert === null || isAlert(value.alert))
+    isNullableString(value.filter) &&
+    typeof value.favorite === "boolean" &&
+    (value.alert === null || isAlert(value.alert)) &&
+    Array.isArray(value.history) &&
+    value.history.every(isHistoryPlace)
   );
 }
 
@@ -174,6 +241,8 @@ export function isSnapshot(value: unknown): value is Snapshot {
     Array.isArray(value.panes) &&
     value.panes.length > 0 &&
     value.panes.every(isPane) &&
+    typeof value.split === "boolean" &&
+    value.panes.length === (value.split ? 2 : 1) &&
     isCount(value.activePane) &&
     value.activePane < value.panes.length &&
     Array.isArray(value.drives) &&
@@ -181,7 +250,14 @@ export function isSnapshot(value: unknown): value is Snapshot {
     typeof value.showHidden === "boolean" &&
     Array.isArray(value.keymap) &&
     value.keymap.every(isBinding) &&
-    isUpdate(value.update)
+    isUpdate(value.update) &&
+    typeof value.prompt === "string" &&
+    (value.letters === "commandLine" || value.letters === "quickJump") &&
+    typeof value.functionBar === "boolean" &&
+    Array.isArray(value.functionKeys) &&
+    value.functionKeys.every(isFunctionKey) &&
+    Array.isArray(value.favorites) &&
+    value.favorites.every(isFavorite)
   );
 }
 

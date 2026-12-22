@@ -25,6 +25,8 @@ Accepté quand : on parcourt tout son disque au clavier, et le banc tient la cib
 
 ## Lot 2, le travail à deux volets
 
+Spec : [`2026-12-21-hold-lot-2-design.md`](../specs/2026-12-21-hold-lot-2-design.md) · Plan : [`2026-12-21-hold-lot-2.md`](2026-12-21-hold-lot-2.md).
+
 - Deux volets, Tab, Ctrl U, Ctrl →, Ctrl F11.
 - Marquage : Espace, Inser, Maj flèches, Ctrl A, *, Alt +, masques ; taille des dossiers à la demande.
 - Ligne de commande et barre des touches de fonction.

@@ -1,5 +1,6 @@
 //! A tab: its folder and history, its listing, its cursor, its sort and view.
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -110,6 +111,12 @@ impl Listing {
         self.entries.get(at as usize)
     }
 
+    /// The index in `entries` of the entry at `row` (`None` for `..` and past the end).
+    pub fn index_at(&self, row: u32, up: bool) -> Option<u32> {
+        let i = row.checked_sub(u32::from(up))?;
+        self.order.get(i as usize).copied()
+    }
+
     /// The row of the entry named `name`, without `..`.
     fn position(&self, name: &str) -> Option<u32> {
         self.order
@@ -194,6 +201,265 @@ impl Cursor {
     }
 }
 
+/// A tab's marks: by entry, not by row, so that they stay on their entries when batches come
+/// in or the order changes (a batch, a sort: the entries keep their indices). A listing that
+/// replaces the entries (Ctrl R, the folder listed again) takes them back by name.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Marks {
+    /// By index in the listing's entries; past its end, not marked.
+    on: Vec<bool>,
+    /// The names marked in a listing another one replaces, put back on the new one's entries
+    /// as they come in, until it is done.
+    carry: Option<HashSet<Arc<str>>>,
+    /// A listing of the same folder is under way while the list shown stays (a refresh): its
+    /// first entries replace the list, and the marks are carried over by name then.
+    pub fresh: bool,
+    /// The marks before the last collective change (Ctrl A, a mask, Num*, Alt Num+,
+    /// Ctrl Shift A), by name, for Num/.
+    before: Option<HashSet<Arc<str>>>,
+}
+
+impl Marks {
+    pub fn is(&self, index: u32) -> bool {
+        self.on.get(index as usize).copied().unwrap_or(false)
+    }
+
+    pub fn set(&mut self, index: u32, on: bool) {
+        let i = index as usize;
+        if i >= self.on.len() {
+            if !on {
+                return;
+            }
+            self.on.resize(i + 1, false);
+        }
+        self.on[i] = on;
+    }
+
+    /// The tab is on another folder: no marks, nothing to restore.
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    /// The names of the entries marked in `entries`.
+    fn names(&self, entries: &[Entry]) -> HashSet<Arc<str>> {
+        self.on
+            .iter()
+            .zip(entries)
+            .filter(|(on, _)| **on)
+            .map(|(_, e)| e.name.clone())
+            .collect()
+    }
+
+    /// The entries of `entries` are about to go (the folder is listed again from the start):
+    /// their marks are carried by name to the next listing's.
+    pub fn detach(&mut self, entries: &[Entry]) {
+        let names = self.names(entries);
+        self.on.clear();
+        self.fresh = false;
+        if !names.is_empty() {
+            self.carry.get_or_insert_with(HashSet::new).extend(names);
+        }
+    }
+
+    /// `new` replaces `old` as the tab's entries: the same listing grown, or sorted again (the
+    /// indices stay), or another listing (`fresh`), whose entries take the marks by name.
+    pub fn follow(&mut self, old: &[Entry], new: &[Entry], done: bool) {
+        let from = if self.fresh || new.len() < old.len() {
+            self.detach(old);
+            0
+        } else {
+            old.len()
+        };
+        if let Some(carry) = &self.carry {
+            let mut on = std::mem::take(&mut self.on);
+            for (i, e) in new.iter().enumerate().skip(from) {
+                if carry.contains(&e.name) {
+                    if i >= on.len() {
+                        on.resize(i + 1, false);
+                    }
+                    on[i] = true;
+                }
+            }
+            self.on = on;
+        }
+        if done {
+            self.carry = None;
+        }
+    }
+
+    /// Unmarks everything, the names still to carry over included.
+    pub fn unmark_all(&mut self) {
+        self.on.clear();
+        if let Some(carry) = &mut self.carry {
+            carry.clear();
+        }
+    }
+
+    /// Unmarks entry `index` named `name`, and stops carrying its name over.
+    pub fn unmark(&mut self, index: u32, name: &str) {
+        self.set(index, false);
+        if let Some(carry) = &mut self.carry {
+            carry.remove(name);
+        }
+    }
+
+    /// Keeps the marks as they are now for Num/, before a collective change: those of
+    /// `entries` and, during a refresh, the names still to come.
+    pub fn save(&mut self, entries: &[Entry]) {
+        let mut names = self.names(entries);
+        if let Some(carry) = &self.carry {
+            names.extend(carry.iter().cloned());
+        }
+        self.before = Some(names);
+    }
+
+    /// The marks kept by [`save`](Self::save), on `entries` and, during a refresh, on the
+    /// entries still to come; `false` when there are none.
+    pub fn restore(&mut self, entries: &[Entry]) -> bool {
+        let Some(before) = &self.before else {
+            return false;
+        };
+        self.on = entries.iter().map(|e| before.contains(&e.name)).collect();
+        if let Some(carry) = &mut self.carry {
+            carry.clone_from(before);
+        }
+        true
+    }
+}
+
+/// A folder's size, asked for with Space or Alt Shift Enter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DirSize {
+    /// Being walked: the row shows « … ».
+    Computing,
+    /// Walked: the row shows it, with « + » when `partial` (a subfolder could not be read).
+    Known { bytes: u64, partial: bool },
+}
+
+/// A tab's folder sizes: by folder name, so that they stay on their folders when batches come
+/// in, the order changes, or a listing of the same folder replaces the entries (Ctrl R: a
+/// walk asked on the list shown meanwhile lands on its folder in the new one). They go when
+/// the tab lists its folder again (another folder, Ctrl R), and so does their `epoch`: a walk
+/// of an older epoch is late.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Sizes {
+    pub epoch: u64,
+    by_name: HashMap<Arc<str>, DirSize>,
+    /// The walks under way, by the number their job carries: the folder each one is for.
+    walks: HashMap<u32, Arc<str>>,
+    /// The number of the next walk.
+    next_walk: u32,
+    /// The listing just done was sorted by size without the sizes known: it is to be sorted
+    /// again with them ([`Core::size_sort`](super::Core::size_sort)).
+    pub sort_pending: bool,
+}
+
+impl Sizes {
+    /// The size of the folder named `name`.
+    pub fn get(&self, name: &str) -> Option<DirSize> {
+        self.by_name.get(name).copied()
+    }
+
+    /// Whether a walk is under way.
+    pub fn computing(&self) -> bool {
+        !self.walks.is_empty()
+    }
+
+    /// Whether a size is known or asked for.
+    pub fn is_empty(&self) -> bool {
+        self.by_name.is_empty()
+    }
+
+    /// Whether a size is known.
+    pub fn any_known(&self) -> bool {
+        self.by_name
+            .values()
+            .any(|s| matches!(s, DirSize::Known { .. }))
+    }
+
+    /// The folder named `name` is being walked: the number its walk's job carries.
+    pub fn start(&mut self, name: Arc<str>) -> u32 {
+        let walk = self.next_walk;
+        self.next_walk = self.next_walk.wrapping_add(1);
+        self.by_name.insert(name.clone(), DirSize::Computing);
+        self.walks.insert(walk, name);
+        walk
+    }
+
+    /// Walk `walk` is done: its folder's size is `size`. Returns whether it was under way.
+    pub fn finish(&mut self, walk: u32, size: DirSize) -> bool {
+        let Some(name) = self.walks.remove(&walk) else {
+            return false;
+        };
+        if self.by_name.get(&name) != Some(&DirSize::Computing) {
+            return false;
+        }
+        self.by_name.insert(name, size);
+        true
+    }
+
+    /// The sizes known, without the walks under way: for a new tab, or to come back with a
+    /// list.
+    pub fn known_by_name(&self) -> HashMap<Arc<str>, DirSize> {
+        self.by_name
+            .iter()
+            .filter(|(_, s)| **s != DirSize::Computing)
+            .map(|(n, s)| (n.clone(), *s))
+            .collect()
+    }
+
+    /// Takes the sizes `known` (no walk among them).
+    pub fn extend(&mut self, known: HashMap<Arc<str>, DirSize>) {
+        self.by_name.extend(known);
+    }
+
+    /// The sizes known of `entries`' folders, by index, for a sort by size.
+    pub fn known(&self, entries: &[Entry]) -> HashMap<u32, u64> {
+        if !self.any_known() {
+            return HashMap::new();
+        }
+        entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.is_dir())
+            .filter_map(|(i, e)| match self.by_name.get(&e.name) {
+                Some(DirSize::Known { bytes, .. }) => Some((i as u32, *bytes)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Drops every size; walks under way become late. Returns whether some were under way.
+    pub fn clear(&mut self) -> bool {
+        let computing = self.computing();
+        self.by_name.clear();
+        self.walks.clear();
+        self.sort_pending = false;
+        self.epoch += 1;
+        computing
+    }
+}
+
+/// A tab's quick filter (Ctrl S): the list shows only the names that contain its text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct QuickFilter {
+    /// The text as typed, for the summary.
+    pub text: String,
+    /// The text without case or accents, as names are matched.
+    pub folded: Arc<str>,
+}
+
+/// The order a tab showed before its quick filter, kept to filter again from it without
+/// sorting: a shorter text, the filter taken away. It holds while the tab's entries, sort and
+/// hidden files are those it was made with.
+#[derive(Debug, Clone)]
+pub(crate) struct Unfiltered {
+    pub order: Arc<[u32]>,
+    pub entries: Arc<[Entry]>,
+    pub sort: SortSpec,
+    pub show_hidden: bool,
+}
+
 /// What a tab goes back to when the folder it was going to cannot be listed.
 #[derive(Debug, Clone)]
 pub(crate) enum Fallback {
@@ -209,6 +475,11 @@ pub(crate) struct Saved {
     pub history: History,
     pub list: Listing,
     pub cursor: Cursor,
+    pub marks: Marks,
+    /// The folder sizes known.
+    pub sizes: HashMap<Arc<str>, DirSize>,
+    /// The quick filter the list was filtered with.
+    pub filter: Option<QuickFilter>,
 }
 
 /// What a listing that finds no folder does.
@@ -236,6 +507,12 @@ pub(crate) struct Tab {
     pub awaiting: u64,
     /// The generation of the rows shown: changes with the content or the order.
     pub generation: u64,
+    /// The first generation of the rows' order as it is: a mark or a size changes the
+    /// generation, not the order. A click on rows drawn at a generation from this one on is
+    /// on the row it was drawn on.
+    pub order_from: u64,
+    /// The tab has been listed once: a folder of the session not yet shown has not.
+    pub listed: bool,
     /// The generation of the listing under way, if one is (a sort then sorts it as it goes).
     pub reading: Option<u64>,
     pub fallback: Option<Fallback>,
@@ -243,6 +520,17 @@ pub(crate) struct Tab {
     pub alert: Option<Alert>,
     /// The path line is a field (Ctrl L).
     pub editing: bool,
+    /// The entries marked.
+    pub marks: Marks,
+    /// The folder sizes asked for.
+    pub sizes: Sizes,
+    /// The quick filter (Ctrl S), if one is set.
+    pub filter: Option<QuickFilter>,
+    /// The quick filter's text changed: the cursor goes to the first entry of the next order
+    /// that comes in.
+    pub filter_first: bool,
+    /// The order before the quick filter, while it holds.
+    pub unfiltered: Option<Unfiltered>,
 }
 
 impl Tab {
@@ -257,11 +545,18 @@ impl Tab {
             cursor: Cursor::on(Target::Top),
             awaiting: 0,
             generation: 0,
+            order_from: 0,
+            listed: false,
             reading: None,
             fallback: None,
             missing: Missing::Alert,
             alert: None,
             editing: false,
+            marks: Marks::default(),
+            sizes: Sizes::default(),
+            filter: None,
+            filter_first: false,
+            unfiltered: None,
         }
     }
 
@@ -284,6 +579,28 @@ impl Tab {
             history: self.history.clone(),
             list: self.list.clone(),
             cursor: self.cursor.clone(),
+            marks: self.marks.clone(),
+            sizes: self.sizes.known_by_name(),
+            filter: self.filter.clone(),
         }
+    }
+
+    /// How many entries shown are marked, and what they weigh: the files, and the folders
+    /// whose size is known.
+    pub fn marked(&self) -> (u64, u64) {
+        let (mut count, mut bytes) = (0, 0);
+        for &i in self.list.order.iter() {
+            if self.marks.is(i)
+                && let Some(e) = self.list.entries.get(i as usize)
+            {
+                count += 1;
+                if !e.is_dir() {
+                    bytes += e.size;
+                } else if let Some(DirSize::Known { bytes: b, .. }) = self.sizes.get(&e.name) {
+                    bytes += b;
+                }
+            }
+        }
+        (count, bytes)
     }
 }

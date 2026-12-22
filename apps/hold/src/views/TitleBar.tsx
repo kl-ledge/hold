@@ -41,13 +41,15 @@ function UpdatePill({ update }: { update: UpdateView }) {
 
 /**
  * The 40 px title bar Hold draws: Hold's coral mark, « Fichiers », the active tab's path, the
- * update's pill when there is one, then Réduire, Agrandir and Fermer. The grip (everything left
- * of the pill and the buttons) drags the window and maximises it on a double click; its children
+ * update's pill when there is one, then « Deux volets » (Ctrl F11), Réduire, Agrandir and
+ * Fermer. The grip (everything left of the pill and the buttons) drags the window and maximises
+ * it on a double click; its children
  * let the press through to it.
- * @param props - `path`, the active tab's folder; `update`, where Hold's own update stands.
+ * @param props - `path`, the active tab's folder; `update`, where Hold's own update stands;
+ * `split`, two panes shown; `onSplit`, shows or hides the second pane.
  * @returns The title bar.
  */
-export function TitleBar({ path, update }: { path: string; update: UpdateView }) {
+export function TitleBar({ path, update, split, onSplit }: { path: string; update: UpdateView; split: boolean; onSplit: () => void }) {
   const win = getCurrentWindow();
   return (
     <header className="hold-titlebar">
@@ -57,6 +59,12 @@ export function TitleBar({ path, update }: { path: string; update: UpdateView })
         <span className="hold-titlebar-path">{path}</span>
       </div>
       <UpdatePill update={update} />
+      <button type="button" className="hold-titlebtn" aria-label="Deux volets" title="Deux volets" aria-pressed={split} onClick={onSplit}>
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24">
+          <rect x="3" y="4" width="18" height="16" rx="2" />
+          <path d="M12 4v16" />
+        </svg>
+      </button>
       <button type="button" className="hold-winbtn" aria-label="Réduire" onClick={() => send("minimize", win.minimize())}>
         <svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10">
           <path d="M0 5h10" />

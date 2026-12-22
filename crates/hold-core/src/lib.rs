@@ -7,13 +7,17 @@
 
 #![warn(missing_docs)]
 
+pub mod command;
 pub mod drive;
 pub mod entry;
+pub mod favorites;
 pub mod format;
 pub mod history;
 pub mod icons;
+pub mod jump;
 pub mod keymap;
 pub mod listing;
+pub mod mask;
 pub mod messages;
 pub mod path;
 pub mod rows;

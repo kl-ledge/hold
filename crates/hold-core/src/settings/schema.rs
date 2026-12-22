@@ -6,15 +6,17 @@
 
 use std::fmt;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 
 use crate::path;
 use crate::sort::SortSpec;
 use crate::state::View;
 
 /// The settings file's schema version. Bump it, and add a step to `migrate`, whenever a
-/// field changes meaning or goes; a field added with a default needs no bump.
-pub const SETTINGS_VERSION: u32 = 1;
+/// field changes meaning or goes; a field added with a default needs no bump. Version 2
+/// (lot 2) adds the second pane shown (`session.split`).
+pub const SETTINGS_VERSION: u32 = 2;
 
 /// Errors raised while reading, writing or migrating settings.
 #[derive(Debug)]
@@ -70,7 +72,7 @@ pub struct TabSession {
     pub locked: bool,
 }
 
-/// One pane's tabs. Lot 1 has one pane; lot 2 adds the second.
+/// One pane's tabs.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PaneSession {
@@ -84,10 +86,13 @@ pub struct PaneSession {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Session {
-    /// The panes, left to right; empty on the first launch.
+    /// The panes, left to right; empty on the first launch. The second one is kept while
+    /// hidden.
     pub panes: Vec<PaneSession>,
     /// The active pane's index.
     pub active_pane: usize,
+    /// Two panes shown (Ctrl F11); one at the first launch.
+    pub split: bool,
 }
 
 /// Where the window was and how big, in physical pixels of the desktop.
@@ -107,6 +112,20 @@ pub struct WindowPlace {
     pub maximized: bool,
 }
 
+/// Where letters typed in a pane go (`letters` in `settings.json`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Letters {
+    /// Into the command line, which takes the keyboard (Total Commander's way).
+    #[default]
+    CommandLine,
+    /// To the quick jump by name.
+    QuickJump,
+}
+
+/// How many commands the command line's history keeps (« les 50 dernières »).
+pub const COMMAND_HISTORY: usize = 50;
+
 /// Everything Hold keeps between launches.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -125,6 +144,22 @@ pub struct Settings {
     /// `null` (absent) when no key is changed.
     #[serde(skip_serializing_if = "serde_json::Value::is_null")]
     pub keymap: serde_json::Value,
+    /// Where letters typed in a pane go: the command line (the default) or the quick jump.
+    /// A value this Hold does not know reads as the default ([`lenient_notes`] says so).
+    #[serde(deserialize_with = "letters_or_default")]
+    pub letters: Letters,
+    /// The function key bar is shown (the default). Not a boolean: the default.
+    #[serde(deserialize_with = "function_bar_or_default")]
+    pub function_bar: bool,
+    /// The commands run, the most recent first, [`COMMAND_HISTORY`] at most, never the same
+    /// twice in a row. What is not a string is left out; not a list, none.
+    #[serde(deserialize_with = "commands_or_none")]
+    pub command_history: Vec<String>,
+    /// The favourites menu (Ctrl D): `{"name", "path"?, "items"?}` each, first level first
+    /// (`docs/shortcuts.md`); none at the first launch. Kept as written, as `keymap` is:
+    /// `favorites::read` takes what it can use, and an entry it cannot is neither an error nor
+    /// lost.
+    pub favorites: serde_json::Value,
 }
 
 impl Default for Settings {
@@ -135,8 +170,59 @@ impl Default for Settings {
             session: Session::default(),
             window: None,
             keymap: serde_json::Value::Null,
+            letters: Letters::CommandLine,
+            function_bar: true,
+            command_history: Vec::new(),
+            favorites: serde_json::Value::Array(Vec::new()),
         }
     }
+}
+
+/// Whether a value of a setting reads.
+type Reads = fn(&Value) -> bool;
+
+/// The settings written by hand that Hold reads leniently, a typo there being no reason to
+/// lose the whole file: their name in the file, and whether a value reads.
+const LENIENT: &[(&str, Reads)] = &[
+    ("letters", |v| Letters::deserialize(v).is_ok()),
+    ("functionBar", Value::is_boolean),
+    ("commandHistory", |v| {
+        v.as_array().is_some_and(|l| l.iter().all(Value::is_string))
+    }),
+];
+
+/// What a settings document holds that Hold reads leniently and cannot use as written: one
+/// note each, for the log. `letters` and `functionBar` then take their default, and
+/// `commandHistory` keeps its strings.
+pub fn lenient_notes(document: &Value) -> Vec<String> {
+    LENIENT
+        .iter()
+        .filter_map(|(name, reads)| {
+            let v = document.get(*name)?;
+            (!reads(v)).then(|| format!("{name}: {v} not understood, default used"))
+        })
+        .collect()
+}
+
+fn letters_or_default<'de, D: Deserializer<'de>>(d: D) -> Result<Letters, D::Error> {
+    Ok(Letters::deserialize(Value::deserialize(d)?).unwrap_or_default())
+}
+
+fn function_bar_or_default<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    Ok(Value::deserialize(d)?.as_bool().unwrap_or(true))
+}
+
+fn commands_or_none<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    Ok(match Value::deserialize(d)? {
+        Value::Array(list) => list
+            .into_iter()
+            .filter_map(|v| match v {
+                Value::String(s) => Some(s),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    })
 }
 
 /// The smallest window Hold keeps (the window's own minimum size).
@@ -166,13 +252,16 @@ impl Settings {
             pane.tabs = tabs;
         }
         self.session.panes.retain(|p| !p.tabs.is_empty());
-        if self.session.active_pane >= self.session.panes.len() {
+        self.session.panes.truncate(2);
+        let shown = if self.session.split { 2 } else { 1 };
+        if self.session.active_pane >= self.session.panes.len().min(shown) {
             self.session.active_pane = 0;
         }
         if let Some(w) = &mut self.window {
             w.width = w.width.max(MIN_WIDTH);
             w.height = w.height.max(MIN_HEIGHT);
         }
+        self.command_history.truncate(COMMAND_HISTORY);
         self
     }
 }
@@ -191,6 +280,67 @@ mod tests {
     }
 
     #[test]
+    fn the_command_line_s_settings_have_defaults() {
+        let s = Settings::default();
+        assert_eq!(s.letters, Letters::CommandLine);
+        assert!(s.function_bar);
+        assert!(s.command_history.is_empty());
+        let json = serde_json::to_value(&s).unwrap();
+        assert_eq!(json["letters"], "commandLine");
+        assert_eq!(json["functionBar"], true);
+        assert_eq!(json["commandHistory"], serde_json::json!([]));
+        let read: Settings = serde_json::from_value(serde_json::json!({
+            "version": 2, "letters": "quickJump", "functionBar": false
+        }))
+        .unwrap();
+        assert_eq!(read.letters, Letters::QuickJump);
+        assert!(!read.function_bar);
+    }
+
+    #[test]
+    fn favourites_default_to_none_and_read_nested_groups() {
+        let s = Settings::default();
+        assert_eq!(s.favorites, serde_json::json!([]));
+        assert_eq!(
+            serde_json::to_value(&s).unwrap()["favorites"],
+            serde_json::json!([])
+        );
+        let read: Settings = serde_json::from_value(serde_json::json!({
+            "version": 2,
+            "favorites": [
+                {"name": "Projets", "items": [
+                    {"name": "berth", "path": "D:\\Projets\\berth"},
+                    {"name": "Clients", "items": [{"name": "Acme", "path": "E:\\Acme"}]}
+                ]},
+                {"name": "Documents", "path": "%USERPROFILE%\\Documents"}
+            ]
+        }))
+        .unwrap();
+        let (tree, notes) = crate::favorites::read(&read.favorites);
+        assert!(notes.is_empty());
+        assert_eq!(tree.len(), 2);
+        let projets = tree[0].items.as_ref().unwrap();
+        assert_eq!(projets[1].items.as_ref().unwrap()[0].name, "Acme");
+        assert_eq!(tree[1].path.as_deref(), Some(r"%USERPROFILE%\Documents"));
+        // an entry this Hold cannot read is no error, and kept
+        let odd = serde_json::json!([{"nom": "x"}, 3]);
+        let read: Settings =
+            serde_json::from_value(serde_json::json!({"version": 2, "favorites": odd})).unwrap();
+        assert_eq!(read.favorites, odd);
+    }
+
+    #[test]
+    fn clamping_keeps_the_last_50_commands() {
+        let s = Settings {
+            command_history: (0..60).map(|n| format!("c{n}")).collect(),
+            ..Settings::default()
+        }
+        .clamped();
+        assert_eq!(s.command_history.len(), 50);
+        assert_eq!(s.command_history[0], "c0");
+    }
+
+    #[test]
     fn clamping_drops_bad_paths_and_keeps_the_active_tab() {
         let s = Settings {
             session: Session {
@@ -205,6 +355,7 @@ mod tests {
                     },
                 ],
                 active_pane: 1,
+                split: true,
             },
             window: Some(WindowPlace {
                 x: -8,

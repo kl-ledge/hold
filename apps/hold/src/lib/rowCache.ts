@@ -62,7 +62,7 @@ export class RowCache {
   /**
    * The list the snapshot shows now. A new generation empties the cache; the pages of the
    * generation before stand in until their pages arrive again (marked with their own
-   * generation, so that a click on one is dropped by Rust). Another list keeps its last pages
+   * generation, so that Rust drops a click on one if the order changed). Another list keeps its last pages
    * aside: a tab shown again draws them at once (as they are if nothing changed there, standing
    * in otherwise). Another folder in the same tab starts empty.
    * @param key - The tab, its folder and its view ({@link listKeyOf}): a change of any is another list.
