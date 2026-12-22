@@ -22,7 +22,7 @@ const MAX_NODES: usize = 4_000_000;
 pub(crate) const MAX_NAMES: usize = 256 << 20;
 /// The most folders above a member, and the most UTF-16 units of its path (Windows takes no more).
 const MAX_DEPTH: usize = 1000;
-const MAX_PATH: usize = 32_000;
+pub(crate) const MAX_PATH: usize = 32_000;
 
 const ROOT: u32 = 0;
 const NONE: u32 = u32::MAX;
