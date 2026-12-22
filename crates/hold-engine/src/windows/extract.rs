@@ -3,7 +3,7 @@
 //! ([`temp_copy`]). `hold-archive` writes the files; this follows it, for the marks of the web,
 //! the recycle bin and the undo.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -17,16 +17,17 @@ use hold_core::archive::ArchiveFault;
 use hold_core::listing::ListError;
 use hold_core::messages;
 use hold_core::ops::messages::DANGEROUS_NAME;
-use hold_core::ops::{Done, Failure, Member, OnConflict, Progress, Resolve};
+use hold_core::ops::{Done, Failure, Member, OnConflict, Progress, Resolve, Stamp};
 use hold_core::path;
-use hold_core::programs::is_program;
 use hold_core::state::RoomChoice;
 use hold_win::ops::fastcopy;
 use hold_win::ops::fileops::{recycle_replaced, rename_no_replace};
 use hold_win::wide::verbatim;
-use hold_win::{drives, env, open, zone};
+use hold_win::{drives, open, zone};
 
-use super::ops::{Run, ask, code_text, drive_of, existing, exists, free_path, name_of, target_at};
+use super::ops::{
+    Run, ask, code_text, drive_of, existing, exists, free_path, name_of, stamp_of, target_at,
+};
 use crate::temp::{TempDir, TempFolder};
 
 /// What stays free on a disk where a file of an unknown size is written (spec, « Sécurité », 4).
@@ -37,6 +38,14 @@ const PAUSED_TICK: Duration = Duration::from_millis(50);
 
 /// A member whose name was refused as it was written, when others were extracted.
 const NAME_REFUSED: &str = "Son nom n'a pas pu être écrit sans risque.";
+
+/// Why a file of an archive is not opened: Windows would take it for one of another type.
+const NAME_TOO_LONG: &str =
+    "Son nom est trop long pour que Windows l'ouvre d'ici : extrayez-le d'abord.";
+
+/// The longest path of a copy that is opened: past it, Windows' programs are given a short name,
+/// whose type is cut to three letters.
+const MAX_OPENED: usize = 259;
 
 /// What is said of a file left without the mark of its archive.
 fn not_marked(why: &str) -> String {
@@ -72,6 +81,15 @@ fn keep_free(table: &Table, size: u64) -> u64 {
         "xz" | "zst" | "bz2" if size > 0 => 0,
         _ => KEEP_FREE,
     }
+}
+
+/// What stays free, of `free` bytes, when the person goes on although it does not fit: less on a
+/// disk that has little, or nothing would be written there.
+fn left_anyway(table: &Table, free: u64) -> u64 {
+    if is_single(table) {
+        return KEEP_FREE;
+    }
+    KEEP_FREE.min(free / 10)
 }
 
 /// Whether one of `members`, or of what is in them, is encrypted. No member: all.
@@ -157,13 +175,31 @@ impl Replaced {
     }
 }
 
+/// `name` in at most `most` bytes, its type whole; `None` when that leaves nothing of the rest.
+fn shortened(name: &str, most: usize) -> Option<String> {
+    if name.len() <= most {
+        return Some(name.to_string());
+    }
+    let (stem, ext) = name.split_at(name.rfind('.').unwrap_or(name.len()));
+    let stem = &stem[..stem.floor_char_boundary(most.saturating_sub(ext.len()))];
+    let short = format!("{stem}{ext}");
+    let short = short.trim_end_matches([' ', '.']);
+    (!stem.is_empty() && short.len() <= most).then(|| short.to_string())
+}
+
 /// What an extraction did so far.
 #[derive(Default)]
 struct Did {
     done: Vec<Done>,
+    /// What each file and folder of `done` was once made.
+    seen: Vec<(PathBuf, Stamp)>,
     failed: Vec<Failure>,
-    /// The new folders: what is in one goes with it.
-    folders: HashSet<PathBuf>,
+    /// The files that are whole and have not their name yet, by the one they have.
+    finished: HashMap<PathBuf, Finished>,
+    /// The folders made, whichever their depth.
+    made: Vec<(PathBuf, Stamp)>,
+    /// The new folders that `done` tells, the highest ones, and what was made in each.
+    folders: HashMap<PathBuf, Vec<(PathBuf, Stamp)>>,
     /// How many files, and the last one.
     files: u64,
     last: Option<PathBuf>,
@@ -172,7 +208,26 @@ struct Did {
     replaced: Replaced,
 }
 
-/// Follows an extraction. Every file finished gets the mark of its archive at once.
+/// A file as the extraction left it.
+struct Finished {
+    /// Taken before the file has its name: what the person does with it since is seen.
+    stamp: Option<Stamp>,
+    marked: io::Result<()>,
+}
+
+impl Did {
+    /// The new folder of `done` that `at` is in.
+    fn folder_of(&mut self, at: &Path) -> Option<(&mut Vec<(PathBuf, Stamp)>, PathBuf)> {
+        let top = at
+            .ancestors()
+            .skip(1)
+            .find(|up| self.folders.contains_key(*up))?;
+        let rel = at.strip_prefix(top).ok()?.to_path_buf();
+        Some((self.folders.get_mut(top)?, rel))
+    }
+}
+
+/// Follows an extraction. Every file has the mark of its archive before it has its name.
 pub(super) struct Follow<'a> {
     stop: &'a (dyn Fn() -> bool + Sync),
     paused: &'a (dyn Fn() -> bool + Sync),
@@ -211,6 +266,20 @@ impl<'a> Follow<'a> {
             .into_inner()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         did.failed.extend(did.replaced.give_back());
+        for (at, stamp) in std::mem::take(&mut did.made) {
+            if did.folders.contains_key(&at) {
+                did.seen.push((at, stamp));
+            } else if let Some((made, rel)) = did.folder_of(&at) {
+                made.push((rel, stamp));
+            }
+        }
+        for d in &mut did.done {
+            if let Done::Unpacked { path, made } = d
+                && let Some(all) = did.folders.remove(path)
+            {
+                *made = all.into();
+            }
+        }
         did
     }
 }
@@ -221,8 +290,8 @@ impl Watcher for Follow<'_> {
             if (self.stop)() {
                 return Err(ArchiveError::Cancelled);
             }
-            // (the caller's thread goes on during a pause: files finished just before it have
-            // their mark to be given, and nothing more is written meanwhile)
+            // (the caller's thread goes on during a pause: it only tells what was finished just
+            // before it)
             if !(self.paused)() || std::thread::current().id() == self.caller {
                 return Ok(());
             }
@@ -241,14 +310,34 @@ impl Watcher for Follow<'_> {
         Ok(())
     }
 
-    fn wrote(&self, at: &Path) {
-        let is_dir = fs::symlink_metadata(verbatim(at)).is_ok_and(|m| m.is_dir());
-        // (before anything else: it can be opened already)
+    fn finished(&self, at: &Path) {
         let marked = match &self.zone {
-            Some(zone) if !is_dir => zone::set_zone(at, zone),
-            _ => Ok(()),
+            Some(zone) => zone::set_zone(at, zone),
+            None => Ok(()),
         };
+        let stamp = stamp_of(at);
+        let at = at.to_path_buf();
+        self.did().finished.insert(at, Finished { stamp, marked });
+    }
+
+    fn made(&self, dir: &Path) {
+        if let Some(stamp) = stamp_of(dir) {
+            self.did().made.push((dir.to_path_buf(), stamp));
+        }
+    }
+
+    fn wrote(&self, at: &Path, was: &Path) {
         let mut did = self.did();
+        if at == was {
+            did.folders.insert(at.to_path_buf(), Vec::new());
+            did.done.push(Done::Unpacked {
+                path: at.to_path_buf(),
+                made: Vec::new().into(),
+            });
+            return;
+        }
+        let finished = did.finished.remove(was);
+        let (stamp, marked) = finished.map_or((None, Ok(())), |f| (f.stamp, f.marked));
         if let Err(e) = marked {
             let why = io_text(&e);
             // (a disk that holds no mark holds none for any file: it is not said for each)
@@ -260,20 +349,29 @@ impl Watcher for Follow<'_> {
             }
             did.unmarked = Some(why);
         }
-        if !is_dir {
-            did.files += 1;
-            did.last = Some(at.to_path_buf());
-            did.replaced.took(at);
+        did.files += 1;
+        did.last = Some(at.to_path_buf());
+        did.replaced.took(at);
+        if let Some((made, rel)) = did.folder_of(at) {
+            // (without a stamp it is not known for ours: the undo leaves it, and says so)
+            made.extend(stamp.map(|stamp| (rel, stamp)));
+            return;
         }
-        if !at.ancestors().skip(1).any(|up| did.folders.contains(up)) {
-            did.done.push(Done::Created {
-                path: at.to_path_buf(),
-            });
-        }
-        if is_dir {
-            did.folders.insert(at.to_path_buf());
-        }
+        did.done.push(Done::Created {
+            path: at.to_path_buf(),
+        });
+        did.seen
+            .extend(stamp.map(|stamp| (at.to_path_buf(), stamp)));
     }
+}
+
+/// What an extraction may take of the disk.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Room {
+    /// [`Extract::keep_free`].
+    pub(super) keep_free: u64,
+    /// [`Extract::anyway`].
+    pub(super) anyway: bool,
 }
 
 /// Why nothing, or not all, was extracted.
@@ -318,14 +416,14 @@ impl From<io::Error> for Stop {
 }
 
 /// The file `member` of `archive`, alone in a new folder of `temp`: marked as its archive is, and
-/// read only. `keep_free` as [`Extract::keep_free`].
+/// read only. Under `name`, or its own, made shorter when Windows would not take the path.
 pub(super) fn temp_copy(
-    temp: &TempDir,
+    (temp, name): (&TempDir, Option<&str>),
     archive: &Path,
     table: &Table,
     password: Option<&Secret>,
     member: &str,
-    keep_free: u64,
+    room: Room,
     follow: Follow,
 ) -> Result<(TempFolder, PathBuf), Stop> {
     let folder = temp.folder()?;
@@ -337,7 +435,8 @@ pub(super) fn temp_copy(
         dest: folder.path(),
         taken: &HashMap::new(),
         password,
-        keep_free,
+        keep_free: room.keep_free,
+        anyway: room.anyway,
     };
     let ended = hold_archive::extract(&x, table, &follow);
     let did = follow.finish();
@@ -349,19 +448,24 @@ pub(super) fn temp_copy(
     if let Some(why) = did.unmarked {
         return Err(Stop::Because(why));
     }
-    let Some(file) = did.last.filter(|_| did.files == 1) else {
+    let Some(mut file) = did.last.filter(|_| did.files == 1) else {
         return Err(Stop::Because(code_text(2)));
     };
+    let own = name_of(&file);
+    // (counted as `open` counts it)
+    let most = MAX_OPENED.saturating_sub(folder.path().as_os_str().len() + 1);
+    let name = shortened(name.unwrap_or(&own), most)
+        .ok_or_else(|| Stop::Because(NAME_TOO_LONG.to_string()))?;
+    if name != own {
+        let at = path::join(folder.path(), &name);
+        rename_no_replace(&file, &at)?;
+        file = at;
+    }
     let at = verbatim(&file);
     let mut may = fs::metadata(&at)?.permissions();
     may.set_readonly(true);
     fs::set_permissions(&at, may)?;
     Ok((folder, file))
-}
-
-/// Whether opening the file `name` would run something: by Hold's rule, or by Windows' own.
-fn runs(name: &str) -> bool {
-    is_program(name, &env::expand("%PATHEXT%")) || open::is_dangerous(name)
 }
 
 impl Run<'_> {
@@ -454,6 +558,7 @@ impl Run<'_> {
             taken: &HashMap::new(),
             password: password.as_ref(),
             keep_free: 0,
+            anyway: false,
         };
         let mut taken = HashMap::new();
         if place.is_none() {
@@ -477,8 +582,8 @@ impl Run<'_> {
             }
             x.taken = &taken;
         }
-        self.room(need, &into)?;
-        x.keep_free = keep_free(&table, need);
+        let room = self.room(&table, need, &into)?;
+        (x.keep_free, x.anyway) = (room.keep_free, room.anyway);
         match place {
             None => self.write(archive, &table, &x, need),
             Some((to, replace)) => self.write_as(archive, &table, &x, need, &to, replace),
@@ -525,20 +630,29 @@ impl Run<'_> {
         })
     }
 
-    /// Asks until `need` bytes fit where `dir` is, or the person goes on anyway.
-    fn room(&self, need: u64, dir: &Path) -> Result<(), Stop> {
+    /// Asks until `need` bytes fit where `dir` is, or the person goes on anyway: some room is then
+    /// left all the same, less on a disk that has little.
+    fn room(&self, table: &Table, need: u64, dir: &Path) -> Result<Room, Stop> {
         let at = existing(dir);
+        let mut room = Room {
+            keep_free: keep_free(table, need),
+            anyway: false,
+        };
         while let Some((free, total)) = drives::space_of(&at)
             && total > 0
             && free < need
         {
             match self.ctl.room(need, free, &drive_of(&at)) {
                 Some(RoomChoice::Retry) => {}
-                Some(RoomChoice::Anyway) => break,
+                Some(RoomChoice::Anyway) => {
+                    room.anyway = true;
+                    room.keep_free = left_anyway(table, free);
+                    break;
+                }
                 None => return Err(Stop::Cancelled),
             }
         }
-        Ok(())
+        Ok(room)
     }
 
     /// Tells how far an extraction of `need` bytes is: only its proportion is known.
@@ -568,6 +682,7 @@ impl Run<'_> {
         let binned = |d: &Done| matches!(d, Done::Binned { .. });
         let partly = did.files > 0 || did.done.iter().any(binned);
         self.out.done.extend(did.done);
+        self.out.seen.extend(did.seen);
         self.out.failed.extend(did.failed);
         self.settle(archive, ended, partly);
         Ok(())
@@ -589,9 +704,16 @@ impl Run<'_> {
                 let stop = Stop::from(e);
                 if matches!(stop, Stop::Locked(_)) && !partly {
                     // (asked for, then all starts again: a folder just made goes)
-                    for made in self.out.done.drain(..).rev() {
-                        if let Done::Created { path } = made {
-                            let _ = fs::remove_dir(verbatim(&path));
+                    self.out.seen.clear();
+                    for folder in self.out.done.drain(..).rev() {
+                        if let Done::Unpacked { path, made } = folder {
+                            let mut inside: Vec<PathBuf> =
+                                made.iter().map(|(rel, _)| path.join(rel)).collect();
+                            inside.sort_unstable();
+                            // (those in others first)
+                            for dir in inside.iter().rev().chain([&path]) {
+                                let _ = fs::remove_dir(verbatim(dir));
+                            }
                         }
                     }
                 }
@@ -636,7 +758,8 @@ impl Run<'_> {
             (Ok(stats), Some(file)) if stats.failed.is_empty() => {
                 // (what is told of a file without its mark)
                 self.out.failed.extend(did.failed);
-                self.put(&file, to, replace);
+                let stamp = did.seen.into_iter().next().map(|(_, stamp)| stamp);
+                self.put(&file, to, replace, stamp);
                 Ok(())
             }
             (Ok(stats), _) => {
@@ -650,8 +773,8 @@ impl Run<'_> {
     }
 
     /// Moves the new file `from` to `to`, in the place of the file there when it was asked to; a
-    /// name taken since gives a free one.
-    fn put(&mut self, from: &Path, to: &Path, replace: bool) {
+    /// name taken since gives a free one. `stamp`: what it is.
+    fn put(&mut self, from: &Path, to: &Path, replace: bool, stamp: Option<Stamp>) {
         let mut old = Replaced::default();
         let moved = (|| {
             if replace && exists(&verbatim(to)) {
@@ -674,6 +797,7 @@ impl Run<'_> {
         match moved {
             Ok(at) => {
                 old.took(&at);
+                self.out.seen.extend(stamp.map(|stamp| (at.clone(), stamp)));
                 self.out.done.push(Done::Created { path: at });
             }
             Err(e) => self.fail(name_of(to), io_text(&e)),
@@ -684,12 +808,12 @@ impl Run<'_> {
     /// A temporary copy of the file `member` of `archive`, for the state to open. Never of a
     /// program: its name is looked at before, and the name it was written under after.
     pub(super) fn open_member(&mut self, archive: &Path, member: &Member) {
-        if runs(member.name()) {
+        if open::runs(member.name()) {
             self.out.program = true;
             return;
         }
         match self.copy_of(archive, member) {
-            Ok((folder, file)) if runs(&name_of(&file)) => {
+            Ok((folder, file)) if open::runs(&name_of(&file)) => {
                 drop(folder);
                 self.out.program = true;
             }
@@ -712,19 +836,11 @@ impl Run<'_> {
             return Err(Stop::Locked(false));
         }
         let need = table.weight(&member.path);
-        self.room(need, self.on.temp.path())?;
+        let room = self.room(&table, need, self.on.temp.path())?;
         let (stop, paused, tell) = (|| ctl.cancelled(), || ctl.paused(), self.tell(need));
         let follow = Follow::new(archive, &stop, &paused, &tell);
-        let (temp, password) = (&self.on.temp, password.as_ref());
-        temp_copy(
-            temp,
-            archive,
-            &table,
-            password,
-            &member.path,
-            keep_free(&table, need),
-            follow,
-        )
+        let (temp, password) = ((&*self.on.temp, None), password.as_ref());
+        temp_copy(temp, archive, &table, password, &member.path, room, follow)
     }
 }
 

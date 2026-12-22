@@ -239,9 +239,15 @@ fn undo_bins_what_was_extracted_and_restores_what_was_replaced() {
         (r"d\e\c.txt", "c"),
     ];
     has(&own.out(), &all);
-    // the new folder counts for all that is in it
+    // the new folder, with what was made in it
     let of = |d: &Done| match d {
         Done::Created { path } => ("made", path.clone()),
+        Done::Unpacked { path, made } => {
+            let mut inside: Vec<_> = made.iter().map(|(p, _)| p.to_str().unwrap()).collect();
+            inside.sort_unstable();
+            assert_eq!(inside, ["b.txt", "e", r"e\c.txt"]);
+            ("made", path.clone())
+        }
         Done::Binned { from, .. } => ("bin", from.clone()),
         d => panic!("{d:?}"),
     };
@@ -255,6 +261,9 @@ fn undo_bins_what_was_extracted_and_restores_what_was_replaced() {
     let back = own.run(&Work::Steps(inverse(&out.done, &out.seen)));
     assert_eq!((back.changed, &back.failed), (0, &Vec::new()));
     has(&own.out(), &[("a.txt", "ancien")]);
+    // (the folder whole, not file by file)
+    let binned = |d: &&Done| matches!(d, Done::Binned { .. });
+    assert_eq!(back.done.iter().filter(binned).count(), 2, "{back:?}");
     out_of_bin(&back);
     // and again: the same
     let again = own.run(&work);
@@ -395,13 +404,23 @@ fn all_whole(own: &Own, out: &Outcome) -> usize {
         assert!(bytes.len() == 1 << 20 && bytes.iter().all(|&b| b == b'a' + (i % 26) as u8));
     }
     if files > 0 {
-        assert_eq!(out.done, [Done::Created { path: dir }]);
+        let [Done::Unpacked { path, made }] = out.done.as_slice() else {
+            panic!("{out:?}");
+        };
+        assert_eq!((path, made.len()), (&dir, files));
     }
     files
 }
 
-/// Runs the extraction of a tar, and `then` once a few files are whole, the operation held.
+/// [`midway`], every file then whole.
 fn midway(name: &str, then: impl FnOnce(&Path, &OpCtl)) -> (Own, Outcome, usize) {
+    let (own, out) = held_midway(name, then);
+    let files = all_whole(&own, &out);
+    (own, out, files)
+}
+
+/// Runs the extraction of a tar, and `then` once a few files are whole, the operation held.
+fn held_midway(name: &str, then: impl FnOnce(&Path, &OpCtl)) -> (Own, Outcome) {
     let own = Own::new(name);
     let tar = tar(&own, 48);
     set_zone(&tar, ZONE).unwrap();
@@ -428,8 +447,221 @@ fn midway(name: &str, then: impl FnOnce(&Path, &OpCtl)) -> (Own, Outcome, usize)
         ctl.pause_flag().store(false, Ordering::SeqCst);
         run.join().unwrap()
     });
-    let files = all_whole(&own, &out);
-    (own, out, files)
+    (own, out)
+}
+
+/// What the person does in a folder that was extracted is theirs: the undo takes away what the
+/// extraction wrote and nobody touched, and says how much stays.
+#[test]
+fn undo_leaves_what_the_person_did() {
+    let own = Own::new("theirs");
+    let zip = own.zip(
+        "a.zip",
+        &[
+            ("d/a.txt", b"a"),
+            ("d/b.txt", b"b"),
+            ("d/parti.txt", b"p"),
+            ("d/e/c.txt", b"c"),
+            ("d/f/g/h.txt", b"h"),
+            ("d/f/i.txt", b"i"),
+        ],
+    );
+    let work = extract(&zip, &[member("d", true)], "", &own.out());
+    let out = own.run(&work);
+    let d = own.out().join("d");
+    // edited (the same size), added, a new folder, renamed, removed
+    fs::write(d.join("b.txt"), "B").unwrap();
+    fs::write(d.join("e").join("perso.txt"), "perso").unwrap();
+    fs::create_dir(d.join("vide")).unwrap();
+    fs::rename(d.join("a.txt"), d.join("autre.txt")).unwrap();
+    fs::remove_file(d.join("parti.txt")).unwrap();
+    let undo = Work::Steps(inverse(&out.done, &out.seen));
+    let back = own.run(&undo);
+    let theirs = [
+        (r"d\", ""),
+        (r"d\autre.txt", "a"),
+        (r"d\b.txt", "B"),
+        (r"d\e\", ""),
+        (r"d\e\perso.txt", "perso"),
+        (r"d\vide\", ""),
+    ];
+    has(&own.out(), &theirs);
+    assert_eq!((back.changed, &back.failed), (4, &Vec::new()), "{back:?}");
+    // (`f` whole, and what was in `e`)
+    assert_eq!(back.done.len(), 2, "{back:?}");
+    out_of_bin(&back);
+    // done again: what stays there is asked about, and comes back with its undo
+    let again = own.run(&work);
+    let text = |p: &str| fs::read_to_string(d.join(p)).unwrap();
+    assert_eq!(
+        (text("b.txt"), text(r"f\g\h.txt")),
+        ("b".into(), "h".into())
+    );
+    let back = own.run(&Work::Steps(inverse(&again.done, &again.seen)));
+    has(&own.out(), &theirs);
+    assert_eq!(back.changed, 0, "{back:?}");
+    out_of_bin(&back);
+    out_of_bin(&again);
+}
+
+/// A folder of another program's under the name of one that was made is not that one.
+#[test]
+fn undo_leaves_a_folder_that_took_the_name() {
+    let own = Own::new("name-taken");
+    let zip = own.zip("a.zip", &[("d/a.txt", b"a"), ("d/e/c.txt", b"c")]);
+    let out = own.run(&extract(&zip, &[member("d", true)], "", &own.out()));
+    let e = own.out().join("d").join("e");
+    fs::rename(&e, own.dir.join("ailleurs")).unwrap();
+    fs::create_dir(&e).unwrap();
+    let back = own.run(&Work::Steps(inverse(&out.done, &out.seen)));
+    has(&own.out(), &[(r"d\", ""), (r"d\e\", "")]);
+    assert_eq!(back.changed, 1);
+    out_of_bin(&back);
+}
+
+/// A file edited while the others are still extracted is the person's too.
+#[test]
+fn undo_leaves_a_file_edited_during_the_extraction() {
+    let mut edited = None;
+    let (own, out) = held_midway("edited", |tar, _| {
+        let dir = tar.parent().unwrap().join("sortie").join("source");
+        // (one that has its name: it is whole)
+        let named = |p: &PathBuf| p.extension().is_some_and(|e| e == "bin");
+        let mut all = fs::read_dir(dir).into_iter().flatten().flatten();
+        edited = all.find_map(|e| Some(e.path()).filter(named));
+        if let Some(at) = &edited {
+            let _ = fs::write(at, "travail");
+        }
+    });
+    let edited = edited.expect("a file, whole");
+    assert_eq!(fs::read_to_string(&edited).unwrap(), "travail");
+    let back = own.run(&Work::Steps(inverse(&out.done, &out.seen)));
+    let left = tree(&own.out().join("source"));
+    let name = edited.file_name().unwrap().to_string_lossy().into_owned();
+    assert_eq!(left, [(name, "travail".into())]);
+    assert_eq!(back.changed, 1);
+    out_of_bin(&back);
+}
+
+/// A file a program holds open: the bin says nothing by itself, the file is listed, the others go
+/// on.
+#[test]
+fn a_file_in_use_is_listed_and_the_others_go_on() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let own = Own::new("in-use");
+    let zip = own.zip("a.zip", &[("a.txt", b"neuf"), ("b.txt", b"neuf")]);
+    for name in ["a.txt", "b.txt"] {
+        fs::write(own.out().join(name), "ancien").unwrap();
+    }
+    let mut open = fs::OpenOptions::new();
+    let held = open.read(true).share_mode(1).open(own.out().join("a.txt"));
+    let two = [member("a.txt", false), member("b.txt", false)];
+    let out = own.run(&extract(&zip, &two, "", &own.out()));
+    drop(held);
+    has(&own.out(), &[("a.txt", "ancien"), ("b.txt", "neuf")]);
+    out_of_bin(&out);
+    let [failure] = out.failed.as_slice() else {
+        panic!("{out:?}");
+    };
+    assert_eq!(failure.name, "a.txt");
+    assert!(!failure.message.is_empty() && out.fatal.is_none());
+}
+
+/// The mark is given before the name; one that cannot be is said of the file's own name.
+#[test]
+fn a_mark_that_cannot_be_given_is_said() {
+    use super::Follow;
+    use hold_archive::Watcher;
+    let own = Own::new("unmarked");
+    let zip = own.zip("a.zip", &[("a.txt", b"a")]);
+    set_zone(&zip, ZONE).unwrap();
+    let no = || false;
+    let follow = Follow::new(&zip, &no, &no, &|_, _| {});
+    let (hidden, at) = (own.out().join(".hold-1.tmp"), own.out().join("a.txt"));
+    fs::write(&at, "a").unwrap();
+    // (gone: Windows refuses the mark)
+    follow.finished(&hidden);
+    follow.wrote(&at, &hidden);
+    let did = follow.finish();
+    assert!(did.unmarked.is_some());
+    assert_eq!(did.failed.len(), 1);
+    assert_eq!(did.failed[0].name, "a.txt");
+    assert!(did.failed[0].message.starts_with("Extrait, mais sans"));
+}
+
+/// « Copier quand même » begins, and leaves some room.
+#[test]
+fn going_on_without_the_room_leaves_some() {
+    use super::{KEEP_FREE, Run};
+    let own = Own::new("anyway");
+    let zip = own.zip("a.zip", &[("a.txt", b"a")]);
+    let table = own.ops.tables.table(&zip, &|| false).unwrap();
+    let ctl = OpCtl::answering(|_| Vec::new());
+    let run = Run {
+        on: &own.ops,
+        ctl: &ctl,
+        out: Outcome::default(),
+    };
+    let Ok(room) = run.room(&table, u64::MAX, &own.out()) else {
+        panic!("it was accepted");
+    };
+    assert!(room.anyway && room.keep_free > 0 && room.keep_free <= KEEP_FREE);
+    // (a small disk is not refused whole)
+    assert_eq!(super::left_anyway(&table, 500 << 20), 50 << 20);
+    assert_eq!(super::left_anyway(&table, 500 << 30), KEEP_FREE);
+    let Ok(room) = run.room(&table, 1, &own.out()) else {
+        panic!("it fits");
+    };
+    assert!(!room.anyway);
+}
+
+/// Windows opens a path past 259 characters by its short name, whose type is cut to three letters:
+/// `.exemple` would be run as `.EXE`. The copy's own name is made short, its type whole.
+#[test]
+fn a_long_name_is_opened_under_a_shorter_one() {
+    let own = Own::new("long-name");
+    let long = "rapport-annuel-".repeat(14);
+    for ext in ["exemple", "htaccess", "txt"] {
+        let name = format!("{long}.{ext}");
+        let zip = own.zip("a.zip", &[(&name, b"x")]);
+        set_zone(&zip, ZONE).unwrap();
+        let out = own.run(&open(&zip, &name));
+        let copy = out.copy.clone().unwrap_or_else(|| panic!("{out:?}"));
+        assert!(copy.as_os_str().len() < 260, "{copy:?}");
+        assert_eq!(copy.extension().unwrap(), ext);
+        assert!(
+            copy.file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("rapport-annuel-")
+        );
+        assert_eq!(zone_of(&copy).as_deref(), Some(ZONE));
+        assert!(fs::metadata(&copy).unwrap().permissions().readonly());
+        assert_eq!(fs::read(&copy).unwrap(), b"x");
+    }
+    // a type too long to be kept whole: refused, and nothing stays
+    let name = format!("a.{}", "x".repeat(230));
+    let zip = own.zip("b.zip", &[(&name, b"x")]);
+    let before = fs::read_dir(own.ops.temp.path()).unwrap().count();
+    let out = own.run(&open(&zip, &name));
+    assert_eq!(out.fatal.as_deref(), Some(super::NAME_TOO_LONG));
+    assert!(out.copy.is_none());
+    assert_eq!(fs::read_dir(own.ops.temp.path()).unwrap().count(), before);
+}
+
+#[test]
+fn a_name_is_shortened_before_its_type() {
+    use super::shortened;
+    let short = |name: &str, most| shortened(name, most);
+    assert_eq!(short("a.txt", 5).as_deref(), Some("a.txt"));
+    assert_eq!(short("abcdef.txt", 7).as_deref(), Some("abc.txt"));
+    // (never in the middle of a letter)
+    assert_eq!(short("aéé.txt", 6).as_deref(), Some("a.txt"));
+    assert_eq!(short("abc def", 4).as_deref(), Some("abc"));
+    for name in ["a.txtx", ".htaccess"] {
+        assert_eq!(short(name, 5), None, "{name}");
+    }
 }
 
 #[test]
@@ -705,8 +937,13 @@ fn a_wrong_password_found_late_loses_no_undo() {
     };
     let made = own.out().join("neuf");
     for partly in [true, false] {
-        fs::create_dir_all(&made).unwrap();
-        let mut done = vec![Done::Created { path: made.clone() }];
+        let inside = PathBuf::from("dedans");
+        fs::create_dir_all(made.join(&inside)).unwrap();
+        let stamp = super::stamp_of(&made).unwrap();
+        let mut done = vec![Done::Unpacked {
+            path: made.clone(),
+            made: [(inside, stamp)].into(),
+        }];
         if partly {
             done.push(binned.clone());
         }

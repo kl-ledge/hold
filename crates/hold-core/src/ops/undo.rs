@@ -6,6 +6,7 @@
 //! Hold writes this itself: rustyfiles' undo lives in its app, not copied (spec, « Ce que le
 //! lot reprend de rustyfiles »).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use super::request::{Done, Stamp, Step, Work};
@@ -30,7 +31,9 @@ pub struct Record {
 /// recycle bin before the file it replaced comes back from there. Each step carries what
 /// the operation left (`seen`): an item changed since is left alone.
 pub fn inverse(done: &[Done], seen: &[(PathBuf, Stamp)]) -> Vec<Step> {
-    let at = |p: &Path| seen.iter().rev().find(|(q, _)| q == p).map(|(_, s)| *s);
+    // (the last one counts; an extraction can leave a great many)
+    let seen: HashMap<&Path, Stamp> = seen.iter().map(|(p, s)| (p.as_path(), *s)).collect();
+    let at = |p: &Path| seen.get(p).copied();
     done.iter()
         .rev()
         .map(|d| match d {
@@ -51,6 +54,11 @@ pub fn inverse(done: &[Done], seen: &[(PathBuf, Stamp)]) -> Vec<Step> {
             },
             Done::Restored { to, .. } => Step::Recycle(to.clone(), at(to)),
             Done::Created { path } => Step::Recycle(path.clone(), at(path)),
+            Done::Unpacked { path, made } => Step::RecycleMade {
+                path: path.clone(),
+                seen: at(path),
+                made: made.clone(),
+            },
         })
         .collect()
 }
@@ -61,12 +69,15 @@ pub struct History {
     undo: Vec<Record>,
     /// What an undo undid: done again by Ctrl Y.
     redo: Vec<Record>,
+    /// How many times what could be redone was forgotten.
+    forgotten: u64,
 }
 
 impl History {
     /// A new operation starts: what could be redone is forgotten.
     pub fn new_op(&mut self) {
         self.redo.clear();
+        self.forgotten += 1;
     }
 
     /// An operation is done: it can be undone. Nothing is kept for one that did nothing.
@@ -93,9 +104,18 @@ impl History {
         }
     }
 
-    /// The last operation undone, to do again, taken off.
-    pub fn take_redo(&mut self) -> Option<Record> {
-        self.redo.pop()
+    /// The last operation undone, to do again, taken off; with what
+    /// [`give_back_redo`](Self::give_back_redo) asks for.
+    pub fn take_redo(&mut self) -> Option<(Record, u64)> {
+        self.redo.pop().map(|record| (record, self.forgotten))
+    }
+
+    /// The redo of `record` did nothing: it can be asked again, unless what could be redone was
+    /// forgotten since it was taken.
+    pub fn give_back_redo(&mut self, record: Record, taken: u64) {
+        if taken == self.forgotten {
+            self.push_redo(record);
+        }
     }
 
     /// Whether Ctrl Z does something.
@@ -246,12 +266,17 @@ mod tests {
                 to: p("b"),
             },
             Done::Created { path: p("a") },
+            Done::Unpacked {
+                path: p("a"),
+                made: [].into(),
+            },
         ];
         for step in inv(&all) {
             assert!(
                 matches!(
                     step,
                     Step::Recycle(..)
+                        | Step::RecycleMade { .. }
                         | Step::Restore { .. }
                         | Step::Move { .. }
                         | Step::Rename { .. }
@@ -337,6 +362,27 @@ mod tests {
                 },
                 Step::Recycle(p(r"E:\a.txt"), Some(copy)),
             ]
+        );
+    }
+
+    #[test]
+    fn a_folder_unpacked_is_undone_with_what_was_made_in_it() {
+        let (root, file) = (stamp(true, 0, 10, Some(1)), stamp(false, 4, 20, Some(2)));
+        let made: super::super::Made = [(p("a.txt"), file)].into();
+        let steps = inverse(
+            &[Done::Unpacked {
+                path: p(r"E:\x"),
+                made: made.clone(),
+            }],
+            &[(p(r"E:\x"), root)],
+        );
+        assert_eq!(
+            steps,
+            [Step::RecycleMade {
+                path: p(r"E:\x"),
+                seen: Some(root),
+                made
+            }]
         );
     }
 

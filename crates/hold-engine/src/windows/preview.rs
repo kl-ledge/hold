@@ -6,6 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use hold_archive::ArchiveError;
+use hold_core::archive::{ArchiveFault, opens_on_enter};
 use hold_core::entry::{Entry, EntryKind};
 use hold_core::listing::ListError;
 use hold_core::messages;
@@ -20,7 +21,7 @@ use hold_win::wide::verbatim;
 use hold_win::{drives, listing, open, thumbs, zone};
 
 use super::extract::{
-    Follow, KEEP_FREE, Stop, is_single, needs_password, temp_copy, zone_of_archive,
+    Follow, KEEP_FREE, Room, Stop, is_single, needs_password, temp_copy, zone_of_archive,
 };
 use crate::archives::Tables;
 use crate::preview::{FileId, Loaded, PdfGate, PreviewSource, Refused};
@@ -132,12 +133,33 @@ impl WinPreview {
                 let path = job.path.clone();
                 return self.pdf(file, || Document::open(&path), cancelled);
             }
+            Kind::Other if opens_on_enter(&entry.name) => {
+                return self.archive(&job.path, cancelled);
+            }
             Kind::Other => Loaded::info(None),
         };
         if let Some((width, height)) = size {
             loaded.facts.push(messages::dimensions_fact(width, height));
         }
         Ok(loaded)
+    }
+
+    /// What the archive `path` holds, from the tables kept or read here. Its password is not asked.
+    fn archive(&self, path: &Path, cancelled: &dyn Fn() -> bool) -> Result<Loaded, String> {
+        let line = match self.tables.table(path, cancelled) {
+            Ok(table) => {
+                let (folders, files) = table.counts();
+                messages::archive_summary(table.kind, folders, files, table.is_encrypted())
+            }
+            Err(ListError::Cancelled) => return Ok(Loaded::info(None)),
+            // (the one known is no longer the right one: the same for who looks)
+            Err(ListError::Archive(ArchiveFault::PasswordWrong)) => {
+                messages::archive_fault(ArchiveFault::PasswordNeeded).to_string()
+            }
+            Err(ListError::Archive(fault)) => messages::archive_fault(fault).to_string(),
+            Err(e) => return Err(list_message(e)),
+        };
+        Ok(Loaded::info(Some(&line)))
     }
 
     /// The file `member` of `archive`, by the rules of a file of the disk: decoded in memory up to
@@ -197,20 +219,23 @@ impl WinPreview {
             }
         }
         // (a size that is only announced is held to the limit by the room it may take)
-        let mut keep = KEEP_FREE;
+        let mut room = Room {
+            keep_free: KEEP_FREE,
+            ..Room::default()
+        };
         if is_single(&table) {
             let free = drives::space_of(&std::env::temp_dir()).map_or(0, |(free, _)| free);
-            keep = keep.max(free.saturating_sub(job.limit));
+            room.keep_free = KEEP_FREE.max(free.saturating_sub(job.limit));
         }
         let (go, quiet) = (|| false, |_, _| {});
         let follow = Follow::new(archive, cancelled, &go, &quiet);
-        let (temp, key) = (&self.temp, password.as_ref());
-        let copy = temp_copy(temp, archive, &table, key, &member.path, keep, follow);
+        let (name, key) = (neutral(&job.entry.ext), password.as_ref());
+        let temp = (&*self.temp, Some(name.as_str()));
+        let copy = temp_copy(temp, archive, &table, key, &member.path, room, follow);
         let (folder, file) = match copy {
             Err(Stop::Because(_)) if is_single(&table) => return Err(Stop::TooBig),
             copy => copy?,
         };
-        let name = file.file_name().unwrap_or_default().to_string_lossy();
         let copied = PreviewJob {
             token: job.token,
             entry: Entry::new(&name, EntryKind::File, size, job.entry.modified_ms, 0),
@@ -254,13 +279,7 @@ impl WinPreview {
             Kind::Image(mime) => image(mime, bytes, size),
             Kind::ShellImage => {
                 let folder = self.temp.folder()?;
-                // (never its own name, which may say anything)
-                let ext = job.entry.ext.to_lowercase();
-                let drawn = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico"];
-                let known = drawn.contains(&&*ext)
-                    || kind_of(&format!("a.{ext}"), 0, &[0]) == Kind::ShellImage;
-                let ext = if known { &ext } else { "img" };
-                let file = folder.path().join(format!("image.{ext}"));
+                let file = folder.path().join(neutral(&job.entry.ext));
                 std::fs::write(&file, &bytes)?;
                 drop(bytes);
                 if let Some(zone) = zone_of_archive(archive) {
@@ -315,6 +334,15 @@ impl WinPreview {
             ..Loaded::new(Content::Pdf { pages })
         })
     }
+}
+
+/// What the temporary copy of a file of an archive is called, for Windows to draw it: never its own
+/// name, which may say anything; its type `ext` only when it is one of an image.
+fn neutral(ext: &str) -> String {
+    let ext = ext.to_lowercase();
+    let drawn = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "svg"];
+    let known = drawn.contains(&&*ext) || kind_of(&format!("a.{ext}"), 0, &[0]) == Kind::ShellImage;
+    format!("image.{}", if known { &ext } else { "img" })
 }
 
 fn online_only(is_dir: bool) -> Loaded {
@@ -928,6 +956,11 @@ mod tests {
         let got = p.load("b.pdf", size, MEMBER_VIEWER_MAX);
         assert_eq!(got.facts, [messages::pages_fact(3)], "{:?}", got.content);
         assert_eq!(p.copies(), 1);
+        // (under no name of the archive's)
+        let copy = p.dir.0.join("Hold").join("1-2");
+        let copy = std::fs::read_dir(copy).unwrap().next().unwrap().unwrap();
+        let file = std::fs::read_dir(copy.path()).unwrap().next().unwrap();
+        assert_eq!(file.unwrap().file_name(), "image.img");
         assert!(p.source.page(&got, 1, 100).is_some());
         drop(got);
         assert_eq!(p.copies(), 0);
@@ -948,6 +981,59 @@ mod tests {
             tables.unlock(&p.archive, &password, &|| false).unwrap();
             let got = p.load("a.txt", 6, MEMBER_VIEWER_MAX);
             assert_eq!(got.text.as_deref(), Some("secret"));
+        }
+    }
+
+    /// On an archive of the disk: what it holds, read without extracting and without a question.
+    #[test]
+    fn an_archive_says_what_it_holds() {
+        use crate::archives::ArchiveFinder;
+        use hold_core::archive::{ArchiveFault, Password};
+        let files = [("a.txt", b"a".to_vec()), ("b.txt", b"b".to_vec())];
+        let show = |p: &Packed, name: &str, stop: bool| {
+            let entry = Entry::new(name, EntryKind::File, 0, 0, 0);
+            p.source.load(&job(&p.dir.0, entry), &move || stop)
+        };
+        let p = Packed::new("summary", ZIP, &files);
+        let summary = |kind| messages::archive_summary(kind, 1, 2, false);
+        let got = show(&p, "a.zip", false);
+        assert_eq!(got.content, info(Some(&summary("zip"))));
+        assert_eq!(got.locked, None);
+        // through the tables kept: the same one again
+        let kept = |p: &Packed| p.source.tables.table(&p.archive, &|| false).unwrap();
+        let first = kept(&p);
+        show(&p, "a.zip", false);
+        assert!(Arc::ptr_eq(&first, &kept(&p)));
+        // no longer wanted: nothing is read
+        let p = Packed::new("summary-late", hold_archive::Format::TarGz, &files);
+        assert_eq!(show(&p, "a.tar.gz", true).content, info(None));
+        assert_eq!(
+            show(&p, "a.tar.gz", false).content,
+            info(Some(&summary("tar.gz")))
+        );
+        // damaged; and a document that is an archive too is no archive here
+        std::fs::write(p.dir.0.join("b.zip"), [0, 1, 2, 3]).unwrap();
+        let damaged = messages::archive_fault(ArchiveFault::Damaged);
+        assert_eq!(show(&p, "b.zip", false).content, info(Some(damaged)));
+        std::fs::copy(&p.archive, p.dir.0.join("c.docx")).unwrap();
+        assert_eq!(show(&p, "c.docx", false).content, info(None));
+        // protected: said, never asked
+        for format in [ZIP, hold_archive::Format::SevenZ] {
+            let name = format!("summary-{}", format.extension());
+            let p = Packed::with(&name, format, &files, Some("sésame"));
+            let file = format!("a.{}", format.extension());
+            let got = show(&p, &file, false);
+            assert_eq!(got.locked, None);
+            let line = match format {
+                ZIP => messages::archive_summary("zip", 1, 2, true),
+                _ => messages::archive_fault(ArchiveFault::PasswordNeeded).into(),
+            };
+            assert_eq!(got.content, info(Some(&line)));
+            let password = Password::new("sésame");
+            let tables = &p.source.tables;
+            tables.unlock(&p.archive, &password, &|| false).unwrap();
+            let line = messages::archive_summary(format.extension(), 1, 2, true);
+            assert_eq!(show(&p, &file, false).content, info(Some(&line)));
         }
     }
 

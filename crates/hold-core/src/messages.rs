@@ -173,6 +173,8 @@ pub fn invalid_path(typed: &str) -> Alert {
 pub enum OpenFailure {
     /// Windows says no program is associated with the file's type.
     NoAssociation,
+    /// It comes from an archive, and what Windows was about to be given would run something.
+    Program,
     /// Another failure, with Windows' own message.
     Os(String),
 }
@@ -183,6 +185,7 @@ pub fn open_failed(name: &str, failure: &OpenFailure) -> Alert {
         OpenFailure::NoAssociation => {
             Alert::new("Impossible d'ouvrir ", name, " : aucun programme associé.")
         }
+        OpenFailure::Program => sentence(PROGRAM_NOT_RUN),
         OpenFailure::Os(message) => {
             Alert::new("Impossible d'ouvrir ", name, &format!(" : {message}"))
         }
@@ -371,6 +374,18 @@ pub fn folder_fact(folders: u64, files: u64) -> [String; 2] {
     ]
 }
 
+/// What the previews say of an archive, of the kind `kind` (`zip`, `tar.gz`):
+/// `Archive zip, lue sans extraire : 3 dossiers, 120 fichiers`; `locked`: with a password.
+pub fn archive_summary(kind: &str, folders: u64, files: u64, locked: bool) -> String {
+    let [_, holds] = folder_fact(folders, files);
+    let locked = if locked {
+        ". Protégée par un mot de passe."
+    } else {
+        ""
+    };
+    format!("Archive {kind}, lue sans extraire : {holds}{locked}")
+}
+
 /// What an empty folder shows in the middle of the list.
 pub const EMPTY_FOLDER: &str = "Ce dossier est vide.";
 
@@ -418,6 +433,10 @@ mod tests {
             "Impossible d'ouvrir rapport.pdf : Accès refusé."
         );
         assert_eq!(
+            open_failed("a.exemple", &OpenFailure::Program).text(),
+            PROGRAM_NOT_RUN
+        );
+        assert_eq!(
             open_failed("rapport.xyz", &OpenFailure::NoAssociation).text(),
             "Impossible d'ouvrir rapport.xyz : aucun programme associé."
         );
@@ -459,6 +478,14 @@ mod tests {
         assert_eq!(pages_fact(3)[1], "3");
         assert_eq!(folder_fact(1, 120)[1], "1 dossier, 120 fichiers");
         assert_eq!(folder_fact(0, 0)[1], "0 dossier, 0 fichier");
+        assert_eq!(
+            archive_summary("zip", 3, 120, false),
+            "Archive zip, lue sans extraire : 3 dossiers, 120 fichiers"
+        );
+        assert_eq!(
+            archive_summary("7z", 0, 1, true),
+            "Archive 7z, lue sans extraire : 0 dossier, 1 fichier. Protégée par un mot de passe."
+        );
         assert_eq!(
             read_failed(false, "Accès refusé."),
             "Impossible de lire ce fichier : Accès refusé."

@@ -118,7 +118,8 @@ impl std::fmt::Debug for Secret {
 
 /// Follows an extraction or a test, and holds it back.
 ///
-/// `check` is called on every thread at work; the others on the caller's own, one at a time.
+/// `check` and `finished` are called on every thread at work; the others on the caller's own, one
+/// at a time.
 pub trait Watcher: Sync {
     /// Called before each piece of work (at most a few hundred kilobytes): blocks for as long as
     /// the operation is paused, and gives an error to stop it.
@@ -131,10 +132,17 @@ pub trait Watcher: Sync {
     /// extraction wrote. Should the new file not get the place once `old` is gone, it is kept under
     /// another name, told to [`wrote`](Self::wrote), and is one of [`Stats::failed`] too.
     fn replacing(&self, old: &Path) -> std::io::Result<()>;
-    /// A file is finished, or a folder made: only the highest of the new folders is told, before
+    /// The file `at` is whole, dated and closed, and has not its name yet: it is hidden beside it.
+    /// Here it is given what it must have before anyone can open it.
+    fn finished(&self, _at: &Path) {}
+    /// The folder `dir` was made, whichever its depth, before anything is in it. It goes again if
+    /// nothing comes to stay in it.
+    fn made(&self, _dir: &Path) {}
+    /// A file has its name, or a folder is made: only the highest of the new folders is told, before
     /// what is in it, once there is something that stays in it. Also called for what was done
-    /// before a cancel or an error.
-    fn wrote(&self, path: &Path);
+    /// before a cancel or an error. `was`: what [`finished`](Self::finished) called the file; for a
+    /// folder, `path` itself.
+    fn wrote(&self, path: &Path, was: &Path);
 }
 
 /// A member that could not be read or written, the others having been.
