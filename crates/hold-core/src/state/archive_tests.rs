@@ -890,3 +890,92 @@ fn a_program_starts_in_the_archive_s_folder() {
         CommandKind::Cd(r"E:\arch\a.zip\photos\été".into())
     );
 }
+
+#[test]
+fn under_a_folder_told_to_be_on_the_disk_only_the_new_names_count() {
+    let mut core = disk();
+    let tab = tab_view(&core).id;
+    let new_folder = |core: &mut Core| {
+        act(core, Action::NewFolder);
+        let opened = core.snapshot().dialog.is_some();
+        core.dialog_cancel();
+        opened
+    };
+    let mut feed = Feed::of(&core.navigate(tab, r"E:\arch\x.zip"));
+    core.on_place(tab, feed.job.generation, Place::Disk);
+    feed.batch(&mut core, vec![dir("sous"), dir("y.zip")], true);
+    core.navigate(tab, r"E:\arch\x.zip\sous");
+    assert!(new_folder(&mut core), "x.zip is a folder of the disk");
+    core.navigate(tab, r"E:\arch\x.zip\sous\y.zip");
+    assert!(!new_folder(&mut core), "y.zip may be an archive");
+    core.navigate(tab, r"E:\arch\x.zip");
+    assert!(new_folder(&mut core), "above, or it again");
+    // told to be an archive is not told to be on the disk
+    let mut core = disk();
+    on(&mut core, "a.zip");
+    let feed = Feed::of(&act(&mut core, Action::Open));
+    core.on_place(tab, feed.job.generation, inside(r"E:\arch\a.zip", ""));
+    feed.fail(&mut core, DAMAGED);
+    core.navigate(tab, r"E:\arch\a.zip");
+    assert!(!new_folder(&mut core), "read again");
+}
+
+#[test]
+fn a_failed_reading_is_silent_only_if_it_is_read_again() {
+    // the names that changed meanwhile are not enough: the folder is read again
+    let mut core = disk();
+    let (_, epoch, tab) = watched(&mut core);
+    let fx = core.on_changes(tab, epoch, Changes::Rescan);
+    assert!(changed(&mut core, "neuf.txt", Some(file("neuf.txt", 1))).is_empty());
+    let fx = Feed::of(&fx).fail(&mut core, ListError::AccessDenied);
+    assert_eq!(tab_view(&core).alert, None);
+    assert_eq!(fx.list.len(), 1);
+    // a change of another folder than the one the tab goes back to reads nothing again
+    let mut core = deeper();
+    let fx = changed(&mut core, "a.zip", Some(file("a.zip", 12)));
+    core.on_place(tab, fx.list[0].generation, Place::Disk);
+    assert_eq!(
+        watched(&mut core).0,
+        Path::new(r"E:\arch\a.zip\photos"),
+        "a real folder now"
+    );
+    changed(&mut core, "neuf.txt", None);
+    let fx = Feed::of(&fx).fail(&mut core, ListError::AccessDenied);
+    assert!(fx.list.is_empty());
+    assert!(tab_view(&core).alert.is_some());
+}
+
+#[test]
+fn a_good_reading_takes_back_what_ctrl_r_said_of_the_same_folder() {
+    let mut core = deeper();
+    let fx = act(&mut core, Action::Refresh);
+    Feed::of(&fx).fail(&mut core, DAMAGED);
+    assert!(tab_view(&core).alert.is_some());
+    let fx = changed(&mut core, "a.zip", Some(file("a.zip", 13)));
+    answer(&mut core, &fx, "photos", vec![file("mer.jpg", 4)]);
+    assert_eq!(tab_view(&core).alert, None);
+}
+
+#[test]
+fn an_undo_refused_can_be_asked_again() {
+    use crate::ops::{Done, Outcome};
+    let mut core = disk();
+    let job = core.run_command("md neuf").ops.remove(0);
+    let made = Outcome {
+        done: vec![Done::Created {
+            path: r"E:\arch\neuf".into(),
+        }],
+        ..Outcome::default()
+    };
+    core.on_op_done(job.id, made);
+    let undo = act(&mut core, Action::Undo).ops.remove(0);
+    let refused = Outcome {
+        fatal: Some(crate::messages::ARCHIVE_READ_ONLY.into()),
+        ..Outcome::default()
+    };
+    core.on_op_done(undo.id, refused);
+    assert!(core.snapshot().ops.can_undo);
+    assert!(!core.snapshot().ops.can_redo);
+    let again = act(&mut core, Action::Undo).ops.remove(0);
+    assert_eq!(again.work, undo.work);
+}

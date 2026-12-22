@@ -297,6 +297,7 @@ impl Tables {
         cancelled: &dyn Fn() -> bool,
         waits: &mut dyn FnMut(),
     ) -> Result<Arc<Table>, ListError> {
+        let mut waited = false;
         let (mine, stamp) = loop {
             let stamp = stamp_of(file)?;
             let mut inner = lock(&self.inner);
@@ -321,7 +322,13 @@ impl Tables {
             waits();
             // (a change since it began: it looks, and reads again)
             if other.join() {
-                return other.wait(cancelled);
+                let table = other.wait(cancelled)?;
+                if waited {
+                    return Ok(table);
+                }
+                // (it changed once more since the reader looked: compared here, once)
+                waited = true;
+                continue;
             }
             if !other.over(cancelled) {
                 return Err(ListError::Cancelled);
@@ -403,6 +410,12 @@ impl Tables {
             .is_ok();
     }
 
+    /// Whether a table of `file` is kept, of any version of it.
+    fn knows(&self, file: &Path) -> bool {
+        let same = |h: &Held| hold_core::path::same(&h.file, file);
+        lock(&self.inner).kept.iter().any(same)
+    }
+
     /// How many tables are kept.
     #[cfg(test)]
     fn kept(&self) -> usize {
@@ -421,6 +434,12 @@ impl Tables {
 fn is_archive(file: &Path, meta: &std::fs::Metadata) -> bool {
     let name = file.file_name().unwrap_or_default().to_string_lossy();
     opens_on_enter(&name) || (!online_only(meta) && hold_archive::sniff(file))
+}
+
+/// Whether nothing can be told of `file` now: a program that writes it over empties it first, or
+/// holds it.
+fn says_nothing(file: &Path, meta: &std::fs::Metadata) -> bool {
+    !online_only(meta) && (meta.len() == 0 || std::fs::File::open(file).is_err())
 }
 
 /// Whether reading the file would download it (OneDrive): its content is then not looked at.
@@ -476,7 +495,7 @@ impl ArchiveFinder for Tables {
             if meta.is_dir() {
                 return None;
             }
-            if is_archive(file, &meta) {
+            if is_archive(file, &meta) || (self.knows(file) && says_nothing(file, &meta)) {
                 let inner = path.strip_prefix(file).ok()?;
                 let names: Vec<_> = inner.iter().map(|n| n.to_string_lossy()).collect();
                 return Some(ArchivePlace {
@@ -620,7 +639,10 @@ impl DirSource for ArchiveDirs {
         on_place: &mut dyn FnMut(Place),
         on_batch: &mut dyn FnMut(Vec<Entry>),
     ) -> Result<usize, ListError> {
-        let error = match self.disk.list(dir, batch, cancelled, on_batch) {
+        let error = match self
+            .disk
+            .list_placed(dir, batch, cancelled, on_place, on_batch)
+        {
             // (a name the disk does not take may be one an archive has)
             Err(e @ (ListError::NotADirectory | ListError::NotFound | ListError::InvalidName)) => e,
             other => return other,
