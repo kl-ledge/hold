@@ -257,6 +257,7 @@ impl Core {
                 self.focus(p, t, &mut fx);
                 self.begin();
                 self.open_create(p, t, DialogKind::NewFolder);
+                self.follow_preview(&mut fx);
                 return fx;
             }
             MenuChoice::Hold(action) => action,

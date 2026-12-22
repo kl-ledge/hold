@@ -203,7 +203,8 @@ pub struct TabView {
     /// The path line's segments, root first; the last is the folder.
     pub crumbs: Vec<Crumb>,
     /// The free space at the right of the path line, `612,0 Go libres sur 1,8 To`, or
-    /// `612,0 Go libres` in two panes or beside the quick view; `None` when the drive's size is not known.
+    /// `612,0 Go libres` in two panes or beside the quick view; `None` when the drive's size
+    /// is not known.
     pub free: Option<String>,
     /// The sort, for the column headers' arrow.
     pub sort: SortSpec,

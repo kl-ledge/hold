@@ -442,6 +442,40 @@ fn the_views_opened_while_the_folder_is_read() {
     assert_eq!(&*job(&fx).entry.name, "a.txt");
 }
 
+#[test]
+fn refresh_reads_a_failed_preview_again() {
+    let mut core = one();
+    on(&mut core, 2);
+    let first = job(&act(&mut core, Action::QuickView)).token;
+    core.on_preview(first, text(), vec![]);
+    let fx = act(&mut core, Action::Refresh);
+    assert!(fx.preview.is_none(), "read already");
+    Feed::of(&fx).batch(&mut core, vec![file("a.txt", 1), file("b.txt", 2)], true);
+    let tab = tab_view(&core).id;
+    core.on_listed(tab);
+    let b = job(&act(&mut core, Action::Down)).token;
+    let message = "Impossible de lire ce fichier : occupé.".to_string();
+    core.on_preview(b, Content::Failed { message }, vec![]);
+    let again = job(&act(&mut core, Action::Refresh));
+    assert_eq!(&*again.entry.name, "b.txt");
+    assert!(again.token.0 > b.0);
+    core.on_preview(again.token, text(), vec![]);
+    assert_eq!(quick(&core).content, text());
+}
+
+#[test]
+fn a_new_folder_from_the_hidden_pane_s_menu_stops_the_preview() {
+    let mut core = two();
+    act(&mut core, Action::OtherPane);
+    let menu = act(&mut core, Action::ContextMenu).menus[0].menu;
+    act(&mut core, Action::OtherPane);
+    on(&mut core, 2);
+    act(&mut core, Action::QuickView);
+    let fx = core.on_menu(menu, MenuChoice::NewFolder);
+    assert!(core.snapshot().preview.is_none());
+    assert_eq!(fx.preview, Some(None));
+}
+
 // ---- the viewer --------------------------------------------------------------------------
 
 #[test]
@@ -669,24 +703,145 @@ fn the_viewer_s_file_renamed_changed_or_deleted() {
 
 #[test]
 fn a_list_read_again_keeps_the_viewer_on_its_file() {
-    let mut core = one();
-    on(&mut core, 3);
-    act(&mut core, Action::View);
-    let w = core.watches().remove(0);
-    let fx = core.on_changes(w.tab, w.epoch, Changes::Rescan);
-    assert!(fx.preview.is_none());
-    let mut feed = Feed::of(&fx);
-    feed.batch(&mut core, vec![dir("docs"), file("a.txt", 1)], false);
-    assert!(core.viewer_step(1).is_empty(), "from where?");
-    assert_eq!(viewer(&core).position, None, "its row is not in yet");
-    assert_eq!(viewer(&core).preview.name, "b.txt");
+    // at a drive's root, the first row is a file, not `..`
+    for (folder, up) in [(r"D:\x", 1), (r"D:\", 0)] {
+        let all = vec![dir("docs"), file("a.txt", 1), file("b.txt", 2)];
+        let mut core = listed(folder, all);
+        on(&mut core, 2 + up);
+        act(&mut core, Action::View);
+        let w = core.watches().remove(0);
+        let fx = core.on_changes(w.tab, w.epoch, Changes::Rescan);
+        assert!(fx.preview.is_none());
+        let mut feed = Feed::of(&fx);
+        feed.batch(&mut core, vec![file("a.txt", 1)], false);
+        // the cursor's row is another entry's meanwhile
+        assert!(core.viewer_step(1).is_empty(), "from where?");
+        assert!(act(&mut core, Action::ViewerOpen).is_empty(), "{folder}");
+        assert!(act(&mut core, Action::Edit).is_empty(), "{folder}");
+        assert_eq!(viewer(&core).position, None, "its row is not in yet");
+        assert_eq!(viewer(&core).preview.name, "b.txt");
+        feed.batch(&mut core, vec![dir("docs"), file("b.txt", 2)], true);
+        assert!(core.on_listed(w.tab).preview.is_none());
+        let v = viewer(&core);
+        assert_eq!(
+            (v.preview.name.as_str(), v.position.as_deref()),
+            ("b.txt", Some("2 / 2"))
+        );
+        let fx = act(&mut core, Action::ViewerOpen);
+        assert_eq!(fx.open[0].name, "b.txt");
+    }
+}
+
+#[test]
+fn f4_in_the_list_waits_for_the_cursor_s_entry() {
+    let mut core = listed(r"D:\", vec![file("a.txt", 1), file("b.txt", 2)]);
+    on(&mut core, 1);
+    let mut feed = Feed::of(&act(&mut core, Action::Refresh));
+    feed.batch(&mut core, vec![file("a.txt", 1)], false);
+    assert!(act(&mut core, Action::Edit).is_empty(), "not a.txt");
     feed.batch(&mut core, vec![file("b.txt", 2)], true);
-    assert!(core.on_listed(w.tab).preview.is_none());
-    let v = viewer(&core);
-    assert_eq!(
-        (v.preview.name.as_str(), v.position.as_deref()),
-        ("b.txt", Some("2 / 2"))
-    );
+    let fx = act(&mut core, Action::Edit);
+    assert_eq!(fx.edit[0].path, PathBuf::from(r"D:\b.txt"));
+}
+
+#[test]
+fn the_viewer_closes_when_its_folder_goes() {
+    for quick_too in [false, true] {
+        let mut core = one();
+        on(&mut core, 2);
+        if quick_too {
+            act(&mut core, Action::QuickView);
+        }
+        act(&mut core, Action::View);
+        let w = core.watches().remove(0);
+        let fx = core.on_changes(w.tab, w.epoch, Changes::Rescan);
+        let fx = Feed::of(&fx).fail(&mut core, ListError::NotFound);
+        assert_eq!(core.snapshot().viewer, None, "the tab climbs");
+        assert_eq!(core.snapshot().preview.is_some(), quick_too);
+        let mut feed = Feed::of(&fx);
+        assert_eq!(feed.job.dir, PathBuf::from(r"D:\"));
+        feed.batch(&mut core, vec![file("autre.txt", 1)], true);
+        core.on_listed(w.tab);
+        assert_eq!(core.snapshot().viewer, None);
+    }
+}
+
+#[test]
+fn the_viewer_opens_on_a_folder_just_entered() {
+    // the quick view still shows the folder left, the cursor's entry already in
+    let mut core = listed(r"D:\x\y", vec![file("a.txt", 1)]);
+    on(&mut core, 1);
+    act(&mut core, Action::QuickView);
+    let mut feed = Feed::of(&act(&mut core, Action::Parent));
+    feed.batch(&mut core, vec![dir("y")], false);
+    assert_eq!(&*job(&act(&mut core, Action::View)).entry.name, "y");
+    assert!(core.snapshot().viewer.is_some());
+}
+
+/// Operation of `fx` over, having done `done`.
+fn over(core: &mut Core, fx: &Effects, done: Done) -> Effects {
+    let done = vec![done];
+    core.on_op_done(
+        fx.ops[0].id,
+        Outcome {
+            done,
+            ..Outcome::default()
+        },
+    )
+}
+
+#[test]
+fn an_operation_over_leaves_the_viewer_on_its_file() {
+    let ask = |core: &mut Core| {
+        act(core, Action::NewFile);
+        core.dialog_submit("notes.txt", OnConflict::Ask, false, core.dialog_shown())
+    };
+    let arrives =
+        |core: &mut Core| change(core, vec![("notes.txt", Some(file("notes.txt", 0)))], &[]);
+    // over while the viewer is open: the list has the file already, or not yet
+    for listed_first in [true, false] {
+        let mut core = one();
+        let fx = ask(&mut core);
+        on(&mut core, 2);
+        act(&mut core, Action::View);
+        if listed_first {
+            arrives(&mut core);
+        }
+        assert!(created(&mut core, &fx, "notes.txt").preview.is_none());
+        if !listed_first {
+            assert!(arrives(&mut core).preview.is_none());
+        }
+        assert_eq!(under_cursor(&core), "a.txt");
+        assert_eq!(viewer(&core).position.as_deref(), Some("1 / 4"));
+    }
+    // over before the viewer opens, its file listed after
+    let mut core = one();
+    let fx = ask(&mut core);
+    created(&mut core, &fx, "notes.txt");
+    on(&mut core, 2);
+    act(&mut core, Action::View);
+    assert!(arrives(&mut core).preview.is_none());
+    assert_eq!(under_cursor(&core), "a.txt");
+}
+
+#[test]
+fn the_viewer_s_file_renamed_by_hold_is_followed() {
+    let mut core = one();
+    on(&mut core, 2);
+    act(&mut core, Action::RenameInPlace);
+    let tab = tab_view(&core).id;
+    let fx = core.rename_commit(tab, "z.txt", false);
+    act(&mut core, Action::View);
+    let renamed = Done::Renamed {
+        from: PathBuf::from(r"D:\x\a.txt"),
+        to: PathBuf::from(r"D:\x\z.txt"),
+    };
+    over(&mut core, &fx, renamed);
+    // told as a file gone and another come
+    let changed = vec![("a.txt", None), ("z.txt", Some(file("z.txt", 1)))];
+    let fx = change(&mut core, changed, &[]);
+    assert_eq!(&*job(&fx).entry.name, "z.txt");
+    assert!(core.snapshot().viewer.is_some());
 }
 
 // ---- the editor --------------------------------------------------------------------------

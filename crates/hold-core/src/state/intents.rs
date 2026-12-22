@@ -87,7 +87,7 @@ impl Core {
     /// list shows, for PgUp and PgDn; `columns` how many tiles a line of the Icons view
     /// holds, for ↑ and ↓ there. While the viewer is open, only its own keys act.
     pub fn act(&mut self, action: Action, page_rows: u32, columns: u32) -> Effects {
-        let mut fx = if self.preview.viewer {
+        let mut fx = if self.viewing() {
             self.viewer_action(action)
         } else {
             self.pane_action(action, page_rows, columns)
@@ -965,6 +965,7 @@ impl Core {
     /// until the first batch comes in. A folder gone since gives its first parent that exists,
     /// with the alert.
     pub(super) fn refresh(&mut self, p: usize, t: usize, fx: &mut Effects) {
+        self.retry_preview();
         // the folder sizes shown or asked for are walked again (lot 3: Ctrl R recomputes
         // them, where lot 2 forgot them)
         let again = self.tab(p, t).sizes.names();

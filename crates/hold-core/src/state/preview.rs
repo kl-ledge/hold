@@ -122,8 +122,9 @@ pub(crate) struct Previews {
     /// The quick view is open, in the place of the inactive pane (of the second one with a
     /// single pane). Never saved.
     pub quick: bool,
-    /// The viewer is open, above the panes.
-    pub viewer: bool,
+    /// The viewer is open, above the panes, on an entry of this folder: it closes when the
+    /// active tab leaves it.
+    viewer: Option<PathBuf>,
     last_token: u64,
     /// The last request, answered or not.
     asked: Option<(ViewToken, Subject)>,
@@ -160,11 +161,13 @@ impl Core {
     /// far as there are any; the pane's cursor goes with it.
     pub fn viewer_step(&mut self, delta: i32) -> Effects {
         let mut fx = Effects::default();
-        if self.preview.viewer
+        if self.viewing()
             && let Some(row) = self.neighbour(delta)
         {
             self.begin();
             let (p, t) = self.active();
+            // (a file renamed under the viewer, and left since, does not call the cursor back)
+            self.tab_mut(p, t).expect = None;
             self.move_cursor(p, t, |_, _| row);
             self.follow_preview(&mut fx);
         }
@@ -174,23 +177,24 @@ impl Core {
     /// The viewer closes; the cursor stays on the last file it showed.
     pub fn viewer_close(&mut self) -> Effects {
         let mut fx = Effects::default();
-        self.preview.viewer = false;
+        self.preview.viewer = None;
         self.follow_preview(&mut fx);
         fx
     }
 
     /// Enter in the viewer, its « Ouvrir » button: the file opens with its default program,
-    /// the viewer staying; a folder opens in its pane, the viewer closed.
+    /// the viewer staying; a folder opens in its pane, the viewer closed. Nothing while the
+    /// list is read again and the entry shown has not come back.
     pub fn viewer_open_file(&mut self) -> Effects {
         let mut fx = Effects::default();
-        if !self.preview.viewer {
+        if !self.viewing() || !self.cursor_is_in() {
             return fx;
         }
         let (p, t) = self.active();
         let tab = self.tab(p, t);
         let row = tab.cursor.row;
         if tab.list.entry_at(row, tab.up()).is_some_and(Entry::is_dir) {
-            self.preview.viewer = false;
+            self.preview.viewer = None;
         }
         self.begin();
         self.open_at(p, t, row, &mut fx);
@@ -230,11 +234,47 @@ impl Core {
 
     /// F3: the entry under the cursor, the marks not counting; nothing on `..`.
     pub(super) fn open_viewer(&mut self) {
-        self.preview.viewer = matches!(self.next_preview(), Next::Entry(_));
+        if let Next::Entry(subject) = self.next_preview() {
+            self.preview.viewer = Some(subject.folder);
+            // (what an operation made just before does not take the cursor from the viewer)
+            let (p, t) = self.active();
+            self.tab_mut(p, t).expect = None;
+        }
     }
 
-    /// F4: the file under the cursor in the editor; nothing on a folder or `..`.
+    /// Whether the viewer is open.
+    pub(super) fn viewing(&self) -> bool {
+        self.preview.viewer.is_some()
+    }
+
+    /// The file or folder the viewer is on, while it is open.
+    pub(super) fn viewed(&self) -> Option<PathBuf> {
+        let folder = self.preview.viewer.as_ref()?;
+        let (p, t) = self.active();
+        match &self.tab(p, t).cursor.target {
+            Target::Entry(name) => Some(path::join(folder, name)),
+            Target::Top => None,
+        }
+    }
+
+    /// Ctrl R, F2: a preview that failed is read again; any other is what the disk holds.
+    pub(super) fn retry_preview(&mut self) {
+        if self
+            .preview
+            .shown
+            .as_ref()
+            .is_some_and(|s| matches!(s.content, Content::Failed { .. }))
+        {
+            self.preview.asked = None;
+        }
+    }
+
+    /// F4: the file under the cursor in the editor; nothing on a folder or `..`, nor while the
+    /// cursor's entry has not come in.
     pub(super) fn edit_cursor(&mut self, fx: &mut Effects) {
+        if !self.cursor_is_in() {
+            return;
+        }
         let (p, t) = self.active();
         let tab = self.tab(p, t);
         if let Some(e) = tab.list.entry_at(tab.cursor.row, tab.up())
@@ -267,13 +307,24 @@ impl Core {
     /// To call at the end of whatever may move the cursor, change its entry, or open or
     /// close a view.
     pub(super) fn follow_preview(&mut self, fx: &mut Effects) {
+        let (p, t) = self.active();
+        let here = self.tab(p, t).path();
+        if self
+            .preview
+            .viewer
+            .as_ref()
+            .is_some_and(|folder| !path::same(folder, here))
+        {
+            // its folder is gone, or the tab was sent elsewhere
+            self.preview.viewer = None;
+        }
         let mut next = None;
-        if self.preview.viewer || self.preview.quick {
+        if self.viewing() || self.preview.quick {
             next = Some(self.next_preview());
         }
         if matches!(next, Some(Next::Nothing(..))) {
             // its file is gone, and no entry took its row
-            self.preview.viewer = false;
+            self.preview.viewer = None;
             if !self.preview.quick {
                 next = None;
             }
@@ -377,7 +428,7 @@ impl Core {
             Some(entry) => Next::Entry(Subject {
                 folder,
                 entry: entry.clone(),
-                in_viewer: self.preview.viewer,
+                in_viewer: self.viewing(),
             }),
             None => Next::Nothing(folder, up),
         }
@@ -412,7 +463,7 @@ impl Core {
     /// The viewer, for the snapshot. Its position and neighbours are the cursor's, ahead of
     /// the content while that one is read.
     pub(crate) fn viewer_view(&self) -> Option<ViewerView> {
-        if !self.preview.viewer {
+        if !self.viewing() {
             return None;
         }
         let preview = self.preview_view()?;
