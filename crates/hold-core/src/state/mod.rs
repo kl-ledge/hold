@@ -82,8 +82,8 @@ use crate::update::UpdateView;
 
 pub use clip::{ClipJob, MenuAt, MenuChoice, MenuJob, MenuTarget, PropertiesJob};
 pub use ops::{
-    BinCheckJob, Conflict, ConflictChoice, DestCheckJob, Facts, OpAnswer, OpControl, OpJob,
-    RoomChoice,
+    BinCheckJob, Conflict, ConflictChoice, DestCheckJob, DestRefused, Facts, OpAnswer, OpControl,
+    OpJob, RoomChoice,
 };
 pub use pane::MAX_CLOSED;
 pub use passwords::PasswordJob;
@@ -296,6 +296,9 @@ pub struct Effects {
     pub dest_checks: Vec<DestCheckJob>,
     /// Passwords typed, to try on their archives.
     pub passwords: Vec<PasswordJob>,
+    /// Password windows closed: what was typed in them is no longer tried
+    /// ([`PasswordJob::ask`]).
+    pub password_stops: Vec<u64>,
     /// The clipboard's work (Ctrl C, X, V, Ctrl Shift C…).
     pub clip: Vec<ClipJob>,
     /// Right-click menus to open.
@@ -330,6 +333,7 @@ impl Effects {
         self.bin_checks.extend(other.bin_checks);
         self.dest_checks.extend(other.dest_checks);
         self.passwords.extend(other.passwords);
+        self.password_stops.extend(other.password_stops);
         self.clip.extend(other.clip);
         self.menus.extend(other.menus);
         self.properties.extend(other.properties);
@@ -358,6 +362,7 @@ impl Effects {
             && self.bin_checks.is_empty()
             && self.dest_checks.is_empty()
             && self.passwords.is_empty()
+            && self.password_stops.is_empty()
             && self.clip.is_empty()
             && self.menus.is_empty()
             && self.properties.is_empty()

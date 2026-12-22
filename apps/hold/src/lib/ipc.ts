@@ -110,7 +110,7 @@ export const dialogSubmit = (text: string, onConflict: OnConflict, queued: boole
  * Échap, « Annuler », « Continuer les copies »: the operation window closes.
  * @returns The command's pending result.
  */
-export const dialogCancel = () => invoke<void>("dialog_cancel");
+export const dialogCancel = (shown: number) => invoke<void>("dialog_cancel", { shown });
 
 /**
  * The password window's main button (Entrée). The view forgets the password once it is sent.

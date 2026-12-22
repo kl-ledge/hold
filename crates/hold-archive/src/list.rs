@@ -320,16 +320,30 @@ pub fn needs_password(path: &Path) -> Result<bool> {
 /// decrypts the start of the first protected entry instead (AES has a verifier, ZipCrypto a
 /// check byte: 1 wrong password in 256 passes it, and shows when the files are read).
 pub fn check_password(path: &Path, password: &Secret) -> Result<()> {
+    check_password_until(path, password, &|| false)
+}
+
+/// [`check_password`], given up with [`ArchiveError::Cancelled`] once `cancelled` says so. It is
+/// asked on this thread, between two members or two pieces of one; not while rarchive tries a
+/// password on a member (a RAR of the old format, and most 7z), which nothing stops.
+pub fn check_password_until(
+    path: &Path,
+    password: &Secret,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<()> {
+    let go_on = || match cancelled() {
+        true => Err(ArchiveError::Cancelled),
+        false => Ok(()),
+    };
     guarded(|| {
+        go_on()?;
         let kind = known_kind(path)?;
         if matches!(kind, Kind::Zip | Kind::SevenZ | Kind::Rar) {
-            drive::Source::open(path, kind, Some(password), &|| Ok(()))?.verify(
-                path,
-                Some(password),
-                &|| Ok(()),
-            )?;
+            let source = drive::Source::open(path, kind, Some(password), &go_on)?;
+            go_on()?;
+            source.verify(path, Some(password), &go_on)?;
         }
-        Ok(())
+        go_on()
     })
 }
 
