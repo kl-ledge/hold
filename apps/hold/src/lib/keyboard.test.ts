@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test, vi } from "vitest";
 import fixture from "../../../../crates/hold-core/tests/fixtures/snapshot.json";
-import { handleKey, installKeyboard, matchKey, type CommandLineKeys, type KeyPress } from "./keyboard";
+import { handleKey, installKeyboard, matchKey, type CommandLineKeys, type KeyPress, type ViewKeys } from "./keyboard";
 import type { Action, KeyBinding } from "./snapshot";
 
 const keymap = fixture.keymap as KeyBinding[];
@@ -506,4 +506,116 @@ test("the viewer and the quick view have their own keys, and + is typed with Shi
   expect(matchKey(keymap, press(" ", "Space"), "preview")).toBe("scrollPageDown");
   // the main keyboard's + still types in the command line from the list
   expect(matchKey(keymap, press("+", "Equal", { shift: true }))).toBeNull();
+});
+
+/** A key pressed on `target` with the views' keys, as `installKeyboard` hands it over. */
+function keydownIn(views: Partial<ViewKeys>, init: KeyboardEventInit, target: HTMLElement = document.body) {
+  const ran: unknown[] = [];
+  const line = lineKeys();
+  const all: ViewKeys = { viewer: null, quick: false, tab: vi.fn(), scroll: vi.fn(), ...views };
+  const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+  const on = (e: Event) => handleKey(e as KeyboardEvent, keymap, (a) => ran.push(a), line, all);
+  document.body.append(target === document.body ? "" : target);
+  target.addEventListener("keydown", on, { once: true });
+  target.dispatchEvent(event);
+  if (target !== document.body) target.remove();
+  return { ran, event, line, views: all };
+}
+
+test("while the viewer is open only its keys act, and nothing reaches the panes or the command line", () => {
+  const viewer = { viewer: "open" } as const;
+  for (const [init, action] of [
+    [{ key: "ArrowDown", code: "ArrowDown" }, "viewerNext"],
+    [{ key: "ArrowLeft", code: "ArrowLeft" }, "viewerPrevious"],
+    [{ key: "Enter", code: "Enter" }, "viewerOpen"],
+    [{ key: "Escape", code: "Escape" }, "viewerClose"],
+    [{ key: "F3", code: "F3" }, "viewerClose"],
+    [{ key: "q", code: "KeyA", ctrlKey: true }, "quickView"],
+    [{ key: "F4", code: "F4" }, "edit"],
+    [{ key: " ", code: "Space" }, "scrollPageDown"],
+    [{ key: "+", code: "Equal", shiftKey: true }, "zoomIn"],
+  ] as const) {
+    const { ran, event } = keydownIn(viewer, init);
+    expect(ran, init.key).toEqual([action]);
+    expect(event.defaultPrevented, init.key).toBe(true);
+  }
+  for (const init of [
+    { key: "a", code: "KeyA" },
+    { key: "F5", code: "F5" },
+    { key: "Delete", code: "Delete" },
+    { key: "a", code: "KeyQ", ctrlKey: true },
+    { key: "e", code: "KeyE", ctrlKey: true, altKey: true },
+    { key: "Backspace", code: "Backspace" },
+  ]) {
+    const { ran, event, line } = keydownIn(viewer, init);
+    expect(ran, init.key).toEqual([]);
+    expect(event.defaultPrevented, init.key).toBe(true);
+    expect(line.type, init.key).not.toHaveBeenCalled();
+    expect(line.quickJump, init.key).not.toHaveBeenCalled();
+  }
+});
+
+test("a key held in the viewer goes from file to file, but opens and closes once", () => {
+  const viewer = { viewer: "open" } as const;
+  expect(keydownIn(viewer, { key: "ArrowDown", code: "ArrowDown", repeat: true }).ran).toEqual(["viewerNext"]);
+  expect(keydownIn(viewer, { key: "PageDown", code: "PageDown", repeat: true }).ran).toEqual(["scrollPageDown"]);
+  for (const key of ["Enter", "F3", "F4", "Escape"]) expect(keydownIn(viewer, { key, code: key, repeat: true }).ran, key).toEqual([]);
+});
+
+test("in the viewer Tab stays among its buttons, Ctrl C is the text's, a button keeps Entrée and Espace", () => {
+  const viewer = { viewer: "open" } as const;
+  const back = keydownIn(viewer, { key: "Tab", code: "Tab", shiftKey: true });
+  expect(back.views.tab).toHaveBeenCalledWith(true);
+  expect(back.event.defaultPrevented).toBe(true);
+  const copy = keydownIn(viewer, { key: "c", code: "KeyC", ctrlKey: true });
+  expect([copy.ran, copy.event.defaultPrevented]).toEqual([[], false]);
+  for (const key of ["Enter", " "]) {
+    const pressed = keydownIn(viewer, { key, code: key }, document.createElement("button"));
+    expect([pressed.ran, pressed.event.defaultPrevented], key).toEqual([[], false]);
+  }
+  expect(keydownIn(viewer, { key: "ArrowDown", code: "ArrowDown" }, document.createElement("button")).ran).toEqual(["viewerNext"]);
+});
+
+test("a window over the viewer has the keys: none reaches the viewer behind it", () => {
+  const { ran, event } = keydownIn({ viewer: "covered" }, { key: "Escape", code: "Escape" });
+  expect([ran, event.defaultPrevented]).toEqual([[], true]);
+  // from the viewer behind (F5 would reload the WebView)
+  const behind = document.createElement("div");
+  behind.setAttribute("role", "dialog");
+  behind.className = "hold-viewer";
+  expect(keydownIn({ viewer: "covered" }, { key: "F5", code: "F5" }, behind).event.defaultPrevented).toBe(true);
+  const over = document.createElement("div");
+  over.setAttribute("role", "dialog");
+  expect(keydownIn({ viewer: "covered" }, { key: "Escape", code: "Escape" }, over).event.defaultPrevented).toBe(false);
+});
+
+test("the quick view with the keyboard: arrows and pages scroll it, Tab and Échap leave it, the other keys are the list's", () => {
+  const quick = { quick: true };
+  const down = keydownIn(quick, { key: "ArrowDown", code: "ArrowDown" });
+  expect(down.ran).toEqual([]);
+  expect(down.views.scroll).toHaveBeenCalledWith(0, 40);
+  expect(down.event.defaultPrevented).toBe(true);
+  expect(keydownIn(quick, { key: "End", code: "End" }).ran).toEqual(["scrollBottom"]);
+  expect(keydownIn(quick, { key: " ", code: "Space" }).ran).toEqual(["scrollPageDown"]);
+  expect(keydownIn(quick, { key: "Tab", code: "Tab" }).ran).toEqual(["focusPreview"]);
+  expect(keydownIn(quick, { key: "Escape", code: "Escape" }).ran).toEqual(["focusPreview"]);
+  expect(keydownIn(quick, { key: "q", code: "KeyA", ctrlKey: true }).ran).toEqual(["quickView"]);
+  expect(keydownIn(quick, { key: "ArrowDown", code: "ArrowDown", altKey: true }).ran).toEqual(["history"]);
+  // from the list, they are the list's
+  expect(keydownIn({}, { key: "ArrowDown", code: "ArrowDown" }).ran).toEqual(["down"]);
+});
+
+test("Ctrl C in the quick view copies the text selected there, else the file", () => {
+  const text = document.createElement("div");
+  text.textContent = "du texte";
+  document.body.append(text);
+  const press = { key: "c", code: "KeyC", ctrlKey: true };
+  expect(keydownIn({ quick: true }, press).ran).toEqual(["clipCopy"]);
+  document.getSelection()!.selectAllChildren(text);
+  const copied = keydownIn({ quick: true }, press);
+  expect([copied.ran, copied.event.defaultPrevented]).toEqual([[], false]);
+  // the keyboard is in the list: the file
+  expect(keydownIn({}, press).ran).toEqual(["clipCopy"]);
+  document.getSelection()!.removeAllRanges();
+  text.remove();
 });
