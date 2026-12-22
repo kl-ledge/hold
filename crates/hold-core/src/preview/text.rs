@@ -43,9 +43,14 @@ pub fn decode(bytes: &[u8]) -> Text {
         (utf16(rest, u16::from_be_bytes), Encoding::Utf16Be)
     } else if let Some(rest) = bytes.strip_prefix(UTF8_BOM) {
         // the mark says UTF-8: a bad byte does not make it something else
-        let text = utf8(rest).map_or_else(|| String::from_utf8_lossy(rest).into(), str::to_owned);
+        let text = utf8(rest).map_or_else(
+            || String::from_utf8_lossy(rest).into(),
+            |(text, _)| text.to_owned(),
+        );
         (text, Encoding::Utf8)
-    } else if let Some(text) = utf8(bytes) {
+    } else if let Some((text, _)) =
+        utf8(bytes).filter(|&(text, cut)| !is_final_capital_or_accent(text, cut, bytes.len()))
+    {
         (text.to_owned(), Encoding::Utf8)
     } else {
         let text = bytes.iter().map(|&b| windows_1252(b)).collect();
@@ -65,23 +70,25 @@ pub fn truncated_line(shown: u64, size: u64) -> Option<String> {
     })
 }
 
-/// `bytes` as UTF-8, without a character cut at its end; `None` if it is not UTF-8.
-fn utf8(bytes: &[u8]) -> Option<&str> {
-    let error = match std::str::from_utf8(bytes) {
-        Ok(text) => return Some(text),
-        Err(error) => error,
+/// `bytes` as UTF-8, and apart from it the bytes of a character cut at the end; `None` if
+/// it is not UTF-8.
+fn utf8(bytes: &[u8]) -> Option<(&str, &[u8])> {
+    let end = match std::str::from_utf8(bytes) {
+        Ok(text) => return Some((text, &[])),
+        Err(error) if error.error_len().is_none() => error.valid_up_to(),
+        Err(_) => return None,
     };
-    if error.error_len().is_some() {
-        return None;
-    }
-    let (valid, cut) = bytes.split_at(error.valid_up_to());
-    let text = std::str::from_utf8(valid).ok()?;
-    // `caf\xe9`, a whole Windows-1252 file, also looks like a cut character: it is one only
-    // if the read stopped there or something else already shows UTF-8
-    let lone_accent = matches!(cut, [0xe0..=0xff])
+    let (valid, cut) = bytes.split_at(end);
+    Some((std::str::from_utf8(valid).ok()?, cut))
+}
+
+/// `caf\xe9` or `CAF\xc9`, a whole Windows-1252 file, also looks like a cut character: it
+/// is one only if the read stopped there or something else already shows UTF-8. A lone
+/// `0xc2` or `0xc3` still counts as cut: they start the accented letters of UTF-8 text.
+fn is_final_capital_or_accent(text: &str, cut: &[u8], len: usize) -> bool {
+    matches!(cut, [0xc4..=0xff])
         && text.is_ascii()
-        && u64::try_from(bytes.len()).is_ok_and(|len| len < TEXT_MAX);
-    (!lone_accent).then_some(text)
+        && u64::try_from(len).is_ok_and(|len| len < TEXT_MAX)
 }
 
 /// UTF-16 units, an odd last byte and half a surrogate pair at the end left out.
@@ -111,7 +118,6 @@ fn windows_1252(byte: u8) -> char {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::preview::TEXT_MAX;
 
     fn check(bytes: &[u8], text: &str, encoding: Encoding) {
         let got = decode(bytes);
@@ -149,6 +155,7 @@ mod tests {
         check(b"\x80\x9c\x81\xff", "€œ\u{81}ÿ", Encoding::Windows1252);
         // a lone accent ending a file read whole is not a cut character
         check(b"caf\xe9", "café", Encoding::Windows1252);
+        check(b"CAF\xc9", "CAFÉ", Encoding::Windows1252);
     }
 
     #[test]
@@ -158,6 +165,7 @@ mod tests {
         check(b"abc\xe2\x82", "abc", Encoding::Utf8);
         check(b"\xc3\xa9t\xc3\xa9 \xe2", "été ", Encoding::Utf8);
         check(b"\xef\xbb\xbfabc\xc3", "abc", Encoding::Utf8);
+        check(b"\xef\xbb\xbfabc\xe2", "abc", Encoding::Utf8);
         let mut long = vec![b'a'; TEXT_MAX as usize - 1];
         long.push(0xe2);
         let got = decode(&long);
