@@ -9,7 +9,9 @@ const { chromium } = require("playwright");
 
 /** @returns A launched headless Chromium. */
 async function launch() {
-  const options = { ignoreDefaultArgs: ["--hide-scrollbars"] };
+  // (composited in software, without SwiftShader either: under WSL its GPU process may start
+  // and never give a frame, and every render then waits for ever)
+  const options = { ignoreDefaultArgs: ["--hide-scrollbars"], args: ["--disable-gpu", "--disable-software-rasterizer"] };
   if (fs.existsSync(chromium.executablePath())) return chromium.launch(options);
   const cache = process.env.PLAYWRIGHT_BROWSERS_PATH || path.join(os.homedir(), ".cache/ms-playwright");
   const shells = fs.existsSync(cache) ? fs.readdirSync(cache).filter((d) => d.startsWith("chromium_headless_shell-")) : [];

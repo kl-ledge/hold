@@ -5,8 +5,8 @@ const path = require("path");
 const fs = require("fs");
 const http = require("http");
 const { launch } = require("./browser.cjs");
-const { scenario, STATES, LOT3 } = require("./states.cjs");
-const { painter } = require("./fixtures.cjs");
+const { scenario, STATES, LOT3, LOT4 } = require("./states.cjs");
+const { painter, views } = require("./fixtures.cjs");
 
 const root = path.resolve(__dirname, "../..");
 const [outDir, theme = "dark", ...only] = process.argv.slice(2);
@@ -43,6 +43,12 @@ async function act(page, name) {
   // lot 3: the queue unfolded, a card's « Détails »
   if (name === "copies" || name === "attente") await page.click("text=File d'attente (2)");
   if (name === "erreurs") await page.click("text=Détails");
+  // lot 4: the keyboard in the quick view, the viewer's zoom
+  if (name === "apercuclavier") await page.keyboard.press("Tab");
+  if (name === "visionneusezoom") {
+    await page.waitForSelector(".hold-view-image:not(.is-coming)");
+    for (let i = 0; i < 4; i++) await page.keyboard.press("+");
+  }
 }
 
 /**
@@ -59,18 +65,21 @@ async function render(browser, base, shot) {
     marked: shot.marked,
   });
   if (shot.ops3) LOT3[shot.ops3](snapshot);
+  if (shot.ops4) LOT4[shot.ops4](snapshot);
+  const [width, height] = shot.size ?? [1280, 800];
   const served = Object.fromEntries(
     snapshot.panes.map(({ tab }) => [tab.id, Array.from({ length: Math.min(tab.rowCount, 1024) }, (_, i) => rows(tab.id, i))]),
   );
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2, colorScheme: theme, locale: "fr-FR" });
+  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, colorScheme: theme, locale: "fr-FR" });
   await context.addInitScript(
-    ({ snap, served }) => {
+    ({ snap, served, text }) => {
       let callbacks = 0;
       window.__TAURI_INTERNALS__ = {
         metadata: { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } },
         transformCallback: () => ++callbacks,
         invoke: async (cmd, args) => {
           if (cmd === "get_snapshot") return snap;
+          if (cmd === "preview_text") return text;
           if (cmd === "rows")
             return { generation: args.generation, start: args.start, rows: served[args.tab].slice(args.start, args.start + args.count) };
           return null;
@@ -78,7 +87,7 @@ async function render(browser, base, shot) {
       };
       window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
     },
-    { snap: snapshot, served },
+    { snap: snapshot, served, text: views.text() },
   );
   // the shell's pictures, painted as the mockup draws its rows (fixtures.cjs)
   const paint = await painter(browser, base, theme);
@@ -86,6 +95,11 @@ async function render(browser, base, shot) {
     const url = new URL(route.request().url());
     const png = await paint(decodeURIComponent(url.pathname.slice(1)), Number(url.searchParams.get("scale")) || 1);
     await (png ? route.fulfill({ status: 200, contentType: "image/png", body: png }) : route.fulfill({ status: 404, body: "" }));
+  });
+  // the images and the pages of the previews
+  await context.route("http://hold-view.localhost/**", async (route) => {
+    const page = /\/page\/(\d+)\?/.exec(route.request().url());
+    await route.fulfill({ status: 200, contentType: "image/svg+xml", body: page ? views.page(Number(page[1])) : views.image() });
   });
   const page = await context.newPage();
   page.on("pageerror", (e) => console.log("pageerror:", e.message));
@@ -102,12 +116,13 @@ async function render(browser, base, shot) {
   await page.waitForFunction(() => [...document.querySelectorAll(".hold-pic img")].every((i) => i.complete));
   await page.waitForTimeout(100);
   await page.waitForFunction(() => [...document.querySelectorAll(".hold-pic img")].every((i) => i.complete));
+  await page.waitForFunction(() => [...document.querySelectorAll(".hold-view-box img")].every((i) => i.complete));
   const pictures = await page.evaluate(() => [
     document.querySelectorAll(".hold-pic.is-loaded").length,
     document.querySelectorAll(".hold-pic").length,
   ]);
   console.log(`${shot.name}: ${pictures[0]} of ${pictures[1]} pictures loaded`);
-  await page.mouse.move(1279, 799);
+  await page.mouse.move(width - 1, height - 1);
   // Taille and Modifié stay under their headers, with or without a scroll bar
   const drift = await page.evaluate(() => {
     const size = document.querySelector(".hold-row-size");

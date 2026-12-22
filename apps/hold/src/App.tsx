@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { intents } from "./lib/ipc";
-import { installKeyboard, matchKey, pressOf, type CommandLineKeys, type JumpKey } from "./lib/keyboard";
+import { installKeyboard, matchKey, pressOf, type CommandLineKeys, type JumpKey, type ViewKeys } from "./lib/keyboard";
 import { menuKey } from "./lib/contextMenu";
 import { send } from "./lib/send";
 import type { Action, Letters, TabId, TabView } from "./lib/snapshot";
@@ -13,8 +13,10 @@ import { FunctionBar } from "./views/FunctionBar";
 import { MaskDialog } from "./views/MaskDialog";
 import { OpDialog, RoomDialog } from "./views/OpDialog";
 import { Pane } from "./views/Pane";
+import { PreviewPane, type PreviewPaneHandle } from "./views/PreviewPane";
 import type { JumpMode } from "./views/QuickJump";
 import { TitleBar } from "./views/TitleBar";
+import { Viewer, type ViewerHandle } from "./views/Viewer";
 
 /**
  * A name or a path as the command line writes it: between quotes when it has a space.
@@ -53,7 +55,9 @@ interface Jump {
  * the list (`quick_filter`), and a folder change, a click or a key not its own closes it (the
  * filter stays: Échap takes it away). The operations' windows are Rust's: the one open
  * (`dialog`: Copier, Supprimer…), the question asked (a conflict, the room), the copies window
- * and its indicator in the title bar (`ops`).
+ * and its indicator in the title bar (`ops`). The quick view (Ctrl Q) is drawn in the place of the
+ * inactive pane, or at the right of the only one, and Tab gives it the keyboard; the viewer (F3)
+ * is over everything but the operations' windows, and nothing reaches the panes while it is open.
  * @returns The window's content.
  */
 export function App() {
@@ -69,6 +73,11 @@ export function App() {
   const letters = useRef<Letters>("commandLine");
   // the active pane's tab, for the mask dialog and the command line's insertions
   const activeView = useRef<TabView | null>(null);
+  // the quick view and the viewer; an operation's window may be over the viewer
+  const quickView = useRef<PreviewPaneHandle>(null);
+  const viewer = useRef<ViewerHandle>(null);
+  const viewing = useRef<ViewKeys["viewer"]>(null);
+  const covered = snapshot !== null && (snapshot.dialog !== null || snapshot.ops.question !== null);
   // (at the commit, before the browser hands over a key: a key pressed as the first snapshot
   // shows is read with its table)
   useLayoutEffect(() => {
@@ -77,7 +86,8 @@ export function App() {
     activePane.current = snapshot?.activePane ?? 0;
     letters.current = snapshot?.letters ?? "commandLine";
     activeView.current = snapshot ? (snapshot.panes[snapshot.activePane]?.tab ?? null) : null;
-  }, [snapshot]);
+    viewing.current = !snapshot?.viewer ? null : covered ? "covered" : "open";
+  }, [snapshot, covered]);
   // the pane whose drives popup is open (Alt F1, Alt F2, the drive's chip)
   const [drivesOn, setDrivesOn] = useState<number | null>(null);
   // the pane whose favourites menu is open (Ctrl D, the star)
@@ -303,6 +313,12 @@ export function App() {
       if (action === "drivesLeft" || action === "drivesRight") {
         // with one pane, both open on it
         showDrives(action === "drivesRight" && paneCount.current > 1 ? 1 : 0);
+        // (Rust closes the quick view that hides that pane)
+        send("act", intents.act(action, layout.current.pageRows, layout.current.columns));
+        return;
+      }
+      if (action === "otherPane" && quickView.current) {
+        quickView.current.focus();
         return;
       }
       if (action === "favorites") {
@@ -350,6 +366,18 @@ export function App() {
           setText("");
           leave();
           return;
+        case "focusPreview":
+          quickView.current?.leave();
+          return;
+        case "scrollPageUp":
+        case "scrollPageDown":
+        case "scrollTop":
+        case "scrollBottom":
+        case "zoomIn":
+        case "zoomOut":
+        case "zoomReset":
+          (viewer.current ?? quickView.current)?.run(action);
+          return;
         case "contextMenu":
           // (the menu opens under the cursor's row: the view knows where it is drawn)
           if (tab) {
@@ -367,8 +395,19 @@ export function App() {
   const onLayout = useCallback((pageRows: number, columns: number) => {
     layout.current = { pageRows, columns };
   }, []);
-  const released = useCallback(() => send("end_mark_run", intents.endMarkRun()), []);
-  useEffect(() => installKeyboard(window, () => ({ keymap: keymap.current, run: act, released, line: lineKeys.current })), [act, released]);
+  const released = useCallback(() => {
+    // (nothing for the panes from the viewer, whose + is typed with Shift)
+    if (viewing.current === null) send("end_mark_run", intents.endMarkRun());
+  }, []);
+  useEffect(() => {
+    const views = (): ViewKeys => ({
+      viewer: viewing.current,
+      quick: quickView.current?.hasKeyboard() ?? false,
+      tab: (back) => viewer.current?.tab(back),
+      scroll: (dx, dy) => quickView.current?.scroll(dx, dy),
+    });
+    return installKeyboard(window, () => ({ keymap: keymap.current, run: act, released, line: lineKeys.current, views: views() }));
+  }, [act, released]);
   const closeMask = useCallback(() => setMaskOn(null), []);
   const closeHistory = useCallback(() => {
     setHistory(null);
@@ -388,6 +427,8 @@ export function App() {
     setLine(text);
   }, []);
   const active = snapshot?.panes[snapshot.activePane];
+  // (one key: the same view when it changes side)
+  const quick = snapshot?.preview ? <PreviewPane key="preview" ref={quickView} preview={snapshot.preview} paused={snapshot.viewer !== null} /> : null;
   return (
     <div className="hold-window">
       <TitleBar
@@ -399,30 +440,35 @@ export function App() {
       />
       <div className="hold-body">
         <main className="hold-bench">
-          {snapshot?.panes.map((pane, i) => (
-            <Pane
-              key={i}
-              pane={pane}
-              name={i === 0 ? "Volet gauche" : "Volet droit"}
-              active={i === snapshot.activePane}
-              split={snapshot.split}
-              drives={snapshot.drives}
-              index={i}
-              drivesOpen={drivesOn === i}
-              onDrives={(open) => showDrives(open ? i : null)}
-              favorites={snapshot.favorites}
-              favoritesOpen={favoritesOn === i}
-              onFavorites={(open) => showFavorites(open ? i : null)}
-              closesFavorites={closesFavorites}
-              foldersOpen={foldersOn === i}
-              onFolders={(open) => showFolders(open ? i : null)}
-              closesFolders={closesFolders}
-              jump={jump?.pane === i ? { text: jump.text, mode: jump.mode } : null}
-              act={act}
-              onLayout={onLayout}
-              steer={steer}
-            />
-          ))}
+          {snapshot?.panes.map((pane, i) =>
+            quick && i !== snapshot.activePane ? (
+              quick
+            ) : (
+              <Pane
+                key={i}
+                pane={pane}
+                name={i === 0 ? "Volet gauche" : "Volet droit"}
+                active={i === snapshot.activePane}
+                split={snapshot.split || quick !== null}
+                drives={snapshot.drives}
+                index={i}
+                drivesOpen={drivesOn === i}
+                onDrives={(open) => showDrives(open ? i : null)}
+                favorites={snapshot.favorites}
+                favoritesOpen={favoritesOn === i}
+                onFavorites={(open) => showFavorites(open ? i : null)}
+                closesFavorites={closesFavorites}
+                foldersOpen={foldersOn === i}
+                onFolders={(open) => showFolders(open ? i : null)}
+                closesFolders={closesFolders}
+                jump={jump?.pane === i ? { text: jump.text, mode: jump.mode } : null}
+                act={act}
+                onLayout={onLayout}
+                steer={steer}
+              />
+            ),
+          )}
+          {snapshot?.panes.length === 1 && quick}
         </main>
         {snapshot && (
           <CommandLine
@@ -439,6 +485,7 @@ export function App() {
       {snapshot?.functionBar && <FunctionBar keys={snapshot.functionKeys} act={act} />}
       {maskOn && <MaskDialog key={`${maskOn.mark}`} tab={maskOn.tab} mark={maskOn.mark} onClose={closeMask} />}
       {snapshot && <CopiesWindow ops={snapshot.ops} />}
+      {snapshot?.viewer && <Viewer ref={viewer} viewer={snapshot.viewer} covered={covered} />}
       {snapshot?.dialog && <OpDialog key={snapshot.dialog.kind} dialog={snapshot.dialog} keymap={snapshot.keymap} />}
       {snapshot?.ops.question?.kind === "conflict" && (
         <ConflictDialog key={`${snapshot.ops.question.op}:${snapshot.ops.question.text}`} question={snapshot.ops.question} />
