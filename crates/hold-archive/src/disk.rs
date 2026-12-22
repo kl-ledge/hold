@@ -544,8 +544,11 @@ impl<'a> Job<'a> {
 
     /// Something stays in the folder `dir`: tells the highest one made for it.
     fn fill(&self, dir: Option<&Path>, empty: &mut Empty) {
-        for dir in dir.into_iter().flat_map(Path::ancestors) {
-            match empty.fill(dir) {
+        let Some(dir) = dir else {
+            return;
+        };
+        for (dir, hash) in hashed(&empty.keys, dir) {
+            match empty.fill(hash) {
                 Some(true) => self.watcher.wrote(dir),
                 Some(false) => {}
                 None => break,
@@ -604,15 +607,31 @@ struct Made {
     filled: bool,
 }
 
+/// `dir` and the folders above it, each with the hash that stands for its path.
+fn hashed<'a>(
+    keys: &[RandomState; 2],
+    dir: &'a Path,
+) -> impl Iterator<Item = (&'a Path, u128)> + use<'a> {
+    let parts = dir.components().scan(0, |above, part| {
+        *above = hash(keys, (*above, part.as_os_str()));
+        Some(*above)
+    });
+    let hashes: Vec<u128> = parts.collect();
+    dir.ancestors().zip(hashes.into_iter().rev())
+}
+
 impl Empty {
     fn made(&mut self, dir: &Path, highest: bool) {
-        let above = dir.parent().map(|dir| hash(&self.keys, dir));
-        let above = above.and_then(|key| self.at.get(&key).copied());
+        let mut hashes = hashed(&self.keys, dir).map(|(_, hash)| hash);
+        let Some(own) = hashes.next() else {
+            return;
+        };
+        let above = hashes.next().and_then(|above| self.at.get(&above).copied());
         let name = match above {
             Some(_) => dir.file_name().unwrap_or_default(),
             None => dir.as_os_str(),
         };
-        self.at.insert(hash(&self.keys, dir), self.dirs.len());
+        self.at.insert(own, self.dirs.len());
         self.dirs.push(Made {
             above,
             name: name.into(),
@@ -621,10 +640,10 @@ impl Empty {
         });
     }
 
-    /// Something stays in `dir`: whether it is the highest one made, if nothing did before and it
-    /// was made here.
-    fn fill(&mut self, dir: &Path) -> Option<bool> {
-        let made = &mut self.dirs[*self.at.get(&hash(&self.keys, dir))?];
+    /// Something stays in the folder of this hash: whether it is the highest one made, if nothing
+    /// did before and it was made here.
+    fn fill(&mut self, dir: u128) -> Option<bool> {
+        let made = &mut self.dirs[*self.at.get(&dir)?];
         let first = !std::mem::replace(&mut made.filled, true);
         first.then_some(made.highest)
     }
@@ -871,23 +890,20 @@ impl Folders {
 
     /// Makes `dir`; gives whether this extraction made it, now or before.
     fn make(&mut self, dir: &Path, tx: &SyncSender<Event>) -> io::Result<bool> {
-        if let Some(&ours) = self.known.get(&hash(&self.keys, dir)) {
-            return Ok(ours);
-        }
         let mut missing = Vec::new();
         let mut above = false;
-        for at in dir.ancestors() {
-            if let Some(&ours) = self.known.get(&hash(&self.keys, at)) {
+        for (at, hash) in hashed(&self.keys, dir) {
+            if let Some(&ours) = self.known.get(&hash) {
                 above = ours;
                 break;
             }
             if fs::metadata(at).is_ok_and(|m| m.is_dir()) {
-                self.known.insert(hash(&self.keys, at), false);
+                self.known.insert(hash, false);
                 break;
             }
-            missing.push(at);
+            missing.push((at, hash));
         }
-        for at in missing.into_iter().rev() {
+        for (at, hash) in missing.into_iter().rev() {
             match fs::create_dir(at) {
                 Ok(()) => {
                     // (no one left to tell: all is stopping)
@@ -901,7 +917,7 @@ impl Folders {
                 Err(_) if fs::metadata(at).is_ok_and(|m| m.is_dir()) => above = false,
                 Err(e) => return Err(e),
             }
-            self.known.insert(hash(&self.keys, at), above);
+            self.known.insert(hash, above);
         }
         Ok(above)
     }

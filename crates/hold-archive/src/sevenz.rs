@@ -325,6 +325,9 @@ const MAX_PIECES: u64 = 2 * MAX_MEMBERS as u64;
 /// The most bytes that describe a packed header, and a coder's properties: some tens in both.
 const DESCRIPTION_MAX: u64 = 1 << 16;
 const PROPERTIES_MAX: u64 = 1 << 10;
+/// The most AES coders in a block. The key of each is slow to make, by design, and no cancel is
+/// heard meanwhile. 7-Zip has one for each stream that BCJ2 reads.
+const KEYS_MAX: u64 = 4;
 
 /// The most memory the readers, and the table made with them, may take for a header: while it is
 /// unpacked, then while it is read.
@@ -648,7 +651,7 @@ impl<R: Read> Described<R> {
     fn block(&mut self) -> Result<u64> {
         let coders = self.count(64)?;
         self.memory = Memory::default();
-        let mut inputs = 0;
+        let (mut inputs, mut keys) = (0, 0);
         for _ in 0..coders {
             let flags = self.byte()?;
             let mut id = [0; 15];
@@ -680,6 +683,10 @@ impl<R: Read> Described<R> {
                 self.skip(size - known)?;
             }
             self.memory.add(id, &properties[..known as usize]);
+            keys += u64::from(*id == *EncoderMethod::ID_AES256_SHA256);
+            if keys > KEYS_MAX {
+                return Err(ArchiveError::Damaged(None));
+            }
             within(inputs, 64)?;
             // (no other way to pack it)
             is(flags & 0x80, 0)?;
