@@ -32,6 +32,7 @@ export type ListingState = "reading" | "ready" | "failed";
 export type Action =
   | "open"
   | "parent"
+  | "enterArchive"
   | "back"
   | "forward"
   | "driveRoot"
@@ -194,8 +195,10 @@ export interface TabView {
   drive: string;
   /** The path line's segments, root first. */
   crumbs: Crumb[];
-  /** `612,0 Go libres sur 1,8 To` (`612,0 Go libres` in two panes), or `null` when unknown. */
+  /** `612,0 Go libres sur 1,8 To` (`612,0 Go libres` in two panes), or `null` when unknown and inside an archive. */
   free: string | null;
+  /** Inside an archive, `archive zip, lecture seule` in the place of the free space; else `null`. */
+  archive: string | null;
   /** The sort. */
   sort: SortSpec;
   /** Details or Icons. */
