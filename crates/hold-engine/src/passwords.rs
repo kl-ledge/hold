@@ -52,16 +52,22 @@ impl Passwords {
         });
     }
 
-    /// Tries `secret` on `file`, and keeps it if it is the right one. A zip has one chance in 256 to
+    /// Tries `secret` on a member of `file`, whose names are in clear, and keeps it if it is the
+    /// right one; `cancelled` is asked meanwhile, and once more before it is kept. A zip has one chance in 256 to
     /// take a wrong one of the old encryption (`ZipCrypto`): it shows when a file is read.
     ///
     /// # Errors
     ///
-    /// [`ArchiveFault::PasswordWrong`], or why the archive cannot be read.
-    pub fn unlock(&self, file: &Path, secret: Secret) -> Result<(), ListError> {
+    /// [`ArchiveFault::PasswordWrong`], [`ListError::Cancelled`], or why the archive cannot be read.
+    pub(crate) fn unlock(
+        &self,
+        file: &Path,
+        secret: Secret,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(), ListError> {
         // (looked at first: changed meanwhile, it is not the one that was opened)
         let stamp = stamp_of(file)?;
-        hold_archive::check_password(file, &secret).map_err(|e| match e {
+        hold_archive::check_password_until(file, &secret, cancelled).map_err(|e| match e {
             ArchiveError::PasswordNeeded => ListError::Archive(ArchiveFault::PasswordWrong),
             e => list_error(e, file),
         })?;

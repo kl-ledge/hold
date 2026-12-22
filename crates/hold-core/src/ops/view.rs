@@ -186,6 +186,8 @@ pub struct DialogView {
     pub field: Option<FieldView>,
     /// The field is a password's: masked, always empty here, sent with its own command.
     pub secret: bool,
+    /// What was asked is being looked at, the window waiting for the answer: `Vérification…`.
+    pub busy: Option<String>,
     /// « Si un fichier existe », for Copy and Move: `ask` when it opens.
     pub on_conflict: Option<OnConflict>,
     /// Why the last « Copier » was refused, under the field in coral.

@@ -500,7 +500,12 @@ export function App() {
       {snapshot?.viewer && <Viewer ref={viewer} viewer={snapshot.viewer} alert={active?.tab.alert ?? null} covered={covered} />}
       {/* (another password window starts empty; an operation's keeps its field when it says something else) */}
       {snapshot?.dialog && (
-        <OpDialog key={snapshot.dialog.secret ? snapshot.dialog.shown : snapshot.dialog.kind} dialog={snapshot.dialog} keymap={snapshot.keymap} />
+        <OpDialog
+          key={snapshot.dialog.secret ? snapshot.dialog.shown : snapshot.dialog.kind}
+          dialog={snapshot.dialog}
+          keymap={snapshot.keymap}
+          behind={snapshot.ops.question !== null}
+        />
       )}
       {snapshot?.ops.question?.kind === "conflict" && (
         <ConflictDialog key={`${snapshot.ops.question.op}:${snapshot.ops.question.text}`} question={snapshot.ops.question} />

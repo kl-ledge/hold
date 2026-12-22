@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import fixture from "../../../../crates/hold-core/tests/fixtures/snapshot.json";
 import type { DialogView, KeyBinding } from "../lib/snapshot";
@@ -25,6 +25,7 @@ function copy(more: Partial<DialogView> = {}): DialogView {
     text: "Copier « rapport.pdf » vers :",
     field: { value: "E:\\Sauvegarde\\", select: [0, 14] },
     secret: false,
+    busy: null,
     onConflict: "ask",
     refusal: null,
     button: "Copier",
@@ -79,7 +80,7 @@ test("F2 and « File d'attente » put it behind the queue", () => {
 test("Échap and « Annuler » close it", () => {
   render(<OpDialog dialog={copy()} keymap={keymap} />);
   fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape", code: "Escape" });
-  expect(invoke).toHaveBeenLastCalledWith("dialog_cancel");
+  expect(invoke).toHaveBeenLastCalledWith("dialog_cancel", { shown: 7 });
   fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
   expect(invoke).toHaveBeenCalledTimes(2);
 });
@@ -226,7 +227,7 @@ test("Des copies sont en cours: « Continuer les copies » has the focus", () =>
   const stay = screen.getByRole("button", { name: "Continuer les copies" });
   expect(document.activeElement).toBe(stay);
   fireEvent.keyDown(stay, { key: "Enter", code: "Enter" });
-  expect(invoke).toHaveBeenCalledWith("dialog_cancel");
+  expect(invoke).toHaveBeenCalledWith("dialog_cancel", { shown: 7 });
   expect(screen.getByRole("button", { name: "Quitter quand même" }).className).not.toContain("is-primary");
 });
 
@@ -278,5 +279,73 @@ test("Mot de passe: Échap gives up, and F2 queues nothing", () => {
   fireEvent.keyDown(field, { key: "F2", code: "F2" });
   expect(invoke).not.toHaveBeenCalled();
   fireEvent.keyDown(field, { key: "Escape", code: "Escape" });
-  expect(invoke.mock.calls).toEqual([["dialog_cancel"]]);
+  expect(invoke.mock.calls).toEqual([["dialog_cancel", { shown: 7 }]]);
+});
+
+test("Mot de passe: while it is tried the window says so, and takes nothing but Échap", () => {
+  const { rerender } = render(<OpDialog dialog={password()} keymap={keymap} />);
+  const field = screen.getByLabelText("Mot de passe de « a.7z » :") as HTMLInputElement;
+  fireEvent.change(field, { target: { value: "sésame" } });
+  fireEvent.keyDown(field, { key: "Enter", code: "Enter" });
+  rerender(<OpDialog dialog={password({ busy: "Vérification…" })} keymap={keymap} />);
+  expect(screen.getByRole("status").textContent).toBe("Vérification…");
+  const button = screen.getByRole("button", { name: "Valider" });
+  expect(button.getAttribute("aria-disabled")).toBe("true");
+  expect(field.readOnly).toBe(true);
+  fireEvent.click(button);
+  fireEvent.keyDown(field, { key: "Enter", code: "Enter" });
+  expect(invoke).toHaveBeenCalledTimes(1);
+  // (the keyboard stays there: Échap is heard)
+  expect(document.activeElement).toBe(field);
+  fireEvent.keyDown(field, { key: "Escape", code: "Escape" });
+  expect(invoke).toHaveBeenLastCalledWith("dialog_cancel", { shown: 7 });
+  rerender(<OpDialog dialog={password({ refusal: "Mot de passe incorrect." })} keymap={keymap} />);
+  expect(field.readOnly).toBe(false);
+  expect(screen.queryByRole("status")).toBeNull();
+});
+
+test("Copier: looking at the destination says so after 300 ms only", () => {
+  vi.useFakeTimers();
+  try {
+    const { rerender } = render(<OpDialog dialog={copy()} keymap={keymap} />);
+    rerender(<OpDialog dialog={copy({ busy: "Vérification…" })} keymap={keymap} />);
+    act(() => vi.advanceTimersByTime(299));
+    expect(screen.queryByRole("status")).toBeNull();
+    act(() => vi.advanceTimersByTime(1));
+    expect(screen.getByRole("status").textContent).toBe("Vérification…");
+    rerender(<OpDialog dialog={copy({ refusal: "Non." })} keymap={keymap} />);
+    expect(screen.queryByRole("status")).toBeNull();
+    // the next look waits its own 300 ms
+    rerender(<OpDialog dialog={copy({ busy: "Vérification…" })} keymap={keymap} />);
+    expect(screen.queryByRole("status")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("another destination proposed takes the place of the text, all selected", () => {
+  const { rerender } = render(<OpDialog dialog={copy()} keymap={keymap} />);
+  const field = screen.getByRole("textbox") as HTMLInputElement;
+  fireEvent.change(field, { target: { value: "D:\\tapé\\" } });
+  rerender(<OpDialog dialog={copy({ shown: 8 })} keymap={keymap} />);
+  expect(field.value).toBe("D:\\tapé\\");
+  screen.getByRole("button", { name: "Copier" }).focus();
+  rerender(<OpDialog dialog={copy({ shown: 9, field: { value: "E:\\", select: [0, 3] } })} keymap={keymap} />);
+  expect(field.value).toBe("E:\\");
+  expect(document.activeElement).toBe(field);
+  expect([field.selectionStart, field.selectionEnd]).toEqual([0, 3]);
+  fireEvent.keyDown(field, { key: "Enter", code: "Enter" });
+  expect(invoke).toHaveBeenCalledWith("dialog_submit", { text: "E:\\", onConflict: "ask", queued: false, shown: 9 });
+});
+
+test("behind a question it never takes the keyboard, and has it back after", () => {
+  const { rerender } = render(<OpDialog dialog={copy()} keymap={keymap} behind />);
+  const field = screen.getByRole("textbox") as HTMLInputElement;
+  expect(document.activeElement).toBe(document.body);
+  const moved = copy({ shown: 9, field: { value: "E:\\", select: [0, 3] } });
+  rerender(<OpDialog dialog={moved} keymap={keymap} behind />);
+  expect(field.value).toBe("E:\\");
+  expect(document.activeElement).toBe(document.body);
+  rerender(<OpDialog dialog={moved} keymap={keymap} behind={false} />);
+  expect(document.activeElement).toBe(field);
 });

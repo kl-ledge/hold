@@ -139,6 +139,15 @@ pub struct DestCheckJob {
     pub work: Work,
 }
 
+/// Why an operation cannot go to the destination asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DestRefused {
+    /// The sentence, for the window.
+    pub text: String,
+    /// The archive the destination is, or goes through; `None` when it is something else.
+    pub archive: Option<PathBuf>,
+}
+
 /// Where an operation came from, for the history when it ends.
 #[derive(Debug, Clone)]
 pub(super) enum Origin {
@@ -252,7 +261,8 @@ struct Dialog {
     sources: Vec<Source>,
     field: Option<FieldView>,
     refusal: Option<String>,
-    /// The Delete window's check of the recycle bin, and what it refuses (`None` until known).
+    /// The window's number when it opened, which the Delete window's check of the recycle bin
+    /// has too, and what that refuses (`None` until known).
     check: u64,
     refused: Option<Vec<PathBuf>>,
     /// The operation asked, while its destination is looked at.
@@ -452,18 +462,11 @@ impl Core {
         }
         let other = if self.panes.len() > 1 { 1 - p } else { p };
         let dir = self.disk_folder(other, self.panes[other].active);
-        let dir = dir.to_string_lossy();
-        let value = format!("{}\\", dir.trim_end_matches('\\'));
-        let len = value.encode_utf16().count() as u32;
         let kind = match mode {
             Mode::Copy => DialogKind::Copy,
             Mode::Move => DialogKind::Move,
         };
-        let field = FieldView {
-            value,
-            select: [0, len],
-        };
-        self.open_dialog(p, t, kind, sources, Some(field));
+        self.open_dialog(p, t, kind, sources, Some(destination(&dir)));
     }
 
     /// F7, Shift F4.
@@ -529,9 +532,10 @@ impl Core {
     }
 
     /// Whether the destination of the operation asked with `check` will do: the operation starts,
-    /// or the window stays open with `refused` under its field, the marks kept. Late (another
-    /// press, the window closed): nothing.
-    pub fn on_dest_check(&mut self, check: u64, refused: Option<String>) -> Effects {
+    /// or the window stays open with `refused` under its field, the marks kept. Proposed by the
+    /// window itself and in an archive, the archive's folder takes its place in the field, to be
+    /// confirmed. Late (another press, the window closed): nothing.
+    pub fn on_dest_check(&mut self, check: u64, refused: Option<DestRefused>) -> Effects {
         let mut fx = Effects::default();
         let Some(d) = &mut self.ops.dialog else {
             return fx;
@@ -539,8 +543,22 @@ impl Core {
         let Some(asked) = d.asked.take_if(|a| a.check == check) else {
             return fx;
         };
-        if refused.is_some() {
-            d.refusal = refused;
+        if let Some(refused) = refused {
+            // (proposed for a hidden tab nobody listed yet: the state could not know)
+            let field = d.field.as_mut().filter(|f| {
+                matches!(&asked.work, Work::Transfer { dest, .. }
+                    if path::same(Path::new(&f.value), dest)
+                        && refused.archive.as_ref().is_some_and(|a| path::below(a, dest).is_some()))
+            });
+            let folder = refused.archive.as_deref().and_then(path::parent);
+            match (field, folder) {
+                (Some(field), Some(folder)) => {
+                    *field = destination(&folder);
+                    self.ops.next_check += 1;
+                    d.shown = self.ops.next_check;
+                }
+                _ => d.refusal = Some(refused.text),
+            }
             return fx;
         }
         self.start_asked(vec![asked.work], asked.queued, &mut fx);
@@ -555,6 +573,11 @@ impl Core {
         told.any(|d| path::below(dest, d).is_some())
     }
 
+    /// Whether an operation asks something (a conflict, the room).
+    pub(super) fn has_question(&self) -> bool {
+        !self.ops.questions.is_empty()
+    }
+
     /// What the window open says ([`DialogView::shown`]); 0 without one.
     pub fn dialog_shown(&self) -> u64 {
         let dialog = self.ops.dialog.as_ref().map(|d| d.shown);
@@ -562,9 +585,17 @@ impl Core {
     }
 
     /// Escape, « Annuler », « Continuer les copies »: the window closes, nothing is done. What
-    /// waited for a password is given up.
-    pub fn dialog_cancel(&mut self) -> Effects {
-        if self.ops.dialog.take().is_some() {
+    /// waited for a password is given up. `shown`: what the view showed of the window
+    /// ([`DialogView::shown`]); meant for a window replaced since, it does nothing, but one that
+    /// only says something else since is closed.
+    pub fn dialog_cancel(&mut self, shown: u64) -> Effects {
+        if let Some(d) = &self.ops.dialog {
+            if (d.check..=d.shown).contains(&shown) {
+                self.ops.dialog = None;
+            }
+            return Effects::default();
+        }
+        if self.dialog_shown() != shown {
             return Effects::default();
         }
         self.password_cancel()
@@ -638,6 +669,11 @@ impl Core {
                             answers: Vec::new(),
                         };
                         if !known {
+                            // (the same press twice: its answer is on its way)
+                            let same = |a: &Asked| a.work == work && a.queued == queued;
+                            if d.asked.as_ref().is_some_and(same) {
+                                return fx;
+                            }
                             let check = self.next_window();
                             if let Some(d) = &mut self.ops.dialog {
                                 d.refusal = None;
@@ -1621,6 +1657,7 @@ impl Core {
             text,
             field: d.field.clone(),
             secret: false,
+            busy: d.asked.as_ref().map(|_| alerts::CHECKING.to_string()),
             on_conflict: None,
             refusal: d.refusal.clone(),
             button: button.to_string(),
@@ -1698,6 +1735,17 @@ impl Core {
                 }
             }
         })
+    }
+}
+
+/// A destination as the Copy window's field proposes it: the folder and `\`, all selected.
+fn destination(folder: &Path) -> FieldView {
+    let folder = folder.to_string_lossy();
+    let value = format!("{}\\", folder.trim_end_matches('\\'));
+    let len = value.encode_utf16().count() as u32;
+    FieldView {
+        value,
+        select: [0, len],
     }
 }
 

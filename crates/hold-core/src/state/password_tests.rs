@@ -181,7 +181,7 @@ fn wrong_password_keeps_the_window_open() {
 fn cancel_goes_back() {
     let mut core = disk();
     entering(&mut core);
-    core.dialog_cancel();
+    core.dialog_cancel(core.dialog_shown());
     assert_eq!(core.snapshot().dialog, None);
     let v = tab_view(&core);
     assert_eq!(
@@ -196,7 +196,7 @@ fn cancel_goes_back() {
     let mut core = disk();
     act(&mut core, Action::TabLock);
     entering(&mut core);
-    core.dialog_cancel();
+    core.dialog_cancel(core.dialog_shown());
     assert_eq!(core.snapshot().panes[0].tabs.len(), 1);
     assert_eq!(tab_view(&core).alert, None);
     // Ctrl R: the list shown stays
@@ -207,14 +207,14 @@ fn cancel_goes_back() {
     opens(&mut core, &fx, r"E:\arch\a.7z");
     let fx = act(&mut core, Action::Refresh);
     refused(&mut core, &fx, r"E:\arch\a.7z", NEEDED);
-    core.dialog_cancel();
+    core.dialog_cancel(core.dialog_shown());
     assert_eq!(names(&core), ["..", "secret.txt"]);
     assert_eq!(tab_view(&core).alert, None);
     // nowhere to go back to (`hold.exe "…"`, the session): the archive's folder
     let mut core = Core::new(Settings::default(), r"E:\arch\a.7z".into(), Env::plain());
     let fx = core.start();
     refused(&mut core, &fx, r"E:\arch\a.7z", NEEDED);
-    let fx = core.dialog_cancel();
+    let fx = core.dialog_cancel(core.dialog_shown());
     assert_eq!(fx.list[0].dir, Path::new(r"E:\arch"));
     Feed::of(&fx).batch(&mut core, vec![dir("docs"), file("a.7z", 1)], true);
     assert_eq!(under_cursor(&core), "a.7z");
@@ -227,7 +227,7 @@ fn an_answer_to_a_window_replaced_does_nothing() {
     entering(&mut core);
     let old = window(&core).shown;
     let late = submit(&mut core, SECRET).remove(0);
-    core.dialog_cancel();
+    core.dialog_cancel(core.dialog_shown());
     assert!(core.on_password(late.ask, Ok(())).is_empty(), "cancelled");
     on(&mut core, "b.7z");
     let fx = act(&mut core, Action::Open);
@@ -283,7 +283,7 @@ fn the_window_waits_for_its_tab_and_for_the_other_windows() {
     act(&mut core, Action::NewFolder);
     refused(&mut core, &fx, r"E:\arch\a.7z", NEEDED);
     assert_eq!(window(&core).kind, DialogKind::NewFolder);
-    core.dialog_cancel();
+    core.dialog_cancel(core.dialog_shown());
     assert_eq!(window(&core).kind, DialogKind::Password);
     // its pane hidden, or its tab behind another: no window
     act(&mut core, Action::TwoPanes);
@@ -368,4 +368,61 @@ fn password_is_nowhere_in_snapshot_or_debug() {
         assert!(!text.contains(SECRET), "{text}");
     }
     assert_eq!(format!("{:?}", Password::new(SECRET)), "***");
+}
+
+#[test]
+fn the_window_says_that_it_tries_until_the_answer() {
+    let mut core = disk();
+    entering(&mut core);
+    assert_eq!(window(&core).busy, None);
+    let job = submit(&mut core, "faux").remove(0);
+    assert_eq!(window(&core).busy.as_deref(), Some("Vérification…"));
+    core.on_password(job.ask, Err(WRONG));
+    assert_eq!(window(&core).busy, None);
+    // a try given up elsewhere says nothing of the password
+    let job = submit(&mut core, "faux").remove(0);
+    core.on_password(job.ask, Err(ListError::Cancelled));
+    let d = window(&core);
+    assert_eq!((d.busy, d.refusal), (None, None));
+}
+
+#[test]
+fn cancelling_stops_the_try() {
+    let mut core = disk();
+    entering(&mut core);
+    assert!(
+        core.dialog_cancel(core.dialog_shown())
+            .password_stops
+            .is_empty(),
+        "nothing was tried"
+    );
+    entering(&mut core);
+    let job = submit(&mut core, SECRET).remove(0);
+    let fx = core.dialog_cancel(core.dialog_shown());
+    assert_eq!(fx.password_stops, [job.ask]);
+}
+
+#[test]
+fn an_escape_for_a_window_before_leaves_the_password_s() {
+    let mut core = disk();
+    act(&mut core, Action::NewFolder);
+    let old = core.dialog_shown();
+    core.dialog_cancel(old);
+    entering(&mut core);
+    assert!(core.dialog_cancel(old).is_empty());
+    assert_eq!(window(&core).kind, DialogKind::Password);
+}
+
+#[test]
+fn the_window_waits_for_the_questions() {
+    let mut core = disk();
+    on(&mut core, "docs");
+    let id = super::ops_tests::running_copy(&mut core, r"D:\copies", 1);
+    core.on_op_room(id, 2, 1, "D:");
+    entering(&mut core);
+    assert_eq!(core.snapshot().dialog, None, "the question first");
+    let fx = core.password_submit(core.dialog_shown(), Password::new(SECRET));
+    assert!(fx.passwords.is_empty());
+    core.answer_room(id, Some(RoomChoice::Anyway));
+    assert_eq!(window(&core).kind, DialogKind::Password);
 }

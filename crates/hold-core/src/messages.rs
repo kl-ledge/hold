@@ -82,6 +82,9 @@ pub fn archive_fault(fault: ArchiveFault) -> &'static str {
     }
 }
 
+/// What a window says while what was asked in it is looked at (a password, a destination).
+pub const CHECKING: &str = "Vérification…";
+
 /// What the password window says of a password that is not the archive's.
 pub const WRONG_PASSWORD: &str = "Mot de passe incorrect.";
 

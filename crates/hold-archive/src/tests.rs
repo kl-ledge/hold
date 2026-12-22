@@ -1240,6 +1240,29 @@ fn check_password_zip_and_7z() {
     }
 }
 
+/// A check that is no longer wanted stops, and says nothing of the password.
+#[test]
+fn a_password_check_can_be_given_up() {
+    let root = make_tree();
+    let out = tmp("chkstop");
+    for (fmt, name) in [(Format::Zip, "c.zip"), (Format::SevenZ, "c.7z")] {
+        let arch = out.join(name);
+        let co = CompressOptions {
+            password: Some("doğru".into()),
+            ..Default::default()
+        };
+        let from = std::slice::from_ref(&root);
+        compress_with(from, &arch, fmt, 5, &co, &mut |_| {}, &|| false).unwrap();
+        for typed in ["doğru", "yanlış"] {
+            let secret = crate::Secret::new(typed);
+            let e = crate::check_password_until(&arch, &secret, &|| true).unwrap_err();
+            assert!(e == ArchiveError::Cancelled, "{name}: {e:?}");
+        }
+        crate::check_password_until(&arch, &crate::Secret::new("doğru"), &|| false).unwrap();
+    }
+    let _ = fs::remove_dir_all(&out);
+}
+
 #[test]
 fn password_unsupported_for_tar_zst_and_plain_probe() {
     let root = make_tree();

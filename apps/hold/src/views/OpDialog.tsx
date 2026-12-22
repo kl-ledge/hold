@@ -13,6 +13,9 @@ const ON_CONFLICT: readonly [OnConflict, string][] = [
   ["keepBoth", "garder les deux"],
 ];
 
+/** How long a destination is looked at before the window says so: an answer in no time never flashes it. */
+export const LOOKING_DELAY = 300;
+
 /**
  * An operation window (Copier, Déplacer, Dupliquer, Nouveau dossier, Nouveau fichier texte,
  * Supprimer, Supprimer définitivement, Des copies sont en cours): the prototype's 460 px modal
@@ -23,11 +26,14 @@ const ON_CONFLICT: readonly [OnConflict, string][] = [
  * Échap « Annuler ». Without a field the main button has the focus; « Des copies sont en
  * cours » gives it to « Continuer les copies », the default there. « Mot de passe » is the same
  * window with its field masked: what is typed there goes with its own command and is forgotten
- * here at once.
- * @param props - `dialog`, the snapshot's; `keymap`, for F2 (« File d'attente », context `copyDialog`).
+ * here at once; while it is tried the window says « Vérification… » and only gives up. Another
+ * destination proposed by the snapshot takes the place of the text, all selected.
+ * @param props - `dialog`, the snapshot's; `keymap`, for F2 (« File d'attente », context
+ * `copyDialog`); `behind`, a question is drawn over it: the keyboard is the question's, and comes
+ * back after.
  * @returns The window over the panes.
  */
-export function OpDialog({ dialog, keymap }: { dialog: DialogView; keymap: readonly KeyBinding[] }) {
+export function OpDialog({ dialog, keymap, behind = false }: { dialog: DialogView; keymap: readonly KeyBinding[]; behind?: boolean }) {
   const [text, setText] = useState(dialog.field?.value ?? "");
   const [onConflict, setOnConflict] = useState<OnConflict>(dialog.onConflict ?? "ask");
   const field = useRef<HTMLInputElement>(null);
@@ -36,13 +42,36 @@ export function OpDialog({ dialog, keymap }: { dialog: DialogView; keymap: reado
   const quit = dialog.kind === "quit";
   const transfer = dialog.kind === "copy" || dialog.kind === "move";
   const select = dialog.field?.select;
+  const proposed = dialog.field?.value ?? "";
+  const [shownValue, setShownValue] = useState(proposed);
+  if (shownValue !== proposed) {
+    setShownValue(proposed);
+    setText(proposed);
+  }
+  // the text the field was last selected for
+  const selected = useRef<string | null>(null);
   useEffect(() => {
-    if (select) focusField(field.current, select);
-    else (quit ? stay : main).current?.focus();
-    // (once, as the window opens: a refusal later leaves the caret where it is)
+    if (behind) return;
+    if (!select) (quit ? stay : main).current?.focus();
+    else if (selected.current === proposed) field.current?.focus();
+    else focusField(field.current, select);
+    selected.current = proposed;
+    // (as the window opens, or proposes something else: a refusal leaves the caret where it is)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [behind, proposed]);
+  const trying = dialog.secret && dialog.busy !== null;
+  const looking = !dialog.secret && dialog.busy !== null;
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    if (!looking) return;
+    const timer = setTimeout(() => setLate(true), LOOKING_DELAY);
+    return () => {
+      clearTimeout(timer);
+      setLate(false);
+    };
+  }, [looking]);
   const submit = (queued: boolean) => {
+    if (trying) return;
     if (dialog.secret) {
       send("password_submit", passwordSubmit(dialog.shown, text));
       setText("");
@@ -51,7 +80,7 @@ export function OpDialog({ dialog, keymap }: { dialog: DialogView; keymap: reado
     }
     send("dialog_submit", dialogSubmit(text, onConflict, queued, dialog.shown));
   };
-  const cancel = () => send("dialog_cancel", dialogCancel());
+  const cancel = () => send("dialog_cancel", dialogCancel(dialog.shown));
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (modalKey(event, cancel, () => submit(false))) return;
     if (transfer && matchKey(keymap, pressOf(event.nativeEvent), "copyDialog") === "queue") {
@@ -72,11 +101,18 @@ export function OpDialog({ dialog, keymap }: { dialog: DialogView; keymap: reado
             aria-label={dialog.text}
             className="hold-modal-field"
             value={text}
+            readOnly={trying}
+            aria-disabled={trying ? "true" : undefined}
             spellCheck={false}
             onChange={(e) => setText(e.target.value)}
           />
         )}
         {dialog.refusal !== null && <div className="hold-modal-refusal">{dialog.refusal}</div>}
+        {(trying || (looking && late)) && (
+          <div role="status" className="hold-modal-busy">
+            {dialog.busy}
+          </div>
+        )}
         {dialog.onConflict !== null && (
           <label className="hold-modal-choice">
             <span>Si un fichier existe :</span>
@@ -114,6 +150,7 @@ export function OpDialog({ dialog, keymap }: { dialog: DialogView; keymap: reado
             ref={main}
             type="button"
             className={`hold-modal-button${dialog.danger ? " is-danger" : quit ? "" : " is-primary"}`}
+            aria-disabled={trying ? "true" : undefined}
             onClick={() => submit(false)}
           >
             {dialog.button}

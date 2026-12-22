@@ -154,6 +154,8 @@ impl Core {
                 ask.refusal = Some(messages::WRONG_PASSWORD);
                 ask.trying = false;
             }
+            // (stopped by nobody's wish here: it can be typed again)
+            Err(ListError::Cancelled) => self.asks.0[at].trying = false,
             Err(error) => {
                 let ask = self.asks.0.remove(at);
                 self.cannot(ask.waiting, error, &mut fx);
@@ -183,14 +185,21 @@ impl Core {
         };
         if let Some(at) = self.asks.0.iter().position(|a| a.shown == shown) {
             let ask = self.asks.0.remove(at);
+            if ask.trying {
+                fx.password_stops.push(ask.shown);
+            }
             self.give_up(ask.waiting, &ask.archive, &mut fx);
         }
         self.follow_preview(&mut fx);
         fx
     }
 
-    /// The password asked for now.
+    /// The password asked for now; none while an operation asks something (a conflict, the room),
+    /// whose window would be over it.
     fn asked(&self) -> Option<&Ask> {
+        if self.has_question() {
+            return None;
+        }
         self.asks
             .0
             .iter()
@@ -215,6 +224,7 @@ impl Core {
                 select: [0, 0],
             }),
             secret: true,
+            busy: ask.trying.then(|| messages::CHECKING.to_string()),
             on_conflict: None,
             refusal: ask.refusal.map(str::to_string),
             button: "Valider".to_string(),

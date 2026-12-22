@@ -1311,6 +1311,17 @@ input:focus-visible {
   font-size: var(--text-sm);
 }
 
+/* What was asked is being looked at: « Vérification… », in the refusal's place. */
+.hold-modal-busy {
+  margin-top: -4px;
+  color: var(--at-ink2);
+  font-size: var(--text-sm);
+}
+
+.hold-modal-field[aria-disabled="true"] {
+  opacity: 0.45;
+}
+
 .hold-modal-choice {
   display: flex;
   align-items: center;

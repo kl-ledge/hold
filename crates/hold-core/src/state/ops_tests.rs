@@ -204,7 +204,7 @@ fn copy_window_texts_field_and_refusals() {
         dialog(&core).refusal.as_deref(),
         Some(r#"Un nom ne peut pas contenir \ / : * ? " < > |"#)
     );
-    core.dialog_cancel();
+    core.dialog_cancel(core.dialog_shown());
     assert!(core.snapshot().dialog.is_none());
     act(&mut core, Action::MarkAll);
     act(&mut core, Action::MoveToOther);
@@ -414,7 +414,7 @@ fn delete_windows_and_what_the_bin_refuses() {
         ("Supprimer définitivement", "Supprimer", true)
     );
     // Shift Delete always asks, and says it does not undo
-    core.dialog_cancel();
+    core.dialog_cancel(core.dialog_shown());
     act(&mut core, Action::DeletePermanent);
     let d = dialog(&core);
     assert_eq!(
@@ -1130,7 +1130,7 @@ fn quit_with_running_ops_asks() {
         (d.button.as_str(), d.cancel.as_str()),
         ("Quitter quand même", "Continuer les copies")
     );
-    core.dialog_cancel();
+    core.dialog_cancel(core.dialog_shown());
     assert!(!act(&mut core, Action::Quit).quit);
     let fx = core.dialog_submit("", OnConflict::Ask, false, core.dialog_shown());
     assert!(fx.quit);

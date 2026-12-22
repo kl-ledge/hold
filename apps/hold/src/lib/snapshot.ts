@@ -482,6 +482,8 @@ export interface DialogView {
   field: { value: string; select: [number, number] } | null;
   /** The field is a password's: masked, never filled from here, sent with `password_submit`. */
   secret: boolean;
+  /** `Vérification…`: what was asked is being looked at, the window waiting for the answer; or `null`. */
+  busy: string | null;
   /** The Copy and Move windows' « Si un fichier existe », or `null`. */
   onConflict: OnConflict | null;
   /** The sentence under the field, or `null`. */

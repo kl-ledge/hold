@@ -4,6 +4,7 @@
 use std::sync::Condvar;
 
 use hold_core::archive::{ArchiveFault, ArchivePlace, Password, Place};
+use hold_core::state::{CommandJob, CommandKind};
 
 use super::*;
 use crate::archives::{ArchiveFinder, InArchive};
@@ -19,6 +20,10 @@ pub(super) struct FakeArchives {
     pub held: (Mutex<bool>, Condvar),
     /// The archives ask for the password `sésame-ouvre-toi`, the fake disk's listings too.
     pub locked: Arc<AtomicBool>,
+    /// The passwords being tried now, and the most at once.
+    pub tries: (AtomicUsize, AtomicUsize),
+    /// A try does not hear that it is given up.
+    pub deaf: AtomicBool,
     /// The paths in archives asked for, which reads their tables.
     pub read: Mutex<Vec<String>>,
 }
@@ -60,9 +65,28 @@ impl ArchiveFinder for FakeArchives {
         }
     }
 
-    fn unlock(&self, _: &Path, password: &Password) -> Result<(), ListError> {
+    /// Waits while `held`; unless `deaf`, until it is given up.
+    fn unlock(
+        &self,
+        _: &Path,
+        password: &Password,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(), ListError> {
         let thread = std::thread::current().name().map(String::from);
         self.threads.lock().unwrap().push(thread);
+        let now = self.tries.0.fetch_add(1, Ordering::SeqCst) + 1;
+        self.tries.1.fetch_max(now, Ordering::SeqCst);
+        let end = Instant::now() + Duration::from_secs(20);
+        while *self.held.0.lock().unwrap() && Instant::now() < end {
+            if cancelled() && !self.deaf.load(Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        self.tries.0.fetch_sub(1, Ordering::SeqCst);
+        if cancelled() {
+            return Err(ListError::Cancelled);
+        }
         if password.expose() != SECRET {
             return Err(ListError::Archive(ArchiveFault::PasswordWrong));
         }
@@ -274,28 +298,140 @@ fn password_is_nowhere_in_snapshot_debug_or_trace() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// However it is written, a program that is in an archive is never handed to Windows.
 #[test]
 fn a_program_of_an_archive_is_not_launched() {
     let r = rig(None);
     r.ready();
-    for line in [
-        r"D:\x\a.zip\outils\faute.exe",
-        r"D:\x\a.zip\photos\prog.exe -v",
+    let tab = r.hub.snapshot().panes[0].tab.id;
+    // (from `D:\x`, where `a.zip` is)
+    for program in [
+        r"D:\x\a.zip\photos\prog.exe",
+        r"D:\x\a.zip\prog.exe",
+        r"a.zip\photos\prog.exe",
+        r"a.zip\prog.exe",
+        r".\a.zip\prog.exe",
+        r"..\x\a.zip\prog.exe",
+        r"sous\..\a.zip\prog.exe",
+        "a.zip/photos/prog.exe",
+        "D:/x/a.zip/prog.exe",
+        r"\x\a.zip\prog.exe",
+        r"D:a.zip\prog.exe",
+        r"d:\X\..\x\a.zip\prog.exe",
+        r"\\?\D:\x\a.zip\prog.exe",
+        // (quotes a variable had)
+        r#""D:\x\a.zip\prog.exe""#,
+        r#""a.zip"\prog.exe"#,
     ] {
-        r.hub.intent(move |core| core.run_command(line));
-        let program = line.split(' ').next().unwrap();
+        r.hub.intent(move |core| {
+            // (the alert before it goes)
+            core.act(Action::First, 10, 1);
+            Effects {
+                commands: vec![CommandJob {
+                    tab,
+                    dir: r"D:\x".into(),
+                    kind: CommandKind::Launch {
+                        program: program.into(),
+                        args: "-v".into(),
+                    },
+                }],
+                ..Effects::default()
+            }
+        });
         let said =
             format!("Impossible de lancer « {program} » : ce programme est dans une archive.");
-        r.until(|s| {
-            let alert = s.panes[0].tab.alert.as_ref();
-            alert.is_some_and(|a| a.text() == said)
-        });
+        let end = Instant::now() + Duration::from_secs(10);
+        loop {
+            let alert = r.hub.snapshot().panes[0].tab.alert.clone();
+            if alert.is_some_and(|a| a.text() == said) {
+                break;
+            }
+            let launched = r.app.launched.lock().unwrap().clone();
+            assert!(launched.is_empty(), "{launched:?}");
+            assert!(Instant::now() < end, "{program}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
     }
-    assert!(r.app.launched.lock().unwrap().is_empty());
-    // one beside an archive is
+    // typed alone, what the archive has not
     r.hub
-        .intent(|core| core.run_command(r"D:\programmes\setup.exe -v"));
-    wait("launched", || !r.app.launched.lock().unwrap().is_empty());
+        .intent(|core| core.run_command(r"a.zip\outils\faute.exe"));
+    r.until(|s| {
+        let alert = s.panes[0].tab.alert.as_ref();
+        alert.is_some_and(|a| a.text().contains("faute.exe") && a.text().ends_with("une archive."))
+    });
+    assert!(r.app.launched.lock().unwrap().is_empty());
+    // what is beside an archive, an address and a bare name are launched as typed
+    let others = [
+        r"D:\programmes\setup.exe",
+        r"..\programmes\setup.exe",
+        r"a.zip\..\sous\x.exe",
+        "https://exemple.fr/a.zip/x",
+        "notepad",
+    ];
+    for (i, program) in others.into_iter().enumerate() {
+        r.hub
+            .intent(move |core| core.run_command(&format!("{program} -v")));
+        wait("launched", || r.app.launched.lock().unwrap().len() > i);
+        assert_eq!(r.app.launched.lock().unwrap()[i].0, program);
+    }
+}
+
+fn asked(r: &Rig) -> u64 {
+    let tab = r.hub.snapshot().panes[0].tab.id;
+    r.hub.intent(move |core| core.navigate(tab, r"D:\x\a.zip"));
+    let s = r.until(|s| s.dialog.as_ref().is_some_and(|d| d.busy.is_none()));
+    s.dialog.unwrap().shown
+}
+
+fn cancel(r: &Rig) {
+    r.hub.intent(|core| core.dialog_cancel(core.dialog_shown()));
+    r.until(|s| s.dialog.is_none());
+}
+
+#[test]
+fn a_try_given_up_stops_and_keeps_nothing() {
+    let r = rig(None);
+    r.ready();
+    r.archives.locked.store(true, Ordering::SeqCst);
+    *r.archives.held.0.lock().unwrap() = true;
+    asked(&r);
+    typed(&r, SECRET);
+    wait("it tries", || {
+        r.archives.tries.0.load(Ordering::SeqCst) == 1
+    });
+    cancel(&r);
+    wait("it stops", || {
+        r.archives.tries.0.load(Ordering::SeqCst) == 0
+    });
+    assert!(r.archives.locked.load(Ordering::SeqCst));
+}
+
+/// A try that cannot be stopped: the next one for that archive waits for its end.
+#[test]
+fn an_archive_is_tried_by_one_thread_at_a_time() {
+    let r = rig(None);
+    r.ready();
+    r.archives.locked.store(true, Ordering::SeqCst);
+    r.archives.deaf.store(true, Ordering::SeqCst);
+    *r.archives.held.0.lock().unwrap() = true;
+    for _ in 0..3 {
+        asked(&r);
+        typed(&r, SECRET);
+        r.until(|s| s.dialog.as_ref().is_some_and(|d| d.busy.is_some()));
+        cancel(&r);
+    }
+    asked(&r);
+    typed(&r, SECRET);
+    r.until(|s| s.dialog.as_ref().is_some_and(|d| d.busy.is_some()));
+    // (a thread of its own would have come by now)
+    r.hub.intent_wait(|_| Effects::default());
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(r.archives.tries.0.load(Ordering::SeqCst), 1);
+    *r.archives.held.0.lock().unwrap() = false;
+    r.until(|s| s.dialog.is_none() && s.panes[0].tab.archive.is_some());
+    assert_eq!(r.archives.tries.1.load(Ordering::SeqCst), 1);
+    // those given up were never tried: the first, then the last
+    assert_eq!(r.archives.threads.lock().unwrap().len(), 2);
 }
 
 /// The Copy window's answer comes under its field.
@@ -382,7 +518,6 @@ fn real_hub(core: Core) -> (Hub, Receiver<Snapshot>) {
 #[cfg(windows)]
 #[test]
 fn an_archive_in_the_hidden_pane_is_never_replaced() {
-    use hold_core::messages::ARCHIVE_READ_ONLY;
     use hold_core::ops::OnConflict;
     use hold_core::settings::{PaneSession, Session, TabSession};
     let dir = std::env::temp_dir().join(format!("hold-hub-dest-{}", std::process::id()));
@@ -443,12 +578,14 @@ fn an_archive_in_the_hidden_pane_is_never_replaced() {
             let field = core.snapshot().dialog.unwrap().field.unwrap().value;
             core.dialog_submit(&field, OnConflict::Ask, false, core.dialog_shown())
         });
-        let s = until("refused", &|s| {
-            let refused = s.dialog.as_ref().is_some_and(|d| d.refusal.is_some());
-            refused || s.ops.question.is_some() || !s.ops.cards.is_empty()
+        let proposed = format!(r"{}\", zip.display());
+        let s = until("answered", &|s| {
+            let field = s.dialog.as_ref().and_then(|d| d.field.as_ref());
+            let other = field.is_some_and(|f| f.value != proposed);
+            other || s.ops.question.is_some() || !s.ops.cards.is_empty()
         });
-        let refusal = s.dialog.and_then(|d| d.refusal);
-        assert_eq!(refusal.as_deref(), Some(ARCHIVE_READ_ONLY), "{:?}", s.ops);
+        let field = s.dialog.and_then(|d| d.field).unwrap();
+        assert_eq!(field.value, format!(r"{}\", dir.display()));
         assert_eq!(s.panes[0].tab.marked, if several { 2 } else { 0 });
         assert_eq!(s.ops.question, None);
         drop(hub);
