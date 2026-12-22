@@ -15,11 +15,13 @@ use super::intents::Step;
 use super::tab::{Cursor, ListState, Target};
 use super::{Core, Effects, LookJob};
 use crate::archive::{ArchivePlace, Place, opens_on_enter};
+use crate::entry::Entry;
 use crate::keymap::Action;
 use crate::listing::TabId;
 use crate::messages;
-use crate::ops::Source;
+use crate::ops::{Member, Mode, Source, Work};
 use crate::path;
+use crate::programs::is_program;
 
 impl Core {
     /// Where the folder of tab `tab`'s listing `generation` is: told before the entries, and
@@ -156,13 +158,51 @@ impl Core {
         }
     }
 
-    /// F5 inside an archive, and its menu's « Copier vers l'autre volet »: `sources` copied out
-    /// of it. Refused until Hold extracts (task 11): this is the one place to change.
-    pub(super) fn copy_out(&mut self, p: usize, t: usize, _sources: Vec<Source>) {
-        self.refused_inside(p, t);
+    /// F5 inside an archive, and its menu's « Copier vers l'autre volet »: the Copy window for
+    /// `sources`, entries of tab `t`'s folder, which come out of it.
+    pub(super) fn copy_out(&mut self, p: usize, t: usize, sources: Vec<Source>) {
+        self.open_transfer_of(p, t, Mode::Copy, sources);
     }
 
-    fn say(&mut self, p: usize, t: usize, text: &str) {
+    /// What comes out of the archive tab `t` is in, for `sources`, entries of its folder; `None` on
+    /// the disk.
+    pub(super) fn members(&self, p: usize, t: usize, sources: &[Source]) -> Option<Out> {
+        let tab = self.tab(p, t);
+        let place = tab.place.at(tab.path())?;
+        let members = sources.iter().map(|s| {
+            let entries = tab.list.entries.iter();
+            let entry = entries.into_iter().find(|e| *e.name == *s.name);
+            let size = entry.filter(|e| !e.is_dir()).map_or(0, |e| e.size);
+            member(&place, &s.name, s.is_dir, size)
+        });
+        Some(Out {
+            members: members.collect(),
+            archive: place.file.clone(),
+            base: place.inner.clone(),
+        })
+    }
+
+    /// Enter on the file `entry` of an archive (the viewer's button, the menu's « Ouvrir »): a
+    /// temporary copy of it, opened with its program. A program is never run from there (the
+    /// owner's decision of 2026-12-22): nothing is extracted, and the alert line says so.
+    pub(super) fn open_member(&mut self, p: usize, t: usize, entry: &Entry, fx: &mut Effects) {
+        if is_program(&entry.name, &self.env.vars.expand("%PATHEXT%")) {
+            self.say(p, t, messages::PROGRAM_NOT_RUN);
+            return;
+        }
+        let tab = self.tab(p, t);
+        let (id, Some(place)) = (tab.id, tab.place.at(tab.path())) else {
+            return;
+        };
+        let work = Work::OpenMember {
+            member: member(&place, &entry.name, false, entry.size),
+            archive: place.file,
+        };
+        self.start_once(work, id, fx);
+    }
+
+    /// Says `text` in tab `t`'s alert line.
+    pub(super) fn say(&mut self, p: usize, t: usize, text: &str) {
         self.tab_mut(p, t).alert = Some(messages::sentence(text));
     }
 
@@ -190,6 +230,27 @@ impl Core {
     pub(super) fn disk_folder(&self, p: usize, t: usize) -> PathBuf {
         let tab = self.tab(p, t);
         folder_on_disk(&tab.place, tab.path())
+    }
+}
+
+/// What an operation takes out of an archive.
+#[derive(Debug, Clone)]
+pub(super) struct Out {
+    pub archive: PathBuf,
+    pub members: Vec<Member>,
+    /// The folder they are in.
+    pub base: String,
+}
+
+/// The entry `name` of the folder `place` of an archive.
+pub(super) fn member(place: &ArchivePlace, name: &str, is_dir: bool, size: u64) -> Member {
+    Member {
+        path: match place.inner.as_str() {
+            "" => name.to_string(),
+            inner => format!("{inner}/{name}"),
+        },
+        is_dir,
+        size,
     }
 }
 

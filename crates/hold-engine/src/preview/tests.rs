@@ -21,6 +21,12 @@ impl PreviewSink for Sink {
     fn preview(&self, token: ViewToken, content: Content, facts: Vec<[String; 2]>) {
         let _ = lock(&self.0).send((token.0, content, facts));
     }
+
+    /// (as a fact of its own)
+    fn locked(&self, token: ViewToken, wrong: bool) {
+        let fact = ["locked".to_string(), wrong.to_string()];
+        let _ = lock(&self.0).send((token.0, Content::Reading, vec![fact]));
+    }
 }
 
 /// An open PDF: `_alive` tells when it is freed, which waits for `closing` if there is one.
@@ -55,7 +61,7 @@ struct Source {
 }
 
 impl PreviewSource for Source {
-    fn load(&self, job: &PreviewJob, cancelled: &dyn Fn() -> bool) -> Loaded {
+    fn load(&self, job: &PreviewJob, cancelled: &(dyn Fn() -> bool + Sync)) -> Loaded {
         let name = job.entry.name.to_string();
         self.reads.fetch_add(1, Ordering::SeqCst);
         let gate = lock(&self.gates).remove(&name);
@@ -68,6 +74,7 @@ impl PreviewSource for Source {
         }
         let alive = Arc::new(());
         match name.as_str() {
+            "secret" => Loaded::locked(false),
             "parti" => Loaded::failed("Impossible de lire ce fichier : introuvable."),
             "panique" => panic!("a source that panics (expected in this test)"),
             "x.png" => Loaded {
@@ -152,6 +159,8 @@ fn job(token: u64, name: &str) -> PreviewJob {
         token: ViewToken(token),
         path: PathBuf::from("/d").join(name),
         entry: Entry::new(name, EntryKind::File, 1, 0, 0),
+        member: None,
+        limit: u64::MAX,
     }
 }
 
@@ -580,6 +589,8 @@ fn the_service_may_be_dropped_from_its_sink() {
     #[derive(Default)]
     struct Last(Mutex<Option<Previews>>, Mutex<Option<Sender<()>>>);
     impl PreviewSink for Last {
+        fn locked(&self, _: ViewToken, _: bool) {}
+
         fn preview(&self, _: ViewToken, _: Content, _: Vec<[String; 2]>) {
             drop(lock(&self.0).take());
             let _ = lock(&self.1).take().map(|dropped| dropped.send(()));
@@ -659,4 +670,17 @@ fn pdfs_open_one_at_a_time() {
         let blocked = Refused::Because(messages::PDF_BLOCKED.into());
         assert_eq!(second.join().unwrap(), Some(blocked));
     });
+}
+
+/// The state is told that a password is needed before it is told what to show meanwhile.
+#[test]
+fn a_locked_member_says_so_first() {
+    let r = rig();
+    r.previews.show(Some(job(1, "secret")));
+    r.after(80);
+    let (token, _, facts) = r.told.recv_timeout(SOON).unwrap();
+    assert_eq!((token, &facts[0][0][..]), (1, "locked"));
+    let (_, content, _) = r.told.recv_timeout(SOON).unwrap();
+    let line = Some("Protégé par un mot de passe.".to_string());
+    assert_eq!(content, Content::Info { line });
 }

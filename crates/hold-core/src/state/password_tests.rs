@@ -336,7 +336,11 @@ fn quick_view_never_asks() {
     // and on its members
     let fx = act(&mut core, Action::Open);
     opens(&mut core, &fx, r"E:\arch\a.7z");
-    on(&mut core, "secret.txt");
+    let fx = act(&mut core, Action::Down);
+    let token = fx.preview.unwrap().expect("a reading").token;
+    let line = Some("Protégé par un mot de passe.".to_string());
+    core.on_preview_locked(token, false);
+    core.on_preview(token, Content::Info { line }, Vec::new());
     assert_eq!(core.snapshot().preview.unwrap().name, "secret.txt");
     assert_eq!(core.snapshot().dialog, None);
 }

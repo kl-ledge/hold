@@ -33,6 +33,8 @@ mod clip_tests;
 #[cfg(test)]
 mod command_tests;
 #[cfg(test)]
+mod extract_tests;
+#[cfg(test)]
 mod favorite_tests;
 #[cfg(test)]
 mod filter_tests;

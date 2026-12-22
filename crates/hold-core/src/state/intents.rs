@@ -1144,7 +1144,8 @@ impl Core {
         if entry.is_dir() {
             self.go(p, t, Step::To(to), fx);
         } else if tab.inside() {
-            // (a file of an archive: task 11 extracts it and opens it)
+            let entry = entry.clone();
+            self.open_member(p, t, &entry, fx);
         } else if opens_on_enter(&entry.name) {
             self.go(p, t, Step::Into(to), fx);
         } else {

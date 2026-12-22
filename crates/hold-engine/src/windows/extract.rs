@@ -1,0 +1,760 @@
+//! What comes out of an archive onto the disk: the members copied by F5 ([`Run::extract`]), the
+//! temporary copy of one that is opened ([`Run::open_member`]) or that a preview needs
+//! ([`temp_copy`]). `hold-archive` writes the files; this follows it, for the marks of the web,
+//! the recycle bin and the undo.
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard};
+use std::thread::ThreadId;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use hold_archive::{ArchiveError, Extract, Secret, Table, Taken, Watcher};
+use hold_core::archive::ArchiveFault;
+use hold_core::listing::ListError;
+use hold_core::messages;
+use hold_core::ops::messages::DANGEROUS_NAME;
+use hold_core::ops::{Done, Failure, Member, OnConflict, Progress, Resolve};
+use hold_core::path;
+use hold_core::programs::is_program;
+use hold_core::state::RoomChoice;
+use hold_win::ops::fastcopy;
+use hold_win::ops::fileops::{recycle_replaced, rename_no_replace};
+use hold_win::wide::verbatim;
+use hold_win::{drives, env, open, zone};
+
+use super::ops::{Run, ask, code_text, drive_of, existing, exists, free_path, name_of, target_at};
+use crate::temp::{TempDir, TempFolder};
+
+/// What stays free on a disk where a file of an unknown size is written (spec, « Sécurité », 4).
+pub(super) const KEEP_FREE: u64 = 1 << 30;
+
+/// How often a paused thread looks whether it may go on.
+const PAUSED_TICK: Duration = Duration::from_millis(50);
+
+/// A member whose name was refused as it was written, when others were extracted.
+const NAME_REFUSED: &str = "Son nom n'a pas pu être écrit sans risque.";
+
+/// What is said of a file left without the mark of its archive.
+fn not_marked(why: &str) -> String {
+    format!("Extrait, mais sans la marque « venu d'Internet » de l'archive : {why}")
+}
+
+fn io_text(e: &io::Error) -> String {
+    e.raw_os_error().map_or_else(|| e.to_string(), code_text)
+}
+
+/// A hidden name beside `at`, that no other operation gives.
+fn beside(at: &Path, ext: &str) -> PathBuf {
+    static N: AtomicU64 = AtomicU64::new(0);
+    let n = N.fetch_add(1, Ordering::Relaxed);
+    let name = format!(".hold-{}-{n}.{ext}", std::process::id());
+    path::join(&path::parent(at).unwrap_or_default(), &name)
+}
+
+/// The mark of the web of an archive; for a set in several parts, that of the first that has one.
+pub(super) fn zone_of_archive(archive: &Path) -> Option<Vec<u8>> {
+    let parts = hold_archive::volume_set(archive);
+    parts.iter().find_map(|part| zone::zone_of(part))
+}
+
+/// Whether the size of what is in an archive of this kind is not to be trusted.
+pub(super) fn is_single(table: &Table) -> bool {
+    matches!(table.kind, "gz" | "xz" | "zst" | "bz2")
+}
+
+/// What stays free on the disk: nothing when the size was measured, not only announced.
+fn keep_free(table: &Table, size: u64) -> u64 {
+    match table.kind {
+        "xz" | "zst" | "bz2" if size > 0 => 0,
+        _ => KEEP_FREE,
+    }
+}
+
+/// Whether one of `members`, or of what is in them, is encrypted. No member: all.
+pub(super) fn needs_password(table: &Table, members: &[Member], base: &str) -> bool {
+    let mut folders = Vec::new();
+    if members.is_empty() {
+        folders.push(base.to_string());
+    }
+    for m in members {
+        if m.is_dir {
+            folders.push(m.path.clone());
+        } else {
+            if entry(table, &m.path).is_some_and(|e| e.encrypted) {
+                return true;
+            }
+        }
+    }
+    while let Some(folder) = folders.pop() {
+        for e in table.children(&folder).unwrap_or_default() {
+            if e.is_dir {
+                folders.push(e.path);
+            } else if e.encrypted {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// The files an extraction replaces: to the recycle bin, or, where it takes none, aside until the
+/// new one has their place. None is lost to a new file that does not come.
+#[derive(Default)]
+struct Replaced {
+    /// The file's place, and where it waits.
+    aside: Vec<(PathBuf, PathBuf)>,
+}
+
+impl Replaced {
+    /// Moves `old` away; gives its place in the bin, if it is there.
+    fn let_go(&mut self, old: &Path) -> io::Result<Option<Done>> {
+        let bin = recycle_replaced(old);
+        if !exists(&verbatim(old)) {
+            return Ok(bin.map(|bin| Done::Binned {
+                from: old.to_path_buf(),
+                bin,
+            }));
+        }
+        let aside = beside(old, "old");
+        rename_no_replace(old, &aside)?;
+        self.aside.push((old.to_path_buf(), aside));
+        Ok(None)
+    }
+
+    /// The new file is at `at`: the one that had this place goes for good, as a copy's does.
+    fn took(&mut self, at: &Path) {
+        if let Some(i) = self.aside.iter().position(|(old, _)| old == at) {
+            let aside = verbatim(&self.aside.swap_remove(i).1);
+            if let Ok(meta) = fs::metadata(&aside)
+                && meta.permissions().readonly()
+            {
+                let mut may = meta.permissions();
+                #[allow(clippy::permissions_set_readonly_false)] // (Windows only: the attribute)
+                may.set_readonly(false);
+                let _ = fs::set_permissions(&aside, may);
+            }
+            let _ = fs::remove_file(&aside);
+        }
+    }
+
+    /// The end: those whose place was not taken go back to it.
+    fn give_back(&mut self) -> Vec<Failure> {
+        let mut failed = Vec::new();
+        for (old, aside) in self.aside.drain(..) {
+            if let Err(e) = rename_no_replace(&aside, &old) {
+                let kept = format!("Il est gardé sous le nom « {} ».", name_of(&aside));
+                failed.push(Failure {
+                    name: name_of(&old),
+                    message: format!("{} {kept}", io_text(&e)),
+                });
+            }
+        }
+        failed
+    }
+}
+
+/// What an extraction did so far.
+#[derive(Default)]
+struct Did {
+    done: Vec<Done>,
+    failed: Vec<Failure>,
+    /// The new folders: what is in one goes with it.
+    folders: HashSet<PathBuf>,
+    /// How many files, and the last one.
+    files: u64,
+    last: Option<PathBuf>,
+    /// A file could not be given the mark.
+    unmarked: Option<String>,
+    replaced: Replaced,
+}
+
+/// Follows an extraction. Every file finished gets the mark of its archive at once.
+pub(super) struct Follow<'a> {
+    stop: &'a (dyn Fn() -> bool + Sync),
+    paused: &'a (dyn Fn() -> bool + Sync),
+    progress: &'a (dyn Fn(u64, u64) + Sync),
+    zone: Option<Vec<u8>>,
+    /// The thread that extracts: the one that is told of the files.
+    caller: ThreadId,
+    did: Mutex<Did>,
+}
+
+impl<'a> Follow<'a> {
+    /// To be made on the thread that calls the extraction.
+    pub(super) fn new(
+        archive: &Path,
+        stop: &'a (dyn Fn() -> bool + Sync),
+        paused: &'a (dyn Fn() -> bool + Sync),
+        progress: &'a (dyn Fn(u64, u64) + Sync),
+    ) -> Self {
+        Self {
+            stop,
+            paused,
+            progress,
+            zone: zone_of_archive(archive),
+            caller: std::thread::current().id(),
+            did: Mutex::default(),
+        }
+    }
+
+    fn did(&self) -> MutexGuard<'_, Did> {
+        super::ops::lock(&self.did)
+    }
+
+    fn finish(self) -> Did {
+        let mut did = self
+            .did
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        did.failed.extend(did.replaced.give_back());
+        did
+    }
+}
+
+impl Watcher for Follow<'_> {
+    fn check(&self) -> hold_archive::Result<()> {
+        loop {
+            if (self.stop)() {
+                return Err(ArchiveError::Cancelled);
+            }
+            // (the caller's thread goes on during a pause: files finished just before it have
+            // their mark to be given, and nothing more is written meanwhile)
+            if !(self.paused)() || std::thread::current().id() == self.caller {
+                return Ok(());
+            }
+            std::thread::sleep(PAUSED_TICK);
+        }
+    }
+
+    fn progress(&self, done: u64, total: u64) {
+        (self.progress)(done, total);
+    }
+
+    fn replacing(&self, old: &Path) -> io::Result<()> {
+        let mut did = self.did();
+        let binned = did.replaced.let_go(old)?;
+        did.done.extend(binned);
+        Ok(())
+    }
+
+    fn wrote(&self, at: &Path) {
+        let is_dir = fs::symlink_metadata(verbatim(at)).is_ok_and(|m| m.is_dir());
+        // (before anything else: it can be opened already)
+        let marked = match &self.zone {
+            Some(zone) if !is_dir => zone::set_zone(at, zone),
+            _ => Ok(()),
+        };
+        let mut did = self.did();
+        if let Err(e) = marked {
+            let why = io_text(&e);
+            // (a disk that holds no mark holds none for any file: it is not said for each)
+            if !zone::has_no_streams(&e) {
+                did.failed.push(Failure {
+                    name: name_of(at),
+                    message: not_marked(&why),
+                });
+            }
+            did.unmarked = Some(why);
+        }
+        if !is_dir {
+            did.files += 1;
+            did.last = Some(at.to_path_buf());
+            did.replaced.took(at);
+        }
+        if !at.ancestors().skip(1).any(|up| did.folders.contains(up)) {
+            did.done.push(Done::Created {
+                path: at.to_path_buf(),
+            });
+        }
+        if is_dir {
+            did.folders.insert(at.to_path_buf());
+        }
+    }
+}
+
+/// Why nothing, or not all, was extracted.
+pub(super) enum Stop {
+    /// It is no longer wanted.
+    Cancelled,
+    /// A password is needed; `true`: the one given is wrong.
+    Locked(bool),
+    /// More than it may be.
+    TooBig,
+    /// Something else, in a sentence.
+    Because(String),
+}
+
+impl From<ArchiveError> for Stop {
+    fn from(e: ArchiveError) -> Self {
+        match e {
+            ArchiveError::Cancelled => Stop::Cancelled,
+            ArchiveError::PasswordNeeded => Stop::Locked(false),
+            ArchiveError::PasswordWrong => Stop::Locked(true),
+            ArchiveError::TooBig => Stop::TooBig,
+            e => Stop::Because(e.to_string()),
+        }
+    }
+}
+
+impl From<ListError> for Stop {
+    fn from(e: ListError) -> Self {
+        match e {
+            ListError::Cancelled => Stop::Cancelled,
+            ListError::Archive(ArchiveFault::PasswordNeeded) => Stop::Locked(false),
+            ListError::Archive(ArchiveFault::PasswordWrong) => Stop::Locked(true),
+            e => Stop::Because(messages::error_text(e, &open::system_message)),
+        }
+    }
+}
+
+impl From<io::Error> for Stop {
+    fn from(e: io::Error) -> Self {
+        Stop::Because(io_text(&e))
+    }
+}
+
+/// The file `member` of `archive`, alone in a new folder of `temp`: marked as its archive is, and
+/// read only. `keep_free` as [`Extract::keep_free`].
+pub(super) fn temp_copy(
+    temp: &TempDir,
+    archive: &Path,
+    table: &Table,
+    password: Option<&Secret>,
+    member: &str,
+    keep_free: u64,
+    follow: Follow,
+) -> Result<(TempFolder, PathBuf), Stop> {
+    let folder = temp.folder()?;
+    let only = [member.to_string()];
+    let x = Extract {
+        file: archive,
+        only: &only,
+        strip: member.rsplit_once('/').map_or("", |(above, _)| above),
+        dest: folder.path(),
+        taken: &HashMap::new(),
+        password,
+        keep_free,
+    };
+    let ended = hold_archive::extract(&x, table, &follow);
+    let did = follow.finish();
+    let stats = ended?;
+    if let Some(failure) = stats.failed.into_iter().next() {
+        return Err(Stop::Because(failure.message));
+    }
+    // (without its mark Windows would not warn: it is not opened)
+    if let Some(why) = did.unmarked {
+        return Err(Stop::Because(why));
+    }
+    let Some(file) = did.last.filter(|_| did.files == 1) else {
+        return Err(Stop::Because(code_text(2)));
+    };
+    let at = verbatim(&file);
+    let mut may = fs::metadata(&at)?.permissions();
+    may.set_readonly(true);
+    fs::set_permissions(&at, may)?;
+    Ok((folder, file))
+}
+
+/// Whether opening the file `name` would run something: by Hold's rule, or by Windows' own.
+fn runs(name: &str) -> bool {
+    is_program(name, &env::expand("%PATHEXT%")) || open::is_dangerous(name)
+}
+
+impl Run<'_> {
+    /// Copies `members` of `archive` to `dest`, their paths starting from `base`. No member: all
+    /// that is in `base`.
+    pub(super) fn extract(
+        &mut self,
+        archive: &Path,
+        members: &[Member],
+        base: &str,
+        dest: &Path,
+        (rule, answers): (OnConflict, &[(PathBuf, Resolve)]),
+    ) {
+        if let Err(stop) = self.extract_to(archive, members, base, dest, (rule, answers)) {
+            self.stopped(archive, stop, false);
+        }
+    }
+
+    /// Notes why an extraction ended before its end; `partly`: it had written files.
+    fn stopped(&mut self, archive: &Path, stop: Stop, partly: bool) {
+        let why = match stop {
+            Stop::Cancelled => {
+                self.out.cancelled = true;
+                return;
+            }
+            Stop::Locked(wrong) if !partly => {
+                self.out.locked = Some(wrong);
+                return;
+            }
+            Stop::Locked(_) => {
+                // (it is asked for the next time)
+                self.on.tables.passwords().forget(archive);
+                messages::WRONG_PASSWORD.to_string()
+            }
+            Stop::TooBig => ArchiveError::TooBig.to_string(),
+            Stop::Because(why) if partly && why == DANGEROUS_NAME => NAME_REFUSED.to_string(),
+            Stop::Because(why) => why,
+        };
+        if partly {
+            self.fail(name_of(archive), why);
+        } else {
+            self.out.fatal = Some(why);
+        }
+    }
+
+    fn extract_to(
+        &mut self,
+        archive: &Path,
+        members: &[Member],
+        base: &str,
+        dest: &Path,
+        (rule, answers): (OnConflict, &[(PathBuf, Resolve)]),
+    ) -> Result<(), Stop> {
+        let ctl = self.ctl;
+        let tables = self.on.tables.clone();
+        let table = tables.table(archive, &|| ctl.cancelled())?;
+        let password = tables.passwords().get(archive);
+        if password.is_none() && needs_password(&table, members, base) {
+            return Err(Stop::Locked(false));
+        }
+        let mut need = match members {
+            [] => table.weight(base),
+            some => some.iter().map(|m| table.weight(&m.path)).sum(),
+        };
+        let target = target_at(dest, members.len() == 1);
+        let mut only: Vec<String> = members.iter().map(|m| m.path.clone()).collect();
+        let mut strip = base.to_string();
+        let mut into = target.folder;
+        // (one member under another name)
+        let mut place = None;
+        if let (Some(name), [one]) = (target.name, members)
+            && name != one.name()
+        {
+            let to = path::join(&into, &name);
+            let Some(chosen) = self.place_for(&table, one, to, (rule, answers))? else {
+                return Ok(());
+            };
+            if one.is_dir {
+                // (what is in the folder goes in the new one)
+                (only, strip, into) = (Vec::new(), one.path.clone(), chosen.0);
+            } else {
+                place = Some(chosen);
+            }
+        }
+        let mut x = Extract {
+            file: archive,
+            only: &only,
+            strip: &strip,
+            dest: &into,
+            taken: &HashMap::new(),
+            password: password.as_ref(),
+            keep_free: 0,
+        };
+        let mut taken = HashMap::new();
+        if place.is_none() {
+            let clashes = hold_archive::clashes(&x, &table);
+            let list: Vec<_> = clashes.iter().map(conflict).collect();
+            let given = match list.is_empty() {
+                true => Vec::new(),
+                false => ask(ctl, rule, answers, &list).ok_or(Stop::Cancelled)?,
+            };
+            for (clash, answer) in clashes.into_iter().zip(given) {
+                let answer = match answer {
+                    fastcopy::Resolve::Replace => Taken::Replace,
+                    fastcopy::Resolve::Skip => Taken::Skip,
+                    fastcopy::Resolve::KeepBoth => Taken::KeepBoth,
+                    fastcopy::Resolve::As(name) => Taken::As(name),
+                };
+                if answer == Taken::Skip {
+                    need = need.saturating_sub(clash.size);
+                }
+                taken.insert(clash.there, answer);
+            }
+            x.taken = &taken;
+        }
+        self.room(need, &into)?;
+        x.keep_free = keep_free(&table, need);
+        match place {
+            None => self.write(archive, &table, &x, need),
+            Some((to, replace)) => self.write_as(archive, &table, &x, need, &to, replace),
+        }
+    }
+
+    /// Where the member `one` goes when it is given the new name `to`, and whether it replaces the
+    /// file that is there: a name taken asks, as a copy's does. `None`: ignored.
+    fn place_for(
+        &self,
+        table: &Table,
+        one: &Member,
+        to: PathBuf,
+        (rule, answers): (OnConflict, &[(PathBuf, Resolve)]),
+    ) -> Result<Option<(PathBuf, bool)>, Stop> {
+        let Ok(there) = fs::symlink_metadata(verbatim(&to)) else {
+            return Ok(Some((to, false)));
+        };
+        let folder = path::parent(&to).unwrap_or_default();
+        let free = |name: &str| (free_path(&folder, name, one.is_dir), false);
+        let asked = fastcopy::Conflict {
+            src: PathBuf::from(&one.path),
+            dst: to.clone(),
+            src_dir: one.is_dir,
+            dst_dir: there.is_dir(),
+            src_size: table.weight(&one.path),
+            dst_size: there.len(),
+            src_time: entry(table, &one.path).and_then(|e| date(e.modified_ms)),
+            dst_time: there.modified().ok(),
+        };
+        let mismatched = asked.mismatched();
+        let given = ask(self.ctl, rule, answers, &[asked]).ok_or(Stop::Cancelled)?;
+        Ok(match given.into_iter().next() {
+            None | Some(fastcopy::Resolve::Skip) => None,
+            Some(fastcopy::Resolve::Replace) if !mismatched => Some((to, true)),
+            Some(fastcopy::Resolve::As(other)) => {
+                let other_at = path::join(&folder, &other);
+                Some(match exists(&verbatim(&other_at)) {
+                    true => free(&other),
+                    false => (other_at, false),
+                })
+            }
+            Some(_) => Some(free(&name_of(&to))),
+        })
+    }
+
+    /// Asks until `need` bytes fit where `dir` is, or the person goes on anyway.
+    fn room(&self, need: u64, dir: &Path) -> Result<(), Stop> {
+        let at = existing(dir);
+        while let Some((free, total)) = drives::space_of(&at)
+            && total > 0
+            && free < need
+        {
+            match self.ctl.room(need, free, &drive_of(&at)) {
+                Some(RoomChoice::Retry) => {}
+                Some(RoomChoice::Anyway) => break,
+                None => return Err(Stop::Cancelled),
+            }
+        }
+        Ok(())
+    }
+
+    /// Tells how far an extraction of `need` bytes is: only its proportion is known.
+    fn tell(&self, need: u64) -> impl Fn(u64, u64) + Sync + use<> {
+        let ctl = self.ctl.clone();
+        move |done, total| {
+            let bytes = match need {
+                0 => done,
+                need => (u128::from(done) * u128::from(need) / u128::from(total.max(1))) as u64,
+            };
+            ctl.progress(Progress {
+                bytes,
+                total_bytes: if need == 0 { total } else { need },
+                ..Progress::default()
+            });
+        }
+    }
+
+    fn write(&mut self, archive: &Path, table: &Table, x: &Extract, need: u64) -> Result<(), Stop> {
+        let ctl = self.ctl;
+        let (stop, paused, tell) = (|| ctl.cancelled(), || ctl.paused(), self.tell(need));
+        let follow = Follow::new(archive, &stop, &paused, &tell);
+        let ended = hold_archive::extract(x, table, &follow);
+        let did = follow.finish();
+        // (a folder made and nothing in it is no extraction; an old file gone to the bin is one to
+        // undo, even if the new one never came)
+        let binned = |d: &Done| matches!(d, Done::Binned { .. });
+        let partly = did.files > 0 || did.done.iter().any(binned);
+        self.out.done.extend(did.done);
+        self.out.failed.extend(did.failed);
+        self.settle(archive, ended, partly);
+        Ok(())
+    }
+
+    /// How an extraction ended; `partly`: it changed something that is to be undone.
+    fn settle(
+        &mut self,
+        archive: &Path,
+        ended: hold_archive::Result<hold_archive::Stats>,
+        partly: bool,
+    ) {
+        match ended {
+            Ok(stats) => {
+                self.out.links = stats.skipped_links;
+                self.note_failed(stats.failed, partly);
+            }
+            Err(e) => {
+                let stop = Stop::from(e);
+                if matches!(stop, Stop::Locked(_)) && !partly {
+                    // (asked for, then all starts again: a folder just made goes)
+                    for made in self.out.done.drain(..).rev() {
+                        if let Done::Created { path } = made {
+                            let _ = fs::remove_dir(verbatim(&path));
+                        }
+                    }
+                }
+                self.stopped(archive, stop, partly);
+            }
+        }
+    }
+
+    /// The members that were not extracted, others being (`some`).
+    fn note_failed(&mut self, failed: Vec<hold_archive::Failure>, some: bool) {
+        for f in failed {
+            let message = match f.message {
+                m if m == DANGEROUS_NAME && some => NAME_REFUSED.to_string(),
+                m => m,
+            };
+            self.fail(f.name.replace('/', "\\"), message);
+        }
+    }
+
+    /// The one file `x` extracts, given the place `to`: written beside it first, in a folder of
+    /// its own, and moved there once whole.
+    fn write_as(
+        &mut self,
+        archive: &Path,
+        table: &Table,
+        x: &Extract,
+        need: u64,
+        to: &Path,
+        replace: bool,
+    ) -> Result<(), Stop> {
+        let ctl = self.ctl;
+        let stage = beside(to, "part");
+        fs::create_dir(verbatim(&stage))?;
+        let (stop, paused, tell) = (|| ctl.cancelled(), || ctl.paused(), self.tell(need));
+        let follow = Follow::new(archive, &stop, &paused, &tell);
+        let x = Extract { dest: &stage, ..*x };
+        let ended = hold_archive::extract(&x, table, &follow);
+        let did = follow.finish();
+        let result = match (ended, did.last) {
+            (Err(e), _) => Err(Stop::from(e)),
+            (Ok(_), _) if ctl.cancelled() => Err(Stop::Cancelled),
+            (Ok(stats), Some(file)) if stats.failed.is_empty() => {
+                // (what is told of a file without its mark)
+                self.out.failed.extend(did.failed);
+                self.put(&file, to, replace);
+                Ok(())
+            }
+            (Ok(stats), _) => {
+                self.out.links = stats.skipped_links;
+                self.note_failed(stats.failed, false);
+                Ok(())
+            }
+        };
+        let _ = fs::remove_dir_all(verbatim(&stage));
+        result
+    }
+
+    /// Moves the new file `from` to `to`, in the place of the file there when it was asked to; a
+    /// name taken since gives a free one.
+    fn put(&mut self, from: &Path, to: &Path, replace: bool) {
+        let mut old = Replaced::default();
+        let moved = (|| {
+            if replace && exists(&verbatim(to)) {
+                self.out.done.extend(old.let_go(to)?);
+            }
+            let mut at = to.to_path_buf();
+            while let Err(e) = rename_no_replace(from, &at) {
+                if e.kind() != io::ErrorKind::AlreadyExists {
+                    return Err(e);
+                }
+                let folder = path::parent(to).unwrap_or_default();
+                let next = free_path(&folder, &name_of(to), false);
+                if next == at {
+                    return Err(e);
+                }
+                at = next;
+            }
+            Ok(at)
+        })();
+        match moved {
+            Ok(at) => {
+                old.took(&at);
+                self.out.done.push(Done::Created { path: at });
+            }
+            Err(e) => self.fail(name_of(to), io_text(&e)),
+        }
+        self.out.failed.extend(old.give_back());
+    }
+
+    /// A temporary copy of the file `member` of `archive`, for the state to open. Never of a
+    /// program: its name is looked at before, and the name it was written under after.
+    pub(super) fn open_member(&mut self, archive: &Path, member: &Member) {
+        if runs(member.name()) {
+            self.out.program = true;
+            return;
+        }
+        match self.copy_of(archive, member) {
+            Ok((folder, file)) if runs(&name_of(&file)) => {
+                drop(folder);
+                self.out.program = true;
+            }
+            // (cancelled as it ended: the copy goes)
+            Ok(_) if self.ctl.cancelled() => self.out.cancelled = true,
+            Ok((folder, file)) => {
+                folder.keep();
+                self.out.copy = Some(file);
+            }
+            Err(stop) => self.stopped(archive, stop, false),
+        }
+    }
+
+    fn copy_of(&self, archive: &Path, member: &Member) -> Result<(TempFolder, PathBuf), Stop> {
+        let ctl = self.ctl;
+        let tables = &self.on.tables;
+        let table = tables.table(archive, &|| ctl.cancelled())?;
+        let password = tables.passwords().get(archive);
+        if password.is_none() && needs_password(&table, std::slice::from_ref(member), "") {
+            return Err(Stop::Locked(false));
+        }
+        let need = table.weight(&member.path);
+        self.room(need, self.on.temp.path())?;
+        let (stop, paused, tell) = (|| ctl.cancelled(), || ctl.paused(), self.tell(need));
+        let follow = Follow::new(archive, &stop, &paused, &tell);
+        let (temp, password) = (&self.on.temp, password.as_ref());
+        temp_copy(
+            temp,
+            archive,
+            &table,
+            password,
+            &member.path,
+            keep_free(&table, need),
+            follow,
+        )
+    }
+}
+
+/// The date an archive gives, in milliseconds since 1970; 0: none.
+fn date(ms: i64) -> Option<SystemTime> {
+    let ms = u64::try_from(ms).ok().filter(|&ms| ms > 0)?;
+    UNIX_EPOCH.checked_add(Duration::from_millis(ms))
+}
+
+/// The file `path` of the archive, as its folder lists it.
+fn entry(table: &Table, path: &str) -> Option<hold_archive::Entry> {
+    let above = path.rsplit_once('/').map_or("", |(above, _)| above);
+    let beside = table.children(above)?;
+    beside.into_iter().find(|e| !e.is_dir && e.path == path)
+}
+
+/// A name taken, as the copies' engine tells it.
+fn conflict(c: &hold_archive::Clash) -> fastcopy::Conflict {
+    let there = fs::symlink_metadata(verbatim(&c.there)).ok();
+    fastcopy::Conflict {
+        src: PathBuf::from(&c.name),
+        dst: c.there.clone(),
+        src_dir: false,
+        dst_dir: false,
+        src_size: c.size,
+        dst_size: there.as_ref().map_or(0, fs::Metadata::len),
+        src_time: date(c.modified_ms),
+        dst_time: there.and_then(|m| m.modified().ok()),
+    }
+}
+
+#[cfg(test)]
+mod tests;

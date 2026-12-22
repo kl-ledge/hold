@@ -2,6 +2,7 @@
 //! shell's pictures, the file operations ([`WinOps`]), the previews ([`WinPreview`]), the
 //! clipboard ([`WinClip`]) and the right-click menu ([`WinMenu`]).
 
+mod extract;
 mod ops;
 mod preview;
 mod shell;
@@ -16,6 +17,7 @@ use hold_core::archive::Place;
 use hold_core::drive::Drive;
 use hold_core::entry::Entry;
 use hold_core::listing::{Changed, FolderSize, ListError};
+use hold_win::process::{Process, process};
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -25,7 +27,36 @@ use crate::drives::DriveSource;
 use crate::icons::{Done, Job, Painter, Png, Target};
 use crate::lister::DirSource;
 use crate::sizes::SizeSource;
+use crate::temp::{self, TempDir};
 use crate::watcher::{WatchEvent, WatchSource};
+
+/// The folder of all Holds' temporary copies: `%TEMP%\Hold`.
+fn temp_root() -> std::path::PathBuf {
+    std::env::temp_dir().join("Hold")
+}
+
+/// This Hold's folder for its temporary copies.
+pub fn temp_dir() -> Arc<TempDir> {
+    let me = std::process::id();
+    let started = match process(me) {
+        Process::Since(t) => t,
+        _ => 0,
+    };
+    TempDir::new(temp_root(), me, started)
+}
+
+/// Removes the temporary copies of the Holds that no longer run, on a thread of its own.
+pub fn sweep_temp() {
+    let lives = |pid, started| match process(pid) {
+        Process::Since(t) => t == started,
+        Process::Gone => false,
+        // (in doubt, they are left)
+        Process::Unknown => true,
+    };
+    let _ = std::thread::Builder::new()
+        .name("hold-sweep".into())
+        .spawn(move || temp::sweep(&temp_root(), &lives));
+}
 
 /// Folders read from the disk.
 pub struct WinDirs;

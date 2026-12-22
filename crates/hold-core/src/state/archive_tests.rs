@@ -11,11 +11,11 @@ use crate::listing::{Changed, Changes, FolderSize, ListError};
 use crate::ops::{OnConflict, Work};
 use crate::settings::{PaneSession, Session, TabSession};
 
-fn act(core: &mut Core, action: Action) -> Effects {
+pub(super) fn act(core: &mut Core, action: Action) -> Effects {
     core.act(action, 10, 1)
 }
 
-fn inside(file: &str, inner: &str) -> Place {
+pub(super) fn inside(file: &str, inner: &str) -> Place {
     Place::Archive(ArchivePlace {
         file: file.into(),
         inner: inner.into(),
@@ -24,14 +24,14 @@ fn inside(file: &str, inner: &str) -> Place {
 }
 
 /// The cursor on the row named `name`.
-fn on(core: &mut Core, name: &str) {
+pub(super) fn on(core: &mut Core, name: &str) {
     let v = tab_view(core);
     let row = names(core).iter().position(|n| n == name).expect("a row");
     core.cursor_to(v.id, v.generation, row as u32);
 }
 
 /// `E:\arch`: `..`, `docs`, `a.zip`, `b.docx`, `z.txt`.
-fn disk() -> Core {
+pub(super) fn disk() -> Core {
     let mut core = listed(
         r"E:\arch",
         vec![
@@ -54,7 +54,7 @@ fn disk() -> Core {
 }
 
 /// Answers the listing `fx` starts as from inside `E:\arch\a.zip`.
-fn answer(core: &mut Core, fx: &Effects, inner: &str, entries: Vec<Entry>) -> Feed {
+pub(super) fn answer(core: &mut Core, fx: &Effects, inner: &str, entries: Vec<Entry>) -> Feed {
     let mut feed = Feed::of(fx);
     core.on_place(
         feed.job.tab,
@@ -71,7 +71,7 @@ fn root() -> Vec<Entry> {
 }
 
 /// Inside `E:\arch\a.zip`, entered with Enter: `..`, `photos`, `lisez.txt`, `prog.exe`.
-fn entered() -> Core {
+pub(super) fn entered() -> Core {
     let mut core = disk();
     on(&mut core, "a.zip");
     let fx = act(&mut core, Action::Open);
@@ -80,7 +80,7 @@ fn entered() -> Core {
 }
 
 /// Inside `photos` of that archive: `..`, `été`, `mer.jpg`.
-fn deeper() -> Core {
+pub(super) fn deeper() -> Core {
     let mut core = entered();
     on(&mut core, "photos");
     let fx = act(&mut core, Action::Open);
@@ -145,24 +145,19 @@ fn enter_opens_a_zip_and_runs_a_docx() {
     assert_eq!(tab_view(&core).path, r"E:\arch\a.zip");
 }
 
+/// An archive in an archive is a file like another: it opens with its program.
 #[test]
-fn a_file_of_the_archive_does_nothing_yet() {
-    let mut core = entered();
-    for name in ["lisez.txt", "prog.exe"] {
-        on(&mut core, name);
-        for action in [Action::Open, Action::Edit, Action::EnterArchive] {
-            assert!(act(&mut core, action).is_empty(), "{name} {action:?}");
-        }
-    }
-    // nor does an archive in the archive
+fn an_archive_in_the_archive_is_a_file() {
     let mut core = disk();
     on(&mut core, "a.zip");
     let fx = act(&mut core, Action::Open);
     answer(&mut core, &fx, "", vec![file("dedans.zip", 1)]);
     on(&mut core, "dedans.zip");
-    for action in [Action::Open, Action::EnterArchive] {
-        assert!(act(&mut core, action).is_empty(), "{action:?}");
-    }
+    assert!(act(&mut core, Action::EnterArchive).is_empty());
+    let fx = act(&mut core, Action::Open);
+    assert!(fx.list.is_empty());
+    assert!(matches!(&fx.ops[0].work, Work::OpenMember { member, .. }
+        if member.path == "dedans.zip"));
 }
 
 #[test]
@@ -441,35 +436,6 @@ fn icons_by_type_only() {
 }
 
 #[test]
-fn the_views_show_the_details_only() {
-    let mut core = disk();
-    on(&mut core, "z.txt");
-    assert!(act(&mut core, Action::QuickView).preview.is_some());
-    on(&mut core, "a.zip");
-    let fx = act(&mut core, Action::Open);
-    let feed = answer(&mut core, &fx, "", root());
-    let fx = core.on_listed(feed.job.tab);
-    assert!(!matches!(fx.preview, Some(Some(_))));
-    on(&mut core, "lisez.txt");
-    let view = core.snapshot().preview.unwrap();
-    assert_eq!(view.name, "lisez.txt");
-    assert_eq!(view.folder, r"E:\arch\a.zip");
-    assert_eq!(view.content, Content::Info { line: None });
-    assert_eq!(view.facts[0][0], "Type");
-    assert!(act(&mut core, Action::View).preview.is_none());
-    let viewer = core.snapshot().viewer.unwrap();
-    assert_eq!(viewer.preview.name, "lisez.txt");
-    let fx = core.viewer_step(1);
-    assert!(fx.is_empty());
-    assert_eq!(
-        core.snapshot().viewer.unwrap().preview.name,
-        "prog.exe",
-        "the neighbours too"
-    );
-    assert!(core.viewer_open_file().is_empty());
-}
-
-#[test]
 fn an_archive_not_read_leaves_the_tab_where_it_was() {
     for (fault, text) in [
         (
@@ -592,7 +558,7 @@ fn tables_are_kept_while_a_tab_is_inside() {
 
 const READ_ONLY: &str = "Cette archive est en lecture seule.";
 
-fn said(core: &Core) -> Option<String> {
+pub(super) fn said(core: &Core) -> Option<String> {
     tab_view(core).alert.map(|a| a.text())
 }
 
@@ -607,7 +573,7 @@ fn both_inside() -> [Core; 2] {
 }
 
 /// Nothing was asked of the workers, and no window or field opened.
-fn did_nothing(core: &Core, fx: &Effects, what: &str) {
+pub(super) fn did_nothing(core: &Core, fx: &Effects, what: &str) {
     assert!(fx.is_empty(), "{what} {fx:?}");
     let s = core.snapshot();
     assert_eq!(s.dialog, None, "{what}");
@@ -629,8 +595,6 @@ fn every_refused_action_says_so() {
         Action::DeletePermanent,
         Action::ClipCut,
         Action::ClipPaste,
-        // (until F5 extracts: task 11)
-        Action::CopyToOther,
     ];
     for mut core in both_inside() {
         let tab = tab_view(&core).id;
@@ -766,9 +730,13 @@ fn the_menu_s_rows_act_on_its_entry() {
         fx.clip,
         [ClipJob::Text(r"E:\arch\a.zip\lisez.txt".to_string())]
     );
-    let (core, fx) = choose(2, HoldAction::CopyToOther);
-    did_nothing(&core, &fx, "copy");
-    assert_eq!(said(&core).as_deref(), Some(READ_ONLY));
+    let (core, _) = choose(2, HoldAction::CopyToOther);
+    let text = core.snapshot().dialog.unwrap().text;
+    assert_eq!(text, "Copier « lisez.txt » vers :");
+    let (_, fx) = choose(2, HoldAction::Open);
+    assert!(
+        matches!(&fx.ops[0].work, Work::OpenMember { member, .. } if member.path == "lisez.txt")
+    );
 }
 
 #[test]
@@ -838,7 +806,7 @@ fn destination(core: &mut Core, text: &str) -> (PathBuf, bool) {
     }
 }
 
-fn submit(core: &mut Core, text: &str) -> Effects {
+pub(super) fn submit(core: &mut Core, text: &str) -> Effects {
     let shown = core.dialog_shown();
     core.dialog_submit(text, OnConflict::Ask, false, shown)
 }
@@ -903,7 +871,7 @@ fn typed_archive_destination_is_refused() {
 }
 
 /// The answer to a destination that is, or goes through, the archive `file`.
-fn through(file: &str) -> Option<DestRefused> {
+pub(super) fn through(file: &str) -> Option<DestRefused> {
     Some(DestRefused {
         text: READ_ONLY.into(),
         archive: Some(file.into()),
