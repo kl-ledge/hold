@@ -13,8 +13,10 @@ use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
+use super::archives::Out;
+use super::passwords::Waiting;
 use super::tab::Target;
-use super::{Core, Effects};
+use super::{Core, Effects, OpenJob};
 use crate::format::datetime_fr;
 use crate::keymap::Action;
 use crate::listing::TabId;
@@ -183,6 +185,10 @@ struct Op {
     meter: SpeedMeter,
     failures: Vec<Failure>,
     fatal: Option<String>,
+    /// Links of an archive left out.
+    links: u64,
+    /// « File d'attente »: behind the queue.
+    queued: bool,
     /// « Fermer » on its error card.
     dismissed: bool,
     /// A paste of a cut: the clipboard is emptied once it is done, as Explorer does.
@@ -209,7 +215,12 @@ impl Op {
         };
         pace::card_stage(&CardIn {
             outcome,
-            ran_ms: ran,
+            // (what was left out is told, however short it was)
+            ran_ms: if self.links > 0 {
+                ran.max(pace::CARD_APPEAR_MS)
+            } else {
+                ran
+            },
             since_end_ms: since_end,
             asking,
             dismissed: self.dismissed,
@@ -259,6 +270,8 @@ struct Dialog {
     tab: TabId,
     base: PathBuf,
     sources: Vec<Source>,
+    /// The sources are in an archive: what comes out of it.
+    out: Option<Out>,
     field: Option<FieldView>,
     refusal: Option<String>,
     /// The window's number when it opened, which the Delete window's check of the recycle bin
@@ -292,6 +305,18 @@ pub(crate) struct Ops {
     questions: VecDeque<Question>,
     history: History,
     dialog: Option<Dialog>,
+    /// Operations that wait for their archive's password.
+    held: Vec<Held>,
+}
+
+/// An operation that did nothing, for want of its archive's password: to start again as it was.
+#[derive(Debug, Clone)]
+struct Held {
+    id: OpId,
+    work: Work,
+    tab: TabId,
+    origin: Origin,
+    queued: bool,
 }
 
 /// The clock the operations' times are read on: [`Instant::now`], or a test's.
@@ -439,7 +464,9 @@ impl Core {
         field: Option<FieldView>,
     ) {
         self.ops.next_check += 1;
+        let out = self.members(p, t, &sources);
         self.ops.dialog = Some(Dialog {
+            out,
             kind,
             tab: self.tab(p, t).id,
             base: self.tab(p, t).path().to_path_buf(),
@@ -457,6 +484,17 @@ impl Core {
     /// archive, the archive's folder.
     fn open_transfer(&mut self, p: usize, t: usize, mode: Mode) {
         let sources = self.selection(p, t);
+        self.open_transfer_of(p, t, mode, sources);
+    }
+
+    /// The Copy or Move window for `sources` of tab `t` (F5, F6, an archive's menu).
+    pub(super) fn open_transfer_of(
+        &mut self,
+        p: usize,
+        t: usize,
+        mode: Mode,
+        sources: Vec<Source>,
+    ) {
         if sources.is_empty() {
             return;
         }
@@ -546,9 +584,13 @@ impl Core {
         if let Some(refused) = refused {
             // (proposed for a hidden tab nobody listed yet: the state could not know)
             let field = d.field.as_mut().filter(|f| {
-                matches!(&asked.work, Work::Transfer { dest, .. }
-                    if path::same(Path::new(&f.value), dest)
-                        && refused.archive.as_ref().is_some_and(|a| path::below(a, dest).is_some()))
+                asked.work.dest().is_some_and(|(dest, _)| {
+                    path::same(Path::new(&f.value), dest)
+                        && refused
+                            .archive
+                            .as_ref()
+                            .is_some_and(|a| path::below(a, dest).is_some())
+                })
             });
             let folder = refused.archive.as_deref().and_then(path::parent);
             if let (Some(field), Some(folder)) = (field, folder) {
@@ -643,7 +685,18 @@ impl Core {
                     Mode::Move
                 };
                 let typed = self.env.vars.expand(text);
-                match dest::read(&typed, &d.base, &d.sources, mode) {
+                let read = dest::read(&typed, &d.base, &d.sources, mode);
+                // (out of an archive, and into it again)
+                let back = d.out.as_ref().is_some_and(|out| match &read {
+                    Ok(Dest::To(to)) => path::below(&out.archive, to).is_some(),
+                    Ok(Dest::Duplicate) => true,
+                    Err(e) => matches!(e, dest::DestRefusal::IntoItself { .. }),
+                });
+                if back {
+                    refuse(self, alerts::ARCHIVE_READ_ONLY.to_string());
+                    return fx;
+                }
+                match read {
                     Err(e) => {
                         refuse(self, e.text());
                         return fx;
@@ -654,17 +707,29 @@ impl Core {
                     }],
                     Ok(Dest::To(dest)) => {
                         let known = self.known_folder(&dest);
-                        let work = Work::Transfer {
-                            // the other pane's folder, as the window proposed it, or typed as one
-                            folder: typed.trim_end().ends_with(['\\', '/'])
-                                || d.field
-                                    .as_ref()
-                                    .is_some_and(|f| path::same(Path::new(&f.value), &dest)),
-                            mode,
-                            sources: d.sources.clone(),
-                            dest,
-                            on_conflict,
-                            answers: Vec::new(),
+                        // the other pane's folder, as the window proposed it, or typed as one
+                        let folder = typed.trim_end().ends_with(['\\', '/'])
+                            || d.field
+                                .as_ref()
+                                .is_some_and(|f| path::same(Path::new(&f.value), &dest));
+                        let work = match d.out.clone() {
+                            Some(out) => Work::Extract {
+                                archive: out.archive,
+                                members: out.members,
+                                base: out.base,
+                                dest,
+                                folder,
+                                on_conflict,
+                                answers: Vec::new(),
+                            },
+                            None => Work::Transfer {
+                                folder,
+                                mode,
+                                sources: d.sources.clone(),
+                                dest,
+                                on_conflict,
+                                answers: Vec::new(),
+                            },
                         };
                         if !known {
                             // (the same press twice: its answer is on its way)
@@ -793,7 +858,8 @@ impl Core {
             Origin::Undo(r) => words::undo_title(&r.title),
             _ => words::title(&work),
         };
-        if matches!(origin, Origin::New) {
+        // (a file of an archive opened changes nothing that could be redone)
+        if matches!(origin, Origin::New) && !matches!(work, Work::OpenMember { .. }) {
             self.ops.history.new_op();
         }
         let now = self.now();
@@ -814,6 +880,8 @@ impl Core {
             meter: SpeedMeter::default(),
             failures: Vec::new(),
             fatal: None,
+            links: 0,
+            queued,
             dismissed: false,
             clear_clip: false,
             seen: Stage::Hidden,
@@ -823,6 +891,39 @@ impl Core {
         }
         fx.ops.push(OpJob { id, work, short });
         id
+    }
+
+    /// Starts `work`, unless the same is under way already.
+    pub(super) fn start_once(&mut self, work: Work, tab: TabId, fx: &mut Effects) {
+        if !self.ops.list.iter().any(|o| !o.ended() && o.work == work) {
+            self.start_op(work, tab, Origin::New, false, fx);
+            self.tick_ops();
+        }
+    }
+
+    /// Whether operation `id` waits for its archive's password.
+    pub(super) fn is_held(&self, id: OpId) -> bool {
+        self.ops.held.iter().any(|h| h.id == id)
+    }
+
+    /// The password is known: operation `id` starts again, under another number.
+    pub(super) fn start_held(&mut self, id: OpId, fx: &mut Effects) {
+        if let Some(at) = self.ops.held.iter().position(|h| h.id == id) {
+            let h = self.ops.held.remove(at);
+            self.start_op(h.work, h.tab, h.origin, h.queued, fx);
+            self.tick_ops();
+        }
+    }
+
+    /// Operation `id` will not have its password: it is forgotten, but a redo can be asked again.
+    /// Gives the tab it was asked from.
+    pub(super) fn drop_held(&mut self, id: OpId) -> Option<TabId> {
+        let at = self.ops.held.iter().position(|h| h.id == id)?;
+        let h = self.ops.held.remove(at);
+        if let Origin::Redo(record) = h.origin {
+            self.ops.history.push_redo(*record);
+        }
+        Some(h.tab)
     }
 
     fn op_mut(&mut self, id: OpId) -> Option<&mut Op> {
@@ -961,7 +1062,7 @@ impl Core {
                 .collect();
             self.ops.questions.pop_front();
             if let Some(Op {
-                work: Work::Transfer { answers, .. },
+                work: Work::Transfer { answers, .. } | Work::Extract { answers, .. },
                 ..
             }) = self.op_mut(op)
             {
@@ -1082,6 +1183,31 @@ impl Core {
             self.run_queue(&mut fx);
             return fx;
         };
+        // (closed without a card: a window or the alert line says it)
+        let archive = self.ops.list[at].work.archive().map(Path::to_path_buf);
+        if let Some(archive) = archive
+            && !outcome.cancelled
+            && (outcome.program || outcome.locked.is_some())
+        {
+            let op = self.ops.list.remove(at);
+            if outcome.program {
+                let (p, t) = self.locate(op.tab).unwrap_or_else(|| self.active());
+                self.say(p, t, alerts::PROGRAM_NOT_RUN);
+            } else {
+                self.ops.held.push(Held {
+                    id,
+                    work: op.work,
+                    tab: op.tab,
+                    origin: op.origin,
+                    queued: op.queued,
+                });
+                let wrong = outcome.locked == Some(true);
+                self.ask_password(archive, wrong, Waiting::Op(id));
+            }
+            self.run_queue(&mut fx);
+            self.tick_ops();
+            return fx;
+        }
         let result = if outcome.fatal.is_some() || !outcome.failed.is_empty() {
             pace::Outcome::Failed
         } else if outcome.cancelled {
@@ -1094,6 +1220,7 @@ impl Core {
         op.ended = Some(now);
         op.failures = outcome.failed.clone();
         op.fatal = outcome.fatal.clone();
+        op.links = outcome.links;
         let (work, title, origin, tab) =
             (op.work.clone(), op.title.clone(), op.origin.clone(), op.tab);
         let record = |title: String| Record {
@@ -1130,6 +1257,15 @@ impl Core {
         }
         if self.ops.list[at].clear_clip && result == pace::Outcome::Done {
             fx.clip.push(super::ClipJob::Clear);
+        }
+        if let (Work::OpenMember { member, .. }, Some(copy), pace::Outcome::Done) =
+            (&work, &outcome.copy, result)
+        {
+            fx.open.push(OpenJob {
+                tab,
+                path: copy.clone(),
+                name: member.name().to_string(),
+            });
         }
         self.op_alerts(&work, &outcome, tab);
         self.forget_touched_sizes(&work, &outcome.done, &mut fx);
@@ -1588,6 +1724,12 @@ impl Core {
                 };
                 (CardState::Running, words::percent(percent), detail)
             }
+        };
+        let detail = match state {
+            CardState::Done | CardState::Errors if op.links > 0 => {
+                detail + &words::links_skipped(op.links)
+            }
+            _ => detail,
         };
         OpCard {
             id: op.id,

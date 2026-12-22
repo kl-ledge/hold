@@ -22,10 +22,24 @@ use hold_win::ops::fastcopy::{self, NotVerified};
 use hold_win::ops::fileops::{self, IntoOwnFolder, NoRoom, Tracker, Transfer};
 use hold_win::ops::{fastrecycle, recycle};
 
+use crate::archives::Tables;
 use crate::ops::{OpCtl, OpSource, words};
+use crate::temp::TempDir;
 
-/// The disk, through `hold-win`.
-pub struct WinOps;
+/// The disk, through `hold-win`, and the archives on it.
+pub struct WinOps {
+    /// The archives' tables and passwords.
+    pub(super) tables: Arc<Tables>,
+    /// Where a file of an archive goes to be opened.
+    pub(super) temp: Arc<TempDir>,
+}
+
+impl WinOps {
+    /// Reading the archives through `tables`, and opening their files from `temp`.
+    pub fn new(tables: Arc<Tables>, temp: Arc<TempDir>) -> Self {
+        Self { tables, temp }
+    }
+}
 
 impl OpSource for WinOps {
     fn lanes(&self, paths: &[PathBuf]) -> Lanes {
@@ -46,6 +60,7 @@ impl OpSource for WinOps {
 
     fn run(&self, work: &Work, ctl: &OpCtl) -> Outcome {
         let mut run = Run {
+            on: self,
             ctl,
             out: Outcome::default(),
         };
@@ -68,6 +83,16 @@ impl OpSource for WinOps {
             Work::Rename { from, to } => run.rename(from, to),
             Work::NewFolder { path } => run.new_folder(path),
             Work::NewFile { path } => run.new_file(path),
+            Work::Extract {
+                archive,
+                members,
+                base,
+                dest,
+                folder: _,
+                on_conflict,
+                answers,
+            } => run.extract(archive, members, base, dest, (*on_conflict, answers)),
+            Work::OpenMember { archive, member } => run.open_member(archive, member),
             Work::Steps(steps) => run.steps(steps),
         }
         run.stamp();
@@ -85,7 +110,7 @@ impl OpSource for WinOps {
 }
 
 /// `p`, or the nearest folder above it that exists (a destination not made yet).
-fn existing(p: &Path) -> PathBuf {
+pub(super) fn existing(p: &Path) -> PathBuf {
     let mut cur = p.to_path_buf();
     while std::fs::symlink_metadata(&cur).is_err() {
         match path::parent(&cur) {
@@ -108,15 +133,15 @@ fn volume_lane(p: &Path) -> u32 {
     10_000 + letter
 }
 
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub(super) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn exists(p: &Path) -> bool {
+pub(super) fn exists(p: &Path) -> bool {
     std::fs::symlink_metadata(p).is_ok()
 }
 
-fn name_of(p: &Path) -> String {
+pub(super) fn name_of(p: &Path) -> String {
     path::file_name(p).unwrap_or_default().to_string()
 }
 
@@ -143,14 +168,14 @@ fn ms(t: Option<SystemTime>) -> i64 {
 }
 
 /// `E:` for a path on E:, `\\serveur\partage` for a share.
-fn drive_of(p: &Path) -> String {
+pub(super) fn drive_of(p: &Path) -> String {
     path::root(p).map_or_else(String::new, |r| {
         r.to_string_lossy().trim_end_matches('\\').to_string()
     })
 }
 
 /// The first free `name (n).ext` beside `name` in `folder` (`name` itself when free).
-fn free_path(folder: &Path, name: &str, is_dir: bool) -> PathBuf {
+pub(super) fn free_path(folder: &Path, name: &str, is_dir: bool) -> PathBuf {
     let (stem, ext) = split_name(name, is_dir);
     fileops::unique_name(folder, &stem, &ext)
 }
@@ -165,7 +190,7 @@ fn split_name(name: &str, is_dir: bool) -> (String, String) {
 }
 
 /// Windows' message for an error code (an `HRESULT` or a Win32 code).
-fn code_text(code: i32) -> String {
+pub(super) fn code_text(code: i32) -> String {
     let text = words::os_text(&hold_win::open::system_message(code as u32));
     if !text.is_empty() {
         return text;
@@ -205,6 +230,18 @@ fn make_dirs(folder: &Path) -> std::io::Result<Option<PathBuf>> {
     Ok(Some(highest))
 }
 
+/// Where what goes to `dest` goes, by what is there; `single`: one entry, which may take a new name.
+pub(super) fn target_at(dest: &Path, single: bool) -> dest::Target {
+    let found = match std::fs::metadata(dest) {
+        Ok(m) if m.is_dir() => Found::Folder,
+        Ok(_) => Found::File,
+        Err(_) => Found::Nothing {
+            parent: path::parent(dest).is_some_and(|p| p.is_dir()),
+        },
+    };
+    dest::target(dest, single, found)
+}
+
 /// Folder and the names under it, `a\b\c`, for the highest folder of `path` that is missing.
 fn split_existing(p: &Path) -> (PathBuf, String) {
     let mut dir = path::parent(p).unwrap_or_else(|| p.to_path_buf());
@@ -227,9 +264,10 @@ fn split_existing(p: &Path) -> (PathBuf, String) {
 static STAGE: AtomicU64 = AtomicU64::new(0);
 
 /// One operation being carried out, and what it did so far.
-struct Run<'a> {
-    ctl: &'a OpCtl,
-    out: Outcome,
+pub(super) struct Run<'a> {
+    pub(super) on: &'a WinOps,
+    pub(super) ctl: &'a OpCtl,
+    pub(super) out: Outcome,
 }
 
 impl Run<'_> {
@@ -255,7 +293,7 @@ impl Run<'_> {
         }
     }
 
-    fn fail(&mut self, name: impl Into<String>, message: impl Into<String>) {
+    pub(super) fn fail(&mut self, name: impl Into<String>, message: impl Into<String>) {
         self.out.failed.push(Failure {
             name: name.into(),
             message: message.into(),
@@ -372,14 +410,7 @@ impl Run<'_> {
         rule: OnConflict,
         answers: &[(PathBuf, Resolve)],
     ) {
-        let found = match std::fs::metadata(dest) {
-            Ok(m) if m.is_dir() => Found::Folder,
-            Ok(_) => Found::File,
-            Err(_) => Found::Nothing {
-                parent: path::parent(dest).is_some_and(|p| p.is_dir()),
-            },
-        };
-        let target = dest::target(dest, sources.len() == 1, found);
+        let target = target_at(dest, sources.len() == 1);
         if target.create {
             match make_dirs(&target.folder) {
                 Ok(Some(made)) => self.out.done.push(Done::Created { path: made }),
@@ -579,6 +610,7 @@ impl Run<'_> {
             lock(&t.failures).clear();
             let result = fastcopy::transfer(Transfer::Copy, &paths, &folder, t.clone());
             let mut sub = Run {
+                on: self.on,
                 ctl: self.ctl,
                 out: Outcome::default(),
             };
@@ -747,7 +779,7 @@ impl Run<'_> {
 
 /// The engine's conflicts answered: those given before (a redo's), those the rule « Si un
 /// fichier existe » settles, then the rest asked of the view; `None` cancels the copy.
-fn ask(
+pub(super) fn ask(
     ctl: &OpCtl,
     rule: OnConflict,
     given: &[(PathBuf, Resolve)],
@@ -912,6 +944,12 @@ mod tests {
             }
         }
 
+        /// The engine, with nothing of an archive.
+        fn engine() -> WinOps {
+            let nowhere = std::env::temp_dir().join("hold-winops-nowhere");
+            WinOps::new(Tables::new(), TempDir::new(nowhere, 0, 0))
+        }
+
         /// `from` copied or moved to `dest`, every conflict answered `answer`.
         fn transfer(mode: Mode, from: &Path, dest: &Path, answer: Resolve) -> Outcome {
             let ctl = OpCtl::answering(move |list| {
@@ -927,7 +965,7 @@ mod tests {
                 on_conflict: OnConflict::Ask,
                 answers: Vec::new(),
             };
-            let out = WinOps.run(&work, &ctl);
+            let out = engine().run(&work, &ctl);
             out_of_bin(&out);
             out
         }
@@ -1148,7 +1186,7 @@ mod tests {
                 std::fs::remove_file(dst.join("a.txt")).unwrap();
                 std::fs::write(dst.join("a.txt"), "plus récent").unwrap();
                 let undo = Work::Steps(hold_core::ops::undo::inverse(&out.done, &out.seen));
-                let back = WinOps.run(&undo, &OpCtl::answering(|_| Vec::new()));
+                let back = engine().run(&undo, &OpCtl::answering(|_| Vec::new()));
                 out_of_bin(&back);
                 assert_eq!(back.changed, 1, "{mode:?}: {back:?}");
                 assert_eq!(

@@ -1,0 +1,783 @@
+//! Extraction on the disk, from archives made here; the bin keeps nothing of it.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+use hold_core::archive::Password;
+use hold_core::ops::undo::inverse;
+use hold_core::ops::{Done, Member, OnConflict, Outcome, Resolve, Work};
+use hold_core::path;
+use hold_win::wide::verbatim;
+use hold_win::zone::{set_zone, zone_of};
+
+use super::super::ops::WinOps;
+use crate::archives::{ArchiveFinder, Tables};
+use crate::ops::{OpCtl, OpSource};
+use crate::temp::TempDir;
+
+const ZONE: &[u8] = b"[ZoneTransfer]\r\nZoneId=3\r\n";
+
+/// A folder of the test's own, with an engine whose temporary copies are in it.
+struct Own {
+    dir: PathBuf,
+    ops: WinOps,
+}
+
+impl Own {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("hold-extract-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("sortie")).unwrap();
+        let temp = TempDir::new(dir.join("Hold"), 1, 2);
+        let ops = WinOps::new(Tables::new(), temp);
+        Self { dir, ops }
+    }
+
+    fn out(&self) -> PathBuf {
+        self.dir.join("sortie")
+    }
+
+    /// `name`, a stored zip of `files`.
+    fn zip(&self, name: &str, files: &[(&str, &[u8])]) -> PathBuf {
+        let at = self.dir.join(name);
+        fs::write(&at, stored(files)).unwrap();
+        at
+    }
+
+    fn run(&self, work: &Work) -> Outcome {
+        self.answering(work, Resolve::Replace)
+    }
+
+    fn answering(&self, work: &Work, answer: Resolve) -> Outcome {
+        let ctl = OpCtl::answering(move |list| {
+            list.iter()
+                .map(|c| (path::join(&c.folder, &c.name), answer.clone()))
+                .collect()
+        });
+        self.ops.run(work, &ctl)
+    }
+}
+
+impl Drop for Own {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(verbatim(&self.dir));
+    }
+}
+
+/// A zip whose files are not compressed, by hand: no program would write some of these names. One
+/// that ends in `->` is a link.
+fn stored(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let crc = |bytes: &[u8]| {
+        !bytes.iter().fold(!0u32, |crc, &b| {
+            (0..8).fold(crc ^ u32::from(b), |c, _| {
+                (c >> 1) ^ (0xEDB8_8320 & (0u32.wrapping_sub(c & 1)))
+            })
+        })
+    };
+    let (mut out, mut dir) = (Vec::new(), Vec::new());
+    for (name, bytes) in files {
+        let (name, mode) = match name.strip_suffix("->") {
+            Some(name) => (name, 0o120_777u32),
+            None => (*name, 0o100_644),
+        };
+        let at = out.len() as u32;
+        // UTF-8 names, stored, 2020-01-01 12:00
+        let mut same = vec![0, 8, 0, 0, 0, 0x60, 0x21, 0x50];
+        for n in [crc(bytes), bytes.len() as u32, bytes.len() as u32] {
+            same.extend(n.to_le_bytes());
+        }
+        same.extend((name.len() as u16).to_le_bytes());
+        same.extend([0, 0]);
+        out.extend(b"PK\x03\x04\x14\0");
+        out.extend(&same);
+        out.extend(name.as_bytes());
+        out.extend(*bytes);
+        dir.extend(b"PK\x01\x02\x14\x03\x14\0");
+        dir.extend(&same);
+        dir.extend([0; 6]);
+        dir.extend((mode << 16).to_le_bytes());
+        dir.extend(at.to_le_bytes());
+        dir.extend(name.as_bytes());
+    }
+    let (at, n) = (out.len() as u32, files.len() as u16);
+    out.extend(&dir);
+    out.extend(b"PK\x05\x06\0\0\0\0");
+    out.extend(n.to_le_bytes());
+    out.extend(n.to_le_bytes());
+    out.extend((dir.len() as u32).to_le_bytes());
+    out.extend(at.to_le_bytes());
+    out.extend([0, 0]);
+    out
+}
+
+fn member(path: &str, is_dir: bool) -> Member {
+    Member {
+        path: path.into(),
+        is_dir,
+        size: 1,
+    }
+}
+
+fn extract(archive: &Path, members: &[Member], base: &str, dest: &Path) -> Work {
+    Work::Extract {
+        archive: archive.into(),
+        members: members.to_vec(),
+        base: base.into(),
+        dest: dest.into(),
+        folder: false,
+        on_conflict: OnConflict::Ask,
+        answers: Vec::new(),
+    }
+}
+
+fn open(archive: &Path, path: &str) -> Work {
+    Work::OpenMember {
+        archive: archive.into(),
+        member: member(path, false),
+    }
+}
+
+/// Everything under `dir`, folders with a final `\`, and what each file holds.
+fn tree(dir: &Path) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    let mut left = vec![verbatim(dir)];
+    while let Some(at) = left.pop() {
+        for e in fs::read_dir(&at).unwrap() {
+            let p = e.unwrap().path();
+            let name = p.strip_prefix(verbatim(dir)).unwrap();
+            let name = name.to_string_lossy().into_owned();
+            if p.is_dir() {
+                found.push((format!("{name}\\"), String::new()));
+                left.push(p);
+            } else {
+                let text = String::from_utf8_lossy(&fs::read(&p).unwrap()).into_owned();
+                found.push((name, text));
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+fn has(dir: &Path, want: &[(&str, &str)]) {
+    let want: Vec<(String, String)> = want
+        .iter()
+        .map(|(n, t)| (n.to_string(), t.to_string()))
+        .collect();
+    assert_eq!(tree(dir), want);
+}
+
+/// Removes for good what `out` sent to the bin and is still there.
+fn out_of_bin(out: &Outcome) {
+    for d in &out.done {
+        if let Done::Binned { bin, .. } = d {
+            let _ = match bin.is_dir() {
+                true => fs::remove_dir_all(bin),
+                false => fs::remove_file(bin),
+            };
+            if let Some(info) = hold_win::ops::recycle::info_record_of(bin) {
+                let _ = fs::remove_file(info);
+            }
+        }
+    }
+}
+
+#[test]
+fn f5_from_a_subfolder_writes_from_there() {
+    let own = Own::new("sub");
+    let zip = own.zip(
+        "a.zip",
+        &[
+            ("photos/mer.jpg", b"1"),
+            ("photos/ete/a.jpg", b"2"),
+            ("photos/ete/b.jpg", b"3"),
+            ("lisez.txt", b"4"),
+        ],
+    );
+    fs::create_dir(own.out().join("ete")).unwrap();
+    fs::write(own.out().join("ete").join("deja.txt"), "la").unwrap();
+    let chosen = [member("photos/ete", true), member("photos/mer.jpg", false)];
+    let out = own.run(&extract(&zip, &chosen, "photos", &own.out()));
+    assert_eq!((&out.fatal, &out.failed), (&None, &Vec::new()));
+    // folders merge
+    has(
+        &own.out(),
+        &[
+            (r"ete\", ""),
+            (r"ete\a.jpg", "2"),
+            (r"ete\b.jpg", "3"),
+            (r"ete\deja.txt", "la"),
+            ("mer.jpg", "1"),
+        ],
+    );
+}
+
+#[test]
+fn undo_bins_what_was_extracted_and_restores_what_was_replaced() {
+    let own = Own::new("undo");
+    let zip = own.zip(
+        "a.zip",
+        &[("a.txt", b"neuf"), ("d/b.txt", b"b"), ("d/e/c.txt", b"c")],
+    );
+    fs::write(own.out().join("a.txt"), "ancien").unwrap();
+    let work = extract(
+        &zip,
+        &[member("a.txt", false), member("d", true)],
+        "",
+        &own.out(),
+    );
+    let out = own.run(&work);
+    let all = [
+        ("a.txt", "neuf"),
+        (r"d\", ""),
+        (r"d\b.txt", "b"),
+        (r"d\e\", ""),
+        (r"d\e\c.txt", "c"),
+    ];
+    has(&own.out(), &all);
+    // the new folder counts for all that is in it
+    let of = |d: &Done| match d {
+        Done::Created { path } => ("made", path.clone()),
+        Done::Binned { from, .. } => ("bin", from.clone()),
+        d => panic!("{d:?}"),
+    };
+    let mut done: Vec<_> = out.done.iter().map(of).collect();
+    let (a, d) = (own.out().join("a.txt"), own.out().join("d"));
+    let order = |what: &str| done.iter().position(|(w, p)| *w == what && *p == a);
+    assert!(order("bin") < order("made"), "{done:?}");
+    done.sort();
+    assert_eq!(done, [("bin", a.clone()), ("made", a), ("made", d)]);
+    assert_eq!(out.seen.len(), 2);
+    let back = own.run(&Work::Steps(inverse(&out.done, &out.seen)));
+    assert_eq!((back.changed, &back.failed), (0, &Vec::new()));
+    has(&own.out(), &[("a.txt", "ancien")]);
+    out_of_bin(&back);
+    // and again: the same
+    let again = own.run(&work);
+    has(&own.out(), &all);
+    out_of_bin(&again);
+}
+
+/// Every answer of the conflict window, on a file that is there.
+#[test]
+fn each_answer_to_a_conflict() {
+    let own = Own::new("answers");
+    let zip = own.zip("a.zip", &[("a.txt", b"neuf")]);
+    let work = extract(&zip, &[member("a.txt", false)], "", &own.out());
+    for (answer, want) in [
+        (Resolve::Skip, &[("a.txt", "ancien")][..]),
+        (
+            Resolve::KeepBoth,
+            &[("a (2).txt", "neuf"), ("a.txt", "ancien")],
+        ),
+        (
+            Resolve::As("b.txt".into()),
+            &[("a.txt", "ancien"), ("b.txt", "neuf")],
+        ),
+        (Resolve::Replace, &[("a.txt", "neuf")]),
+    ] {
+        let _ = fs::remove_dir_all(own.out());
+        fs::create_dir(own.out()).unwrap();
+        fs::write(own.out().join("a.txt"), "ancien").unwrap();
+        // (and that rule given in the window asks nothing)
+        let out = own.answering(&work, answer.clone());
+        has(&own.out(), want);
+        assert!(out.failed.is_empty() && out.fatal.is_none(), "{out:?}");
+        assert_eq!(out.done.is_empty(), answer == Resolve::Skip);
+        out_of_bin(&out);
+    }
+}
+
+/// One file, or one folder, to a path that is not there: its new name, as a copy's.
+#[test]
+fn one_member_takes_the_name_typed() {
+    let own = Own::new("name");
+    let zip = own.zip("a.zip", &[("d/a.txt", b"neuf"), ("d/e/b.txt", b"b")]);
+    set_zone(&zip, ZONE).unwrap();
+    let to = |name: &str| own.out().join(name);
+    let file = |name: &str| extract(&zip, &[member("d/a.txt", false)], "d", &to(name));
+    let out = own.run(&file("autre.txt"));
+    has(&own.out(), &[("autre.txt", "neuf")]);
+    let made = Done::Created {
+        path: to("autre.txt"),
+    };
+    assert_eq!(out.done, [made]);
+    assert_eq!(zone_of(&to("autre.txt")).as_deref(), Some(ZONE));
+    // a file there: asked, and replaced through the bin
+    fs::write(to("autre.txt"), "ancien").unwrap();
+    let out = own.run(&file("autre.txt"));
+    has(&own.out(), &[("autre.txt", "neuf")]);
+    let back = own.run(&Work::Steps(inverse(&out.done, &out.seen)));
+    has(&own.out(), &[("autre.txt", "ancien")]);
+    out_of_bin(&back);
+    out_of_bin(&out);
+    let out = own.answering(&file("autre.txt"), Resolve::KeepBoth);
+    has(
+        &own.out(),
+        &[("autre (2).txt", "neuf"), ("autre.txt", "ancien")],
+    );
+    assert_eq!(out.done.len(), 1);
+    // a folder
+    fs::remove_dir_all(own.out()).unwrap();
+    fs::create_dir(own.out()).unwrap();
+    own.run(&extract(&zip, &[member("d", true)], "", &to("neuf")));
+    has(
+        &own.out(),
+        &[
+            (r"neuf\", ""),
+            (r"neuf\a.txt", "neuf"),
+            (r"neuf\e\", ""),
+            (r"neuf\e\b.txt", "b"),
+        ],
+    );
+    // several: a folder, made
+    let two = [member("d/a.txt", false), member("d/e", true)];
+    own.run(&extract(&zip, &two, "d", &to(r"x\y")));
+    assert_eq!(fs::read_to_string(to(r"x\y\a.txt")).unwrap(), "neuf");
+}
+
+#[test]
+fn skipped_links_are_counted_and_a_dangerous_name_stops_all() {
+    let own = Own::new("danger");
+    let zip = own.zip("a.zip", &[("d/a.txt", b"a"), ("d/lien->", b"C:\\Windows")]);
+    let all = |zip: &Path| extract(zip, &[member("d", true)], "", &own.out());
+    let out = own.run(&all(&zip));
+    assert_eq!(out.links, 1);
+    has(&own.out(), &[(r"d\", ""), (r"d\a.txt", "a")]);
+    fs::remove_dir_all(own.out().join("d")).unwrap();
+    let zip = own.zip("b.zip", &[("d/a.txt", b"a"), ("d/../../x.txt", b"x")]);
+    let out = own.run(&all(&zip));
+    assert_eq!(
+        out.fatal.as_deref(),
+        Some(hold_core::ops::messages::DANGEROUS_NAME)
+    );
+    has(&own.out(), &[]);
+    assert!(out.done.is_empty() && !own.dir.join("x.txt").exists());
+}
+
+/// Both know the same sentence.
+#[test]
+fn the_dangerous_name_s_words_are_the_archive_s() {
+    let e = hold_archive::ArchiveError::DangerousName;
+    assert_eq!(e.to_string(), hold_core::ops::messages::DANGEROUS_NAME);
+}
+
+/// A tar of `n` files of 1 MiB, each full of its own letter.
+fn tar(own: &Own, n: usize) -> PathBuf {
+    let from = own.dir.join("source");
+    fs::create_dir(&from).unwrap();
+    for i in 0..n {
+        fs::write(
+            from.join(format!("{i:03}.bin")),
+            vec![b'a' + (i % 26) as u8; 1 << 20],
+        )
+        .unwrap();
+    }
+    let at = own.dir.join("a.tar");
+    let tar = hold_archive::Format::Tar;
+    hold_archive::compress(&[from], &at, tar, 0, &mut |_| {}, &|| false).unwrap();
+    at
+}
+
+/// Every file there is whole, and each is in what can be undone.
+fn all_whole(own: &Own, out: &Outcome) -> usize {
+    let dir = own.out().join("source");
+    let files = fs::read_dir(&dir).map(|d| d.count()).unwrap_or(0);
+    for e in fs::read_dir(&dir).into_iter().flatten() {
+        let e = e.unwrap();
+        let name = e.file_name().into_string().unwrap();
+        let i: usize = name.strip_suffix(".bin").expect(&name).parse().unwrap();
+        let bytes = fs::read(e.path()).unwrap();
+        assert!(bytes.len() == 1 << 20 && bytes.iter().all(|&b| b == b'a' + (i % 26) as u8));
+    }
+    if files > 0 {
+        assert_eq!(out.done, [Done::Created { path: dir }]);
+    }
+    files
+}
+
+/// Runs the extraction of a tar, and `then` once a few files are whole, the operation held.
+fn midway(name: &str, then: impl FnOnce(&Path, &OpCtl)) -> (Own, Outcome, usize) {
+    let own = Own::new(name);
+    let tar = tar(&own, 48);
+    set_zone(&tar, ZONE).unwrap();
+    let work = extract(&tar, &[member("source", true)], "", &own.out());
+    let ctl = OpCtl::answering(|_| Vec::new());
+    let out = std::thread::scope(|s| {
+        let run = s.spawn(|| own.ops.run(&work, &ctl));
+        let first = own.out().join("source");
+        let end = Instant::now() + Duration::from_secs(30);
+        let whole = |e: io::Result<fs::DirEntry>| {
+            let size = e.and_then(|e| fs::metadata(e.path())).map(|m| m.len());
+            size.is_ok_and(|n| n == 1 << 20)
+        };
+        let there = || {
+            fs::read_dir(&first).is_ok_and(|d| d.filter_map(|e| whole(e).then_some(())).count() > 2)
+        };
+        while !there() && !run.is_finished() && Instant::now() < end {
+            std::thread::yield_now();
+        }
+        ctl.pause_flag().store(true, Ordering::SeqCst);
+        // (what was being written ends)
+        std::thread::sleep(Duration::from_millis(300));
+        then(&tar, &ctl);
+        ctl.pause_flag().store(false, Ordering::SeqCst);
+        run.join().unwrap()
+    });
+    let files = all_whole(&own, &out);
+    (own, out, files)
+}
+
+#[test]
+fn archive_gone_midway_leaves_no_partial_file() {
+    // cut short, as a key pulled out: what follows cannot be read
+    let (_own, out, files) = midway("gone", |tar, _| {
+        let file = fs::OpenOptions::new().write(true).open(tar);
+        let _ = file.and_then(|f| f.set_len(1 << 20));
+    });
+    assert!(files > 0);
+    if files < 48 {
+        assert_eq!(out.failed.len(), 1, "it says why: {out:?}");
+        assert_eq!(out.fatal, None, "files were extracted: {out:?}");
+    }
+    // gone before: nothing at all
+    let own = Own::new("gone-before");
+    let out = own.run(&extract(
+        &own.dir.join("a.zip"),
+        &[member("a", false)],
+        "",
+        &own.out(),
+    ));
+    assert!(out.fatal.is_some() && out.done.is_empty(), "{out:?}");
+    has(&own.out(), &[]);
+}
+
+#[test]
+fn a_cancel_midway_keeps_the_finished_files() {
+    let (own, out, files) = midway("cancel", |_, ctl| {
+        ctl.cancel_flag().store(true, Ordering::SeqCst);
+    });
+    assert!(out.cancelled);
+    // and all of it can be undone
+    let back = own.run(&Work::Steps(inverse(&out.done, &out.seen)));
+    assert!(files > 0);
+    assert_eq!(back.done.len(), 1, "{back:?}");
+    has(&own.out(), &[]);
+    out_of_bin(&back);
+}
+
+/// What was finished before a pause can be opened meanwhile: its mark does not wait.
+#[test]
+fn a_pause_leaves_no_file_without_its_mark() {
+    // (looked at once the operation is over: a failure in the middle would leave it held)
+    let mut whole = Vec::new();
+    midway("pause", |tar, _| {
+        let dir = tar.parent().unwrap().join("sortie").join("source");
+        for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+            // (all but those half written)
+            if fs::metadata(e.path()).is_ok_and(|m| m.len() == 1 << 20) {
+                whole.push((e.file_name(), zone_of(&e.path())));
+            }
+        }
+    });
+    assert!(!whole.is_empty());
+    for (name, zone) in whole {
+        assert_eq!(zone.as_deref(), Some(ZONE), "{name:?}");
+    }
+}
+
+#[test]
+fn zone_goes_to_every_file() {
+    let own = Own::new("zone");
+    let zip = own.zip(
+        "a.zip",
+        &[
+            ("a.txt", b"neuf"),
+            ("d/b.exe", b"b"),
+            ("d/e/c.txt", b"c"),
+            ("d/e/..x", b"d"),
+        ],
+    );
+    let zone = b"[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://exemple.fr/a.zip\r\n";
+    set_zone(&zip, zone).unwrap();
+    fs::write(own.out().join("a.txt"), "ancien").unwrap();
+    let work = extract(
+        &zip,
+        &[member("a.txt", false), member("d", true)],
+        "",
+        &own.out(),
+    );
+    let out = own.run(&work);
+    out_of_bin(&out);
+    assert!(out.failed.is_empty(), "{out:?}");
+    for file in ["a.txt", r"d\b.exe", r"d\e\c.txt", r"d\e\..x"] {
+        let at = own.out().join(file);
+        assert_eq!(zone_of(&at).as_deref(), Some(&zone[..]), "{file}");
+        // the date is the archive's, not the mark's
+        let age = fs::metadata(&at)
+            .unwrap()
+            .modified()
+            .unwrap()
+            .elapsed()
+            .unwrap();
+        assert!(age > Duration::from_secs(365 * 24 * 3600), "{file}");
+    }
+    assert_eq!(zone_of(&own.out().join("d")), None, "a folder has none");
+    // the temporary copy too
+    let copy = own.run(&open(&zip, "a.txt")).copy.expect("a copy");
+    assert_eq!(zone_of(&copy).as_deref(), Some(&zone[..]));
+}
+
+#[test]
+fn no_zone_stays_without() {
+    let own = Own::new("nozone");
+    let zip = own.zip("a.zip", &[("a.txt", b"a")]);
+    own.run(&extract(&zip, &[member("a.txt", false)], "", &own.out()));
+    assert_eq!(zone_of(&own.out().join("a.txt")), None);
+    let copy = own.run(&open(&zip, "a.txt")).copy.unwrap();
+    assert_eq!(zone_of(&copy), None);
+}
+
+#[test]
+fn enter_opens_a_read_only_copy() {
+    let own = Own::new("open");
+    // (a name Windows does not take as it is)
+    let zip = own.zip("a.zip", &[("d/mer: bleue?.txt", b"mer"), ("d/b.txt", b"b")]);
+    let out = own.run(&open(&zip, "d/mer: bleue?.txt"));
+    assert!(out.done.is_empty() && out.fatal.is_none(), "{out:?}");
+    let copy = out.copy.expect("a copy");
+    assert!(copy.starts_with(own.ops.temp.path()));
+    assert_eq!(copy.file_name().unwrap(), "mer_ bleue_.txt");
+    assert_eq!(fs::read_to_string(&copy).unwrap(), "mer");
+    assert!(fs::metadata(&copy).unwrap().permissions().readonly());
+    assert!(fs::OpenOptions::new().write(true).open(&copy).is_err());
+    // each in a folder of its own, alone
+    let other = own.run(&open(&zip, "d/b.txt")).copy.unwrap();
+    assert_ne!(copy.parent(), other.parent());
+    assert_eq!(fs::read_dir(copy.parent().unwrap()).unwrap().count(), 1);
+    // cancelled: no copy stays
+    let ctl = OpCtl::answering(|_| Vec::new());
+    ctl.cancel_flag().store(true, Ordering::SeqCst);
+    let out = own.ops.run(&open(&zip, "d/b.txt"), &ctl);
+    assert!(out.cancelled && out.copy.is_none());
+    assert_eq!(fs::read_dir(own.ops.temp.path()).unwrap().count(), 2);
+    // with Hold, all go
+    own.ops.temp.clear();
+    assert!(!copy.exists() && !other.exists());
+}
+
+/// Whoever asks: the state looks at the name first, the engine once more, with Windows.
+#[test]
+fn a_program_is_not_even_extracted() {
+    let own = Own::new("program");
+    for name in ["a.exe", "a.LNK", "a.iso", "a.pdf.js", "a.exe."] {
+        let zip = own.zip("a.zip", &[(name, b"MZ")]);
+        let out = own.run(&open(&zip, name));
+        assert!(
+            out.program && out.copy.is_none() && out.fatal.is_none(),
+            "{name}"
+        );
+        assert!(!own.ops.temp.path().exists(), "{name}");
+    }
+}
+
+#[test]
+fn a_locked_archive_says_so_before_anything() {
+    let own = Own::new("locked");
+    for (format, name) in [
+        (hold_archive::Format::Zip, "a.zip"),
+        (hold_archive::Format::SevenZ, "a.7z"),
+    ] {
+        let source = own.dir.join("a.txt");
+        fs::write(&source, "secret").unwrap();
+        let options = hold_archive::CompressOptions {
+            password: Some("sésame".into()),
+            ..Default::default()
+        };
+        let file = own.dir.join(name);
+        hold_archive::compress_with(&[source], &file, format, 1, &options, &mut |_| {}, &|| {
+            false
+        })
+        .unwrap();
+        // (a destination that is not there is not made, and nothing is asked)
+        let to = own.out().join("neuf");
+        let two = [member("a.txt", false)];
+        for work in [extract(&file, &two, "", &to), open(&file, "a.txt")] {
+            let out = own.run(&work);
+            assert_eq!(out.locked, Some(false), "{name}: {out:?}");
+            assert!(out.done.is_empty() && out.fatal.is_none() && !to.exists());
+        }
+        let tables = &own.ops.tables;
+        tables
+            .unlock(&file, &Password::new("sésame"), &|| false)
+            .unwrap();
+        let copy = own.run(&open(&file, "a.txt")).copy.expect("a copy");
+        assert_eq!(fs::read_to_string(copy).unwrap(), "secret");
+        own.run(&extract(&file, &two, "", &own.out()));
+        has(&own.out(), &[("a.txt", "secret")]);
+        fs::remove_file(own.out().join("a.txt")).unwrap();
+    }
+}
+
+#[test]
+fn lanes_of_archive_and_destination() {
+    let own = Own::new("lanes");
+    let zip = own.zip("a.zip", &[("a.txt", b"a")]);
+    let lanes = |p: &Path| own.ops.lanes(&[p.to_path_buf()]);
+    let share = Path::new(r"\\serveur-qui-n-existe-pas\partage");
+    let work = extract(&zip, &[member("a.txt", false)], "", share);
+    let both = own.ops.lanes(&work.paths());
+    assert_eq!(both.disks, lanes(&zip).disks);
+    assert!(!both.disks.is_empty() && both.network);
+    let work = extract(&zip, &[member("a.txt", false)], "", &own.out());
+    assert_eq!(own.ops.lanes(&work.paths()), lanes(&own.out()), "one disk");
+}
+
+#[test]
+fn long_paths_over_260() {
+    let own = Own::new("long");
+    let deep = "un-dossier-au-nom-assez-long/".repeat(9);
+    let name = format!("{deep}a.txt");
+    let zip = own.zip("a.zip", &[(&name, b"neuf")]);
+    set_zone(&zip, ZONE).unwrap();
+    let top = "un-dossier-au-nom-assez-long";
+    let work = extract(&zip, &[member(top, true)], "", &own.out());
+    let out = own.run(&work);
+    assert!(out.failed.is_empty() && out.fatal.is_none(), "{out:?}");
+    let at = own.out().join(name.replace('/', "\\"));
+    assert!(at.as_os_str().len() > 260);
+    assert_eq!(fs::read(verbatim(&at)).unwrap(), b"neuf");
+    assert_eq!(zone_of(&at).as_deref(), Some(ZONE));
+    // replaced there, through the bin or not
+    fs::write(verbatim(&at), "ancien").unwrap();
+    let out = own.run(&work);
+    out_of_bin(&out);
+    assert!(out.failed.is_empty() && out.fatal.is_none(), "{out:?}");
+    assert_eq!(fs::read(verbatim(&at)).unwrap(), b"neuf");
+    // an archive in a long path, and the copy that is opened
+    let far = own.dir.join(deep.replace('/', "\\"));
+    fs::create_dir_all(verbatim(&far)).unwrap();
+    fs::copy(&zip, verbatim(&far).join("b.zip")).unwrap();
+    let copy = own.run(&open(&far.join("b.zip"), &name)).copy.unwrap();
+    assert_eq!(fs::read(copy).unwrap(), b"neuf");
+}
+
+/// Two at once to one place: each file is whole and nothing is lost.
+#[test]
+fn two_extractions_to_one_place() {
+    let own = Arc::new(Own::new("two"));
+    let names: Vec<String> = (0..40).map(|i| format!("{i}.txt")).collect();
+    let zip = |name: &str, text: &'static [u8]| {
+        let files: Vec<(&str, &[u8])> = names.iter().map(|n| (&**n, text)).collect();
+        own.zip(name, &files)
+    };
+    let (a, b) = (zip("a.zip", b"un"), zip("b.zip", b"deux"));
+    let members: Vec<Member> = names.iter().map(|n| member(n, false)).collect();
+    std::thread::scope(|s| {
+        for archive in [&a, &b] {
+            let (own, members) = (&own, &members);
+            s.spawn(move || {
+                let work = extract(archive, members, "", &own.out());
+                let out = own.answering(&work, Resolve::KeepBoth);
+                assert!(out.failed.is_empty() && out.fatal.is_none(), "{out:?}");
+            });
+        }
+    });
+    let found = tree(&own.out());
+    let count = |text: &str| found.iter().filter(|(_, t)| t == text).count();
+    assert_eq!((found.len(), count("un"), count("deux")), (80, 40, 40));
+}
+
+/// A password that proves wrong once something changed: what changed can be undone, and the
+/// password is asked for the next time.
+#[test]
+fn a_wrong_password_found_late_loses_no_undo() {
+    use super::Run;
+    let own = Own::new("late");
+    let ctl = OpCtl::answering(|_| Vec::new());
+    let binned = Done::Binned {
+        from: own.out().join("a.txt"),
+        bin: PathBuf::from("x"),
+    };
+    let made = own.out().join("neuf");
+    for partly in [true, false] {
+        fs::create_dir_all(&made).unwrap();
+        let mut done = vec![Done::Created { path: made.clone() }];
+        if partly {
+            done.push(binned.clone());
+        }
+        let mut run = Run {
+            on: &own.ops,
+            ctl: &ctl,
+            out: Outcome {
+                done: done.clone(),
+                ..Outcome::default()
+            },
+        };
+        let wrong = Err(hold_archive::ArchiveError::PasswordWrong);
+        run.settle(&own.dir.join("a.zip"), wrong, partly);
+        if partly {
+            assert_eq!((run.out.done, run.out.locked), (done, None));
+            assert_eq!(run.out.failed.len(), 1);
+        } else {
+            assert_eq!((run.out.done, run.out.locked), (Vec::new(), Some(true)));
+            assert!(!made.exists(), "the folder just made goes");
+        }
+    }
+}
+
+/// Where the bin takes nothing, the old file waits beside its place: it goes only once the new one
+/// has that place, and comes back otherwise.
+#[test]
+fn an_old_file_set_aside_goes_last_or_comes_back() {
+    use super::{Replaced, beside};
+    let own = Own::new("aside");
+    let set_aside = |name: &str| {
+        let (old, aside) = (own.out().join(name), beside(&own.out().join(name), "old"));
+        fs::write(&aside, name).unwrap();
+        let mut may = fs::metadata(&aside).unwrap().permissions();
+        may.set_readonly(true);
+        fs::set_permissions(&aside, may).unwrap();
+        (old, aside)
+    };
+    let mut r = Replaced {
+        aside: vec![set_aside("a.txt"), set_aside("b.txt"), set_aside("c.txt")],
+    };
+    // a: replaced. b: the new one took another name. c: someone took the place meanwhile
+    fs::write(own.out().join("a.txt"), "neuf").unwrap();
+    r.took(&own.out().join("a.txt"));
+    fs::write(own.out().join("b (2).txt"), "neuf").unwrap();
+    r.took(&own.out().join("b (2).txt"));
+    fs::write(own.out().join("c.txt"), "autre").unwrap();
+    let kept = name_of_aside(&r, "c.txt");
+    let failed = r.give_back();
+    let found = tree(&own.out());
+    let want = [
+        (kept.as_str(), "c.txt"),
+        ("a.txt", "neuf"),
+        ("b (2).txt", "neuf"),
+        ("b.txt", "b.txt"),
+        ("c.txt", "autre"),
+    ];
+    assert_eq!(found.len(), want.len(), "{found:?}");
+    for (name, text) in want {
+        assert!(
+            found.contains(&(name.into(), text.into())),
+            "{name} {found:?}"
+        );
+    }
+    assert_eq!(failed.len(), 1);
+    assert!(
+        failed[0].message.contains(&kept),
+        "it says where: {failed:?}"
+    );
+}
+
+fn name_of_aside(r: &super::Replaced, name: &str) -> String {
+    let (_, aside) = r.aside.iter().find(|(old, _)| old.ends_with(name)).unwrap();
+    aside.file_name().unwrap().to_string_lossy().into_owned()
+}

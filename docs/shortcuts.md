@@ -99,6 +99,8 @@ Une case vide veut dire « pas de touche par défaut » : l’action existe, à 
 
 `Entrée` entre aussi dans une archive, d’après son nom (zip, 7z, rar, tar, gz, xz, zst, bz2, iso, `.001`). `Ctrl PgSuiv` reconnaît le contenu : il entre dans un docx, un jar, un epub ou un cbz, que `Entrée` ouvre avec leur programme ; sur un autre fichier, il ne fait rien.
 
+Dans une archive, `Entrée` ouvre une copie temporaire du fichier, en lecture seule, avec son programme ; un programme ou un script n’est jamais lancé de là. `F5` copie la sélection hors de l’archive.
+
 ## Affichage
 
 | Action | Raccourci | Autre combinaison |

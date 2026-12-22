@@ -534,6 +534,14 @@ pub(super) fn inside(place: ArchivePlace) -> Place {
 /// A hub over the real disk, its watch and its operations.
 #[cfg(windows)]
 fn real_hub(core: Core) -> (Hub, Receiver<Snapshot>) {
+    let nowhere = std::env::temp_dir().join("hold-hub-nowhere");
+    let (hub, rx, _) = real_hub_in(core, nowhere);
+    (hub, rx)
+}
+
+/// The same, its temporary copies in `temp`.
+#[cfg(windows)]
+fn real_hub_in(core: Core, temp: PathBuf) -> (Hub, Receiver<Snapshot>, Arc<App>) {
     use crate::archives::{ArchiveDirs, ArchiveSizes, Tables};
     use crate::windows::{WinDirs, WinOps, WinSizes, WinWatch};
     let (tx, rx) = mpsc::channel();
@@ -547,10 +555,12 @@ fn real_hub(core: Core) -> (Hub, Receiver<Snapshot>) {
         edited: Mutex::new(Vec::new()),
     });
     let tables = Tables::new();
+    let temp = crate::temp::TempDir::new(temp, 1, 2);
+    let ops = WinOps::new(tables.clone(), temp);
     let hub = Hub::new(
         core,
         Arc::new(ArchiveDirs::new(Arc::new(WinDirs), tables.clone())),
-        app,
+        app.clone(),
         HubConfig {
             settings_path: None,
             trace: false,
@@ -560,14 +570,14 @@ fn real_hub(core: Core) -> (Hub, Receiver<Snapshot>) {
             sizes: Arc::new(ArchiveSizes::new(Arc::new(WinSizes), tables.clone())),
             archives: Some(tables),
             watch: Some(Arc::new(WinWatch)),
-            ops: Some(Arc::new(WinOps)),
+            ops: Some(Arc::new(ops)),
             clipboard: None,
             menus: None,
             previews: None,
             kept_sizes: None,
         },
     );
-    (hub, rx)
+    (hub, rx, app)
 }
 
 /// F5 and F6 towards a hidden pane of the session, never listed, which is on an archive.
@@ -758,6 +768,63 @@ fn a_real_archive_changed_then_gone() {
     });
     let folder = dir.to_string_lossy().into_owned();
     until("climbed", &|s| s.panes[0].tab.path == folder);
+    drop(hub);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Enter, then F5, on a file of a real zip whose names are in clear and whose files are not: each
+/// asks for the password once, and goes on.
+#[cfg(windows)]
+#[test]
+fn a_member_is_opened_and_extracted() {
+    use hold_core::ops::OnConflict;
+    let dir = std::env::temp_dir().join(format!("hold-hub-member-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("sortie")).unwrap();
+    let source = dir.join("un.txt");
+    std::fs::write(&source, "1").unwrap();
+    let options = hold_archive::CompressOptions {
+        password: Some(SECRET.into()),
+        ..Default::default()
+    };
+    let (sources, file) = ([source], dir.join("a.zip"));
+    let format = hold_archive::Format::Zip;
+    hold_archive::compress_with(&sources, &file, format, 1, &options, &mut |_| {}, &|| false)
+        .unwrap();
+    let core = Core::new(Settings::default(), file.clone(), Env::plain());
+    let (hub, rx, app) = real_hub_in(core, dir.join("Hold"));
+    hub.intent(Core::start);
+    let until = |what: &str, ok: &dyn Fn(&Snapshot) -> bool| {
+        let end = Instant::now() + Duration::from_secs(30);
+        loop {
+            let left = end.saturating_duration_since(Instant::now());
+            match rx.recv_timeout(left) {
+                Ok(s) if ok(&s) => return s,
+                Ok(_) => {}
+                Err(_) => panic!("{what}: {:?}", hub.snapshot()),
+            }
+        }
+    };
+    until("listed", &|s| s.panes[0].tab.listing == ListingState::Ready);
+    hub.intent(|core| core.act(Action::Last, 10, 1));
+    hub.intent(|core| core.act(Action::Open, 10, 1));
+    until("asked", &|s| s.dialog.as_ref().is_some_and(|d| d.secret));
+    hub.intent(|core| core.password_submit(core.dialog_shown(), Password::new(SECRET)));
+    wait("opened", || !app.opened.lock().unwrap().is_empty());
+    let opened = app.opened.lock().unwrap()[0].clone();
+    assert!(
+        opened.starts_with(dir.join("Hold").join("1-2")),
+        "{opened:?}"
+    );
+    assert_eq!(std::fs::read_to_string(&opened).unwrap(), "1");
+    // known now
+    let to = format!(r"{}\", dir.join("sortie").display());
+    hub.intent(|core| core.act(Action::CopyToOther, 10, 1));
+    hub.intent(move |core| core.dialog_submit(&to, OnConflict::Ask, false, core.dialog_shown()));
+    let out = dir.join("sortie").join("un.txt");
+    until("extracted", &|s| s.ops.can_undo);
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), "1");
+    assert_eq!(hub.snapshot().dialog, None);
     drop(hub);
     let _ = std::fs::remove_dir_all(&dir);
 }

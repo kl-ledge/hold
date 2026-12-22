@@ -82,6 +82,34 @@ pub fn archive_fault(fault: ArchiveFault) -> &'static str {
     }
 }
 
+/// Why something was not read, as the end of a sentence; `os_message` gives Windows' own message.
+pub fn error_text(error: ListError, os_message: &dyn Fn(u32) -> String) -> String {
+    os_message(match error {
+        ListError::Archive(fault) => return archive_fault(fault).to_string(),
+        ListError::AccessDenied => 5,
+        ListError::NotFound => 2,
+        ListError::NoMedia => 1112,
+        ListError::NotReady => 21,
+        ListError::NetworkPath | ListError::ServerSilent => 53,
+        ListError::InvalidName => 123,
+        ListError::NotADirectory => 267,
+        ListError::Os(code) => code,
+        ListError::Cancelled => 995,
+    })
+}
+
+/// The alert for the archive `file`, asked for something else than its list, that could not be
+/// read.
+pub fn archive_unread(error: ListError, file: &Path, os_message: &dyn Fn(u32) -> String) -> Alert {
+    match error {
+        ListError::Archive(fault) => sentence(archive_fault(fault)),
+        error => {
+            let name = path::file_name(file).unwrap_or_default();
+            open_failed(name, &OpenFailure::Os(error_text(error, os_message)))
+        }
+    }
+}
+
 /// What a window says while what was asked in it is looked at (a password, a destination).
 pub const CHECKING: &str = "Vérification…";
 
@@ -103,6 +131,21 @@ pub const COPY_OUT_INSTEAD: &str =
 /// Why the command line does not launch a program that is in an archive, after
 /// `Impossible de lancer « … » : `.
 pub const PROGRAM_IN_ARCHIVE: &str = "ce programme est dans une archive.";
+
+/// Why a program of an archive is not opened, whatever asks for it.
+pub const PROGRAM_NOT_RUN: &str =
+    "Ce programme est dans une archive : extrayez-le d'abord pour le lancer.";
+
+/// What the quick view says of a file it cannot read without a password.
+pub const MEMBER_LOCKED: &str = "Protégé par un mot de passe.";
+
+/// The viewer's button on a file of an archive.
+pub const EXTRACT_AND_OPEN: &str = "Extraire et ouvrir";
+
+/// The details of what is in an archive: the label and the value.
+pub fn archive_fact() -> [String; 2] {
+    ["Archive".into(), "lue sans extraire".into()]
+}
 
 /// The alert that is one sentence, `text`.
 pub fn sentence(text: &str) -> Alert {

@@ -41,6 +41,12 @@ impl Passwords {
         Some(its.secret.clone())
     }
 
+    /// The password kept for the archive `file` proved wrong: it is asked for again.
+    pub fn forget(&self, file: &Path) {
+        self.kept()
+            .retain(|k| !hold_core::path::same(&k.file, file));
+    }
+
     /// Keeps `secret` for the archive `file` as `stamp` says it was, in the place of another.
     pub(crate) fn set(&self, file: &Path, stamp: Stamp, secret: Secret) {
         let mut kept = self.kept();

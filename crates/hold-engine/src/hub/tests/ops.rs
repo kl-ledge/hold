@@ -623,18 +623,29 @@ mod on_disk {
 
     /// The real engine, noting what it did: the test takes its own items back out of the
     /// recycle bin.
-    #[derive(Default)]
     struct Noted {
+        on: WinOps,
         done: Mutex<Vec<Done>>,
+    }
+
+    impl Default for Noted {
+        fn default() -> Self {
+            let nowhere = std::env::temp_dir().join("hold-hub-nowhere");
+            let temp = crate::temp::TempDir::new(nowhere, 0, 0);
+            Self {
+                on: WinOps::new(crate::archives::Tables::new(), temp),
+                done: Mutex::default(),
+            }
+        }
     }
 
     impl OpSource for Noted {
         fn lanes(&self, paths: &[PathBuf]) -> Lanes {
-            WinOps.lanes(paths)
+            self.on.lanes(paths)
         }
 
         fn run(&self, work: &Work, ctl: &OpCtl) -> Outcome {
-            let outcome = WinOps.run(work, ctl);
+            let outcome = self.on.run(work, ctl);
             self.done
                 .lock()
                 .unwrap()
@@ -643,7 +654,7 @@ mod on_disk {
         }
 
         fn bin_refused(&self, paths: &[PathBuf]) -> Vec<PathBuf> {
-            WinOps.bin_refused(paths)
+            self.on.bin_refused(paths)
         }
     }
 

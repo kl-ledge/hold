@@ -607,12 +607,9 @@ impl ArchiveFinder for Tables {
 /// or typed; Windows' shell would go into a zip and change it. Blocks on the disk.
 pub(crate) fn refused(work: &Work) -> Option<DestRefused> {
     let paths = work.paths();
-    let folder = match work {
-        Work::Transfer {
-            dest, folder: true, ..
-        } => Some(dest.as_path()),
-        _ => None,
-    };
+    let folder = work
+        .dest()
+        .and_then(|(dest, folder)| folder.then_some(dest));
     let above = paths.iter().filter_map(|p| p.parent());
     let mut asked = HashSet::new();
     for start in folder.into_iter().chain(above) {
@@ -654,9 +651,7 @@ fn read_only(archive: &Path) -> DestRefused {
 /// disk.
 pub(crate) fn refused_as_typed(work: &Work) -> Option<DestRefused> {
     let archive = || {
-        let Work::Transfer { dest, .. } = work else {
-            return None;
-        };
+        let (dest, _) = work.dest()?;
         let name = dest.file_name()?.to_string_lossy();
         let is_one = opens_on_enter(&name) && std::fs::metadata(dest).ok()?.is_file();
         is_one.then(|| read_only(dest))

@@ -11,10 +11,11 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{Core, Effects, ListState};
+use super::{Core, Effects, ListState, ViewToken};
 use crate::archive::{ArchiveFault, Password};
 use crate::listing::{ListError, TabId};
 use crate::messages;
+use crate::ops::OpId;
 use crate::ops::view::{DialogKind, DialogView, FieldView};
 use crate::path;
 
@@ -36,6 +37,10 @@ pub(super) enum Waiting {
     /// The listing `generation` of tab `tab`, which failed for want of it. The tab stays as the
     /// listing left it: still being read, with its way back.
     Listing { tab: TabId, generation: u64 },
+    /// An operation that found its archive locked, before it did anything: it starts again.
+    Op(OpId),
+    /// The viewer, on the member it asked for with this token.
+    Preview(ViewToken),
 }
 
 /// A password asked for.
@@ -80,6 +85,8 @@ impl Core {
                 (self.tab(p, t).awaiting == generation)
                     .then(|| p < self.shown() && self.panes[p].active == t)
             }
+            Waiting::Op(id) => self.is_held(id).then_some(true),
+            Waiting::Preview(token) => self.views_member(token).then_some(true),
         }
     }
 
@@ -91,6 +98,9 @@ impl Core {
                     self.read_again(p, t, fx);
                 }
             }
+            Waiting::Op(id) => self.start_held(id, fx),
+            // (read again with what else shows a member of that archive: `on_password`)
+            Waiting::Preview(_) => {}
         }
     }
 
@@ -102,14 +112,31 @@ impl Core {
                     self.leave_unread(p, t, archive, fx);
                 }
             }
+            Waiting::Op(id) => {
+                self.drop_held(id);
+            }
+            // (its details stay shown)
+            Waiting::Preview(_) => {}
         }
     }
 
     /// The archive could not even be tried (gone, damaged): `waiting` fails with `error`.
-    fn cannot(&mut self, waiting: Waiting, error: ListError, fx: &mut Effects) {
+    fn cannot(&mut self, waiting: Waiting, archive: &Path, error: ListError, fx: &mut Effects) {
         match waiting {
             Waiting::Listing { tab, generation } => {
                 fx.merge(self.take_failure(tab, generation, error));
+            }
+            Waiting::Op(id) => {
+                let Some(tab) = self.drop_held(id) else {
+                    return;
+                };
+                let alert = messages::archive_unread(error, archive, &*self.env.os_message);
+                let (p, t) = self.locate(tab).unwrap_or_else(|| self.active());
+                self.tab_mut(p, t).alert = Some(alert);
+            }
+            Waiting::Preview(token) => {
+                let why = messages::error_text(error, &*self.env.os_message);
+                self.preview_failed(token, &why);
             }
         }
     }
@@ -158,7 +185,7 @@ impl Core {
             Err(ListError::Cancelled) => self.asks.0[at].trying = false,
             Err(error) => {
                 let ask = self.asks.0.remove(at);
-                self.cannot(ask.waiting, error, &mut fx);
+                self.cannot(ask.waiting, &ask.archive, error, &mut fx);
             }
             Ok(()) => {
                 let archive = self.asks.0[at].archive.clone();
@@ -166,6 +193,7 @@ impl Core {
                     .into_iter()
                     .partition(|a| path::same(&a.archive, &archive));
                 self.asks.0 = others;
+                self.unlock_preview(&archive);
                 for ask in its {
                     if self.waits(&ask.waiting).is_some() {
                         self.resume(ask.waiting, &mut fx);
