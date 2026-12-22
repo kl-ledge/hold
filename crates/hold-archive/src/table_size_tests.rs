@@ -22,6 +22,7 @@ fn made(names: impl Iterator<Item = String>) -> Result<Table> {
 }
 
 /// Many members, in many folders, in one, and all of one name: no work grows with its square.
+/// (It takes some seconds, and hours otherwise: the limit is for a very busy machine.)
 #[test]
 fn many_members_stay_quick() {
     let begun = std::time::Instant::now();
@@ -36,7 +37,7 @@ fn many_members_stay_quick() {
     assert_eq!(one.counts(), (1, n));
     assert!(one.is_file(&format!("d/a ({n}).txt")));
     let took = begun.elapsed();
-    assert!(took < std::time::Duration::from_secs(20), "{took:?}");
+    assert!(took < std::time::Duration::from_secs(300), "{took:?}");
 }
 
 #[test]
@@ -75,7 +76,7 @@ fn a_very_deep_or_long_name_is_damage() {
     t.add(&mut making, &link).unwrap();
     assert_eq!(t.add(&mut making, &file("a/A/x")).unwrap(), None);
     let took = begun.elapsed();
-    assert!(took < std::time::Duration::from_secs(20), "{took:?}");
+    assert!(took < std::time::Duration::from_secs(300), "{took:?}");
 }
 
 #[test]

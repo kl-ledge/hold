@@ -3,7 +3,7 @@
 
 //! RAR (read-only), entirely through our own decoder, rarchive: RAR 1.5-5, encrypted or not,
 //! volume sets (`x.part1.rar`, `x.rar` + `x.r00`…; any part opens the set). Members decode in
-//! parallel at low priority and go straight into the destination files.
+//! parallel and go straight into the destination files.
 //!
 //! What rarchive can't do (RAR 1.3/1.4, the old RAR 1.5/2.0 encryption, a missing part of a set,
 //! RAR 7's dictionaries over 4 GB) is refused up front with an error that says why, before anything is

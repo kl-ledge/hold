@@ -332,6 +332,65 @@ fn a_decoder_that_panics_is_not_waited_for() {
     let _ = fs::remove_dir_all(&out);
 }
 
+/// Keeps every processor busy, twice over, until it is dropped.
+struct Busy(std::sync::Arc<AtomicBool>);
+
+impl Busy {
+    fn new() -> Busy {
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let threads = std::thread::available_parallelism().map_or(8, |n| n.get());
+        for _ in 0..2 * threads {
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    std::hint::spin_loop();
+                }
+            });
+        }
+        Busy(stop)
+    }
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// On Windows, threads of a low priority do not run at all while others use all the processors:
+/// what decodes there has the priority of any other. And an archive whose decoder panicked leaves
+/// nothing behind that the next ones would wait for.
+#[test]
+fn a_busy_machine_only_slows_the_reading() {
+    let out = tmp("hostile-busy");
+    let packed = [lzma2(&vec![0; 1 << 20]), chunk_that_panics(), vec![0]].concat();
+    let header = header((LZMA2, &[16]), packed.len() as u64, &[2 << 20]);
+    let bad = out.join("bad.7z");
+    fs::write(&bad, sevenz_of(&packed, &header)).unwrap();
+    let data = noise(1, 300_000);
+    let items: [Item; 3] = [("a", &data), ("d/b", &data[1..]), ("c", b"c")];
+    let good = ["x.7z", "x.rar", "x.zip"].map(|name| archive(&out.join(name), &items));
+    let busy = Busy::new();
+    let o = out.clone();
+    soon("a hostile archive, then honest ones", move || {
+        let w = Hooked::new(&o, NOTHING);
+        for i in 0..2 {
+            let e = check(&bad, None, &w).err();
+            assert!(matches!(e, Some(ArchiveError::Damaged(_))), "{e:?}");
+            for arch in &good {
+                let c = check(arch, None, &w).unwrap();
+                assert_eq!((c.files, c.damaged.len()), (3, 0), "{arch:?}");
+                let st = run(arch, &o.join(format!("d{i}")), &[], None, &w).unwrap();
+                assert_eq!((st.files, st.failed.len()), (3, 0), "{arch:?}");
+                let got = read_member(arch, "d/b", 1 << 20, None, &|| false);
+                assert!(got.unwrap() == data[1..], "{arch:?}");
+            }
+        }
+    });
+    drop(busy);
+    let _ = fs::remove_dir_all(&out);
+}
+
 /// `[a, b, c, d]` is a dictionary of 4 GB.
 const HUGE: &[u8] = &[93, 0xFF, 0xFF, 0xFF, 0xFF];
 
@@ -416,26 +475,41 @@ fn peak() -> u64 {
 /// a program of its own, this one again: the other tests use memory too.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_header_that_counts_millions_of_files_takes_no_memory() {
+fn a_header_that_counts_millions_takes_no_memory() {
     const ALONE: &str = "HOLD_ARCHIVE_TEST_ALONE";
-    let name = "tests::hostile_tests::a_header_that_counts_millions_of_files_takes_no_memory";
+    let name = "tests::hostile_tests::a_header_that_counts_millions_takes_no_memory";
     if let Some(arch) = std::env::var_os(ALONE) {
         let begun = peak();
         let e = Table::read(Path::new(&arch), None, &|| false).err();
         let took = peak() - begun;
         assert!(took < 16 << 20, "{} MB, {e:?}", took >> 20);
-        assert_eq!(e, Some(ArchiveError::TooBig));
+        let refused = [ArchiveError::TooBig, ArchiveError::Damaged(None)];
+        assert!(e.is_some_and(|e| refused.contains(&e)));
         return;
     }
     let out = tmp("hostile-counts-memory");
     let mut header = declares(8_000_000);
     header.resize(8_100_000, 0);
+    // half a million blocks of a coder with 64 inputs, the packed streams 0 to 63, and no stream
+    let n = 500_000;
+    let block: Vec<u8> = [1, 0x11, 0, 64, 1].into_iter().chain(0..64).collect();
+    let inputs = [
+        &[1, 4, 6, 0, 0, 9, 0, 7, 0x0B][..],
+        &num(n as u64),
+        &[0],
+        &block.repeat(n),
+        &[0x0C],
+        &vec![0; n],
+        &[0, 8, 0, 0, 5, 0, 0, 0],
+    ]
+    .concat();
     let arch = out.join("x.7z");
     for (what, bytes) in [
         ("packed", packed_7z(&header)),
         ("plain", sevenz_of(&[], &header)),
+        ("inputs", packed_7z(&inputs)),
     ] {
-        assert!(what == "plain" || bytes.len() < 5000);
+        assert!(what == "plain" || bytes.len() < 30_000);
         fs::write(&arch, bytes).unwrap();
         let run = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", name])
@@ -484,10 +558,100 @@ fn every_count_of_a_header_has_a_limit() {
     }
     // those of all the blocks, with their coders
     let block = [&[4][..], &[1, 0].repeat(4), &[0; 6]].concat();
-    let n = 800_001;
-    let many = [&blocks(n)[..], &block.repeat(n as usize)].concat();
+    let n = 700_000;
+    let many = [
+        &streams(n)[..],
+        &[0],
+        &blocks(n)[2..],
+        &block.repeat(n as usize),
+    ]
+    .concat();
     assert_eq!(read(packed_7z(&many)), Err(ArchiveError::TooBig));
 
+    let _ = fs::remove_dir_all(&out);
+}
+
+/// Each count is within its limit, all together they are not.
+#[test]
+fn a_header_has_one_memory_ceiling() {
+    let out = tmp("hostile-ceiling");
+    let arch = out.join("x.7z");
+    let n = 1_000_000;
+    // a million blocks of a file each, then as many empty files
+    let header = [
+        &[1, 4, 6, 0][..],
+        &num(n as u64),
+        &[9],
+        &vec![0; n],
+        &[0, 7, 0x0B],
+        &num(n as u64),
+        &[0],
+        &[1, 1, 0].repeat(n),
+        &[0x0C],
+        &vec![0; n],
+        &[0, 8, 0, 0, 5],
+        &num(2 * n as u64),
+        &[0, 0],
+    ]
+    .concat();
+    fs::write(&arch, packed_7z(&header)).unwrap();
+    let e = Table::read(&arch, None, &|| false).err();
+    assert_eq!(e, Some(ArchiveError::TooBig));
+    let _ = fs::remove_dir_all(&out);
+}
+
+/// What describes a packed header ends where it says, and is short; so are a coder's properties.
+#[test]
+fn a_description_is_short_and_ends() {
+    let out = tmp("hostile-description");
+    let arch = out.join("x.7z");
+    let read = |packed: &[u8], header: &[u8]| {
+        fs::write(&arch, sevenz_of(packed, header)).unwrap();
+        Table::read(&arch, None, &|| false).map(|t| t.counts())
+    };
+    let damaged = Err(ArchiveError::Damaged(None));
+    let inner = header((&[0], &[]), 0, &[0]);
+    let size = inner.len() as u64;
+    let described = [vec![0x17], streams((&[0], &[]), 0, size, &[size], false)].concat();
+    assert_eq!(read(&inner, &described), Ok((0, 1)));
+    let mut long = described.clone();
+    long.resize(1 << 17, 0);
+    assert_eq!(read(&inner, &long), damaged);
+    let mut open = described.clone();
+    *open.last_mut().unwrap() = 0x19;
+    assert_eq!(read(&inner, &open), damaged);
+
+    // (a method that no reader knows: only its table is read)
+    for (size, opens) in [(1024, true), (1025, false)] {
+        let id = [&[0x21, 0x7F][..], &num(size), &vec![7; size as usize]].concat();
+        let plain = header((&[0x7F], &[]), 5, &[5]);
+        let at = find(&plain, &[1, 0x7F]);
+        let header = [&plain[..at], &id, &plain[at + 2..]].concat();
+        let want = if opens { Ok((0, 1)) } else { damaged.clone() };
+        assert_eq!(read(b"hello", &header), want, "{size}");
+    }
+    let _ = fs::remove_dir_all(&out);
+}
+
+/// What 7-Zip writes when it is given nothing: a start, and no header.
+#[test]
+fn an_archive_of_nothing_opens_empty() {
+    let out = tmp("empty-7z");
+    let arch = out.join("x.7z");
+    let bytes = sevenz_of(&[], &[]);
+    assert_eq!(bytes.len(), 32);
+    fs::write(&arch, &bytes).unwrap();
+    let w = Hooked::new(&out, NOTHING);
+    let table = Table::read(&arch, None, &|| false).unwrap();
+    assert_eq!(table.counts(), (0, 0));
+    assert_eq!(check(&arch, None, &w).unwrap().files, 0);
+    let st = run(&arch, &out.join("d"), &[], None, &w).unwrap();
+    assert_eq!((st.files, st.failed.len()), (0, 0));
+    let mut bad = bytes;
+    bad[8] ^= 1;
+    fs::write(&arch, bad).unwrap();
+    let e = Table::read(&arch, None, &|| false).err();
+    assert_eq!(e, Some(ArchiveError::Damaged(None)));
     let _ = fs::remove_dir_all(&out);
 }
 

@@ -150,7 +150,10 @@ pub(crate) fn open_7z_archive(
     password: Option<&Secret>,
 ) -> Result<sevenz_rust2::Archive> {
     let mut src = BufReader::new(open_source(path).at(path)?);
-    sevenz::header_is_sane(&mut src, password)?;
+    if !sevenz::header_is_sane(&mut src, password)? {
+        // (the crate takes an archive of nothing for a broken one)
+        return Ok(sevenz_rust2::Archive::default());
+    }
     src.rewind()?;
     let given = Secret::given(password).is_some();
     let ar = sevenz_rust2::Archive::read(&mut src, &sz_password(password))

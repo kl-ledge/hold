@@ -1,17 +1,14 @@
 // Copyright (c) 2026 Özer Güzel (gelenmedya). MIT License: see vendor/rustyfiles/LICENSE.
 // From rustyfiles crates/rf-archive/src/own.rs at 00303a5, adapted for Hold.
 
-//! rarchive, the reader of RAR, and of most zips and 7z: members decode in parallel at low
-//! priority, each decoding thread with a taker of its own.
+//! rarchive, the reader of RAR, and of most zips and 7z: members decode in parallel,
+//! each decoding thread with a taker of its own.
 
 use std::borrow::Cow;
 use std::io::{self, Read};
 use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
-
-#[cfg(windows)]
-pub(crate) use hold_win::archive_sys::IoPriority;
 
 use crate::drive::Taker;
 use crate::error::{ArchiveError, At, Result};
@@ -129,6 +126,13 @@ pub(crate) fn prepare(
     needs: &Needs,
     go_on: &dyn Fn() -> Result<()>,
 ) -> Result<Way> {
+    // Its own threads run at the lowest priority without the boost that Windows gives to those that
+    // wait for long: while other programs keep all the processors busy they do not run at all, and
+    // do not hear a cancel either.
+    a.set_priority(rarchive::Priority::Normal);
+    // Its count of the memory in use would wait for ever for a thread that panicked: the number of
+    // threads given to it keeps to the budget.
+    a.set_memory_budget(1 << 50);
     let all = rarchive::threads();
     let budget = rarchive::memory_budget();
     let free = rarchive::available_memory();
@@ -149,9 +153,6 @@ pub(crate) fn prepare(
                 )));
             }
             way.threads = within(window);
-            // (the number of threads keeps to the budget: rarchive's own count of it would wait
-            // for ever for a thread that panicked)
-            a.set_memory_budget(1 << 50);
         }
         Kind::SevenZ => {
             fits(Some(needs.dictionary), free)?;
@@ -250,17 +251,6 @@ fn mtime(e: &rarchive::Entry) -> Option<std::time::SystemTime> {
         );
         timeconv::dos_local_to_systemtime(y, mo, d, h, mi, s)
     })
-}
-
-/// Off Windows there is no wake-up boost to win back; the thread keeps its priority.
-#[cfg(not(windows))]
-pub(crate) struct IoPriority;
-
-#[cfg(not(windows))]
-impl IoPriority {
-    pub(crate) fn raise() -> Self {
-        IoPriority
-    }
 }
 
 /// What [`drive`] leaves.
