@@ -267,8 +267,75 @@ const HEADER_DICTIONARY_MAX: u64 = 256 << 20;
 /// and some tens for each file.
 const HEADER_MAX: u64 = 2 * MAX_NAMES as u64 + (128 << 20);
 /// The most packed streams, blocks and coders, all together: a file alone in its block, encrypted,
-/// has one, one and two, and a million of these can be read.
+/// has one, one and two.
 const MAX_PIECES: u64 = 2 * MAX_MEMBERS as u64;
+/// The most bytes that describe a packed header, and a coder's properties: some tens in both.
+const DESCRIPTION_MAX: u64 = 1 << 16;
+const PROPERTIES_MAX: u64 = 1 << 10;
+
+/// The most memory the readers, and the table made with them, may take for a header.
+const MEMORY_MAX: u64 = 1 << 30;
+
+/// What a header describes, or the bytes one of each takes.
+#[derive(Debug, Default, Clone, Copy)]
+struct Weight {
+    /// The header's own bytes, unpacked.
+    header: u64,
+    files: u64,
+    /// Bytes of the names, in UTF-8.
+    names: u64,
+    blocks: u64,
+    coders: u64,
+    inputs: u64,
+    streams: u64,
+    /// Bytes of the coders' properties.
+    properties: u64,
+}
+
+/// One reader after the other has it all in memory. Measured, in tenths of a byte, by the peak of a
+/// program reading a header with up to a million of each, and rounded up: sevenz-rust2 0.24.2 (which
+/// also holds the header)…
+const FIRST: Weight = Weight {
+    header: 20,
+    files: 1800,
+    names: 12,
+    blocks: 2000,
+    coders: 1100,
+    inputs: 160,
+    streams: 320,
+    properties: 12,
+};
+/// … then rarchive 0.1.2, and the table.
+const SECOND: Weight = Weight {
+    header: 0,
+    files: 6000,
+    names: 36,
+    blocks: 4200,
+    coders: 1360,
+    inputs: 360,
+    streams: 320,
+    properties: 24,
+};
+
+impl Weight {
+    fn times(&self, each: &Weight) -> u64 {
+        let tenths = self.header * each.header
+            + self.files * each.files
+            + self.names * each.names
+            + self.blocks * each.blocks
+            + self.coders * each.coders
+            + self.inputs * each.inputs
+            + self.streams * each.streams
+            + self.properties * each.properties;
+        tenths / 10
+    }
+
+    /// Refuses what takes more than [`MEMORY_MAX`]. (Each count is limited where it is read: none
+    /// of the products overflows.)
+    fn fits(&self) -> Result<()> {
+        within(self.times(&FIRST).max(self.times(&SECOND)), MEMORY_MAX)
+    }
+}
 
 const PACKED_HEADER: u8 = 0x17;
 
@@ -277,10 +344,12 @@ const PACKED_HEADER: u8 = 0x17;
 ///
 /// Only the order all writers use is accepted: what the readers find is then what was counted,
 /// though each forgives other mistakes.
+///
+/// `false` when there is no header: an archive of nothing.
 pub(crate) fn header_is_sane(
     src: &mut (impl Read + Seek),
     password: Option<&Secret>,
-) -> Result<()> {
+) -> Result<bool> {
     let damaged = || ArchiveError::Damaged(None);
     let len = src.seek(SeekFrom::End(0))?;
     src.rewind()?;
@@ -292,7 +361,11 @@ pub(crate) fn header_is_sane(
     }
     let (at, size) = (little_endian(&start[12..20]), little_endian(&start[20..28]));
     if size == 0 {
-        return Ok(());
+        let sum = u64::from(crc32fast::hash(&start[12..]));
+        return match sum == little_endian(&start[8..12]) {
+            true => Ok(false),
+            false => Err(damaged()),
+        };
     }
     let end = at.checked_add(32).and_then(|at| at.checked_add(size));
     if end.is_none_or(|end| end > len) || size > HEADER_MAX {
@@ -303,13 +376,16 @@ pub(crate) fn header_is_sane(
     src.read_exact(&mut first)?;
     if first != [PACKED_HEADER] {
         src.seek(SeekFrom::Start(32 + at))?;
-        return Described::new(BufReader::new(src.take(size))).header();
+        Described::new(BufReader::new(src.take(size)), size).header()?;
+        return Ok(true);
     }
 
-    // (what describes a packed header is a hundred bytes long)
+    if size > DESCRIPTION_MAX {
+        return Err(damaged());
+    }
     let mut head = Vec::new();
-    src.take((size - 1).min(1 << 16)).read_to_end(&mut head)?;
-    let mut streams = Described::new(&head[..]);
+    src.take(size - 1).read_to_end(&mut head)?;
+    let mut streams = Described::new(&head[..], size);
     if streams.byte()? != PACK_INFO {
         return Err(damaged());
     }
@@ -318,21 +394,41 @@ pub(crate) fn header_is_sane(
         return Err(damaged());
     }
     streams.unpack_info()?;
+    // (some writers have the checksum there)
+    let mut read = head.len() - streams.r.len();
+    let mut next = streams.byte()?;
+    let has_parts = next == PARTS;
+    if has_parts {
+        streams.parts()?;
+        read = head.len() - streams.r.len();
+        next = streams.byte()?;
+    }
+    is(next, END)?;
     let asks = (streams.dictionary, streams.biggest);
-    if asks.0 > HEADER_DICTIONARY_MAX || asks.1 > HEADER_MAX || streams.blocks.len() != 1 {
+    if asks.0 > HEADER_DICTIONARY_MAX
+        || asks.1 > HEADER_MAX
+        || !matches!(streams.blocks[..], [(1, _)])
+    {
         return Err(damaged());
     }
-    let read = head.len() - streams.r.len();
-    unpacked(src, &head[..read], password)
+    let parts: &[u8] = if has_parts { &[] } else { &[PARTS, END] };
+    unpacked(src, &[&head[..read], parts].concat(), asks.1, password)?;
+    Ok(true)
 }
 
-/// Reads the header packed in the streams that `streams` describes. The crate has no way to unpack
-/// only that: it is given an archive that has the header as its only file.
-fn unpacked(src: &mut (impl Read + Seek), streams: &[u8], password: Option<&Secret>) -> Result<()> {
+/// Reads the header packed in the streams that `streams` describes, of `size` bytes. The crate has
+/// no way to unpack only that: it is given an archive that has the header as its only file.
+fn unpacked(
+    src: &mut (impl Read + Seek),
+    streams: &[u8],
+    size: u64,
+    password: Option<&Secret>,
+) -> Result<()> {
     let given = Secret::given(password).is_some();
     let password = sz_password(password);
-    // a header with these streams, the parts of the block (one, of its size) and one file
-    let header = [&[1, 4][..], streams, &[8, 0, 0, 5, 1, 0, 0]].concat();
+    // a header with these streams and one file
+    let before = [HEADER, MAIN_STREAMS];
+    let header = [&before[..], streams, &[END, FILES, 1, END, END]].concat();
     let mut start = 0u64.to_le_bytes().to_vec();
     start.extend((header.len() as u64).to_le_bytes());
     start.extend(crc32fast::hash(&header).to_le_bytes());
@@ -344,7 +440,7 @@ fn unpacked(src: &mut (impl Read + Seek), streams: &[u8], password: Option<&Secr
     let decoder = BlockDecoder::new(1, 0, &ar, &password, src);
     let res = decoder.for_each_entries(&mut |_, r| {
         let mut r = Watched::new(r);
-        read = Described::new(BufReader::new(&mut r)).header();
+        read = Described::new(BufReader::new(&mut r), size).header();
         // with a wrong password it is noise, which its checksum tells, at its end
         let noise = read.is_err()
             && crate::list::sz_is_encrypted(&ar)
@@ -380,25 +476,30 @@ struct Described<R> {
     /// The biggest dictionary, and the biggest size of a coder's output.
     dictionary: u64,
     biggest: u64,
-    /// Streams, blocks and coders.
-    pieces: u64,
+    /// What was read of until now.
+    so_far: Weight,
     /// The files in each block, and whether it has a checksum.
     blocks: Vec<(u64, bool)>,
 }
 
 impl<R: Read> Described<R> {
-    fn new(r: R) -> Self {
+    /// `size`: the bytes of the header.
+    fn new(r: R, size: u64) -> Self {
         Described {
             r,
             dictionary: 0,
             biggest: 0,
-            pieces: 0,
+            so_far: Weight {
+                header: size,
+                ..Weight::default()
+            },
             blocks: Vec::new(),
         }
     }
 
     /// All of it, to its end.
     fn header(&mut self) -> Result<()> {
+        self.so_far.fits()?;
         self.expect(HEADER)?;
         let mut next = self.byte()?;
         if next == PROPERTIES {
@@ -436,7 +537,8 @@ impl<R: Read> Described<R> {
     fn pack_info(&mut self) -> Result<()> {
         self.number()?;
         let streams = self.number()?;
-        self.more(streams)?;
+        self.so_far.streams = streams;
+        self.pieces()?;
         let mut next = self.byte()?;
         if next == SIZES {
             self.numbers(streams)?;
@@ -453,18 +555,22 @@ impl<R: Read> Described<R> {
     fn unpack_info(&mut self) -> Result<()> {
         self.expect(BLOCKS)?;
         let blocks = self.count(MAX_MEMBERS as u64)?;
-        self.more(blocks)?;
+        self.so_far.blocks = blocks;
+        self.pieces()?;
         // (not kept elsewhere)
         self.expect(0)?;
-        let mut coders = 0;
+        let mut packed = 0;
         for _ in 0..blocks {
-            let its = self.block()?;
-            self.more(its)?;
-            coders += its;
+            packed += self.block()?;
+            // (they are those of `pack_info`, each used once)
+            if packed > self.so_far.streams {
+                return Err(ArchiveError::Damaged(None));
+            }
+            self.pieces()?;
             self.blocks.push((1, false));
         }
         self.expect(UNPACKED_SIZES)?;
-        for _ in 0..coders {
+        for _ in 0..self.so_far.coders {
             self.biggest = self.biggest.max(self.number()?);
         }
         let mut next = self.byte()?;
@@ -482,7 +588,7 @@ impl<R: Read> Described<R> {
         is(next, END)
     }
 
-    /// One block; gives the number of its coders. The limits on these are those of the readers.
+    /// One block; gives the number of its packed streams. The limits are those of the readers.
     fn block(&mut self) -> Result<u64> {
         let coders = self.count(64)?;
         let mut inputs = 0;
@@ -500,6 +606,10 @@ impl<R: Read> Described<R> {
             }
             if flags & 0x20 != 0 {
                 let size = self.number()?;
+                if size > PROPERTIES_MAX {
+                    return Err(ArchiveError::Damaged(None));
+                }
+                self.so_far.properties += size;
                 let mut properties = [0; 5];
                 let known = size.min(5);
                 let properties = &mut properties[..known as usize];
@@ -507,6 +617,7 @@ impl<R: Read> Described<R> {
                 self.skip(size - known)?;
                 self.dictionary = self.dictionary.max(dictionary(id, properties));
             }
+            within(inputs, 64)?;
             // (no other way to pack it)
             is(flags & 0x80, 0)?;
         }
@@ -516,7 +627,9 @@ impl<R: Read> Described<R> {
             .checked_sub(binds)
             .ok_or(ArchiveError::Damaged(None))?;
         self.numbers(2 * binds + if packed > 1 { packed } else { 0 })?;
-        Ok(coders)
+        self.so_far.coders += coders;
+        self.so_far.inputs += inputs;
+        Ok(packed)
     }
 
     /// The files' contents in the blocks: how many, their sizes, their checksums.
@@ -549,6 +662,8 @@ impl<R: Read> Described<R> {
 
     fn files(&mut self) -> Result<()> {
         let files = self.count(MAX_MEMBERS as u64)?;
+        self.so_far.files = files;
+        self.so_far.fits()?;
         loop {
             let kind = self.byte()?;
             if kind == END {
@@ -595,6 +710,8 @@ impl<R: Read> Described<R> {
                 }
             }
             within(bytes, MAX_NAMES as u64)?;
+            self.so_far.names = bytes;
+            self.so_far.fits()?;
         }
         match names == files {
             true => Ok(()),
@@ -639,10 +756,16 @@ impl<R: Read> Described<R> {
         Ok(high.checked_shl(8 * more).unwrap_or(0) | little_endian(low))
     }
 
-    /// So many streams, blocks or coders more.
-    fn more(&mut self, pieces: u64) -> Result<()> {
-        self.pieces = self.pieces.saturating_add(pieces);
-        within(self.pieces, MAX_PIECES)
+    /// Looks at the number of streams, blocks and coders.
+    fn pieces(&self) -> Result<()> {
+        let Weight {
+            streams,
+            blocks,
+            coders,
+            ..
+        } = self.so_far;
+        within(streams.saturating_add(blocks + coders), MAX_PIECES)?;
+        self.so_far.fits()
     }
 
     /// How many of something there are: [`TooBig`](ArchiveError::TooBig) over `max`.
