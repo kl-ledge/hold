@@ -47,7 +47,7 @@ Spec : [`2026-12-21-hold-lot-3-design.md`](../specs/2026-12-21-hold-lot-3-design
 
 ## Lot 4, aperçu et archives
 
-Spec : [`2026-12-22-hold-lot-4-design.md`](../specs/2026-12-22-hold-lot-4-design.md). Commencé le 2026-12-22 sur la demande du propriétaire, avant la recette des lots 2 et 3. Archives en lecture seule ; l'aperçu d'abord, puis les archives, en PR empilées.
+Spec : [`2026-12-22-hold-lot-4-design.md`](../specs/2026-12-22-hold-lot-4-design.md) · Plan : [`2026-12-22-hold-lot-4.md`](2026-12-22-hold-lot-4.md). Commencé le 2026-12-22 sur la demande du propriétaire, avant la recette des lots 2 et 3. Archives en lecture seule ; l'aperçu d'abord, puis les archives, en PR empilées.
 
 - Ctrl Q à la place de l'autre volet, F3 visionneuse, F4 éditeur.
 - Texte et code, images, PDF.

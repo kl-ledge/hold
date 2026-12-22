@@ -1,6 +1,6 @@
 # Hold, lot 4 : l'aperçu et les archives
 
-Date : 2026-12-22 · État : rédigée par l'agent, à valider par le propriétaire ; les choix marqués **(R)** sont des recommandations à confirmer · Spec générale : [`2026-12-21-hold-design.md`](2026-12-21-hold-design.md) · Lot 3 : [`2026-12-21-hold-lot-3-design.md`](2026-12-21-hold-lot-3-design.md)
+Date : 2026-12-22 · État : validée par le propriétaire le 2026-12-22 ; les choix marqués **(R)** se revoient à la recette · Spec générale : [`2026-12-21-hold-design.md`](2026-12-21-hold-design.md) · Lot 3 : [`2026-12-21-hold-lot-3-design.md`](2026-12-21-hold-lot-3-design.md)
 
 ## Intention
 
