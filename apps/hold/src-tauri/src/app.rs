@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 use hold_core::keymap::Action;
 use hold_core::settings::{self, LoadOutcome, Settings};
 use hold_core::state::{Core, Effects, Env};
+use hold_engine::archives::{ArchiveDirs, ArchiveSizes, Tables};
 use hold_engine::drives::{DrivesRefresher, REFRESH_EVERY};
 use hold_engine::hub::{FRAME, Hub, HubConfig};
 use hold_engine::icons::Icons;
@@ -183,9 +184,10 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
             hold_engine::hub::Outside::log(&*log, &format!("engine: {line}"));
         });
     }
+    let tables = Tables::new();
     let hub = Hub::new(
         core,
-        Arc::new(WinDirs),
+        Arc::new(ArchiveDirs::new(Arc::new(WinDirs), tables.clone())),
         out,
         HubConfig {
             settings_path,
@@ -193,7 +195,8 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
             started,
             frame: FRAME,
             icons: Some(icons),
-            sizes: Arc::new(WinSizes),
+            sizes: Arc::new(ArchiveSizes::new(Arc::new(WinSizes), tables.clone())),
+            archives: Some(tables),
             watch: Some(Arc::new(WinWatch)),
             ops: Some(Arc::new(WinOps)),
             clipboard: Some(Arc::new(WinClip)),

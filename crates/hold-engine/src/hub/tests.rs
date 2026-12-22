@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
+use hold_core::archive::Place;
 use hold_core::entry::{Entry, EntryKind};
 use hold_core::keymap::Action;
 use hold_core::listing::{Changed, FolderSize, ListError};
@@ -22,6 +23,7 @@ use crate::lister::DirSource;
 use crate::sizes::SizeSource;
 use crate::watcher::{WatchEvent, WatchSource};
 
+mod archives;
 mod clip;
 mod ops;
 mod preview;
@@ -129,6 +131,25 @@ impl DirSource for Disk {
             r"D:\interdit" => return Err(ListError::AccessDenied),
             _ => return Err(ListError::NotFound),
         };
+        let n = entries.len();
+        on_batch(entries);
+        Ok(n)
+    }
+
+    fn list_placed(
+        &self,
+        dir: &Path,
+        batch: usize,
+        cancelled: &dyn Fn() -> bool,
+        on_place: &mut dyn FnMut(Place),
+        on_batch: &mut dyn FnMut(Vec<Entry>),
+    ) -> Result<usize, ListError> {
+        let Some(place) = archives::place(dir) else {
+            return self.list(dir, batch, cancelled, on_batch);
+        };
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let entries = archives::list(&place)?;
+        on_place(archives::inside(place));
         let n = entries.len();
         on_batch(entries);
         Ok(n)
@@ -259,6 +280,7 @@ struct Rig {
     clip: Arc<clip::FakeClip>,
     /// The fake menus.
     menus: Arc<clip::FakeMenus>,
+    archives: Arc<archives::FakeArchives>,
     brush: Arc<Brush>,
     icons: Arc<Icons>,
     disk: Arc<Disk>,
@@ -293,6 +315,7 @@ fn rig_full(settings_path: Option<PathBuf>, frame: Duration, kept_sizes: Option<
     let fake_ops = Arc::new(ops::FakeOps::default());
     let fake_clip = Arc::new(clip::FakeClip::default());
     let fake_menus = Arc::new(clip::FakeMenus::default());
+    let fake_archives = Arc::new(archives::FakeArchives::default());
     let hub = Hub::new(
         core,
         disk.clone(),
@@ -303,6 +326,7 @@ fn rig_full(settings_path: Option<PathBuf>, frame: Duration, kept_sizes: Option<
             started: Instant::now(),
             frame,
             icons: Some(icons.clone()),
+            archives: Some(fake_archives.clone()),
             sizes: disk.clone(),
             watch: Some(disk.clone()),
             ops: Some(fake_ops.clone()),
@@ -318,6 +342,7 @@ fn rig_full(settings_path: Option<PathBuf>, frame: Duration, kept_sizes: Option<
         ops: fake_ops,
         clip: fake_clip,
         menus: fake_menus,
+        archives: fake_archives,
         brush,
         icons,
         disk,

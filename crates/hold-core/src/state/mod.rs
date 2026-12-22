@@ -10,6 +10,7 @@
 //! [`Core::on_size`], [`Core::on_command_folder`], [`Core::on_folder_missing`],
 //! [`Core::on_launch_failed`] and [`Core::on_preview`].
 
+mod archives;
 mod clip;
 mod command;
 mod favorites;
@@ -23,6 +24,8 @@ mod preview;
 mod tab;
 mod watch;
 
+#[cfg(test)]
+mod archive_tests;
 #[cfg(test)]
 mod clip_tests;
 #[cfg(test)]
@@ -205,6 +208,16 @@ pub struct OpenJob {
     pub name: String,
 }
 
+/// Looks at a file's content, off the window's thread and the state's lock: is it an archive?
+/// The answer comes back through [`Core::on_looked`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LookJob {
+    /// The tab it is asked from.
+    pub tab: TabId,
+    /// The file.
+    pub path: PathBuf,
+}
+
 /// A line of the command line to carry out off the window's thread and the state's lock:
 /// a folder to look for, a program to launch. A folder found comes back through
 /// [`Core::on_command_folder`], one missing through [`Core::on_folder_missing`], a launch
@@ -253,6 +266,8 @@ pub struct Effects {
     pub resort: Vec<ResortJob>,
     /// Files to open.
     pub open: Vec<OpenJob>,
+    /// Files whose content may be an archive's (Ctrl PgDn).
+    pub look: Vec<LookJob>,
     /// Folder sizes to walk for: a new epoch of a tab gives up that tab's older walks.
     pub sizes: Vec<SizeJob>,
     /// Tabs whose folder walks are given up (a folder change, Ctrl R, the tab closed), before
@@ -294,6 +309,7 @@ impl Effects {
         self.sort.extend(other.sort);
         self.resort.extend(other.resort);
         self.open.extend(other.open);
+        self.look.extend(other.look);
         self.sizes.extend(other.sizes);
         self.cancel_sizes.extend(other.cancel_sizes);
         self.commands.extend(other.commands);
@@ -319,6 +335,7 @@ impl Effects {
             && self.sort.is_empty()
             && self.resort.is_empty()
             && self.open.is_empty()
+            && self.look.is_empty()
             && self.sizes.is_empty()
             && self.cancel_sizes.is_empty()
             && self.commands.is_empty()

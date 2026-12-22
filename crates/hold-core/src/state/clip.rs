@@ -198,6 +198,9 @@ impl Core {
         at: Option<(i32, i32)>,
         fx: &mut Effects,
     ) {
+        if self.refused_inside(p, t) {
+            return;
+        }
         let tab = self.tab(p, t);
         let (dir, view, tab_id) = (tab.path().to_path_buf(), tab.view, tab.id);
         let (target, menu_for) = match sources.as_slice() {
@@ -251,6 +254,10 @@ impl Core {
         let Some((p, t)) = self.locate(open.tab) else {
             return fx;
         };
+        // (a menu opened on the disk, answered from inside an archive, or the other way)
+        if self.refused_inside(p, t) || open.sources.iter().any(|s| self.in_an_archive(&s.path)) {
+            return fx;
+        }
         let action = match choice {
             MenuChoice::Done => return fx,
             MenuChoice::NewFolder => {
@@ -322,7 +329,7 @@ impl Core {
         let Some((p, t)) = self.locate(tab) else {
             return fx;
         };
-        if items.is_empty() {
+        if items.is_empty() || self.refused_inside(p, t) {
             return fx;
         }
         let dir = self.tab(p, t).path().to_path_buf();
@@ -372,7 +379,9 @@ impl Core {
                 }
             );
             let id = self.start_op(work, tab, Origin::New, false, &mut fx);
-            if moves {
+            if let Some(id) = id
+                && moves
+            {
                 self.clears_clipboard(id);
             }
         }

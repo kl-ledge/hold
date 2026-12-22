@@ -699,6 +699,7 @@ mod on_disk {
                     started: Instant::now(),
                     frame: FRAME,
                     icons: None,
+                    archives: None,
                     sizes: Arc::new(WinSizes),
                     watch: Some(Arc::new(WinWatch)),
                     ops: Some(noted.clone()),

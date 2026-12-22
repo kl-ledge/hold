@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+hold-archive.workspace = true
 hold-core.workspace = true
 
 [target.'cfg(windows)'.dependencies]

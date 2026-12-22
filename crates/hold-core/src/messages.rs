@@ -5,6 +5,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::archive::ArchiveFault;
 use crate::format::{NBSP, size_fr};
 use crate::listing::ListError;
 use crate::path;
@@ -58,6 +59,7 @@ pub fn list_failed(
         }
         // (a file's path opens its folder instead: this is only for a file without one)
         ListError::InvalidName | ListError::NotADirectory => invalid_path(&shown),
+        ListError::Archive(fault) => Alert::new(archive_fault(fault), "", ""),
         // The spec has no sentence for other errors: Windows' message, in the form the spec
         // gives a file that does not open. See the open questions of task 6.
         ListError::Os(code) => Alert::new(
@@ -67,6 +69,23 @@ pub fn list_failed(
         ),
         ListError::Cancelled => return None,
     })
+}
+
+/// Why an archive could not be read, in the words of `hold_archive::messages` where it has a
+/// whole sentence.
+pub fn archive_fault(fault: ArchiveFault) -> &'static str {
+    match fault {
+        ArchiveFault::PasswordNeeded => "Cette archive est protégée par un mot de passe.",
+        ArchiveFault::PasswordWrong => "Mot de passe incorrect.",
+        ArchiveFault::Damaged => "Cette archive est abîmée ou incomplète.",
+        ArchiveFault::Unsupported => "Cette archive n'est pas prise en charge.",
+    }
+}
+
+/// What the path line says inside an archive, in the place of the free space: `archive zip,
+/// lecture seule`.
+pub fn archive_label(kind: &str) -> String {
+    format!("archive {kind}, lecture seule")
 }
 
 /// The alert for a path typed in the path line (Ctrl L) that is not one.
@@ -200,6 +219,11 @@ pub fn summary_marked(marked: u64, total: u64, bytes: u64, summary: &str) -> Str
 /// shows), then ` · filtre « rap »`.
 pub fn summary_filtered(summary: &str, text: &str) -> String {
     format!("{summary} · filtre « {text} »")
+}
+
+/// The summary of a folder inside an archive: `summary`, then ` · dans l'archive`.
+pub fn summary_inside(summary: &str) -> String {
+    format!("{summary} · dans l'archive")
 }
 
 /// The summary while a folder is read: `Lecture… 41 200 éléments`.

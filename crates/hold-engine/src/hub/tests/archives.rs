@@ -1,0 +1,243 @@
+//! Archives through the hub: the places told by the listing, the content looked at off the
+//! state's lock, the watch, `cd`, and the tables told when they are no longer wanted.
+
+use std::sync::Condvar;
+
+use hold_core::archive::{ArchivePlace, Place};
+
+use super::*;
+use crate::archives::ArchiveFinder;
+
+/// `D:\x\a.zip` and `D:\programmes\setup.exe` are archives.
+#[derive(Default)]
+pub(super) struct FakeArchives {
+    /// What `in_use` was told last, and how many times it changed.
+    pub used: Mutex<(bool, usize)>,
+    /// The threads the paths were looked at on.
+    pub threads: Mutex<Vec<Option<String>>>,
+    /// While set, looking at a path waits.
+    pub held: (Mutex<bool>, Condvar),
+}
+
+pub(super) fn place(path: &Path) -> Option<ArchivePlace> {
+    let text = path.to_string_lossy();
+    [r"D:\x\a.zip", r"D:\programmes\setup.exe"]
+        .iter()
+        .find_map(|a| {
+            let inner = text.strip_prefix(a)?;
+            (inner.is_empty() || inner.starts_with('\\')).then(|| ArchivePlace {
+                file: a.into(),
+                inner: inner.trim_start_matches('\\').replace('\\', "/"),
+                kind: "zip".into(),
+            })
+        })
+}
+
+impl ArchiveFinder for FakeArchives {
+    fn locate(&self, path: &Path) -> Option<ArchivePlace> {
+        let thread = std::thread::current().name().map(String::from);
+        self.threads.lock().unwrap().push(thread);
+        let held = self.held.0.lock().unwrap();
+        let _held = self
+            .held
+            .1
+            .wait_timeout_while(held, Duration::from_secs(10), |h| *h)
+            .unwrap();
+        place(path)
+    }
+
+    fn in_use(&self, in_use: bool) {
+        let mut used = self.used.lock().unwrap();
+        if used.0 != in_use {
+            *used = (in_use, used.1 + 1);
+        }
+    }
+}
+
+fn go(r: &Rig, path: &'static str) -> Snapshot {
+    let tab = r.hub.snapshot().panes[0].tab.id;
+    r.hub.intent(move |core| core.navigate(tab, path));
+    r.until(|s| s.panes[0].tab.path == path && s.panes[0].tab.listing == ListingState::Ready)
+}
+
+fn wait(what: &str, ok: impl Fn() -> bool) {
+    let end = Instant::now() + Duration::from_secs(10);
+    while !ok() {
+        assert!(Instant::now() < end, "{what}");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn the_place_of_the_listing_reaches_the_state() {
+    let r = rig(None);
+    r.ready();
+    let s = go(&r, r"D:\x\a.zip");
+    let tab = &s.panes[0].tab;
+    assert_eq!(tab.archive.as_deref(), Some("archive zip, lecture seule"));
+    assert!(tab.summary.ends_with("dans l'archive"));
+    // its folder is watched, though the path said nothing before the listing
+    wait("the folder is watched", || {
+        let watched = r.disk.watched.lock().unwrap();
+        watched.len() == 1 && watched.contains_key(Path::new(r"D:\x"))
+    });
+    wait("in use", || *r.archives.used.lock().unwrap() == (true, 1));
+    // another file of the folder changes: nothing; the archive: listed again
+    let calls = r.disk.calls.load(Ordering::SeqCst);
+    let notify = |name: &str| r.disk.notify(r"D:\x", WatchEvent::Names(vec![name.into()]));
+    assert!(notify("a.txt"));
+    assert!(notify("a.zip"));
+    wait("listed again", || {
+        r.disk.calls.load(Ordering::SeqCst) > calls
+    });
+    r.settle(Duration::from_millis(300));
+    assert_eq!(r.disk.calls.load(Ordering::SeqCst), calls + 1);
+    go(&r, r"D:\x\sous");
+    wait("no longer in use", || {
+        *r.archives.used.lock().unwrap() == (false, 2)
+    });
+}
+
+#[test]
+fn ctrl_page_down_looks_at_the_content_on_a_worker() {
+    let r = rig(None);
+    r.ready();
+    let s = go(&r, r"D:\programmes");
+    let (tab, generation) = (s.panes[0].tab.id, s.panes[0].tab.generation);
+    r.hub.intent(move |core| core.cursor_to(tab, generation, 1));
+    *r.archives.held.0.lock().unwrap() = true;
+    r.hub.intent(|core| core.act(Action::EnterArchive, 10, 1));
+    // the state answers while the file is looked at
+    r.hub.intent_wait(|_| Effects::default());
+    assert_eq!(r.hub.snapshot().panes[0].tab.path, r"D:\programmes");
+    *r.archives.held.0.lock().unwrap() = false;
+    r.archives.held.1.notify_all();
+    r.until(|s| s.panes[0].tab.path == r"D:\programmes\setup.exe");
+    let threads = r.archives.threads.lock().unwrap().clone();
+    assert_eq!(threads, [Some("hold-look".to_string())]);
+}
+
+#[test]
+fn the_command_line_goes_into_archives() {
+    let r = rig(None);
+    r.ready();
+    for (line, path) in [
+        ("cd a.zip", r"D:\x\a.zip"),
+        (r"cd D:\programmes\setup.exe", r"D:\programmes\setup.exe"),
+        (r"D:\x\a.zip\photos", r"D:\x\a.zip\photos"),
+        (r"D:\x\a.zip", r"D:\x\a.zip"),
+    ] {
+        go(&r, r"D:\x\sous");
+        go(&r, r"D:\x");
+        r.hub.intent(move |core| core.run_command(line));
+        r.until(|s| s.panes[0].tab.path == path);
+    }
+    // a file typed alone that Enter would open is launched, even if it is an archive too
+    go(&r, r"D:\x");
+    r.hub
+        .intent(|core| core.run_command(r"D:\programmes\setup.exe"));
+    wait("launched", || !r.app.launched.lock().unwrap().is_empty());
+    assert_eq!(
+        r.app.launched.lock().unwrap()[0].0,
+        r"D:\programmes\setup.exe"
+    );
+}
+
+/// The listing of the fake disk's archives: `photos` in each, one file in `photos`.
+pub(super) fn list(place: &ArchivePlace) -> Result<Vec<Entry>, ListError> {
+    match place.inner.as_str() {
+        "" => Ok(vec![Entry::new("photos", EntryKind::Dir, 0, 0, 0)]),
+        "photos" => Ok(vec![Entry::new("mer.jpg", EntryKind::File, 5, 0, 0)]),
+        _ => Err(ListError::NotFound),
+    }
+}
+
+pub(super) fn inside(place: ArchivePlace) -> Place {
+    Place::Archive(place)
+}
+
+/// The real disk and its watch, under a hub.
+#[cfg(windows)]
+#[test]
+fn a_real_archive_changed_then_gone() {
+    use crate::archives::{ArchiveDirs, ArchiveSizes, Tables};
+    use crate::windows::{WinDirs, WinSizes, WinWatch};
+    let dir = std::env::temp_dir().join(format!("hold-hub-arch-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let put = |file: &str| {
+        let source = dir.join(file);
+        std::fs::write(&source, file).unwrap();
+        let made = dir.join("fait.tmp");
+        let zip = hold_archive::Format::Zip;
+        hold_archive::compress(&[source], &made, zip, 5, &mut |_| {}, &|| false).unwrap();
+        // (a listing may hold the old one open for a moment)
+        wait("the archive is replaced", || {
+            std::fs::rename(&made, dir.join("a.zip")).is_ok()
+        });
+    };
+    put("un.txt");
+    let (tx, rx) = mpsc::channel();
+    let app = Arc::new(App {
+        snapshots: Mutex::new(tx),
+        published: AtomicUsize::new(0),
+        opened: Mutex::new(Vec::new()),
+        quit: AtomicBool::new(false),
+        logs: Mutex::new(Vec::new()),
+        launched: Mutex::new(Vec::new()),
+        edited: Mutex::new(Vec::new()),
+    });
+    let tables = Tables::new();
+    let core = Core::new(Settings::default(), dir.join("a.zip"), Env::plain());
+    let hub = Hub::new(
+        core,
+        Arc::new(ArchiveDirs::new(Arc::new(WinDirs), tables.clone())),
+        app,
+        HubConfig {
+            settings_path: None,
+            trace: false,
+            started: Instant::now(),
+            frame: super::super::FRAME,
+            icons: None,
+            sizes: Arc::new(ArchiveSizes::new(Arc::new(WinSizes), tables.clone())),
+            archives: Some(tables),
+            watch: Some(Arc::new(WinWatch)),
+            ops: None,
+            clipboard: None,
+            menus: None,
+            previews: None,
+            kept_sizes: None,
+        },
+    );
+    hub.intent(Core::start);
+    let until = |what: &str, ok: &dyn Fn(&Snapshot) -> bool| {
+        let end = Instant::now() + Duration::from_secs(30);
+        loop {
+            let left = end.saturating_duration_since(Instant::now());
+            match rx.recv_timeout(left) {
+                Ok(s) if ok(&s) => return,
+                Ok(_) => {}
+                Err(_) => panic!("{what}: {:?}", hub.snapshot().panes[0].tab),
+            }
+        }
+    };
+    let shows = |name: &str| {
+        let tab = hub.snapshot().panes[0].tab.clone();
+        let rows = hub.rows(tab.id, tab.generation, 0, 10);
+        tab.archive.is_some()
+            && rows.is_ok_and(|p| {
+                p.rows.len() == 2 && format!("{}.{}", p.rows[1].0, p.rows[1].1) == name
+            })
+    };
+    until("entered", &|_| shows("un.txt"));
+    hub.intent_wait(|_| Effects::default());
+    put("autre.txt");
+    until("read again", &|_| shows("autre.txt"));
+    wait("deleted", || {
+        std::fs::remove_file(dir.join("a.zip")).is_ok()
+    });
+    let folder = dir.to_string_lossy().into_owned();
+    until("climbed", &|s| s.panes[0].tab.path == folder);
+    drop(hub);
+    let _ = std::fs::remove_dir_all(&dir);
+}

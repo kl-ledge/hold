@@ -50,6 +50,7 @@ const SORT_KEYS: readonly string[] = ["name", "ext", "size", "modified", "unsort
 const UNIT_ACTIONS: readonly string[] = [
   "open",
   "parent",
+  "enterArchive",
   "back",
   "forward",
   "driveRoot",
@@ -212,6 +213,7 @@ function isTabView(value: unknown): value is TabView {
     Array.isArray(value.crumbs) &&
     value.crumbs.every(isCrumb) &&
     isNullableString(value.free) &&
+    isNullableString(value.archive) &&
     isSort(value.sort) &&
     (value.view === "details" || value.view === "icons") &&
     typeof value.editing === "boolean" &&
