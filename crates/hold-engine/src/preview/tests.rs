@@ -91,7 +91,7 @@ impl PreviewSource for Source {
                 }
             }
             _ => Loaded {
-                text: Some(name),
+                text: Some(name.into()),
                 ..Loaded::new(Content::Text { note: None })
             },
         }
@@ -189,8 +189,13 @@ impl Rig {
 
     /// Waits until no thread of the service is left.
     fn idle(&self) {
+        self.idle_but(0);
+    }
+
+    /// Waits until only `stuck` threads of the service are left.
+    fn idle_but(&self, stuck: usize) {
         let end = Instant::now() + SOON;
-        while self.threads() > 0 {
+        while self.threads() > stuck {
             assert!(Instant::now() < end, "threads left");
             std::thread::sleep(Duration::from_millis(1));
         }
@@ -427,6 +432,40 @@ fn a_pdf_stuck_as_it_closes_does_not_hold_the_next_preview() {
     close.send(()).unwrap();
     r.idle();
     assert!(alive.upgrade().is_none());
+}
+
+#[test]
+fn one_thread_closes_the_pdfs_shown_no_more() {
+    let r = rig();
+    let closes: Vec<_> = (1..=2)
+        .map(|token| {
+            let (close, gate) = mpsc::channel();
+            *lock(&r.source.closing) = Some(gate);
+            r.show(token, "x.pdf");
+            r.idle_but(token as usize - 1);
+            // (under one lock: the closing thread cannot have started its work)
+            let shared = &r.previews.shared;
+            let mut s = lock(&shared.state);
+            s.retire_shown();
+            let before = s.threads;
+            shared.start_closing(&mut s);
+            let now = *lock(&r.clock);
+            assert_eq!(s.due(now), None, "nothing more to do meanwhile");
+            shared.start_closing(&mut s);
+            assert_eq!(s.threads, before + 1);
+            drop(s);
+            // it takes the PDF, and is stuck closing it: the next one gets a thread
+            let end = Instant::now() + SOON;
+            while !lock(&shared.state).gone_pdfs.is_empty() {
+                assert!(Instant::now() < end, "taken");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            close
+        })
+        .collect();
+    assert_eq!(r.threads(), 2, "one stuck thread a PDF");
+    drop(closes);
+    r.idle();
 }
 
 #[test]

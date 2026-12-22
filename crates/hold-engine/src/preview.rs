@@ -66,7 +66,7 @@ pub struct Loaded {
     /// The facts only the reading gives (`Dimensions`, `Pages`, a folder's counts).
     pub facts: Vec<[String; 2]>,
     /// A text, decoded.
-    pub text: Option<String>,
+    pub text: Option<Arc<str>>,
     /// An image: its MIME type and its bytes.
     pub bytes: Option<(&'static str, Arc<[u8]>)>,
     /// An open PDF, of the source's own type ([`PreviewSource::page`] gets it back).
@@ -212,6 +212,9 @@ struct State {
     gone: Vec<Shown>,
     /// The PDFs shown no more, to free on a thread of their own.
     gone_pdfs: Vec<Shown>,
+    /// A thread was started for them and has not taken them yet. Not set while it closes
+    /// them: stuck there, it does not keep the next ones open.
+    closing_pending: bool,
     /// Answers to give on the service's thread (an image is copied as it is handed over).
     answers: Vec<(Respond, Option<Picture>)>,
 }
@@ -252,7 +255,7 @@ impl State {
                 .shown
                 .as_ref()
                 .is_some_and(|s| !s.drawing && !s.waiting.is_empty());
-        let close = free && !self.gone_pdfs.is_empty();
+        let close = free && !self.closing_pending && !self.gone_pdfs.is_empty();
         if draw || close || !self.gone.is_empty() || !self.answers.is_empty() {
             return Some(now);
         }
@@ -404,20 +407,26 @@ impl Shared {
 
     /// Frees the PDFs shown no more. Without a free thread they wait, their files open.
     fn start_closing(self: &Arc<Self>, s: &mut State) {
-        if s.threads >= MAX_THREADS || s.gone_pdfs.is_empty() {
+        if s.threads >= MAX_THREADS || s.closing_pending || s.gone_pdfs.is_empty() {
             return;
         }
         let me = self.clone();
         s.threads += 1;
+        s.closing_pending = true;
         let spawned = std::thread::Builder::new()
             .name("hold-preview-close".into())
             .spawn(move || {
-                let gone = std::mem::take(&mut lock(&me.state).gone_pdfs);
+                let gone = {
+                    let mut s = lock(&me.state);
+                    s.closing_pending = false;
+                    std::mem::take(&mut s.gone_pdfs)
+                };
                 drop(gone);
                 me.thread_over();
             });
         if spawned.is_err() {
             s.threads -= 1;
+            s.closing_pending = false;
             // (on the service's thread then, once the lock is released)
             s.gone.append(&mut s.gone_pdfs);
         }
@@ -541,9 +550,14 @@ impl Previews {
 
     /// The text shown under `token`; `None` for another token, or another kind of content.
     pub fn text(&self, token: ViewToken) -> Option<String> {
-        let loaded = lock(&self.shared.state).shown_as(token)?.loaded.clone();
+        // (the text alone, not the content: its last owner frees it, and closes its PDF)
+        let text = lock(&self.shared.state)
+            .shown_as(token)?
+            .loaded
+            .text
+            .clone()?;
         // (copied once the lock is released)
-        loaded.text.clone()
+        Some(text.to_string())
     }
 
     /// Hands the image shown under `token` to `respond`, on the service's thread; `None` at
