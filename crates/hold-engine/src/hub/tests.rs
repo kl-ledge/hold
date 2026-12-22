@@ -414,6 +414,8 @@ fn sorting_while_reading_does_not_read_the_disk_again() {
     r.hub.intent(move |core| core.navigate(tab, r"D:\grand"));
     r.until(|s| s.panes[0].tab.received == 300);
     r.hub.intent(|core| core.act(Action::SortSize, 10, 1));
+    // the sort is in before the reading goes on: else it may end first, and is then done again
+    r.until(|s| s.panes[0].tab.sort.key == hold_core::sort::SortKey::Size);
     open.send(()).unwrap();
     let s = r.until(|s| {
         s.panes[0].tab.path == r"D:\grand" && s.panes[0].tab.listing == ListingState::Ready
