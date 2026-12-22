@@ -164,6 +164,76 @@ fn sevenz_of(packed: &[u8], header: &[u8]) -> Vec<u8> {
 
 const LZMA2: &[u8] = &[0x21];
 const LZMA: &[u8] = &[3, 1, 1];
+const PPMD: &[u8] = &[3, 4, 1];
+const ZSTD: &[u8] = &[4, 0xF7, 0x11, 1];
+
+/// A block: its coders, each reading what the next one gives, the bytes the last one reads, and
+/// what each gives.
+type Chain<'a> = (&'a [Coder<'a>], u64, &'a [u64]);
+
+/// Blocks of a file each, packed one after the other.
+fn chains(blocks: &[Chain]) -> Vec<u8> {
+    let count = num(blocks.len() as u64);
+    let mut b = [&[6, 0][..], &count, &[9]].concat();
+    blocks.iter().for_each(|b2| b.extend(num(b2.1)));
+    b.extend([0, 7, 0x0B]);
+    b.extend(&count);
+    b.push(0);
+    for (coders, ..) in blocks {
+        b.push(coders.len() as u8);
+        for (id, properties) in *coders {
+            b.push(id.len() as u8 | if properties.is_empty() { 0 } else { 0x20 });
+            b.extend(*id);
+            if !properties.is_empty() {
+                b.push(properties.len() as u8);
+                b.extend(*properties);
+            }
+        }
+        (1..coders.len() as u8).for_each(|i| b.extend([i - 1, i]));
+    }
+    b.push(0x0C);
+    let sizes = blocks.iter().flat_map(|b| b.2);
+    sizes.for_each(|size| b.extend(num(*size)));
+    b.extend([0, 0]);
+    b
+}
+
+/// The header of files `f0`, `f1`…, each alone in its block.
+fn header_of(blocks: &[Chain]) -> Vec<u8> {
+    let streams = chains(blocks);
+    let one = header((&[0], &[]), 0, &vec![0; blocks.len()]);
+    let files = find(&one, &[0, 5, blocks.len() as u8, 0x11]) + 1;
+    // (with the description of the parts, here none: the readers want it)
+    let streams = &streams[..streams.len() - 1];
+    [&[1, 4][..], streams, &[8, 0, 0], &one[files..]].concat()
+}
+
+/// LZMA2 that packs nothing, with its end: the bytes go through the dictionary all the same.
+fn stored(data: &[u8]) -> Vec<u8> {
+    let mut b = Vec::new();
+    for (i, piece) in data.chunks(1 << 16).enumerate() {
+        b.push(if i == 0 { 1 } else { 2 });
+        b.extend((piece.len() as u16).wrapping_sub(1).to_be_bytes());
+        b.extend(piece);
+    }
+    b.push(0);
+    b
+}
+
+/// A 7z whose header went through `n` coders of LZMA2, each with the dictionary `dictionary`
+/// stands for.
+fn packed_again_and_again(header: &[u8], n: usize, dictionary: u8) -> Vec<u8> {
+    let (mut level, mut sizes) = (header.to_vec(), vec![header.len() as u64]);
+    for _ in 1..n {
+        level = stored(&level);
+        sizes.push(level.len() as u64);
+    }
+    let packed = [lzma2(&level), vec![0]].concat();
+    let properties = [dictionary];
+    let coders = vec![(LZMA2, &properties[..]); n];
+    let described = chains(&[(&coders, packed.len() as u64, &sizes)]);
+    sevenz_of(&packed, &[vec![0x17], described].concat())
+}
 
 /// An LZMA2 stream, without its end.
 fn lzma2(data: &[u8]) -> Vec<u8> {
@@ -391,6 +461,38 @@ fn a_busy_machine_only_slows_the_reading() {
     let _ = fs::remove_dir_all(&out);
 }
 
+/// Over 4 MB, a thread of rarchive's decodes ahead of the one that writes, which waits for it. The
+/// cancel comes as soon as a file is begun, long before its end; or after a while, if nothing is
+/// ever decoded.
+#[test]
+fn a_cancel_is_heard_on_a_busy_machine() {
+    let out = tmp("hostile-busy-cancel");
+    let packed = stored(&vec![7; 12 << 20]);
+    let header = header((LZMA2, &[16]), packed.len() as u64, &[12 << 20]);
+    let arch = out.join("x.7z");
+    fs::write(&arch, sevenz_of(&packed, &header)).unwrap();
+    let busy = Busy::new();
+    let o = out.clone();
+    let e = soon("a cancel", move || {
+        let (dest, begun) = (o.join("d"), Instant::now());
+        let w = std::sync::OnceLock::<&Hooked>::new();
+        let hook = |what: &str, _: &Path| {
+            let late = begun.elapsed() > Duration::from_secs(5);
+            if what == "check" && (late || fs::metadata(dest.join("f0")).is_ok()) {
+                w.get().unwrap().cancel.store(true, Ordering::SeqCst);
+            }
+        };
+        let hooked = Hooked::new(&o, &hook);
+        let _ = w.set(&hooked);
+        let e = run(&arch, &dest, &[], None, &hooked).err();
+        assert!(hooked.cancel.load(Ordering::SeqCst) && is_empty(&dest));
+        e
+    });
+    drop(busy);
+    assert_eq!(e, Some(ArchiveError::Cancelled));
+    let _ = fs::remove_dir_all(&out);
+}
+
 /// `[a, b, c, d]` is a dictionary of 4 GB.
 const HUGE: &[u8] = &[93, 0xFF, 0xFF, 0xFF, 0xFF];
 
@@ -430,6 +532,14 @@ fn a_header_that_asks_for_gigabytes_is_damaged() {
     // (257 MB)
     let more = [93, 0, 0, 0, 0x10 + 1];
     assert_eq!(table(&all, &pack((LZMA, &more), 5, &packed, size)), damaged);
+    // (each under the limit, not their sum: 2 of 192 MB; 2 of 96 MB and 2 of 1 MB are)
+    for (n, dictionary, opens) in [(2, 31, false), (2, 29, true), (2, 16, true)] {
+        let bytes = packed_again_and_again(&header((&[0], &[]), 0, &[0]), n, dictionary);
+        fs::write(&arch, bytes).unwrap();
+        let read = Table::read(&arch, None, &|| false).map(|t| t.counts());
+        let want = if opens { Ok((0, 1)) } else { damaged.clone() };
+        assert_eq!(read, want, "{n} of {dictionary}");
+    }
     let long = pack((LZMA, &properties), 5, &packed, 1 << 40);
     assert_eq!(table(&all, &long), damaged);
     // packed twice: the second description is only known once the first is decoded
@@ -471,13 +581,27 @@ fn peak() -> u64 {
         * 1024
 }
 
-/// The readers make room for as many files as a header says, before they look for them. Measured in
-/// a program of its own, this one again: the other tests use memory too.
+#[cfg(target_os = "linux")]
+const ALONE: &str = "HOLD_ARCHIVE_TEST_ALONE";
+
+/// Runs one of the tests again, about `arch`, in a program of its own: the others use memory too.
+#[cfg(target_os = "linux")]
+fn alone(test: &str, arch: &Path, what: &str) {
+    let run = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &format!("tests::hostile_tests::{test}")])
+        .env(ALONE, arch)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&run.stdout);
+    assert!(run.status.success(), "{what}: {said}");
+    assert!(said.contains("1 passed"), "{what}: {said}");
+}
+
+/// The readers make room for as many files as a header says, before they look for them, and for the
+/// dictionaries of all the coders that it went through.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_header_that_counts_millions_takes_no_memory() {
-    const ALONE: &str = "HOLD_ARCHIVE_TEST_ALONE";
-    let name = "tests::hostile_tests::a_header_that_counts_millions_takes_no_memory";
     if let Some(arch) = std::env::var_os(ALONE) {
         let begun = peak();
         let e = Table::read(Path::new(&arch), None, &|| false).err();
@@ -503,22 +627,26 @@ fn a_header_that_counts_millions_takes_no_memory() {
         &[0, 8, 0, 0, 5, 0, 0, 0],
     ]
     .concat();
+    // an honest header but for its padding, that fills ten dictionaries of 256 MB
+    let padding = [&[0x19][..], &num(1 << 20), &vec![0; 1 << 20]].concat();
+    let padded = [&[1, 5, 0][..], &padding.repeat(24), &[0, 0]].concat();
+    // coders whose dictionaries are nothing, and whose tables of literals take 6 MB each
+    let literals: Coder = (LZMA, &[44, 0, 16, 0, 0]);
+    let literals = chains(&[(&[literals; 60], 16, &[100; 60])]);
     let arch = out.join("x.7z");
     for (what, bytes) in [
         ("packed", packed_7z(&header)),
         ("plain", sevenz_of(&[], &header)),
         ("inputs", packed_7z(&inputs)),
+        ("chained", packed_again_and_again(&padded, 10, 32)),
+        (
+            "literals",
+            sevenz_of(&[0; 16], &[vec![0x17], literals].concat()),
+        ),
     ] {
         assert!(what == "plain" || bytes.len() < 30_000);
         fs::write(&arch, bytes).unwrap();
-        let run = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", name])
-            .env(ALONE, &arch)
-            .output()
-            .unwrap();
-        let said = String::from_utf8_lossy(&run.stdout);
-        assert!(run.status.success(), "{what}: {said}");
-        assert!(said.contains("1 passed"), "{what}: {said}");
+        alone("a_header_that_counts_millions_takes_no_memory", &arch, what);
     }
     let _ = fs::remove_dir_all(&out);
 }
@@ -667,6 +795,114 @@ fn a_header_has_one_list_of_files() {
         let e = Table::read(&arch, None, &|| false).err();
         assert_eq!(e, Some(ArchiveError::Damaged(None)));
     }
+    // nor does it have two lists of their names
+    let names = find(&one, &[0x11]);
+    let names = &one[names..one.len() - 2];
+    for (lists, opens) in [(1, true), (2, false)] {
+        let end = one.len() - 2 - names.len();
+        let header = [&one[..end], &names.repeat(lists), &[0, 0]].concat();
+        fs::write(&arch, sevenz_of(b"hello", &header)).unwrap();
+        assert_eq!(Table::read(&arch, None, &|| false).is_ok(), opens);
+    }
+    let _ = fs::remove_dir_all(&out);
+}
+
+/// rarchive makes the decoders behind a stream again for each coder that reads it: four times four
+/// times four… And only BCJ2 reads several streams.
+#[test]
+fn a_stream_is_read_once() {
+    let out = tmp("hostile-streams");
+    let arch = out.join("x.7z");
+    const BCJ2: &[u8] = &[3, 3, 1, 0x1B];
+    for (id, inputs, binds, opens) in [
+        (BCJ2, 4, [0, 1, 1, 2], true),
+        (BCJ2, 4, [0, 1, 1, 1], false),
+        (BCJ2, 5, [0, 1, 1, 2], false),
+        (&[0x7F][..], 4, [0, 1, 1, 2], false),
+    ] {
+        let packed: Vec<u8> = (2..inputs + 2).collect();
+        let block = [
+            &[3, 0x10 | id.len() as u8][..],
+            id,
+            &[inputs, 1, 1, 0, 1, 0],
+            &binds,
+            &packed,
+        ]
+        .concat();
+        let n = packed.len() as u8;
+        let header = [
+            &[1, 4, 6, 0, n, 9][..],
+            &vec![1; n.into()],
+            &[0, 7, 0x0B, 1, 0],
+            &block,
+            &[0x0C, 1, 1, 1, 0, 8, 0, 0],
+            &[5, 1, 0x11, 5, 0, b'f', 0, 0, 0, 0, 0],
+        ]
+        .concat();
+        fs::write(&arch, sevenz_of(&[0; 8], &header)).unwrap();
+        let read = Table::read(&arch, None, &|| false).map(|t| t.counts());
+        let want = match opens {
+            true => Ok((0, 1)),
+            false => Err(ArchiveError::Damaged(None)),
+        };
+        assert_eq!(read, want, "{inputs} {binds:?}");
+    }
+    let _ = fs::remove_dir_all(&out);
+}
+
+/// An x86 program as 7-Zip packs it: BCJ2, which reads four streams, three of them LZMA's.
+#[test]
+fn a_program_packed_by_bcj2_is_read() {
+    use lzma_rust2::filter::bcj2::{Bcj2Options, Bcj2Writer};
+    let out = tmp("bcj2");
+    // calls to a few functions, among noise
+    let mut data = Vec::new();
+    for (i, noise) in noise(1, 5 << 20).chunks(16).enumerate() {
+        data.extend(noise);
+        let to = (i as u32 % 7) * 1000;
+        data.push(0xE8);
+        data.extend(to.wrapping_sub(data.len() as u32 + 4).to_le_bytes());
+    }
+    let mut w = Bcj2Writer::new([const { Vec::new() }; 4], &Bcj2Options::default()).unwrap();
+    w.write_all(&data).unwrap();
+    let parts = w.finish().unwrap();
+    let options = lzma_rust2::LzmaOptions::with_preset(1);
+    let properties = [&[options.get_props()][..], &options.dict_size.to_le_bytes()].concat();
+    let pack = |data: &[u8]| {
+        let mut w = lzma_rust2::LzmaWriter::new_no_header(Vec::new(), &options, false).unwrap();
+        w.write_all(data).unwrap();
+        w.finish().unwrap()
+    };
+    let packed = [
+        pack(&parts[0]),
+        pack(&parts[1]),
+        pack(&parts[2]),
+        parts[3].clone(),
+    ];
+    let lzma = [&[0x23, 3, 1, 1, 5][..], &properties].concat();
+    let mut header = vec![1, 4, 6, 0, 4, 9];
+    packed
+        .iter()
+        .for_each(|p| header.extend(num(p.len() as u64)));
+    header.extend([0, 7, 0x0B, 1, 0, 4, 0x14, 3, 3, 1, 0x1B, 4, 1]);
+    header.extend(lzma.repeat(3));
+    header.extend([0, 1, 1, 2, 2, 3]);
+    header.extend([4, 5, 6, 3, 0x0C]);
+    let sizes = [&data, &parts[0], &parts[1], &parts[2]];
+    sizes
+        .iter()
+        .for_each(|d| header.extend(num(d.len() as u64)));
+    header.extend([0x0A, 1]);
+    header.extend(crc32fast::hash(&data).to_le_bytes());
+    header.extend([0, 8, 0, 0, 5, 1, 0x11, 5, 0, b'f', 0, 0, 0, 0, 0]);
+    let arch = out.join("x.7z");
+    fs::write(&arch, sevenz_of(&packed.concat(), &header)).unwrap();
+    let w = Hooked::new(&out, NOTHING);
+    let c = check(&arch, None, &w).unwrap();
+    assert_eq!((c.files, c.damaged.len()), (1, 0));
+    let st = run(&arch, &out.join("d"), &[], None, &w).unwrap();
+    assert_eq!((st.files, st.failed.len()), (1, 0));
+    assert!(fs::read(out.join("d/f")).unwrap() == data);
     let _ = fs::remove_dir_all(&out);
 }
 
@@ -778,6 +1014,39 @@ fn a_member_that_asks_for_gigabytes_is_refused() {
         assert_eq!(e.as_ref() == Some(&huge), refused, "{coder:?}: {e:?}");
     }
 
+    // the coders of one block, all together: each is within the limit; what is made up as zstd says
+    // nothing of its dictionary, which has up to 128 MB
+    let half: Coder = (LZMA2, &[34]);
+    let model: Coder = (PPMD, &[6, 0, 0, 0, 0x30]);
+    let lzma: Coder = (LZMA, &[93, 0, 0, 0, 0x30]);
+    let zstd: Coder = (ZSTD, &[]);
+    let small: Coder = (LZMA2, &[28]);
+    for (coders, refused) in [
+        (&[half; 3][..], true),
+        (&[half; 2], false),
+        (&[model, lzma], true),
+        (&[zstd; 9], true),
+        (&[zstd; 8], false),
+        (&[small; 4], false),
+        // (the most that Hold packs with)
+        (&[(LZMA2, &[36])], false),
+    ] {
+        let sizes = vec![100; coders.len()];
+        let header = header_of(&[(coders, 16, &sizes)]);
+        fs::write(&arch, sevenz_of(&[0; 16], &header)).unwrap();
+        let e = check(&arch, None, &w).err();
+        assert_eq!(e.as_ref() == Some(&huge), refused, "{coders:?}: {e:?}");
+        let e = read_member(&arch, "f0", 1000, None, &|| false).err();
+        assert_eq!(e.as_ref() == Some(&huge), refused, "{coders:?}: {e:?}");
+    }
+    // a method that rarchive does not know: the other reader has the rest
+    let unknown: Coder = (&[0x7F, 1, 2], &[]);
+    let header = header_of(&[(&[unknown], 4, &[4]), (&[(LZMA, HUGE)], 16, &[100])]);
+    fs::write(&arch, sevenz_of(&[0; 20], &header)).unwrap();
+    assert_eq!(check(&arch, None, &w).err(), Some(huge.clone()));
+    let e = read_member(&arch, "f1", 1000, None, &|| false).err();
+    assert_eq!(e, Some(huge.clone()));
+
     // a zip whose first member says it is LZMA; the other one is read
     let head = [&[9, 4, 5, 0][..], HUGE, &[0; 20]].concat();
     let mut bytes = zip(&[("a", &head), ("ok.txt", b"y")], None);
@@ -824,7 +1093,63 @@ fn a_dictionary_is_held_against_the_free_memory() {
     }
 }
 
+/// Blocks that decode at the same time share the memory that one may take.
+#[test]
+fn threads_share_one_limit() {
+    use crate::own::at_once;
+    let (mb, gb) = (1 << 20, 1 << 30);
+    for (memory, budget, free, threads) in [
+        (64 * mb, 256 * mb, None, 4),
+        (64 * mb, 2 * gb, None, 16),
+        (gb, 2 * gb, Some(16 * gb), 1),
+        (512 * mb, 2 * gb, Some(16 * gb), 2),
+        // (half of what is free)
+        (64 * mb, 256 * mb, Some(256 * mb), 2),
+        (64 * mb, 256 * mb, Some(mb), 1),
+        (mb, 2 * gb, None, 20),
+        (0, 0, None, 1),
+    ] {
+        let n = at_once(memory, budget, free, 20);
+        assert_eq!(n, threads, "{memory} {budget} {free:?}");
+    }
+}
+
 // ---------------------------------------------------------------- depth
+
+/// Every folder made is remembered: not with its whole path, which a thousand folders deep is far
+/// longer than its name.
+#[cfg(target_os = "linux")]
+#[test]
+fn deep_folders_take_little_memory() {
+    if let Some(arch) = std::env::var_os(ALONE) {
+        let arch = Path::new(&arch);
+        let out = arch.parent().unwrap();
+        let begun = peak();
+        let w = Hooked::new(out, NOTHING);
+        // (every file is damaged: its folders are known, and to be removed)
+        let st = run(arch, &out.join("d"), &[], None, &w).unwrap();
+        let took = peak() - begun;
+        assert_eq!((st.files, st.failed.len()), (0, 8));
+        assert!(is_empty(&out.join("d")));
+        assert!(took < 16 << 20, "{} MB", took >> 20);
+        return;
+    }
+    let out = tmp("hostile-folders-memory");
+    let arch = out.join("x.zip");
+    let names: Vec<String> = (0..8)
+        .map(|i| format!("{i}/{}f", "abc/".repeat(980)))
+        .collect();
+    let items: Vec<Item> = names.iter().map(|n| (&**n, &b"precious"[..])).collect();
+    let mut bytes = zip(&items, None);
+    let mut at = 0;
+    while let Some(i) = bytes[at..].windows(8).position(|w| w == b"precious") {
+        bytes[at + i] ^= 1;
+        at += i;
+    }
+    fs::write(&arch, bytes).unwrap();
+    alone("deep_folders_take_little_memory", &arch, "folders");
+    let _ = fs::remove_dir_all(&out);
+}
 
 /// A tar of `folders` nested folders with a file in the last.
 fn deep(folders: usize) -> Vec<u8> {

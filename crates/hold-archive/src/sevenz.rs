@@ -7,12 +7,12 @@ use std::path::Path;
 
 use sevenz_rust2::{Archive, BlockDecoder, EncoderMethod};
 
-use crate::Secret;
 use crate::drive::{Taker, drain, pour};
 use crate::error::{ArchiveError, At, Result};
 use crate::list::{CHUNK, Found, What, map_7z_pw, nt_mtime, open_7z_archive, sz_password};
 use crate::table::{MAX_MEMBERS, MAX_NAMES, MAX_PATH};
 use crate::volume::open_source;
+use crate::{Secret, own};
 
 /// `FILE_ATTRIBUTE_REPARSE_POINT`, as a 7z made on Windows stores it: a link.
 pub(crate) const REPARSE_POINT: u32 = 0x400;
@@ -46,10 +46,17 @@ pub(crate) fn found(e: &sevenz_rust2::ArchiveEntry, encrypted: bool) -> Found {
     }
 }
 
+/// The archive, to decode it: refused when a block's dictionaries take too much.
+pub(crate) fn open_to_decode(path: &Path, password: Option<&Secret>) -> Result<Archive> {
+    let ar = open_7z_archive(path, password)?;
+    own::fits(Some(needs(&ar).dictionary), rarchive::available_memory())?;
+    Ok(ar)
+}
+
 /// Reads the members, block after block. A block that breaks loses its later members only.
 pub(crate) fn drive<T: Taker>(path: &Path, password: Option<&Secret>, t: &mut T) -> Result<()> {
     let given = Secret::given(password).is_some();
-    let ar = open_7z_archive(path, password)?;
+    let ar = open_to_decode(path, password)?;
     let encrypted = crate::list::sz_is_encrypted(&ar);
     let mut count = vec![0; ar.files.len()];
     for (n, i) in order(&ar).into_iter().enumerate() {
@@ -223,8 +230,10 @@ pub(crate) fn verify(
 /// What reading the content of a 7z asks for.
 #[derive(Default)]
 pub(crate) struct Needs {
-    /// The most memory a block's dictionaries take.
+    /// The most memory a block's [dictionaries](Memory::dictionary) take.
     pub dictionary: u64,
+    /// The most memory a block takes, everything counted.
+    pub memory: u64,
     /// rarchive must keep to one thread. It cuts an LZMA2 stream this big into pieces and decodes
     /// them ahead on threads of its own, each into a buffer as big as the piece says it is: a
     /// made-up piece can say terabytes, and a refused buffer ends the program; one of those threads
@@ -238,10 +247,14 @@ const AHEAD: u64 = 16 << 20;
 pub(crate) fn needs(ar: &Archive) -> Needs {
     let mut needs = Needs::default();
     for block in &ar.blocks {
-        let coders = || block.coders.iter().map(|c| (c.encoder_method_id(), c));
-        let memory = coders().map(|(id, c)| dictionary(id, c.properties())).sum();
-        needs.dictionary = needs.dictionary.max(memory);
-        let lzma2 = coders().any(|(id, _)| id == EncoderMethod::ID_LZMA2);
+        let mut memory = Memory::default();
+        let mut lzma2 = false;
+        for coder in &block.coders {
+            memory.add(coder.encoder_method_id(), coder.properties());
+            lzma2 |= coder.encoder_method_id() == EncoderMethod::ID_LZMA2;
+        }
+        needs.dictionary = needs.dictionary.max(memory.dictionary());
+        needs.memory = needs.memory.max(memory.all());
         // (of any coder: the last one's need not be as big)
         let mut sizes = (0..block.coders.len()).map(|i| block.get_unpack_size_at_index(i));
         needs.alone |= lzma2 && sizes.any(|size| size >= AHEAD);
@@ -249,19 +262,59 @@ pub(crate) fn needs(ar: &Archive) -> Needs {
     needs
 }
 
-/// The memory a coder of a 7z asks for, by its properties.
-fn dictionary(id: &[u8], properties: &[u8]) -> u64 {
-    match (id, properties) {
-        (EncoderMethod::ID_LZMA | EncoderMethod::ID_PPMD, &[_, a, b, c, d, ..]) => {
-            u32::from_le_bytes([a, b, c, d]).into()
-        }
-        (EncoderMethod::ID_LZMA2, &[p, ..]) if p < 40 => (2 | u64::from(p & 1)) << (p / 2 + 11),
-        (EncoderMethod::ID_LZMA2, _) => u32::MAX.into(),
-        _ => 0,
+const MB: u64 = 1 << 20;
+
+/// What the coders of one block take, in either reader. They are all at work at once: it is their
+/// sum that has a limit.
+#[derive(Default)]
+struct Memory {
+    dictionaries: u64,
+    /// Beside the dictionaries: their buffers, and the tables of what they learn.
+    around: u64,
+}
+
+impl Memory {
+    /// The most that honest coders take around their dictionaries: BCJ2 and what it reads take 20
+    /// MB.
+    const AROUND: u64 = 64 * MB;
+
+    /// Counts one more coder, by its method and properties.
+    fn add(&mut self, id: &[u8], properties: &[u8]) {
+        let size = |a, b, c, d| u64::from(u32::from_le_bytes([a, b, c, d]));
+        let (dictionary, around) = match (id, properties) {
+            (EncoderMethod::ID_LZMA, &[p, a, b, c, d, ..]) => {
+                // (`p` is lc + 9 lp + 45 pb: 768 numbers of two bytes for each value of lc + lp bits)
+                let bits = p % 9 + p / 9 % 5;
+                (size(a, b, c, d), 3 * MB + (1536 << bits))
+            }
+            (EncoderMethod::ID_LZMA2, &[p, ..]) if p < 40 => {
+                ((2 | u64::from(p & 1)) << (p / 2 + 11), 3 * MB)
+            }
+            (EncoderMethod::ID_LZMA2, _) => (u32::MAX.into(), 0),
+            (EncoderMethod::ID_PPMD, &[_, a, b, c, d, ..]) => (size(a, b, c, d), 0),
+            // (its data says how much, and its decoder refuses more than this)
+            (EncoderMethod::ID_ZSTD, _) => (128 * MB, 0),
+            (EncoderMethod::ID_BZIP2 | EncoderMethod::ID_BCJ2, _) => (0, 4 * MB),
+            // (AES, Deflate, filters: some tens of kilobytes)
+            _ => (0, 0),
+        };
+        self.dictionaries += dictionary;
+        // (rarchive reads each packed stream through a buffer of 1 MB; BCJ2's are counted above)
+        self.around += around + MB;
+    }
+
+    /// What the limits are about: the dictionaries, and what no honest block takes around them.
+    fn dictionary(&self) -> u64 {
+        self.dictionaries + self.around.saturating_sub(Self::AROUND)
+    }
+
+    fn all(&self) -> u64 {
+        self.dictionaries + self.around
     }
 }
 
-/// The biggest dictionary of a packed header: 7-Zip gives it no more than its own size.
+/// The most memory for the [dictionaries](Memory::dictionary) of a packed header: 7-Zip gives it
+/// one, of no more than its own size.
 const HEADER_DICTIONARY_MAX: u64 = 256 << 20;
 /// The most bytes of a header: a full [table](crate::Table) takes two for each letter of its names,
 /// and some tens for each file.
@@ -273,7 +326,8 @@ const MAX_PIECES: u64 = 2 * MAX_MEMBERS as u64;
 const DESCRIPTION_MAX: u64 = 1 << 16;
 const PROPERTIES_MAX: u64 = 1 << 10;
 
-/// The most memory the readers, and the table made with them, may take for a header.
+/// The most memory the readers, and the table made with them, may take for a header: while it is
+/// unpacked, then while it is read.
 const MEMORY_MAX: u64 = 1 << 30;
 
 /// What a header describes, or the bytes one of each takes.
@@ -404,15 +458,17 @@ pub(crate) fn header_is_sane(
         next = streams.byte()?;
     }
     is(next, END)?;
-    let asks = (streams.dictionary, streams.biggest);
-    if asks.0 > HEADER_DICTIONARY_MAX
-        || asks.1 > HEADER_MAX
+    let size = streams.biggest;
+    if streams.memory.dictionary() > HEADER_DICTIONARY_MAX
+        || size > HEADER_MAX
         || !matches!(streams.blocks[..], [(1, _)])
     {
         return Err(damaged());
     }
+    // (the crate gives it twice its size, as it grows)
+    within(streams.memory.all() + 2 * size, MEMORY_MAX)?;
     let parts: &[u8] = if has_parts { &[] } else { &[PARTS, END] };
-    unpacked(src, &[&head[..read], parts].concat(), asks.1, password)?;
+    unpacked(src, &[&head[..read], parts].concat(), size, password)?;
     Ok(true)
 }
 
@@ -473,8 +529,8 @@ const NAMES: u8 = 0x11;
 /// soon as it is said, and nothing is made from it but [`blocks`](Self::blocks), as they come.
 struct Described<R> {
     r: R,
-    /// The biggest dictionary, and the biggest size of a coder's output.
-    dictionary: u64,
+    /// What the coders of the last block take, and the biggest size of a coder's output.
+    memory: Memory,
     biggest: u64,
     /// What was read of until now.
     so_far: Weight,
@@ -487,7 +543,7 @@ impl<R: Read> Described<R> {
     fn new(r: R, size: u64) -> Self {
         Described {
             r,
-            dictionary: 0,
+            memory: Memory::default(),
             biggest: 0,
             so_far: Weight {
                 header: size,
@@ -591,6 +647,7 @@ impl<R: Read> Described<R> {
     /// One block; gives the number of its packed streams. The limits are those of the readers.
     fn block(&mut self) -> Result<u64> {
         let coders = self.count(64)?;
+        self.memory = Memory::default();
         let mut inputs = 0;
         for _ in 0..coders {
             let flags = self.byte()?;
@@ -600,23 +657,29 @@ impl<R: Read> Described<R> {
             if flags & 0x10 == 0 {
                 inputs += 1;
             } else {
-                inputs += self.count(64)?;
+                // (both readers know no other coder that reads several streams, and BCJ2 reads four;
+                // that none is read twice is the crate's to say)
+                let several = self.count(64)?;
+                if several > 1 && (several != 4 || *id != *EncoderMethod::ID_BCJ2) {
+                    return Err(ArchiveError::Damaged(None));
+                }
+                inputs += several;
                 // (one output each)
                 self.expect(1)?;
             }
+            let mut properties = [0; 5];
+            let mut known = 0;
             if flags & 0x20 != 0 {
                 let size = self.number()?;
                 if size > PROPERTIES_MAX {
                     return Err(ArchiveError::Damaged(None));
                 }
                 self.so_far.properties += size;
-                let mut properties = [0; 5];
-                let known = size.min(5);
-                let properties = &mut properties[..known as usize];
-                self.r.read_exact(properties)?;
+                known = size.min(5);
+                self.r.read_exact(&mut properties[..known as usize])?;
                 self.skip(size - known)?;
-                self.dictionary = self.dictionary.max(dictionary(id, properties));
             }
+            self.memory.add(id, &properties[..known as usize]);
             within(inputs, 64)?;
             // (no other way to pack it)
             is(flags & 0x80, 0)?;
@@ -664,6 +727,7 @@ impl<R: Read> Described<R> {
         let files = self.count(MAX_MEMBERS as u64)?;
         self.so_far.files = files;
         self.so_far.fits()?;
+        let mut named = false;
         loop {
             let kind = self.byte()?;
             if kind == END {
@@ -671,6 +735,10 @@ impl<R: Read> Described<R> {
             }
             let size = self.number()?;
             if kind == NAMES {
+                // (the names of a second list would be held beside those of the first)
+                if std::mem::replace(&mut named, true) {
+                    return Err(ArchiveError::Damaged(None));
+                }
                 self.names(files, size)?;
             } else {
                 // (a bit and eight bytes for each file at most, or some padding)
