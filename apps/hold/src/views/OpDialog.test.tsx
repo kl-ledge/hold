@@ -323,19 +323,30 @@ test("Copier: looking at the destination says so after 300 ms only", () => {
   }
 });
 
-test("another destination proposed takes the place of the text, all selected", () => {
+test("another destination proposed takes the place of the old proposal, all selected", () => {
   const { rerender } = render(<OpDialog dialog={copy()} keymap={keymap} />);
   const field = screen.getByRole("textbox") as HTMLInputElement;
-  fireEvent.change(field, { target: { value: "D:\\tapé\\" } });
-  rerender(<OpDialog dialog={copy({ shown: 8 })} keymap={keymap} />);
-  expect(field.value).toBe("D:\\tapé\\");
   screen.getByRole("button", { name: "Copier" }).focus();
-  rerender(<OpDialog dialog={copy({ shown: 9, field: { value: "E:\\", select: [0, 3] } })} keymap={keymap} />);
+  const moved = copy({ shown: 9, field: { value: "E:\\", select: [0, 3] }, refusal: "Cette archive est en lecture seule." });
+  rerender(<OpDialog dialog={moved} keymap={keymap} />);
   expect(field.value).toBe("E:\\");
   expect(document.activeElement).toBe(field);
   expect([field.selectionStart, field.selectionEnd]).toEqual([0, 3]);
+  expect(screen.getByText("Cette archive est en lecture seule.")).toBeTruthy();
   fireEvent.keyDown(field, { key: "Enter", code: "Enter" });
   expect(invoke).toHaveBeenCalledWith("dialog_submit", { text: "E:\\", onConflict: "ask", queued: false, shown: 9 });
+});
+
+test("another destination proposed leaves what is being typed, and the caret", () => {
+  const { rerender } = render(<OpDialog dialog={copy()} keymap={keymap} />);
+  const field = screen.getByRole("textbox") as HTMLInputElement;
+  fireEvent.change(field, { target: { value: "D:\\tapé\\" } });
+  field.setSelectionRange(3, 3);
+  const moved = copy({ shown: 9, field: { value: "E:\\", select: [0, 3] }, refusal: "Cette archive est en lecture seule." });
+  rerender(<OpDialog dialog={moved} keymap={keymap} />);
+  expect(field.value).toBe("D:\\tapé\\");
+  expect([field.selectionStart, field.selectionEnd]).toEqual([3, 3]);
+  expect(screen.getByText("Cette archive est en lecture seule.")).toBeTruthy();
 });
 
 test("behind a question it never takes the keyboard, and has it back after", () => {

@@ -929,7 +929,8 @@ fn a_proposed_destination_in_an_archive_becomes_its_folder() {
         let d = core.snapshot().dialog.unwrap();
         let field = d.field.unwrap();
         assert_eq!((field.value.as_str(), field.select), (r"E:\arch\", [0, 8]));
-        assert_eq!((d.refusal, d.busy), (None, None));
+        assert_eq!(d.refusal.as_deref(), Some(READ_ONLY), "it says why");
+        assert_eq!(d.busy, None);
         assert_eq!(tab_view(&core).marked, 1);
         // a press on the window as it was does nothing
         let late = core.dialog_submit(&proposed, OnConflict::Ask, false, before.shown);

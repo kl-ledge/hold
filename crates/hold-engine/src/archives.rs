@@ -567,16 +567,21 @@ impl ArchiveFinder for Tables {
     ) -> Result<(), ListError> {
         let secret = Secret::new(password.expose());
         let wrong = ListError::Archive(ArchiveFault::PasswordWrong);
+        // (taken first: names that asked for a password are those of this very file)
+        let before = stamp_of(file)?;
         match self.table(file, cancelled) {
             // (names in clear say nothing of the password)
             Ok(_) => self.passwords.unlock(file, secret, cancelled),
             // names that open with it prove it: no member is decoded, which can take seconds
             Err(ListError::Archive(ArchiveFault::PasswordNeeded | ArchiveFault::PasswordWrong)) => {
-                let stamp = stamp_of(file)?;
-                match self.read_settled(file, stamp, Some(&secret), cancelled) {
+                match self.read_settled(file, before.clone(), Some(&secret), cancelled) {
                     Err(ListError::Archive(ArchiveFault::PasswordNeeded)) => Err(wrong),
                     Err(e) => Err(e),
                     Ok(_) if cancelled() => Err(ListError::Cancelled),
+                    // (another file since, whose names may be in clear)
+                    Ok((_, stamp)) if stamp != before => {
+                        self.passwords.unlock(file, secret, cancelled)
+                    }
                     Ok((_, stamp)) => {
                         self.passwords.set(file, stamp, secret);
                         Ok(())

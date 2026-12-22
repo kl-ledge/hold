@@ -32,8 +32,9 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
+use hold_core::archive::ArchiveFault;
 use hold_core::archive::{ArchivePlace, Place, opens_on_enter};
-use hold_core::command::program_path;
+use hold_core::command::{file_url_paths, program_path};
 use hold_core::drive::Drive;
 use hold_core::entry::Entry;
 use hold_core::listing::{FolderSize, ListError, TabId};
@@ -194,6 +195,39 @@ struct Try {
     ask: u64,
     stop: Arc<AtomicBool>,
     next: Vec<PasswordJob>,
+}
+
+/// Held by the thread that tries an archive's passwords. When it goes before the end (the thread
+/// panicked, or never started), every window that waits for that thread has an answer, and the
+/// archive's next password a thread of its own.
+struct Trying {
+    me: Weak<Inner>,
+    archive: PathBuf,
+    /// The answer then: [`ListError::Cancelled`] leaves the window ready for another password.
+    error: ListError,
+    /// The thread ended, its passwords all answered.
+    over: bool,
+}
+
+impl Drop for Trying {
+    fn drop(&mut self) {
+        let Some(inner) = self.me.upgrade().filter(|_| !self.over) else {
+            return;
+        };
+        let error = self.error;
+        let mut tries = lock(&inner.tries);
+        let at = tries
+            .iter()
+            .position(|t| path::same(&t.archive, &self.archive));
+        let gone = at.map(|at| tries.remove(at));
+        drop(tries);
+        if let Some(on) = gone {
+            let waiting = on.next.iter().map(|job| job.ask);
+            for ask in std::iter::once(on.ask).chain(waiting) {
+                inner.intent(move |core| core.on_password(ask, Err(error)));
+            }
+        }
+    }
 }
 
 /// A tab's sorting: one thread at most, running the latest sort asked.
@@ -688,27 +722,17 @@ impl Inner {
         let Some(archives) = self.archives.clone() else {
             return;
         };
-        let mut tries = lock(&self.tries);
-        if let Some(on) = tries
-            .iter_mut()
-            .find(|t| path::same(&t.archive, &job.archive))
-        {
-            on.next.push(job);
+        let Some((trying, mut stop)) = self.begin_try(&job) else {
             return;
-        }
-        let first = Try {
-            archive: job.archive.clone(),
-            ask: job.ask,
-            stop: Arc::default(),
-            next: Vec::new(),
         };
-        let mut stop = first.stop.clone();
-        tries.push(first);
-        drop(tries);
-        let (me, archive) = (self.me.clone(), job.archive.clone());
-        let started = std::thread::Builder::new()
+        let me = self.me.clone();
+        // (no thread: `trying` goes with what it was given, and answers)
+        let _ = std::thread::Builder::new()
             .name("hold-password".into())
             .spawn(move || {
+                // (the whole of it, not its fields: it is here that it goes)
+                let mut trying = trying;
+                trying.error = ListError::Archive(ArchiveFault::Damaged);
                 let mut job = job;
                 loop {
                     let cancelled = || stop.load(Ordering::Relaxed);
@@ -718,6 +742,7 @@ impl Inner {
                     };
                     let ask = job.ask;
                     let next = inner.next_try(&job.archive);
+                    trying.over = next.is_none();
                     inner.intent(move |core| core.on_password(ask, result));
                     let Some(next) = next else {
                         return;
@@ -725,9 +750,33 @@ impl Inner {
                     (job, stop) = next;
                 }
             });
-        if started.is_err() {
-            lock(&self.tries).retain(|t| !path::same(&t.archive, &archive));
+    }
+
+    /// Notes that the password of `job` is tried now; `None` when its archive has a thread
+    /// already, which `job` then waits for.
+    fn begin_try(&self, job: &PasswordJob) -> Option<(Trying, Arc<AtomicBool>)> {
+        let mut tries = lock(&self.tries);
+        if let Some(on) = tries
+            .iter_mut()
+            .find(|t| path::same(&t.archive, &job.archive))
+        {
+            on.next.push(job.clone());
+            return None;
         }
+        let stop = Arc::<AtomicBool>::default();
+        tries.push(Try {
+            archive: job.archive.clone(),
+            ask: job.ask,
+            stop: stop.clone(),
+            next: Vec::new(),
+        });
+        let trying = Trying {
+            me: self.me.clone(),
+            archive: job.archive.clone(),
+            error: ListError::Cancelled,
+            over: false,
+        };
+        Some((trying, stop))
     }
 
     /// What the thread that tries the passwords of `archive` does next; nothing: it ends.
@@ -812,9 +861,13 @@ impl Inner {
                 };
                 // (a program of an archive: Windows would look for it in the zip itself. It is
                 // read as the launch will: `program_path`)
-                let folder = program_path(&program, &dir)
-                    .and_then(|p| path::parent(&p).or_else(|| p.parent().map(Path::to_path_buf)));
-                let in_archive = folder.is_some_and(|f| {
+                let mut named = file_url_paths(&program, &dir);
+                named.extend(program_path(&program, &dir));
+                let in_archive = named.into_iter().any(|p| {
+                    let folder = path::parent(&p).or_else(|| p.parent().map(Path::to_path_buf));
+                    let Some(f) = folder else {
+                        return false;
+                    };
                     let archives = archives.as_ref().filter(|_| !out.is_dir(&f));
                     archives.is_some_and(|a| a.locate(&f).is_some())
                 });
