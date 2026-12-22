@@ -100,9 +100,11 @@ export type RoomChoice = "anyway" | "retry";
  * @param text - Its field, `""` without one.
  * @param onConflict - « Si un fichier existe » (the Copy and Move windows; `ask` otherwise).
  * @param queued - « File d'attente »: behind every operation of the queue.
+ * @param shown - The window's `shown` as drawn: a window that says something else since stays open.
  * @returns The command's pending result.
  */
-export const dialogSubmit = (text: string, onConflict: OnConflict, queued: boolean) => invoke<void>("dialog_submit", { text, onConflict, queued });
+export const dialogSubmit = (text: string, onConflict: OnConflict, queued: boolean, shown: number) =>
+  invoke<void>("dialog_submit", { text, onConflict, queued, shown });
 
 /**
  * Échap, « Annuler », « Continuer les copies »: the operation window closes.

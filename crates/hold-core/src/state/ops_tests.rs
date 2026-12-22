@@ -65,7 +65,7 @@ fn sources_of(work: &Work) -> Vec<String> {
 /// F5 with `dest` typed: the job of the copy started.
 pub(super) fn copy_to(core: &mut Core, dest: &str) -> OpJob {
     act(core, Action::CopyToOther);
-    let fx = core.dialog_submit(dest, OnConflict::Ask, false);
+    let fx = core.dialog_submit(dest, OnConflict::Ask, false, core.dialog_shown());
     fx.ops.into_iter().next().expect("an operation started")
 }
 
@@ -148,9 +148,14 @@ fn marks_cleared_when_started() {
     run_sorts(&mut core, &fx);
     act(&mut core, Action::CopyToOther);
     // a refusal: the marks stay
-    core.dialog_submit("", OnConflict::Ask, false);
+    core.dialog_submit("", OnConflict::Ask, false, core.dialog_shown());
     assert!(core.snapshot().dialog.is_some());
-    core.dialog_submit(r"E:\Sauvegarde", OnConflict::Ask, false);
+    core.dialog_submit(
+        r"E:\Sauvegarde",
+        OnConflict::Ask,
+        false,
+        core.dialog_shown(),
+    );
     assert!(core.snapshot().dialog.is_none());
     let fx = core.quick_filter(tab, "");
     run_sorts(&mut core, &fx);
@@ -184,7 +189,7 @@ fn copy_window_texts_field_and_refusals() {
         (d.button.as_str(), d.cancel.as_str()),
         ("Copier", "Annuler")
     );
-    core.dialog_submit("E:\\a*b", OnConflict::Ask, false);
+    core.dialog_submit("E:\\a*b", OnConflict::Ask, false, core.dialog_shown());
     assert_eq!(
         dialog(&core).refusal.as_deref(),
         Some(r#"Un nom ne peut pas contenir \ / : * ? " < > |"#)
@@ -194,12 +199,17 @@ fn copy_window_texts_field_and_refusals() {
     act(&mut core, Action::MarkAll);
     act(&mut core, Action::MoveToOther);
     assert_eq!(dialog(&core).text, "Déplacer 4 éléments vers :");
-    core.dialog_submit(r"D:\x\docs\sous", OnConflict::Ask, false);
+    core.dialog_submit(
+        r"D:\x\docs\sous",
+        OnConflict::Ask,
+        false,
+        core.dialog_shown(),
+    );
     assert_eq!(
         dialog(&core).refusal.as_deref(),
         Some("Impossible de déplacer « docs » dans lui-même.")
     );
-    core.dialog_submit(r"D:\x", OnConflict::Ask, false);
+    core.dialog_submit(r"D:\x", OnConflict::Ask, false, core.dialog_shown());
     assert_eq!(
         dialog(&core).refusal.as_deref(),
         Some("Ces éléments sont déjà dans ce dossier.")
@@ -217,7 +227,12 @@ fn copy_window_offers_the_hidden_other_pane() {
     act(&mut core, Action::Last);
     act(&mut core, Action::CopyToOther);
     assert_eq!(dialog(&core).field.unwrap().value, r"E:\Sauvegarde\");
-    let fx = core.dialog_submit(r"E:\Sauvegarde\", OnConflict::Replace, true);
+    let fx = core.dialog_submit(
+        r"E:\Sauvegarde\",
+        OnConflict::Replace,
+        true,
+        core.dialog_shown(),
+    );
     let job = &fx.ops[0];
     assert!(!job.short);
     match &job.work {
@@ -271,12 +286,17 @@ fn duplicate_one_opens_a_window_many_go_at_once() {
     let field = d.field.unwrap();
     assert_eq!(field.value, "rapport (3).pdf");
     assert_eq!(field.select, [0, 11], "the name without its extension");
-    core.dialog_submit("rapport (2).pdf", OnConflict::Ask, false);
+    core.dialog_submit(
+        "rapport (2).pdf",
+        OnConflict::Ask,
+        false,
+        core.dialog_shown(),
+    );
     assert_eq!(
         dialog(&core).refusal.as_deref(),
         Some("« rapport (2).pdf » existe déjà ici.")
     );
-    let fx = core.dialog_submit("copie.pdf", OnConflict::Ask, false);
+    let fx = core.dialog_submit("copie.pdf", OnConflict::Ask, false, core.dialog_shown());
     assert!(matches!(&fx.ops[0].work, Work::Duplicate { name: Some(n), .. } if n == "copie.pdf"));
     act(&mut core, Action::MarkAll);
     let fx = act(&mut core, Action::Duplicate);
@@ -299,13 +319,13 @@ fn new_folder_and_new_file_windows() {
         (field.value.as_str(), field.select),
         ("Nouveau dossier", [0, 15])
     );
-    core.dialog_submit("docs", OnConflict::Ask, false);
+    core.dialog_submit("docs", OnConflict::Ask, false, core.dialog_shown());
     assert_eq!(
         dialog(&core).refusal.as_deref(),
         Some("« docs » existe déjà ici.")
     );
     // `docs\b` makes b in docs, which exists
-    let fx = core.dialog_submit(r"docs\b\c", OnConflict::Ask, false);
+    let fx = core.dialog_submit(r"docs\b\c", OnConflict::Ask, false, core.dialog_shown());
     assert_eq!(
         fx.ops[0],
         OpJob {
@@ -324,14 +344,14 @@ fn new_folder_and_new_file_windows() {
         ("Nouveau fichier texte", "Nom du fichier :")
     );
     assert_eq!(d.field.unwrap().select, [0, 7], "« nouveau » selected");
-    core.dialog_submit(r"a\b.txt", OnConflict::Ask, false);
+    core.dialog_submit(r"a\b.txt", OnConflict::Ask, false, core.dialog_shown());
     assert!(dialog(&core).refusal.is_some(), "no `\\` in a file's name");
-    core.dialog_submit("CON", OnConflict::Ask, false);
+    core.dialog_submit("CON", OnConflict::Ask, false, core.dialog_shown());
     assert_eq!(
         dialog(&core).refusal.as_deref(),
         Some("« CON » est un nom réservé par Windows.")
     );
-    let fx = core.dialog_submit("notes.txt", OnConflict::Ask, false);
+    let fx = core.dialog_submit("notes.txt", OnConflict::Ask, false, core.dialog_shown());
     assert_eq!(
         fx.ops[0].work,
         Work::NewFile {
@@ -365,7 +385,7 @@ fn delete_windows_and_what_the_bin_refuses() {
         )
     );
     assert_eq!(d.names, ["docs"]);
-    let fx = core.dialog_submit("", OnConflict::Ask, false);
+    let fx = core.dialog_submit("", OnConflict::Ask, false, core.dialog_shown());
     assert_eq!(fx.ops.len(), 2);
     assert!(matches!(&fx.ops[0].work, Work::Recycle { sources } if sources.len() == 3));
     assert!(matches!(&fx.ops[1].work, Work::Delete { sources } if sources[0].name == "docs"));
@@ -391,8 +411,35 @@ fn delete_windows_and_what_the_bin_refuses() {
         "Supprimer définitivement « c.txt » ? Cette suppression ne s'annule pas."
     );
     assert!(d.danger);
-    let fx = core.dialog_submit("", OnConflict::Ask, false);
+    let fx = core.dialog_submit("", OnConflict::Ask, false, core.dialog_shown());
     assert!(matches!(&fx.ops[0].work, Work::Delete { .. }));
+}
+
+/// « Corbeille » pressed on the window the view showed, while the bin's answer turned items
+/// to a permanent deletion: nothing is deleted for good; the window stays, saying so, and a
+/// press on it then does what it says.
+#[test]
+fn a_permanent_deletion_the_view_never_showed_is_not_done() {
+    let mut core = sample();
+    act(&mut core, Action::MarkAll);
+    let check = act(&mut core, Action::Delete).bin_checks[0].check;
+    let seen = dialog(&core);
+    assert_eq!(seen.button, "Corbeille");
+    core.on_bin_check(check, vec![PathBuf::from(r"D:\x\docs")]);
+    let fx = core.dialog_submit("", OnConflict::Ask, false, seen.shown);
+    assert!(fx.ops.is_empty(), "{:?}", fx.ops);
+    let now = dialog(&core);
+    assert_ne!(now.shown, seen.shown);
+    assert_eq!(now.names, ["docs"]);
+    let fx = core.dialog_submit("", OnConflict::Ask, false, now.shown);
+    assert!(matches!(&fx.ops[1].work, Work::Delete { sources } if sources[0].name == "docs"));
+    // a bin that refuses nothing changes nothing the window says
+    act(&mut core, Action::MarkAll);
+    let check = act(&mut core, Action::Delete).bin_checks[0].check;
+    let seen = dialog(&core);
+    core.on_bin_check(check, Vec::new());
+    let fx = core.dialog_submit("", OnConflict::Ask, false, seen.shown);
+    assert!(matches!(&fx.ops[..], [op] if matches!(op.work, Work::Recycle { .. })));
 }
 
 // ---- rename in the list --------------------------------------------------------------------
@@ -503,14 +550,14 @@ fn renamed_entry_takes_the_cursor_and_failure_alerts() {
 fn short_ops_skip_queue() {
     let mut core = sample();
     act(&mut core, Action::NewFolder);
-    let fx = core.dialog_submit("neuf", OnConflict::Ask, false);
+    let fx = core.dialog_submit("neuf", OnConflict::Ask, false, core.dialog_shown());
     assert!(fx.ops[0].short);
     act(&mut core, Action::Last);
     act(&mut core, Action::MoveToOther);
-    let fx = core.dialog_submit(r"D:\ailleurs", OnConflict::Ask, false);
+    let fx = core.dialog_submit(r"D:\ailleurs", OnConflict::Ask, false, core.dialog_shown());
     assert!(fx.ops[0].short, "a move on the same volume is a rename");
     act(&mut core, Action::MoveToOther);
-    let fx = core.dialog_submit(r"E:\ailleurs", OnConflict::Ask, false);
+    let fx = core.dialog_submit(r"E:\ailleurs", OnConflict::Ask, false, core.dialog_shown());
     assert!(!fx.ops[0].short, "to another volume: the queue");
     let id = fx.ops[0].id;
     let fx = core.on_op_lanes(
@@ -1072,7 +1119,7 @@ fn quit_with_running_ops_asks() {
     );
     core.dialog_cancel();
     assert!(!act(&mut core, Action::Quit).quit);
-    let fx = core.dialog_submit("", OnConflict::Ask, false);
+    let fx = core.dialog_submit("", OnConflict::Ask, false, core.dialog_shown());
     assert!(fx.quit);
     assert_eq!(
         fx.op_control,
