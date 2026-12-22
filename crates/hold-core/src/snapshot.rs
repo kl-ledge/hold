@@ -19,7 +19,7 @@ use crate::ops::view::{DialogView, OpsView, RenameView};
 use crate::path;
 use crate::settings::Letters;
 use crate::sort::SortSpec;
-use crate::state::{Core, ListState, Tab, View};
+use crate::state::{Content, Core, ListState, Tab, View, ViewToken};
 use crate::update::UpdateView;
 
 /// Everything the views render.
@@ -56,6 +56,45 @@ pub struct Snapshot {
     pub ops: OpsView,
     /// The operation window open (Copier, Supprimer, Nouveau dossier…), if one is.
     pub dialog: Option<DialogView>,
+    /// The quick view (Ctrl Q), while it is open: drawn in the place of the inactive pane, or
+    /// at the right of the only one. `panes` and `split` stay those it hides.
+    pub preview: Option<PreviewView>,
+    /// The viewer (F3), while it is open.
+    pub viewer: Option<ViewerView>,
+}
+
+/// What the quick view or the viewer shows of an entry.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewView {
+    /// What to ask the text or the bytes with.
+    pub token: ViewToken,
+    /// The entry's name; `..` on the parent row, empty when the cursor is on nothing.
+    pub name: String,
+    /// The folder it is in.
+    pub folder: String,
+    /// What to draw.
+    pub content: Content,
+    /// The details, label and value: `Type`, `Taille`, `Dimensions`…, `Modifié`.
+    pub facts: Vec<[String; 2]>,
+    /// The key of its picture for the `hold-icon` protocol, at the Icons view's size.
+    pub icon: String,
+}
+
+/// The viewer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ViewerView {
+    /// The entry and its content.
+    pub preview: PreviewView,
+    /// Its place among the files of the list, `9 / 32`; `None` on a folder.
+    pub position: Option<String>,
+    /// There is a file before it.
+    pub can_previous: bool,
+    /// There is a file after it.
+    pub can_next: bool,
+    /// The open button's label.
+    pub open_label: String,
 }
 
 /// A row of the favourites menu: a favourite, a group, or both.
@@ -100,7 +139,7 @@ pub struct FunctionKey {
     /// Its key in the table in use, as a person reads it (`F3`, `Alt F4`); `None` when the
     /// action has none: the label shows alone.
     pub key: Option<String>,
-    /// It works: F5 to F8 and Quitter; F3 and F4 are greyed until lot 4.
+    /// It works: all seven since lot 4.
     pub enabled: bool,
 }
 
@@ -164,7 +203,7 @@ pub struct TabView {
     /// The path line's segments, root first; the last is the folder.
     pub crumbs: Vec<Crumb>,
     /// The free space at the right of the path line, `612,0 Go libres sur 1,8 To`, or
-    /// `612,0 Go libres` in two panes; `None` when the drive's size is not known.
+    /// `612,0 Go libres` in two panes or beside the quick view; `None` when the drive's size is not known.
     pub free: Option<String>,
     /// The sort, for the column headers' arrow.
     pub sort: SortSpec,
@@ -315,12 +354,14 @@ impl Core {
                         .iter()
                         .find(|b| b.action == action)
                         .map(|b| keymap::shown(&b.keys)),
-                    enabled: !matches!(action, Action::View | Action::Edit),
+                    enabled: true,
                 })
                 .collect(),
             favorites: self.favorite_views(&tree, &favorites::RESERVED),
             ops: self.ops_view(),
             dialog: self.dialog_view(),
+            preview: self.quick_view(),
+            viewer: self.viewer_view(),
         }
     }
 
@@ -393,7 +434,7 @@ impl Core {
                 .iter()
                 .find(|d| d.total > 0 && drive.eq_ignore_ascii_case(&format!("{}:", d.letter)))
                 .map(|d| {
-                    if self.shown() == 2 {
+                    if self.shown() == 2 || self.preview.quick {
                         free_fr(d.free)
                     } else {
                         free_of_fr(d.free, d.total)

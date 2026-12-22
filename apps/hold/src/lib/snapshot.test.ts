@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import previews from "../../../../crates/hold-core/tests/fixtures/previews.json";
 import rows from "../../../../crates/hold-core/tests/fixtures/rows.json";
 import fixture from "../../../../crates/hold-core/tests/fixtures/snapshot.json";
 import { isAction, isRowsPage, isSnapshot } from "./snapshotGuards";
@@ -181,4 +182,20 @@ test("the key table has Alt ↓ and Ctrl Alt A to Z but C and P; a tab carries i
   const back = structuredClone(fixture);
   back.panes[0]!.tab.history.push({ name: "Projets", path: "D:\\Projets", step: -1 });
   expect(isSnapshot(back)).toBe(true);
+});
+
+test("the quick view and the viewer are checked", () => {
+  expect([fixture.preview, fixture.viewer]).toEqual([null, null]);
+  expect(isSnapshot({ ...fixture, preview: undefined })).toBe(false);
+  for (const preview of previews.previews) expect(isSnapshot({ ...fixture, preview }), preview.content.kind).toBe(true);
+  expect(new Set(previews.previews.map((p) => p.content.kind)).size).toBe(6);
+  expect(previews.viewer.position).toBe("1 / 2");
+  expect(isSnapshot({ ...fixture, viewer: previews.viewer })).toBe(true);
+  expect(isSnapshot({ ...fixture, viewer: { ...previews.viewer, preview: null } })).toBe(false);
+  expect(isSnapshot({ ...fixture, viewer: { ...previews.viewer, position: 1 } })).toBe(false);
+  const preview = previews.previews[0]!;
+  const contents: unknown[] = [{ kind: "film" }, { kind: "text" }, { kind: "pdf", pages: [[1]] }, { kind: "image", width: "8", height: null }];
+  for (const content of contents) expect(isSnapshot({ ...fixture, preview: { ...preview, content } })).toBe(false);
+  expect(isSnapshot({ ...fixture, preview: { ...preview, facts: [["Type"]] } })).toBe(false);
+  for (const action of ["quickView", "focusPreview", "viewerNext", "zoomReset", "scrollBottom"]) expect(isAction(action)).toBe(true);
 });

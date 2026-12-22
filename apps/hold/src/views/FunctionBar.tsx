@@ -14,8 +14,8 @@ const LABELS: Partial<Record<string, string>> = {
 /**
  * The function key bar at the bottom of the window: seven buttons in equal parts, each its key
  * in coral (the key in use, read from the key table) and its label. It is also the reminder of
- * the keys: F3 to F8 show from lot 2, greyed (`aria-disabled`) and without effect until their
- * lot; a click on an active button does its key's action. A click never takes the keyboard from
+ * the keys: a key that does not work is greyed (`aria-disabled`) and without effect; a click on
+ * an active button does its key's action. A click never takes the keyboard from
  * the list.
  * @param props - `keys`, the snapshot's `functionKeys`; `act` runs an action.
  * @returns The bar.

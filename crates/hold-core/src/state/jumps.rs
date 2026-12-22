@@ -21,6 +21,7 @@ impl Core {
         if self.tab(p, t).history.clone().go(step).is_some() {
             self.go(p, t, Step::Jump(step), &mut fx);
         }
+        self.follow_preview(&mut fx);
         fx
     }
 
@@ -53,6 +54,7 @@ impl Core {
         if let Some(row) = found {
             self.move_cursor(p, t, |_, _| row);
         }
+        self.follow_preview(&mut fx);
         fx
     }
 }

@@ -278,6 +278,11 @@
       "context": "list"
     },
     {
+      "keys": "Alt+F4",
+      "action": "quit",
+      "context": "viewer"
+    },
+    {
       "keys": "Tab",
       "action": "otherPane",
       "context": "list"
@@ -388,6 +393,16 @@
       "context": "list"
     },
     {
+      "keys": "Ctrl+Q",
+      "action": "quickView",
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Q",
+      "action": "quickView",
+      "context": "viewer"
+    },
+    {
       "keys": "F3",
       "action": "view",
       "context": "list"
@@ -396,6 +411,11 @@
       "keys": "F4",
       "action": "edit",
       "context": "list"
+    },
+    {
+      "keys": "F4",
+      "action": "edit",
+      "context": "viewer"
     },
     {
       "keys": "F5",
@@ -541,6 +561,116 @@
       "keys": "Escape",
       "action": "clearLine",
       "context": "line"
+    },
+    {
+      "keys": "Tab",
+      "action": "focusPreview",
+      "context": "preview"
+    },
+    {
+      "keys": "Escape",
+      "action": "focusPreview",
+      "context": "preview"
+    },
+    {
+      "keys": "F3",
+      "action": "viewerClose",
+      "context": "viewer"
+    },
+    {
+      "keys": "Escape",
+      "action": "viewerClose",
+      "context": "viewer"
+    },
+    {
+      "keys": "ArrowLeft",
+      "action": "viewerPrevious",
+      "context": "viewer"
+    },
+    {
+      "keys": "ArrowUp",
+      "action": "viewerPrevious",
+      "context": "viewer"
+    },
+    {
+      "keys": "ArrowRight",
+      "action": "viewerNext",
+      "context": "viewer"
+    },
+    {
+      "keys": "ArrowDown",
+      "action": "viewerNext",
+      "context": "viewer"
+    },
+    {
+      "keys": "Enter",
+      "action": "viewerOpen",
+      "context": "viewer"
+    },
+    {
+      "keys": "+",
+      "action": "zoomIn",
+      "context": "viewer"
+    },
+    {
+      "keys": "-",
+      "action": "zoomOut",
+      "context": "viewer"
+    },
+    {
+      "keys": "Digit0",
+      "action": "zoomReset",
+      "context": "viewer"
+    },
+    {
+      "keys": "PageUp",
+      "action": "scrollPageUp",
+      "context": "preview"
+    },
+    {
+      "keys": "PageUp",
+      "action": "scrollPageUp",
+      "context": "viewer"
+    },
+    {
+      "keys": "PageDown",
+      "action": "scrollPageDown",
+      "context": "preview"
+    },
+    {
+      "keys": "PageDown",
+      "action": "scrollPageDown",
+      "context": "viewer"
+    },
+    {
+      "keys": "Space",
+      "action": "scrollPageDown",
+      "context": "preview"
+    },
+    {
+      "keys": "Space",
+      "action": "scrollPageDown",
+      "context": "viewer"
+    },
+    {
+      "keys": "Home",
+      "action": "scrollTop",
+      "context": "preview"
+    },
+    {
+      "keys": "Home",
+      "action": "scrollTop",
+      "context": "viewer"
+    },
+    {
+      "keys": "End",
+      "action": "scrollBottom",
+      "context": "preview"
+    },
+    {
+      "keys": "End",
+      "action": "scrollBottom",
+      "context": "viewer"
     },
     {
       "keys": "Alt+Digit1",
@@ -785,12 +915,12 @@
     {
       "action": "view",
       "key": "F3",
-      "enabled": false
+      "enabled": true
     },
     {
       "action": "edit",
       "key": "F4",
-      "enabled": false
+      "enabled": true
     },
     {
       "action": "copyToOther",
@@ -870,5 +1000,7 @@
     "canUndo": false,
     "canRedo": false
   },
-  "dialog": null
+  "dialog": null,
+  "preview": null,
+  "viewer": null
 }

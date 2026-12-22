@@ -151,6 +151,13 @@ pub struct Settings {
     /// The function key bar is shown (the default). Not a boolean: the default.
     #[serde(deserialize_with = "function_bar_or_default")]
     pub function_bar: bool,
+    /// The program F4 opens files in: its path (`editor`). Absent by default: Notepad. Not a
+    /// string, or a blank one: Notepad.
+    #[serde(
+        deserialize_with = "editor_or_none",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub editor: Option<String>,
     /// The commands run, the most recent first, [`COMMAND_HISTORY`] at most, never the same
     /// twice in a row. What is not a string is left out; not a list, none.
     #[serde(deserialize_with = "commands_or_none")]
@@ -172,6 +179,7 @@ impl Default for Settings {
             keymap: serde_json::Value::Null,
             letters: Letters::CommandLine,
             function_bar: true,
+            editor: None,
             command_history: Vec::new(),
             favorites: serde_json::Value::Array(Vec::new()),
         }
@@ -186,13 +194,14 @@ type Reads = fn(&Value) -> bool;
 const LENIENT: &[(&str, Reads)] = &[
     ("letters", |v| Letters::deserialize(v).is_ok()),
     ("functionBar", Value::is_boolean),
+    ("editor", |v| v.is_null() || v.is_string()),
     ("commandHistory", |v| {
         v.as_array().is_some_and(|l| l.iter().all(Value::is_string))
     }),
 ];
 
 /// What a settings document holds that Hold reads leniently and cannot use as written: one
-/// note each, for the log. `letters` and `functionBar` then take their default, and
+/// note each, for the log. `letters`, `functionBar` and `editor` then take their default, and
 /// `commandHistory` keeps its strings.
 pub fn lenient_notes(document: &Value) -> Vec<String> {
     LENIENT
@@ -210,6 +219,13 @@ fn letters_or_default<'de, D: Deserializer<'de>>(d: D) -> Result<Letters, D::Err
 
 fn function_bar_or_default<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
     Ok(Value::deserialize(d)?.as_bool().unwrap_or(true))
+}
+
+fn editor_or_none<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(match Value::deserialize(d)? {
+        Value::String(s) if !s.trim().is_empty() => Some(s),
+        _ => None,
+    })
 }
 
 fn commands_or_none<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
@@ -295,6 +311,23 @@ mod tests {
         .unwrap();
         assert_eq!(read.letters, Letters::QuickJump);
         assert!(!read.function_bar);
+    }
+
+    #[test]
+    fn the_editor_is_absent_by_default_and_read_leniently() {
+        let json = serde_json::to_value(Settings::default()).unwrap();
+        assert!(json.get("editor").is_none());
+        let read = |v: serde_json::Value| {
+            let doc = serde_json::json!({"version": 2, "editor": v});
+            let notes = lenient_notes(&doc).len();
+            let s: Settings = serde_json::from_value(doc).unwrap();
+            (s.editor, notes)
+        };
+        let path = r"C:\Program Files\Notepad++\notepad++.exe";
+        assert_eq!(read(path.into()), (Some(path.into()), 0));
+        assert_eq!(read(" ".into()), (None, 0));
+        assert_eq!(read(serde_json::Value::Null), (None, 0));
+        assert_eq!(read(3.into()), (None, 1));
     }
 
     #[test]

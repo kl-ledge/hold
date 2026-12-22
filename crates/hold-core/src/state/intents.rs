@@ -85,8 +85,18 @@ impl Core {
 
     /// A key, a button or a menu, on the active pane. `page_rows` is how many rows the
     /// list shows, for PgUp and PgDn; `columns` how many tiles a line of the Icons view
-    /// holds, for ↑ and ↓ there.
+    /// holds, for ↑ and ↓ there. While the viewer is open, only its own keys act.
     pub fn act(&mut self, action: Action, page_rows: u32, columns: u32) -> Effects {
+        let mut fx = if self.preview.viewer {
+            self.viewer_action(action)
+        } else {
+            self.pane_action(action, page_rows, columns)
+        };
+        self.follow_preview(&mut fx);
+        fx
+    }
+
+    fn pane_action(&mut self, action: Action, page_rows: u32, columns: u32) -> Effects {
         let run = self.mark_run;
         self.begin();
         let mut fx = Effects::default();
@@ -174,19 +184,27 @@ impl Core {
             Action::ToggleHidden => self.toggle_hidden(&mut fx),
             Action::Quit => self.quit(&mut fx),
             Action::OtherPane => {
-                if self.shown() == 2 {
+                // (with the quick view open, Tab gives it the keyboard: the view's work)
+                if self.shown() == 2 && !self.preview.quick {
                     let o = 1 - p;
                     let ot = self.panes[o].active;
                     self.focus(o, ot, &mut fx);
                 }
             }
             Action::TwoPanes => {
-                if self.shown() == 2 {
+                if std::mem::take(&mut self.preview.quick) {
+                    // two panes are left
+                    if self.shown() == 1 {
+                        self.show_right(None, &mut fx);
+                    }
+                } else if self.shown() == 2 {
                     self.hide_right(&mut fx);
                 } else {
                     self.show_right(None, &mut fx);
                 }
             }
+            // (nothing to swap while the quick view hides a pane)
+            Action::SwapPanes if self.preview.quick => {}
             Action::SwapPanes => {
                 if self.shown() == 1 {
                     self.show_right(None, &mut fx);
@@ -297,10 +315,15 @@ impl Core {
                     self.rows_changed(p, t);
                 }
             }
+            // the popup is the view's; over a hidden pane, the quick view leaves its place (with
+            // one pane, both popups are that pane's)
+            Action::DrivesLeft | Action::DrivesRight => {
+                if self.shown() == 2 {
+                    self.uncover(usize::from(action == Action::DrivesRight));
+                }
+            }
             // the view's popups, dialogs and command line
-            Action::DrivesLeft
-            | Action::DrivesRight
-            | Action::MarkMask
+            Action::MarkMask
             | Action::UnmarkMask
             | Action::InsertName
             | Action::InsertPath
@@ -312,8 +335,22 @@ impl Core {
             | Action::History
             | Action::QuickJump(_)
             | Action::QuickFilter => {}
-            // F3 and F4: lot 4, greyed in the bar
-            Action::View | Action::Edit => {}
+            Action::QuickView => self.preview.quick = !self.preview.quick,
+            Action::View => self.open_viewer(),
+            Action::Edit => self.edit_cursor(&mut fx),
+            // the viewer's, closed; the zoom, the scroll and who has the keyboard are the view's
+            Action::ViewerPrevious
+            | Action::ViewerNext
+            | Action::ViewerOpen
+            | Action::ViewerClose
+            | Action::ZoomIn
+            | Action::ZoomOut
+            | Action::ZoomReset
+            | Action::ScrollPageUp
+            | Action::ScrollPageDown
+            | Action::ScrollTop
+            | Action::ScrollBottom
+            | Action::FocusPreview => {}
             // lot 3's operations (`state/ops.rs`)
             Action::CopyToOther
             | Action::MoveToOther
@@ -354,6 +391,7 @@ impl Core {
             let on = !self.tab(p, t).marks.is(i);
             self.set_mark(p, t, i, on);
         }
+        self.follow_preview(&mut fx);
         fx
     }
 
@@ -384,6 +422,7 @@ impl Core {
         if changed {
             self.rows_changed(p, t);
         }
+        self.follow_preview(&mut fx);
         fx
     }
 
@@ -398,6 +437,7 @@ impl Core {
         self.begin();
         let mask = Mask::parse(text);
         self.mark_where(p, t, mark, |e| mask.matches(&e.name, e.is_dir()));
+        self.follow_preview(&mut fx);
         fx
     }
 
@@ -418,6 +458,7 @@ impl Core {
         self.focus(p, t, &mut fx);
         self.begin();
         self.move_cursor(p, t, |_, _| row);
+        self.follow_preview(&mut fx);
         fx
     }
 
@@ -433,6 +474,7 @@ impl Core {
         self.move_cursor(p, t, |_, _| row);
         let row = self.tab(p, t).cursor.row;
         self.open_at(p, t, row, &mut fx);
+        self.follow_preview(&mut fx);
         fx
     }
 
@@ -458,6 +500,7 @@ impl Core {
             }
             None => self.tab_mut(p, t).alert = Some(messages::invalid_path(text)),
         }
+        self.follow_preview(&mut fx);
         fx
     }
 
@@ -479,6 +522,7 @@ impl Core {
         self.begin();
         let sort = self.tab(p, t).sort.clicked(key);
         self.set_sort(p, t, sort, &mut fx);
+        self.follow_preview(&mut fx);
         fx
     }
 
@@ -495,6 +539,7 @@ impl Core {
             self.begin();
             self.focus(p, t, &mut fx);
         }
+        self.follow_preview(&mut fx);
         fx
     }
 
@@ -505,6 +550,7 @@ impl Core {
             self.begin();
             self.close(p, t, &mut fx);
         }
+        self.follow_preview(&mut fx);
         fx
     }
 
@@ -519,7 +565,8 @@ impl Core {
     }
 
     /// A listing's results so far (or a sort's): taken if they are the tab's current
-    /// listing, dropped if late. Returns whether the state changed.
+    /// listing, dropped if late. Returns whether the state changed. The quick view and the
+    /// viewer follow once it is over, with [`on_listed`](Self::on_listed).
     pub fn on_progress(
         &mut self,
         tab: TabId,
@@ -576,6 +623,12 @@ impl Core {
     /// a refresh, or for a folder of the session, a folder that no longer exists gives its
     /// first parent that exists instead. A late failure is dropped.
     pub fn on_failed(&mut self, tab: TabId, generation: u64, error: ListError) -> Effects {
+        let mut fx = self.take_failure(tab, generation, error);
+        self.follow_preview(&mut fx);
+        fx
+    }
+
+    fn take_failure(&mut self, tab: TabId, generation: u64, error: ListError) -> Effects {
         let mut fx = Effects::default();
         let Some((p, t)) = self.locate(tab) else {
             return fx;
@@ -767,6 +820,7 @@ impl Core {
         if p >= self.shown() {
             return;
         }
+        self.uncover(p);
         self.active_pane = p;
         if self.panes[p].active != t || self.tab(p, t).list.state == ListState::Idle {
             self.show(p, t, fx);
@@ -953,7 +1007,7 @@ impl Core {
     }
 
     /// Enter on `row`: into a folder, `..` up, a file opened.
-    fn open_at(&mut self, p: usize, t: usize, row: u32, fx: &mut Effects) {
+    pub(super) fn open_at(&mut self, p: usize, t: usize, row: u32, fx: &mut Effects) {
         let tab = self.tab(p, t);
         let up = tab.up();
         if up && row == 0 {
@@ -1159,6 +1213,7 @@ impl Core {
     /// does (the menu's « Ouvrir dans l'autre volet »).
     pub(super) fn open_dir_in_pane(&mut self, to: usize, dir: PathBuf, fx: &mut Effects) {
         let (p, _) = self.active();
+        self.uncover(to);
         if to == 1 && self.shown() == 1 {
             if self.panes.len() < 2 {
                 // the first time: the right pane opens on the folder

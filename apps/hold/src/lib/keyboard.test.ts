@@ -47,7 +47,8 @@ test("letters follow the layout and named keys their name", () => {
   expect(matchKey(keymap, press("w", "KeyZ", { ctrl: true }))).toBe("tabClose");
   // the Z of the layout is Ctrl Z, undo (lot 3), wherever it is
   expect(matchKey(keymap, press("z", "KeyW", { ctrl: true }))).toBe("undo");
-  expect(matchKey(keymap, press("q", "KeyA", { ctrl: true }))).toBeNull();
+  expect(matchKey(keymap, press("q", "KeyA", { ctrl: true }))).toBe("quickView");
+  expect(matchKey(keymap, press("g", "KeyG", { ctrl: true }))).toBeNull();
   expect(matchKey(keymap, press("W", "KeyZ", { ctrl: true, shift: true }))).toBe("tabCloseOthers");
   expect(matchKey(keymap, press("F3", "F3", { ctrl: true, shift: true }))).toBe("sortReverse");
   expect(matchKey(keymap, press("ArrowLeft", "ArrowLeft", { alt: true }))).toBe("back");
@@ -487,4 +488,22 @@ test("Shift F10 and the Menu key open the context menu; F2 is « File d'attente 
   expect(matchKey(keymap, press("F2", "F2"))).toBe("refresh");
   expect(matchKey(keymap, press("F2", "F2"), "copyDialog")).toBe("queue");
   expect(matchKey(keymap, press("F5", "F5"), "copyDialog")).toBeNull();
+});
+
+test("the viewer and the quick view have their own keys, and + is typed with Shift", () => {
+  expect(matchKey(keymap, press("F3", "F3"))).toBe("view");
+  expect(matchKey(keymap, press("F3", "F3"), "viewer")).toBe("viewerClose");
+  expect(matchKey(keymap, press("ArrowDown", "ArrowDown"), "viewer")).toBe("viewerNext");
+  expect(matchKey(keymap, press("F4", "F4"), "viewer")).toBe("edit");
+  expect(matchKey(keymap, press("q", "KeyA", { ctrl: true }), "viewer")).toBe("quickView");
+  for (const key of ["F5", "F8", "Delete", "Tab"]) expect(matchKey(keymap, press(key, key), "viewer"), key).toBeNull();
+  expect(matchKey(keymap, press("Enter", "Enter", { ctrl: true }), "viewer")).toBeNull();
+  expect(matchKey(keymap, press("+", "NumpadAdd"), "viewer")).toBe("zoomIn");
+  expect(matchKey(keymap, press("+", "Equal", { shift: true }), "viewer")).toBe("zoomIn");
+  expect(matchKey(keymap, press("-", "Digit6"), "viewer")).toBe("zoomOut");
+  expect(matchKey(keymap, press("à", "Digit0"), "viewer")).toBe("zoomReset");
+  expect(matchKey(keymap, press("Tab", "Tab"), "preview")).toBe("focusPreview");
+  expect(matchKey(keymap, press(" ", "Space"), "preview")).toBe("scrollPageDown");
+  // the main keyboard's + still types in the command line from the list
+  expect(matchKey(keymap, press("+", "Equal", { shift: true }))).toBeNull();
 });

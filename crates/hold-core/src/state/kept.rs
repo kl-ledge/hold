@@ -41,12 +41,13 @@ impl Core {
 
     /// A listing or a sort of tab `tab` gave its last results: the changes kept meanwhile
     /// are applied ([`settle_changes`](Self::settle_changes)), its folders that have a kept
-    /// size show it and are checked.
+    /// size show it and are checked, the quick view and the viewer follow the cursor.
     pub fn on_listed(&mut self, tab: TabId) -> Effects {
         let mut fx = self.settle_changes(tab);
         if let Some((p, t)) = self.locate(tab) {
             self.adopt_kept(p, t, &mut fx);
         }
+        self.follow_preview(&mut fx);
         fx
     }
 

@@ -40,13 +40,23 @@ test("F5 to F8 work (lot 3): each click is its key's action", () => {
   }
 });
 
-test("F3 and F4 are greyed and do nothing; Quitter quits", () => {
+test("F3 and F4 work (lot 4), a greyed key does nothing; Quitter quits", () => {
   const act = vi.fn();
-  render(<FunctionBar keys={keys} act={act} />);
-  const view = screen.getByRole("button", { name: "F3 Voir" });
-  expect(view.getAttribute("aria-disabled")).toBe("true");
-  fireEvent.click(view);
+  const bar = render(<FunctionBar keys={keys.map((k) => ({ ...k, enabled: k.action !== "view" }))} act={act} />);
+  const greyed = screen.getByRole("button", { name: "F3 Voir" });
+  expect(greyed.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(greyed);
   expect(act).not.toHaveBeenCalled();
+  bar.rerender(<FunctionBar keys={keys} act={act} />);
+  for (const [name, action] of [
+    ["F3 Voir", "view"],
+    ["F4 Modifier", "edit"],
+  ] as const) {
+    const button = screen.getByRole("button", { name });
+    expect(button.getAttribute("aria-disabled"), name).toBeNull();
+    fireEvent.click(button);
+    expect(act, name).toHaveBeenLastCalledWith(action);
+  }
   const quit = screen.getByRole("button", { name: "Alt F4 Quitter" });
   expect(quit.getAttribute("aria-disabled")).toBeNull();
   fireEvent.click(quit);

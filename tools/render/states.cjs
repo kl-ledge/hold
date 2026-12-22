@@ -188,6 +188,9 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     // lot 3: no operation, no window (the lot 3 states put theirs with `ops3`)
     ops: fixture.ops,
     dialog: null,
+    // lot 4: the quick view and the viewer closed
+    preview: null,
+    viewer: null,
   };
   return { snapshot, rows, rowCount, generation };
 }

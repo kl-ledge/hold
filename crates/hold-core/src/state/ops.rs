@@ -970,6 +970,12 @@ impl Core {
         match origin {
             Origin::New if !matches!(work, Work::Delete { .. }) => {
                 self.ops.history.push(record(title.clone()));
+                // Shift F4's file opens in the editor (not when Ctrl Y makes it again)
+                if let (Work::NewFile { .. }, [Done::Created { path }, ..]) =
+                    (&work, outcome.done.as_slice())
+                {
+                    self.edit(tab, path.clone(), &mut fx);
+                }
             }
             Origin::New => {}
             Origin::Undo(undone) => {
@@ -987,6 +993,7 @@ impl Core {
         self.follow_done(&outcome.done, &work);
         self.run_queue(&mut fx);
         self.tick_ops();
+        self.follow_preview(&mut fx);
         fx
     }
 
@@ -1200,6 +1207,7 @@ impl Core {
             self.move_cursor(p, t, |row, _| row.saturating_add(1));
             self.rename_begin(p, t);
         }
+        self.follow_preview(&mut fx);
         fx
     }
 

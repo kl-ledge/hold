@@ -7,7 +7,7 @@
  *
  * The matching mirrors `match_key` in `crates/hold-core/src/keymap.rs`, whose module
  * documentation gives the rules: digits and the keypad's + - * / by their physical key (`code`),
- * other keys by what they type (`key`, letters without case), and with AltGr a character of its
+ * other keys by what they type (`key`, letters without case, Shift not counting for a sign), and with AltGr a character of its
  * own (`\`, `€`, `@`) is typed text, while a key that types its plain letter is Ctrl Alt and the
  * letter.
  *
@@ -23,7 +23,7 @@
  * other key closes it and acts as it would.
  */
 
-import type { Action, KeyBinding, Letters } from "./snapshot";
+import type { Action, KeyBinding, KeyContext, Letters } from "./snapshot";
 
 /** A key press, with the fields of `KeyboardEvent` the matching reads (`KeyPress` in Rust). */
 export interface KeyPress {
@@ -76,15 +76,18 @@ const isAltGrCharacter = (press: KeyPress) => press.altGraph && charCount(press.
 function matches(keys: string, press: KeyPress): boolean {
   let parts = keys.split("+");
   let token: string;
-  // `Ctrl++` would bind the + key
-  if (keys.endsWith("++")) {
+  // `+` and `Ctrl++` bind the + key
+  if (keys === "+" || keys.endsWith("++")) {
     parts = parts.slice(0, -2);
     token = "+";
   } else {
     token = parts.pop() ?? "";
   }
   const has = (m: string) => parts.includes(m);
-  if (has("Ctrl") !== press.ctrl || has("Alt") !== press.alt || has("Shift") !== press.shift) return false;
+  // a sign may need Shift to be typed (`+` on AZERTY and QWERTY): it is not in the combination
+  const sign = charCount(token) === 1 && !/[\p{L}\p{N}]/u.test(token);
+  const shift = has("Shift") === press.shift || (sign && press.shift);
+  if (has("Ctrl") !== press.ctrl || has("Alt") !== press.alt || !shift) return false;
   const digit = /^Digit([0-9])$/.exec(token);
   if (digit) return press.code === token || (press.code === `Numpad${digit[1]}` && press.key === digit[1]);
   if (KEYPAD_KEYS.includes(token)) return press.code === token;
@@ -101,13 +104,14 @@ function matches(keys: string, press: KeyPress): boolean {
  * Alt and the letter, the quick jump.
  * @param keymap - The key table of the snapshot.
  * @param press - The key pressed.
- * @param where - In the list (the default), in the command line, or in the Copy and Move windows
- * (only their own keys there: F2 « File d'attente »).
+ * @param where - In the list (the default), in the command line, in the Copy and Move windows
+ * (only their own keys there: F2 « File d'attente »), in the quick view or in the viewer (only
+ * theirs).
  * @returns The action, or `null` when the key is not bound there.
  */
-export function matchKey(keymap: readonly KeyBinding[], press: KeyPress, where: "list" | "line" | "copyDialog" = "list"): Action | null {
+export function matchKey(keymap: readonly KeyBinding[], press: KeyPress, where: Exclude<KeyContext, "both"> = "list"): Action | null {
   if (isAltGrCharacter(press)) return null;
-  const seen = (context: KeyBinding["context"]) => context === where || (context === "both" && where !== "copyDialog");
+  const seen = (context: KeyBinding["context"]) => context === where || (context === "both" && (where === "list" || where === "line"));
   return keymap.find((b) => seen(b.context) && matches(b.keys, press))?.action ?? null;
 }
 
