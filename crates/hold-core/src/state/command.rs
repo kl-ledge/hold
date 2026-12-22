@@ -100,6 +100,7 @@ impl Core {
         if !path::same(&dir, self.tab(p, t).path()) {
             self.go(p, t, Step::To(dir), &mut fx);
         }
+        self.follow_preview(&mut fx);
         fx
     }
 

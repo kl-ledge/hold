@@ -1128,9 +1128,9 @@ fn quit_with_running_ops_asks() {
 }
 
 #[test]
-fn function_keys_f5_to_f8_work() {
+fn function_bar_enables_f3_f4() {
     let core = sample();
     let keys = core.snapshot().function_keys;
     let enabled: Vec<bool> = keys.iter().map(|k| k.enabled).collect();
-    assert_eq!(enabled, [false, false, true, true, true, true, true]);
+    assert_eq!(enabled, [true; 7]);
 }

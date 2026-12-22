@@ -207,6 +207,17 @@ pub fn reading(received: u64) -> String {
     format!("Lecture… {}", counted(received, "élément", "éléments"))
 }
 
+/// The viewer's button that opens the file with its default program.
+pub const OPEN: &str = "Ouvrir";
+
+/// What the quick view says of `..`.
+pub const PARENT_FOLDER: &str = "Dossier parent";
+
+/// The viewer's place among the files of the list: `9 / 32`.
+pub fn position(at: u64, files: u64) -> String {
+    format!("{} / {}", count_fr(at), count_fr(files))
+}
+
 /// What an empty folder shows in the middle of the list.
 pub const EMPTY_FOLDER: &str = "Ce dossier est vide.";
 
