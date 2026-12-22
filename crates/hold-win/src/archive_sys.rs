@@ -2,8 +2,8 @@
 // From rustyfiles crates/rf-archive/src/{names,timeconv,own,volume}.rs at 00303a5, adapted for Hold.
 
 //! What the archive crate (`hold-archive`) asks Windows: the code page of old zip names, the
-//! local time zip dates are written in, the created time of an extracted file, a file's
-//! identity, and a decoder thread's priority. That crate has no Win32 call of its own.
+//! local time zip dates are written in, the created time of an extracted file, and a
+//! file's identity. That crate has no Win32 call of its own.
 
 use std::fs::File;
 use std::io;
@@ -18,15 +18,11 @@ use windows::Win32::Globalization::{
 use windows::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle, SetFileTime,
 };
-use windows::Win32::System::Threading::{
-    GetCurrentThread, GetThreadPriority, GetThreadPriorityBoost, SetThreadPriority,
-    SetThreadPriorityBoost, THREAD_PRIORITY, THREAD_PRIORITY_NORMAL,
-};
 use windows::Win32::System::Time::{
     FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTime,
     TzSpecificLocalTimeToSystemTime,
 };
-use windows::core::{BOOL, PCWSTR};
+use windows::core::PCWSTR;
 
 /// The user locale's traditional OEM code page (850 for fr-FR, 437 for en-US). Deliberately
 /// not `GetOEMCP()`: with "Use Unicode UTF-8 for worldwide language support" enabled that is
@@ -153,61 +149,6 @@ pub fn file_id(f: &File) -> io::Result<(u32, u64)> {
     Ok((info.dwVolumeSerialNumber, index))
 }
 
-/// Raises a low-priority decoder thread to normal priority, with Windows' wake-up boost,
-/// while it creates / closes a file. Those calls barely use the CPU but each waits (the
-/// antivirus scans a file on close); woken at the lowest priority without the boost on a busy
-/// machine, the thread queues behind everything else. 20 000 small files from a ZIP with a
-/// busy IDE running: lowest + no boost 77 s, lowest + boost 48 s, normal without boost 87 s,
-/// normal + boost 21 s. Decoding itself stays low. Dropping it puts back what was.
-pub struct IoPriority {
-    old: i32,
-    no_boost: bool,
-    /// It speaks of the thread that made it: not `Send`.
-    here: std::marker::PhantomData<*const ()>,
-}
-
-impl IoPriority {
-    /// Raises the current thread until the value is dropped.
-    pub fn raise() -> Self {
-        let mut no_boost = BOOL(0);
-        // SAFETY: the current thread's pseudo-handle is always valid and needs no closing;
-        // `no_boost` is a live out value. A refusal leaves the thread as it is.
-        // https://learn.microsoft.com/windows/win32/api/processthreadsapi/nf-processthreadsapi-getcurrentthread
-        // https://learn.microsoft.com/windows/win32/api/processthreadsapi/nf-processthreadsapi-setthreadpriority
-        // https://learn.microsoft.com/windows/win32/api/processthreadsapi/nf-processthreadsapi-setthreadpriorityboost
-        unsafe {
-            let t = GetCurrentThread();
-            let old = GetThreadPriority(t);
-            let _ = GetThreadPriorityBoost(t, &mut no_boost);
-            if old < 0 {
-                let _ = SetThreadPriority(t, THREAD_PRIORITY_NORMAL);
-            }
-            if no_boost.as_bool() {
-                let _ = SetThreadPriorityBoost(t, false);
-            }
-            Self {
-                old,
-                no_boost: no_boost.as_bool(),
-                here: std::marker::PhantomData,
-            }
-        }
-    }
-}
-
-impl Drop for IoPriority {
-    fn drop(&mut self) {
-        // SAFETY: as in `raise`, on the same thread (the value is not `Send`).
-        unsafe {
-            if self.old < 0 {
-                let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY(self.old));
-            }
-            if self.no_boost {
-                let _ = SetThreadPriorityBoost(GetCurrentThread(), true);
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -229,21 +170,5 @@ mod tests {
         );
         assert_eq!(decode_codepage(b"a", 9999), None);
         assert_ne!(legacy_oem_codepage(), 65001);
-    }
-
-    #[test]
-    fn the_priority_comes_back() {
-        std::thread::spawn(|| {
-            // SAFETY: the current thread's pseudo-handle, as above.
-            let now = || unsafe { GetThreadPriority(GetCurrentThread()) };
-            // SAFETY: the same.
-            unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY(-2)) }.unwrap();
-            let raised = IoPriority::raise();
-            assert_eq!(now(), 0);
-            drop(raised);
-            assert_eq!(now(), -2);
-        })
-        .join()
-        .unwrap();
     }
 }
