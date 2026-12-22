@@ -253,6 +253,9 @@ const ARROWS: Readonly<Record<string, readonly [number, number]>> = {
 /** The viewer's actions a key held down repeats; the others open or close something, once. */
 const REPEATED: readonly unknown[] = ["viewerPrevious", "viewerNext", "zoomIn", "zoomOut", "scrollPageUp", "scrollPageDown"] satisfies Action[];
 
+/** The actions a key held down never repeats, wherever the keyboard is: an editor per repeat, the quick view on and off. */
+const ONCE: readonly unknown[] = ["edit", "quickView"] satisfies Action[];
+
 /**
  * Whether `press` is Ctrl C or Ctrl Inser, the WebView's copy of the text selected.
  * @param press - The key pressed.
@@ -390,21 +393,24 @@ function isField(target: EventTarget | null): boolean {
  * its keys; anywhere else every key is swallowed but Tab (the focus moves), a key of the table
  * runs its action, and a character goes to the command line (or the quick jump). While the quick
  * jump shows, its keys go to it first. The viewer, open, takes every key; the quick view its own
- * while it has the keyboard.
+ * while it has the keyboard. A key held down opens the editor or the quick view once.
  * @param event - The `keydown`.
  * @param keymap - The key table of the snapshot.
- * @param run - Runs an action.
+ * @param act - Runs an action.
  * @param line - The command line, when there is one.
  * @param views - The quick view and the viewer, when there are some.
  */
 export function handleKey(
   event: KeyboardEvent,
   keymap: readonly KeyBinding[],
-  run: (action: Action) => void,
+  act: (action: Action) => void,
   line?: CommandLineKeys,
   views?: ViewKeys,
 ): void {
   if (event.isComposing) return;
+  const run = (action: Action) => {
+    if (!event.repeat || !ONCE.includes(action)) act(action);
+  };
   const press = pressOf(event);
   if (views && views.viewer !== null) {
     viewerKey(event, press, keymap, run, views);

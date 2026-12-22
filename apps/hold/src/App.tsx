@@ -472,7 +472,7 @@ export function App() {
                 foldersOpen={foldersOn === i}
                 onFolders={(open) => showFolders(open ? i : null)}
                 closesFolders={closesFolders}
-                quietAlert={snapshot.viewer !== null}
+                quietAlert={snapshot.viewer !== null && i === snapshot.activePane}
                 jump={jump?.pane === i ? { text: jump.text, mode: jump.mode } : null}
                 act={act}
                 onLayout={onLayout}

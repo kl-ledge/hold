@@ -100,7 +100,7 @@ fn quick_view_replaces_the_inactive_pane_and_gives_it_back() {
         let fx = act(&mut core, Action::QuickView);
         let j = job(&fx);
         assert_eq!(j.path, PathBuf::from(r"D:\x\a.txt"));
-        assert_eq!((&*j.entry.name, j.in_viewer), ("a.txt", false));
+        assert_eq!(&*j.entry.name, "a.txt");
         let v = quick(&core);
         assert_eq!((v.token, v.name.as_str()), (j.token, "a.txt"));
         assert_eq!(v.folder, r"D:\x");
@@ -485,7 +485,7 @@ fn f3_shows_the_cursor_entry_not_the_marks() {
     act(&mut core, Action::MarkNoSize);
     on(&mut core, 2);
     let j = job(&act(&mut core, Action::View));
-    assert_eq!((&*j.entry.name, j.in_viewer), ("a.txt", true));
+    assert_eq!(&*j.entry.name, "a.txt");
     let v = viewer(&core);
     assert_eq!(
         (v.preview.token, v.preview.name.as_str()),
@@ -521,17 +521,23 @@ fn the_viewer_over_the_quick_view_uses_one_request() {
     on(&mut core, 2);
     let q = job(&act(&mut core, Action::QuickView));
     core.on_preview(q.token, text(), vec![]);
-    let j = job(&act(&mut core, Action::View));
-    assert!(j.in_viewer, "asked again, with the viewer's limits");
-    assert_eq!(viewer(&core).preview.token, q.token, "the content stays");
-    core.on_preview(j.token, text(), vec![]);
+    // opened then closed on the same entry: nothing is read again
+    assert!(act(&mut core, Action::View).preview.is_none());
     let s = core.snapshot();
-    assert_eq!(s.preview.unwrap(), s.viewer.unwrap().preview);
+    let (under, over) = (s.preview.unwrap(), s.viewer.unwrap().preview);
+    assert_eq!((under.token, &under.content), (q.token, &text()));
+    assert_eq!(under, over);
     // Ctrl Q closes the viewer alone
-    let back = job(&act(&mut core, Action::QuickView));
-    assert!(!back.in_viewer);
+    assert!(act(&mut core, Action::QuickView).preview.is_none());
     let s = core.snapshot();
-    assert!(s.viewer.is_none() && s.preview.is_some());
+    assert_eq!((s.viewer, s.preview), (None, Some(under)));
+    // a reading under way goes on, and its content comes to both
+    let n = job(&act(&mut core, Action::Down));
+    assert!(act(&mut core, Action::View).preview.is_none());
+    core.on_preview(n.token, text(), vec![]);
+    assert_eq!(viewer(&core).preview.token, n.token);
+    assert!(core.viewer_close().preview.is_none());
+    assert_eq!(quick(&core).token, n.token);
 }
 
 #[test]

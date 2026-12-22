@@ -591,6 +591,21 @@ test("an alert of the active tab shows in the viewer", async () => {
   }
 });
 
+test("the inactive pane's alert is still announced while the viewer is open", async () => {
+  const two = split() as typeof fixture;
+  two.panes[1]!.tab.alert!.subject = "D:\\Autre";
+  answers.get_snapshot = { ...two, viewer };
+  try {
+    const { container, findByRole } = render(<App />);
+    await findByRole("dialog", { name: "Aperçu de README.md" });
+    const said = (name: string) => container.querySelector(`[aria-label="${name}"] [role="alert"]`)?.textContent;
+    expect(said("Volet gauche")).toBeUndefined();
+    expect(said("Volet droit")).toBe("Accès refusé : D:\\Autre");
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
 test("the pane the quick view hid comes back at the scroll it had; a list read again starts at the cursor", async () => {
   answers.get_snapshot = split();
   try {

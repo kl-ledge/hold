@@ -83,6 +83,24 @@ test("its buttons and the veil", () => {
   expect(invoke.mock.calls.map(([c]) => c)).toEqual(["viewer_close"]);
 });
 
+test("closed by its veil: the second press of a double click does not reach what was behind", () => {
+  const { unmount } = render(<Viewer viewer={view()} />);
+  const veil = document.querySelector(".hold-viewer-veil")!;
+  const at = { clientX: 5, clientY: 5, detail: 1 };
+  fireEvent.mouseDown(veil, at);
+  fireEvent.mouseUp(veil, at);
+  fireEvent.click(veil, at);
+  unmount();
+  const reached = vi.fn();
+  document.body.addEventListener("mousedown", reached);
+  fireEvent.mouseDown(document.body, at);
+  expect(reached).not.toHaveBeenCalled();
+  // (a third press ends it)
+  fireEvent.mouseDown(document.body, at);
+  expect(reached).toHaveBeenCalledTimes(1);
+  document.body.removeEventListener("mousedown", reached);
+});
+
 test("an alert (F4, Ouvrir) is read under the header", () => {
   const alert = { before: "Impossible d'ouvrir ", subject: "D:\\x\\a.bin", after: " : accès refusé." };
   const { rerender } = render(<Viewer viewer={view()} alert={alert} />);

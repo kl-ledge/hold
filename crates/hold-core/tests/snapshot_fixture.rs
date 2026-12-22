@@ -135,8 +135,12 @@ fn snapshot_matches_fixture() {
 fn previews_match_fixture() {
     let mut core = state();
     core.act(Action::Down, 20, 1); // Cargo.toml
-    core.act(Action::QuickView, 20, 1);
-    let ask = core.act(Action::View, 20, 1).preview.flatten().unwrap();
+    let ask = core
+        .act(Action::QuickView, 20, 1)
+        .preview
+        .flatten()
+        .unwrap();
+    core.act(Action::View, 20, 1);
     let contents = [
         Content::Reading,
         Content::Text { note: None },

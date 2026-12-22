@@ -6,6 +6,7 @@ use std::io::{self, Read};
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::Path;
 
+use crate::wide::verbatim;
 use windows::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
     FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
@@ -62,12 +63,13 @@ pub fn is_online_only(attrs: u32) -> bool {
     attrs & cloud.0 != 0
 }
 
-/// Opens `path` for reading, shared for reading, writing and deleting.
+/// Opens `path`, that very name ([`verbatim`]), for reading, shared for reading, writing and
+/// deleting.
 fn open_shared(path: &Path) -> io::Result<File> {
     OpenOptions::new()
         .read(true)
         .share_mode((FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE).0)
-        .open(path)
+        .open(verbatim(path))
 }
 
 #[cfg(test)]
@@ -141,6 +143,30 @@ mod tests {
         let mut rest = Vec::new();
         reading.read_to_end(&mut rest).unwrap();
         assert_eq!((&first, rest.as_slice()), (b"0123", &b"543210"[..]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Windows drops a final dot or space from a plain path: another file's name.
+    #[test]
+    fn a_name_ending_in_a_dot_or_a_space_is_read_itself() {
+        let dir = verbatim(&temp("dot"));
+        for name in ["a.txt", "a.txt.", "a.txt ", r"d\b.txt", r"d.\b.txt"] {
+            let file = dir.join(name);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, name).unwrap();
+        }
+        // asked by its plain path, as the list gives it
+        let plain = std::env::temp_dir().join(dir.file_name().unwrap());
+        for name in ["a.txt", "a.txt.", "a.txt ", r"d\b.txt", r"d.\b.txt"] {
+            let mut path = plain.clone().into_os_string();
+            path.push(r"\");
+            path.push(name);
+            let head = read_head(Path::new(&path), 64, &|| false).unwrap();
+            assert_eq!(String::from_utf8(head.bytes).unwrap(), name);
+        }
+        std::fs::remove_file(dir.join("a.txt")).unwrap();
+        let gone = read_head(&plain.join("a.txt"), 64, &|| false).unwrap_err();
+        assert_eq!(gone.kind(), io::ErrorKind::NotFound);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

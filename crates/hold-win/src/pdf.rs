@@ -531,6 +531,17 @@ mod tests {
     }
 
     #[test]
+    fn a_name_ending_in_a_dot_opens_that_file() {
+        let dir = temp("dot");
+        let long = crate::wide::verbatim(&dir);
+        std::fs::write(long.join("a.pdf"), b"%PDF- autre").unwrap();
+        std::fs::write(long.join("a.pdf."), THREE).unwrap();
+        let count = Document::open(&dir.join("a.pdf.")).map(|pdf| pdf.pages().len());
+        let _ = std::fs::remove_dir_all(&long);
+        assert_eq!(count, Ok(3));
+    }
+
+    #[test]
     fn several_threads_share_a_document() {
         let dir = temp("threads");
         let file = dir.join("trois pages.pdf");

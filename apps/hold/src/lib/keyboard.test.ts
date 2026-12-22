@@ -637,6 +637,25 @@ test("the text's keys stay in the quick view: Ctrl C, Ctrl X, Shift arrows and C
   text.remove();
 });
 
+test("F4 and Ctrl Q held down act once, wherever the keyboard is; the cursor's keys repeat", () => {
+  const line = lineKeys();
+  const jumping = { ...lineKeys(), jumping: true };
+  const held = [
+    { key: "F4", code: "F4", repeat: true },
+    { key: "q", code: "KeyA", ctrlKey: true, repeat: true },
+  ];
+  for (const init of held) {
+    for (const views of [{}, { quick: true }, { viewer: "open" }] as const) {
+      const { ran, event } = keydownIn(views, init);
+      expect(ran, init.key).toEqual([]);
+      expect(event.defaultPrevented, init.key).toBe(true);
+    }
+    expect(keydownWith(line, init, line.field).ran, init.key).toEqual([]);
+    expect(keydownWith(jumping, init).ran, init.key).toEqual([]);
+  }
+  expect(keydownIn({}, { key: "ArrowDown", code: "ArrowDown", repeat: true }).ran).toEqual(["down"]);
+});
+
 test("a key held as the viewer closes does nothing in the list until it is let go", () => {
   const ran: unknown[] = [];
   let viewer: ViewKeys["viewer"] = "open";

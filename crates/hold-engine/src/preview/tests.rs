@@ -152,7 +152,6 @@ fn job(token: u64, name: &str) -> PreviewJob {
         token: ViewToken(token),
         path: PathBuf::from("/d").join(name),
         entry: Entry::new(name, EntryKind::File, 1, 0, 0),
-        in_viewer: false,
     }
 }
 
