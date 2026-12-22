@@ -64,7 +64,7 @@ impl TempDir {
     pub fn clear(&self) {
         self.cleared.store(true, Ordering::SeqCst);
         if is_real(&self.root) {
-            remove(&self.dir);
+            remove_copies(&self.dir);
         }
     }
 }
@@ -109,7 +109,7 @@ pub fn sweep(root: &Path, lives: &dyn Fn(u32, u64) -> bool) {
         if let Some((pid, started)) = name.to_str().and_then(owner)
             && !lives(pid, started)
         {
-            remove(&root.join(&name));
+            remove_copies(&root.join(&name));
         }
     }
 }
@@ -124,6 +124,19 @@ fn owner(name: &str) -> Option<(u32, u64)> {
 /// Whether `dir` is a folder, and no link to one.
 fn is_real(dir: &Path) -> bool {
     std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir())
+}
+
+/// Removes the folder `dir` of a Hold: each copy on its own, so that one a program holds open, which
+/// stays, keeps no other.
+fn remove_copies(dir: &Path) {
+    if !is_real(dir) {
+        return;
+    }
+    for copy in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        remove(&copy.path());
+    }
+    // (with what is left that is no copy's folder, a link among others: it goes, not where it leads)
+    remove(dir);
 }
 
 /// Removes the folder `dir` with what is in it; a link in it goes, never what it leads to.
@@ -204,6 +217,74 @@ mod tests {
         assert!(!temp.path().exists());
         assert!(temp.folder().is_err(), "too late");
         assert!(!b.exists());
+    }
+
+    /// A program has the copy `file` open and lets no one remove it, for as long as this lives.
+    struct Held {
+        #[cfg(windows)]
+        _open: std::fs::File,
+        #[cfg(unix)]
+        folder: PathBuf,
+    }
+
+    impl Held {
+        #[cfg(windows)]
+        fn new(file: &Path) -> Self {
+            use std::os::windows::fs::OpenOptionsExt;
+            let mut open = std::fs::File::options();
+            Self {
+                _open: open.read(true).share_mode(1).open(file).unwrap(),
+            }
+        }
+
+        #[cfg(unix)]
+        fn new(file: &Path) -> Self {
+            // (an open file can be removed there: its folder says no in its place)
+            let folder = file.parent().unwrap().to_path_buf();
+            Self::allow(&folder, 0o555);
+            Self { folder }
+        }
+
+        #[cfg(unix)]
+        fn allow(folder: &Path, mode: u32) {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(folder, PermissionsExt::from_mode(mode)).unwrap();
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for Held {
+        fn drop(&mut self) {
+            Self::allow(&self.folder, 0o755);
+        }
+    }
+
+    /// One copy a program holds open keeps no other.
+    #[test]
+    fn a_copy_held_open_keeps_no_other() {
+        let own = Own::new("held");
+        let copies = |of: &str| {
+            let all: Vec<PathBuf> = (1..=12)
+                .map(|n| own.file(&format!("Hold/{of}/{n}/a.txt")))
+                .collect();
+            all.iter().for_each(|f| read_only(f));
+            all
+        };
+        let only_the_held = |all: &[PathBuf]| {
+            let left: Vec<_> = all.iter().filter(|f| f.exists()).collect();
+            assert_eq!(left, [&all[4]]);
+        };
+        let root = own.0.join("Hold");
+        let (mine, dead) = (copies("12-34"), copies("10-100"));
+        let held = [Held::new(&mine[4]), Held::new(&dead[4])];
+        TempDir::new(root.clone(), 12, 34).clear();
+        only_the_held(&mine);
+        sweep(&root, &|_, _| false);
+        only_the_held(&dead);
+        // let go, it goes at the next start
+        drop(held);
+        sweep(&root, &|_, _| false);
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
     }
 
     #[test]
