@@ -26,6 +26,7 @@ use hadris_udf::sync::UdfFs;
 use crate::drive::{Taker, pour};
 use crate::error::{ArchiveError, At, Result};
 use crate::list::{Found, What};
+use crate::table::MAX_NAMES;
 use crate::volume::{ReadSeek, open_source};
 
 const MAX_DEPTH: usize = 64;
@@ -67,11 +68,19 @@ fn open_udf(path: &Path) -> Result<UdfFs<Device>> {
 /// out. `go_on` is asked for each item.
 fn walk<F: FileSystem>(fs: &mut F, go_on: &dyn Fn() -> Result<()>) -> Result<Vec<Node>> {
     let mut out = Vec::new();
+    let mut names = 0;
+    // the folders from the root to the one being read
+    let mut way: Vec<NodeId> = Vec::new();
     let mut stack: Vec<(NodeId, String, usize)> = vec![(fs.root(), String::new(), 0)];
     while let Some((dir, prefix, depth)) = stack.pop() {
         if depth >= MAX_DEPTH {
             return Err(ArchiveError::Damaged(None));
         }
+        way.truncate(depth);
+        if way.contains(&dir) {
+            return Err(ArchiveError::Damaged(Some(prefix)));
+        }
+        way.push(dir);
         let mut children = Vec::new();
         let mut cursor = DirCursor::START;
         while let Some(e) = fs.readdir(dir, cursor).map_err(device_error)? {
@@ -103,7 +112,9 @@ fn walk<F: FileSystem>(fs: &mut F, go_on: &dyn Fn() -> Result<()>) -> Result<Vec
                 size,
                 mtime,
             });
-            if out.len() + children.len() > MAX_ENTRIES {
+            // (folders that share what is in them multiply it: a small image can name terabytes)
+            names += children.last().map_or(0, |n: &Node| n.path.len());
+            if out.len() + children.len() > MAX_ENTRIES || names > MAX_NAMES {
                 return Err(ArchiveError::TooBig);
             }
         }

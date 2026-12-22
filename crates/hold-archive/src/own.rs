@@ -5,7 +5,7 @@
 //! priority, each decoding thread with a taker of its own.
 
 use std::borrow::Cow;
-use std::io;
+use std::io::{self, Read};
 use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -16,7 +16,7 @@ pub(crate) use hold_win::archive_sys::IoPriority;
 use crate::drive::Taker;
 use crate::error::{ArchiveError, At, Result};
 use crate::format::Kind;
-use crate::list::{Found, What};
+use crate::list::{Found, What, open_7z_archive, open_zip};
 use crate::{Secret, fs, messages, names, rar, sevenz, timeconv};
 
 /// rarchive's errors as this crate's. Its English words are never shown.
@@ -66,6 +66,10 @@ pub(crate) fn open(
     if !matches!(kind, Kind::Zip | Kind::SevenZ) {
         return Ok(None);
     }
+    if kind == Kind::SevenZ {
+        // (rarchive gives a header all the memory it asks for: the other reader looks first)
+        open_7z_archive(path, password)?;
+    }
     let opened = rarchive::Archive::open_with_password(fs::system(path), Secret::given(password));
     match opened {
         // (a zip member of a method rarchive lacks fails alone)
@@ -92,44 +96,69 @@ pub(crate) fn found(kind: Kind, e: &rarchive::Entry) -> Found {
     }
 }
 
-/// Refuses what cannot be read at all, and gives the number of threads to read the rest with.
+/// How rarchive is to read an archive.
+pub(crate) struct Way {
+    threads: usize,
+    /// The members it must not begin, and why.
+    refused: Vec<(usize, ArchiveError)>,
+}
+
+/// The biggest dictionary a 7z or a zip may ask for (7-Zip's strongest setting asks for 64 MB).
+const DICTIONARY_MAX: u64 = 1 << 30;
+
+/// Refuses a dictionary over [`DICTIONARY_MAX`] or over half of the free memory; the latter only
+/// for one that is not known, which may be all that the formats allow.
+pub(crate) fn fits(dictionary: Option<u64>, free: Option<u64>) -> Result<()> {
+    let refused = |why: &str| Err(ArchiveError::Unsupported(Some(why.into())));
+    match dictionary {
+        Some(size) if size > DICTIONARY_MAX => refused(messages::HUGE_DICTIONARY),
+        size if free.is_some_and(|free| size.unwrap_or(4 << 30) > free / 2) => {
+            refused(messages::NO_MEMORY_FOR_IT)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Refuses what cannot be read at all, and tells how to read the rest.
 pub(crate) fn prepare(
     a: &mut rarchive::Archive,
     path: &Path,
     kind: Kind,
     password: Option<&Secret>,
     go_on: &dyn Fn() -> Result<()>,
-) -> Result<usize> {
+) -> Result<Way> {
     let all = rarchive::threads();
     let budget = rarchive::memory_budget();
-    let fits = |memory: u64| match rarchive::available_memory() {
-        Some(free) if memory > free => Err(ArchiveError::Unsupported(Some(
-            messages::NO_MEMORY_FOR_IT.into(),
-        ))),
-        _ => Ok((budget / memory.max(1)).clamp(1, all as u64) as usize),
+    let free = rarchive::available_memory();
+    let within = |memory: u64| (budget / memory.max(1)).clamp(1, all as u64) as usize;
+    let mut way = Way {
+        threads: all,
+        refused: Vec::new(),
     };
     match kind {
         Kind::Rar => {
             rar::extractable(a)?;
             let files = || a.entries().iter().filter(|e| !e.is_dir);
             let total = files().fold(0u64, |sum, e| sum.saturating_add(e.size));
-            let window = files().map(|e| e.dict_size).max().unwrap_or(0).min(total);
-            let threads = fits(window + (8 << 20))?;
+            let window = files().map(|e| e.dict_size).max().unwrap_or(0).min(total) + (8 << 20);
+            if free.is_some_and(|free| window > free) {
+                return Err(ArchiveError::Unsupported(Some(
+                    messages::NO_MEMORY_FOR_IT.into(),
+                )));
+            }
+            way.threads = within(window);
             // (the number of threads keeps to the budget: rarchive's own count of it would wait
             // for ever for a thread that panicked)
             a.set_memory_budget(1 << 50);
-            Ok(threads)
         }
-        Kind::SevenZ => match sevenz::needs(path, password, go_on) {
-            Ok(needs) => {
-                let threads = fits(needs.memory)?;
-                let ahead = needs.piece + needs.memory <= budget;
-                Ok(if ahead { threads } else { 1 })
-            }
-            Err(ArchiveError::Cancelled) => Err(ArchiveError::Cancelled),
-            // (rarchive reads it, the other crate does not: one thread asks for no such buffer)
-            Err(_) => Ok(1),
-        },
+        Kind::SevenZ => {
+            let needs = sevenz::needs(&open_7z_archive(path, password)?);
+            fits(Some(needs.dictionary), free)?;
+            way.threads = match needs.alone {
+                true => 1,
+                false => within(needs.dictionary + (1 << 20)),
+            };
+        }
         _ => {
             if a.is_volume() {
                 return Err(ArchiveError::Unsupported(
@@ -137,25 +166,64 @@ pub(crate) fn prepare(
                 ));
             }
             // LZMA, xz and PPMd: a member can ask for gigabytes, which only its data says
-            let heavy = |e: &rarchive::Entry| matches!(e.method, 14 | 95 | 98);
-            Ok(if a.entries().iter().any(heavy) {
-                1
-            } else {
-                all
-            })
+            let heavy = |e: &rarchive::Entry| matches!(e.method, LZMA | 95 | 98);
+            if a.entries().iter().any(heavy) {
+                way.threads = 1;
+            }
+            // (the readers of the two others know how to refuse, or ask for 256 MB at most)
+            if a.entries().iter().any(|e| e.method == LZMA) {
+                way.refused = too_heavy(a, path, free, go_on)?;
+            }
         }
     }
+    Ok(way)
 }
 
-/// Checks the password on what rarchive finds best for it.
-pub(crate) fn verify(a: &rarchive::Archive) -> Result<()> {
+/// LZMA, as a zip numbers its methods.
+const LZMA: u16 = 14;
+
+/// The LZMA members of a zip that ask for too much.
+fn too_heavy(
+    a: &rarchive::Archive,
+    path: &Path,
+    free: Option<u64>,
+    go_on: &dyn Fn() -> Result<()>,
+) -> Result<Vec<(usize, ArchiveError)>> {
+    // (the other reader gives their first bytes; it counts two members of one name once)
+    let mut za = open_zip(path)
+        .ok()
+        .filter(|za| za.len() == a.entries().len());
+    let mut refused = Vec::new();
+    let lzma = |(_, e): &(usize, &rarchive::Entry)| e.method == LZMA && !e.is_dir;
+    for (i, e) in a.entries().iter().enumerate().filter(lzma) {
+        go_on()?;
+        let raw = za.as_mut().and_then(|za| za.by_index_raw(i).ok());
+        let dictionary = raw
+            .filter(|f| !e.encrypted && f.name_raw() == e.raw_name)
+            .and_then(|mut f| {
+                // version, size of the properties, the properties: a byte, the dictionary
+                let mut head = [0; 9];
+                f.read_exact(&mut head).ok()?;
+                let [.., a, b, c, d] = head;
+                Some(u32::from_le_bytes([a, b, c, d]).into())
+            });
+        if let Err(why) = fits(dictionary, free) {
+            refused.push((i, why));
+        }
+    }
+    Ok(refused)
+}
+
+/// Checks the password on what rarchive finds best for it; gives whether it is known to be right.
+pub(crate) fn verify(a: &rarchive::Archive) -> Result<bool> {
     if !a.needs_password() {
-        return Ok(());
+        return Ok(true);
     }
     match a.verify_password().map_err(map_err) {
+        Ok(()) => Ok(true),
         // (a damaged member says nothing of the password)
-        Err(ArchiveError::Damaged(_) | ArchiveError::Unsupported(_)) => Ok(()),
-        r => r,
+        Err(ArchiveError::Damaged(_) | ArchiveError::Unsupported(_)) => Ok(false),
+        Err(e) => Err(e),
     }
 }
 
@@ -210,10 +278,18 @@ const MAX_PASSES: usize = 2000;
 pub(crate) fn drive<T: Taker + Send>(
     a: &rarchive::Archive,
     kind: Kind,
-    threads: usize,
+    way: &Way,
     make: &(dyn Fn() -> T + Sync),
 ) -> Result<Rest> {
     let entries = a.entries();
+    if !way.refused.is_empty() {
+        let mut t = make();
+        for (i, why) in &way.refused {
+            if t.wants(*i) {
+                t.failed(*i, why.clone())?;
+            }
+        }
+    }
     for _ in 0..MAX_PASSES {
         let pass = Pass {
             base: entries.as_ptr() as usize,
@@ -221,7 +297,7 @@ pub(crate) fn drive<T: Taker + Send>(
             broken: Mutex::default(),
             stop: Mutex::default(),
         };
-        let res = a.extract_parallel(threads, || Hand {
+        let res = a.extract_parallel(way.threads, || Hand {
             pass: &pass,
             taker: make(),
             at: None,

@@ -127,10 +127,13 @@ pub trait Watcher: Sync {
     /// files, or for a tar and a single compressed file bytes of the archive.
     fn progress(&self, done: u64, total: u64);
     /// Moves away `old`, whose place a finished file is about to take. On an error `old` stays,
-    /// the new file is removed, and is one of [`Stats::failed`].
+    /// the new file is removed, and is one of [`Stats::failed`]. Never called for a file this
+    /// extraction wrote. Should the new file not get the place once `old` is gone, it is kept under
+    /// another name, told to [`wrote`](Self::wrote), and is one of [`Stats::failed`] too.
     fn replacing(&self, old: &Path) -> std::io::Result<()>;
     /// A file is finished, or a folder made: only the highest of the new folders is told, before
-    /// what is in it. Also called for what was done before a cancel or an error.
+    /// what is in it, once there is something that stays in it. Also called for what was done
+    /// before a cancel or an error.
     fn wrote(&self, path: &Path);
 }
 
