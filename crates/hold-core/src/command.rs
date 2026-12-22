@@ -203,6 +203,72 @@ pub fn program_path(typed: &str, dir: &Path) -> Option<PathBuf> {
     Some(found.unwrap_or_else(|| typed.into()))
 }
 
+/// The paths the `file:` URL `typed` in `dir` may name, for looking at: the URL itself is what is
+/// launched. Two when it has a `#` or a `?`, which end an address but which a name may have.
+/// Nothing for another text.
+pub fn file_url_paths(typed: &str, dir: &Path) -> Vec<PathBuf> {
+    let typed = typed.replace('"', "");
+    let url = typed.trim();
+    let is_file = url
+        .get(..5)
+        .is_some_and(|s| s.eq_ignore_ascii_case("file:"));
+    if !is_file {
+        return Vec::new();
+    }
+    let whole = &url[5..];
+    let cut = whole.split(['#', '?']).next().unwrap_or_default();
+    let mut found = Vec::new();
+    for part in [whole, cut] {
+        let path = url_path(part).and_then(|p| program_path(&p, dir));
+        if let Some(path) = path.filter(|p| !found.contains(p)) {
+            found.push(path);
+        }
+    }
+    found
+}
+
+/// What follows `file:` in an address, as a path to read with [`program_path`].
+fn url_path(rest: &str) -> Option<String> {
+    let text = percent_decoded(rest).replace('/', "\\");
+    let bare = text.trim_start_matches('\\');
+    let slashes = text.len() - bare.len();
+    let local = bare
+        .get(..10)
+        .filter(|h| slashes >= 2 && h.eq_ignore_ascii_case(r"localhost\"));
+    let bare = local.map_or(bare, |h| bare[h.len()..].trim_start_matches('\\'));
+    let b = bare.as_bytes();
+    Some(match b {
+        // (`E|`, as addresses once wrote a drive)
+        [d, b':' | b'|', ..] if d.is_ascii_alphabetic() => format!("{}:{}", *d as char, &bare[2..]),
+        _ if slashes >= 2 && local.is_none() => format!(r"\\{bare}"),
+        _ if slashes == 1 => format!(r"\{bare}"),
+        [] => return None,
+        // (relative: a bare name is one too)
+        _ => format!(r".\{bare}"),
+    })
+}
+
+/// `text` with its `%C3%A9` read: as UTF-8, else each as a letter of Western Europe's page.
+fn percent_decoded(text: &str) -> String {
+    let b = text.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |at: usize| b.get(at).and_then(|c| (*c as char).to_digit(16));
+        match (b[i], hex(i + 1), hex(i + 2)) {
+            (b'%', Some(high), Some(low)) => {
+                out.push((high * 16 + low) as u8);
+                i += 3;
+            }
+            (c, ..) => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|e| e.as_bytes().iter().map(|&c| c as char).collect())
+}
+
 /// `name` as the command line writes it: between quotes when it has a space.
 pub fn quoted(name: &str) -> String {
     if name.contains(' ') {
@@ -430,6 +496,45 @@ mod tests {
             "ms-settings:display",
         ] {
             assert_eq!(at(typed, here), None, "{typed}");
+        }
+    }
+
+    #[test]
+    fn a_file_url_is_the_path_it_names() {
+        let at = |typed: &str| -> Vec<String> {
+            let found = file_url_paths(typed, Path::new(r"E:\arch"));
+            found
+                .iter()
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect()
+        };
+        for (typed, want) in [
+            ("file:///E:/a.zip/x.exe", r"E:\a.zip\x.exe"),
+            ("FILE://E:/a.zip/x.exe", r"E:\a.zip\x.exe"),
+            ("file:/E:/a.zip/x.exe", r"E:\a.zip\x.exe"),
+            ("file:E:/a.zip/x.exe", r"E:\a.zip\x.exe"),
+            ("file:///E|/a.zip/x.exe", r"E:\a.zip\x.exe"),
+            (r"file:\\\E:\a.zip\x.exe", r"E:\a.zip\x.exe"),
+            ("file://localhost/E:/a.zip/x.exe", r"E:\a.zip\x.exe"),
+            ("file:///E:/%C3%A9t%C3%A9.zip/x.exe", r"E:\été.zip\x.exe"),
+            // (Windows' own page, as older programs write it)
+            ("file:///E:/%E9t%E9.zip/x.exe", r"E:\été.zip\x.exe"),
+            ("file:///E:/100%/x.exe", r"E:\100%\x.exe"),
+            ("file:///E:/b/../a.zip/x.exe", r"E:\a.zip\x.exe"),
+            ("file:a.zip/x.exe", r"E:\arch\a.zip\x.exe"),
+            ("file:/a.zip/x.exe", r"E:\a.zip\x.exe"),
+            ("file://nas/p/a.zip/x.exe", r"\\nas\p\a.zip\x.exe"),
+            (r#""file:///E:/a.zip/x.exe""#, r"E:\a.zip\x.exe"),
+        ] {
+            assert_eq!(at(typed), [want], "{typed}");
+        }
+        // what follows a `#` or a `?`, which a name may have too: read both ways
+        assert_eq!(
+            at("file:///E:/a.zip/x.exe#/../.."),
+            [r"E:\", r"E:\a.zip\x.exe"]
+        );
+        for typed in ["https://a.fr/x", r"E:\x.exe", "notepad", "filet:x/y"] {
+            assert!(at(typed).is_empty(), "{typed}");
         }
     }
 

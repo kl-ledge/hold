@@ -213,13 +213,25 @@ impl Operations {
 
     /// Looks at the destination a Copy or Move window asks for, on a `hold-dest-check` thread.
     pub fn check_dest(&self, job: DestCheckJob) {
-        let sink = self.sink.clone();
+        self.check_dest_with(job, crate::archives::refused_as_typed);
+    }
+
+    fn check_dest_with(
+        &self,
+        job: DestCheckJob,
+        look: impl FnOnce(&Work) -> Option<DestRefused> + Send + 'static,
+    ) {
+        let answer = DestAnswer {
+            sink: self.sink.clone(),
+            check: job.check,
+            refused: Some(DestRefused {
+                text: words::DEST_UNKNOWN.into(),
+                archive: None,
+            }),
+        };
         let _ = std::thread::Builder::new()
             .name("hold-dest-check".into())
-            .spawn(move || {
-                let refused = crate::archives::refused_as_typed(&job.work);
-                sink.dest_check(job.check, refused);
-            });
+            .spawn(move || answer.give(look(&job.work)));
     }
 
     /// The latest progress of each operation since the last call.
@@ -258,6 +270,26 @@ impl Operations {
                 .0;
         }
         true
+    }
+}
+
+/// Answers a look at a destination as it goes: also when its thread panics or never starts, so
+/// that the window never waits for ever.
+struct DestAnswer {
+    sink: Arc<dyn OpSink>,
+    check: u64,
+    refused: Option<DestRefused>,
+}
+
+impl DestAnswer {
+    fn give(mut self, refused: Option<DestRefused>) {
+        self.refused = refused;
+    }
+}
+
+impl Drop for DestAnswer {
+    fn drop(&mut self) {
+        self.sink.dest_check(self.check, self.refused.take());
     }
 }
 
@@ -442,6 +474,9 @@ pub mod words {
     /// No thread could be started for the operation.
     pub const NO_THREAD: &str = "Hold n'a pas pu lancer l'opération.";
 
+    /// The destination could not be looked at.
+    pub const DEST_UNKNOWN: &str = "Impossible de vérifier cette destination.";
+
     /// Windows' message without the ` (os error 5)` Rust adds, and without its line end.
     pub fn os_text(message: &str) -> String {
         let text = message.trim();
@@ -532,6 +567,41 @@ mod tests {
         assert_eq!(run(2, file.with_extension("neuf")).fatal, None);
         assert_eq!(lock(&disk.0).len(), 1);
         std::fs::remove_file(&file).unwrap();
+    }
+
+    /// A look at a destination that ends without an answer, or never starts, still gives one.
+    #[test]
+    fn a_destination_always_has_an_answer() {
+        struct Said(Mutex<Sender<(u64, Option<DestRefused>)>>);
+        impl OpSink for Said {
+            fn lanes(&self, _: OpId, _: Lanes) {}
+            fn conflicts(&self, _: OpId, _: Vec<Conflict>) {}
+            fn room(&self, _: OpId, _: u64, _: u64, _: String) {}
+            fn done(&self, _: OpId, _: Outcome) {}
+            fn bin_check(&self, _: u64, _: Vec<PathBuf>) {}
+            fn dest_check(&self, check: u64, refused: Option<DestRefused>) {
+                let _ = lock(&self.0).send((check, refused));
+            }
+        }
+        let (tx, said) = mpsc::channel();
+        let ops = Operations::new(Arc::new(Disk::default()), Arc::new(Said(Mutex::new(tx))));
+        let job = |check| DestCheckJob {
+            check,
+            work: Work::NewFolder { path: "x".into() },
+        };
+        ops.check_dest_with(job(1), |_| panic!("on purpose"));
+        let unknown = Some(DestRefused {
+            text: words::DEST_UNKNOWN.into(),
+            archive: None,
+        });
+        let next = || said.recv_timeout(Duration::from_secs(20)).unwrap();
+        assert_eq!(next(), (1, unknown));
+        ops.check_dest_with(job(2), |_| None);
+        assert_eq!(next(), (2, None));
+        assert!(
+            said.recv_timeout(Duration::from_millis(50)).is_err(),
+            "once"
+        );
     }
 
     #[test]
