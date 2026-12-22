@@ -79,6 +79,24 @@ pub(crate) fn remove_file(p: impl AsRef<Path>) -> io::Result<()> {
     std::fs::remove_file(system(p.as_ref()))
 }
 
+/// Removes a folder that is empty. An antivirus keeps a file of its own (`F0.tmp`) for a few
+/// milliseconds in a folder where one was just removed: so one that is not empty is looked at again.
+pub(crate) fn remove_dir(p: impl AsRef<Path>) -> io::Result<()> {
+    let p = system(p.as_ref());
+    let mut tries = 0;
+    loop {
+        match std::fs::remove_dir(&p) {
+            Err(e)
+                if e.kind() == io::ErrorKind::DirectoryNotEmpty && cfg!(windows) && tries < 5 =>
+            {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            r => return r,
+        }
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn remove_dir_all(p: impl AsRef<Path>) -> io::Result<()> {
     std::fs::remove_dir_all(system(p.as_ref()))

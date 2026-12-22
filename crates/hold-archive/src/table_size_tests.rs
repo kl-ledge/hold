@@ -41,9 +41,41 @@ fn many_members_stay_quick() {
 
 #[test]
 fn names_have_a_limit() {
-    let long = "a".repeat(1 << 20);
+    let long = "a".repeat(30_000);
     let e = made((0..).map(|i| format!("{i}{long}"))).unwrap_err();
     assert_eq!(e, ArchiveError::TooBig);
+}
+
+/// No honest archive has a member under more folders, or a longer path; each costs its own length,
+/// not its square, also when the archive holds links.
+#[test]
+fn a_very_deep_or_long_name_is_damage() {
+    let deep = |folders: usize| format!("{}f", "a/".repeat(folders));
+    let one = |name: String| made(std::iter::once(name)).err();
+    let damaged = Some(ArchiveError::Damaged(None));
+    assert_eq!(one(deep(1000)), None);
+    assert_eq!(one(deep(1001)), damaged);
+    assert_eq!(one(format!("{}..", "../".repeat(1001))), damaged);
+    // (counted as Windows does: each of these is two units, and four bytes)
+    let long = |chars: usize| format!("{}/f", "\u{1F600}".repeat(chars));
+    assert_eq!(one(long(15_999)), None);
+    assert_eq!(one(long(16_000)), damaged);
+
+    let begun = std::time::Instant::now();
+    let mut t = Table::empty(Kind::Zip, Stamp(0, None));
+    let mut making = Making::default();
+    let mut link = file("zz");
+    link.what = What::Link;
+    t.add(&mut making, &link).unwrap();
+    for i in 0..1000 {
+        t.add(&mut making, &file(&format!("{}{i}", deep(1000))))
+            .unwrap();
+    }
+    link.name = "A/a".into();
+    t.add(&mut making, &link).unwrap();
+    assert_eq!(t.add(&mut making, &file("a/A/x")).unwrap(), None);
+    let took = begun.elapsed();
+    assert!(took < std::time::Duration::from_secs(20), "{took:?}");
 }
 
 #[test]

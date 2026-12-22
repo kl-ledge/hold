@@ -1,0 +1,849 @@
+//! Archives crafted to hang Hold, to end it, or to turn it against the files that are there. Every
+//! one is made here, byte by byte where no writer would write it, and has a time to be read in.
+
+use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::channel;
+use std::time::{Duration, Instant};
+
+use super::samples::*;
+use super::*;
+use crate::{Extract, Secret, Stats, Table, Taken, Watcher, check, clashes, extract, read_member};
+
+/// What `f` gives, or a failure when it takes too long: its thread is then left behind.
+fn soon<T: Send + 'static>(what: &str, f: impl FnOnce() -> T + Send + 'static) -> T {
+    let (tx, rx) = channel();
+    std::thread::spawn(move || tx.send(f()));
+    rx.recv_timeout(Duration::from_secs(30))
+        .unwrap_or_else(|e| panic!("{what}: {e}"))
+}
+
+/// The same on a small stack: what grows with the depth of an archive ends the test program.
+fn on_a_small_stack(f: impl FnOnce() + Send + 'static) {
+    let thread = std::thread::Builder::new().stack_size(192 << 10);
+    thread.spawn(f).unwrap().join().unwrap();
+}
+
+type Hook<'a> = &'a (dyn Fn(&str, &Path) + Sync);
+
+/// Calls `hook` for all it is told. Replaced files go to `bin`.
+struct Hooked<'a> {
+    bin: PathBuf,
+    hook: Hook<'a>,
+    cancel: AtomicBool,
+    wrote: std::sync::Mutex<Vec<PathBuf>>,
+}
+
+impl<'a> Hooked<'a> {
+    fn new(out: &Path, hook: Hook<'a>) -> Self {
+        fs::create_dir_all(out.join("bin")).unwrap();
+        Hooked {
+            bin: out.join("bin"),
+            hook,
+            cancel: AtomicBool::new(false),
+            wrote: Default::default(),
+        }
+    }
+}
+
+impl Watcher for Hooked<'_> {
+    fn check(&self) -> Result<()> {
+        (self.hook)("check", Path::new(""));
+        match self.cancel.load(Ordering::SeqCst) {
+            true => Err(ArchiveError::Cancelled),
+            false => Ok(()),
+        }
+    }
+    fn progress(&self, _: u64, _: u64) {}
+    fn replacing(&self, old: &Path) -> std::io::Result<()> {
+        fs::rename(old, self.bin.join(old.file_name().unwrap()))?;
+        (self.hook)("replacing", old);
+        Ok(())
+    }
+    fn wrote(&self, path: &Path) {
+        self.wrote.lock().unwrap().push(path.into());
+    }
+}
+
+fn run(
+    file: &Path,
+    dest: &Path,
+    taken: &[(&str, Taken)],
+    password: Option<&Secret>,
+    w: &dyn Watcher,
+) -> Result<Stats> {
+    let taken: HashMap<_, _> = taken
+        .iter()
+        .map(|(p, t)| (dest.join(p), t.clone()))
+        .collect();
+    let x = Extract {
+        file,
+        only: &[],
+        strip: "",
+        dest,
+        taken: &taken,
+        password,
+        keep_free: 0,
+    };
+    extract(&x, &Table::read(file, password, &|| false)?, w)
+}
+
+const NOTHING: Hook = &|_, _| {};
+
+// ---------------------------------------------------------------- 7z, byte by byte
+
+/// 7z's number.
+fn num(v: u64) -> Vec<u8> {
+    match v {
+        0..0x80 => vec![v as u8],
+        _ => [&[0xFF][..], &v.to_le_bytes()].concat(),
+    }
+}
+
+/// A coder's method and properties.
+type Coder<'a> = (&'a [u8], &'a [u8]);
+
+/// One packed stream of `packed` bytes from `at`, decoded by one coder into `sizes`.
+fn streams(coder: Coder, at: u64, packed: u64, sizes: &[u64], parts: bool) -> Vec<u8> {
+    let (id, properties) = coder;
+    let mut b = [&[6][..], &num(at), &[1, 9], &num(packed), &[0]].concat();
+    b.extend([7, 0x0B, 1, 0, 1]);
+    b.push(id.len() as u8 | if properties.is_empty() { 0 } else { 0x20 });
+    b.extend(id);
+    if !properties.is_empty() {
+        b.push(properties.len() as u8);
+        b.extend(properties);
+    }
+    b.push(0x0C);
+    b.extend(num(sizes.iter().sum()));
+    b.push(0);
+    if parts {
+        b.extend([8, 0x0D]);
+        b.extend(num(sizes.len() as u64));
+        b.push(9);
+        sizes[..sizes.len() - 1]
+            .iter()
+            .for_each(|s| b.extend(num(*s)));
+        b.push(0);
+    }
+    b.push(0);
+    b
+}
+
+/// The files `f0`, `f1`… of `sizes`, in one block.
+fn header(coder: Coder, packed: u64, sizes: &[u64]) -> Vec<u8> {
+    let mut names = vec![0];
+    for i in 0..sizes.len() {
+        names.extend(format!("f{i}\0").encode_utf16().flat_map(u16::to_le_bytes));
+    }
+    let mut b = vec![1, 4];
+    b.extend(streams(coder, 0, packed, sizes, true));
+    b.push(5);
+    b.extend(num(sizes.len() as u64));
+    b.push(0x11);
+    b.extend(num(names.len() as u64));
+    b.extend(names);
+    b.extend([0, 0]);
+    b
+}
+
+fn sevenz_of(packed: &[u8], header: &[u8]) -> Vec<u8> {
+    let mut start = (packed.len() as u64).to_le_bytes().to_vec();
+    start.extend((header.len() as u64).to_le_bytes());
+    start.extend(crc32fast::hash(header).to_le_bytes());
+    let crc = crc32fast::hash(&start).to_le_bytes();
+    [
+        b"7z\xBC\xAF\x27\x1C\0\x04",
+        &crc[..],
+        &start,
+        packed,
+        header,
+    ]
+    .concat()
+}
+
+const LZMA2: &[u8] = &[0x21];
+const LZMA: &[u8] = &[3, 1, 1];
+
+/// An LZMA2 stream, without its end.
+fn lzma2(data: &[u8]) -> Vec<u8> {
+    let mut options = lzma_rust2::Lzma2Options::with_preset(1);
+    options.lzma_options.dict_size = 1 << 20;
+    let mut w = lzma_rust2::Lzma2Writer::new(Vec::new(), options);
+    w.write_all(data).unwrap();
+    let mut packed = w.finish().unwrap();
+    assert_eq!(packed.pop(), Some(0));
+    packed
+}
+
+/// The stream breaks in the second file. The crate that reads what rarchive gave up on fails there
+/// once, and then loops for ever if it is read again.
+#[test]
+fn a_decoder_that_failed_is_not_read_again() {
+    let out = tmp("hostile-again");
+    let mut packed = [lzma2(&noise(1, 200_000)), vec![0]].concat();
+    let sizes = [60_000, 40_000, 40_000, 60_000];
+    // the first chunk that begins in it (noise is stored: a byte that says so, two for the size)
+    let (mut at, mut unpacked) = (0, 0);
+    while unpacked < 60_000 {
+        assert!(matches!(packed[at], 1 | 2));
+        let size = usize::from(u16::from_be_bytes([packed[at + 1], packed[at + 2]])) + 1;
+        (at, unpacked) = (at + 3 + size, unpacked + size);
+    }
+    assert!(unpacked < 100_000);
+    let with = |packed: &[u8]| {
+        let arch = out.join("x.7z");
+        let header = header((LZMA2, &[16]), packed.len() as u64, &sizes);
+        fs::write(&arch, sevenz_of(packed, &header)).unwrap();
+        arch
+    };
+    let arch = with(&packed);
+    let honest = check(&arch, None, &Hooked::new(&out, NOTHING)).unwrap();
+    assert_eq!((honest.files, honest.damaged.len()), (4, 0));
+
+    packed[at] = 0x55;
+    let (arch, dest) = (with(&packed), out.join("d"));
+    let o = out.clone();
+    let (checked, stats, last) = soon("a 7z", move || {
+        let w = Hooked::new(&o, NOTHING);
+        (
+            check(&arch, None, &w),
+            run(&arch, &dest, &[], None, &w),
+            read_member(&arch, "f3", 1 << 20, None, &|| false),
+        )
+    });
+    let names = |f: &[crate::Failure]| f.iter().map(|f| f.name.clone()).collect::<Vec<_>>();
+    let (checked, stats) = (checked.unwrap(), stats.unwrap());
+    assert_eq!(names(&checked.damaged), ["f1", "f2", "f3"]);
+    assert_eq!(
+        (stats.files, names(&stats.failed)),
+        (1, names(&checked.damaged))
+    );
+    assert_eq!(last.err(), Some(ArchiveError::Damaged(Some("f3".into()))));
+    let _ = fs::remove_dir_all(&out);
+}
+
+/// `n` literals as LZMA packs them (64 of noise, then zeros), in a chunk that says it holds 1 MB:
+/// for this `n` the input ends inside a symbol, where rarchive 0.1.2 panics (`lzma.rs`, the first
+/// assertion of `decode`).
+fn chunk_that_panics() -> Vec<u8> {
+    struct Encoder {
+        low: u64,
+        range: u32,
+        cache: u8,
+        pending: u64,
+        out: Vec<u8>,
+    }
+    impl Encoder {
+        fn shift(&mut self) {
+            if (self.low as u32) < 0xFF00_0000 || self.low >> 32 != 0 {
+                let carry = (self.low >> 32) as u8;
+                self.out.push(self.cache.wrapping_add(carry));
+                for _ in 1..self.pending {
+                    self.out.push(0xFF_u8.wrapping_add(carry));
+                }
+                self.pending = 0;
+                self.cache = (self.low >> 24) as u8;
+            }
+            self.pending += 1;
+            self.low = (self.low & 0x00FF_FFFF) << 8;
+        }
+        fn bit(&mut self, p: &mut u16, bit: bool) {
+            let bound = (self.range >> 11) * u32::from(*p);
+            if bit {
+                self.low += u64::from(bound);
+                self.range -= bound;
+                *p -= *p >> 5;
+            } else {
+                self.range = bound;
+                *p += (2048 - *p) >> 5;
+            }
+            while self.range < 1 << 24 {
+                self.range <<= 8;
+                self.shift();
+            }
+        }
+    }
+    let n = 259_525u64;
+    let mut e = Encoder {
+        low: 0,
+        range: u32::MAX,
+        cache: 0,
+        pending: 1,
+        out: Vec::new(),
+    };
+    let (mut is_match, mut literal) = (1024, [1024; 256]);
+    let mut x = (n * 77) | 1;
+    for i in 0..n {
+        e.bit(&mut is_match, false);
+        let mut byte = 0;
+        if i < 64 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            byte = x as u8;
+        }
+        let mut at = 1;
+        for k in (0..8).rev() {
+            let bit = byte >> k & 1 == 1;
+            e.bit(&mut literal[at], bit);
+            at = at << 1 | usize::from(bit);
+        }
+    }
+    (0..5).for_each(|_| e.shift());
+    let [_, _, a, b] = (e.out.len() as u32 - 1).to_be_bytes();
+    // (state, properties and dictionary reset; 1 MB - 1 in 21 bits)
+    [&[0xE0 | 0x0F, 0xFF, 0xFF, a, b, 0][..], &e.out].concat()
+}
+
+/// Decoded ahead on another thread, the panic would be waited for, for ever.
+#[test]
+fn a_decoder_that_panics_is_not_waited_for() {
+    let out = tmp("hostile-panic");
+    let packed = [
+        lzma2(&vec![0; 17 << 20]),
+        chunk_that_panics(),
+        lzma2(&vec![0; 1 << 20]),
+        vec![0],
+    ]
+    .concat();
+    let header = header((LZMA2, &[16]), packed.len() as u64, &[19 << 20]);
+    let arch = out.join("x.7z");
+    fs::write(&arch, sevenz_of(&packed, &header)).unwrap();
+    assert!(packed.len() < 20_000);
+    let (o, dest) = (out.clone(), out.join("d"));
+    let (checked, stats, read) = soon("a 7z", move || {
+        let w = Hooked::new(&o, NOTHING);
+        let stats = run(&arch, &dest, &[], None, &w);
+        assert!(is_empty(&dest));
+        (
+            check(&arch, None, &w),
+            stats,
+            read_member(&arch, "f0", 64 << 20, None, &|| false),
+        )
+    });
+    for (what, e) in [
+        ("check", checked.err()),
+        ("extract", stats.err()),
+        ("read", read.err()),
+    ] {
+        assert!(matches!(e, Some(ArchiveError::Damaged(_))), "{what}: {e:?}");
+    }
+    let _ = fs::remove_dir_all(&out);
+}
+
+/// `[a, b, c, d]` is a dictionary of 4 GB.
+const HUGE: &[u8] = &[93, 0xFF, 0xFF, 0xFF, 0xFF];
+
+#[test]
+fn a_header_that_asks_for_gigabytes_is_damaged() {
+    let out = tmp("hostile-header");
+    let arch = out.join("x.7z");
+    let table = |packed: &[u8], header: &[u8]| {
+        fs::write(&arch, sevenz_of(packed, header)).unwrap();
+        Table::read(&arch, None, &|| false).map(|t| t.counts())
+    };
+    let pack = |coder: Coder, at, packed: &[u8], size| {
+        let streams = streams(coder, at, packed.len() as u64, &[size], false);
+        [vec![0x17], streams].concat()
+    };
+    let damaged = Err(ArchiveError::Damaged(None));
+
+    // an honest one, packed as 7-Zip packs it
+    let inner = header((&[0], &[]), 5, &[2, 3]);
+    let options = lzma_rust2::LzmaOptions::with_preset(1);
+    let mut w = lzma_rust2::LzmaWriter::new_no_header(Vec::new(), &options, false).unwrap();
+    w.write_all(&inner).unwrap();
+    let packed = w.finish().unwrap();
+    let properties = [&[options.get_props()][..], &options.dict_size.to_le_bytes()].concat();
+    let all = [&b"hello"[..], &packed].concat();
+    let size = inner.len() as u64;
+    let honest = pack((LZMA, &properties), 5, &packed, size);
+    assert_eq!(table(&all, &honest), Ok((0, 2)));
+    let read = read_member(&arch, "f1", 10, None, &|| false);
+    assert_eq!(read.unwrap(), b"llo");
+
+    assert_eq!(table(&all, &pack((LZMA, HUGE), 5, &packed, size)), damaged);
+    assert_eq!(
+        table(&all, &pack((LZMA2, &[40]), 5, &packed, size)),
+        damaged
+    );
+    // (257 MB)
+    let more = [93, 0, 0, 0, 0x10 + 1];
+    assert_eq!(table(&all, &pack((LZMA, &more), 5, &packed, size)), damaged);
+    let long = pack((LZMA, &properties), 5, &packed, 1 << 40);
+    assert_eq!(table(&all, &long), damaged);
+    // packed twice: the second description is only known once the first is decoded
+    let bad = pack((LZMA, HUGE), 0, &[0; 16], 100);
+    let twice = pack((&[0], &[]), 0, &bad, bad.len() as u64);
+    assert_eq!(table(&bad, &twice), damaged);
+    // no start header: every byte of the end that looks like a header would be tried as one
+    let mut lost = sevenz_of(&all, &honest);
+    lost[8..32].fill(0);
+    fs::write(&arch, lost).unwrap();
+    let e = Table::read(&arch, None, &|| false).map(|t| t.counts());
+    assert_eq!(e, damaged);
+    let _ = fs::remove_dir_all(&out);
+}
+
+#[test]
+fn a_member_that_asks_for_gigabytes_is_refused() {
+    let out = tmp("hostile-body");
+    let huge = ArchiveError::Unsupported(Some(messages::HUGE_DICTIONARY.into()));
+    let arch = out.join("x.7z");
+    let w = Hooked::new(&out, NOTHING);
+    for (coder, refused) in [
+        ((LZMA, HUGE), true),
+        ((LZMA2, &[40][..]), true),
+        // (1.5 GB, and 64 MB)
+        ((LZMA2, &[37]), true),
+        ((LZMA2, &[28]), false),
+    ] {
+        let bytes = sevenz_of(&[0; 16], &header(coder, 16, &[100]));
+        fs::write(&arch, bytes).unwrap();
+        assert_eq!(
+            Table::read(&arch, None, &|| false).unwrap().counts(),
+            (0, 1)
+        );
+        let e = read_member(&arch, "f0", 1000, None, &|| false).err();
+        assert_eq!(e.as_ref() == Some(&huge), refused, "{coder:?}: {e:?}");
+        let e = check(&arch, None, &w).err();
+        assert_eq!(e.as_ref() == Some(&huge), refused, "{coder:?}: {e:?}");
+    }
+
+    // a zip whose first member says it is LZMA; the other one is read
+    let head = [&[9, 4, 5, 0][..], HUGE, &[0; 20]].concat();
+    let mut bytes = zip(&[("a", &head), ("ok.txt", b"y")], None);
+    let central = find(&bytes, b"PK\x01\x02");
+    for method in [8, central + 10] {
+        bytes[method] = 14;
+    }
+    let arch = out.join("x.zip");
+    fs::write(&arch, bytes).unwrap();
+    let c = check(&arch, None, &w).unwrap();
+    assert_eq!((c.files, &*c.damaged[0].name), (2, "a"));
+    assert_eq!(c.damaged[0].message, messages::text(&huge));
+    let st = run(&arch, &out.join("d"), &[], None, &w).unwrap();
+    assert_eq!((st.files, st.failed.len()), (1, 1));
+    let e = read_member(&arch, "a", 1 << 20, None, &|| false).err();
+    assert_eq!(e, Some(huge));
+    assert_eq!(
+        read_member(&arch, "ok.txt", 9, None, &|| false).unwrap(),
+        b"y"
+    );
+    let _ = fs::remove_dir_all(&out);
+}
+
+#[test]
+fn a_dictionary_is_held_against_the_free_memory() {
+    use crate::own::fits;
+    let (mb, gb) = (1 << 20, 1 << 30);
+    for (dictionary, free, ok) in [
+        (Some(64 * mb), Some(gb), true),
+        (Some(600 * mb), Some(gb), false),
+        (Some(gb), Some(2 * gb), true),
+        (Some(gb + 1), Some(64 * gb), false),
+        (Some(gb), None, true),
+        // a zip member's that cannot be read beforehand
+        (None, Some(7 * gb), false),
+        (None, Some(8 * gb), true),
+        (None, None, true),
+    ] {
+        assert_eq!(
+            fits(dictionary, free).is_ok(),
+            ok,
+            "{dictionary:?} {free:?}"
+        );
+    }
+}
+
+// ---------------------------------------------------------------- depth
+
+/// A tar of `folders` nested folders with a file in the last.
+fn deep(folders: usize) -> Vec<u8> {
+    let name = format!("{}f", "a/".repeat(folders));
+    let mut b = tar::Builder::new(Vec::new());
+    let long = [name.as_bytes(), b"\0"].concat();
+    let kind = tar::EntryType::GNULongName;
+    b.append(&tar_header("././@LongLink", kind, long.len()), &long[..])
+        .unwrap();
+    b.append(&tar_header("f", tar::EntryType::Regular, 1), &b"x"[..])
+        .unwrap();
+    b.into_inner().unwrap()
+}
+
+#[test]
+fn depth_needs_no_stack() {
+    let out = tmp("hostile-deep");
+    let arch = out.join("x.tar.gz");
+    fs::write(&arch, gz(&deep(1000))).unwrap();
+    let (a, dest) = (arch.clone(), out.join("d"));
+    on_a_small_stack(move || {
+        let table = Table::read(&a, None, &|| false).unwrap();
+        let x = Extract {
+            file: &a,
+            only: &[],
+            strip: "",
+            dest: &dest,
+            taken: &HashMap::new(),
+            password: None,
+            keep_free: 0,
+        };
+        assert_eq!(clashes(&x, &table), []);
+        // (told by the reading, which stops at the first question)
+        let w = Hooked::new(dest.parent().unwrap(), NOTHING);
+        w.cancel.store(true, Ordering::SeqCst);
+        assert_eq!(extract(&x, &table, &w), Err(ArchiveError::Cancelled));
+    });
+    fs::write(&arch, gz(&deep(10_000))).unwrap();
+    let e = Table::read(&arch, None, &|| false).err();
+    assert_eq!(e, Some(ArchiveError::Damaged(None)));
+    let _ = fs::remove_dir_all(&out);
+}
+
+#[test]
+fn packing_a_deep_folder_needs_no_stack() {
+    let out = tmp("hostile-pack");
+    let mut dir = out.join("a");
+    for _ in 0..700 {
+        fs::create_dir(&dir).unwrap();
+        dir.push("a");
+    }
+    let (from, arch) = (out.join("a"), out.join("x.tar"));
+    let to = arch.clone();
+    on_a_small_stack(move || {
+        compress(&[from], &to, Format::Tar, 0, &mut |_| {}, &|| false).unwrap();
+    });
+    let table = Table::read(&arch, None, &|| false).unwrap();
+    assert_eq!(table.counts(), (700, 0));
+    let _ = fs::remove_dir_all(&out);
+}
+
+/// The choice of what goes where asks too: here nothing else can, the archive having changed.
+#[test]
+fn a_cancel_is_heard_before_the_reading() {
+    let out = tmp("hostile-plan");
+    let names: Vec<String> = (0..1000).map(|i| format!("d/f{i}")).collect();
+    let items: Vec<Item> = names.iter().map(|n| (&**n, &b""[..])).collect();
+    let arch = archive(&out.join("x.zip"), &items);
+    let table = Table::read(&arch, None, &|| false).unwrap();
+    fs::write(&arch, b"another").unwrap();
+    let w = Hooked::new(&out, NOTHING);
+    w.cancel.store(true, Ordering::SeqCst);
+    let x = Extract {
+        file: &arch,
+        only: &[],
+        strip: "",
+        dest: &out.join("d"),
+        taken: &HashMap::new(),
+        password: None,
+        keep_free: 0,
+    };
+    assert_eq!(extract(&x, &table, &w), Err(ArchiveError::Cancelled));
+    let _ = fs::remove_dir_all(&out);
+}
+
+// ---------------------------------------------------------------- iso
+
+/// An image of `levels` folders, each holding `twins` times the next one, the last one holding the
+/// folder `last` (its number) if any. Names of 100 characters.
+fn iso_of_folders(levels: usize, twins: usize, last: Option<usize>) -> Vec<u8> {
+    const SECTOR: usize = 2048;
+    let both32 = |x: usize| [(x as u32).to_le_bytes(), (x as u32).to_be_bytes()].concat();
+    let both16 = |x: usize| [(x as u16).to_le_bytes(), (x as u16).to_be_bytes()].concat();
+    let folder = |name: &[u8], number: usize| {
+        let mut r = vec![0, 0];
+        r.extend(both32(20 + number));
+        r.extend(both32(SECTOR));
+        r.extend([120, 1, 1, 0, 0, 0, 0, 2, 0, 0]);
+        r.extend(both16(1));
+        r.push(name.len() as u8);
+        r.extend(name);
+        r.resize(r.len().next_multiple_of(2), 0);
+        r[0] = r.len() as u8;
+        r
+    };
+    let mut image = vec![0; SECTOR * (21 + levels)];
+    let sectors = 21 + levels;
+    let volume = &mut image[16 * SECTOR..17 * SECTOR];
+    volume[..7].copy_from_slice(b"\x01CD001\x01");
+    volume[8..40].fill(b' ');
+    volume[80..88].copy_from_slice(&both32(sectors));
+    volume[120..124].copy_from_slice(&both16(1));
+    volume[124..128].copy_from_slice(&both16(1));
+    volume[128..132].copy_from_slice(&both16(SECTOR));
+    let root = folder(&[0], 0);
+    volume[156..156 + root.len()].copy_from_slice(&root);
+    volume[190..813].fill(b' ');
+    volume[881] = 1;
+    image[17 * SECTOR..17 * SECTOR + 7].copy_from_slice(b"\xFFCD001\x01");
+    for level in 0..=levels {
+        let mut dir = [folder(&[0], level), folder(&[1], level.saturating_sub(1))].concat();
+        let (next, twins) = match level < levels {
+            true => (Some(level + 1), twins),
+            false => (last, 1),
+        };
+        for i in 0..twins {
+            let name = [b'A' + i as u8; 100];
+            dir.extend(next.map_or(Vec::new(), |next| folder(&name, next)));
+        }
+        let at = (20 + level) * SECTOR;
+        image[at..at + dir.len()].copy_from_slice(&dir);
+    }
+    image
+}
+
+#[test]
+fn an_image_whose_folders_share_their_children_is_refused() {
+    let out = tmp("hostile-iso");
+    let read = |image: Vec<u8>| {
+        let arch = out.join("x.iso");
+        fs::write(&arch, image).unwrap();
+        soon("an image", move || {
+            Table::read(&arch, None, &|| false).map(|t| t.counts())
+        })
+    };
+    assert_eq!(read(iso_of_folders(5, 1, None)), Ok((5, 0)));
+    // two of the same folder, side by side, are only a waste
+    assert_eq!(read(iso_of_folders(3, 2, None)), Ok((2 + 4 + 8, 0)));
+    assert_eq!(read(iso_of_folders(60, 2, None)), Err(ArchiveError::TooBig));
+    for above in [0, 2, 4] {
+        let e = read(iso_of_folders(4, 1, Some(above))).unwrap_err();
+        assert!(
+            matches!(e, ArchiveError::Damaged(Some(_))),
+            "{above}: {e:?}"
+        );
+    }
+    let _ = fs::remove_dir_all(&out);
+}
+
+// ---------------------------------------------------------------- the files that are there
+
+/// Puts a link to the folder `to` at `link`: on Windows a junction, which needs no right.
+fn link(to: &Path, link: &Path) -> bool {
+    #[cfg(windows)]
+    return std::process::Command::new("cmd")
+        .args(["/c", "mklink", "/J"])
+        .args([link, to])
+        .output()
+        .is_ok_and(|o| o.status.success());
+    #[cfg(unix)]
+    return std::os::unix::fs::symlink(to, link).is_ok();
+}
+
+/// The folder of a file becomes a link once it is made: what is behind it is neither replaced nor
+/// removed.
+#[test]
+fn a_folder_that_becomes_a_link_leads_nowhere() {
+    let out = tmp("hostile-swap");
+    let (dest, outside) = (out.join("d"), out.join("outside"));
+    let (dir, moved) = (dest.join("s"), dest.join("moved"));
+    let ready = || {
+        for d in [&dest, &outside] {
+            let _ = fs::remove_dir_all(d);
+        }
+        for d in [&dir, &outside] {
+            fs::create_dir_all(d).unwrap();
+        }
+        for name in ["a", "b"] {
+            fs::write(outside.join(name), b"precious").unwrap();
+        }
+    };
+    let swap = || fs::rename(&dir, &moved).is_ok() && link(&outside, &dir);
+    let intact = |what: &str| {
+        for name in ["a", "b"] {
+            let there = fs::read(outside.join(name));
+            assert_eq!(there.ok().as_deref(), Some(&b"precious"[..]), "{what}");
+        }
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 2, "{what}");
+    };
+    ready();
+    if !link(&outside, &out.join("probe")) {
+        eprintln!("no link can be made here: not tested");
+        return;
+    }
+
+    // while another file is being replaced, both being whole
+    for name in ["a", "b"] {
+        fs::write(dir.join(name), b"old").unwrap();
+    }
+    let data = noise(1, 5 << 20);
+    let arch = archive(&out.join("x.tar"), &[("s/a", &data), ("s/b", &data)]);
+    let swapped = AtomicBool::new(false);
+    let hook = |what: &str, _: &Path| {
+        if what != "replacing" || swapped.load(Ordering::SeqCst) {
+            return;
+        }
+        let begun = Instant::now();
+        let whole = || {
+            let files = fs::read_dir(&dir).unwrap().flatten();
+            let big = files.filter(|f| fs::metadata(f.path()).is_ok_and(|m| m.len() == 5 << 20));
+            big.count() == 2
+        };
+        while !whole() && begun.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        swapped.store(swap(), Ordering::SeqCst);
+    };
+    let taken = [("s/a", Taken::Replace), ("s/b", Taken::Replace)];
+    let st = run(&arch, &dest, &taken, None, &Hooked::new(&out, &hook)).unwrap();
+    assert!(swapped.load(Ordering::SeqCst));
+    intact("replaced");
+    assert_eq!(st.failed.len() as u64 + st.files, 2, "{st:?}");
+    assert!(!st.failed.is_empty());
+
+    // while a file is written, before a cancel: ours is not the one of that name
+    ready();
+    let w = std::sync::OnceLock::<&Hooked>::new();
+    let hook = |what: &str, _: &Path| {
+        if what == "check" && fs::metadata(dir.join("a")).is_ok() && swap() {
+            w.get().unwrap().cancel.store(true, Ordering::SeqCst);
+        }
+    };
+    let hooked = Hooked::new(&out, &hook);
+    let _ = w.set(&hooked);
+    let e = run(&arch, &dest, &[], None, &hooked).err();
+    assert_eq!(e, Some(ArchiveError::Cancelled));
+    intact("cancelled");
+    let _ = fs::remove_dir_all(&out);
+}
+
+/// The old file was moved away, and the new one cannot have its name: it is all there is.
+#[cfg(unix)]
+#[test]
+fn a_new_file_stays_when_the_old_one_is_gone() {
+    use std::os::unix::fs::PermissionsExt;
+    let out = tmp("hostile-kept");
+    let dest = out.join("d");
+    fs::create_dir(&dest).unwrap();
+    fs::write(dest.join("a.txt"), b"old").unwrap();
+    let arch = archive(&out.join("x.zip"), &[("a.txt", b"new")]);
+    let mode = |m| fs::set_permissions(&dest, fs::Permissions::from_mode(m)).unwrap();
+    let hook = |what: &str, _: &Path| {
+        if what == "replacing" {
+            mode(0o555);
+        }
+    };
+    let w = Hooked::new(&out, &hook);
+    let st = run(&arch, &dest, &[("a.txt", Taken::Replace)], None, &w);
+    mode(0o755);
+    let st = st.unwrap();
+    let there: Vec<_> = fs::read_dir(&dest).unwrap().flatten().collect();
+    assert_eq!(there.len(), 1);
+    assert_eq!(fs::read(there[0].path()).unwrap(), b"new");
+    assert_eq!(*w.wrote.lock().unwrap(), [there[0].path()]);
+    assert_eq!((st.files, st.renamed, &*st.failed[0].name), (1, 1, "a.txt"));
+    let name = there[0].file_name().into_string().unwrap();
+    assert!(st.failed[0].message.contains(&name), "{st:?}");
+    assert_eq!(fs::read(out.join("bin/a.txt")).unwrap(), b"old");
+    let _ = fs::remove_dir_all(&out);
+}
+
+/// Two members end up under one name: the second never takes the place of the first, which is no
+/// old file. (Here by the answers given; it can also be by the way a disk compares names.)
+#[test]
+fn what_was_just_extracted_is_not_replaced() {
+    let out = tmp("hostile-ours");
+    let data = noise(1, 5 << 20);
+    let arch = archive(&out.join("x.tar"), &[("a", &data), ("b", &data[1..])]);
+    let dest = out.join("d");
+    let w = Hooked::new(&out, NOTHING);
+    let taken = [("a", Taken::As("b".into())), ("b", Taken::Replace)];
+    let st = run(&arch, &dest, &taken, None, &w).unwrap();
+    assert_eq!((st.files, st.renamed, st.failed.len()), (2, 1, 0));
+    assert_eq!(fs::read_dir(&w.bin).unwrap().count(), 0);
+    assert!(fs::read(dest.join("b")).unwrap() == data);
+    assert!(fs::read(dest.join("b (2)")).unwrap() == data[1..]);
+    // one that was there before is
+    let st = run(&arch, &dest, &taken[1..], None, &w).unwrap();
+    assert_eq!((st.files, st.renamed), (2, 0));
+    assert!(fs::read(w.bin.join("b")).unwrap() == data);
+    let _ = fs::remove_dir_all(&out);
+}
+
+/// Folders made only for a file that did not come do not stay; those of the archive do.
+#[test]
+fn no_empty_folder_stays_for_a_damaged_file() {
+    let out = tmp("hostile-folders");
+    let (bad, good) = (noise(1, 5000), noise(2, 5000));
+    let items: [Item; 5] = [
+        ("lost/a/b/bad", &bad),
+        ("both/a/bad", &bad),
+        ("both/good", &good),
+        ("kept/", b""),
+        ("kept/x/bad", &bad),
+    ];
+    let mut bytes = zip(&items, None);
+    let mut at = 0;
+    while let Some(i) = bytes[at..].windows(16).position(|w| *w == bad[..16]) {
+        bytes[at + i] ^= 1;
+        at += i;
+    }
+    let arch = out.join("x.zip");
+    fs::write(&arch, bytes).unwrap();
+    let (dest, w) = (out.join("d"), Hooked::new(&out, NOTHING));
+    let st = run(&arch, &dest, &[], None, &w).unwrap();
+    assert_eq!((st.files, st.failed.len()), (1, 3));
+    let mut there: Vec<_> = tree(&dest).into_iter().map(|(p, _)| p).collect();
+    there.sort();
+    assert_eq!(there, ["both/", "both/good", "kept/"]);
+    let mut told = w.wrote.lock().unwrap().clone();
+    assert_eq!(told.remove(0), dest);
+    assert_eq!(told.len(), 1, "{told:?}");
+    // one that is not ours stays, empty or not
+    let _ = fs::remove_dir_all(&dest);
+    fs::create_dir_all(dest.join("lost/a")).unwrap();
+    run(&arch, &dest, &[], None, &w).unwrap();
+    assert!(dest.join("lost/a").is_dir() && !dest.join("lost/a/b").exists());
+    let _ = fs::remove_dir_all(&out);
+}
+
+// ---------------------------------------------------------------- ZipCrypto
+
+/// The right password of a zip with a damaged member is right, wherever the damage is.
+#[test]
+fn a_damaged_member_does_not_make_the_password_wrong() {
+    use zip::unstable::write::FileOptionsExt;
+    let out = tmp("hostile-crypto");
+    let mut zw = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let o = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Stored)
+        .with_deprecated_encryption(b"juste")
+        .unwrap();
+    for i in 0..4 {
+        zw.start_file(format!("f{i}"), o).unwrap();
+        zw.write_all(&noise(i, 5000)).unwrap();
+    }
+    let good = zw.finish().unwrap().into_inner();
+    let mut za = zip::ZipArchive::new(std::io::Cursor::new(&good)).unwrap();
+    let starts: Vec<usize> = (0..4)
+        .map(|i| za.by_index_raw(i).unwrap().data_start().unwrap() as usize)
+        .collect();
+    let arch = out.join("x.zip");
+    let (right, wrong) = (Secret::new("juste"), Secret::new("tout à fait faux"));
+    // the byte that checks the password, then one of the content
+    for byte in [11, 100] {
+        for bad in [0, 3] {
+            let what = format!("byte {byte} of f{bad}");
+            let mut bytes = good.clone();
+            bytes[starts[bad] + byte] ^= 0x55;
+            fs::write(&arch, bytes).unwrap();
+            assert_eq!(crate::check_password(&arch, &right), Ok(()), "{what}");
+            let c = check(&arch, Some(&right), &Hooked::new(&out, NOTHING)).unwrap();
+            let names: Vec<_> = c.damaged.iter().map(|f| f.name.clone()).collect();
+            assert_eq!(names, [format!("f{bad}")], "{what}");
+            for i in 0..4 {
+                let name = format!("f{i}");
+                let got = read_member(&arch, &name, 9000, Some(&right), &|| false);
+                match i == bad {
+                    true => assert_eq!(got, Err(ArchiveError::Damaged(Some(name))), "{what}"),
+                    false => assert!(got.unwrap() == noise(i as u32, 5000), "{what}"),
+                }
+            }
+            let e = check(&arch, Some(&wrong), &Hooked::new(&out, NOTHING)).err();
+            assert_eq!(e, Some(ArchiveError::PasswordWrong), "{what}");
+        }
+    }
+    let _ = fs::remove_dir_all(&out);
+}

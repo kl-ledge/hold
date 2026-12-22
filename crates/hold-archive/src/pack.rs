@@ -68,48 +68,44 @@ pub(crate) fn collect(sources: &[PathBuf], skip: &[PathBuf]) -> Result<Vec<Item>
             .unwrap_or(false)
     };
 
-    fn walk(
-        dir: &Path,
-        prefix: &str,
-        items: &mut Vec<Item>,
-        is_skipped: &dyn Fn(&Path) -> bool,
-    ) -> Result<()> {
-        let mut children: Vec<_> = fs::read_dir(dir)
-            .at(dir)?
-            .filter_map(|e| e.ok())
-            .map(|e| e.name)
-            .collect();
-        children.sort();
-        for c in children {
-            let p = dir.join(&c);
-            let Ok(m) = fs::symlink_metadata(&p) else {
-                continue;
-            };
-            if is_reparse(&m) || is_skipped(&p) {
-                continue;
-            }
-            let name = format!("{prefix}/{}", c.to_string_lossy());
-            if m.is_dir() {
+    // (a list, not a recursion: a tree can be deeper than a thread's stack)
+    let walk = |top: &Path, name: &str, items: &mut Vec<Item>| -> Result<()> {
+        let mut left = vec![(top.to_path_buf(), name.to_string())];
+        let mut is_top = true;
+        while let Some((p, name)) = left.pop() {
+            if !std::mem::take(&mut is_top) {
+                let Ok(m) = fs::symlink_metadata(&p) else {
+                    continue;
+                };
+                if is_reparse(&m) || is_skipped(&p) || !(m.is_dir() || m.is_file()) {
+                    continue;
+                }
                 items.push(Item {
                     path: p.clone(),
                     name: name.clone(),
-                    is_dir: true,
-                    size: 0,
+                    is_dir: m.is_dir(),
+                    size: if m.is_dir() { 0 } else { m.len() },
                     mtime: m.modified().ok(),
                 });
-                walk(&p, &name, items, is_skipped)?;
-            } else if m.is_file() {
-                items.push(Item {
-                    path: p,
-                    name,
-                    is_dir: false,
-                    size: m.len(),
-                    mtime: m.modified().ok(),
-                });
+                if !m.is_dir() {
+                    continue;
+                }
             }
+            let mut children: Vec<_> = fs::read_dir(&p)
+                .at(&p)?
+                .filter_map(|e| e.ok())
+                .map(|e| e.name)
+                .collect();
+            children.sort();
+            left.extend(
+                children
+                    .iter()
+                    .rev()
+                    .map(|c| (p.join(c), format!("{name}/{}", c.to_string_lossy()))),
+            );
         }
         Ok(())
-    }
+    };
 
     for src in sources {
         let m = fs::symlink_metadata(src).at(src)?;
@@ -136,7 +132,7 @@ pub(crate) fn collect(sources: &[PathBuf], skip: &[PathBuf]) -> Result<Vec<Item>
                 size: 0,
                 mtime: m.modified().ok(),
             });
-            walk(src, &name, &mut items, &is_skipped)?;
+            walk(src, &name, &mut items)?;
         } else if m.is_file() {
             items.push(Item {
                 path: src.clone(),

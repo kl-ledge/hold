@@ -105,7 +105,7 @@ fn a_part_replaced_by_someone_else_is_left_alone() {
     assert!(e.to_string().contains("a.zip.001.part"), "{e}");
     assert_eq!(fs::read(&first).unwrap(), b"not the archive's");
     w.discard();
-    assert!(names_in(&dir).is_empty());
+    assert!(crate::tests::is_empty(&dir));
     let _ = fs::remove_dir_all(&dir);
 }
 
