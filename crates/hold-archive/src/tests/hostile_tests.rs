@@ -386,6 +386,209 @@ fn a_header_that_asks_for_gigabytes_is_damaged() {
     let _ = fs::remove_dir_all(&out);
 }
 
+/// A plain header that says there are `files` files, of which nothing follows.
+fn declares(files: u64) -> Vec<u8> {
+    [&[1, 5][..], &num(files), &[0, 0]].concat()
+}
+
+/// A 7z whose header is packed: a few kilobytes for megabytes of zeros.
+fn packed_7z(header: &[u8]) -> Vec<u8> {
+    let packed = [lzma2(header), vec![0]].concat();
+    let size = [header.len() as u64];
+    let streams = streams((LZMA2, &[16]), 0, packed.len() as u64, &size, false);
+    sevenz_of(&packed, &[vec![0x17], streams].concat())
+}
+
+/// The most memory this program ever had in use, in bytes.
+#[cfg(target_os = "linux")]
+fn peak() -> u64 {
+    let status = fs::read_to_string("/proc/self/status").unwrap();
+    let line = status.lines().find(|l| l.starts_with("VmHWM:")).unwrap();
+    line.split_whitespace()
+        .nth(1)
+        .unwrap()
+        .parse::<u64>()
+        .unwrap()
+        * 1024
+}
+
+/// The readers make room for as many files as a header says, before they look for them. Measured in
+/// a program of its own, this one again: the other tests use memory too.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_header_that_counts_millions_of_files_takes_no_memory() {
+    const ALONE: &str = "HOLD_ARCHIVE_TEST_ALONE";
+    let name = "tests::hostile_tests::a_header_that_counts_millions_of_files_takes_no_memory";
+    if let Some(arch) = std::env::var_os(ALONE) {
+        let begun = peak();
+        let e = Table::read(Path::new(&arch), None, &|| false).err();
+        let took = peak() - begun;
+        assert!(took < 16 << 20, "{} MB, {e:?}", took >> 20);
+        assert_eq!(e, Some(ArchiveError::TooBig));
+        return;
+    }
+    let out = tmp("hostile-counts-memory");
+    let mut header = declares(8_000_000);
+    header.resize(8_100_000, 0);
+    let arch = out.join("x.7z");
+    for (what, bytes) in [
+        ("packed", packed_7z(&header)),
+        ("plain", sevenz_of(&[], &header)),
+    ] {
+        assert!(what == "plain" || bytes.len() < 5000);
+        fs::write(&arch, bytes).unwrap();
+        let run = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name])
+            .env(ALONE, &arch)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&run.stdout);
+        assert!(run.status.success(), "{what}: {said}");
+        assert!(said.contains("1 passed"), "{what}: {said}");
+    }
+    let _ = fs::remove_dir_all(&out);
+}
+
+#[test]
+fn every_count_of_a_header_has_a_limit() {
+    let out = tmp("hostile-counts");
+    let arch = out.join("x.7z");
+    let read = |bytes: Vec<u8>| {
+        fs::write(&arch, bytes).unwrap();
+        Table::read(&arch, None, &|| false).map(|t| t.counts())
+    };
+    // up to the count, which is all that is read
+    let streams = |n| [&[1, 4, 6, 0][..], &num(n)].concat();
+    let blocks = |n| [&[1, 4, 7, 0x0B][..], &num(n), &[0]].concat();
+    let coders = |n| [&blocks(1)[..], &num(n)].concat();
+    let inputs = |n| [&coders(1)[..], &[0x10], &num(n)].concat();
+    let one = header((&[0], &[]), 5, &[5]);
+    let parts = find(&one, &[8, 0x0D]) + 2;
+    let parts = |n| [&one[..parts], &num(n)].concat();
+    let million = 1_000_000;
+    for (what, header) in [
+        ("files", declares(2 * million + 1)),
+        ("no such number", declares(u64::MAX)),
+        ("streams", streams(4 * million + 1)),
+        ("blocks", blocks(2 * million + 1)),
+        ("coders", coders(65)),
+        ("inputs", inputs(65)),
+        ("parts", parts(2 * million + 1)),
+    ] {
+        // (as long as it says, or the readers' own look at that would refuse it)
+        let mut header = header;
+        header.resize(header.len().max(4_100_000), 0);
+        let big = Err(ArchiveError::TooBig);
+        assert_eq!(read(sevenz_of(&[], &header)), big, "{what}");
+        assert_eq!(read(packed_7z(&header)), big, "{what}, packed");
+    }
+    // those of all the blocks, with their coders
+    let block = [&[4][..], &[1, 0].repeat(4), &[0; 6]].concat();
+    let n = 800_001;
+    let many = [&blocks(n)[..], &block.repeat(n as usize)].concat();
+    assert_eq!(read(packed_7z(&many)), Err(ArchiveError::TooBig));
+
+    let _ = fs::remove_dir_all(&out);
+}
+
+/// rarchive would read a second list, and make room for it: nothing may follow the first.
+#[test]
+fn a_header_has_one_list_of_files() {
+    let out = tmp("hostile-lists");
+    let arch = out.join("x.7z");
+    let one = header((&[0], &[]), 5, &[5]);
+    let twice = [&one[..one.len() - 1], &declares(1_000_000)[1..]].concat();
+    for header in [twice, [&one[..one.len() - 1], &[7]].concat()] {
+        fs::write(&arch, sevenz_of(b"hello", &header)).unwrap();
+        let e = Table::read(&arch, None, &|| false).err();
+        assert_eq!(e, Some(ArchiveError::Damaged(None)));
+    }
+    let _ = fs::remove_dir_all(&out);
+}
+
+/// An honest one: a million files, whose names take 90 MB in the header.
+#[test]
+fn a_million_files_with_long_names_open() {
+    let out = tmp("hostile-million");
+    let n = 1_000_000u32;
+    let long = "un nom de fichier bien long ";
+    let mut names = vec![0];
+    for i in 0..n {
+        let name = format!("dossier {}/{long}{i}\0", i % 1000);
+        name.bytes().for_each(|b| names.extend([b, 0]));
+    }
+    assert!(names.len() > 90_000_000);
+    let bits = vec![0xFF; n as usize / 8];
+    let mut header = [
+        &[1, 5][..],
+        &num(n.into()),
+        &[0x0E],
+        &num(bits.len() as u64),
+    ]
+    .concat();
+    header.extend(&bits);
+    // (empty files, not folders)
+    header.push(0x0F);
+    header.extend(num(bits.len() as u64));
+    header.extend(&bits);
+    header.push(0x11);
+    header.extend(num(names.len() as u64));
+    header.extend(&names);
+    header.extend([0, 0]);
+    let arch = out.join("x.7z");
+    fs::write(&arch, packed_7z(&header)).unwrap();
+    // (both readers; the table made of it takes a minute in a debug build)
+    let own = crate::own::open(&arch, Kind::SevenZ, None).unwrap();
+    assert_eq!(own.unwrap().0.entries().len(), n as usize);
+    let _ = fs::remove_dir_all(&out);
+}
+
+/// The header of an archive whose names are encrypted: its password is told from a wrong one, and
+/// its counts are looked at too.
+#[test]
+fn an_encrypted_header_is_counted_too() {
+    let out = tmp("hostile-encrypted");
+    let arch = out.join("x.7z");
+    let mut w = sevenz_rust2::ArchiveWriter::create(&arch).unwrap();
+    w.set_content_methods(sz_content_methods(1, Some("juste"), false, None));
+    w.set_encrypt_header(true);
+    let entry = sevenz_rust2::ArchiveEntry::new_file("a.txt");
+    w.push_archive_entry(entry, Some(&b"hello"[..])).unwrap();
+    w.finish().unwrap();
+    let read = |password: Option<&str>| {
+        let password = password.map(Secret::new);
+        Table::read(&arch, password.as_ref(), &|| false).map(|t| t.counts())
+    };
+    assert_eq!(read(Some("juste")), Ok((0, 1)));
+    assert_eq!(read(None), Err(ArchiveError::PasswordNeeded));
+    for wrong in 0..20 {
+        let e = read(Some(&format!("faux{wrong}")));
+        assert_eq!(e, Err(ArchiveError::PasswordWrong));
+    }
+
+    // the header of another archive in its place, encrypted the same way
+    let mut w = sevenz_rust2::ArchiveWriter::new(std::io::Cursor::new(Vec::new())).unwrap();
+    w.set_content_methods(sz_content_methods(1, Some("juste"), false, None));
+    w.set_encrypt_header(false);
+    let entry = sevenz_rust2::ArchiveEntry::new_file("h");
+    let mut inner = declares(3_000_000);
+    inner.resize(3_100_000, 0);
+    w.push_archive_entry(entry, Some(&inner[..])).unwrap();
+    let made = w.finish().unwrap().into_inner();
+    let at = u64::from_le_bytes(made[12..20].try_into().unwrap()) as usize + 32;
+    // (its streams, up to the description of the parts, are those of a packed header)
+    let described = &made[at..];
+    assert_eq!(described[..2], [1, 4]);
+    let parts = (0..described.len())
+        .rev()
+        .find(|&i| described[i] == 8 && described[i - 1] == 0)
+        .unwrap();
+    let streams = [&[0x17][..], &described[2..parts], &[0]].concat();
+    fs::write(&arch, sevenz_of(&made[32..at], &streams)).unwrap();
+    assert_eq!(read(Some("juste")), Err(ArchiveError::TooBig));
+    let _ = fs::remove_dir_all(&out);
+}
+
 #[test]
 fn a_member_that_asks_for_gigabytes_is_refused() {
     let out = tmp("hostile-body");

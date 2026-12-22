@@ -17,6 +17,7 @@ use crate::drive::Taker;
 use crate::error::{ArchiveError, At, Result};
 use crate::format::Kind;
 use crate::list::{Found, What, open_7z_archive, open_zip};
+use crate::sevenz::Needs;
 use crate::{Secret, fs, messages, names, rar, sevenz, timeconv};
 
 /// rarchive's errors as this crate's. Its English words are never shown.
@@ -54,26 +55,27 @@ pub(crate) fn failed_at(x: io::Error, path: &Path) -> ArchiveError {
 }
 
 /// The archive, when rarchive is to read it; password problems come back as errors (archives with
-/// encrypted names need the password to open).
+/// encrypted names need the password to open). With what its content asks for, when it is a 7z.
 pub(crate) fn open(
     path: &Path,
     kind: Kind,
     password: Option<&Secret>,
-) -> Result<Option<rarchive::Archive>> {
+) -> Result<Option<(rarchive::Archive, Needs)>> {
+    let mut needs = Needs::default();
     if kind == Kind::Rar {
-        return rar::open(path, password).map(Some);
+        return Ok(Some((rar::open(path, password)?, needs)));
     }
     if !matches!(kind, Kind::Zip | Kind::SevenZ) {
         return Ok(None);
     }
     if kind == Kind::SevenZ {
         // (rarchive gives a header all the memory it asks for: the other reader looks first)
-        open_7z_archive(path, password)?;
+        needs = sevenz::needs(&open_7z_archive(path, password)?);
     }
     let opened = rarchive::Archive::open_with_password(fs::system(path), Secret::given(password));
     match opened {
         // (a zip member of a method rarchive lacks fails alone)
-        Ok(a) if kind == Kind::Zip || a.can_extract() => Ok(Some(a)),
+        Ok(a) if kind == Kind::Zip || a.can_extract() => Ok(Some((a, needs))),
         Err(e @ (rarchive::Error::NeedPassword | rarchive::Error::BadPassword)) => Err(map_err(e)),
         _ => Ok(None),
     }
@@ -124,7 +126,7 @@ pub(crate) fn prepare(
     a: &mut rarchive::Archive,
     path: &Path,
     kind: Kind,
-    password: Option<&Secret>,
+    needs: &Needs,
     go_on: &dyn Fn() -> Result<()>,
 ) -> Result<Way> {
     let all = rarchive::threads();
@@ -152,7 +154,6 @@ pub(crate) fn prepare(
             a.set_memory_budget(1 << 50);
         }
         Kind::SevenZ => {
-            let needs = sevenz::needs(&open_7z_archive(path, password)?);
             fits(Some(needs.dictionary), free)?;
             way.threads = match needs.alone {
                 true => 1,
