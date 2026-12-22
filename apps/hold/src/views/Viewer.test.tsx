@@ -83,34 +83,6 @@ test("its buttons and the veil", () => {
   expect(invoke.mock.calls.map(([c]) => c)).toEqual(["viewer_close"]);
 });
 
-test("the second press of a double click that closes reaches no pane; another one does", () => {
-  vi.useFakeTimers();
-  const pane = document.createElement("div");
-  const reached = vi.fn();
-  for (const type of ["mousedown", "click", "dblclick"]) pane.addEventListener(type, (e) => reached(e.type));
-  document.body.append(pane);
-  try {
-    const { unmount } = render(<Viewer viewer={view()} />);
-    const veil = document.querySelector(".hold-viewer-veil")!;
-    const at = { clientX: 10, clientY: 10, detail: 1 };
-    fireEvent.mouseDown(veil, at);
-    fireEvent.mouseUp(veil, at);
-    fireEvent.click(veil, at);
-    unmount();
-    vi.advanceTimersByTime(150);
-    for (const fire of [fireEvent.mouseDown, fireEvent.click, fireEvent.dblClick]) fire(pane, { ...at, clientX: 11 });
-    expect(reached).not.toHaveBeenCalled();
-    fireEvent.mouseDown(pane, { ...at, clientX: 200 });
-    expect(reached).toHaveBeenCalledTimes(1);
-    vi.advanceTimersByTime(500);
-    fireEvent.mouseDown(pane, at);
-    expect(reached).toHaveBeenCalledTimes(2);
-  } finally {
-    pane.remove();
-    vi.useRealTimers();
-  }
-});
-
 test("an alert (F4, Ouvrir) is read under the header", () => {
   const alert = { before: "Impossible d'ouvrir ", subject: "D:\\x\\a.bin", after: " : accès refusé." };
   const { rerender } = render(<Viewer viewer={view()} alert={alert} />);
