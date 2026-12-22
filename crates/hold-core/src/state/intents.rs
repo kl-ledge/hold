@@ -4,15 +4,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::archives::folder_on_disk;
+use super::passwords::Waiting;
 use super::tab::{Cursor, DirSize, Fallback, ListState, Listing, Missing, Target};
 use super::{Core, Effects, ListJob, OpenJob, Pane, ResortJob, SizeJob, SortJob, Tab, View};
-use crate::archive::{ArchivePlace, Place, opens_on_enter};
+use crate::archive::{ArchiveFault, ArchivePlace, Place, opens_on_enter};
 use crate::entry::Entry;
 use crate::history::{History, came_from};
 use crate::keymap::Action;
 use crate::listing::{Changes, FolderSize, ListError, TabId};
 use crate::mask::Mask;
-use crate::messages::{self, OpenFailure};
+use crate::messages::{self, Alert, OpenFailure};
 use crate::path;
 use crate::sort::{SortKey, SortSpec};
 
@@ -640,7 +641,12 @@ impl Core {
         fx
     }
 
-    fn take_failure(&mut self, tab: TabId, generation: u64, error: ListError) -> Effects {
+    pub(super) fn take_failure(
+        &mut self,
+        tab: TabId,
+        generation: u64,
+        error: ListError,
+    ) -> Effects {
         let mut fx = Effects::default();
         let Some((p, t)) = self.locate(tab) else {
             return fx;
@@ -650,6 +656,19 @@ impl Core {
         }
         let dir = self.tab(p, t).path().to_path_buf();
         let by_watch = std::mem::take(&mut self.tab_mut(p, t).by_watch);
+        // the archive's password is asked for, and the listing waits for it; the watch's reading
+        // only says so: no window opens on its own
+        if let ListError::Archive(
+            fault @ (ArchiveFault::PasswordNeeded | ArchiveFault::PasswordWrong),
+        ) = error
+            && !by_watch
+        {
+            let place = &self.tab(p, t).place;
+            let archive = place.archive().map_or(dir, |a| a.file.clone());
+            let wrong = fault == ArchiveFault::PasswordWrong;
+            self.ask_password(archive, wrong, Waiting::Listing { tab, generation });
+            return fx;
+        }
         // the disk still changes: nothing is said, the folder the tab goes back to is read again
         let tab = self.tab(p, t);
         let again = by_watch
@@ -705,14 +724,52 @@ impl Core {
             return fx;
         }
         let alert = messages::list_failed(error, &dir, &*self.env.os_message);
-        let mut fallback = self.tab_mut(p, t).fallback.take();
-        if let Some(Fallback::Close { origin }) = fallback
-            && (self.locate(origin).is_none() || self.panes[p].tabs.len() <= 1)
-        {
+        if again {
+            // (what was said before stays)
+            let tab = self.tab(p, t);
+            let (alert, said) = (tab.alert.clone(), tab.said.clone());
+            self.go_back(p, t, dir, alert, &mut fx);
+            self.tab_mut(p, t).said = said;
+        } else if self.goes_back(p, t) {
+            self.go_back(p, t, dir, alert, &mut fx);
+        } else {
             // nowhere to go back to: the tab stays, failed, with the alert
-            fallback = None;
+            let tab = self.tab_mut(p, t);
+            tab.fallback = None;
+            tab.list = Listing::failed();
+            tab.marks.clear();
+            tab.missing = Missing::Alert;
+            tab.alert = alert;
+            let up = tab.up();
+            tab.cursor.resolve(&tab.list, up);
+            self.bump(p, t);
         }
-        match fallback {
+        fx
+    }
+
+    /// Whether tab `t`, whose folder could not be listed, has somewhere to go back to.
+    pub(super) fn goes_back(&self, p: usize, t: usize) -> bool {
+        match self.tab(p, t).fallback {
+            Some(Fallback::Restore(_)) => true,
+            Some(Fallback::Close { origin }) => {
+                self.locate(origin).is_some() && self.panes[p].tabs.len() > 1
+            }
+            None => false,
+        }
+    }
+
+    /// Tab `t` goes back to where it was, `dir` not having been listed ([`goes_back`](Self::goes_back)
+    /// says it can), with `alert`; a tab opened for `dir` closes, and the alert goes to the one it
+    /// was opened from.
+    pub(super) fn go_back(
+        &mut self,
+        p: usize,
+        t: usize,
+        dir: PathBuf,
+        alert: Option<Alert>,
+        fx: &mut Effects,
+    ) {
+        match self.tab_mut(p, t).fallback.take() {
             Some(Fallback::Restore(saved)) => {
                 let saved = *saved;
                 let reading = saved.list.state == ListState::Reading;
@@ -721,12 +778,10 @@ impl Core {
                 tab.place = saved.place;
                 tab.cursor = saved.cursor;
                 tab.missing = Missing::Alert;
-                if !again {
-                    // (about the folder shown: a good listing of it takes it back)
-                    let here = path::same(&dir, tab.path());
-                    tab.said = alert.clone().filter(|_| here).map(|a| (dir, a));
-                    tab.alert = alert;
-                }
+                // (about the folder shown: a good listing of it takes it back)
+                let here = path::same(&dir, tab.path());
+                tab.said = alert.clone().filter(|_| here).map(|a| (dir, a));
+                tab.alert = alert;
                 tab.list = saved.list;
                 tab.marks = saved.marks;
                 tab.filter = saved.filter;
@@ -735,7 +790,7 @@ impl Core {
                 if reading {
                     // it was itself still coming in: list it again, the cursor and the marks
                     // kept
-                    self.list(p, t, &mut fx);
+                    self.list(p, t, fx);
                 } else {
                     self.bump(p, t);
                 }
@@ -755,24 +810,14 @@ impl Core {
                 fx.merge(self.settle_changes(id));
             }
             Some(Fallback::Close { origin }) => {
-                self.remove(p, t, false, &mut fx);
+                self.remove(p, t, false, fx);
                 if let Some((op, ot)) = self.locate(origin) {
-                    self.focus(op, ot, &mut fx);
+                    self.focus(op, ot, fx);
                     self.tab_mut(op, ot).alert = alert;
                 }
             }
-            None => {
-                let tab = self.tab_mut(p, t);
-                tab.list = Listing::failed();
-                tab.marks.clear();
-                tab.missing = Missing::Alert;
-                tab.alert = alert;
-                let up = tab.up();
-                tab.cursor.resolve(&tab.list, up);
-                self.bump(p, t);
-            }
+            None => {}
         }
-        fx
     }
 
     /// A folder's size, walk `walk` of tab `tab` at `epoch`: shown on its folder's row (and
@@ -876,7 +921,7 @@ impl Core {
 
     /// Starts listing the tab's folder again: a new generation, an empty list coming in, the
     /// cursor waiting for its entry.
-    fn list(&mut self, p: usize, t: usize, fx: &mut Effects) {
+    pub(super) fn list(&mut self, p: usize, t: usize, fx: &mut Effects) {
         let job = self.next_generation();
         let rows = self.next_generation();
         let filter = self.filter(p, t);
@@ -911,7 +956,7 @@ impl Core {
     /// Lists the tab's folder again with the list and the cursor kept as they are, until the
     /// first batch of the new listing replaces them. The folder sizes go at once unless
     /// `keep_sizes` (the watch's rescan keeps them on their folders, by name).
-    fn relist(&mut self, p: usize, t: usize, keep_sizes: bool, fx: &mut Effects) {
+    pub(super) fn relist(&mut self, p: usize, t: usize, keep_sizes: bool, fx: &mut Effects) {
         let job = self.next_generation();
         let filter = self.filter(p, t);
         let tab = self.tab_mut(p, t);

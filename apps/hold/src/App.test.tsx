@@ -627,3 +627,39 @@ test("the pane the quick view hid comes back at the scroll it had; a list read a
     answers.get_snapshot = fixture;
   }
 });
+
+test("what is typed for one password window is not in the next one", async () => {
+  const asked = (shown: number, archive: string) => ({
+    ...fixture,
+    dialog: {
+      kind: "password",
+      title: "Mot de passe",
+      text: `Mot de passe de « ${archive} » :`,
+      field: { value: "", select: [0, 0] },
+      secret: true,
+      onConflict: null,
+      refusal: null,
+      button: "Valider",
+      cancel: "Annuler",
+      danger: false,
+      note: null,
+      names: [],
+      shown,
+    },
+  });
+  answers.get_snapshot = asked(4, "a.7z");
+  try {
+    const { findByLabelText, getByLabelText } = render(<App />);
+    const field = (await findByLabelText("Mot de passe de « a.7z » :")) as HTMLInputElement;
+    fireEvent.change(field, { target: { value: "sésame" } });
+    // the same window told again keeps it
+    act(() => listeners["hold://snapshot"]!({ payload: asked(4, "a.7z") }));
+    expect(field.value).toBe("sésame");
+    act(() => listeners["hold://snapshot"]!({ payload: asked(5, "b.7z") }));
+    const next = getByLabelText("Mot de passe de « b.7z » :") as HTMLInputElement;
+    expect(next.value).toBe("");
+    expect(document.activeElement).toBe(next);
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});

@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
-use hold_core::archive::Place;
+use hold_core::archive::{ArchiveFault, Place};
 use hold_core::entry::{Entry, EntryKind};
 use hold_core::keymap::Action;
 use hold_core::listing::{Changed, FolderSize, ListError};
@@ -42,6 +42,8 @@ struct Disk {
     /// How many folders were walked for their size.
     walks: AtomicUsize,
     gate: Mutex<Option<Receiver<()>>>,
+    /// The archives want their password.
+    locked: Arc<AtomicBool>,
     /// The folders watched, each with where its notifications go.
     watched: Arc<Mutex<HashMap<PathBuf, OnEvent>>>,
 }
@@ -148,6 +150,10 @@ impl DirSource for Disk {
             return self.list(dir, batch, cancelled, on_batch);
         };
         self.calls.fetch_add(1, Ordering::SeqCst);
+        if self.locked.load(Ordering::SeqCst) {
+            on_place(archives::inside(place));
+            return Err(ListError::Archive(ArchiveFault::PasswordNeeded));
+        }
         let entries = archives::list(&place)?;
         on_place(archives::inside(place));
         let n = entries.len();
@@ -315,7 +321,10 @@ fn rig_full(settings_path: Option<PathBuf>, frame: Duration, kept_sizes: Option<
     let fake_ops = Arc::new(ops::FakeOps::default());
     let fake_clip = Arc::new(clip::FakeClip::default());
     let fake_menus = Arc::new(clip::FakeMenus::default());
-    let fake_archives = Arc::new(archives::FakeArchives::default());
+    let fake_archives = Arc::new(archives::FakeArchives {
+        locked: disk.locked.clone(),
+        ..Default::default()
+    });
     let hub = Hub::new(
         core,
         disk.clone(),

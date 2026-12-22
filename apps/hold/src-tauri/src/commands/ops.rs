@@ -2,6 +2,7 @@
 //! rename in the list, the copies window's buttons and the questions' answers. The keys
 //! (F5, F8, Ctrl Z…) go through `act`.
 
+use hold_core::archive::Password;
 use hold_core::listing::TabId;
 use hold_core::ops::view::OpsWindow;
 use hold_core::ops::{OnConflict, OpId};
@@ -26,13 +27,18 @@ pub async fn dialog_submit(
     hub(&app).intent(move |core| core.dialog_submit(&text, on_conflict, queued, shown));
 }
 
-/// Escape, « Annuler », « Continuer les copies »: the window closes, nothing is done.
+/// Escape, « Annuler », « Continuer les copies »: the window closes, nothing is done; what waited
+/// for a password is given up.
 #[tauri::command]
 pub async fn dialog_cancel(app: AppHandle) {
-    hub(&app).intent(|core| {
-        core.dialog_cancel();
-        Effects::default()
-    });
+    hub(&app).intent(|core| core.dialog_cancel());
+}
+
+/// The main button of the password window (Enter), drawn with `shown`: `password` is tried on its
+/// archive. It is written nowhere: neither here, nor in the log, nor in what goes back to the view.
+#[tauri::command]
+pub async fn password_submit(app: AppHandle, shown: u64, password: Password) {
+    hub(&app).intent(move |core| core.password_submit(shown, password));
 }
 
 /// Enter in tab `tab`'s rename field (`next`: Tab, which then renames the next row).

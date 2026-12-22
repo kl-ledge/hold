@@ -8,7 +8,8 @@
 //! size, lines of the command line to carry out, an entry to preview). Their results come
 //! back through [`Core::on_progress`], [`Core::on_failed`], [`Core::on_open_failed`],
 //! [`Core::on_size`], [`Core::on_command_folder`], [`Core::on_folder_missing`],
-//! [`Core::on_launch_failed`] and [`Core::on_preview`].
+//! [`Core::on_launch_failed`], [`Core::on_preview`], [`Core::on_dest_check`] and
+//! [`Core::on_password`].
 
 mod archives;
 mod clip;
@@ -20,6 +21,7 @@ mod jumps;
 mod kept;
 mod ops;
 mod pane;
+mod passwords;
 mod preview;
 mod tab;
 mod watch;
@@ -46,6 +48,8 @@ mod mark_tests;
 mod ops_tests;
 #[cfg(test)]
 mod pane_tests;
+#[cfg(test)]
+mod password_tests;
 #[cfg(test)]
 mod path_tests;
 #[cfg(test)]
@@ -78,9 +82,11 @@ use crate::update::UpdateView;
 
 pub use clip::{ClipJob, MenuAt, MenuChoice, MenuJob, MenuTarget, PropertiesJob};
 pub use ops::{
-    BinCheckJob, Conflict, ConflictChoice, Facts, OpAnswer, OpControl, OpJob, RoomChoice,
+    BinCheckJob, Conflict, ConflictChoice, DestCheckJob, Facts, OpAnswer, OpControl, OpJob,
+    RoomChoice,
 };
 pub use pane::MAX_CLOSED;
+pub use passwords::PasswordJob;
 pub use preview::{Content, EditJob, PreviewJob, ViewToken};
 pub use tab::View;
 pub use watch::WatchJob;
@@ -286,6 +292,10 @@ pub struct Effects {
     pub op_answers: Vec<(crate::ops::OpId, OpAnswer)>,
     /// What the recycle bin refuses, for the Delete window.
     pub bin_checks: Vec<BinCheckJob>,
+    /// Whether the Copy and Move windows' destination will do.
+    pub dest_checks: Vec<DestCheckJob>,
+    /// Passwords typed, to try on their archives.
+    pub passwords: Vec<PasswordJob>,
     /// The clipboard's work (Ctrl C, X, V, Ctrl Shift C…).
     pub clip: Vec<ClipJob>,
     /// Right-click menus to open.
@@ -318,6 +328,8 @@ impl Effects {
         self.op_control.extend(other.op_control);
         self.op_answers.extend(other.op_answers);
         self.bin_checks.extend(other.bin_checks);
+        self.dest_checks.extend(other.dest_checks);
+        self.passwords.extend(other.passwords);
         self.clip.extend(other.clip);
         self.menus.extend(other.menus);
         self.properties.extend(other.properties);
@@ -344,6 +356,8 @@ impl Effects {
             && self.op_control.is_empty()
             && self.op_answers.is_empty()
             && self.bin_checks.is_empty()
+            && self.dest_checks.is_empty()
+            && self.passwords.is_empty()
             && self.clip.is_empty()
             && self.menus.is_empty()
             && self.properties.is_empty()
@@ -447,6 +461,8 @@ pub struct Core {
     pub(crate) favorites: serde_json::Value,
     /// The operations, their queue, the copies window, the questions, undo and redo.
     pub(crate) ops: ops::Ops,
+    /// The archives' passwords asked for.
+    pub(crate) asks: passwords::Asks,
     /// The quick view and the viewer.
     pub(crate) preview: preview::Previews,
     /// The clock the operations' times are read on.
@@ -488,6 +504,7 @@ impl Core {
                 .collect(),
             favorites: settings.favorites.clone(),
             ops: ops::Ops::default(),
+            asks: passwords::Asks::default(),
             preview: preview::Previews::default(),
             clock: ops::Clock(Arc::new(std::time::Instant::now)),
             kept: crate::sizes_cache::KeptSizes::default(),

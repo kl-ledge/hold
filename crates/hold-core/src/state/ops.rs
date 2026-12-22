@@ -128,6 +128,17 @@ pub struct BinCheckJob {
     pub paths: Vec<PathBuf>,
 }
 
+/// Whether an operation asked in the Copy or Move window may go to its destination: not into an
+/// archive, nor through a file. The answer comes back through [`Core::on_dest_check`] with
+/// `check`, the window staying open until then.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DestCheckJob {
+    /// The press on the window's button: a later one makes it late.
+    pub check: u64,
+    /// The operation asked.
+    pub work: Work,
+}
+
 /// Where an operation came from, for the history when it ends.
 #[derive(Debug, Clone)]
 pub(super) enum Origin {
@@ -244,10 +255,20 @@ struct Dialog {
     /// The Delete window's check of the recycle bin, and what it refuses (`None` until known).
     check: u64,
     refused: Option<Vec<PathBuf>>,
+    /// The operation asked, while its destination is looked at.
+    asked: Option<Asked>,
     /// What the window says, as a number that changes when that changes (the bin's answer
     /// turning items to a permanent deletion): its main button counts only for what the view
     /// showed ([`DialogView::shown`]).
     shown: u64,
+}
+
+/// An operation asked in the Copy or Move window, which waits for its [`DestCheckJob`].
+#[derive(Debug, Clone)]
+struct Asked {
+    check: u64,
+    work: Work,
+    queued: bool,
 }
 
 /// The operations' part of the state.
@@ -307,21 +328,13 @@ impl Core {
     /// The keys of lot 3, on the active pane (from [`act`](Self::act)).
     pub(super) fn op_action(&mut self, action: Action, fx: &mut Effects) {
         let (p, t) = self.active();
+        if self.refused_key(p, t, action) {
+            return;
+        }
         match action {
-            Action::CopyToOther
-            | Action::MoveToOther
-            | Action::NewFolder
-            | Action::NewFile
-            | Action::Delete
-            | Action::DeletePermanent
-            | Action::Duplicate
-            | Action::RenameInPlace
-            | Action::ClipCopy
-            | Action::ClipCut
-            | Action::ClipPaste
-            | Action::Properties
-            | Action::ContextMenu
-                if self.refused_inside(p, t) => {}
+            Action::CopyToOther if self.tab(p, t).inside() => {
+                self.copy_out(p, t, self.selection(p, t));
+            }
             Action::CopyToOther => self.open_transfer(p, t, Mode::Copy),
             Action::MoveToOther => self.open_transfer(p, t, Mode::Move),
             Action::NewFolder => self.open_create(p, t, DialogKind::NewFolder),
@@ -401,6 +414,12 @@ impl Core {
         }
     }
 
+    /// The number of a window that opens, or that says something else from now on.
+    pub(super) fn next_window(&mut self) -> u64 {
+        self.ops.next_check += 1;
+        self.ops.next_check
+    }
+
     fn open_dialog(
         &mut self,
         p: usize,
@@ -419,19 +438,21 @@ impl Core {
             refusal: None,
             check: self.ops.next_check,
             refused: None,
+            asked: None,
             shown: self.ops.next_check,
         });
     }
 
-    /// F5, F6: the other pane's folder (even hidden), and `\`, all selected.
+    /// F5, F6: the other pane's folder (even hidden), and `\`, all selected; for a pane inside an
+    /// archive, the archive's folder.
     fn open_transfer(&mut self, p: usize, t: usize, mode: Mode) {
         let sources = self.selection(p, t);
         if sources.is_empty() {
             return;
         }
         let other = if self.panes.len() > 1 { 1 - p } else { p };
-        let pane = &self.panes[other];
-        let dir = pane.tabs[pane.active].path().to_string_lossy();
+        let dir = self.disk_folder(other, self.panes[other].active);
+        let dir = dir.to_string_lossy();
         let value = format!("{}\\", dir.trim_end_matches('\\'));
         let len = value.encode_utf16().count() as u32;
         let kind = match mode {
@@ -507,22 +528,56 @@ impl Core {
         }
     }
 
-    /// What the window open says ([`DialogView::shown`]); 0 without one.
-    pub fn dialog_shown(&self) -> u64 {
-        self.ops.dialog.as_ref().map_or(0, |d| d.shown)
+    /// Whether the destination of the operation asked with `check` will do: the operation starts,
+    /// or the window stays open with `refused` under its field, the marks kept. Late (another
+    /// press, the window closed): nothing.
+    pub fn on_dest_check(&mut self, check: u64, refused: Option<String>) -> Effects {
+        let mut fx = Effects::default();
+        let Some(d) = &mut self.ops.dialog else {
+            return fx;
+        };
+        let Some(asked) = d.asked.take_if(|a| a.check == check) else {
+            return fx;
+        };
+        if refused.is_some() {
+            d.refusal = refused;
+            return fx;
+        }
+        self.start_asked(vec![asked.work], asked.queued, &mut fx);
+        fx
     }
 
-    /// Escape, « Annuler », « Continuer les copies »: the window closes, nothing is done.
-    pub fn dialog_cancel(&mut self) {
-        self.ops.dialog = None;
+    /// Whether `dest` is on the disk for sure: a folder shown, as its listing told, or one above
+    /// it.
+    fn known_folder(&self, dest: &Path) -> bool {
+        let shown = self.panes[..self.shown()].iter().flat_map(|p| &p.tabs);
+        let mut told = shown.filter_map(|t| t.on_disk.as_ref());
+        told.any(|d| path::below(dest, d).is_some())
+    }
+
+    /// What the window open says ([`DialogView::shown`]); 0 without one.
+    pub fn dialog_shown(&self) -> u64 {
+        let dialog = self.ops.dialog.as_ref().map(|d| d.shown);
+        dialog.or_else(|| self.password_shown()).unwrap_or(0)
+    }
+
+    /// Escape, « Annuler », « Continuer les copies »: the window closes, nothing is done. What
+    /// waited for a password is given up.
+    pub fn dialog_cancel(&mut self) -> Effects {
+        if self.ops.dialog.take().is_some() {
+            return Effects::default();
+        }
+        self.password_cancel()
     }
 
     /// The window's main button (Enter): `text` is its field (empty without one),
     /// `on_conflict` « Si un fichier existe », `queued` « File d'attente » (F2), `shown`
     /// what the view showed of the window ([`DialogView::shown`]). A refusal keeps the window
     /// open with its sentence under the field; otherwise the operation starts and the
-    /// sources' marks go. A press on a window that says something else since (« Corbeille »
-    /// become « Supprimer définitivement ») does nothing: the view shows the window as it is.
+    /// sources' marks go. A destination that may be an archive is looked at first, the window
+    /// staying open meanwhile ([`on_dest_check`](Self::on_dest_check)). A press on a window
+    /// that says something else since (« Corbeille » become « Supprimer définitivement ») does
+    /// nothing: the view shows the window as it is.
     pub fn dialog_submit(
         &mut self,
         text: &str,
@@ -547,6 +602,7 @@ impl Core {
         };
         let refuse = |core: &mut Core, refusal: String| {
             if let Some(d) = &mut core.ops.dialog {
+                d.asked = None;
                 d.refusal = Some(refusal);
             }
         };
@@ -567,18 +623,35 @@ impl Core {
                         sources: d.sources.clone(),
                         name: None,
                     }],
-                    Ok(Dest::To(dest)) => vec![Work::Transfer {
-                        // the other pane's folder, as the window proposed it, or typed as one
-                        folder: typed.trim_end().ends_with(['\\', '/'])
-                            || d.field
-                                .as_ref()
-                                .is_some_and(|f| path::same(Path::new(&f.value), &dest)),
-                        mode,
-                        sources: d.sources.clone(),
-                        dest,
-                        on_conflict,
-                        answers: Vec::new(),
-                    }],
+                    Ok(Dest::To(dest)) => {
+                        let known = self.known_folder(&dest);
+                        let work = Work::Transfer {
+                            // the other pane's folder, as the window proposed it, or typed as one
+                            folder: typed.trim_end().ends_with(['\\', '/'])
+                                || d.field
+                                    .as_ref()
+                                    .is_some_and(|f| path::same(Path::new(&f.value), &dest)),
+                            mode,
+                            sources: d.sources.clone(),
+                            dest,
+                            on_conflict,
+                            answers: Vec::new(),
+                        };
+                        if !known {
+                            let check = self.next_window();
+                            if let Some(d) = &mut self.ops.dialog {
+                                d.refusal = None;
+                                d.asked = Some(Asked {
+                                    check,
+                                    work: work.clone(),
+                                    queued,
+                                });
+                            }
+                            fx.dest_checks.push(DestCheckJob { check, work });
+                            return fx;
+                        }
+                        vec![work]
+                    }
                 }
             }
             DialogKind::Duplicate | DialogKind::NewFile | DialogKind::NewFolder => {
@@ -625,6 +698,8 @@ impl Core {
             DialogKind::Delete => vec![Work::Delete {
                 sources: d.sources.clone(),
             }],
+            // (its own command: `password_submit`)
+            DialogKind::Password => return fx,
             DialogKind::Quit => {
                 for o in self.ops.list.iter().filter(|o| !o.ended()) {
                     fx.op_control.push((o.id, OpControl::Cancel));
@@ -634,15 +709,22 @@ impl Core {
                 return fx;
             }
         };
-        self.ops.dialog = None;
-        if let Some((p, t)) = place {
+        self.start_asked(work, queued, &mut fx);
+        fx
+    }
+
+    /// The window closes and what it asked starts, its sources unmarked.
+    fn start_asked(&mut self, works: Vec<Work>, queued: bool, fx: &mut Effects) {
+        let Some(d) = self.ops.dialog.take() else {
+            return;
+        };
+        if let Some((p, t)) = self.locate(d.tab) {
             self.unmark_sources(p, t, &d.sources);
         }
-        for work in work {
-            self.start_op(work, d.tab, Origin::New, queued, &mut fx);
+        for work in works {
+            self.start_op(work, d.tab, Origin::New, queued, fx);
         }
         self.tick_ops();
-        fx
     }
 
     /// The sources' marks go when their operation starts.
@@ -1527,15 +1609,18 @@ impl Core {
         }
     }
 
-    /// The operation window open, for the snapshot.
+    /// The window open, for the snapshot: an operation's, else a password's.
     pub(crate) fn dialog_view(&self) -> Option<DialogView> {
-        let d = self.ops.dialog.as_ref()?;
+        let Some(d) = self.ops.dialog.as_ref() else {
+            return self.password_view();
+        };
         let cancel = "Annuler".to_string();
         let plain = |title: &str, text: String, button: &str| DialogView {
             kind: d.kind,
             title: title.to_string(),
             text,
             field: d.field.clone(),
+            secret: false,
             on_conflict: None,
             refusal: d.refusal.clone(),
             button: button.to_string(),
@@ -1599,6 +1684,8 @@ impl Core {
                     }
                 }
             }
+            // (not an operation's window: see `password_view`)
+            DialogKind::Password => return None,
             DialogKind::Quit => {
                 let n = self.ops.list.iter().filter(|o| !o.ended()).count();
                 DialogView {

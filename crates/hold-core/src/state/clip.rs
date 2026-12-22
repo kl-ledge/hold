@@ -51,6 +51,8 @@ pub enum MenuTarget {
     One(PathBuf),
     /// The empty part of a folder's list.
     Background(PathBuf),
+    /// Nothing for the shell, which would go into an archive: the menu has Hold's rows only.
+    Own,
 }
 
 /// Opens Windows' menu for `target` with Hold's rows (`menu_for`, the engine filling
@@ -109,6 +111,8 @@ pub(crate) struct OpenMenu {
     tab: TabId,
     /// The entries; empty for the open folder's menu.
     sources: Vec<Source>,
+    /// The folder shown, when it was inside an archive.
+    inside: Option<PathBuf>,
 }
 
 impl Core {
@@ -198,12 +202,12 @@ impl Core {
         at: Option<(i32, i32)>,
         fx: &mut Effects,
     ) {
-        if self.refused_inside(p, t) {
-            return;
-        }
         let tab = self.tab(p, t);
         let (dir, view, tab_id) = (tab.path().to_path_buf(), tab.view, tab.id);
+        let inside = tab.inside().then(|| dir.clone());
         let (target, menu_for) = match sources.as_slice() {
+            // (no path of an archive goes to the shell)
+            of if inside.is_some() => (MenuTarget::Own, MenuFor::Inside(of.len())),
             [] => (
                 MenuTarget::Background(dir),
                 MenuFor::Background {
@@ -232,6 +236,7 @@ impl Core {
             id,
             tab: tab_id,
             sources,
+            inside,
         });
         fx.menus.push(MenuJob {
             menu: id,
@@ -254,8 +259,19 @@ impl Core {
         let Some((p, t)) = self.locate(open.tab) else {
             return fx;
         };
-        // (a menu opened on the disk, answered from inside an archive)
-        if self.refused_inside(p, t) {
+        if choice == MenuChoice::Done {
+            return fx;
+        }
+        let refused = match &open.inside {
+            // (the tab went elsewhere meanwhile)
+            Some(dir) => {
+                let tab = self.tab(p, t);
+                !(tab.inside() && path::same(dir, tab.path()))
+            }
+            // (a menu opened on the disk, answered from inside an archive)
+            None => self.refused_inside(p, t),
+        };
+        if refused {
             return fx;
         }
         let action = match choice {
@@ -314,6 +330,22 @@ impl Core {
             HoldAction::ViewDetails => self.tab_mut(p, t).view = View::Details,
             HoldAction::ViewIcons => self.tab_mut(p, t).view = View::Icons,
             HoldAction::Refresh => self.refresh(p, t, &mut fx),
+            HoldAction::Open => {
+                if let [one] = sources.as_slice()
+                    && self.cursor_on_name(p, t, &one.name)
+                {
+                    let row = self.tab(p, t).cursor.row;
+                    self.open_at(p, t, row, &mut fx);
+                }
+            }
+            HoldAction::View => {
+                if let [one] = sources.as_slice()
+                    && self.cursor_on_name(p, t, &one.name)
+                {
+                    self.open_viewer();
+                }
+            }
+            HoldAction::CopyToOther => self.copy_out(p, t, sources.clone()),
         }
         self.follow_preview(&mut fx);
         fx
@@ -388,12 +420,14 @@ impl Core {
         fx
     }
 
-    /// The cursor of tab `t` on the entry named `name`.
-    fn cursor_on_name(&mut self, p: usize, t: usize, name: &str) {
+    /// The cursor of tab `t` on the entry named `name`; false when the list has it no more.
+    fn cursor_on_name(&mut self, p: usize, t: usize, name: &str) -> bool {
         let tab = self.tab_mut(p, t);
         let up = tab.up();
         tab.cursor = Cursor::on(Target::Entry(Arc::from(name)));
         tab.cursor.resolve(&tab.list, up);
+        let there = tab.list.entry_at(tab.cursor.row, up);
+        there.is_some_and(|e| *e.name == *name)
     }
 }
 

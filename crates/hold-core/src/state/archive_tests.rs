@@ -473,8 +473,8 @@ fn the_views_show_the_details_only() {
 fn an_archive_not_read_leaves_the_tab_where_it_was() {
     for (fault, text) in [
         (
-            ArchiveFault::PasswordNeeded,
-            "Cette archive est protégée par un mot de passe.",
+            ArchiveFault::Unsupported,
+            "Cette archive n'est pas prise en charge.",
         ),
         (
             ArchiveFault::Damaged,
@@ -590,48 +590,86 @@ fn tables_are_kept_while_a_tab_is_inside() {
     assert!(!core.in_archives());
 }
 
-/// What would write, or hand Windows a path inside the archive, does nothing at all.
+const READ_ONLY: &str = "Cette archive est en lecture seule.";
+
+fn said(core: &Core) -> Option<String> {
+    tab_view(core).alert.map(|a| a.text())
+}
+
+/// Inside, on an entry; and while the archive is read, however it was entered.
+fn both_inside() -> [Core; 2] {
+    let mut reading = disk();
+    let tab = tab_view(&reading).id;
+    reading.navigate(tab, r"E:\arch\a.zip");
+    let mut listed = entered();
+    on(&mut listed, "lisez.txt");
+    [listed, reading]
+}
+
+/// Nothing was asked of the workers, and no window or field opened.
+fn did_nothing(core: &Core, fx: &Effects, what: &str) {
+    assert!(fx.is_empty(), "{what} {fx:?}");
+    let s = core.snapshot();
+    assert_eq!(s.dialog, None, "{what}");
+    assert_eq!(s.panes[0].tab.rename, None, "{what}");
+    assert!(!core.has_ops(), "{what}");
+}
+
+/// Every action the spec refuses in an archive says so, and does nothing.
 #[test]
-fn nothing_inside_an_archive_reaches_the_operations() {
-    let writes = [
+fn every_refused_action_says_so() {
+    let refused = [
         Action::Edit,
         Action::NewFile,
-        Action::CopyToOther,
         Action::Duplicate,
         Action::MoveToOther,
         Action::RenameInPlace,
         Action::NewFolder,
         Action::Delete,
         Action::DeletePermanent,
-        Action::ClipCopy,
         Action::ClipCut,
         Action::ClipPaste,
-        Action::Properties,
-        Action::ContextMenu,
+        // (until F5 extracts: task 11)
+        Action::CopyToOther,
     ];
-    // (while the archive is read too, however it was entered)
-    let mut reading = disk();
-    let tab = tab_view(&reading).id;
-    reading.navigate(tab, r"E:\arch\a.zip");
-    for mut core in [entered(), reading] {
+    for mut core in both_inside() {
         let tab = tab_view(&core).id;
-        act(&mut core, Action::Down);
-        act(&mut core, Action::Down);
-        for action in writes {
+        for action in refused {
             let fx = act(&mut core, action);
-            assert!(fx.is_empty(), "{action:?} {fx:?}");
-            let s = core.snapshot();
-            assert_eq!(s.dialog, None, "{action:?}");
-            assert_eq!(s.panes[0].tab.rename, None, "{action:?}");
+            did_nothing(&core, &fx, &format!("{action:?}"));
+            assert_eq!(said(&core).as_deref(), Some(READ_ONLY), "{action:?}");
+            // any other action takes it away
+            act(&mut core, Action::First);
+            assert_eq!(said(&core), None);
         }
-        assert!(core.run_command("md neuf").is_empty());
+        let fx = core.run_command("md neuf");
+        did_nothing(&core, &fx, "md");
+        assert_eq!(said(&core).as_deref(), Some(READ_ONLY), "md");
+        act(&mut core, Action::First);
+        // Ctrl V asked on the disk, its files read once inside
         let paste = vec![(PathBuf::from(r"E:\arch\z.txt"), false)];
-        assert!(core.on_paste(tab, paste, false).is_empty());
-        let g = tab_view(&core).generation;
-        for at in [MenuAt::Background, MenuAt::Selection, MenuAt::Row(2)] {
-            assert!(core.context_menu(tab, g, at, None).is_empty());
-        }
-        assert!(!core.has_ops());
+        let fx = core.on_paste(tab, paste, false);
+        did_nothing(&core, &fx, "paste");
+        assert_eq!(said(&core).as_deref(), Some(READ_ONLY), "paste");
+    }
+    // from the viewer too, which shows the alert
+    let mut core = entered();
+    on(&mut core, "lisez.txt");
+    act(&mut core, Action::View);
+    let fx = act(&mut core, Action::Edit);
+    assert!(fx.edit.is_empty() && core.snapshot().viewer.is_some());
+    assert_eq!(said(&core).as_deref(), Some(READ_ONLY));
+}
+
+#[test]
+fn copy_to_clipboard_is_refused_with_its_text() {
+    for mut core in both_inside() {
+        let fx = act(&mut core, Action::ClipCopy);
+        did_nothing(&core, &fx, "Ctrl C");
+        assert_eq!(
+            said(&core).as_deref(),
+            Some("Pour sortir ces fichiers de l'archive, copiez-les vers l'autre volet.")
+        );
     }
     // the path and the names are only texts
     let mut core = entered();
@@ -642,7 +680,132 @@ fn nothing_inside_an_archive_reaches_the_operations() {
         [ClipJob::Text(r"E:\arch\a.zip\lisez.txt".to_string())]
     );
     assert_eq!(act(&mut core, Action::CopyNames).clip.len(), 1);
+    assert_eq!(said(&core), None);
 }
+
+#[test]
+fn alt_enter_does_nothing_inside() {
+    for mut core in both_inside() {
+        let fx = act(&mut core, Action::Properties);
+        did_nothing(&core, &fx, "Alt Enter");
+        assert_eq!(said(&core), None);
+    }
+}
+
+// ---- the menu ---------------------------------------------------------------------------
+
+/// The words of a menu's rows.
+fn rows_of(job: &MenuJob) -> Vec<String> {
+    crate::ctxmenu::extras_for(job.menu_for)
+        .into_iter()
+        .map(|r| r.label)
+        .collect()
+}
+
+#[test]
+fn menu_in_an_archive_has_only_holds_rows() {
+    let one = [
+        "Ouvrir",
+        "Voir",
+        "Copier vers l'autre volet",
+        "Copier le chemin",
+    ];
+    let mut core = entered();
+    let v = tab_view(&core);
+    let ask = |core: &mut Core, at| {
+        let g = tab_view(core).generation;
+        core.context_menu(v.id, g, at, None).menus.remove(0)
+    };
+    for (at, rows) in [
+        (MenuAt::Row(1), &one[..]),
+        (MenuAt::Row(2), &one),
+        (MenuAt::Selection, &one),
+        (MenuAt::Background, &["Copier le chemin"]),
+    ] {
+        let job = ask(&mut core, at);
+        assert_eq!(job.target, MenuTarget::Own, "nothing for the shell");
+        assert_eq!(rows_of(&job), rows, "{at:?}");
+    }
+    let job = act(&mut core, Action::ContextMenu).menus.remove(0);
+    assert_eq!(job.target, MenuTarget::Own);
+    act(&mut core, Action::MarkAll);
+    let job = ask(&mut core, MenuAt::Row(1));
+    assert_eq!(job.target, MenuTarget::Own);
+    assert_eq!(
+        rows_of(&job),
+        [
+            "3 éléments",
+            "Copier vers l'autre volet",
+            "Copier les chemins"
+        ]
+    );
+    // while the archive is read
+    let [_, mut reading] = both_inside();
+    let job = act(&mut reading, Action::ContextMenu).menus.remove(0);
+    assert_eq!(job.target, MenuTarget::Own);
+}
+
+#[test]
+fn the_menu_s_rows_act_on_its_entry() {
+    use crate::ctxmenu::HoldAction;
+    // row 1: photos, row 2: lisez.txt
+    let choose = |row: u32, action: HoldAction| {
+        let mut core = entered();
+        let v = tab_view(&core);
+        let fx = core.context_menu(v.id, v.generation, MenuAt::Row(row), None);
+        act(&mut core, Action::First);
+        let fx = core.on_menu(fx.menus[0].menu, MenuChoice::Hold(action));
+        (core, fx)
+    };
+    let (_, fx) = choose(1, HoldAction::Open);
+    assert_eq!(started(&fx), Path::new(r"E:\arch\a.zip\photos"));
+    let (core, _) = choose(2, HoldAction::View);
+    assert_eq!(core.snapshot().viewer.unwrap().preview.name, "lisez.txt");
+    let (_, fx) = choose(2, HoldAction::CopyPath);
+    assert_eq!(
+        fx.clip,
+        [ClipJob::Text(r"E:\arch\a.zip\lisez.txt".to_string())]
+    );
+    let (core, fx) = choose(2, HoldAction::CopyToOther);
+    did_nothing(&core, &fx, "copy");
+    assert_eq!(said(&core).as_deref(), Some(READ_ONLY));
+}
+
+#[test]
+fn a_menu_answered_from_elsewhere_does_nothing() {
+    use crate::ctxmenu::HoldAction;
+    // opened inside, the tab back on the disk
+    let mut core = entered();
+    let v = tab_view(&core);
+    let menu = core
+        .context_menu(v.id, v.generation, MenuAt::Row(2), None)
+        .menus[0]
+        .menu;
+    let fx = act(&mut core, Action::Parent);
+    Feed::of(&fx).batch(&mut core, vec![file("lisez.txt", 1)], true);
+    let fx = core.on_menu(menu, MenuChoice::Hold(HoldAction::Open));
+    assert!(fx.is_empty(), "{fx:?}");
+    // opened on the disk, answered inside
+    for (choice, text) in [
+        (MenuChoice::Hold(HoldAction::Delete), Some(READ_ONLY)),
+        (MenuChoice::NewFolder, Some(READ_ONLY)),
+        (MenuChoice::Done, None),
+    ] {
+        let mut core = disk();
+        let v = tab_view(&core);
+        let menu = core
+            .context_menu(v.id, v.generation, MenuAt::Row(2), None)
+            .menus[0]
+            .menu;
+        let fx = act(&mut core, Action::Open);
+        answer(&mut core, &fx, "", root());
+        let fx = core.on_menu(menu, choice);
+        did_nothing(&core, &fx, &format!("{choice:?}"));
+        assert_eq!(said(&core).as_deref(), text);
+    }
+}
+
+// ---- towards an archive -----------------------------------------------------------------
 
 /// Two panes, the right one hidden: it was never listed.
 fn hidden_pane(left: &str, right: &str) -> Core {
@@ -668,11 +831,119 @@ fn hidden_pane(left: &str, right: &str) -> Core {
 
 /// Submits the window open with `text`: the destination, and whether it can only be a folder.
 fn destination(core: &mut Core, text: &str) -> (PathBuf, bool) {
-    let shown = core.dialog_shown();
-    let fx = core.dialog_submit(text, OnConflict::Ask, false, shown);
-    match &fx.ops[0].work {
+    let fx = submit(core, text);
+    match &fx.dest_checks[0].work {
         Work::Transfer { dest, folder, .. } => (dest.clone(), *folder),
         other => panic!("{other:?}"),
+    }
+}
+
+fn submit(core: &mut Core, text: &str) -> Effects {
+    let shown = core.dialog_shown();
+    core.dialog_submit(text, OnConflict::Ask, false, shown)
+}
+
+/// Two panes: `E:\arch` on the left, active, and `E:\arch\a.zip\photos` on the right.
+fn archive_in_the_other_pane() -> Core {
+    let mut core = disk();
+    act(&mut core, Action::TwoPanes);
+    let right = core.snapshot().panes[1].tab.id;
+    let fx = core.navigate(right, r"E:\arch\a.zip\photos");
+    answer(&mut core, &fx, "photos", vec![file("mer.jpg", 4)]);
+    let left = core.snapshot().panes[0].tab.id;
+    core.tab_select(left);
+    assert_eq!(core.snapshot().active_pane, 0);
+    core
+}
+
+#[test]
+fn destination_is_the_archive_folder() {
+    for action in [Action::CopyToOther, Action::MoveToOther] {
+        let mut core = archive_in_the_other_pane();
+        on(&mut core, "z.txt");
+        act(&mut core, action);
+        let field = core.snapshot().dialog.unwrap().field.unwrap();
+        assert_eq!(field.value, r"E:\arch\");
+        assert_eq!(field.select, [0, 8]);
+        // hidden, it is still known to be one
+        core.dialog_cancel();
+        act(&mut core, Action::TwoPanes);
+        on(&mut core, "z.txt");
+        act(&mut core, action);
+        let field = core.snapshot().dialog.unwrap().field.unwrap();
+        assert_eq!(field.value, r"E:\arch\");
+    }
+}
+
+#[test]
+fn typed_archive_destination_is_refused() {
+    for action in [Action::CopyToOther, Action::MoveToOther] {
+        let mut core = disk();
+        act(&mut core, Action::MarkAll);
+        act(&mut core, action);
+        let fx = submit(&mut core, r"E:\autre\b.zip");
+        assert!(fx.ops.is_empty(), "looked at first");
+        let job = &fx.dest_checks[0];
+        assert!(core.snapshot().dialog.is_some(), "open meanwhile");
+        assert_eq!(tab_view(&core).marked, 4);
+        let fx = core.on_dest_check(job.check, Some(READ_ONLY.into()));
+        assert!(fx.is_empty());
+        let d = core.snapshot().dialog.unwrap();
+        assert_eq!(d.refusal.as_deref(), Some(READ_ONLY));
+        assert_eq!(tab_view(&core).marked, 4, "the marks stay");
+        assert!(!core.has_ops());
+        // another one typed, which will do
+        let fx = submit(&mut core, r"E:\autre");
+        assert_eq!(core.snapshot().dialog.unwrap().refusal, None);
+        let fx = core.on_dest_check(fx.dest_checks[0].check, None);
+        assert_eq!(fx.ops.len(), 1);
+        assert_eq!(core.snapshot().dialog, None);
+        assert_eq!(tab_view(&core).marked, 0);
+    }
+}
+
+#[test]
+fn a_late_look_at_a_destination_starts_nothing() {
+    let mut core = disk();
+    on(&mut core, "z.txt");
+    act(&mut core, Action::CopyToOther);
+    let first = submit(&mut core, r"E:\un").dest_checks.remove(0);
+    let second = submit(&mut core, r"E:\deux").dest_checks.remove(0);
+    assert!(core.on_dest_check(first.check, None).is_empty());
+    let started = core.on_dest_check(second.check, None).ops;
+    assert!(
+        matches!(&started[0].work, Work::Transfer { dest, .. } if *dest == second_dest()),
+        "{started:?}"
+    );
+    assert!(core.on_dest_check(second.check, None).is_empty(), "once");
+    // closed meanwhile, another one open
+    act(&mut core, Action::CopyToOther);
+    let gone = submit(&mut core, r"E:\un").dest_checks.remove(0);
+    core.dialog_cancel();
+    act(&mut core, Action::CopyToOther);
+    assert!(core.on_dest_check(gone.check, None).is_empty());
+    assert!(core.snapshot().dialog.is_some());
+}
+
+fn second_dest() -> PathBuf {
+    r"E:\deux".into()
+}
+
+#[test]
+fn a_folder_shown_is_not_looked_at() {
+    let mut core = disk();
+    act(&mut core, Action::TwoPanes);
+    let right = core.snapshot().panes[1].tab.id;
+    let mut feed = Feed::of(&core.navigate(right, r"D:\y\z"));
+    core.on_place(right, feed.job.generation, Place::Disk);
+    feed.batch(&mut core, Vec::new(), true);
+    let left = core.snapshot().panes[0].tab.id;
+    core.tab_select(left);
+    for typed in [r"D:\y\z\", r"D:\y"] {
+        on(&mut core, "z.txt");
+        act(&mut core, Action::CopyToOther);
+        let fx = submit(&mut core, typed);
+        assert_eq!((fx.ops.len(), fx.dest_checks.len()), (1, 0), "{typed}");
     }
 }
 
@@ -850,8 +1121,9 @@ fn a_redo_refused_can_be_asked_again() {
     on(&mut core, "z.txt");
     act(&mut core, Action::CopyToOther);
     let shown = core.dialog_shown();
+    let fx = core.dialog_submit(r"E:\copies\", OnConflict::Ask, false, shown);
     let job = core
-        .dialog_submit(r"E:\copies\", OnConflict::Ask, false, shown)
+        .on_dest_check(fx.dest_checks[0].check, None)
         .ops
         .remove(0);
     let made = Outcome {
@@ -879,7 +1151,7 @@ fn a_redo_refused_can_be_asked_again() {
 }
 
 #[test]
-fn a_program_starts_in_the_archive_s_folder() {
+fn programs_start_in_the_archive_folder() {
     let mut core = deeper();
     let fx = core.run_command("notepad");
     assert_eq!(fx.commands[0].dir, Path::new(r"E:\arch"));

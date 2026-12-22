@@ -446,6 +446,7 @@ const DIALOG = (kind, title, text, button, more = {}) => ({
   title,
   text,
   field: null,
+  secret: false,
   onConflict: null,
   refusal: null,
   button,

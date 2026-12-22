@@ -471,7 +471,7 @@ export interface OpsView {
 export type OnConflict = "ask" | "replace" | "skip" | "keepBoth";
 
 /** Which operation window. */
-export type DialogKind = "copy" | "move" | "duplicate" | "newFolder" | "newFile" | "recycle" | "delete" | "quit";
+export type DialogKind = "copy" | "move" | "duplicate" | "newFolder" | "newFile" | "recycle" | "delete" | "quit" | "password";
 
 /** An operation window: its texts, its field, its buttons. */
 export interface DialogView {
@@ -480,6 +480,8 @@ export interface DialogView {
   text: string;
   /** The field and what is selected in it (UTF-16 units), or `null`. */
   field: { value: string; select: [number, number] } | null;
+  /** The field is a password's: masked, never filled from here, sent with `password_submit`. */
+  secret: boolean;
   /** The Copy and Move windows' « Si un fichier existe », or `null`. */
   onConflict: OnConflict | null;
   /** The sentence under the field, or `null`. */

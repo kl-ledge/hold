@@ -19,7 +19,9 @@ use std::time::{Duration, Instant};
 
 use hold_core::ops::queue::Lanes;
 use hold_core::ops::{OpId, Outcome, Progress, Resolve, Work};
-use hold_core::state::{BinCheckJob, Conflict, OpAnswer, OpControl, OpJob, RoomChoice};
+use hold_core::state::{
+    BinCheckJob, Conflict, DestCheckJob, OpAnswer, OpControl, OpJob, RoomChoice,
+};
 
 /// Where operations are carried out: the disk (`hold-win`), or a test's fake.
 pub trait OpSource: Send + Sync + 'static {
@@ -46,6 +48,8 @@ pub trait OpSink: Send + Sync + 'static {
     fn done(&self, id: OpId, outcome: Outcome);
     /// What the recycle bin refuses of a Delete window's items.
     fn bin_check(&self, check: u64, refused: Vec<PathBuf>);
+    /// Why the operation a Copy or Move window asks cannot go to its destination, if it cannot.
+    fn dest_check(&self, check: u64, refused: Option<String>);
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -204,6 +208,17 @@ impl Operations {
             .spawn(move || {
                 let refused = source.bin_refused(&job.paths);
                 sink.bin_check(job.check, refused);
+            });
+    }
+
+    /// Looks at the destination a Copy or Move window asks for, on a `hold-dest-check` thread.
+    pub fn check_dest(&self, job: DestCheckJob) {
+        let sink = self.sink.clone();
+        let _ = std::thread::Builder::new()
+            .name("hold-dest-check".into())
+            .spawn(move || {
+                let refused = crate::archives::refused_as_typed(&job.work);
+                sink.dest_check(job.check, refused);
             });
     }
 
@@ -392,6 +407,7 @@ impl OpCtl {
             }
             fn done(&self, _: OpId, _: Outcome) {}
             fn bin_check(&self, _: u64, _: Vec<PathBuf>) {}
+            fn dest_check(&self, _: u64, _: Option<String>) {}
         }
         let (send, replies) = mpsc::channel();
         OpCtl(Arc::new(CtlInner {
@@ -488,6 +504,7 @@ mod tests {
             let _ = lock(&self.0).send(outcome);
         }
         fn bin_check(&self, _: u64, _: Vec<PathBuf>) {}
+        fn dest_check(&self, _: u64, _: Option<String>) {}
     }
 
     #[test]

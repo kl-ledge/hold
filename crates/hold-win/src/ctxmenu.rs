@@ -16,7 +16,8 @@
 //! tests use (no menu is ever opened in a test).
 //!
 //! Reduced for Hold: no icons in the data, no "Open file location" of shortcuts, no phone
-//! folders, no plain menu of the app's rows alone.
+//! folders. A menu of Hold's rows alone ([`show_own`]) is for an archive's inside, whose paths
+//! the shell must never get.
 
 use std::path::{Path, PathBuf};
 
@@ -1326,31 +1327,8 @@ pub fn show(
             },
         ));
     });
-    crate::menu_theme::apply();
-    // SAFETY: `owner` is this thread's window and `hmenu` this thread's menu, destroyed
-    // below; the posted WM_NULL makes the menu close properly (TrackPopupMenu's remarks).
-    // https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-trackpopupmenuex
-    let cmd = unsafe {
-        let _ = SetForegroundWindow(owner);
-        // (the menu's own loop pumps this thread's messages: not a stuck thread)
-        let cmd = crate::sta::idle_while(owner, || {
-            TrackPopupMenuEx(
-                hmenu,
-                (TPM_RETURNCMD | TPM_RIGHTBUTTON).0,
-                screen.0,
-                screen.1,
-                owner,
-                None,
-            )
-        });
-        let _ = PostMessageW(Some(owner), WM_NULL, WPARAM(0), LPARAM(0));
-        if let Some(w) = window {
-            let _ = SetForegroundWindow(w);
-        }
-        cmd
-    };
+    let id = track(owner, window, hmenu, screen);
     MENU_HOOK.with(|h| *h.borrow_mut() = None);
-    let id = cmd.0 as u32;
     let result = if id == 0 {
         Ok(MenuOutcome::Dismissed)
     } else if id >= EXTRA_BASE {
@@ -1376,6 +1354,75 @@ pub fn show(
     // (submenus filled while it was open, and the command itself, may have loaded more)
     crate::extpin::pin_loaded();
     result
+}
+
+/// Opens `hmenu` at `screen` and waits until it closes: the command chosen, 0 for none.
+fn track(owner: HWND, window: Option<HWND>, hmenu: HMENU, screen: (i32, i32)) -> u32 {
+    crate::menu_theme::apply();
+    // SAFETY: `owner` is this thread's window and `hmenu` this thread's menu, which the caller
+    // destroys once it is closed; the posted WM_NULL makes the menu close properly
+    // (TrackPopupMenu's remarks).
+    // https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-trackpopupmenuex
+    let cmd = unsafe {
+        let _ = SetForegroundWindow(owner);
+        // (the menu's own loop pumps this thread's messages: not a stuck thread)
+        let cmd = crate::sta::idle_while(owner, || {
+            TrackPopupMenuEx(
+                hmenu,
+                (TPM_RETURNCMD | TPM_RIGHTBUTTON).0,
+                screen.0,
+                screen.1,
+                owner,
+                None,
+            )
+        });
+        let _ = PostMessageW(Some(owner), WM_NULL, WPARAM(0), LPARAM(0));
+        if let Some(w) = window {
+            let _ = SetForegroundWindow(w);
+        }
+        cmd
+    };
+    cmd.0 as u32
+}
+
+/// Opens a menu of Hold's `extras` alone at `screen` (screen pixels): nothing of the shell's is
+/// asked for or shown, and no path is needed (an archive's inside). Blocks until it closes. Call
+/// it as [`show`].
+pub fn show_own(
+    owner: HWND,
+    window: Option<HWND>,
+    screen: (i32, i32),
+    extras: &[ExtraItem],
+) -> anyhow::Result<MenuOutcome> {
+    let hmenu = own_menu(extras)?;
+    let id = track(owner, window, hmenu, screen);
+    // SAFETY: the menu made just above, destroyed once with its submenus.
+    // https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-destroymenu
+    unsafe {
+        let _ = DestroyMenu(hmenu);
+    }
+    Ok(match id.checked_sub(EXTRA_BASE) {
+        Some(id) => MenuOutcome::Custom(id),
+        None => MenuOutcome::Dismissed,
+    })
+}
+
+/// A menu of `extras` alone, laid out as among Windows' rows. The caller destroys it.
+fn own_menu(extras: &[ExtraItem]) -> anyhow::Result<HMENU> {
+    // SAFETY: a fresh menu of this thread, whose rows go in at their final positions.
+    // https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-createpopupmenu
+    unsafe {
+        let hmenu = CreatePopupMenu()?;
+        let mut submenus = Vec::new();
+        for (pos, slot) in layout(&[], extras).slots.iter().enumerate() {
+            match *slot {
+                Slot::Windows(_) => {}
+                Slot::Separator => insert_separator(hmenu, pos as u32),
+                Slot::Extra(i) => insert_extra(hmenu, pos as u32, &extras[i], &mut submenus),
+            }
+        }
+        Ok(hmenu)
+    }
 }
 
 #[cfg(test)]

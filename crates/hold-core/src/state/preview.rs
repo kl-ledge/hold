@@ -269,10 +269,10 @@ impl Core {
     }
 
     /// F4: the file under the cursor in the editor; nothing on a folder or `..`, nor while the
-    /// cursor's entry has not come in.
+    /// cursor's entry has not come in. Refused in an archive, whatever is under the cursor.
     pub(super) fn edit_cursor(&mut self, fx: &mut Effects) {
         let (p, t) = self.active();
-        if !self.cursor_is_in() || self.refused_inside(p, t) {
+        if self.refused_inside(p, t) || !self.cursor_is_in() {
             return;
         }
         let tab = self.tab(p, t);

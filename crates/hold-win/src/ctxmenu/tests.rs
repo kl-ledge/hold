@@ -317,3 +317,32 @@ fn labels() {
         ("Trailing".to_string(), None, None)
     );
 }
+
+/// An archive's menu: the shell is not asked, and only Hold's rows are in it.
+#[test]
+fn a_menu_of_hold_s_rows_alone() {
+    use windows::Win32::UI::WindowsAndMessaging::{GetMenuItemCount, GetMenuItemID};
+    let ids = on_menu_thread(|_| {
+        let menu = own_menu(&extras_for(MenuFor::Inside(1))).unwrap();
+        // SAFETY: the live menu made just above, destroyed once.
+        unsafe {
+            let ids: Vec<u32> = (0..GetMenuItemCount(Some(menu)))
+                .map(|i| GetMenuItemID(menu, i))
+                .collect();
+            let _ = DestroyMenu(menu);
+            ids
+        }
+    });
+    let row = |a: HoldAction| EXTRA_BASE + a.id();
+    assert_eq!(
+        ids,
+        [
+            row(HoldAction::Open),
+            row(HoldAction::View),
+            // (a separator)
+            0,
+            row(HoldAction::CopyToOther),
+            row(HoldAction::CopyPath),
+        ]
+    );
+}

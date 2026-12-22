@@ -28,6 +28,9 @@ pub enum MenuFor {
         /// Whether the clipboard holds files (« Coller » is greyed otherwise).
         can_paste: bool,
     },
+    /// That many entries of an archive, none for its folder shown: Hold's rows alone, nothing of
+    /// Windows'.
+    Inside(usize),
 }
 
 /// What one of Hold's rows does. Its number ([`HoldAction::id`]) is the row's command id.
@@ -59,9 +62,15 @@ pub enum HoldAction {
     ViewIcons,
     /// Ctrl R.
     Refresh,
+    /// Enter, in an archive.
+    Open,
+    /// F3, in an archive.
+    View,
+    /// F5, in an archive.
+    CopyToOther,
 }
 
-const ACTIONS: [HoldAction; 13] = [
+const ACTIONS: [HoldAction; 16] = [
     HoldAction::Cut,
     HoldAction::Copy,
     HoldAction::Paste,
@@ -75,6 +84,9 @@ const ACTIONS: [HoldAction; 13] = [
     HoldAction::ViewDetails,
     HoldAction::ViewIcons,
     HoldAction::Refresh,
+    HoldAction::Open,
+    HoldAction::View,
+    HoldAction::CopyToOther,
 ];
 
 impl HoldAction {
@@ -205,13 +217,17 @@ pub fn extras_for(target: MenuFor) -> Vec<ExtraItem> {
         rows.push(ExtraItem::action(A::CopyPath, path, first()));
         rows
     };
+    // the greyed heading of a menu for several entries
+    let count = |n: usize| {
+        let noun = if n <= 1 { "élément" } else { "éléments" };
+        let mut count = ExtraItem::plain(&format!("{} {noun}", count_fr(n as u64)), Place::Top);
+        count.enabled = false;
+        count
+    };
     match target {
         MenuFor::File => edit(true, "Copier le chemin"),
         MenuFor::Many(n) => {
-            let noun = if n <= 1 { "élément" } else { "éléments" };
-            let mut count = ExtraItem::plain(&format!("{} {noun}", count_fr(n as u64)), Place::Top);
-            count.enabled = false;
-            let mut rows = vec![count];
+            let mut rows = vec![count(n)];
             rows.extend(edit(false, "Copier les chemins"));
             rows
         }
@@ -237,6 +253,20 @@ pub fn extras_for(target: MenuFor) -> Vec<ExtraItem> {
             ];
             rows.extend(edit(true, "Copier le chemin"));
             rows
+        }
+        MenuFor::Inside(n) => {
+            let copy = |label| ExtraItem::action(A::CopyPath, label, first());
+            let out = ExtraItem::action(A::CopyToOther, "Copier vers l'autre volet", first());
+            match n {
+                0 => vec![copy("Copier le chemin")],
+                1 => vec![
+                    ExtraItem::action(A::Open, "Ouvrir", Place::Top),
+                    ExtraItem::action(A::View, "Voir", Place::Top),
+                    out,
+                    copy("Copier le chemin"),
+                ],
+                _ => vec![count(n), out, copy("Copier les chemins")],
+            }
         }
         MenuFor::Background { view, can_paste } => {
             let mut details = ExtraItem::action(A::ViewDetails, "Détails", Place::Top);

@@ -106,9 +106,9 @@ fn photos(dir: &Dir, name: &str) -> PathBuf {
 fn counted(forget_after: Duration) -> (Arc<Tables>, Arc<AtomicUsize>) {
     let reads = Arc::new(AtomicUsize::new(0));
     let count = reads.clone();
-    let tables = Tables::with(forget_after, move |file, stop| {
+    let tables = Tables::with(forget_after, move |file, secret, stop| {
         count.fetch_add(1, Ordering::SeqCst);
-        Table::read(file, None, stop)
+        Table::read(file, secret, stop)
     });
     (tables, reads)
 }
@@ -256,8 +256,8 @@ fn an_archive_that_changes_while_it_is_read_is_read_again() {
     let dir = Arc::new(Dir::new("moving"));
     let zip = photos(&dir, "a.zip");
     let (first, there) = (AtomicBool::new(true), dir.clone());
-    let tables = Tables::with(LONG, move |file, stop| {
-        let table = Table::read(file, None, stop);
+    let tables = Tables::with(LONG, move |file, secret, stop| {
+        let table = Table::read(file, secret, stop);
         if first.swap(false, Ordering::SeqCst) {
             there.zip("a.zip", &[("neuf.txt", "123456789")]);
         }
@@ -300,7 +300,7 @@ fn gated() -> Gated {
     let ended: Arc<Mutex<Vec<bool>>> = Arc::default();
     let ends = ended.clone();
     let (gate, tell) = (Mutex::new(gate), Mutex::new(tell));
-    let tables = Tables::with(LONG, move |file, stop| {
+    let tables = Tables::with(LONG, move |file, secret, stop| {
         tell.lock().unwrap().send(()).unwrap();
         let gate = gate.lock().unwrap();
         while gate.recv_timeout(Duration::from_millis(2)).is_err() {
@@ -310,7 +310,7 @@ fn gated() -> Gated {
             }
         }
         ends.lock().unwrap().push(false);
-        Table::read(file, None, stop)
+        Table::read(file, secret, stop)
     });
     Gated {
         tables,
@@ -380,7 +380,7 @@ fn an_archive_being_read_does_not_hold_another() {
     let (tell, started) = mpsc::channel();
     let tell = Mutex::new(tell);
     let gone: Arc<AtomicBool> = Arc::default();
-    let tables = Tables::with(LONG, move |file, stop| {
+    let tables = Tables::with(LONG, move |file, secret, stop| {
         if file.ends_with("a.zip") {
             tell.lock().unwrap().send(()).unwrap();
             while !stop() {
@@ -388,7 +388,7 @@ fn an_archive_being_read_does_not_hold_another() {
             }
             return Err(ArchiveError::Cancelled);
         }
-        Table::read(file, None, stop)
+        Table::read(file, secret, stop)
     });
     let (there, left) = (tables.clone(), gone.clone());
     let stuck = std::thread::spawn(move || there.table(&a, &|| left.load(Ordering::SeqCst)));
@@ -404,7 +404,7 @@ fn a_reading_that_panics_leaves_nobody_waiting() {
     let zip = photos(&dir, "a.zip");
     let (open, gate) = mpsc::channel::<()>();
     let gate = Mutex::new(gate);
-    let tables = Tables::with(LONG, move |_, _| {
+    let tables = Tables::with(LONG, move |_, _, _| {
         let _ = gate.lock().unwrap().recv_timeout(Duration::from_secs(20));
         panic!("on purpose");
     });
@@ -520,7 +520,7 @@ fn an_archive_is_never_read_twice_at_once() {
     let (tell, slow) = (Mutex::new(tell), Mutex::new(slow));
     let (n, m) = (now.clone(), most.clone());
     let first = AtomicBool::new(true);
-    let tables = Tables::with(LONG, move |file, stop| {
+    let tables = Tables::with(LONG, move |file, secret, stop| {
         m.fetch_max(n.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
         let read = if first.swap(false, Ordering::SeqCst) {
             while !stop() {
@@ -530,7 +530,7 @@ fn an_archive_is_never_read_twice_at_once() {
             let _ = slow.lock().unwrap().recv_timeout(Duration::from_secs(20));
             Err(ArchiveError::Cancelled)
         } else {
-            Table::read(file, None, stop)
+            Table::read(file, secret, stop)
         };
         n.fetch_sub(1, Ordering::SeqCst);
         read
@@ -566,12 +566,12 @@ fn one_who_waited_never_gets_an_older_version() {
     let (open, gate) = mpsc::channel::<()>();
     let (gate, there) = (Mutex::new(gate), dir.clone());
     let reads = AtomicUsize::new(0);
-    let tables = Tables::with(LONG, move |file, stop| {
+    let tables = Tables::with(LONG, move |file, secret, stop| {
         let n = reads.fetch_add(1, Ordering::SeqCst);
         if n == 0 {
             let _ = gate.lock().unwrap().recv_timeout(Duration::from_secs(20));
         }
-        let table = Table::read(file, None, stop);
+        let table = Table::read(file, secret, stop);
         if n <= READ_AGAIN {
             there.zip("a.zip", &[(&format!("v{n}.txt"), &"x".repeat(n + 1))]);
         }
@@ -698,6 +698,107 @@ fn the_disk_s_own_place_passes_through() {
     assert_eq!(told, [Place::Disk]);
 }
 
+const SECRET: &str = "sésame-ouvre-toi";
+
+impl Dir {
+    /// The 7z `name`, whose names are encrypted with `password`, holding the file `held`.
+    fn locked(&self, name: &str, held: &str, password: &str) -> PathBuf {
+        let source = self.0.join(held);
+        std::fs::write(&source, held).unwrap();
+        let made = self.0.join("made.7z");
+        let options = hold_archive::CompressOptions {
+            password: Some(password.into()),
+            ..Default::default()
+        };
+        let sources = std::slice::from_ref(&source);
+        let format = Format::SevenZ;
+        hold_archive::compress_with(sources, &made, format, 1, &options, &mut |_| {}, &|| false)
+            .unwrap();
+        std::fs::remove_file(&source).unwrap();
+        let at = self.0.join(name);
+        std::fs::rename(made, &at).unwrap();
+        at
+    }
+}
+
+const NEEDED: ListError = ListError::Archive(ArchiveFault::PasswordNeeded);
+const WRONG: ListError = ListError::Archive(ArchiveFault::PasswordWrong);
+
+#[test]
+fn an_archive_opens_once_its_password_is_known() {
+    let dir = Dir::new("locked");
+    let file = dir.locked("a.7z", "secret.txt", SECRET);
+    let tables = Tables::new();
+    let dirs = dirs(&tables);
+    assert_eq!(list(&dirs, &file), Err(NEEDED));
+    assert_eq!(tables.unlock(&file, &Password::new("faux")), Err(WRONG));
+    assert_eq!(list(&dirs, &file), Err(NEEDED), "a wrong one is not kept");
+    assert_eq!(tables.unlock(&file, &Password::new(SECRET)), Ok(()));
+    assert_eq!(names(&list(&dirs, &file).unwrap()), ["secret.txt"]);
+    assert_eq!(
+        tables.passwords().get(&file),
+        Some(Secret::new(SECRET)),
+        "for what reads its files"
+    );
+    // another archive under the same name has its own
+    dir.locked("a.7z", "un autre fichier.txt", "autre");
+    assert_eq!(tables.passwords().get(&file), None);
+    assert_eq!(list(&dirs, &file), Err(NEEDED));
+    // one that is not there says so
+    std::fs::remove_file(&file).unwrap();
+    let gone = tables.unlock(&file, &Password::new(SECRET));
+    assert_eq!(gone, Err(ListError::NotFound));
+}
+
+#[test]
+fn a_password_outlives_the_tables() {
+    let dir = Dir::new("outlives");
+    let file = dir.locked("a.7z", "secret.txt", SECRET);
+    let tables = Tables::with(Duration::from_millis(10), Table::read);
+    tables.unlock(&file, &Password::new(SECRET)).unwrap();
+    list(&dirs(&tables), &file).unwrap();
+    until("the table goes", || tables.kept() == 0);
+    assert!(list(&dirs(&tables), &file).is_ok());
+}
+
+#[test]
+fn a_password_is_in_no_debug() {
+    let dir = Dir::new("debug");
+    let file = dir.locked("a.7z", "secret.txt", SECRET);
+    let tables = Tables::new();
+    tables.unlock(&file, &Password::new(SECRET)).unwrap();
+    let shown = format!("{:?}", tables.passwords());
+    assert!(shown.contains("***") && !shown.contains(SECRET), "{shown}");
+}
+
+/// A reading that began before the password was typed does not answer for the one after.
+#[test]
+fn a_reading_begun_without_the_password_is_done_again() {
+    let dir = Dir::new("begun");
+    let file = dir.locked("a.7z", "secret.txt", SECRET);
+    let (open, gate) = mpsc::channel::<()>();
+    let gate = Mutex::new(gate);
+    let first = AtomicBool::new(true);
+    let tables = Tables::with(LONG, move |file, secret, stop| {
+        if first.swap(false, Ordering::SeqCst) {
+            let _ = gate.lock().unwrap().recv_timeout(Duration::from_secs(20));
+        }
+        Table::read(file, secret, stop)
+    });
+    let ask = || {
+        let (tables, file) = (tables.clone(), file.clone());
+        std::thread::spawn(move || tables.table(&file, &|| false).map(|_| ()))
+    };
+    let before = ask();
+    until("it reads", || tables.waiting() == 1);
+    tables.unlock(&file, &Password::new(SECRET)).unwrap();
+    let after = ask();
+    until("both wait", || tables.waiting() == 2);
+    open.send(()).unwrap();
+    assert_eq!(before.join().unwrap(), Err(NEEDED));
+    assert_eq!(after.join().unwrap(), Ok(()));
+}
+
 mod refusals {
     use hold_core::messages;
     use hold_core::ops::{Mode, OnConflict, Source, Step, Work};
@@ -749,6 +850,15 @@ mod refusals {
             // a plain name, taken or not: the copy's
             assert_eq!(refused(&copy(sources, text.clone(), false)), None);
             assert_eq!(refused(&copy(sources, dir.0.join("neuf.txt"), false)), None);
+            // in the Copy window, an archive typed is refused however it is typed
+            for folder in [true, false] {
+                let asked = |to: PathBuf| refused_as_typed(&copy(sources, to, folder));
+                assert_eq!(asked(zip.clone()), archive);
+                assert_eq!(asked(zip.join("photos")), archive);
+                assert_eq!(asked(dir.0.join("neuf.zip")), None);
+                assert_eq!(asked(real.clone()), None);
+                assert_eq!(asked(text.clone()), plain.clone().filter(|_| folder));
+            }
         }
         let inside = zip.join("photos").join("port.jpg");
         for work in [

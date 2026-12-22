@@ -3,7 +3,7 @@
 
 use std::sync::Condvar;
 
-use hold_core::archive::{ArchivePlace, Place};
+use hold_core::archive::{ArchiveFault, ArchivePlace, Password, Place};
 
 use super::*;
 use crate::archives::{ArchiveFinder, InArchive};
@@ -17,6 +17,8 @@ pub(super) struct FakeArchives {
     pub threads: Mutex<Vec<Option<String>>>,
     /// While set, looking at a path waits.
     pub held: (Mutex<bool>, Condvar),
+    /// The archives ask for the password `sésame-ouvre-toi`, the fake disk's listings too.
+    pub locked: Arc<AtomicBool>,
     /// The paths in archives asked for, which reads their tables.
     pub read: Mutex<Vec<String>>,
 }
@@ -56,6 +58,16 @@ impl ArchiveFinder for FakeArchives {
             "lisez.txt" => InArchive::File,
             _ => InArchive::Nothing,
         }
+    }
+
+    fn unlock(&self, _: &Path, password: &Password) -> Result<(), ListError> {
+        let thread = std::thread::current().name().map(String::from);
+        self.threads.lock().unwrap().push(thread);
+        if password.expose() != SECRET {
+            return Err(ListError::Archive(ArchiveFault::PasswordWrong));
+        }
+        self.locked.store(false, Ordering::SeqCst);
+        Ok(())
     }
 
     fn in_use(&self, in_use: bool) {
@@ -192,6 +204,128 @@ fn the_command_line_knows_what_the_archive_has() {
     );
 }
 
+const SECRET: &str = "sésame-ouvre-toi";
+
+/// Types `password` in the window shown.
+fn typed(r: &Rig, password: &'static str) {
+    r.hub
+        .intent(move |core| core.password_submit(core.dialog_shown(), Password::new(password)));
+}
+
+#[test]
+fn the_password_window_opens_the_archive() {
+    let r = rig(None);
+    r.ready();
+    r.archives.locked.store(true, Ordering::SeqCst);
+    let tab = r.hub.snapshot().panes[0].tab.id;
+    r.hub.intent(move |core| core.navigate(tab, r"D:\x\a.zip"));
+    r.until(|s| s.dialog.as_ref().is_some_and(|d| d.secret));
+    typed(&r, "faux");
+    r.until(|s| s.dialog.as_ref().is_some_and(|d| d.refusal.is_some()));
+    typed(&r, SECRET);
+    r.until(|s| {
+        let tab = &s.panes[0].tab;
+        s.dialog.is_none() && tab.archive.is_some() && tab.listing == ListingState::Ready
+    });
+    let threads = r.archives.threads.lock().unwrap().clone();
+    assert_eq!(
+        threads,
+        [
+            Some("hold-password".to_string()),
+            Some("hold-password".to_string())
+        ]
+    );
+}
+
+/// Also what `HOLD_TRACE` writes, which is on in these tests, and what is kept on the disk.
+#[test]
+fn password_is_nowhere_in_snapshot_debug_or_trace() {
+    let dir = std::env::temp_dir().join(format!("hold-hub-secret-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("settings.json");
+    let r = rig(Some(path.clone()));
+    r.ready();
+    r.archives.locked.store(true, Ordering::SeqCst);
+    let tab = r.hub.snapshot().panes[0].tab.id;
+    r.hub.intent(move |core| core.navigate(tab, r"D:\x\a.zip"));
+    r.until(|s| s.dialog.is_some());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let notes = seen.clone();
+    r.hub.intent(move |core| {
+        let fx = core.password_submit(core.dialog_shown(), Password::new(SECRET));
+        let mut notes = notes.lock().unwrap();
+        notes.push(format!("{fx:?}"));
+        notes.push(format!("{core:?}"));
+        assert_eq!(fx.passwords.len(), 1);
+        fx
+    });
+    let s = r.until(|s| s.dialog.is_none() && s.panes[0].tab.listing == ListingState::Ready);
+    r.hub.flush();
+    let mut seen = seen.lock().unwrap().clone();
+    seen.push(format!("{s:?}"));
+    let logs = r.app.logs.lock().unwrap().clone();
+    assert!(logs.iter().any(|l| l.starts_with("trace: ")));
+    seen.extend(logs);
+    seen.push(std::fs::read_to_string(&path).unwrap());
+    for text in &seen {
+        assert!(!text.contains(SECRET), "{text}");
+    }
+    drop(r);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_program_of_an_archive_is_not_launched() {
+    let r = rig(None);
+    r.ready();
+    for line in [
+        r"D:\x\a.zip\outils\faute.exe",
+        r"D:\x\a.zip\photos\prog.exe -v",
+    ] {
+        r.hub.intent(move |core| core.run_command(line));
+        let program = line.split(' ').next().unwrap();
+        let said =
+            format!("Impossible de lancer « {program} » : ce programme est dans une archive.");
+        r.until(|s| {
+            let alert = s.panes[0].tab.alert.as_ref();
+            alert.is_some_and(|a| a.text() == said)
+        });
+    }
+    assert!(r.app.launched.lock().unwrap().is_empty());
+    // one beside an archive is
+    r.hub
+        .intent(|core| core.run_command(r"D:\programmes\setup.exe -v"));
+    wait("launched", || !r.app.launched.lock().unwrap().is_empty());
+}
+
+/// The Copy window's answer comes under its field.
+#[test]
+fn a_destination_is_looked_at_before_the_window_closes() {
+    use hold_core::ops::OnConflict;
+    let file = std::env::temp_dir().join(format!("hold-hub-dest-{}.txt", std::process::id()));
+    std::fs::write(&file, "x").unwrap();
+    let name = file.file_name().unwrap().to_string_lossy().into_owned();
+    let r = rig(None);
+    r.ready();
+    r.hub.intent(|core| core.act(Action::Last, 10, 1));
+    let submit = |r: &Rig, to: String| {
+        r.hub.intent(|core| core.act(Action::CopyToOther, 10, 1));
+        r.hub.intent(move |core| {
+            core.dialog_submit(&to, OnConflict::Ask, false, core.dialog_shown())
+        });
+    };
+    // (a path of this machine, which is no path of Windows' on Linux: only its refusal counts)
+    if cfg!(windows) {
+        submit(&r, format!(r"{}\", file.display()));
+        let s = r.until(|s| s.dialog.as_ref().is_some_and(|d| d.refusal.is_some()));
+        let want = format!("« {name} » est un fichier, pas un dossier.");
+        assert_eq!(s.dialog.unwrap().refusal, Some(want));
+    }
+    submit(&r, r"E:\nulle-part\".into());
+    wait("copied", || !r.ops.runs.lock().unwrap().is_empty());
+    std::fs::remove_file(&file).unwrap();
+}
+
 /// The listing of the fake disk's archives: `photos` in each, one file in `photos`.
 pub(super) fn list(place: &ArchivePlace) -> Result<Vec<Entry>, ListError> {
     match place.inner.as_str() {
@@ -250,7 +384,6 @@ fn real_hub(core: Core) -> (Hub, Receiver<Snapshot>) {
 fn an_archive_in_the_hidden_pane_is_never_replaced() {
     use hold_core::messages::ARCHIVE_READ_ONLY;
     use hold_core::ops::OnConflict;
-    use hold_core::ops::view::CardState;
     use hold_core::settings::{PaneSession, Session, TabSession};
     let dir = std::env::temp_dir().join(format!("hold-hub-dest-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -311,19 +444,74 @@ fn an_archive_in_the_hidden_pane_is_never_replaced() {
             core.dialog_submit(&field, OnConflict::Ask, false, core.dialog_shown())
         });
         let s = until("refused", &|s| {
-            s.ops.question.is_some() || s.ops.cards.iter().any(|c| c.state == CardState::Errors)
+            let refused = s.dialog.as_ref().is_some_and(|d| d.refusal.is_some());
+            refused || s.ops.question.is_some() || !s.ops.cards.is_empty()
         });
+        let refusal = s.dialog.and_then(|d| d.refusal);
+        assert_eq!(refusal.as_deref(), Some(ARCHIVE_READ_ONLY), "{:?}", s.ops);
+        assert_eq!(s.panes[0].tab.marked, if several { 2 } else { 0 });
         assert_eq!(s.ops.question, None);
-        assert!(
-            s.ops.cards[0].detail.ends_with(ARCHIVE_READ_ONLY),
-            "{:?}",
-            s.ops
-        );
         drop(hub);
         assert!(std::fs::read(&zip).unwrap() == before);
         assert!(left.join("un.txt").exists() && left.join("deux.txt").exists());
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A real archive whose names are encrypted: its password typed wrong, then right.
+#[cfg(windows)]
+#[test]
+fn a_real_archive_asks_for_its_password() {
+    let dir = std::env::temp_dir().join(format!("hold-hub-secret7z-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("un.txt");
+    std::fs::write(&source, "1").unwrap();
+    let options = hold_archive::CompressOptions {
+        password: Some(SECRET.into()),
+        ..Default::default()
+    };
+    let (sources, file) = ([source], dir.join("a.7z"));
+    let format = hold_archive::Format::SevenZ;
+    hold_archive::compress_with(&sources, &file, format, 1, &options, &mut |_| {}, &|| false)
+        .unwrap();
+    let core = Core::new(Settings::default(), file.clone(), Env::plain());
+    let (hub, rx) = real_hub(core);
+    hub.intent(Core::start);
+    let until = |what: &str, ok: &dyn Fn(&Snapshot) -> bool| {
+        let end = Instant::now() + Duration::from_secs(30);
+        loop {
+            let left = end.saturating_duration_since(Instant::now());
+            match rx.recv_timeout(left) {
+                Ok(s) if ok(&s) => return s,
+                Ok(_) => {}
+                Err(_) => panic!("{what}: {:?}", hub.snapshot()),
+            }
+        }
+    };
+    let submit = |password: &'static str| {
+        hub.intent(move |core| core.password_submit(core.dialog_shown(), Password::new(password)));
+    };
+    until("asked", &|s| s.dialog.as_ref().is_some_and(|d| d.secret));
+    submit("faux");
+    let s = until("refused", &|s| {
+        s.dialog.as_ref().is_some_and(|d| d.refusal.is_some())
+    });
+    assert_eq!(
+        s.dialog.unwrap().refusal.as_deref(),
+        Some("Mot de passe incorrect.")
+    );
+    submit(SECRET);
+    let s = until("entered", &|s| {
+        s.panes[0].tab.listing == ListingState::Ready
+    });
+    assert_eq!(s.dialog, None);
+    assert_eq!(
+        s.panes[0].tab.archive.as_deref(),
+        Some("archive 7z, lecture seule")
+    );
+    drop(hub);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
