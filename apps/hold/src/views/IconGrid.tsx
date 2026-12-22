@@ -4,7 +4,8 @@ import { iconUrl, isTypeKey } from "../lib/icons";
 import { intents } from "../lib/ipc";
 import type { RowCache } from "../lib/rowCache";
 import { send } from "../lib/send";
-import { ROW_HIDDEN, type Row, type TabView } from "../lib/snapshot";
+import { clickRow } from "../lib/clickRow";
+import { ROW_HIDDEN, ROW_MARKED, type Row, type TabView } from "../lib/snapshot";
 import { useSettled } from "../lib/useSettled";
 import { useViewport } from "../lib/useViewport";
 import { RowIcon } from "./RowIcon";
@@ -69,18 +70,20 @@ export function IconGrid({
     const drawn = cache.get(i);
     const cursor = i === tab.cursor;
     const hidden = drawn !== undefined && (drawn.row[6] & ROW_HIDDEN) !== 0;
+    const marked = drawn !== undefined && (drawn.row[6] & ROW_MARKED) !== 0;
     const generation = drawn?.generation ?? tab.generation;
     tiles.push(
       <div
         key={i}
         role="option"
-        aria-selected={cursor}
-        className={`hold-tile${cursor ? " is-cursor" : ""}${hidden ? " is-hidden" : ""}`}
+        aria-selected={marked}
+        aria-current={cursor ? "true" : undefined}
+        className={`hold-tile${cursor ? " is-cursor" : ""}${hidden ? " is-hidden" : ""}${marked ? " is-marked" : ""}`}
         style={{ left: `${TILE.pad + (i % columns) * pitchX}px`, top: `${TILE.pad + Math.floor(i / columns) * pitchY}px` }}
         onMouseDown={(e) => {
           if (e.button !== 0) return;
           steer.current++;
-          send("cursor_to", intents.cursorTo(tab.id, generation, i));
+          clickRow(e, tab.id, generation, i);
         }}
         onDoubleClick={() => {
           steer.current++;
@@ -108,7 +111,7 @@ export function IconGrid({
   }
 
   return (
-    <div ref={ref} role="listbox" aria-label="Fichiers" className="hold-grid">
+    <div ref={ref} role="listbox" aria-label="Fichiers" aria-multiselectable="true" className="hold-grid">
       <div className="hold-grid-body" style={{ height: `${lines > 0 ? 2 * TILE.pad + lines * pitchY - TILE.gap : 0}px` }}>
         {tiles}
       </div>

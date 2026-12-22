@@ -1,0 +1,53 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import fixture from "../../../../crates/hold-core/tests/fixtures/snapshot.json";
+import type { FunctionKey } from "../lib/snapshot";
+import { FunctionBar } from "./FunctionBar";
+
+const keys = fixture.functionKeys as FunctionKey[];
+
+afterEach(cleanup);
+
+test("seven buttons, their keys read from the key table, then their labels", () => {
+  render(<FunctionBar keys={keys} act={() => {}} />);
+  const buttons = screen.getAllByRole("button");
+  expect(buttons.map((b) => b.textContent)).toEqual([
+    "F3 Voir",
+    "F4 Modifier",
+    "F5 Copier",
+    "F6 Déplacer",
+    "F7 Nouveau dossier",
+    "F8 Supprimer",
+    "Alt F4 Quitter",
+  ]);
+  expect(screen.getByRole("group", { name: "Touches de fonction" })).toBeTruthy();
+});
+
+test("F3 to F8 are greyed and do nothing; Quitter quits", () => {
+  const act = vi.fn();
+  render(<FunctionBar keys={keys} act={act} />);
+  const view = screen.getByRole("button", { name: "F3 Voir" });
+  expect(view.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(view);
+  expect(act).not.toHaveBeenCalled();
+  const quit = screen.getByRole("button", { name: "Alt F4 Quitter" });
+  expect(quit.getAttribute("aria-disabled")).toBeNull();
+  fireEvent.click(quit);
+  expect(act).toHaveBeenCalledWith("quit");
+});
+
+test("an action without a key shows its label alone; a changed key shows", () => {
+  const changed = keys.map((k) => (k.action === "view" ? { ...k, key: null } : k.action === "quit" ? { ...k, key: "Ctrl Q" } : k));
+  render(<FunctionBar keys={changed} act={() => {}} />);
+  expect(screen.getAllByRole("button")[0]!.textContent).toBe("Voir");
+  expect(screen.getAllByRole("button")[6]!.textContent).toBe("Ctrl Q Quitter");
+});
+
+test("a click does not take the keyboard from the list", () => {
+  render(<FunctionBar keys={keys} act={() => {}} />);
+  const quit = screen.getByRole("button", { name: "Alt F4 Quitter" });
+  const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+  quit.dispatchEvent(down);
+  expect(down.defaultPrevented).toBe(true);
+});

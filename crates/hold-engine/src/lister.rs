@@ -112,7 +112,7 @@ impl Job {
     fn spec(&self, last: bool) -> (u64, SortSpec, Filter) {
         let mut spec = lock(&self.spec);
         spec.over |= last;
-        (spec.generation, spec.sort, spec.filter)
+        (spec.generation, spec.sort, spec.filter.clone())
     }
 
     fn same(&self, other: &Job) -> bool {
@@ -676,8 +676,11 @@ mod tests {
             Ok(Seen::Progress { generation: 1, .. })
         ));
         let by_size = SortSpec::default().with_key(SortKey::Size);
-        let shown = Filter { show_hidden: true };
-        assert!(lister.resort(T1, 1, 2, by_size, shown), "taken");
+        let shown = Filter {
+            show_hidden: true,
+            ..Filter::default()
+        };
+        assert!(lister.resort(T1, 1, 2, by_size, shown.clone()), "taken");
         assert!(
             !lister.resort(T1, 1, 3, by_size, shown),
             "not the generation any more"
@@ -942,7 +945,10 @@ mod tests {
             7,
             "dossier".into(),
             spec,
-            Filter { show_hidden: true },
+            Filter {
+                show_hidden: true,
+                ..Filter::default()
+            },
             sink.clone(),
         );
         let Seen::Progress {

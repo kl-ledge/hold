@@ -7,7 +7,7 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
-import type { Action, Refusal, RowsPage, Snapshot, SortKey, TabId } from "./snapshot";
+import type { Action, JumpFrom, Refusal, RowsPage, Snapshot, SortKey, TabId } from "./snapshot";
 import { isRowsPage } from "./snapshotGuards";
 
 const REFUSALS: readonly unknown[] = ["stale", "unknownTab"] satisfies Refusal[];
@@ -39,10 +39,24 @@ export const intents = {
   cursorTo: (tab: TabId, generation: number, row: number) => invoke<void>("cursor_to", { tab, generation, row }),
   /** A double click on row `row` of tab `tab`, drawn at `generation`; Rust drops it if the list changed since. */
   openRow: (tab: TabId, generation: number, row: number) => invoke<void>("open_row", { tab, generation, row }),
+  /** A Ctrl click on row `row` of tab `tab`, drawn at `generation`: marks or unmarks it. */
+  markRow: (tab: TabId, generation: number, row: number) => invoke<void>("mark_row", { tab, generation, row }),
+  /** A Shift click on row `row` of tab `tab`, drawn at `generation`: marks the rows from the cursor's to it. */
+  markRange: (tab: TabId, generation: number, row: number) => invoke<void>("mark_range", { tab, generation, row }),
+  /** « Marquer » (`mark`) or « Démarquer » in the mask dialog, with the masks typed. */
+  markMask: (tab: TabId, mask: string, mark: boolean) => invoke<void>("mark_mask", { tab, mask, mark }),
+  /** Shift let go: the next Shift ↑ or ↓ starts a run of marks of its own. */
+  endMarkRun: () => invoke<void>("end_mark_run"),
   /** A click on a column header. */
   sortBy: (tab: TabId, column: SortKey) => invoke<void>("sort_by", { tab, column }),
   /** A path typed in the path line, or a segment clicked. */
   navigate: (tab: TabId, path: string) => invoke<void>("navigate", { tab, path }),
+  /** Entrée in the command line: `cd`, a drive, a folder or a program in the active pane; an empty line opens the entry under the cursor. */
+  runCommand: (text: string) => invoke<void>("run_command", { text }),
+  /** Tab in the command line: the lines `text` completes to with the names of the active pane's folder, in the list's order. */
+  complete: (text: string) => invoke<string[]>("complete", { text }),
+  /** Ctrl E, Ctrl ↓: the commands run, the most recent first. */
+  commandHistory: () => invoke<string[]>("command_history"),
   /** Escape in the path line. */
   cancelEdit: (tab: TabId) => invoke<void>("cancel_edit", { tab }),
   /** A click on a tab. */
@@ -51,8 +65,20 @@ export const intents = {
   tabClose: (tab: TabId) => invoke<void>("tab_close", { tab }),
   /** « Verrouiller l'onglet » or « Déverrouiller l'onglet ». */
   tabLock: (tab: TabId) => invoke<void>("tab_lock", { tab }),
-  /** A drive of the sidebar: its root in the active tab. */
-  driveOpen: (root: string) => invoke<void>("drive_open", { root }),
+  /** A drive of a pane's drives popup: its root in that pane's tab `tab`. */
+  driveOpen: (tab: TabId, root: string) => invoke<void>("drive_open", { tab, root }),
+  /** A favourite chosen in the menu of the pane whose active tab is `tab`: its folder opens there. */
+  favoriteOpen: (tab: TabId, path: string) => invoke<void>("favorite_open", { tab, path }),
+  /** « Ajouter le dossier courant »: tab `tab`'s folder, last of the first level. */
+  favoriteAdd: (tab: TabId) => invoke<void>("favorite_add", { tab }),
+  /** « Retirer des favoris »: tab `tab`'s folder. */
+  favoriteRemove: (tab: TabId) => invoke<void>("favorite_remove", { tab }),
+  /** A place of tab `tab`'s history popup, `step` places back (negative) or forward: the tab goes there as Alt ← or Alt → would. */
+  historyGo: (tab: TabId, step: number) => invoke<void>("history_go", { tab, step }),
+  /** The quick jump's `text` in tab `tab`: the cursor goes to the first name that starts with it, or the next or previous one. */
+  quickJump: (tab: TabId, text: string, from: JumpFrom) => invoke<void>("quick_jump", { tab, text, from }),
+  /** The quick filter's `text` in tab `tab` (Ctrl S): its list shows only `..` and the names that contain it, the cursor on the first; `""` takes the filter away. */
+  quickFilter: (tab: TabId, text: string) => invoke<void>("quick_filter", { tab, text }),
   /** A click on « Mise à jour prête »: Hold saves its settings, starts the installer and exits. */
   installUpdate: () => invoke<void>("install_update"),
   /** Looks for an update now (« Rechercher », for a page Hold does not have yet); the snapshot shows what it finds. */

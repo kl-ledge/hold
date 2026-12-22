@@ -1,11 +1,11 @@
-//! The real sources, read from Windows by `hold-win`: folders, drives, and the shell's
-//! pictures.
+//! The real sources, read from Windows by `hold-win`: folders, their sizes, drives, and the
+//! shell's pictures.
 
 use std::path::Path;
 
 use hold_core::drive::Drive;
 use hold_core::entry::Entry;
-use hold_core::listing::ListError;
+use hold_core::listing::{FolderSize, ListError};
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use crate::drives::DriveSource;
 use crate::icons::{Done, Job, Painter, Png, Target};
 use crate::lister::DirSource;
+use crate::sizes::SizeSource;
 
 /// Folders read from the disk.
 pub struct WinDirs;
@@ -38,6 +39,15 @@ impl DirSource for WinDirs {
             }
             on_batch(entries);
         })
+    }
+}
+
+/// Folders walked on the disk for their size, links not followed.
+pub struct WinSizes;
+
+impl SizeSource for WinSizes {
+    fn size(&self, dir: &Path, cancelled: &dyn Fn() -> bool) -> FolderSize {
+        hold_win::dirsize::folder_size(dir, cancelled)
     }
 }
 

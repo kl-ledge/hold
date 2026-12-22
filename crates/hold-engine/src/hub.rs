@@ -8,9 +8,10 @@
 //! directly, under the lock.
 //!
 //! Lock rule: the state's lock is held only while the state changes or is read. Listings
-//! are started and cancelled, sorts run, files open, settings are written and snapshots
-//! published after it is released ([`Lister::start`] may wait for a hand-over to the sink,
-//! which takes the lock).
+//! and folder walks are started and cancelled, sorts run, files open, the command line's
+//! folders are looked for and its programs launched, settings are written
+//! and snapshots published after it is released ([`Lister::start`] may wait for a hand-over
+//! to the sink, which takes the lock).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -21,16 +22,17 @@ use std::time::{Duration, Instant};
 
 use hold_core::drive::Drive;
 use hold_core::entry::Entry;
-use hold_core::listing::{ListError, TabId};
+use hold_core::listing::{FolderSize, ListError, TabId};
 use hold_core::messages::OpenFailure;
 use hold_core::rows::RowsPage;
 use hold_core::settings::{self, Settings};
 use hold_core::snapshot::Snapshot;
-use hold_core::state::{Core, Effects, ListJob, Refusal, SortJob};
+use hold_core::state::{CommandJob, CommandKind, Core, Effects, ListJob, Refusal, SortJob};
 
 use crate::drives::DrivesSink;
 use crate::icons::Icons;
 use crate::lister::{DirSource, Lister, ListingSink};
+use crate::sizes::{SizeSink, SizeSource, Sizer};
 
 /// The least time between two snapshots: one a frame. Intents and batches within it share
 /// one snapshot.
@@ -48,6 +50,16 @@ pub trait Outside: Send + Sync + 'static {
     fn open(&self, path: &Path) -> Result<(), OpenFailure>;
     /// Quits Hold (the settings are written already).
     fn quit(&self);
+    /// Whether `path` is a folder (`cd`, a path typed alone in the command line). Blocks:
+    /// called on a worker thread.
+    fn is_dir(&self, path: &Path) -> bool;
+    /// Launches `program` with `args` in the folder `dir`, as Windows' Run box does, without
+    /// administrator rights. Blocks: called on a worker thread.
+    ///
+    /// # Errors
+    ///
+    /// Windows' message, for the alert line.
+    fn launch(&self, program: &str, args: &str, dir: &Path) -> Result<(), String>;
     /// One line of the log: `HOLD_TRACE` timings, a settings file that could not be written.
     fn log(&self, line: &str);
 }
@@ -66,6 +78,8 @@ pub struct HubConfig {
     /// The icon service: a listing started drops the icons still queued, and the pages of
     /// rows teach it the files of their keys.
     pub icons: Option<Arc<Icons>>,
+    /// Where folders are walked for their size.
+    pub sizes: Arc<dyn SizeSource>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -83,6 +97,7 @@ type Task = Box<dyn FnOnce(&Inner) + Send>;
 struct Inner {
     core: Mutex<Core>,
     lister: Lister,
+    sizer: Sizer,
     out: Arc<dyn Outside>,
     pacer: Arc<Pacer>,
     saver: Option<Saver>,
@@ -128,6 +143,7 @@ impl Hub {
         let inner = Arc::new_cyclic(|me| Inner {
             core: Mutex::new(core),
             lister: Lister::new(dirs),
+            sizer: Sizer::new(config.sizes),
             out,
             pacer: pacer.clone(),
             saver,
@@ -210,6 +226,17 @@ impl Hub {
         Ok(page)
     }
 
+    /// Tab in the command line: the lines `text` completes to, read from the active tab's
+    /// listing under the lock (no disk).
+    pub fn complete(&self, text: &str) -> Vec<String> {
+        lock(&self.inner.core).complete(text)
+    }
+
+    /// The commands run, the most recent first.
+    pub fn command_history(&self) -> Vec<String> {
+        lock(&self.inner.core).command_history()
+    }
+
     /// Where the drives go: into the state, then a snapshot.
     pub fn drives_sink(&self) -> Arc<dyn DrivesSink> {
         Arc::new(DrivesTo(self.inner.me.clone()))
@@ -271,16 +298,27 @@ impl Inner {
             self.start(job);
         }
         for job in fx.resort {
-            if !self
-                .lister
-                .resort(job.tab, job.from, job.generation, job.sort, job.filter)
-            {
+            if !self.lister.resort(
+                job.tab,
+                job.from,
+                job.generation,
+                job.sort,
+                job.filter.clone(),
+            ) {
                 // the listing was over already: list again with the new sort
                 self.start(job.list());
             }
         }
         for job in fx.sort {
             self.sort(job);
+        }
+        for tab in fx.cancel_sizes {
+            self.sizer.cancel(tab);
+        }
+        for job in fx.sizes {
+            let sink: Arc<dyn SizeSink> = Arc::new(SizesTo(self.me.clone()));
+            self.sizer
+                .start(job.tab, job.epoch, job.walk, job.path, sink);
         }
         for job in fx.open {
             let me = self.me.clone();
@@ -298,12 +336,59 @@ impl Inner {
                     }
                 });
         }
+        for job in fx.commands {
+            self.command(job);
+        }
         if fx.quit {
             if let Some(saver) = &self.saver {
                 saver.flush();
             }
             self.out.quit();
         }
+    }
+
+    /// Carries out a line of the command line on a `hold-command` thread: a folder looked
+    /// for, a program launched; what comes of it goes back to the state as an intent.
+    fn command(&self, job: CommandJob) {
+        let me = self.me.clone();
+        let out = self.out.clone();
+        let _ = std::thread::Builder::new()
+            .name("hold-command".into())
+            .spawn(move || {
+                let CommandJob { tab, dir, kind } = job;
+                let back = |f: Box<dyn FnOnce(&mut Core) -> Effects + Send>| {
+                    if let Some(inner) = me.upgrade() {
+                        inner.intent(f);
+                    }
+                };
+                let (program, args) = match kind {
+                    CommandKind::Cd(folder) => {
+                        if out.is_dir(&folder) {
+                            back(Box::new(move |core| core.on_command_folder(tab, folder)));
+                        } else {
+                            back(Box::new(move |core| {
+                                core.on_folder_missing(tab, &folder);
+                                Effects::default()
+                            }));
+                        }
+                        return;
+                    }
+                    CommandKind::FolderOrLaunch { folder, program } => {
+                        if out.is_dir(&folder) {
+                            back(Box::new(move |core| core.on_command_folder(tab, folder)));
+                            return;
+                        }
+                        (program, String::new())
+                    }
+                    CommandKind::Launch { program, args } => (program, args),
+                };
+                if let Err(message) = out.launch(&program, &args, &dir) {
+                    back(Box::new(move |core| {
+                        core.on_launch_failed(tab, &program, &message);
+                        Effects::default()
+                    }));
+                }
+            });
     }
 
     /// Sorts `job` on its tab's sort thread, started if none runs; a sort asked meanwhile
@@ -373,7 +458,15 @@ impl Inner {
         done: bool,
     ) {
         let received = entries.len();
-        let changed = lock(&self.core).on_progress(tab, generation, entries, order, done);
+        let (changed, sort) = {
+            let mut core = lock(&self.core);
+            let changed = core.on_progress(tab, generation, entries, order, done);
+            // (a listing sorted by size as it came in, sorted again with the folder sizes)
+            (changed, core.size_sort(tab))
+        };
+        if let Some(job) = sort {
+            self.sort(job);
+        }
         if changed {
             if let Some(trace) = &self.trace {
                 trace.progress(&*self.out, tab, generation, received, done);
@@ -408,6 +501,18 @@ impl ListingSink for ListingTo {
     fn failed(&self, tab: TabId, generation: u64, error: ListError) {
         if let Some(inner) = self.0.upgrade() {
             inner.failed(tab, generation, error);
+        }
+    }
+}
+
+/// The folder sizes, into the state: through the queue, as intents (a size may ask for a
+/// sort by size).
+struct SizesTo(Weak<Inner>);
+
+impl SizeSink for SizesTo {
+    fn size(&self, tab: TabId, epoch: u64, index: u32, size: FolderSize) {
+        if let Some(inner) = self.0.upgrade() {
+            inner.intent(move |core| core.on_size(tab, epoch, index, size));
         }
     }
 }

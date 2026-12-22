@@ -12,14 +12,24 @@
 //! - any other token matches `KeyboardEvent.key`: a key name (`Enter`, `ArrowLeft`, `F3`,
 //!   `PageUp`) or the character typed, letters compared in upper case (`Ctrl+W` is the key
 //!   that types W on the layout in use, `Ctrl+\` the key or chord that types `\`).
+//! - `Space` is the space bar (`KeyboardEvent.key` ` `).
+//! - `NumpadAdd`, `NumpadSubtract`, `NumpadMultiply`, `NumpadDivide`: the keypad's `+`, `-`,
+//!   `*` and `/`, by their place (`KeyboardEvent.code`); the main keyboard's characters are
+//!   not them, and type in the command line.
 //!
 //! # AltGr
 //!
-//! Windows sends AltGr as Ctrl and Alt together, and a browser cannot tell AltGr from
-//! Ctrl + AltGr. So when `getModifierState("AltGraph")` is true and the key types a character
-//! (`key` is one character), Alt is dropped and Ctrl kept: AltGr 8, which types `\` on
-//! AZERTY, and Ctrl AltGr 8 both match `Ctrl+\`. AltGr never gives Alt: AltGr 1 is not
-//! `Alt+Digit1`.
+//! Windows sends AltGr as Ctrl and Alt together, a browser cannot tell AltGr from
+//! Ctrl + AltGr, and Chromium may report AltGraph for a real left Ctrl Alt on a layout that has
+//! AltGr. So when `getModifierState("AltGraph")` is true and the key types one character:
+//!
+//! - a character other than a plain letter A to Z (`\` and `@` on AZERTY, `€`) is typed text,
+//!   no key of the table: it goes to the command line. AltGr 8 is not `Ctrl+\`, AltGr 2 not
+//!   `Alt+Digit2`.
+//! - the key's plain letter (AltGr has no character of its own there, or it was a real Ctrl
+//!   Alt) is Ctrl Alt and the letter: the quick jump, never `Ctrl+A`.
+//!
+//! A named key (`ArrowLeft`) keeps every modifier.
 //!
 //! [`match_key`] applies these rules; the views apply the same ones, and its tests are the
 //! cases they must give.
@@ -34,8 +44,8 @@
 use serde::{Deserialize, Serialize};
 
 /// What a key, a button or a menu does to the active pane. One per line of
-/// `docs/shortcuts.md` (Page précédente / suivante is two, Alt 1…9 one with its number),
-/// plus the cursor's arrows.
+/// `docs/shortcuts.md` (Page précédente / suivante is two, Alt 1…9 one with its number,
+/// Ctrl Alt lettre one with its letter), plus the cursor's arrows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Action {
@@ -112,6 +122,118 @@ pub enum Action {
     ToggleHidden,
     /// Alt F4: quit Hold.
     Quit,
+    /// Tab: the other pane; nothing with one pane.
+    OtherPane,
+    /// Ctrl F11: show or hide the second pane.
+    TwoPanes,
+    /// Ctrl U: swap the panes' tabs; the active pane keeps its side.
+    SwapPanes,
+    /// Ctrl ←: the folder under the cursor (the active pane's own on a file or `..`) in the
+    /// left pane.
+    OpenLeft,
+    /// Ctrl →: the same in the right pane, shown if it was not.
+    OpenRight,
+    /// Space: mark or unmark the entry under the cursor, which stays there; on a folder, also
+    /// walk it for its size.
+    Mark,
+    /// Insert: mark or unmark the entry under the cursor, then the next one.
+    MarkNoSize,
+    /// Shift ↑: mark the entry under the cursor and go up; from a marked entry, unmark until
+    /// Shift is let go.
+    MarkUp,
+    /// Shift ↓: the same, going down.
+    MarkDown,
+    /// Ctrl A, Ctrl Num+: mark every entry but `..`.
+    MarkAll,
+    /// Ctrl Shift A, Ctrl Num-: unmark every entry.
+    UnmarkAll,
+    /// Num+: the « Marquer » mask dialog. The view opens it; the state does nothing.
+    MarkMask,
+    /// Num-: the « Démarquer » mask dialog. The view opens it; the state does nothing.
+    UnmarkMask,
+    /// Num*: invert the files' marks; folders stay as they are.
+    InvertMarks,
+    /// Alt Num+: mark every file of the extension of the one under the cursor.
+    MarkSameExt,
+    /// Num/: the marks before the last collective change.
+    RestoreMarks,
+    /// Alt Shift Enter: walk every folder of the list for its size.
+    FolderSizes,
+    /// Ctrl D: the favourites menu of the active pane. The view opens it; the state does
+    /// nothing.
+    Favorites,
+    /// Alt ↓: the history popup of the active tab, under the path line. The view opens it;
+    /// the state does nothing.
+    History,
+    /// Ctrl Alt A to Ctrl Alt Z: the quick jump, its text starting with the letter. The view
+    /// opens it (the badge, the text typed) and sends `quick_jump`; the state does nothing.
+    QuickJump(char),
+    /// Ctrl S: the quick jump's badge in « Filtre » mode, the list showing only the names
+    /// that contain its text; in the badge, the other mode. The view opens it and sends
+    /// `quick_filter`; the state does nothing.
+    QuickFilter,
+    /// F3: view the file (lot 4). The function key bar shows it, greyed; it does nothing yet.
+    View,
+    /// F4: edit the file (lot 4). Greyed in the bar; nothing yet.
+    Edit,
+    /// F5: copy to the other pane (lot 3). Greyed in the bar; nothing yet.
+    CopyToOther,
+    /// F6: move to the other pane (lot 3). Greyed in the bar; nothing yet.
+    MoveToOther,
+    /// F7: a new folder (lot 3). Greyed in the bar; nothing yet.
+    NewFolder,
+    /// F8, Delete: to the recycle bin (lot 3). Greyed in the bar; nothing yet.
+    Delete,
+    /// Ctrl Enter: the name under the cursor into the command line, quoted if it has a
+    /// space, then a space. From the list too: the line takes the keyboard. The view does it.
+    InsertName,
+    /// Ctrl Shift Enter: the full path under the cursor into the command line. The view does it.
+    InsertPath,
+    /// Ctrl P: the active pane's folder into the command line. The view does it.
+    InsertPanePath,
+    /// Ctrl E, Ctrl ↓: the « COMMANDES » list of the commands run. The view opens it.
+    CommandHistory,
+    /// Tab, in the command line only: completes the name being typed from the open folder;
+    /// Tab again, the next one. The view does it.
+    Complete,
+    /// Escape, in the command line only: empties it and gives the keyboard back to the list.
+    /// The view does it.
+    ClearLine,
+}
+
+/// Where a key works: the rule of `docs/shortcuts.md` « Règles », a key of one context may
+/// be a key of the other too, it applies only there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum KeyContext {
+    /// In the panes. Pressed in the command line, the key gives the keyboard back to the list
+    /// first, where it acts.
+    List,
+    /// In the command line only (Tab completes there, and changes pane in the list).
+    Line,
+    /// In both: from the list, the command line takes the keyboard (Ctrl Enter).
+    Both,
+}
+
+impl KeyContext {
+    /// Whether a key bound in `self` and in `other` would be one key for two actions.
+    pub fn overlaps(self, other: KeyContext) -> bool {
+        self == other || self == KeyContext::Both || other == KeyContext::Both
+    }
+}
+
+impl Action {
+    /// Where the action's keys work.
+    pub fn context(self) -> KeyContext {
+        match self {
+            Action::Complete | Action::ClearLine => KeyContext::Line,
+            Action::InsertName
+            | Action::InsertPath
+            | Action::InsertPanePath
+            | Action::CommandHistory => KeyContext::Both,
+            _ => KeyContext::List,
+        }
+    }
 }
 
 /// One key of the table: a combination and what it does.
@@ -123,9 +245,22 @@ pub struct KeyBinding {
     pub keys: String,
     /// What it does.
     pub action: Action,
+    /// Where it works: the action's ([`Action::context`]).
+    pub context: KeyContext,
 }
 
-/// Hold's default keys, Total Commander's, for the actions of lot 1.
+impl KeyBinding {
+    /// `keys` doing `action`, where the action works.
+    pub fn new(keys: impl Into<String>, action: Action) -> Self {
+        Self {
+            keys: keys.into(),
+            action,
+            context: action.context(),
+        }
+    }
+}
+
+/// Hold's default keys, Total Commander's, for the actions done so far.
 pub fn default_keymap() -> Vec<KeyBinding> {
     use Action::*;
     let mut table: Vec<(String, Action)> = [
@@ -166,14 +301,51 @@ pub fn default_keymap() -> Vec<KeyBinding> {
         ("Ctrl+R", Refresh),
         ("F2", Refresh),
         ("Alt+F4", Quit),
+        ("Tab", OtherPane),
+        ("Ctrl+F11", TwoPanes),
+        ("Ctrl+U", SwapPanes),
+        ("Ctrl+ArrowLeft", OpenLeft),
+        ("Ctrl+ArrowRight", OpenRight),
+        ("Space", Mark),
+        ("Insert", MarkNoSize),
+        ("Shift+ArrowUp", MarkUp),
+        ("Shift+ArrowDown", MarkDown),
+        ("Ctrl+A", MarkAll),
+        ("Ctrl+NumpadAdd", MarkAll),
+        ("Ctrl+Shift+A", UnmarkAll),
+        ("Ctrl+NumpadSubtract", UnmarkAll),
+        ("NumpadAdd", MarkMask),
+        ("NumpadSubtract", UnmarkMask),
+        ("NumpadMultiply", InvertMarks),
+        ("Alt+NumpadAdd", MarkSameExt),
+        ("NumpadDivide", RestoreMarks),
+        ("Alt+Shift+Enter", FolderSizes),
+        ("Ctrl+D", Favorites),
+        ("Alt+ArrowDown", History),
+        ("Ctrl+S", QuickFilter),
+        ("F3", View),
+        ("F4", Edit),
+        ("F5", CopyToOther),
+        ("F6", MoveToOther),
+        ("F7", NewFolder),
+        ("F8", Delete),
+        ("Delete", Delete),
+        ("Ctrl+Enter", InsertName),
+        ("Ctrl+Shift+Enter", InsertPath),
+        ("Ctrl+P", InsertPanePath),
+        ("Ctrl+E", CommandHistory),
+        ("Ctrl+ArrowDown", CommandHistory),
+        ("Tab", Complete),
+        ("Escape", ClearLine),
     ]
     .into_iter()
     .map(|(k, a)| (k.to_string(), a))
     .collect();
     table.extend((1..=9).map(|n| (format!("Alt+Digit{n}"), TabGo(n))));
+    table.extend(('A'..='Z').map(|c| (format!("Ctrl+Alt+{c}"), QuickJump(c))));
     table
         .into_iter()
-        .map(|(keys, action)| KeyBinding { keys, action })
+        .map(|(keys, action)| KeyBinding::new(keys, action))
         .collect()
 }
 
@@ -197,13 +369,27 @@ const NAMED_KEYS: &[&str] = &[
     "ArrowDown",
     "ArrowLeft",
     "ArrowRight",
+    "Space",
+    "NumpadAdd",
+    "NumpadSubtract",
+    "NumpadMultiply",
+    "NumpadDivide",
+];
+
+/// The keypad's keys, matched by where they are (`KeyboardEvent.code`), so that the main
+/// keyboard's `+`, `-`, `*` and `/` are not them.
+const KEYPAD_KEYS: [&str; 4] = [
+    "NumpadAdd",
+    "NumpadSubtract",
+    "NumpadMultiply",
+    "NumpadDivide",
 ];
 
 /// `keys` in the table's form: its modifiers once each, put in the order `Ctrl+Alt+Shift+`,
 /// names written as the table writes them (`ctrl+pageup` is `Ctrl+PageUp`), a single letter
 /// in upper case. `None` when it is not a combination Hold can match: an
-/// unknown modifier or key name, no key, two keys. A bare space is written ` ` (` ` is what
-/// `KeyboardEvent.key` gives).
+/// unknown modifier or key name, no key, two keys. The space bar is `Space` (a bare ` `,
+/// what `KeyboardEvent.key` gives, is read as `Space`).
 pub fn parse_keys(keys: &str) -> Option<String> {
     let (mods, token) = match keys.strip_suffix("++") {
         Some(rest) => (rest, "+"),
@@ -232,7 +418,9 @@ pub fn parse_keys(keys: &str) -> Option<String> {
         .filter(|n| !n.starts_with('0'))
         .and_then(|n| n.parse::<u8>().ok())
         .filter(|n| (1..=24).contains(n));
-    let token = if token.chars().count() == 1 {
+    let token = if token == " " {
+        "Space".to_string()
+    } else if token.chars().count() == 1 {
         token.to_uppercase()
     } else if let Some(d) = digit {
         format!("Digit{d}")
@@ -256,9 +444,11 @@ pub fn parse_keys(keys: &str) -> Option<String> {
 
 /// The key table: the defaults, with the settings' `keymap` laid over them. An entry
 /// replaces every default key of its action; `"keys": []` leaves the action without a key.
-/// A key an entry takes is taken from the default action that had it. An entry this Hold
-/// cannot use (not an object, an unknown action, `keys` not a list) is skipped, and so is
-/// a key that is not a combination ([`parse_keys`]) or that an earlier entry already took.
+/// A key an entry takes is taken from the default action that had it where both work
+/// ([`KeyContext::overlaps`]: Tab given to `clearLine`, of the command line, leaves Tab to
+/// `otherPane` in the list). An entry this Hold cannot use (not an object, an unknown
+/// action, `keys` not a list) is skipped, and so is a key that is not a combination
+/// ([`parse_keys`]) or that an earlier entry already took where both work.
 /// # Returns
 /// The table, and one line for each thing skipped, for the log.
 pub fn effective(overrides: &serde_json::Value) -> (Vec<KeyBinding>, Vec<String>) {
@@ -285,9 +475,15 @@ pub fn effective(overrides: &serde_json::Value) -> (Vec<KeyBinding>, Vec<String>
             continue;
         };
         let mut keys = Vec::new();
+        let context = action.context();
         for k in list {
             match k.as_str().and_then(parse_keys) {
-                Some(k) if !keys.contains(&k) && !set.iter().any(|(_, ks)| ks.contains(&k)) => {
+                Some(k)
+                    if !keys.contains(&k)
+                        && !set
+                            .iter()
+                            .any(|(a, ks)| a.context().overlaps(context) && ks.contains(&k)) =>
+                {
                     keys.push(k)
                 }
                 Some(k) => notes.push(format!("{k} already bound, skipped for {action:?}")),
@@ -300,7 +496,10 @@ pub fn effective(overrides: &serde_json::Value) -> (Vec<KeyBinding>, Vec<String>
             None => set.push((action, keys)),
         }
     }
-    let taken: Vec<&String> = set.iter().flat_map(|(_, ks)| ks).collect();
+    let taken = |b: &KeyBinding| {
+        set.iter()
+            .any(|(a, ks)| a.context().overlaps(b.context) && ks.contains(&b.keys))
+    };
     let mut table: Vec<KeyBinding> = Vec::new();
     let mut placed: Vec<Action> = Vec::new();
     for b in default_keymap() {
@@ -308,13 +507,10 @@ pub fn effective(overrides: &serde_json::Value) -> (Vec<KeyBinding>, Vec<String>
             Some((action, keys)) => {
                 if !placed.contains(action) {
                     placed.push(*action);
-                    table.extend(keys.iter().map(|k| KeyBinding {
-                        keys: k.clone(),
-                        action: *action,
-                    }));
+                    table.extend(keys.iter().map(|k| KeyBinding::new(k.clone(), *action)));
                 }
             }
-            None if taken.contains(&&b.keys) => notes.push(format!(
+            None if taken(&b) => notes.push(format!(
                 "{} now does something else, not {:?}",
                 b.keys, b.action
             )),
@@ -324,10 +520,7 @@ pub fn effective(overrides: &serde_json::Value) -> (Vec<KeyBinding>, Vec<String>
     // actions without a default key (the tab's lock)
     for (action, keys) in &set {
         if !placed.contains(action) {
-            table.extend(keys.iter().map(|k| KeyBinding {
-                keys: k.clone(),
-                action: *action,
-            }));
+            table.extend(keys.iter().map(|k| KeyBinding::new(k.clone(), *action)));
         }
     }
     (table, notes)
@@ -350,17 +543,77 @@ pub struct KeyPress {
     pub alt_graph: bool,
 }
 
-/// What `press` does with `keymap`, by the rules of the module's documentation.
+/// What `press` does in the list with `keymap`, by the rules of the module's documentation.
 pub fn match_key(keymap: &[KeyBinding], press: &KeyPress) -> Option<Action> {
-    let typed = press.key.chars().count() == 1;
-    let alt = press.alt && !(press.alt_graph && typed);
+    match_key_in(keymap, press, KeyContext::List)
+}
+
+/// What `press` does with `keymap` where the keyboard is: in the list
+/// ([`KeyContext::List`]) or in the command line ([`KeyContext::Line`]); a key of the
+/// other context only is not seen.
+pub fn match_key_in(
+    keymap: &[KeyBinding],
+    press: &KeyPress,
+    context: KeyContext,
+) -> Option<Action> {
+    if is_alt_gr_character(press) {
+        return None;
+    }
     keymap
         .iter()
-        .find(|b| matches(&b.keys, press, alt))
+        .filter(|b| b.context.overlaps(context))
+        .find(|b| matches(&b.keys, press))
         .map(|b| b.action)
 }
 
-fn matches(keys: &str, press: &KeyPress, alt: bool) -> bool {
+/// Whether `press` is AltGr typing a character of its own (`\`, `@`, `€`): typed text. A plain
+/// letter A to Z with AltGraph is not: AltGr has no character there, or it was a real Ctrl Alt.
+fn is_alt_gr_character(press: &KeyPress) -> bool {
+    let mut chars = press.key.chars();
+    match (chars.next(), chars.next()) {
+        (Some(c), None) => press.alt_graph && !c.is_ascii_alphabetic(),
+        _ => false,
+    }
+}
+
+/// A combination as Hold writes it for a person (the function key bar), as
+/// `docs/shortcuts.md` does: `Alt F4`, `Ctrl Maj F3`, `Suppr`, `Ctrl Entrée`.
+pub fn shown(keys: &str) -> String {
+    let (mods, token) = match keys.strip_suffix("++") {
+        Some(rest) => (rest, "+"),
+        None => keys.rsplit_once('+').unwrap_or(("", keys)),
+    };
+    let mut words: Vec<&str> = mods
+        .split('+')
+        .filter(|m| !m.is_empty())
+        .map(|m| if m == "Shift" { "Maj" } else { m })
+        .collect();
+    let token = match token {
+        "Enter" => "Entrée",
+        "Backspace" => "Retour arrière",
+        "Escape" => "Échap",
+        "Delete" => "Suppr",
+        "Insert" => "Inser",
+        "Home" => "Début",
+        "End" => "Fin",
+        "PageUp" => "PgPréc",
+        "PageDown" => "PgSuiv",
+        "ArrowLeft" => "←",
+        "ArrowRight" => "→",
+        "ArrowUp" => "↑",
+        "ArrowDown" => "↓",
+        "Space" => "Espace",
+        "NumpadAdd" => "Num+",
+        "NumpadSubtract" => "Num-",
+        "NumpadMultiply" => "Num*",
+        "NumpadDivide" => "Num/",
+        other => other.strip_prefix("Digit").unwrap_or(other),
+    };
+    words.push(token);
+    words.join(" ")
+}
+
+fn matches(keys: &str, press: &KeyPress) -> bool {
     let mut parts: Vec<&str> = keys.split('+').collect();
     // `Ctrl++` would bind the + key
     let token = if keys.ends_with("++") {
@@ -370,13 +623,15 @@ fn matches(keys: &str, press: &KeyPress, alt: bool) -> bool {
         parts.pop().unwrap_or_default()
     };
     let has = |m: &str| parts.contains(&m);
-    if has("Ctrl") != press.ctrl || has("Alt") != alt || has("Shift") != press.shift {
+    if has("Ctrl") != press.ctrl || has("Alt") != press.alt || has("Shift") != press.shift {
         return false;
     }
     match token.strip_prefix("Digit") {
         Some(d) if d.len() == 1 && d.chars().all(|c| c.is_ascii_digit()) => {
             press.code == token || (press.code == format!("Numpad{d}") && press.key == d)
         }
+        _ if KEYPAD_KEYS.contains(&token) => press.code == token,
+        _ if token == "Space" => press.key == " ",
         _ if token.chars().count() == 1 => press.key.to_uppercase() == token.to_uppercase(),
         _ => press.key == token,
     }
@@ -387,10 +642,11 @@ mod tests {
     use super::*;
     use std::collections::{BTreeMap, BTreeSet};
 
-    /// The lines of `docs/shortcuts.md` lot 1 does, by their label, and their action.
-    /// `PageUp`, `Up` and `Left` stand for a line of two keys, the second one `PageDown`'s,
-    /// `Down`'s and `Right`'s; `TabGo(1)` for « Aller à l'onglet 1 à 9 ».
-    const LOT_1: &[(&str, Action)] = &[
+    /// The lines of `docs/shortcuts.md` lots 1 and 2 do, by their label, and their action.
+    /// `PageUp`, `Up`, `Left`, `Mark` and `MarkUp` stand for a line of two keys, the second
+    /// one `PageDown`'s, `Down`'s, `Right`'s, `MarkNoSize`'s and `MarkDown`'s; `TabGo(1)` for
+    /// « Aller à l'onglet 1 à 9 », `QuickJump('A')` for « Saut rapide par nom ».
+    const DONE: &[(&str, Action)] = &[
         ("Ouvrir le fichier ou entrer dans le dossier", Action::Open),
         ("Dossier parent", Action::Parent),
         ("Précédent dans l’historique", Action::Back),
@@ -427,6 +683,43 @@ mod tests {
         ("Afficher les fichiers cachés", Action::ToggleHidden),
         ("Actualiser", Action::Refresh),
         ("Quitter", Action::Quit),
+        ("Passer à l’autre volet", Action::OtherPane),
+        ("Un volet / deux volets", Action::TwoPanes),
+        ("Échanger les volets", Action::SwapPanes),
+        (
+            "Ouvrir le dossier sous le curseur dans le volet gauche",
+            Action::OpenLeft,
+        ),
+        (
+            "Ouvrir le dossier sous le curseur dans le volet droit",
+            Action::OpenRight,
+        ),
+        ("Marquer le fichier sous le curseur", Action::Mark),
+        ("Étendre la sélection", Action::MarkUp),
+        ("Tout sélectionner", Action::MarkAll),
+        ("Tout désélectionner", Action::UnmarkAll),
+        ("Sélectionner par masque", Action::MarkMask),
+        ("Désélectionner par masque", Action::UnmarkMask),
+        ("Inverser la sélection", Action::InvertMarks),
+        ("Sélectionner la même extension", Action::MarkSameExt),
+        ("Restaurer la sélection précédente", Action::RestoreMarks),
+        ("Calculer la taille des dossiers", Action::FolderSizes),
+        ("Dossiers favoris", Action::Favorites),
+        ("Historique des dossiers", Action::History),
+        ("Saut rapide par nom", Action::QuickJump('A')),
+        ("Filtrer le volet", Action::QuickFilter),
+        ("Voir", Action::View),
+        ("Modifier", Action::Edit),
+        ("Copier vers l’autre volet", Action::CopyToOther),
+        ("Déplacer vers l’autre volet", Action::MoveToOther),
+        ("Nouveau dossier", Action::NewFolder),
+        ("Supprimer (corbeille)", Action::Delete),
+        ("Insérer le nom sous le curseur", Action::InsertName),
+        ("Insérer le chemin complet", Action::InsertPath),
+        ("Insérer le chemin du volet", Action::InsertPanePath),
+        ("Historique des commandes", Action::CommandHistory),
+        ("Compléter (dans la ligne de commande)", Action::Complete),
+        ("Vider la ligne", Action::ClearLine),
     ];
 
     /// A key of `docs/shortcuts.md` (`Ctrl Maj F3`, `Retour arrière`) in the table's form.
@@ -450,6 +743,13 @@ mod tests {
                         "→" => "ArrowRight",
                         "↑" => "ArrowUp",
                         "↓" => "ArrowDown",
+                        "Espace" => "Space",
+                        "Suppr" => "Delete",
+                        "Échap" => "Escape",
+                        "Num+" => "NumpadAdd",
+                        "Num-" => "NumpadSubtract",
+                        "Num*" => "NumpadMultiply",
+                        "Num/" => "NumpadDivide",
                         k => k,
                     }
                     .to_string()
@@ -492,7 +792,7 @@ mod tests {
                 .collect()
         };
         let mut covered = BTreeSet::new();
-        for &(label, action) in LOT_1 {
+        for &(label, action) in DONE {
             let md_keys = md
                 .get(label)
                 .unwrap_or_else(|| panic!("« {label} » is not a line of docs/shortcuts.md"));
@@ -501,6 +801,8 @@ mod tests {
                 Action::PageUp => Some(Action::PageDown),
                 Action::Up => Some(Action::Down),
                 Action::Left => Some(Action::Right),
+                Action::Mark => Some(Action::MarkNoSize),
+                Action::MarkUp => Some(Action::MarkDown),
                 _ => None,
             };
             let (actions, want): (Vec<Action>, Vec<BTreeSet<String>>) = match (action, pair) {
@@ -517,6 +819,15 @@ mod tests {
                         (1..=9).map(Action::TabGo).collect(),
                         (1..=9)
                             .map(|n| BTreeSet::from([format!("Alt+Digit{n}")]))
+                            .collect(),
+                    )
+                }
+                (Action::QuickJump(_), _) => {
+                    assert_eq!(md_keys, &["Ctrl Alt lettre"]);
+                    (
+                        ('A'..='Z').map(Action::QuickJump).collect(),
+                        ('A'..='Z')
+                            .map(|c| BTreeSet::from([format!("Ctrl+Alt+{c}")]))
                             .collect(),
                     )
                 }
@@ -593,21 +904,95 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_backslash_is_ctrl_altgr_8_on_azerty() {
+    fn altgr_characters_are_typed_text() {
         // QWERTY: the \ key
         assert_eq!(
             press("\\", "Backslash", true, false, false, false),
             Some(Action::DriveRoot)
         );
-        // AZERTY: AltGr 8 types \, and Windows reports AltGr as Ctrl and Alt
-        assert_eq!(
-            press("\\", "Digit8", true, true, false, true),
-            Some(Action::DriveRoot)
-        );
-        // another character typed with AltGr is not bound
+        // AZERTY: AltGr 8 types \ (Windows reports AltGr as Ctrl and Alt): typed text, for
+        // the command line, not Ctrl \
+        assert_eq!(press("\\", "Digit8", true, true, false, true), None);
         assert_eq!(press("€", "KeyE", true, true, false, true), None);
-        // AltGr does not make Alt: AltGr 1 is not Alt 1
+        assert_eq!(press("@", "Digit0", true, true, false, true), None);
+        // AltGr does not make Alt: AltGr 2 is not Alt 2
         assert_eq!(press("~", "Digit2", true, true, false, true), None);
+    }
+
+    #[test]
+    fn ctrl_alt_letter_opens_the_quick_jump_and_altgr_does_not() {
+        assert_eq!(
+            press("a", "KeyA", true, true, false, false),
+            Some(Action::QuickJump('A'))
+        );
+        // AZERTY: the A of the layout is where QWERTY has Q
+        assert_eq!(
+            press("a", "KeyQ", true, true, false, false),
+            Some(Action::QuickJump('A'))
+        );
+        assert_eq!(
+            press("Z", "KeyZ", true, true, true, false),
+            None,
+            "Shift is not in the combination"
+        );
+        // AltGr E types € on AZERTY: a character, not the quick jump
+        assert_eq!(press("€", "KeyE", true, true, false, true), None);
+        // AltGr on a key it types nothing special on (it types the key's own letter): Ctrl
+        // Alt and the letter, the quick jump; never Ctrl A
+        assert_eq!(
+            press("a", "KeyQ", true, true, false, true),
+            Some(Action::QuickJump('A'))
+        );
+        // a real left Ctrl Alt A that Chromium reports with AltGraph, on an AltGr layout
+        assert_eq!(
+            press("a", "KeyA", true, true, false, true),
+            Some(Action::QuickJump('A'))
+        );
+        // Alt ↓ is the history popup; Ctrl ↓ stays the commands'
+        assert_eq!(
+            press("ArrowDown", "ArrowDown", false, true, false, false),
+            Some(Action::History)
+        );
+        assert_eq!(
+            press("ArrowDown", "ArrowDown", true, false, false, false),
+            Some(Action::CommandHistory)
+        );
+    }
+
+    #[test]
+    fn quick_jump_reads_and_writes_as_tab_go_does() {
+        let a = serde_json::to_value(Action::QuickJump('A')).unwrap();
+        assert_eq!(a, serde_json::json!({ "quickJump": "A" }));
+        let back: Action = serde_json::from_value(a).unwrap();
+        assert_eq!(back, Action::QuickJump('A'));
+        assert_eq!(
+            serde_json::to_value(Action::History).unwrap(),
+            serde_json::json!("history")
+        );
+    }
+
+    #[test]
+    fn ctrl_s_is_the_quick_filter_and_can_be_moved() {
+        let table = default_keymap();
+        let b = table
+            .iter()
+            .find(|b| b.keys == "Ctrl+S")
+            .expect("Ctrl+S bound");
+        assert_eq!(b.action, Action::QuickFilter);
+        assert_eq!(
+            serde_json::to_value(Action::QuickFilter).unwrap(),
+            serde_json::json!("quickFilter")
+        );
+        let (moved, notes) = effective(&serde_json::json!([
+            { "action": "quickFilter", "keys": ["Ctrl+Shift+F"] }
+        ]));
+        assert!(notes.is_empty(), "{notes:?}");
+        let keys: Vec<&str> = moved
+            .iter()
+            .filter(|b| b.action == Action::QuickFilter)
+            .map(|b| b.keys.as_str())
+            .collect();
+        assert_eq!(keys, ["Ctrl+Shift+F"]);
     }
 
     #[test]
@@ -656,15 +1041,186 @@ mod tests {
             press("Tab", "Tab", true, false, true, false),
             Some(Action::TabPrev)
         );
-        assert_eq!(press("F5", "F5", false, false, false, false), None);
+        assert_eq!(
+            press("F5", "F5", false, false, false, false),
+            Some(Action::CopyToOther)
+        );
+        assert_eq!(press("F9", "F9", false, false, false, false), None);
         assert_eq!(press("a", "KeyQ", false, false, false, false), None);
     }
 
     #[test]
-    fn no_combination_is_bound_twice() {
+    fn the_keypad_is_told_from_the_main_keys() {
+        assert_eq!(
+            press("+", "NumpadAdd", false, false, false, false),
+            Some(Action::MarkMask)
+        );
+        assert_eq!(
+            press("-", "NumpadSubtract", false, false, false, false),
+            Some(Action::UnmarkMask)
+        );
+        assert_eq!(
+            press("*", "NumpadMultiply", false, false, false, false),
+            Some(Action::InvertMarks)
+        );
+        assert_eq!(
+            press("/", "NumpadDivide", false, false, false, false),
+            Some(Action::RestoreMarks)
+        );
+        assert_eq!(
+            press("+", "NumpadAdd", true, false, false, false),
+            Some(Action::MarkAll)
+        );
+        assert_eq!(
+            press("-", "NumpadSubtract", true, false, false, false),
+            Some(Action::UnmarkAll)
+        );
+        assert_eq!(
+            press("+", "NumpadAdd", false, true, false, false),
+            Some(Action::MarkSameExt)
+        );
+        // the main keyboard's + and * type in the command line (task 4): no action here
+        assert_eq!(press("+", "Equal", false, false, true, false), None);
+        assert_eq!(press("+", "BracketRight", false, false, false, false), None);
+        assert_eq!(press("*", "Backslash", false, false, false, false), None);
+        assert_eq!(press("-", "Digit6", false, false, false, false), None);
+        assert_eq!(press("/", "Slash", false, false, true, false), None);
+        // Ctrl and the main - is the WebView's zoom, swallowed but not Ctrl Num-
+        assert_eq!(press("-", "Minus", true, false, false, false), None);
+    }
+
+    #[test]
+    fn alt_shift_enter_computes_folder_sizes() {
+        assert_eq!(
+            press("Enter", "Enter", false, true, true, false),
+            Some(Action::FolderSizes)
+        );
+        assert_eq!(
+            press("Enter", "Enter", false, false, false, false),
+            Some(Action::Open)
+        );
+    }
+
+    #[test]
+    fn space_insert_and_shift_arrows_mark() {
+        assert_eq!(
+            press(" ", "Space", false, false, false, false),
+            Some(Action::Mark)
+        );
+        assert_eq!(
+            press("Insert", "Insert", false, false, false, false),
+            Some(Action::MarkNoSize)
+        );
+        assert_eq!(
+            press("ArrowDown", "ArrowDown", false, false, true, false),
+            Some(Action::MarkDown)
+        );
+        assert_eq!(
+            press("ArrowUp", "ArrowUp", false, false, true, false),
+            Some(Action::MarkUp)
+        );
+        assert_eq!(
+            press("a", "KeyQ", true, false, false, false),
+            Some(Action::MarkAll)
+        );
+        assert_eq!(
+            press("A", "KeyQ", true, false, true, false),
+            Some(Action::UnmarkAll)
+        );
+        assert_eq!(parse_keys(" ").as_deref(), Some("Space"));
+        assert_eq!(parse_keys("ctrl+space").as_deref(), Some("Ctrl+Space"));
+        assert_eq!(
+            parse_keys("alt+numpadadd").as_deref(),
+            Some("Alt+NumpadAdd")
+        );
+    }
+
+    #[test]
+    fn no_combination_is_bound_twice_where_it_works() {
         let table = default_keymap();
-        let keys: BTreeSet<_> = table.iter().map(|b| b.keys.as_str()).collect();
-        assert_eq!(keys.len(), table.len());
+        for (i, a) in table.iter().enumerate() {
+            for b in &table[i + 1..] {
+                assert!(
+                    a.keys != b.keys || !a.context.overlaps(b.context),
+                    "{a:?} and {b:?}"
+                );
+            }
+        }
+    }
+
+    /// A press without modifiers, in `context`.
+    fn plain_in(key: &str, context: KeyContext) -> Option<Action> {
+        match_key_in(
+            &default_keymap(),
+            &KeyPress {
+                key: key.into(),
+                code: key.into(),
+                ..KeyPress::default()
+            },
+            context,
+        )
+    }
+
+    #[test]
+    fn tab_completes_in_the_line_and_changes_pane_in_the_list() {
+        assert_eq!(plain_in("Tab", KeyContext::List), Some(Action::OtherPane));
+        assert_eq!(plain_in("Tab", KeyContext::Line), Some(Action::Complete));
+        assert_eq!(
+            plain_in("Escape", KeyContext::Line),
+            Some(Action::ClearLine)
+        );
+        assert_eq!(plain_in("Escape", KeyContext::List), None);
+        // the line's own keys never reach the list's: Enter there is not Open
+        assert_eq!(plain_in("Enter", KeyContext::Line), None);
+        assert_eq!(plain_in("ArrowDown", KeyContext::Line), None);
+        // Ctrl Enter works in both
+        let ctrl_enter = KeyPress {
+            key: "Enter".into(),
+            code: "Enter".into(),
+            ctrl: true,
+            ..KeyPress::default()
+        };
+        for context in [KeyContext::List, KeyContext::Line] {
+            assert_eq!(
+                match_key_in(&default_keymap(), &ctrl_enter, context),
+                Some(Action::InsertName)
+            );
+        }
+        assert_eq!(
+            serde_json::to_value(KeyBinding::new("Tab", Action::Complete)).unwrap(),
+            serde_json::json!({"keys": "Tab", "action": "complete", "context": "line"})
+        );
+    }
+
+    #[test]
+    fn a_key_of_the_line_taken_leaves_the_list_s_key_alone() {
+        let (table, notes) = effective(&serde_json::json!([
+            {"action": "complete", "keys": ["Ctrl+Space"]},
+            {"action": "clearLine", "keys": ["Tab"]},
+        ]));
+        assert_eq!(keys_of(&table, Action::OtherPane), ["Tab"]);
+        assert_eq!(keys_of(&table, Action::ClearLine), ["Tab"]);
+        assert!(notes.is_empty(), "{notes:?}");
+        // a key of both contexts is taken from the list's action
+        let (table, notes) = effective(&serde_json::json!([
+            {"action": "insertName", "keys": ["Ctrl+T"]},
+        ]));
+        assert!(keys_of(&table, Action::TabNew).is_empty());
+        assert_eq!(notes, ["Ctrl+T now does something else, not TabNew"]);
+    }
+
+    #[test]
+    fn keys_are_shown_as_shortcuts_md_writes_them() {
+        assert_eq!(shown("F3"), "F3");
+        assert_eq!(shown("Alt+F4"), "Alt F4");
+        assert_eq!(shown("Ctrl+Shift+F3"), "Ctrl Maj F3");
+        assert_eq!(shown("Delete"), "Suppr");
+        assert_eq!(shown("Ctrl+Enter"), "Ctrl Entrée");
+        assert_eq!(shown("Alt+Digit1"), "Alt 1");
+        assert_eq!(shown("Ctrl+ArrowDown"), "Ctrl ↓");
+        assert_eq!(shown("Ctrl+\\"), "Ctrl \\");
+        assert_eq!(shown("Ctrl++"), "Ctrl +");
+        assert_eq!(shown("NumpadAdd"), "Num+");
     }
 
     #[test]
