@@ -102,11 +102,15 @@ pub(crate) struct Way {
     refused: Vec<(usize, ArchiveError)>,
 }
 
-/// The biggest dictionary a 7z or a zip may ask for (7-Zip's strongest setting asks for 64 MB).
+/// The most memory for the dictionary of a zip's member, or for those of all the coders of a 7z's
+/// block (7-Zip's strongest setting asks for 64 MB).
 const DICTIONARY_MAX: u64 = 1 << 30;
+/// What a block takes when several decode at once, beside its decoders: what is decoded ahead of the
+/// writing, in pieces of 1 MB, and what is about to be written.
+const PIECES: u64 = 14 << 20;
 
-/// Refuses a dictionary over [`DICTIONARY_MAX`] or over half of the free memory; the latter only
-/// for one that is not known, which may be all that the formats allow.
+/// Refuses a dictionary over [`DICTIONARY_MAX`] or over half of the free memory. One that is not
+/// known (`None`) may be all that the formats allow, and is held against the latter only.
 pub(crate) fn fits(dictionary: Option<u64>, free: Option<u64>) -> Result<()> {
     let refused = |why: &str| Err(ArchiveError::Unsupported(Some(why.into())));
     match dictionary {
@@ -116,6 +120,14 @@ pub(crate) fn fits(dictionary: Option<u64>, free: Option<u64>) -> Result<()> {
         }
         _ => Ok(()),
     }
+}
+
+/// How many blocks of a 7z decode at once, of `memory` each: all together they keep to `budget`, and
+/// to what [`fits`] lets one take.
+pub(crate) fn at_once(memory: u64, budget: u64, free: Option<u64>, all: usize) -> usize {
+    let most = budget.min(DICTIONARY_MAX);
+    let most = free.map_or(most, |free| most.min(free / 2));
+    (most / memory.max(1)).clamp(1, all as u64) as usize
 }
 
 /// Refuses what cannot be read at all, and tells how to read the rest.
@@ -158,7 +170,7 @@ pub(crate) fn prepare(
             fits(Some(needs.dictionary), free)?;
             way.threads = match needs.alone {
                 true => 1,
-                false => within(needs.dictionary + (1 << 20)),
+                false => at_once(needs.memory + PIECES, budget, free, all),
             };
         }
         _ => {
