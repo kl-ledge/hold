@@ -161,7 +161,7 @@ impl<F: FileSystem> std::io::Read for NodeReader<'_, F> {
         let n = self
             .fs
             .read(self.node, self.off, buf)
-            .map_err(|e| std::io::Error::other(e.to_string()))?;
+            .map_err(Into::<std::io::Error>::into)?;
         self.off += n as u64;
         Ok(n)
     }
@@ -229,3 +229,7 @@ fn extract_fs<F: FileSystem>(
     ex.emit("", true);
     Ok(ex.stats)
 }
+
+#[cfg(test)]
+#[path = "iso_tests.rs"]
+mod tests;

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Özer Güzel (gelenmedya). MIT License: see vendor/rustyfiles/LICENSE.
+// From rustyfiles crates/rf-archive/src/lib.rs at 00303a5, adapted for Hold.
+
 //! `std::fs`, with every path given to Windows in the `\\?\` form: a path over 260 characters
 //! works, and a name ending in a dot or a space is the file of that name, not its neighbour.
 //! The other modules use this one in the place of `std::fs`. Paths that come back

@@ -18,7 +18,7 @@ Le lot 4 montre un fichier sans l'ouvrir et entre dans une archive comme dans un
 ### Les archives : la crate `hold-archive`
 
 - Une copie adaptée de `rf-archive` (rustyfiles, commit `00303a5`), selon l'ADR 0002, plutôt qu'une dépendance git : Hold en change les textes, les erreurs, les chemins et l'extraction.
-- Les erreurs sont typées (`ArchiveError`), leurs textes français dans `messages.rs`. Tout chemin est donné à Windows sous la forme `\\?\`.
+- Les erreurs sont typées (`ArchiveError`), leurs textes français dans `messages.rs`. Tout chemin absolu, sans `..`, est donné à Windows sous la forme `\\?\`.
 - Laissés : l'édition, la conversion, la création de RAR, la traduction du turc.
 - Aucun appel direct à Windows dans la crate : ils sont dans `hold-win`, derrière des fonctions sûres. La crate se teste sous Linux.
 

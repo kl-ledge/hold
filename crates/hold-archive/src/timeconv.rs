@@ -85,3 +85,29 @@ mod portable {
         ))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dates_out_of_range_are_none_and_never_a_panic() {
+        assert_eq!(from_unix(0), Some(UNIX_EPOCH));
+        assert_eq!(unix_ms(from_unix(-1).unwrap()), -1000);
+        // (what the system can hold differs: only no panic is asked, and a listing has a date or 0)
+        for secs in [i64::MIN, i64::MIN + 1, i64::MAX - 1, i64::MAX] {
+            if let Some(t) = from_unix(secs) {
+                assert_eq!(unix_ms(t), 0, "{secs}");
+            }
+        }
+
+        const UNIX_OFFSET: u64 = 116_444_736_000_000_000;
+        assert_eq!(from_filetime(UNIX_OFFSET), Some(UNIX_EPOCH));
+        // 1601-01-01
+        assert_eq!(unix_ms(from_filetime(0).unwrap()), -11_644_473_600_000);
+        // the year 60056, which Windows itself cannot hold
+        if let Some(t) = from_filetime(u64::MAX) {
+            assert_eq!(unix_ms(t), 1_833_029_933_770_955);
+        }
+    }
+}
