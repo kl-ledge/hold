@@ -1153,6 +1153,7 @@ impl Core {
                 tab: tab.id,
                 path: to,
                 name: entry.name.to_string(),
+                from_archive: false,
             });
         }
     }

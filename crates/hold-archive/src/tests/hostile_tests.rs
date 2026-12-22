@@ -60,7 +60,7 @@ impl Watcher for Hooked<'_> {
         (self.hook)("replacing", old);
         Ok(())
     }
-    fn wrote(&self, path: &Path) {
+    fn wrote(&self, path: &Path, _: &Path) {
         self.wrote.lock().unwrap().push(path.into());
     }
 }
@@ -84,6 +84,7 @@ fn run(
         taken: &taken,
         password,
         keep_free: 0,
+        anyway: false,
     };
     extract(&x, &Table::read(file, password, &|| false)?, w)
 }
@@ -478,7 +479,9 @@ fn a_cancel_is_heard_on_a_busy_machine() {
         let w = std::sync::OnceLock::<&Hooked>::new();
         let hook = |what: &str, _: &Path| {
             let late = begun.elapsed() > Duration::from_secs(5);
-            if what == "check" && (late || fs::metadata(dest.join("f0")).is_ok()) {
+            // (hidden, under a name of its own until it is whole)
+            let writing = || fs::read_dir(&dest).is_ok_and(|mut all| all.next().is_some());
+            if what == "check" && (late || writing()) {
                 w.get().unwrap().cancel.store(true, Ordering::SeqCst);
             }
         };
@@ -1215,6 +1218,7 @@ fn depth_needs_no_stack() {
             taken: &HashMap::new(),
             password: None,
             keep_free: 0,
+            anyway: false,
         };
         assert_eq!(clashes(&x, &table), []);
         // (told by the reading, which stops at the first question)
@@ -1265,6 +1269,7 @@ fn a_cancel_is_heard_before_the_reading() {
         taken: &HashMap::new(),
         password: None,
         keep_free: 0,
+        anyway: false,
     };
     assert_eq!(extract(&x, &table, &w), Err(ArchiveError::Cancelled));
     let _ = fs::remove_dir_all(&out);

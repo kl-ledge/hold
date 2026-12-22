@@ -30,8 +30,11 @@ pub struct Extract<'a> {
     pub password: Option<&'a Secret>,
     /// For a single compressed file, whose size is not known beforehand: the bytes that stay free
     /// on the disk. The extraction stops before. (The others say their size: one that cannot fit is
-    /// not begun.)
+    /// not begun, unless [`anyway`](Self::anyway).)
     pub keep_free: u64,
+    /// Begun even when its files say they do not fit; it then stops before
+    /// [`keep_free`](Self::keep_free) is reached, whatever the archive.
+    pub anyway: bool,
 }
 
 /// What an extraction did.
@@ -312,6 +315,7 @@ pub fn extract(x: &Extract, table: &Table, w: &dyn Watcher) -> Result<Stats> {
             plan,
             dest: x.dest,
             keep_free: x.keep_free,
+            anyway: x.anyway,
         };
         Job::new(x.file, table, x.password, w, aim).run()
     })

@@ -206,7 +206,7 @@ impl Outside for App {
         let _ = self.snapshots.lock().unwrap().send(snapshot.clone());
     }
 
-    fn open(&self, path: &Path) -> Result<(), OpenFailure> {
+    fn open(&self, path: &Path, _: bool) -> Result<(), OpenFailure> {
         self.opened.lock().unwrap().push(path.to_path_buf());
         if path.extension().is_some_and(|e| e == "xyz") {
             Err(OpenFailure::NoAssociation)

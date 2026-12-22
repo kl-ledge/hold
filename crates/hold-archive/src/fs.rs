@@ -121,10 +121,8 @@ pub(crate) fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
 
 #[cfg(not(windows))]
 pub(crate) fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
-    if symlink_metadata(to).is_ok() {
-        return Err(io::ErrorKind::AlreadyExists.into());
-    }
-    std::fs::rename(from, to)
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    Ok(renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE)?)
 }
 
 /// One item of a folder.

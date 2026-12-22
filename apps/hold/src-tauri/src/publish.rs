@@ -9,7 +9,7 @@ use std::sync::Mutex;
 use hold_core::messages::OpenFailure;
 use hold_core::snapshot::Snapshot;
 use hold_engine::hub::Outside;
-use hold_win::open::{OpenError, open_with_default};
+use hold_win::open::{OpenError, open_document, open_with_default};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::window::MAIN;
@@ -49,8 +49,13 @@ impl Outside for TauriOut {
         }
     }
 
-    fn open(&self, path: &Path) -> Result<(), OpenFailure> {
-        open_with_default(path).map_err(|e| match e {
+    fn open(&self, path: &Path, from_archive: bool) -> Result<(), OpenFailure> {
+        let open = match from_archive {
+            true => open_document,
+            false => open_with_default,
+        };
+        open(path).map_err(|e| match e {
+            OpenError::Program => OpenFailure::Program,
             OpenError::NoAssociation => OpenFailure::NoAssociation,
             OpenError::Os { code, message } if message.is_empty() => {
                 OpenFailure::Os(format!("erreur {code}"))

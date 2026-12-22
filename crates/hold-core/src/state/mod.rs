@@ -214,6 +214,9 @@ pub struct OpenJob {
     pub path: PathBuf,
     /// Its name, for the alert.
     pub name: String,
+    /// The temporary copy of a file of an archive: opened as a document, never run
+    /// ([`OpenFailure::Program`](crate::messages::OpenFailure)).
+    pub from_archive: bool,
 }
 
 /// Looks at a file's content, off the window's thread and the state's lock: is it an archive?

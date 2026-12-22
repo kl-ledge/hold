@@ -3,6 +3,7 @@
 //! conflict). Plain data: the engine (`hold-engine`, `hold-win`) carries it out.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -237,7 +238,7 @@ impl Work {
             Work::Steps(steps) => steps
                 .iter()
                 .flat_map(|s| match s {
-                    Step::Recycle(p, _) => vec![p.clone()],
+                    Step::Recycle(path, _) | Step::RecycleMade { path, .. } => vec![path.clone()],
                     Step::Restore { bin, to } => vec![bin.clone(), to.clone()],
                     Step::Move { from, to, .. } | Step::Rename { from, to, .. } => {
                         vec![from.clone(), to.clone()]
@@ -295,6 +296,16 @@ pub enum Step {
     /// To the recycle bin (a copy made, a folder created, an item restored), unless the item
     /// is no longer the one stamped.
     Recycle(PathBuf, Option<Stamp>),
+    /// To the recycle bin, a folder an extraction made: only what it wrote in it and that has not
+    /// changed since. A folder that holds anything else stays, with it.
+    RecycleMade {
+        /// The folder.
+        path: PathBuf,
+        /// What the extraction left there.
+        seen: Option<Stamp>,
+        /// What it made in it ([`Done::Unpacked`]).
+        made: Made,
+    },
     /// Back from the recycle bin: `bin` is where it lies there, `to` where it goes.
     Restore {
         /// Its place in the bin.
@@ -365,7 +376,18 @@ pub enum Done {
         /// The item.
         path: PathBuf,
     },
+    /// A folder an extraction made, with what it wrote in it.
+    Unpacked {
+        /// The highest folder made.
+        path: PathBuf,
+        /// All that was made in it.
+        made: Made,
+    },
 }
+
+/// The files and the folders an extraction made in a folder: their path from it, and what they
+/// were as they were made. An archive can hold a great many: they are never copied.
+pub type Made = Arc<[(PathBuf, Stamp)]>;
 
 /// An item an operation could not do, for the card's « Détails ».
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
