@@ -574,6 +574,18 @@ test("an alert of the active tab shows in the viewer", async () => {
     const { findByRole } = render(<App />);
     const card = await findByRole("dialog", { name: "Aperçu de README.md" });
     expect(card.querySelector('[role="alert"]')?.textContent).toBe("Accès refusé : D:\\System Volume Information");
+    // the pane's own line, behind, is not announced too, nor once the viewer closes
+    const live = () => document.querySelectorAll('[role="alert"]').length;
+    expect(live()).toBe(1);
+    act(() => listeners["hold://snapshot"]!({ payload: fixture }));
+    expect(document.querySelector(".hold-viewer")).toBeNull();
+    expect(document.querySelector(".hold-pane .hold-alert")).not.toBeNull();
+    expect(live()).toBe(0);
+    // another alert is
+    const other = structuredClone(fixture);
+    other.panes[0]!.tab.alert!.subject = "D:\\Autre";
+    act(() => listeners["hold://snapshot"]!({ payload: other }));
+    expect(live()).toBe(1);
   } finally {
     answers.get_snapshot = fixture;
   }

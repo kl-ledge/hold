@@ -80,7 +80,7 @@ export function PdfPages({
 }: {
   token: number;
   pages: readonly [number, number][];
-  view: Viewport;
+  view: Omit<Viewport, "measured">;
   box?: RefObject<HTMLElement | null>;
   scrolled?: (top: number) => void;
   zoom?: number | null;

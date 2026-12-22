@@ -8,6 +8,8 @@ export interface Viewport {
   height: number;
   /** `clientWidth`. */
   width: number;
+  /** The size is the box's own, no longer the stand-in's. */
+  measured: boolean;
 }
 
 /** A size to work with before the box is laid out (and in tests, where nothing is). */
@@ -21,14 +23,14 @@ const FALLBACK = { height: 600, width: 900 };
  * drawn follow before the paint).
  */
 export function useViewport(ref: RefObject<HTMLElement | null>): [Viewport, (top: number) => void] {
-  const [view, setView] = useState<Viewport>({ top: 0, ...FALLBACK });
+  const [view, setView] = useState<Viewport>({ top: 0, ...FALLBACK, measured: false });
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     const read = () =>
       setView((v) => {
-        const next = { top: el.scrollTop, height: el.clientHeight || FALLBACK.height, width: el.clientWidth || FALLBACK.width };
-        return next.top === v.top && next.height === v.height && next.width === v.width ? v : next;
+        const next = { top: el.scrollTop, height: el.clientHeight || FALLBACK.height, width: el.clientWidth || FALLBACK.width, measured: true };
+        return next.top === v.top && next.height === v.height && next.width === v.width && v.measured ? v : next;
       });
     read();
     el.addEventListener("scroll", read, { passive: true });

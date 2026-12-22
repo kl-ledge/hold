@@ -89,6 +89,12 @@ export function App() {
     activeView.current = snapshot ? (snapshot.panes[snapshot.activePane]?.tab ?? null) : null;
     viewing.current = !snapshot?.viewer ? null : covered ? "covered" : "open";
   }, [snapshot, covered]);
+  // (a closed tab's place is of no use)
+  useLayoutEffect(() => {
+    if (!snapshot || !steer.places?.size) return;
+    const open = new Set(snapshot.panes.flatMap((pane) => pane.tabs.map((tab) => tab.id)));
+    for (const tab of steer.places.keys()) if (!open.has(tab)) steer.places.delete(tab);
+  }, [snapshot, steer]);
   // the pane whose drives popup is open (Alt F1, Alt F2, the drive's chip)
   const [drivesOn, setDrivesOn] = useState<number | null>(null);
   // the pane whose favourites menu is open (Ctrl D, the star)
@@ -466,6 +472,7 @@ export function App() {
                 foldersOpen={foldersOn === i}
                 onFolders={(open) => showFolders(open ? i : null)}
                 closesFolders={closesFolders}
+                quietAlert={snapshot.viewer !== null}
                 jump={jump?.pane === i ? { text: jump.text, mode: jump.mode } : null}
                 act={act}
                 onLayout={onLayout}
