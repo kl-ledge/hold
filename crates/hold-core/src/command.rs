@@ -159,6 +159,50 @@ pub fn resolve(cwd: &Path, typed: &str) -> Option<PathBuf> {
     path::clean(&format!("{}\\{typed}", cwd.to_string_lossy()))
 }
 
+/// Where the program `typed` is, run from `dir`: absolute, from the root (`\x.exe`), relative to a
+/// drive (`E:x.exe`: to `dir` if it is on it, else to its root), or a relative path with a folder
+/// in it (`outils\x.exe`, `.\build.bat`), tidied and without quotes, which no name has. A form of
+/// Windows' own (`\\?\Volume{…}\x.exe`) is given as typed. `None` for what the shell finds itself:
+/// a URL, a bare name (App Paths, the `PATH`).
+///
+/// What is looked at before a launch and what is launched both come from here.
+pub fn program_path(typed: &str, dir: &Path) -> Option<PathBuf> {
+    if has_scheme(typed) {
+        return None;
+    }
+    let typed = typed.replace('"', "").replace('/', "\\");
+    let typed = typed.trim_start();
+    // (`\\.\E:\x` is `E:\x` too)
+    let device = typed.strip_prefix(r"\\.\").and_then(path::clean);
+    if device.is_some() {
+        return device;
+    }
+    let drive = typed.get(..2).filter(|d| {
+        let d = d.as_bytes();
+        d[0].is_ascii_alphabetic() && d[1] == b':'
+    });
+    let found = match (drive, typed.get(2..).unwrap_or_default()) {
+        (Some(_), "") => return None,
+        (Some(drive), rest) if !rest.starts_with('\\') => {
+            let here = dir.to_string_lossy();
+            let on_it = here.get(..2).is_some_and(|d| d.eq_ignore_ascii_case(drive));
+            let from = if on_it { &here } else { drive };
+            path::clean(&format!("{from}\\{rest}"))
+        }
+        (Some(_), _) => path::clean(typed),
+        (None, _) if typed.starts_with("\\\\") => path::clean(typed),
+        (None, _) if typed.contains('\\') => {
+            let from = match typed.starts_with('\\') {
+                true => path::root(dir)?,
+                false => dir.to_path_buf(),
+            };
+            path::clean(&format!("{}\\{typed}", from.to_string_lossy()))
+        }
+        (None, _) => return None,
+    };
+    Some(found.unwrap_or_else(|| typed.into()))
+}
+
 /// `name` as the command line writes it: between quotes when it has a space.
 pub fn quoted(name: &str) -> String {
     if name.contains(' ') {
@@ -341,6 +385,52 @@ mod tests {
         assert_eq!(at(r"D:\", "..").as_deref(), Some(r"D:\"));
         assert_eq!(at(cwd, "C:relatif"), None);
         assert_eq!(at(cwd, ""), None);
+    }
+
+    #[test]
+    fn a_program_s_path_is_read_from_the_folder() {
+        let at = |typed: &str, dir: &str| {
+            program_path(typed, Path::new(dir)).map(|p| p.to_string_lossy().into_owned())
+        };
+        let here = r"E:\arch";
+        for (typed, want) in [
+            (r"C:\x\y.exe", r"C:\x\y.exe"),
+            (r"outils\x.exe", r"E:\arch\outils\x.exe"),
+            ("outils/x.exe", r"E:\arch\outils\x.exe"),
+            (r".\build.bat", r"E:\arch\build.bat"),
+            (r"..\b\x.exe", r"E:\b\x.exe"),
+            (r"a.zip\..\b\x.exe", r"E:\arch\b\x.exe"),
+            (r"\b\x.exe", r"E:\b\x.exe"),
+            ("/b/x.exe", r"E:\b\x.exe"),
+            // relative to a drive: the folder on its own, the root on another
+            (r"e:a.zip\x.exe", r"E:\arch\a.zip\x.exe"),
+            ("E:x.exe", r"E:\arch\x.exe"),
+            (r"D:a\x.exe", r"D:\a\x.exe"),
+            // quotes, from a variable: no name of Windows has one
+            (r#""E:\a b\x.exe""#, r"E:\a b\x.exe"),
+            (r#"a.zip"\x.exe"#, r"E:\arch\a.zip\x.exe"),
+            (r"\\nas\p\x.exe", r"\\nas\p\x.exe"),
+            (r"\\?\E:\a.zip\x.exe", r"E:\a.zip\x.exe"),
+            (r"\\.\E:\a.zip\x.exe", r"E:\a.zip\x.exe"),
+            // (such a name is the launch's to refuse: Windows would run another file)
+            (r"outils\x.exe ", r"E:\arch\outils\x.exe "),
+        ] {
+            assert_eq!(at(typed, here).as_deref(), Some(want), "{typed}");
+        }
+        assert_eq!(
+            at(r"\x\y.exe", r"\\nas\p\z").as_deref(),
+            Some(r"\\nas\p\x\y.exe")
+        );
+        for typed in [
+            "notepad",
+            "notepad.exe",
+            "",
+            "https://example.com/a/b",
+            "mailto:a@b.fr",
+            "ms-settings:display",
+        ] {
+            assert_eq!(at(typed, here), None, "{typed}");
+        }
     }
 
     #[test]

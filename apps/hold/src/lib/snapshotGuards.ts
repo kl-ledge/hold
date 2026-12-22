@@ -321,6 +321,7 @@ function isDialog(value: unknown): value is DialogView {
     typeof value.text === "string" &&
     (value.field === null || (isRecord(value.field) && typeof value.field.value === "string" && isSelect(value.field.select))) &&
     typeof value.secret === "boolean" &&
+    isNullableString(value.busy) &&
     (value.onConflict === null || ON_CONFLICTS.includes(value.onConflict)) &&
     isNullableString(value.refusal) &&
     typeof value.button === "string" &&

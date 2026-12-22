@@ -22,6 +22,7 @@ use hold_core::entry::{Entry, EntryKind};
 use hold_core::listing::{FolderSize, ListError};
 use hold_core::messages;
 use hold_core::ops::Work;
+use hold_core::state::DestRefused;
 
 use crate::lister::DirSource;
 use crate::passwords::Passwords;
@@ -62,12 +63,18 @@ pub trait ArchiveFinder: Send + Sync + 'static {
     /// What the archive of `place` has there; reads its table if it is not kept.
     fn entry(&self, place: &ArchivePlace) -> InArchive;
 
-    /// Tries `password` on the archive `file`, and keeps it if it is the right one.
+    /// Tries `password` on the archive `file`, and keeps it if it is the right one. `cancelled` is
+    /// asked meanwhile: a password no longer wanted is not kept, right or not.
     ///
     /// # Errors
     ///
     /// [`ArchiveFault::PasswordWrong`], or why the archive cannot be read.
-    fn unlock(&self, file: &Path, password: &Password) -> Result<(), ListError>;
+    fn unlock(
+        &self,
+        file: &Path,
+        password: &Password,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(), ListError>;
 
     /// Whether a tab is inside an archive now. Returns at once.
     fn in_use(&self, in_use: bool);
@@ -375,7 +382,9 @@ impl Tables {
             }
             mine.unwanted()
         };
-        let result = self.read_settled(file, stamp, &stop);
+        let result = self
+            .read_settled(file, stamp, None, &stop)
+            .map(|(table, _)| table);
         self.end(&mine, result.clone());
         if left.get() {
             return Err(ListError::Cancelled);
@@ -392,14 +401,18 @@ impl Tables {
     }
 
     /// Reads the table of `file`, as `stamp` says it is, again if it changed meanwhile, and keeps
-    /// it.
+    /// it: with `secret`, or else the password known. Gives also what the file was.
     fn read_settled(
         &self,
         file: &Path,
         mut stamp: Stamp,
+        secret: Option<&Secret>,
         stop: &dyn Fn() -> bool,
-    ) -> Result<Arc<Table>, ListError> {
-        let read_now = || (self.read)(file, self.passwords.get(file).as_ref(), stop);
+    ) -> Result<(Arc<Table>, Stamp), ListError> {
+        let read_now = || match secret {
+            Some(secret) => (self.read)(file, Some(secret), stop),
+            None => (self.read)(file, self.passwords.get(file).as_ref(), stop),
+        };
         let mut read = read_now();
         for _ in 0..READ_AGAIN {
             match stamp_of(file) {
@@ -414,7 +427,7 @@ impl Tables {
         let mut inner = lock(&self.inner);
         let gone = inner.keep(Held {
             file: file.to_path_buf(),
-            stamp,
+            stamp: stamp.clone(),
             table: table.clone(),
         });
         if !inner.in_use {
@@ -422,7 +435,7 @@ impl Tables {
         }
         drop(inner);
         drop(gone);
-        Ok(table)
+        Ok((table, stamp))
     }
 
     /// The tables kept go in a while, on a thread of their own, unless a tab is inside an archive
@@ -546,8 +559,32 @@ impl ArchiveFinder for Tables {
         }
     }
 
-    fn unlock(&self, file: &Path, password: &Password) -> Result<(), ListError> {
-        self.passwords.unlock(file, Secret::new(password.expose()))
+    fn unlock(
+        &self,
+        file: &Path,
+        password: &Password,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(), ListError> {
+        let secret = Secret::new(password.expose());
+        let wrong = ListError::Archive(ArchiveFault::PasswordWrong);
+        match self.table(file, cancelled) {
+            // (names in clear say nothing of the password)
+            Ok(_) => self.passwords.unlock(file, secret, cancelled),
+            // names that open with it prove it: no member is decoded, which can take seconds
+            Err(ListError::Archive(ArchiveFault::PasswordNeeded | ArchiveFault::PasswordWrong)) => {
+                let stamp = stamp_of(file)?;
+                match self.read_settled(file, stamp, Some(&secret), cancelled) {
+                    Err(ListError::Archive(ArchiveFault::PasswordNeeded)) => Err(wrong),
+                    Err(e) => Err(e),
+                    Ok(_) if cancelled() => Err(ListError::Cancelled),
+                    Ok((_, stamp)) => {
+                        self.passwords.set(file, stamp, secret);
+                        Ok(())
+                    }
+                }
+            }
+            Err(e) => Err(e),
+        }
     }
 
     fn in_use(&self, in_use: bool) {
@@ -563,7 +600,7 @@ impl ArchiveFinder for Tables {
 /// Why `work` is not carried out: it would go through a file as if it were a folder, an archive or
 /// another. Such a path reaches the operations from a hidden pane, whose folder nobody checked,
 /// or typed; Windows' shell would go into a zip and change it. Blocks on the disk.
-pub(crate) fn refused(work: &Work) -> Option<String> {
+pub(crate) fn refused(work: &Work) -> Option<DestRefused> {
     let paths = work.paths();
     let folder = match work {
         Work::Transfer {
@@ -587,26 +624,37 @@ pub(crate) fn refused(work: &Work) -> Option<String> {
             }
             let name = at.file_name().unwrap_or_default().to_string_lossy();
             return Some(if is_archive(at, &meta) {
-                messages::ARCHIVE_READ_ONLY.to_string()
+                read_only(at)
             } else {
-                messages::not_a_folder(&name)
+                DestRefused {
+                    text: messages::not_a_folder(&name),
+                    archive: None,
+                }
             });
         }
     }
     None
 }
 
+/// `archive` is one: nothing is written in it.
+fn read_only(archive: &Path) -> DestRefused {
+    DestRefused {
+        text: messages::ARCHIVE_READ_ONLY.to_string(),
+        archive: Some(archive.to_path_buf()),
+    }
+}
+
 /// Why the Copy or Move window refuses `work`: what [`refused`] says, and an archive typed as the
 /// destination, however it is typed. (Another file typed is the copy's new name.) Blocks on the
 /// disk.
-pub(crate) fn refused_as_typed(work: &Work) -> Option<String> {
+pub(crate) fn refused_as_typed(work: &Work) -> Option<DestRefused> {
     let archive = || {
         let Work::Transfer { dest, .. } = work else {
             return None;
         };
         let name = dest.file_name()?.to_string_lossy();
         let is_one = opens_on_enter(&name) && std::fs::metadata(dest).ok()?.is_file();
-        is_one.then(|| messages::ARCHIVE_READ_ONLY.to_string())
+        is_one.then(|| read_only(dest))
     };
     refused(work).or_else(archive)
 }

@@ -721,6 +721,70 @@ impl Dir {
     }
 }
 
+fn unlock(tables: &Tables, file: &Path, password: &str) -> Result<(), ListError> {
+    tables.unlock(file, &Password::new(password), &|| false)
+}
+
+/// Names that open with a password have proved it: no member is decoded for it. (Here none could
+/// be.) The table read for that is the listing's.
+#[test]
+fn encrypted_names_prove_the_password() {
+    let dir = Dir::new("proof");
+    let file = dir.locked("a.7z", "secret.txt", SECRET);
+    let mut bytes = std::fs::read(&file).unwrap();
+    // (the members' data follow the 32 bytes of the signature)
+    bytes[33] ^= 0xFF;
+    std::fs::write(&file, bytes).unwrap();
+    let (tables, reads) = counted(LONG);
+    assert_eq!(unlock(&tables, &file, "faux"), Err(WRONG));
+    assert_eq!(unlock(&tables, &file, SECRET), Ok(()));
+    let before = reads.load(Ordering::SeqCst);
+    assert_eq!(names(&list(&dirs(&tables), &file).unwrap()), ["secret.txt"]);
+    assert_eq!(reads.load(Ordering::SeqCst), before);
+}
+
+/// A zip's names are in clear: its password is tried on a member.
+#[test]
+fn names_in_clear_prove_nothing() {
+    let dir = Dir::new("clear");
+    let source = dir.0.join("a.txt");
+    std::fs::write(&source, "un").unwrap();
+    let file = dir.0.join("a.zip");
+    let options = hold_archive::CompressOptions {
+        password: Some(SECRET.into()),
+        ..Default::default()
+    };
+    let sources = [source];
+    let zip = Format::Zip;
+    hold_archive::compress_with(&sources, &file, zip, 1, &options, &mut |_| {}, &|| false).unwrap();
+    let tables = Tables::new();
+    assert_eq!(unlock(&tables, &file, "faux"), Err(WRONG));
+    assert_eq!(tables.passwords().get(&file), None);
+    assert_eq!(unlock(&tables, &file, SECRET), Ok(()));
+    assert!(tables.passwords().get(&file).is_some());
+}
+
+/// The right one, but no longer wanted.
+#[test]
+fn a_password_given_up_is_not_kept() {
+    let dir = Dir::new("givenup");
+    let file = dir.locked("a.7z", "secret.txt", SECRET);
+    let tables = Tables::new();
+    let asked = AtomicUsize::new(0);
+    for after in 0..4 {
+        asked.store(0, Ordering::SeqCst);
+        // (from the start, or once the reading has begun; the last look decides)
+        let stop = || asked.fetch_add(1, Ordering::SeqCst) >= after;
+        let gone = tables.unlock(&file, &Password::new(SECRET), &stop);
+        if gone.is_ok() {
+            assert!(after > 0, "never asked");
+            break;
+        }
+        assert_eq!(gone, Err(ListError::Cancelled));
+        assert_eq!(tables.passwords().get(&file), None);
+    }
+}
+
 const NEEDED: ListError = ListError::Archive(ArchiveFault::PasswordNeeded);
 const WRONG: ListError = ListError::Archive(ArchiveFault::PasswordWrong);
 
@@ -731,9 +795,9 @@ fn an_archive_opens_once_its_password_is_known() {
     let tables = Tables::new();
     let dirs = dirs(&tables);
     assert_eq!(list(&dirs, &file), Err(NEEDED));
-    assert_eq!(tables.unlock(&file, &Password::new("faux")), Err(WRONG));
+    assert_eq!(unlock(&tables, &file, "faux"), Err(WRONG));
     assert_eq!(list(&dirs, &file), Err(NEEDED), "a wrong one is not kept");
-    assert_eq!(tables.unlock(&file, &Password::new(SECRET)), Ok(()));
+    assert_eq!(unlock(&tables, &file, SECRET), Ok(()));
     assert_eq!(names(&list(&dirs, &file).unwrap()), ["secret.txt"]);
     assert_eq!(
         tables.passwords().get(&file),
@@ -746,7 +810,7 @@ fn an_archive_opens_once_its_password_is_known() {
     assert_eq!(list(&dirs, &file), Err(NEEDED));
     // one that is not there says so
     std::fs::remove_file(&file).unwrap();
-    let gone = tables.unlock(&file, &Password::new(SECRET));
+    let gone = unlock(&tables, &file, SECRET);
     assert_eq!(gone, Err(ListError::NotFound));
 }
 
@@ -755,7 +819,7 @@ fn a_password_outlives_the_tables() {
     let dir = Dir::new("outlives");
     let file = dir.locked("a.7z", "secret.txt", SECRET);
     let tables = Tables::with(Duration::from_millis(10), Table::read);
-    tables.unlock(&file, &Password::new(SECRET)).unwrap();
+    unlock(&tables, &file, SECRET).unwrap();
     list(&dirs(&tables), &file).unwrap();
     until("the table goes", || tables.kept() == 0);
     assert!(list(&dirs(&tables), &file).is_ok());
@@ -766,7 +830,7 @@ fn a_password_is_in_no_debug() {
     let dir = Dir::new("debug");
     let file = dir.locked("a.7z", "secret.txt", SECRET);
     let tables = Tables::new();
-    tables.unlock(&file, &Password::new(SECRET)).unwrap();
+    unlock(&tables, &file, SECRET).unwrap();
     let shown = format!("{:?}", tables.passwords());
     assert!(shown.contains("***") && !shown.contains(SECRET), "{shown}");
 }
@@ -791,7 +855,9 @@ fn a_reading_begun_without_the_password_is_done_again() {
     };
     let before = ask();
     until("it reads", || tables.waiting() == 1);
-    tables.unlock(&file, &Password::new(SECRET)).unwrap();
+    // (known without its table being kept, as a member's password is)
+    let stamp = stamp_of(&file).unwrap();
+    tables.passwords().set(&file, stamp, Secret::new(SECRET));
     let after = ask();
     until("both wait", || tables.waiting() == 2);
     open.send(()).unwrap();
@@ -804,6 +870,10 @@ mod refusals {
     use hold_core::ops::{Mode, OnConflict, Source, Step, Work};
 
     use super::*;
+
+    fn said(work: &Work) -> Option<String> {
+        refused(work).map(|r| r.text)
+    }
 
     fn copy(sources: &[PathBuf], dest: PathBuf, folder: bool) -> Work {
         Work::Transfer {
@@ -837,14 +907,11 @@ mod refusals {
         let archive = Some(messages::ARCHIVE_READ_ONLY.to_string());
         let plain = Some(messages::not_a_folder("b.txt"));
         for sources in [&one[..], &two[..]] {
-            assert_eq!(refused(&copy(sources, zip.clone(), true)), archive);
-            assert_eq!(refused(&copy(sources, zip.join("photos"), false)), archive);
-            assert_eq!(
-                refused(&copy(sources, zip.join("a").join("b"), true)),
-                archive
-            );
-            assert_eq!(refused(&copy(sources, text.join("x"), false)), plain);
-            assert_eq!(refused(&copy(sources, text.clone(), true)), plain);
+            assert_eq!(said(&copy(sources, zip.clone(), true)), archive);
+            assert_eq!(said(&copy(sources, zip.join("photos"), false)), archive);
+            assert_eq!(said(&copy(sources, zip.join("a").join("b"), true)), archive);
+            assert_eq!(said(&copy(sources, text.join("x"), false)), plain);
+            assert_eq!(said(&copy(sources, text.clone(), true)), plain);
             assert_eq!(refused(&copy(sources, real.clone(), true)), None);
             assert_eq!(refused(&copy(sources, dir.0.join("neuf"), true)), None);
             // a plain name, taken or not: the copy's
@@ -852,7 +919,13 @@ mod refusals {
             assert_eq!(refused(&copy(sources, dir.0.join("neuf.txt"), false)), None);
             // in the Copy window, an archive typed is refused however it is typed
             for folder in [true, false] {
-                let asked = |to: PathBuf| refused_as_typed(&copy(sources, to, folder));
+                let looked = |to: PathBuf| refused_as_typed(&copy(sources, to, folder));
+                // (it says which archive, for another folder to be proposed)
+                for to in [zip.clone(), zip.join("photos")] {
+                    assert_eq!(looked(to).unwrap().archive.as_ref(), Some(&zip));
+                }
+                assert!(looked(text.join("x")).unwrap().archive.is_none());
+                let asked = |to: PathBuf| looked(to).map(|r| r.text);
                 assert_eq!(asked(zip.clone()), archive);
                 assert_eq!(asked(zip.join("photos")), archive);
                 assert_eq!(asked(dir.0.join("neuf.zip")), None);
@@ -888,7 +961,7 @@ mod refusals {
                 to: zip.join("a.txt"),
             }]),
         ] {
-            assert_eq!(refused(&work), archive, "{work:?}");
+            assert_eq!(said(&work), archive, "{work:?}");
         }
         // the archive itself is a file like another
         let delete = Work::Delete {

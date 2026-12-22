@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use hold_core::ops::queue::Lanes;
 use hold_core::ops::{OpId, Outcome, Progress, Resolve, Work};
 use hold_core::state::{
-    BinCheckJob, Conflict, DestCheckJob, OpAnswer, OpControl, OpJob, RoomChoice,
+    BinCheckJob, Conflict, DestCheckJob, DestRefused, OpAnswer, OpControl, OpJob, RoomChoice,
 };
 
 /// Where operations are carried out: the disk (`hold-win`), or a test's fake.
@@ -49,7 +49,7 @@ pub trait OpSink: Send + Sync + 'static {
     /// What the recycle bin refuses of a Delete window's items.
     fn bin_check(&self, check: u64, refused: Vec<PathBuf>);
     /// Why the operation a Copy or Move window asks cannot go to its destination, if it cannot.
-    fn dest_check(&self, check: u64, refused: Option<String>);
+    fn dest_check(&self, check: u64, refused: Option<DestRefused>);
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -289,7 +289,7 @@ fn carry_out(source: &dyn OpSource, job: &OpJob, ctl: &OpCtl) -> Outcome {
     // (the state knows neither what a hidden pane's folder is, nor a path typed)
     if let Some(why) = crate::archives::refused(&job.work) {
         return Outcome {
-            fatal: Some(why),
+            fatal: Some(why.text),
             ..Outcome::default()
         };
     }
@@ -407,7 +407,7 @@ impl OpCtl {
             }
             fn done(&self, _: OpId, _: Outcome) {}
             fn bin_check(&self, _: u64, _: Vec<PathBuf>) {}
-            fn dest_check(&self, _: u64, _: Option<String>) {}
+            fn dest_check(&self, _: u64, _: Option<DestRefused>) {}
         }
         let (send, replies) = mpsc::channel();
         OpCtl(Arc::new(CtlInner {
@@ -504,7 +504,7 @@ mod tests {
             let _ = lock(&self.0).send(outcome);
         }
         fn bin_check(&self, _: u64, _: Vec<PathBuf>) {}
-        fn dest_check(&self, _: u64, _: Option<String>) {}
+        fn dest_check(&self, _: u64, _: Option<DestRefused>) {}
     }
 
     #[test]

@@ -637,6 +637,7 @@ test("what is typed for one password window is not in the next one", async () =>
       text: `Mot de passe de « ${archive} » :`,
       field: { value: "", select: [0, 0] },
       secret: true,
+      busy: null,
       onConflict: null,
       refusal: null,
       button: "Valider",

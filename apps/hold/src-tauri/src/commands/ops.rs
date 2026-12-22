@@ -28,10 +28,10 @@ pub async fn dialog_submit(
 }
 
 /// Escape, « Annuler », « Continuer les copies »: the window closes, nothing is done; what waited
-/// for a password is given up.
+/// for a password is given up. `shown`: the window it was pressed in.
 #[tauri::command]
-pub async fn dialog_cancel(app: AppHandle) {
-    hub(&app).intent(|core| core.dialog_cancel());
+pub async fn dialog_cancel(app: AppHandle, shown: u64) {
+    hub(&app).intent(move |core| core.dialog_cancel(shown));
 }
 
 /// The main button of the password window (Enter), drawn with `shown`: `password` is tried on its

@@ -33,6 +33,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use hold_core::archive::{ArchivePlace, Place, opens_on_enter};
+use hold_core::command::program_path;
 use hold_core::drive::Drive;
 use hold_core::entry::Entry;
 use hold_core::listing::{FolderSize, ListError, TabId};
@@ -44,8 +45,8 @@ use hold_core::rows::RowsPage;
 use hold_core::settings::{self, Settings};
 use hold_core::snapshot::Snapshot;
 use hold_core::state::{
-    CommandJob, CommandKind, Conflict, Content, Core, EditJob, Effects, ListJob, LookJob,
-    PasswordJob, Refusal, SortJob, ViewToken, WatchJob,
+    CommandJob, CommandKind, Conflict, Content, Core, DestRefused, EditJob, Effects, ListJob,
+    LookJob, PasswordJob, Refusal, SortJob, ViewToken, WatchJob,
 };
 
 use crate::archives::{ArchiveFinder, InArchive};
@@ -177,11 +178,22 @@ struct Inner {
     listed: Mutex<HashMap<TabId, PathBuf>>,
     /// The intents' queue; taken away when the hub goes, which ends its thread.
     queue: Mutex<Option<Sender<Task>>>,
+    /// The archives whose passwords are being tried.
+    tries: Mutex<Vec<Try>>,
     /// Each tab's sort: the one to run next, and whether its thread runs.
     sorts: Mutex<HashMap<TabId, SortSlot>>,
     /// How many sorts ran, for the tests.
     sorts_run: AtomicUsize,
     me: Weak<Inner>,
+}
+
+/// The passwords tried on an archive, one after the other.
+struct Try {
+    archive: PathBuf,
+    /// The one tried now, by its window ([`PasswordJob::ask`]), and what stops it.
+    ask: u64,
+    stop: Arc<AtomicBool>,
+    next: Vec<PasswordJob>,
 }
 
 /// A tab's sorting: one thread at most, running the latest sort asked.
@@ -253,6 +265,7 @@ impl Hub {
                 icons: config.icons,
                 listed: Mutex::default(),
                 queue: Mutex::new(Some(send)),
+                tries: Mutex::default(),
                 sorts: Mutex::default(),
                 sorts_run: AtomicUsize::new(0),
                 me: me.clone(),
@@ -527,6 +540,9 @@ impl Inner {
         for job in fx.look {
             self.look(job);
         }
+        for ask in fx.password_stops {
+            self.stop_try(ask);
+        }
         for job in fx.passwords {
             self.unlock(job);
         }
@@ -666,20 +682,76 @@ impl Inner {
     }
 
     /// Tries a password on its archive on a `hold-password` thread, and tells the state whether it
-    /// is the right one. Nothing here prints it.
+    /// is the right one. An archive has one such thread: some tries cannot be stopped, and those
+    /// asked meanwhile wait for its end. Nothing here prints a password.
     fn unlock(&self, job: PasswordJob) {
         let Some(archives) = self.archives.clone() else {
             return;
         };
-        let me = self.me.clone();
-        let _ = std::thread::Builder::new()
+        let mut tries = lock(&self.tries);
+        if let Some(on) = tries
+            .iter_mut()
+            .find(|t| path::same(&t.archive, &job.archive))
+        {
+            on.next.push(job);
+            return;
+        }
+        let first = Try {
+            archive: job.archive.clone(),
+            ask: job.ask,
+            stop: Arc::default(),
+            next: Vec::new(),
+        };
+        let mut stop = first.stop.clone();
+        tries.push(first);
+        drop(tries);
+        let (me, archive) = (self.me.clone(), job.archive.clone());
+        let started = std::thread::Builder::new()
             .name("hold-password".into())
             .spawn(move || {
-                let result = archives.unlock(&job.archive, &job.password);
-                if let Some(inner) = me.upgrade() {
-                    inner.intent(move |core| core.on_password(job.ask, result));
+                let mut job = job;
+                loop {
+                    let cancelled = || stop.load(Ordering::Relaxed);
+                    let result = archives.unlock(&job.archive, &job.password, &cancelled);
+                    let Some(inner) = me.upgrade() else {
+                        return;
+                    };
+                    let ask = job.ask;
+                    let next = inner.next_try(&job.archive);
+                    inner.intent(move |core| core.on_password(ask, result));
+                    let Some(next) = next else {
+                        return;
+                    };
+                    (job, stop) = next;
                 }
             });
+        if started.is_err() {
+            lock(&self.tries).retain(|t| !path::same(&t.archive, &archive));
+        }
+    }
+
+    /// What the thread that tries the passwords of `archive` does next; nothing: it ends.
+    fn next_try(&self, archive: &Path) -> Option<(PasswordJob, Arc<AtomicBool>)> {
+        let mut tries = lock(&self.tries);
+        let at = tries.iter().position(|t| path::same(&t.archive, archive))?;
+        if tries[at].next.is_empty() {
+            tries.remove(at);
+            return None;
+        }
+        let job = tries[at].next.remove(0);
+        tries[at].ask = job.ask;
+        tries[at].stop = Arc::default();
+        Some((job, tries[at].stop.clone()))
+    }
+
+    /// The password typed in window `ask` is not wanted any more: its try stops, or never starts.
+    fn stop_try(&self, ask: u64) {
+        for on in lock(&self.tries).iter_mut() {
+            on.next.retain(|job| job.ask != ask);
+            if on.ask == ask {
+                on.stop.store(true, Ordering::Relaxed);
+            }
+        }
     }
 
     /// Carries out a line of the command line on a `hold-command` thread: a folder looked
@@ -738,8 +810,10 @@ impl Inner {
                     }
                     CommandKind::Launch { program, args } => (program, args),
                 };
-                // (a program of an archive: Windows would look for it in the zip itself)
-                let folder = path::clean(&program).and_then(|p| path::parent(&p));
+                // (a program of an archive: Windows would look for it in the zip itself. It is
+                // read as the launch will: `program_path`)
+                let folder = program_path(&program, &dir)
+                    .and_then(|p| path::parent(&p).or_else(|| p.parent().map(Path::to_path_buf)));
                 let in_archive = folder.is_some_and(|f| {
                     let archives = archives.as_ref().filter(|_| !out.is_dir(&f));
                     archives.is_some_and(|a| a.locate(&f).is_some())
@@ -983,7 +1057,7 @@ impl OpSink for OpsTo {
         });
     }
 
-    fn dest_check(&self, check: u64, refused: Option<String>) {
+    fn dest_check(&self, check: u64, refused: Option<DestRefused>) {
         self.intent(move |core| core.on_dest_check(check, refused));
     }
 }

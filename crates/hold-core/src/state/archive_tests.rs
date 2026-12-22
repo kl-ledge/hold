@@ -866,7 +866,7 @@ fn destination_is_the_archive_folder() {
         assert_eq!(field.value, r"E:\arch\");
         assert_eq!(field.select, [0, 8]);
         // hidden, it is still known to be one
-        core.dialog_cancel();
+        core.dialog_cancel(core.dialog_shown());
         act(&mut core, Action::TwoPanes);
         on(&mut core, "z.txt");
         act(&mut core, action);
@@ -886,7 +886,7 @@ fn typed_archive_destination_is_refused() {
         let job = &fx.dest_checks[0];
         assert!(core.snapshot().dialog.is_some(), "open meanwhile");
         assert_eq!(tab_view(&core).marked, 4);
-        let fx = core.on_dest_check(job.check, Some(READ_ONLY.into()));
+        let fx = core.on_dest_check(job.check, through(r"E:\autre\b.zip"));
         assert!(fx.is_empty());
         let d = core.snapshot().dialog.unwrap();
         assert_eq!(d.refusal.as_deref(), Some(READ_ONLY));
@@ -900,6 +900,107 @@ fn typed_archive_destination_is_refused() {
         assert_eq!(core.snapshot().dialog, None);
         assert_eq!(tab_view(&core).marked, 0);
     }
+}
+
+/// The answer to a destination that is, or goes through, the archive `file`.
+fn through(file: &str) -> Option<DestRefused> {
+    Some(DestRefused {
+        text: READ_ONLY.into(),
+        archive: Some(file.into()),
+    })
+}
+
+/// A session's hidden tab, never listed: the window proposes a path the state cannot know to be
+/// in an archive. The look at it finds out, and the archive's folder is proposed instead.
+#[test]
+fn a_proposed_destination_in_an_archive_becomes_its_folder() {
+    for action in [Action::CopyToOther, Action::MoveToOther] {
+        let mut core = hidden_pane(r"D:\x", r"E:\arch\a.zip\photos");
+        let mut feed = Feed::of(&core.start());
+        feed.batch(&mut core, vec![file("un.txt", 1)], true);
+        act(&mut core, Action::MarkAll);
+        act(&mut core, action);
+        let before = core.snapshot().dialog.unwrap();
+        let proposed = before.field.unwrap().value;
+        assert_eq!(proposed, r"E:\arch\a.zip\photos\");
+        let fx = submit(&mut core, &proposed);
+        let fx = core.on_dest_check(fx.dest_checks[0].check, through(r"E:\arch\a.zip"));
+        assert!(fx.is_empty(), "nothing is copied: {fx:?}");
+        let d = core.snapshot().dialog.unwrap();
+        let field = d.field.unwrap();
+        assert_eq!((field.value.as_str(), field.select), (r"E:\arch\", [0, 8]));
+        assert_eq!((d.refusal, d.busy), (None, None));
+        assert_eq!(tab_view(&core).marked, 1);
+        // a press on the window as it was does nothing
+        let late = core.dialog_submit(&proposed, OnConflict::Ask, false, before.shown);
+        assert!(late.is_empty());
+        // pressed again, seen
+        let fx = submit(&mut core, &field.value);
+        let fx = core.on_dest_check(fx.dest_checks[0].check, None);
+        assert!(
+            matches!(&fx.ops[0].work, Work::Transfer { dest, folder: true, .. }
+                if dest == Path::new(r"E:\arch"))
+        );
+    }
+    // typed: refused. So is one proposed that the sources themselves forbid
+    for (typed, file) in [
+        (r"E:\autre\b.zip\", r"E:\autre\b.zip"),
+        (r"E:\arch\a.zip\photos\", r"D:\x.zip"),
+    ] {
+        let mut core = hidden_pane(r"D:\x", r"E:\arch\a.zip\photos");
+        let mut feed = Feed::of(&core.start());
+        feed.batch(&mut core, vec![super::tests::file("un.txt", 1)], true);
+        act(&mut core, Action::Down);
+        act(&mut core, Action::CopyToOther);
+        let fx = submit(&mut core, typed);
+        core.on_dest_check(fx.dest_checks[0].check, through(file));
+        let d = core.snapshot().dialog.unwrap();
+        assert_eq!(d.refusal.as_deref(), Some(READ_ONLY));
+        assert_eq!(d.field.unwrap().value, r"E:\arch\a.zip\photos\");
+    }
+}
+
+#[test]
+fn the_window_says_that_it_looks_and_the_same_press_counts_once() {
+    let busy = |core: &Core| core.snapshot().dialog.and_then(|d| d.busy);
+    let mut core = disk();
+    on(&mut core, "z.txt");
+    act(&mut core, Action::CopyToOther);
+    assert_eq!(busy(&core), None);
+    let first = submit(&mut core, r"E:\un").dest_checks.remove(0);
+    assert_eq!(busy(&core).as_deref(), Some("Vérification…"));
+    assert!(submit(&mut core, r"E:\un").is_empty(), "asked already");
+    // another choice, or the queue, is another press
+    let shown = core.dialog_shown();
+    let fx = core.dialog_submit(r"E:\un", OnConflict::Skip, false, shown);
+    assert_eq!(fx.dest_checks.len(), 1);
+    let fx = core.dialog_submit(r"E:\un", OnConflict::Skip, true, shown);
+    assert_eq!(fx.dest_checks.len(), 1);
+    assert!(core.on_dest_check(first.check, None).is_empty());
+    core.on_dest_check(fx.dest_checks[0].check, through(r"E:\un"));
+    assert_eq!(busy(&core), None);
+    // refused, it can be asked again
+    assert_eq!(submit(&mut core, r"E:\un").dest_checks.len(), 1);
+}
+
+#[test]
+fn an_escape_for_a_window_replaced_is_dropped() {
+    let mut core = disk();
+    act(&mut core, Action::NewFolder);
+    let old = core.dialog_shown();
+    core.dialog_cancel(old);
+    act(&mut core, Action::NewFile);
+    core.dialog_cancel(old);
+    assert!(core.snapshot().dialog.is_some(), "it was for the other one");
+    core.dialog_cancel(core.dialog_shown());
+    // the same window that says something else since is still the one meant
+    on(&mut core, "z.txt");
+    let fx = act(&mut core, Action::Delete);
+    let seen = core.dialog_shown();
+    core.on_bin_check(fx.bin_checks[0].check, fx.bin_checks[0].paths.clone());
+    assert_ne!(core.dialog_shown(), seen);
+    core.dialog_cancel(seen);
+    assert_eq!(core.snapshot().dialog, None);
 }
 
 #[test]
@@ -919,7 +1020,7 @@ fn a_late_look_at_a_destination_starts_nothing() {
     // closed meanwhile, another one open
     act(&mut core, Action::CopyToOther);
     let gone = submit(&mut core, r"E:\un").dest_checks.remove(0);
-    core.dialog_cancel();
+    core.dialog_cancel(core.dialog_shown());
     act(&mut core, Action::CopyToOther);
     assert!(core.on_dest_check(gone.check, None).is_empty());
     assert!(core.snapshot().dialog.is_some());
@@ -1027,7 +1128,7 @@ fn a_folder_told_to_be_on_the_disk_stays_so_while_it_is_read_again() {
     core.on_place(tab, fx.list[0].generation, Place::Disk);
     act(&mut core, Action::NewFolder);
     assert!(core.snapshot().dialog.is_some(), "told");
-    core.dialog_cancel();
+    core.dialog_cancel(core.dialog_shown());
     // read again before anything came
     let fx = act(&mut core, Action::Refresh);
     assert_eq!(started(&fx), Path::new(r"E:\arch\x.zip"));
@@ -1170,7 +1271,7 @@ fn under_a_folder_told_to_be_on_the_disk_only_the_new_names_count() {
     let new_folder = |core: &mut Core| {
         act(core, Action::NewFolder);
         let opened = core.snapshot().dialog.is_some();
-        core.dialog_cancel();
+        core.dialog_cancel(core.dialog_shown());
         opened
     };
     let mut feed = Feed::of(&core.navigate(tab, r"E:\arch\x.zip"));
