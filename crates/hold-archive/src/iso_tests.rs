@@ -64,7 +64,7 @@ fn a_drive_that_goes_away_is_not_a_damaged_image() {
     let Ok(mut fs) = IsoFs::mount(device, MountOptions::new()) else {
         panic!("the image mounts")
     };
-    let big = walk(&mut fs).unwrap().remove(0);
+    let big = walk(&mut fs, &|| Ok(())).unwrap().remove(0);
     fs.open(big.id, OpenMode::Read).unwrap();
     let mut reader = NodeReader {
         fs: &mut fs,

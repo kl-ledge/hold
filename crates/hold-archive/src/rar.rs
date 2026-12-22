@@ -12,68 +12,28 @@
 use std::path::Path;
 
 use crate::error::{ArchiveError, Result};
-use crate::{ArchiveEntry, ExtractStats, Options, Progress, fs};
+use crate::{Secret, fs, own};
 
-/// Opens the archive (any volume of a set), with the password when one is given.
-fn open(path: &Path, opts: &Options) -> Result<rarchive::Archive> {
-    rarchive::Archive::open_with_password(fs::system(path), opts.pw())
-        .map_err(|e| crate::own::map_open_err(e, path))
+/// Opens the archive (any volume of a set), with the password when one is given. Works also for
+/// archives that can't be extracted: their names still show.
+pub(crate) fn open(path: &Path, password: Option<&Secret>) -> Result<rarchive::Archive> {
+    rarchive::Archive::open_with_password(fs::system(path), Secret::given(password))
+        .map_err(|e| own::map_open_err(e, path))
 }
 
-/// The archive, when every member can be extracted; otherwise the reason, for the user.
-fn extractable(path: &Path, opts: &Options) -> Result<rarchive::Archive> {
-    let a = open(path, opts)?;
+/// The refusal of an archive with a member that can't be extracted.
+pub(crate) fn extractable(a: &rarchive::Archive) -> Result<()> {
     if let Some((_, why)) = a.unsupported() {
-        return Err(crate::own::map_err(why));
+        return Err(own::map_err(why));
     }
-    Ok(a)
-}
-
-/// Verifies the password up front (wrong ones are refused before anything is written).
-pub fn check_password(path: &Path, opts: &Options) -> Result<()> {
-    extractable(path, opts)?
-        .verify_password()
-        .map_err(crate::own::map_err)
-}
-
-/// The members. Works also for archives that can't be extracted (their names still show).
-pub fn list(path: &Path, opts: &Options) -> Result<Vec<ArchiveEntry>> {
-    let a = open(path, opts)?;
-    // legacy (OEM) names and DOS-only times, which RAR 1.5-4 archives mostly have
-    Ok(crate::own::entries_of(&a)
-        .into_iter()
-        .map(|e| ArchiveEntry {
-            size: if e.is_dir { 0 } else { e.size },
-            packed: if e.is_dir { 0 } else { e.packed },
-            ..e
-        })
-        .collect())
-}
-
-/// Encrypted headers (names hidden) or any encrypted member.
-pub fn needs_password(path: &Path) -> Result<bool> {
-    match rarchive::Archive::open(fs::system(path)) {
-        Ok(a) => Ok(a.needs_password()),
-        Err(rarchive::Error::NeedPassword) => Ok(true),
-        Err(e) => Err(crate::own::map_open_err(e, path)),
+    // a stored file is as long as its data: one that says less is cut by the decoder in silence
+    let lies = |e: &rarchive::Entry| {
+        e.method == 0 && !e.is_dir && !e.is_link && !e.encrypted && e.packed_size > e.size
+    };
+    if a.entries().iter().any(lies) {
+        return Err(ArchiveError::TooBig);
     }
-}
-
-pub fn extract(
-    path: &Path,
-    dest: &Path,
-    opts: &Options,
-    progress: &mut dyn FnMut(Progress),
-    cancelled: &dyn Fn() -> bool,
-) -> Result<ExtractStats> {
-    let a = extractable(path, opts)?;
-    if a.needs_password() {
-        if opts.pw().is_none() {
-            return Err(ArchiveError::PasswordNeeded);
-        }
-        a.verify_password().map_err(crate::own::map_err)?;
-    }
-    crate::own::extract(a, dest, &crate::Only::new(opts), progress, cancelled)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -106,6 +66,10 @@ pub(crate) mod fixture {
     pub enum Item<'a> {
         Dir(&'a str),
         File(&'a str, &'a [u8]),
+        /// A symbolic link and its target.
+        Link(&'a str, &'a str),
+        /// A stored file that says it has this many bytes.
+        Lying(&'a str, &'a [u8], u64),
     }
 
     /// One volume. `number` 0 = first (or only) volume; `more` = another volume follows.
@@ -126,15 +90,31 @@ pub(crate) mod fixture {
         for it in items {
             let (name, data, dir) = match it {
                 Item::Dir(n) => (*n, &[][..], true),
-                Item::File(n, d) => (*n, *d, false),
+                Item::File(n, d) | Item::Lying(n, d, _) => (*n, *d, false),
+                Item::Link(n, _) => (*n, &[][..], false),
             };
+            let size = match it {
+                Item::Lying(_, _, size) => *size,
+                _ => data.len() as u64,
+            };
+            // redirection record: type 5, symbolic link, no flags, target
+            let mut extra = Vec::new();
+            if let Item::Link(_, to) = it {
+                let mut record = [vint(5), vint(1), vint(0), vint(to.len() as u64)].concat();
+                record.extend_from_slice(to.as_bytes());
+                extra = [vint(record.len() as u64), record].concat();
+            }
             let mut body = vint(2);
-            body.extend(vint(if dir { 0 } else { 2 })); // header flags: data area follows
+            // header flags: data area follows, extra area
+            body.extend(vint(if dir { 0 } else { 2 } + u64::from(!extra.is_empty())));
+            if !extra.is_empty() {
+                body.extend(vint(extra.len() as u64));
+            }
             if !dir {
                 body.extend(vint(data.len() as u64));
             }
             body.extend(vint(if dir { 1 } else { 4 })); // file flags: directory / CRC present
-            body.extend(vint(data.len() as u64)); // unpacked size
+            body.extend(vint(size)); // unpacked size
             body.extend(vint(0)); // attributes
             if !dir {
                 body.extend_from_slice(&crc32fast::hash(data).to_le_bytes());
@@ -143,6 +123,7 @@ pub(crate) mod fixture {
             body.extend(vint(0)); // host os
             body.extend(vint(name.len() as u64));
             body.extend_from_slice(name.as_bytes());
+            body.extend(extra);
             out.extend(block(body, data));
         }
         let mut body = vint(5);

@@ -1,0 +1,760 @@
+// Copyright (c) 2026 Özer Güzel (gelenmedya). MIT License: see vendor/rustyfiles/LICENSE.
+// From rustyfiles crates/rf-archive/src/{lib,own,parwrite}.rs at 00303a5, adapted for Hold.
+
+//! An extraction, or a test, at work: the threads that decode and write, and the calling one,
+//! which follows them, gives finished files the place of those they replace, and tells the
+//! [`Watcher`].
+
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::{self, BufWriter, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::mpsc::{RecvTimeoutError, SyncSender, sync_channel};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use crate::drive::{Source, Taker};
+use crate::error::{ArchiveError, Result, guarded};
+use crate::extract::{How, Plan, Stats, Target};
+use crate::format::Kind;
+use crate::list::{CHUNK, Found};
+use crate::names_on_disk::{unique_path, unlinked};
+use crate::own::{IoPriority, failed_at};
+use crate::parwrite::{Pool, SMALL, threads};
+use crate::place::rename_free;
+use crate::table::Stamp;
+use crate::volume::source_len;
+use crate::{Failure, Secret, Table, Watcher, fs, messages, timeconv};
+
+/// How often the calling thread looks up.
+const TICK: Duration = Duration::from_millis(50);
+
+/// Bytes written to an archive that does not say its size, between two looks at the free space.
+const LOOK: u64 = 8 << 20;
+/// What is written but not yet counted by the system, at most.
+const UNCOUNTED: u64 = 2 << 20;
+
+/// After this many encrypted members that did not decrypt, and none that did, the password is wrong.
+const MAX_DOUBTS: usize = 8;
+
+/// What the members are read for.
+pub(crate) enum Aim<'a> {
+    /// Nothing: to know whether they can be.
+    Test,
+    /// To be files.
+    Write {
+        plan: Plan,
+        dest: &'a Path,
+        /// The free space to leave, for an archive that does not say its size.
+        keep_free: u64,
+    },
+}
+
+/// What the threads share.
+pub(crate) struct Job<'a> {
+    file: &'a Path,
+    table: &'a Table,
+    password: Option<&'a Secret>,
+    watcher: &'a dyn Watcher,
+    aim: Aim<'a>,
+    /// The members someone took already.
+    begun: Vec<AtomicBool>,
+    stopped: AtomicBool,
+    /// Why all stops: the first reason.
+    stop: Mutex<Option<ArchiveError>>,
+    /// Bytes of the members, and bytes of the archive for those read as a stream.
+    done: AtomicU64,
+    read: Arc<AtomicU64>,
+    finished: AtomicU64,
+    failed: Mutex<Vec<(usize, Failure)>>,
+    doubts: Mutex<usize>,
+    /// The password was seen to be right.
+    decrypted: AtomicBool,
+    folders: Mutex<Folders>,
+    /// Bytes that may be written before the next look at the free space.
+    room: Mutex<u64>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// What a thread did on the disk, for the calling one to tell.
+enum Event {
+    Made(PathBuf),
+    Wrote {
+        at: PathBuf,
+        bytes: u64,
+        renamed: bool,
+    },
+    /// The member `i` is whole in `new`, and takes the place of `old`.
+    Replace {
+        i: usize,
+        new: Out,
+        old: PathBuf,
+    },
+}
+
+impl<'a> Job<'a> {
+    pub(crate) fn new(
+        file: &'a Path,
+        table: &'a Table,
+        password: Option<&'a Secret>,
+        watcher: &'a dyn Watcher,
+        aim: Aim<'a>,
+    ) -> Self {
+        Job {
+            file,
+            table,
+            password,
+            watcher,
+            aim,
+            begun: table.members.iter().map(|_| false.into()).collect(),
+            stopped: AtomicBool::new(false),
+            stop: Mutex::default(),
+            done: AtomicU64::new(0),
+            read: Arc::default(),
+            finished: AtomicU64::new(0),
+            failed: Mutex::default(),
+            doubts: Mutex::default(),
+            decrypted: AtomicBool::new(false),
+            folders: Mutex::default(),
+            room: Mutex::default(),
+        }
+    }
+
+    /// The files read to their end.
+    pub(crate) fn finished(&self) -> u64 {
+        self.finished.load(Ordering::Relaxed)
+    }
+
+    fn target(&self, i: usize) -> Option<&Target> {
+        match &self.aim {
+            Aim::Test => None,
+            Aim::Write { plan, .. } => plan.targets.get(i)?.as_ref(),
+        }
+    }
+
+    fn is_file(&self, i: usize) -> bool {
+        match &self.aim {
+            Aim::Test => self.table.is_file_member(i),
+            Aim::Write { .. } => self.target(i).is_some_and(|t| !t.folder),
+        }
+    }
+
+    fn is_taken(&self, i: usize) -> bool {
+        self.is_file(i) || self.target(i).is_some()
+    }
+
+    fn size(&self, i: usize) -> u64 {
+        self.table.members[i].size
+    }
+
+    /// Asks the watcher; blocks during a pause.
+    fn ask(&self) -> Result<()> {
+        if self.stopped.load(Ordering::Relaxed) {
+            return Err(self.why());
+        }
+        self.watcher.check().map_err(|e| self.halt(e))
+    }
+
+    /// Stops all the threads for `e`, unless something else already did; gives the reason.
+    fn halt(&self, e: ArchiveError) -> ArchiveError {
+        lock(&self.stop).get_or_insert(e);
+        self.stopped.store(true, Ordering::Relaxed);
+        self.why()
+    }
+
+    fn why(&self) -> ArchiveError {
+        lock(&self.stop).clone().unwrap_or(ArchiveError::Cancelled)
+    }
+
+    fn note(&self, i: usize, message: String) {
+        let name = self.table.path_of(i).unwrap_or_default();
+        lock(&self.failed).push((i, Failure { name, message }));
+    }
+
+    /// The member `i` cannot be read. An error when no other can be either.
+    fn unreadable(&self, i: usize, e: ArchiveError) -> Result<()> {
+        self.begun[i].store(true, Ordering::Relaxed);
+        let kind = self.table.format;
+        match e {
+            ArchiveError::Damaged(_) | ArchiveError::Unsupported(_)
+                if kind.is_tar() || kind.is_single() =>
+            {
+                return Err(self.halt(e));
+            }
+            ArchiveError::Unsupported(_) => self.note(i, messages::text(&e)),
+            ArchiveError::Damaged(_) => self.note(i, messages::DAMAGED_MEMBER.into()),
+            ArchiveError::PasswordWrong if !self.table.members[i].encrypted => {
+                self.note(i, messages::DAMAGED_MEMBER.into());
+            }
+            ArchiveError::PasswordWrong => {
+                // a damaged member looks the same: the other members tell
+                self.note(i, messages::DAMAGED_MEMBER.into());
+                let mut doubts = lock(&self.doubts);
+                *doubts += 1;
+                if *doubts >= MAX_DOUBTS && !self.decrypted.load(Ordering::Relaxed) {
+                    return Err(self.halt(e));
+                }
+            }
+            // the archive is gone, a member is bigger than it said, a cancel…
+            e => return Err(self.halt(e)),
+        }
+        Ok(())
+    }
+
+    /// The member `i` cannot be written. An error when no other can be either.
+    fn unwritable(&self, i: usize, e: io::Error) -> Result<()> {
+        let Aim::Write { dest, .. } = &self.aim else {
+            return Ok(());
+        };
+        let full = matches!(
+            e.kind(),
+            io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded
+        );
+        if full || fs::metadata(dest).is_err() {
+            return Err(self.halt(failed_at(e, dest)));
+        }
+        // (one of ours, wrapped)
+        let text = match ArchiveError::from(e) {
+            ArchiveError::Io(text) => text,
+            e => messages::text(&e),
+        };
+        self.note(i, text);
+        Ok(())
+    }
+
+    /// Before `n` bytes are written: whether they leave [`Aim::Write::keep_free`].
+    fn room_for(&self, n: u64) -> Result<()> {
+        let Aim::Write {
+            dest, keep_free, ..
+        } = &self.aim
+        else {
+            return Ok(());
+        };
+        let mut room = lock(&self.room);
+        if *room < n {
+            // (unknown: as if there were room)
+            let free = free_bytes(dest).unwrap_or(u64::MAX);
+            let spare = free.saturating_sub(*keep_free).saturating_sub(UNCOUNTED);
+            if spare < n {
+                return Err(self.halt(failed_at(disk_full(), dest)));
+            }
+            *room = spare.min(LOOK.max(n));
+        }
+        *room -= n;
+        Ok(())
+    }
+
+    /// Reads all the members the aim wants. Blocks; [`Watcher::check`] is called on every thread,
+    /// the rest of the watcher on this one.
+    pub(crate) fn run(&self) -> Result<Stats> {
+        if Stamp::of(self.file)? != self.table.stamp {
+            return Err(self.changed());
+        }
+        let kind = self.table.format;
+        let members = 0..self.table.members.len();
+        let files = || members.clone().filter(|&i| self.is_file(i));
+        let source = Source::open(self.file, kind, self.password, &|| self.ask())?;
+        if let Source::Own(a, ..) = &source {
+            // (the other readers give each name as they come to it)
+            let same = |(i, e)| self.table.is(i, &crate::own::display_name(e));
+            if a.entries().len() != members.len() || !a.entries().iter().enumerate().all(same) {
+                return Err(self.changed());
+            }
+        }
+        if files().any(|i| self.table.members[i].encrypted) {
+            source.verify(self.file, self.password)?;
+            // (a zip's check lets some wrong passwords through)
+            self.decrypted.store(kind != Kind::Zip, Ordering::Relaxed);
+        }
+        let sum = files().fold(0u64, |sum, i| sum.saturating_add(self.size(i)));
+        if let Aim::Write { dest, .. } = &self.aim
+            && !kind.is_single()
+            && free_bytes(dest).is_some_and(|free| sum > free)
+        {
+            return Err(failed_at(disk_full(), dest));
+        }
+        let streamed = kind.is_tar() || kind.is_single();
+        let total = if streamed {
+            source_len(self.file)?
+        } else {
+            sum
+        };
+        let small = match &self.aim {
+            Aim::Write { .. } if source.is_serial() && !kind.is_single() => {
+                files().filter(|&i| self.size(i) <= SMALL).count()
+            }
+            _ => 0,
+        };
+
+        let mut stats = Stats::default();
+        std::thread::scope(|s| {
+            // (made here: were this thread to panic, those at work would find it gone and end)
+            let (tx, rx) = sync_channel(256);
+            s.spawn(move || {
+                if let Err(e) = guarded(|| self.work(&source, small, &tx)) {
+                    self.halt(e);
+                }
+            });
+            let mut told = Instant::now();
+            loop {
+                match rx.recv_timeout(TICK) {
+                    Ok(event) => self.settle(event, &mut stats),
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => break,
+                }
+                // (a pause holds this thread too)
+                if self.ask().is_ok() && told.elapsed() >= TICK {
+                    told = Instant::now();
+                    let done = if streamed { &self.read } else { &self.done };
+                    let done = done.load(Ordering::Relaxed).min(total);
+                    self.watcher.progress(done, total);
+                }
+            }
+        });
+        if self.stopped.load(Ordering::Relaxed) {
+            return Err(self.why());
+        }
+        if *lock(&self.doubts) > 0 && !self.decrypted.load(Ordering::Relaxed) {
+            return Err(ArchiveError::PasswordWrong);
+        }
+        self.watcher.progress(total, total);
+        let mut failed = std::mem::take(&mut *lock(&self.failed));
+        failed.sort_by_key(|&(i, _)| i);
+        stats.failed = failed.into_iter().map(|(_, f)| f).collect();
+        match &self.aim {
+            Aim::Test => stats.files = self.finished(),
+            Aim::Write { plan, .. } => stats.skipped_links = plan.links,
+        }
+        Ok(stats)
+    }
+
+    fn changed(&self) -> ArchiveError {
+        ArchiveError::Io(messages::at_path(self.file, messages::ARCHIVE_CHANGED))
+    }
+
+    /// The decoding thread's work, and with it that of the threads it starts.
+    fn work(&self, source: &Source, small: usize, tx: &SyncSender<Event>) -> Result<()> {
+        self.ask()?;
+        if let Aim::Write { dest, .. } = &self.aim {
+            let made = lock(&self.folders).enter(dest, Path::new(""), tx);
+            made.map_err(|e| failed_at(e, dest))?;
+        }
+        let read = |pool: Option<&Pool>| {
+            source.drive(self.file, self.password, &self.read, &|| Writer {
+                job: self,
+                tx: tx.clone(),
+                pool,
+                open: None,
+            })
+        };
+        if small < 2 {
+            return read(None);
+        }
+        let write = |i: usize, data: Vec<u8>| {
+            if let Err(e) = guarded(|| self.write_small(i, &data, tx)) {
+                self.halt(e);
+            }
+        };
+        Pool::run(threads().min(small), &write, |pool| read(Some(pool)))
+    }
+
+    /// Writes a small file whole, on a thread of the pool.
+    fn write_small(&self, i: usize, data: &[u8], tx: &SyncSender<Event>) -> Result<()> {
+        self.ask()?;
+        let mut out = match self.create(i, tx) {
+            Ok(out) => out,
+            Err(e) => return self.unwritable(i, e),
+        };
+        for piece in data.chunks(CHUNK) {
+            self.ask()?;
+            if let Err(e) = out.write(piece) {
+                drop(out);
+                return self.unwritable(i, e);
+            }
+        }
+        self.close(i, out, tx)
+    }
+
+    /// Makes the file of the member `i`, and the folders it needs.
+    fn create(&self, i: usize, tx: &SyncSender<Event>) -> io::Result<Out> {
+        let (Aim::Write { dest, .. }, Some(target)) = (&self.aim, self.target(i)) else {
+            return Err(io::ErrorKind::NotFound.into());
+        };
+        let dir = target.rel.parent().unwrap_or(Path::new(""));
+        let name = target.rel.file_name().unwrap_or_default();
+        let wanted = lock(&self.folders).enter(dest, dir, tx)?.join(name);
+        // (a finished file, closed, is scanned by the antivirus: at the priority of any other)
+        let _io = IoPriority::raise();
+        if target.how == How::Replace && is_plain_file(&wanted) {
+            // under a name of its own until it is whole
+            static N: AtomicU32 = AtomicU32::new(0);
+            loop {
+                let n = N.fetch_add(1, Ordering::Relaxed);
+                let new = wanted.with_file_name(format!(".hold-{}-{n}.tmp", std::process::id()));
+                match fs::create_new(&new) {
+                    Ok(file) => return Ok(Out::new(file, new, Some(wanted), false)),
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+        let wanted = match &target.how {
+            How::As(name) => wanted.with_file_name(name),
+            _ => wanted,
+        };
+        // never over anything: `create_new` closes the race with whoever takes the name
+        let mut at = unique_path(&wanted, true);
+        loop {
+            match fs::create_new(&at) {
+                Ok(file) => {
+                    let renamed = at != wanted;
+                    return Ok(Out::new(file, at, None, renamed));
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                    // (every free name taken: the same one again would loop for ever)
+                    let next = unique_path(&wanted, true);
+                    if next == at {
+                        return Err(e);
+                    }
+                    at = next;
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    /// The file is whole: closes it, dated, and tells.
+    fn close(&self, i: usize, mut out: Out, tx: &SyncSender<Event>) -> Result<()> {
+        let _io = IoPriority::raise();
+        let bytes = match out.finish(self.table.members[i].modified) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                drop(out);
+                return self.unwritable(i, e);
+            }
+        };
+        let event = match out.over.take() {
+            Some(old) => Event::Replace { i, new: out, old },
+            None => Event::Wrote {
+                renamed: out.renamed,
+                at: out.keep(),
+                bytes,
+            },
+        };
+        // (the calling thread is only gone when it panicked)
+        tx.send(event)
+            .map_err(|_| self.halt(ArchiveError::Damaged(None)))
+    }
+
+    /// On the calling thread: what another did on the disk.
+    fn settle(&self, event: Event, stats: &mut Stats) {
+        let (at, bytes, renamed) = match event {
+            Event::Made(at) => return self.watcher.wrote(&at),
+            Event::Wrote { at, bytes, renamed } => (at, bytes, renamed),
+            // (dropped, `new` is removed)
+            Event::Replace { i, new, old } => {
+                if self.ask().is_err() {
+                    return;
+                }
+                let moved = match is_plain_file(&old) {
+                    true => self.watcher.replacing(&old),
+                    // (gone since, or no longer what the answer was about)
+                    false => Ok(()),
+                };
+                match moved.and_then(|()| rename_free(&new.at, &old, true)) {
+                    Ok(at) => {
+                        let (renamed, bytes) = (at != old, new.bytes);
+                        new.keep();
+                        (at, bytes, renamed)
+                    }
+                    Err(e) => {
+                        // (when nothing else can be written, all has been told to stop)
+                        let _ = self.unwritable(i, e);
+                        return;
+                    }
+                }
+            }
+        };
+        stats.files += 1;
+        stats.bytes += bytes;
+        stats.renamed += u64::from(renamed);
+        self.watcher.wrote(&at);
+    }
+}
+
+fn is_plain_file(p: &Path) -> bool {
+    fs::symlink_metadata(p).is_ok_and(|m| m.is_file())
+}
+
+/// A file being written. Dropped before it is [kept](Out::keep), it is removed.
+struct Out {
+    /// `None` once closed.
+    file: Option<BufWriter<File>>,
+    /// Empty once kept.
+    at: PathBuf,
+    /// The file whose place it takes.
+    over: Option<PathBuf>,
+    /// It has another name than its member, whose own was taken.
+    renamed: bool,
+    bytes: u64,
+}
+
+impl Out {
+    fn new(file: File, at: PathBuf, over: Option<PathBuf>, renamed: bool) -> Out {
+        Out {
+            file: Some(BufWriter::with_capacity(1 << 20, file)),
+            at,
+            over,
+            renamed,
+            bytes: 0,
+        }
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.bytes += bytes.len() as u64;
+        match &mut self.file {
+            Some(file) => file.write_all(bytes),
+            None => Ok(()),
+        }
+    }
+
+    fn finish(&mut self, modified: Option<std::time::SystemTime>) -> io::Result<u64> {
+        if let Some(file) = &mut self.file {
+            file.flush()?;
+            if let Some(t) = modified {
+                timeconv::set_created(file.get_ref(), t);
+                let _ = file.get_ref().set_modified(t);
+            }
+        }
+        self.file = None;
+        Ok(self.bytes)
+    }
+
+    /// The file stays; gives its path.
+    fn keep(mut self) -> PathBuf {
+        std::mem::take(&mut self.at)
+    }
+}
+
+impl Drop for Out {
+    fn drop(&mut self) {
+        if self.at.as_os_str().is_empty() {
+            return;
+        }
+        if let Some(file) = self.file.take() {
+            // (without writing what is still in the buffer)
+            drop(file.into_parts());
+        }
+        let _ = fs::remove_file(&self.at);
+    }
+}
+
+/// One decoding thread's side of a [`Job`].
+struct Writer<'a> {
+    job: &'a Job<'a>,
+    tx: SyncSender<Event>,
+    pool: Option<&'a Pool<'a>>,
+    open: Option<Open>,
+}
+
+struct Open {
+    i: usize,
+    got: u64,
+    to: To,
+}
+
+enum To {
+    /// A test, or a member that could not be written.
+    Nowhere,
+    /// For the pool.
+    Memory(Vec<u8>),
+    File(Out),
+}
+
+impl Taker for Writer<'_> {
+    fn ask(&self) -> Result<()> {
+        self.job.ask()
+    }
+
+    fn wants(&self, i: usize) -> bool {
+        self.job.is_taken(i) && !self.job.begun[i].load(Ordering::Relaxed)
+    }
+
+    fn begin(&mut self, i: usize, found: Option<&Found>) -> Result<bool> {
+        let job = self.job;
+        if found.is_some_and(|f| !job.table.is(i, &f.name)) {
+            return Err(job.halt(job.changed()));
+        }
+        if !self.wants(i) {
+            return Ok(false);
+        }
+        job.ask()?;
+        if job.begun[i].swap(true, Ordering::Relaxed) {
+            return Ok(false);
+        }
+        if let (Some(target), Aim::Write { dest, .. }) = (job.target(i), &job.aim)
+            && target.folder
+        {
+            let made = lock(&job.folders).enter(dest, &target.rel, &self.tx);
+            if let Err(e) = made {
+                job.unwritable(i, e)?;
+            }
+            return Ok(false);
+        }
+        let to = match (&job.aim, self.pool) {
+            (Aim::Test, _) => To::Nowhere,
+            (_, Some(_)) if job.size(i) <= SMALL => {
+                To::Memory(Vec::with_capacity(job.size(i) as usize))
+            }
+            _ => match job.create(i, &self.tx) {
+                Ok(out) => To::File(out),
+                Err(e) => {
+                    job.unwritable(i, e)?;
+                    return Ok(false);
+                }
+            },
+        };
+        self.open = Some(Open { i, got: 0, to });
+        Ok(true)
+    }
+
+    fn data(&mut self, bytes: &[u8]) -> Result<()> {
+        let job = self.job;
+        job.ask()?;
+        let Some(open) = self.open.as_mut().filter(|_| !bytes.is_empty()) else {
+            return Ok(());
+        };
+        let n = bytes.len() as u64;
+        open.got += n;
+        if job.table.format.is_single() {
+            job.room_for(n)?;
+        } else if open.got > job.size(open.i) {
+            return Err(job.halt(ArchiveError::TooBig));
+        }
+        job.done.fetch_add(n, Ordering::Relaxed);
+        match &mut open.to {
+            To::Nowhere => {}
+            To::Memory(all) => all.extend_from_slice(bytes),
+            To::File(out) => {
+                if let Err(e) = out.write(bytes) {
+                    // (the rest is read for nothing: another member may need it decoded)
+                    open.to = To::Nowhere;
+                    job.unwritable(open.i, e)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn end(&mut self) -> Result<()> {
+        let (job, Some(open)) = (self.job, self.open.take()) else {
+            return Ok(());
+        };
+        let member = &job.table.members[open.i];
+        if !job.table.format.is_single() && open.got != member.size {
+            let name = job.table.path_of(open.i);
+            return job.unreadable(open.i, ArchiveError::Damaged(name));
+        }
+        if member.encrypted {
+            job.decrypted.store(true, Ordering::Relaxed);
+        }
+        job.finished.fetch_add(1, Ordering::Relaxed);
+        match (open.to, self.pool) {
+            (To::File(out), _) => job.close(open.i, out, &self.tx),
+            (To::Memory(data), Some(pool)) => {
+                pool.submit(open.i, data);
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn failed(&mut self, i: usize, e: ArchiveError) -> Result<()> {
+        // (its file is removed)
+        self.open = None;
+        self.job.unreadable(i, e)
+    }
+}
+
+/// The folders of the destination.
+#[derive(Default)]
+struct Folders {
+    /// Folders whose name a link or a file held, and the free name each is made under (see
+    /// [`unlinked`]).
+    relinked: HashMap<PathBuf, PathBuf>,
+    /// Those known to be there, and whether this extraction made them.
+    known: HashMap<PathBuf, bool>,
+}
+
+impl Folders {
+    /// The folder `rel` of `dest` for a file to be made in: itself, or its stand-in where a link or
+    /// a file holds a name of it. What is missing is made, its highest folder told before anything
+    /// can be put in it (the caller holds the lock).
+    fn enter(&mut self, dest: &Path, rel: &Path, tx: &SyncSender<Event>) -> io::Result<PathBuf> {
+        let real = unlinked(dest, rel, &mut self.relinked).map_err(io::Error::other)?;
+        let dir = match real.as_os_str().is_empty() {
+            true => dest.to_path_buf(),
+            false => dest.join(real),
+        };
+        self.make(&dir, tx)?;
+        Ok(dir)
+    }
+
+    /// Makes `dir`; gives whether this extraction made it, now or before.
+    fn make(&mut self, dir: &Path, tx: &SyncSender<Event>) -> io::Result<bool> {
+        if let Some(&ours) = self.known.get(dir) {
+            return Ok(ours);
+        }
+        let mut missing = Vec::new();
+        let mut above = false;
+        for at in dir.ancestors() {
+            if let Some(&ours) = self.known.get(at) {
+                above = ours;
+                break;
+            }
+            if fs::metadata(at).is_ok_and(|m| m.is_dir()) {
+                self.known.insert(at.to_path_buf(), false);
+                break;
+            }
+            missing.push(at);
+        }
+        for at in missing.into_iter().rev() {
+            match fs::create_dir(at) {
+                Ok(()) => {
+                    if !above {
+                        // (no one left to tell: all is stopping)
+                        let _ = tx.send(Event::Made(at.to_path_buf()));
+                    }
+                    above = true;
+                }
+                // (made by another program meanwhile)
+                Err(_) if fs::metadata(at).is_ok_and(|m| m.is_dir()) => above = false,
+                Err(e) => return Err(e),
+            }
+            self.known.insert(at.to_path_buf(), above);
+        }
+        Ok(above)
+    }
+}
+
+/// Free bytes on the drive holding `dir` or the first folder above it that exists, for this user
+/// (`None` where unknown: the check is then skipped).
+pub(crate) fn free_bytes(dir: &Path) -> Option<u64> {
+    let there = dir.ancestors().find(|d| fs::metadata(d).is_ok())?;
+    #[cfg(windows)]
+    return hold_win::drives::space_of(&fs::system(there)).map(|(free, _)| free);
+    #[cfg(not(windows))]
+    return rustix::fs::statvfs(there)
+        .ok()
+        .map(|s| s.f_bavail.saturating_mul(s.f_frsize));
+}
+
+/// The system's own "disk full".
+fn disk_full() -> io::Error {
+    // (ERROR_DISK_FULL, ENOSPC)
+    io::Error::from_raw_os_error(if cfg!(windows) { 112 } else { 28 })
+}

@@ -42,6 +42,7 @@ hadris-udf = { version = "3.0.0-rc.3", default-features = false, features = ["st
 lzma-rust2 = { version = "0.25", default-features = false, features = ["std", "xz"] }
 oem_cp = "2"
 rarchive = "0.1"
+rustix = "1"
 sevenz-rust2 = { version = "0.24", default-features = false, features = ["compress", "aes256"] }
 tar = { version = "0.4", default-features = false }
 zip = { version = "9.3", default-features = false, features = ["deflate-flate2-zlib-rs", "deflate64", "aes-crypto"] }

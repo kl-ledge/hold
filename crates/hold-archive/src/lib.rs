@@ -25,18 +25,24 @@
 //! * UDF 2.50+ (metadata / virtual partitions: Blu-ray, rewritable media) and multi-session ISOs.
 //! * Spanned zips in the `.z01` style (only 7-Zip style `.001` splits).
 //!
+//! # Reading
+//! [`Table`] is what an archive holds; [`extract`], [`clashes`], [`read_member`] and [`check`] work
+//! with it. A decoder that panics on a crafted file is a [`Damaged`](ArchiveError::Damaged)
+//! archive, on whichever thread it was.
+//!
 //! # Extraction policy
-//! * Entry names are validated before anything is written to disk (zip / 7z / rar / iso) or when
-//!   reached (tar streams): absolute paths and `..` components abort the whole extraction with an error
-//!   (zip-slip protection). Characters Windows does not allow in a name (`< > : " | ? *`, control
-//!   characters, a trailing dot or space) are written as `_`, as Explorer and 7-Zip do, which also
-//!   leaves no drive prefix (`C:`) or alternate data stream (`file:stream`) to be written.
-//! * **Existing files are never overwritten** unless [`Options::taken`] says so: a colliding file is auto-renamed to
-//!   `name (2).ext`, `name (3).ext`, ... Directories merge into existing directories.
-//! * Symbolic / hard links inside archives are skipped (counted in [`ExtractStats::skipped`]).
-//! * File times are restored from the entry time. Directory times are not. The created time
-//!   takes the entry time too since a plain archive entry carries no true created time and
-//!   Windows would otherwise stamp the extraction moment.
+//! * A name that is absolute, on a drive or a share, that has a `..` or that goes through a link of
+//!   the archive does not show in the table; when it is part of what is extracted, nothing is
+//!   written at all.
+//! * Characters Windows does not allow in a name (`< > : " | ? *`, control characters, a dot or a
+//!   space at the end) are written as `_`, device names as `CON_`.
+//! * **Nothing is written over**: a file whose name is taken becomes `name (2).ext`, unless
+//!   [`Extract::taken`] says otherwise; one that is replaced is handed to [`Watcher::replacing`]
+//!   first. Folders merge. A link or a file in the way of a folder is left alone: the folder is
+//!   `name (2)`.
+//! * Links of the archive are skipped and counted ([`Stats::skipped_links`]).
+//! * Files take the date of their member, also as their created date, which Windows would
+//!   otherwise set to the moment of the extraction. Folders do not.
 //!
 //! Errors are [`ArchiveError`]s, their French texts in [`messages`]. The Win32 calls are
 //! `hold-win`'s (`archive_sys`).
@@ -46,6 +52,9 @@
 
 #![warn(missing_docs)]
 
+mod check;
+mod disk;
+mod drive;
 mod error;
 mod extract;
 mod format;
@@ -61,41 +70,77 @@ mod pardeflate;
 mod parwrite;
 mod place;
 mod rar;
+mod read;
+mod sevenz;
+mod sniff;
+mod table;
 #[cfg(test)]
 mod tests;
 mod timeconv;
 mod volume;
 mod zipwrite;
 
+pub use check::{Checked, check};
 pub use error::{ArchiveError, Result};
-pub use extract::{extract, extract_with};
+pub use extract::{Extract, Stats, clashes, extract};
 pub use format::{formats, is_numbered_tar_name, is_supported};
-pub use list::{check_password, list, list_with, needs_password};
-pub use names_on_disk::{named_dir, single_root, smart_dest, smart_extract_dir};
+pub use list::{check_password, needs_password};
+pub use names_on_disk::named_dir;
 pub use pack::{DICT_MAX, DICT_MIN, compress, compress_with};
-pub use place::{Ask, extract_asking, extract_smart_with};
+pub use read::read_member;
+pub use sniff::{opens_on_enter, sniff};
+pub use table::Table;
 pub use volume::volume_set;
 
-use std::cell::Cell;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-/// Options for reading ([`list_with`], [`extract_with`]).
-#[derive(Clone, Default)]
-pub struct Options {
-    /// The archive's password.
-    pub password: Option<String>,
-    /// Extraction only: paths inside the archive to write (a folder brings everything under
-    /// it); empty = everything. Zip, 7z and RAR skip the other members without decoding them
-    /// where the format allows; other formats read past them.
-    pub only: Vec<String>,
-    /// Extraction only: the most bytes written in all. A member whose stream turns out bigger than its header said stops the
-    /// extraction with an error, whatever the header claimed (a private security report: a small crafted archive selected for the
-    /// preview could fill the temp folder). `None`: no limit (an extraction the user asked for, with its progress and its Cancel).
-    pub max_bytes: Option<u64>,
-    /// Extraction only: what becomes of files whose names the destination has already, by their path in it. A file that is not in
-    /// here keeps both.
-    pub taken: HashMap<PathBuf, Taken>,
+/// An archive's password. No text ever shows it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Secret(String);
+
+impl Secret {
+    /// Keeps `password`.
+    pub fn new(password: impl Into<String>) -> Secret {
+        Secret(password.into())
+    }
+
+    /// The password to give a decoder: an empty one is none.
+    pub(crate) fn given(secret: Option<&Secret>) -> Option<&str> {
+        secret.map(|s| s.0.as_str()).filter(|p| !p.is_empty())
+    }
+}
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("***")
+    }
+}
+
+/// Follows an extraction or a test, and holds it back.
+///
+/// `check` is called on every thread at work; the others on the caller's own, one at a time.
+pub trait Watcher: Sync {
+    /// Called before each piece of work (at most a few hundred kilobytes): blocks for as long as
+    /// the operation is paused, and gives an error to stop it.
+    fn check(&self) -> Result<()>;
+    /// How far it is, several times a second. Only the proportion has a meaning: bytes of the
+    /// files, or for a tar and a single compressed file bytes of the archive.
+    fn progress(&self, done: u64, total: u64);
+    /// Moves away `old`, whose place a finished file is about to take. On an error `old` stays,
+    /// the new file is removed, and is one of [`Stats::failed`].
+    fn replacing(&self, old: &Path) -> std::io::Result<()>;
+    /// A file is finished, or a folder made: only the highest of the new folders is told, before
+    /// what is in it. Also called for what was done before a cancel or an error.
+    fn wrote(&self, path: &Path);
+}
+
+/// A member that could not be read or written, the others having been.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failure {
+    /// Its path in the archive.
+    pub name: String,
+    /// Why, for a person.
+    pub message: String,
 }
 
 /// What an extraction does with a file whose name the destination has already.
@@ -120,89 +165,8 @@ pub struct Clash {
     pub size: u64,
     /// Unix milliseconds, 0 when unknown.
     pub modified_ms: i64,
-    /// The file that is there.
+    /// The file that is there: the key of its answer in [`Extract::taken`].
     pub there: PathBuf,
-}
-
-/// Where [`extract_asking`] puts what it extracts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Place {
-    /// Into the folder given.
-    Folder,
-    /// Into a folder in it named after the archive.
-    Named,
-    /// Into one of the two, as [`smart_dest`] picks.
-    Smart,
-}
-
-thread_local! {
-    /// [`Options::max_bytes`] of the extraction running on this thread (the writers read it where the options do not reach).
-    static MAX_BYTES: Cell<u64> = const { Cell::new(u64::MAX) };
-}
-
-/// The error an extraction stops with when it writes more than [`Options::max_bytes`].
-fn too_big() -> ArchiveError {
-    ArchiveError::TooBig
-}
-
-/// The `Options::only` matcher, with the answers of `Options::taken`.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct Only(Vec<String>, HashMap<PathBuf, Taken>);
-
-impl Only {
-    pub(crate) fn new(opts: &Options) -> Only {
-        Only(
-            opts.only
-                .iter()
-                .map(|s| only_norm(s))
-                .filter(|s| !s.is_empty())
-                .collect(),
-            opts.taken.clone(),
-        )
-    }
-
-    /// Where the file `rel` is written when `at` is its place, and whether it replaces the one there.
-    pub(crate) fn settle(&self, rel: &Path, at: PathBuf) -> (PathBuf, bool) {
-        let over = self.1.get(rel) == Some(&Taken::Replace);
-        (place::renamed_as(self.1.get(rel), at), over)
-    }
-
-    pub(crate) fn wants(&self, rel: &Path) -> bool {
-        if self.1.get(rel) == Some(&Taken::Skip) {
-            return false;
-        }
-        if self.0.is_empty() {
-            return true;
-        }
-        let p = only_norm(&rel.to_string_lossy());
-        self.0.iter().any(|s| {
-            p == *s
-                || (p.len() > s.len() && p.starts_with(s.as_str()) && p.as_bytes()[s.len()] == b'/')
-        })
-    }
-}
-
-fn only_norm(s: &str) -> String {
-    s.replace('\\', "/").trim_matches('/').to_lowercase()
-}
-
-impl Options {
-    /// The password, `None` when absent or empty.
-    fn pw(&self) -> Option<&str> {
-        self.password.as_deref().filter(|p| !p.is_empty())
-    }
-}
-
-/// Without the password, which goes into no log.
-impl std::fmt::Debug for Options {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Options")
-            .field("password", &self.password.as_ref().map(|_| "***"))
-            .field("only", &self.only)
-            .field("max_bytes", &self.max_bytes)
-            .field("taken", &self.taken)
-            .finish()
-    }
 }
 
 /// Options for creating archives ([`compress_with`]).
@@ -229,12 +193,13 @@ impl std::fmt::Debug for CompressOptions {
     }
 }
 
-/// One archive member as shown in the preview list.
+/// A file or a folder of an archive.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ArchiveEntry {
-    /// Name inside the archive, `/` separated, as stored (not sanitized; a tar's leading `./` is dropped).
+pub struct Entry {
+    /// Its path in the archive, `/` separated. Its characters are those stored, also the ones
+    /// Windows does not allow.
     pub path: String,
-    /// Uncompressed size (0 for directories).
+    /// Uncompressed size (0 for a folder, and for a compressed file too big to be measured).
     pub size: u64,
     /// Compressed size when the format records it per entry (zip, 7z); 0 = unknown (tar family).
     pub packed: u64,
@@ -246,32 +211,15 @@ pub struct ArchiveEntry {
     pub encrypted: bool,
 }
 
-/// Progress report. For zip / 7z the unit is uncompressed bytes. For tar-family streams and
-/// single-file gz / xz / zst the unit is *compressed* bytes consumed from the archive file
-/// (the uncompressed total is not known without a full pass).
+/// How far a compression is, in bytes of the files.
 #[derive(Debug, Clone, Default)]
 pub struct Progress {
     /// What is done, in the unit above.
     pub done_bytes: u64,
     /// What there is to do.
     pub total_bytes: u64,
-    /// Entry currently being processed (archive-relative name).
+    /// The file being packed, by its name in the archive.
     pub current: String,
-}
-
-/// What an extraction wrote.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ExtractStats {
-    /// Files.
-    pub files: u64,
-    /// Folders.
-    pub dirs: u64,
-    /// Bytes of the files.
-    pub bytes: u64,
-    /// Files that were auto-renamed because the name already existed.
-    pub renamed: u64,
-    /// Links / unsupported entry types that were skipped.
-    pub skipped: u64,
 }
 
 /// The formats an archive is created in.

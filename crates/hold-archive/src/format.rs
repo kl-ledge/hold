@@ -6,6 +6,7 @@
 use std::io::Read;
 use std::path::Path;
 
+use crate::error::{ArchiveError, Result};
 use crate::{fs, volume};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,7 +58,40 @@ const SUFFIXES: &[(&str, Kind)] = &[
     (".cbt", Kind::Tar),
 ];
 
-/// Extensions (without dot) that [`list`](crate::list) / [`extract`](crate::extract) can read.
+impl Kind {
+    /// As a person reads it: the usual extension.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Kind::Zip => "zip",
+            Kind::SevenZ => "7z",
+            Kind::Tar => "tar",
+            Kind::TarGz => "tar.gz",
+            Kind::TarZst => "tar.zst",
+            Kind::TarXz => "tar.xz",
+            Kind::TarBz2 => "tar.bz2",
+            Kind::Gz => "gz",
+            Kind::Xz => "xz",
+            Kind::Zst => "zst",
+            Kind::Bz2 => "bz2",
+            Kind::Rar => "rar",
+            Kind::Iso => "iso",
+        }
+    }
+
+    pub(crate) fn is_tar(self) -> bool {
+        matches!(
+            self,
+            Kind::Tar | Kind::TarGz | Kind::TarZst | Kind::TarXz | Kind::TarBz2
+        )
+    }
+
+    /// One compressed file, which tells neither its name nor, for sure, its size.
+    pub(crate) fn is_single(self) -> bool {
+        matches!(self, Kind::Gz | Kind::Xz | Kind::Zst | Kind::Bz2)
+    }
+}
+
+/// Extensions (without dot) of the archives [`Table::read`](crate::Table::read) knows by name.
 pub fn formats() -> &'static [&'static str] {
     &[
         "zip", "jar", "apk", "nupkg", "vsix", "7z", "rar", "iso", "tar", "tar.gz", "tgz",
@@ -136,8 +170,18 @@ pub(crate) fn kind_of(path: &Path) -> Option<Kind> {
     kind_of_name(&n)
 }
 
+/// The kind of archive `path` is, or the refusal of what is none. A name that says nothing, or
+/// that says one of the three wrongly, gives way to the content (docx, epub, a zip called .rar).
+pub(crate) fn known_kind(path: &Path) -> Result<Kind> {
+    match kind_of(path) {
+        Some(kind @ (Kind::Zip | Kind::SevenZ | Kind::Rar)) => Ok(sniff_kind(path).unwrap_or(kind)),
+        Some(kind) => Ok(kind),
+        None => crate::sniff::content_kind(path).ok_or(ArchiveError::Unsupported(None)),
+    }
+}
+
 /// Detects zip / 7z / rar by magic bytes.
-fn sniff_kind(path: &Path) -> Option<Kind> {
+pub(crate) fn sniff_kind(path: &Path) -> Option<Kind> {
     let mut f = fs::open(path).ok()?;
     let mut b = [0u8; 6];
     f.read_exact(&mut b).ok()?;
