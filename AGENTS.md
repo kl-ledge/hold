@@ -2,7 +2,7 @@
 
 A file manager for Windows 11, made for Berth (`kl-ledge/berth`): rustyfiles' engine, Total Commander's keyboard, Berth's look. Licensed Apache-2.0.
 
-**Status: lots 1 to 3 merged and released (0.2.0).** The owner's acceptance of lots 2 and 3 is still to do (`docs/recette/2026-12-21-lot-2.md`, `docs/recette/2026-12-21-lot-3.md`); the owner chose on 2026-12-22 to start lot 4 before it. **Lot 4 (preview and archives): the preview is built on `feat/lot-4-preview`, never run in the real window, its acceptance to do (`docs/recette/2026-12-22-lot-4.md`); the archives are not started** (`docs/specs/2026-12-22-hold-lot-4-design.md`, `docs/plans/2026-12-22-hold-lot-4.md`).
+**Status: lots 1 to 3 merged and released (0.2.0).** The owner's acceptance of lots 2 and 3 is still to do (`docs/recette/2026-12-21-lot-2.md`, `docs/recette/2026-12-21-lot-3.md`); the owner chose on 2026-12-22 to start lot 4 before it. **Lot 4 (preview and archives): the preview is built on `feat/lot-4-preview`, never run in the real window, its acceptance to do (`docs/recette/2026-12-22-lot-4.md`); the archives are begun on `feat/lot-4-archives`: the crate that reads and writes them is there, nothing uses it yet** (`docs/specs/2026-12-22-hold-lot-4-design.md`, `docs/plans/2026-12-22-hold-lot-4.md`).
 
 Read before any work: the spec (`docs/specs/2026-12-21-hold-design.md`), the ADRs in `docs/adr/`, and for anything visible the mockups in `docs/mockups/`.
 
@@ -19,6 +19,7 @@ Read before any work: the spec (`docs/specs/2026-12-21-hold-design.md`), the ADR
 ```
 crates/hold-core     model and state; neither Windows nor Tauri: tested on Linux
 crates/hold-engine   worker threads (listing, drives, icons); tested on Linux with fake sources
+crates/hold-archive  archives, taken from rustyfiles' rf-archive; tested on Linux, its Win32 calls are hold-win's
 crates/hold-win      Win32, all the unsafe; empty off Windows
 apps/hold/src-tauri  the Tauri app (window, thin commands)
 apps/hold/src        React views (Vite, port 1421: Berth's dev server keeps 1420)
@@ -26,10 +27,10 @@ apps/hold/src        React views (Vite, port 1421: Berth's dev server keeps 1420
 
 | What | Where it runs |
 |---|---|
-| `cargo test -p hold-core -p hold-engine`, `cargo clippy` of the same | WSL or Linux, and `.github/workflows/ci.yml` |
+| `cargo test -p hold-core -p hold-engine -p hold-archive`, `cargo clippy` of the same | WSL or Linux, and `.github/workflows/ci.yml` |
 | `pnpm -r exec tsc --noEmit`, `pnpm exec eslint .`, `pnpm format:check`, `pnpm -r test` | WSL or Linux, and `ci.yml` |
 | `cargo clippy --workspace`, `cargo test --workspace` (hold-win, the app) | Windows only: `tools/win/hold-build cargo …` or `.github/workflows/ci-windows.yml`. On a PC whose Windows has no linker, build from WSL: `CARGO_TARGET_DIR=target/xwin cargo xwin clippy --target x86_64-pc-windows-msvc --workspace`, the same with `cargo xwin test --no-run`, then run the test `.exe` files it names from WSL |
-| `cargo check --target x86_64-pc-windows-msvc` | WSL with the msvc rust-std, as a quick check without linking |
+| `CARGO_TARGET_DIR=target/xwin cargo xwin check --target x86_64-pc-windows-msvc` | WSL with the msvc rust-std, as a quick check without linking. Plain `cargo check` cannot do it: `zstd` (hold-archive) compiles C and finds no `lib.exe` |
 | The window | `tools/win/hold-build tauri dev` (Windows) |
 | The views against the mockup | `pnpm --filter @hold/app build`, then `node tools/render/{mockup,window,compare}.cjs docs/recette/captures/lot-4 dark` (one folder per lot, lot 3's is `lot-3`; PNGs, not committed; the `hold-icon` pictures are painted as the mockup draws its rows, `tools/render/fixtures.cjs`; the states are in `tools/render/states.cjs`, those of lots 2 to 4 against `lot-1/Window.dc.html` or, dark only, the canvas mockups) |
 

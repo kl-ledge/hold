@@ -1,6 +1,6 @@
 # ADR 0007 : les archives par une copie de rf-archive, le PDF par Windows
 
-Date : 2026-12-22 · État : proposé ; **une licence reste à décider avant d'ajouter la crate d'archives** (plus bas)
+Date : 2026-12-22 · État : proposé
 
 ## Contexte
 
@@ -18,6 +18,7 @@ Le lot 4 montre un fichier sans l'ouvrir et entre dans une archive comme dans un
 ### Les archives : la crate `hold-archive`
 
 - Une copie adaptée de `rf-archive` (rustyfiles, commit `00303a5`), selon l'ADR 0002, plutôt qu'une dépendance git : Hold en change les textes, les erreurs, les chemins et l'extraction.
+- Les erreurs sont typées (`ArchiveError`), leurs textes français dans `messages.rs`. Tout chemin est donné à Windows sous la forme `\\?\`.
 - Laissés : l'édition, la conversion, la création de RAR, la traduction du turc.
 - Aucun appel direct à Windows dans la crate : ils sont dans `hold-win`, derrière des fonctions sûres. La crate se teste sous Linux.
 
@@ -30,15 +31,13 @@ Vérifiés le 2026-12-22 avec une crate jetable qui compresse et relit du `zstd`
 | `zstd` | construit, marche | **échoue** : `zstd-sys` ne trouve pas `lib.exe` | `check` et `build` passent, l'`.exe` marche sous Windows |
 | `hadris` (ISO, UDF) | construit, marche | non atteint : `zstd-sys` arrête la vérification avant la fin | `check` et `build` passent, l'`.exe` marche sous Windows |
 
-- **`zstd` est gardé.** Pour une crate qui en dépend, la vérification croisée se fait avec `cargo xwin check --target x86_64-pc-windows-msvc`. `AGENTS.md` le dira dans le commit qui ajoute la crate.
+- **`zstd` est gardé.** Pour une crate qui en dépend, la vérification croisée se fait avec `cargo xwin check --target x86_64-pc-windows-msvc`. `AGENTS.md` le dit.
 - **L'ISO est gardé.** `hadris` reste une version candidate : `Cargo.lock` fixe la rc.5 (rustyfiles demande au moins la rc.3), et en changer est un choix à revoir avec les tests d'images.
 
-## Licence à décider
+## La licence de bzip2
 
-`rarchive` 0.1.2 (MIT), le lecteur RAR, zip et 7z de rustyfiles, dépend toujours de `bzip2` 0.6, qui dépend de `libbz2-rs-sys` 0.2.8, sous licence `bzip2-1.0.6`. `deny.toml` ne la permet pas : la CI refuserait la crate. Aucune version publiée de `rarchive` ne s'en passe, et `bzip2` sert aussi aux `.bz2` et `.tar.bz2`. C'est une licence permissive, proche de BSD ; rustyfiles la permet dans son propre `deny.toml`. Toutes les autres dépendances ajoutées ont une licence déjà permise.
+`rarchive` 0.1.2 (MIT), le lecteur RAR, zip et 7z de rustyfiles, dépend toujours de `bzip2` 0.6, qui dépend de `libbz2-rs-sys` 0.2.8, sous licence `bzip2-1.0.6`. Aucune version publiée de `rarchive` ne s'en passe, et `bzip2` sert aussi aux `.bz2` et `.tar.bz2`. C'est une licence permissive, proche de BSD ; rustyfiles la permet dans son propre `deny.toml`.
 
-| Voie | Effet |
-|---|---|
-| Une exception dans `deny.toml`, pour `libbz2-rs-sys` seulement | Le lot reste entier |
-| Copier `rarchive` dans Hold sans bzip2 | Environ 10 000 lignes à suivre ; plus de `.bz2`, ni de zip ou 7z compressés en bzip2 |
-| Se passer de `rarchive` | Plus de RAR |
+**Décidé par le propriétaire le 2026-12-22** : `deny.toml` la permet, par une exception pour `libbz2-rs-sys` seulement ; le texte de la licence est dans `NOTICE`. Toutes les autres dépendances ajoutées ont une licence déjà permise.
+
+Écartés : copier `rarchive` dans Hold sans bzip2 (environ 10 000 lignes à suivre ; plus de `.bz2`, ni de zip ou 7z compressés en bzip2), et se passer de `rarchive` (plus de RAR). Seuls `own.rs` et `rar.rs` l'appellent : s'en passer reste possible.

@@ -1,0 +1,39 @@
+[package]
+name = "hold-archive"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+crc32fast.workspace = true
+tar.workspace = true
+flate2.workspace = true
+zstd.workspace = true
+bzip2.workspace = true
+lzma-rust2.workspace = true
+zip.workspace = true
+sevenz-rust2.workspace = true
+rarchive.workspace = true
+hadris-iso.workspace = true
+hadris-fs.workspace = true
+hadris-io.workspace = true
+hadris-udf.workspace = true
+hadris-storage.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+hold-win.workspace = true
+
+[target.'cfg(not(windows))'.dependencies]
+# (Windows answers these itself: the time zone, and the OEM code pages of old zip names)
+chrono.workspace = true
+oem_cp.workspace = true
+
+[dev-dependencies]
+# (the disc image writers only build the tests' images)
+hadris-iso = { workspace = true, features = ["write"] }
+hadris-fs = { workspace = true, features = ["std"] }
+hadris-udf = { workspace = true, features = ["write"] }
+
+[lints]
+workspace = true
