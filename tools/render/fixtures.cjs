@@ -94,4 +94,24 @@ async function painter(browser, base, theme) {
   };
 }
 
-module.exports = { painter };
+/** What the `hold-view` protocol and `preview_text` answer for the lot 4 states. */
+const views = {
+  /** The image of the mockup's viewer, taken from canvas/Apercu.dc.html. */
+  image: () => {
+    const mockup = fs.readFileSync(path.join(root, "docs/mockups/canvas/Apercu.dc.html"), "utf8");
+    const svg = /<svg role="img"[\s\S]*?<\/svg>/.exec(mockup)[0];
+    return svg.replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" ');
+  },
+  /** Page `n` of a PDF: a white A4 sheet of grey lines. */
+  page: (n) => {
+    const lines = Array.from(
+      { length: 30 },
+      (_, i) => `<rect x="90" y="${170 + i * 28}" width="${i % 6 === 5 ? 320 : 614}" height="9" fill="#c8c8c8"/>`,
+    );
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="794" height="1123"><rect width="794" height="1123" fill="#fff"/><text x="90" y="120" font-family="sans-serif" font-size="32" fill="#222">Page ${n + 1}</text>${lines.join("")}</svg>`;
+  },
+  /** The text: this repository's AGENTS.md. */
+  text: () => fs.readFileSync(path.join(root, "AGENTS.md"), "utf8"),
+};
+
+module.exports = { painter, views };

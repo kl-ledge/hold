@@ -1662,3 +1662,353 @@ input:focus-visible {
   font-weight: 400;
   white-space: nowrap;
 }
+
+/* ---- Lot 4: the quick view (Ctrl Q, canvas/Prototype.dc.html) and the viewer (F3, canvas/Apercu.dc.html). ---- */
+
+.hold-preview {
+  outline: none;
+}
+
+/* The coral edge is the one of the pane that has the keyboard: the quick view's, after Tab or a click. */
+.hold-preview:focus-within {
+  box-shadow: 0 0 0 1px var(--at-coral);
+}
+
+.hold-bench:has(.hold-preview:focus-within) .hold-pane.is-active {
+  box-shadow: 0 0 0 1px var(--at-line);
+}
+
+.hold-preview-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  height: 36px;
+  padding: 0 12px;
+  background: var(--at-side);
+  border-bottom: 1px solid var(--at-line);
+}
+
+.hold-preview-head svg {
+  flex: none;
+  fill: none;
+  stroke: var(--at-coral);
+  stroke-width: 2;
+}
+
+.hold-preview-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.hold-preview-what {
+  flex: none;
+  font-size: var(--text-sm);
+  color: var(--at-ink2);
+}
+
+/* The facts: under the quick view's content, in the viewer's column, or in the details. */
+.hold-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 12px;
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.hold-facts > div {
+  display: contents;
+}
+
+.hold-facts dt {
+  color: var(--at-ink2);
+}
+
+.hold-facts dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.hold-preview > .hold-facts {
+  flex: none;
+  gap: 2px 12px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--at-line);
+}
+
+/* The content, on the well, in a box that scrolls. */
+.hold-view-box {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  outline: none;
+  background: var(--at-well);
+}
+
+.hold-view-box.is-movable {
+  cursor: grab;
+}
+
+.hold-view-box.is-dragged {
+  cursor: grabbing;
+}
+
+/* « Lecture… », a failure, « (fichier vide) », and the details. */
+.hold-view-words,
+.hold-details {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 100%;
+  padding: 24px 16px;
+  text-align: center;
+  overflow-wrap: anywhere;
+  color: var(--at-ink2);
+}
+
+.hold-details .hold-facts {
+  text-align: left;
+  color: var(--at-ink);
+}
+
+/* The text: between the ink and the secondary one, the mockup's #e6e0d7, which has no token. */
+.hold-view-text {
+  padding: 14px 16px;
+  font-family: var(--hold-mono);
+  font-size: var(--text-sm);
+  line-height: 19px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: color-mix(in oklab, var(--at-ink) 84%, var(--at-ink2));
+  cursor: text;
+  user-select: text;
+}
+
+/* A block is laid out when it comes near the screen: 2 MB in one piece freeze the window for seconds. */
+.hold-view-text > div {
+  content-visibility: auto;
+}
+
+.hold-view-note {
+  padding: 10px 16px;
+  border-top: 1px solid var(--at-line);
+  font-size: var(--text-sm);
+  color: var(--at-ink2);
+}
+
+/* An image, in the middle while it is smaller than the view. */
+.hold-view-picture {
+  box-sizing: border-box;
+  display: grid;
+  place-content: center;
+  width: max-content;
+  min-width: 100%;
+  min-height: 100%;
+}
+
+/* The next image loads out of sight and takes no place. */
+.hold-view-picture.is-coming {
+  display: none;
+}
+
+.hold-view-image {
+  display: block;
+}
+
+.hold-pages {
+  position: relative;
+}
+
+/* A page keeps its place, an empty sheet, until its picture comes. */
+.hold-page {
+  position: absolute;
+  background: var(--at-raise);
+  box-shadow: 0 0 0 1px var(--at-line);
+}
+
+.hold-page img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+}
+
+.hold-page img.is-drawn {
+  opacity: 1;
+}
+
+/* The viewer: over the copies window (10), under the operations' windows (20). The veil's
+   colour is the mockup's, which has no token. */
+.hold-viewer-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 15;
+  background: rgba(10, 8, 6, 0.62);
+}
+
+/* 32 px from the window's edges, more than the mockup's 1000 × 640 (spec, lot 4). */
+.hold-viewer {
+  position: absolute;
+  inset: 32px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  outline: none;
+  border-radius: var(--radius-xl);
+  background: var(--at-card);
+  box-shadow:
+    0 0 0 1px var(--at-line2),
+    var(--shadow-overlay);
+}
+
+.hold-viewer-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  height: 44px;
+  padding: 0 8px 0 16px;
+  border-bottom: 1px solid var(--at-line);
+  white-space: nowrap;
+}
+
+/* A long name is cut last, the folder before it. */
+.hold-viewer-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+
+.hold-viewer-folder {
+  flex: 1 1000 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--at-ink2);
+}
+
+.hold-viewer-place {
+  flex: none;
+  color: var(--at-ink2);
+  font-variant-numeric: tabular-nums;
+}
+
+.hold-viewer-button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-sm);
+  background: var(--at-raise);
+}
+
+.hold-viewer-button svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.hold-viewer-button[aria-disabled="true"] svg {
+  opacity: 0.45;
+}
+
+.hold-viewer-button.is-close {
+  background: none;
+  color: var(--at-ink2);
+}
+
+.hold-viewer-button.is-close svg {
+  stroke-width: 1.4;
+  stroke-linecap: butt;
+}
+
+.hold-viewer-button.is-close:hover {
+  background: var(--at-raise);
+  color: var(--at-ink);
+}
+
+.hold-viewer-open {
+  flex: none;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  background: var(--at-coral);
+  color: var(--at-coral-ink);
+  font-weight: 600;
+}
+
+.hold-viewer-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.hold-viewer-facts {
+  flex: none;
+  box-sizing: border-box;
+  width: 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  overflow-y: auto;
+  border-left: 1px solid var(--at-line);
+}
+
+.hold-viewer-title {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--at-ink2);
+}
+
+.hold-viewer-rule {
+  flex: none;
+  height: 1px;
+  background: var(--at-line);
+}
+
+.hold-viewer-hint {
+  font-size: var(--text-sm);
+  line-height: 18px;
+  color: var(--at-ink2);
+}
+
+/* The same scroll bars as the lists', in both directions. */
+.hold-view-box::-webkit-scrollbar,
+.hold-viewer-facts::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+
+.hold-view-box::-webkit-scrollbar-thumb,
+.hold-viewer-facts::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 6px;
+  background: var(--at-line2) padding-box;
+  min-width: 22px;
+  min-height: 22px;
+}
+
+.hold-view-box::-webkit-scrollbar-track,
+.hold-view-box::-webkit-scrollbar-corner,
+.hold-viewer-facts::-webkit-scrollbar-track {
+  background: transparent;
+}
