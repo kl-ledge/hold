@@ -474,6 +474,194 @@ fn an_archive_is_found_from_a_path() {
     assert_eq!(tables.locate(&text), None);
 }
 
+#[test]
+fn what_an_archive_has_at_a_path() {
+    let dir = Dir::new("entry");
+    let zip = photos(&dir, "a.zip");
+    let tables = Tables::new();
+    let at = |inner: &str| {
+        tables.entry(&ArchivePlace {
+            file: zip.clone(),
+            inner: inner.into(),
+            kind: String::new(),
+        })
+    };
+    assert_eq!(at(""), InArchive::Folder);
+    assert_eq!(at("photos/été"), InArchive::Folder);
+    assert_eq!(at("lisez.txt"), InArchive::File);
+    assert_eq!(at("faute"), InArchive::Nothing);
+    std::fs::write(&zip, "abîmé").unwrap();
+    assert_eq!(at("photos"), InArchive::Unread);
+}
+
+#[test]
+fn a_table_kept_makes_no_walk_wait() {
+    let dir = Dir::new("waits");
+    let zip = photos(&dir, "a.zip");
+    let sizes = ArchiveSizes::new(Arc::new(Disk), Tables::new());
+    let waited = |path: &Path| {
+        let mut waited = 0;
+        sizes.size_or_wait(path, &|| false, &mut || waited += 1);
+        waited
+    };
+    assert_eq!(waited(&dir.0), 0, "a folder of the disk");
+    assert_eq!(waited(&zip.join("photos")), 1);
+    assert_eq!(waited(&zip.join("photos")), 0);
+}
+
+/// A reading told to stop is slow to do so; one asked meanwhile waits for its end.
+#[test]
+fn an_archive_is_never_read_twice_at_once() {
+    let dir = Dir::new("alone");
+    let zip = photos(&dir, "a.zip");
+    let (now, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let (tell, heard) = mpsc::channel();
+    let (end, slow) = mpsc::channel::<()>();
+    let (tell, slow) = (Mutex::new(tell), Mutex::new(slow));
+    let (n, m) = (now.clone(), most.clone());
+    let first = AtomicBool::new(true);
+    let tables = Tables::with(LONG, move |file, stop| {
+        m.fetch_max(n.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+        let read = if first.swap(false, Ordering::SeqCst) {
+            while !stop() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            tell.lock().unwrap().send(()).unwrap();
+            let _ = slow.lock().unwrap().recv_timeout(Duration::from_secs(20));
+            Err(ArchiveError::Cancelled)
+        } else {
+            Table::read(file, None, stop)
+        };
+        n.fetch_sub(1, Ordering::SeqCst);
+        read
+    });
+    let (there, path) = (tables.clone(), zip.clone());
+    let left = std::thread::spawn(move || there.table(&path, &|| true));
+    heard.recv_timeout(Duration::from_secs(20)).unwrap();
+    // one that is given up while it waits does not wait on
+    let asked = AtomicUsize::new(0);
+    let gone = tables.table(&zip, &|| asked.fetch_add(1, Ordering::SeqCst) > 0);
+    assert_eq!(gone.err(), Some(ListError::Cancelled));
+    let (there, path) = (tables.clone(), zip.clone());
+    let (polls, polled) = mpsc::channel();
+    let next = std::thread::spawn(move || {
+        there.table(&path, &|| {
+            let _ = polls.send(());
+            false
+        })
+    });
+    polled.recv_timeout(Duration::from_secs(20)).unwrap();
+    end.send(()).unwrap();
+    assert!(next.join().unwrap().is_ok());
+    assert!(left.join().unwrap().is_err());
+    assert_eq!(most.load(Ordering::SeqCst), 1);
+}
+
+mod refusals {
+    use hold_core::messages;
+    use hold_core::ops::{Mode, OnConflict, Source, Step, Work};
+
+    use super::*;
+
+    fn copy(sources: &[PathBuf], dest: PathBuf, folder: bool) -> Work {
+        Work::Transfer {
+            mode: Mode::Copy,
+            sources: sources.iter().map(|p| source(p)).collect(),
+            dest,
+            folder,
+            on_conflict: OnConflict::Ask,
+            answers: Vec::new(),
+        }
+    }
+
+    fn source(p: &Path) -> Source {
+        Source {
+            path: p.to_path_buf(),
+            name: p.file_name().unwrap().to_string_lossy().into_owned(),
+            is_dir: false,
+        }
+    }
+
+    #[test]
+    fn no_operation_goes_through_a_file() {
+        let dir = Dir::new("refused");
+        let zip = photos(&dir, "a.zip");
+        let text = dir.0.join("b.txt");
+        std::fs::write(&text, "bonjour").unwrap();
+        let real = dir.0.join("x.zip");
+        std::fs::create_dir(&real).unwrap();
+        let one = [text.clone()];
+        let two = [text.clone(), dir.0.join("c.txt")];
+        let archive = Some(messages::ARCHIVE_READ_ONLY.to_string());
+        let plain = Some(messages::not_a_folder("b.txt"));
+        for sources in [&one[..], &two[..]] {
+            assert_eq!(refused(&copy(sources, zip.clone(), true)), archive);
+            assert_eq!(refused(&copy(sources, zip.join("photos"), false)), archive);
+            assert_eq!(
+                refused(&copy(sources, zip.join("a").join("b"), true)),
+                archive
+            );
+            assert_eq!(refused(&copy(sources, text.join("x"), false)), plain);
+            assert_eq!(refused(&copy(sources, text.clone(), true)), plain);
+            assert_eq!(refused(&copy(sources, real.clone(), true)), None);
+            assert_eq!(refused(&copy(sources, dir.0.join("neuf"), true)), None);
+            // a plain name, taken or not: the copy's
+            assert_eq!(refused(&copy(sources, text.clone(), false)), None);
+            assert_eq!(refused(&copy(sources, dir.0.join("neuf.txt"), false)), None);
+        }
+        let inside = zip.join("photos").join("port.jpg");
+        for work in [
+            copy(std::slice::from_ref(&inside), dir.0.clone(), true),
+            Work::Delete {
+                sources: vec![source(&inside)],
+            },
+            Work::Recycle {
+                sources: vec![source(&inside)],
+            },
+            Work::Duplicate {
+                sources: vec![source(&inside)],
+                name: None,
+            },
+            Work::Rename {
+                from: inside.clone(),
+                to: zip.join("photos").join("x.jpg"),
+            },
+            Work::NewFolder {
+                path: zip.join("neuf"),
+            },
+            Work::NewFile {
+                path: zip.join("neuf.txt"),
+            },
+            Work::Steps(vec![Step::Restore {
+                bin: text.clone(),
+                to: zip.join("a.txt"),
+            }]),
+        ] {
+            assert_eq!(refused(&work), archive, "{work:?}");
+        }
+        // the archive itself is a file like another
+        let delete = Work::Delete {
+            sources: vec![source(&zip)],
+        };
+        assert_eq!(refused(&delete), None);
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn only_folders_are_watched() {
+    use crate::watcher::WatchSource;
+    let dir = Dir::new("watched");
+    let zip = photos(&dir, "a.zip");
+    let watch = |p: &Path| {
+        crate::windows::WinWatch
+            .watch(p, Box::new(|_| {}))
+            .is_some()
+    };
+    assert!(watch(&dir.0));
+    assert!(!watch(&zip));
+}
+
 /// Windows' own errors lead to the archive too, also for a name Windows does not take.
 #[cfg(windows)]
 #[test]

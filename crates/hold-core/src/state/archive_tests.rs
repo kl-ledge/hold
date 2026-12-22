@@ -8,7 +8,7 @@ use super::*;
 use crate::archive::{ArchiveFault, ArchivePlace, Place};
 use crate::keymap::Action;
 use crate::listing::{Changed, Changes, FolderSize, ListError};
-use crate::ops::OnConflict;
+use crate::ops::{OnConflict, Work};
 use crate::settings::{PaneSession, Session, TabSession};
 
 fn act(core: &mut Core, action: Action) -> Effects {
@@ -644,27 +644,238 @@ fn nothing_inside_an_archive_reaches_the_operations() {
     assert_eq!(act(&mut core, Action::CopyNames).clip.len(), 1);
 }
 
-#[test]
-fn a_copy_into_an_archive_does_not_start() {
-    let mut core = entered();
-    act(&mut core, Action::TabNew);
-    let fx = act(&mut core, Action::Parent);
-    Feed::of(&fx).batch(&mut core, vec![file("a.zip", 10), file("z.txt", 1)], true);
-    on(&mut core, "z.txt");
-    for dest in [r"E:\arch\a.zip\", r"E:\arch\a.zip\photos\"] {
-        act(&mut core, Action::CopyToOther);
-        let shown = core.dialog_shown();
-        let fx = core.dialog_submit(dest, OnConflict::Ask, false, shown);
-        assert!(fx.is_empty());
-        assert!(core.snapshot().dialog.is_some(), "the window stays");
+/// Two panes, the right one hidden: it was never listed.
+fn hidden_pane(left: &str, right: &str) -> Core {
+    let pane = |path: &str| PaneSession {
+        tabs: vec![TabSession {
+            path: path.into(),
+            sort: SortSpec::default(),
+            view: View::Details,
+            locked: false,
+        }],
+        active: 0,
+    };
+    let settings = Settings {
+        session: Session {
+            panes: vec![pane(left), pane(right)],
+            active_pane: 0,
+            split: false,
+        },
+        ..Settings::default()
+    };
+    Core::new(settings, PathBuf::from(r"E:\"), Env::plain())
+}
+
+/// Submits the window open with `text`: the destination, and whether it can only be a folder.
+fn destination(core: &mut Core, text: &str) -> (PathBuf, bool) {
+    let shown = core.dialog_shown();
+    let fx = core.dialog_submit(text, OnConflict::Ask, false, shown);
+    match &fx.ops[0].work {
+        Work::Transfer { dest, folder, .. } => (dest.clone(), *folder),
+        other => panic!("{other:?}"),
     }
-    assert!(!core.has_ops());
-    // the archive itself is a file like another
+}
+
+/// The state cannot tell a hidden pane's archive from a folder: the operation's worker does,
+/// told that the destination can only be a folder.
+#[test]
+fn the_other_pane_and_a_final_separator_mean_a_folder() {
+    let zip = PathBuf::from(r"E:\arch\a.zip");
+    for several in [false, true] {
+        for action in [Action::CopyToOther, Action::MoveToOther] {
+            for (typed, folder) in [
+                // (as the window opens, then its `\` taken off)
+                (r"E:\arch\a.zip\", true),
+                (r"E:\arch\a.zip", true),
+                (r"E:\arch\b.txt\", true),
+                ("E:/arch/b.txt/", true),
+                (r"E:\arch\b.txt", false),
+            ] {
+                let mut core = hidden_pane(r"D:\x", r"E:\arch\a.zip");
+                let mut feed = Feed::of(&core.start());
+                feed.batch(
+                    &mut core,
+                    vec![file("un.txt", 1), file("deux.txt", 1)],
+                    true,
+                );
+                act(&mut core, Action::Down);
+                if several {
+                    act(&mut core, Action::MarkAll);
+                }
+                act(&mut core, action);
+                let field = core.snapshot().dialog.unwrap().field.unwrap();
+                assert_eq!(field.value, r"E:\arch\a.zip\");
+                let (dest, is_folder) = destination(&mut core, typed);
+                assert_eq!(is_folder, folder, "{typed}");
+                assert_eq!(dest == zip, typed.contains("a.zip"));
+            }
+        }
+    }
+    // Ctrl V goes into the folder shown
+    let mut core = disk();
+    let tab = tab_view(&core).id;
+    let fx = core.on_paste(tab, vec![(PathBuf::from(r"D:\x\un.txt"), false)], false);
+    assert!(matches!(
+        fx.ops[0].work,
+        Work::Transfer { folder: true, .. }
+    ));
+}
+
+#[test]
+fn a_hidden_tab_s_old_place_refuses_nothing() {
+    let mut core = deeper();
+    act(&mut core, Action::TwoPanes);
+    act(&mut core, Action::TwoPanes);
+    assert_eq!(core.snapshot().panes.len(), 1);
+    // (the right one is still told to be in a.zip, a real folder since)
+    core.panes[1].tabs[0].place = inside(r"E:\arch\a.zip", "photos");
+    let tab = tab_view(&core).id;
+    let fx = core.navigate(tab, r"E:\arch");
+    Feed::of(&fx).batch(&mut core, vec![dir("a.zip")], true);
     on(&mut core, "a.zip");
+    let fx = act(&mut core, Action::Open);
+    let feed = Feed::of(&fx);
+    assert_eq!(tab_view(&core).archive, None, "not said before the listing");
+    core.on_place(tab, feed.job.generation, Place::Disk);
+    let mut feed = feed;
+    feed.batch(&mut core, vec![file("un.txt", 1)], true);
+    on(&mut core, "un.txt");
+    act(&mut core, Action::DeletePermanent);
+    let shown = core.dialog_shown();
+    let fx = core.dialog_submit("", OnConflict::Ask, false, shown);
+    assert_eq!(fx.ops.len(), 1);
+}
+
+#[test]
+fn a_folder_told_to_be_on_the_disk_stays_so_while_it_is_read_again() {
+    let mut core = disk();
+    let tab = tab_view(&core).id;
+    let fx = core.navigate(tab, r"E:\arch\x.zip");
+    act(&mut core, Action::NewFolder);
+    assert!(core.snapshot().dialog.is_none(), "it may be an archive");
+    core.on_place(tab, fx.list[0].generation, Place::Disk);
+    act(&mut core, Action::NewFolder);
+    assert!(core.snapshot().dialog.is_some(), "told");
+    core.dialog_cancel();
+    // read again before anything came
+    let fx = act(&mut core, Action::Refresh);
+    assert_eq!(started(&fx), Path::new(r"E:\arch\x.zip"));
+    act(&mut core, Action::NewFolder);
+    assert!(core.snapshot().dialog.is_some());
+}
+
+/// `changed`, and the reading it asks fails with `error`.
+fn change_then_fail(core: &mut Core, error: ListError) -> Effects {
+    let fx = changed(core, "a.zip", Some(file("a.zip", 12)));
+    Feed::of(&fx).fail(core, error)
+}
+
+const DAMAGED: ListError = ListError::Archive(ArchiveFault::Damaged);
+
+#[test]
+fn a_good_reading_takes_back_what_the_watch_s_failed_one_said() {
+    let mut core = deeper();
+    assert!(change_then_fail(&mut core, DAMAGED).list.is_empty());
+    assert!(tab_view(&core).alert.is_some());
+    let fx = changed(&mut core, "a.zip", Some(file("a.zip", 13)));
+    assert!(tab_view(&core).alert.is_some(), "until it is read");
+    answer(&mut core, &fx, "photos", vec![file("mer.jpg", 4)]);
+    assert_eq!(tab_view(&core).alert, None);
+    // an alert of something else stays
+    let mut core = deeper();
+    core.on_open_failed(
+        tab_view(&core).id,
+        "x",
+        &crate::messages::OpenFailure::NoAssociation,
+    );
+    let fx = changed(&mut core, "a.zip", Some(file("a.zip", 13)));
+    answer(&mut core, &fx, "photos", vec![file("mer.jpg", 4)]);
+    assert!(tab_view(&core).alert.is_some());
+}
+
+#[test]
+fn a_change_during_a_reading_that_fails_reads_again_without_a_word() {
+    for error in [DAMAGED, ListError::NotFound] {
+        let mut core = deeper();
+        let fx = changed(&mut core, "a.zip", Some(file("a.zip", 12)));
+        assert!(changed(&mut core, "a.zip", Some(file("a.zip", 13))).is_empty());
+        let fx = Feed::of(&fx).fail(&mut core, error);
+        assert_eq!(started(&fx), Path::new(r"E:\arch\a.zip\photos"));
+        assert_eq!(tab_view(&core).alert, None);
+        assert_eq!(names(&core), ["..", "été", "mer.jpg"]);
+        answer(&mut core, &fx, "photos", vec![file("mer.jpg", 4)]);
+        assert_eq!(names(&core), ["..", "mer.jpg"]);
+        assert_eq!(tab_view(&core).alert, None);
+    }
+}
+
+#[test]
+fn a_change_during_the_first_reading_that_fails_reads_the_folder_again() {
+    let mut core = disk();
+    on(&mut core, "a.zip");
+    let fx = act(&mut core, Action::Open);
+    assert!(changed(&mut core, "a.zip", Some(file("a.zip", 11))).is_empty());
+    let fx = Feed::of(&fx).fail(&mut core, DAMAGED);
+    // back in its folder, whose list is of before the change
+    assert_eq!(started(&fx), Path::new(r"E:\arch"));
+    assert!(tab_view(&core).alert.is_some(), "Enter's own");
+    Feed::of(&fx).batch(&mut core, vec![file("a.zip", 11)], true);
+    assert!(tab_view(&core).alert.is_some(), "about the archive still");
+    // another folder's changes are not this one's
+    let mut core = disk();
+    let tab = tab_view(&core).id;
+    let fx = core.navigate(tab, r"D:\y");
+    let (_, epoch, _) = watched(&mut core);
+    core.on_changes(tab, epoch, Changes::Rescan);
+    let fx = Feed::of(&fx).fail(&mut core, ListError::NotReady);
+    assert!(fx.list.is_empty());
+}
+
+#[test]
+fn an_archive_found_by_its_content_closes_the_rename_field() {
+    let mut core = disk();
+    on(&mut core, "b.docx");
+    let job = act(&mut core, Action::EnterArchive).look.remove(0);
+    act(&mut core, Action::RenameInPlace);
+    core.on_open_failed(job.tab, "x", &crate::messages::OpenFailure::NoAssociation);
+    core.on_looked(job.tab, job.path, true);
+    let v = tab_view(&core);
+    assert_eq!((v.rename, v.alert), (None, None));
+}
+
+#[test]
+fn a_redo_refused_can_be_asked_again() {
+    use crate::ops::{Done, Outcome};
+    let mut core = disk();
+    on(&mut core, "z.txt");
     act(&mut core, Action::CopyToOther);
     let shown = core.dialog_shown();
-    let fx = core.dialog_submit(r"D:\copies\", OnConflict::Ask, false, shown);
-    assert_eq!(fx.ops.len(), 1);
+    let job = core
+        .dialog_submit(r"E:\copies\", OnConflict::Ask, false, shown)
+        .ops
+        .remove(0);
+    let made = Outcome {
+        done: vec![Done::Copied {
+            from: r"E:\arch\z.txt".into(),
+            to: r"E:\copies\z.txt".into(),
+        }],
+        ..Outcome::default()
+    };
+    core.on_op_done(job.id, made.clone());
+    let undo = act(&mut core, Action::Undo).ops.remove(0);
+    core.on_op_done(undo.id, made.clone());
+    let redo = act(&mut core, Action::Redo).ops.remove(0);
+    let refused = Outcome {
+        fatal: Some(crate::messages::ARCHIVE_READ_ONLY.into()),
+        ..Outcome::default()
+    };
+    core.on_op_done(redo.id, refused);
+    assert!(core.snapshot().ops.can_redo);
+    let again = act(&mut core, Action::Redo).ops.remove(0);
+    assert_eq!(again.work, redo.work);
+    core.on_op_done(again.id, made);
+    assert!(!core.snapshot().ops.can_redo);
+    assert!(core.snapshot().ops.can_undo);
 }
 
 #[test]

@@ -82,6 +82,14 @@ pub fn archive_fault(fault: ArchiveFault) -> &'static str {
     }
 }
 
+/// Why nothing is written in an archive.
+pub const ARCHIVE_READ_ONLY: &str = "Cette archive est en lecture seule.";
+
+/// Why nothing goes into the file `name`: `« notes.txt » est un fichier, pas un dossier.`
+pub fn not_a_folder(name: &str) -> String {
+    format!("« {name} » est un fichier, pas un dossier.")
+}
+
 /// What the path line says inside an archive, in the place of the free space: `archive zip,
 /// lecture seule`.
 pub fn archive_label(kind: &str) -> String {

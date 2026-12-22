@@ -271,6 +271,13 @@ fn carry_out(source: &dyn OpSource, job: &OpJob, ctl: &OpCtl) -> Outcome {
     if ctl.cancelled() {
         return cancelled();
     }
+    // (the state knows neither what a hidden pane's folder is, nor a path typed)
+    if let Some(why) = crate::archives::refused(&job.work) {
+        return Outcome {
+            fatal: Some(why),
+            ..Outcome::default()
+        };
+    }
     let mut outcome = source.run(&job.work, ctl);
     outcome.cancelled |= ctl.cancelled();
     outcome
@@ -450,7 +457,65 @@ pub mod words {
 
 #[cfg(test)]
 mod tests {
-    use super::words;
+    use super::*;
+
+    /// Notes what it is asked to carry out.
+    #[derive(Default)]
+    struct Disk(Mutex<Vec<Work>>);
+
+    impl OpSource for Disk {
+        fn lanes(&self, _: &[PathBuf]) -> Lanes {
+            Lanes::default()
+        }
+
+        fn run(&self, work: &Work, _: &OpCtl) -> Outcome {
+            lock(&self.0).push(work.clone());
+            Outcome::default()
+        }
+
+        fn bin_refused(&self, _: &[PathBuf]) -> Vec<PathBuf> {
+            Vec::new()
+        }
+    }
+
+    struct Ends(Mutex<Sender<Outcome>>);
+
+    impl OpSink for Ends {
+        fn lanes(&self, _: OpId, _: Lanes) {}
+        fn conflicts(&self, _: OpId, _: Vec<Conflict>) {}
+        fn room(&self, _: OpId, _: u64, _: u64, _: String) {}
+        fn done(&self, _: OpId, outcome: Outcome) {
+            let _ = lock(&self.0).send(outcome);
+        }
+        fn bin_check(&self, _: u64, _: Vec<PathBuf>) {}
+    }
+
+    #[test]
+    fn what_goes_through_a_file_is_never_carried_out() {
+        let file = std::env::temp_dir().join(format!("hold-through-{}.txt", std::process::id()));
+        std::fs::write(&file, "x").unwrap();
+        let disk = Arc::new(Disk::default());
+        let (tx, ended) = mpsc::channel();
+        let ops = Operations::new(disk.clone(), Arc::new(Ends(Mutex::new(tx))));
+        let run = |id: u64, path: PathBuf| {
+            ops.start(OpJob {
+                id: OpId(id),
+                work: Work::NewFolder { path },
+                short: true,
+            });
+            ended.recv_timeout(Duration::from_secs(20)).unwrap()
+        };
+        let out = run(1, file.join("neuf"));
+        assert!(
+            out.fatal
+                .unwrap()
+                .ends_with("est un fichier, pas un dossier.")
+        );
+        assert!(lock(&disk.0).is_empty());
+        assert_eq!(run(2, file.with_extension("neuf")).fatal, None);
+        assert_eq!(lock(&disk.0).len(), 1);
+        std::fs::remove_file(&file).unwrap();
+    }
 
     #[test]
     fn windows_messages_lose_rust_s_code() {

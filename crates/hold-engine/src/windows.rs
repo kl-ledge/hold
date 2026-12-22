@@ -63,6 +63,11 @@ pub struct WinWatch;
 
 impl WatchSource for WinWatch {
     fn watch(&self, dir: &Path, on_event: Box<dyn Fn(WatchEvent) + Send>) -> Option<Box<dyn Send>> {
+        // (an archive typed as a path, until its listing says what it is: Windows would watch
+        // its folder, for changes that are not those of a list)
+        if std::fs::metadata(dir).is_ok_and(|m| m.is_file()) {
+            return None;
+        }
         let watch = hold_win::watch::watch_dir(dir, move |e| {
             on_event(match e {
                 hold_win::watch::Event::Names(names) => WatchEvent::Names(names),
