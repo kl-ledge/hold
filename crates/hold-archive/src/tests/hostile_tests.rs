@@ -850,6 +850,36 @@ fn a_stream_is_read_once() {
     let _ = fs::remove_dir_all(&out);
 }
 
+/// Each AES coder has a key that is slow to make, by design, and no cancel is heard meanwhile.
+/// 7-Zip has four of them at most: one for each stream of BCJ2.
+#[test]
+fn a_block_has_few_keys_to_make() {
+    let out = tmp("hostile-keys");
+    let arch = out.join("x.7z");
+    const AES: &[u8] = &[6, 0xF1, 7, 1];
+    // (each its own salt, and few rounds)
+    let salts: Vec<[u8; 3]> = (0..5).map(|i| [0x80, 0, i]).collect();
+    let coders: Vec<Coder> = salts.iter().map(|s| (AES, &s[..])).collect();
+    let password = Secret::new("secret");
+    let damaged = Some(ArchiveError::Damaged(None));
+    for (n, opens) in [(4, true), (5, false)] {
+        let block: Chain = (&coders[..n], 16, &vec![16; n]);
+        let read = |header: &[u8]| {
+            fs::write(&arch, sevenz_of(&[7; 16], header)).unwrap();
+            Table::read(&arch, Some(&password), &|| false).err()
+        };
+        let plain = read(&header_of(&[block]));
+        assert_eq!(plain, if opens { None } else { damaged.clone() }, "{n}");
+        // (packed so, with a checksum, it is what a wrong password gives)
+        let streams = chains(&[block]);
+        let end = streams.len() - 2;
+        let packed = [&[0x17][..], &streams[..end], &[0x0A, 1, 1, 2, 3, 4, 0, 0]].concat();
+        let wrong = Some(ArchiveError::PasswordWrong);
+        assert_eq!(read(&packed), if opens { wrong } else { damaged.clone() });
+    }
+    let _ = fs::remove_dir_all(&out);
+}
+
 /// An x86 program as 7-Zip packs it: BCJ2, which reads four streams, three of them LZMA's.
 #[test]
 fn a_program_packed_by_bcj2_is_read() {
@@ -1046,6 +1076,11 @@ fn a_member_that_asks_for_gigabytes_is_refused() {
     assert_eq!(check(&arch, None, &w).err(), Some(huge.clone()));
     let e = read_member(&arch, "f1", 1000, None, &|| false).err();
     assert_eq!(e, Some(huge.clone()));
+    // (refused before the destination is made)
+    let none = Hooked::new(&out, NOTHING);
+    let e = run(&arch, &out.join("none"), &[], None, &none).err();
+    assert_eq!(e, Some(huge.clone()));
+    assert!(none.wrote.lock().unwrap().is_empty() && !out.join("none").exists());
 
     // a zip whose first member says it is LZMA; the other one is read
     let head = [&[9, 4, 5, 0][..], HUGE, &[0; 20]].concat();
@@ -1451,6 +1486,28 @@ fn what_was_just_extracted_is_not_replaced() {
     let st = run(&arch, &dest, &taken[1..], None, &w).unwrap();
     assert_eq!((st.files, st.renamed), (2, 0));
     assert!(fs::read(w.bin.join("b")).unwrap() == data);
+    let _ = fs::remove_dir_all(&out);
+}
+
+/// Two folders whose paths have the same letters, cut in other places: the hash that the standard
+/// library makes of a path is the same.
+#[test]
+fn folders_of_the_same_letters_are_two() {
+    let out = tmp("hostile-letters");
+    let s = "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqr";
+    let cut = |a: usize, b: usize| format!("{}/{}/{}/f", &s[..a], &s[a..a + b], &s[a + b..]);
+    let (one, two) = (cut(16, 24), cut(32, 4));
+    let items: [Item; 2] = [(&one, b"1"), (&two, b"2")];
+    let w = Hooked::new(&out, NOTHING);
+    for name in ["x.zip", "x.7z", "x.tar"] {
+        let arch = archive(&out.join(name), &items);
+        let dest = out.join(format!("{name}-d"));
+        let st = run(&arch, &dest, &[], None, &w).unwrap();
+        assert_eq!((st.files, st.failed), (2, vec![]), "{name}");
+        for (path, data) in items {
+            assert_eq!(fs::read(dest.join(path)).unwrap(), data, "{name}");
+        }
+    }
     let _ = fs::remove_dir_all(&out);
 }
 

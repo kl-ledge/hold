@@ -59,6 +59,10 @@ impl Source {
         go_on: &dyn Fn() -> Result<()>,
     ) -> Result<Source> {
         let Some((mut a, needs)) = own::open(path, kind, password)? else {
+            if kind == Kind::SevenZ {
+                // (what it asks for is refused before anything is written)
+                sevenz::open_to_decode(path, password)?;
+            }
             return Ok(Source::Other(kind));
         };
         let way = own::prepare(&mut a, path, kind, &needs, go_on)?;

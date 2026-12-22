@@ -148,7 +148,9 @@ impl Paths {
     }
 }
 
-/// 128 bits of a hash whose keys no archive can know: two values never share one.
+/// 128 bits of a hash whose keys no archive can know: two values never share one, as long as they
+/// give the hash different bytes. Those of a `Path` do not: `ab/c` and `a/bc` give the same letters,
+/// and what tells them apart is weak. Its parts are to be hashed one by one, each with those above.
 pub(crate) fn hash(keys: &[RandomState; 2], what: impl std::hash::Hash) -> u128 {
     u128::from(keys[0].hash_one(&what)) << 64 | u128::from(keys[1].hash_one(&what))
 }
