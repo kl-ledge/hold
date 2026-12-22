@@ -57,6 +57,8 @@ pub enum Kind {
     Icon,
     /// The real thumbnail if the shell has one; otherwise the icon.
     Thumbnail,
+    /// The real thumbnail, or no picture at all (the preview shows the details then).
+    ThumbnailOnly,
 }
 
 /// Puts the calling thread into background mode (lowest CPU and I/O priority) or takes it
@@ -258,11 +260,12 @@ fn shell_image(path: &Path, bounds: (u32, u32), kind: Kind) -> Result<Bgra, wind
     let hbmp = unsafe {
         match kind {
             Kind::Icon => factory.GetImage(icon_sz, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK)?,
-            Kind::Thumbnail => match factory.GetImage(
+            Kind::Thumbnail | Kind::ThumbnailOnly => match factory.GetImage(
                 sz,
                 SIIGBF(SIIGBF_THUMBNAILONLY.0 | SIIGBF_RESIZETOFIT.0 | SIIGBF_BIGGERSIZEOK.0),
             ) {
                 Ok(h) => h,
+                Err(e) if kind == Kind::ThumbnailOnly => return Err(e),
                 Err(_) => factory.GetImage(icon_sz, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK)?,
             },
         }

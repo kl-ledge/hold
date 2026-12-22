@@ -210,12 +210,60 @@ pub fn reading(received: u64) -> String {
 /// The viewer's button that opens the file with its default program.
 pub const OPEN: &str = "Ouvrir";
 
+/// The editor's name when the settings give none.
+pub const NOTEPAD: &str = "Bloc-notes";
+
 /// What the quick view says of `..`.
 pub const PARENT_FOLDER: &str = "Dossier parent";
 
 /// The viewer's place among the files of the list: `9 / 32`.
 pub fn position(at: u64, files: u64) -> String {
     format!("{} / {}", count_fr(at), count_fr(files))
+}
+
+/// The details of a file whose content is not on this computer: it is not read.
+pub const ONLINE_ONLY: &str = "Ce fichier est en ligne seulement.";
+
+/// The details of a PDF that needs a password.
+pub const PDF_PROTECTED: &str = "Ce PDF est protégé par un mot de passe.";
+
+/// A PDF Hold did not wait for any longer, or did not open because of that one.
+pub const PDF_TOO_SLOW: &str = "Ce PDF met trop de temps à s'ouvrir.";
+
+/// A PDF Hold does not open: past ten thousand pages.
+pub const PDF_TOO_MANY_PAGES: &str = "Ce PDF a trop de pages pour l'aperçu.";
+
+/// What a preview says of a file or folder Windows did not read: `Impossible de lire ce
+/// fichier : ` and Windows' message.
+pub fn read_failed(is_dir: bool, message: &str) -> String {
+    let what = if is_dir { "dossier" } else { "fichier" };
+    format!("Impossible de lire ce {what} : {message}")
+}
+
+/// The size of an image in the details, `8 192 × 4 572`: the label and the value.
+pub fn dimensions_fact(width: u32, height: u32) -> [String; 2] {
+    let side = |n: u32| count_fr(n.into());
+    [
+        "Dimensions".into(),
+        format!("{} × {}", side(width), side(height)),
+    ]
+}
+
+/// How many pages a PDF has, in the details.
+pub fn pages_fact(pages: usize) -> [String; 2] {
+    ["Pages".into(), count_fr(pages as u64)]
+}
+
+/// What a folder holds, in the details: `3 dossiers, 120 fichiers`.
+pub fn folder_fact(folders: u64, files: u64) -> [String; 2] {
+    [
+        "Contenu".into(),
+        format!(
+            "{}, {}",
+            counted(folders, "dossier", "dossiers"),
+            counted(files, "fichier", "fichiers")
+        ),
+    ]
 }
 
 /// What an empty folder shows in the middle of the list.
@@ -292,6 +340,25 @@ mod tests {
             (a.before.as_str(), a.subject.as_str(), a.after.as_str()),
             ("Accès refusé : ", r"D:\x", "")
         );
+    }
+
+    #[test]
+    fn a_preview_s_details() {
+        assert_eq!(
+            dimensions_fact(8192, 4572),
+            [
+                "Dimensions".to_string(),
+                format!("{} × {}", count_fr(8192), count_fr(4572))
+            ]
+        );
+        assert_eq!(pages_fact(3)[1], "3");
+        assert_eq!(folder_fact(1, 120)[1], "1 dossier, 120 fichiers");
+        assert_eq!(folder_fact(0, 0)[1], "0 dossier, 0 fichier");
+        assert_eq!(
+            read_failed(false, "Accès refusé."),
+            "Impossible de lire ce fichier : Accès refusé."
+        );
+        assert_eq!(read_failed(true, "x"), "Impossible de lire ce dossier : x");
     }
 
     #[test]

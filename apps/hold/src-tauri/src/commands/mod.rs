@@ -13,6 +13,7 @@ pub mod jumps;
 pub mod line;
 pub mod navigate;
 pub mod ops;
+pub mod preview;
 pub mod rows;
 pub mod tabs;
 pub mod update;

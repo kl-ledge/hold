@@ -24,6 +24,7 @@ use crate::watcher::{WatchEvent, WatchSource};
 
 mod clip;
 mod ops;
+mod preview;
 
 /// Folders: `D:\x` has three files and a folder `sous`; `D:\x\sous` one file;
 /// `D:\programmes` a program; `D:\interdit`
@@ -162,7 +163,12 @@ struct App {
     logs: Mutex<Vec<String>>,
     /// The programs launched.
     launched: Mutex<Vec<Launched>>,
+    /// The files opened in an editor: the editor, the file, the thread's name.
+    edited: Mutex<Vec<Edited>>,
 }
+
+/// A file opened in an editor: the editor, the file, the thread's name.
+type Edited = (Option<String>, PathBuf, Option<String>);
 
 /// A program launched: program, arguments, working folder, the thread's name.
 type Launched = (String, String, PathBuf, Option<String>);
@@ -203,6 +209,20 @@ impl Outside for App {
             thread,
         ));
         if program == "introuvable.exe" {
+            Err("Le fichier spécifié est introuvable.".into())
+        } else {
+            Ok(())
+        }
+    }
+
+    /// `b.txt` does not open; anything else does.
+    fn edit(&self, editor: Option<&str>, file: &Path) -> Result<(), String> {
+        self.edited.lock().unwrap().push((
+            editor.map(String::from),
+            file.to_path_buf(),
+            std::thread::current().name().map(String::from),
+        ));
+        if file.to_string_lossy().ends_with("b.txt") {
             Err("Le fichier spécifié est introuvable.".into())
         } else {
             Ok(())
@@ -265,6 +285,7 @@ fn rig_full(settings_path: Option<PathBuf>, frame: Duration, kept_sizes: Option<
         quit: AtomicBool::new(false),
         logs: Mutex::new(Vec::new()),
         launched: Mutex::new(Vec::new()),
+        edited: Mutex::new(Vec::new()),
     });
     let core = Core::new(Settings::default(), PathBuf::from(r"D:\x"), Env::plain());
     let brush = Arc::new(Brush::default());
@@ -287,6 +308,7 @@ fn rig_full(settings_path: Option<PathBuf>, frame: Duration, kept_sizes: Option<
             ops: Some(fake_ops.clone()),
             clipboard: Some(fake_clip.clone()),
             menus: Some(fake_menus.clone()),
+            previews: Some(Arc::new(preview::Reader)),
             kept_sizes,
         },
     );

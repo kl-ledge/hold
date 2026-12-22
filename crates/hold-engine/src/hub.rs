@@ -8,11 +8,15 @@
 //! directly, under the lock.
 //!
 //! Lock rule: the state's lock is held only while the state changes or is read. Listings
-//! and folder walks are started and cancelled, sorts run, files open, the command line's
-//! folders are looked for and its programs launched, folders' watches set and dropped,
-//! operations started, paused, answered and cancelled, settings are written and snapshots
-//! published after it is released ([`Lister::start`] may wait for a hand-over to the sink,
-//! which takes the lock).
+//! and folder walks are started and cancelled, sorts run, files open, the editor starts, the
+//! command line's folders are looked for and its programs launched, folders' watches set and
+//! dropped, operations started, paused, answered and cancelled, settings are written and
+//! snapshots published after it is released ([`Lister::start`] may wait for a hand-over to
+//! the sink, which takes the lock). Three things are only noted under it, by services that
+//! neither wait nor touch the disk there, so that they come in the changes' order: the
+//! settings and the folder sizes to write, and the preview to read ([`Previews::show`]). The
+//! preview service in turn never takes the state's lock: what it read comes back through the
+//! queue.
 //!
 //! Operations (lot 3): each runs on a thread of its own ([`Operations`]); what it reports
 //! comes back as intents, except its progress, which a `hold-ops-tick` thread takes
@@ -29,14 +33,15 @@ use std::time::{Duration, Instant};
 use hold_core::drive::Drive;
 use hold_core::entry::Entry;
 use hold_core::listing::{FolderSize, ListError, TabId};
-use hold_core::messages::OpenFailure;
+use hold_core::messages::{self, OpenFailure};
 use hold_core::ops::queue::Lanes;
 use hold_core::ops::{OpId, Outcome};
 use hold_core::rows::RowsPage;
 use hold_core::settings::{self, Settings};
 use hold_core::snapshot::Snapshot;
 use hold_core::state::{
-    CommandJob, CommandKind, Conflict, Core, Effects, ListJob, Refusal, SortJob, WatchJob,
+    CommandJob, CommandKind, Conflict, Content, Core, EditJob, Effects, ListJob, Refusal, SortJob,
+    ViewToken, WatchJob,
 };
 
 use crate::clip::{ClipSink, ClipSource, Clipboard};
@@ -45,6 +50,7 @@ use crate::icons::Icons;
 use crate::lister::{DirSource, Lister, ListingSink};
 use crate::menu::{MenuSink, MenuSource, Menus};
 use crate::ops::{OpSink, OpSource, Operations};
+use crate::preview::{PreviewSink, PreviewSource, Previews};
 use crate::sizes::{KeptWriter, SizeSink, SizeSource, Sizer};
 use crate::watcher::{WatchSink, WatchSource, Watcher};
 
@@ -78,6 +84,13 @@ pub trait Outside: Send + Sync + 'static {
     ///
     /// Windows' message, for the alert line.
     fn launch(&self, program: &str, args: &str, dir: &Path) -> Result<(), String>;
+    /// Opens `file` in `editor`, a program's path, or in Notepad without one, without
+    /// administrator rights. Blocks: called on a worker thread.
+    ///
+    /// # Errors
+    ///
+    /// Why it did not start, for the alert line.
+    fn edit(&self, editor: Option<&str>, file: &Path) -> Result<(), String>;
     /// One line of the log: `HOLD_TRACE` timings, a settings file that could not be written.
     fn log(&self, line: &str);
 }
@@ -106,6 +119,8 @@ pub struct HubConfig {
     pub clipboard: Option<Arc<dyn ClipSource>>,
     /// Where right-click menus and properties are shown (lot 3); `None` shows none.
     pub menus: Option<Arc<dyn MenuSource>>,
+    /// Where the quick view and the viewer read files (lot 4); `None` shows no content.
+    pub previews: Option<Arc<dyn PreviewSource>>,
     /// Where the folder sizes are kept from one launch to the next (`sizes.json`, lot 3); read
     /// before the first intent, written after changes. `None` keeps them in memory only.
     pub kept_sizes: Option<PathBuf>,
@@ -135,6 +150,8 @@ struct Inner {
     clipboard: Option<Arc<Clipboard>>,
     /// The menus, when there is a source.
     menus: Option<Menus>,
+    /// What the quick view and the viewer show, when there is a source.
+    previews: Option<Previews>,
     /// The kept sizes' writer, and the table's revision last handed to it.
     kept: Option<(KeptWriter, Mutex<u64>)>,
     /// The `hold-ops-tick` thread runs.
@@ -212,6 +229,10 @@ impl Hub {
                 }),
                 clipboard,
                 menus,
+                previews: config.previews.map(|source| {
+                    let sink: Arc<dyn PreviewSink> = Arc::new(PreviewTo(me.clone()));
+                    Previews::new(source, sink)
+                }),
                 kept,
                 ticking: Mutex::new(false),
                 quitting: AtomicBool::new(false),
@@ -280,7 +301,13 @@ impl Hub {
 
     /// The snapshot now, for a view's first paint.
     pub fn snapshot(&self) -> Snapshot {
-        lock(&self.inner.core).snapshot()
+        self.inner.snapshot()
+    }
+
+    /// The preview's text and pictures, for the `preview_text` command and the `hold-view`
+    /// protocol.
+    pub fn previews(&self) -> Option<&Previews> {
+        self.inner.previews.as_ref()
     }
 
     /// The settings as they are now (the window's place among them).
@@ -390,7 +417,8 @@ impl Inner {
     /// watch now too, when there is a watch service.
     fn change(&self, f: impl FnOnce(&mut Core) -> Effects) -> (Effects, Option<Vec<WatchJob>>) {
         let mut core = lock(&self.core);
-        let fx = f(&mut core);
+        let mut fx = f(&mut core);
+        self.offer_preview(&mut fx);
         if let Some(saver) = &self.saver {
             saver.offer(core.settings());
         }
@@ -403,6 +431,27 @@ impl Inner {
         }
         let watches = self.watcher.is_some().then(|| core.watches());
         (fx, watches)
+    }
+
+    /// Hands the preview to read, or the stop, to its service, under the state's lock: a stop
+    /// has no token to tell its place among the requests. The service only notes it.
+    fn offer_preview(&self, fx: &mut Effects) {
+        if let (Some(previews), Some(job)) = (&self.previews, fx.preview.take()) {
+            previews.show(job);
+        }
+    }
+
+    /// The snapshot now. The file of the preview's icon goes to the icon service before
+    /// anyone can ask for it.
+    fn snapshot(&self) -> Snapshot {
+        let (snapshot, icon) = {
+            let core = lock(&self.core);
+            (core.snapshot(), core.preview_icon())
+        };
+        if let (Some(icons), Some(icon)) = (&self.icons, icon) {
+            icons.learn(&[icon]);
+        }
+        snapshot
     }
 
     /// Hands the folders to watch to the watch service, once the lock is released.
@@ -461,6 +510,9 @@ impl Inner {
         }
         for job in fx.commands {
             self.command(job);
+        }
+        for job in fx.edit {
+            self.edit(job);
         }
         if let Some(clipboard) = &self.clipboard {
             for job in fx.clip {
@@ -614,6 +666,26 @@ impl Inner {
             });
     }
 
+    /// Opens a file in the editor on a `hold-edit` thread; a failure goes back to the state.
+    fn edit(&self, job: EditJob) {
+        let me = self.me.clone();
+        let out = self.out.clone();
+        let _ = std::thread::Builder::new()
+            .name("hold-edit".into())
+            .spawn(move || {
+                let editor = job.editor.as_deref().filter(|e| !e.trim().is_empty());
+                if let Err(message) = out.edit(editor, &job.path)
+                    && let Some(inner) = me.upgrade()
+                {
+                    let program = editor.unwrap_or(messages::NOTEPAD).to_string();
+                    inner.intent(move |core| {
+                        core.on_launch_failed(job.tab, &program, &message);
+                        Effects::default()
+                    });
+                }
+            });
+    }
+
     /// Sorts `job` on its tab's sort thread, started if none runs; a sort asked meanwhile
     /// for the same tab replaces it if it has not started.
     fn sort(&self, job: SortJob) {
@@ -688,11 +760,12 @@ impl Inner {
             let sort = core.size_sort(tab);
             // (the folder's changes that came meanwhile, once its listing or sort is over, and
             // its folders' kept sizes)
-            let settled = if done {
+            let mut settled = if done {
                 core.on_listed(tab)
             } else {
                 Effects::default()
             };
+            self.offer_preview(&mut settled);
             (changed, sort, settled)
         };
         if let Some(job) = sort {
@@ -821,6 +894,21 @@ impl ClipSink for ClipTo {
     }
 }
 
+/// What the previews read, into the state: through the queue, as intents. Called under the
+/// service's lock: queueing is all it does.
+struct PreviewTo(Weak<Inner>);
+
+impl PreviewSink for PreviewTo {
+    fn preview(&self, token: ViewToken, content: Content, facts: Vec<[String; 2]>) {
+        if let Some(inner) = self.0.upgrade() {
+            inner.intent(move |core| {
+                core.on_preview(token, content, facts);
+                Effects::default()
+            });
+        }
+    }
+}
+
 /// The menus' choices, into the state: through the queue, as intents.
 struct MenusTo(Weak<Inner>);
 
@@ -909,7 +997,7 @@ fn publish_loop(pacer: &Pacer, inner: &Weak<Inner>) {
         let Some(inner) = inner.upgrade() else {
             return;
         };
-        let snapshot = lock(&inner.core).snapshot();
+        let snapshot = inner.snapshot();
         inner.out.publish(&snapshot);
         if let (Some(trace), Some(since)) = (&inner.trace, since) {
             trace.published(&*inner.out, since);
