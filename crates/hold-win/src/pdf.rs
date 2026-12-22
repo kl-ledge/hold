@@ -1,10 +1,12 @@
 //! The pages of a PDF as pictures, by Windows' own reader (`Windows.Data.Pdf`).
 
 use std::path::Path;
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Mutex, MutexGuard, Once, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, Once, PoisonError};
 use std::time::Duration;
 
+use hold_core::messages::{PDF_TOO_MANY_PAGES, PDF_TOO_SLOW};
 use windows::Data::Pdf::{PdfDocument, PdfPageRenderOptions};
 use windows::Storage::Streams::{DataReader, IRandomAccessStream, InMemoryRandomAccessStream};
 use windows::Win32::Foundation::{E_FAIL, E_OUTOFMEMORY, ERROR_WRONG_PASSWORD};
@@ -20,6 +22,9 @@ use crate::wide::long_path;
 pub enum PdfError {
     /// It needs a password to open.
     Protected,
+    /// Past Hold's own limits (its pages, the time it takes to open): opened again it would
+    /// cost as much. The whole sentence a person reads.
+    GivenUp(&'static str),
     /// Another failure, in words a person reads: Windows' own message when it has one.
     Failed(String),
 }
@@ -49,6 +54,50 @@ const MAX_PAGES: u32 = 10_000;
 
 /// How long a PDF may take to open.
 const OPENING: Duration = Duration::from_secs(10);
+
+/// How many openings given up are still going on in Windows (see [`Document::load`]).
+static GIVEN_UP: AtomicUsize = AtomicUsize::new(0);
+
+/// How many PDFs Hold gave up on that Windows is still opening, each with the memory and the
+/// processor it takes. An opening counts from before its [`PdfError::GivenUp`] comes back
+/// until its thread ends.
+pub fn given_up_alive() -> usize {
+    GIVEN_UP.load(Ordering::SeqCst)
+}
+
+/// Where an opening stands: counted in [`GIVEN_UP`] while it is given up on and not over.
+#[derive(Default)]
+struct Stage(AtomicU8);
+
+impl Stage {
+    const LEFT: u8 = 1;
+    const OVER: u8 = 2;
+
+    /// The caller waits no longer.
+    fn leave(&self) {
+        // (counted first: the thread may end, and count it out, at any moment)
+        GIVEN_UP.fetch_add(1, Ordering::SeqCst);
+        if self.0.swap(Self::LEFT, Ordering::SeqCst) == Self::OVER {
+            GIVEN_UP.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    /// The thread is over.
+    fn end(&self) {
+        if self.0.swap(Self::OVER, Ordering::SeqCst) == Self::LEFT {
+            GIVEN_UP.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+}
+
+/// Ends its stage when the thread ends, by a panic too.
+struct Ending(Arc<Stage>);
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        self.0.end();
+    }
+}
 
 /// An A4 sheet, in 1/96 inch.
 const A4: (f32, f32) = (793.7, 1122.5);
@@ -108,7 +157,8 @@ impl Document {
     ///
     /// That thread can outlive the call: past `wait` the opening is cancelled, but Windows 11
     /// only marks it so and goes on to the end, with the memory and the processor it takes.
-    /// The thread, and the file it holds open (shared), go when Windows is done.
+    /// The thread, and the file it holds open (shared), go when Windows is done;
+    /// [`given_up_alive`] counts it until then.
     fn load(
         stream: impl FnOnce() -> windows::core::Result<IStream> + Send + 'static,
         wait: Duration,
@@ -127,9 +177,12 @@ impl Document {
             let pages = pdf.PageCount()?;
             Ok((pdf, pages))
         };
+        let stage = Arc::new(Stage::default());
+        let ending = Ending(stage.clone());
         std::thread::Builder::new()
             .name("hold-pdf-open".into())
             .spawn(move || {
+                let _ending = ending;
                 // (nobody listens any more once the caller has given up)
                 let _ = tell_opened.send(open());
             })
@@ -140,17 +193,14 @@ impl Document {
                 if let Ok(opening) = started.try_recv() {
                     let _ = opening.Cancel();
                 }
-                return Err(PdfError::Failed(
-                    "Ce PDF met trop de temps à s'ouvrir.".into(),
-                ));
+                stage.leave();
+                return Err(PdfError::GivenUp(PDF_TOO_SLOW));
             }
             // the thread ended without an answer
             Err(RecvTimeoutError::Disconnected) => return Err(Error::from(E_FAIL).into()),
         };
         if pages > MAX_PAGES {
-            return Err(PdfError::Failed(
-                "Ce PDF a trop de pages pour l'aperçu.".into(),
-            ));
+            return Err(PdfError::GivenUp(PDF_TOO_MANY_PAGES));
         }
         Ok(Document {
             pdf: Mutex::new(pdf),
@@ -397,28 +447,28 @@ mod tests {
         assert_eq!(most.pages().len(), 10_000);
         assert_eq!(
             Document::from_bytes(many_pages(&[73, 137])).err(), // 10 001
-            Some(PdfError::Failed(
-                "Ce PDF a trop de pages pour l'aperçu.".into()
-            ))
+            Some(PdfError::GivenUp(PDF_TOO_MANY_PAGES))
         );
     }
 
-    /// (a stream slow to come stands for the PDFs Windows takes minutes to open)
+    /// (a stream slow to come stands for the PDFs Windows takes minutes to open; no other
+    /// test gives up on an opening, so the count is this one's)
     #[test]
-    fn an_opening_that_lasts_is_given_up() {
-        let start = Instant::now();
-        let slow = || {
-            std::thread::sleep(Duration::from_secs(3));
+    fn an_opening_that_lasts_is_given_up_and_counted_until_it_ends() {
+        let (release, held) = mpsc::channel::<()>();
+        let slow = move || {
+            let _ = held.recv();
             Err(Error::from(E_OUTOFMEMORY))
         };
         let got = Document::load(slow, Duration::from_millis(100)).err();
-        assert!(start.elapsed() < Duration::from_secs(2));
-        assert_eq!(
-            got,
-            Some(PdfError::Failed(
-                "Ce PDF met trop de temps à s'ouvrir.".into()
-            ))
-        );
+        assert_eq!(got, Some(PdfError::GivenUp(PDF_TOO_SLOW)));
+        assert_eq!(given_up_alive(), 1);
+        drop(release);
+        let end = Instant::now() + Duration::from_secs(20);
+        while given_up_alive() > 0 {
+            assert!(Instant::now() < end, "still counted");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     /// A PDF cut or damaged anywhere opens or not, and draws or not: it never panics.

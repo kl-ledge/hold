@@ -1,5 +1,5 @@
 //! What the hub needs from the app: snapshots sent to the window, files opened by the
-//! shell, the command line's folders and programs, quitting, and the log.
+//! shell or in the editor, the command line's folders and programs, quitting, and the log.
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -66,6 +66,10 @@ impl Outside for TauriOut {
     fn launch(&self, program: &str, args: &str, dir: &Path) -> Result<(), String> {
         let program = hold_win::launch::program_in(program, dir);
         hold_win::launch::launch(&program, args, dir).map_err(|e| e.message)
+    }
+
+    fn edit(&self, editor: Option<&str>, file: &Path) -> Result<(), String> {
+        hold_win::launch::edit(editor, file).map_err(|e| e.message)
     }
 
     fn quit(&self) {
