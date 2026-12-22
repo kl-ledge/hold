@@ -52,10 +52,16 @@ fn number<T: std::str::FromStr>(text: &str) -> Option<T> {
     digits.then(|| text.parse().ok()).flatten()
 }
 
+/// An SVG opened as a page of its own, not drawn as an image, would run its scripts: it may do
+/// nothing but style itself.
+const CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+
 /// The answer: the picture, or 404; never kept by the WebView, whose memory would hold what
 /// a preview showed long after it closed.
 fn answer(picture: Option<Picture>) -> Response<Vec<u8>> {
-    let built = Response::builder().header(header::CACHE_CONTROL, "no-store");
+    let built = Response::builder()
+        .header(header::CACHE_CONTROL, "no-store")
+        .header(header::CONTENT_SECURITY_POLICY, CSP);
     let built = match picture {
         Some(p) => built
             .header(header::CONTENT_TYPE, p.mime)
@@ -160,6 +166,13 @@ mod tests {
         let none = answer(None);
         assert_eq!(none.status(), StatusCode::NOT_FOUND);
         assert_eq!(none.headers()[header::CACHE_CONTROL], "no-store");
+        // opened as a page, a picture (an SVG) runs nothing and loads nothing
+        for answered in [found, none] {
+            assert_eq!(
+                answered.headers()[header::CONTENT_SECURITY_POLICY],
+                "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+            );
+        }
     }
 
     /// The Content-Security-Policy lets the protocol draw images and nothing else.

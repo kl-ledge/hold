@@ -14,23 +14,43 @@ use windows::Win32::Storage::FileSystem::{
 /// How much is read before asking whether the file is still wanted.
 const CHUNK: u64 = 1 << 20;
 
+/// The start of a file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Head {
+    /// The bytes read.
+    pub bytes: Vec<u8>,
+    /// How long the file itself says it is, once they were read. Its folder may say
+    /// otherwise: Windows does not keep the size there up to date while a program writes the
+    /// file.
+    pub size: u64,
+}
+
+impl Head {
+    /// Whether the file goes on after the bytes read.
+    pub fn is_cut(&self) -> bool {
+        (self.bytes.len() as u64) < self.size
+    }
+}
+
 /// The first `max` bytes of the file at `path`, or all of it when it is shorter; what was
 /// read so far once `cancelled` says yes. The file is shared for reading, writing and
 /// deleting while it is read.
 ///
 /// Reading a file that is online only downloads it: see [`is_online_only`] first.
-pub fn read_head(path: &Path, max: u64, cancelled: &dyn Fn() -> bool) -> io::Result<Vec<u8>> {
+pub fn read_head(path: &Path, max: u64, cancelled: &dyn Fn() -> bool) -> io::Result<Head> {
     let mut file = open_shared(path)?;
-    let mut head = Vec::new();
+    let mut bytes = Vec::new();
     while !cancelled() {
-        let left = max - head.len() as u64;
+        let left = max - bytes.len() as u64;
         // (`read_to_end` goes on after a short read: only the end of the file gives nothing)
-        let read = (&mut file).take(left.min(CHUNK)).read_to_end(&mut head)?;
+        let read = (&mut file).take(left.min(CHUNK)).read_to_end(&mut bytes)?;
         if read == 0 {
             break;
         }
     }
-    Ok(head)
+    // (a file that shrank since is still as long as what was read of it)
+    let size = file.metadata()?.len().max(bytes.len() as u64);
+    Ok(Head { bytes, size })
 }
 
 /// Whether a file's attributes say its content lives only in the cloud (OneDrive and the
@@ -67,7 +87,7 @@ mod tests {
         let dir = temp("head");
         let file = dir.join("a.txt");
         std::fs::write(&file, b"0123456789").unwrap();
-        let read = |max| read_head(&file, max, &|| false).unwrap();
+        let read = |max| read_head(&file, max, &|| false).unwrap().bytes;
         assert_eq!(read(4), b"0123");
         assert_eq!(read(10), b"0123456789");
         assert_eq!(read(u64::MAX), b"0123456789");
@@ -87,12 +107,14 @@ mod tests {
         let file = dir.join("a.bin");
         let bytes: Vec<u8> = (0..3 * CHUNK + 5).map(|n| (n % 251) as u8).collect();
         std::fs::write(&file, &bytes).unwrap();
-        assert!(read_head(&file, u64::MAX, &|| false).unwrap() == bytes);
-        assert!(read_head(&file, CHUNK + 7, &|| false).unwrap() == bytes[..CHUNK as usize + 7]);
+        assert!(read_head(&file, u64::MAX, &|| false).unwrap().bytes == bytes);
+        let head = read_head(&file, CHUNK + 7, &|| false).unwrap();
+        assert!(head.bytes == bytes[..CHUNK as usize + 7]);
+        assert_eq!(head.size, bytes.len() as u64);
         let asked = std::cell::Cell::new(0);
         let after_one = || asked.replace(asked.get() + 1) >= 1;
         let read = read_head(&file, u64::MAX, &after_one).unwrap();
-        assert_eq!(read.len() as u64, CHUNK);
+        assert_eq!(read.bytes.len() as u64, CHUNK);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -104,7 +126,8 @@ mod tests {
         // a program that is writing the file does not stop it from being read
         let mut writer = OpenOptions::new().append(true).open(&file).unwrap();
         writer.write_all(b"ab").unwrap();
-        assert_eq!(read_head(&file, 64, &|| false).unwrap(), b"0123456789ab");
+        let head = read_head(&file, 64, &|| false).unwrap();
+        assert_eq!((&head.bytes[..], head.size), (&b"0123456789ab"[..], 12));
         drop(writer);
         // and the file goes while it is read, which goes on
         let mut reading = open_shared(&file).unwrap();
