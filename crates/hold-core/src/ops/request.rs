@@ -85,6 +85,9 @@ pub enum Work {
         sources: Vec<Source>,
         /// The destination, a folder or (one entry, its folder there) the copy's new path.
         dest: PathBuf,
+        /// `dest` can only be a folder: typed with a final `\\`, or the other pane's. A file
+        /// there is then no name to take: the operation is refused.
+        folder: bool,
         /// The rule when a file exists.
         on_conflict: OnConflict,
         /// The conflicts answered, by the path of the file that existed: given again when

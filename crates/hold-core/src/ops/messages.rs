@@ -298,6 +298,7 @@ mod tests {
             mode,
             sources,
             dest: PathBuf::from(dest),
+            folder: false,
             on_conflict: OnConflict::Ask,
             answers: Vec::new(),
         }

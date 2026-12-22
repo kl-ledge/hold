@@ -6,7 +6,7 @@ use std::sync::Condvar;
 use hold_core::archive::{ArchivePlace, Place};
 
 use super::*;
-use crate::archives::ArchiveFinder;
+use crate::archives::{ArchiveFinder, InArchive};
 
 /// `D:\x\a.zip` and `D:\programmes\setup.exe` are archives.
 #[derive(Default)]
@@ -46,6 +46,15 @@ impl ArchiveFinder for FakeArchives {
         place(path)
     }
 
+    /// `photos` and `lisez.txt`.
+    fn entry(&self, place: &ArchivePlace) -> InArchive {
+        match place.inner.as_str() {
+            "" | "photos" => InArchive::Folder,
+            "lisez.txt" => InArchive::File,
+            _ => InArchive::Nothing,
+        }
+    }
+
     fn in_use(&self, in_use: bool) {
         let mut used = self.used.lock().unwrap();
         if used.0 != in_use {
@@ -72,6 +81,15 @@ fn wait(what: &str, ok: impl Fn() -> bool) {
 fn the_place_of_the_listing_reaches_the_state() {
     let r = rig(None);
     r.ready();
+    go(&r, r"D:\programmes");
+    // (the fake forgets a folder whose old watch ends after the new one began)
+    wait("no longer watched", || {
+        !r.disk
+            .watched
+            .lock()
+            .unwrap()
+            .contains_key(Path::new(r"D:\x"))
+    });
     let s = go(&r, r"D:\x\a.zip");
     let tab = &s.panes[0].tab;
     assert_eq!(tab.archive.as_deref(), Some("archive zip, lecture seule"));
@@ -143,6 +161,32 @@ fn the_command_line_goes_into_archives() {
     );
 }
 
+#[test]
+fn the_command_line_knows_what_the_archive_has() {
+    let r = rig(None);
+    r.ready();
+    // a folder that is not there, a file: as on the disk
+    for line in ["cd faute", "cd lisez.txt"] {
+        go(&r, r"D:\x\a.zip");
+        r.hub.intent(move |core| core.run_command(line));
+        let s = r.until(|s| s.panes[0].tab.alert.is_some());
+        let tab = &s.panes[0].tab;
+        assert_eq!(tab.path, r"D:\x\a.zip");
+        let said = tab.alert.as_ref().unwrap().text();
+        assert!(said.starts_with("Dossier introuvable"), "{said}");
+        go(&r, r"D:\x");
+    }
+    // a program's bare name that came from a variable reads as a path of the folder shown
+    go(&r, r"D:\x\a.zip");
+    r.hub.intent(|core| core.run_command(r"%EDITEUR%"));
+    wait("launched", || !r.app.launched.lock().unwrap().is_empty());
+    let launched = r.app.launched.lock().unwrap()[0].clone();
+    assert_eq!(
+        (launched.0.as_str(), launched.2),
+        ("%EDITEUR%", r"D:\x".into())
+    );
+}
+
 /// The listing of the fake disk's archives: `photos` in each, one file in `photos`.
 pub(super) fn list(place: &ArchivePlace) -> Result<Vec<Entry>, ListError> {
     match place.inner.as_str() {
@@ -156,12 +200,132 @@ pub(super) fn inside(place: ArchivePlace) -> Place {
     Place::Archive(place)
 }
 
+/// A hub over the real disk, its watch and its operations.
+#[cfg(windows)]
+fn real_hub(core: Core) -> (Hub, Receiver<Snapshot>) {
+    use crate::archives::{ArchiveDirs, ArchiveSizes, Tables};
+    use crate::windows::{WinDirs, WinOps, WinSizes, WinWatch};
+    let (tx, rx) = mpsc::channel();
+    let app = Arc::new(App {
+        snapshots: Mutex::new(tx),
+        published: AtomicUsize::new(0),
+        opened: Mutex::new(Vec::new()),
+        quit: AtomicBool::new(false),
+        logs: Mutex::new(Vec::new()),
+        launched: Mutex::new(Vec::new()),
+        edited: Mutex::new(Vec::new()),
+    });
+    let tables = Tables::new();
+    let hub = Hub::new(
+        core,
+        Arc::new(ArchiveDirs::new(Arc::new(WinDirs), tables.clone())),
+        app,
+        HubConfig {
+            settings_path: None,
+            trace: false,
+            started: Instant::now(),
+            frame: super::super::FRAME,
+            icons: None,
+            sizes: Arc::new(ArchiveSizes::new(Arc::new(WinSizes), tables.clone())),
+            archives: Some(tables),
+            watch: Some(Arc::new(WinWatch)),
+            ops: Some(Arc::new(WinOps)),
+            clipboard: None,
+            menus: None,
+            previews: None,
+            kept_sizes: None,
+        },
+    );
+    (hub, rx)
+}
+
+/// F5 and F6 towards a hidden pane of the session, never listed, which is on an archive.
+#[cfg(windows)]
+#[test]
+fn an_archive_in_the_hidden_pane_is_never_replaced() {
+    use hold_core::messages::ARCHIVE_READ_ONLY;
+    use hold_core::ops::OnConflict;
+    use hold_core::ops::view::CardState;
+    use hold_core::settings::{PaneSession, Session, TabSession};
+    let dir = std::env::temp_dir().join(format!("hold-hub-dest-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let left = dir.join("gauche");
+    std::fs::create_dir_all(&left).unwrap();
+    for name in ["un.txt", "deux.txt"] {
+        std::fs::write(left.join(name), name).unwrap();
+    }
+    let zip = dir.join("a.zip");
+    let format = hold_archive::Format::Zip;
+    let source = [left.join("un.txt")];
+    hold_archive::compress(&source, &zip, format, 5, &mut |_| {}, &|| false).unwrap();
+    let before = std::fs::read(&zip).unwrap();
+    let pane = |path: &Path| PaneSession {
+        tabs: vec![TabSession {
+            path: path.to_string_lossy().into_owned(),
+            sort: Default::default(),
+            view: hold_core::state::View::Details,
+            locked: false,
+        }],
+        active: 0,
+    };
+    for (action, several) in [
+        (Action::CopyToOther, false),
+        (Action::CopyToOther, true),
+        (Action::MoveToOther, false),
+        (Action::MoveToOther, true),
+    ] {
+        let settings = Settings {
+            session: Session {
+                panes: vec![pane(&left), pane(&zip)],
+                active_pane: 0,
+                split: false,
+            },
+            ..Settings::default()
+        };
+        let (hub, rx) = real_hub(Core::new(settings, dir.clone(), Env::plain()));
+        hub.intent(Core::start);
+        let until = |what: &str, ok: &dyn Fn(&Snapshot) -> bool| {
+            let end = Instant::now() + Duration::from_secs(30);
+            loop {
+                let left = end.saturating_duration_since(Instant::now());
+                match rx.recv_timeout(left) {
+                    Ok(s) if ok(&s) => return s,
+                    Ok(_) => {}
+                    Err(_) => panic!("{what}: {:?}", hub.snapshot().ops),
+                }
+            }
+        };
+        until("listed", &|s| s.panes[0].tab.listing == ListingState::Ready);
+        hub.intent(|core| core.act(Action::Last, 10, 1));
+        if several {
+            hub.intent(|core| core.act(Action::MarkAll, 10, 1));
+        }
+        hub.intent(move |core| core.act(action, 10, 1));
+        hub.intent(|core| {
+            let field = core.snapshot().dialog.unwrap().field.unwrap().value;
+            core.dialog_submit(&field, OnConflict::Ask, false, core.dialog_shown())
+        });
+        let s = until("refused", &|s| {
+            s.ops.question.is_some() || s.ops.cards.iter().any(|c| c.state == CardState::Errors)
+        });
+        assert_eq!(s.ops.question, None);
+        assert!(
+            s.ops.cards[0].detail.ends_with(ARCHIVE_READ_ONLY),
+            "{:?}",
+            s.ops
+        );
+        drop(hub);
+        assert!(std::fs::read(&zip).unwrap() == before);
+        assert!(left.join("un.txt").exists() && left.join("deux.txt").exists());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The real disk and its watch, under a hub.
 #[cfg(windows)]
 #[test]
 fn a_real_archive_changed_then_gone() {
-    use crate::archives::{ArchiveDirs, ArchiveSizes, Tables};
-    use crate::windows::{WinDirs, WinSizes, WinWatch};
     let dir = std::env::temp_dir().join(format!("hold-hub-arch-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -177,38 +341,8 @@ fn a_real_archive_changed_then_gone() {
         });
     };
     put("un.txt");
-    let (tx, rx) = mpsc::channel();
-    let app = Arc::new(App {
-        snapshots: Mutex::new(tx),
-        published: AtomicUsize::new(0),
-        opened: Mutex::new(Vec::new()),
-        quit: AtomicBool::new(false),
-        logs: Mutex::new(Vec::new()),
-        launched: Mutex::new(Vec::new()),
-        edited: Mutex::new(Vec::new()),
-    });
-    let tables = Tables::new();
     let core = Core::new(Settings::default(), dir.join("a.zip"), Env::plain());
-    let hub = Hub::new(
-        core,
-        Arc::new(ArchiveDirs::new(Arc::new(WinDirs), tables.clone())),
-        app,
-        HubConfig {
-            settings_path: None,
-            trace: false,
-            started: Instant::now(),
-            frame: super::super::FRAME,
-            icons: None,
-            sizes: Arc::new(ArchiveSizes::new(Arc::new(WinSizes), tables.clone())),
-            archives: Some(tables),
-            watch: Some(Arc::new(WinWatch)),
-            ops: None,
-            clipboard: None,
-            menus: None,
-            previews: None,
-            kept_sizes: None,
-        },
-    );
+    let (hub, rx) = real_hub(core);
     hub.intent(Core::start);
     let until = |what: &str, ok: &dyn Fn(&Snapshot) -> bool| {
         let end = Instant::now() + Duration::from_secs(30);

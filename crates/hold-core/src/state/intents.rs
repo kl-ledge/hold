@@ -602,6 +602,13 @@ impl Core {
         }
         if done {
             tab.awaiting = rows_generation;
+            if tab.reading == Some(generation)
+                && let Some((dir, said)) = tab.said.take()
+                && path::same(&dir, tab.path())
+                && tab.alert.as_ref() == Some(&said)
+            {
+                tab.alert = None;
+            }
             tab.reading = None;
             tab.fallback = None;
             tab.missing = Missing::Alert;
@@ -641,7 +648,13 @@ impl Core {
             return fx;
         }
         let dir = self.tab(p, t).path().to_path_buf();
-        if error == ListError::NotADirectory
+        let by_watch = std::mem::take(&mut self.tab_mut(p, t).by_watch);
+        // the disk still changes: nothing is said, it is read again
+        let again = by_watch
+            && !self.tab(p, t).pending.is_empty()
+            && matches!(self.tab(p, t).fallback, Some(Fallback::Restore(_)));
+        if !again
+            && error == ListError::NotADirectory
             && let (Some(up), Some(name)) = (path::parent(&dir), path::file_name(&dir))
         {
             let name: Arc<str> = name.into();
@@ -652,7 +665,8 @@ impl Core {
             self.list(p, t, &mut fx);
             return fx;
         }
-        if error == ListError::NotFound
+        if !again
+            && error == ListError::NotFound
             && let Missing::Climb { alert } = self.tab(p, t).missing.clone()
         {
             let os = self.env.os_message.clone();
@@ -696,7 +710,10 @@ impl Core {
                 tab.place = saved.place;
                 tab.cursor = saved.cursor;
                 tab.missing = Missing::Alert;
-                tab.alert = alert;
+                if !again {
+                    tab.said = alert.clone().filter(|_| by_watch).map(|a| (dir, a));
+                    tab.alert = alert;
+                }
                 tab.list = saved.list;
                 tab.marks = saved.marks;
                 tab.filter = saved.filter;
@@ -711,6 +728,18 @@ impl Core {
                 }
                 // the sizes known come back with their list
                 self.tab_mut(p, t).sizes.extend(sizes);
+                // the changes that came meanwhile, unless they are those of the folder left
+                let here = self.disk_folder(p, t);
+                let tab = self.tab_mut(p, t);
+                let its = tab
+                    .watch
+                    .as_ref()
+                    .is_some_and(|(d, _)| path::same(d, &here));
+                if !its {
+                    tab.pending = Default::default();
+                }
+                let id = tab.id;
+                fx.merge(self.settle_changes(id));
             }
             Some(Fallback::Close { origin }) => {
                 self.remove(p, t, false, &mut fx);
@@ -846,6 +875,7 @@ impl Core {
         tab.order_from = rows;
         tab.reading = Some(job);
         tab.listed = true;
+        tab.by_watch = false;
         // the listing sees every change from now on
         tab.pending = Default::default();
         if tab.sizes.clear() {
@@ -874,6 +904,7 @@ impl Core {
         let tab = self.tab_mut(p, t);
         tab.awaiting = job;
         tab.reading = Some(job);
+        tab.by_watch = false;
         tab.marks.fresh = true;
         // the listing sees every change from now on
         tab.pending = Default::default();
@@ -1032,6 +1063,7 @@ impl Core {
         };
         let keep_sizes = again.is_empty();
         self.relist(p, t, keep_sizes, fx);
+        self.tab_mut(p, t).by_watch = true;
         for name in again {
             self.walk_name(p, t, name, fx);
         }

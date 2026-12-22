@@ -47,7 +47,7 @@ use hold_core::state::{
     SortJob, ViewToken, WatchJob,
 };
 
-use crate::archives::ArchiveFinder;
+use crate::archives::{ArchiveFinder, InArchive};
 use crate::clip::{ClipSink, ClipSource, Clipboard};
 use crate::drives::DrivesSink;
 use crate::icons::Icons;
@@ -666,8 +666,12 @@ impl Inner {
         let _ = std::thread::Builder::new()
             .name("hold-command".into())
             .spawn(move || {
-                // (a folder inside an archive: its listing says if it is one)
-                let locate = |path: &Path| archives.as_ref()?.locate(path);
+                // what an archive has at a path, and whether the path is the archive's own
+                let inside = |path: &Path| {
+                    let archives = archives.as_ref()?;
+                    let place = archives.locate(path)?;
+                    Some((archives.entry(&place), place))
+                };
                 let CommandJob { tab, dir, kind } = job;
                 let back = |f: Box<dyn FnOnce(&mut Core) -> Effects + Send>| {
                     if let Some(inner) = me.upgrade() {
@@ -676,7 +680,11 @@ impl Inner {
                 };
                 let (program, args) = match kind {
                     CommandKind::Cd(folder) => {
-                        if out.is_dir(&folder) || locate(&folder).is_some() {
+                        // (one that cannot be read: its listing says why)
+                        let has = |(entry, _): (InArchive, ArchivePlace)| {
+                            matches!(entry, InArchive::Folder | InArchive::Unread)
+                        };
+                        if out.is_dir(&folder) || inside(&folder).is_some_and(has) {
                             back(Box::new(move |core| core.on_command_folder(tab, folder)));
                         } else {
                             back(Box::new(move |core| {
@@ -688,11 +696,12 @@ impl Inner {
                     }
                     CommandKind::FolderOrLaunch { folder, program } => {
                         // (an archive itself: as Enter does, a document runs)
-                        let enters = |a: ArchivePlace| {
-                            let name = path::file_name(&a.file).unwrap_or_default();
-                            !a.inner.is_empty() || opens_on_enter(name)
+                        let enters = |(entry, place): (InArchive, ArchivePlace)| {
+                            let name = path::file_name(&place.file).unwrap_or_default();
+                            entry != InArchive::Nothing
+                                && (!place.inner.is_empty() || opens_on_enter(name))
                         };
-                        if out.is_dir(&folder) || locate(&folder).is_some_and(enters) {
+                        if out.is_dir(&folder) || inside(&folder).is_some_and(enters) {
                             back(Box::new(move |core| core.on_command_folder(tab, folder)));
                             return;
                         }

@@ -254,8 +254,8 @@ impl Core {
         let Some((p, t)) = self.locate(open.tab) else {
             return fx;
         };
-        // (a menu opened on the disk, answered from inside an archive, or the other way)
-        if self.refused_inside(p, t) || open.sources.iter().any(|s| self.in_an_archive(&s.path)) {
+        // (a menu opened on the disk, answered from inside an archive)
+        if self.refused_inside(p, t) {
             return fx;
         }
         let action = match choice {
@@ -366,6 +366,7 @@ impl Core {
                 mode: if cut { Mode::Move } else { Mode::Copy },
                 sources: elsewhere,
                 dest: dir,
+                folder: true,
                 on_conflict: OnConflict::Ask,
                 answers: Vec::new(),
             });
@@ -379,9 +380,7 @@ impl Core {
                 }
             );
             let id = self.start_op(work, tab, Origin::New, false, &mut fx);
-            if let Some(id) = id
-                && moves
-            {
+            if moves {
                 self.clears_clipboard(id);
             }
         }
