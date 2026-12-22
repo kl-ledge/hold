@@ -11,7 +11,6 @@ use std::time::SystemTime;
 
 use crate::error::{ArchiveError, At, Result, guarded};
 use crate::format::{Kind, known_kind, split_name};
-use crate::table::MAX_MEMBERS;
 use crate::volume::{ReadSeek, open_source, source_len};
 use crate::{Secret, drive, fs, iso, messages, names, names_on_disk, own, sevenz, timeconv};
 
@@ -151,15 +150,12 @@ pub(crate) fn open_7z_archive(
     password: Option<&Secret>,
 ) -> Result<sevenz_rust2::Archive> {
     let mut src = BufReader::new(open_source(path).at(path)?);
-    sevenz::header_is_sane(&mut src)?;
+    sevenz::header_is_sane(&mut src, password)?;
     src.rewind()?;
     let given = Secret::given(password).is_some();
     let ar = sevenz_rust2::Archive::read(&mut src, &sz_password(password))
         .map_err(|e| map_7z_pw(e, given))?;
-    match ar.files.len() > MAX_MEMBERS {
-        true => Err(ArchiveError::TooBig),
-        false => Ok(ar),
-    }
+    Ok(ar)
 }
 
 /// Whether any block of the archive uses AES (content encrypted).
@@ -213,7 +209,7 @@ pub(crate) fn scan(
         n = n.wrapping_add(1);
         each(found)
     };
-    if let Some(a) = own::open(path, kind, password)? {
+    if let Some((a, _)) = own::open(path, kind, password)? {
         return a
             .entries()
             .iter()

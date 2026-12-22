@@ -58,10 +58,10 @@ impl Source {
         password: Option<&Secret>,
         go_on: &dyn Fn() -> Result<()>,
     ) -> Result<Source> {
-        let Some(mut a) = own::open(path, kind, password)? else {
+        let Some((mut a, needs)) = own::open(path, kind, password)? else {
             return Ok(Source::Other(kind));
         };
-        let way = own::prepare(&mut a, path, kind, password, go_on)?;
+        let way = own::prepare(&mut a, path, kind, &needs, go_on)?;
         Ok(Source::Own(Box::new(a), kind, way))
     }
 
