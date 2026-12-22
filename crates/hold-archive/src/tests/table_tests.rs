@@ -32,7 +32,7 @@ impl Watcher for Quiet {
     fn replacing(&self, _: &Path) -> std::io::Result<()> {
         panic!("nothing is replaced")
     }
-    fn wrote(&self, _: &Path) {
+    fn wrote(&self, _: &Path, _: &Path) {
         panic!("nothing is written")
     }
 }

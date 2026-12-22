@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use super::archive_tests::{act, answer, deeper, disk, entered, on, said, submit, through};
+use super::ops::Origin;
 use super::ops_tests::{advance, clocked};
 use super::tests::{file, tab_view};
 use super::*;
@@ -231,6 +232,45 @@ fn redo_extracts_again() {
     assert!(core.snapshot().ops.can_redo, "it can be asked again");
 }
 
+/// A redo that is given up comes back to be asked again, but not once something else was done:
+/// what could be redone was forgotten then.
+#[test]
+fn a_redo_given_up_late_stays_forgotten() {
+    for refused in [false, true] {
+        let mut core = entered();
+        on(&mut core, "lisez.txt");
+        let job = extract(&mut core, r"E:\sortie\");
+        runs(&mut core, job.id);
+        core.on_op_done(job.id, done(&[r"E:\sortie\lisez.txt"]));
+        let undo = act(&mut core, Action::Undo).ops.remove(0);
+        core.on_op_done(undo.id, done(&["x"]));
+        let again = act(&mut core, Action::Redo).ops.remove(0);
+        if !refused {
+            core.on_op_done(again.id, locked(false));
+        }
+        // another operation meanwhile, from the other pane
+        let new = Work::NewFolder {
+            path: r"E:\neuf".into(),
+        };
+        let tab = core.tab(0, 0).id;
+        core.start_op(new, tab, Origin::New, false, &mut Effects::default());
+        if refused {
+            let fatal = Some("x".into());
+            core.on_op_done(
+                again.id,
+                Outcome {
+                    fatal,
+                    ..Outcome::default()
+                },
+            );
+        } else {
+            let shown = core.dialog_shown();
+            core.dialog_cancel(shown);
+        }
+        assert!(!core.snapshot().ops.can_redo, "{refused}");
+    }
+}
+
 /// What was extracted before a stop can be undone.
 #[test]
 fn a_partial_extraction_can_be_undone() {
@@ -358,6 +398,7 @@ fn enter_opens_a_read_only_copy() {
     let [open] = fx.open.as_slice() else {
         panic!("{fx:?}");
     };
+    assert!(open.from_archive, "as a document");
     assert_eq!((&open.path, open.name.as_str()), (&copy, "mer.jpg"));
 }
 

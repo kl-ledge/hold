@@ -78,7 +78,7 @@ pub trait Outside: Send + Sync + 'static {
     /// # Errors
     ///
     /// Why it did not open, for the alert line.
-    fn open(&self, path: &Path) -> Result<(), OpenFailure>;
+    fn open(&self, path: &Path, from_archive: bool) -> Result<(), OpenFailure>;
     /// Quits Hold (the settings are written already).
     fn quit(&self);
     /// Whether `path` is a folder (`cd`, a path typed alone in the command line). Blocks:
@@ -561,7 +561,7 @@ impl Inner {
             let _ = std::thread::Builder::new()
                 .name("hold-open".into())
                 .spawn(move || {
-                    if let Err(failure) = out.open(&job.path)
+                    if let Err(failure) = out.open(&job.path, job.from_archive)
                         && let Some(inner) = me.upgrade()
                     {
                         inner.intent(move |core| {

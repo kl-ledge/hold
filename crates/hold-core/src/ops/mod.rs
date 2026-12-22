@@ -14,6 +14,6 @@ pub mod undo;
 pub mod view;
 
 pub use request::{
-    Done, Failure, Member, Mode, OnConflict, OpId, Outcome, Progress, Resolve, Source, Stamp, Step,
-    Work,
+    Done, Failure, Made, Member, Mode, OnConflict, OpId, Outcome, Progress, Resolve, Source, Stamp,
+    Step, Work,
 };

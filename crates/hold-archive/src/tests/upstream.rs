@@ -38,7 +38,7 @@ impl Watcher for Follow<'_> {
     fn replacing(&self, old: &Path) -> std::io::Result<()> {
         panic!("{old:?} is not to be replaced")
     }
-    fn wrote(&self, _: &Path) {}
+    fn wrote(&self, _: &Path, _: &Path) {}
 }
 
 pub(crate) fn extract(
@@ -72,6 +72,7 @@ pub(crate) fn extract_with(
         taken: &HashMap::new(),
         password: password.as_ref(),
         keep_free: 0,
+        anyway: false,
     };
     let follow = Follow(cancelled, Default::default());
     let stats = crate::extract(&x, &table, &follow)?;

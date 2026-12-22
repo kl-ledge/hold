@@ -231,6 +231,11 @@ impl Table {
         (self.folders, self.files)
     }
 
+    /// Whether a file of it is encrypted.
+    pub fn is_encrypted(&self) -> bool {
+        self.members.iter().any(|m| m.encrypted)
+    }
+
     /// The only item at the root, folder or file; `None` when there are several, or none.
     pub fn single_root(&self) -> Option<&str> {
         match self.nodes[0].children.as_deref() {

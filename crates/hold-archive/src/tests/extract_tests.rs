@@ -87,7 +87,7 @@ impl Watcher for Told {
         self.log.lock().unwrap().push(("replacing", old.into()));
         fs::rename(old, self.bin.join(name))
     }
-    fn wrote(&self, path: &Path) {
+    fn wrote(&self, path: &Path, _: &Path) {
         assert!(fs::symlink_metadata(path).is_ok(), "{path:?} is there");
         self.log.lock().unwrap().push(("wrote", path.into()));
     }
@@ -105,6 +105,7 @@ struct Run<'a> {
     dest: &'a Path,
     taken: HashMap<PathBuf, Taken>,
     keep_free: u64,
+    anyway: bool,
     /// Changes the table that was read.
     lie: &'a dyn Fn(&mut Table),
 }
@@ -118,6 +119,7 @@ impl<'a> Run<'a> {
             dest,
             taken: HashMap::new(),
             keep_free: 0,
+            anyway: false,
             lie: &|_| {},
         }
     }
@@ -142,6 +144,7 @@ impl<'a> Run<'a> {
             taken: &self.taken,
             password: None,
             keep_free: self.keep_free,
+            anyway: self.anyway,
         }
     }
 }
@@ -476,6 +479,130 @@ fn gz_stops_before_filling_the_disk() {
     let e = run.go(&Told::new(&out)).unwrap_err();
     assert!(matches!(e, ArchiveError::Io(_)), "{e:?}");
     assert!(!dest.exists());
+    let _ = fs::remove_dir_all(&out);
+}
+
+/// An archive whose files say they do not fit is begun when the person wants it all the same, and
+/// stops where the room to leave begins.
+#[test]
+fn one_that_does_not_fit_is_begun_when_asked() {
+    let out = tmp("anyway");
+    let data = noise(3, 400_000);
+    // (in a tar, a file that is not as it says ends all)
+    for name in ["a.zip", "a.7z"] {
+        let items: [Item; 3] = [("a", b"0123456789"), ("b", b"b"), ("c", &data)];
+        let arch = archive(&out.join(name), &items);
+        let lie = |t: &mut Table| t.say_size("c", u64::MAX / 2);
+        let go = |dest: &Path, keep, anyway| {
+            let mut run = Run::new(&arch, dest);
+            (run.keep_free, run.anyway, run.lie) = (keep, anyway, &lie);
+            run.go(&Told::new(&out))
+        };
+        let dest = out.join(format!("{name}-refused"));
+        assert!(go(&dest, 0, false).is_err() && !dest.exists(), "{name}");
+        let dest = out.join(format!("{name}-d"));
+        let ended = go(&dest, 0, true);
+        let got = fs::read(dest.join("a")).ok();
+        assert_eq!(
+            got.as_deref(),
+            Some(&b"0123456789"[..]),
+            "{name}: {ended:?}"
+        );
+        // no room to leave so much: not a byte is written
+        let dest = out.join(format!("{name}-full"));
+        let e = go(&dest, u64::MAX, true).unwrap_err();
+        assert!(matches!(e, ArchiveError::Io(_)), "{name}: {e:?}");
+        assert!(!dest.exists() || is_empty(&dest), "{name}");
+    }
+    let _ = fs::remove_dir_all(&out);
+}
+
+/// A file is told whole before it has its name, whichever thread wrote it, so that what it must
+/// have is on it before anyone can open it.
+#[test]
+fn a_file_is_finished_before_it_has_its_name() {
+    #[derive(Default)]
+    struct Named {
+        finished: Mutex<HashMap<PathBuf, usize>>,
+        wrote: Mutex<Vec<(PathBuf, PathBuf)>>,
+        made: Mutex<Vec<PathBuf>>,
+    }
+    impl Watcher for Named {
+        fn check(&self) -> Result<()> {
+            Ok(())
+        }
+        fn progress(&self, _: u64, _: u64) {}
+        fn replacing(&self, old: &Path) -> std::io::Result<()> {
+            fs::remove_file(old)
+        }
+        fn finished(&self, at: &Path) {
+            let whole = fs::read(at).unwrap().len();
+            self.finished.lock().unwrap().insert(at.into(), whole);
+        }
+        fn made(&self, dir: &Path) {
+            self.made.lock().unwrap().push(dir.into());
+        }
+        fn wrote(&self, at: &Path, was: &Path) {
+            self.wrote.lock().unwrap().push((at.into(), was.into()));
+        }
+    }
+    let out = tmp("finished");
+    let big = noise(4, 1_500_000);
+    for name in SEVERAL.iter().chain(&ONE) {
+        let one = ONE.contains(name);
+        let all: [Item; 4] = [("a", b"aa"), ("d/b", b"bbb"), ("d/e/c", b"c"), ("g", &big)];
+        let items = if one { &all[3..] } else { &all[..] };
+        let arch = archive(&out.join(name), items);
+        let dest = out.join(format!("{name}-d"));
+        for again in [false, true] {
+            let mut run = Run::new(&arch, &dest);
+            if again {
+                // (each file in the place of the first ones)
+                let there = tree(&dest).into_iter().filter(|(_, data)| data.is_some());
+                run.taken = there.map(|(p, _)| (dest.join(p), Taken::Replace)).collect();
+            }
+            let table = Table::read(&arch, None, &|| false).unwrap();
+            let w = Named::default();
+            let stats = extract(&run.extract(), &table, &w).unwrap();
+            assert_eq!(
+                (stats.files, stats.renamed),
+                (items.len() as u64, 0),
+                "{name}"
+            );
+            let mut finished = w.finished.into_inner().unwrap();
+            for (at, was) in w.wrote.into_inner().unwrap() {
+                if fs::metadata(&at).unwrap().is_dir() {
+                    assert_eq!(at, was);
+                    continue;
+                }
+                assert_ne!(at, was, "{name}");
+                assert_eq!(at.parent(), was.parent(), "{name}");
+                let whole = finished.remove(&was).expect("finished first");
+                assert_eq!(whole, fs::read(&at).unwrap().len(), "{name}");
+                assert!(!was.exists());
+            }
+            assert!(finished.is_empty(), "{name}");
+            // every folder made is told
+            let mut made = w.made.into_inner().unwrap();
+            made.sort();
+            let folders: &[&str] = match (again, one) {
+                (true, _) => &[],
+                (_, true) => &[""],
+                _ => &["", "d", "d/e"],
+            };
+            let folders: Vec<PathBuf> = folders
+                .iter()
+                .map(|f| {
+                    if f.is_empty() {
+                        dest.clone()
+                    } else {
+                        dest.join(f)
+                    }
+                })
+                .collect();
+            assert_eq!(made, folders, "{name}");
+        }
+    }
     let _ = fs::remove_dir_all(&out);
 }
 
@@ -864,7 +991,7 @@ fn a_panic_is_a_damaged_archive() {
         fn replacing(&self, _: &Path) -> std::io::Result<()> {
             Ok(())
         }
-        fn wrote(&self, _: &Path) {}
+        fn wrote(&self, _: &Path, _: &Path) {}
     }
     let out = tmp("panic");
     let data = noise(2, 2_000_000);

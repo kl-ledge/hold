@@ -157,8 +157,9 @@ pub(super) enum Origin {
     New,
     /// The undo of this record: it can be redone once done.
     Undo(Box<Record>),
-    /// The redo of this record: it can be undone again, what could be redone kept.
-    Redo(Box<Record>),
+    /// The redo of this record: it can be undone again, what could be redone kept. With what
+    /// gives it back ([`History::give_back_redo`]).
+    Redo(Box<Record>, u64),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -920,8 +921,8 @@ impl Core {
     pub(super) fn drop_held(&mut self, id: OpId) -> Option<TabId> {
         let at = self.ops.held.iter().position(|h| h.id == id)?;
         let h = self.ops.held.remove(at);
-        if let Origin::Redo(record) = h.origin {
-            self.ops.history.push_redo(*record);
+        if let Origin::Redo(record, taken) = h.origin {
+            self.ops.history.give_back_redo(*record, taken);
         }
         Some(h.tab)
     }
@@ -1250,10 +1251,10 @@ impl Core {
                 }
             }
             // (the same)
-            Origin::Redo(asked) if outcome.fatal.is_some() && outcome.done.is_empty() => {
-                self.ops.history.push_redo(*asked);
+            Origin::Redo(asked, taken) if outcome.fatal.is_some() && outcome.done.is_empty() => {
+                self.ops.history.give_back_redo(*asked, taken);
             }
-            Origin::Redo(_) => self.ops.history.push(record(title.clone())),
+            Origin::Redo(..) => self.ops.history.push(record(title.clone())),
         }
         if self.ops.list[at].clear_clip && result == pace::Outcome::Done {
             fx.clip.push(super::ClipJob::Clear);
@@ -1265,6 +1266,7 @@ impl Core {
                 tab,
                 path: copy.clone(),
                 name: member.name().to_string(),
+                from_archive: true,
             });
         }
         self.op_alerts(&work, &outcome, tab);
@@ -1314,7 +1316,7 @@ impl Core {
                     vec![from.clone(), to.clone()]
                 }
                 Done::Binned { from, .. } => vec![from.clone()],
-                Done::Created { path } => vec![path.clone()],
+                Done::Created { path } | Done::Unpacked { path, .. } => vec![path.clone()],
             })
             .collect();
         if let Work::Delete { sources } = work {
@@ -1382,7 +1384,7 @@ impl Core {
                     Done::Renamed { to, .. }
                     | Done::Moved { to, .. }
                     | Done::Restored { to, .. } => Some(to.clone()),
-                    Done::Created { path } => Some(path.clone()),
+                    Done::Created { path } | Done::Unpacked { path, .. } => Some(path.clone()),
                     _ => None,
                 })
                 .collect(),
@@ -1444,12 +1446,12 @@ impl Core {
     /// Ctrl Y: the last operation undone is done again as it was asked, its conflicts
     /// answered as they were.
     fn redo(&mut self, fx: &mut Effects) {
-        let Some(record) = self.ops.history.take_redo() else {
+        let Some((record, taken)) = self.ops.history.take_redo() else {
             return;
         };
         let tab = self.tab(self.active().0, self.active().1).id;
         let work = record.work.clone();
-        self.start_op(work, tab, Origin::Redo(Box::new(record)), false, fx);
+        self.start_op(work, tab, Origin::Redo(Box::new(record), taken), false, fx);
     }
 
     /// Shift F6: the entry under the cursor is renamed in the list.

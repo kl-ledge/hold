@@ -4,6 +4,7 @@
 //! here: its results become [`Done`], its errors French texts ([`words`]) or Windows' own
 //! messages.
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -21,6 +22,7 @@ use hold_win::ops::engine_guard::{EngineStalled, NoShellEngine, PartlyDone};
 use hold_win::ops::fastcopy::{self, NotVerified};
 use hold_win::ops::fileops::{self, IntoOwnFolder, NoRoom, Tracker, Transfer};
 use hold_win::ops::{fastrecycle, recycle};
+use hold_win::wide::verbatim;
 
 use crate::archives::Tables;
 use crate::ops::{OpCtl, OpSource, words};
@@ -146,7 +148,7 @@ pub(super) fn name_of(p: &Path) -> String {
 }
 
 /// What is at `p` now, for an undo to know it later ([`Stamp`]).
-fn stamp_of(p: &Path) -> Option<Stamp> {
+pub(super) fn stamp_of(p: &Path) -> Option<Stamp> {
     let m = std::fs::symlink_metadata(p).ok()?;
     Some(Stamp {
         dir: m.is_dir(),
@@ -159,6 +161,77 @@ fn stamp_of(p: &Path) -> Option<Stamp> {
 /// Whether `p` is still the item an operation left there (no stamp: nothing to compare).
 fn unchanged(p: &Path, seen: Option<&Stamp>) -> bool {
     seen.is_none_or(|s| stamp_of(p).is_some_and(|now| s.same_item(&now)))
+}
+
+/// What of the folder `top` is still as it was `made` (by its path from it): the highest folders
+/// that hold nothing else, and the files beside something else. And how many items are something
+/// else; a folder counts for all that is in it. No link is gone through.
+fn untouched(
+    top: &Path,
+    made: &HashMap<&Path, &Stamp>,
+    stop: &dyn Fn() -> bool,
+) -> (Vec<PathBuf>, u32) {
+    struct Item {
+        rel: PathBuf,
+        above: usize,
+        dir: bool,
+        /// Nothing else is in it.
+        ours: bool,
+    }
+    let mut items = vec![Item {
+        rel: PathBuf::new(),
+        above: 0,
+        dir: true,
+        ours: true,
+    }];
+    let mut others = 0;
+    let mut at = 0;
+    while at < items.len() && !stop() {
+        if items[at].dir {
+            let rel = items[at].rel.clone();
+            let mut other = 0;
+            match std::fs::read_dir(verbatim(&top.join(&rel))) {
+                Ok(inside) => {
+                    for e in inside {
+                        let Ok(e) = e else {
+                            other += 1;
+                            continue;
+                        };
+                        let rel = rel.join(e.file_name());
+                        let now = stamp_of(&e.path());
+                        match (made.get(rel.as_path()), now) {
+                            (Some(then), Some(now)) if then.same_item(&now) => items.push(Item {
+                                rel,
+                                above: at,
+                                dir: now.dir,
+                                ours: true,
+                            }),
+                            _ => other += 1,
+                        }
+                    }
+                }
+                // (what it holds is not known)
+                Err(_) => other += 1,
+            }
+            others += other;
+            let mut up = at;
+            while other > 0 && items[up].ours {
+                items[up].ours = false;
+                up = items[up].above;
+            }
+        }
+        at += 1;
+    }
+    let ours = items
+        .iter()
+        .enumerate()
+        .filter(|(i, item)| item.ours && (*i == 0 || !items[item.above].ours))
+        .map(|(i, item)| match i {
+            0 => top.to_path_buf(),
+            _ => top.join(&item.rel),
+        })
+        .collect();
+    (ours, others)
 }
 
 /// Milliseconds since 1970, for a conflict's dates.
@@ -271,8 +344,10 @@ pub(super) struct Run<'a> {
 }
 
 impl Run<'_> {
-    /// What the operation left at each of its results, for its undo.
+    /// What the operation left at each of its results, for its undo. (An extraction, which lasts,
+    /// has looked at its own as it made them.)
     fn stamp(&mut self) {
+        let seen: HashSet<&Path> = self.out.seen.iter().map(|(p, _)| p.as_path()).collect();
         let left: Vec<PathBuf> = self
             .out
             .done
@@ -282,9 +357,10 @@ impl Run<'_> {
                 | Done::Moved { to, .. }
                 | Done::Renamed { to, .. }
                 | Done::Restored { to, .. } => Some(to.clone()),
-                Done::Created { path } => Some(path.clone()),
+                Done::Created { path } | Done::Unpacked { path, .. } => Some(path.clone()),
                 Done::Binned { .. } => None,
             })
+            .filter(|p| !seen.contains(p.as_path()))
             .collect();
         for p in left {
             if let Some(s) = stamp_of(&p) {
@@ -686,6 +762,9 @@ impl Run<'_> {
             });
             match step {
                 Step::Recycle(p, seen) => self.undo_recycle(p, seen.as_ref()),
+                Step::RecycleMade { path, seen, made } => {
+                    self.undo_unpacked(path, seen.as_ref(), made);
+                }
                 Step::Restore { bin, to } => {
                     let back = recycle::restore_moved(&[(to.clone(), bin.clone())], &|| {
                         self.ctl.cancelled()
@@ -730,6 +809,39 @@ impl Run<'_> {
             is_dir: p.is_dir(),
         };
         self.recycle(&[source]);
+    }
+
+    /// The folder `p` an extraction made goes to the bin with what it wrote there and nobody
+    /// touched. What the person put or changed in it stays, in the folders it is in, and is
+    /// counted; what they took away is theirs too.
+    fn undo_unpacked(&mut self, p: &Path, seen: Option<&Stamp>, made: &[(PathBuf, Stamp)]) {
+        if !exists(p) || !unchanged(p, seen) {
+            self.out.changed += 1;
+            return;
+        }
+        let made: HashMap<&Path, &Stamp> = made.iter().map(|(p, s)| (p.as_path(), s)).collect();
+        let (ours, others) = untouched(p, &made, &|| self.ctl.cancelled());
+        if self.ctl.cancelled() {
+            return;
+        }
+        self.out.changed += others;
+        let (refused, ours): (Vec<PathBuf>, Vec<PathBuf>) = ours
+            .into_iter()
+            .partition(|p| fastrecycle::bin_refuses_any(std::slice::from_ref(p)));
+        if !refused.is_empty() {
+            self.fail(name_of(p), words::BIN_REFUSES);
+        }
+        let sources: Vec<Source> = ours
+            .into_iter()
+            .map(|path| Source {
+                name: name_of(&path),
+                is_dir: path.is_dir(),
+                path,
+            })
+            .collect();
+        if !sources.is_empty() {
+            self.recycle(&sources);
+        }
     }
 
     fn undo_move(&mut self, from: &Path, to: &Path, seen: Option<&Stamp>) {

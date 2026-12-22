@@ -20,7 +20,7 @@ use crate::drive::{Source, Taker};
 use crate::error::{ArchiveError, Result, guarded};
 use crate::extract::{How, Plan, Stats, Target};
 use crate::list::{CHUNK, Found};
-use crate::names_on_disk::{is_within, unique_path, unlinked};
+use crate::names_on_disk::{is_within, unlinked};
 use crate::own::failed_at;
 use crate::parwrite::{Pool, SMALL, threads};
 use crate::place::rename_free;
@@ -47,8 +47,10 @@ pub(crate) enum Aim<'a> {
     Write {
         plan: Plan,
         dest: &'a Path,
-        /// The free space to leave, for an archive that does not say its size.
+        /// The free space to leave, for an archive that does not say its size, or for any
+        /// (`anyway`).
         keep_free: u64,
+        anyway: bool,
     },
 }
 
@@ -92,11 +94,13 @@ enum Event {
     Folder(PathBuf),
     Wrote {
         at: PathBuf,
+        /// Its name before.
+        was: PathBuf,
         bytes: u64,
         renamed: bool,
     },
-    /// The member `i` is whole in `new`, and takes the place of `old`.
-    Replace { i: usize, new: Out, old: PathBuf },
+    /// The member `i` is whole in `new`, and takes the place of the file that has its name.
+    Replace { i: usize, new: Out },
 }
 
 impl<'a> Job<'a> {
@@ -274,7 +278,11 @@ impl<'a> Job<'a> {
             self.decrypted.store(sure, Ordering::Relaxed);
         }
         let sum = files().fold(0u64, |sum, i| sum.saturating_add(self.size(i)));
-        if let Aim::Write { dest, .. } = &self.aim
+        if let Aim::Write {
+            dest,
+            anyway: false,
+            ..
+        } = &self.aim
             && !kind.is_single()
             && free_bytes(dest).is_some_and(|free| sum > free)
         {
@@ -393,39 +401,19 @@ impl<'a> Job<'a> {
         let dir = target.rel.parent().unwrap_or(Path::new(""));
         let name = target.rel.file_name().unwrap_or_default();
         let wanted = lock(&self.folders).enter(dest, dir, tx)?.join(name);
-        if target.how == How::Replace && is_plain_file(&wanted) {
-            // under a name of its own until it is whole
-            static N: AtomicU32 = AtomicU32::new(0);
-            loop {
-                let n = N.fetch_add(1, Ordering::Relaxed);
-                let new = wanted.with_file_name(format!(".hold-{}-{n}.tmp", std::process::id()));
-                match self.create_new(&new) {
-                    Ok(file) => return Ok(Out::new(file, dest, new, Some(wanted), false)),
-                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-                    Err(e) => return Err(e),
-                }
-            }
-        }
+        let over = target.how == How::Replace && is_plain_file(&wanted);
         let wanted = match &target.how {
             How::As(name) => wanted.with_file_name(name),
             _ => wanted,
         };
-        // never over anything: `create_new` closes the race with whoever takes the name
-        let mut at = unique_path(&wanted, true);
+        // under a name of its own until it is whole
+        static N: AtomicU32 = AtomicU32::new(0);
         loop {
-            match self.create_new(&at) {
-                Ok(file) => {
-                    let renamed = at != wanted;
-                    return Ok(Out::new(file, dest, at, None, renamed));
-                }
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                    // (every free name taken: the same one again would loop for ever)
-                    let next = unique_path(&wanted, true);
-                    if next == at {
-                        return Err(e);
-                    }
-                    at = next;
-                }
+            let n = N.fetch_add(1, Ordering::Relaxed);
+            let new = wanted.with_file_name(format!(".hold-{}-{n}.tmp", std::process::id()));
+            match self.create_new(&new) {
+                Ok(file) => return Ok(Out::new(file, dest, new, wanted, over)),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(e) => return Err(e),
             }
         }
@@ -454,22 +442,28 @@ impl<'a> Job<'a> {
                 .is_ok_and(|id| made.contains(&id))
     }
 
-    /// The file is whole: closes it, dated, and tells.
+    /// The file is whole: closes it, dated, gives it its name, and tells.
     fn close(&self, i: usize, mut out: Out, tx: &SyncSender<Event>) -> Result<()> {
-        let bytes = match out.finish(self.table.members[i].modified) {
-            Ok(bytes) => bytes,
+        let named = out.finish(self.table.members[i].modified).and_then(|()| {
+            self.watcher.finished(&out.at);
+            match out.over {
+                true => Ok(None),
+                // never over anything: a name taken gives the next free one
+                false => rename_free(&out.at, &out.wanted, true).map(Some),
+            }
+        });
+        let event = match named {
+            Ok(None) => Event::Replace { i, new: out },
+            Ok(Some(at)) => Event::Wrote {
+                renamed: at != out.wanted,
+                bytes: out.bytes,
+                was: out.keep(),
+                at,
+            },
             Err(e) => {
                 drop(out);
                 return self.unwritable(i, e);
             }
-        };
-        let event = match out.over.take() {
-            Some(old) => Event::Replace { i, new: out, old },
-            None => Event::Wrote {
-                renamed: out.renamed,
-                at: out.keep(),
-                bytes,
-            },
         };
         // (the calling thread is only gone when it panicked)
         tx.send(event)
@@ -478,23 +472,29 @@ impl<'a> Job<'a> {
 
     /// On the calling thread: what another did on the disk.
     fn settle(&self, event: Event, stats: &mut Stats, empty: &mut Empty) {
-        let (at, bytes, renamed) = match event {
+        let (at, was, bytes, renamed) = match event {
             Event::Made { at, highest } => {
+                self.watcher.made(&at);
                 empty.made(&at, highest);
                 return;
             }
             Event::Folder(at) => return self.fill(Some(&at), empty),
-            Event::Wrote { at, bytes, renamed } => (at, bytes, renamed),
-            Event::Replace { i, new, old } => {
+            Event::Wrote {
+                at,
+                was,
+                bytes,
+                renamed,
+            } => (at, was, bytes, renamed),
+            Event::Replace { i, new } => {
                 // (dropped, `new` is removed)
                 if self.ask().is_err() {
                     return;
                 }
-                let bytes = new.bytes;
+                let (bytes, was, old) = (new.bytes, new.at.clone(), new.wanted.clone());
                 match self.replace(i, new, &old) {
                     Ok(at) => {
                         let renamed = at != old;
-                        (at, bytes, renamed)
+                        (at, was, bytes, renamed)
                     }
                     Err(e) => {
                         // (when nothing else can be written, all has been told to stop)
@@ -508,7 +508,7 @@ impl<'a> Job<'a> {
         stats.files += 1;
         stats.bytes += bytes;
         stats.renamed += u64::from(renamed);
-        self.watcher.wrote(&at);
+        self.watcher.wrote(&at, &was);
     }
 
     /// Gives `new`, the member `i`, the place of `old`, or a free name after it when it cannot have
@@ -549,7 +549,7 @@ impl<'a> Job<'a> {
         };
         for (dir, hash) in hashed(&empty.keys, dir) {
             match empty.fill(hash) {
-                Some(true) => self.watcher.wrote(dir),
+                Some(true) => self.watcher.wrote(dir, dir),
                 Some(false) => {}
                 None => break,
             }
@@ -578,7 +578,7 @@ impl<'a> Job<'a> {
             }
             let gone = within && fs::remove_dir(&dir).is_ok();
             if !gone && made.highest && fs::symlink_metadata(&dir).is_ok() {
-                self.watcher.wrote(&dir);
+                self.watcher.wrote(&dir, &dir);
             }
         }
     }
@@ -669,23 +669,23 @@ struct Out {
     file: Option<BufWriter<File>>,
     /// The destination.
     dest: PathBuf,
-    /// Empty once kept.
+    /// Its name until it is whole; empty once kept.
     at: PathBuf,
-    /// The file whose place it takes.
-    over: Option<PathBuf>,
-    /// It has another name than its member, whose own was taken.
-    renamed: bool,
+    /// The name it is to have.
+    wanted: PathBuf,
+    /// It takes the place of the file that has that name.
+    over: bool,
     bytes: u64,
 }
 
 impl Out {
-    fn new(file: File, dest: &Path, at: PathBuf, over: Option<PathBuf>, renamed: bool) -> Out {
+    fn new(file: File, dest: &Path, at: PathBuf, wanted: PathBuf, over: bool) -> Out {
         Out {
             file: Some(BufWriter::with_capacity(1 << 20, file)),
             dest: dest.to_path_buf(),
             at,
+            wanted,
             over,
-            renamed,
             bytes: 0,
         }
     }
@@ -698,7 +698,7 @@ impl Out {
         }
     }
 
-    fn finish(&mut self, modified: Option<std::time::SystemTime>) -> io::Result<u64> {
+    fn finish(&mut self, modified: Option<std::time::SystemTime>) -> io::Result<()> {
         if let Some(file) = &mut self.file {
             file.flush()?;
             if let Some(t) = modified {
@@ -707,7 +707,7 @@ impl Out {
             }
         }
         self.file = None;
-        Ok(self.bytes)
+        Ok(())
     }
 
     /// The file stays; gives its path.
@@ -812,9 +812,11 @@ impl Taker for Writer<'_> {
         };
         let n = bytes.len() as u64;
         open.got += n;
-        if job.table.format.is_single() {
+        let anyway = matches!(job.aim, Aim::Write { anyway: true, .. });
+        if job.table.format.is_single() || anyway {
             job.room_for(n)?;
-        } else if open.got > job.size(open.i) {
+        }
+        if !job.table.format.is_single() && open.got > job.size(open.i) {
             return Err(job.halt(ArchiveError::TooBig));
         }
         job.done.fetch_add(n, Ordering::Relaxed);
