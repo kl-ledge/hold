@@ -1433,7 +1433,11 @@ impl Core {
         op.fatal = outcome.fatal.clone();
         op.links = outcome.links;
         op.result = match (&op.work, outcome.done.last()) {
-            (Work::Check { archives }, _) => Some(words::checked(archives.len(), outcome.files)),
+            (Work::Check { archives }, _) => Some(words::checked(
+                archives.len(),
+                outcome.files,
+                outcome.unverified,
+            )),
             // (under the name it has; in a folder made for it, the last thing made there)
             (Work::Compress { .. }, Some(Done::Created { path })) => {
                 path::file_name(path).map(words::compressed)

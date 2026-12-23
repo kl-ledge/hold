@@ -33,6 +33,13 @@ pub(crate) const NO_LONGER_A_FILE: &str =
 /// Beside the name of a member whose content is not what was packed.
 pub(crate) const DAMAGED_MEMBER: &str = "Ce fichier est abîmé dans l'archive.";
 
+/// An archive cut between two of its files.
+pub(crate) const END_MISSING: &str =
+    "La fin de cette archive manque : elle avait peut-être d'autres fichiers.";
+/// Files put after the mark that ends an archive.
+pub(crate) const MORE_AFTER_END: &str =
+    "Des fichiers suivent la fin de cette archive : ils n'ont pas été lus.";
+
 /// An archive that is no longer the one whose table was read.
 pub(crate) const ARCHIVE_CHANGED: &str = "l'archive a changé depuis sa lecture.";
 

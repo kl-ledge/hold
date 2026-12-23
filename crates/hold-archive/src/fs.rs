@@ -47,6 +47,7 @@ pub(crate) fn open_to_write(p: impl AsRef<Path>) -> io::Result<File> {
     File::options().write(true).open(system(p.as_ref()))
 }
 
+#[cfg(test)]
 pub(crate) fn read(p: impl AsRef<Path>) -> io::Result<Vec<u8>> {
     std::fs::read(system(p.as_ref()))
 }

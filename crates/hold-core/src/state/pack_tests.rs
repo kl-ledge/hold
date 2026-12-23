@@ -418,6 +418,53 @@ fn what_the_cards_say_at_the_end() {
     assert_eq!(fatal("check", damaged), damaged);
 }
 
+/// « En bon état » is said of files that were compared with a checksum, and of nothing else.
+#[test]
+fn a_check_says_no_more_than_was_verified() {
+    for (n, files, unverified, detail) in [
+        (
+            1,
+            1204,
+            true,
+            format!(
+                "Archive lue en entier : 1{NBSP}204 fichiers. Ce format ne permet pas de vérifier \
+                 leur contenu."
+            ),
+        ),
+        (
+            1,
+            1,
+            true,
+            "Archive lue en entier : 1 fichier. Ce format ne permet pas de vérifier son contenu."
+                .into(),
+        ),
+        (
+            2,
+            5,
+            true,
+            "2 archives lues en entier : 5 fichiers. Tous les formats ne permettent pas de \
+             vérifier leur contenu."
+                .into(),
+        ),
+        (1, 0, false, "Archive lue en entier : aucun fichier.".into()),
+        (1, 0, true, "Archive lue en entier : aucun fichier.".into()),
+        (
+            2,
+            0,
+            false,
+            "2 archives lues en entier : aucun fichier.".into(),
+        ),
+        (1, 1, false, "Archive en bon état : 1 fichier".into()),
+    ] {
+        let out = Outcome {
+            files,
+            unverified,
+            ..Outcome::default()
+        };
+        assert_eq!(ended(work("check", n), out).detail, detail);
+    }
+}
+
 #[test]
 fn check_card_stays_until_closed() {
     let good = Outcome {

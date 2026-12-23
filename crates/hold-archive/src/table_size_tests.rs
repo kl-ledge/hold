@@ -8,6 +8,7 @@ fn file(name: &str) -> Found {
         packed: 0,
         modified: None,
         encrypted: false,
+        checked: true,
     }
 }
 

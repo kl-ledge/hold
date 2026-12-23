@@ -124,7 +124,7 @@ pub(super) fn gz(data: &[u8]) -> Vec<u8> {
 }
 
 /// With its checksum, as the zstd program writes it.
-fn zst(data: &[u8]) -> Vec<u8> {
+pub(super) fn zst(data: &[u8]) -> Vec<u8> {
     let mut e = zstd::Encoder::new(Vec::new(), 1).unwrap();
     e.include_checksum(true).unwrap();
     e.write_all(data).unwrap();

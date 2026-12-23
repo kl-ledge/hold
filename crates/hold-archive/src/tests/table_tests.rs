@@ -540,3 +540,119 @@ fn a_zip_with_an_odd_end_opens_all_the_same() {
     good(stream.finish().unwrap().into_inner(), 3, "streamed");
     let _ = fs::remove_dir_all(&out);
 }
+
+/// The files `arch` gives once extracted, by their names, sorted; `None` when it is refused.
+fn gives(arch: &Path, to: &Path) -> Option<Vec<(String, Vec<u8>)>> {
+    let done = extract(arch, to, &mut |_| {}, &|| false);
+    let table = Table::read(arch, None, &|| false);
+    let mut files = Vec::new();
+    if let (Ok(done), Ok(table)) = (&done, &table) {
+        assert!(done.failed.is_empty());
+        let mut left = vec![String::new()];
+        while let Some(folder) = left.pop() {
+            for e in table.children(&folder).unwrap() {
+                match e.is_dir {
+                    true => left.push(e.path),
+                    false => files.push((e.path.clone(), fs::read(to.join(&e.path)).unwrap())),
+                }
+            }
+        }
+    }
+    files.sort();
+    let _ = fs::remove_dir_all(to);
+    done.ok().map(|_| files)
+}
+
+/// A download that stopped: wherever it did, an archive said good has all its files.
+#[test]
+fn a_cut_archive_is_never_said_good() {
+    let out = tmp("cut");
+    let (one, two) = (noise(1, 3000), noise(2, 700));
+    let items: [Item; 3] = [("d/un", &one), ("d/deux", &two), ("trois", b"3")];
+    for name in SEVERAL {
+        let arch = archive(&out.join(name), &items);
+        let bytes = fs::read(&arch).unwrap();
+        let want = gives(&arch, &out.join("back")).unwrap();
+        assert!(
+            check(&arch, None, &Quiet).unwrap().damaged.is_empty(),
+            "{name}"
+        );
+        // (between two blocks of a tar or an iso, and around each byte of the others' ends)
+        let step = if bytes.len() > 100_000 { 2048 } else { 64 };
+        let near = bytes.len().saturating_sub(80)..bytes.len();
+        for len in (1..bytes.len()).step_by(step).map(|n| n - 1).chain(near) {
+            fs::write(&arch, &bytes[..len]).unwrap();
+            let good = check(&arch, None, &Quiet).is_ok_and(|c| c.damaged.is_empty());
+            if good {
+                let got = gives(&arch, &out.join("back"));
+                assert!(
+                    got.as_ref() == Some(&want),
+                    "{name} cut at {len} of {}",
+                    bytes.len()
+                );
+            }
+        }
+    }
+    let _ = fs::remove_dir_all(&out);
+}
+
+/// A tar's reader stops at a block of zeros: what is after it was not read, and not said.
+#[test]
+fn files_after_the_end_of_a_tar_are_said() {
+    let out = tmp("tar-after");
+    let arch = out.join("x.tar");
+    let mut bytes = tar(&[("a", b"a"), ("b", b"b"), ("c", b"c")]);
+    let good = |bytes: &[u8]| {
+        fs::write(&arch, bytes).unwrap();
+        let c = check(&arch, None, &Quiet).unwrap();
+        c.damaged.is_empty()
+    };
+    assert!(good(&bytes));
+    // (one block of zeros is an end too, and so is what GNU tar fills its last record with)
+    assert!(good(&bytes[..bytes.len() - 512]));
+    assert!(good(&[&bytes[..], &[0; 9000]].concat()));
+    bytes[1024..1536].fill(0);
+    assert!(!good(&bytes));
+    let _ = fs::remove_dir_all(&out);
+}
+
+/// What a test can say of a format: its files have a checksum, or only a length.
+#[test]
+fn a_test_says_whether_the_contents_were_verified() {
+    let out = tmp("verified");
+    let without = |data: &[u8]| zstd::encode_all(data, 1).unwrap();
+    let verified = |arch: &Path| check(arch, None, &Quiet).unwrap().verified;
+    for name in SEVERAL {
+        let arch = archive(&out.join(name), &[("d/a.txt", b"bonjour")]);
+        let want = !matches!(name, "x.tar" | "x.iso");
+        assert_eq!(verified(&arch), want, "{name}");
+    }
+    for name in ONE {
+        assert!(
+            verified(&archive(&out.join(name), &[("a.txt", b"bonjour")])),
+            "{name}"
+        );
+    }
+    let plain = tar(&[("a.txt", &noise(4, 300_000))]);
+    let with = {
+        let mut e = zstd::Encoder::new(Vec::new(), 1).unwrap();
+        e.include_checksum(true).unwrap();
+        e.write_all(&plain).unwrap();
+        e.finish().unwrap()
+    };
+    let skipped = [&[0x50, 0x2a, 0x4d, 0x18, 3, 0, 0, 0][..], b"abc"].concat();
+    for (bytes, want) in [
+        (without(&plain), false),
+        (with.clone(), true),
+        ([&with[..], &skipped].concat(), true),
+    ] {
+        fs::write(out.join("y.tar.zst"), bytes).unwrap();
+        assert_eq!(verified(&out.join("y.tar.zst")), want);
+    }
+    // (two in one: both are to have it)
+    for (second, want) in [(without(b"b"), false), (zst(b"b"), true)] {
+        fs::write(out.join("y.txt.zst"), [zst(b"a"), second].concat()).unwrap();
+        assert_eq!(verified(&out.join("y.txt.zst")), want);
+    }
+    let _ = fs::remove_dir_all(&out);
+}

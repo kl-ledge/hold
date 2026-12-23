@@ -229,6 +229,7 @@ impl Run<'_> {
             match hold_archive::check_table(archive, table, password.as_ref(), &testing) {
                 Ok(checked) => {
                     sub.out.files = checked.files;
+                    sub.out.unverified = !checked.verified;
                     for f in checked.damaged {
                         sub.fail(f.name.replace('/', "\\"), f.message);
                     }
@@ -300,6 +301,7 @@ impl Run<'_> {
         }
         self.out.links += out.links;
         self.out.files += out.files;
+        self.out.unverified |= out.unverified;
         self.add_done(out.done);
         self.out.seen.extend(out.seen);
         !self.out.cancelled

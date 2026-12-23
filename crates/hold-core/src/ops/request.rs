@@ -464,6 +464,9 @@ pub struct Outcome {
     pub archive: Option<PathBuf>,
     /// Files a test read, damaged or not ([`Work::Check`]).
     pub files: u64,
+    /// The format of one of the archives tested keeps no checksum: it was read, and nothing says
+    /// that its files are those that were packed.
+    pub unverified: bool,
     /// Links of the archive left out.
     pub links: u64,
     /// The temporary copy to open ([`Work::OpenMember`]).

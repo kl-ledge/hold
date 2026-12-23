@@ -133,7 +133,7 @@ pub fn done_detail(work: &Work, title: &str) -> String {
             format!("Extrait : {what} → {}", dest.to_string_lossy())
         }
         // (with the number of files: `checked`)
-        Work::Check { archives } => checked(archives.len(), 0),
+        Work::Check { archives } => checked(archives.len(), 0, false),
         Work::Steps(_) => "Annulé".to_string(),
         Work::Rename { .. } | Work::NewFolder { .. } | Work::NewFile { .. } => "fini".to_string(),
     }
@@ -144,18 +144,37 @@ pub fn compressed(name: &str) -> String {
     format!("Compressé : {name}")
 }
 
-/// The card of a test that found nothing wrong: `Archive en bon état : 1 204 fichiers`.
-pub fn checked(archives: usize, files: u64) -> String {
+/// The card of a test that found nothing wrong: `Archive en bon état : 1 204 fichiers`, which is said
+/// only of files that were compared with a checksum (not `unverified`), and never of none.
+pub fn checked(archives: usize, files: u64, unverified: bool) -> String {
+    let one = archives <= 1;
+    let read = match one {
+        true => "Archive lue en entier".to_string(),
+        false => format!(
+            "{} lues en entier",
+            counted(archives, "archive", "archives")
+        ),
+    };
+    if files == 0 {
+        return format!("{read} : aucun fichier.");
+    }
+    let their = if files == 1 { "son" } else { "leur" };
     let files = counted(
         usize::try_from(files).unwrap_or(usize::MAX),
         "fichier",
         "fichiers",
     );
-    match archives {
-        0 | 1 => format!("Archive en bon état : {files}"),
-        n => format!(
+    match (unverified, one) {
+        (true, true) => {
+            format!("{read} : {files}. Ce format ne permet pas de vérifier {their} contenu.")
+        }
+        (true, false) => format!(
+            "{read} : {files}. Tous les formats ne permettent pas de vérifier {their} contenu."
+        ),
+        (false, true) => format!("Archive en bon état : {files}"),
+        (false, false) => format!(
             "{} en bon état : {files}",
-            counted(n, "archive", "archives")
+            counted(archives, "archive", "archives")
         ),
     }
 }

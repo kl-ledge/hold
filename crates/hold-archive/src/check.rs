@@ -5,7 +5,7 @@ use std::path::Path;
 use crate::disk::{Aim, Job};
 use crate::error::{ArchiveError, Result, guarded};
 use crate::format::Kind;
-use crate::{Failure, Secret, Table, Watcher, messages, zipend};
+use crate::{Failure, Secret, Table, Watcher, drive, messages, rar, zipend};
 
 /// What [`check`] found.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,6 +15,9 @@ pub struct Checked {
     /// Those whose content is not what was packed. In a tar and a single compressed file the
     /// reading ends at the first one.
     pub damaged: Vec<Failure>,
+    /// Whether the archive keeps a checksum of every file. Otherwise (a plain tar, an iso, some zst)
+    /// all of it was read, and nothing says that a content is the one that was packed.
+    pub verified: bool,
 }
 
 /// Reads all of `file` without writing anything, not even a temporary file. Blocks. `w` is asked
@@ -75,7 +78,23 @@ pub fn check_table(
                         }
                     }
                 }
-                Ok(Checked { files, damaged })
+                let end = match table.format {
+                    Kind::Tar => drive::tar_end(file, &|| w.check())?,
+                    Kind::Rar => rar::end(file, &|| w.check())?,
+                    _ => None,
+                };
+                if let Some(message) = end.filter(|_| damaged.is_empty()) {
+                    let name = file.file_name().unwrap_or_default();
+                    damaged.push(Failure {
+                        name: name.to_string_lossy().into_owned(),
+                        message: message.into(),
+                    });
+                }
+                Ok(Checked {
+                    files,
+                    damaged,
+                    verified: table.verified,
+                })
             }
             Err(ArchiveError::Damaged(Some(name))) => Ok(Checked {
                 files: job.finished() + 1,
@@ -83,6 +102,7 @@ pub fn check_table(
                     name,
                     message: messages::DAMAGED_MEMBER.into(),
                 }],
+                verified: table.verified,
             }),
             Err(e) => Err(e),
         }

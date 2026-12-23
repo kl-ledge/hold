@@ -18,8 +18,9 @@ use crate::list::{
     CHUNK, Found, What, Zip, open_counted, open_stream, open_zip, single_found, sz_is_encrypted,
     tar_mtime, zip_found,
 };
-use crate::volume::source_len;
-use crate::{Secret, iso, own, sevenz};
+use crate::sniff::is_tar_header;
+use crate::volume::{open_source, source_len};
+use crate::{Secret, iso, messages, own, sevenz};
 
 /// Who the members are read for. Members are counted as in the [`Table`](crate::Table). An error
 /// from any of these stops the whole reading.
@@ -291,11 +292,14 @@ impl<R: Seek> Seek for Rationed<R> {
 struct Skipping<R> {
     inner: BufReader<R>,
     at: u64,
+    /// The last read found the end of the file.
+    ended: bool,
 }
 
 impl<R: Read> Read for Skipping<R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let n = self.inner.read(buf)?;
+        self.ended = n == 0 && !buf.is_empty();
         self.at += n as u64;
         Ok(n)
     }
@@ -343,6 +347,7 @@ fn tar_members(
         let inner = Skipping {
             inner: BufReader::with_capacity(CHUNK, file),
             at: 0,
+            ended: false,
         };
         let mut ar = tar::Archive::new(Rationed {
             inner,
@@ -363,6 +368,39 @@ fn tar_members(
     left.set(u64::MAX);
     let mut rest = Ending(ar.into_inner().inner);
     drain(&mut rest, go_on)
+}
+
+/// What is wrong with the end of a plain tar, whose reader stops at a block of zeros or where the
+/// file ends. (In a compressed one the stream's own end and checksum tell.)
+pub(crate) fn tar_end(path: &Path, go_on: &dyn Fn() -> Result<()>) -> Result<Option<&'static str>> {
+    let left = Rc::new(Cell::new(0));
+    let mut ar = tar::Archive::new(Rationed {
+        inner: Skipping {
+            inner: BufReader::with_capacity(CHUNK, open_source(path).at(path)?),
+            at: 0,
+            ended: false,
+        },
+        left: left.clone(),
+    });
+    let len = source_len(path).at(path)?;
+    let entries = ar.entries_with_seek()?;
+    tar_entries(entries, Some(len), &left, go_on, &mut |_, _, _| Ok(Then::GoOn))?;
+    let mut rest = ar.into_inner().inner;
+    if rest.ended {
+        return Ok(Some(messages::END_MISSING));
+    }
+    let mut block = Vec::new();
+    loop {
+        go_on()?;
+        block.clear();
+        (&mut rest).take(512).read_to_end(&mut block)?;
+        if is_tar_header(&block) {
+            return Ok(Some(messages::MORE_AFTER_END));
+        }
+        if block.len() < 512 {
+            return Ok(None);
+        }
+    }
 }
 
 /// The end of a compressed tar. Bytes after a gzip file that are none (zeros of a tape, most
@@ -423,6 +461,8 @@ fn tar_entries<R: Read>(
                 packed: 0,
                 modified: entry.header().mtime().ok().and_then(tar_mtime),
                 encrypted: false,
+                // (that of a compressed one is its stream's: `scan` says)
+                checked: false,
                 name,
             };
             if each(i, &found, &mut entry)? == Then::Stop {
