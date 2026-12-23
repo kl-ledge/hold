@@ -36,8 +36,9 @@ pub trait OpSource: Send + Sync + 'static {
     /// What the recycle bin refuses of `paths` (a network drive, a USB key, an item larger
     /// than the bin, the bin switched off). Blocks: called on a worker.
     fn bin_refused(&self, paths: &[PathBuf]) -> Vec<PathBuf>;
-    /// The name of the file or folder at `path`, as on disk, when one is there: names
-    /// compared without case, as Windows does. Blocks: called on a worker.
+    /// A name for the file or folder at `path`, when one is there (names compared without
+    /// case, as Windows does): the name as typed, which may differ in case from the disk's.
+    /// Blocks: called on a worker, left behind past [`RENAME_CHECK_LIMIT`].
     fn name_taken(&self, path: &Path) -> Option<String>;
 }
 
@@ -253,12 +254,16 @@ impl Operations {
     /// `hold-rename-check` thread.
     pub fn check_rename(&self, job: RenameCheckJob) {
         let source = self.source.clone();
-        self.check_rename_with(job, move |to| source.name_taken(to));
+        self.check_rename_with(job, RENAME_CHECK_LIMIT, move |to| source.name_taken(to));
     }
 
+    /// `look` runs on a `hold-rename-look` thread; the answer goes from a `hold-rename-check`
+    /// thread once it came, or as free once `limit` has passed (a share that does not
+    /// answer: the rename itself then says what Windows says), the look left behind.
     fn check_rename_with(
         &self,
         job: RenameCheckJob,
+        limit: Duration,
         look: impl FnOnce(&Path) -> Option<String> + Send + 'static,
     ) {
         let answer = RenameAnswer {
@@ -269,7 +274,16 @@ impl Operations {
         };
         let _ = std::thread::Builder::new()
             .name("hold-rename-check".into())
-            .spawn(move || answer.give(look(&job.to)));
+            .spawn(move || {
+                let (tx, rx) = mpsc::channel();
+                let to = job.to;
+                let _ = std::thread::Builder::new()
+                    .name("hold-rename-look".into())
+                    .spawn(move || {
+                        let _ = tx.send(look(&to));
+                    });
+                answer.give(rx.recv_timeout(limit).ok().flatten());
+            });
     }
 
     /// The latest progress of each operation since the last call.
@@ -334,6 +348,9 @@ impl Drop for DestAnswer {
 /// Answers a look for a rename's name as it goes: also when its thread panics or never starts
 /// (as free: the rename itself then says what is wrong), so that the field never waits for
 /// ever.
+/// How long the rename field waits for its name to be looked for before the rename goes on.
+pub const RENAME_CHECK_LIMIT: Duration = Duration::from_secs(2);
+
 struct RenameAnswer {
     sink: Arc<dyn OpSink>,
     tab: TabId,
@@ -727,9 +744,18 @@ mod tests {
         };
         let next = || said.recv_timeout(Duration::from_secs(20)).unwrap();
         let thread = Some("hold-rename-check".to_string());
-        ops.check_rename_with(job(1), |_| panic!("on purpose"));
+        let limit = Duration::from_secs(20);
+        ops.check_rename_with(job(1), limit, |_| panic!("on purpose"));
         assert_eq!(next(), (TabId(7), 1, None, thread.clone()));
-        ops.check_rename_with(job(2), |to| Some(to.display().to_string()));
-        assert_eq!(next(), (TabId(7), 2, Some("x".into()), thread));
+        ops.check_rename_with(job(2), limit, |to| Some(to.display().to_string()));
+        assert_eq!(next(), (TabId(7), 2, Some("x".into()), thread.clone()));
+        // a look that does not answer in time: free, without waiting for it
+        let started = Instant::now();
+        ops.check_rename_with(job(3), Duration::from_millis(200), |_| {
+            std::thread::sleep(Duration::from_secs(30));
+            Some("jamais".into())
+        });
+        assert_eq!(next(), (TabId(7), 3, None, thread));
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 }
