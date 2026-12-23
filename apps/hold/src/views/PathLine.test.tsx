@@ -38,6 +38,26 @@ test("too long a path gives way at its beginning: the first folders before the n
   expect(shrink).toEqual([10000, 100, 1]);
 });
 
+test("the keyboard on a folder that went off at the left brings it into view", () => {
+  const crumbs = ["D:", "un", "deux", "trois"].map((name) => ({ name, path: name }));
+  render(<PathLine tab={{ ...tab, crumbs }} act={() => {}} />);
+  const folder = screen.getByRole("button", { name: "un" });
+  folder.scrollIntoView = vi.fn();
+  folder.focus();
+  expect(folder.scrollIntoView).toHaveBeenCalledOnce();
+});
+
+test("a share's name gives way to « … », a drive's never", () => {
+  const chip = (name: string) => {
+    const { container, unmount } = render(<PathLine tab={{ ...tab, crumbs: [{ name, path: name }] }} act={() => {}} />);
+    const width = (container.querySelector(".is-root") as HTMLElement).style.minWidth;
+    unmount();
+    return width;
+  };
+  expect(chip("D:")).toBe("calc(2ch + 11px)");
+  expect(chip("\\\\serveur\\partage")).toBe("calc(6ch + 11px)");
+});
+
 test("the drive is the path's first segment, a chip that opens the drives popup", () => {
   const onDrives = vi.fn();
   const { rerender } = render(<PathLine tab={tab} act={() => {}} onDrives={onDrives} />);

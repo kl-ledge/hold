@@ -162,9 +162,10 @@ export function PathLine({
                 aria-haspopup="menu"
                 aria-expanded={drivesOpen}
                 title="Lecteurs"
+                style={{ minWidth: `calc(${Math.min(root.name.length, 6)}ch + 11px)` }}
                 onClick={onDrives}
               >
-                {root.name}
+                <span className="hold-crumb-name">{root.name}</span>
                 <svg aria-hidden="true" width="8" height="8" viewBox="0 0 10 10" className="hold-crumb-chevron">
                   <path d="M2 3.5l3 3 3-3" />
                 </svg>
@@ -173,7 +174,11 @@ export function PathLine({
             </>
           )}
           {between.length > 0 && (
-            <span className="hold-crumbs-between">
+            <span
+              className="hold-crumbs-between"
+              // (the web view leaves a folder seen in part where it is)
+              onFocus={(e) => e.target.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
+            >
               {between.map((c, n) => (
                 <span key={c.path} className="hold-crumb-wrap">
                   {folder(c, "", { flexShrink: 100 ** Math.min(between.length - 1 - n, 15), minWidth: `${Math.min(c.name.length, 2)}ch` })}

@@ -380,14 +380,21 @@ input:focus-visible {
   cursor: text;
 }
 
-/* The folders between the drive and the last one: they give way before it, the first ones first,
+/* The folders between the drive and the last one: they give way before both, the first ones first,
    each down to a letter and « … »; past that they go off at the left. */
 .hold-crumbs-between {
-  flex: 0 1000000 auto;
+  flex: 0 1000000000000 auto;
   min-width: 0;
   display: flex;
   justify-content: flex-end;
   overflow: hidden;
+}
+
+/* (what goes off at the left cannot be scrolled to: with the keyboard on a folder, it goes off at
+   the right, and the folder comes into view) */
+.hold-crumbs-between:has(:focus-visible) {
+  min-width: 4ch;
+  justify-content: flex-start;
 }
 
 .hold-crumb-wrap {
@@ -406,14 +413,20 @@ input:focus-visible {
   color: var(--at-ink2);
 }
 
+/* (inside: the boxes around cut what is past them) */
+.hold-crumb:focus-visible {
+  outline-offset: -2px;
+}
+
 .hold-crumb.is-last {
   color: var(--at-ink);
   font-weight: 500;
 }
 
-/* The drive, the path's first segment: a chip, in full ink. */
+/* The drive, the path's first segment: a chip, in full ink. A share's long name gives way before
+   the last folder's. */
 .hold-crumb.is-root {
-  flex: none;
+  flex: 0 1000000 auto;
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -430,7 +443,14 @@ input:focus-visible {
   box-shadow: 0 0 0 1px var(--at-line2);
 }
 
+.hold-crumb-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .hold-crumb-chevron {
+  flex: none;
   fill: none;
   stroke: var(--at-ink2);
   stroke-width: 1.6;
