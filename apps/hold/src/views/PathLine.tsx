@@ -144,6 +144,31 @@ export function PathLine({
       </button>
       {tab.editing ? (
         <PathField key={tab.id} tab={tab} />
+      ) : tab.results ? (
+        // a search's results: the magnifier and « Résultats » in the chip, the search in words
+        <span className="hold-crumbs">
+          <button
+            ref={chipRef}
+            type="button"
+            className={`hold-crumb is-root is-results${drivesOpen ? " is-open" : ""}`}
+            aria-haspopup="menu"
+            aria-expanded={drivesOpen}
+            title="Résultats de recherche"
+            onClick={onDrives}
+          >
+            <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" className="hold-crumb-glass">
+              <circle cx="11" cy="11" r="7" />
+              <path d="M20 20l-3.5-3.5" />
+            </svg>
+            <span className="hold-crumb-name">Résultats</span>
+            <svg aria-hidden="true" width="8" height="8" viewBox="0 0 10 10" className="hold-crumb-chevron">
+              <path d="M2 3.5l3 3 3-3" />
+            </svg>
+          </button>
+          <span className="hold-results-line" title={tab.results.line}>
+            {tab.results.line}
+          </span>
+        </span>
       ) : (
         <span
           className="hold-crumbs"

@@ -29,10 +29,18 @@ export interface DrawnRow {
   row: Row;
   /** The generation it was received at. */
   generation: number;
+  /** In a results tab: its « Dossier » column, `[shown, whole]`. */
+  folder?: [shown: string, whole: string];
+}
+
+/** A page received: its rows, and their « Dossier » column in a results tab. */
+interface Page {
+  rows: Row[];
+  folders: RowsPage["folders"];
 }
 
 /** The pages of one generation, by page number. */
-type Pages = Map<number, Row[]>;
+type Pages = Map<number, Page>;
 
 /** How many lists (tab and folder) keep their last pages, for a tab shown again. */
 const KEPT_LISTS = 16;
@@ -106,13 +114,10 @@ export class RowCache {
   get(index: number): DrawnRow | undefined {
     const n = Math.floor(index / PAGE);
     const at = index - n * PAGE;
-    const rows = this.pages.get(n);
-    if (rows) {
-      const row = rows[at];
-      return row ? { row, generation: this.generation } : undefined;
-    }
-    const old = this.previous?.pages.get(n)?.[at];
-    return old && this.previous ? { row: old, generation: this.previous.generation } : undefined;
+    const page = this.pages.get(n);
+    if (page) return drawn(page, at, this.generation);
+    const old = this.previous?.pages.get(n);
+    return old && this.previous ? drawn(old, at, this.previous.generation) : undefined;
   }
 
   /**
@@ -144,7 +149,7 @@ export class RowCache {
     this.fetch(this.tab, generation, start, count).then(
       (page) => {
         if (typeof page === "string" || key !== this.key || page.generation !== this.generation) return;
-        this.pages.set(n, page.rows);
+        this.pages.set(n, { rows: page.rows, folders: page.folders });
         this.changed();
       },
       (error: unknown) => {
@@ -153,4 +158,18 @@ export class RowCache {
       },
     );
   }
+}
+
+/**
+ * Row `at` of a page, with its « Dossier » cell when the page has the column.
+ * @param page - The page.
+ * @param at - The row's index in the page.
+ * @param generation - The page's generation.
+ * @returns The row to draw, or `undefined`.
+ */
+function drawn(page: Page, at: number, generation: number): DrawnRow | undefined {
+  const row = page.rows[at];
+  if (!row) return undefined;
+  const folder = page.folders?.[at];
+  return folder ? { row, generation, folder } : { row, generation };
 }
