@@ -149,10 +149,21 @@ export function changelogSection(version, date, subjects, since) {
   return section;
 }
 
-/** Inserts `section` above the first `## ` heading, or at the end of the intro. Keeps the file's line ending. */
+// `## Unreleased` and what is written under it before its first list.
+const UNRELEASED_INTRO = /^(## Unreleased[^\n]*\n\n)((?!#)[^\n]+\n(?:(?!#)[^\n]*\n)*)/m;
+
+/**
+ * Inserts `section` above the first `## ` heading, or at the end of the intro. What `Unreleased` says before
+ * its lists moves under the new heading; the lists stay, to be moved by hand. Keeps the file's line ending.
+ */
 export function prependSection(changelog, section) {
   const original = changelog ?? "# Changelog\n";
-  const text = toLf(original);
+  let text = toLf(original);
+  const words = UNRELEASED_INTRO.exec(text)?.[2].trim();
+  if (words) {
+    text = text.replace(UNRELEASED_INTRO, "$1");
+    section = section.replace("\n", () => `\n\n${words}\n`);
+  }
   const at = text.search(/^## /m);
   const out = at === -1 ? `${text.replace(/\n*$/, "\n\n")}${section}` : `${text.slice(0, at)}${section}\n${text.slice(at)}`;
   return sameEol(original, out);
