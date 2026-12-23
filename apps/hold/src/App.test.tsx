@@ -709,3 +709,180 @@ test("a second window of the same kind starts from its own field; one that says 
     answers.get_snapshot = fixture;
   }
 });
+
+// ---- « Rechercher partout » (Ctrl F, lot 5) ----
+
+/** The search open on « facture », two results, the second chosen. */
+const searching = (more: object = {}) => ({
+  ...fixture,
+  search: {
+    open: true,
+    text: "facture",
+    rows: [
+      { name: "facture-118.pdf", highlight: [[0, 7]], folder: "D:\\Factures", isDir: false, icon: "t:pdf:16", size: null, modified: null },
+      { name: "Factures", highlight: [[0, 7]], folder: "D:\\", isDir: true, icon: "t:.folder:16", size: "Dossier", modified: null },
+    ],
+    first: 0,
+    total: 2,
+    chosen: 1,
+    countLine: "2 résultats",
+    indexLine: "Index à jour · 3 lecteurs",
+    building: null,
+    notice: null,
+    excludedLine: null,
+    emptyLine: null,
+    history: [],
+    footer: [
+      ["Entrée", "ouvrir"],
+      ["Ctrl Entrée", "dans l'autre volet"],
+    ],
+    ...more,
+  },
+  indexTip: "Index à jour · 3 lecteurs",
+});
+const searchbox = () => document.querySelector<HTMLInputElement>('[role="searchbox"]')!;
+const ctrlF = { key: "f", code: "KeyF", ctrlKey: true };
+/** A keydown where the keyboard is. */
+const pressHere = (init: KeyboardEventInit) =>
+  act(() => {
+    (document.activeElement ?? window).dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
+  });
+
+test("ctrl_f_focuses_and_selects_from_pane_preview_viewer", async () => {
+  // from the pane
+  const { getByRole, unmount } = render(<App />);
+  await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+  invoke.mockClear();
+  down(ctrlF);
+  expect(document.activeElement).toBe(searchbox());
+  expect(lastOf("act")).toMatchObject({ action: "searchEverywhere" });
+  // again, with a text: it is selected, Rust is not asked again
+  act(() => listeners["hold://snapshot"]!({ payload: searching() }));
+  searchbox().setSelectionRange(7, 7);
+  invoke.mockClear();
+  pressHere(ctrlF);
+  expect([searchbox().selectionStart, searchbox().selectionEnd]).toEqual([0, 7]);
+  expect(invoke).not.toHaveBeenCalledWith("act", expect.anything());
+  unmount();
+
+  // from the quick view that has the keyboard
+  answers.get_snapshot = { ...fixture, preview: quickView };
+  try {
+    const quick = render(<App />);
+    await waitFor(() => expect(quick.getByRole("region", { name: "Aperçu rapide" })).toBeTruthy());
+    pressHere({ key: "Tab", code: "Tab" });
+    expect(document.activeElement).toBe(quick.getByRole("region", { name: "Aperçu rapide" }));
+    invoke.mockClear();
+    pressHere(ctrlF);
+    expect(document.activeElement).toBe(searchbox());
+    expect(lastOf("act")).toMatchObject({ action: "searchEverywhere" });
+    quick.unmount();
+
+    // from the viewer: then the field's keys are its own, not the viewer's
+    answers.get_snapshot = { ...fixture, viewer };
+    const view = render(<App />);
+    await waitFor(() => expect(view.getByRole("dialog", { name: "Aperçu de README.md" })).toBeTruthy());
+    invoke.mockClear();
+    pressHere(ctrlF);
+    expect(document.activeElement).toBe(searchbox());
+    expect(lastOf("act")).toMatchObject({ action: "searchEverywhere" });
+    act(() => listeners["hold://snapshot"]!({ payload: { ...searching(), viewer } }));
+    invoke.mockClear();
+    pressHere({ key: "ArrowDown", code: "ArrowDown" });
+    expect(lastOf("act")).toMatchObject({ action: "searchDown" });
+    expect(invoke).not.toHaveBeenCalledWith("act", expect.objectContaining({ action: "viewerNext" }));
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
+test("Ctrl F from the command line and the path's field too", async () => {
+  const { getByRole } = render(<App />);
+  await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+  const line = getByRole("textbox", { name: "Ligne de commande" });
+  act(() => line.focus());
+  pressHere(ctrlF);
+  expect(document.activeElement).toBe(searchbox());
+});
+
+test("in the field: the list's keys go to Rust, Suppr only while empty, Tab gives the keyboard back", async () => {
+  answers.get_snapshot = searching();
+  try {
+    const { getByRole } = render(<App />);
+    await waitFor(() => expect(getByRole("listbox", { name: "Résultats de la recherche" })).toBeTruthy());
+    act(() => searchbox().focus());
+    invoke.mockClear();
+    const keys: [KeyboardEventInit, string][] = [
+      [{ key: "ArrowDown", code: "ArrowDown" }, "searchDown"],
+      [{ key: "ArrowUp", code: "ArrowUp" }, "searchUp"],
+      [{ key: "PageDown", code: "PageDown" }, "searchPageDown"],
+      [{ key: "PageUp", code: "PageUp" }, "searchPageUp"],
+      [{ key: "Enter", code: "Enter" }, "searchOpen"],
+      [{ key: "Enter", code: "Enter", ctrlKey: true }, "searchOpenOther"],
+      [{ key: "Escape", code: "Escape" }, "searchClose"],
+    ];
+    for (const [init, action] of keys) {
+      pressHere(init);
+      expect(lastOf("act")).toMatchObject({ action });
+    }
+    // Suppr deletes a character of the text
+    invoke.mockClear();
+    pressHere({ key: "Delete", code: "Delete" });
+    expect(invoke).not.toHaveBeenCalled();
+    // F5 does not copy from the field
+    pressHere({ key: "F5", code: "F5" });
+    expect(invoke).not.toHaveBeenCalled();
+    // the field empty: Suppr takes the chosen past search off the list
+    const empty = searching({ text: "", rows: [], total: 0, chosen: 0, countLine: null, history: [{ text: "facture", date: "hier 18:05" }] });
+    act(() => listeners["hold://snapshot"]!({ payload: empty }));
+    expect(searchbox().value).toBe("");
+    pressHere({ key: "Delete", code: "Delete" });
+    expect(lastOf("act")).toMatchObject({ action: "searchForget" });
+    // Tab: the keyboard back to the pane, the list closed by Rust
+    invoke.mockClear();
+    pressHere({ key: "Tab", code: "Tab" });
+    expect(document.activeElement).not.toBe(searchbox());
+    expect(invoke).toHaveBeenCalledWith("search_leave", undefined);
+    expect(invoke).not.toHaveBeenCalledWith("act", expect.anything());
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
+test("a question of the copies over the search keeps its keys: the field lets go", async () => {
+  answers.get_snapshot = searching();
+  try {
+    const { getByRole } = render(<App />);
+    await waitFor(() => expect(getByRole("listbox", { name: "Résultats de la recherche" })).toBeTruthy());
+    act(() => searchbox().focus());
+    invoke.mockClear();
+    const asked = searching();
+    act(() =>
+      listeners["hold://snapshot"]!({
+        payload: { ...asked, ops: { ...asked.ops, question: { kind: "room", op: 1, text: "Pas assez de place sur E:" } } },
+      }),
+    );
+    expect(document.activeElement).not.toBe(searchbox());
+    expect(invoke).toHaveBeenCalledWith("search_leave", undefined);
+    invoke.mockClear();
+    pressHere({ key: "Enter", code: "Enter" });
+    pressHere({ key: "ArrowDown", code: "ArrowDown" });
+    expect(invoke).not.toHaveBeenCalledWith("act", expect.objectContaining({ action: "searchOpen" }));
+    expect(invoke).not.toHaveBeenCalledWith("act", expect.objectContaining({ action: "searchDown" }));
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
+test("typing in the field sends the text; the title bar's path is cut while it is open", async () => {
+  const { getByRole } = render(<App />);
+  await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+  down(ctrlF);
+  fireEvent.change(searchbox(), { target: { value: "fac" } });
+  expect(lastOf("search_text")).toEqual({ text: "fac" });
+  // a letter in the field is not the command line's
+  expect((getByRole("textbox", { name: "Ligne de commande" }) as HTMLInputElement).value).toBe("");
+  act(() => listeners["hold://snapshot"]!({ payload: searching({ text: "fac" }) }));
+  expect(document.querySelector(".hold-search")!.classList.contains("is-open")).toBe(true);
+  expect(getByRole("listbox", { name: "Résultats de la recherche" })).toBeTruthy();
+});

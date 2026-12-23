@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-index-retry"
+description = "Enables the index_retry command without any pre-configured scope."
+commands.allow = ["index_retry"]
+
+[[permission]]
+identifier = "deny-index-retry"
+description = "Denies the index_retry command without any pre-configured scope."
+commands.deny = ["index_retry"]

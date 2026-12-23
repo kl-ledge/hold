@@ -24,6 +24,7 @@ mod ops;
 mod pane;
 mod passwords;
 mod preview;
+mod search;
 mod tab;
 mod watch;
 
@@ -62,6 +63,8 @@ mod path_tests;
 #[cfg(test)]
 mod preview_tests;
 #[cfg(test)]
+mod search_tests;
+#[cfg(test)]
 mod server_tests;
 #[cfg(test)]
 mod size_tests;
@@ -98,6 +101,9 @@ pub use ops::{
 pub use pane::MAX_CLOSED;
 pub use passwords::PasswordJob;
 pub use preview::{Content, EditJob, PreviewJob, ViewToken};
+pub use search::{
+    IndexNotice, MAX_HITS, PastSearch, SEARCH_ROWS, SearchJob, SearchRow, SearchView,
+};
 pub use tab::View;
 pub use watch::WatchJob;
 
@@ -327,6 +333,16 @@ pub struct Effects {
     pub edit: Vec<EditJob>,
     /// Hold is to quit.
     pub quit: bool,
+    /// The search to run in the index (Ctrl F), in place of the one before.
+    pub search: Option<SearchJob>,
+    /// The entries of the search's rows shown whose size and date to read, 2 s each at most
+    /// ([`Core::on_search_facts`]).
+    pub search_facts: Vec<PathBuf>,
+    /// The drives added to the index by hand changed: all their letters
+    /// (`Settings::index_drives`), over the default ones.
+    pub index_roots: Option<Vec<char>>,
+    /// Failed drives to walk again (« Réessayer »).
+    pub index_retry: Vec<char>,
 }
 
 impl Effects {
@@ -358,6 +374,14 @@ impl Effects {
         }
         self.edit.extend(other.edit);
         self.quit |= other.quit;
+        if other.search.is_some() {
+            self.search = other.search;
+        }
+        self.search_facts.extend(other.search_facts);
+        if other.index_roots.is_some() {
+            self.index_roots = other.index_roots;
+        }
+        self.index_retry.extend(other.index_retry);
     }
 
     /// Whether there is nothing to do.
@@ -386,6 +410,10 @@ impl Effects {
             && self.preview.is_none()
             && self.edit.is_empty()
             && !self.quit
+            && self.search.is_none()
+            && self.search_facts.is_empty()
+            && self.index_roots.is_none()
+            && self.index_retry.is_empty()
     }
 }
 
@@ -496,6 +524,8 @@ pub struct Core {
     /// The right-click menu open, and the last menu number given out.
     pub(crate) menu: Option<clip::OpenMenu>,
     next_menu: u64,
+    /// « Rechercher partout » (lot 5).
+    pub(crate) search: search::Searches,
     /// The last tab id and the last generation given out.
     next_tab: u64,
     next_generation: u64,
@@ -535,6 +565,7 @@ impl Core {
             kept: crate::sizes_cache::KeptSizes::default(),
             menu: None,
             next_menu: 0,
+            search: search::Searches::new(&settings.search_history, &settings.index_drives),
             next_tab: 0,
             next_generation: 0,
         };
@@ -606,6 +637,8 @@ impl Core {
             editor: self.editor.clone(),
             command_history: self.command_history.clone(),
             favorites: self.favorites.clone(),
+            search_history: self.search.history.clone(),
+            index_drives: self.search.index_drives.clone(),
             ..Settings::default()
         }
     }

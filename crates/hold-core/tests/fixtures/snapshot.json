@@ -694,6 +694,61 @@
       "context": "viewer"
     },
     {
+      "keys": "Ctrl+F",
+      "action": "searchEverywhere",
+      "context": "both"
+    },
+    {
+      "keys": "Ctrl+F",
+      "action": "searchEverywhere",
+      "context": "viewer"
+    },
+    {
+      "keys": "ArrowUp",
+      "action": "searchUp",
+      "context": "search"
+    },
+    {
+      "keys": "ArrowDown",
+      "action": "searchDown",
+      "context": "search"
+    },
+    {
+      "keys": "PageUp",
+      "action": "searchPageUp",
+      "context": "search"
+    },
+    {
+      "keys": "PageDown",
+      "action": "searchPageDown",
+      "context": "search"
+    },
+    {
+      "keys": "Enter",
+      "action": "searchOpen",
+      "context": "search"
+    },
+    {
+      "keys": "Ctrl+Enter",
+      "action": "searchOpenOther",
+      "context": "search"
+    },
+    {
+      "keys": "Escape",
+      "action": "searchClose",
+      "context": "search"
+    },
+    {
+      "keys": "Tab",
+      "action": "searchLeave",
+      "context": "search"
+    },
+    {
+      "keys": "Delete",
+      "action": "searchForget",
+      "context": "search"
+    },
+    {
       "keys": "Alt+Digit1",
       "action": {
         "tabGo": 1
@@ -1023,5 +1078,7 @@
   },
   "dialog": null,
   "preview": null,
-  "viewer": null
+  "viewer": null,
+  "search": null,
+  "indexTip": ""
 }

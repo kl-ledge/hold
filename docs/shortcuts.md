@@ -134,6 +134,22 @@ Dans une archive, `Entrée` ouvre une copie temporaire du fichier, en lecture se
 | Rechercher dans le contenu | `Alt Maj F7` |  |
 | Filtrer le volet | `Ctrl S` |  |
 
+Dans la liste de « Rechercher partout », tant que le champ a le curseur (aucune autre touche n’y agit) :
+
+| Action | Raccourci | Autre combinaison |
+|---|---|---|
+| Résultat précédent | `↑` |  |
+| Résultat suivant | `↓` |  |
+| Page de résultats précédente | `PgPréc` |  |
+| Page de résultats suivante | `PgSuiv` |  |
+| Ouvrir le dossier du résultat | `Entrée` |  |
+| Ouvrir le dossier du résultat dans l’autre volet | `Ctrl Entrée` |  |
+| Vider le champ, puis rendre le clavier au volet | `Échap` |  |
+| Rendre le clavier au volet | `Tab` |  |
+| Retirer une recherche de l’historique | `Suppr` |  |
+
+`Ctrl F` vaut dans les volets, la ligne de commande, l’aperçu rapide et la visionneuse ; une fenêtre modale garde ses touches. Le champ vide montre les dernières recherches ouvertes : `↑` `↓` les choisissent, `Entrée` en reprend une, `Suppr` la retire. `Maj Entrée` (tout dans un volet) arrive avec la recherche avancée.
+
 ## Ligne de commande
 
 | Action | Raccourci | Autre combinaison |
@@ -197,7 +213,7 @@ Dans une archive, `Entrée` ouvre une copie temporaire du fichier, en lecture se
 - `Menu` est la touche Menu du clavier (à droite de la barre d’espace).
 - Les touches du pavé numérique (`Num+`, `Num-`, `Num*`, `Num/`) ne servent qu’avec Verr Num ; `+` et `*` du clavier principal tapent dans la ligne de commande.
 
-117 actions au total.
+126 actions au total.
 
 ## Changer les touches dans `settings.json`
 

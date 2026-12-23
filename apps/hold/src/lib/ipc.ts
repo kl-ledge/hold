@@ -259,6 +259,70 @@ export const viewerClose = () => invoke<void>("viewer_close");
  */
 export const viewerOpen = () => invoke<void>("viewer_open");
 
+// ---- Lot 5: « Rechercher partout » (Ctrl F) ----
+// Ctrl F and the list's keys go through `intents.act`; these come from the field and the mouse.
+
+/**
+ * The field's text changed: searched again, an older answer dropped.
+ * @param text - The field's text.
+ * @returns The command's pending result.
+ */
+export const searchText = (text: string) => invoke<void>("search_text", { text });
+
+/**
+ * ↑ ↓ (±1), PgPréc PgSuiv (±12): another row chosen.
+ * @param delta - How many rows down, up when negative.
+ * @returns The command's pending result.
+ */
+export const searchStep = (delta: number) => invoke<void>("search_step", { delta });
+
+/**
+ * A click on a result: as Entrée on it.
+ * @param index - The result's index among all the results (not among the rows shown).
+ * @returns The command's pending result.
+ */
+export const searchPick = (index: number) => invoke<void>("search_pick", { index });
+
+/**
+ * Entrée, Ctrl Entrée: the chosen result's folder, the cursor on it.
+ * @param other - In the other pane (Ctrl Entrée).
+ * @returns The command's pending result.
+ */
+export const searchOpen = (other: boolean) => invoke<void>("search_open", { other });
+
+/**
+ * Échap: empties the field, then gives the keyboard back to the pane.
+ * @returns The command's pending result.
+ */
+export const searchClose = () => invoke<void>("search_close");
+
+/**
+ * Tab, a click outside the field: the keyboard back to the pane, the text kept.
+ * @returns The command's pending result.
+ */
+export const searchLeave = () => invoke<void>("search_leave");
+
+/**
+ * Takes a past search off the list (the field empty).
+ * @param index - The past search's index in `search.history`.
+ * @returns The command's pending result.
+ */
+export const searchForget = (index: number) => invoke<void>("search_forget", { index });
+
+/**
+ * « Indexer E: »: the drive joins the index, kept in the settings.
+ * @param letter - The drive's letter.
+ * @returns The command's pending result.
+ */
+export const indexAddDrive = (letter: string) => invoke<void>("index_add_drive", { letter });
+
+/**
+ * « Réessayer »: the failed drive is walked again.
+ * @param letter - The drive's letter.
+ * @returns The command's pending result.
+ */
+export const indexRetry = (letter: string) => invoke<void>("index_retry", { letter });
+
 /**
  * The address of a preview's image (the `hold-view` protocol, `apps/hold/src-tauri/src/view.rs`); a 404 once another content is shown.
  * @param token - The preview's token.

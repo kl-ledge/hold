@@ -49,6 +49,15 @@ fn main() {
             "viewer_step",
             "viewer_close",
             "viewer_open",
+            "search_text",
+            "search_step",
+            "search_pick",
+            "search_open",
+            "search_close",
+            "search_leave",
+            "search_forget",
+            "index_add_drive",
+            "index_retry",
         ]),
     ))
     .expect("failed to run the Tauri build script");
