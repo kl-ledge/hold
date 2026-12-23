@@ -35,6 +35,11 @@ pub fn indexed_by_default(facts: &VolumeFacts) -> bool {
     facts.fixed && !facts.external && ntfs_or_refs(&facts.fs) && facts.spinning != Some(true)
 }
 
+/// NTFS or ReFS: a local volume whose walk goes to the end (owner's decision M6a).
+pub fn local_fs(facts: &VolumeFacts) -> bool {
+    facts.fs.eq_ignore_ascii_case("NTFS") || facts.fs.eq_ignore_ascii_case("ReFS")
+}
+
 /// Whether a root is walked again every half hour: a network share, whose change reports
 /// cannot be counted on, or a cloud drive (a fixed internal volume that is neither NTFS nor
 /// ReFS, as Google Drive for desktop mounts), whose watcher misses what changed on the other
