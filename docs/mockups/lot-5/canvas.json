@@ -1,0 +1,131 @@
+{
+  "v": 3,
+  "createdOnFiles": {
+    "v": 1,
+    "at": "2026-12-23T13:00:00Z"
+  },
+  "title": "Hold : lot 5, la recherche",
+  "launch": {
+    "view": "canvas"
+  },
+  "pages": [],
+  "boards": {
+    "Recherche.dc.html": {
+      "x": 0,
+      "y": -1100,
+      "w": 1280,
+      "h": 800,
+      "title": "Composant : la fenêtre et ses scènes (réglages dans Tweaks)",
+      "is_interactive": false
+    },
+    "Frappe.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 1280,
+      "h": 800,
+      "title": "1 · Ctrl F : les résultats pendant la frappe",
+      "is_interactive": false
+    },
+    "FrappeClair.dc.html": {
+      "x": 0,
+      "y": 920,
+      "w": 1280,
+      "h": 800,
+      "title": "1 · Thème clair",
+      "is_interactive": false
+    },
+    "Construction.dc.html": {
+      "x": 1360,
+      "y": 0,
+      "w": 1280,
+      "h": 800,
+      "title": "2 · Index en construction : les lecteurs prêts répondent déjà",
+      "is_interactive": false
+    },
+    "Limite.dc.html": {
+      "x": 2720,
+      "y": 0,
+      "w": 1280,
+      "h": 800,
+      "title": "3 · Lecteurs non indexés et dossiers exclus",
+      "is_interactive": false
+    },
+    "Aucun.dc.html": {
+      "x": 4080,
+      "y": 0,
+      "w": 1280,
+      "h": 800,
+      "title": "4 · Aucun nom trouvé : chercher dans le contenu",
+      "is_interactive": false
+    },
+    "Historique.dc.html": {
+      "x": 1360,
+      "y": 920,
+      "w": 1280,
+      "h": 800,
+      "title": "5 · Champ vide : les dernières recherches",
+      "is_interactive": false
+    },
+    "Avancee.dc.html": {
+      "x": 2720,
+      "y": 920,
+      "w": 1280,
+      "h": 800,
+      "title": "6 · Alt F7 : la recherche avancée",
+      "is_interactive": false
+    },
+    "Resultats.dc.html": {
+      "x": 0,
+      "y": 1840,
+      "w": 1280,
+      "h": 800,
+      "title": "7 · L'onglet de résultats pendant la recherche",
+      "is_interactive": false
+    },
+    "ResultatsClair.dc.html": {
+      "x": 0,
+      "y": 2760,
+      "w": 1280,
+      "h": 800,
+      "title": "7 · Thème clair",
+      "is_interactive": false
+    },
+    "Fin.dc.html": {
+      "x": 1360,
+      "y": 1840,
+      "w": 1280,
+      "h": 800,
+      "title": "8 · Recherche finie : les compteurs",
+      "is_interactive": false
+    }
+  },
+  "order": [
+    "Recherche.dc.html",
+    "Frappe.dc.html",
+    "FrappeClair.dc.html",
+    "Construction.dc.html",
+    "Limite.dc.html",
+    "Aucun.dc.html",
+    "Historique.dc.html",
+    "Avancee.dc.html",
+    "Resultats.dc.html",
+    "ResultatsClair.dc.html",
+    "Fin.dc.html"
+  ],
+  "notes": {
+    "t1": {
+      "x": 0,
+      "y": -1400,
+      "text": "Hold : lot 5, la recherche. Spec : docs/specs/2026-12-23-hold-lot-5-design.md",
+      "kind": "title1",
+      "maxW": 5400
+    },
+    "n1": {
+      "x": 1360,
+      "y": -1100,
+      "w": 420,
+      "text": "Ctrl F cherche les noms dans l'index, pendant la frappe, depuis le champ de la barre de titre. Alt F7 cherche autrement (contenu, taille, date, archives) et remplit un onglet du volet actif, où toutes les touches de fichier marchent.\n\nLes états clairs sont rangés sous leur version sombre."
+    }
+  },
+  "designSystems": []
+}
