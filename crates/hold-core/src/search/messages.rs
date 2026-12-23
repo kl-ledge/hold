@@ -251,7 +251,7 @@ pub fn results_line(rule: &Advanced, tz: &dyn LocalOffset) -> String {
         None => {}
     }
     match rule.modified {
-        Some(DateRule::Since(ms)) => {
+        Some(DateRule::Since { ms }) => {
             let date = datetime_fr(ms, tz);
             let day = date.split(' ').next().unwrap_or_default();
             parts.push(format!("depuis le {day}"));

@@ -132,7 +132,10 @@ pub fn size_in_bytes(count: u64, unit: &str) -> Option<u64> {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum DateRule {
     /// « Depuis » a date: Unix milliseconds, as [`Entry::modified_ms`](crate::entry::Entry).
-    Since(i64),
+    Since {
+        /// The date, in Unix milliseconds.
+        ms: i64,
+    },
     /// « Ces derniers » `count` days or months.
     Last {
         /// How many.
@@ -158,7 +161,7 @@ impl DateRule {
     pub fn since_ms(self, now_ms: i64) -> i64 {
         const DAY_MS: i64 = 86_400_000;
         match self {
-            DateRule::Since(ms) => ms,
+            DateRule::Since { ms } => ms,
             DateRule::Last {
                 count,
                 unit: Unit::Days,

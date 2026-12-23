@@ -34,7 +34,7 @@ fn indexed_places_only_for_name_alone() {
     with_size.size = Some(SizeRule::Over(10));
     assert_eq!(with_size.check(), Err(folders_only.to_string()));
     let mut with_date = advanced(Places::Indexed);
-    with_date.modified = Some(DateRule::Since(0));
+    with_date.modified = Some(DateRule::Since { ms: 0 });
     assert_eq!(with_date.check(), Err(folders_only.to_string()));
     // the same rules in a folder are fine
     with_date.places = Places::folders(r"D:\Projets");
@@ -94,7 +94,7 @@ fn last_n_months_from_now() {
         unit: Unit::Days,
     };
     assert_eq!(days.since_ms(now), utc(2026, 12, 13, 15));
-    assert_eq!(DateRule::Since(42).since_ms(now), 42);
+    assert_eq!(DateRule::Since { ms: 42 }.since_ms(now), 42);
 }
 
 #[test]
@@ -240,6 +240,26 @@ fn advanced_round_trips_with_its_text() {
     let back: Advanced = serde_json::from_str(&json).unwrap();
     assert_eq!(back, rule);
     assert_eq!(back.name, Query::parse("facture *.pdf"));
+
+    // the shapes the window sends (dev-front's types)
+    rule.modified = Some(DateRule::Since { ms: 42 });
+    let json = serde_json::to_value(&rule).unwrap();
+    assert_eq!(
+        json["modified"],
+        serde_json::json!({"kind": "since", "ms": 42})
+    );
+    assert_eq!(
+        json["size"],
+        serde_json::json!({"kind": "over", "bytes": 1024})
+    );
+    assert_eq!(
+        json["places"],
+        serde_json::json!({"kind": "folders", "paths": [r"D:\Projets"]})
+    );
+    let back: Advanced = serde_json::from_value(json).unwrap();
+    assert_eq!(back, rule);
+    let indexed = serde_json::to_value(Advanced::named("", Places::Indexed)).unwrap();
+    assert_eq!(indexed["places"], serde_json::json!({"kind": "indexed"}));
 }
 
 #[test]
@@ -273,7 +293,9 @@ fn results_line_says_every_rule_as_the_spec_writes_it() {
         format!(r"*.pdf · moins de 500{NBSP}Ko · le dernier mois · dans D:\Projets ; E:\Archives")
     );
     let mut all = Advanced::named("", Places::Indexed);
-    all.modified = Some(DateRule::Since(days_from_civil(2026, 12, 1) * 86_400_000));
+    all.modified = Some(DateRule::Since {
+        ms: days_from_civil(2026, 12, 1) * 86_400_000,
+    });
     assert_eq!(
         messages::results_line(&all, &utc),
         "tous les fichiers · depuis le 01/12/2026 · dans tous les lecteurs indexés"
