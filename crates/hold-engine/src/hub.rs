@@ -54,20 +54,23 @@ use hold_core::settings::{self, Settings};
 use hold_core::snapshot::Snapshot;
 use hold_core::state::{
     AccountJob, CommandJob, CommandKind, Conflict, ConnectError, Content, Core, DestRefused,
-    EditJob, Effects, ListJob, LookJob, PasswordJob, Refusal, SearchJob, SortJob, ViewToken,
-    WatchJob,
+    EditJob, Effects, FindJob, FindProgress, ListJob, LookJob, PasswordJob, Refusal, SearchJob,
+    SortJob, ViewToken, WatchJob,
 };
 
 use crate::archives::{ArchiveFinder, InArchive};
 use crate::clip::{ClipSink, ClipSource, Clipboard};
 use crate::drives::DrivesSink;
+use crate::finder::{self, FindSink, Finder, Found};
 use crate::icons::Icons;
 use crate::lister::{DirSource, Lister, ListingSink};
 use crate::menu::{MenuSink, MenuSource, Menus};
 use crate::ops::{OpSink, OpSource, Operations};
 use crate::preview::{PreviewSink, PreviewSource, Previews};
+use crate::results::ResultsDirs;
 use crate::search::{
     FACT_LIMIT, FactSource, IndexSink, SearchService, SearchStart, StartSearch, read_facts,
+    read_gone,
 };
 use crate::sizes::{KeptWriter, SizeSink, SizeSource, Sizer};
 use crate::watcher::{WatchSink, WatchSource, Watcher};
@@ -79,6 +82,10 @@ pub const FRAME: Duration = Duration::from_millis(16);
 /// How often the operations' progress is taken and the copies window's clock read, while
 /// the state has operations: ten times a second at most.
 pub const TICK: Duration = Duration::from_millis(100);
+
+/// How many results of the index have their size and date read at once (a thread each), and
+/// handed to the state together.
+pub const RESULT_FACTS: usize = 64;
 
 /// What the hub needs from the app around it.
 pub trait Outside: Send + Sync + 'static {
@@ -159,6 +166,8 @@ pub struct HubConfig {
     pub search: Option<SearchConfig>,
     /// Where the size and date of the search's rows are read; `None` leaves them empty.
     pub facts: Option<Arc<dyn FactSource>>,
+    /// Runs Alt F7's searches (lot 5); `None` runs none (a results tab stays « Recherche… »).
+    pub finder: Option<Arc<Finder>>,
 }
 
 /// How the name index is started.
@@ -202,6 +211,8 @@ type Task = Box<dyn FnOnce(&Inner) + Send>;
 struct Inner {
     core: Mutex<Core>,
     lister: Lister,
+    /// The results of the searches, which `lister` serves under their path (lot 5).
+    results: Arc<ResultsDirs>,
     archives: Option<Arc<dyn ArchiveFinder>>,
     sizer: Sizer,
     /// The folders' watches, when there is a source.
@@ -242,6 +253,11 @@ struct Inner {
     facts: Option<Arc<dyn FactSource>>,
     /// How many batches of facts went back to the state, for the tests.
     facts_delivered: AtomicUsize,
+    /// Alt F7's searches.
+    finder: Option<Arc<Finder>>,
+    /// The run each tab's search was started with last; a tab stopped is not here. What reads
+    /// the facts of a search's results gives up when its run is no longer there.
+    find_runs: Arc<Mutex<HashMap<TabId, u64>>>,
     me: Weak<Inner>,
 }
 
@@ -318,6 +334,8 @@ impl Hub {
             let writer = KeptWriter::start(path, move |line| log.log(line));
             (writer, Mutex::new(0))
         });
+        // (the searches' results are listed as folders are: ADR 0005)
+        let results = Arc::new(ResultsDirs::new(dirs));
         let inner = Arc::new_cyclic(|me| {
             let clipboard = config.clipboard.map(|source| {
                 let sink: Arc<dyn ClipSink> = Arc::new(ClipTo(me.clone()));
@@ -329,7 +347,8 @@ impl Hub {
             });
             Inner {
                 core: Mutex::new(core),
-                lister: Lister::new(dirs),
+                lister: Lister::new(results.clone()),
+                results,
                 archives: config.archives,
                 sizer: Sizer::new(config.sizes),
                 watcher: config.watch.map(|source| {
@@ -365,6 +384,8 @@ impl Hub {
                 }),
                 facts: config.facts,
                 facts_delivered: AtomicUsize::new(0),
+                finder: config.finder,
+                find_runs: Arc::default(),
                 me: me.clone(),
             }
         });
@@ -609,6 +630,18 @@ impl Inner {
         self.operations(&fx);
         self.searching(fx.search, fx.index_roots, fx.index_retry);
         self.read_facts(fx.search_facts);
+        self.finding(fx.find_stop, fx.find);
+        for job in fx.result_facts {
+            lock(&self.find_runs).insert(job.tab, job.run);
+            self.read_result_facts(job.tab, job.run, job.paths);
+        }
+        for job in fx.result_checks {
+            self.check_results(job.tab, job.run, job.paths);
+        }
+        // (before the listings that read them)
+        for store in fx.results {
+            self.results.keep(store);
+        }
         for tab in fx.cancel {
             self.lister.cancel(tab);
         }
@@ -701,8 +734,8 @@ impl Inner {
     }
 
     /// Hands the operations' effects to the service: operations to start, those the queue
-    /// lets run, pauses, resumes, cancels, answers, and the checks of the recycle bin and of a
-    /// destination.
+    /// lets run, pauses, resumes, cancels, answers, and the checks of the recycle bin, of a
+    /// destination and of a rename's name in a results tab.
     fn operations(&self, fx: &Effects) {
         let Some(ops) = &self.ops else {
             return;
@@ -724,6 +757,9 @@ impl Inner {
         }
         for job in &fx.dest_checks {
             ops.check_dest(job.clone());
+        }
+        for job in &fx.rename_checks {
+            ops.check_rename(job.clone());
         }
         if !fx.ops.is_empty() {
             self.tick_on();
@@ -850,6 +886,77 @@ impl Inner {
                         Effects::default()
                     });
                     inner.facts_delivered.fetch_add(1, Ordering::SeqCst);
+                }
+            });
+    }
+
+    /// Alt F7's searches: those to stop, then those to start, so that a search started again
+    /// in its tab stops the one before first. On the `hold-intents` thread, the lock released.
+    fn finding(&self, stops: Vec<TabId>, jobs: Vec<FindJob>) {
+        let Some(finder) = &self.finder else {
+            return;
+        };
+        for tab in stops {
+            lock(&self.find_runs).remove(&tab);
+            finder.stop(tab);
+        }
+        for job in jobs {
+            lock(&self.find_runs).insert(job.tab, job.run);
+            let sink: Arc<dyn FindSink> = Arc::new(FindTo {
+                me: self.me.clone(),
+                unknown: Mutex::default(),
+            });
+            finder.start(job.tab, job.run, job.rule, job.tz, sink);
+        }
+    }
+
+    /// Reads the size and date of the results `paths` of run `run` of tab `tab`, found by the
+    /// index without them, on a `hold-result-facts` thread: [`RESULT_FACTS`] at a time, each
+    /// [`FACT_LIMIT`] at most, handed to the state as they come. Gives up when the tab's search
+    /// was started again or stopped.
+    fn read_result_facts(&self, tab: TabId, run: u64, paths: Vec<PathBuf>) {
+        let Some(source) = self.facts.clone().filter(|_| !paths.is_empty()) else {
+            return;
+        };
+        let me = self.me.clone();
+        let runs = self.find_runs.clone();
+        let _ = std::thread::Builder::new()
+            .name("hold-result-facts".into())
+            .spawn(move || {
+                for chunk in paths.chunks(RESULT_FACTS) {
+                    if lock(&runs).get(&tab) != Some(&run) {
+                        return;
+                    }
+                    let facts = read_facts(&source, chunk.to_vec(), FACT_LIMIT);
+                    let Some(inner) = me.upgrade() else {
+                        return;
+                    };
+                    inner.intent(move |core| core.on_result_facts(tab, run, facts));
+                }
+            });
+    }
+
+    /// Asks the disk whether the results `paths` of run `run` of tab `tab` are still there,
+    /// after a deletion that did not end whole, on a `hold-result-check` thread:
+    /// [`RESULT_FACTS`] at a time, each [`FACT_LIMIT`] at most. Those it says are gone go to
+    /// the state; a slow or refused one stays (the state drops a late answer by its run).
+    fn check_results(&self, tab: TabId, run: u64, paths: Vec<PathBuf>) {
+        let Some(source) = self.facts.clone().filter(|_| !paths.is_empty()) else {
+            return;
+        };
+        let me = self.me.clone();
+        let _ = std::thread::Builder::new()
+            .name("hold-result-check".into())
+            .spawn(move || {
+                for chunk in paths.chunks(RESULT_FACTS) {
+                    let gone = read_gone(&source, chunk.to_vec(), FACT_LIMIT);
+                    if gone.is_empty() {
+                        continue;
+                    }
+                    let Some(inner) = me.upgrade() else {
+                        return;
+                    };
+                    inner.intent(move |core| core.on_results_gone(tab, run, gone));
                 }
             });
     }
@@ -1249,6 +1356,89 @@ impl Inner {
     }
 }
 
+/// Alt F7's search of one tab, into the state, through the queue: one sink a search.
+struct FindTo {
+    me: Weak<Inner>,
+    /// The results that came without their size and date: read once the search ends, when the
+    /// index answered it.
+    unknown: Mutex<Vec<PathBuf>>,
+}
+
+impl FindSink for FindTo {
+    fn found(&self, tab: TabId, generation: u64, batch: Vec<Found>) {
+        let Some(inner) = self.me.upgrade() else {
+            return;
+        };
+        let mut unknown = lock(&self.unknown);
+        let mut found: Vec<(PathBuf, Entry)> = Vec::new();
+        // (a member of an archive: its size and date are the table's)
+        let mut members: Vec<(PathBuf, String, Entry)> = Vec::new();
+        for f in batch {
+            match f.inside {
+                Some(inner) => members.push((f.path, inner, f.entry)),
+                None => {
+                    if f.entry.size == 0 && f.entry.modified_ms == 0 {
+                        unknown.push(f.path.clone());
+                    }
+                    found.push((f.path, f.entry));
+                }
+            }
+        }
+        drop(unknown);
+        if found.is_empty() && members.is_empty() {
+            return;
+        }
+        inner.intent(move |core| {
+            let mut fx = core.on_found(tab, generation, found);
+            fx.merge(core.on_found_members(tab, generation, members));
+            fx
+        });
+    }
+
+    fn progress(&self, tab: TabId, generation: u64, p: finder::Progress) {
+        if let Some(inner) = self.me.upgrade() {
+            let progress = FindProgress {
+                read: p.read,
+                found: p.found,
+                online: p.online,
+                refused: p.refused,
+                at: p.at,
+            };
+            inner.intent(move |core| {
+                core.on_find_progress(tab, generation, progress);
+                Effects::default()
+            });
+        }
+    }
+
+    fn ended(&self, tab: TabId, generation: u64, end: finder::FindEnd) {
+        let Some(inner) = self.me.upgrade() else {
+            return;
+        };
+        let by_index = end.by_index;
+        // (`rule_error`: the window refused the rule before, so it is not expected here)
+        let done = hold_core::state::FindEnd {
+            read: end.read,
+            found: end.found,
+            online: end.online,
+            refused: end.refused,
+            elapsed_ms: u64::try_from(end.took.as_millis()).unwrap_or(u64::MAX),
+            by_index,
+            slow: end.slow,
+            truncated: end.truncated,
+        };
+        inner.intent(move |core| {
+            core.on_find_done(tab, generation, done);
+            Effects::default()
+        });
+        // (the index knows names only)
+        if by_index {
+            let unknown = std::mem::take(&mut *lock(&self.unknown));
+            inner.read_result_facts(tab, generation, unknown);
+        }
+    }
+}
+
 /// The listing service's results, into the state.
 struct ListingTo(Weak<Inner>);
 
@@ -1347,6 +1537,10 @@ impl OpSink for OpsTo {
 
     fn dest_check(&self, check: u64, refused: Option<DestRefused>) {
         self.intent(move |core| core.on_dest_check(check, refused));
+    }
+
+    fn rename_check(&self, tab: TabId, check: u64, existing: Option<String>) {
+        self.intent(move |core| core.on_rename_check(tab, check, existing));
     }
 }
 

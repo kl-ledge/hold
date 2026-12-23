@@ -70,7 +70,7 @@ Une case vide veut dire « pas de touche par défaut » : l’action existe, à 
 | Copier vers l’autre volet | `F5` |  |
 | Dupliquer sur place | `Maj F5` |  |
 | Déplacer vers l’autre volet | `F6` |  |
-| Renommer sur place | `Maj F6` |  |
+| Renommer sur place | `Maj F6` | `F2` |
 | Renommage multiple | `Ctrl M` |  |
 | Nouveau dossier | `F7` |  |
 | Supprimer (corbeille) | `F8` | `Suppr` |
@@ -119,7 +119,7 @@ Dans une archive, `Entrée` ouvre une copie temporaire du fichier, en lecture se
 | Inverser l’ordre du tri | `Ctrl Maj F3` |  |
 | Afficher les fichiers cachés | `Ctrl H` |  |
 | Vue à plat, sous-dossiers compris | `Ctrl B` |  |
-| Actualiser | `Ctrl R` | `F2` |
+| Actualiser | `Ctrl R` |  |
 | Agrandir le texte | `Ctrl =` |  |
 | Réduire le texte | `Ctrl -` |  |
 | Taille normale | `Ctrl 0` |  |
@@ -147,8 +147,19 @@ Dans la liste de « Rechercher partout », tant que le champ a le curseur (aucun
 | Vider le champ, puis rendre le clavier au volet | `Échap` |  |
 | Rendre le clavier au volet | `Tab` |  |
 | Retirer une recherche de l’historique | `Suppr` |  |
+| Mettre tous les résultats dans un onglet | `Maj Entrée` |  |
 
-`Ctrl F` vaut dans les volets, la ligne de commande, l’aperçu rapide et la visionneuse ; une fenêtre modale garde ses touches. Le champ vide montre les dernières recherches ouvertes : `↑` `↓` les choisissent, `Entrée` en reprend une, `Suppr` la retire. `Maj Entrée` (tout dans un volet) arrive avec la recherche avancée.
+`Ctrl F` vaut dans les volets, la ligne de commande, l’aperçu rapide et la visionneuse ; une fenêtre modale garde ses touches. Le champ vide montre les dernières recherches ouvertes : `↑` `↓` les choisissent, `Entrée` en reprend une, `Suppr` la retire. `Maj Entrée` met tous les résultats, 10 000 au plus, dans un onglet de résultats du volet actif.
+
+Dans la fenêtre `Alt F7`, `Alt` et la lettre soulignée vont à chaque champ, cochent une case, ouvrent le choix d’un dossier (`Alt P`, « Parcourir… ») ou effacent tout (`Alt E`). Dans « Rechercher » et « Dans », `↓` ouvre la liste (derniers noms, lieux) et la parcourt avec `↑`, `Entrée` prend la ligne, `Échap` ferme la liste sans fermer la fenêtre. `Tab` et `Maj Tab` tournent dans la fenêtre, `Entrée` recherche, `Échap` annule.
+
+Dans l’onglet de résultats d’une recherche (`Alt F7`, ou `Maj Entrée` dans la liste de « Rechercher partout ») :
+
+| Action | Raccourci | Autre combinaison |
+|---|---|---|
+| Arrêter la recherche | `Échap` |  |
+
+Les autres touches y gardent leur action, à leur façon : `Entrée` ouvre le résultat comme partout ; `Ctrl PgPréc` va au dossier du résultat, le curseur dessus (`Retour arrière`, la même action, aussi) ; `Ctrl ←` et `Ctrl →` ouvrent le dossier du résultat dans le volet gauche ou droit ; dans le dossier atteint, `Retour arrière` ou `Ctrl PgPréc` revient aux résultats tant qu’on ne l’a pas quitté ; `Ctrl R` relance la recherche ; `Alt F7` rouvre sa fenêtre remplie. `F7` et `Maj F4` y sont refusés dans la ligne d’alerte.
 
 ## Ligne de commande
 
@@ -213,7 +224,7 @@ Dans la liste de « Rechercher partout », tant que le champ a le curseur (aucun
 - `Menu` est la touche Menu du clavier (à droite de la barre d’espace).
 - Les touches du pavé numérique (`Num+`, `Num-`, `Num*`, `Num/`) ne servent qu’avec Verr Num ; `+` et `*` du clavier principal tapent dans la ligne de commande.
 
-126 actions au total.
+128 actions au total.
 
 ## Changer les touches dans `settings.json`
 
@@ -231,11 +242,11 @@ En attendant l’écran Paramètres (lot 6), les touches se changent à la main 
 ```
 
 - Une entrée remplace **toutes** les touches par défaut de son action. `"keys": []` laisse l’action sans touche.
-- Une touche prise par une entrée est retirée de l’action qui l’avait par défaut : avec `Ctrl+R` donné à `tabNew`, Actualiser garde seulement `F2`.
+- Une touche prise par une entrée est retirée de l’action qui l’avait par défaut : avec `F2` donné à `tabNew`, Renommer sur place garde seulement `Maj F6`.
 - L’écriture d’une combinaison : les modificateurs `Ctrl`, `Alt`, `Shift` joints par `+`, puis la touche. La touche est une lettre ou un caractère (`Ctrl+\`), un chiffre par sa place sur le clavier (`Alt+Digit1`), `F1` à `F24`, ou l’un des noms `Enter`, `Backspace`, `Tab`, `Escape`, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight`, `Space`, `ContextMenu` (la touche Menu). Les touches `+`, `-`, `*` et `/` du pavé numérique s’écrivent `NumpadAdd`, `NumpadSubtract`, `NumpadMultiply` et `NumpadDivide` : ce ne sont pas celles du clavier principal. L’ordre des modificateurs et la casse ne comptent pas. `Maj` tenu pour taper un signe ne s’écrit pas : `+` est aussi `Maj =`.
 - Les actions du lot 1 : `open`, `parent`, `back`, `forward`, `driveRoot`, `drivesLeft`, `drivesRight`, `editPath`, `refresh`, `first`, `last`, `pageUp`, `pageDown`, `up`, `down`, `left`, `right`, `tabNew`, `tabOpenUnderCursor`, `tabClose`, `tabCloseOthers`, `tabReopen`, `tabNext`, `tabPrev`, `{ "tabGo": 1 }` à `{ "tabGo": 9 }`, `tabLock`, `viewDetails`, `viewIcons`, `sortName`, `sortExt`, `sortDate`, `sortSize`, `sortNone`, `sortReverse`, `toggleHidden`, `quit`.
 - Les actions du lot 2 : `otherPane`, `twoPanes`, `swapPanes`, `openLeft`, `openRight`, `mark`, `markNoSize`, `markUp`, `markDown`, `markAll`, `unmarkAll`, `markMask`, `unmarkMask`, `invertMarks`, `markSameExt`, `restoreMarks`, `folderSizes`, `favorites`, `history`, `{ "quickJump": "A" }` à `{ "quickJump": "Z" }`, `quickFilter` ; pour la ligne de commande, `insertName`, `insertPath`, `insertPanePath`, `commandHistory`, `complete`, `clearLine` ; et les touches de la barre : `view`, `edit` (qui agissent depuis le lot 4), `copyToOther`, `moveToOther`, `newFolder`, `delete`.
-- Les actions du lot 3 : `newFile`, `duplicate`, `renameInPlace`, `deletePermanent`, `clipCopy`, `clipCut`, `clipPaste`, `copyPath`, `copyNames`, `properties`, `contextMenu`, `undo`, `redo`, `showQueue`, `pauseAll`, `cancelCurrent` (sans touche) ; et `queue`, qui n’agit que dans les fenêtres Copier et Déplacer (sa touche `F2` y reste libre de celle d’Actualiser).
+- Les actions du lot 3 : `newFile`, `duplicate`, `renameInPlace`, `deletePermanent`, `clipCopy`, `clipCut`, `clipPaste`, `copyPath`, `copyNames`, `properties`, `contextMenu`, `undo`, `redo`, `showQueue`, `pauseAll`, `cancelCurrent` (sans touche) ; et `queue`, qui n’agit que dans les fenêtres Copier et Déplacer (sa touche `F2` y reste libre de celle de Renommer sur place).
 - Les actions du lot 4 : `quickView`, `enterArchive`, `compress`, `unpack`, `checkArchive` ; pour l’aperçu rapide, `focusPreview` ; pour la visionneuse, `viewerPrevious`, `viewerNext`, `viewerOpen`, `viewerClose`, `zoomIn`, `zoomOut`, `zoomReset` ; pour les deux, `scrollPageUp`, `scrollPageDown`, `scrollTop`, `scrollBottom`.
 - Où une touche agit dépend de son action, pas du fichier : `complete` et `clearLine` n’agissent que dans la ligne de commande ; `insertName`, `insertPath`, `insertPanePath` et `commandHistory` dans la liste comme dans la ligne ; `queue` et les actions du lot 4 où il est dit plus haut ; `quickView`, `edit` et `quit` dans la liste et dans la visionneuse ; toutes les autres dans la liste (tapées dans la ligne, elles rendent le clavier à la liste et y agissent). Une même combinaison peut donc servir une fois dans la liste et une fois dans la ligne : `Tab` passe à l’autre volet dans la liste et complète dans la ligne. Deux actions qui agissent au même endroit ne partagent pas une touche.
 - Une action inconnue, une combinaison mal écrite ou une touche déjà prise par une entrée précédente sont ignorées et notées dans le journal (`trace.log` avec `HOLD_TRACE=1`). Hold démarre quand même, et l’entrée reste dans le fichier telle qu’elle est écrite.

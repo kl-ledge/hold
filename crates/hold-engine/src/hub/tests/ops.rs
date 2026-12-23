@@ -39,6 +39,9 @@ pub(in crate::hub) struct FakeOps {
     dest_lanes: std::sync::atomic::AtomicBool,
     /// The paths whose bin check was asked, with the thread's name.
     bin_asked: Mutex<Vec<(Vec<PathBuf>, Option<String>)>>,
+    /// The paths whose name was looked for, with the thread's name. Taken: `pris.xyz`, in any
+    /// case, found as `Pris.xyz`.
+    pub(in crate::hub) names_asked: Mutex<Vec<(PathBuf, Option<String>)>>,
 }
 
 impl Default for FakeOps {
@@ -51,6 +54,7 @@ impl Default for FakeOps {
             released: Mutex::default(),
             dest_lanes: std::sync::atomic::AtomicBool::new(false),
             bin_asked: Mutex::default(),
+            names_asked: Mutex::default(),
         }
     }
 }
@@ -101,6 +105,15 @@ impl OpSource for FakeOps {
             .filter(|p| p.to_string_lossy().ends_with("b.txt"))
             .cloned()
             .collect()
+    }
+    fn name_taken(&self, path: &Path) -> Option<String> {
+        let thread = std::thread::current().name().map(String::from);
+        self.names_asked
+            .lock()
+            .unwrap()
+            .push((path.to_path_buf(), thread));
+        let taken = hold_core::path::file_name(path)?.to_lowercase() == "pris.xyz";
+        taken.then(|| "Pris.xyz".to_string())
     }
 }
 
@@ -656,6 +669,10 @@ mod on_disk {
         fn bin_refused(&self, paths: &[PathBuf]) -> Vec<PathBuf> {
             self.on.bin_refused(paths)
         }
+
+        fn name_taken(&self, path: &Path) -> Option<String> {
+            self.on.name_taken(path)
+        }
     }
 
     impl Noted {
@@ -724,6 +741,7 @@ mod on_disk {
                     kept_sizes: None,
                     search: None,
                     facts: None,
+                    finder: None,
                 },
             );
             hub.intent(Core::start);

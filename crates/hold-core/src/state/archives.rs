@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use super::intents::Step;
 use super::tab::{Cursor, Fallback, ListState, Target};
 use super::{Core, Effects, LookJob};
-use crate::archive::{ArchivePlace, Place, opens_on_enter};
+use crate::archive::{ArchivePlace, Place, opens_on_enter, results_id};
 use crate::entry::Entry;
 use crate::keymap::Action;
 use crate::listing::TabId;
@@ -22,6 +22,7 @@ use crate::messages::{self, Alert};
 use crate::ops::{Member, Mode, Source, Work};
 use crate::path;
 use crate::programs::is_program;
+use crate::search::messages as search_text;
 
 impl Core {
     /// Where the folder of tab `tab`'s listing `generation` is: told before the entries, and
@@ -32,6 +33,10 @@ impl Core {
             return false;
         };
         let tab = self.tab_mut(p, t);
+        // (a search's results are where the state says: the listing knows no more of them)
+        if crate::archive::results_id(tab.path()).is_some() {
+            return false;
+        }
         // (read again: it is still called what it was)
         if let (Place::Archive(new), Some(old)) = (&mut place, tab.place.archive())
             && new.kind.is_empty()
@@ -43,6 +48,7 @@ impl Core {
             return false;
         }
         match &place {
+            Place::Results(_) => {}
             Place::Disk => tab.on_disk = Some(tab.path().to_path_buf()),
             // (what is told to be the archive, or in it, is no folder of the disk any more)
             Place::Archive(a) => {
@@ -64,12 +70,15 @@ impl Core {
         self.panes
             .iter()
             .flat_map(|pane| &pane.tabs)
-            .any(|t| t.place != Place::Disk)
+            .any(|t| matches!(t.place, Place::Archive(_)))
     }
 
     /// Where tab `t`'s folder is, before its listing says: in the archive it is in already, or
     /// one another tab is in (of a pane shown: a hidden one is not kept up to date).
     pub(super) fn place_known(&self, p: usize, t: usize) -> Place {
+        if let Some(place) = self.results_known(p, t) {
+            return place;
+        }
         let tab = self.tab(p, t);
         let others = self.panes[..self.shown()].iter().flat_map(|p| &p.tabs);
         let known: Vec<ArchivePlace> = std::iter::once(&tab.place)
@@ -91,7 +100,7 @@ impl Core {
         let at = path::join(tab.path(), &entry.name);
         if entry.is_dir() {
             self.go(p, t, Step::To(at), fx);
-        } else if tab.inside() {
+        } else if tab.inside() || tab.result_member(&entry.name).is_some() {
             // (an archive in an archive is a file like another)
         } else if opens_on_enter(&entry.name) {
             self.go(p, t, Step::Into(at), fx);
@@ -143,11 +152,25 @@ impl Core {
             self.say(p, t, text);
             return true;
         }
-        let inside = self.tab(p, t).inside();
+        let inside = self.in_archive(p, t);
         if inside {
             self.say(p, t, messages::ARCHIVE_READ_ONLY);
         }
         inside
+    }
+
+    /// Whether what tab `t`'s keys act on is inside an archive: the tab is, or a result selected
+    /// was found in one (with results of the disk too: what is refused in an archive is
+    /// refused for all of them).
+    pub(super) fn in_archive(&self, p: usize, t: usize) -> bool {
+        let tab = self.tab(p, t);
+        tab.inside() || self.selects_members(p, t, &self.selection(p, t))
+    }
+
+    /// Whether some of `sources`, entries of tab `t`, are results found in an archive.
+    pub(super) fn selects_members(&self, p: usize, t: usize, sources: &[Source]) -> bool {
+        let tab = self.tab(p, t);
+        sources.iter().any(|s| tab.result_member(&s.name).is_some())
     }
 
     /// Whether `action` is not done because tab `t` is inside an archive, said in the alert line;
@@ -169,31 +192,60 @@ impl Core {
                 self.refused_inside(p, t)
             }
             Action::Properties | Action::ContextMenu if self.on_server(p, t) => true,
-            Action::ClipCopy if self.tab(p, t).inside() => {
+            Action::ClipCopy if self.in_archive(p, t) => {
                 self.say(p, t, messages::COPY_OUT_INSTEAD);
                 true
             }
-            Action::Properties => self.tab(p, t).inside(),
+            Action::Properties => self.in_archive(p, t),
             _ => false,
         }
     }
 
     /// F5 inside an archive, and its menu's « Copier vers l'autre volet »: the Copy window for
-    /// `sources`, entries of tab `t`'s folder, which come out of it.
+    /// `sources`, entries of tab `t`'s folder, which come out of it. Results found in more than
+    /// one folder of an archive, or with results of the disk, come out of none: nothing opens.
     pub(super) fn copy_out(&mut self, p: usize, t: usize, sources: Vec<Source>) {
+        if self.selects_members(p, t, &sources) && self.members(p, t, &sources).is_none() {
+            // (results of two archives, or of an archive and the disk; or of two folders of one
+            // archive: one extraction has one folder to start from)
+            let tab = self.tab(p, t);
+            let files: Vec<_> = sources
+                .iter()
+                .map(|s| tab.result_member(&s.name).map(|a| a.file.clone()))
+                .collect();
+            let one_archive = files
+                .iter()
+                .all(|f| matches!((f, &files[0]), (Some(a), Some(b)) if path::same(a, b)));
+            let text = if one_archive {
+                search_text::ONE_ARCHIVE_FOLDER_AT_A_TIME
+            } else {
+                search_text::ONE_ARCHIVE_AT_A_TIME
+            };
+            self.say(p, t, text);
+            return;
+        }
         self.open_transfer_of(p, t, Mode::Copy, sources);
     }
 
-    /// What comes out of the archive tab `t` is in, for `sources`, entries of its folder; `None` on
-    /// the disk.
+    /// What comes out of the archive tab `t` is in, for `sources`, entries of its folder; or of
+    /// the folder of an archive results selected were found in. `None` on the disk, and for
+    /// sources of more than one such folder.
     pub(super) fn members(&self, p: usize, t: usize, sources: &[Source]) -> Option<Out> {
         let tab = self.tab(p, t);
-        let place = tab.place.at(tab.path())?;
-        let members = sources.iter().map(|s| {
+        let mut places = Vec::with_capacity(sources.len());
+        for s in sources {
+            places.push(tab.archive_of(&s.name)?);
+        }
+        let (place, _) = places.first()?;
+        let one = |a: &ArchivePlace| path::same(&a.file, &place.file) && a.inner == place.inner;
+        if !places.iter().all(|(a, _)| one(a)) {
+            return None;
+        }
+        let members = sources.iter().zip(&places).map(|(s, (_, name))| {
             let entries = tab.list.entries.iter();
             let entry = entries.into_iter().find(|e| *e.name == *s.name);
             let size = entry.filter(|e| !e.is_dir()).map_or(0, |e| e.size);
-            member(&place, &s.name, s.is_dir, size)
+            member(place, name, s.is_dir, size)
         });
         Some(Out {
             members: members.collect(),
@@ -206,16 +258,16 @@ impl Core {
     /// temporary copy of it, opened with its program. A program is never run from there (the
     /// owner's decision of 2026-12-22): nothing is extracted, and the alert line says so.
     pub(super) fn open_member(&mut self, p: usize, t: usize, entry: &Entry, fx: &mut Effects) {
-        if is_program(&entry.name, &self.env.vars.expand("%PATHEXT%")) {
+        if is_program(entry.shown_name(), &self.env.vars.expand("%PATHEXT%")) {
             self.say(p, t, messages::PROGRAM_NOT_RUN);
             return;
         }
         let tab = self.tab(p, t);
-        let (id, Some(place)) = (tab.id, tab.place.at(tab.path())) else {
+        let (id, Some((place, name))) = (tab.id, tab.archive_of(&entry.name)) else {
             return;
         };
         let work = Work::OpenMember {
-            member: member(&place, &entry.name, false, entry.size),
+            member: member(&place, name, false, entry.size),
             archive: place.file,
         };
         self.start_once(work, id, fx);
@@ -281,9 +333,13 @@ impl Core {
         self.list(p, t, fx);
     }
 
-    /// The folder of the disk tab `t` is in: inside an archive, the archive's.
+    /// The folder of the disk tab `t` is in: inside an archive, the archive's; for results, the
+    /// folder the tab was on before the search, which it is on again closed or restarted.
     pub(super) fn disk_folder(&self, p: usize, t: usize) -> PathBuf {
         let tab = self.tab(p, t);
+        if results_id(tab.path()).is_some() {
+            return tab.kept_path().to_path_buf();
+        }
         folder_on_disk(&tab.place, tab.path())
     }
 }

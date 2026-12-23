@@ -8,6 +8,7 @@ import type { Action, Letters, TabId, TabView } from "./lib/snapshot";
 import { useSnapshot } from "./lib/useSnapshot";
 import { useRootTheme } from "./lib/theme";
 import { CommandLine } from "./views/CommandLine";
+import { AdvancedSearch } from "./views/AdvancedSearch";
 import { AccountDialog } from "./views/AccountDialog";
 import { ConflictDialog } from "./views/ConflictDialog";
 import { CopiesWindow } from "./views/CopiesWindow";
@@ -18,7 +19,7 @@ import { Pane } from "./views/Pane";
 import { PreviewPane, type PreviewPaneHandle } from "./views/PreviewPane";
 import type { JumpMode } from "./views/QuickJump";
 import type { SearchFieldHandle } from "./views/SearchField";
-import { TitleBar } from "./views/TitleBar";
+import { TitleBar, titlePath } from "./views/TitleBar";
 import { Viewer, type ViewerHandle } from "./views/Viewer";
 
 /**
@@ -82,7 +83,7 @@ export function App() {
   const viewing = useRef<ViewKeys["viewer"]>(null);
   // « Rechercher partout » (Ctrl F)
   const searchField = useRef<SearchFieldHandle>(null);
-  const covered = snapshot !== null && (snapshot.dialog !== null || snapshot.ops.question !== null);
+  const covered = snapshot !== null && (snapshot.dialog !== null || snapshot.ops.question !== null || snapshot.advanced !== null);
   // (at the commit, before the browser hands over a key: a key pressed as the first snapshot
   // shows is read with its table)
   useLayoutEffect(() => {
@@ -468,7 +469,7 @@ export function App() {
   return (
     <div className="hold-window">
       <TitleBar
-        path={active?.tab.path ?? ""}
+        path={active ? titlePath(active.tab) : ""}
         update={snapshot?.update ?? { state: "idle" }}
         split={snapshot?.split ?? false}
         onSplit={() => act("twoPanes")}
@@ -534,6 +535,7 @@ export function App() {
           behind={snapshot.ops.question !== null}
         />
       )}
+      {snapshot?.advanced && <AdvancedSearch window={snapshot.advanced} />}
       {snapshot?.dialog && !snapshot.dialog.account && (
         <OpDialog key={snapshot.dialog.id} dialog={snapshot.dialog} keymap={snapshot.keymap} behind={snapshot.ops.question !== null} />
       )}

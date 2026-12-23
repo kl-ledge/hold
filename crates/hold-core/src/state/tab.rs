@@ -579,6 +579,22 @@ pub(crate) struct Renaming {
     pub is_dir: bool,
     /// Why the name typed last is refused: the bubble under the field.
     pub refusal: Option<String>,
+    /// In a results tab, the rename committed whose name is being looked for in the result's
+    /// folder ([`RenameCheckJob`](super::ops::RenameCheckJob)).
+    pub pending: Option<PendingRename>,
+}
+
+/// A rename committed in a results tab, waiting for [`Core::on_rename_check`](super::Core::on_rename_check).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PendingRename {
+    /// The commit: a later one makes the answer late.
+    pub check: u64,
+    /// The rename to carry out if the name is free: from this path…
+    pub from: PathBuf,
+    /// … to this one.
+    pub to: PathBuf,
+    /// Tab was pressed: the next row is renamed then.
+    pub next: bool,
 }
 
 /// What a tab goes back to when the folder it was going to cannot be listed.
@@ -673,6 +689,8 @@ pub(crate) struct Tab {
     /// The entry an operation made, renamed or brought back: the cursor goes to it as soon
     /// as the watch brings it.
     pub expect: Option<Arc<str>>,
+    /// The results of a search, kept as long as the tab is open (lot 5).
+    pub results: Option<Box<super::results::Results>>,
 }
 
 impl Tab {
@@ -707,6 +725,7 @@ impl Tab {
             unfiltered: None,
             rename: None,
             expect: None,
+            results: None,
         }
     }
 
@@ -728,7 +747,7 @@ impl Tab {
             let told = self.on_disk.as_ref();
             told.is_some_and(|d| below(&s.path, d).is_some())
         };
-        self.place != Place::Disk
+        matches!(self.place, Place::Archive(_))
             || (self.list.state == ListState::Reading
                 && self.list.entries.is_empty()
                 && crate::path::breadcrumb(self.path())

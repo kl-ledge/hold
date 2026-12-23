@@ -450,7 +450,8 @@ test("from the list, Ctrl Entrée inserts the name and Tab still changes pane", 
   const line = lineKeys();
   expect(keydownWith(line, { key: "Enter", code: "Enter", ctrlKey: true }).ran).toEqual(["insertName"]);
   expect(keydownWith(line, { key: "Tab", code: "Tab" }).ran).toEqual(["otherPane"]);
-  expect(keydownWith(line, { key: "Escape", code: "Escape" }).ran).toEqual([]);
+  // (Échap stops a search in a results tab; Rust does nothing with it elsewhere)
+  expect(keydownWith(line, { key: "Escape", code: "Escape" }).ran).toEqual(["searchStop"]);
   expect(matchKey(keymap, press("Tab", "Tab"), "line")).toBe("complete");
   expect(matchKey(keymap, press("Tab", "Tab"))).toBe("otherPane");
 });
@@ -484,10 +485,10 @@ test("Ctrl C, X, V, Z and Y act on the line's text when it has some, and go to t
   expect(keydownWith(lineKeys(), { key: "z", code: "KeyZ", ctrlKey: true }).ran).toEqual(["undo"]);
 });
 
-test("Shift F10 and the Menu key open the context menu; F2 is « File d'attente » in the Copy window only", () => {
+test("Shift F10 and the Menu key open the context menu; F2 renames in the list and is « File d'attente » in the Copy window", () => {
   expect(keydown({ key: "F10", code: "F10", shiftKey: true }).ran).toEqual(["contextMenu"]);
   expect(keydown({ key: "ContextMenu", code: "ContextMenu" }).ran).toEqual(["contextMenu"]);
-  expect(matchKey(keymap, press("F2", "F2"))).toBe("refresh");
+  expect(matchKey(keymap, press("F2", "F2"))).toBe("renameInPlace");
   expect(matchKey(keymap, press("F2", "F2"), "copyDialog")).toBe("queue");
   expect(matchKey(keymap, press("F5", "F5"), "copyDialog")).toBeNull();
 });
