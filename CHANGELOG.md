@@ -4,7 +4,7 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 
 ## Unreleased
 
-Released without a try by the owner (their decision, 2026-12-23). The built app was driven by a script on a CI runner (Windows Server 2025); its acceptance on a real PC is still to do: docs/recette/2026-12-22-lot-4.md. Alt F5, Alt F9 and Alt Maj F9 count as driven only if the last green run named in the acceptance sheet has them; until then they have only passed automatic tests, without a window.
+Released without a try by the owner (their decision, 2026-12-23). The built app was driven by a script on a CI runner (Windows Server 2025): previews, archives entered and extracted, compressing, testing, a name conflict, undo. Its acceptance on a real PC is still to do: docs/recette/2026-12-22-lot-4.md.
 
 ### Features
 
@@ -23,11 +23,21 @@ Released without a try by the owner (their decision, 2026-12-23). The built app 
 
 ### Fixes
 
-- the first window fits a small screen
+- the first window fits a small screen, and the window opens where it was closed on a screen at another scaling
 - the first icons asked at start all come
 - a long path keeps its last part in sight
-- an undo cancelled while waiting can be asked again
-- an undo leaves alone a file edited while the others go to the bin
+- a folder change never scrolls the list back
+- an undo cancelled while it waits can be asked again, and undos given back keep their order
+- an undo leaves alone a file edited while the others go to the bin, and what was put in a new folder since
+- replacing a file that another program uses opens no window of Windows: the file is named on the card, the others go on
+- a destination corrected while it is checked starts nothing before the next Entrée
+- the scroll bars of the copies window and of the lists of names follow the theme
+
+### Known limits
+
+- Ctrl Z of a copied folder sends the whole copy to the recycle bin, with what was added to it since; everything can be restored from there
+- on a FAT drive and some network shares, files extracted from a downloaded archive do not get the Internet mark
+- not tried on Windows 11, nor with a screen scaled to 125 or 150 %
 
 ## 0.2.0 - 2026-12-22
 
