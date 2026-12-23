@@ -130,6 +130,20 @@ pub const FOLDERS_ONLY: &str =
 /// Alt F7 with « Dans » empty.
 pub const NO_PLACE: &str = "Choisissez où chercher.";
 
+/// « Dans »'s first choice, and what the field holds for it: the view sends
+/// [`Places::Indexed`] for this text.
+pub const PLACE_INDEXED: &str = "Tous les lecteurs indexés";
+
+/// The gray label of « Dans »'s choice of the other pane's folder.
+pub const PLACE_OTHER_PANE: &str = "Autre volet";
+
+/// The gray label of « Dans »'s choice of the folders selected.
+pub const PLACE_SELECTION: &str = "Sélection";
+
+/// Between the folders of « Dans » (`D:\a ; D:\b`), as in the results tab's query line: the
+/// field splits on `;`.
+pub const PLACE_SEPARATOR: &str = " ; ";
+
 /// The line under « Contenu » when its regular expression is refused.
 pub fn content_error(error: ContentError) -> &'static str {
     match error {

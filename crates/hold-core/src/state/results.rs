@@ -135,6 +135,38 @@ pub struct AdvancedWindow {
     pub place_error: Option<String>,
     /// The line under « Contenu »: a regular expression refused.
     pub content_error: Option<String>,
+    /// « Dans »'s list, in its order ([`Core::place_choices`]).
+    pub places: Vec<PlaceChoice>,
+    /// « Rechercher »'s list: the names searched for, the most recent first.
+    pub names: Vec<String>,
+}
+
+/// A line of « Dans »'s list: choosing it puts its [`text`](Self::text) in the field.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaceChoice {
+    /// Which line.
+    pub kind: PlaceKind,
+    /// What goes in the field: [`text::PLACE_INDEXED`], `C:\`, a folder, folders joined by
+    /// [`text::PLACE_SEPARATOR`].
+    pub text: String,
+    /// The gray label beside it: the drive's name (`Système`), « Autre volet », « Sélection »;
+    /// `None` for « Tous les lecteurs indexés ».
+    pub note: Option<String>,
+}
+
+/// The kinds of [`PlaceChoice`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PlaceKind {
+    /// « Tous les lecteurs indexés ».
+    Indexed,
+    /// A drive of the drives bar, ready.
+    Drive,
+    /// The other pane's folder.
+    OtherPane,
+    /// The folders selected in the active pane.
+    Selection,
 }
 
 /// Alt F7's window in the state.
@@ -328,6 +360,8 @@ impl Core {
                 content,
                 place_error: None,
                 content_error: None,
+                places: Vec::new(),
+                names: Vec::new(),
             },
             from,
         });
@@ -361,12 +395,15 @@ impl Core {
                     content,
                     place_error,
                     content_error,
+                    places: Vec::new(),
+                    names: Vec::new(),
                 },
                 from,
             });
             return fx;
         }
         let from = self.advanced.take().and_then(|w| w.from);
+        self.keep_name(&rule.text);
         let place = self.results_place(rule.clone());
         let base = match &rule.places {
             Places::Folders(paths) if paths.len() == 1 => Some(paths[0].clone()),
@@ -982,7 +1019,77 @@ impl Core {
     }
 
     /// Alt F7's window, while it is open.
+    /// The window as the view shows it: its lists are read from the state now (the drives
+    /// may come ready while it is open).
     pub(crate) fn advanced_view(&self) -> Option<AdvancedWindow> {
-        self.advanced.as_ref().map(|w| w.view.clone())
+        self.advanced.as_ref().map(|w| AdvancedWindow {
+            places: self.place_choices(),
+            names: self.advanced_names.clone(),
+            ..w.view.clone()
+        })
+    }
+
+    /// « Dans »'s list, in its order: « Tous les lecteurs indexés »; the drives of the drives
+    /// bar that are ready, in its order; the other pane's folder (that of the disk F5 proposes:
+    /// before the search for results, beside the archive in one), with two panes shown; the
+    /// folders selected in the active pane (those marked, else the one under the cursor; the
+    /// files left out), when there are some and the pane is on a folder of the disk.
+    pub(crate) fn place_choices(&self) -> Vec<PlaceChoice> {
+        let mut choices = vec![PlaceChoice {
+            kind: PlaceKind::Indexed,
+            text: text::PLACE_INDEXED.to_string(),
+            note: None,
+        }];
+        choices.extend(
+            self.drives
+                .iter()
+                .filter(|d| !d.no_media && d.letter.is_ascii_alphabetic())
+                .map(|d| PlaceChoice {
+                    kind: PlaceKind::Drive,
+                    text: d.root.to_string_lossy().into_owned(),
+                    note: Some(d.label_fr().to_string()),
+                }),
+        );
+        let (p, t) = self.active();
+        if self.shown() == 2 {
+            let other = 1 - p;
+            let folder = self.disk_folder(other, self.panes[other].active);
+            choices.push(PlaceChoice {
+                kind: PlaceKind::OtherPane,
+                text: folder.to_string_lossy().into_owned(),
+                note: Some(text::PLACE_OTHER_PANE.to_string()),
+            });
+        }
+        let tab = self.tab(p, t);
+        if results_id(tab.path()).is_none() && tab.place.archive().is_none() {
+            let folders: Vec<String> = self
+                .selection(p, t)
+                .into_iter()
+                .filter(|s| s.is_dir)
+                .map(|s| s.path.to_string_lossy().into_owned())
+                .collect();
+            if !folders.is_empty() {
+                choices.push(PlaceChoice {
+                    kind: PlaceKind::Selection,
+                    text: folders.join(text::PLACE_SEPARATOR),
+                    note: Some(text::PLACE_SELECTION.to_string()),
+                });
+            }
+        }
+        choices
+    }
+
+    /// The name of a search that starts joins « Rechercher »'s list, first, in the case it was
+    /// typed in; the same name in another case goes. An empty name does not.
+    fn keep_name(&mut self, typed: &str) {
+        let name = typed.trim();
+        if name.is_empty() {
+            return;
+        }
+        let folded = name.to_lowercase();
+        self.advanced_names.retain(|n| n.to_lowercase() != folded);
+        self.advanced_names.insert(0, name.to_string());
+        self.advanced_names
+            .truncate(crate::settings::ADVANCED_NAMES);
     }
 }
