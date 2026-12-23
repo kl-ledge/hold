@@ -1,0 +1,9 @@
+{
+  ".7z": "sevenZ",
+  ".tar": null,
+  ".tar.gz": "tarGz",
+  ".tar.zst": "tarZst",
+  ".tgz": "tarGz",
+  ".tzst": "tarZst",
+  ".zip": "zip"
+}

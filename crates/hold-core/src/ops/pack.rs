@@ -101,8 +101,9 @@ pub fn archive_name(sources: &[Source], folder: &Path, format: PackFormat) -> St
 }
 
 /// `path` with the extension of `format` in the place of another format's, or after its name. A
-/// folder (`E:\x\`) stays as it is.
+/// folder (`E:\x\`) stays as it is. The spaces around it go.
 pub fn with_format(path: &str, format: PackFormat) -> String {
+    let path = path.trim();
     if path.is_empty() || path.ends_with(['\\', '/']) {
         return path.to_string();
     }
@@ -168,6 +169,22 @@ mod tests {
         assert_eq!(name(r"D:\", &[("a", true)]), "a.zip");
     }
 
+    /// The view knows the same extensions: its test reads the same file.
+    #[test]
+    fn the_view_knows_these_extensions() {
+        let ends: std::collections::BTreeMap<_, _> = ENDS.into_iter().collect();
+        let got = serde_json::to_string_pretty(&ends).unwrap() + "\n";
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/pack_formats.json"
+        );
+        if std::env::var("HOLD_BLESS").is_ok_and(|v| v == "1") {
+            std::fs::write(path, &got).unwrap();
+        }
+        let want = std::fs::read_to_string(path).unwrap();
+        assert_eq!(got, want.replace('\r', ""), "HOLD_BLESS=1 to accept");
+    }
+
     #[test]
     fn format_changes_the_extension() {
         for (from, format, to) in [
@@ -187,6 +204,8 @@ mod tests {
             (r"E:\x\", PackFormat::Zip, r"E:\x\"),
             (r"E:\x\.zip", PackFormat::SevenZ, r"E:\x\.zip.7z"),
             ("", PackFormat::Zip, ""),
+            // the spaces around are not the name's
+            (" E:\\a.zip  ", PackFormat::SevenZ, r"E:\a.7z"),
         ] {
             assert_eq!(with_format(from, format), to, "{from}");
         }

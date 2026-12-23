@@ -228,6 +228,15 @@ impl Work {
         }
     }
 
+    /// Whether it copies or moves, in the person's words: what waits for it says « après la copie
+    /// en cours ».
+    pub fn copies(&self) -> bool {
+        matches!(
+            self,
+            Work::Transfer { .. } | Work::Duplicate { .. } | Work::Extract { .. }
+        )
+    }
+
     /// The archive it reads, for what comes out of one. (An operation on several says itself which
     /// one asks for a password: [`Outcome::archive`].)
     pub fn archive(&self) -> Option<&Path> {
