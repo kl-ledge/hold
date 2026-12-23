@@ -1030,7 +1030,9 @@ fn name_of_aside(r: &super::Replaced, name: &str) -> String {
     aside.file_name().unwrap().to_string_lossy().into_owned()
 }
 
-/// Undone together, files tell each what they told one by one, in the same order.
+/// Undone together, files tell each what they told one by one. Not always in the same order: one
+/// Windows will not rename into the bin, twice (an antivirus reading a file just written), goes
+/// through the shell's engine, after the others.
 #[test]
 fn files_undone_together_are_each_told() {
     let own = Own::new("together");
@@ -1047,15 +1049,15 @@ fn files_undone_together_are_each_told() {
     let back = own.run(&Work::Steps(steps.clone()));
     has(&own.out(), &[("1.txt", "edit"), ("3.txt", "ancien")]);
     assert_eq!((back.changed, &back.failed), (2, &Vec::new()));
-    let told: Vec<&Path> = (back.done.iter())
+    let mut told: Vec<&Path> = (back.done.iter())
         .map(|d| match d {
             Done::Binned { from, .. } => from.as_path(),
             Done::Restored { to, .. } => to.as_path(),
             d => panic!("{d:?}"),
         })
         .collect();
-    // (the order of the steps, without the two that changed)
-    let want: Vec<&Path> = (steps.iter())
+    // (the steps, without the two that changed)
+    let mut want: Vec<&Path> = (steps.iter())
         .map(|s| match s {
             Step::Recycle(p, _) => p.as_path(),
             Step::Restore { to, .. } => to.as_path(),
@@ -1063,6 +1065,8 @@ fn files_undone_together_are_each_told() {
         })
         .filter(|p| !p.ends_with("1.txt") && !p.ends_with("5.txt"))
         .collect();
+    told.sort();
+    want.sort();
     assert_eq!(told, want);
     out_of_bin(&back);
     out_of_bin(&out);
