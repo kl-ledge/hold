@@ -24,6 +24,7 @@ Lot 5, PR 3: the advanced search and the results tab. Tested on Linux with fake 
 - the results tab is not kept in the session (by design): after a restart it is the folder it was on before
 - « Tous les lecteurs indexés » says nothing of a drive whose index is still being built: for the 20 to 40 s of the first build, the results come from the other drives and the part already walked, or none, without Ctrl F's « Index en construction » line
 - Refresh no longer has F2: a keymap that gave Ctrl R to another action leaves Refresh without a key
+- a file in UTF-16 without a byte order mark is told only when its text is mostly Latin letters; in Greek, Cyrillic or CJK it is read as Windows-1252 and its content is not found (Windows writes the mark)
 
 ## 0.4.0 - 2026-12-23
 
