@@ -10,6 +10,11 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 - viewer on F3: the file in large with its details, ↑ ↓ for the next file, zoom on images and PDFs, Entrée to open it
 - previews of text and code, images and PDFs without opening them; the details for everything else, and an online-only file is never downloaded
 - editor on F4, and on a file just made with Maj F4: Notepad, or the program named by `"editor"` in settings.json
+- archives (zip, 7z, RAR, tar and its compressed forms, gz, xz, zst, bz2, ISO) entered and browsed like folders, read only; Ctrl PgSuiv enters a docx or a jar too
+- files of an archive previewed (Ctrl Q, F3) and opened with Entrée; a program or a script is never run from an archive
+- F5 extracts the selection through the queue, with conflicts, pause, cancel and undo; the Internet mark of the archive goes to what comes out
+- passwords of protected archives asked when needed and kept until Hold closes
+- the installer ships LICENSE and NOTICE
 
 ## 0.2.0 - 2026-12-22
 
