@@ -459,7 +459,8 @@ const PER_THREAD: usize = 8;
 /// Sends what it can of `paths` to the Recycle Bin by renaming (see the module notes) and
 /// returns the rest, for the shell's engine. Each item done is added to `tracker.results` as
 /// (original, its `$R` path), as the engine does; one that is no longer what the asker saw goes in
-/// `tracker.changed` and stays where it is. Nothing at all is done (all of `paths`
+/// `tracker.changed` and stays where it is. One that refuses its rename is tried once more after
+/// the others. Nothing at all is done (all of `paths`
 /// come back) when the drive or the bin is not one this way is sure for.
 pub fn recycle(paths: &[PathBuf], tracker: &Arc<Tracker>) -> Vec<PathBuf> {
     let all = || paths.to_vec();
@@ -503,6 +504,18 @@ pub fn recycle(paths: &[PathBuf], tracker: &Arc<Tracker>) -> Vec<PathBuf> {
     let count = u32::try_from(paths.len()).unwrap_or(u32::MAX);
     let (next, over) = (AtomicUsize::new(0), AtomicU32::new(0));
     let ends: Mutex<Vec<End>> = Mutex::new(paths.iter().map(|_| End::Left).collect());
+    // (the `try`th look at item `i`: its own names in the bin each time)
+    let attempt = |i: usize, p: &Path, size: u64, try_: u64| {
+        let original = p.to_string_lossy();
+        let original = original.strip_prefix(r"\\?\").unwrap_or(&original);
+        let at = (i as u64).wrapping_add(try_.wrapping_mul(paths.len() as u64));
+        let mut seed = seed.wrapping_add(at.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let end = recycle_one(p, original, size, deleted, &bin, &mut seed, tracker);
+        if let End::Binned { is_dir, .. } = end {
+            notify_gone(p, is_dir);
+        }
+        lock(&ends)[i] = end;
+    };
     let work = || {
         while !tracker.cancelled() {
             let i = next.fetch_add(1, Ordering::Relaxed);
@@ -517,15 +530,7 @@ pub fn recycle(paths: &[PathBuf], tracker: &Arc<Tracker>) -> Vec<PathBuf> {
             // (what is only in the cloud is the shell's engine's: renaming it into the bin would
             // fetch it first)
             if !cloud {
-                let original = p.to_string_lossy();
-                let original = original.strip_prefix(r"\\?\").unwrap_or(&original);
-                // (its own names in the bin)
-                let mut seed = seed.wrapping_add((i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
-                let end = recycle_one(p, original, size, deleted, &bin, &mut seed, tracker);
-                if let End::Binned { is_dir, .. } = end {
-                    notify_gone(p, is_dir);
-                }
-                lock(&ends)[i] = end;
+                attempt(i, p, size, 0);
             }
             over.fetch_add(1, Ordering::Relaxed);
         }
@@ -540,6 +545,18 @@ pub fn recycle(paths: &[PathBuf], tracker: &Arc<Tracker>) -> Vec<PathBuf> {
         }
         work();
     });
+    // A file held a moment refuses its rename (an antivirus reads a file just written): looked at
+    // once more, after the others, before the engine has it. No wait: the others were the wait.
+    let again: Vec<usize> = (lock(&ends).iter().enumerate())
+        .filter(|(i, end)| matches!(end, End::Left) && sizes.get(*i).is_some_and(|s| !s.1))
+        .map(|(i, _)| i)
+        .collect();
+    for i in again {
+        if tracker.cancelled() {
+            break;
+        }
+        attempt(i, &paths[i], sizes[i].0, 1);
+    }
     // (told in the order they were given)
     let mut rest = Vec::new();
     let mut any = false;
@@ -1187,6 +1204,47 @@ mod tests {
         assert_eq!(went, [&files[0], &files[1], &files[4]]);
         assert_eq!(*lock(&t.changed), files[2..4]);
         assert_eq!(std::fs::read(&files[2]).unwrap(), b"edited");
+    }
+
+    /// A file held open without delete sharing at its turn (as an antivirus holds one it reads)
+    /// refuses its rename: it is tried once more after the others, and goes then, not to the
+    /// engine.
+    #[test]
+    fn a_file_held_at_its_turn_goes_after_the_others() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let _bin = hold_bin();
+        let s = Scratch::new("held");
+        let test = "fastrecycle::tests::a_file_held_at_its_turn_goes_after_the_others";
+        if not_run_without_fast_bin(test, &s.0) {
+            return;
+        }
+        let files: Vec<PathBuf> = (0..3).map(|i| s.0.join(format!("{i}.txt"))).collect();
+        for f in &files {
+            std::fs::write(f, "x").unwrap();
+        }
+        // (FILE_SHARE_READ | FILE_SHARE_WRITE, not FILE_SHARE_DELETE)
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1 | 2)
+            .open(&files[0])
+            .unwrap();
+        let held = Mutex::new(Some(held));
+        let refused = files[0].clone();
+        let let_go = Box::new(move |_, done, _| {
+            // (the first has had its turn, and was refused)
+            if done == 1 {
+                let was_there = refused.exists();
+                drop(lock(&held).take());
+                assert!(was_there, "held, it did not go at its turn");
+            }
+        });
+        let t = Arc::new(Tracker::new(let_go, Arc::new(AtomicBool::new(false))));
+        let rest = recycle(&files, &t);
+        let pairs = lock(&t.results).clone();
+        take_out_of_bin(&pairs);
+        assert_eq!(rest, <[PathBuf; 0]>::default(), "nothing for the engine");
+        let went: Vec<&PathBuf> = pairs.iter().map(|(p, _)| p).collect();
+        assert_eq!(went, [&files[0], &files[1], &files[2]]);
     }
 
     #[test]
