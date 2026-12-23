@@ -1,6 +1,6 @@
 # Hold, lot 5 : la recherche
 
-Date : 2026-12-23 · État : à valider par le propriétaire ; les choix marqués **(R)** se revoient à la recette · Spec générale : [`2026-12-21-hold-design.md`](2026-12-21-hold-design.md) (§ Recherche) · Lot 4 : [`2026-12-22-hold-lot-4-design.md`](2026-12-22-hold-lot-4-design.md) · Maquettes : [`docs/mockups/lot-5/`](../mockups/lot-5/)
+Date : 2026-12-23 · État : **validée par le propriétaire le 2026-12-23** (maquettes et questions 1 à 10 comme recommandé) ; les choix marqués **(R)** se revoient à la recette · Spec générale : [`2026-12-21-hold-design.md`](2026-12-21-hold-design.md) (§ Recherche) · Lot 4 : [`2026-12-22-hold-lot-4-design.md`](2026-12-22-hold-lot-4-design.md) · Maquettes : [`docs/mockups/lot-5/`](../mockups/lot-5/)
 
 ## Intention
 
@@ -172,7 +172,9 @@ D'après la note de dev-rust (lecture de `vendor/rustyfiles` au commit `00303a5`
 - Sous Windows : le journal USN réel (créer, renommer, supprimer, déplacer entre volumes), exFAT, clé retirée, réseau, sans droits d'administrateur, OneDrive en ligne seulement, temps et mémoire sur un vrai disque.
 - À la main : une fiche de recette `docs/recette/` et les captures contre la maquette. Les états non dessinés (index à reprendre, parcours abandonné, lecteur en échec, recherche arrêtée, refus F7, champ réduit sous 960 px, liste « Dans » ouverte) se vérifient sur les captures d'implémentation, contre les textes de cette spec.
 
-## Questions ouvertes
+## Décisions du propriétaire (2026-12-23)
+
+Toutes les questions sont tranchées comme recommandé ; le texte de chacune est gardé ci-dessous.
 
 1. **MFT ou pas.** Recommandé (dev-rust et design) : pas de MFT ; parcours et journal USN, sans droits d'administrateur. La première construction prend 23 s au lieu de 9 s sur C:. Ou lire la MFT par un assistant élevé.
 2. **Lecteurs indexés par défaut.** Recommandé : les disques fixes internes NTFS et ReFS qui ne sont pas des disques durs ; le reste en un clic (« Indexer E: »), puis dans Paramètres au lot 6. Ou tous les disques fixes, disques durs compris.
