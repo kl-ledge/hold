@@ -103,11 +103,7 @@ impl OpSource for WinOps {
     }
 
     fn bin_refused(&self, paths: &[PathBuf]) -> Vec<PathBuf> {
-        paths
-            .iter()
-            .filter(|p| fastrecycle::bin_refuses_any(std::slice::from_ref(*p)))
-            .cloned()
-            .collect()
+        fastrecycle::bin_refused(paths)
     }
 }
 
@@ -335,6 +331,25 @@ fn split_existing(p: &Path) -> (PathBuf, String) {
 }
 
 static STAGE: AtomicU64 = AtomicU64::new(0);
+
+/// How many items go to the bin at once: a change made meanwhile to one that waits is not seen, and
+/// it goes with the others, to the bin.
+const TOGETHER: usize = 500;
+
+/// The files at the start of `steps` that go to the bin one after the other, at most
+/// [`TOGETHER`]. Not a folder, which may hold others of them, nor a file told twice.
+fn files_together(steps: &[Step]) -> Vec<(&Path, &Stamp)> {
+    let mut known = HashSet::new();
+    steps
+        .iter()
+        .take(TOGETHER)
+        .map_while(|step| match step {
+            Step::Recycle(p, Some(seen)) if !seen.dir => Some((p.as_path(), seen)),
+            _ => None,
+        })
+        .take_while(|(p, _)| known.insert(*p))
+        .collect()
+}
 
 /// One operation being carried out, and what it did so far.
 pub(super) struct Run<'a> {
@@ -709,7 +724,14 @@ impl Run<'_> {
         for (from, bin) in lock(&t.results).iter().cloned() {
             self.out.done.push(Done::Binned { from, bin });
         }
-        self.result(&t, result, sources);
+        // (an error is about those that did not go)
+        let gone: HashSet<PathBuf> = lock(&t.results).iter().map(|(p, _)| p.clone()).collect();
+        let left: Vec<Source> = sources
+            .iter()
+            .filter(|s| !gone.contains(&s.path))
+            .cloned()
+            .collect();
+        self.result(&t, result, &left);
     }
 
     fn delete(&mut self, sources: &[Source]) {
@@ -751,15 +773,22 @@ impl Run<'_> {
     /// does not take is left.
     fn steps(&mut self, steps: &[Step]) {
         let total = steps.len() as u64;
-        for (i, step) in steps.iter().enumerate() {
-            if self.ctl.cancelled() {
-                break;
-            }
+        let mut i = 0;
+        while let Some(step) = steps.get(i)
+            && !self.ctl.cancelled()
+        {
             self.ctl.progress(Progress {
                 items: i as u64,
                 total_items: total,
                 ..Progress::default()
             });
+            let files = files_together(&steps[i..]);
+            if files.len() > 1 {
+                i += files.len();
+                self.undo_files(&files);
+                continue;
+            }
+            i += 1;
             match step {
                 Step::Recycle(p, seen) => self.undo_recycle(p, seen.as_ref()),
                 Step::RecycleMade { path, seen, made } => {
@@ -794,6 +823,41 @@ impl Run<'_> {
         }
     }
 
+    /// [`undo_recycle`](Self::undo_recycle) for several files at once: the bin is looked at, and
+    /// told, once for all.
+    fn undo_files(&mut self, files: &[(&Path, &Stamp)]) {
+        let (ours, others): (Vec<_>, Vec<_>) = files
+            .iter()
+            .partition(|(p, seen)| exists(p) && unchanged(p, Some(seen)));
+        self.out.changed += u32::try_from(others.len()).unwrap_or(u32::MAX);
+        let ours: Vec<PathBuf> = ours.into_iter().map(|(p, _)| p.to_path_buf()).collect();
+        let refused = fastrecycle::bin_refused(&ours);
+        for p in &refused {
+            self.fail(name_of(p), words::BIN_REFUSES);
+        }
+        self.bin_together(ours, &refused);
+    }
+
+    /// Sends to the bin, in groups, those of `items` that are not `refused`.
+    fn bin_together(&mut self, items: Vec<PathBuf>, refused: &[PathBuf]) {
+        let refused: HashSet<&Path> = refused.iter().map(PathBuf::as_path).collect();
+        let sources: Vec<Source> = items
+            .into_iter()
+            .filter(|p| !refused.contains(p.as_path()))
+            .map(|path| Source {
+                name: name_of(&path),
+                is_dir: path.is_dir(),
+                path,
+            })
+            .collect();
+        for some in sources.chunks(TOGETHER) {
+            if self.ctl.cancelled() {
+                return;
+            }
+            self.recycle(some);
+        }
+    }
+
     fn undo_recycle(&mut self, p: &Path, seen: Option<&Stamp>) {
         if !exists(p) || !unchanged(p, seen) {
             self.out.changed += 1;
@@ -825,23 +889,11 @@ impl Run<'_> {
             return;
         }
         self.out.changed += others;
-        let (refused, ours): (Vec<PathBuf>, Vec<PathBuf>) = ours
-            .into_iter()
-            .partition(|p| fastrecycle::bin_refuses_any(std::slice::from_ref(p)));
+        let refused = fastrecycle::bin_refused(&ours);
         if !refused.is_empty() {
             self.fail(name_of(p), words::BIN_REFUSES);
         }
-        let sources: Vec<Source> = ours
-            .into_iter()
-            .map(|path| Source {
-                name: name_of(&path),
-                is_dir: path.is_dir(),
-                path,
-            })
-            .collect();
-        if !sources.is_empty() {
-            self.recycle(&sources);
-        }
+        self.bin_together(ours, &refused);
     }
 
     fn undo_move(&mut self, from: &Path, to: &Path, seen: Option<&Stamp>) {

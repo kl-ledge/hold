@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use hold_core::archive::Password;
 use hold_core::ops::undo::inverse;
-use hold_core::ops::{Done, Member, OnConflict, Outcome, Resolve, Work};
+use hold_core::ops::{Done, Member, OnConflict, Outcome, Resolve, Step, Work};
 use hold_core::path;
 use hold_win::wide::verbatim;
 use hold_win::zone::{set_zone, zone_of};
@@ -1019,6 +1019,75 @@ fn an_old_file_set_aside_goes_last_or_comes_back() {
 fn name_of_aside(r: &super::Replaced, name: &str) -> String {
     let (_, aside) = r.aside.iter().find(|(old, _)| old.ends_with(name)).unwrap();
     aside.file_name().unwrap().to_string_lossy().into_owned()
+}
+
+/// Undone together, files tell each what they told one by one, in the same order.
+#[test]
+fn files_undone_together_are_each_told() {
+    let own = Own::new("together");
+    let names: Vec<String> = (0..7).map(|i| format!("{i}.txt")).collect();
+    let files: Vec<(&str, &[u8])> = names.iter().map(|n| (&**n, &b"neuf"[..])).collect();
+    let zip = own.zip("a.zip", &files);
+    let members: Vec<Member> = names.iter().map(|n| member(n, false)).collect();
+    let at = |name: &str| own.out().join(name);
+    fs::write(at("3.txt"), "ancien").unwrap();
+    let out = own.run(&extract(&zip, &members, "", &own.out()));
+    fs::write(at("1.txt"), "edit").unwrap();
+    fs::remove_file(at("5.txt")).unwrap();
+    let steps = inverse(&out.done, &out.seen);
+    let back = own.run(&Work::Steps(steps.clone()));
+    has(&own.out(), &[("1.txt", "edit"), ("3.txt", "ancien")]);
+    assert_eq!((back.changed, &back.failed), (2, &Vec::new()));
+    let told: Vec<&Path> = (back.done.iter())
+        .map(|d| match d {
+            Done::Binned { from, .. } => from.as_path(),
+            Done::Restored { to, .. } => to.as_path(),
+            d => panic!("{d:?}"),
+        })
+        .collect();
+    // (the order of the steps, without the two that changed)
+    let want: Vec<&Path> = (steps.iter())
+        .map(|s| match s {
+            Step::Recycle(p, _) => p.as_path(),
+            Step::Restore { to, .. } => to.as_path(),
+            s => panic!("{s:?}"),
+        })
+        .filter(|p| !p.ends_with("1.txt") && !p.ends_with("5.txt"))
+        .collect();
+    assert_eq!(told, want);
+    out_of_bin(&back);
+    out_of_bin(&out);
+}
+
+/// The undo of 2,000 files extracted beside one of the person's: in a folder that was there, then
+/// in one the extraction made.
+#[test]
+#[ignore = "a measure"]
+fn measure_undo_beside_a_file() {
+    let own = Own::new("measure-undo");
+    let names: Vec<String> = (0..2_000).map(|i| format!("d/{i:04}.txt")).collect();
+    let files: Vec<(&str, &[u8])> = names.iter().map(|n| (&**n, &b"Hold"[..])).collect();
+    let zip = own.zip("a.zip", &files);
+    for made in [false, true] {
+        let d = own.out().join("d");
+        if !made {
+            fs::create_dir(&d).unwrap();
+        }
+        let out = own.run(&extract(&zip, &[member("d", true)], "", &own.out()));
+        fs::write(d.join("perso.txt"), "perso").unwrap();
+        let undo = Work::Steps(inverse(&out.done, &out.seen));
+        let start = Instant::now();
+        let back = own.run(&undo);
+        let took = start.elapsed();
+        println!(
+            "made: {made}: {} ms, {} gone",
+            took.as_millis(),
+            back.done.len()
+        );
+        out_of_bin(&back);
+        has(&own.out(), &[(r"d\", ""), (r"d\perso.txt", "perso")]);
+        fs::remove_dir_all(&d).unwrap();
+    }
 }
 
 /// The two measures of lot 4 about archives, three runs each. Everything is made in the test's
