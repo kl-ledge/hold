@@ -1,0 +1,734 @@
+//! A search's results in a tab (lot 5, spec Partie 3): Alt F7's window, the results tab, its
+//! status line, and its keys.
+//!
+//! The results are kept in memory, in the tab, as long as it is open. Each is an [`Entry`] whose
+//! name is its whole path (`D:\Projets\2024\facture.pdf`): [`path::join`] gives it back as it
+//! is, so every key that acts on the folder's entries acts on them. The tab's folder is
+//! [`results_path`], which the listing service serves from memory ([`Effects::results`], ADR
+//! 0005): sorts, the quick filter, the cursor and the marks are those of any folder.
+//!
+//! The search itself runs in `hold-engine` ([`Effects::find`], [`Effects::find_stop`]); its
+//! results come back through [`Core::on_found`], its progress through
+//! [`Core::on_find_progress`] and its end through [`Core::on_find_done`].
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+
+use super::intents::Step;
+use super::search::MAX_HITS;
+use super::tab::{Cursor, Target};
+use super::{Core, Effects, Tab};
+use crate::archive::{Place, ResultsPlace, results_id, results_path};
+use crate::entry::{Entry, EntryKind, result_entry, shown_name};
+use crate::keymap::Action;
+use crate::listing::TabId;
+use crate::ops::{Done, Outcome, Work};
+use crate::path;
+use crate::search::{Advanced, ContentMatcher, Places, messages as text};
+
+/// A search to run for a results tab; its results come back with `run`. Running another for the
+/// same tab replaces it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FindJob {
+    /// The tab.
+    pub tab: TabId,
+    /// Given back with the results, the progress and the end.
+    pub run: u64,
+    /// What to find.
+    pub rule: Advanced,
+}
+
+/// Where a search stands while it runs.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FindProgress {
+    /// Files read (their content, their size or their date).
+    pub read: u64,
+    /// Results found.
+    pub found: u64,
+    /// Files online only, skipped unread.
+    pub online: u64,
+    /// Files refused or locked, skipped.
+    pub refused: u64,
+    /// The folder being read.
+    pub at: PathBuf,
+}
+
+/// How a search ended.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FindEnd {
+    /// Files read.
+    pub read: u64,
+    /// Results found.
+    pub found: u64,
+    /// Files online only, skipped unread.
+    pub online: u64,
+    /// Files refused or locked, skipped.
+    pub refused: u64,
+    /// How long it took, in milliseconds.
+    pub elapsed_ms: u64,
+    /// A name alone, found by the index: no file was read.
+    pub by_index: bool,
+}
+
+/// The results the listing service serves under [`results_path`]`(id)`: all of them, as they
+/// are now; `None` when the tab closed and they are forgotten.
+#[derive(Debug, Clone)]
+pub struct ResultsStore {
+    /// The results' number.
+    pub id: u64,
+    /// Every result, or `None` to forget them.
+    pub entries: Option<Arc<[Entry]>>,
+}
+
+/// What a results tab shows besides its list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResultsTab {
+    /// The search in words, in the path line: `*.pdf · contenu « facture » · dans D:\Projets`.
+    pub line: String,
+    /// The status line: `Recherche… 12 430 fichiers lus · 37 trouvés · D:\Projets\2024\…`,
+    /// `Arrêtée : 37 trouvés`, `37 trouvés dans 12 430 fichiers, en 4,2 s`…
+    pub status: String,
+    /// The search runs: the thin coral bar under the tabs.
+    pub running: bool,
+    /// The gray line of a search on « Tous les lecteurs indexés ».
+    pub excluded_line: Option<String>,
+}
+
+/// Alt F7's window, while it is open.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdvancedWindow {
+    /// What fills it: the results tab's search (Alt F7 there), else the defaults (the active
+    /// pane's folder in « Dans », « Fichiers cachés et système » as the panes show them).
+    pub rule: Advanced,
+    /// Filled from a results tab's search.
+    pub filled: bool,
+    /// The cursor starts in « Contenu » (Alt Shift F7).
+    pub content: bool,
+    /// The line under « Dans »: `Choisissez où chercher.`…
+    pub place_error: Option<String>,
+    /// The line under « Contenu »: a regular expression refused.
+    pub content_error: Option<String>,
+}
+
+/// Alt F7's window in the state.
+#[derive(Debug, Clone)]
+pub(crate) struct AdvancedWin {
+    pub view: AdvancedWindow,
+    /// The results tab it was opened from: « Rechercher » runs the search there again.
+    pub from: Option<TabId>,
+}
+
+/// Where a tab's search stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Run {
+    Running(FindProgress),
+    /// Escape stopped it with that many results.
+    Stopped(u64),
+    Done(FindEnd),
+    /// Ctrl F's results, put in the tab (Shift Enter); more than [`MAX_HITS`] when `capped`.
+    Index {
+        capped: bool,
+    },
+}
+
+/// A tab's results, kept as long as the tab is open.
+#[derive(Debug, Clone)]
+pub(crate) struct Results {
+    pub place: ResultsPlace,
+    /// Every result, named by its whole path.
+    pub hits: Vec<Entry>,
+    /// The run whose results are taken; any other is late.
+    pub run: u64,
+    pub state: Run,
+    /// The one folder searched: the « Dossier » column shows the paths under it. `None` with
+    /// several folders or all the indexed drives: the whole paths.
+    pub base: Option<PathBuf>,
+    /// The folder a result led to (Enter, Ctrl PgUp, Ctrl ← →): Backspace and Ctrl PgUp there
+    /// come back to the results, until the tab leaves it.
+    pub reached: Option<PathBuf>,
+    /// The result the cursor was on when the tab left the results: it is on it again when they
+    /// come back.
+    pub back_to: Option<Arc<str>>,
+}
+
+impl Results {
+    fn store(&self) -> ResultsStore {
+        ResultsStore {
+            id: self.place.id,
+            entries: Some(self.hits.clone().into()),
+        }
+    }
+
+    fn running(&self) -> bool {
+        matches!(self.state, Run::Running(_))
+    }
+
+    /// The status line.
+    fn status(&self) -> String {
+        match &self.state {
+            Run::Running(p) => {
+                text::running(p.read, self.hits.len() as u64, &p.at.to_string_lossy())
+            }
+            Run::Stopped(found) => text::stopped(*found),
+            Run::Done(end) if end.by_index => text::finished_by_index(end.found, end.elapsed_ms),
+            Run::Done(end) => {
+                text::finished(end.found, end.read, end.elapsed_ms, end.online, end.refused)
+            }
+            Run::Index { capped: true } => text::FIRST_RESULTS.to_string(),
+            Run::Index { capped: false } => text::from_index(self.hits.len() as u64),
+        }
+    }
+
+    /// The « Dossier » column of the result named `name`: the folder under the one searched
+    /// (`2024\client-moreau\factures`, `""` for the folder itself), the whole folder with
+    /// several folders; and the whole folder, for its tip.
+    pub fn folder_column(&self, name: &str) -> (String, String) {
+        let whole = name.rsplit_once('\\').map_or("", |(dir, _)| dir);
+        let whole = if whole.ends_with(':') {
+            format!("{whole}\\")
+        } else {
+            whole.to_string()
+        };
+        let under = self
+            .base
+            .as_deref()
+            .and_then(|base| path::below(base, Path::new(&whole)))
+            .map(|rest| rest.replace('/', "\\"));
+        (under.unwrap_or_else(|| whole.clone()), whole)
+    }
+}
+
+impl Tab {
+    /// Whether the tab shows its results (and not a folder a result led to).
+    pub(crate) fn shows_results(&self) -> bool {
+        matches!((&self.results, results_id(self.path())), (Some(r), Some(id)) if r.place.id == id)
+    }
+
+    /// The folder kept for the tab in the session and for Ctrl Shift T: its own, but for a
+    /// results tab, the folder it was on before (the results are not kept).
+    pub(crate) fn kept_path(&self) -> &Path {
+        if results_id(self.path()).is_none() {
+            return self.path();
+        }
+        self.history
+            .back_entries()
+            .find(|p| results_id(p).is_none())
+            .unwrap_or(self.path())
+    }
+}
+
+impl Core {
+    // ---- Alt F7's window -----------------------------------------------------------------
+
+    /// Alt F7, Alt Shift F7 (`content`): the window, filled with the results tab's search, or
+    /// with the defaults elsewhere.
+    pub fn advanced_open(&mut self, content: bool) -> Effects {
+        if self.dialog_view().is_some() {
+            return Effects::default();
+        }
+        let (p, t) = self.active();
+        let tab = self.tab(p, t);
+        let filled = tab.results.as_ref().filter(|_| tab.shows_results());
+        let (rule, from) = match filled {
+            Some(r) => (r.place.rule.clone(), Some(tab.id)),
+            None => {
+                let here = tab.kept_path().to_path_buf();
+                let mut rule = Advanced::named("", Places::Folders(vec![here]));
+                rule.hidden = self.show_hidden;
+                (rule, None)
+            }
+        };
+        self.advanced = Some(AdvancedWin {
+            view: AdvancedWindow {
+                rule,
+                filled: from.is_some(),
+                content,
+                place_error: None,
+                content_error: None,
+            },
+            from,
+        });
+        Effects::default()
+    }
+
+    /// « Annuler », Escape: the window closes.
+    pub fn advanced_cancel(&mut self) {
+        self.advanced = None;
+    }
+
+    /// « Rechercher »: the search starts in a results tab of the active pane, the one the window
+    /// was opened from if it was, else a new one right of the active tab; the window closes. A
+    /// search that cannot start keeps the window open, with the line under its field.
+    pub fn advanced_start(&mut self, rule: Advanced) -> Effects {
+        let mut fx = Effects::default();
+        let place_error = rule.check().err();
+        let content_error = rule
+            .content
+            .as_ref()
+            .and_then(|c| ContentMatcher::new(c).err())
+            .map(|e| text::content_error(e).to_string());
+        if place_error.is_some() || content_error.is_some() {
+            let from = self.advanced.as_ref().and_then(|w| w.from);
+            let filled = self.advanced.as_ref().is_some_and(|w| w.view.filled);
+            let content = self.advanced.as_ref().is_some_and(|w| w.view.content);
+            self.advanced = Some(AdvancedWin {
+                view: AdvancedWindow {
+                    rule,
+                    filled,
+                    content,
+                    place_error,
+                    content_error,
+                },
+                from,
+            });
+            return fx;
+        }
+        let from = self.advanced.take().and_then(|w| w.from);
+        let place = self.results_place(rule.clone());
+        let base = match &rule.places {
+            Places::Folders(paths) if paths.len() == 1 => Some(paths[0].clone()),
+            _ => None,
+        };
+        let again = from
+            .and_then(|id| self.locate(id))
+            .filter(|&(p, t)| p == self.active_pane && self.tab(p, t).shows_results());
+        let run = self.next_generation();
+        let results = Results {
+            place,
+            hits: Vec::new(),
+            run,
+            state: Run::Running(FindProgress::default()),
+            base,
+            reached: None,
+            back_to: None,
+        };
+        let (p, t) = match again {
+            Some((p, t)) => {
+                let tab = self.tab_mut(p, t);
+                let id = tab.id;
+                if tab.results.as_ref().is_some_and(|r| r.running()) {
+                    fx.find_stop.push(id);
+                }
+                // (the same path: the results take the place of those before)
+                let mut results = results;
+                if let Some(old) = &tab.results {
+                    results.place.id = old.place.id;
+                }
+                tab.results = Some(Box::new(results));
+                tab.marks.clear();
+                tab.filter = None;
+                tab.unfiltered = None;
+                tab.cursor = Cursor::on(Target::Top);
+                self.panes[p].active = t;
+                self.list(p, t, &mut fx);
+                (p, t)
+            }
+            None => self.open_results(results, &mut fx),
+        };
+        let tab = self.tab(p, t);
+        fx.results
+            .push(tab.results.as_ref().expect("results").store());
+        fx.find.push(FindJob {
+            tab: tab.id,
+            run,
+            rule,
+        });
+        fx
+    }
+
+    /// The place of a new search: its number, title and line.
+    fn results_place(&mut self, rule: Advanced) -> ResultsPlace {
+        ResultsPlace {
+            id: self.next_generation(),
+            title: text::results_title(&rule.text),
+            line: text::results_line(&rule, &*self.env.tz),
+            rule,
+        }
+    }
+
+    /// A results tab right of the active tab, active, on `results`; its history starts on the
+    /// active tab's folder, where it goes back to (Alt ←, the next session).
+    fn open_results(&mut self, results: Results, fx: &mut Effects) -> (usize, usize) {
+        let (p, t) = self.active();
+        let origin = self.tab(p, t);
+        let (dir, sort, view) = (origin.kept_path().to_path_buf(), origin.sort, origin.view);
+        let id = self.new_tab_id();
+        let mut tab = Tab::new(id, dir, sort, view, false);
+        tab.history.navigate(results_path(results.place.id));
+        tab.place = Place::Results(results.place.clone());
+        tab.results = Some(Box::new(results));
+        let at = t + 1;
+        self.panes[p].tabs.insert(at, tab);
+        self.panes[p].active = at;
+        self.list(p, at, fx);
+        (p, at)
+    }
+
+    // ---- the search's answers ------------------------------------------------------------
+
+    /// Results of run `run` of tab `tab`: added to the list, the cursor staying on its entry.
+    /// Dropped when late (another run, Escape, the tab closed).
+    pub fn on_found(&mut self, tab: TabId, run: u64, found: Vec<(PathBuf, Entry)>) -> Effects {
+        let mut fx = Effects::default();
+        let Some((p, t)) = self.locate(tab) else {
+            return fx;
+        };
+        let tab = self.tab_mut(p, t);
+        let Some(r) = tab.results.as_mut().filter(|r| r.run == run && r.running()) else {
+            return fx;
+        };
+        if found.is_empty() {
+            return fx;
+        }
+        r.hits.extend(
+            found
+                .iter()
+                .map(|(path, e)| result_entry(&path.to_string_lossy(), e)),
+        );
+        fx.results.push(r.store());
+        if tab.shows_results() {
+            self.relist(p, t, true, &mut fx);
+        }
+        fx
+    }
+
+    /// Where run `run` of tab `tab` stands. Returns whether the state changed.
+    pub fn on_find_progress(&mut self, tab: TabId, run: u64, progress: FindProgress) -> bool {
+        let Some((p, t)) = self.locate(tab) else {
+            return false;
+        };
+        match self.tab_mut(p, t).results.as_mut() {
+            Some(r) if r.run == run && r.running() => {
+                r.state = Run::Running(progress);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Run `run` of tab `tab` ended. Returns whether the state changed; nothing after Escape,
+    /// whose line stays.
+    pub fn on_find_done(&mut self, tab: TabId, run: u64, end: FindEnd) -> bool {
+        let Some((p, t)) = self.locate(tab) else {
+            return false;
+        };
+        match self.tab_mut(p, t).results.as_mut() {
+            Some(r) if r.run == run && r.running() => {
+                r.state = Run::Done(end);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    // ---- keys ----------------------------------------------------------------------------
+
+    /// The keys that act otherwise in a results tab, or in the folder a result led to; `true`
+    /// when the key was taken here.
+    pub(super) fn results_key(&mut self, action: Action, fx: &mut Effects) -> bool {
+        let (p, t) = self.active();
+        let tab = self.tab(p, t);
+        let showing = tab.shows_results();
+        let reached = tab
+            .results
+            .as_ref()
+            .and_then(|r| r.reached.as_deref())
+            .is_some_and(|d| path::same(d, tab.path()));
+        match action {
+            Action::AdvancedSearch | Action::AdvancedSearchContent => {
+                fx.merge(self.advanced_open(action == Action::AdvancedSearchContent));
+            }
+            Action::SearchStop => self.results_stop(p, t, fx),
+            Action::Refresh if showing => self.results_again(p, t, fx),
+            Action::Parent if showing => self.results_to_hit(p, t, None, fx),
+            Action::Parent if reached => self.results_back(p, t, fx),
+            Action::OpenLeft | Action::OpenRight if showing => {
+                let to = usize::from(action == Action::OpenRight);
+                self.results_to_hit(p, t, Some(to), fx);
+            }
+            Action::NewFolder if showing => self.say(p, t, text::NO_NEW_FOLDER),
+            Action::NewFile if showing => self.say(p, t, text::NO_NEW_FILE),
+            // (nothing is pasted into results)
+            Action::ClipPaste if showing => {}
+            _ => return false,
+        }
+        true
+    }
+
+    /// Escape: the search stops, its results kept: « Arrêtée : 37 trouvés ».
+    fn results_stop(&mut self, p: usize, t: usize, fx: &mut Effects) {
+        let tab = self.tab_mut(p, t);
+        let id = tab.id;
+        if let Some(r) = tab.results.as_mut().filter(|r| r.running()) {
+            r.state = Run::Stopped(r.hits.len() as u64);
+            fx.find_stop.push(id);
+        }
+    }
+
+    /// Ctrl R: the search runs again from nothing.
+    fn results_again(&mut self, p: usize, t: usize, fx: &mut Effects) {
+        let run = self.next_generation();
+        let tab = self.tab_mut(p, t);
+        let id = tab.id;
+        let Some(r) = tab.results.as_mut() else {
+            return;
+        };
+        if r.running() {
+            fx.find_stop.push(id);
+        }
+        r.hits.clear();
+        r.run = run;
+        r.state = Run::Running(FindProgress::default());
+        let (store, rule) = (r.store(), r.place.rule.clone());
+        tab.marks.clear();
+        tab.cursor = Cursor::on(Target::Top);
+        fx.results.push(store);
+        fx.find.push(FindJob { tab: id, run, rule });
+        self.list(p, t, fx);
+    }
+
+    /// Ctrl PgUp (and Backspace, the same key's action) on a result: its folder in the tab, the
+    /// cursor on it; Ctrl ←, Ctrl → (`pane`): the same in that pane's active tab.
+    fn results_to_hit(&mut self, p: usize, t: usize, pane: Option<usize>, fx: &mut Effects) {
+        let tab = self.tab(p, t);
+        let Some(e) = tab.list.entry_at(tab.cursor.row, tab.up()) else {
+            return;
+        };
+        let hit = PathBuf::from(&*e.name);
+        let (Some(dir), Some(name)) = (path::parent(&hit), path::file_name(&hit)) else {
+            return;
+        };
+        let name: Arc<str> = name.into();
+        let to = match pane {
+            Some(to) => {
+                self.open_dir_in_pane(to, dir, fx);
+                to
+            }
+            None => {
+                self.go(p, t, Step::To(dir), fx);
+                p
+            }
+        };
+        let tt = self.panes[to].active;
+        let tab = self.tab_mut(to, tt);
+        let up = tab.up();
+        tab.cursor = Cursor::on(Target::Entry(name));
+        tab.cursor.resolve(&tab.list, up);
+    }
+
+    /// Backspace, Ctrl PgUp in the folder a result led to: back to the results, the cursor on
+    /// that result.
+    fn results_back(&mut self, p: usize, t: usize, fx: &mut Effects) {
+        let Some(r) = self.tab(p, t).results.as_ref() else {
+            return;
+        };
+        let (to, back_to) = (results_path(r.place.id), r.back_to.clone());
+        self.go(p, t, Step::To(to), fx);
+        if let Some(name) = back_to {
+            let tab = self.tab_mut(p, t);
+            tab.cursor = Cursor::on(Target::Entry(name));
+        }
+    }
+
+    /// Tab `t` went from `from`, its cursor on `was`, to `to`: what the results keep of it.
+    pub(super) fn results_went(
+        &mut self,
+        p: usize,
+        t: usize,
+        from: &Path,
+        to: &Path,
+        was: &Target,
+    ) {
+        let Some(r) = self.tab_mut(p, t).results.as_mut() else {
+            return;
+        };
+        let mine = |at: &Path| results_id(at) == Some(r.place.id);
+        if mine(to) {
+            r.reached = None;
+        } else if mine(from) {
+            r.reached = Some(to.to_path_buf());
+            r.back_to = match was {
+                Target::Entry(name) => Some(name.clone()),
+                Target::Top => None,
+            };
+        } else if r.reached.as_deref().is_some_and(|d| path::same(d, from)) {
+            r.reached = None;
+        }
+    }
+
+    /// The tab at the results' place: [`Place::Results`] when its folder is its results.
+    pub(super) fn results_known(&self, p: usize, t: usize) -> Option<Place> {
+        let tab = self.tab(p, t);
+        let r = tab.results.as_ref().filter(|_| tab.shows_results())?;
+        Some(Place::Results(r.place.clone()))
+    }
+
+    /// Tab `tab` closes: its results are forgotten, its search stopped.
+    pub(super) fn results_closed(&mut self, tab: &Tab, fx: &mut Effects) {
+        if let Some(r) = &tab.results {
+            if r.running() {
+                fx.find_stop.push(tab.id);
+            }
+            fx.results.push(ResultsStore {
+                id: r.place.id,
+                entries: None,
+            });
+        }
+    }
+
+    // ---- Ctrl F's Shift Enter ------------------------------------------------------------
+
+    /// Shift Enter in Ctrl F's list: all its results in a results tab of the active pane,
+    /// [`MAX_HITS`] at most (the status line says so past them). The field closes.
+    pub(super) fn search_all_to_pane(
+        &mut self,
+        text: &str,
+        hits: Vec<(PathBuf, bool)>,
+        capped: bool,
+    ) -> Effects {
+        let mut fx = Effects::default();
+        let entries: Vec<Entry> = hits
+            .iter()
+            .take(MAX_HITS)
+            .map(|(path, is_dir)| {
+                let whole = path.to_string_lossy();
+                let kind = if *is_dir {
+                    EntryKind::Dir
+                } else {
+                    EntryKind::File
+                };
+                result_entry(&whole, &Entry::new(shown_name(&whole), kind, 0, 0, 0))
+            })
+            .collect();
+        let rule = Advanced::named(text, Places::Indexed);
+        let place = self.results_place(rule);
+        let results = Results {
+            place,
+            hits: entries,
+            run: 0,
+            state: Run::Index { capped },
+            base: None,
+            reached: None,
+            back_to: None,
+        };
+        let store = results.store();
+        let list = {
+            let mut list = Effects::default();
+            self.open_results(results, &mut list);
+            list
+        };
+        fx.results.push(store);
+        fx.merge(list);
+        fx
+    }
+
+    // ---- operations ----------------------------------------------------------------------
+
+    /// What an operation did, in the results: a result deleted or moved leaves the list, one
+    /// renamed is under its new name; the search does not run again.
+    pub(super) fn results_follow(&mut self, work: &Work, outcome: &Outcome, fx: &mut Effects) {
+        let mut gone: Vec<PathBuf> = Vec::new();
+        let mut renamed: Vec<(PathBuf, PathBuf)> = Vec::new();
+        for d in &outcome.done {
+            match d {
+                Done::Moved { from, .. } | Done::Binned { from, .. } => gone.push(from.clone()),
+                Done::Renamed { from, to } => renamed.push((from.clone(), to.clone())),
+                _ => {}
+            }
+        }
+        // (a deletion says nothing of what it took away: its sources but those that failed)
+        if let Work::Delete { sources } = work
+            && outcome.fatal.is_none()
+            && !outcome.cancelled
+        {
+            gone.extend(
+                sources
+                    .iter()
+                    .filter(|s| {
+                        let name = path::file_name(&s.path).unwrap_or(&s.name);
+                        !outcome
+                            .failed
+                            .iter()
+                            .any(|f| f.name == name || f.name == s.name)
+                    })
+                    .map(|s| s.path.clone()),
+            );
+        }
+        if gone.is_empty() && renamed.is_empty() {
+            return;
+        }
+        for p in 0..self.panes.len() {
+            for t in 0..self.panes[p].tabs.len() {
+                let tab = self.tab_mut(p, t);
+                let Some(r) = tab.results.as_mut() else {
+                    continue;
+                };
+                let before = r.hits.len();
+                let mut changed = false;
+                r.hits.retain(|e| {
+                    let hit = Path::new(&*e.name);
+                    !gone.iter().any(|g| path::below(g, hit).is_some())
+                });
+                changed |= r.hits.len() != before;
+                for e in &mut r.hits {
+                    let hit = PathBuf::from(&*e.name);
+                    for (from, to) in &renamed {
+                        if let Some(rest) = path::below(from, &hit) {
+                            let new = match rest.as_str() {
+                                "" => to.clone(),
+                                rest => path::join(to, &rest.replace('/', "\\")),
+                            };
+                            let whole = new.to_string_lossy();
+                            let fresh = Entry::new(
+                                shown_name(&whole),
+                                e.kind,
+                                e.size,
+                                e.modified_ms,
+                                e.attrs,
+                            );
+                            *e = result_entry(&whole, &fresh);
+                            changed = true;
+                        }
+                    }
+                }
+                if !changed {
+                    continue;
+                }
+                let store = r.store();
+                fx.results.push(store);
+                if tab.shows_results() {
+                    if let Target::Entry(name) = &tab.cursor.target {
+                        let at = PathBuf::from(&**name);
+                        if let Some((_, to)) = renamed.iter().find(|(f, _)| path::same(f, &at)) {
+                            tab.cursor.target = Target::Entry(to.to_string_lossy().into());
+                        }
+                    }
+                    self.relist(p, t, true, fx);
+                }
+            }
+        }
+    }
+
+    // ---- the snapshot --------------------------------------------------------------------
+
+    /// What a results tab shows besides its list; `None` for a folder.
+    pub(crate) fn results_view(&self, tab: &Tab) -> Option<ResultsTab> {
+        let r = tab.results.as_ref().filter(|_| tab.shows_results())?;
+        Some(ResultsTab {
+            line: r.place.line.clone(),
+            status: r.status(),
+            running: r.running(),
+            excluded_line: (r.place.rule.places == Places::Indexed)
+                .then(|| text::NOT_SEARCHED.to_string()),
+        })
+    }
+
+    /// Alt F7's window, while it is open.
+    pub(crate) fn advanced_view(&self) -> Option<AdvancedWindow> {
+        self.advanced.as_ref().map(|w| w.view.clone())
+    }
+}

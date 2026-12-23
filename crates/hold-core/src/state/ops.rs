@@ -1505,6 +1505,7 @@ impl Core {
         self.op_alerts(&work, &outcome, tab);
         self.forget_touched_sizes(&work, &outcome.done, &mut fx);
         self.follow_done(&outcome.done, &work);
+        self.results_follow(&work, &outcome, &mut fx);
         self.run_queue(&mut fx);
         self.tick_ops();
         self.follow_preview(&mut fx);
@@ -1714,7 +1715,9 @@ impl Core {
         let Some(r) = self.tab(p, t).rename.clone() else {
             return fx;
         };
-        if text != &*r.name {
+        // (a search's result is named by its whole path: its name is the last part)
+        let shown = crate::entry::shown_name(&r.name);
+        if text != shown {
             let refusal = names::check(text, false).err().or_else(|| {
                 names::exists_here(&self.tab(p, t).list.entries, text, Some(&r.name))
                     .map(|e| NameRefusal::Exists(e.name.to_string()))
@@ -1725,10 +1728,11 @@ impl Core {
                 }
                 return fx;
             }
-            let dir = self.tab(p, t).path().to_path_buf();
+            let from = path::join(self.tab(p, t).path(), &r.name);
+            let dir = path::parent(&from).unwrap_or_else(|| self.tab(p, t).path().to_path_buf());
             let work = Work::Rename {
-                from: path::join(&dir, &r.name),
                 to: path::join(&dir, text),
+                from,
             };
             self.start_op(work, tab, Origin::New, false, &mut fx);
         }

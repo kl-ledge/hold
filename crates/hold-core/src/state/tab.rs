@@ -673,6 +673,8 @@ pub(crate) struct Tab {
     /// The entry an operation made, renamed or brought back: the cursor goes to it as soon
     /// as the watch brings it.
     pub expect: Option<Arc<str>>,
+    /// The results of a search, kept as long as the tab is open (lot 5).
+    pub results: Option<Box<super::results::Results>>,
 }
 
 impl Tab {
@@ -707,6 +709,7 @@ impl Tab {
             unfiltered: None,
             rename: None,
             expect: None,
+            results: None,
         }
     }
 
@@ -728,7 +731,7 @@ impl Tab {
             let told = self.on_disk.as_ref();
             told.is_some_and(|d| below(&s.path, d).is_some())
         };
-        self.place != Place::Disk
+        matches!(self.place, Place::Archive(_))
             || (self.list.state == ListState::Reading
                 && self.list.entries.is_empty()
                 && crate::path::breadcrumb(self.path())

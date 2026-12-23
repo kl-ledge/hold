@@ -66,6 +66,7 @@ use crate::lister::{DirSource, Lister, ListingSink};
 use crate::menu::{MenuSink, MenuSource, Menus};
 use crate::ops::{OpSink, OpSource, Operations};
 use crate::preview::{PreviewSink, PreviewSource, Previews};
+use crate::results::ResultsDirs;
 use crate::search::{
     FACT_LIMIT, FactSource, IndexSink, SearchService, SearchStart, StartSearch, read_facts,
 };
@@ -202,6 +203,8 @@ type Task = Box<dyn FnOnce(&Inner) + Send>;
 struct Inner {
     core: Mutex<Core>,
     lister: Lister,
+    /// The results of the searches, which `lister` serves under their path (lot 5).
+    results: Arc<ResultsDirs>,
     archives: Option<Arc<dyn ArchiveFinder>>,
     sizer: Sizer,
     /// The folders' watches, when there is a source.
@@ -318,6 +321,8 @@ impl Hub {
             let writer = KeptWriter::start(path, move |line| log.log(line));
             (writer, Mutex::new(0))
         });
+        // (the searches' results are listed as folders are: ADR 0005)
+        let results = Arc::new(ResultsDirs::new(dirs));
         let inner = Arc::new_cyclic(|me| {
             let clipboard = config.clipboard.map(|source| {
                 let sink: Arc<dyn ClipSink> = Arc::new(ClipTo(me.clone()));
@@ -329,7 +334,8 @@ impl Hub {
             });
             Inner {
                 core: Mutex::new(core),
-                lister: Lister::new(dirs),
+                lister: Lister::new(results.clone()),
+                results,
                 archives: config.archives,
                 sizer: Sizer::new(config.sizes),
                 watcher: config.watch.map(|source| {
@@ -609,6 +615,10 @@ impl Inner {
         self.operations(&fx);
         self.searching(fx.search, fx.index_roots, fx.index_retry);
         self.read_facts(fx.search_facts);
+        // (before the listings that read them)
+        for store in fx.results {
+            self.results.keep(store);
+        }
         for tab in fx.cancel {
             self.lister.cancel(tab);
         }

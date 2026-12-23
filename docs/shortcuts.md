@@ -147,8 +147,17 @@ Dans la liste de « Rechercher partout », tant que le champ a le curseur (aucun
 | Vider le champ, puis rendre le clavier au volet | `Échap` |  |
 | Rendre le clavier au volet | `Tab` |  |
 | Retirer une recherche de l’historique | `Suppr` |  |
+| Mettre tous les résultats dans un onglet | `Maj Entrée` |  |
 
-`Ctrl F` vaut dans les volets, la ligne de commande, l’aperçu rapide et la visionneuse ; une fenêtre modale garde ses touches. Le champ vide montre les dernières recherches ouvertes : `↑` `↓` les choisissent, `Entrée` en reprend une, `Suppr` la retire. `Maj Entrée` (tout dans un volet) arrive avec la recherche avancée.
+`Ctrl F` vaut dans les volets, la ligne de commande, l’aperçu rapide et la visionneuse ; une fenêtre modale garde ses touches. Le champ vide montre les dernières recherches ouvertes : `↑` `↓` les choisissent, `Entrée` en reprend une, `Suppr` la retire. `Maj Entrée` met tous les résultats, 10 000 au plus, dans un onglet de résultats du volet actif.
+
+Dans l’onglet de résultats d’une recherche (`Alt F7`, ou `Maj Entrée` dans la liste de « Rechercher partout ») :
+
+| Action | Raccourci | Autre combinaison |
+|---|---|---|
+| Arrêter la recherche | `Échap` |  |
+
+Les autres touches y gardent leur action, à leur façon : `Entrée` ouvre le résultat comme partout ; `Ctrl PgPréc` va au dossier du résultat, le curseur dessus (`Retour arrière`, la même action, aussi) ; `Ctrl ←` et `Ctrl →` ouvrent le dossier du résultat dans le volet gauche ou droit ; dans le dossier atteint, `Retour arrière` ou `Ctrl PgPréc` revient aux résultats tant qu’on ne l’a pas quitté ; `Ctrl R` relance la recherche ; `Alt F7` rouvre sa fenêtre remplie. `F7` et `Maj F4` y sont refusés dans la ligne d’alerte.
 
 ## Ligne de commande
 
@@ -213,7 +222,7 @@ Dans la liste de « Rechercher partout », tant que le champ a le curseur (aucun
 - `Menu` est la touche Menu du clavier (à droite de la barre d’espace).
 - Les touches du pavé numérique (`Num+`, `Num-`, `Num*`, `Num/`) ne servent qu’avec Verr Num ; `+` et `*` du clavier principal tapent dans la ligne de commande.
 
-126 actions au total.
+128 actions au total.
 
 ## Changer les touches dans `settings.json`
 

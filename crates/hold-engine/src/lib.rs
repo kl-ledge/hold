@@ -26,6 +26,7 @@ pub mod menu;
 pub mod ops;
 pub mod passwords;
 pub mod preview;
+pub mod results;
 pub mod search;
 pub mod sizes;
 pub mod temp;

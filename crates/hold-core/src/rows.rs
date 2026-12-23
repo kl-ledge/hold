@@ -54,6 +54,12 @@ pub struct RowsPage {
     /// hands them over once the state's lock is released. Not sent to the view.
     #[serde(skip)]
     pub paths: Vec<(String, PathBuf)>,
+    /// In a search's results tab only (lot 5): the « Dossier » column of each row, `[shown,
+    /// whole]`. Shown: the folder under the one searched (`2024\client-moreau\factures`, empty
+    /// for that folder itself), or the whole folder with several folders or all the drives;
+    /// whole: the folder's whole path, for the tip. Absent elsewhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folders: Option<Vec<[String; 2]>>,
 }
 
 impl Core {
@@ -108,7 +114,7 @@ impl Core {
                         0,
                     ),
                     Some((i, e)) => {
-                        let (name, ext) = split_name_and_ext(&e.name, e.kind);
+                        let (name, ext) = split_name_and_ext(e.shown_name(), e.kind);
                         let is_dir = e.kind == EntryKind::Dir;
                         let flags = if e.is_hidden() { HIDDEN } else { 0 }
                             | if e.link { LINK } else { 0 }
@@ -149,11 +155,24 @@ impl Core {
                 }
             })
             .collect();
+        let results = tab.results.as_ref().filter(|_| tab.shows_results());
+        let folders = results.map(|r| {
+            (start..end)
+                .map(|row| match tab.list.entry_at(row, up) {
+                    Some(e) => {
+                        let (shown, whole) = r.folder_column(&e.name);
+                        [shown, whole]
+                    }
+                    None => [String::new(), String::new()],
+                })
+                .collect()
+        });
         Ok(RowsPage {
             generation,
             start,
             rows,
             paths,
+            folders,
         })
     }
 }
