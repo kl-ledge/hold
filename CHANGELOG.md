@@ -2,7 +2,7 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
-## Unreleased
+## 0.4.0 - 2026-12-23
 
 Lot 5, PR 2: search by name. Tested on Linux with fake drives; not yet tried in the window nor measured on Windows (docs/recette/2026-12-23-lot-5.md).
 
