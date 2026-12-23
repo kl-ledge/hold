@@ -152,6 +152,10 @@ test("prependSection moves the introduction of Unreleased under the new heading,
   const existing = `# Changelog\n\n## Unreleased\n\nNot tried by the owner.\n\nTwo paragraphs.\n\n${lists}${old}`;
   assert.equal(prependSection(existing, section), moved);
   assert.equal(prependSection(existing.replace(/\n/g, "\r\n"), section), moved.replace(/\n/g, "\r\n"));
+  // with no blank line under the heading, or two
+  for (const gap of ["\n", "\n\n\n"]) {
+    assert.equal(prependSection(existing.replace("## Unreleased\n\n", `## Unreleased${gap}`), section), moved);
+  }
   // without one, nothing moves
   assert.equal(
     prependSection(`# Changelog\n\n## Unreleased\n\n${lists}${old}`, section),
