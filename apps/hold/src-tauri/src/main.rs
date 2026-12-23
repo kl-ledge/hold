@@ -82,6 +82,8 @@ fn main() {
             commands::search::search_forget,
             commands::search::index_add_drive,
             commands::search::index_retry,
+            commands::search::advanced_start,
+            commands::search::advanced_stop,
         ])
         .setup(move |app| {
             app::setup(app, started)?;

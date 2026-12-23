@@ -7,11 +7,25 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(
 
 import * as ipc from "./ipc";
 import { intents } from "./ipc";
+import type { Advanced } from "./snapshot";
 
 beforeEach(() => {
   invoke.mockReset();
   invoke.mockResolvedValue(undefined);
 });
+
+/** A rule as Alt F7 sends it, in the core's own shapes (`advanced_round_trips_with_its_text`). */
+const RULE: Advanced = {
+  text: "*.pdf",
+  places: { kind: "folders", paths: ["D:\\Projets"] },
+  content: { text: "facture", case: false, wholeWords: false, regex: false },
+  size: { kind: "over", bytes: 102400 },
+  modified: { kind: "last", count: 6, unit: "months" },
+  subfolders: true,
+  inArchives: false,
+  hidden: false,
+  folders: true,
+};
 
 test("every command has an intent with its own argument names", async () => {
   const calls: [() => Promise<unknown>, string, Record<string, unknown> | undefined][] = [
@@ -101,6 +115,8 @@ test("the operations' intents (lot 3) name the Core method in snake_case, with i
     [() => ipc.opsWindow("minimized"), "ops_window", { window: "minimized" }],
     [() => ipc.contextMenu(3, 12, { row: 4 }, 10, 20), "context_menu", { tab: 3, generation: 12, at: { row: 4 }, x: 10, y: 20 }],
     [() => ipc.contextMenu(3, 12, "background", 1, 2), "context_menu", { tab: 3, generation: 12, at: "background", x: 1, y: 2 }],
+    [() => ipc.advancedStart(RULE), "advanced_start", { rule: RULE }],
+    [() => ipc.advancedStop(), "advanced_stop", undefined],
   ];
   for (const [call, command, args] of calls) {
     invoke.mockClear();

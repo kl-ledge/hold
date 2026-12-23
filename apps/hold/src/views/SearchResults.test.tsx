@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { SearchRow, SearchView } from "../lib/snapshot";
-import { nameParts, SearchResults, wheelSteps } from "./SearchResults";
+import { contentTooParts, nameParts, SearchResults, wheelSteps } from "./SearchResults";
 
 afterEach(cleanup);
 
@@ -36,6 +36,7 @@ const view = (more: Partial<SearchView> = {}): SearchView => ({
     ["Entrée", "ouvrir"],
     ["Ctrl Entrée", "dans l'autre volet"],
   ],
+  contentToo: null,
   ...more,
 });
 
@@ -144,6 +145,36 @@ test("the first walk shows its coral bar, the excluded folders their gray line, 
   expect(screen.getByText("AppData, node_modules et .git ne sont pas indexés")).toBeTruthy();
   expect(screen.getByText("Aucun nom ne contient « facture 2025 ».")).toBeTruthy();
   expect(document.querySelector(".hold-search-foot")).toBeNull();
+});
+
+test("no name found: « Chercher aussi dans le contenu » is the chosen option, its keys apart; a click asks for it", () => {
+  const onContent = vi.fn();
+  render(
+    <SearchResults
+      view={view({
+        rows: [],
+        total: 0,
+        chosen: null,
+        countLine: null,
+        emptyLine: "Aucun nom ne contient « facture 2025 ».",
+        contentToo: "Chercher aussi dans le contenu (Alt Maj F7)",
+      })}
+      onPick={noop}
+      onStep={noop}
+      onNotice={noop}
+      onContent={onContent}
+    />,
+  );
+  const option = screen.getByRole("option", { name: /Chercher aussi dans le contenu/ });
+  expect(option.getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByText("Alt Maj F7").className).toBe("hold-search-key-mono");
+  fireEvent.click(option);
+  expect(onContent).toHaveBeenCalledTimes(1);
+});
+
+test("contentTooParts: the words, then the keys in their parentheses", () => {
+  expect(contentTooParts("Chercher aussi dans le contenu (Alt Maj F7)")).toEqual(["Chercher aussi dans le contenu", "Alt Maj F7"]);
+  expect(contentTooParts("Chercher dans le contenu")).toEqual(["Chercher dans le contenu", ""]);
 });
 
 test("click_opens_like_enter: a click picks the row by its index among all the results", () => {

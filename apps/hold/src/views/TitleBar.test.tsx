@@ -17,7 +17,7 @@ vi.mock("../lib/ipc", () => ({
   opsWindow: () => Promise.resolve(),
 }));
 
-const { TitleBar } = await import("./TitleBar");
+const { TitleBar, titlePath } = await import("./TitleBar");
 
 beforeEach(() => {
   calls.length = 0;
@@ -91,4 +91,10 @@ test("no pill otherwise", () => {
     expect(container.querySelector(".hold-update")).toBeNull();
     unmount();
   }
+});
+
+test("titlePath: a folder tab its path, a results tab « Résultats : » and its query", () => {
+  expect(titlePath({ path: "D:\\Projets", results: null })).toBe("D:\\Projets");
+  const results = { line: "*.pdf · contenu « facture » · dans D:\\Projets", status: "", running: false, excludedLine: null };
+  expect(titlePath({ path: "", results })).toBe("Résultats : *.pdf · contenu « facture » · dans D:\\Projets");
 });

@@ -7,6 +7,8 @@
  */
 
 import type {
+  Advanced,
+  AdvancedWindow,
   Action,
   Alert,
   Content,
@@ -24,6 +26,7 @@ import type {
   PreviewView,
   QuestionView,
   RenameView,
+  ResultsTab,
   Row,
   RowsPage,
   SearchView,
@@ -47,7 +50,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 const isCount = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0;
 const isNullableString = (value: unknown) => value === null || typeof value === "string";
 
-const SORT_KEYS: readonly string[] = ["name", "ext", "size", "modified", "unsorted"];
+const SORT_KEYS: readonly string[] = ["name", "ext", "size", "modified", "unsorted", "folder"];
 const UNIT_ACTIONS: readonly string[] = [
   "open",
   "parent",
@@ -160,6 +163,10 @@ const UNIT_ACTIONS: readonly string[] = [
   "searchClose",
   "searchLeave",
   "searchForget",
+  "searchAllToPane",
+  "advancedSearch",
+  "advancedSearchContent",
+  "searchStop",
 ];
 
 const KEY_CONTEXTS: readonly unknown[] = ["list", "line", "both", "copyDialog", "preview", "viewer", "search"];
@@ -249,7 +256,73 @@ function isTabView(value: unknown): value is TabView {
     (value.alert === null || isAlert(value.alert)) &&
     Array.isArray(value.history) &&
     value.history.every(isHistoryPlace) &&
-    (value.rename === null || isRename(value.rename))
+    (value.rename === null || isRename(value.rename)) &&
+    (value.results === null || isResultsTab(value.results))
+  );
+}
+
+/** A results tab: its line, status, bar and gray line. */
+function isResultsTab(value: unknown): value is ResultsTab {
+  return (
+    isRecord(value) &&
+    typeof value.line === "string" &&
+    typeof value.status === "string" &&
+    typeof value.running === "boolean" &&
+    isNullableString(value.excludedLine)
+  );
+}
+
+const isFlag = (value: unknown) => typeof value === "boolean";
+
+/** « Dans »: all the indexed drives, or folders. */
+function isPlaces(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  if (value.kind === "indexed") return true;
+  return value.kind === "folders" && Array.isArray(value.paths) && value.paths.every((p) => typeof p === "string");
+}
+
+/** « Contenu ». */
+function isContentRule(value: unknown): boolean {
+  return isRecord(value) && typeof value.text === "string" && isFlag(value.case) && isFlag(value.wholeWords) && isFlag(value.regex);
+}
+
+/** « Taille ». */
+function isSizeRule(value: unknown): boolean {
+  return isRecord(value) && (value.kind === "over" || value.kind === "under") && isCount(value.bytes);
+}
+
+/** « Modifié ». */
+function isDateRule(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  if (value.kind === "since") return typeof value.ms === "number";
+  return value.kind === "last" && isCount(value.count) && (value.unit === "days" || value.unit === "months");
+}
+
+/** An advanced search, as Alt F7's window fills it. */
+function isAdvanced(value: unknown): value is Advanced {
+  return (
+    isRecord(value) &&
+    typeof value.text === "string" &&
+    isPlaces(value.places) &&
+    (value.content === null || isContentRule(value.content)) &&
+    (value.size === null || isSizeRule(value.size)) &&
+    (value.modified === null || isDateRule(value.modified)) &&
+    isFlag(value.subfolders) &&
+    isFlag(value.inArchives) &&
+    isFlag(value.hidden) &&
+    isFlag(value.folders)
+  );
+}
+
+/** Alt F7's window. */
+function isAdvancedWindow(value: unknown): value is AdvancedWindow {
+  return (
+    isRecord(value) &&
+    isAdvanced(value.rule) &&
+    isFlag(value.filled) &&
+    isFlag(value.content) &&
+    isNullableString(value.placeError) &&
+    isNullableString(value.contentError)
   );
 }
 
@@ -481,7 +554,8 @@ export function isSnapshot(value: unknown): value is Snapshot {
     (value.preview === null || isPreview(value.preview)) &&
     (value.viewer === null || isViewer(value.viewer)) &&
     (value.search === null || isSearch(value.search)) &&
-    typeof value.indexTip === "string"
+    typeof value.indexTip === "string" &&
+    (value.advanced === null || isAdvancedWindow(value.advanced))
   );
 }
 
@@ -517,7 +591,8 @@ function isSearch(value: unknown): value is SearchView {
     (value.chosen === null || typeof value.chosen === "number") &&
     Array.isArray(value.history) &&
     typeof value.indexLine === "string" &&
-    (value.footer === null || (Array.isArray(value.footer) && value.footer.every(isFooterKey)))
+    (value.footer === null || (Array.isArray(value.footer) && value.footer.every(isFooterKey))) &&
+    isNullableString(value.contentToo)
   );
 }
 
@@ -541,5 +616,12 @@ function isRow(value: unknown): value is Row {
  * @returns `true` when the list can draw it.
  */
 export function isRowsPage(value: unknown): value is RowsPage {
-  return isRecord(value) && isCount(value.generation) && isCount(value.start) && Array.isArray(value.rows) && value.rows.every(isRow);
+  return (
+    isRecord(value) &&
+    isCount(value.generation) &&
+    isCount(value.start) &&
+    Array.isArray(value.rows) &&
+    value.rows.every(isRow) &&
+    (value.folders === undefined || (Array.isArray(value.folders) && value.folders.length === value.rows.length && value.folders.every(isFooterKey)))
+  );
 }
