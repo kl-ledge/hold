@@ -44,18 +44,18 @@ Décidé par le propriétaire le 2026-12-23 : le lot 5 est le prochain lot ; les
 ### Le champ
 
 - Dans la barre de titre, entre « Fichiers » et le chemin du volet actif : un champ de 280 px, 28 px de haut, rayon 8, loupe à gauche, texte d'attente « Rechercher partout », et à droite la touche `Ctrl F` en Geist Mono 11 px, grise. Il passe à 480 px quand il a le curseur. Le chemin du volet se raccourcit par le milieu pour lui laisser la place ; sous 960 px de large, le champ devient une loupe de 32 px, qui l'ouvre.
-- **Ctrl F**, partout dans la fenêtre (volet, aperçu, visionneuse), y met le curseur et sélectionne ce qui y est déjà. Aujourd'hui Ctrl F est avalé comme touche du WebView (`apps/hold/src/lib/keyboard.ts`, `webViewKeyInField`) : il devient une touche de Hold, dans `keymap` comme les autres.
+- **Ctrl F**, partout dans la fenêtre (volet, aperçu, visionneuse), y met le curseur et sélectionne ce qui y est déjà. Une fenêtre modale ouverte (Alt F7, copie, confirmation) garde ses touches : Ctrl F n'y fait rien. Dans Paramètres (lot 6), Ctrl F reste une touche de contexte de la rubrique (« Filtrer » dans Paramètres › Connexions). Aujourd'hui Ctrl F est avalé comme touche du WebView (`apps/hold/src/lib/keyboard.ts`, `webViewKeyInField`) : il devient une touche de Hold, dans `keymap` comme les autres.
 - Échap vide le champ s'il a du texte, puis rend le curseur au volet. Tab aussi rend le curseur au volet.
 
 ### Les résultats
 
 - Une liste tombe sous le champ, alignée sur lui, 640 px de large, au plus 12 lignes de 36 px, fond `--card`, ombre des menus. Chaque ligne : icône, nom (la partie trouvée en corail, gras), dossier parent en Geist Mono 11 px gris, raccourci par le milieu ; à droite la taille ou « Dossier », et la date.
-- En tête : « 1 284 résultats » à gauche, l'état de l'index à droite (« Index à jour · 3 lecteurs »). En pied : « Entrée ouvrir · Ctrl Entrée dans l'autre volet · Maj Entrée tout dans un volet · Alt F7 recherche avancée ».
+- En tête : « 1 284 résultats » à gauche, l'état de l'index à droite (« Index à jour · 3 lecteurs »). En pied : « Entrée ouvrir · Ctrl Entrée dans l'autre volet · Maj Entrée tout dans un volet · Alt F7 recherche avancée ». **Dans la PR 2**, qui n'a ni Alt F7 ni l'onglet de résultats, le pied dit seulement « Entrée ouvrir · Ctrl Entrée dans l'autre volet » et Maj Entrée n'est pas dans le `keymap` ; le reste arrive avec la PR 3. Quand la borne de 10 000 est atteinte, l'en-tête dit « Plus de 10 000 résultats ».
 - **Ce qu'on tape** **(R)** : des mots séparés par des espaces, tous dans le nom, dans n'importe quel ordre, sans tenir compte de la casse ni des accents : toutes les lettres accentuées sont pliées (`é`, `ô`, `ï`, `œ`…), plus largement que rustyfiles qui n'en plie qu'une partie **(R)** ; `*` et `?` comme jokers (`*.pdf`) ; un mot avec `\` cherche dans le chemin entier (`projets\ facture`). Rien d'autre au lot 5.
 - **Ordre** **(R)** : le nom exact, puis le nom qui commence par le texte, puis le reste ; à égalité, les dossiers d'abord, puis le chemin le plus court. Les dossiers de Windows et des programmes (`C:\Windows`, `Program Files`) passent après le reste, sans être cachés.
 - ↑ ↓ choisissent, PgPréc PgSuiv par 12, la liste défile au-delà de 12. **Entrée** ouvre le dossier du résultat dans le volet actif, curseur sur le résultat (sur un dossier : le dossier parent, curseur sur lui). **Ctrl Entrée** fait de même dans l'autre volet (et passe en deux volets s'il le faut). **Maj Entrée** met les résultats dans un onglet de résultats (Partie 3), jusqu'à 10 000 ; au-delà, la ligne d'état de l'onglet dit « Les 10 000 premiers résultats : précisez la recherche. » Un clic fait comme Entrée.
 - La liste se met à jour à chaque lettre ; une lettre arrivée pendant une recherche l'annule (la dernière demande gagne). Rien ne montre une liste plus ancienne que le texte du champ.
-- **Aucun résultat** : « Aucun nom ne contient « facture 2025 ». » et, dessous, « Chercher aussi dans le contenu (Alt Maj F7) », qui ouvre Alt F7 rempli ; le pied dit « Entrée chercher dans le contenu · Alt F7 recherche avancée ».
+- **Aucun résultat** : « Aucun nom ne contient « facture 2025 ». » ; à partir de la PR 3, dessous, « Chercher aussi dans le contenu (Alt Maj F7) », qui ouvre Alt F7 rempli ; le pied dit « Entrée chercher dans le contenu · Alt F7 recherche avancée ».
 - **Historique** : gardé avec la session, d'un démarrage à l'autre. Le champ vide avec le curseur montre les 8 dernières recherches ouvertes (une recherche compte quand on a ouvert un de ses résultats), ↑ ↓ et Entrée les reprennent, Suppr en retire une ; chaque ligne porte sa date à droite, le pied dit « Entrée reprendre · Suppr retirer de la liste ».
 
 ### L'index
@@ -70,13 +70,15 @@ L'état se lit en tête de la liste, et dans une info-bulle sur le champ.
 | Dossiers exclus | Une ligne grise en tête : « AppData, node_modules et .git ne sont pas indexés » (quand la recherche aurait pu y trouver quelque chose, et une fois par session) | Voir Question 3 |
 | Lecteur retiré | Rien | Sort des résultats tout de suite ; son observateur est lâché |
 | Index à reprendre | « Index de D: à reprendre : journal perdu. » | Le journal recréé ou incomplet, ou plus de 200 000 dossiers changés : reparcours quand le PC est inactif ; l'ancien index répond en attendant |
+| Parcours abandonné | « Index de D: incomplet : parcours trop long, repris dans 10 min. » | Un parcours de plus de 5 minutes s'arrête ; ce qui a été parcouru reste cherchable ; il repart seul 10 minutes plus tard, à basse priorité |
+| Lecteur en échec | « D: non indexé : lecture refusée. » + « Réessayer » | La racine ne se liste pas, ou le journal est refusé : un index gardé de ce lecteur répond encore (marqué « ancien » dans l'info-bulle), sinon rien de ce lecteur ; « Réessayer » relance, et le démarrage suivant aussi |
 
 - **Construire** : un parcours en parallèle, à basse priorité, un seul fil sur un disque dur ; environ 60 000 entrées par seconde à froid (C: d'1,4 million d'entrées en 23 s, chiffres de rustyfiles). Il démarre après que la fenêtre est dessinée. Un parcours de plus de 5 minutes est abandonné, et le disque laissé 10 minutes.
 - **Rester à jour** : sur NTFS et ReFS, le journal USN est lu chaque seconde et les dossiers changés sont relistés. Ailleurs (FAT, exFAT, réseau, nuage), un observateur note les dossiers changés ; les partages et les disques nuage sont reparcourus toutes les 30 minutes.
 - **Garder** : un fichier par racine dans `%LOCALAPPDATA%\dev.hold.app\index\`, avec la position du journal ; au démarrage, l'index gardé répond tout de suite et le journal rattrape la fermeture. Le fichier entier s'écrit au plus toutes les 30 minutes, la position toutes les 5. C'est un cache : le perdre ne coûte qu'un parcours.
 - **L'index n'a que des noms** : la taille et la date des 12 lignes visibles se lisent à l'affichage, hors du fil, et arrivent un instant après le nom ; leur lecture est bornée à 2 s par ligne (lecteur réseau lent) : au-delà, les cases restent vides.
 - **Lecteurs indexés par défaut** **(R, Question 2)** : les disques fixes internes NTFS et ReFS qui ne sont pas des disques durs ; un disque dur, une clé USB, un lecteur réseau ou un disque nuage s'ajoutent à la demande.
-- **Cachés** : les fichiers cachés ne sortent pas, sauf sous un dossier caché ouvert, comme dans rustyfiles. Les jonctions et liens symboliques sont listés, pas parcourus. Les dossiers OneDrive sont parcourus sans rien télécharger.
+- **Cachés** : Ctrl F ne montre pas les fichiers et dossiers cachés, sauf quand l'affichage des fichiers cachés est allumé (le réglage de Hold, pour tous les volets) ; Alt F7 suit sa case « Fichiers cachés et système ». Les jonctions et liens symboliques sont listés, pas parcourus. Les dossiers OneDrive sont parcourus sans rien télécharger.
 
 ## Partie 2 : Alt F7, la recherche avancée
 
@@ -97,14 +99,14 @@ Une fenêtre modale de 640 px (rayon 16, fond `--card`, voile), « Recherche ava
 - « Rechercher » ferme la fenêtre et ouvre l'onglet de résultats dans le volet actif (Partie 3), qui se remplit pendant la recherche.
 - Avec le nom seul, sur des lecteurs indexés, la recherche passe par l'index (instantanée). Avec une taille ou une date, elle parcourt le dossier choisi et ses sous-dossiers (`search.rs` de rustyfiles : parcours parallèle, basse priorité, résultats par lots de 200), hors du fil de la fenêtre. Avec un contenu, Hold lit les fichiers lui-même, comme Total Commander **(R, Question 6)** : rustyfiles n'a pas de recherche de contenu à lui (il passe par la recherche de Windows, et seulement dans les dossiers qu'elle indexe).
 - Le contenu se lit fichier par fichier, sans ouvrir de programme ; un fichier en ligne seulement (OneDrive, attribut « hors connexion ») est sauté et compté (« 12 fichiers en ligne non lus ») ; un fichier verrouillé ou refusé est compté aussi, jamais affiché comme une erreur bloquante.
-- Dans les archives : les **noms** seulement, par la table d'archive de `hold-archive` (lot 4) **(R, Question 7)** ; un résultat dans une archive s'ouvre comme un dossier d'archive. Le contenu demanderait d'extraire chaque entrée.
+- Dans les archives : une archive en ligne seulement (OneDrive : `is_online_only` de `hold-win/src/read.rs`) est sautée et comptée **avant** toute lecture, même de ses premiers octets ; sinon les **noms** seulement, par la table d'archive de `hold-archive` (lot 4) **(R, Question 7)** ; un résultat dans une archive s'ouvre comme un dossier d'archive. Le contenu demanderait d'extraire chaque entrée.
 
 ## Partie 3 : l'onglet de résultats
 
 - Un onglet de plus dans le volet actif, titré « Recherche : *.pdf » (loupe à la place de l'icône de lecteur). La puce du chemin montre une loupe et « Résultats » ; le fil d'Ariane montre la requête en clair (« *.pdf · contenu « facture » · dans D:\Projets »).
 - La liste est celle d'un dossier, avec une colonne **Dossier** de plus (après le nom, Geist Mono, raccourcie par le milieu) : le chemin sous le dossier cherché (`2024\client-moreau\factures`), le chemin entier dans l'info-bulle ; avec plusieurs dossiers ou tous les lecteurs, le chemin entier. Tri par chaque colonne ; Ctrl S filtre.
 - Pendant la recherche : la ligne d'état dit « Recherche… 12 430 fichiers lus · 37 trouvés · D:\Projets\2024\… » et une barre fine corail court sous les onglets (un segment qui va et vient : le total n'est pas connu) ; les lignes arrivent sans bouger le curseur. **Échap** l'arrête (« Arrêtée : 37 trouvés »). À la fin : « 37 trouvés dans 12 430 fichiers, en 4,2 s » et, s'il y en a, « · 12 en ligne non lus · 3 refusés ».
-- Les touches de fichier marchent : F3, F4, Ctrl Q, F5 et F6 vers l'autre volet, F8, Maj F6 (renommer), la sélection, le menu contextuel. **Entrée** ouvre le dossier du résultat dans le même onglet, curseur dessus ; **Retour arrière** revient aux résultats (ils restent en mémoire tant que l'onglet est ouvert). **Ctrl PgHaut** de même.
+- Les touches de fichier marchent : F3, F4, Ctrl Q, F5 et F6 vers l'autre volet, F8, Maj F6 (renommer), la sélection, le menu contextuel. **Entrée** fait ce qu'il fait partout : sur un dossier, y entre ; sur un fichier, l'ouvre avec son programme. **Ctrl PgPréc** va au dossier du résultat, curseur dessus **(R, Question 10)**. **Ctrl →** ouvre le dossier du résultat dans l'autre volet, curseur dessus. Une fois sorti des résultats, **Retour arrière** (ou Ctrl PgPréc) y revient tant qu'on n'a pas quitté le dossier atteint ; les résultats restent en mémoire tant que l'onglet est ouvert.
 - Un fichier supprimé ou déplacé par F6 ou F8 sort de la liste ; renommé, il se met à jour.
 - **Alt F7** depuis cet onglet rouvre la fenêtre remplie de cette recherche. **Ctrl R** la relance.
 - L'onglet ne se garde pas dans la session : au redémarrage, il redevient le dossier où l'onglet était avant **(R)**.
@@ -118,6 +120,9 @@ Une fenêtre modale de 640 px (rayon 16, fond `--card`, voile), « Recherche ava
 | Dans la liste de Ctrl F : ouvrir, dans l'autre volet, tout dans un volet | `Entrée`, `Ctrl Entrée`, `Maj Entrée` | touches de contexte |
 | Recherche avancée | `Alt F7` | déjà dans `docs/shortcuts.md` |
 | Recherche avancée, sur le contenu | `Alt Maj F7` | déjà dans `docs/shortcuts.md` |
+| Dans la liste de Ctrl F : choisir, par page, revenir au volet | `↑` `↓`, `PgPréc` `PgSuiv`, `Tab` | touches de contexte |
+| Dans l'historique de Ctrl F : retirer une recherche | `Suppr` | touche de contexte |
+| Dans l'onglet de résultats : ouvrir, aller au dossier du résultat, dans l'autre volet, revenir aux résultats | `Entrée`, `Ctrl PgPréc`, `Ctrl →`, `Retour arrière` | touches de contexte |
 | Arrêter une recherche | `Échap` | dans l'onglet de résultats |
 | Relancer | `Ctrl R` | dans l'onglet de résultats (comme Relire) |
 
@@ -165,7 +170,7 @@ D'après la note de dev-rust (lecture de `vendor/rustyfiles` au commit `00303a5`
 - Sous Linux : le texte tapé (mots, jokers, `\`), l'ordre, la dernière demande gagnante, l'état de l'index, les règles d'Alt F7 (taille, date, contenu, encodages, expression lente), l'onglet de résultats (tri, Entrée, Retour arrière, fichiers qui disparaissent), les refus.
 - Sous Linux aussi : l'index entier sur un faux arbre (construction, recherche, masques, exclus, cachés, rafraîchissement, enregistrement et relecture), la décision « rattraper ou reparcourir », les garde-fous de temps.
 - Sous Windows : le journal USN réel (créer, renommer, supprimer, déplacer entre volumes), exFAT, clé retirée, réseau, sans droits d'administrateur, OneDrive en ligne seulement, temps et mémoire sur un vrai disque.
-- À la main : une fiche de recette `docs/recette/` et les captures contre la maquette.
+- À la main : une fiche de recette `docs/recette/` et les captures contre la maquette. Les états non dessinés (index à reprendre, parcours abandonné, lecteur en échec, recherche arrêtée, refus F7, champ réduit sous 960 px, liste « Dans » ouverte) se vérifient sur les captures d'implémentation, contre les textes de cette spec.
 
 ## Questions ouvertes
 
@@ -178,3 +183,4 @@ D'après la note de dev-rust (lecture de `vendor/rustyfiles` au commit `00303a5`
 7. **Dans les archives.** Recommandé : les noms seulement. Ou aussi le contenu (chaque entrée extraite).
 8. **Mémoire.** Recommandé : accepter environ 60 à 70 Mo d'index pour 5 millions d'entrées. Ou réduire (exclusions plus larges, disques à la demande).
 9. **Résultats d'Alt F7.** Recommandé : d'office dans un onglet du volet actif. Ou une liste dans la fenêtre, puis « Mettre dans le volet ».
+10. **Entrée dans l'onglet de résultats.** Recommandé : comme partout (entrer dans un dossier, ouvrir un fichier), et Ctrl PgPréc pour aller au dossier du résultat. Ou Entrée va au dossier du résultat, curseur dessus (comme dans la liste de Ctrl F), et le fichier s'ouvre une fois là.
