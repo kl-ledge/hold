@@ -154,12 +154,16 @@ pub(super) fn name_of(p: &Path) -> String {
 /// What is at `p` now, for an undo to know it later ([`Stamp`]).
 pub(super) fn stamp_of(p: &Path) -> Option<Stamp> {
     let m = std::fs::symlink_metadata(p).ok()?;
-    Some(Stamp {
+    Some(stamp_from(&m, fastcopy::file_number(p)))
+}
+
+fn stamp_from(m: &std::fs::Metadata, id: Option<u128>) -> Stamp {
+    Stamp {
         dir: m.is_dir(),
         size: if m.is_dir() { 0 } else { m.len() },
         modified_ms: ms(m.modified().ok()),
-        id: fastcopy::file_number(p),
-    })
+        id,
+    }
 }
 
 /// Whether `p` is still the item an operation left there (no stamp: nothing to compare).
@@ -340,8 +344,7 @@ fn split_existing(p: &Path) -> (PathBuf, String) {
 
 static STAGE: AtomicU64 = AtomicU64::new(0);
 
-/// How many items go to the bin at once: a change made meanwhile to one that waits is not seen, and
-/// it goes with the others, to the bin.
+/// How many items go to the bin at once.
 const TOGETHER: usize = 500;
 
 /// The files at the start of `steps` that go to the bin one after the other, at most
@@ -359,6 +362,33 @@ fn files_together(steps: &[Step]) -> Vec<(&Path, &Stamp)> {
         .collect()
 }
 
+/// A part of an undo, in the items of its card.
+#[derive(Debug, Clone, Copy)]
+struct Part {
+    /// Those before it.
+    before: u64,
+    /// Its own.
+    items: u64,
+    /// Those of the whole undo.
+    all: u64,
+}
+
+impl Part {
+    /// How many items of the undo are done when `done` of `total` of this part are.
+    fn at(self, done: u64, total: u64) -> u64 {
+        let own = u128::from(self.items) * u128::from(done.min(total)) / u128::from(total.max(1));
+        self.before + own as u64
+    }
+}
+
+/// How many items an undo's step counts for: those an extraction made are looked at one by one.
+fn items_of(step: &Step) -> u64 {
+    match step {
+        Step::RecycleMade { made, .. } => made.len().max(1) as u64,
+        _ => 1,
+    }
+}
+
 /// One operation being carried out, and what it did so far.
 pub(super) struct Run<'a> {
     pub(super) on: &'a WinOps,
@@ -367,6 +397,8 @@ pub(super) struct Run<'a> {
     /// Where what it extracts, or tests, is in the whole operation: the bytes before it, and those
     /// of all. No bytes in all: it is alone.
     pub(super) span: (u64, u64),
+    /// Where the items that go to the bin now are in the whole undo; `None`: they are alone.
+    part: Option<Part>,
     /// Files this extraction never replaces: the archives it reads.
     pub(super) kept: Vec<PathBuf>,
 }
@@ -378,6 +410,7 @@ impl<'a> Run<'a> {
             ctl,
             out: Outcome::default(),
             span: (0, 0),
+            part: None,
             kept: Vec::new(),
         }
     }
@@ -419,9 +452,23 @@ impl<'a> Run<'a> {
     fn tracker(&self, questions: Option<(OnConflict, &[(PathBuf, Resolve)])>) -> Arc<Tracker> {
         let mut t = Tracker::new(Box::new(|_, _, _| {}), self.ctl.cancel_flag());
         t.paused = self.ctl.pause_flag();
-        let (bytes, ctl) = (t.bytes.clone(), self.ctl.clone());
+        let (bytes, ctl, part) = (t.bytes.clone(), self.ctl.clone(), self.part);
+        // (several threads tell, and the shell's engine counts what is left from nothing again)
+        let furthest = Mutex::new(0);
         t.on_progress = Box::new(move |total, done, _| {
             let (b, tb) = bytes.get();
+            if let Some(part) = part
+                && tb == 0
+            {
+                let mut furthest = lock(&furthest);
+                *furthest = part.at(u64::from(done), u64::from(total)).max(*furthest);
+                ctl.progress(Progress {
+                    items: *furthest,
+                    total_items: part.all,
+                    ..Progress::default()
+                });
+                return;
+            }
             ctl.progress(Progress {
                 planning: false,
                 bytes: b,
@@ -737,14 +784,31 @@ impl<'a> Run<'a> {
     }
 
     fn recycle(&mut self, sources: &[Source]) {
-        let t = self.tracker(None);
+        self.recycle_seen(sources, &HashMap::new());
+    }
+
+    /// [`recycle`](Self::recycle), but a file that is no longer as it was `seen` when its turn
+    /// comes stays, and is counted as changed.
+    fn recycle_seen(&mut self, sources: &[Source], seen: &HashMap<&Path, &Stamp>) {
+        let mut t = self.tracker(None);
+        if let Some(t) = Arc::get_mut(&mut t) {
+            let seen: HashMap<PathBuf, Stamp> = (sources.iter())
+                .filter_map(|s| Some((s.path.clone(), **seen.get(s.path.as_path())?)))
+                .collect();
+            t.still = Some(Box::new(move |p, now| {
+                (seen.get(p)).is_none_or(|then| then.same_item(&stamp_from(now, None)))
+            }));
+        }
         let paths: Vec<PathBuf> = sources.iter().map(|s| s.path.clone()).collect();
         let result = fileops::delete_tracked(&paths, false, t.clone());
         for (from, bin) in lock(&t.results).iter().cloned() {
             self.out.done.push(Done::Binned { from, bin });
         }
         // (an error is about those that did not go)
-        let gone: HashSet<PathBuf> = lock(&t.results).iter().map(|(p, _)| p.clone()).collect();
+        let changed = std::mem::take(&mut *lock(&t.changed));
+        self.out.changed += u32::try_from(changed.len()).unwrap_or(u32::MAX);
+        let mut gone: HashSet<PathBuf> = changed.into_iter().collect();
+        gone.extend(lock(&t.results).iter().map(|(p, _)| p.clone()));
         let left: Vec<Source> = sources
             .iter()
             .filter(|s| !gone.contains(&s.path))
@@ -791,17 +855,24 @@ impl<'a> Run<'a> {
     /// taken) is skipped and counted. Nothing is deleted for good: what the recycle bin
     /// does not take is left.
     fn steps(&mut self, steps: &[Step]) {
-        let total = steps.len() as u64;
+        let all: u64 = steps.iter().map(items_of).sum();
+        let mut before = 0;
         let mut i = 0;
         while let Some(step) = steps.get(i)
             && !self.ctl.cancelled()
         {
             self.ctl.progress(Progress {
-                items: i as u64,
-                total_items: total,
+                items: before,
+                total_items: all,
                 ..Progress::default()
             });
             let files = files_together(&steps[i..]);
+            let items = match files.len() {
+                0 | 1 => items_of(step),
+                n => n as u64,
+            };
+            self.part = Some(Part { before, items, all });
+            before += items;
             if files.len() > 1 {
                 i += files.len();
                 self.undo_files(&files);
@@ -849,16 +920,23 @@ impl<'a> Run<'a> {
             .iter()
             .partition(|(p, seen)| exists(p) && unchanged(p, Some(seen)));
         self.out.changed += u32::try_from(others.len()).unwrap_or(u32::MAX);
+        let seen = ours.iter().copied().collect();
         let ours: Vec<PathBuf> = ours.into_iter().map(|(p, _)| p.to_path_buf()).collect();
         let refused = fastrecycle::bin_refused(&ours);
         for p in &refused {
             self.fail(name_of(p), words::BIN_REFUSES);
         }
-        self.bin_together(ours, &refused);
+        self.bin_together(ours, &refused, &seen);
     }
 
-    /// Sends to the bin, in groups, those of `items` that are not `refused`.
-    fn bin_together(&mut self, items: Vec<PathBuf>, refused: &[PathBuf]) {
+    /// Sends to the bin, in groups, those of `items` that are not `refused`, each file if it is
+    /// still as it was `seen`.
+    fn bin_together(
+        &mut self,
+        items: Vec<PathBuf>,
+        refused: &[PathBuf],
+        seen: &HashMap<&Path, &Stamp>,
+    ) {
         let refused: HashSet<&Path> = refused.iter().map(PathBuf::as_path).collect();
         let sources: Vec<Source> = items
             .into_iter()
@@ -869,11 +947,22 @@ impl<'a> Run<'a> {
                 path,
             })
             .collect();
+        let (whole, total) = (self.part, sources.len() as u64);
+        let mut done = 0;
         for some in sources.chunks(TOGETHER) {
             if self.ctl.cancelled() {
                 return;
             }
-            self.recycle(some);
+            self.part = whole.map(|w| {
+                let before = w.at(done, total);
+                done += some.len() as u64;
+                Part {
+                    before,
+                    items: w.at(done, total) - before,
+                    all: w.all,
+                }
+            });
+            self.recycle_seen(some, seen);
         }
     }
 
@@ -891,7 +980,8 @@ impl<'a> Run<'a> {
             name: name_of(p),
             is_dir: p.is_dir(),
         };
-        self.recycle(&[source]);
+        let seen = seen.map(|s| (p, s)).into_iter().collect();
+        self.recycle_seen(&[source], &seen);
     }
 
     /// The folder `p` an extraction made goes to the bin with what it wrote there and nobody
@@ -912,7 +1002,12 @@ impl<'a> Run<'a> {
         if !refused.is_empty() {
             self.fail(name_of(p), words::BIN_REFUSES);
         }
-        self.bin_together(ours, &refused);
+        let of = |item: &PathBuf| Some(*made.get(item.strip_prefix(p).ok()?)?);
+        let paths = ours.clone();
+        let seen = (paths.iter())
+            .filter_map(|item| Some((item.as_path(), of(item)?)))
+            .collect();
+        self.bin_together(ours, &refused, &seen);
     }
 
     fn undo_move(&mut self, from: &Path, to: &Path, seen: Option<&Stamp>) {

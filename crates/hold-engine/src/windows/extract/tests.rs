@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use hold_core::archive::Password;
 use hold_core::ops::undo::inverse;
-use hold_core::ops::{Done, Member, OnConflict, Outcome, Resolve, Step, Work};
+use hold_core::ops::{Done, Member, OnConflict, Outcome, Progress, Resolve, Step, Work};
 use hold_core::path;
 use hold_win::wide::verbatim;
 use hold_win::zone::{set_zone, zone_of};
@@ -1064,6 +1064,80 @@ fn files_undone_together_are_each_told() {
     assert_eq!(told, want);
     out_of_bin(&back);
     out_of_bin(&out);
+}
+
+/// The undo of `n` files, in a folder that was there, then in one the extraction made, with a file
+/// of the person's: `meanwhile` is given each progress told, and the folder. With each undo, the
+/// files left.
+fn undone_with(
+    name: &str,
+    n: usize,
+    meanwhile: fn(&Progress, &Path),
+) -> [(Outcome, Vec<String>); 2] {
+    let own = Own::new(name);
+    let names: Vec<String> = (0..n).map(|i| format!("d/{i:04}.txt")).collect();
+    let files: Vec<(&str, &[u8])> = names.iter().map(|n| (&**n, &b"Hold"[..])).collect();
+    let zip = own.zip("a.zip", &files);
+    let d = own.out().join("d");
+    let undo = |made: bool| {
+        if !made {
+            fs::create_dir(&d).unwrap();
+        }
+        let out = own.run(&extract(&zip, &[member("d", true)], "", &own.out()));
+        fs::write(d.join("perso.txt"), "perso").unwrap();
+        let undo = Work::Steps(inverse(&out.done, &out.seen));
+        let ctl = OpCtl::answering(|_| Vec::new());
+        let at = d.clone();
+        ctl.watch(move |p| meanwhile(p, &at));
+        let back = own.ops.run(&undo, &ctl);
+        out_of_bin(&back);
+        assert_eq!(back.failed, []);
+        let left = fs::read_dir(&d).unwrap().flatten();
+        let left = left.map(|e| e.file_name().into_string().unwrap()).collect();
+        fs::remove_dir_all(&d).unwrap();
+        (back, left)
+    };
+    [undo(false), undo(true)]
+}
+
+/// A file the person edits while its group goes to the bin stays, and is told.
+#[test]
+fn a_file_edited_while_its_group_goes_stays() {
+    let ends = undone_with("edited", 12, |p, d| {
+        // (two are gone, the ten others wait)
+        if p.items == 2 {
+            for e in fs::read_dir(d).unwrap().flatten() {
+                fs::write(e.path(), "the person's").unwrap();
+            }
+        }
+    });
+    let told = ends.map(|(back, left)| (back.done.len(), back.changed, left.len()));
+    // (« perso.txt » is left too, and counted in a folder the extraction made)
+    assert_eq!(told, [(2, 10, 11), (2, 11, 11)]);
+}
+
+/// The bar of an undo of several groups fills once.
+#[test]
+fn the_progress_of_an_undo_is_of_the_whole() {
+    static TOLD: std::sync::Mutex<Vec<(u64, u64)>> = std::sync::Mutex::new(Vec::new());
+    undone_with("whole", 1_100, |p, _| {
+        if !p.planning {
+            TOLD.lock().unwrap().push((p.items, p.total_items));
+        }
+    });
+    let told = std::mem::take(&mut *TOLD.lock().unwrap());
+    // (the second undo starts from nothing again)
+    let second = told.iter().rposition(|t| t.0 == 0).unwrap();
+    let start = told[..second].iter().rposition(|t| t.0 > 0).unwrap() + 1;
+    for one in [&told[..start], &told[start..]] {
+        assert!(one.is_sorted_by_key(|t| t.0), "{one:?}");
+        assert!(
+            one.iter().all(|t| t.1 == one[0].1 && t.1 >= 1_100),
+            "{one:?}"
+        );
+        assert_eq!(one.last().unwrap().0, one[0].1);
+        assert!(one.iter().any(|t| (400..700).contains(&t.0)));
+    }
 }
 
 /// The undo of 2,000 files extracted beside one of the person's: in a folder that was there, then
