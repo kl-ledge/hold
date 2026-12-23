@@ -385,8 +385,8 @@ try {
         Assert-That ($setup.ExitCode -eq 0) "the installer's exit code is $($setup.ExitCode)"
         Assert-That (Test-Path $Exe) "$Exe is not there"
     }
-    Step 'LICENSE and NOTICE are beside the program' {
-        foreach ($name in 'LICENSE', 'NOTICE') {
+    Step 'the licence and the notices are beside the program' {
+        foreach ($name in 'LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES.txt') {
             $there = Join-Path (Split-Path $Exe) $name
             Assert-That (Test-Path $there) "$name was not installed"
             Assert-That ((Get-FileHash $there).Hash -eq (Get-FileHash (Join-Path $Repo $name)).Hash) "$name is not the repository's"
