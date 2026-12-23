@@ -144,6 +144,26 @@ test("prependSection puts the new section above the newest one", () => {
   assert.equal(prependSection(undefined, "## 0.1.0 - x\n"), "# Changelog\n\n## 0.1.0 - x\n");
 });
 
+test("prependSection moves the introduction of Unreleased under the new heading, and only that", () => {
+  const section = "## 0.2.0 - x\n\n### Features\n\n- new\n";
+  const old = "## 0.1.0 - w\n\nFirst.\n";
+  const lists = "### Features\n\n- by hand\n\n";
+  const moved = `# Changelog\n\n## 0.2.0 - x\n\nNot tried by the owner.\n\nTwo paragraphs.\n\n### Features\n\n- new\n\n## Unreleased\n\n${lists}${old}`;
+  const existing = `# Changelog\n\n## Unreleased\n\nNot tried by the owner.\n\nTwo paragraphs.\n\n${lists}${old}`;
+  assert.equal(prependSection(existing, section), moved);
+  assert.equal(prependSection(existing.replace(/\n/g, "\r\n"), section), moved.replace(/\n/g, "\r\n"));
+  // with no blank line under the heading, or two
+  for (const gap of ["\n", "\n\n\n"]) {
+    assert.equal(prependSection(existing.replace("## Unreleased\n\n", `## Unreleased${gap}`), section), moved);
+  }
+  // without one, nothing moves
+  assert.equal(
+    prependSection(`# Changelog\n\n## Unreleased\n\n${lists}${old}`, section),
+    `# Changelog\n\n${section}\n## Unreleased\n\n${lists}${old}`,
+  );
+  assert.equal(prependSection(`# Changelog\n\n## Unreleased\n\n${old}`, section), `# Changelog\n\n${section}\n## Unreleased\n\n${old}`);
+});
+
 function scratch() {
   const dir = mkdtempSync(join(tmpdir(), "hold-version-"));
   for (const path of Object.values(FILES)) {

@@ -139,6 +139,7 @@ fn found(n: &Node) -> Found {
         packed: 0,
         modified: n.mtime,
         encrypted: false,
+        checked: false,
     }
 }
 

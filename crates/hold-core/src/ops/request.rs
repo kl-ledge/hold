@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use super::pack::PackFormat;
 use crate::path;
 
 /// An operation's number, the same for its whole life; never given twice.
@@ -174,6 +175,34 @@ pub enum Work {
         /// The file.
         member: Member,
     },
+    /// A new archive of `sources` (Alt F5). Nothing that is there is replaced: a name taken gives
+    /// `photos (2).zip`.
+    Compress {
+        /// The entries.
+        sources: Vec<Source>,
+        /// The archive.
+        dest: PathBuf,
+        /// What it is, whatever its name.
+        format: PackFormat,
+    },
+    /// Extracts all of `archives` to the folder `dest` (Alt F9), one after the other: one that has
+    /// several items at its root goes to a folder of its name there.
+    Unpack {
+        /// The archives.
+        archives: Vec<PathBuf>,
+        /// The destination: always a folder.
+        dest: PathBuf,
+        /// The rule when a file exists.
+        on_conflict: OnConflict,
+        /// The conflicts answered, by the path of the file that existed.
+        answers: Vec<(PathBuf, Resolve)>,
+    },
+    /// Reads all of `archives` and compares it with what was packed, writing nothing (Alt Shift F9).
+    /// Not undone: there is nothing to undo.
+    Check {
+        /// The archives.
+        archives: Vec<PathBuf>,
+    },
     /// The steps that undo an operation (Ctrl Z), in order.
     Steps(Vec<Step>),
 }
@@ -199,7 +228,17 @@ impl Work {
         }
     }
 
-    /// The archive it reads, for what comes out of one.
+    /// Whether it copies or moves, in the person's words: what waits for it says « après la copie
+    /// en cours ».
+    pub fn copies(&self) -> bool {
+        matches!(
+            self,
+            Work::Transfer { .. } | Work::Duplicate { .. } | Work::Extract { .. }
+        )
+    }
+
+    /// The archive it reads, for what comes out of one. (An operation on several says itself which
+    /// one asks for a password: [`Outcome::archive`].)
     pub fn archive(&self) -> Option<&Path> {
         match self {
             Work::Extract { archive, .. } | Work::OpenMember { archive, .. } => Some(archive),
@@ -213,6 +252,7 @@ impl Work {
             Work::Transfer { dest, folder, .. } | Work::Extract { dest, folder, .. } => {
                 Some((dest, *folder))
             }
+            Work::Unpack { dest, .. } => Some((dest, true)),
             _ => None,
         }
     }
@@ -233,6 +273,17 @@ impl Work {
             // (the members are no paths of the disk)
             Work::Extract { archive, dest, .. } => vec![archive.clone(), dest.clone()],
             Work::OpenMember { archive, .. } => vec![archive.clone()],
+            Work::Compress { sources, dest, .. } => {
+                let mut all = of(sources);
+                all.push(dest.clone());
+                all
+            }
+            Work::Unpack { archives, dest, .. } => {
+                let mut all = archives.clone();
+                all.push(dest.clone());
+                all
+            }
+            Work::Check { archives } => archives.clone(),
             Work::Rename { from, to } => vec![from.clone(), to.clone()],
             Work::NewFolder { path } | Work::NewFile { path } => vec![path.clone()],
             Work::Steps(steps) => steps
@@ -296,7 +347,7 @@ pub enum Step {
     /// To the recycle bin (a copy made, a folder created, an item restored), unless the item
     /// is no longer the one stamped.
     Recycle(PathBuf, Option<Stamp>),
-    /// To the recycle bin, a folder an extraction made: only what it wrote in it and that has not
+    /// To the recycle bin, a folder an operation made: only what it put in it and that has not
     /// changed since. A folder that holds anything else stays, with it.
     RecycleMade {
         /// The folder.
@@ -371,12 +422,13 @@ pub enum Done {
         /// Where it is now.
         to: PathBuf,
     },
-    /// An item created: for `a\b\c`, the highest folder made.
+    /// An item created.
     Created {
         /// The item.
         path: PathBuf,
     },
-    /// A folder an extraction made, with what it wrote in it.
+    /// A folder made, with what the operation put in it: an extraction its files, a new folder
+    /// `a\b\c` the folders under the highest one made.
     Unpacked {
         /// The highest folder made.
         path: PathBuf,
@@ -418,6 +470,15 @@ pub struct Outcome {
     /// It did nothing, for want of its archive's password: none is known, or (`true`) the one
     /// known is wrong. It is asked for, and the operation starts again.
     pub locked: Option<bool>,
+    /// The archive `locked` is about, when the operation has several.
+    pub archive: Option<PathBuf>,
+    /// Files a test read, damaged or not ([`Work::Check`]).
+    pub files: u64,
+    /// The format of one of the archives tested keeps no checksum: it was read, and nothing says
+    /// that its files are those that were packed.
+    pub unverified: bool,
+    /// One of the archives tested does not say where it ends: files may be missing after the last.
+    pub open_ended: bool,
     /// Links of the archive left out.
     pub links: u64,
     /// The temporary copy to open ([`Work::OpenMember`]).

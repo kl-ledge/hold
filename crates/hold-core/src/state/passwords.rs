@@ -254,12 +254,15 @@ impl Core {
             secret: true,
             busy: ask.trying.then(|| messages::CHECKING.to_string()),
             on_conflict: None,
+            formats: Vec::new(),
+            format: None,
             refusal: ask.refusal.map(str::to_string),
             button: "Valider".to_string(),
             cancel: "Annuler".to_string(),
             danger: false,
             note: None,
             names: Vec::new(),
+            id: ask.shown,
             shown: ask.shown,
         })
     }

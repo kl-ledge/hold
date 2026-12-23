@@ -10,7 +10,7 @@
 //!   its share: no deadlock, at most [`BUDGET`] (or one big file) in flight.
 //! * Bigger files are compressed by the writer itself, streaming, and their local header is
 //!   patched afterwards (the output is a file, so it can seek back).
-//! * Format: UTF-8 names (flag bit 11), DOS time + the Unix "UT" extra field, Deflate or
+//! * Format: UTF-8 names (flag bit 11), DOS time + the Unix "UT" extra field (NTFS' for a date they do not hold), Deflate or
 //!   stored (whatever is smaller), ZIP64 where sizes, offsets or the entry count need it.
 //! * A password goes through the `zip` crate (WinZip AES), see [`write_aes`]: the same pool
 //!   has it seal each small file alone, so the key derivation every file needs runs in parallel.
@@ -27,8 +27,8 @@ use flate2::write::DeflateEncoder;
 
 use crate::error::{ArchiveError, At, Result};
 use crate::list::CHUNK;
-use crate::pack::{CompressCtx, Item, Part, zip_options, zip_put};
-use crate::{fs, timeconv};
+use crate::pack::{CompressCtx, Item, Part, open_item, zip_options, zip_put};
+use crate::{messages, timeconv};
 
 // tests use a small threshold so the streaming path runs on small files
 const IN_MEMORY: u64 = if cfg!(test) { 64 << 10 } else { 64 << 20 };
@@ -53,7 +53,7 @@ struct Written {
     packed: u64,
     offset: u64,
     dos: (u16, u16),
-    unix: Option<u32>,
+    dates: Vec<u8>,
     is_dir: bool,
 }
 
@@ -70,16 +70,38 @@ fn dos_time(t: Option<SystemTime>) -> (u16, u16) {
     }
 }
 
-fn unix_secs(t: Option<SystemTime>) -> Option<u32> {
-    t?.duration_since(SystemTime::UNIX_EPOCH)
-        .ok()
-        .and_then(|d| u32::try_from(d.as_secs()).ok())
+/// The extra fields of the modification time: "UT", in seconds since 1970, which has 31 bits for them;
+/// and for a date that this one or MS-DOS' field (1980 to 2107) does not hold, NTFS' own.
+fn date_fields(t: Option<SystemTime>) -> Vec<u8> {
+    /// 1980-01-02: the first day may still be 1979 in the PC's own time.
+    const DOS_BEGINS: i64 = 315_619_200;
+    let Some(t) = t else { return Vec::new() };
+    let secs = timeconv::unix_secs(t);
+    let mut e = Le::default();
+    if let Ok(secs @ 0..) = i32::try_from(secs) {
+        e.u16(0x5455).u16(5).bytes(&[1]).u32(secs.cast_unsigned());
+    }
+    let plain = (DOS_BEGINS..=i64::from(i32::MAX)).contains(&secs);
+    if let Some(ticks) = timeconv::to_filetime(t).filter(|_| !plain) {
+        // (the dates of the last change, of the last use, and of its making)
+        e.u16(0x000A).u16(32).u32(0).u16(1).u16(24);
+        e.u64(ticks).u64(ticks).u64(ticks);
+    }
+    e.0
 }
 
-/// Reads and compresses one file in memory (stored when Deflate doesn't help).
-fn pack(path: &Path, level: u32) -> Result<Packed> {
-    let raw = fs::read(path).at(path)?;
-    pack_bytes(raw, level)
+/// Reads and compresses one file in memory (stored when Deflate doesn't help). The inner error: it
+/// cannot be read.
+fn pack(item: &Item, level: u32) -> Result<io::Result<Packed>> {
+    let read = open_item(item).and_then(|(mut file, meta)| {
+        let mut raw = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0));
+        file.read_to_end(&mut raw)?;
+        Ok(raw)
+    });
+    Ok(match read {
+        Ok(raw) => Ok(pack_bytes(raw, level)?),
+        Err(e) => Err(e),
+    })
 }
 
 fn pack_bytes(raw: Vec<u8>, level: u32) -> Result<Packed> {
@@ -258,21 +280,9 @@ impl Le {
 
 const U32_MAX: u64 = 0xFFFF_FFFF;
 
-/// "UT" extra field with the modification time.
-fn ut_extra(unix: Option<u32>) -> Vec<u8> {
-    match unix {
-        Some(t) => {
-            let mut e = Le::default();
-            e.u16(0x5455).u16(5).bytes(&[1]).u32(t);
-            e.0
-        }
-        None => Vec::new(),
-    }
-}
-
 /// Local header. `zip64`: sizes go in a ZIP64 extra field (0xFFFFFFFF in the header).
 fn local_header(w: &Written, zip64: bool) -> Vec<u8> {
-    let mut extra = ut_extra(w.unix);
+    let mut extra = w.dates.clone();
     let (s32, p32) = if zip64 {
         let mut z = Le::default();
         z.u16(1).u16(16).u64(w.size).u64(w.packed);
@@ -312,7 +322,7 @@ fn central_entry(w: &Written, force64: bool) -> Vec<u8> {
     if big_off {
         z.u64(w.offset);
     }
-    let mut extra = ut_extra(w.unix);
+    let mut extra = w.dates.clone();
     let zip64 = !z.0.is_empty();
     if zip64 {
         let mut x = Le::default();
@@ -354,7 +364,7 @@ pub(crate) fn write(
     let threads = std::thread::available_parallelism()
         .map_or(4, |n| n.get())
         .clamp(1, 32);
-    let pack_one = |item: &Item| pack(&item.path, level);
+    let pack_one = |item: &Item| pack(item, level);
     let pool = Pool::new(items, &pack_one);
     let shown = part.path().display().to_string();
     let mut out = Out {
@@ -385,7 +395,7 @@ pub(crate) fn write(
                     packed: 0,
                     offset: out.pos,
                     dos: dos_time(item.mtime),
-                    unix: unix_secs(item.mtime),
+                    dates: date_fields(item.mtime),
                     is_dir: item.is_dir,
                 };
                 ctx.current = item.name.clone();
@@ -396,7 +406,14 @@ pub(crate) fn write(
                         ctx.was_cancelled = true;
                         return Err(ArchiveError::Cancelled);
                     };
-                    let p = p?;
+                    let p = match p? {
+                        Ok(p) => p,
+                        Err(e) => {
+                            ctx.leave_out(item, e);
+                            pool.release(i);
+                            continue;
+                        }
+                    };
                     (w.method, w.crc, w.size, w.packed) =
                         (p.method, p.crc, p.size, p.data.len() as u64);
                     let zip64 = force64 || w.size >= U32_MAX || w.packed >= U32_MAX;
@@ -406,17 +423,17 @@ pub(crate) fn write(
                     pool.release(i);
                     ctx.done += w.size;
                 } else {
-                    let mut src = fs::open(&item.path).at(&item.path)?;
-                    stream_big(
-                        &mut out,
-                        &mut w,
-                        &mut src,
-                        &item.path.display().to_string(),
-                        level,
-                        ctx,
-                    )?;
+                    let mut src = match open_item(item) {
+                        Ok((src, _)) => src,
+                        Err(e) => {
+                            ctx.leave_out(item, e);
+                            continue;
+                        }
+                    };
+                    stream_big(&mut out, &mut w, &mut src, &item.path, level, ctx)?;
                 }
                 ctx.emit(false);
+                ctx.wrote(item, w.size);
                 written.push(w);
             }
             Ok(())
@@ -487,7 +504,7 @@ fn stream_big<W: Write + Seek>(
     out: &mut Out<W>,
     w: &mut Written,
     src: &mut dyn Read,
-    shown: &str,
+    path: &Path,
     level: u32,
     ctx: &mut CompressCtx,
 ) -> Result<()> {
@@ -505,7 +522,10 @@ fn stream_big<W: Write + Seek>(
                 ctx.was_cancelled = true;
                 return Err(ArchiveError::Cancelled);
             }
-            let k = src.read(&mut buf).at(shown)?;
+            let read = src.read(&mut buf).inspect_err(|e| {
+                ctx.broke(path, messages::os_text(e));
+            });
+            let k = read.at(path)?;
             if k == 0 {
                 return Ok(());
             }
@@ -573,6 +593,7 @@ pub(crate) fn write_aes(
                 // its local header and data are copied as they are
                 zw.merge_archive(zip::ZipArchive::new(io::Cursor::new(one))?)?;
                 pool.release(i);
+                ctx.wrote(item, size);
                 ctx.done += size;
                 ctx.emit(false);
             }
@@ -588,7 +609,7 @@ pub(crate) fn write_aes(
 
 /// One file as a one-entry archive in memory, with a salt of its own; and the bytes read.
 fn seal(item: &Item, level: u32, password: &str) -> Result<(Vec<u8>, u64)> {
-    let src = fs::open(&item.path).at(&item.path)?;
+    let (src, _) = open_item(item).at(&item.path)?;
     let mut zw = zip::ZipWriter::new(io::Cursor::new(Vec::new()));
     zw.start_file(
         item.name.clone(),

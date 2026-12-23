@@ -659,11 +659,24 @@ mod tests {
         assert_eq!(got.text.unwrap().len(), 10);
     }
 
+    /// `load`, again while the shell gives no picture: it has a few seconds for one, which a busy
+    /// machine can use up.
+    fn drawn(load: impl Fn() -> Loaded) -> Loaded {
+        let end = Instant::now() + Duration::from_secs(60);
+        loop {
+            let got = load();
+            if got.bytes.is_some() || Instant::now() > end {
+                return got;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
     #[test]
     fn big_image_goes_through_the_shell() {
         let dir = Temp::new("big");
         let asked = dir.file("grande.bmp", &bitmap(10_016, 5_008));
-        let got = load(&asked);
+        let got = drawn(|| load(&asked));
         assert_eq!(
             got.content,
             Content::Image {
@@ -926,7 +939,7 @@ mod tests {
     fn an_image_for_the_shell_goes_through_a_copy() {
         let files = [("a.bmp", bitmap(10_016, 5_008)), ("b.tif", vec![0; 4])];
         let p = Packed::new("shell-member", ZIP, &files);
-        let got = p.load("a.bmp", 1, MEMBER_QUICK_MAX);
+        let got = drawn(|| p.load("a.bmp", 1, MEMBER_QUICK_MAX));
         assert_eq!(png_size(&got.bytes.unwrap().1), (2048, 1024));
         assert_eq!(got.facts, [messages::dimensions_fact(10_016, 5_008)]);
         let got = p.load("b.tif", 1, MEMBER_QUICK_MAX);

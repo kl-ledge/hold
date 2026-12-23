@@ -30,6 +30,20 @@ pub fn set_round_corners(hwnd: isize) -> windows::core::Result<()> {
     set_attribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &DWMWCP_ROUND)
 }
 
+/// The edge, in pixels, Windows keeps at the left, the right and the bottom of a window that can be
+/// resized, on a screen at `scale` (1.5 at 150 %). It is not seen. It does not grow as the scale
+/// does: 8 px at 100 %, 11 at 150 %.
+pub fn resize_edge(scale: f64) -> i32 {
+    use windows::Win32::UI::HiDpi::GetSystemMetricsForDpi;
+    use windows::Win32::UI::WindowsAndMessaging::{SM_CXPADDEDBORDER, SM_CXSIZEFRAME};
+    let dpi = (scale * 96.0).round() as u32;
+    // SAFETY: two numbers in, one out; no pointer. An unknown metric or scale gives 0.
+    // https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-getsystemmetricsfordpi
+    unsafe {
+        GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi)
+    }
+}
+
 fn set_attribute<T>(
     hwnd: isize,
     attribute: DWMWINDOWATTRIBUTE,
@@ -125,5 +139,12 @@ mod tests {
     fn round_corners_are_accepted() {
         let window = TestWindow::new();
         set_round_corners(window.0).expect("round corners");
+    }
+
+    #[test]
+    fn the_unseen_edge_follows_the_scaling() {
+        let (one, more) = (resize_edge(1.0), resize_edge(1.5));
+        assert!((1..=20).contains(&one), "{one}");
+        assert!(more > one && more < 2 * one, "{one}, {more}");
     }
 }

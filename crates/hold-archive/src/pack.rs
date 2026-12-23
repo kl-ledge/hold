@@ -5,21 +5,20 @@
 
 use std::cell::RefCell;
 use std::collections::HashSet;
-use std::fs::File;
+use std::fs::{File, Metadata};
 use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
-#[cfg(windows)]
-use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::SystemTime;
 
-use crate::error::{ArchiveError, At, Result};
-use crate::format::split_name;
-use crate::list::CHUNK;
+use crate::error::{ArchiveError, At, Result, guarded};
+use crate::format::{Kind, split_name};
+use crate::list::{CHUNK, End, What, scan};
 use crate::names_on_disk::unique_path;
 use crate::place::rename_free;
 use crate::{
-    CompressOptions, CompressStats, Format, Progress, fs, messages, pardeflate, timeconv, volume,
-    zipwrite,
+    CompressOptions, CompressStats, Failure, Format, Progress, Secret, fs, messages, pardeflate,
+    timeconv, volume, zipwrite,
 };
 
 /// A file or folder to pack, and its name in the archive.
@@ -29,22 +28,112 @@ pub(crate) struct Item {
     pub(crate) is_dir: bool,
     pub(crate) size: u64,
     pub(crate) mtime: Option<SystemTime>,
+    /// All that was said of it when it was collected.
+    pub(crate) meta: Metadata,
 }
 
-#[cfg(windows)]
-fn is_reparse(m: &std::fs::Metadata) -> bool {
-    // FILE_ATTRIBUTE_REPARSE_POINT
-    m.file_attributes() & 0x400 != 0
+/// The file of `item`, open, and what is said of the file that is open: the path may be another's a
+/// moment later, or nothing's.
+///
+/// # Errors
+///
+/// Those of the system, and a file that a folder or a link replaced since it was collected.
+pub(crate) fn open_item(item: &Item) -> io::Result<(File, Metadata)> {
+    let file = fs::open(&item.path)?;
+    let meta = file.metadata()?;
+    // (looked at once it is open: a link put there before was gone through)
+    if !meta.is_file() || fs::symlink_metadata(&item.path)?.file_type().is_symlink() {
+        let text = messages::NO_LONGER_A_FILE.into();
+        return Err(io::Error::other(ArchiveError::Io(text)));
+    }
+    Ok((file, meta))
 }
 
-/// Off Windows the reparse-point counterpart is a symbolic link (callers pass `symlink_metadata`).
-#[cfg(not(windows))]
-fn is_reparse(m: &std::fs::Metadata) -> bool {
-    m.file_type().is_symlink()
+/// What was found to pack.
+#[derive(Default)]
+pub(crate) struct Collected {
+    pub(crate) items: Vec<Item>,
+    /// Links and junctions, which are not followed.
+    pub(crate) links: u64,
+    /// What could not be looked at.
+    pub(crate) failed: Vec<Failure>,
 }
 
-pub(crate) fn collect(sources: &[PathBuf], skip: &[PathBuf]) -> Result<Vec<Item>> {
-    let mut items = Vec::new();
+/// Where the making of an archive stands, for a test to change its sources there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Moment {
+    /// The sources are listed.
+    Collected,
+    /// The files of a 7z's block were looked at, and none of them read.
+    Described,
+    /// This file of a 7z's block is about to be read.
+    Reading,
+    /// The archive is written, under its hidden name.
+    Written,
+}
+
+#[cfg(test)]
+type OnMoment = Box<dyn FnMut(Moment, &Path)>;
+
+#[cfg(test)]
+thread_local! {
+    /// What a test does at each [`Moment`] of the archives this thread makes.
+    pub(crate) static AT: RefCell<Option<OnMoment>> = const { RefCell::new(None) };
+}
+
+#[cfg_attr(not(test), allow(unused_variables, clippy::missing_const_for_fn))]
+fn at_moment(moment: Moment, path: &Path) {
+    #[cfg(test)]
+    AT.with_borrow_mut(|at| {
+        if let Some(at) = at {
+            at(moment, path);
+        }
+    });
+}
+
+/// The longest name of a member, in bytes: a zip has two for its length. (Windows' longest path can
+/// have more of them in UTF-8.)
+const MAX_NAME: usize = 60_000;
+
+/// Why a source could not be read, without its path.
+fn why(e: io::Error) -> String {
+    match ArchiveError::from(e) {
+        ArchiveError::Io(text) => text,
+        e => messages::text(&e),
+    }
+}
+
+/// Whether the last part of `name` is one that Hold gives to a file it is writing:
+/// `.hold-<process>-<number>.tmp`, an `a` before the number for an archive, `.part` for a member. (Not
+/// `.old`: a person's file, set aside while another takes its place.)
+fn is_own_temporary(name: &str) -> bool {
+    let name = name.rsplit('/').next().unwrap_or_default();
+    let number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+    let ours = || {
+        let (process, rest) = name.strip_prefix(".hold-")?.split_once('-')?;
+        let (n, kind) = rest.split_once('.')?;
+        let n = match kind {
+            "tmp" => n.strip_prefix('a').unwrap_or(n),
+            "part" => n,
+            _ => return None,
+        };
+        Some(number(process) && number(n))
+    };
+    ours().unwrap_or(false)
+}
+
+/// Everything in `sources`, folders before what is in them, but `skip`. Only the names and what the
+/// folders say of them are read. What cannot be is noted, and the others go on.
+///
+/// # Errors
+///
+/// A cancel, and a source that has no name.
+pub(crate) fn collect(
+    sources: &[PathBuf],
+    skip: &[PathBuf],
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Collected> {
+    let mut found = Collected::default();
     let mut used: HashSet<String> = HashSet::new();
     let skip_names: Vec<_> = skip
         .iter()
@@ -69,81 +158,81 @@ pub(crate) fn collect(sources: &[PathBuf], skip: &[PathBuf]) -> Result<Vec<Item>
     };
 
     // (a list, not a recursion: a tree can be deeper than a thread's stack)
-    let walk = |top: &Path, name: &str, items: &mut Vec<Item>| -> Result<()> {
-        let mut left = vec![(top.to_path_buf(), name.to_string())];
-        let mut is_top = true;
-        while let Some((p, name)) = left.pop() {
-            if !std::mem::take(&mut is_top) {
-                let Ok(m) = fs::symlink_metadata(&p) else {
-                    continue;
-                };
-                if is_reparse(&m) || is_skipped(&p) || !(m.is_dir() || m.is_file()) {
-                    continue;
-                }
-                items.push(Item {
-                    path: p.clone(),
-                    name: name.clone(),
-                    is_dir: m.is_dir(),
-                    size: if m.is_dir() { 0 } else { m.len() },
-                    mtime: m.modified().ok(),
-                });
-                if !m.is_dir() {
-                    continue;
-                }
-            }
-            let mut children: Vec<_> = fs::read_dir(&p)
-                .at(&p)?
-                .filter_map(|e| e.ok())
-                .map(|e| e.name)
-                .collect();
-            children.sort();
-            left.extend(
-                children
-                    .iter()
-                    .rev()
-                    .map(|c| (p.join(c), format!("{name}/{}", c.to_string_lossy()))),
-            );
-        }
-        Ok(())
-    };
-
-    for src in sources {
-        let m = fs::symlink_metadata(src).at(src)?;
-        if is_reparse(&m) || is_skipped(src) {
-            continue;
-        }
-        let base = src
+    let mut left = Vec::new();
+    for src in sources.iter().rev() {
+        let name = src
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .ok_or_else(|| ArchiveError::Io(messages::cannot_pack(src)))?;
-        // Unique top-level names so two sources called "a" do not collide inside the archive.
-        let mut name = base.clone();
-        let mut n = 2;
-        while !used.insert(name.to_lowercase()) {
-            let (stem, ext) = split_name(&base);
-            name = format!("{stem} ({n}){ext}");
-            n += 1;
-        }
-        if m.is_dir() {
-            items.push(Item {
-                path: src.clone(),
-                name: name.clone(),
-                is_dir: true,
-                size: 0,
-                mtime: m.modified().ok(),
-            });
-            walk(src, &name, &mut items)?;
-        } else if m.is_file() {
-            items.push(Item {
-                path: src.clone(),
-                name,
-                is_dir: false,
-                size: m.len(),
-                mtime: m.modified().ok(),
-            });
-        }
+        left.push((src.clone(), name, true));
     }
-    Ok(items)
+    while let Some((path, mut name, top)) = left.pop() {
+        if cancelled() {
+            return Err(ArchiveError::Cancelled);
+        }
+        let m = match fs::symlink_metadata(&path) {
+            Ok(m) => m,
+            Err(e) => {
+                let message = why(e);
+                found.failed.push(Failure { name, message });
+                continue;
+            }
+        };
+        if !top && m.is_file() && is_own_temporary(&name) {
+            continue;
+        }
+        // (a link or a junction only: a OneDrive file is a reparse point too, and is no link)
+        if m.file_type().is_symlink() {
+            found.links += 1;
+            continue;
+        }
+        if is_skipped(&path) || !(m.is_dir() || m.is_file()) {
+            continue;
+        }
+        if top {
+            // Unique top-level names so two sources called "a" do not collide inside the archive.
+            let base = name.clone();
+            let mut n = 2;
+            while !used.insert(name.to_lowercase()) {
+                let (stem, ext) = split_name(&base);
+                name = format!("{stem} ({n}){ext}");
+                n += 1;
+            }
+        }
+        if name.len() > MAX_NAME {
+            let message = messages::NAME_TOO_LONG.into();
+            found.failed.push(Failure { name, message });
+            continue;
+        }
+        found.items.push(Item {
+            path: path.clone(),
+            name: name.clone(),
+            is_dir: m.is_dir(),
+            size: if m.is_dir() { 0 } else { m.len() },
+            mtime: m.modified().ok(),
+            meta: m.clone(),
+        });
+        if !m.is_dir() {
+            continue;
+        }
+        let mut children = Vec::new();
+        let read = fs::read_dir(&path).and_then(|inside| {
+            for e in inside {
+                children.push(e?.name);
+            }
+            Ok(())
+        });
+        if let Err(e) = read {
+            let (name, message) = (name.clone(), why(e));
+            found.failed.push(Failure { name, message });
+        }
+        children.sort();
+        left.extend(children.iter().rev().map(|c| {
+            let inner = format!("{name}/{}", c.to_string_lossy());
+            (path.join(c), inner, false)
+        }));
+    }
+    Ok(found)
 }
 
 pub(crate) struct CompressCtx<'a> {
@@ -154,9 +243,61 @@ pub(crate) struct CompressCtx<'a> {
     pub(crate) last_emit: u64,
     pub(crate) was_cancelled: bool,
     pub(crate) current: String,
+    /// What is not in the archive, by its path, the others being.
+    left_out: Vec<(PathBuf, Failure)>,
+    /// The source whose reading ended the writing: the archive is begun again without it.
+    broken: Option<(PathBuf, String)>,
+    /// What is in the archive: its name, whether it is a folder, and the bytes that were read of it.
+    wrote: Vec<(String, bool, u64)>,
 }
 
-impl CompressCtx<'_> {
+impl<'a> CompressCtx<'a> {
+    pub(crate) fn new(
+        progress: &'a mut dyn FnMut(Progress),
+        cancelled: &'a dyn Fn() -> bool,
+        total: u64,
+    ) -> Self {
+        CompressCtx {
+            progress,
+            cancelled,
+            done: 0,
+            total,
+            last_emit: 0,
+            was_cancelled: false,
+            current: String::new(),
+            left_out: Vec::new(),
+            broken: None,
+            wrote: Vec::new(),
+        }
+    }
+
+    /// `item` cannot be read, and nothing of it is in the archive yet: the others go on.
+    pub(crate) fn leave_out(&mut self, item: &Item, e: io::Error) {
+        let (name, message) = (item.name.clone(), why(e));
+        self.left_out
+            .push((item.path.clone(), Failure { name, message }));
+        self.done += item.size;
+    }
+
+    /// `item` is in the archive, whole, with `size` bytes.
+    pub(crate) fn wrote(&mut self, item: &Item, size: u64) {
+        let name = as_compared(&item.name);
+        self.wrote.push((name, item.is_dir, size));
+    }
+
+    /// How many files and how many folders of `items` are in the archive.
+    fn packed(&self, items: &[Item]) -> (u64, u64) {
+        let out: HashSet<&Path> = self.left_out.iter().map(|(p, _)| p.as_path()).collect();
+        let packed = items.iter().filter(|i| !out.contains(&*i.path));
+        let (dirs, files): (Vec<&Item>, Vec<&Item>) = packed.partition(|i| i.is_dir);
+        (files.len() as u64, dirs.len() as u64)
+    }
+
+    /// The source `path` stopped being readable once some of it was in the archive.
+    pub(crate) fn broke(&mut self, path: &Path, message: String) {
+        self.broken = Some((path.to_path_buf(), message));
+    }
+
     pub(crate) fn emit(&mut self, force: bool) {
         if force
             || self.done.saturating_sub(self.last_emit) >= 128 * 1024
@@ -172,9 +313,55 @@ impl CompressCtx<'_> {
     }
 }
 
+/// A member's name as the readers all give it.
+fn as_compared(name: &str) -> String {
+    name.replace('\\', "/").trim_end_matches('/').to_string()
+}
+
+/// Reads back what the new archive `at` holds, and refuses it unless that is `wrote`, to the name and
+/// the size. A zip and a 7z have this at their end; a compressed tar is decoded, its checksum with it.
+fn reads_back(
+    at: &Path,
+    format: Format,
+    password: Option<&str>,
+    cancelled: &dyn Fn() -> bool,
+    mut wrote: Vec<(String, bool, u64)>,
+) -> Result<()> {
+    let kind = match format {
+        Format::Zip => Kind::Zip,
+        Format::SevenZ => Kind::SevenZ,
+        Format::Tar => Kind::Tar,
+        Format::TarGz => Kind::TarGz,
+        Format::TarZst => Kind::TarZst,
+    };
+    let refused = || Err(ArchiveError::Io(messages::NOT_AS_PACKED.into()));
+    let mut held = Vec::with_capacity(wrote.len());
+    let password = password.map(Secret::new);
+    let read = scan(kind, at, password.as_ref(), cancelled, &mut |found| {
+        held.push((
+            as_compared(&found.name),
+            found.what == What::Folder,
+            found.size,
+        ));
+        Ok(())
+    });
+    match read {
+        Ok(End::Whole) => {}
+        Ok(_) => return refused(),
+        // (more members than Hold opens: another program does)
+        Err(ArchiveError::TooBig) => return Ok(()),
+        Err(e @ (ArchiveError::Cancelled | ArchiveError::Io(_))) => return Err(e),
+        Err(_) => return refused(),
+    }
+    held.sort_unstable();
+    wrote.sort_unstable();
+    if held == wrote { Ok(()) } else { refused() }
+}
+
 /// File reader that reports progress and honours cancellation.
 struct Feed<'a, 'b> {
     file: File,
+    path: &'a Path,
     ctx: &'a mut CompressCtx<'b>,
 }
 
@@ -184,7 +371,9 @@ impl Read for Feed<'_, '_> {
             self.ctx.was_cancelled = true;
             return Err(io::Error::other(ArchiveError::Cancelled));
         }
-        let n = self.file.read(buf)?;
+        let n = self.file.read(buf).inspect_err(|e| {
+            self.ctx.broke(self.path, messages::os_text(e));
+        })?;
         self.ctx.done += n as u64;
         self.ctx.emit(false);
         Ok(n)
@@ -198,6 +387,8 @@ fn zstd_level(level: u32) -> i32 {
 /// The zstd encoder a tar.zst is written through, for `level` 0 to 9.
 fn zstd_encoder<W: Write>(out: W, level: u32) -> io::Result<zstd::Encoder<'static, W>> {
     let mut enc = zstd::Encoder::new(out, zstd_level(level))?;
+    // (without it a changed byte gives other files, and nothing tells)
+    enc.include_checksum(true)?;
     let _ = enc.long_distance_matching(level >= 7);
     // zstd's own worker threads (it compresses jobs of ~a few MB in parallel)
     let _ = enc.multithread(
@@ -211,8 +402,20 @@ fn zstd_encoder<W: Write>(out: W, level: u32) -> io::Result<zstd::Encoder<'stati
 /// Creates `dest_archive` from files / folders. `level` is 0 (store / fastest) to 9 (smallest);
 /// 5 is a good default. Folders are added recursively under their own name; symlinks and
 /// junctions are skipped. If `dest_archive` already exists a free name (`x (2).zip`) is used —
-/// see [`CompressStats::path`]. The archive is written to `<name>.part` and renamed on success,
-/// so cancellation or failure never leaves a truncated archive behind.
+/// see [`CompressStats::path`]. The archive is written under a hidden name beside its own and renamed
+/// once it is whole and on the disk, so cancellation or failure never leaves a truncated archive
+/// behind. Nothing that was there is written over or removed.
+///
+/// A source that cannot be read is in [`CompressStats::failed`], and the others go on. One that
+/// stops being readable half way (or, in a tar, that is cut) is left out whole: the archive is then
+/// begun again, at most 20 times. Before it has its name the archive is read back: one that does not hold
+/// the names and the sizes of what was packed is an error, and goes.
+/// (A zip with a password stops at the first file that cannot be read.)
+///
+/// # Errors
+///
+/// [`NothingPacked`](ArchiveError::NothingPacked) when no source could be read; a cancel; what the
+/// destination's disk says.
 pub fn compress(
     sources: &[PathBuf],
     dest_archive: &Path,
@@ -259,72 +462,186 @@ pub fn compress_with(
         Some(_) => unique_split_path(dest_archive),
         None => unique_path(dest_archive, true),
     };
-    let part_path = {
-        let mut s = final_path.clone().into_os_string();
-        s.push(".part");
-        PathBuf::from(s)
-    };
-    if let Some(parent) = final_path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        fs::create_dir_all(parent).at(parent)?;
-    }
     if volume.is_some() {
         volume::remove_leftover_parts(&final_path);
     }
-    let items = collect(sources, &[final_path.clone(), part_path.clone()])?;
-    let total: u64 = items.iter().map(|i| i.size).sum();
-    let mut ctx = CompressCtx {
-        progress,
-        cancelled,
-        done: 0,
-        total,
-        last_emit: 0,
-        was_cancelled: false,
-        current: String::new(),
-    };
-
-    let mut part = match volume {
-        Some(v) => Part::Split(volume::VolumeWriter::new(&final_path, v)?),
-        None => Part::One(create_part(&part_path).at(&part_path)?, part_path.clone()),
-    };
-    let dict = opts.dict_size;
-    let res = write_items(&items, &mut part, format, level, password, dict, &mut ctx);
-    match res {
-        Ok(()) => {
-            let (path, archive_bytes) = match part {
-                Part::One(file, _) => {
-                    drop(file);
-                    let archive_bytes = fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
-                    // (never over an archive that took the name meanwhile: the next free one)
-                    let path = rename_free(&part_path, &final_path, true).at(&final_path)?;
-                    (path, archive_bytes)
-                }
-                Part::Split(parts) => {
-                    let archive_bytes = parts.len();
-                    (parts.finish()?, archive_bytes)
-                }
-            };
-            ctx.emit(true);
-            Ok(CompressStats {
-                path,
-                files: items.iter().filter(|i| !i.is_dir).count() as u64,
-                dirs: items.iter().filter(|i| i.is_dir).count() as u64,
-                bytes: total,
-                archive_bytes,
-            })
-        }
+    let found = collect(sources, std::slice::from_ref(&final_path), cancelled)?;
+    if found.items.is_empty() {
+        return Err(match found.failed.is_empty() {
+            true => ArchiveError::Io(messages::ONLY_LINKS.into()),
+            false => ArchiveError::NothingPacked(found.failed),
+        });
+    }
+    at_moment(Moment::Collected, &final_path);
+    // (once the sources are listed: it may be in one of them)
+    let folder = final_path.parent().unwrap_or(Path::new(""));
+    let folders = make_folders(folder).at(folder)?;
+    match write_archive(found, &final_path, format, level, opts, progress, cancelled) {
+        Ok(made) => Ok(CompressStats { folders, ..made }),
         Err(e) => {
-            match part {
-                Part::One(file, _) => {
-                    drop(file);
-                    let _ = fs::remove_file(&part_path);
+            remove_folders(&folders);
+            Err(e)
+        }
+    }
+}
+
+/// Makes the folder `at` and those missing above it; gives those it made, the highest first. On an
+/// error none of them stays.
+fn make_folders(at: &Path) -> io::Result<Vec<PathBuf>> {
+    let above = at.ancestors().filter(|p| !p.as_os_str().is_empty());
+    let missing: Vec<&Path> = above
+        .take_while(|p| !fs::metadata(p).is_ok_and(|m| m.is_dir()))
+        .collect();
+    let mut made = Vec::new();
+    for dir in missing.into_iter().rev() {
+        match fs::create_dir(dir) {
+            Ok(()) => made.push(dir.to_path_buf()),
+            // (another program's, meanwhile)
+            Err(e)
+                if e.kind() == io::ErrorKind::AlreadyExists
+                    && fs::metadata(dir).is_ok_and(|m| m.is_dir()) => {}
+            Err(e) => {
+                remove_folders(&made);
+                return Err(e);
+            }
+        }
+    }
+    Ok(made)
+}
+
+/// Removes `made` again, but what is no longer empty.
+fn remove_folders(made: &[PathBuf]) {
+    for dir in made.iter().rev() {
+        let _ = fs::remove_dir(dir);
+    }
+}
+
+/// Writes what was `found` as the archive `final_path`, or beside what has taken that name.
+fn write_archive(
+    found: Collected,
+    final_path: &Path,
+    format: Format,
+    level: u32,
+    opts: &CompressOptions,
+    progress: &mut dyn FnMut(Progress),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<CompressStats> {
+    let password = opts.password.as_deref().filter(|p| !p.is_empty());
+    let volume = opts.volume_size.filter(|v| *v > 0);
+    let mut items = found.items;
+    let mut failed = found.failed;
+    let mut again = 0;
+    loop {
+        let total: u64 = items.iter().map(|i| i.size).sum();
+        let mut ctx = CompressCtx::new(progress, cancelled, total);
+        let (mut part, hidden) = match volume {
+            Some(v) => (Part::Split(volume::VolumeWriter::new(final_path, v)?), None),
+            None => {
+                let (file, hidden) = create_hidden(final_path).at(final_path)?;
+                (Part::One(file, final_path.to_path_buf()), Some(hidden))
+            }
+        };
+        let dict = opts.dict_size;
+        // (were a thread to panic, what is half written goes all the same)
+        let written = guarded(|| {
+            write_items(&items, &mut part, format, level, password, dict, &mut ctx)?;
+            if ctx.packed(&items).0 == 0 && !(ctx.left_out.is_empty() && failed.is_empty()) {
+                let left = ctx.left_out.drain(..).map(|(_, f)| f);
+                let failed = failed.iter().cloned().chain(left).collect();
+                return Err(ArchiveError::NothingPacked(failed));
+            }
+            // (a share, or a disk that is full, may say so only now)
+            if let Part::One(file, _) = &part {
+                file.sync_all().at(final_path)?;
+            }
+            at_moment(Moment::Written, hidden.as_deref().unwrap_or(final_path));
+            // (the parts of a split one have no name to read them by yet; Hold makes none)
+            if let Some(hidden) = &hidden {
+                let wrote = std::mem::take(&mut ctx.wrote);
+                reads_back(hidden, format, password, cancelled, wrote)?;
+            }
+            if (ctx.cancelled)() {
+                return Err(ArchiveError::Cancelled);
+            }
+            Ok(())
+        });
+        let e = match written {
+            Ok(()) => {
+                let (path, archive_bytes) = match (part, &hidden) {
+                    (Part::One(file, _), Some(hidden)) => {
+                        let archive_bytes = file.metadata().map(|m| m.len()).unwrap_or(0);
+                        drop(file);
+                        // (never over an archive that took the name meanwhile: the next free one)
+                        let path = rename_free(hidden, final_path, true)
+                            .inspect_err(|_| drop(fs::remove_file(hidden)))
+                            .at(final_path)?;
+                        (path, archive_bytes)
+                    }
+                    (Part::Split(parts), _) => {
+                        let archive_bytes = parts.len();
+                        (parts.finish()?, archive_bytes)
+                    }
+                    (Part::One(..), None) => unreachable!("one file has its hidden name"),
+                };
+                ctx.emit(true);
+                let (files, dirs) = ctx.packed(&items);
+                failed.extend(ctx.left_out.into_iter().map(|(_, f)| f));
+                return Ok(CompressStats {
+                    path,
+                    files,
+                    dirs,
+                    bytes: total,
+                    archive_bytes,
+                    skipped_links: found.links,
+                    failed,
+                    folders: Vec::new(),
+                });
+            }
+            Err(e) => e,
+        };
+        let (was_cancelled, broken) = (ctx.was_cancelled, ctx.broken.take());
+        match part {
+            Part::One(file, _) => {
+                drop(file);
+                if let Some(hidden) = hidden {
+                    let _ = fs::remove_file(&hidden);
                 }
-                Part::Split(parts) => parts.discard(),
             }
-            if ctx.was_cancelled || (ctx.cancelled)() {
-                Err(ArchiveError::Cancelled)
-            } else {
-                Err(e)
-            }
+            Part::Split(parts) => parts.discard(),
+        }
+        if was_cancelled || cancelled() {
+            return Err(ArchiveError::Cancelled);
+        }
+        let Some((path, message)) = broken.filter(|_| again < BEGUN_AGAIN) else {
+            return Err(e);
+        };
+        let Some(at) = items.iter().position(|i| i.path == path) else {
+            return Err(e);
+        };
+        again += 1;
+        let name = items.remove(at).name;
+        failed.push(Failure { name, message });
+        if items.is_empty() {
+            return Err(ArchiveError::NothingPacked(failed));
+        }
+    }
+}
+
+/// How many times an archive is begun again without a source that stopped being readable. (More, and
+/// it is the disk or the share that goes.)
+const BEGUN_AGAIN: usize = 20;
+
+/// A new file beside `archive`, under a name that nothing has, for the archive to be written into;
+/// and its path. An open that finds anything at the name, a link too, fails.
+fn create_hidden(archive: &Path) -> io::Result<(File, PathBuf)> {
+    static N: AtomicU32 = AtomicU32::new(0);
+    loop {
+        let n = N.fetch_add(1, Ordering::Relaxed);
+        let name = format!(".hold-{}-a{n}.tmp", std::process::id());
+        let at = archive.with_file_name(name);
+        match fs::create_new(&at) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            made => return made.map(|file| (file, at)),
         }
     }
 }
@@ -373,11 +690,21 @@ pub(crate) fn write_items(
     }
 }
 
-fn feed<'a, 'b>(item: &Item, ctx: &'a mut CompressCtx<'b>) -> Result<Feed<'a, 'b>> {
+/// `item` open, to be read through `ctx`; `None` when it cannot be, which is noted.
+fn feed<'a, 'b>(item: &'a Item, ctx: &'a mut CompressCtx<'b>) -> Option<Feed<'a, 'b>> {
     ctx.current = item.name.clone();
     ctx.emit(true);
-    let file = fs::open(&item.path).at(&item.path)?;
-    Ok(Feed { file, ctx })
+    match open_item(item) {
+        Ok((file, _)) => Some(Feed {
+            file,
+            path: &item.path,
+            ctx,
+        }),
+        Err(e) => {
+            ctx.leave_out(item, e);
+            None
+        }
+    }
 }
 
 /// The options the `zip` crate writes `item` with, before any encryption.
@@ -419,15 +746,19 @@ pub(crate) fn zip_put<W: Write + Seek>(
     let opts = zip_options(item, level);
     if item.is_dir {
         zw.add_directory(item.name.clone(), opts)?;
+        ctx.wrote(item, 0);
     } else {
+        let Some(src) = feed(item, ctx) else {
+            return Ok(());
+        };
         if let Some(pw) = password {
             let opts = opts.with_aes_encryption(zip::AesMode::Aes256, pw);
             zw.start_file(item.name.clone(), opts)?;
         } else {
             zw.start_file(item.name.clone(), opts)?;
         }
-        let src = feed(item, ctx)?;
-        io::copy(&mut BufReader::with_capacity(CHUNK, src), zw)?;
+        let size = io::copy(&mut BufReader::with_capacity(CHUNK, src), zw)?;
+        ctx.wrote(item, size);
     }
     Ok(())
 }
@@ -479,10 +810,19 @@ pub(crate) fn sz_content_methods(
 /// readers of all its files up front: thousands of open handles otherwise). Reports
 /// progress and honours cancellation from the calling thread.
 struct LazySource<'a, 'b> {
-    path: PathBuf,
+    item: &'a Item,
     file: Option<File>,
     finished: bool,
+    /// The bytes read so far.
+    size: u64,
     ctx: &'a RefCell<&'a mut CompressCtx<'b>>,
+}
+
+impl LazySource<'_, '_> {
+    fn broke(&self, e: &io::Error) {
+        let message = messages::os_text(e);
+        self.ctx.borrow_mut().broke(&self.item.path, message);
+    }
 }
 
 impl Read for LazySource<'_, '_> {
@@ -498,22 +838,27 @@ impl Read for LazySource<'_, '_> {
             }
         }
         if self.file.is_none() {
-            let f = fs::open(&self.path)
-                .at(&self.path)
-                .map_err(io::Error::other)?;
+            at_moment(Moment::Reading, &self.item.path);
+            let (f, _) = open_item(self.item).inspect_err(|e| self.broke(e))?;
             self.file = Some(f);
             self.ctx.borrow_mut().current = self
+                .item
                 .path
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
         }
-        let n = self.file.as_mut().unwrap().read(buf)?;
+        let read = self.file.as_mut().unwrap().read(buf);
+        let n = read.inspect_err(|e| self.broke(e))?;
         if n == 0 {
             self.file = None;
             self.finished = true;
         }
+        self.size += n as u64;
         let mut c = self.ctx.borrow_mut();
+        if n == 0 {
+            c.wrote(self.item, self.size);
+        }
         c.done += n as u64;
         c.emit(false);
         Ok(n)
@@ -554,7 +899,7 @@ pub const DICT_MAX: u64 = 1 << 30;
 /// means decoding everything.
 const SOLID_BLOCK: u64 = 1 << 30;
 
-/// Opens the file an archive is written into before it is renamed into place (`<archive>.part`). Its name can be known in advance, so
+/// Opens a file a part of an archive is written into before it is renamed into place (`<archive>.001.part`). Its name can be known in advance, so
 /// whoever can write to the folder could put a link there between our removal of a leftover and the open, and a plain create would
 /// follow it and write over the file it points to (a private security report: a folder shared with others). A leftover (a crashed run's, or
 /// such a link: removing a link removes the link, not what it points to) is removed, then the file is made new: an open that finds
@@ -564,14 +909,15 @@ pub(crate) fn create_part(part: &Path) -> io::Result<File> {
     fs::create_new(part)
 }
 
-/// What [`compress_with`] writes an archive into before it gets its name: its `.part` file, or the parts it is split into.
+/// What [`compress_with`] writes an archive into before it gets its name: a file of a hidden name, with the name to give in messages, or
+/// the parts it is split into.
 pub(crate) enum Part {
     One(File, PathBuf),
     Split(volume::VolumeWriter),
 }
 
 impl Part {
-    /// The file's name for messages: the `.part` file's, or the archive's for its parts.
+    /// The archive's name, for messages.
     pub(crate) fn path(&self) -> &Path {
         match self {
             Part::One(_, path) => path,
@@ -632,6 +978,34 @@ impl Seek for CancelOnWrite<'_> {
     }
 }
 
+/// `item` as a 7z's header has it, `meta` being said of it. (Not the crate's own `from_path`, which
+/// asks the disk once more: an entry said to have no data, of a file missing at that moment, and
+/// every file after it has the bytes of its neighbour.)
+fn sz_entry(item: &Item, meta: &Metadata) -> sevenz_rust2::ArchiveEntry {
+    use sevenz_rust2::{ArchiveEntry, NtTime};
+    let date = |t: io::Result<SystemTime>| {
+        let t = t.ok().and_then(|t| NtTime::try_from(t).ok());
+        t.filter(|&t| u64::from(t) > 0)
+    };
+    let (modified, created, accessed) = (
+        date(meta.modified()),
+        date(meta.created()),
+        date(meta.accessed()),
+    );
+    ArchiveEntry {
+        name: item.name.clone(),
+        has_stream: !item.is_dir,
+        is_directory: item.is_dir,
+        has_last_modified_date: modified.is_some(),
+        last_modified_date: modified.unwrap_or_default(),
+        has_creation_date: created.is_some(),
+        creation_date: created.unwrap_or_default(),
+        has_access_date: accessed.is_some(),
+        access_date: accessed.unwrap_or_default(),
+        ..ArchiveEntry::default()
+    }
+}
+
 fn write_7z(
     items: &[Item],
     part: &mut Part,
@@ -658,8 +1032,9 @@ fn write_7z(
             ctx.was_cancelled = true;
             return Err(ArchiveError::Cancelled);
         }
-        let entry = ArchiveEntry::from_path(fs::system(&item.path), item.name.clone());
+        let entry = sz_entry(item, &item.meta);
         sw.push_archive_entry::<&[u8]>(entry, None)?;
+        ctx.wrote(item, 0);
     }
     // the rest solid (like 7-Zip), in blocks; LZMA2 compresses each block on several threads
     let cell = RefCell::new(ctx);
@@ -671,18 +1046,47 @@ fn write_7z(
             bytes += files[end].size;
             end += 1;
         }
-        let block = &files[start..end];
-        let entries: Vec<ArchiveEntry> = block
+        // (nothing of the block is written yet: one that cannot be opened is left out here)
+        let mut entries: Vec<ArchiveEntry> = Vec::new();
+        let block: Vec<&Item> = files[start..end]
             .iter()
-            .map(|i| ArchiveEntry::from_path(fs::system(&i.path), i.name.clone()))
+            .copied()
+            .filter(|item| {
+                let mut ctx = cell.borrow_mut();
+                if (ctx.cancelled)() {
+                    ctx.was_cancelled = true;
+                }
+                if ctx.was_cancelled {
+                    return false;
+                }
+                match open_item(item) {
+                    Ok((_, meta)) => {
+                        entries.push(sz_entry(item, &meta));
+                        true
+                    }
+                    Err(e) => {
+                        ctx.leave_out(item, e);
+                        false
+                    }
+                }
+            })
             .collect();
+        if cell.borrow().was_cancelled {
+            return Err(ArchiveError::Cancelled);
+        }
+        start = end;
+        if block.is_empty() {
+            continue;
+        }
+        at_moment(Moment::Described, &block[0].path);
         let readers: Vec<SourceReader<LazySource>> = block
             .iter()
             .map(|i| {
                 SourceReader::new(LazySource {
-                    path: i.path.clone(),
+                    item: i,
                     file: None,
                     finished: false,
+                    size: 0,
                     ctx: &cell,
                 })
             })
@@ -692,7 +1096,6 @@ fn write_7z(
             return Err(ArchiveError::Cancelled);
         }
         r?;
-        start = end;
     }
     let finished = sw.finish();
     if cancelled() {
@@ -714,38 +1117,103 @@ pub(crate) fn tar_put<W: Write>(
     }
     let mut h = tar::Header::new_gnu();
     if item.is_dir {
-        h.set_metadata(&fs::metadata(&item.path).at(&item.path)?);
+        let date = tar_metadata(&mut h, &item.meta);
         h.set_entry_type(tar::EntryType::Directory);
         h.set_size(0);
-        tb.append_data(&mut h, format!("{}/", item.name), io::empty())?;
+        let name = format!("{}/", item.name);
+        tar_add(tb, &mut h, &name, date, io::empty())?;
+        ctx.wrote(item, 0);
     } else {
         // the size of the file as it is open: a log may have grown since it was collected
-        let src = feed(item, ctx)?;
-        let meta = src.file.metadata().at(&item.path)?;
+        let Some(src) = feed(item, ctx) else {
+            return Ok(());
+        };
+        let meta = match src.file.metadata() {
+            Ok(meta) => meta,
+            Err(e) => {
+                src.ctx.leave_out(item, e);
+                return Ok(());
+            }
+        };
         let size = meta.len();
-        h.set_metadata(&meta);
+        let date = tar_metadata(&mut h, &meta);
         h.set_entry_type(tar::EntryType::Regular);
         h.set_size(size);
         let src = Exactly {
             inner: src,
             left: size,
-            path: &item.path,
         };
-        tb.append_data(&mut h, &item.name, BufReader::with_capacity(CHUNK, src))?;
+        let src = BufReader::with_capacity(CHUNK, src);
+        tar_add(tb, &mut h, &item.name, date, src)?;
+        ctx.wrote(item, size);
     }
     Ok(())
+}
+
+/// Says in `header` what `meta` says. A date before 1970, which its field cannot hold, is given back, in
+/// seconds: there it is 1970.
+fn tar_metadata(header: &mut tar::Header, meta: &Metadata) -> Option<i64> {
+    #[cfg(not(windows))]
+    header.set_metadata(meta);
+    // (what the crate says there, but that it cannot count back from 1970)
+    #[cfg(windows)]
+    {
+        let all = if meta.is_dir() { 0o555 } else { 0o444 };
+        let write = if meta.permissions().readonly() {
+            0
+        } else {
+            0o200
+        };
+        header.set_uid(0);
+        header.set_gid(0);
+        header.set_mode(all | write);
+    }
+    let secs = meta.modified().map_or(0, timeconv::unix_secs);
+    header.set_mtime(u64::try_from(secs).unwrap_or(0));
+    (secs < 0).then_some(secs)
+}
+
+/// Adds an entry named `name`. One that has more than ASCII is said to be UTF-8, in a header of its own
+/// (pax): Windows' `tar.exe` takes the bytes of the entry's header for letters of the PC's code page.
+/// `date`: the one that has to be there too ([`tar_metadata`]).
+fn tar_add<W: Write>(
+    tb: &mut tar::Builder<W>,
+    header: &mut tar::Header,
+    name: &str,
+    date: Option<i64>,
+    data: impl Read,
+) -> io::Result<()> {
+    if name.is_ascii() && date.is_none() {
+        return tb.append_data(header, name, data);
+    }
+    let date = date.map(|secs| secs.to_string());
+    let date = date.as_ref().map(|secs| ("mtime", secs.as_bytes()));
+    tb.append_pax_extensions([("path", name.as_bytes())].into_iter().chain(date))?;
+    // (the entry's own has what fits, for a reader that knows no pax. Not the GNU way of a long name
+    // besides: tar.exe reads nothing right of an entry that has both)
+    let field = &mut header.as_old_mut().name;
+    let shown = name
+        .chars()
+        .map(|c| if c.is_ascii() { c as u8 } else { b'_' });
+    field.fill(0);
+    let last = field.len() - 1;
+    field[..last]
+        .iter_mut()
+        .zip(shown)
+        .for_each(|(b, c)| *b = c);
+    header.set_cksum();
+    tb.append(header, data)
 }
 
 /// The bytes a tar header announced, no more and no less: the tar crate copies what it is given without comparing, and every
 /// entry after a file that grew or shrank meanwhile would be out of its place. What was added since is left out; a file that
 /// ends early is an error.
-struct Exactly<'a, R> {
-    inner: R,
+struct Exactly<'a, 'b> {
+    inner: Feed<'a, 'b>,
     left: u64,
-    path: &'a Path,
 }
 
-impl<R: Read> Read for Exactly<'_, R> {
+impl Read for Exactly<'_, '_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let want = usize::try_from(self.left).map_or(buf.len(), |left| buf.len().min(left));
         if want == 0 {
@@ -753,7 +1221,9 @@ impl<R: Read> Read for Exactly<'_, R> {
         }
         let n = self.inner.read(&mut buf[..want])?;
         if n == 0 {
-            let text = messages::at_path(self.path, messages::FILE_SHRANK);
+            let Feed { path, ctx, .. } = &mut self.inner;
+            ctx.broke(path, messages::FILE_SHRANK.into());
+            let text = messages::at_path(path, messages::FILE_SHRANK);
             return Err(io::Error::other(ArchiveError::Io(text)));
         }
         self.left -= n as u64;

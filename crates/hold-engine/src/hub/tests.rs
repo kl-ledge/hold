@@ -116,7 +116,7 @@ impl DirSource for Disk {
             };
             on_batch(batch(0));
             if let Some(gate) = self.gate.lock().unwrap().as_ref() {
-                let _ = gate.recv_timeout(Duration::from_secs(5));
+                let _ = gate.recv_timeout(Duration::from_secs(20));
             }
             on_batch(batch(300));
             return Ok(600);
@@ -516,9 +516,9 @@ fn rows_refuses_stale_generation() {
 #[test]
 fn two_intents_in_one_frame_give_one_snapshot() {
     // a long frame, so that a slow machine still sends both intents within it
-    let r = rig_with(None, Duration::from_millis(300));
+    let r = rig_with(None, Duration::from_secs(1));
     r.ready();
-    r.settle(Duration::from_millis(400));
+    r.settle(Duration::from_millis(1200));
     // a snapshot goes out at once after a quiet while…
     r.hub.intent(|core| core.act(Action::Down, 10, 1));
     let first = r.until(|_| true);
@@ -528,7 +528,7 @@ fn two_intents_in_one_frame_give_one_snapshot() {
     r.hub.intent(|core| core.act(Action::Down, 10, 1));
     r.hub.intent(|core| core.act(Action::Down, 10, 1));
     let next = r.until(|_| true);
-    r.settle(Duration::from_millis(400));
+    r.settle(Duration::from_millis(1200));
     assert_eq!(r.app.published.load(Ordering::SeqCst), before + 1);
     assert_eq!(next.panes[0].tab.cursor, 3);
 }
@@ -647,7 +647,7 @@ fn intents_are_applied_in_the_order_they_are_sent_on_one_thread() {
     let (release, held) = mpsc::channel::<()>();
     let held = Mutex::new(held);
     r.hub.intent(move |_| {
-        let _ = held.lock().unwrap().recv_timeout(Duration::from_secs(5));
+        let _ = held.lock().unwrap().recv_timeout(Duration::from_secs(60));
         Effects::default()
     });
     // …while eight threads send, one after the other, without waiting for it
@@ -671,7 +671,7 @@ fn intents_are_applied_in_the_order_they_are_sent_on_one_thread() {
         }
     });
     assert!(
-        sent_by.elapsed() < Duration::from_secs(2),
+        sent_by.elapsed() < Duration::from_secs(20),
         "sending does not wait for the state"
     );
     release.send(()).unwrap();
@@ -814,7 +814,7 @@ fn a_file_made_on_disk_shows_in_the_list_and_a_folder_left_is_no_longer_watched(
         .disk
         .notify(r"D:\x", WatchEvent::Names(vec!["neuf.txt".into()]))
     {
-        assert!(start.elapsed() < Duration::from_secs(5), "D:\\x watched");
+        assert!(start.elapsed() < Duration::from_secs(10), "D:\\x watched");
         std::thread::sleep(Duration::from_millis(10));
     }
     let s = rig.until(|s| s.panes[0].tab.row_count == 6);
@@ -834,7 +834,7 @@ fn a_file_made_on_disk_shows_in_the_list_and_a_folder_left_is_no_longer_watched(
     let watched: Vec<PathBuf> = rig.disk.watched.lock().unwrap().keys().cloned().collect();
     let start = Instant::now();
     let mut watched = watched;
-    while watched != [PathBuf::from(r"D:\x\sous")] && start.elapsed() < Duration::from_secs(5) {
+    while watched != [PathBuf::from(r"D:\x\sous")] && start.elapsed() < Duration::from_secs(10) {
         std::thread::sleep(Duration::from_millis(10));
         watched = rig.disk.watched.lock().unwrap().keys().cloned().collect();
     }

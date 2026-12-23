@@ -207,6 +207,9 @@ pub type AskRoom = dyn Fn(&Path, u64, u64) -> NoRoom + Send + Sync;
 /// Told of a file about to be replaced, once its new content is ready beside it.
 pub type OnReplaced = dyn Fn(&Path) -> Kept + Send + Sync;
 
+/// Whether an item is still the one meant, by what is there now (see [`Tracker::still`]).
+pub type Still = dyn Fn(&Path, &std::fs::Metadata) -> bool + Send + Sync;
+
 /// Progress reporting and questions for one operation.
 pub struct Tracker {
     /// Bytes, when the engine counts them (see [`ByteProgress`]). Shared so the service can
@@ -240,6 +243,12 @@ pub struct Tracker {
     /// (`recycle_sparing`), and the items it stopped at.
     spare_unrecyclable: AtomicBool,
     unrecyclable: Mutex<Vec<PathBuf>>,
+    /// Asked of each item just before it goes to the Recycle Bin, with what is there: `false`
+    /// leaves it where it is, in [`Tracker::changed`].
+    pub still: Option<Box<Still>>,
+    /// The items left because they are no longer what the asker saw ([`Tracker::still`]), or are
+    /// gone.
+    pub changed: Mutex<Vec<PathBuf>>,
 }
 
 /// The answer to [`Tracker::no_room`].
@@ -278,7 +287,26 @@ impl Tracker {
             binned: Arc::default(),
             spare_unrecyclable: AtomicBool::new(false),
             unrecyclable: Mutex::default(),
+            still: None,
+            changed: Mutex::default(),
         }
+    }
+
+    /// Whether the item at `p` is no longer the one meant ([`Tracker::still`]): it is then noted
+    /// in [`Tracker::changed`]. Without the question, never.
+    pub(crate) fn no_longer(&self, p: &Path) -> bool {
+        let Some(still) = &self.still else {
+            return false;
+        };
+        let now = std::fs::symlink_metadata(p);
+        let changed = match now {
+            Ok(m) => !still(p, &m),
+            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+        };
+        if changed {
+            lock(&self.changed).push(p.to_path_buf());
+        }
+        changed
     }
 
     /// The tracker, with every file a "Replace" writes over sent to the Recycle Bin when the
@@ -623,7 +651,7 @@ impl std::error::Error for IntoOwnFolder {}
 
 /// `p` as Windows reads it, for comparing: no `\\?\` or `\\?\UNC\` prefix, one kind of
 /// separator, no trailing separator, lower case.
-fn plain_key(p: &Path) -> String {
+pub(crate) fn plain_key(p: &Path) -> String {
     let s = p.to_string_lossy().replace('/', "\\");
     let s = if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
         format!(r"\\{rest}")
@@ -941,7 +969,8 @@ pub(crate) fn delete_through_engine(
 /// sure?" is answered here. To the bin: one rename per item on a fixed NTFS drive
 /// (`fastrecycle`), the shell's engine for the rest; for good: Hold's parallel delete
 /// (`fastdelete`), the engine for what it cannot remove. Every item done is in
-/// `tracker.results` as (item, its place in the bin) for a delete to the bin.
+/// `tracker.results` as (item, its place in the bin) for a delete to the bin; those left
+/// because they changed are in `tracker.changed`, and are no failure.
 ///
 /// # Errors
 ///
@@ -955,10 +984,12 @@ pub fn delete_tracked(
         let threads = super::fastdelete::threads_for(paths);
         return super::fastdelete::delete_permanent(paths, tracker, threads);
     }
-    let rest = super::fastrecycle::recycle(paths, &tracker);
+    let mut rest = super::fastrecycle::recycle(paths, &tracker);
     if tracker.cancelled() {
         return Ok(false);
     }
+    // (looked at again: the engine takes what is there)
+    rest.retain(|p| !tracker.no_longer(p));
     if rest.is_empty() {
         return Ok(true);
     }
