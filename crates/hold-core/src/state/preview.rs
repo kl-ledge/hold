@@ -331,7 +331,7 @@ impl Core {
         }
     }
 
-    /// Ctrl R, F2: a preview that failed is read again; any other is what the disk holds.
+    /// Ctrl R: a preview that failed is read again; any other is what the disk holds.
     pub(super) fn retry_preview(&mut self) {
         if self
             .preview

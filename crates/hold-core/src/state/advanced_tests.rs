@@ -347,3 +347,31 @@ fn the_list_keeps_twenty_names_and_the_session_keeps_them() {
     let mut again = Core::new(settings, PathBuf::from(r"D:\Projets"), Env::plain());
     assert_eq!(names_listed(&mut again), listed);
 }
+
+#[test]
+fn effacer_s_folder_is_the_active_pane_s_before_the_search_in_results() {
+    let mut core = home();
+    act(&mut core, Action::AdvancedSearch);
+    let window = core.snapshot().advanced.expect("the window");
+    assert_eq!(window.home, PathBuf::from(r"D:\Projets"));
+    // a search elsewhere, from D:\Projets: Alt F7 in its results tab
+    let fx = core.advanced_start(Advanced::named(
+        "",
+        Places::Folders(vec![PathBuf::from(r"E:\Archives")]),
+    ));
+    let tab = tab_view(&core).id;
+    core.on_found(
+        tab,
+        fx.find[0].run,
+        vec![(
+            PathBuf::from(r"E:\Archives\x.txt"),
+            Entry::new("x.txt", crate::entry::EntryKind::File, 1, 0, 0),
+        )],
+    );
+    assert!(tab_view(&core).results.is_some());
+    act(&mut core, Action::AdvancedSearch);
+    let window = core.snapshot().advanced.expect("the window");
+    assert!(window.filled);
+    // never `<résultats N>`, nor the folder searched
+    assert_eq!(window.home, PathBuf::from(r"D:\Projets"));
+}

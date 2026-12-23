@@ -155,6 +155,9 @@ pub struct AdvancedWindow {
     pub places: Vec<PlaceChoice>,
     /// « Rechercher »'s list: the names searched for, the most recent first.
     pub names: Vec<String>,
+    /// What « Effacer » puts back in « Dans »: the active pane's folder, for a results tab the
+    /// folder it was on before the search, as when the window opens empty.
+    pub home: PathBuf,
 }
 
 /// A line of « Dans »'s list: choosing it puts its [`text`](Self::text) in the field.
@@ -379,6 +382,7 @@ impl Core {
                 date_error: None,
                 places: Vec::new(),
                 names: Vec::new(),
+                home: PathBuf::new(),
             },
             from,
         });
@@ -417,6 +421,7 @@ impl Core {
                     date_error,
                     places: Vec::new(),
                     names: Vec::new(),
+                    home: PathBuf::new(),
                 },
                 from,
             });
@@ -1053,6 +1058,10 @@ impl Core {
         self.advanced.as_ref().map(|w| AdvancedWindow {
             places: self.place_choices(),
             names: self.advanced_names.clone(),
+            home: {
+                let (p, t) = self.active();
+                self.tab(p, t).kept_path().to_path_buf()
+            },
             ..w.view.clone()
         })
     }
