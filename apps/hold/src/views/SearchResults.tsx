@@ -195,7 +195,12 @@ export function SearchResults({
           ))}
       {view.emptyLine && <div className="hold-search-empty">{view.emptyLine}</div>}
       {view.contentToo && (
-        <div role="option" aria-selected="true" className="hold-search-row hold-search-content is-chosen" onClick={onContent}>
+        <div
+          role="option"
+          aria-selected={view.chosen === null}
+          className={`hold-search-row hold-search-content${view.chosen === null ? " is-chosen" : ""}`}
+          onClick={onContent}
+        >
           <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" className="hold-search-content-icon">
             <path d="M6 3h8l4 4v5" />
             <path d="M14 3v4h4M6 3v18h6M9 11h5M9 15h3" />

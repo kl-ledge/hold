@@ -8,6 +8,17 @@ import { TabMenu } from "./TabMenu";
 const RESULTS_TITLE = "Recherche : ";
 
 /**
+ * A tab of search results: the open one says so by its `results`; the others have only their
+ * title, which Rust writes « Recherche : … » (a folder's name cannot hold « : »).
+ * @param pane - The pane.
+ * @param n - The tab's index.
+ * @returns The tab shows a search's results.
+ */
+function isResults(pane: PaneView, n: number): boolean {
+  return n === pane.activeTab ? pane.tab.results !== null : pane.tabs[n]!.title.startsWith(RESULTS_TITLE);
+}
+
+/**
  * The pane's tab bar, « A · Pastilles » (`docs/mockups/lot-1/Onglets.dc.html`): pills on the
  * pane's colour, the active one filled, the others in secondary ink, no coral; a padlock
  * before a locked tab's title; a cross on the active or hovered tab, never on a locked one;
@@ -45,7 +56,7 @@ export function TabBar({ pane, act }: { pane: PaneView; act: (action: Action) =>
                 <path d="M8 11V7a4 4 0 0 1 8 0v4" />
               </svg>
             )}
-            {t.title.startsWith(RESULTS_TITLE) && (
+            {isResults(pane, n) && (
               <svg role="img" aria-label="Résultats de recherche" width="12" height="12" viewBox="0 0 24 24" className="hold-tab-search">
                 <circle cx="11" cy="11" r="7" />
                 <path d="M20 20l-3.5-3.5" />
