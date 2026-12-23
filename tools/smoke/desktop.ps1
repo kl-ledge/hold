@@ -36,6 +36,7 @@ public static class Desk {
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr w);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr w, out RECT r);
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr w, out RECT r);
     [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr w, ref POINT p);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr w, out uint pid);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr w, StringBuilder s, int n);
@@ -112,6 +113,14 @@ public static class Desk {
 
     public static POINT Client(IntPtr w) { var p = new POINT(); ClientToScreen(w, ref p); return p; }
 
+    // The window without the border Windows keeps around it (wider than one sees, it may go off
+    // the screen), on the screen.
+    public static RECT Inside(IntPtr w) {
+        RECT r; GetClientRect(w, out r);
+        var p = Client(w);
+        return new RECT { Left = p.X, Top = p.Y, Right = p.X + r.Right, Bottom = p.Y + r.Bottom };
+    }
+
     public static int[] Screen() { return new[] { GetSystemMetrics(0), GetSystemMetrics(1) }; }
 
     static DEVMODE Mode(int n, out bool there) {
@@ -140,7 +149,7 @@ public static class Desk {
 '@
 
 $KeyCodes = @{
-    Ctrl = 0x11; Shift = 0x10; Alt = 0x12; Enter = 0x0D; Escape = 0x1B; Tab = 0x09; Back = 0x08
+    Ctrl = 0x11; Shift = 0x10; Alt = 0x12; Enter = 0x0D; Escape = 0x1B; Tab = 0x09; Back = 0x08; Space = 0x20
     PageUp = 0x21; PageDown = 0x22; End = 0x23; Home = 0x24; Left = 0x25; Up = 0x26; Right = 0x27; Down = 0x28
     A = 0x41; Q = 0x51; Z = 0x5A; F3 = 0x72; F4 = 0x73; F5 = 0x74; F8 = 0x77; F9 = 0x78
 }

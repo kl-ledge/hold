@@ -122,6 +122,7 @@ function New-Fixtures([string]$Work, [string]$Password) {
     [System.IO.File]::WriteAllText((Join-Path $f.Left 'Un dossier\été\août.txt'), $text)
     # (the right pane gets another file of this name when the conflicts are tried)
     [System.IO.File]::WriteAllText((Join-Path $f.Left 'conflit.txt'), 'nouveau')
+    [System.IO.File]::WriteAllText((Join-Path $f.Left 'seul.txt'), 'seul')
     [System.IO.File]::WriteAllText((Join-Path $f.Right 'repère.txt'), 'repère')
 
     foreach ($name in 'texte.txt', 'image.png', 'photo.jpg', 'pages.pdf') {

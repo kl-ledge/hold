@@ -340,8 +340,17 @@ function Expand-Whole([string]$Archive, [string]$Folder, $Wanted, [string]$Shot)
 
 function Read-File([string]$Path) { try { [System.IO.File]::ReadAllText($Path) } catch { $null } }
 
-# F5 on conflit.txt, which the right pane's folder has too: the question comes.
-function Open-Conflict([string]$Shot) {
+# F5 on conflit.txt, which the right pane's folder has too, and on $Also, marked with it: the
+# question comes.
+function Open-Conflict([string]$Shot, [string]$Also) {
+    if ($Also) {
+        Reset-Panes
+        foreach ($name in 'conflit.txt', $Also) {
+            Set-Cursor $name
+            Send-Keys 'Space'
+        }
+        [void](Wait-Until 'the two files are marked' 5 { (Get-Tab).marked -eq 2 })
+    }
     Open-Dialog 'conflit.txt' 'F5' 'copy'
     Send-Keys 'Enter'
     [void](Wait-Until 'the conflict is asked' 10 { (Get-State).ops.question.kind -eq 'conflict' })
@@ -396,10 +405,9 @@ try {
         Save-Shot 'first-start'
         $colours = Get-ColourCount
         Assert-That ($colours -gt 30) "the window is blank: $colours colours"
-        $r = [Desk+RECT]::new()
-        [void][Desk]::GetWindowRect($script:Window, [ref]$r)
+        $r = [Desk]::Inside($script:Window)
         $screen = [Desk]::Screen()
-        if ($r.Left -lt -8 -or $r.Top -lt 0 -or $r.Right -gt $screen[0] + 8 -or $r.Bottom -gt $screen[1]) {
+        if ($r.Left -lt 0 -or $r.Top -lt 0 -or $r.Right -gt $screen[0] -or $r.Bottom -gt $screen[1]) {
             Add-Warning "the first window goes off the screen: ($($r.Left), $($r.Top)) to ($($r.Right), $($r.Bottom)) on $($screen -join 'x')"
         }
     }
@@ -648,12 +656,18 @@ try {
     # ---- a copy onto a name already there ----
     $Clash = Join-Path $F.Right 'conflit.txt'
     [System.IO.File]::WriteAllText($Clash, 'ancien')
-    Step 'F5 on a name already there, « Ignorer »: the old file stays' {
-        Open-Conflict 'conflict-window'
+    Step 'F5 on two files, one already there, « Ignorer »: it stays, the other is copied' {
+        $other = Join-Path $F.Right 'seul.txt'
+        Open-Conflict 'conflict-window' 'seul.txt'
+        # (or a copy cancelled would pass for one that went on)
+        Assert-That (-not (Test-Path $other)) 'the other file was copied before the answer'
         Send-Keys 'Enter'
+        [void](Wait-Until '« Ignorer » goes on with the other file' 10 { (Read-File $other) -eq 'seul' })
         Wait-Answered
         Assert-That ((Read-File $Clash) -eq 'ancien') 'the old file is not there any more'
-        Assert-OnlyRight 'conflit.txt'
+        Save-Shot 'conflict-skipped'
+        Assert-OnlyRight 'conflit.txt', 'seul.txt'
+        Remove-Item $other
     }
     Step 'F5 again, « Remplacer », then Ctrl Z brings the old file back' {
         Open-Conflict 'conflict-window-again'
