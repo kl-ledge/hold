@@ -338,7 +338,7 @@ pub enum Step {
     /// To the recycle bin (a copy made, a folder created, an item restored), unless the item
     /// is no longer the one stamped.
     Recycle(PathBuf, Option<Stamp>),
-    /// To the recycle bin, a folder an extraction made: only what it wrote in it and that has not
+    /// To the recycle bin, a folder an operation made: only what it put in it and that has not
     /// changed since. A folder that holds anything else stays, with it.
     RecycleMade {
         /// The folder.
@@ -413,12 +413,13 @@ pub enum Done {
         /// Where it is now.
         to: PathBuf,
     },
-    /// An item created: for `a\b\c`, the highest folder made.
+    /// An item created.
     Created {
         /// The item.
         path: PathBuf,
     },
-    /// A folder an extraction made, with what it wrote in it.
+    /// A folder made, with what the operation put in it: an extraction its files, a new folder
+    /// `a\b\c` the folders under the highest one made.
     Unpacked {
         /// The highest folder made.
         path: PathBuf,

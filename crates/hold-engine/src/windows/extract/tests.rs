@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 
 use hold_core::archive::Password;
 use hold_core::ops::undo::inverse;
-use hold_core::ops::{Done, Member, OnConflict, Outcome, Progress, Resolve, Step, Work};
+use hold_core::ops::{
+    Done, Member, Mode, OnConflict, Outcome, Progress, Resolve, Source, Step, Work,
+};
 use hold_core::path;
 use hold_win::wide::verbatim;
 use hold_win::zone::{set_zone, zone_of};
@@ -1064,6 +1066,82 @@ fn files_undone_together_are_each_told() {
     assert_eq!(told, want);
     out_of_bin(&back);
     out_of_bin(&out);
+}
+
+/// The undo of « Nouveau dossier », and of the folder a copy made, leaves what the person put there
+/// since, and says so; the folders alone, however deep, go.
+#[test]
+fn a_new_folder_with_something_in_it_since_stays() {
+    let own = Own::new("new-folder");
+    let deep = own.out().join(r"a\b\c");
+    let make = Work::NewFolder { path: deep.clone() };
+    let undo = |out: &Outcome| own.run(&Work::Steps(inverse(&out.done, &out.seen)));
+
+    let back = undo(&own.run(&make));
+    out_of_bin(&back);
+    assert_eq!(
+        (back.done.len(), back.changed, &back.failed),
+        (1, 0, &Vec::new())
+    );
+    has(&own.out(), &[]);
+
+    let made = own.run(&make);
+    fs::write(deep.join("seul.txt"), "the only copy").unwrap();
+    let back = undo(&made);
+    out_of_bin(&back);
+    assert_eq!(
+        (back.done.len(), back.changed, &back.failed),
+        (0, 1, &Vec::new())
+    );
+    assert_eq!(fs::read(deep.join("seul.txt")).unwrap(), b"the only copy");
+    fs::remove_dir_all(own.out().join("a")).unwrap();
+
+    // a copy to a folder that is not there: the copy goes, then the folders, but for what is new
+    let from = own.dir.join("x.txt");
+    fs::write(&from, "x").unwrap();
+    let copy = Work::Transfer {
+        mode: Mode::Copy,
+        sources: vec![Source {
+            path: from,
+            name: "x.txt".into(),
+            is_dir: false,
+        }],
+        dest: PathBuf::from(format!("{}\\", deep.display())),
+        folder: false,
+        on_conflict: OnConflict::Ask,
+        answers: Vec::new(),
+    };
+    let back = undo(&own.run(&copy));
+    out_of_bin(&back);
+    assert_eq!((back.done.len(), back.changed), (2, 0));
+    has(&own.out(), &[]);
+    let made = own.run(&copy);
+    fs::write(deep.join("seul.txt"), "the only copy").unwrap();
+    let back = undo(&made);
+    out_of_bin(&back);
+    assert_eq!((back.done.len(), back.changed), (1, 1));
+    assert_eq!(fs::read(deep.join("seul.txt")).unwrap(), b"the only copy");
+    assert!(!deep.join("x.txt").exists());
+}
+
+/// F8 on a file gone since the question is an error, named, as for any item not done; what is
+/// there goes.
+#[test]
+fn f8_names_a_file_that_is_gone() {
+    let own = Own::new("f8-gone");
+    let source = |name: &str| Source {
+        path: own.out().join(name),
+        name: name.into(),
+        is_dir: false,
+    };
+    fs::write(own.out().join("là.txt"), "x").unwrap();
+    let sources = vec![source("là.txt"), source("parti.txt")];
+    let out = own.run(&Work::Recycle { sources });
+    out_of_bin(&out);
+    has(&own.out(), &[]);
+    assert_eq!((out.done.len(), out.changed), (1, 0), "{out:?}");
+    let said = out.fatal.is_some() || out.failed.iter().any(|f| f.name == "parti.txt");
+    assert!(said, "{out:?}");
 }
 
 /// The undo of `n` files, in a folder that was there, then in one the extraction made, with a file
