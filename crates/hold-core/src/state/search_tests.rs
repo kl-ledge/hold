@@ -418,19 +418,17 @@ fn index_line_unindexed_drives() {
             Some(IndexNotice::AddDrive {
                 letter: 'E',
                 label: "Indexer E: (clé USB)".into(),
-                dismiss: "Ne plus proposer pour E:".into()
             })
         )
     );
-    // « Ne plus proposer pour E: »: F: is offered instead, and the choice is kept
-    core.index_dismiss_drive('e');
-    assert_eq!(core.settings().index_dismissed, vec!['E']);
+    // only when the index is up to date: a walk under way says so instead
+    core.on_index_state(vec![
+        (PathBuf::from(r"C:\"), RootState::Ready),
+        (PathBuf::from(r"D:\"), RootState::Building { percent: None }),
+    ]);
     let (text, _, notice) = line(&core);
-    assert_eq!(text, "2 lecteurs indexés · F: non indexé");
-    assert!(matches!(
-        notice,
-        Some(IndexNotice::AddDrive { letter: 'F', .. })
-    ));
+    assert!(text.starts_with("Index en construction"), "{text}");
+    assert_eq!(notice, None);
 }
 
 #[test]
@@ -497,19 +495,17 @@ fn index_line_removed_drive_says_nothing() {
 
 #[test]
 fn excluded_line_once_per_session() {
+    // with the first search's answer, whatever it found
     let mut core = home();
-    searched(&mut core, "node", &[r"D:\Projets\app\node_modules\"]);
+    searched(&mut core, "facture", &[r"D:\facture.pdf"]);
     assert_eq!(
         view(&core).excluded_line.as_deref(),
         Some("AppData, node_modules et .git ne sont pas indexés")
     );
     searched(&mut core, "node", &[r"D:\Projets\app\node_modules\"]);
     assert_eq!(view(&core).excluded_line, None, "once per session");
-    // a search where it could not have found anything there does not use it up
     let mut core = home();
-    searched(&mut core, "facture", &[r"D:\facture.pdf"]);
-    assert_eq!(view(&core).excluded_line, None);
-    searched(&mut core, "git", &[r"D:\x\.git\"]);
+    searched(&mut core, "rien", &[]);
     assert!(view(&core).excluded_line.is_some());
 }
 
@@ -571,8 +567,8 @@ fn search_view_json_for_the_views() {
         "countLine": "2 résultats",
         "indexLine": "1 lecteur indexé · E: non indexé",
         "building": null,
-        "notice": { "kind": "addDrive", "letter": "E", "label": "Indexer E: (clé USB)", "dismiss": "Ne plus proposer pour E:" },
-        "excludedLine": null,
+        "notice": { "kind": "addDrive", "letter": "E", "label": "Indexer E: (clé USB)" },
+        "excludedLine": "AppData, node_modules et .git ne sont pas indexés",
         "emptyLine": null,
         "history": [],
         "footer": [["Entrée", "ouvrir"], ["Ctrl Entrée", "dans l'autre volet"]]

@@ -193,7 +193,7 @@ test("the list shows while open with a text or past searches; its buttons and ro
   rerender(
     <SearchField
       view={view({
-        notice: { kind: "addDrive", letter: "E", label: "Indexer E: (clé USB)", dismiss: "Ne plus proposer pour E:" },
+        notice: { kind: "addDrive", letter: "E", label: "Indexer E: (clé USB)" },
         history: [{ text: "facture", date: "hier 18:05" }],
         chosen: 0,
       })}

@@ -71,14 +71,6 @@ pub async fn index_add_drive(app: AppHandle, letter: String) {
     }
 }
 
-/// « Ne plus proposer pour E: »: the drive's offer is not made again.
-#[tauri::command]
-pub async fn index_dismiss_drive(app: AppHandle, letter: String) {
-    if let Some(l) = drive_letter(&letter) {
-        hub(&app).intent(move |core| core.index_dismiss_drive(l));
-    }
-}
-
 /// « Réessayer »: the failed drive is walked again.
 #[tauri::command]
 pub async fn index_retry(app: AppHandle, letter: String) {

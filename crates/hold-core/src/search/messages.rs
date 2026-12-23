@@ -101,8 +101,3 @@ pub const NO_RESULT: &str = "Aucun résultat";
 
 /// The list's header over the past searches.
 pub const RECENT: &str = "Recherches récentes";
-
-/// The cross of the « Indexer » offer.
-pub fn dismiss_drive(letter: char) -> String {
-    format!("Ne plus proposer pour {letter}:")
-}

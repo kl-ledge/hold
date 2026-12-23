@@ -209,7 +209,7 @@ test("late_size_and_date_do_not_move_the_chosen_row: their cells are there befor
 
 test("add_drive_button_sends_the_letter: the index line's button hands its notice over", () => {
   const onNotice = vi.fn();
-  const notice = { kind: "addDrive", letter: "E", label: "Indexer E: (clé USB)", dismiss: "Ne plus proposer pour E:" } as const;
+  const notice = { kind: "addDrive", letter: "E", label: "Indexer E: (clé USB)" } as const;
   render(
     <SearchResults view={view({ indexLine: "2 lecteurs indexés · E: et F: non indexés", notice })} onPick={noop} onStep={noop} onNotice={onNotice} />,
   );
