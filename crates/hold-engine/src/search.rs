@@ -99,12 +99,29 @@ pub type Fact = (PathBuf, Option<u64>, Option<i64>);
 /// read had not ended (its thread is left behind and its answer dropped). Blocks: never on
 /// the window's thread nor under the state's lock.
 pub fn read_facts(source: &Arc<dyn FactSource>, paths: Vec<PathBuf>, limit: Duration) -> Vec<Fact> {
-    let read = read_each(source, &paths, limit, (None, None), |s, p| s.facts(p));
+    let read = read_each(source, &paths, limit, "hold-fact", (None, None), |s, p| {
+        s.facts(p)
+    });
     paths
         .into_iter()
         .zip(read)
         .map(|(path, (size, modified))| (path, size, modified))
         .collect()
+}
+
+/// Whether an entry is there, from what Windows said of it (`stat`, its name in its folder):
+/// gone only when the name, or its folder, is said not to be there while its drive or share
+/// still is. A key pulled out or a drive unmounted gets the same answer as a folder gone:
+/// `drive_there` tells them apart. Anything else Windows says leaves it unknown.
+pub fn presence(
+    stat: Result<Option<hold_core::entry::Entry>, hold_core::listing::ListError>,
+    drive_there: impl FnOnce() -> bool,
+) -> Option<bool> {
+    match stat {
+        Ok(Some(_)) => Some(true),
+        Ok(None) | Err(hold_core::listing::ListError::NotFound) => drive_there().then_some(false),
+        Err(_) => None,
+    }
 }
 
 /// Those of `paths` the disk says are gone, each asked on a thread of its own, all at once,
@@ -115,7 +132,9 @@ pub fn read_gone(
     paths: Vec<PathBuf>,
     limit: Duration,
 ) -> Vec<PathBuf> {
-    let read = read_each(source, &paths, limit, None, |s, p| s.present(p));
+    let read = read_each(source, &paths, limit, "hold-presence", None, |s, p| {
+        s.present(p)
+    });
     paths
         .into_iter()
         .zip(read)
@@ -130,6 +149,7 @@ fn read_each<T: Clone + Send + 'static>(
     source: &Arc<dyn FactSource>,
     paths: &[PathBuf],
     limit: Duration,
+    thread: &str,
     late: T,
     ask: fn(&dyn FactSource, &Path) -> T,
 ) -> Vec<T> {
@@ -140,7 +160,7 @@ fn read_each<T: Clone + Send + 'static>(
         let source = source.clone();
         let path = path.clone();
         let _ = std::thread::Builder::new()
-            .name("hold-fact".into())
+            .name(thread.into())
             .spawn(move || {
                 let _ = tx.send((i, ask(&*source, &path)));
             });
@@ -202,6 +222,20 @@ mod tests {
         let gone = read_gone(&source, paths, Duration::from_millis(300));
         assert!(started.elapsed() < Duration::from_secs(5));
         assert_eq!(gone, [PathBuf::from(r"D:\a\parti")]);
+    }
+
+    #[test]
+    fn a_name_is_gone_only_while_its_drive_is_there() {
+        use hold_core::listing::ListError;
+        let file = hold_core::entry::Entry::new("a", hold_core::entry::EntryKind::File, 1, 0, 0);
+        assert_eq!(presence(Ok(Some(file)), || panic!("not asked")), Some(true));
+        assert_eq!(presence(Ok(None), || true), Some(false));
+        assert_eq!(presence(Err(ListError::NotFound), || true), Some(false));
+        // a key pulled out, a drive unmounted: Windows says the path is not found
+        assert_eq!(presence(Ok(None), || false), None);
+        assert_eq!(presence(Err(ListError::NotFound), || false), None);
+        assert_eq!(presence(Err(ListError::AccessDenied), || true), None);
+        assert_eq!(presence(Err(ListError::NotReady), || true), None);
     }
 
     #[test]

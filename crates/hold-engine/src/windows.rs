@@ -181,11 +181,9 @@ impl FactSource for WinFacts {
         ) else {
             return None;
         };
-        match hold_win::listing::stat_entry(&dir, name) {
-            Ok(entry) => Some(entry.is_some()),
-            Err(hold_core::listing::ListError::NotFound) => Some(false),
-            Err(_) => None,
-        }
+        crate::search::presence(hold_win::listing::stat_entry(&dir, name), || {
+            hold_core::path::root(path).is_some_and(|root| std::fs::metadata(root).is_ok())
+        })
     }
 }
 
