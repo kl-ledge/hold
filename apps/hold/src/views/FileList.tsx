@@ -5,6 +5,7 @@ import { intents } from "../lib/ipc";
 import { send } from "../lib/send";
 import { clickRow } from "../lib/clickRow";
 import { rightClick } from "../lib/contextMenu";
+import { middle } from "../lib/middle";
 import type { RowCache } from "../lib/rowCache";
 import { ROW_HIDDEN, ROW_MARKED, type TabView } from "../lib/snapshot";
 import { useSettled } from "../lib/useSettled";
@@ -16,12 +17,15 @@ import { RowIcon } from "./RowIcon";
 export const ROW_HEIGHT = 28;
 /** The list's padding around its rows. */
 const PAD = 4;
+/** The characters of the « Dossier » column, 168 px of Geist Mono 12 px, cut by the middle. */
+export const FOLDER_CHARS = 24;
 
 /**
  * The list in Détails, virtualised: a box as tall as all its rows, with only the rows in view
  * and a page on either side in the DOM. A row not received yet is drawn empty at its place,
  * so that nothing moves when it comes. The row being renamed (Maj F6) holds the rename field
- * over its Nom and Ext. columns.
+ * over its Nom and Ext. columns. In a search's results tab, the « Dossier » column follows the
+ * name: the folder under the one searched, cut by the middle, the whole one in its tooltip.
  * @param props - `tab` (the active tab's view), `cache` (its rows), `onLayout` (how many
  * rows a page holds, for PgUp and PgDn, and one column), `steer` (the keys and clicks sent, see `useFollowCursor`).
  * @returns The list.
@@ -93,6 +97,11 @@ export function FileList({
               <RowIcon kind={drawn.row[4]} size={16} dim={hidden} generation={generation} scale={scale} src={pictureOf(drawn.row[5], i)} />
               {renaming ? <RenameField tab={tab.id} rename={renaming} /> : <span className="hold-ellipsis">{drawn.row[0]}</span>}
             </span>
+            {tab.results && !renaming && (
+              <span className="hold-row-folder" title={drawn.folder?.[1]}>
+                {middle(drawn.folder?.[0] ?? "", FOLDER_CHARS)}
+              </span>
+            )}
             {!renaming && <span className="hold-row-ext">{drawn.row[1]}</span>}
             <span className="hold-row-size">{drawn.row[2]}</span>
             <span className="hold-row-date">{drawn.row[3]}</span>

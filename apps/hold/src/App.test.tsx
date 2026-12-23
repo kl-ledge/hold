@@ -736,6 +736,7 @@ const searching = (more: object = {}) => ({
       ["Entrée", "ouvrir"],
       ["Ctrl Entrée", "dans l'autre volet"],
     ],
+    contentToo: null,
     ...more,
   },
   indexTip: "Index à jour · 3 lecteurs",

@@ -3,7 +3,7 @@ import { intents } from "../lib/ipc";
 import type { Ref } from "react";
 import { middle } from "../lib/middle";
 import { useWindowWidth } from "../lib/windowWidth";
-import type { Indicator, SearchView, UpdateView } from "../lib/snapshot";
+import type { Indicator, SearchView, TabView, UpdateView } from "../lib/snapshot";
 import { CopiesIndicator } from "./CopiesIndicator";
 import { Logo } from "./Logo";
 import { SearchField, type SearchFieldHandle } from "./SearchField";
@@ -23,6 +23,16 @@ const PATH_LEAST = 12;
  */
 export function pathBesideSearch(width: number): number {
   return Math.max(PATH_LEAST, PATH_AT_1280 + Math.floor((width - 1280) / PATH_CHAR_PX));
+}
+
+/**
+ * The path the bar shows for a tab: its folder, or « Résultats : » and the query of a results tab
+ * (mockup `Recherche.dc.html`, `titlePath`).
+ * @param tab - The active tab.
+ * @returns The path.
+ */
+export function titlePath(tab: Pick<TabView, "path" | "results">): string {
+  return tab.results ? `Résultats : ${tab.results.line}` : tab.path;
 }
 
 /**

@@ -7,7 +7,7 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
-import type { Action, JumpFrom, MenuAt, OnConflict, OpsWindow, PackFormat, Refusal, RowsPage, Snapshot, SortKey, TabId } from "./snapshot";
+import type { Action, Advanced, JumpFrom, MenuAt, OnConflict, OpsWindow, PackFormat, Refusal, RowsPage, Snapshot, SortKey, TabId } from "./snapshot";
 import { isRowsPage } from "./snapshotGuards";
 
 const REFUSALS: readonly unknown[] = ["stale", "unknownTab"] satisfies Refusal[];
@@ -322,6 +322,23 @@ export const indexAddDrive = (letter: string) => invoke<void>("index_add_drive",
  * @returns The command's pending result.
  */
 export const indexRetry = (letter: string) => invoke<void>("index_retry", { letter });
+
+// ---- Lot 5: Alt F7, the advanced search ----
+// Alt F7 and Échap (stopping a search) go through `intents.act`; these are the window's buttons.
+
+/**
+ * « Rechercher »: the search starts in a results tab of the active pane; a rule that cannot run
+ * keeps the window open with its line (`placeError`, `contentError`).
+ * @param rule - The search, as the window filled it.
+ * @returns The command's pending result.
+ */
+export const advancedStart = (rule: Advanced) => invoke<void>("advanced_start", { rule });
+
+/**
+ * « Annuler », Échap: the window closes.
+ * @returns The command's pending result.
+ */
+export const advancedStop = () => invoke<void>("advanced_stop");
 
 /**
  * The address of a preview's image (the `hold-view` protocol, `apps/hold/src-tauri/src/view.rs`); a 404 once another content is shown.

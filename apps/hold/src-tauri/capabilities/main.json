@@ -66,6 +66,8 @@
     "allow-search-leave",
     "allow-search-forget",
     "allow-index-add-drive",
-    "allow-index-retry"
+    "allow-index-retry",
+    "allow-advanced-start",
+    "allow-advanced-stop"
   ]
 }

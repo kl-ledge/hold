@@ -138,6 +138,7 @@ export function SearchField({ view, tip, ref }: { view: SearchView | null; tip: 
           onPick={(index) => send("search_pick", searchPick(index))}
           onStep={(delta) => send("search_step", searchStep(delta))}
           onNotice={onNotice}
+          onContent={() => send("act", intents.act("advancedSearchContent", 1, 1))}
         />
       )}
     </div>

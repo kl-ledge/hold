@@ -40,6 +40,7 @@ const view = (more: Partial<SearchView> = {}): SearchView => ({
   emptyLine: null,
   history: [],
   footer: null,
+  contentToo: null,
   ...more,
 });
 
