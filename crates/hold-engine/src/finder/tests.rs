@@ -95,6 +95,7 @@ fn collect(rx: &Receiver<Told>) -> Run {
             took: Duration::ZERO,
             slow: Vec::new(),
             rule_error: None,
+            truncated: false,
         },
         batches: Vec::new(),
     };
@@ -955,4 +956,63 @@ fn folders_under_another_are_walked_once() {
     let mut r = rule("x", "/d");
     r.places = Places::Folders(paths(&["/d", "/d/p", "/d"]));
     assert_eq!(search(&finder, r).paths(), paths(&["/d/p/x.txt"]));
+}
+
+#[test]
+fn past_the_most_results_a_walk_ends_truncated() {
+    let entries: Vec<Entry> = (0..MAX_FOUND + 50)
+        .map(|i| file(&format!("f{i}"), 1))
+        .collect();
+    let (past, _) = finder(Fake::new().dir("/d", entries));
+    let run = search(&past, rule("", "/d"));
+    assert_eq!(run.found.len(), MAX_FOUND);
+    assert_eq!(run.end.found, MAX_FOUND as u64);
+    assert!(run.end.truncated && !run.end.stopped);
+
+    let entries: Vec<Entry> = (0..MAX_FOUND).map(|i| file(&format!("f{i}"), 1)).collect();
+    let (exact, _) = finder(Fake::new().dir("/d", entries));
+    let run = search(&exact, rule("", "/d"));
+    assert_eq!(run.found.len(), MAX_FOUND);
+    assert!(!run.end.truncated, "exactly as many is all of them");
+}
+
+#[test]
+fn past_the_most_results_the_index_ends_truncated() {
+    let many = |n: usize| -> Arc<FakeIndex> {
+        Arc::new(FakeIndex {
+            hits: (0..n).map(|i| hit(&format!("/idx/f{i}"), false)).collect(),
+            ..FakeIndex::default()
+        })
+    };
+    let (finder, _) = finder_with(Fake::new(), many(MAX_FOUND + 50));
+    let run = search(&finder, Advanced::named("", Places::Indexed));
+    assert!(run.end.by_index);
+    assert_eq!(run.found.len(), MAX_FOUND);
+    assert_eq!(run.end.found, MAX_FOUND as u64);
+    assert!(run.end.truncated && !run.end.stopped);
+
+    let (exact, _) = finder_with(Fake::new(), many(MAX_FOUND));
+    let run = search(&exact, Advanced::named("", Places::Indexed));
+    assert_eq!(run.found.len(), MAX_FOUND);
+    assert!(!run.end.truncated, "exactly as many is all of them");
+}
+
+#[test]
+fn folders_left_out_do_not_take_the_index_results_room() {
+    // the index ranks folders first here: asked for the most results alone, it would give
+    // folders only, and the files after them would be lost
+    let mut hits: Vec<Hit> = (0..MAX_FOUND)
+        .map(|i| hit(&format!("/idx/d{i}"), true))
+        .collect();
+    hits.extend((0..5).map(|i| hit(&format!("/idx/f{i}"), false)));
+    let index = Arc::new(FakeIndex {
+        hits,
+        ..FakeIndex::default()
+    });
+    let (finder, _) = finder_with(Fake::new(), index);
+    let mut r = Advanced::named("", Places::Indexed);
+    r.folders = false;
+    let run = search(&finder, r);
+    assert_eq!(run.found.len(), 5);
+    assert!(!run.end.truncated);
 }
