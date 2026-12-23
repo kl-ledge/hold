@@ -90,8 +90,12 @@ impl Core {
 
     /// A key, a button or a menu, on the active pane. `page_rows` is how many rows the
     /// list shows, for PgUp and PgDn; `columns` how many tiles a line of the Icons view
-    /// holds, for ↑ and ↓ there. While the viewer is open, only its own keys act.
+    /// holds, for ↑ and ↓ there. While the viewer is open, only its own keys act; while Alt
+    /// F7's window is, none: it has its own (« Rechercher », « Annuler »).
     pub fn act(&mut self, action: Action, page_rows: u32, columns: u32) -> Effects {
+        if self.advanced.is_some() {
+            return Effects::default();
+        }
         if let Some(fx) = self.search_action(action) {
             return fx;
         }
