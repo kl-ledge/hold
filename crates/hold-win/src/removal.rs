@@ -9,7 +9,9 @@
 //! (`DBT_DEVICEQUERYREMOVE`); it then closes its windows on that drive and lets go.
 //!
 //! This module does the same on its own thread (never the window's: the app is given a moment
-//! to release its handles while the system waits for the answer):
+//! to release its handles while the system waits for the answer). What the app lets go of is
+//! up to its callback: in Hold today, only the name index's watcher of that drive; a pane's
+//! watch, a size walk or a preview on the drive still holds it. The module itself does:
 //! - one notification handle per non-system volume, synced again when drives come and go;
 //! - on a removal query: close our handle, call the app, wait (bounded) for its ack, allow;
 //! - removal failed (someone else still uses it): register again.
@@ -429,7 +431,8 @@ fn leave_drive(letter: char) -> bool {
 }
 
 /// Lets go of drive `letter` while the system waits for our answer: our own handle first, then
-/// the app (its panes on the drive go elsewhere, its watchers stop), for a bounded time. The
+/// the app's callback (in Hold today only the name index lets go: it drops its watcher of the
+/// drive; the panes' watches, size walks and previews do not yet), for a bounded time. The
 /// drive is not watched again until the removal completes or fails, or the grace time passes.
 fn let_go(letter: char) {
     if leave_drive(letter) {
