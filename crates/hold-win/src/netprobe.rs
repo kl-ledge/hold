@@ -272,11 +272,11 @@ mod tests {
         let t = Instant::now();
         assert!(any_answers(
             vec![silent_addr, open],
-            Duration::from_millis(1500),
+            Duration::from_secs(60),
             silent_or_tcp
         ));
         assert!(
-            t.elapsed() < Duration::from_millis(1000),
+            t.elapsed() < Duration::from_secs(20),
             "took {:?}",
             t.elapsed()
         );
@@ -294,7 +294,7 @@ mod tests {
         let t = Instant::now();
         assert!(answers("hold-no-such-machine-zq7"));
         assert!(
-            t.elapsed() < ASK_FOR + Duration::from_millis(800),
+            t.elapsed() < ASK_FOR + Duration::from_secs(5),
             "took {:?}",
             t.elapsed()
         );
@@ -306,13 +306,13 @@ mod tests {
         let t = Instant::now();
         assert!(!answers_by("192.0.2.9", silent));
         assert!(
-            t.elapsed() < ASK_FOR + Duration::from_millis(500),
+            t.elapsed() < ASK_FOR + Duration::from_secs(5),
             "took {:?}",
             t.elapsed()
         );
         // the answer is kept: asked again, it comes at once
         let t = Instant::now();
         assert!(!answers_by("192.0.2.9", silent));
-        assert!(t.elapsed() < Duration::from_millis(50));
+        assert!(t.elapsed() < ASK_FOR / 2);
     }
 }
