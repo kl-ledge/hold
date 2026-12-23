@@ -224,6 +224,8 @@ pub struct DialogView {
     pub note: Option<String>,
     /// The names the note is about.
     pub names: Vec<String>,
+    /// The window's own number, the same as long as it is open.
+    pub id: u64,
     /// What the window says, as a number: sent back with its main button, which counts only
     /// for the window the view showed.
     pub shown: u64,

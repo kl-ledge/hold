@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { answerRoom, dialogCancel, dialogEdited, dialogFormat, dialogSubmit, passwordSubmit, type RoomChoice } from "../lib/ipc";
 import { matchKey, pressOf } from "../lib/keyboard";
+import { formatOf } from "../lib/packFormats";
 import { send } from "../lib/send";
 import type { DialogView, KeyBinding, OnConflict, PackFormat, QuestionView } from "../lib/snapshot";
 import { focusField, modalKey } from "./modalKeys";
@@ -15,19 +16,6 @@ const ON_CONFLICT: readonly [OnConflict, string][] = [
 
 /** How long a destination is looked at before the window says so: an answer in no time never flashes it. */
 export const LOOKING_DELAY = 300;
-
-/** Another way to write a format's extension (`PackFormat::of` in Rust). */
-const ALIASES: Partial<Record<PackFormat, string>> = { tarGz: "tgz", tarZst: "tzst" };
-
-/** The one of `formats` that the name `path` ends with says, after something else; or `null`. */
-function formatOf(path: string, formats: DialogView["formats"]): PackFormat | null {
-  const ends = (extension: string | undefined) => {
-    if (!extension || !path.toLowerCase().endsWith(`.${extension}`)) return false;
-    const before = path.at(-extension.length - 2);
-    return before !== undefined && !"\\/".includes(before);
-  };
-  return formats.find((f) => ends(f.label) || ends(ALIASES[f.format]))?.format ?? null;
-}
 
 /**
  * An operation window (Copier, Déplacer, Dupliquer, Nouveau dossier, Nouveau fichier texte,
@@ -44,7 +32,7 @@ function formatOf(path: string, formats: DialogView["formats"]): PackFormat | nu
  * of what was typed since. The text or the choice changed after the main button drops what it asked
  * while the destination is looked at: only what is shown at the next press starts. « Compresser »
  * adds « Format : »: another one changes the extension of the name in the field (Rust's rule,
- * `dialog_format`), whatever name was typed meanwhile, and keeps the keyboard; an extension typed
+ * `dialog_format`), of a name typed meanwhile too if it still has the old one, and keeps the keyboard; an extension typed
  * is the format shown, and nothing but a choice ever writes in the field.
  * @param props - `dialog`, the snapshot's; `keymap`, for F2 (« File d'attente », context
  * `copyDialog`); `behind`, a question is drawn over it: the keyboard is the question's, and comes
@@ -151,7 +139,10 @@ export function OpDialog({ dialog, keymap, behind = false }: { dialog: DialogVie
     latest.current = value;
     const said = formatOf(value, dialog.formats);
     // (the extension a format just chosen is about to change)
-    if (naming.current?.from === said) return;
+    if (said !== null && naming.current?.from === said) {
+      edited();
+      return;
+    }
     const now = said ?? format;
     if (now === null || (now === format && !naming.current)) {
       edited();

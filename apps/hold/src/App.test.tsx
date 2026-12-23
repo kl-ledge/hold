@@ -647,6 +647,7 @@ test("what is typed for one password window is not in the next one", async () =>
       danger: false,
       note: null,
       names: [],
+      id: shown,
       shown,
     },
   });
@@ -662,6 +663,46 @@ test("what is typed for one password window is not in the next one", async () =>
     const next = getByLabelText("Mot de passe de « b.7z » :") as HTMLInputElement;
     expect(next.value).toBe("");
     expect(document.activeElement).toBe(next);
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
+test("a second window of the same kind starts from its own field; one that says something else keeps what is typed", async () => {
+  const window = (id: number, shown: number, value: string) => ({
+    ...fixture,
+    dialog: {
+      kind: "newFolder",
+      title: "Nouveau dossier",
+      text: "Nom du dossier :",
+      field: { value, select: [0, value.length] },
+      secret: false,
+      busy: null,
+      onConflict: null,
+      formats: [],
+      format: null,
+      refusal: null,
+      button: "Créer",
+      cancel: "Annuler",
+      danger: false,
+      note: null,
+      names: [],
+      id,
+      shown,
+    },
+  });
+  answers.get_snapshot = window(4, 4, "un");
+  try {
+    const { findByLabelText, getByLabelText } = render(<App />);
+    const field = () => getByLabelText("Nom du dossier :") as HTMLInputElement;
+    await findByLabelText("Nom du dossier :");
+    fireEvent.change(field(), { target: { value: "tapé" } });
+    act(() => listeners["hold://snapshot"]!({ payload: window(4, 5, "deux") }));
+    expect(field().value).toBe("tapé");
+    // (closed and opened again between two snapshots)
+    act(() => listeners["hold://snapshot"]!({ payload: window(6, 6, "trois") }));
+    expect(field().value).toBe("trois");
+    expect(document.activeElement).toBe(field());
   } finally {
     answers.get_snapshot = fixture;
   }

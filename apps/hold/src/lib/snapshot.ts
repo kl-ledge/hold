@@ -508,6 +508,8 @@ export interface DialogView {
   note: string | null;
   /** The names the note lists. */
   names: string[];
+  /** The window's own number, the same as long as it is open. */
+  id: number;
   /** What the window says, as a number: sent back with the main button, which counts only for the window drawn. */
   shown: number;
 }

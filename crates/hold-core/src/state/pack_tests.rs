@@ -43,6 +43,27 @@ fn runs(core: &mut Core, id: OpId) {
     assert_eq!(core.on_op_lanes(id, lanes).op_run, [id]);
 }
 
+/// A test or a compression is no copy: what waits for one does not say « après la copie en cours ».
+#[test]
+fn what_waits_for_a_test_says_so() {
+    let mut core = several();
+    let clock = clocked(&mut core);
+    on(&mut core, "a.zip");
+    let test = act(&mut core, Action::CheckArchive).ops[0].id;
+    runs(&mut core, test);
+    on(&mut core, "b.7z");
+    let next = act(&mut core, Action::CheckArchive).ops[0].id;
+    let lanes = Lanes {
+        disks: vec![1],
+        network: false,
+    };
+    assert!(core.on_op_lanes(next, lanes).op_run.is_empty());
+    advance(&clock, 700);
+    core.tick_ops();
+    let waiting = core.snapshot().ops.waiting;
+    assert_eq!(waiting[0].detail, "après l'opération en cours");
+}
+
 fn card(core: &Core) -> OpCard {
     let mut cards = core.snapshot().ops.cards;
     assert_eq!(cards.len(), 1, "{cards:?}");

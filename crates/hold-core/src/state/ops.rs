@@ -1084,7 +1084,7 @@ impl Core {
             seen: Stage::Hidden,
         });
         if !short {
-            self.ops.queue.add(id, queued);
+            self.ops.queue.add(id, queued, work.copies());
         }
         fx.ops.push(OpJob { id, work, short });
         id
@@ -2036,6 +2036,7 @@ impl Core {
             danger: false,
             note: None,
             names: Vec::new(),
+            id: d.check,
             shown: d.shown,
         };
         Some(match d.kind {

@@ -35,6 +35,7 @@ function copy(more: Partial<DialogView> = {}): DialogView {
     danger: false,
     note: null,
     names: [],
+    id: 7,
     shown: 7,
     ...more,
   };
@@ -542,6 +543,17 @@ test("Compresser: Entrée before the answer starts in the format chosen, under t
   expect(submits()).toEqual(["E:\\photos.7z"]);
 });
 
+test("Compresser: a name typed after Entrée, while the choice is unanswered, drops what it asked", async () => {
+  const answer = answeringLater();
+  render(<OpDialog dialog={compress()} keymap={keymap} />);
+  choose("sevenZ");
+  fireEvent.keyDown(formatOf(), { key: "Enter", code: "Enter" });
+  typed("E:\\été.zip");
+  for (let i = 0; i < 3; i++) await answer();
+  const names = invoke.mock.calls.map(([name]) => name as string);
+  expect(names.slice(-2)).toEqual(["dialog_submit", "dialog_edited"]);
+});
+
 test("Compresser: the extension typed is the format shown", async () => {
   answering();
   render(<OpDialog dialog={compress()} keymap={keymap} />);
@@ -591,12 +603,14 @@ test("Compresser: an extension typed is told to Rust, whose answer writes nothin
 
 test("Compresser: the extension edited after a choice, before its answer, is left as typed", async () => {
   // (the last text, the format then shown and told)
-  for (const [then, shown] of [
-    ["E:\\photos.zi", "sevenZ"],
-    ["E:\\photos.tar.gz", "tarGz"],
+  for (const [first, then, shown] of [
+    ["E:\\photos.zip", "E:\\photos.zi", "sevenZ"],
+    ["E:\\photos.zip", "E:\\photos.tar.gz", "tarGz"],
+    ["E:\\photos", "E:\\photos.", "sevenZ"],
   ] as const) {
     const answer = answeringLater();
-    const { unmount } = render(<OpDialog dialog={compress()} keymap={keymap} />);
+    const field = { value: first, select: [3, 9] as [number, number] };
+    const { unmount } = render(<OpDialog dialog={compress({ field })} keymap={keymap} />);
     choose("sevenZ");
     typed(then);
     await answer();
