@@ -42,7 +42,7 @@ async function act(page, name) {
   if (name === "historique") await page.keyboard.press("Alt+ArrowDown");
   // lot 3: the queue unfolded, a card's « Détails »
   if (name === "copies" || name === "attente") await page.click("text=File d'attente (2)");
-  if (name === "erreurs" || name === "testabime") await page.click("text=Détails");
+  if (name === "erreurs" || name === "testabime" || name === "testlong") await page.click("text=Détails");
   // lot 4: the keyboard in the quick view, the viewer's zoom
   if (name === "apercuclavier") await page.keyboard.press("Tab");
   if (name === "visionneusepagerefusee") await page.waitForSelector("text=Impossible d'afficher cette page.");
