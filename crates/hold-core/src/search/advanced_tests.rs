@@ -241,3 +241,41 @@ fn advanced_round_trips_with_its_text() {
     assert_eq!(back, rule);
     assert_eq!(back.name, Query::parse("facture *.pdf"));
 }
+
+#[test]
+fn results_line_says_every_rule_as_the_spec_writes_it() {
+    use crate::format::{FixedOffset, NBSP};
+    let utc = FixedOffset(0);
+    let mut rule = advanced(Places::folders(r"D:\Projets"));
+    rule.content = Some(content("facture"));
+    assert_eq!(
+        messages::results_line(&rule, &utc),
+        r"*.pdf · contenu « facture » · dans D:\Projets"
+    );
+    rule.content = None;
+    rule.size = Some(SizeRule::Over(10 << 20));
+    rule.modified = Some(DateRule::Last {
+        count: 7,
+        unit: Unit::Days,
+    });
+    assert_eq!(
+        messages::results_line(&rule, &utc),
+        format!(r"*.pdf · plus de 10{NBSP}Mo · ces 7 derniers jours · dans D:\Projets")
+    );
+    rule.size = Some(SizeRule::Under(500 << 10));
+    rule.modified = Some(DateRule::Last {
+        count: 1,
+        unit: Unit::Months,
+    });
+    rule.places = Places::folders(r"D:\Projets ; E:\Archives");
+    assert_eq!(
+        messages::results_line(&rule, &utc),
+        format!(r"*.pdf · moins de 500{NBSP}Ko · le dernier mois · dans D:\Projets ; E:\Archives")
+    );
+    let mut all = Advanced::named("", Places::Indexed);
+    all.modified = Some(DateRule::Since(days_from_civil(2026, 12, 1) * 86_400_000));
+    assert_eq!(
+        messages::results_line(&all, &utc),
+        "tous les fichiers · depuis le 01/12/2026 · dans tous les lecteurs indexés"
+    );
+}
