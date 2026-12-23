@@ -85,8 +85,8 @@ button:focus-visible{outline:2px solid var(--coral);outline-offset:1px}
 <div style="flex: 1; min-height: 0; overflow: hidden; padding: 20px 32px; display: flex; flex-direction: column; gap: 14px">
 <div style="display: flex; align-items: center; gap: 10px">
 <span style="flex: 1; min-width: 0; display: flex; align-items: center; height: 36px; box-sizing: border-box; padding: 0 10px; border-radius: 8px; border: 1px solid {{nameEdge}}; background: var(--field); font-size: 16px; font-weight: 600"><span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: {{nameColor}}">{{name}}</span></span>
-<button style="height: 32px; padding: 0 12px; border-radius: 8px; background: var(--raise)">Dupliquer</button>
-<button style="height: 32px; padding: 0 12px; border-radius: 8px; color: var(--ink2)">Supprimer…</button>
+<sc-if value="{{existing}}" hint-placeholder-val="{{true}}"><button style="height: 32px; padding: 0 12px; border-radius: 8px; background: var(--raise)">Dupliquer</button>
+<button style="height: 32px; padding: 0 12px; border-radius: 8px; color: var(--ink2)">Supprimer…</button></sc-if>
 </div>
 
 <div style="display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 6px 12px; align-items: start">
@@ -175,7 +175,7 @@ class Component extends DCLogic {
         hint: 'Un serveur seul (\\\\nas) montre ses partages. Sans connexion enregistrée, taper l’adresse dans la ligne du chemin suffit.',
         fields: [this.f('Compte', [this.seg(['Mon compte Windows', 'Un autre compte'], 1)]),
           this.f('Utilisateur', [this.input('NAS\\jdupont')]),
-          this.f('Mot de passe', [this.input('••••••••••')]), secret('le mot de passe'),
+          this.f('Mot de passe', [this.input('••••••••••')]), this.f('', [this.check('Retenir pour ce serveur dans le Gestionnaire d’identification de Windows', true)], 'C’est l’identifiant de nas que l’Explorateur utilise aussi.'),
           this.f('Lettre de lecteur', [this.select('Aucune', { flex: '0 0 160px' })]),
           this.f('Groupe', [this.select('Perso')])],
         status: 'Connexion réussie : 2 312 éléments dans \\\\nas\\photos.', statusColor: 'var(--ink)', apply: 'Appliquer' },
@@ -193,7 +193,7 @@ class Component extends DCLogic {
       sections: sec.map(name => { const on = name === 'Connexions'; return { name, bg: on ? 'var(--raise)' : 'transparent', color: on ? 'var(--ink)' : 'var(--ink2)', weight: on ? '500' : '400' }; }),
       groups, name: m.name, nameColor: m.newName ? 'var(--ink2)' : 'var(--ink)', nameEdge: 'var(--line2)',
       address: m.address, caret: !!m.caret, addrEdge: m.addrEdge || 'var(--line2)', kindLabel: m.kind, addrHint: m.hint,
-      fields: m.fields, status: m.status, statusColor: m.statusColor, applyLabel: m.apply };
+      fields: m.fields, existing: !m.newName, status: m.status, statusColor: m.statusColor, applyLabel: m.apply };
   }
 }
 </script>
