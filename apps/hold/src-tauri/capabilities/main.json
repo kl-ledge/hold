@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "Hold's main window: its title bar drags, minimises, maximises and closes it; it listens to Hold's events and calls Hold's commands. Each Hold command gets its allow-… line here.",
+  "description": "Hold's main window: its title bar drags, minimises, maximises and closes it; it listens to Hold's events and calls Hold's commands. Each Hold command gets its allow-… line here; of the dialog plugin, only the folder and file picker (« Parcourir… » of Alt F7).",
   "windows": ["main"],
   "permissions": [
     "core:event:allow-listen",
@@ -68,6 +68,7 @@
     "allow-index-add-drive",
     "allow-index-retry",
     "allow-advanced-start",
-    "allow-advanced-stop"
+    "allow-advanced-stop",
+    "dialog:allow-open"
   ]
 }

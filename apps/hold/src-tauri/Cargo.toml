@@ -14,6 +14,8 @@ hold-core.workspace = true
 hold-engine.workspace = true
 hold-win.workspace = true
 tauri-plugin-updater = "2"
+# (« Parcourir… » of Alt F7: the view opens Windows's folder picker)
+tauri-plugin-dialog = "2"
 # (generate_context! writes the plugins' config with serde_json)
 serde_json.workspace = true
 

@@ -64,14 +64,19 @@ impl Drive {
         if self.kind == DriveKind::Wsl {
             return "Linux (WSL)".to_string();
         }
-        let label = match (self.label.trim(), self.kind) {
+        format!("{} ({}:)", self.label_fr(), self.letter)
+    }
+
+    /// [`name_fr`](Self::name_fr) without the letter: `Système`, `Disque local`, `Lecteur USB`.
+    pub fn label_fr(&self) -> &str {
+        match (self.label.trim(), self.kind) {
+            ("", DriveKind::Wsl) => "Linux (WSL)",
             ("", DriveKind::Removable) => "Lecteur USB",
             ("", DriveKind::Optical) => "Lecteur DVD",
             ("", DriveKind::Network) => "Lecteur réseau",
             ("", _) => "Disque local",
             (label, _) => label,
-        };
-        format!("{label} ({}:)", self.letter)
+        }
     }
 
     /// The share of the drive in use, 0.0 to 1.0 (0.0 when the size is unknown).
