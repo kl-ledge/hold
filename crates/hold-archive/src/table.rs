@@ -51,6 +51,8 @@ pub struct Table {
     keys: [RandomState; 2],
     folders: u64,
     files: u64,
+    /// Every file has a checksum.
+    pub(crate) verified: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -202,6 +204,7 @@ impl Table {
             keys: [RandomState::new(), RandomState::new()],
             folders: 0,
             files: 0,
+            verified: true,
         }
     }
 
@@ -391,6 +394,7 @@ impl Table {
             at = self.folder(making, at, part)?;
         }
         if let Some(name) = file {
+            self.verified &= found.checked;
             at = self.file(making, at, name)?;
             self.nodes[at as usize].weight = found.size;
         }
