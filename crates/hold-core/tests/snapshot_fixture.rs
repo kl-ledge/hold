@@ -16,7 +16,7 @@ use hold_core::keymap::Action;
 use hold_core::listing::ListError;
 use hold_core::settings::{PaneSession, Session, Settings, TabSession};
 use hold_core::sort::{SortDir, SortKey, SortSpec};
-use hold_core::state::{Core, Env, View};
+use hold_core::state::{Content, Core, Env, View};
 use hold_core::update::UpdateView;
 
 fn fixture(name: &str) -> PathBuf {
@@ -127,6 +127,56 @@ fn snapshot_matches_fixture() {
     let core = state();
     let got = serde_json::to_string_pretty(&core.snapshot()).unwrap() + "\n";
     check(&fixture("snapshot.json"), &got);
+}
+
+/// The quick view with each content, and the viewer: their own fixture, `snapshot.json` keeping
+/// both closed.
+#[test]
+fn previews_match_fixture() {
+    let mut core = state();
+    core.act(Action::Down, 20, 1); // Cargo.toml
+    let ask = core
+        .act(Action::QuickView, 20, 1)
+        .preview
+        .flatten()
+        .unwrap();
+    core.act(Action::View, 20, 1);
+    let contents = [
+        Content::Reading,
+        Content::Text { note: None },
+        Content::Text {
+            note: Some("Début du fichier : 2 Mo sur 480 Mo".into()),
+        },
+        Content::Image {
+            width: Some(8192),
+            height: Some(4572),
+        },
+        Content::Image {
+            width: None,
+            height: None,
+        },
+        Content::Pdf {
+            pages: vec![[595.0, 842.0], [842.5, 595.0]],
+        },
+        Content::Info { line: None },
+        Content::Info {
+            line: Some("Ce fichier est en ligne seulement.".into()),
+        },
+        Content::Failed {
+            message: "Impossible de lire ce fichier : Accès refusé.".into(),
+        },
+    ];
+    let previews: Vec<_> = contents
+        .into_iter()
+        .map(|content| {
+            core.on_preview(ask.token, content, vec![["Pages".into(), "2".into()]]);
+            core.snapshot().preview.unwrap()
+        })
+        .collect();
+    let viewer = core.snapshot().viewer.unwrap();
+    let all = serde_json::json!({ "previews": previews, "viewer": viewer });
+    let got = serde_json::to_string_pretty(&all).unwrap() + "\n";
+    check(&fixture("previews.json"), &got);
 }
 
 #[test]

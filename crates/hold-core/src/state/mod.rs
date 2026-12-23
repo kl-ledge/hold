@@ -5,9 +5,10 @@
 //! Nothing here touches the disk: an intent changes the state and returns the
 //! [`Effects`] the caller hands to the workers once the state's lock is released
 //! (listings to start or cancel, sorts to run, files to open, folders to walk for their
-//! size, lines of the command line to carry out). Their results come back through
-//! [`Core::on_progress`], [`Core::on_failed`], [`Core::on_open_failed`], [`Core::on_size`],
-//! [`Core::on_command_folder`], [`Core::on_folder_missing`] and [`Core::on_launch_failed`].
+//! size, lines of the command line to carry out, an entry to preview). Their results come
+//! back through [`Core::on_progress`], [`Core::on_failed`], [`Core::on_open_failed`],
+//! [`Core::on_size`], [`Core::on_command_folder`], [`Core::on_folder_missing`],
+//! [`Core::on_launch_failed`] and [`Core::on_preview`].
 
 mod clip;
 mod command;
@@ -18,6 +19,7 @@ mod jumps;
 mod kept;
 mod ops;
 mod pane;
+mod preview;
 mod tab;
 mod watch;
 
@@ -43,6 +45,8 @@ mod ops_tests;
 mod pane_tests;
 #[cfg(test)]
 mod path_tests;
+#[cfg(test)]
+mod preview_tests;
 #[cfg(test)]
 mod size_tests;
 #[cfg(test)]
@@ -74,6 +78,7 @@ pub use ops::{
     BinCheckJob, Conflict, ConflictChoice, Facts, OpAnswer, OpControl, OpJob, RoomChoice,
 };
 pub use pane::MAX_CLOSED;
+pub use preview::{Content, EditJob, PreviewJob, ViewToken};
 pub use tab::View;
 pub use watch::WatchJob;
 
@@ -272,6 +277,11 @@ pub struct Effects {
     pub menus: Vec<MenuJob>,
     /// Properties to open (Alt Enter).
     pub properties: Vec<PropertiesJob>,
+    /// The entry to read for the quick view and the viewer, in place of the one before;
+    /// `Some(None)`: neither needs one any more, stop reading. `None`: no change.
+    pub preview: Option<Option<PreviewJob>>,
+    /// Files to open in the editor.
+    pub edit: Vec<EditJob>,
     /// Hold is to quit.
     pub quit: bool,
 }
@@ -295,6 +305,10 @@ impl Effects {
         self.clip.extend(other.clip);
         self.menus.extend(other.menus);
         self.properties.extend(other.properties);
+        if other.preview.is_some() {
+            self.preview = other.preview;
+        }
+        self.edit.extend(other.edit);
         self.quit |= other.quit;
     }
 
@@ -316,6 +330,8 @@ impl Effects {
             && self.clip.is_empty()
             && self.menus.is_empty()
             && self.properties.is_empty()
+            && self.preview.is_none()
+            && self.edit.is_empty()
             && !self.quit
     }
 }
@@ -406,12 +422,16 @@ pub struct Core {
     pub(crate) letters: Letters,
     /// The function key bar is shown (`functionBar`).
     pub(crate) function_bar: bool,
+    /// The program F4 opens files in (`editor`); `None` for Notepad.
+    pub(crate) editor: Option<String>,
     /// The commands run, the most recent first.
     pub(crate) command_history: Vec<String>,
     /// The settings' `favorites`, as written (see [`crate::favorites`]).
     pub(crate) favorites: serde_json::Value,
     /// The operations, their queue, the copies window, the questions, undo and redo.
     pub(crate) ops: ops::Ops,
+    /// The quick view and the viewer.
+    pub(crate) preview: preview::Previews,
     /// The clock the operations' times are read on.
     clock: ops::Clock,
     /// The folder sizes kept from one launch to the next (lot 3).
@@ -442,6 +462,7 @@ impl Core {
             mark_run: None,
             letters: settings.letters,
             function_bar: settings.function_bar,
+            editor: settings.editor.clone(),
             command_history: settings
                 .command_history
                 .iter()
@@ -450,6 +471,7 @@ impl Core {
                 .collect(),
             favorites: settings.favorites.clone(),
             ops: ops::Ops::default(),
+            preview: preview::Previews::default(),
             clock: ops::Clock(Arc::new(std::time::Instant::now)),
             kept: crate::sizes_cache::KeptSizes::default(),
             menu: None,
@@ -522,6 +544,7 @@ impl Core {
             keymap: self.keymap_overrides.clone(),
             letters: self.letters,
             function_bar: self.function_bar,
+            editor: self.editor.clone(),
             command_history: self.command_history.clone(),
             favorites: self.favorites.clone(),
             ..Settings::default()

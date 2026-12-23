@@ -2,7 +2,7 @@
 
 Hold is a file manager for Windows 11, made for [Berth](https://github.com/kl-ledge/berth). In a ship, the hold is where the cargo is stowed; in Berth, it is where your files are. It takes what makes [rustyfiles](https://github.com/gelenmedya/rustyfiles) fast (listing, copies and previews that never wait on the window) and what makes [Total Commander](https://www.ghisler.com) quick to drive (two panes, function keys, marking, a command line), in Berth's look.
 
-**Status: lots 1 to 3 released (0.2.0); lot 4 (preview and archives) being designed.** Lot 1 lists folders; lot 2 adds two panes, marking, the command line and favourites; lot 3 the file operations (copy, move, delete, the queue, undo, the clipboard, the context menu). The [plan](docs/plans/2026-12-21-hold-roadmap.md) has the lots that follow.
+**Status: lots 1 to 3 released (0.2.0); lot 4 (preview and archives) under way: the preview is built, its acceptance to do; the archives are not started.** Lot 1 lists folders; lot 2 adds two panes, marking, the command line and favourites; lot 3 the file operations (copy, move, delete, the queue, undo, the clipboard, the context menu). The [plan](docs/plans/2026-12-21-hold-roadmap.md) has the lots that follow.
 
 The UI is in French; code and code docs are in English, as in Berth.
 
@@ -36,7 +36,7 @@ docs/plans/          the plan, one lot after another (French)
 docs/adr/            decisions already taken
 docs/mockups/        the design canvas: four screens, one of them a working prototype
 docs/features.md     every feature, with its source and its lot
-docs/shortcuts.md    the 106 actions and their default keys
+docs/shortcuts.md    the 117 actions and their default keys
 vendor/rustyfiles/   rustyfiles' engine crates at commit 00303a5, unchanged, MIT
 tools/               sync-rustyfiles.sh: refresh the copy from upstream
 ```
