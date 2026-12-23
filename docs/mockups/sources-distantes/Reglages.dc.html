@@ -107,7 +107,6 @@ button:focus-visible{outline:2px solid var(--coral);outline-offset:1px}
 <div style="display: flex; flex-direction: column; gap: 6px">
 <div style="display: flex; gap: 8px">
 <span class="mono" style="flex: 1; min-width: 0; display: flex; align-items: center; height: 34px; box-sizing: border-box; padding: 0 10px; border-radius: 8px; border: 1px solid {{addrEdge}}; background: var(--field); font-size: 12px; white-space: nowrap; overflow: hidden"><span style="overflow: hidden; text-overflow: ellipsis">{{address}}</span><sc-if value="{{caret}}" hint-placeholder-val="{{false}}"><span aria-hidden="true" style="width: 1px; height: 16px; background: var(--ink); margin-left: 1px"></span></sc-if></span>
-<span style="flex: none; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px; border-radius: 8px; background: var(--raise); white-space: nowrap">{{kindLabel}}<svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="var(--ink2)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3.5l3 3 3-3"/></svg></span>
 </div>
 <span style="font-size: 12px; line-height: 16px; color: var(--ink2)">{{addrHint}}</span>
 </div>
@@ -179,8 +178,9 @@ class Component extends DCLogic {
           this.f('Groupe', [this.select('Travail')])],
         status: 'Connexion réussie en 0,4 s.', statusColor: 'var(--ink)', apply: 'Appliquer' },
       nouvelle: { name: 'Nouvelle connexion', newName: true, address: 's3://photos-famille', caret: true, kind: 'S3 · Amazon', addrEdge: 'var(--coral)',
-        hint: 'Type choisi à l’étape précédente. Une adresse s3:// collée remplit le bucket et la région.',
-        fields: [this.f('Région', [this.select('eu-west-3 · Paris')]),
+        hint: 'Une adresse s3:// collée remplit le bucket et la région.',
+        fields: [this.f('Service', [this.seg(['Amazon S3', 'Autre service compatible S3'], 0)]),
+          this.f('Région', [this.select('eu-west-3 · Paris')]),
           this.f('Accès', [this.seg(['Profil AWS', 'Clés d’accès'], 0)]),
           this.f('Profil', [this.select('perso')], 'Lu dans %USERPROFILE%\\.aws : Hold ne copie pas ses clés.'),
           this.f('Nom', [this.text('photos-famille')], 'Proposé d’après l’adresse ; modifiable.'),
@@ -208,7 +208,7 @@ class Component extends DCLogic {
       themeClass: this.props.theme === 'clair' ? 'hl' : 'hd',
       sections: sec.map(name => { const on = name === 'Connexions'; return { name, bg: on ? 'var(--raise)' : 'transparent', color: on ? 'var(--ink)' : 'var(--ink2)', weight: on ? '500' : '400' }; }),
       groups, name: m.name, nameColor: m.newName ? 'var(--ink2)' : 'var(--ink)', nameEdge: 'var(--line2)',
-      address: m.address, caret: !!m.caret, addrEdge: m.addrEdge || 'var(--line2)', kindLabel: m.kind, addrHint: m.hint,
+      address: m.address, caret: !!m.caret, addrEdge: m.addrEdge || 'var(--line2)', addrHint: m.hint,
       fields: m.fields, existing: !m.newName, typeStep: sc === 'type', formStep: sc !== 'type',
       types: [['1', 'Partage SMB', 'Windows, NAS, Samba', '\\\\nas\\photos'], ['2', 'S3', 'Amazon S3 ou service compatible', 's3://photos-famille'], ['3', 'SFTP', 'Fichiers par SSH', 'sftp://deploy@vps-prod.exemple.fr'], ['4', 'FTP', 'FTP ou FTPS', 'ftps://ftp.exemple.fr']].map(([key, name, text, ex], i) => ({ key, name, text, ex, on: i === 1 ? 'true' : 'false', ring: i === 1 ? '0 0 0 1px var(--coral)' : '0 0 0 1px var(--line)' })), status: m.status, statusColor: m.statusColor, applyLabel: m.apply };
   }
