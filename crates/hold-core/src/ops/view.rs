@@ -163,6 +163,8 @@ pub enum DialogKind {
     Quit,
     /// « Mot de passe » of an archive.
     Password,
+    /// « Se connecter à nas ».
+    Account,
     /// Alt F5: « Compresser ».
     Compress,
     /// Alt F9: « Extraire ».
@@ -177,6 +179,16 @@ pub struct FieldView {
     pub value: String,
     /// What is selected, in UTF-16 units: `[start, end]`.
     pub select: [u32; 2],
+}
+
+/// The fields of the « Se connecter à nas » window. The password is never in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountView {
+    /// The user, as last typed for this server.
+    pub user: String,
+    /// « Retenir dans le Gestionnaire d'identification de Windows ».
+    pub remember: bool,
 }
 
 /// A format of the « Compresser » window.
@@ -203,6 +215,8 @@ pub struct DialogView {
     pub field: Option<FieldView>,
     /// The field is a password's: masked, always empty here, sent with its own command.
     pub secret: bool,
+    /// The fields of « Se connecter à nas », sent with their own command; `None` in the others.
+    pub account: Option<AccountView>,
     /// What was asked is being looked at, the window waiting for the answer: `Vérification…`.
     pub busy: Option<String>,
     /// « Si un fichier existe », for Copy, Move and Unpack: `ask` when it opens.

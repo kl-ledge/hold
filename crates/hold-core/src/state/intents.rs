@@ -672,6 +672,10 @@ impl Core {
             self.ask_password(archive, wrong, Waiting::Listing { tab, generation });
             return fx;
         }
+        // (as for a password)
+        if error == ListError::Account && !by_watch && self.ask_account(&dir, tab, generation) {
+            return fx;
+        }
         // the disk still changes: nothing is said, the folder the tab goes back to is read again
         let tab = self.tab(p, t);
         let again = by_watch

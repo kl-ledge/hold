@@ -8,6 +8,7 @@ use std::sync::Mutex;
 
 use hold_core::messages::OpenFailure;
 use hold_core::snapshot::Snapshot;
+use hold_core::state::{AccountJob, ConnectError};
 use hold_engine::hub::Outside;
 use hold_win::open::{OpenError, open_document, open_with_default};
 use tauri::{AppHandle, Emitter, Manager};
@@ -75,6 +76,20 @@ impl Outside for TauriOut {
 
     fn edit(&self, editor: Option<&str>, file: &Path) -> Result<(), String> {
         hold_win::launch::edit(editor, file).map_err(|e| e.message)
+    }
+
+    fn connect(&self, job: &AccountJob) -> Result<bool, ConnectError> {
+        hold_win::accounts::connect(
+            &job.address,
+            &job.server,
+            &job.user,
+            job.password.expose(),
+            job.remember,
+        )
+    }
+
+    fn disconnect(&self) {
+        hold_win::accounts::close_all();
     }
 
     fn quit(&self) {

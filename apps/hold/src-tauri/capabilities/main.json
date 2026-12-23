@@ -43,6 +43,7 @@
     "allow-dialog-format",
     "allow-dialog-cancel",
     "allow-password-submit",
+    "allow-account-submit",
     "allow-rename-commit",
     "allow-rename-cancel",
     "allow-op-pause",

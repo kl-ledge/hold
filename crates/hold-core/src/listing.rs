@@ -18,6 +18,8 @@ pub enum ListError {
     NotFound,
     /// Windows refused to list it.
     AccessDenied,
+    /// The server refused the Windows account, or knows none: another one is asked for.
+    Account,
     /// A name Windows does not accept as a folder.
     InvalidName,
     /// The path is a file's: the state opens its folder with the cursor on it.

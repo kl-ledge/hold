@@ -714,7 +714,10 @@ impl Core {
     /// What the window open says ([`DialogView::shown`]); 0 without one.
     pub fn dialog_shown(&self) -> u64 {
         let dialog = self.ops.dialog.as_ref().map(|d| d.shown);
-        dialog.or_else(|| self.password_shown()).unwrap_or(0)
+        dialog
+            .or_else(|| self.password_shown())
+            .or_else(|| self.account_shown())
+            .unwrap_or(0)
     }
 
     /// Escape, « Annuler », « Continuer les copies »: the window closes, nothing is done. What
@@ -731,7 +734,10 @@ impl Core {
         if self.dialog_shown() != shown {
             return Effects::default();
         }
-        self.password_cancel()
+        match self.password_shown() {
+            Some(_) => self.password_cancel(),
+            None => self.account_cancel(),
+        }
     }
 
     /// What the window `shown` asks was changed by the person: the look at the destination asked
@@ -973,8 +979,8 @@ impl Core {
             DialogKind::Delete => vec![Work::Delete {
                 sources: d.sources.clone(),
             }],
-            // (its own command: `password_submit`)
-            DialogKind::Password => return fx,
+            // (their own commands: `password_submit`, `account_submit`)
+            DialogKind::Password | DialogKind::Account => return fx,
             DialogKind::Quit => {
                 for o in self.ops.list.iter().filter(|o| !o.ended()) {
                     fx.op_control.push((o.id, OpControl::Cancel));
@@ -2019,10 +2025,10 @@ impl Core {
         }
     }
 
-    /// The window open, for the snapshot: an operation's, else a password's.
+    /// The window open, for the snapshot: an operation's, else a password's or an account's.
     pub(crate) fn dialog_view(&self) -> Option<DialogView> {
         let Some(d) = self.ops.dialog.as_ref() else {
-            return self.password_view();
+            return self.password_view().or_else(|| self.account_view());
         };
         let cancel = "Annuler".to_string();
         let plain = |title: &str, text: String, button: &str| DialogView {
@@ -2031,6 +2037,7 @@ impl Core {
             text,
             field: d.field.clone(),
             secret: false,
+            account: None,
             busy: d.asked.as_ref().map(|_| alerts::CHECKING.to_string()),
             on_conflict: None,
             formats: Vec::new(),
@@ -2120,8 +2127,8 @@ impl Core {
                     }
                 }
             }
-            // (not an operation's window: see `password_view`)
-            DialogKind::Password => return None,
+            // (not an operation's window: see `password_view`, `account_view`)
+            DialogKind::Password | DialogKind::Account => return None,
             DialogKind::Quit => {
                 let n = self.ops.list.iter().filter(|o| !o.ended()).count();
                 DialogView {
