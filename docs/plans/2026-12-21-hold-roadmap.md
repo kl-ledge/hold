@@ -53,14 +53,6 @@ Spec : [`2026-12-22-hold-lot-4-design.md`](../specs/2026-12-22-hold-lot-4-design
 - Texte et code, images, PDF.
 - Archives comme des dossiers (`rf-archive`), Alt F5, Alt F9, Alt Maj F9.
 
-## Sources distantes (après le lot 4)
-
-Spec : [`2026-12-23-hold-sources-distantes-design.md`](../specs/2026-12-23-hold-sources-distantes-design.md) · Maquettes : [`docs/mockups/sources-distantes/`](../mockups/sources-distantes/). Décidé par le propriétaire le 2026-12-23 : un lot à part, juste après le lot 4, sans renuméroter les suivants. Quatre PR, SMB d'abord.
-
-- SMB : partages ouverts par leur adresse (`\\serveur`, `\\serveur\partage`), liste des partages, identifiants demandés et retenus par Windows ; connexions enregistrées.
-- SFTP, puis S3, puis FTP et FTPS : connexions, copies avec reprise, garanties de remplacement de la spec.
-- Paramètres › Connexions (gérer, ranger, créer par le type d'abord) : ce lot apporte la fenêtre Paramètres avec cette seule rubrique ; les autres restent au lot 6.
-
 ## Lot 5, recherche
 
 - Index des noms (`rf-win/src/nameindex.rs`, `mft.rs`, `usn.rs`), champ de recherche, Ctrl F.
@@ -77,6 +69,14 @@ Spec : [`2026-12-23-hold-sources-distantes-design.md`](../specs/2026-12-23-hold-
 - Genre `hold` dans le réglage `fileManager` de Berth (dans le dépôt de Berth), ouverture et « afficher dans le dossier » par `hold.exe`.
 - Thème et accent de Berth.
 - Installateur NSIS par utilisateur, comme Berth. Les mises à jour signées sont avancées avant la 0.1.0 (ADR 0006, reprise de l'ADR 0014 de Berth) : il ne reste ici que leur passage sur le banc avec Berth.
+
+## Sources distantes (après le lot 7)
+
+Spec : [`2026-12-23-hold-sources-distantes-design.md`](../specs/2026-12-23-hold-sources-distantes-design.md) · Maquettes : [`docs/mockups/sources-distantes/`](../mockups/sources-distantes/). Décidé par le propriétaire le 2026-12-23 : un lot à part, sans renuméroter les autres ; d'abord prévu juste après le lot 4, il passe après les lots 5, 6 et 7 (décision du 2026-12-23, 12:41). Quatre PR, SMB d'abord.
+
+- SMB : partages ouverts par leur adresse (`\\serveur`, `\\serveur\partage`), liste des partages, identifiants demandés et retenus par Windows ; connexions enregistrées.
+- SFTP, puis S3, puis FTP et FTPS : connexions, copies avec reprise, garanties de remplacement de la spec.
+- Paramètres › Connexions (gérer, ranger, créer par le type d'abord) : la fenêtre Paramètres arrive avant, au lot 6 ; ce lot y ajoute la rubrique « Connexions ».
 
 ## Lot 8, plus tard
 
