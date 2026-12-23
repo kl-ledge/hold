@@ -86,6 +86,7 @@ test("the previews' pictures are asked for by token", () => {
 test("the operations' intents (lot 3) name the Core method in snake_case, with its arguments", async () => {
   const calls: [() => Promise<unknown>, string, Record<string, unknown> | undefined][] = [
     [() => ipc.dialogSubmit("E:\\", "keepBoth", true, 3), "dialog_submit", { text: "E:\\", onConflict: "keepBoth", queued: true, shown: 3 }],
+    [() => ipc.dialogEdited(3), "dialog_edited", { shown: 3 }],
     [() => ipc.dialogCancel(3), "dialog_cancel", { shown: 3 }],
     [() => ipc.passwordSubmit(4, "sésame"), "password_submit", { shown: 4, password: "sésame" }],
     [() => ipc.renameCommit(3, "a.txt", true), "rename_commit", { tab: 3, text: "a.txt", next: true }],

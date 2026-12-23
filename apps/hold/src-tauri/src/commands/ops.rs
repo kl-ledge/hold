@@ -27,6 +27,16 @@ pub async fn dialog_submit(
     hub(&app).intent(move |core| core.dialog_submit(&text, on_conflict, queued, shown));
 }
 
+/// The text or the choice of the operation window drawn with `shown` changed since its main button
+/// was pressed: what that press asked does not start.
+#[tauri::command]
+pub async fn dialog_edited(app: AppHandle, shown: u64) {
+    hub(&app).intent(move |core| {
+        core.dialog_edited(shown);
+        Effects::default()
+    });
+}
+
 /// Escape, « Annuler », « Continuer les copies »: the window closes, nothing is done; what waited
 /// for a password is given up. `shown`: the window it was pressed in.
 #[tauri::command]
