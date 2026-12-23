@@ -39,6 +39,7 @@
     "allow-check-for-update",
     "allow-install-update",
     "allow-dialog-submit",
+    "allow-dialog-edited",
     "allow-dialog-cancel",
     "allow-password-submit",
     "allow-rename-commit",

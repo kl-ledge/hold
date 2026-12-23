@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { answerRoom, dialogCancel, dialogSubmit, passwordSubmit, type RoomChoice } from "../lib/ipc";
+import { answerRoom, dialogCancel, dialogEdited, dialogSubmit, passwordSubmit, type RoomChoice } from "../lib/ipc";
 import { matchKey, pressOf } from "../lib/keyboard";
 import { send } from "../lib/send";
 import type { DialogView, KeyBinding, OnConflict, QuestionView } from "../lib/snapshot";
@@ -28,7 +28,8 @@ export const LOOKING_DELAY = 300;
  * window with its field masked: what is typed there goes with its own command and is forgotten
  * here at once; while it is tried the window says « Vérification… » and only gives up. Another
  * destination proposed by the snapshot takes the place of the one before, all selected, but never
- * of what was typed since.
+ * of what was typed since. The text or the choice changed after the main button drops what it asked
+ * while the destination is looked at: only what is shown at the next press starts.
  * @param props - `dialog`, the snapshot's; `keymap`, for F2 (« File d'attente », context
  * `copyDialog`); `behind`, a question is drawn over it: the keyboard is the question's, and comes
  * back after.
@@ -71,6 +72,23 @@ export function OpDialog({ dialog, keymap, behind = false }: { dialog: DialogVie
       setLate(false);
     };
   }, [looking]);
+  // the last press of the main button, until something changes
+  const asked = useRef<Promise<unknown> | null>(null);
+  // the last change told to Rust: a press after it waits for it, or it could come first
+  const told = useRef<Promise<unknown> | null>(null);
+  const edited = () => {
+    const press = asked.current;
+    if (!press) return;
+    asked.current = null;
+    const tell = () => dialogEdited(dialog.shown);
+    const call = press.then(tell, tell);
+    const over = () => {
+      if (told.current === call) told.current = null;
+    };
+    call.then(over, over);
+    told.current = call;
+    send("dialog_edited", call);
+  };
   const submit = (queued: boolean) => {
     if (trying) return;
     if (dialog.secret) {
@@ -79,7 +97,10 @@ export function OpDialog({ dialog, keymap, behind = false }: { dialog: DialogVie
       field.current?.focus();
       return;
     }
-    send("dialog_submit", dialogSubmit(text, onConflict, queued, dialog.shown));
+    const press = () => dialogSubmit(text, onConflict, queued, dialog.shown);
+    const call = told.current ? told.current.then(press, press) : press();
+    if (transfer) asked.current = call;
+    send("dialog_submit", call);
   };
   const cancel = () => send("dialog_cancel", dialogCancel(dialog.shown));
   const onKeyDown = (event: React.KeyboardEvent) => {
@@ -105,7 +126,10 @@ export function OpDialog({ dialog, keymap, behind = false }: { dialog: DialogVie
             readOnly={trying}
             aria-disabled={trying ? "true" : undefined}
             spellCheck={false}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              setText(e.target.value);
+              edited();
+            }}
           />
         )}
         {dialog.refusal !== null && <div className="hold-modal-refusal">{dialog.refusal}</div>}
@@ -117,7 +141,14 @@ export function OpDialog({ dialog, keymap, behind = false }: { dialog: DialogVie
         {dialog.onConflict !== null && (
           <label className="hold-modal-choice">
             <span>Si un fichier existe :</span>
-            <select className="hold-modal-select" value={onConflict} onChange={(e) => setOnConflict(e.target.value as OnConflict)}>
+            <select
+              className="hold-modal-select"
+              value={onConflict}
+              onChange={(e) => {
+                setOnConflict(e.target.value as OnConflict);
+                edited();
+              }}
+            >
               {ON_CONFLICT.map(([value, label]) => (
                 <option key={value} value={value}>
                   {label}
