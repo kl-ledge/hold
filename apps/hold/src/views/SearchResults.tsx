@@ -53,6 +53,17 @@ export function nameParts(name: string, highlight: readonly (readonly [number, n
  */
 const folderRoom = (name: string) => Math.max(12, Math.floor((360 - [...name].length * 7.2) / 6.8));
 
+/**
+ * « Chercher aussi dans le contenu (Alt Maj F7) » as the mockup shows it: the words, then the keys
+ * in Geist Mono.
+ * @param line - Rust's line.
+ * @returns Its words and its keys (empty when it names none).
+ */
+export function contentTooParts(line: string): [string, string] {
+  const keys = /^(.*?)\s*\(([^()]+)\)$/.exec(line);
+  return keys ? [keys[1]!, keys[2]!] : [line, ""];
+}
+
 /** The clock of a past search. */
 function Clock() {
   return (
@@ -104,7 +115,8 @@ function ResultRow({ row, chosen, onPick }: { row: SearchRow; chosen: boolean; o
  * found; under them, the keys. Every text is Rust's. The list never takes the keyboard: a press
  * on it leaves it in the field.
  * @param props - `view`, the search; `onPick`, a click on a row (its index among all the
- * results, or the past searches); `onStep`, the wheel; `onNotice`, the index line's button.
+ * results, or the past searches); `onStep`, the wheel; `onNotice`, the index line's button;
+ * `onContent`, a click on « Chercher aussi dans le contenu ».
  * @returns The list.
  */
 export function SearchResults({
@@ -112,11 +124,13 @@ export function SearchResults({
   onPick,
   onStep,
   onNotice,
+  onContent,
 }: {
   view: SearchView;
   onPick: (index: number) => void;
   onStep: (delta: number) => void;
   onNotice: (notice: IndexNotice) => void;
+  onContent?: () => void;
 }) {
   const past = view.text.trim() === "";
   // the wheel's pixels not yet made into a row
@@ -180,6 +194,25 @@ export function SearchResults({
             <ResultRow key={view.first + n} row={row} chosen={view.chosen === view.first + n} onPick={() => onPick(view.first + n)} />
           ))}
       {view.emptyLine && <div className="hold-search-empty">{view.emptyLine}</div>}
+      {view.contentToo && (
+        <div
+          role="option"
+          aria-selected={view.chosen === null}
+          className={`hold-search-row hold-search-content${view.chosen === null ? " is-chosen" : ""}`}
+          onClick={onContent}
+        >
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" className="hold-search-content-icon">
+            <path d="M6 3h8l4 4v5" />
+            <path d="M14 3v4h4M6 3v18h6M9 11h5M9 15h3" />
+            <circle cx="17" cy="17" r="3" />
+            <path d="M21 21l-1.8-1.8" />
+          </svg>
+          <span className="hold-search-what">
+            <span>{contentTooParts(view.contentToo)[0]}</span>
+            <span className="hold-search-key-mono">{contentTooParts(view.contentToo)[1]}</span>
+          </span>
+        </div>
+      )}
       {view.footer && view.footer.length > 0 && (
         <div className="hold-search-foot">
           {view.footer.map(([key, text], n) => (

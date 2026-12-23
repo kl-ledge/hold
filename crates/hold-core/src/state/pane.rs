@@ -42,7 +42,7 @@ impl Pane {
     pub fn remember(&mut self, index: usize, tab: &Tab) {
         self.closed.push_back(ClosedTab {
             index,
-            path: tab.path().to_path_buf(),
+            path: tab.kept_path().to_path_buf(),
             sort: tab.sort,
             view: tab.view,
             locked: tab.locked,

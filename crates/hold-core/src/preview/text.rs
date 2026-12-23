@@ -25,9 +25,9 @@ pub struct Text {
     pub encoding: Encoding,
 }
 
-const UTF8_BOM: &[u8] = b"\xef\xbb\xbf";
-const UTF16_LE_BOM: &[u8] = b"\xff\xfe";
-const UTF16_BE_BOM: &[u8] = b"\xfe\xff";
+pub(crate) const UTF8_BOM: &[u8] = b"\xef\xbb\xbf";
+pub(crate) const UTF16_LE_BOM: &[u8] = b"\xff\xfe";
+pub(crate) const UTF16_BE_BOM: &[u8] = b"\xfe\xff";
 
 /// Whether a file starting with `head` is text: UTF-16 by its mark, or no null byte.
 pub(super) fn is_text(head: &[u8]) -> bool {
@@ -72,7 +72,7 @@ pub fn truncated_line(shown: u64, size: u64) -> Option<String> {
 
 /// `bytes` as UTF-8, and apart from it the bytes of a character cut at the end; `None` if
 /// it is not UTF-8.
-fn utf8(bytes: &[u8]) -> Option<(&str, &[u8])> {
+pub(crate) fn utf8(bytes: &[u8]) -> Option<(&str, &[u8])> {
     let end = match std::str::from_utf8(bytes) {
         Ok(text) => return Some((text, &[])),
         Err(error) if error.error_len().is_none() => error.valid_up_to(),
@@ -103,7 +103,7 @@ fn utf16(bytes: &[u8], unit: fn([u8; 2]) -> u16) -> String {
 
 /// A Windows-1252 byte. It is Latin-1 but for 0x80 to 0x9F, where the five bytes it leaves
 /// undefined stay the C1 control of the same value.
-fn windows_1252(byte: u8) -> char {
+pub(crate) fn windows_1252(byte: u8) -> char {
     const HIGH: [char; 32] = [
         '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž',
         '\u{8f}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9d}',

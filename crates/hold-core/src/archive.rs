@@ -1,13 +1,15 @@
-//! Where a folder is: on the disk, or inside an archive. A path inside an archive is an
-//! ordinary text (`E:\a.zip\photos`); the listing says which it is
+//! Where a folder is: on the disk, inside an archive, or the results of a search. A path inside
+//! an archive is an ordinary text (`E:\a.zip\photos`); the listing says which it is
 //! ([`Core::on_place`](crate::state::Core::on_place)). Nothing here reads an archive: that is
-//! `hold-archive`'s, which this crate does not know.
+//! `hold-archive`'s, which this crate does not know. A search's results have a path of their
+//! own, which no folder can have ([`results_path`]).
 
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
 use crate::path;
+use crate::search::Advanced;
 
 /// Where the folder a tab shows is.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -17,6 +19,36 @@ pub enum Place {
     Disk,
     /// Inside an archive.
     Archive(ArchivePlace),
+    /// The results of an advanced search (Alt F7) or of Ctrl F's Shift Enter, kept in memory.
+    Results(ResultsPlace),
+}
+
+/// The results of a search, as a tab shows them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResultsPlace {
+    /// Their number, in their path ([`results_path`]).
+    pub id: u64,
+    /// The tab's title: `Recherche : *.pdf`, `Recherche : tous les fichiers`.
+    pub title: String,
+    /// The search in words, in the path line: `*.pdf · contenu « facture » · dans D:\Projets`.
+    pub line: String,
+    /// The search, to run it again (Ctrl R) and to fill Alt F7's window.
+    pub rule: Advanced,
+}
+
+/// The path of the results `id`: `<résultats 42>`. `<` and `>` are in no name of Windows, so no
+/// folder has it; the listing service serves it from memory (`hold-engine`'s `ResultsDirs`).
+pub fn results_path(id: u64) -> PathBuf {
+    PathBuf::from(format!("<résultats {id}>"))
+}
+
+/// The number of the results whose path `path` is ([`results_path`]).
+pub fn results_id(path: &Path) -> Option<u64> {
+    path.to_str()?
+        .strip_prefix("<résultats ")?
+        .strip_suffix('>')?
+        .parse()
+        .ok()
 }
 
 /// A folder inside an archive.
@@ -34,8 +66,16 @@ impl Place {
     /// The archive, for a folder inside one.
     pub fn archive(&self) -> Option<&ArchivePlace> {
         match self {
-            Place::Disk => None,
             Place::Archive(a) => Some(a),
+            Place::Disk | Place::Results(_) => None,
+        }
+    }
+
+    /// The results, for a tab that shows a search's.
+    pub fn results(&self) -> Option<&ResultsPlace> {
+        match self {
+            Place::Results(r) => Some(r),
+            Place::Disk | Place::Archive(_) => None,
         }
     }
 

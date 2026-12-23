@@ -175,10 +175,17 @@ pub struct Settings {
     /// ones (lot 5). Not a list of letters: none.
     #[serde(deserialize_with = "or_default")]
     pub index_drives: Vec<char>,
+    /// The names Alt F7 searched for (« Rechercher »), the most recent first, never twice
+    /// whatever their case, [`ADVANCED_NAMES`] at most (lot 5). Not a list of strings: none.
+    #[serde(deserialize_with = "or_default")]
+    pub advanced_names: Vec<String>,
 }
 
 /// How many searches [`Settings::search_history`] keeps.
 pub const SEARCH_HISTORY: usize = 8;
+
+/// How many names [`Settings::advanced_names`] keeps (« Liste des 20 derniers »).
+pub const ADVANCED_NAMES: usize = 20;
 
 /// A search of « Rechercher partout » kept with the session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -212,6 +219,7 @@ impl Default for Settings {
             favorites: serde_json::Value::Array(Vec::new()),
             search_history: Vec::new(),
             index_drives: Vec::new(),
+            advanced_names: Vec::new(),
         }
     }
 }
@@ -309,6 +317,7 @@ impl Settings {
         }
         self.command_history.truncate(COMMAND_HISTORY);
         self.search_history.truncate(SEARCH_HISTORY);
+        self.advanced_names.truncate(ADVANCED_NAMES);
         self
     }
 }
@@ -444,5 +453,25 @@ mod tests {
         assert_eq!(s.session.active_pane, 0);
         let w = s.window.unwrap();
         assert_eq!((w.x, w.width, w.height), (-8, 720, 420));
+    }
+
+    #[test]
+    fn alt_f7_s_names_are_none_in_an_older_file_and_read_leniently() {
+        let older: Settings = serde_json::from_value(serde_json::json!({"version": 2})).unwrap();
+        assert!(older.advanced_names.is_empty());
+        let odd: Settings =
+            serde_json::from_value(serde_json::json!({"version": 2, "advancedNames": "x"}))
+                .unwrap();
+        assert!(odd.advanced_names.is_empty());
+        let names: Vec<String> = (0..25).map(|i| format!("n{i}")).collect();
+        let kept: Settings =
+            serde_json::from_value(serde_json::json!({"version": 2, "advancedNames": names}))
+                .unwrap();
+        assert_eq!(kept.advanced_names.len(), 25);
+        let clamped = kept.clamped();
+        assert_eq!(clamped.advanced_names.len(), ADVANCED_NAMES);
+        assert_eq!(clamped.advanced_names[0], "n0");
+        let written = serde_json::to_value(&clamped).unwrap();
+        assert_eq!(written["advancedNames"][19], "n19");
     }
 }

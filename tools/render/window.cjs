@@ -46,10 +46,28 @@ async function act(page, name) {
   // lot 4: the keyboard in the quick view, the viewer's zoom
   if (name === "apercuclavier") await page.keyboard.press("Tab");
   if (name === "visionneusepagerefusee") await page.waitForSelector("text=Impossible d'afficher cette page.");
-  // lot 5: Ctrl F puts the cursor in the field, its text selected, then at its end as typed
-  if (name.startsWith("recherche-") && name !== "recherche-fermee" && name !== "recherche-loupe") {
+  // lot 5: Ctrl F puts the cursor in the field, its text selected, then at its end as typed (not
+  // for the states without the field: Alt F7's window, a results tab)
+  const fieldless = [
+    "recherche-fermee",
+    "recherche-loupe",
+    "recherche-avancee",
+    "recherche-resultats",
+    "recherche-fin",
+    "recherche-avanceeerreur",
+    "recherche-plafond",
+    "recherche-lente",
+    "recherche-avanceeliste",
+  ];
+  if (name.startsWith("recherche-") && !fieldless.includes(name)) {
     await page.keyboard.press("Control+KeyF");
     await page.keyboard.press("End");
+  }
+  // Alt F7: « Dans » and its list open (Alt D, ↓ ↓), its notes in gray
+  if (name === "recherche-avanceeliste") {
+    await page.keyboard.press("Alt+KeyD");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
   }
   if (name === "visionneusezoom") {
     await page.waitForSelector(".hold-view-image:not(.is-coming)");
@@ -72,10 +90,14 @@ async function render(browser, base, shot) {
   });
   if (shot.ops3) LOT3[shot.ops3](snapshot);
   if (shot.ops4) LOT4[shot.ops4](snapshot);
-  if (shot.ops5) LOT5[shot.ops5](snapshot);
+  // (a results tab brings its rows and their folders)
+  const pages = (shot.ops5 && LOT5[shot.ops5](snapshot)) || {};
   const [width, height] = shot.size ?? [1280, 800];
   const served = Object.fromEntries(
-    snapshot.panes.map(({ tab }) => [tab.id, Array.from({ length: Math.min(tab.rowCount, 1024) }, (_, i) => rows(tab.id, i))]),
+    snapshot.panes.map(({ tab }) => [
+      tab.id,
+      pages[tab.id] ?? { rows: Array.from({ length: Math.min(tab.rowCount, 1024) }, (_, i) => rows(tab.id, i)) },
+    ]),
   );
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, colorScheme: theme, locale: "fr-FR" });
   await context.addInitScript(
@@ -88,7 +110,12 @@ async function render(browser, base, shot) {
           if (cmd === "get_snapshot") return snap;
           if (cmd === "preview_text") return text;
           if (cmd === "rows")
-            return { generation: args.generation, start: args.start, rows: served[args.tab].slice(args.start, args.start + args.count) };
+            return {
+              generation: args.generation,
+              start: args.start,
+              rows: served[args.tab].rows.slice(args.start, args.start + args.count),
+              ...(served[args.tab].folders && { folders: served[args.tab].folders.slice(args.start, args.start + args.count) }),
+            };
           return null;
         },
       };

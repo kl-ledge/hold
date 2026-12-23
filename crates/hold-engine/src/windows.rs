@@ -2,15 +2,17 @@
 //! shell's pictures, the file operations ([`WinOps`]), the previews ([`WinPreview`]), the
 //! clipboard ([`WinClip`]), the right-click menu ([`WinMenu`]), and for the search the size
 //! and date of its rows ([`WinFacts`]), the name index ([`search_start`]) and its folders
-//! ([`WindowsIndexDirs`]).
+//! ([`WindowsIndexDirs`]), and Alt F7's disk ([`WinFind`]).
 
 mod extract;
+mod finder;
 mod index;
 mod ops;
 mod pack;
 mod preview;
 mod shell;
 
+pub use finder::WinFind;
 pub use index::{WindowsIndexDirs, WindowsIndexSource};
 pub use ops::WinOps;
 pub use preview::WinPreview;
@@ -29,6 +31,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::drives::DriveSource;
+use crate::finder::LateIndex;
 use crate::icons::{Done, Job, Painter, Png, Target};
 use crate::index::Excluded;
 use crate::indexer::{Indexer, Timing};
@@ -171,11 +174,23 @@ impl FactSource for WinFacts {
             None => (None, None),
         }
     }
+    fn present(&self, path: &Path) -> Option<bool> {
+        let (Some(dir), Some(name)) = (
+            hold_core::path::parent(path),
+            hold_core::path::file_name(path),
+        ) else {
+            return None;
+        };
+        crate::search::presence(hold_win::listing::stat_entry(&dir, name), || {
+            hold_core::path::root(path).is_some_and(|root| std::fs::metadata(root).is_ok())
+        })
+    }
 }
 
-/// Starts the name index of the drives: the [`Indexer`] on Windows' disks and journals.
-pub fn search_start() -> StartSearch {
-    Box::new(|start: SearchStart| {
+/// Starts the name index of the drives: the [`Indexer`] on Windows' disks and journals; Alt
+/// F7 asks it through `find`, once it runs.
+pub fn search_start(find: Arc<LateIndex>) -> StartSearch {
+    Box::new(move |start: SearchStart| {
         let indexer = Arc::new(Indexer::start(
             Arc::new(WindowsIndexSource),
             start.sink,
@@ -193,6 +208,7 @@ pub fn search_start() -> StartSearch {
                 let _ = done.send(());
             }
         });
+        find.set(indexer.clone());
         let service: Arc<dyn SearchService> = indexer;
         service
     })

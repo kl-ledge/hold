@@ -1045,3 +1045,54 @@ fn refs_walk_goes_to_the_end() {
     assert_eq!(t.find("dedans"), ["dedans.txt"]);
     t.ix.stop();
 }
+
+#[test]
+fn alt_f7_finds_every_name_under_a_folder_and_nothing_off_the_index() {
+    use crate::finder::FindIndex;
+    let fake = Fake::new();
+    fake.volume(&d(), true);
+    let projets = fake.dir(&d(), "Projets");
+    fake.file(&d(), "Projets/facture.pdf");
+    fake.file(&d(), "Projets/notes.txt");
+    fake.file(&d(), "ailleurs.pdf");
+    let dir = temp_dir();
+    save_index(&fake, &dir, &d(), Some(10));
+    let t = start(&fake, &dir, &[], FAST);
+    t.drives(&[(&d(), DriveKind::Fixed)]);
+    wait_until("the saved index answers", || !t.find("facture").is_empty());
+    let no = AtomicBool::new(false);
+    let names = |q: &str, under: Option<&Path>| {
+        t.ix.find(&Query::parse(q), under, false, true, 100, &no)
+            .map(|hits| {
+                let mut n: Vec<String> = hits
+                    .into_iter()
+                    .map(|h| h.path.file_name().unwrap().to_string_lossy().into_owned())
+                    .collect();
+                n.sort();
+                n
+            })
+    };
+    assert_eq!(
+        names("", Some(&projets)).unwrap(),
+        ["facture.pdf", "notes.txt"],
+        "an empty name is every file"
+    );
+    assert_eq!(
+        names("*.pdf", None).unwrap(),
+        ["ailleurs.pdf", "facture.pdf"]
+    );
+    assert_eq!(names("pdf", Some(&e())), None, "a drive the index has not");
+    assert_eq!(
+        t.ix.find(
+            &Query::parse(""),
+            None,
+            false,
+            true,
+            100,
+            &AtomicBool::new(true)
+        ),
+        None,
+        "cancelled"
+    );
+    t.ix.stop();
+}
