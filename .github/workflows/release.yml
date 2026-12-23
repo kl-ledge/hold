@@ -24,6 +24,10 @@
 # A pushed pre-release tag publishes a pre-release without latest.json. Nothing is
 # published from workflow_dispatch, even on a tag.
 #
+# The checks are not run again: `checks` waits for CI and CI Windows of the tagged commit
+# (tools/release/wait-for-ci.sh) while `build` works, and nothing is published unless both
+# passed. The tag can so be pushed as soon as the release pull request is merged.
+#
 # Two jobs keep the signing key away from a token that can write: `build` holds the
 # signing secrets with a read-only GITHUB_TOKEN and uploads the bundle as an artifact;
 # `publish` holds contents: write, never sees the key, and only downloads that artifact
@@ -45,8 +49,30 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The checks are those of ci.yml and ci-windows.yml, already run on main for this commit: they
+  # are waited for, not run again. The installer is built meanwhile.
+  checks:
+    name: Wait for the commit's CI
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Require CI and CI Windows to pass
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tools/release/wait-for-ci.sh "$GITHUB_SHA"
+
+  # No Rust cache: a tag's run finds none of main's, and would only spend time writing its own.
   build:
-    name: Check and build the NSIS installer
+    name: Build the NSIS installer
     runs-on: windows-latest
     timeout-minutes: 120
     # The signing key lives in this job: its token only reads.
@@ -71,10 +97,6 @@ jobs:
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch, 2026-12
         with:
           toolchain: stable
-          components: rustfmt, clippy
-
-      - name: Cache Rust builds
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Install JavaScript dependencies
         run: pnpm install --frozen-lockfile
@@ -89,40 +111,6 @@ jobs:
             printf 'Tag %s does not match tauri.conf.json version %s.\n' "$GITHUB_REF_NAME" "$version" >&2
             exit 1
           fi
-
-      # The order is tools/check.sh. Ignored bench tests stay ignored.
-      - name: Check formatting
-        run: cargo fmt --all -- --check
-
-      # --locked, unlike tools/check.sh: a release must build from the committed
-      # Cargo.lock, including the versions that `pnpm release-version` writes there.
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
-
-      - name: Test
-        run: cargo test --workspace --locked
-
-      - name: Typecheck
-        run: pnpm -r exec tsc --noEmit
-
-      - name: Lint
-        run: pnpm exec eslint .
-
-      - name: Prettier
-        run: pnpm format:check
-
-      - name: JavaScript tests
-        run: pnpm -r test
-
-      - name: Tool tests
-        run: node --test "tools/version/*.test.mjs" "tools/release/*.test.mjs"
-
-      - name: Version spots agree
-        run: pnpm release-version --check
-
-      # THIRD-PARTY-NOTICES.txt, which the installer ships, follows Cargo.lock and pnpm-lock.yaml.
-      - name: Third-party notices are up to date
-        run: node tools/licences/notices.mjs --check
 
       # The globs below take every installer in the folder: start it empty.
       - name: Empty the bundle folder
@@ -180,7 +168,7 @@ jobs:
   # uploaded, and a token that can write releases.
   publish:
     name: Publish the release
-    needs: build
+    needs: [checks, build]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 15

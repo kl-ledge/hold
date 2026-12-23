@@ -8,6 +8,21 @@ Hold is at the design stage: the most useful contributions today are comments on
 - **Never edit `vendor/rustyfiles/`**: see [AGENTS.md](AGENTS.md) for how code from rustyfiles is reused.
 - **Keyboard**: a change to a default shortcut updates [docs/shortcuts.md](docs/shortcuts.md) in the same pull request.
 
+## Releasing
+
+Anyone who can push to `main` and push tags does it the same way:
+
+1. On a branch from `main`: `pnpm release-version X.Y.Z`. Rewrite the new section of `CHANGELOG.md` for the people who use Hold: it becomes the release notes.
+2. Open the pull request `chore: release vX.Y.Z`, and merge it once its checks pass.
+3. Tag the merge commit at once, without waiting for `main`'s checks:
+
+   ```sh
+   git switch main && git pull
+   git tag -a vX.Y.Z -m "Hold X.Y.Z" && git push origin vX.Y.Z
+   ```
+
+[`release.yml`](.github/workflows/release.yml) builds and signs the installer while it waits for CI and CI Windows of that commit, and publishes only if both passed. If one failed for a passing reason, run it again, then the failed job of the release; otherwise fix it and release the next version. Never move a tag already pushed.
+
 ## License
 
 By sending a pull request you agree that your contribution is licensed under the [Apache License 2.0](LICENSE), like the rest of Hold. Code you bring from another project must come with its license and notice, and that license must allow it.
