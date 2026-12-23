@@ -58,8 +58,12 @@ pub const SLOW_REGEX: Duration = Duration::from_secs(1);
 /// The least time between two [`Progress`]: at most ten a second.
 pub const PROGRESS_EVERY: Duration = Duration::from_millis(100);
 
-/// What the index is asked for: every result (Alt F7 keeps all it finds), halved so the
-/// index's own arithmetic on it cannot overflow.
+/// The most results a search gives, as Shift Enter (« Les 10 000 premiers résultats :
+/// précisez la recherche. »); past it, it ends with [`FindEnd::truncated`].
+pub const MAX_FOUND: usize = hold_core::state::MAX_HITS;
+
+/// What the index is asked for when folders are left out after it answers: every result,
+/// halved so the index's own arithmetic on it cannot overflow.
 const ALL: usize = usize::MAX / 2;
 
 /// How often the coordinator looks at the stop flag while it waits for the walk.
@@ -235,6 +239,8 @@ pub struct FindEnd {
     /// The content rule could not be compiled: nothing was searched (the window checks it
     /// first, so this is not expected).
     pub rule_error: Option<ContentError>,
+    /// [`MAX_FOUND`] results were sent, and the search ended there.
+    pub truncated: bool,
 }
 
 /// Where a search's results, progress and end go: into the state, through the hub's intents'
@@ -341,6 +347,8 @@ struct Out<'a> {
     search: &'a Search,
     pending: Vec<Found>,
     sent: u64,
+    /// More than [`MAX_FOUND`] were found: the rest was dropped.
+    truncated: bool,
 }
 
 impl Out<'_> {
@@ -348,9 +356,13 @@ impl Out<'_> {
         self.search.quiet.load(Ordering::Relaxed)
     }
 
-    /// Keeps `batch` to send.
+    /// Keeps `batch` to send, up to [`MAX_FOUND`] in all.
     fn add(&mut self, batch: Vec<Found>) {
-        self.pending.extend(batch);
+        let room = MAX_FOUND - (self.sent as usize + self.pending.len());
+        if batch.len() > room {
+            self.truncated = true;
+        }
+        self.pending.extend(batch.into_iter().take(room));
         if self.pending.len() >= BATCH {
             self.flush();
         }
@@ -377,6 +389,7 @@ impl Search {
             search: &self,
             pending: Vec::new(),
             sent: 0,
+            truncated: false,
         };
         let mut end = FindEnd {
             stopped: false,
@@ -388,6 +401,7 @@ impl Search {
             took: Duration::ZERO,
             slow: Vec::new(),
             rule_error: None,
+            truncated: false,
         };
         let compiled = match &self.rule.content {
             Some(rule) => ContentMatcher::new(rule).map(|_| ()),
@@ -402,7 +416,8 @@ impl Search {
             self.walk(&mut out, &mut end);
         }
         out.flush();
-        end.stopped = self.cancel.load(Ordering::Relaxed);
+        end.stopped = self.cancel.load(Ordering::Relaxed) && !out.truncated;
+        end.truncated = out.truncated;
         end.found = out.sent;
         end.took = self.source.now().saturating_duration_since(started);
         {
@@ -431,11 +446,14 @@ impl Search {
             }
             Places::Folders(_) => return None,
         };
+        // one more than kept, to know there are more; every one when folders are dropped
+        // after, or they would take the files' room
+        let max = if r.folders { MAX_FOUND + 1 } else { ALL };
         let mut found = Vec::new();
         for under in unders {
             let hits = self
                 .index
-                .find(&r.name, under.as_deref(), r.hidden, ALL, &self.cancel)?;
+                .find(&r.name, under.as_deref(), r.hidden, max, &self.cancel)?;
             found.extend(
                 hits.into_iter()
                     .filter(|h| r.folders || !h.is_dir)
@@ -446,7 +464,7 @@ impl Search {
     }
 
     /// Walks the folders, sending their results as they come, until the walk ends, the
-    /// search is stopped.
+    /// search is stopped or [`MAX_FOUND`] is reached.
     fn walk(&self, out: &mut Out<'_>, end: &mut FindEnd) {
         let Places::Folders(paths) = &self.rule.places else {
             return;
@@ -471,7 +489,7 @@ impl Search {
         let mut last = self.source.now();
         let mut said = None;
         loop {
-            if self.cancel.load(Ordering::Relaxed) {
+            if self.cancel.load(Ordering::Relaxed) || out.truncated {
                 break;
             }
             match rx.recv_timeout(POLL) {

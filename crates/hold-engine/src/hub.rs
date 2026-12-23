@@ -1393,6 +1393,7 @@ impl FindSink for FindTo {
             elapsed_ms: u64::try_from(end.took.as_millis()).unwrap_or(u64::MAX),
             by_index,
             slow: end.slow,
+            truncated: end.truncated,
         };
         inner.intent(move |core| {
             core.on_find_done(tab, generation, done);
