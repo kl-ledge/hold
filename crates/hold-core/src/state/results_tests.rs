@@ -1337,3 +1337,23 @@ fn back_from_a_hit_s_folder_the_results_keep_the_folder_before_the_search() {
         .value;
     assert_eq!(value, r"D:\Projets\");
 }
+
+#[test]
+fn f5_on_results_of_two_folders_of_one_archive_is_refused_with_its_text() {
+    use super::archive_tests::said;
+    let (mut core, mut served, run) = zipped();
+    let tab = tab_view(&core).id;
+    // `x.jpg` in another folder of the same archive
+    let fx = core.on_found_members(tab, run, vec![in_zip("photos/x.jpg", Some(7))]);
+    served.serve(&mut core, &fx);
+    on(&mut core, "facture.pdf");
+    act(&mut core, Action::Mark);
+    on(&mut core, "x.jpg");
+    act(&mut core, Action::Mark);
+    act(&mut core, Action::CopyToOther);
+    assert!(core.snapshot().dialog.is_none());
+    assert_eq!(
+        said(&core).as_deref(),
+        Some("Copiez les résultats d'un dossier de l'archive à la fois.")
+    );
+}
