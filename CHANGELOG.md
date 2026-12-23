@@ -2,6 +2,20 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
+## 0.3.1 - 2026-12-23
+
+Network addresses. The lists of shares and of distributions were read on a real PC by the tests; the window itself was not tried before the release.
+
+### Fixes
+
+- a server typed alone (`\\nas`) lists its shares instead of « Ce chemin n'est pas valide »; Ctrl H shows the hidden ones, Retour arrière on a share comes back to the list (#16)
+- `\\wsl.localhost` and `\\wsl$` list the Linux distributions, and the drives popup has a « Linux (WSL) » row (#16)
+
+### Known limits
+
+- Hold does not ask for an account yet: a server that refuses its list says to type `\\server\share`, or connect to it in Explorer first
+- no context menu nor properties on a share
+
 ## 0.3.0 - 2026-12-23
 
 Released without a try by the owner (their decision, 2026-12-23). The built app was driven by a script on a CI runner (Windows Server 2025): previews, archives entered and extracted, compressing, testing, a name conflict, undo. Its acceptance on a real PC is still to do: docs/recette/2026-12-22-lot-4.md.
