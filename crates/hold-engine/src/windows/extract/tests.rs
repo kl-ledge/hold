@@ -1181,7 +1181,7 @@ fn undone_with(
 /// A file the person edits while its group goes to the bin stays, and is told.
 #[test]
 fn a_file_edited_while_its_group_goes_stays() {
-    let ends = undone_with("edited", 12, |p, d| {
+    let ends = undone_with("edited-group", 12, |p, d| {
         // (two are gone, the ten others wait)
         if p.items == 2 {
             for e in fs::read_dir(d).unwrap().flatten() {
