@@ -409,7 +409,7 @@ Contre des serveurs en conteneurs et MinIO (avec et sans `If-Match`, avec et san
 
 En PR empilées, comme le lot 4 **(R)** :
 
-1. Le cadre commun : `connections`, la rubrique CONNEXIONS, Paramètres › Connexions, l'adresse d'abord, les adresses, le Gestionnaire d'identification, les états du volet ; **SMB** avec un autre compte (Windows fait le reste).
+1. Le cadre commun et **SMB** : `connections`, la rubrique CONNEXIONS de la fenêtre des lecteurs, la fenêtre Paramètres avec sa seule rubrique « Connexions » (les autres rubriques restent au lot 6), le choix du type puis le formulaire, les adresses tapées, le Gestionnaire d'identification, les états du volet ; SMB : `\\serveur` et sa liste de partages, la fenêtre d'identifiants, le conflit de comptes.
 2. **SFTP** : la copie de rustyfiles, empreintes, agent, clés, F4 avec renvoi.
 3. **S3**.
 4. **FTP et FTPS**.
