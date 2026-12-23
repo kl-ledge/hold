@@ -623,6 +623,55 @@ fn renamed_folder_moves_its_contents() {
 }
 
 #[test]
+fn unreadable_folder_keeps_its_contents() {
+    // a sharing violation or a network hiccup while relisting: nothing is lost
+    let f = sample();
+    let mut ix = build(&f);
+    f.file("Projets/neuf.txt");
+    f.unreadable.lock().unwrap().insert(root().join("Projets"));
+    assert!(refresh(&mut ix, &f, &["Projets"]));
+    assert_eq!(find(&ix, "main"), ["Projets/main.rs"]);
+    // readable again: the change is read at the next one
+    f.unreadable.lock().unwrap().clear();
+    assert!(refresh(&mut ix, &f, &["Projets"]));
+    assert_eq!(find(&ix, "neuf"), ["Projets/neuf.txt"]);
+    // really gone: its parent's refresh removes it
+    f.remove("Projets");
+    assert!(refresh(&mut ix, &f, &["Projets", ""]));
+    assert!(find(&ix, "main").is_empty());
+}
+
+#[test]
+fn folder_filled_then_renamed_in_one_batch() {
+    // an archive extracted into « Nouveau dossier », renamed before the journal is read
+    let f = sample();
+    f.dir("Nouveau dossier");
+    let mut ix = build(&f);
+    f.file("Nouveau dossier/main.c");
+    f.rename("Nouveau dossier", "Archives");
+    assert!(refresh(&mut ix, &f, &["Nouveau dossier", ""]));
+    assert_eq!(find(&ix, "main.c"), ["Archives/main.c"]);
+    assert!(find(&ix, "nouveau").is_empty());
+}
+
+#[test]
+fn rename_into_or_out_of_left_out() {
+    let f = sample();
+    f.file("node_modules/autre.js");
+    let mut ix = build(&f);
+    assert!(find(&ix, "autre").is_empty());
+    // out of what is left out: its contents are walked
+    f.rename("node_modules", "vendu");
+    assert!(refresh(&mut ix, &f, &[""]));
+    assert_eq!(find(&ix, "autre"), ["vendu/autre.js"]);
+    // into it: the contents go, the folder stays findable
+    f.rename("Projets/Plans", "Projets/node_modules");
+    assert!(refresh(&mut ix, &f, &["Projets"]));
+    assert!(find(&ix, "été").is_empty());
+    assert_eq!(find(&ix, "node_modules"), ["Projets/node_modules"]);
+}
+
+#[test]
 fn new_folder_is_walked() {
     let f = sample();
     let mut ix = build(&f);
@@ -764,6 +813,24 @@ fn corrupt_or_foreign_file_is_ignored() {
                 io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof
             ),
             "{at}: {kind:?}"
+        );
+    }
+    // well summed but wrong inside: a parent out of bounds, a loop of folders
+    for wrong in [u32::MAX, 0] {
+        let mut bad = build(&sample());
+        let last = bad.parent.len() - 1;
+        let projets = bad.node_of(&root().join("Projets")).unwrap();
+        let plans = bad.node_of(&root().join("Projets/Plans")).unwrap();
+        if wrong == u32::MAX {
+            bad.parent[last] = wrong;
+        } else {
+            bad.parent[projets as usize] = plans;
+        }
+        bad.save(&file).unwrap();
+        assert_eq!(
+            Index::load(&file, &root()).err().unwrap().kind(),
+            io::ErrorKind::InvalidData,
+            "{wrong}"
         );
     }
     // another version

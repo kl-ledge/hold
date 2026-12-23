@@ -758,3 +758,123 @@ fn retry_walks_a_failed_root_again() {
     assert_eq!(t.find("revenu"), ["revenu.txt"]);
     t.ix.stop();
 }
+
+#[test]
+fn a_slow_relisting_holds_nothing_up() {
+    // a new folder walked on its own thread: the other drive is followed, the journal's
+    // position waits for the folder to be applied
+    let fake = Fake::new();
+    fake.volume(&c(), true);
+    fake.volume(&d(), true);
+    let projets = fake.dir(&d(), "Projets");
+    let notes = fake.dir(&c(), "Notes");
+    let dir = temp_dir();
+    save_index(&fake, &dir, &c(), Some(10));
+    save_index(&fake, &dir, &d(), Some(10));
+    let t = start(&fake, &dir, &[], FAST);
+    t.drives(&[(&c(), DriveKind::Fixed), (&d(), DriveKind::Fixed)]);
+    wait_until("ready", || t.state(&d()) == Some(RootState::Ready));
+    let lent = fake.dir(&d(), "Projets/Lent");
+    fake.file(&d(), "Projets/Lent/profond.txt");
+    fake.close_gate(&lent);
+    fake.touch(&d(), &projets);
+    wait_until("walking the new folder", || fake.lists_of(&lent) == 1);
+    fake.file(&c(), "Notes/vite.txt");
+    fake.touch(&c(), &notes);
+    wait_until("C: followed meanwhile", || t.find("vite") == ["vite.txt"]);
+    let pos = |root: &Path| {
+        lock(&t.ix.shared.slots)
+            .iter()
+            .find(|s| s.root == root)
+            .and_then(|s| read(&s.index).as_ref().and_then(Index::journal))
+    };
+    assert_eq!(pos(&d()), Some((1, 10)), "not moved before it is applied");
+    fake.open_gate();
+    wait_until("applied", || t.find("profond") == ["profond.txt"]);
+    wait_until("moved after", || pos(&d()) == Some((1, 11)));
+    t.ix.stop();
+}
+
+#[test]
+fn stop_does_not_wait_for_a_stuck_listing() {
+    // a share that stops answering in the middle of a walk: Hold still exits
+    let fake = Fake::new();
+    fake.volume(&e(), false);
+    let lent = fake.dir(&e(), "Lent");
+    fake.close_gate(&lent);
+    let dir = temp_dir();
+    let t = start(&fake, &dir, &['E'], FAST);
+    t.drives(&[(&e(), DriveKind::Removable)]);
+    wait_until("walking", || fake.lists_of(&lent) == 1);
+    let at = Instant::now();
+    t.ix.stop();
+    assert!(at.elapsed() < Duration::from_secs(2), "{:?}", at.elapsed());
+    fake.open_gate();
+}
+
+#[test]
+fn failed_root_whose_journal_reads_again_is_ready() {
+    let fake = Fake::new();
+    fake.volume(&d(), true);
+    fake.file(&d(), "ancien.txt");
+    let dir = temp_dir();
+    save_index(&fake, &dir, &d(), Some(10));
+    // journal recreated and the root unreadable: walked, failed, the old index answers
+    lock(&fake.journals).get_mut(&d()).unwrap().id = 2;
+    let kept = lock(&fake.tree).remove(&d()).unwrap();
+    fake.set_idle(IDLE_BEFORE_WALK);
+    let t = start(&fake, &dir, &[], FAST);
+    t.drives(&[(&d(), DriveKind::Fixed)]);
+    wait_until("failed", || {
+        t.state(&d()) == Some(RootState::Failed { old: true })
+    });
+    // readable again, the index's journal with it: followed, no longer failed
+    lock(&fake.tree).insert(d(), kept);
+    lock(&fake.journals).get_mut(&d()).unwrap().id = 1;
+    wait_until("ready", || t.state(&d()) == Some(RootState::Ready));
+    t.ix.stop();
+}
+
+#[test]
+fn first_walk_tells_again_as_it_grows() {
+    let fake = Fake::new();
+    fake.volume(&d(), true);
+    let lent = fake.dir(&d(), "Lent");
+    fake.file(&d(), "Lent/x.txt");
+    fake.close_gate(&lent);
+    let dir = temp_dir();
+    let t = start(&fake, &dir, &[], FAST);
+    t.drives(&[(&d(), DriveKind::Fixed)]);
+    wait_until("walking", || fake.lists_of(&lent) == 1);
+    settle();
+    let told = lock(&t.sink.0).len();
+    settle();
+    assert_eq!(lock(&t.sink.0).len(), told, "nothing new: nothing told");
+    fake.advance(quota::PARTIAL_EVERY);
+    wait_until("told again", || lock(&t.sink.0).len() > told);
+    assert_eq!(t.state(&d()), Some(RootState::Building { percent: None }));
+    fake.open_gate();
+    t.ix.stop();
+}
+
+#[test]
+fn removed_drive_cancels_its_walk() {
+    let fake = Fake::new();
+    fake.volume(&e(), false);
+    let lent = fake.dir(&e(), "Lent");
+    let sous = fake.dir(&e(), "Lent/Sous");
+    fake.close_gate(&lent);
+    let dir = temp_dir();
+    let t = start(&fake, &dir, &['E'], FAST);
+    t.drives(&[(&e(), DriveKind::Removable)]);
+    wait_until("walking", || fake.lists_of(&lent) == 1);
+    t.drives(&[]);
+    fake.open_gate();
+    settle();
+    assert_eq!(
+        fake.lists_of(&sous),
+        0,
+        "the walk stopped at its next folder"
+    );
+    t.ix.stop();
+}

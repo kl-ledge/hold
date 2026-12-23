@@ -237,10 +237,43 @@ impl Index {
         progress: &AtomicUsize,
         partial: &Partial,
     ) -> Index {
+        Self::walk_into(root, dirs, excluded, cancel, progress, partial, true)
+    }
+
+    /// A folder new since the index was made, walked to be grafted in: as [`Self::build`],
+    /// without waiting for another drive's walk of a spinning disk (it is short, and the
+    /// changes of its drive wait for it).
+    pub fn build_new_folder(
+        root: &Path,
+        dirs: &dyn IndexDirs,
+        excluded: &Excluded,
+        cancel: &AtomicBool,
+    ) -> Index {
+        let progress = AtomicUsize::new(0);
+        Self::walk_into(
+            root,
+            dirs,
+            excluded,
+            cancel,
+            &progress,
+            &Partial::default(),
+            false,
+        )
+    }
+
+    fn walk_into(
+        root: &Path,
+        dirs: &dyn IndexDirs,
+        excluded: &Excluded,
+        cancel: &AtomicBool,
+        progress: &AtomicUsize,
+        partial: &Partial,
+        one_at_a_time: bool,
+    ) -> Index {
         progress.store(1, Ordering::Relaxed);
         let skip = Skip::new(excluded);
         let spinning = dirs.spinning(root);
-        let _one_at_a_time = spinning.then(|| lock(&SPINNING_WALK));
+        let _one_at_a_time = (spinning && one_at_a_time).then(|| lock(&SPINNING_WALK));
         let pool = pool(spinning);
         let b = Build {
             dirs,

@@ -66,7 +66,11 @@ fn each_letter_asks_with_a_new_token() {
     let b = core.search_text("fa".into()).search.unwrap();
     assert!(b.token > a.token);
     assert_eq!(b.query, Query::parse("fa"));
-    assert_eq!(b.max, MAX_HITS);
+    assert_eq!(
+        b.max,
+        MAX_HITS + 1,
+        "one more than shown, to know there are more"
+    );
     assert!(!b.hidden);
     // nothing to search in spaces
     assert!(core.search_text("  ".into()).search.is_none());
@@ -286,6 +290,59 @@ fn ten_thousand_results_say_more() {
         v.count_line.as_deref(),
         Some("Plus de 10\u{a0}000 résultats")
     );
+    // exactly 10 000: no « Plus de »
+    let token = core.search_text("g".into()).search.unwrap().token;
+    let hits = (0..MAX_HITS)
+        .map(|i| hit("g", &format!(r"D:\g{i}.txt"), false))
+        .collect();
+    core.on_search(token, hits);
+    assert_eq!(
+        view(&core).count_line.as_deref(),
+        Some("10\u{a0}000 résultats")
+    );
+}
+
+#[test]
+fn second_answer_keeps_the_result_chosen() {
+    // the index grows during the first walk: the same token answered again
+    let mut core = home();
+    let token = core.search_text("f".into()).search.unwrap().token;
+    let first: Vec<Hit> = ["b", "c", "d"]
+        .iter()
+        .map(|n| hit("f", &format!(r"D:\f{n}.txt"), false))
+        .collect();
+    core.on_search(token, first.clone());
+    core.search_step(1);
+    assert_eq!(view(&core).rows[1].name, "fc.txt");
+    let mut more = first;
+    more.push(hit("f", r"D:\fa.txt", false));
+    core.on_search(token, more);
+    let v = view(&core);
+    assert_eq!(v.total, 4);
+    assert_eq!(v.rows[v.chosen.unwrap()].name, "fc.txt", "the same result");
+}
+
+#[test]
+fn facts_are_read_again_at_the_next_search() {
+    let mut core = home();
+    let fx = searched(&mut core, "notes", &[r"D:\Projets\notes.txt"]);
+    assert_eq!(fx.search_facts.len(), 1);
+    let path = fx.search_facts[0].clone();
+    // not read in time: asked again when shown again
+    core.on_search_facts(vec![(path.clone(), None, None)]);
+    let fx = core.search_step(0);
+    assert_eq!(fx.search_facts, vec![path.clone()]);
+    core.on_search_facts(vec![(path.clone(), Some(12), Some(1))]);
+    assert!(
+        searched(&mut core, "notes", &[r"D:\Projets\notes.txt"])
+            .search_facts
+            .is_empty()
+    );
+    // the field closed and opened again: read again (the file may have changed)
+    core.search_close();
+    core.search_close();
+    let fx = searched(&mut core, "notes", &[r"D:\Projets\notes.txt"]);
+    assert_eq!(fx.search_facts, vec![path]);
 }
 
 #[test]
@@ -502,8 +559,18 @@ fn excluded_line_once_per_session() {
         view(&core).excluded_line.as_deref(),
         Some("AppData, node_modules et .git ne sont pas indexés")
     );
+    // every letter of that first search keeps it
+    searched(&mut core, "factures", &[r"D:\factures\"]);
+    assert!(view(&core).excluded_line.is_some(), "kept while typing");
+    // the field closed (Escape twice): the next search has no line
+    core.search_close();
+    core.search_close();
     searched(&mut core, "node", &[r"D:\Projets\app\node_modules\"]);
     assert_eq!(view(&core).excluded_line, None, "once per session");
+    // nor after Enter
+    core.search_focus();
+    searched(&mut core, "notes", &[r"D:\Projets\notes.txt"]);
+    assert_eq!(view(&core).excluded_line, None);
     let mut core = home();
     searched(&mut core, "rien", &[]);
     assert!(view(&core).excluded_line.is_some());
@@ -574,4 +641,41 @@ fn search_view_json_for_the_views() {
         "footer": [["Entrée", "ouvrir"], ["Ctrl Entrée", "dans l'autre volet"]]
     });
     assert_eq!(got, want, "{}", serde_json::to_string_pretty(&got).unwrap());
+}
+
+#[test]
+fn a_modal_window_keeps_the_search_keys() {
+    let mut core = home();
+    searched(&mut core, "notes", &[r"D:\Projets\notes.txt"]);
+    core.act(Action::NewFolder, 20, 1);
+    assert!(core.snapshot().dialog.is_some(), "F7 opens its window");
+    assert!(core.search_text("autre".into()).search.is_none());
+    assert!(core.search_step(1).search_facts.is_empty());
+    let before = view(&core).text;
+    core.search_open(false);
+    assert!(core.snapshot().dialog.is_some());
+    assert_eq!(view(&core).text, before, "nothing opened");
+}
+
+#[test]
+fn a_first_walk_growing_searches_again() {
+    let mut core = home();
+    let building = vec![(PathBuf::from(r"C:\"), RootState::Building { percent: None })];
+    core.on_index_state(building.clone());
+    let token = core.search_text("f".into()).search.unwrap().token;
+    // not answered yet: the answer comes anyway
+    assert!(core.on_index_state(building.clone()).search.is_none());
+    core.on_search(token, vec![hit("f", r"C:\fa.txt", false)]);
+    let again = core
+        .on_index_state(building)
+        .search
+        .expect("searched again");
+    assert_eq!(again.token, token, "the same token: the row chosen stays");
+    // the walk ends: once more, then no more
+    assert!(core.on_index_state(ready("C")).search.is_some());
+    assert!(core.on_index_state(ready("C")).search.is_none());
+    // the field closed: nothing
+    core.search_leave();
+    let building = vec![(PathBuf::from(r"C:\"), RootState::Building { percent: None })];
+    assert!(core.on_index_state(building).search.is_none());
 }

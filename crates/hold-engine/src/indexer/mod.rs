@@ -28,6 +28,7 @@ mod roots;
 #[cfg(test)]
 mod tests;
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -45,7 +46,7 @@ pub use quota::{
 };
 pub use roots::{VolumeFacts, default_roots, file_for, indexed_by_default, rewalked};
 
-use crate::index::{self, Excluded, Index, IndexDirs, NameMatch, Partial, read_refresh};
+use crate::index::{self, Excluded, Index, IndexDirs, NameMatch, Partial, Refresh, read_refresh};
 use crate::search::{IndexSink, SearchService};
 use quota::{Quota, Save};
 
@@ -242,6 +243,7 @@ impl Indexer {
                 facts: HashMap::new(),
                 roots: Vec::new(),
                 sent: None,
+                grown: Cell::new(false),
                 timing,
             };
             std::thread::Builder::new()
@@ -402,6 +404,13 @@ fn search_all(
     Some(all)
 }
 
+/// Puts `ix` in the slot; the index it replaces is freed after the write lock (freeing a
+/// million entries takes a moment searches need not wait for).
+fn put(slot: &Slot, ix: Option<Index>) {
+    let old = std::mem::replace(&mut *write(&slot.index), ix);
+    drop(old);
+}
+
 /// The share of a walk done, when the entries of the last full index are `known`.
 fn percent(known: Option<usize>, walked: usize) -> Option<u8> {
     let known = known.filter(|&k| k > 0)?;
@@ -431,6 +440,16 @@ struct Walk {
     given_up: bool,
 }
 
+/// Changed folders listed again on their own thread (a new folder is walked, a share away
+/// can take its time): the controller goes on meanwhile.
+struct Relist {
+    handle: JoinHandle<Refresh>,
+    cancel: Arc<AtomicBool>,
+    dirs: Vec<PathBuf>,
+    /// The journal's position once applied: (journal id, next record).
+    journal: Option<(u64, i64)>,
+}
+
 /// A root, as the controller follows it.
 struct Root {
     slot: Arc<Slot>,
@@ -440,6 +459,8 @@ struct Root {
     rewalked: bool,
     state: RootState,
     walk: Option<Walk>,
+    /// Changed folders being listed again, off the controller's thread.
+    relist: Option<Relist>,
     /// A walk is wanted: `Some(true)` when it can wait for the idle PC.
     wanted: Option<bool>,
     given_up: Option<Instant>,
@@ -468,6 +489,9 @@ struct Controller {
     facts: HashMap<PathBuf, Option<VolumeFacts>>,
     roots: Vec<Root>,
     sent: Option<Vec<(PathBuf, RootState)>>,
+    /// A first walk published more of its index: told again even if no state changed (the
+    /// state searches again, the list grows).
+    grown: Cell<bool>,
     timing: Timing,
 }
 
@@ -528,6 +552,7 @@ impl Controller {
             self.let_go(r);
         }
         self.roots = keep;
+        let mut added = Vec::new();
         for root in wanted {
             if self.roots.iter().any(|r| r.slot.root == root) {
                 continue;
@@ -538,6 +563,7 @@ impl Controller {
                 .map(|(d, f)| (d.kind, f.clone()))
                 .unwrap_or((DriveKind::Unknown, None));
             let r = self.add(root, kind, facts);
+            added.push(r.slot.clone());
             self.roots.push(r);
         }
         // the order of the drives
@@ -548,7 +574,16 @@ impl Controller {
                 .position(|o| *o == r.slot.root)
                 .unwrap_or(usize::MAX)
         });
-        *lock(&self.shared.slots) = self.roots.iter().map(|r| r.slot.clone()).collect();
+        // (a root kept but taken out of the searches by `drives` meanwhile stays out: its
+        // drive is gone, the controller hears it next)
+        let mut slots = lock(&self.shared.slots);
+        let searched: Vec<Arc<Slot>> = self
+            .roots
+            .iter()
+            .map(|r| r.slot.clone())
+            .filter(|s| added.iter().chain(slots.iter()).any(|o| Arc::ptr_eq(o, s)))
+            .collect();
+        *slots = searched;
     }
 
     /// A new root: its saved index answers at once, then it catches up (journal) or is walked.
@@ -574,6 +609,7 @@ impl Controller {
             rewalked: facts.as_ref().is_some_and(|f| rewalked(kind, f)),
             state: RootState::Ready,
             walk: None,
+            relist: None,
             wanted: None,
             given_up: None,
             dirty: Arc::new(Mutex::new(Dirty::default())),
@@ -623,6 +659,9 @@ impl Controller {
             w.cancel.store(true, Ordering::Relaxed);
             // (not joined: it ends at its next folder, which fails once the drive is gone)
         }
+        if let Some(l) = r.relist.take() {
+            l.cancel.store(true, Ordering::Relaxed);
+        }
         r.watcher = None;
         if r.changed {
             self.save(&mut r, Save::Whole);
@@ -657,7 +696,10 @@ impl Controller {
     }
 
     fn step(&self, r: &mut Root, now: Instant, idle: Duration) {
-        if r.walk.is_some() {
+        if r.relist.is_some() {
+            // (no walk starts meanwhile: its index would take the relisting's place)
+            self.end_relist(r);
+        } else if r.walk.is_some() {
             self.watch_walk(r, now);
         } else if let Some(can_wait) = r.wanted {
             if quota::may_start(can_wait, r.given_up, now, idle) == Quota::Go {
@@ -679,7 +721,7 @@ impl Controller {
         }
         let since = now.saturating_duration_since(r.last_save);
         let due = quota::save_due(r.changed, since);
-        if due != Save::Nothing && r.walk.is_none() {
+        if due != Save::Nothing && r.walk.is_none() && r.relist.is_none() {
             self.save(r, due);
             r.last_save = now;
         }
@@ -760,8 +802,9 @@ impl Controller {
         {
             w.last_partial = now;
             let snapshot = p.snapshot(&r.slot.root);
-            *write(&r.slot.index) = Some(snapshot);
+            put(&r.slot, Some(snapshot));
             r.whole = false;
+            self.grown.set(true);
         }
         if matches!(r.state, RootState::Building { .. }) {
             let walked = r
@@ -783,7 +826,7 @@ impl Controller {
         if w.given_up {
             // what was walked answers when there was nothing else; nothing is written
             if w.partial.is_some() {
-                *write(&r.slot.index) = Some(fresh);
+                put(&r.slot, Some(fresh));
                 r.whole = false;
             }
             r.state = RootState::GivenUp;
@@ -797,7 +840,7 @@ impl Controller {
             // the root does not list (a share away): what was there keeps answering
             let old = read(&r.slot.index).is_some() && r.whole;
             if !old {
-                *write(&r.slot.index) = None;
+                put(&r.slot, None);
             }
             r.state = RootState::Failed { old };
             return;
@@ -806,7 +849,7 @@ impl Controller {
             fresh.set_journal(Some((j.id, j.next)));
         }
         r.known = Some(fresh.live());
-        *write(&r.slot.index) = Some(fresh);
+        put(&r.slot, Some(fresh));
         r.whole = true;
         r.given_up = None;
         r.unreadable = 0;
@@ -830,17 +873,21 @@ impl Controller {
         {
             Ok((frns, next)) => {
                 r.unreadable = 0;
-                if !frns.is_empty() {
-                    let dirs = read(&r.slot.index)
+                if matches!(r.state, RootState::Failed { .. }) {
+                    // (the journal reads again: the index is followed)
+                    r.state = RootState::Ready;
+                }
+                let dirs = if frns.is_empty() {
+                    Vec::new()
+                } else {
+                    read(&r.slot.index)
                         .as_ref()
                         .map(|ix| ix.journal_dirs(&frns))
-                        .unwrap_or_default();
-                    if !self.refresh(r, &dirs) {
-                        // (compacted meanwhile: read again from the same place next round)
-                        return;
-                    }
-                }
-                if next != from
+                        .unwrap_or_default()
+                };
+                // the position moves once the folders are applied, not before
+                if !self.relist(r, dirs, Some((id, next)))
+                    && next != from
                     && let Some(ix) = write(&r.slot.index).as_mut()
                 {
                     ix.set_journal(Some((id, next)));
@@ -873,33 +920,78 @@ impl Controller {
             r.wanted = Some(true);
             return;
         }
-        if !dirs.is_empty() && !self.refresh(r, &dirs) {
-            // (compacted meanwhile: listed again next round)
-            lock(&r.dirty).dirs.extend(dirs);
+        self.relist(r, dirs, None);
+    }
+
+    /// Lists `dirs` again into the root's index: planned under a read lock, read on a thread
+    /// of its own with no lock, applied by [`Self::end_relist`] under a short write lock. False
+    /// when there is nothing to read.
+    fn relist(&self, r: &mut Root, dirs: Vec<PathBuf>, journal: Option<(u64, i64)>) -> bool {
+        if dirs.is_empty() {
+            return false;
+        }
+        let Some(plan) = read(&r.slot.index)
+            .as_ref()
+            .map(|ix| ix.plan_refresh(&dirs))
+        else {
+            return false;
+        };
+        if plan.is_empty() {
+            return false;
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        let handle = {
+            let (source, excluded, cancel) =
+                (self.source.clone(), self.excluded.clone(), cancel.clone());
+            std::thread::Builder::new()
+                .name("hold-index-relist".into())
+                .spawn(move || {
+                    source.lower_thread(false);
+                    read_refresh(plan, &*source, &excluded, &cancel)
+                })
+        };
+        match handle {
+            Ok(handle) => {
+                r.relist = Some(Relist {
+                    handle,
+                    cancel,
+                    dirs,
+                    journal,
+                });
+                true
+            }
+            Err(_) => {
+                // no thread to be had: the folders are listed next round (a watcher's
+                // kept; the journal read again from the same place)
+                if journal.is_none() {
+                    lock(&r.dirty).dirs.extend(dirs);
+                }
+                true
+            }
         }
     }
 
-    /// Lists `dirs` again into the root's index: planned under a read lock, read with no lock,
-    /// applied under a short write lock. False when the index changed ids meanwhile.
-    fn refresh(&self, r: &mut Root, dirs: &[PathBuf]) -> bool {
-        if dirs.is_empty() {
-            return true;
+    /// A relisting done: applied, the journal's position moved after it. Refused (the index
+    /// compacted meanwhile): listed again next round.
+    fn end_relist(&self, r: &mut Root) {
+        if !r.relist.as_ref().is_some_and(|l| l.handle.is_finished()) {
+            return;
         }
-        let Some(plan) = read(&r.slot.index).as_ref().map(|ix| ix.plan_refresh(dirs)) else {
-            return true;
+        let Some(l) = r.relist.take() else { return };
+        let Ok(refresh) = l.handle.join() else {
+            return;
         };
-        if plan.is_empty() {
-            return true;
-        }
-        let cancel = AtomicBool::new(false);
-        let refresh = read_refresh(plan, &*self.source, &self.excluded, &cancel);
-        let applied = write(&r.slot.index)
-            .as_mut()
-            .is_some_and(|ix| ix.apply_refresh(refresh));
+        let mut g = write(&r.slot.index);
+        let applied = g.as_mut().is_some_and(|ix| ix.apply_refresh(refresh));
         if applied {
             r.changed = true;
+            if let (Some(pos), Some(ix)) = (l.journal, g.as_mut()) {
+                ix.set_journal(Some(pos));
+            }
+        } else if l.journal.is_none() {
+            drop(g);
+            lock(&r.dirty).dirs.extend(l.dirs);
         }
-        applied
     }
 
     /// Writes a root's index: its position alone when nothing changed (or whole when the file
@@ -930,14 +1022,17 @@ impl Controller {
         }
     }
 
-    /// Hold exits: every walk cancelled and waited for, every watcher dropped, every index
-    /// written.
+    /// Hold exits: every walk and relisting cancelled, every watcher dropped, every index
+    /// written. Not waited for: a listing stuck on a share away must not hold the exit, and
+    /// what they find is not written anyway.
     fn finish(&mut self) {
         for r in &mut self.roots {
             r.watcher = None;
             if let Some(w) = r.walk.take() {
                 w.cancel.store(true, Ordering::Relaxed);
-                let _ = w.handle.join();
+            }
+            if let Some(l) = r.relist.take() {
+                l.cancel.store(true, Ordering::Relaxed);
             }
         }
         let mut roots = std::mem::take(&mut self.roots);
@@ -951,14 +1046,14 @@ impl Controller {
         }
     }
 
-    /// Tells the state how the roots stand, when that changed.
+    /// Tells the state how the roots stand, when that changed or a first walk grew.
     fn tell(&mut self) {
         let now: Vec<(PathBuf, RootState)> = self
             .roots
             .iter()
             .map(|r| (r.slot.root.clone(), r.state))
             .collect();
-        if self.sent.as_ref() != Some(&now) {
+        if self.sent.as_ref() != Some(&now) || self.grown.take() {
             self.sent = Some(now.clone());
             self.sink.state(now);
         }
