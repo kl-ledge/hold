@@ -43,6 +43,7 @@ pub(crate) fn found(e: &sevenz_rust2::ArchiveEntry, encrypted: bool) -> Found {
         packed: e.compressed_size,
         modified: nt_mtime(e),
         encrypted: encrypted && e.has_stream,
+        checked: e.has_crc || e.size == 0,
     }
 }
 

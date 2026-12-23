@@ -370,7 +370,8 @@ input:focus-visible {
 
 .hold-crumbs {
   flex: 1;
-  min-width: 0;
+  /* (the drive and some of the last name, even beside a long note in a narrow pane) */
+  min-width: 140px;
   align-self: stretch;
   display: flex;
   align-items: center;
@@ -379,16 +380,42 @@ input:focus-visible {
   cursor: text;
 }
 
+/* The folders between the drive and the last one: they give way before both, the first ones first,
+   each down to a letter and « … »; past that they go off at the left. */
+.hold-crumbs-between {
+  flex: 0 1000000000000 auto;
+  min-width: 0;
+  display: flex;
+  justify-content: flex-end;
+  overflow: hidden;
+}
+
+/* (what goes off at the left cannot be scrolled to: with the keyboard on a folder, it goes off at
+   the right, and the folder comes into view) */
+.hold-crumbs-between:has(:focus-visible) {
+  min-width: 4ch;
+  justify-content: flex-start;
+}
+
 .hold-crumb-wrap {
   display: contents;
 }
 
 .hold-crumb {
-  flex: none;
+  flex: 0 1 auto;
+  box-sizing: content-box;
+  min-width: 1ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: 0 1px;
   cursor: default;
   border-radius: 3px;
   color: var(--at-ink2);
+}
+
+/* (inside: the boxes around cut what is past them) */
+.hold-crumb:focus-visible {
+  outline-offset: -2px;
 }
 
 .hold-crumb.is-last {
@@ -396,8 +423,10 @@ input:focus-visible {
   font-weight: 500;
 }
 
-/* The drive, the path's first segment: a chip, in full ink. */
+/* The drive, the path's first segment: a chip, in full ink. A share's long name gives way before
+   the last folder's. */
 .hold-crumb.is-root {
+  flex: 0 1000000 auto;
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -414,7 +443,14 @@ input:focus-visible {
   box-shadow: 0 0 0 1px var(--at-line2);
 }
 
+.hold-crumb-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .hold-crumb-chevron {
+  flex: none;
   fill: none;
   stroke: var(--at-ink2);
   stroke-width: 1.6;
@@ -437,7 +473,10 @@ input:focus-visible {
 }
 
 .hold-free {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--at-ink2);
   white-space: nowrap;
 }
@@ -688,11 +727,17 @@ input:focus-visible {
 
 /* Scroll bars: a 6 px thumb in the line colour, 3 px from the edge (the mockup's reading state). */
 .hold-list::-webkit-scrollbar,
+.hold-copies::-webkit-scrollbar,
+.hold-copy-errors::-webkit-scrollbar,
+.hold-modal-names::-webkit-scrollbar,
 .hold-grid::-webkit-scrollbar {
   width: 12px;
 }
 
 .hold-list::-webkit-scrollbar-thumb,
+.hold-copies::-webkit-scrollbar-thumb,
+.hold-copy-errors::-webkit-scrollbar-thumb,
+.hold-modal-names::-webkit-scrollbar-thumb,
 .hold-grid::-webkit-scrollbar-thumb {
   border: 3px solid transparent;
   border-radius: 6px;
@@ -701,6 +746,9 @@ input:focus-visible {
 }
 
 .hold-list::-webkit-scrollbar-track,
+.hold-copies::-webkit-scrollbar-track,
+.hold-copy-errors::-webkit-scrollbar-track,
+.hold-modal-names::-webkit-scrollbar-track,
 .hold-grid::-webkit-scrollbar-track {
   background: transparent;
 }
@@ -1350,6 +1398,7 @@ input:focus-visible {
   margin: 0;
   padding: 0;
   overflow: auto;
+  overflow-wrap: anywhere;
   list-style: none;
   font-family: var(--hold-mono);
   font-size: var(--text-sm);
@@ -1525,6 +1574,7 @@ input:focus-visible {
   margin: 0;
   padding: 0;
   overflow: auto;
+  overflow-wrap: anywhere;
   list-style: none;
   color: var(--at-ink2);
   font-family: var(--hold-mono);

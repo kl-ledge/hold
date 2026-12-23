@@ -34,19 +34,13 @@ fn tree(root: &Path) {
 }
 
 fn items(root: &Path) -> Vec<Item> {
-    crate::pack::collect(&[root.to_path_buf()], &[]).unwrap()
+    crate::pack::collect(&[root.to_path_buf()], &[], &|| false)
+        .unwrap()
+        .items
 }
 
 fn ctx<'a>(p: &'a mut dyn FnMut(crate::Progress), c: &'a dyn Fn() -> bool) -> CompressCtx<'a> {
-    CompressCtx {
-        progress: p,
-        cancelled: c,
-        done: 0,
-        total: 0,
-        last_emit: 0,
-        was_cancelled: false,
-        current: String::new(),
-    }
+    CompressCtx::new(p, c, 0)
 }
 
 /// [`write`] into `arch` itself.

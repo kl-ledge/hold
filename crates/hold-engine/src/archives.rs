@@ -119,7 +119,10 @@ pub(crate) fn list_error(e: ArchiveError, file: &Path) -> ListError {
             Err(e) => return io_error(e),
             Ok(_) => ArchiveFault::Damaged,
         },
-        ArchiveError::Damaged(_) | ArchiveError::DangerousName => ArchiveFault::Damaged,
+        // (the last one is a new archive's, never one that is read)
+        ArchiveError::Damaged(_) | ArchiveError::DangerousName | ArchiveError::NothingPacked(_) => {
+            ArchiveFault::Damaged
+        }
     })
 }
 

@@ -3,7 +3,7 @@
 
 //! What an archive holds, and whether it needs a password.
 
-use std::io::{self, BufReader, Read, Seek, SeekFrom};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -12,7 +12,9 @@ use std::time::SystemTime;
 use crate::error::{ArchiveError, At, Result, guarded};
 use crate::format::{Kind, known_kind, split_name};
 use crate::volume::{ReadSeek, open_source, source_len};
-use crate::{Secret, drive, fs, iso, messages, names, names_on_disk, own, sevenz, timeconv};
+use crate::{
+    Secret, drive, fs, iso, messages, names, names_on_disk, own, rar, sevenz, timeconv, zipend,
+};
 
 /// How much is read at once.
 pub(crate) const CHUNK: usize = 256 * 1024;
@@ -44,6 +46,19 @@ pub(crate) struct Found {
     pub packed: u64,
     pub modified: Option<SystemTime>,
     pub encrypted: bool,
+    /// Whether its content has a checksum, its own or that of the whole archive.
+    pub checked: bool,
+}
+
+/// What the end of an archive says of what was read before it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum End {
+    /// All of it was read.
+    Whole,
+    /// Nothing: files may be missing, and it cannot be known.
+    Unknown,
+    /// Something is missing or was not read, in the words a person reads.
+    Wrong(&'static str),
 }
 
 /// Counts the bytes read, or for a file read here and there, where the reading is.
@@ -190,7 +205,8 @@ pub(crate) fn map_7z_pw(e: sevenz_rust2::Error, given: bool) -> ArchiveError {
     }
 }
 
-/// Gives every member of an archive to `each`, in the order all the readers count them.
+/// Gives every member of an archive to `each`, in the order all the readers count them; and what its
+/// end says.
 /// `cancelled` is asked on this thread, between members or pieces of them.
 pub(crate) fn scan(
     kind: Kind,
@@ -198,7 +214,7 @@ pub(crate) fn scan(
     password: Option<&Secret>,
     cancelled: &dyn Fn() -> bool,
     each: &mut dyn FnMut(Found) -> Result<()>,
-) -> Result<()> {
+) -> Result<End> {
     let go_on = || match cancelled() {
         true => Err(ArchiveError::Cancelled),
         false => Ok(()),
@@ -213,10 +229,13 @@ pub(crate) fn scan(
         each(found)
     };
     if let Some((a, _)) = own::open(path, kind, password)? {
-        return a
-            .entries()
+        a.entries()
             .iter()
-            .try_for_each(|e| each(own::found(kind, e)));
+            .try_for_each(|e| each(own::found(kind, e)))?;
+        return match kind {
+            Kind::Rar => rar::end(path, &go_on),
+            _ => Ok(End::Whole),
+        };
     }
     match kind {
         Kind::Zip => {
@@ -231,7 +250,12 @@ pub(crate) fn scan(
                 .try_for_each(|i| each(sevenz::found(&ar.files[i], encrypted)))
         }
         Kind::Iso => iso::list(path, &go_on, &mut each),
-        k if k.is_tar() => drive::list_tar(k, path, &go_on, &mut each),
+        k if k.is_tar() => {
+            let checked = has_checksum(k, path)?;
+            return drive::list_tar(k, path, &go_on, &mut |found| {
+                each(Found { checked, ..found })
+            });
+        }
         k => {
             // Single compressed file. (its first byte tells whether it is one at all)
             let mut stream = open_stream(k, path, Arc::default())?;
@@ -254,10 +278,68 @@ pub(crate) fn scan(
             each(Found {
                 size,
                 packed: source_len(path).at(path)?,
+                checked: has_checksum(k, path)?,
                 ..single_found(path)?
             })
         }
+    }?;
+    Ok(End::Whole)
+}
+
+/// Whether the stream of a tar or of a single compressed file has a checksum of what it holds.
+fn has_checksum(kind: Kind, path: &Path) -> Result<bool> {
+    let mut src = BufReader::new(open_source(path).at(path)?);
+    Ok(match kind {
+        Kind::TarGz | Kind::Gz | Kind::TarBz2 | Kind::Bz2 => true,
+        // (the kind of its checks is in the second byte of its flags)
+        Kind::TarXz | Kind::Xz => {
+            let mut head = [0; 8];
+            src.read_exact(&mut head).is_ok() && head[7] & 15 != 0
+        }
+        Kind::TarZst | Kind::Zst => zstd_has_checksums(&mut src).unwrap_or(false),
+        _ => false,
+    })
+}
+
+/// Whether every frame of a zstd file has a checksum. Its blocks are passed over by their lengths.
+fn zstd_has_checksums<R: Read + Seek>(src: &mut BufReader<R>) -> io::Result<bool> {
+    fn bytes<const N: usize>(src: &mut impl Read) -> io::Result<[u8; N]> {
+        let mut b = [0; N];
+        src.read_exact(&mut b).map(|()| b)
     }
+    let mut frames = 0;
+    while !src.fill_buf()?.is_empty() {
+        let magic = u32::from_le_bytes(bytes(src)?);
+        if magic & 0xFFFF_FFF0 == 0x184D_2A50 {
+            let len = u32::from_le_bytes(bytes(src)?);
+            src.seek_relative(len.into())?;
+            continue;
+        }
+        let [about] = bytes(src)?;
+        if magic != 0xFD2F_B528 || about & 4 == 0 {
+            return Ok(false);
+        }
+        let single = about & 0x20 != 0;
+        let size = match about >> 6 {
+            0 => i64::from(single),
+            n => 1 << n,
+        };
+        let dictionary = [0, 1, 2, 4][usize::from(about & 3)];
+        src.seek_relative(i64::from(!single) + dictionary + size)?;
+        loop {
+            let [a, b, c] = bytes(src)?;
+            let block = u32::from_le_bytes([a, b, c, 0]);
+            // (one byte, repeated)
+            let len = if block >> 1 & 3 == 1 { 1 } else { block >> 3 };
+            src.seek_relative(len.into())?;
+            if block & 1 != 0 {
+                break;
+            }
+        }
+        src.seek_relative(4)?;
+        frames += 1;
+    }
+    Ok(frames > 0)
 }
 
 /// The only file of a compressed one, its size not known.
@@ -269,6 +351,7 @@ pub(crate) fn single_found(path: &Path) -> Result<Found> {
         packed: 0,
         modified: fs::metadata(path).at(path)?.modified().ok(),
         encrypted: false,
+        checked: false,
     })
 }
 
@@ -276,7 +359,9 @@ pub(crate) type Zip = zip::ZipArchive<BufReader<Box<dyn ReadSeek>>>;
 
 pub(crate) fn open_zip(path: &Path) -> Result<Zip> {
     let src = BufReader::new(open_source(path).at(path)?);
-    Ok(zip::ZipArchive::new(src)?)
+    let za = zip::ZipArchive::new(src)?;
+    zipend::found_at(path, za.central_directory_start())?;
+    Ok(za)
 }
 
 pub(crate) fn zip_found<R: Read>(f: &zip::read::ZipFile<R>) -> Result<Found> {
@@ -291,6 +376,7 @@ pub(crate) fn zip_found<R: Read>(f: &zip::read::ZipFile<R>) -> Result<Found> {
         packed: f.compressed_size(),
         modified: zip_mtime(f.last_modified()),
         encrypted: f.encrypted(),
+        checked: true,
     })
 }
 
@@ -308,7 +394,7 @@ pub fn needs_password(path: &Path) -> Result<bool> {
             Ok(())
         });
         match read {
-            Ok(()) => Ok(encrypted),
+            Ok(_) => Ok(encrypted),
             Err(ArchiveError::PasswordNeeded | ArchiveError::PasswordWrong) => Ok(true),
             Err(e) => Err(e),
         }

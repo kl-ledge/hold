@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::pack::PackFormat;
 use super::request::{Failure, OnConflict, OpId};
 
 /// The copies window.
@@ -59,6 +60,8 @@ pub struct OpCard {
     pub detail: String,
     /// The items not done, for « Détails »: name, then Windows' message.
     pub errors: Vec<Failure>,
+    /// It stays until « Fermer », which it shows: an error, or the result of a test.
+    pub close: bool,
 }
 
 /// The title bar's indicator, while the copies window is tucked away.
@@ -160,6 +163,10 @@ pub enum DialogKind {
     Quit,
     /// « Mot de passe » of an archive.
     Password,
+    /// Alt F5: « Compresser ».
+    Compress,
+    /// Alt F9: « Extraire ».
+    Unpack,
 }
 
 /// A text field of an operation window.
@@ -170,6 +177,16 @@ pub struct FieldView {
     pub value: String,
     /// What is selected, in UTF-16 units: `[start, end]`.
     pub select: [u32; 2],
+}
+
+/// A format of the « Compresser » window.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FormatView {
+    /// The format, for `dialog_format`.
+    pub format: PackFormat,
+    /// As it is shown: `tar.gz`.
+    pub label: String,
 }
 
 /// The operation window open: the prototype's 460 px window, its texts given here.
@@ -188,8 +205,12 @@ pub struct DialogView {
     pub secret: bool,
     /// What was asked is being looked at, the window waiting for the answer: `Vérification…`.
     pub busy: Option<String>,
-    /// « Si un fichier existe », for Copy and Move: `ask` when it opens.
+    /// « Si un fichier existe », for Copy, Move and Unpack: `ask` when it opens.
     pub on_conflict: Option<OnConflict>,
+    /// The formats of the « Compresser » window, in order; empty in the others.
+    pub formats: Vec<FormatView>,
+    /// The one chosen: the extension of `field` is its own.
+    pub format: Option<PackFormat>,
     /// Why the last « Copier » was refused, under the field in coral.
     pub refusal: Option<String>,
     /// The main button: `Copier`, `Corbeille`, `Supprimer`, `Quitter quand même`.
@@ -198,10 +219,13 @@ pub struct DialogView {
     pub cancel: String,
     /// The main button is the red « Supprimer ».
     pub danger: bool,
-    /// A note under the text: what the recycle bin does not take.
+    /// A note under the text: what the recycle bin does not take; for Unpack, which archives get a
+    /// folder.
     pub note: Option<String>,
     /// The names the note is about.
     pub names: Vec<String>,
+    /// The window's own number, the same as long as it is open.
+    pub id: u64,
     /// What the window says, as a number: sent back with its main button, which counts only
     /// for the window the view showed.
     pub shown: u64,

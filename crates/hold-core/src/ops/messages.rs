@@ -2,7 +2,7 @@
 //! refusals, the cards' titles and details, the wait reasons, the copies window's header, the
 //! title bar's indicator, the conflict and room questions.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::request::{Member, Mode, Source, Work};
 use crate::format::{NBSP, size_fr};
@@ -40,6 +40,14 @@ fn what_of(items: &[(&str, bool)]) -> String {
     }
 }
 
+/// `photos.zip`, `3 archives`.
+fn what_archives(archives: &[PathBuf]) -> String {
+    match archives {
+        [one] => name_of(one),
+        _ => counted(archives.len(), "archive", "archives"),
+    }
+}
+
 /// `3 éléments`, whatever they are: the windows' texts.
 fn items(n: usize) -> String {
     counted(n, "élément", "éléments")
@@ -71,6 +79,12 @@ pub fn title(work: &Work) -> String {
             format!("{} → {}", what_members(members), dest.to_string_lossy())
         }
         Work::OpenMember { member, .. } => format!("Extraire {} pour l'ouvrir", member.name()),
+        Work::Compress { dest, .. } => format!("Compresser → {}", name_of(dest)),
+        Work::Unpack { archives, dest, .. } => {
+            let what = what_archives(archives);
+            format!("Extraire {what} → {}", dest.to_string_lossy())
+        }
+        Work::Check { archives } => format!("Tester {}", what_archives(archives)),
         Work::Steps(_) => "Annuler".to_string(),
     }
 }
@@ -113,9 +127,60 @@ pub fn done_detail(work: &Work, title: &str) -> String {
             format!("Envoyé à la corbeille : {}", items_or_name(sources))
         }
         Work::Delete { sources } => format!("Supprimé : {}", items_or_name(sources)),
+        Work::Compress { dest, .. } => compressed(&name_of(dest)),
+        Work::Unpack { archives, dest, .. } => {
+            let what = what_archives(archives);
+            format!("Extrait : {what} → {}", dest.to_string_lossy())
+        }
+        // (with the number of files: `checked`)
+        Work::Check { archives } => checked(archives.len(), 0, (false, false)),
         Work::Steps(_) => "Annulé".to_string(),
         Work::Rename { .. } | Work::NewFolder { .. } | Work::NewFile { .. } => "fini".to_string(),
     }
+}
+
+/// A new archive's card, once done: the name it has, which may not be the one asked.
+pub fn compressed(name: &str) -> String {
+    format!("Compressé : {name}")
+}
+
+/// The card of a test that found nothing wrong: `Archive en bon état : 1 204 fichiers`, which is said
+/// only of files that were compared with a checksum (not `unverified`), of an archive that says where it
+/// ends (not `open_ended`), and never of none.
+pub fn checked(archives: usize, files: u64, (unverified, open_ended): (bool, bool)) -> String {
+    let one = archives <= 1;
+    let read = match one {
+        true => "Archive lue en entier".to_string(),
+        false => format!(
+            "{} lues en entier",
+            counted(archives, "archive", "archives")
+        ),
+    };
+    if files == 0 {
+        return format!("{read} : aucun fichier.");
+    }
+    let their = if files == 1 { "son" } else { "leur" };
+    let files = counted(
+        usize::try_from(files).unwrap_or(usize::MAX),
+        "fichier",
+        "fichiers",
+    );
+    let unknown = match (unverified, open_ended) {
+        (false, false) if one => return format!("Archive en bon état : {files}"),
+        (false, false) => {
+            let archives = counted(archives, "archive", "archives");
+            return format!("{archives} en bon état : {files}");
+        }
+        (true, false) => format!("{their} contenu"),
+        (false, true) => "qu'il n'en manque pas".to_string(),
+        (true, true) => format!("{their} contenu, ni qu'il n'en manque pas"),
+    };
+    let none = match (one, open_ended) {
+        (true, false) => "Ce format ne permet pas",
+        (true, true) => "Rien ne permet",
+        (false, _) => "Tous les formats ne permettent pas",
+    };
+    format!("{read} : {files}. {none} de vérifier {unknown}.")
 }
 
 /// The participle of an operation's items not done: `non copiés`.
@@ -137,8 +202,14 @@ fn not_done_word(work: &Work, plural: bool) -> &'static str {
         (Work::Recycle { .. }, true) => "non envoyés à la corbeille",
         (Work::Delete { .. }, false) => "non supprimé",
         (Work::Delete { .. }, true) => "non supprimés",
-        (Work::Extract { .. } | Work::OpenMember { .. }, false) => "non extrait",
-        (Work::Extract { .. } | Work::OpenMember { .. }, true) => "non extraits",
+        (Work::Extract { .. } | Work::OpenMember { .. } | Work::Unpack { .. }, false) => {
+            "non extrait"
+        }
+        (Work::Extract { .. } | Work::OpenMember { .. } | Work::Unpack { .. }, true) => {
+            "non extraits"
+        }
+        (Work::Compress { .. }, false) => "non compressé",
+        (Work::Compress { .. }, true) => "non compressés",
         (Work::Steps(_), false) => "non annulé",
         (Work::Steps(_), true) => "non annulés",
         (_, false) => "non copié",
@@ -146,8 +217,16 @@ fn not_done_word(work: &Work, plural: bool) -> &'static str {
     }
 }
 
-/// A card ended with errors: `3 éléments non copiés`.
+/// A card ended with errors: `3 éléments non copiés`; for a test, `2 fichiers abîmés`.
 pub fn not_done(work: &Work, n: usize) -> String {
+    match work {
+        Work::Check { archives } if archives.len() == 1 => {
+            return counted(n, "fichier abîmé", "fichiers abîmés");
+        }
+        // (a whole archive may be one of them)
+        Work::Check { .. } => return format!("{} en erreur", items(n)),
+        _ => {}
+    }
     format!("{} {}", items(n), not_done_word(work, n > 1))
 }
 
@@ -162,8 +241,11 @@ pub fn links_skipped(n: u64) -> String {
 }
 
 /// A card whose operation could do nothing: `Impossible de copier : ` and Windows' message.
-/// A dangerous name has its own sentence.
+/// A dangerous name has its own sentence, and so has what a test found of the archive.
 pub fn impossible(work: &Work, message: &str) -> String {
+    if matches!(work, Work::Check { .. }) && message.starts_with("Cette archive ") {
+        return message.to_string();
+    }
     if message == DANGEROUS_NAME {
         return message.to_string();
     }
@@ -177,6 +259,9 @@ pub fn impossible(work: &Work, message: &str) -> String {
         Work::Recycle { .. } => "envoyer à la corbeille",
         Work::Delete { .. } => "supprimer",
         Work::Steps(_) => "annuler",
+        Work::Compress { .. } => "compresser",
+        Work::Check { .. } => "tester",
+        Work::Unpack { .. } => return format!("Impossible d'extraire : {message}"),
         _ => "copier",
     };
     format!("Impossible de {verb} : {message}")
@@ -242,6 +327,29 @@ pub fn transfer_prompt(mode: Mode, sources: &[Source]) -> String {
         _ => format!("{verb} {} vers :", items(sources.len())),
     }
 }
+
+/// The « Compresser » window's text: `Compresser « photos » dans :`.
+pub fn compress_prompt(sources: &[Source]) -> String {
+    match sources {
+        [one] => format!("Compresser « {} » dans :", one.name),
+        _ => format!("Compresser {} dans :", items(sources.len())),
+    }
+}
+
+/// The « Extraire » window's text: `Extraire « photos.zip » vers :`.
+pub fn unpack_prompt(archives: &[&Source]) -> String {
+    match archives {
+        [one] => format!("Extraire « {} » vers :", one.name),
+        _ => format!(
+            "Extraire {} vers :",
+            counted(archives.len(), "archive", "archives")
+        ),
+    }
+}
+
+/// What the « Extraire » window says of where the files go.
+pub const OWN_FOLDER: &str =
+    "Une archive qui a plusieurs éléments à sa racine reçoit un dossier à son nom.";
 
 /// The Delete window's text: `Envoyer « rapport.pdf » à la corbeille ?`.
 pub fn recycle_prompt(sources: &[Source]) -> String {
@@ -312,8 +420,6 @@ pub fn room_text(need: u64, free: u64, drive: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use super::*;
     use crate::ops::request::OnConflict;
 

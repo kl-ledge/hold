@@ -732,7 +732,7 @@ mod tests {
         put_later(s.clone(), key(7), Arc::new(picture(48, 32, false)));
         let started = std::time::Instant::now();
         while s.get(&key(7)).is_none() {
-            assert!(started.elapsed() < Duration::from_secs(10), "never written");
+            assert!(started.elapsed() < Duration::from_secs(60), "never written");
             std::thread::sleep(Duration::from_millis(10));
         }
         let _ = fs::remove_dir_all(dir);

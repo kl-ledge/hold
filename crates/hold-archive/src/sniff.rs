@@ -74,7 +74,7 @@ pub(crate) fn content_kind(file: &Path) -> Option<Kind> {
     })
 }
 
-fn is_tar_header(block: &[u8]) -> bool {
+pub(crate) fn is_tar_header(block: &[u8]) -> bool {
     let Ok(block) = <&[u8; 512]>::try_from(block) else {
         return false;
     };

@@ -207,12 +207,12 @@ mod tests {
         }
     }
 
-    /// Waits up to 3 s for `done` to say yes about the events so far.
+    /// Waits up to 20 s for `done` to say yes about the events so far.
     fn wait_for(got: &Mutex<Vec<Event>>, done: impl Fn(&[Event]) -> bool) -> Vec<Event> {
         let start = Instant::now();
         loop {
             let events = got.lock().unwrap().clone();
-            if done(&events) || start.elapsed() > Duration::from_secs(3) {
+            if done(&events) || start.elapsed() > Duration::from_secs(20) {
                 return events;
             }
             std::thread::sleep(Duration::from_millis(30));

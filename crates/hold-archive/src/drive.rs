@@ -11,15 +11,17 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
+use std::time::{Duration, SystemTime};
 
 use crate::error::{ArchiveError, At, Result};
 use crate::format::Kind;
 use crate::list::{
-    CHUNK, Found, What, Zip, open_counted, open_stream, open_zip, single_found, sz_is_encrypted,
-    tar_mtime, zip_found,
+    CHUNK, End, Found, What, Zip, open_counted, open_stream, open_zip, single_found,
+    sz_is_encrypted, tar_mtime, zip_found,
 };
+use crate::sniff::is_tar_header;
 use crate::volume::source_len;
-use crate::{Secret, iso, own, sevenz};
+use crate::{Secret, iso, messages, own, sevenz, timeconv};
 
 /// Who the members are read for. Members are counted as in the [`Table`](crate::Table). An error
 /// from any of these stops the whole reading.
@@ -291,11 +293,14 @@ impl<R: Seek> Seek for Rationed<R> {
 struct Skipping<R> {
     inner: BufReader<R>,
     at: u64,
+    /// The last read found the end of the file.
+    ended: bool,
 }
 
 impl<R: Read> Read for Skipping<R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let n = self.inner.read(buf)?;
+        self.ended = n == 0 && !buf.is_empty();
         self.at += n as u64;
         Ok(n)
     }
@@ -328,7 +333,7 @@ enum Then {
     Stop,
 }
 
-/// Goes through a tar. The rest of a member's content is skipped, by decoding it in a compressed
+/// Goes through a tar; gives what its end says, where the reading went that far. The rest of a member's content is skipped, by decoding it in a compressed
 /// one, which is read to its very end: its last checksum is there.
 fn tar_members(
     kind: Kind,
@@ -336,21 +341,28 @@ fn tar_members(
     read: &Arc<AtomicU64>,
     go_on: &dyn Fn() -> Result<()>,
     each: OnMember,
-) -> Result<()> {
+) -> Result<End> {
     let left = Rc::new(Cell::new(0));
     if kind == Kind::Tar {
         let file = open_counted(path, read.clone())?;
         let inner = Skipping {
             inner: BufReader::with_capacity(CHUNK, file),
             at: 0,
+            ended: false,
         };
         let mut ar = tar::Archive::new(Rationed {
             inner,
             left: left.clone(),
         });
         let len = source_len(path).at(path)?;
-        tar_entries(ar.entries_with_seek()?, Some(len), &left, go_on, each)?;
-        return Ok(());
+        if tar_entries(ar.entries_with_seek()?, Some(len), &left, go_on, each)? == Then::Stop {
+            return Ok(End::Unknown);
+        }
+        let mut rest = ar.into_inner().inner;
+        return match rest.ended {
+            true => Ok(End::Wrong(messages::END_MISSING)),
+            false => after_end(&mut rest, go_on),
+        };
     }
     let inner = open_stream(kind, path, read.clone())?;
     let mut ar = tar::Archive::new(Rationed {
@@ -358,11 +370,34 @@ fn tar_members(
         left: left.clone(),
     });
     if tar_entries(ar.entries()?, None, &left, go_on, each)? == Then::Stop {
-        return Ok(());
+        return Ok(End::Unknown);
     }
     left.set(u64::MAX);
-    let mut rest = Ending(ar.into_inner().inner);
-    drain(&mut rest, go_on)
+    // (one without its mark is whole all the same: the stream has an end of its own)
+    after_end(&mut Ending(ar.into_inner().inner), go_on)
+}
+
+/// Reads what follows the block of zeros that ends a tar, to the very end. Its reader stops there: a
+/// tar joined to it, or whatever follows a header turned to zeros, was not read.
+fn after_end(rest: &mut dyn Read, go_on: &dyn Fn() -> Result<()>) -> Result<End> {
+    let mut end = End::Whole;
+    let mut block = Vec::with_capacity(512);
+    for n in 0u64.. {
+        if n.is_multiple_of(256) {
+            go_on()?;
+        }
+        block.clear();
+        (&mut *rest).take(512).read_to_end(&mut block)?;
+        if is_tar_header(&block) {
+            end = End::Wrong(messages::MORE_AFTER_END);
+            break;
+        }
+        if block.len() < 512 {
+            return Ok(end);
+        }
+    }
+    drain(rest, go_on)?;
+    Ok(end)
 }
 
 /// The end of a compressed tar. Bytes after a gzip file that are none (zeros of a tape, most
@@ -375,6 +410,18 @@ impl Read for Ending {
             Err(e) if e.to_string() == "invalid gzip header" => Ok(0),
             r => r,
         }
+    }
+}
+
+/// `-1000000000.25`: seconds since 1970.
+fn pax_date(text: &str) -> Option<SystemTime> {
+    let (secs, rest) = text.split_once('.').unwrap_or((text, ""));
+    let digits: String = rest.chars().chain("000000000".chars()).take(9).collect();
+    let part = Duration::from_nanos(digits.parse::<u32>().ok()?.into());
+    let whole = timeconv::from_unix(secs.parse().ok()?)?;
+    match secs.starts_with('-') {
+        true => whole.checked_sub(part),
+        false => whole.checked_add(part),
     }
 }
 
@@ -414,6 +461,11 @@ fn tar_entries<R: Read>(
             return Err(ArchiveError::Damaged(Some(name)));
         }
         if let Some(what) = what {
+            // (a date before 1970, or with more than seconds, is in a header before the entry's)
+            let modified = entry.pax_extensions()?.and_then(|mut all| {
+                let date = all.find_map(|e| e.ok().filter(|e| e.key_bytes() == b"mtime"))?;
+                pax_date(date.value().ok()?)
+            });
             let found = Found {
                 size: match what {
                     What::File => entry.size(),
@@ -421,8 +473,10 @@ fn tar_entries<R: Read>(
                 },
                 what,
                 packed: 0,
-                modified: entry.header().mtime().ok().and_then(tar_mtime),
+                modified: modified.or_else(|| tar_mtime(entry.header().mtime().ok()?)),
                 encrypted: false,
+                // (that of a compressed one is its stream's: `scan` says)
+                checked: false,
                 name,
             };
             if each(i, &found, &mut entry)? == Then::Stop {
@@ -441,7 +495,7 @@ pub(crate) fn list_tar(
     path: &Path,
     go_on: &dyn Fn() -> Result<()>,
     each: &mut dyn FnMut(Found) -> Result<()>,
-) -> Result<()> {
+) -> Result<End> {
     tar_members(kind, path, &Arc::default(), go_on, &mut |_, found, _| {
         each(found.clone())?;
         Ok(Then::GoOn)
@@ -461,4 +515,5 @@ fn tar<T: Taker>(kind: Kind, path: &Path, read: &Arc<AtomicU64>, t: &mut T) -> R
             false => Then::GoOn,
         })
     })
+    .map(|_| ())
 }

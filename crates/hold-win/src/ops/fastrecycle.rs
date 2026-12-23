@@ -28,6 +28,7 @@
 //!
 //! Blocking: call from a worker thread.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -39,7 +40,7 @@ use windows::Win32::Storage::FileSystem::{
 };
 use windows::core::{PCWSTR, PWSTR};
 
-use super::fileops::{Tracker, lock};
+use super::fileops::{Tracker, lock, plain_key};
 use crate::read::is_online_only;
 use crate::trace::trace;
 use crate::wide::{from_wide, long_path, wide};
@@ -457,7 +458,8 @@ const PER_THREAD: usize = 8;
 
 /// Sends what it can of `paths` to the Recycle Bin by renaming (see the module notes) and
 /// returns the rest, for the shell's engine. Each item done is added to `tracker.results` as
-/// (original, its `$R` path), as the engine does. Nothing at all is done (all of `paths`
+/// (original, its `$R` path), as the engine does; one that is no longer what the asker saw goes in
+/// `tracker.changed` and stays where it is. Nothing at all is done (all of `paths`
 /// come back) when the drive or the bin is not one this way is sure for.
 pub fn recycle(paths: &[PathBuf], tracker: &Arc<Tracker>) -> Vec<PathBuf> {
     let all = || paths.to_vec();
@@ -500,7 +502,7 @@ pub fn recycle(paths: &[PathBuf], tracker: &Arc<Tracker>) -> Vec<PathBuf> {
     let seed = deleted ^ u64::from(std::process::id()).rotate_left(32);
     let count = u32::try_from(paths.len()).unwrap_or(u32::MAX);
     let (next, over) = (AtomicUsize::new(0), AtomicU32::new(0));
-    let gone: Mutex<Vec<Option<PathBuf>>> = Mutex::new(vec![None; paths.len()]);
+    let ends: Mutex<Vec<End>> = Mutex::new(paths.iter().map(|_| End::Left).collect());
     let work = || {
         while !tracker.cancelled() {
             let i = next.fetch_add(1, Ordering::Relaxed);
@@ -519,17 +521,18 @@ pub fn recycle(paths: &[PathBuf], tracker: &Arc<Tracker>) -> Vec<PathBuf> {
                 let original = original.strip_prefix(r"\\?\").unwrap_or(&original);
                 // (its own names in the bin)
                 let mut seed = seed.wrapping_add((i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
-                if let Some(r) = recycle_one(p, original, size, deleted, &bin, &mut seed) {
-                    notify_gone(p, r.is_dir);
-                    lock(&gone)[i] = Some(r.path);
+                let end = recycle_one(p, original, size, deleted, &bin, &mut seed, tracker);
+                if let End::Binned { is_dir, .. } = end {
+                    notify_gone(p, is_dir);
                 }
+                lock(&ends)[i] = end;
             }
             over.fetch_add(1, Ordering::Relaxed);
         }
     };
     // Windows' rename into the bin waits, over ten milliseconds a file where an antivirus looks at
     // it: several at once
-    let threads = (paths.len() / PER_THREAD).clamp(1, THREADS);
+    let threads = threads_for(paths);
     std::thread::scope(|s| {
         for _ in 1..threads {
             // (one that does not start leaves its share to the others)
@@ -539,10 +542,15 @@ pub fn recycle(paths: &[PathBuf], tracker: &Arc<Tracker>) -> Vec<PathBuf> {
     });
     // (told in the order they were given)
     let mut rest = Vec::new();
-    for (p, r) in paths.iter().zip(lock(&gone).drain(..)) {
-        match r {
-            Some(r) => lock(&tracker.results).push((p.clone(), r)),
-            None => rest.push(p.clone()),
+    let mut any = false;
+    for (p, end) in paths.iter().zip(lock(&ends).drain(..)) {
+        match end {
+            End::Binned { path, .. } => {
+                any = true;
+                lock(&tracker.results).push((p.clone(), path));
+            }
+            End::Changed => {}
+            End::Left => rest.push(p.clone()),
         }
     }
     (tracker.on_progress)(
@@ -550,10 +558,27 @@ pub fn recycle(paths: &[PathBuf], tracker: &Arc<Tracker>) -> Vec<PathBuf> {
         u32::try_from(paths.len() - rest.len()).unwrap_or(u32::MAX),
         None,
     );
-    if rest.len() < paths.len() {
+    if any {
         notify_bin();
     }
     rest
+}
+
+/// How many threads rename `paths`: one, in their order, when a path is given twice or is under
+/// another one, for what becomes of one then depends on the other.
+fn threads_for(paths: &[PathBuf]) -> usize {
+    let threads = (paths.len() / PER_THREAD).clamp(1, THREADS);
+    if threads == 1 {
+        return 1;
+    }
+    let keys: Vec<String> = paths.iter().map(|p| plain_key(p)).collect();
+    let mut known = HashSet::new();
+    let apart = keys.iter().all(|k| known.insert(k.as_str()))
+        && keys.iter().all(|k| {
+            k.match_indices('\\')
+                .all(|(at, _)| !known.contains(&k[..at]))
+        });
+    if apart { threads } else { 1 }
 }
 
 /// Whether Windows is sure not to put an item of `size` bytes in the Recycle Bin, with the
@@ -607,13 +632,18 @@ fn refusals() -> impl FnMut(&Path) -> bool {
     }
 }
 
-struct Done {
-    path: PathBuf,
-    is_dir: bool,
+/// What became of an item.
+enum End {
+    /// In the bin, at `path`.
+    Binned { path: PathBuf, is_dir: bool },
+    /// No longer what the asker saw: left where it is, not for the engine either.
+    Changed,
+    /// Not renamed: the engine is to try.
+    Left,
 }
 
-/// One item: its `$I` written first, then the item renamed to its `$R` name; when the
-/// rename fails the `$I` goes again and `None` says the engine is to try.
+/// One item: its `$I` written first, then the item, if it is still the one meant
+/// ([`Tracker::still`]), renamed to its `$R` name; when it is not renamed the `$I` goes again.
 fn recycle_one(
     p: &Path,
     original: &str,
@@ -621,8 +651,15 @@ fn recycle_one(
     deleted: u64,
     bin: &Path,
     seed: &mut u64,
-) -> Option<Done> {
-    let is_dir = std::fs::symlink_metadata(p).ok()?.is_dir();
+    tracker: &Tracker,
+) -> End {
+    let Ok(is_dir) = std::fs::symlink_metadata(p).map(|m| m.is_dir()) else {
+        return if tracker.no_longer(p) {
+            End::Changed
+        } else {
+            End::Left
+        };
+    };
     for _ in 0..20 {
         *seed = seed
             .wrapping_mul(6_364_136_223_846_793_005)
@@ -633,36 +670,45 @@ fn recycle_one(
             continue;
         }
         // (create_new: never over another item's record)
-        let mut f = std::fs::OpenOptions::new()
+        let Ok(mut f) = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&i)
-            .ok()?;
-        if std::io::Write::write_all(&mut f, &info_bytes(size, deleted, original)).is_err() {
-            drop(f);
-            let _ = std::fs::remove_file(&i);
-            return None;
-        }
+        else {
+            return End::Left;
+        };
+        let written = std::io::Write::write_all(&mut f, &info_bytes(size, deleted, original));
         drop(f);
-        let (from, to) = (long_path(p), long_path(&r));
-        // SAFETY: both are NUL-terminated paths read during the call. No flags: a rename on
-        // the same drive, never over something, never a copy.
-        // https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-movefileexw
-        if unsafe {
-            MoveFileExW(
-                PCWSTR(from.as_ptr()),
-                PCWSTR(to.as_ptr()),
-                MOVE_FILE_FLAGS(0),
-            )
-        }
-        .is_ok()
-        {
-            return Some(Done { path: r, is_dir });
-        }
+        // (the last look: writing the record can wait on an antivirus)
+        let end = if written.is_err() {
+            End::Left
+        } else if tracker.no_longer(p) {
+            End::Changed
+        } else if rename_into_bin(p, &r) {
+            return End::Binned { path: r, is_dir };
+        } else {
+            End::Left
+        };
         let _ = std::fs::remove_file(&i);
-        return None;
+        return end;
     }
-    None
+    End::Left
+}
+
+/// Renames `p` to `r`; whether it went.
+fn rename_into_bin(p: &Path, r: &Path) -> bool {
+    let (from, to) = (long_path(p), long_path(r));
+    // SAFETY: both are NUL-terminated paths read during the call. No flags: a rename on
+    // the same drive, never over something, never a copy.
+    // https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-movefileexw
+    unsafe {
+        MoveFileExW(
+            PCWSTR(from.as_ptr()),
+            PCWSTR(to.as_ptr()),
+            MOVE_FILE_FLAGS(0),
+        )
+    }
+    .is_ok()
 }
 
 /// `SHUpdateRecycleBinIcon`: Windows looks at the bins again and sets the bin's full / empty
@@ -1057,6 +1103,90 @@ mod tests {
         std::fs::write(&files[0], "0").unwrap();
         assert_eq!(recycle(&files[..1], &t), files[..1]);
         assert!(files[0].exists());
+    }
+
+    /// Several threads, but for a path given twice or under another one.
+    #[test]
+    fn paths_that_depend_on_each_other_have_one_thread() {
+        let many = |more: &[&str]| -> Vec<PathBuf> {
+            (0..40)
+                .map(|i| PathBuf::from(format!(r"C:\d\f{i}.txt")))
+                .chain(more.iter().map(PathBuf::from))
+                .collect()
+        };
+        assert_eq!(threads_for(&many(&[])[..15]), 1, "too few");
+        assert_eq!(threads_for(&many(&[])[..16]), 2);
+        // (beside: a name that only starts the same)
+        assert_eq!(threads_for(&many(&[r"C:\d\f1", r"C:\d\f1.txt.bak"])), 4);
+        for more in [
+            &[r"C:\d\f1.txt"][..],
+            &[r"c:\D\F1.TXT"],
+            &[r"\\?\C:\d\f1.txt"],
+            &[r"C:\d"],
+            &[r"C:\e", r"C:\e\a\b.txt"],
+        ] {
+            assert_eq!(threads_for(&many(more)), 1, "{more:?}");
+        }
+    }
+
+    /// The files of a folder, then the folder: they go one by one, in that order.
+    #[test]
+    fn a_folder_after_its_files_waits_for_them() {
+        let _bin = hold_bin();
+        let s = Scratch::new("nested");
+        let test = "fastrecycle::tests::a_folder_after_its_files_waits_for_them";
+        if not_run_without_fast_bin(test, &s.0) {
+            return;
+        }
+        for round in 0..5 {
+            let dir = s.0.join(format!("d{round}"));
+            std::fs::create_dir(&dir).unwrap();
+            let mut paths: Vec<PathBuf> = (0..32).map(|i| dir.join(format!("{i}.txt"))).collect();
+            for f in &paths {
+                std::fs::write(f, "x").unwrap();
+            }
+            paths.push(dir);
+            let t = tracker();
+            let rest = recycle(&paths, &t);
+            let pairs = std::mem::take(&mut *lock(&t.results));
+            take_out_of_bin(&pairs);
+            assert_eq!(rest, <[PathBuf; 0]>::default(), "round {round}");
+            assert_eq!(pairs.len(), paths.len());
+        }
+    }
+
+    /// An item is looked at just before it goes: one that is not what the asker saw any more, or is
+    /// gone, stays out of the bin and is not left to the engine either.
+    #[test]
+    fn an_item_changed_meanwhile_stays() {
+        let _bin = hold_bin();
+        let s = Scratch::new("changed");
+        let test = "fastrecycle::tests::an_item_changed_meanwhile_stays";
+        if not_run_without_fast_bin(test, &s.0) {
+            return;
+        }
+        let files: Vec<PathBuf> = (0..5).map(|i| s.0.join(format!("{i}.txt"))).collect();
+        for f in &files {
+            std::fs::write(f, "x").unwrap();
+        }
+        let (edited, lost) = (files[2].clone(), files[3].clone());
+        let edit = Box::new(move |_, done, _| {
+            if done == 1 {
+                std::fs::write(&edited, "edited").unwrap();
+                std::fs::remove_file(&lost).unwrap();
+            }
+        });
+        let mut t = Tracker::new(edit, Arc::new(AtomicBool::new(false)));
+        t.still = Some(Box::new(|_, now| now.len() == 1));
+        let t = Arc::new(t);
+        let whole = crate::ops::fileops::delete_tracked(&files, false, t.clone());
+        let pairs = lock(&t.results).clone();
+        take_out_of_bin(&pairs);
+        assert!(whole.unwrap(), "nothing for the engine, no failure");
+        let went: Vec<&PathBuf> = pairs.iter().map(|(p, _)| p).collect();
+        assert_eq!(went, [&files[0], &files[1], &files[4]]);
+        assert_eq!(*lock(&t.changed), files[2..4]);
+        assert_eq!(std::fs::read(&files[2]).unwrap(), b"edited");
     }
 
     #[test]
