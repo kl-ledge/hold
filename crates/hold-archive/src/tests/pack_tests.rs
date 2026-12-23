@@ -503,3 +503,154 @@ fn one_changed_byte_is_always_found() {
     }
     let _ = fs::remove_dir_all(&out);
 }
+
+/// The last look before an archive has its name: one that does not hold what was packed is not kept.
+#[test]
+fn an_archive_that_does_not_read_back_as_packed_is_not_kept() {
+    let out = tmp("read-back");
+    let from = six(&out);
+    let other = out.join("other");
+    fs::create_dir(&other).unwrap();
+    fs::write(other.join("d"), "x").unwrap();
+    for format in ALL {
+        let to = out.join(format!("x.{}", format.extension()));
+        // another archive, whole; one cut; one of the same names with a size that differs
+        let swap = pack(&[other.join("d")], &out.join("swap"), format)
+            .unwrap()
+            .path;
+        let same = {
+            fs::write(from.join("f3"), "short").unwrap();
+            let at = pack(std::slice::from_ref(&from), &out.join("same"), format);
+            fs::write(from.join("f3"), noise(3, 5003)).unwrap();
+            at.unwrap().path
+        };
+        for how in 0..3 {
+            let (swap, same) = (swap.clone(), same.clone());
+            let e = pack_and(
+                std::slice::from_ref(&from),
+                &to,
+                format,
+                move |moment, at| {
+                    if moment != Moment::Written {
+                        return;
+                    }
+                    match how {
+                        0 => fs::write(at, fs::read(&swap).unwrap()).unwrap(),
+                        1 => fs::write(at, fs::read(&same).unwrap()).unwrap(),
+                        _ => {
+                            let bytes = fs::read(at).unwrap();
+                            fs::write(at, &bytes[..bytes.len() * 2 / 3]).unwrap();
+                        }
+                    }
+                },
+            )
+            .expect_err("it is not kept");
+            assert_eq!(
+                e.to_string(),
+                "L'archive n'a pas été gardée : relue, elle ne contient pas ce qui a été compressé.",
+                "{format:?} {how}"
+            );
+        }
+        ends_with(&out, &["d", "other", "same", "swap"]);
+        fs::remove_file(swap).unwrap();
+        fs::remove_file(same).unwrap();
+    }
+    let _ = fs::remove_dir_all(&out);
+}
+
+/// Names that a reader could give back in another way than they were given: the last look is not to
+/// refuse them.
+#[test]
+fn odd_names_read_back_as_packed() {
+    let out = tmp("odd-names");
+    let from = out.join("d");
+    fs::create_dir(&from).unwrap();
+    let mut odd: Vec<String> = [
+        "\u{e9}t\u{e9}",
+        "e\u{301}t\u{e9}",
+        "\u{65e5}\u{672c}",
+        "a;1",
+        " b",
+        "\u{1f600}",
+        "x.zip",
+    ]
+    .map(String::from)
+    .into();
+    odd.push("n".repeat(200));
+    #[cfg(unix)]
+    odd.extend(
+        [
+            "a\\b",
+            "c:",
+            "tab\t",
+            "line\nbreak",
+            "dot.",
+            "A",
+            "a",
+            "con",
+        ]
+        .map(String::from),
+    );
+    for (i, name) in odd.iter().enumerate() {
+        fs::write(from.join(name), vec![b'x'; i]).unwrap();
+        fs::create_dir_all(from.join("empty").join(name)).unwrap();
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        for bytes in [&b"bad\xff"[..], b"bad\xfe"] {
+            fs::write(from.join(std::ffi::OsStr::from_bytes(bytes)), "x").unwrap();
+        }
+    }
+    for format in ALL {
+        let to = out.join(format!("x.{}", format.extension()));
+        let made = pack(std::slice::from_ref(&from), &to, format).unwrap();
+        assert!(
+            made.failed.is_empty() && made.files >= odd.len() as u64,
+            "{format:?}"
+        );
+    }
+    let _ = fs::remove_dir_all(&out);
+}
+
+/// What the last look costs: `cargo test --release -p hold-archive -- --ignored --nocapture measure_`.
+#[test]
+#[ignore = "a measure, in release"]
+fn measure_reading_back() {
+    let out = tmp("measure-back");
+    let from = out.join("d");
+    let text = b"fn main() { println!(\"bonjour\"); }\n".repeat(120);
+    for i in 0..66_000u32 {
+        let dir = from.join(format!("dossier {}", i / 100));
+        if i % 100 == 0 {
+            fs::create_dir_all(&dir).unwrap();
+        }
+        let mut bytes = text[..1000 + (i as usize * 37) % 3000].to_vec();
+        bytes.extend(noise(i + 1, 500));
+        fs::write(dir.join(format!("fichier {i}.rs")), bytes).unwrap();
+    }
+    for format in ALL {
+        let to = out.join(format!("x.{}", format.extension()));
+        let written = std::rc::Rc::new(std::cell::Cell::new(None));
+        let (begun, at) = (std::time::Instant::now(), written.clone());
+        let made = pack_and(
+            std::slice::from_ref(&from),
+            &to,
+            format,
+            move |moment, _| {
+                if moment == Moment::Written {
+                    at.set(Some(std::time::Instant::now()));
+                }
+            },
+        )
+        .unwrap();
+        println!(
+            "{format:?}: {:?} in all, {:?} of it to read back {} MB ({} files)",
+            begun.elapsed(),
+            written.get().unwrap().elapsed(),
+            made.archive_bytes >> 20,
+            made.files
+        );
+    }
+    let _ = fs::remove_dir_all(&out);
+}

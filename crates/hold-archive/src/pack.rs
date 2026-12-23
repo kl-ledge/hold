@@ -12,13 +12,13 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::SystemTime;
 
 use crate::error::{ArchiveError, At, Result, guarded};
-use crate::format::split_name;
-use crate::list::CHUNK;
+use crate::format::{Kind, split_name};
+use crate::list::{CHUNK, What, scan};
 use crate::names_on_disk::unique_path;
 use crate::place::rename_free;
 use crate::{
-    CompressOptions, CompressStats, Failure, Format, Progress, fs, messages, pardeflate, timeconv,
-    volume, zipwrite,
+    CompressOptions, CompressStats, Failure, Format, Progress, Secret, fs, messages, pardeflate,
+    timeconv, volume, zipwrite,
 };
 
 /// A file or folder to pack, and its name in the archive.
@@ -225,6 +225,8 @@ pub(crate) struct CompressCtx<'a> {
     left_out: Vec<(PathBuf, Failure)>,
     /// The source whose reading ended the writing: the archive is begun again without it.
     broken: Option<(PathBuf, String)>,
+    /// What is in the archive: its name, whether it is a folder, and the bytes that were read of it.
+    wrote: Vec<(String, bool, u64)>,
 }
 
 impl<'a> CompressCtx<'a> {
@@ -243,6 +245,7 @@ impl<'a> CompressCtx<'a> {
             current: String::new(),
             left_out: Vec::new(),
             broken: None,
+            wrote: Vec::new(),
         }
     }
 
@@ -252,6 +255,12 @@ impl<'a> CompressCtx<'a> {
         self.left_out
             .push((item.path.clone(), Failure { name, message }));
         self.done += item.size;
+    }
+
+    /// `item` is in the archive, whole, with `size` bytes.
+    pub(crate) fn wrote(&mut self, item: &Item, size: u64) {
+        let name = as_compared(&item.name);
+        self.wrote.push((name, item.is_dir, size));
     }
 
     /// How many files and how many folders of `items` are in the archive.
@@ -280,6 +289,50 @@ impl<'a> CompressCtx<'a> {
             });
         }
     }
+}
+
+/// A member's name as the readers all give it.
+fn as_compared(name: &str) -> String {
+    name.replace('\\', "/").trim_end_matches('/').to_string()
+}
+
+/// Reads back what the new archive `at` holds, and refuses it unless that is `wrote`, to the name and
+/// the size. A zip and a 7z have this at their end; a compressed tar is decoded, its checksum with it.
+fn reads_back(
+    at: &Path,
+    format: Format,
+    password: Option<&str>,
+    cancelled: &dyn Fn() -> bool,
+    mut wrote: Vec<(String, bool, u64)>,
+) -> Result<()> {
+    let kind = match format {
+        Format::Zip => Kind::Zip,
+        Format::SevenZ => Kind::SevenZ,
+        Format::Tar => Kind::Tar,
+        Format::TarGz => Kind::TarGz,
+        Format::TarZst => Kind::TarZst,
+    };
+    let refused = || Err(ArchiveError::Io(messages::NOT_AS_PACKED.into()));
+    let mut held = Vec::with_capacity(wrote.len());
+    let password = password.map(Secret::new);
+    let read = scan(kind, at, password.as_ref(), cancelled, &mut |found| {
+        held.push((
+            as_compared(&found.name),
+            found.what == What::Folder,
+            found.size,
+        ));
+        Ok(())
+    });
+    match read {
+        Ok(()) => {}
+        // (more members than Hold opens: another program does)
+        Err(ArchiveError::TooBig) => return Ok(()),
+        Err(e @ (ArchiveError::Cancelled | ArchiveError::Io(_))) => return Err(e),
+        Err(_) => return refused(),
+    }
+    held.sort_unstable();
+    wrote.sort_unstable();
+    if held == wrote { Ok(()) } else { refused() }
 }
 
 /// File reader that reports progress and honours cancellation.
@@ -332,7 +385,8 @@ fn zstd_encoder<W: Write>(out: W, level: u32) -> io::Result<zstd::Encoder<'stati
 ///
 /// A source that cannot be read is in [`CompressStats::failed`], and the others go on. One that
 /// stops being readable half way (or, in a tar, that is cut) is left out whole: the archive is then
-/// begun again, at most 20 times.
+/// begun again, at most 20 times. Before it has its name the archive is read back: one that does not hold
+/// the names and the sizes of what was packed is an error, and goes.
 /// (A zip with a password stops at the first file that cannot be read.)
 ///
 /// # Errors
@@ -429,6 +483,11 @@ pub fn compress_with(
                 file.sync_all().at(&final_path)?;
             }
             at_moment(Moment::Written, hidden.as_deref().unwrap_or(&final_path));
+            // (the parts of a split one have no name to read them by yet; Hold makes none)
+            if let Some(hidden) = &hidden {
+                let wrote = std::mem::take(&mut ctx.wrote);
+                reads_back(hidden, format, password, cancelled, wrote)?;
+            }
             if (ctx.cancelled)() {
                 return Err(ArchiveError::Cancelled);
             }
@@ -614,6 +673,7 @@ pub(crate) fn zip_put<W: Write + Seek>(
     let opts = zip_options(item, level);
     if item.is_dir {
         zw.add_directory(item.name.clone(), opts)?;
+        ctx.wrote(item, 0);
     } else {
         let Some(src) = feed(item, ctx) else {
             return Ok(());
@@ -624,7 +684,8 @@ pub(crate) fn zip_put<W: Write + Seek>(
         } else {
             zw.start_file(item.name.clone(), opts)?;
         }
-        io::copy(&mut BufReader::with_capacity(CHUNK, src), zw)?;
+        let size = io::copy(&mut BufReader::with_capacity(CHUNK, src), zw)?;
+        ctx.wrote(item, size);
     }
     Ok(())
 }
@@ -679,6 +740,8 @@ struct LazySource<'a, 'b> {
     item: &'a Item,
     file: Option<File>,
     finished: bool,
+    /// The bytes read so far.
+    size: u64,
     ctx: &'a RefCell<&'a mut CompressCtx<'b>>,
 }
 
@@ -718,7 +781,11 @@ impl Read for LazySource<'_, '_> {
             self.file = None;
             self.finished = true;
         }
+        self.size += n as u64;
         let mut c = self.ctx.borrow_mut();
+        if n == 0 {
+            c.wrote(self.item, self.size);
+        }
         c.done += n as u64;
         c.emit(false);
         Ok(n)
@@ -894,6 +961,7 @@ fn write_7z(
         }
         let entry = sz_entry(item, &item.meta);
         sw.push_archive_entry::<&[u8]>(entry, None)?;
+        ctx.wrote(item, 0);
     }
     // the rest solid (like 7-Zip), in blocks; LZMA2 compresses each block on several threads
     let cell = RefCell::new(ctx);
@@ -945,6 +1013,7 @@ fn write_7z(
                     item: i,
                     file: None,
                     finished: false,
+                    size: 0,
                     ctx: &cell,
                 })
             })
@@ -980,6 +1049,7 @@ pub(crate) fn tar_put<W: Write>(
         h.set_size(0);
         let name = format!("{}/", item.name);
         tar_add(tb, &mut h, &name, io::empty())?;
+        ctx.wrote(item, 0);
     } else {
         // the size of the file as it is open: a log may have grown since it was collected
         let Some(src) = feed(item, ctx) else {
@@ -1002,6 +1072,7 @@ pub(crate) fn tar_put<W: Write>(
         };
         let src = BufReader::with_capacity(CHUNK, src);
         tar_add(tb, &mut h, &item.name, src)?;
+        ctx.wrote(item, size);
     }
     Ok(())
 }
