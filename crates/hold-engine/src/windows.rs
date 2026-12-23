@@ -174,6 +174,19 @@ impl FactSource for WinFacts {
             None => (None, None),
         }
     }
+    fn present(&self, path: &Path) -> Option<bool> {
+        let (Some(dir), Some(name)) = (
+            hold_core::path::parent(path),
+            hold_core::path::file_name(path),
+        ) else {
+            return None;
+        };
+        match hold_win::listing::stat_entry(&dir, name) {
+            Ok(entry) => Some(entry.is_some()),
+            Err(hold_core::listing::ListError::NotFound) => Some(false),
+            Err(_) => None,
+        }
+    }
 }
 
 /// Starts the name index of the drives: the [`Indexer`] on Windows' disks and journals; Alt
