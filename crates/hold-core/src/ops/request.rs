@@ -477,6 +477,8 @@ pub struct Outcome {
     /// The format of one of the archives tested keeps no checksum: it was read, and nothing says
     /// that its files are those that were packed.
     pub unverified: bool,
+    /// One of the archives tested does not say where it ends: files may be missing after the last.
+    pub open_ended: bool,
     /// Links of the archive left out.
     pub links: u64,
     /// The temporary copy to open ([`Work::OpenMember`]).

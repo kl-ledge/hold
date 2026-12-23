@@ -183,6 +183,7 @@ impl Run<'_> {
                 Ok(checked) => {
                     sub.out.files = checked.files;
                     sub.out.unverified = !checked.verified;
+                    sub.out.open_ended = !checked.complete;
                     for f in checked.damaged {
                         sub.fail(f.name.replace('/', "\\"), f.message);
                     }
@@ -242,7 +243,8 @@ impl Run<'_> {
             Some(message) if several => self.out.failed.push(Failure { name, message }),
             Some(message) => self.out.fatal = Some(message),
             None => {
-                let named = |f: Failure| match several {
+                // (what is said of the archive itself has its name already)
+                let named = |f: Failure| match several && f.name != name {
                     true => Failure {
                         name: format!("{name}\\{}", f.name),
                         ..f
@@ -255,6 +257,7 @@ impl Run<'_> {
         self.out.links += out.links;
         self.out.files += out.files;
         self.out.unverified |= out.unverified;
+        self.out.open_ended |= out.open_ended;
         self.add_done(out.done);
         self.out.seen.extend(out.seen);
         !self.out.cancelled

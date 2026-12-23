@@ -1436,7 +1436,7 @@ impl Core {
             (Work::Check { archives }, _) => Some(words::checked(
                 archives.len(),
                 outcome.files,
-                outcome.unverified,
+                (outcome.unverified, outcome.open_ended),
             )),
             // (under the name it has; in a folder made for it, the last thing made there)
             (Work::Compress { .. }, Some(Done::Created { path })) => {

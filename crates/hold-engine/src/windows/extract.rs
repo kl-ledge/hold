@@ -639,9 +639,15 @@ impl Run<'_> {
         let room = self.room(table, need, &into)?;
         (x.keep_free, x.anyway) = (room.keep_free, room.anyway);
         match place {
-            None => self.write(archive, table, &x, need),
-            Some((to, replace)) => self.write_as(archive, table, &x, need, &to, replace),
+            None => self.write(archive, table, &x, need)?,
+            Some((to, replace)) => self.write_as(archive, table, &x, need, &to, replace)?,
         }
+        // (files asked for by name are there: only of a folder, or of all, may some be missing)
+        let by_name = !members.is_empty() && members.iter().all(|m| !m.is_dir);
+        if let Some(why) = table.cut().filter(|_| !by_name && !self.out.cancelled) {
+            self.fail(name_of(archive), why);
+        }
+        Ok(())
     }
 
     /// Where the member `one` goes when it is given the new name `to`, and whether it replaces the

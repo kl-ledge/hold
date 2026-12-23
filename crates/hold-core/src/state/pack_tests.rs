@@ -486,6 +486,55 @@ fn a_check_says_no_more_than_was_verified() {
     }
 }
 
+/// Nor that all the files are there, of an archive that does not say where it ends.
+#[test]
+fn a_check_says_when_files_may_be_missing() {
+    for (n, files, unverified, detail) in [
+        (
+            1,
+            1204,
+            false,
+            format!(
+                "Archive lue en entier : 1{NBSP}204 fichiers. Rien ne permet de vérifier qu'il \
+                 n'en manque pas."
+            ),
+        ),
+        (
+            1,
+            2,
+            true,
+            "Archive lue en entier : 2 fichiers. Rien ne permet de vérifier leur contenu, ni \
+             qu'il n'en manque pas."
+                .into(),
+        ),
+        (
+            3,
+            5,
+            false,
+            "3 archives lues en entier : 5 fichiers. Tous les formats ne permettent pas de \
+             vérifier qu'il n'en manque pas."
+                .into(),
+        ),
+        (
+            3,
+            5,
+            true,
+            "3 archives lues en entier : 5 fichiers. Tous les formats ne permettent pas de \
+             vérifier leur contenu, ni qu'il n'en manque pas."
+                .into(),
+        ),
+        (1, 0, false, "Archive lue en entier : aucun fichier.".into()),
+    ] {
+        let out = Outcome {
+            files,
+            unverified,
+            open_ended: true,
+            ..Outcome::default()
+        };
+        assert_eq!(ended(work("check", n), out).detail, detail);
+    }
+}
+
 #[test]
 fn check_card_stays_until_closed() {
     let good = Outcome {

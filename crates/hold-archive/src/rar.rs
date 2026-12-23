@@ -13,6 +13,7 @@ use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use crate::error::{ArchiveError, At, Result};
+use crate::list::End;
 use crate::volume::volume_set;
 use crate::{Secret, fs, messages, own};
 
@@ -38,26 +39,26 @@ pub(crate) fn extractable(a: &rarchive::Archive) -> Result<()> {
     Ok(())
 }
 
-/// What is wrong with the end of a RAR 5: the mark of the last volume that is there is missing, or says
-/// that another one follows. rarchive takes the end of the file for the end of the archive. (Older
-/// archives may have no mark, and that of encrypted names cannot be read here.)
-pub(crate) fn end(path: &Path, go_on: &dyn Fn() -> Result<()>) -> Result<Option<&'static str>> {
+/// What the end of a RAR says. That of a RAR 5 is wrong when the mark of the last volume that is there is
+/// missing, or says that another one follows: rarchive takes the end of the file for the end of the
+/// archive. Older archives may have no mark, and that of encrypted names cannot be read here.
+pub(crate) fn end(path: &Path, go_on: &dyn Fn() -> Result<()>) -> Result<End> {
     let last = volume_set(path).pop().unwrap_or_else(|| path.into());
     let mut f = BufReader::new(fs::open(&last).at(&last)?);
     let mut mark = [0; 8];
     if f.read_exact(&mut mark).is_err() || &mark != b"Rar!\x1a\x07\x01\0" {
-        return Ok(None);
+        return Ok(End::Unknown);
     }
     loop {
         go_on()?;
         // (each block was read once, and its checksum compared)
         let Ok((kind, flags)) = block(&mut f) else {
-            return Ok(Some(messages::END_MISSING));
+            return Ok(End::Wrong(messages::END_MISSING));
         };
         match kind {
-            4 => return Ok(None),
-            5 if flags & 1 != 0 => return Ok(Some(messages::END_MISSING)),
-            5 => return Ok(None),
+            4 => return Ok(End::Unknown),
+            5 if flags & 1 != 0 => return Ok(End::Wrong(messages::END_MISSING)),
+            5 => return Ok(End::Whole),
             _ => {}
         }
     }

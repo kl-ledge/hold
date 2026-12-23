@@ -133,7 +133,7 @@ pub fn done_detail(work: &Work, title: &str) -> String {
             format!("Extrait : {what} → {}", dest.to_string_lossy())
         }
         // (with the number of files: `checked`)
-        Work::Check { archives } => checked(archives.len(), 0, false),
+        Work::Check { archives } => checked(archives.len(), 0, (false, false)),
         Work::Steps(_) => "Annulé".to_string(),
         Work::Rename { .. } | Work::NewFolder { .. } | Work::NewFile { .. } => "fini".to_string(),
     }
@@ -145,8 +145,9 @@ pub fn compressed(name: &str) -> String {
 }
 
 /// The card of a test that found nothing wrong: `Archive en bon état : 1 204 fichiers`, which is said
-/// only of files that were compared with a checksum (not `unverified`), and never of none.
-pub fn checked(archives: usize, files: u64, unverified: bool) -> String {
+/// only of files that were compared with a checksum (not `unverified`), of an archive that says where it
+/// ends (not `open_ended`), and never of none.
+pub fn checked(archives: usize, files: u64, (unverified, open_ended): (bool, bool)) -> String {
     let one = archives <= 1;
     let read = match one {
         true => "Archive lue en entier".to_string(),
@@ -164,19 +165,22 @@ pub fn checked(archives: usize, files: u64, unverified: bool) -> String {
         "fichier",
         "fichiers",
     );
-    match (unverified, one) {
-        (true, true) => {
-            format!("{read} : {files}. Ce format ne permet pas de vérifier {their} contenu.")
+    let unknown = match (unverified, open_ended) {
+        (false, false) if one => return format!("Archive en bon état : {files}"),
+        (false, false) => {
+            let archives = counted(archives, "archive", "archives");
+            return format!("{archives} en bon état : {files}");
         }
-        (true, false) => format!(
-            "{read} : {files}. Tous les formats ne permettent pas de vérifier {their} contenu."
-        ),
-        (false, true) => format!("Archive en bon état : {files}"),
-        (false, false) => format!(
-            "{} en bon état : {files}",
-            counted(archives, "archive", "archives")
-        ),
-    }
+        (true, false) => format!("{their} contenu"),
+        (false, true) => "qu'il n'en manque pas".to_string(),
+        (true, true) => format!("{their} contenu, ni qu'il n'en manque pas"),
+    };
+    let none = match (one, open_ended) {
+        (true, false) => "Ce format ne permet pas",
+        (true, true) => "Rien ne permet",
+        (false, _) => "Tous les formats ne permettent pas",
+    };
+    format!("{read} : {files}. {none} de vérifier {unknown}.")
 }
 
 /// The participle of an operation's items not done: `non copiés`.
