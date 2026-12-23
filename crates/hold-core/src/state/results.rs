@@ -176,6 +176,10 @@ pub(crate) struct Results {
     /// The results found in an archive (« Dans les archives »), by name: the archive, and the
     /// member's path in it (`/` separated). The state reads no disk: this is how it knows.
     pub members: HashMap<Arc<str>, (PathBuf, String)>,
+    /// The folder the tab was on before the search: kept in the session, proposed by F5 from
+    /// the other pane. Not the history's: Backspace from a result's folder puts that folder
+    /// behind the results.
+    pub before: PathBuf,
 }
 
 impl Results {
@@ -282,6 +286,9 @@ impl Tab {
         if results_id(self.path()).is_none() {
             return self.path();
         }
+        if let Some(r) = &self.results {
+            return &r.before;
+        }
         self.history
             .back_entries()
             .find(|p| results_id(p).is_none())
@@ -374,6 +381,7 @@ impl Core {
             reached: None,
             back_to: None,
             members: HashMap::new(),
+            before: PathBuf::new(),
         };
         let (p, t) = match again {
             Some((p, t)) => {
@@ -386,6 +394,7 @@ impl Core {
                 let mut results = results;
                 if let Some(old) = &tab.results {
                     results.place.id = old.place.id;
+                    results.before = old.before.clone();
                 }
                 tab.results = Some(Box::new(results));
                 tab.marks.clear();
@@ -426,6 +435,8 @@ impl Core {
         let origin = self.tab(p, t);
         let (dir, sort, view) = (origin.kept_path().to_path_buf(), origin.sort, origin.view);
         let id = self.new_tab_id();
+        let mut results = results;
+        results.before = dir.clone();
         let mut tab = Tab::new(id, dir, sort, view, false);
         tab.history.navigate(results_path(results.place.id));
         tab.place = Place::Results(results.place.clone());
@@ -836,6 +847,7 @@ impl Core {
             reached: None,
             back_to: None,
             members: HashMap::new(),
+            before: PathBuf::new(),
         };
         let store = results.store();
         let list = {
