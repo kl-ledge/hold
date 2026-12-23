@@ -167,6 +167,34 @@ pub struct Settings {
     /// `favorites::read` takes what it can use, and an entry it cannot is neither an error nor
     /// lost.
     pub favorites: serde_json::Value,
+    /// The searches of « Rechercher partout » that opened a result, the most recent first,
+    /// [`SEARCH_HISTORY`] at most (lot 5). Not a list of searches: none.
+    #[serde(deserialize_with = "or_default")]
+    pub search_history: Vec<KeptSearch>,
+    /// The drives added to the index by hand (« Indexer E: »), by letter, over the default
+    /// ones (lot 5). Not a list of letters: none.
+    #[serde(deserialize_with = "or_default")]
+    pub index_drives: Vec<char>,
+}
+
+/// How many searches [`Settings::search_history`] keeps.
+pub const SEARCH_HISTORY: usize = 8;
+
+/// A search of « Rechercher partout » kept with the session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeptSearch {
+    /// The text typed.
+    pub text: String,
+    /// When a result of it was last opened, in milliseconds since 1970-01-01 UTC.
+    pub at: i64,
+}
+
+/// A value that does not read as `T` reads as its default.
+fn or_default<'de, D: Deserializer<'de>, T: serde::de::DeserializeOwned + Default>(
+    d: D,
+) -> Result<T, D::Error> {
+    Ok(T::deserialize(Value::deserialize(d)?).unwrap_or_default())
 }
 
 impl Default for Settings {
@@ -182,6 +210,8 @@ impl Default for Settings {
             editor: None,
             command_history: Vec::new(),
             favorites: serde_json::Value::Array(Vec::new()),
+            search_history: Vec::new(),
+            index_drives: Vec::new(),
         }
     }
 }
@@ -278,6 +308,7 @@ impl Settings {
             w.height = w.height.max(MIN_HEIGHT);
         }
         self.command_history.truncate(COMMAND_HISTORY);
+        self.search_history.truncate(SEARCH_HISTORY);
         self
     }
 }

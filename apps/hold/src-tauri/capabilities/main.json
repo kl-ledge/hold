@@ -57,6 +57,15 @@
     "allow-preview-text",
     "allow-viewer-step",
     "allow-viewer-close",
-    "allow-viewer-open"
+    "allow-viewer-open",
+    "allow-search-text",
+    "allow-search-step",
+    "allow-search-pick",
+    "allow-search-open",
+    "allow-search-close",
+    "allow-search-leave",
+    "allow-search-forget",
+    "allow-index-add-drive",
+    "allow-index-retry"
   ]
 }

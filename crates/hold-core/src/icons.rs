@@ -234,6 +234,25 @@ pub fn type_key(entry: &Entry, view: View, kinds: &dyn IconKinds) -> IconKey {
     }
 }
 
+/// The key of the icon of an entry known by its name alone (a result of « Rechercher
+/// partout »), at the Details view's size.
+pub fn name_key(name: &str, folder: bool, kinds: &dyn IconKinds) -> IconKey {
+    let ext = match name.rfind('.') {
+        Some(i) if i > 0 && !folder => name[i + 1..].to_lowercase(),
+        _ => String::new(),
+    };
+    let ext = if safe_ext(&ext) && kinds.known(&ext) {
+        ext
+    } else {
+        String::new()
+    };
+    IconKey::Type {
+        ext,
+        folder,
+        size: DETAILS_PX,
+    }
+}
+
 /// The key of `entry`'s picture in a list of `dir` shown in `view`, and the path the icon
 /// service needs for a key of a file (none for a type's).
 pub fn key_for(

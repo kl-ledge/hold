@@ -275,6 +275,29 @@ pub enum Action {
     /// is [`OtherPane`](Self::OtherPane), which the view reads as « to the quick view » while
     /// that is open.) The view does it.
     FocusPreview,
+    /// Ctrl F, in the panes, the quick view and the viewer: the cursor in « Rechercher
+    /// partout », what is in it selected (lot 5).
+    SearchEverywhere,
+    /// ↑, in the list of « Rechercher partout »: the result (or the past search) before.
+    SearchUp,
+    /// ↓, there: the result after.
+    SearchDown,
+    /// PgUp, there: 12 results up.
+    SearchPageUp,
+    /// PgDn, there: 12 results down.
+    SearchPageDown,
+    /// Enter, there: the result's folder in the active pane, the cursor on it; on a past
+    /// search, that search again.
+    SearchOpen,
+    /// Ctrl Enter, there: the same in the other pane, two panes shown if need be.
+    SearchOpenOther,
+    /// Escape, there: empties the field if it has text, else gives the keyboard back to the
+    /// pane.
+    SearchClose,
+    /// Tab, there: gives the keyboard back to the pane, the text kept.
+    SearchLeave,
+    /// Delete, in the past searches (the field empty): takes the one chosen off the list.
+    SearchForget,
 }
 
 /// Where a key works: the rule of `docs/shortcuts.md` « Règles », a key of one context may
@@ -296,6 +319,8 @@ pub enum KeyContext {
     Preview,
     /// In the viewer, where no other key acts.
     Viewer,
+    /// In « Rechercher partout » (Ctrl F), while it has the cursor: no other key acts.
+    Search,
 }
 
 impl KeyContext {
@@ -316,6 +341,16 @@ impl Action {
                 &[KeyContext::List, KeyContext::Viewer]
             }
             Action::FocusPreview => &[KeyContext::Preview],
+            Action::SearchEverywhere => &[KeyContext::Both, KeyContext::Viewer],
+            Action::SearchUp
+            | Action::SearchDown
+            | Action::SearchPageUp
+            | Action::SearchPageDown
+            | Action::SearchOpen
+            | Action::SearchOpenOther
+            | Action::SearchClose
+            | Action::SearchLeave
+            | Action::SearchForget => &[KeyContext::Search],
             Action::ScrollPageUp
             | Action::ScrollPageDown
             | Action::ScrollTop
@@ -486,6 +521,16 @@ pub fn default_keymap() -> Vec<KeyBinding> {
         ("Space", ScrollPageDown),
         ("Home", ScrollTop),
         ("End", ScrollBottom),
+        ("Ctrl+F", SearchEverywhere),
+        ("ArrowUp", SearchUp),
+        ("ArrowDown", SearchDown),
+        ("PageUp", SearchPageUp),
+        ("PageDown", SearchPageDown),
+        ("Enter", SearchOpen),
+        ("Ctrl+Enter", SearchOpenOther),
+        ("Escape", SearchClose),
+        ("Tab", SearchLeave),
+        ("Delete", SearchForget),
     ]
     .into_iter()
     .map(|(k, a)| (k.to_string(), a))
@@ -919,6 +964,25 @@ mod tests {
         ("Page du contenu suivante", Action::ScrollPageDown),
         ("Début du contenu", Action::ScrollTop),
         ("Fin du contenu", Action::ScrollBottom),
+        ("Rechercher partout (index)", Action::SearchEverywhere),
+        ("Résultat précédent", Action::SearchUp),
+        ("Résultat suivant", Action::SearchDown),
+        ("Page de résultats précédente", Action::SearchPageUp),
+        ("Page de résultats suivante", Action::SearchPageDown),
+        ("Ouvrir le dossier du résultat", Action::SearchOpen),
+        (
+            "Ouvrir le dossier du résultat dans l’autre volet",
+            Action::SearchOpenOther,
+        ),
+        (
+            "Vider le champ, puis rendre le clavier au volet",
+            Action::SearchClose,
+        ),
+        ("Rendre le clavier au volet", Action::SearchLeave),
+        (
+            "Retirer une recherche de l’historique",
+            Action::SearchForget,
+        ),
     ];
 
     /// A key of `docs/shortcuts.md` (`Ctrl Maj F3`, `Retour arrière`) in the table's form.
@@ -984,8 +1048,8 @@ mod tests {
     #[test]
     fn shortcuts_md_counts_its_actions() {
         let text = include_str!("../../../docs/shortcuts.md");
-        assert!(text.contains("117 actions au total."));
-        assert_eq!(shortcuts_md().len(), 117, "one line per action");
+        assert!(text.contains("126 actions au total."));
+        assert_eq!(shortcuts_md().len(), 126, "one line per action");
         for label in ["Annuler", "Rétablir", "Menu contextuel"] {
             assert!(shortcuts_md().contains_key(label), "{label}");
         }

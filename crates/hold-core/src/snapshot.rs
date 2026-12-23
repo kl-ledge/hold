@@ -19,7 +19,7 @@ use crate::ops::view::{DialogView, OpsView, RenameView};
 use crate::path;
 use crate::settings::Letters;
 use crate::sort::SortSpec;
-use crate::state::{Content, Core, ListState, Tab, View, ViewToken};
+use crate::state::{Content, Core, ListState, SearchView, Tab, View, ViewToken};
 use crate::update::UpdateView;
 
 /// Everything the views render.
@@ -61,6 +61,11 @@ pub struct Snapshot {
     pub preview: Option<PreviewView>,
     /// The viewer (F3), while it is open.
     pub viewer: Option<ViewerView>,
+    /// « Rechercher partout » (Ctrl F), while it has the cursor or a text (lot 5).
+    pub search: Option<SearchView>,
+    /// The tooltip of « Rechercher partout »: where the index stands; empty before the
+    /// index says anything.
+    pub index_tip: String,
 }
 
 /// What the quick view or the viewer shows of an entry.
@@ -371,6 +376,8 @@ impl Core {
             dialog: self.dialog_view(),
             preview: self.quick_view(),
             viewer: self.viewer_view(),
+            search: self.search_view(),
+            index_tip: self.index_tip(),
         }
     }
 

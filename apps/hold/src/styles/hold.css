@@ -122,6 +122,278 @@ input:focus-visible {
   color: var(--at-ink2);
 }
 
+/* « Rechercher partout » (Ctrl F, lot 5, docs/mockups/lot-5/Recherche.dc.html): between
+   « Fichiers » and the path, 280 px, 480 with the cursor; 28 px high, radius 8; the list falls
+   under it, over the panes and the viewer's veil. It takes the press the grip's children let through. */
+.hold-titlebar-grip > .hold-search,
+.hold-titlebar-grip > .hold-search-magnifier {
+  pointer-events: auto;
+}
+
+.hold-search {
+  position: relative;
+  flex: none;
+  width: 280px;
+}
+
+/* Open: over the viewer's veil (15), under the operations' windows (20). */
+.hold-search.is-open {
+  z-index: 18;
+  width: 480px;
+}
+
+.hold-search-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  box-sizing: border-box;
+  padding: 0 8px 0 10px;
+  border-radius: var(--radius-sm);
+  background: var(--at-well);
+  border: 1px solid var(--at-line2);
+  color: var(--at-ink2);
+}
+
+.hold-search.is-open .hold-search-field {
+  border-color: var(--at-coral);
+}
+
+.hold-search-glass {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.hold-search-field input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  font: inherit;
+  color: var(--at-ink);
+}
+
+.hold-search-field input::placeholder {
+  color: var(--at-ink2);
+  opacity: 1;
+}
+
+.hold-search-kbd {
+  flex: none;
+  font-family: var(--hold-mono);
+  font-size: var(--text-xs);
+  color: var(--at-ink2);
+}
+
+/* Under 960 px of window: a 32 px magnifier, which opens the field. */
+.hold-search-magnifier {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  color: var(--at-ink2);
+}
+
+.hold-search-magnifier:hover {
+  color: var(--at-ink);
+}
+
+/* The list: 640 px, 12 rows of 36 px at most, on --card with the menus' shadow. */
+.hold-search-list {
+  position: absolute;
+  left: 0;
+  top: 34px;
+  width: 640px;
+  box-sizing: border-box;
+  padding: 4px;
+  border-radius: var(--radius-lg);
+  display: flex;
+  flex-direction: column;
+  background: var(--at-card);
+  box-shadow:
+    0 0 0 1px var(--at-line2),
+    0 16px 32px -12px rgba(0, 0, 0, 0.55);
+  font-size: var(--text-base);
+  color: var(--at-ink);
+}
+
+.hold-search-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 30px;
+  padding: 0 10px;
+  font-size: var(--text-sm);
+  color: var(--at-ink2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.hold-search-count {
+  flex: 1;
+  min-width: 0;
+}
+
+.hold-search-notice {
+  flex: none;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--at-raise);
+  color: var(--at-ink);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+
+/* The first walk's share: a thin coral bar under the head. */
+.hold-search-bar {
+  height: 2px;
+  margin: 0 10px 4px;
+  border-radius: 1px;
+  background: var(--at-well);
+}
+
+.hold-search-bar > div {
+  height: 2px;
+  border-radius: 1px;
+  background: var(--at-coral);
+}
+
+.hold-search-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  padding: 0 10px;
+  font-size: var(--text-sm);
+  color: var(--at-ink2);
+}
+
+.hold-search-note svg {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.hold-search-note span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hold-search-rule {
+  height: 1px;
+  margin: 0 6px 4px;
+  background: var(--at-line);
+}
+
+/* A row: icon, name and folder, size or « Dossier », date; the last two of a fixed width, so
+   that their late arrival moves nothing. */
+.hold-search-row {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) 76px 112px;
+  gap: 10px;
+  align-items: center;
+  flex: none;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 6px;
+}
+
+.hold-search-row:hover {
+  background: var(--at-raise);
+}
+
+.hold-search-row.is-chosen {
+  background: var(--hold-cursor);
+  box-shadow: var(--hold-cursor-ring);
+}
+
+.hold-search-clock {
+  fill: none;
+  stroke: var(--at-ink2);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.hold-search-what {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.hold-search-name {
+  flex: none;
+  max-width: 62%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hold-search-hit {
+  color: var(--at-coral);
+  font-weight: 600;
+}
+
+.hold-search-folder {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--hold-mono);
+  font-size: var(--text-xs);
+  color: var(--at-ink2);
+}
+
+.hold-search-size,
+.hold-search-date {
+  font-size: var(--text-sm);
+  color: var(--at-ink2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.hold-search-size {
+  text-align: right;
+}
+
+.hold-search-empty {
+  padding: 14px 10px 10px;
+  color: var(--at-ink2);
+}
+
+.hold-search-foot {
+  display: flex;
+  align-items: center;
+  height: 30px;
+  margin-top: 4px;
+  padding: 0 10px;
+  border-top: 1px solid var(--at-line);
+  font-size: 11.5px;
+  color: var(--at-ink2);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.hold-search-key {
+  color: var(--at-ink);
+  font-weight: 500;
+}
+
 /* « Deux volets » (Ctrl F11): an icon button before Réduire; lit with two panes. */
 .hold-titlebtn {
   display: grid;

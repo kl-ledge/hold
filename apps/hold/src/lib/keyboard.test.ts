@@ -81,10 +81,11 @@ test("AZERTY: Alt & is Alt 1, AltGr 8 and € no action", () => {
 });
 
 test("the WebView's own keys are swallowed and do nothing", () => {
-  // (F5, Ctrl P and Ctrl J are Hold's now: Copier, the pane's path in the command line, the copies window)
+  // (F5, Ctrl P, Ctrl J and Ctrl F are Hold's now: Copier, the pane's path in the command line, the copies window,
+  // « Rechercher partout »)
+  expect(keydown({ key: "f", code: "KeyF", ctrlKey: true }).ran).toEqual(["searchEverywhere"]);
   for (const init of [
     { key: "F9", code: "F9" },
-    { key: "f", code: "KeyF", ctrlKey: true },
     { key: "+", code: "Equal", ctrlKey: true, shiftKey: true },
     { key: "-", code: "Minus", ctrlKey: true },
     { key: "F12", code: "F12" },

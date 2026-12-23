@@ -24,6 +24,12 @@
 //! comes back as intents, except its progress, which a `hold-ops-tick` thread takes
 //! [`TICK`] after [`TICK`] while the state has operations, with the copies window's clock
 //! ([`Core::tick_ops`]): progress never sends more than ten snapshots a second.
+//!
+//! Search (lot 5): the name index ([`SearchService`]) starts once the first snapshot is
+//! published, and is stopped as Hold exits ([`Hub::stop_search`]). The searches, the drives
+//! added by hand and the retries go to it once the lock is released, the drives as they
+//! change; its answers and its roots' states come back through the queue. The size and date
+//! of the rows shown are read on a `hold-facts` thread, [`FACT_LIMIT`] each at most.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -43,11 +49,13 @@ use hold_core::ops::queue::Lanes;
 use hold_core::ops::{OpId, Outcome};
 use hold_core::path;
 use hold_core::rows::RowsPage;
+use hold_core::search::RootState;
 use hold_core::settings::{self, Settings};
 use hold_core::snapshot::Snapshot;
 use hold_core::state::{
     AccountJob, CommandJob, CommandKind, Conflict, ConnectError, Content, Core, DestRefused,
-    EditJob, Effects, ListJob, LookJob, PasswordJob, Refusal, SortJob, ViewToken, WatchJob,
+    EditJob, Effects, ListJob, LookJob, PasswordJob, Refusal, SearchJob, SortJob, ViewToken,
+    WatchJob,
 };
 
 use crate::archives::{ArchiveFinder, InArchive};
@@ -58,6 +66,9 @@ use crate::lister::{DirSource, Lister, ListingSink};
 use crate::menu::{MenuSink, MenuSource, Menus};
 use crate::ops::{OpSink, OpSource, Operations};
 use crate::preview::{PreviewSink, PreviewSource, Previews};
+use crate::search::{
+    FACT_LIMIT, FactSource, IndexSink, SearchService, SearchStart, StartSearch, read_facts,
+};
 use crate::sizes::{KeptWriter, SizeSink, SizeSource, Sizer};
 use crate::watcher::{WatchSink, WatchSource, Watcher};
 
@@ -144,6 +155,36 @@ pub struct HubConfig {
     /// Where the folder sizes are kept from one launch to the next (`sizes.json`, lot 3); read
     /// before the first intent, written after changes. `None` keeps them in memory only.
     pub kept_sizes: Option<PathBuf>,
+    /// The name index (lot 5), started after the first snapshot; `None` finds nothing.
+    pub search: Option<SearchConfig>,
+    /// Where the size and date of the search's rows are read; `None` leaves them empty.
+    pub facts: Option<Arc<dyn FactSource>>,
+}
+
+/// How the name index is started.
+pub struct SearchConfig {
+    /// Makes the service, once.
+    pub start: StartSearch,
+    /// Where it keeps its files (`%LOCALAPPDATA%\dev.hold.app\index\`).
+    pub dir: PathBuf,
+}
+
+/// The name index: waiting for the first snapshot, then running; what was asked before it
+/// ran waits here.
+#[derive(Default)]
+struct SearchSlot {
+    start: Option<SearchConfig>,
+    service: Option<Arc<dyn SearchService>>,
+    /// The start was asked for (the first snapshot went out).
+    asked: bool,
+    /// Hold exits: nothing starts or goes to the service any more.
+    stopped: bool,
+    /// Asked before the service ran: the last search, the drives added, the retries.
+    job: Option<SearchJob>,
+    extra: Option<Vec<char>>,
+    retry: Vec<char>,
+    /// The drives last heard of.
+    drives: Option<Vec<Drive>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -195,6 +236,12 @@ struct Inner {
     sorts: Mutex<HashMap<TabId, SortSlot>>,
     /// How many sorts ran, for the tests.
     sorts_run: AtomicUsize,
+    /// The name index.
+    search: Mutex<SearchSlot>,
+    /// Where the search's rows' facts are read.
+    facts: Option<Arc<dyn FactSource>>,
+    /// How many batches of facts went back to the state, for the tests.
+    facts_delivered: AtomicUsize,
     me: Weak<Inner>,
 }
 
@@ -312,6 +359,12 @@ impl Hub {
                 tries: Mutex::default(),
                 sorts: Mutex::default(),
                 sorts_run: AtomicUsize::new(0),
+                search: Mutex::new(SearchSlot {
+                    start: config.search,
+                    ..SearchSlot::default()
+                }),
+                facts: config.facts,
+                facts_delivered: AtomicUsize::new(0),
                 me: me.clone(),
             }
         });
@@ -434,6 +487,23 @@ impl Hub {
         })
     }
 
+    /// Stops the name index as Hold exits: it saves what changed (this may block on the
+    /// disk: never on the window's thread). Once only; an index not started yet never starts.
+    pub fn stop_search(&self) {
+        let service = {
+            let mut slot = lock(&self.inner.search);
+            if slot.stopped {
+                return;
+            }
+            slot.stopped = true;
+            slot.start = None;
+            slot.service.take()
+        };
+        if let Some(service) = service {
+            service.stop();
+        }
+    }
+
     /// Writes the settings now if they changed since the last write, and waits for it:
     /// before Hold exits. The intents sent before are applied first. Blocks on the disk:
     /// never on the window's thread.
@@ -537,6 +607,8 @@ impl Inner {
 
     fn apply(&self, fx: Effects) {
         self.operations(&fx);
+        self.searching(fx.search, fx.index_roots, fx.index_retry);
+        self.read_facts(fx.search_facts);
         for tab in fx.cancel {
             self.lister.cancel(tab);
         }
@@ -656,6 +728,130 @@ impl Inner {
         if !fx.ops.is_empty() {
             self.tick_on();
         }
+    }
+
+    /// Hands a search, the drives added by hand and the retries to the name index; kept for
+    /// it while it has not started. On the `hold-intents` thread, the lock released.
+    fn searching(&self, job: Option<SearchJob>, extra: Option<Vec<char>>, retry: Vec<char>) {
+        if job.is_none() && extra.is_none() && retry.is_empty() {
+            return;
+        }
+        let service = {
+            let mut slot = lock(&self.search);
+            if slot.stopped {
+                return;
+            }
+            match slot.service.clone() {
+                Some(service) => service,
+                None => {
+                    if job.is_some() {
+                        slot.job = job;
+                    }
+                    if extra.is_some() {
+                        slot.extra = extra;
+                    }
+                    slot.retry.extend(retry);
+                    return;
+                }
+            }
+        };
+        if let Some(extra) = extra {
+            service.set_roots(extra);
+        }
+        for letter in retry {
+            service.retry(letter);
+        }
+        if let Some(job) = job {
+            service.search(job, self.answer());
+        }
+    }
+
+    /// Where a search's answer goes: the state, through the queue.
+    fn answer(&self) -> Box<dyn FnOnce(u64, Vec<hold_core::search::Hit>) + Send> {
+        let me = self.me.clone();
+        Box::new(move |token, hits| {
+            if let Some(inner) = me.upgrade() {
+                inner.intent(move |core| core.on_search(token, hits));
+            }
+        })
+    }
+
+    /// Asks for the name index's start, once: after a snapshot went out.
+    fn published(&self) {
+        let mut slot = lock(&self.search);
+        if slot.asked || slot.start.is_none() {
+            return;
+        }
+        slot.asked = true;
+        drop(slot);
+        self.enqueue(Inner::start_search);
+    }
+
+    /// Starts the name index with the drives added by hand, tells it the drives known and what
+    /// was asked before. On the `hold-intents` thread, the state's lock released.
+    fn start_search(&self) {
+        let extra = lock(&self.core).settings().index_drives;
+        let (service, job) = {
+            let mut slot = lock(&self.search);
+            let Some(config) = slot.start.take().filter(|_| !slot.stopped) else {
+                return;
+            };
+            let sink: Arc<dyn IndexSink> = Arc::new(IndexTo(self.me.clone()));
+            let service = (config.start)(SearchStart {
+                dir: config.dir,
+                extra,
+                sink,
+            });
+            // (under the slot's lock: a change of drives meanwhile comes after these)
+            if let Some(drives) = slot.drives.clone() {
+                service.drives(drives);
+            }
+            if let Some(extra) = slot.extra.take() {
+                service.set_roots(extra);
+            }
+            for letter in std::mem::take(&mut slot.retry) {
+                service.retry(letter);
+            }
+            slot.service = Some(service.clone());
+            (service, slot.job.take())
+        };
+        if let Some(job) = job {
+            service.search(job, self.answer());
+        }
+    }
+
+    /// The drives now, for the name index: kept, and told to it when it runs. Under the slot's
+    /// lock, so that two changes reach it in their order.
+    fn search_drives(&self, drives: Vec<Drive>) {
+        let mut slot = lock(&self.search);
+        if slot.stopped {
+            return;
+        }
+        if let Some(service) = &slot.service {
+            service.drives(drives.clone());
+        }
+        slot.drives = Some(drives);
+    }
+
+    /// Reads the size and date of `paths` on a `hold-facts` thread, [`FACT_LIMIT`] each at
+    /// most, and hands them to the state through the queue.
+    fn read_facts(&self, paths: Vec<PathBuf>) {
+        let Some(source) = self.facts.clone().filter(|_| !paths.is_empty()) else {
+            return;
+        };
+        let me = self.me.clone();
+        let _ = std::thread::Builder::new()
+            .name("hold-facts".into())
+            .spawn(move || {
+                let facts = read_facts(&source, paths, FACT_LIMIT);
+                if let Some(inner) = me.upgrade() {
+                    inner.intent(move |core| {
+                        core.on_search_facts(facts);
+                        Effects::default()
+                    });
+                    inner.facts_delivered.fetch_add(1, Ordering::SeqCst);
+                }
+            });
     }
 
     /// Starts the `hold-ops-tick` thread if it does not run.
@@ -1211,10 +1407,25 @@ struct DrivesTo(Weak<Inner>);
 
 impl DrivesSink for DrivesTo {
     fn drives(&self, drives: Vec<Drive>) {
-        if let Some(inner) = self.0.upgrade()
-            && lock(&inner.core).set_drives(drives)
-        {
+        let Some(inner) = self.0.upgrade() else {
+            return;
+        };
+        let changed = lock(&inner.core).set_drives(drives.clone());
+        // (the lock released: a drive gone leaves the index's results)
+        inner.search_drives(drives);
+        if changed {
             inner.pacer.request(Instant::now());
+        }
+    }
+}
+
+/// The name index's roots' states, into the state: through the queue, as intents.
+struct IndexTo(Weak<Inner>);
+
+impl IndexSink for IndexTo {
+    fn state(&self, roots: Vec<(PathBuf, RootState)>) {
+        if let Some(inner) = self.0.upgrade() {
+            inner.intent(move |core| core.on_index_state(roots));
         }
     }
 }
@@ -1285,6 +1496,7 @@ fn publish_loop(pacer: &Pacer, inner: &Weak<Inner>) {
         };
         let snapshot = inner.snapshot();
         inner.out.publish(&snapshot);
+        inner.published();
         if let (Some(trace), Some(since)) = (&inner.trace, since) {
             trace.published(&*inner.out, since);
         }

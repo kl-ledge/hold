@@ -2,6 +2,24 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
+## Unreleased
+
+Lot 5, PR 2: search by name. Tested on Linux with fake drives; not yet tried in the window nor measured on Windows (docs/recette/2026-12-23-lot-5.md).
+
+### Features
+
+- Ctrl F puts the cursor in « Rechercher partout », in the title bar: results at each letter from a name index of the drives, words in any order, `*` and `?`, accents and ligatures ignored, a `\` word searched in the path
+- Entrée opens the result's folder with the cursor on it, Ctrl Entrée in the other pane; recent searches when the field is empty, Suppr forgets one
+- the name index is built without administrator rights and kept up to date by the NTFS/ReFS change journal; other volumes by a watcher, shares and cloud drives walked again every 30 minutes; it is saved and answers at once after a restart, and searches already answer while the first walk runs
+- internal fixed SSDs are indexed by default; « Indexer E: » adds a USB key, a hard disk or a share; AppData, node_modules and .git are left out
+- walks that can wait run only when the PC has been idle for a minute, at low priority
+
+### Known limits
+
+- no content search nor results tab yet (Alt F7, PR 3)
+- shares and cloud drives are only as fresh as their last walk and their watcher
+- an absent share keeps its old index until « Réessayer »
+
 ## 0.3.2 - 2026-12-23
 
 Signing in to a server. The window was seen by the owner as a picture before the release; signing in to a real server with a real account was not tried.

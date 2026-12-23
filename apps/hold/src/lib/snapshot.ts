@@ -132,7 +132,17 @@ export type Action =
   | "scrollPageDown"
   | "scrollTop"
   | "scrollBottom"
-  | "focusPreview";
+  | "focusPreview"
+  | "searchEverywhere"
+  | "searchUp"
+  | "searchDown"
+  | "searchPageUp"
+  | "searchPageDown"
+  | "searchOpen"
+  | "searchOpenOther"
+  | "searchClose"
+  | "searchLeave"
+  | "searchForget";
 
 /**
  * Where a key works: in the list (from the command line it gives the keyboard back to the list
@@ -141,7 +151,7 @@ export type Action =
  * in the viewer. An action that works in two places (F4, in the list and the viewer) has a
  * binding for each.
  */
-export type KeyContext = "list" | "line" | "both" | "copyDialog" | "preview" | "viewer";
+export type KeyContext = "list" | "line" | "both" | "copyDialog" | "preview" | "viewer" | "search";
 
 /** One key of the table: `Ctrl+Shift+F3`, `Alt+ArrowLeft`, `Alt+Digit1`. */
 export interface KeyBinding {
@@ -341,6 +351,52 @@ export interface Snapshot {
   preview: PreviewView | null;
   /** The viewer (F3), or `null` while closed. */
   viewer: ViewerView | null;
+  /** « Rechercher partout » (Ctrl F), while it has the cursor or a text; `null` otherwise. */
+  search: SearchView | null;
+  /** The tooltip of « Rechercher partout »: where the index stands; empty before the index says anything. */
+  indexTip: string;
+}
+
+/** A row of the list of « Rechercher partout ». */
+export interface SearchRow {
+  name: string;
+  /** The coral parts of `name`: `[start, end)` in UTF-16 code units, as `slice` takes them. */
+  highlight: [number, number][];
+  /** The folder it is in, whole. */
+  folder: string;
+  isDir: boolean;
+  /** The key of its icon for the `hold-icon` protocol. */
+  icon: string;
+  /** « Dossier », or the size once read. */
+  size: string | null;
+  /** The date once read. */
+  modified: string | null;
+}
+
+/** A button after the index line. */
+export type IndexNotice = { kind: "addDrive"; letter: string; label: string } | { kind: "retry"; letter: string; label: string };
+
+/** « Rechercher partout » (lot 5). */
+export interface SearchView {
+  /** The field has the cursor: the list shows. */
+  open: boolean;
+  text: string;
+  /** The results shown, 12 at most, from `first` on; never an older list than `text`. */
+  rows: SearchRow[];
+  first: number;
+  total: number;
+  /** Among the results, or among `history` while `text` is empty. */
+  chosen: number | null;
+  countLine: string | null;
+  indexLine: string;
+  /** The first walk's share: the thin coral bar. */
+  building: number | null;
+  notice: IndexNotice | null;
+  excludedLine: string | null;
+  emptyLine: string | null;
+  history: { text: string; date: string }[];
+  /** The keys under the list, each with what it does: `["Entrée", "ouvrir"]`; the view puts the « · » between them. */
+  footer: [key: string, text: string][] | null;
 }
 
 /** What a preview shows; the text and the bytes are asked for with its token. */
