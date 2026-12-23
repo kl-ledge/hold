@@ -151,6 +151,8 @@ Dans la liste de « Rechercher partout », tant que le champ a le curseur (aucun
 
 `Ctrl F` vaut dans les volets, la ligne de commande, l’aperçu rapide et la visionneuse ; une fenêtre modale garde ses touches. Le champ vide montre les dernières recherches ouvertes : `↑` `↓` les choisissent, `Entrée` en reprend une, `Suppr` la retire. `Maj Entrée` met tous les résultats, 10 000 au plus, dans un onglet de résultats du volet actif.
 
+Dans la fenêtre `Alt F7`, `Alt` et la lettre soulignée vont à chaque champ, cochent une case, ouvrent le choix d’un dossier (`Alt P`, « Parcourir… ») ou effacent tout (`Alt E`). Dans « Rechercher » et « Dans », `↓` ouvre la liste (derniers noms, lieux) et la parcourt avec `↑`, `Entrée` prend la ligne, `Échap` ferme la liste sans fermer la fenêtre. `Tab` et `Maj Tab` tournent dans la fenêtre, `Entrée` recherche, `Échap` annule.
+
 Dans l’onglet de résultats d’une recherche (`Alt F7`, ou `Maj Entrée` dans la liste de « Rechercher partout ») :
 
 | Action | Raccourci | Autre combinaison |
