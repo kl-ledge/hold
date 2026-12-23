@@ -92,3 +92,16 @@ test("Échap and a click elsewhere close it", () => {
   fireEvent.mouseDown(items()[0]!);
   expect(onClose).toHaveBeenCalledTimes(2);
 });
+
+test("Linux (WSL) comes last, without a letter nor a gauge, and opens its distributions", () => {
+  const wsl = drive("\\\\wsl.localhost", "Linux (WSL)", "wsl", null);
+  render(<DrivesMenu drives={[...drives, wsl]} current={"\\\\wsl.localhost\\Ubuntu"} tab={7} pane="Volet gauche" left={40} onClose={vi.fn()} />);
+  const row = items()[4]!;
+  expect(row.querySelector(".hold-drive-label")?.textContent).toBe("Linux (WSL)");
+  expect(row.querySelector(".hold-drive-key")?.textContent).toBe("");
+  expect(row.querySelector(".hold-gauge")).toBeNull();
+  expect(row.querySelector(".hold-drive-free")?.textContent).toBe("\\\\wsl.localhost");
+  expect(row.getAttribute("aria-current")).toBe("true");
+  fireEvent.click(row);
+  expect(invoke).toHaveBeenCalledWith("drive_open", { tab: 7, root: "\\\\wsl.localhost" });
+});

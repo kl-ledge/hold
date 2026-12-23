@@ -202,6 +202,10 @@ impl Core {
         at: Option<(i32, i32)>,
         fx: &mut Effects,
     ) {
+        // (a share is no file of Windows' menu, and none of Hold's rows acts on it)
+        if self.on_server(p, t) {
+            return;
+        }
         let tab = self.tab(p, t);
         let (dir, view, tab_id) = (tab.path().to_path_buf(), tab.view, tab.id);
         let inside = tab.inside().then(|| dir.clone());

@@ -115,7 +115,7 @@ impl Core {
                 self.open_at(p, t, row, &mut fx);
             }
             Action::Parent => {
-                if let Some(up) = path::parent(self.tab(p, t).path()) {
+                if let Some(up) = path::up(self.tab(p, t).path()) {
                     self.go(p, t, Step::To(up), &mut fx);
                 }
             }
