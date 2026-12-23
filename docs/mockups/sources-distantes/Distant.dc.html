@@ -473,7 +473,7 @@ class Component extends DCLogic {
         buttons: [this.btn('Remplacer l\'empreinte…', 'quiet', { mr: 'auto' }), this.btn('Ne pas se connecter', 'primary')] },
       cert: { title: 'Le certificat de ftp.cluster0.exemple.fr n\'est pas valide', width: '500px', warn: true, rows: [
         { text: 'Le certificat a expiré le 12/11/2026. Hold ne s\'est pas connecté, et ne passe jamais en FTP sans chiffrement à votre place.' },
-        { box: [{ k: 'Nom', v: 'ftp.cluster0.exemple.fr', color: 'var(--ink)' }, { k: 'Valide', v: 'du 13/08/2026 au 12/11/2026', color: 'var(--coral)' }, { k: 'Empreinte', v: 'SHA256:7F:3A:91:C4:0E:B2:58:6D:A1:FF:23:9C:4B:E0:17:D5', color: 'var(--ink)' }] },
+        { box: [{ k: 'Nom', v: 'ftp.cluster0.exemple.fr', color: 'var(--ink)' }, { k: 'Valide', v: 'du 13/08/2026 au 12/11/2026', color: 'var(--coral)' }, { k: 'SHA-256', v: '7F:3A:91:C4:0E:B2:58:6D:A1:FF:23:9C:4B:E0:17:D5', color: 'var(--ink)' }, { k: '\u00a0', v: '2C:88:6A:F0:13:5E:B9:47:D2:0B:7C:E4:91:36:AF:58', color: 'var(--ink)' }] },
         { text: 'Faites confiance à ce certificat seulement si l\'hébergeur vous a confirmé ce changement. Hold le redemandera s\'il change encore.' }],
         buttons: [this.btn('Faire confiance à ce certificat…', 'quiet', { mr: 'auto' }), this.btn('Ne pas se connecter', 'primary')] },
       unsent: { title: 'Modifications non renvoyées', width: '520px', warn: true, rows: [
