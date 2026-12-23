@@ -36,6 +36,8 @@ allow = [
   "Unlicense",
   "Zlib",
 ]
+# bzip2's own licence, permissive: rarchive (hold-archive's RAR, zip and 7z reader) always pulls it in through bzip2; allowed for this crate only by the owner on 2026-12-22 (ADR 0007).
+exceptions = [{ allow = ["bzip2-1.0.6"], crate = "libbz2-rs-sys" }]
 
 [bans]
 # Tauri pulls several majors of the same crates; duplicates are not a defect here.

@@ -40,10 +40,21 @@ pub fn list_dir(
     cancelled: &dyn Fn() -> bool,
     on_batch: &mut dyn FnMut(Vec<Entry>),
 ) -> Result<usize, ListError> {
-    match list_dir_here(dir, batch_size, cancelled, on_batch) {
+    list_dir_opened(dir, batch_size, cancelled, &mut || {}, on_batch)
+}
+
+/// [`list_dir`], calling `on_open` once Windows has opened the folder, before its entries.
+pub fn list_dir_opened(
+    dir: &Path,
+    batch_size: usize,
+    cancelled: &dyn Fn() -> bool,
+    on_open: &mut dyn FnMut(),
+    on_batch: &mut dyn FnMut(Vec<Entry>),
+) -> Result<usize, ListError> {
+    match list_dir_here(dir, batch_size, cancelled, on_open, on_batch) {
         Err(ListError::AccessDenied) => match link_target(dir) {
             Some(target) if target != dir && target.is_dir() => {
-                list_dir_here(&target, batch_size, cancelled, on_batch)
+                list_dir_here(&target, batch_size, cancelled, on_open, on_batch)
             }
             _ => Err(ListError::AccessDenied),
         },
@@ -96,6 +107,7 @@ fn list_dir_here(
     dir: &Path,
     batch_size: usize,
     cancelled: &dyn Fn() -> bool,
+    on_open: &mut dyn FnMut(),
     on_batch: &mut dyn FnMut(Vec<Entry>),
 ) -> Result<usize, ListError> {
     // a sleeping or switched-off server: said in two seconds, not after Windows' own SMB timeout (21 s and more)
@@ -135,6 +147,7 @@ fn list_dir_here(
         Err(code) => return classify_find_failure(dir, code),
     };
 
+    on_open();
     let mut total = 0usize;
     let mut batch = Vec::with_capacity(batch_size.min(4096));
     let result = loop {

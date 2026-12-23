@@ -7,14 +7,16 @@
 //! watch (task 3): nothing is listed again here.
 
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
+use super::archives::Out;
+use super::passwords::Waiting;
 use super::tab::Target;
-use super::{Core, Effects};
+use super::{Core, Effects, OpenJob};
 use crate::format::datetime_fr;
 use crate::keymap::Action;
 use crate::listing::TabId;
@@ -128,6 +130,26 @@ pub struct BinCheckJob {
     pub paths: Vec<PathBuf>,
 }
 
+/// Whether an operation asked in the Copy or Move window may go to its destination: not into an
+/// archive, nor through a file. The answer comes back through [`Core::on_dest_check`] with
+/// `check`, the window staying open until then.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DestCheckJob {
+    /// The press on the window's button: a later one makes it late.
+    pub check: u64,
+    /// The operation asked.
+    pub work: Work,
+}
+
+/// Why an operation cannot go to the destination asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DestRefused {
+    /// The sentence, for the window.
+    pub text: String,
+    /// The archive the destination is, or goes through; `None` when it is something else.
+    pub archive: Option<PathBuf>,
+}
+
 /// Where an operation came from, for the history when it ends.
 #[derive(Debug, Clone)]
 pub(super) enum Origin {
@@ -135,8 +157,9 @@ pub(super) enum Origin {
     New,
     /// The undo of this record: it can be redone once done.
     Undo(Box<Record>),
-    /// A redo: it can be undone again, what could be redone kept.
-    Redo,
+    /// The redo of this record: it can be undone again, what could be redone kept. With what
+    /// gives it back ([`History::give_back_redo`]).
+    Redo(Box<Record>, u64),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -163,6 +186,10 @@ struct Op {
     meter: SpeedMeter,
     failures: Vec<Failure>,
     fatal: Option<String>,
+    /// Links of an archive left out.
+    links: u64,
+    /// « File d'attente »: behind the queue.
+    queued: bool,
     /// « Fermer » on its error card.
     dismissed: bool,
     /// A paste of a cut: the clipboard is emptied once it is done, as Explorer does.
@@ -189,7 +216,12 @@ impl Op {
         };
         pace::card_stage(&CardIn {
             outcome,
-            ran_ms: ran,
+            // (what was left out is told, however short it was)
+            ran_ms: if self.links > 0 {
+                ran.max(pace::CARD_APPEAR_MS)
+            } else {
+                ran
+            },
             since_end_ms: since_end,
             asking,
             dismissed: self.dismissed,
@@ -239,15 +271,28 @@ struct Dialog {
     tab: TabId,
     base: PathBuf,
     sources: Vec<Source>,
+    /// The sources are in an archive: what comes out of it.
+    out: Option<Out>,
     field: Option<FieldView>,
     refusal: Option<String>,
-    /// The Delete window's check of the recycle bin, and what it refuses (`None` until known).
+    /// The window's number when it opened, which the Delete window's check of the recycle bin
+    /// has too, and what that refuses (`None` until known).
     check: u64,
     refused: Option<Vec<PathBuf>>,
+    /// The operation asked, while its destination is looked at.
+    asked: Option<Asked>,
     /// What the window says, as a number that changes when that changes (the bin's answer
     /// turning items to a permanent deletion): its main button counts only for what the view
     /// showed ([`DialogView::shown`]).
     shown: u64,
+}
+
+/// An operation asked in the Copy or Move window, which waits for its [`DestCheckJob`].
+#[derive(Debug, Clone)]
+struct Asked {
+    check: u64,
+    work: Work,
+    queued: bool,
 }
 
 /// The operations' part of the state.
@@ -261,6 +306,18 @@ pub(crate) struct Ops {
     questions: VecDeque<Question>,
     history: History,
     dialog: Option<Dialog>,
+    /// Operations that wait for their archive's password.
+    held: Vec<Held>,
+}
+
+/// An operation that did nothing, for want of its archive's password: to start again as it was.
+#[derive(Debug, Clone)]
+struct Held {
+    id: OpId,
+    work: Work,
+    tab: TabId,
+    origin: Origin,
+    queued: bool,
 }
 
 /// The clock the operations' times are read on: [`Instant::now`], or a test's.
@@ -307,7 +364,13 @@ impl Core {
     /// The keys of lot 3, on the active pane (from [`act`](Self::act)).
     pub(super) fn op_action(&mut self, action: Action, fx: &mut Effects) {
         let (p, t) = self.active();
+        if self.refused_key(p, t, action) {
+            return;
+        }
         match action {
+            Action::CopyToOther if self.tab(p, t).inside() => {
+                self.copy_out(p, t, self.selection(p, t));
+            }
             Action::CopyToOther => self.open_transfer(p, t, Mode::Copy),
             Action::MoveToOther => self.open_transfer(p, t, Mode::Move),
             Action::NewFolder => self.open_create(p, t, DialogKind::NewFolder),
@@ -387,6 +450,12 @@ impl Core {
         }
     }
 
+    /// The number of a window that opens, or that says something else from now on.
+    pub(super) fn next_window(&mut self) -> u64 {
+        self.ops.next_check += 1;
+        self.ops.next_check
+    }
+
     fn open_dialog(
         &mut self,
         p: usize,
@@ -396,7 +465,9 @@ impl Core {
         field: Option<FieldView>,
     ) {
         self.ops.next_check += 1;
+        let out = self.members(p, t, &sources);
         self.ops.dialog = Some(Dialog {
+            out,
             kind,
             tab: self.tab(p, t).id,
             base: self.tab(p, t).path().to_path_buf(),
@@ -405,30 +476,36 @@ impl Core {
             refusal: None,
             check: self.ops.next_check,
             refused: None,
+            asked: None,
             shown: self.ops.next_check,
         });
     }
 
-    /// F5, F6: the other pane's folder (even hidden), and `\`, all selected.
+    /// F5, F6: the other pane's folder (even hidden), and `\`, all selected; for a pane inside an
+    /// archive, the archive's folder.
     fn open_transfer(&mut self, p: usize, t: usize, mode: Mode) {
         let sources = self.selection(p, t);
+        self.open_transfer_of(p, t, mode, sources);
+    }
+
+    /// The Copy or Move window for `sources` of tab `t` (F5, F6, an archive's menu).
+    pub(super) fn open_transfer_of(
+        &mut self,
+        p: usize,
+        t: usize,
+        mode: Mode,
+        sources: Vec<Source>,
+    ) {
         if sources.is_empty() {
             return;
         }
         let other = if self.panes.len() > 1 { 1 - p } else { p };
-        let pane = &self.panes[other];
-        let dir = pane.tabs[pane.active].path().to_string_lossy();
-        let value = format!("{}\\", dir.trim_end_matches('\\'));
-        let len = value.encode_utf16().count() as u32;
+        let dir = self.disk_folder(other, self.panes[other].active);
         let kind = match mode {
             Mode::Copy => DialogKind::Copy,
             Mode::Move => DialogKind::Move,
         };
-        let field = FieldView {
-            value,
-            select: [0, len],
-        };
-        self.open_dialog(p, t, kind, sources, Some(field));
+        self.open_dialog(p, t, kind, sources, Some(destination(&dir)));
     }
 
     /// F7, Shift F4.
@@ -493,22 +570,96 @@ impl Core {
         }
     }
 
-    /// What the window open says ([`DialogView::shown`]); 0 without one.
-    pub fn dialog_shown(&self) -> u64 {
-        self.ops.dialog.as_ref().map_or(0, |d| d.shown)
+    /// Whether the destination of the operation asked with `check` will do: the operation starts,
+    /// or the window stays open with `refused` under its field, the marks kept. Proposed by the
+    /// window itself and in an archive, the archive's folder takes its place as what the window
+    /// proposes, to be confirmed. Late (another press, the window closed): nothing.
+    pub fn on_dest_check(&mut self, check: u64, refused: Option<DestRefused>) -> Effects {
+        let mut fx = Effects::default();
+        let Some(d) = &mut self.ops.dialog else {
+            return fx;
+        };
+        let Some(asked) = d.asked.take_if(|a| a.check == check) else {
+            return fx;
+        };
+        if let Some(refused) = refused {
+            // (proposed for a hidden tab nobody listed yet: the state could not know)
+            let field = d.field.as_mut().filter(|f| {
+                asked.work.dest().is_some_and(|(dest, _)| {
+                    path::same(Path::new(&f.value), dest)
+                        && refused
+                            .archive
+                            .as_ref()
+                            .is_some_and(|a| path::below(a, dest).is_some())
+                })
+            });
+            let folder = refused.archive.as_deref().and_then(path::parent);
+            if let (Some(field), Some(folder)) = (field, folder) {
+                *field = destination(&folder);
+                self.ops.next_check += 1;
+                d.shown = self.ops.next_check;
+            }
+            d.refusal = Some(refused.text);
+            return fx;
+        }
+        self.start_asked(vec![asked.work], asked.queued, &mut fx);
+        fx
     }
 
-    /// Escape, « Annuler », « Continuer les copies »: the window closes, nothing is done.
-    pub fn dialog_cancel(&mut self) {
-        self.ops.dialog = None;
+    /// Whether `dest` is on the disk for sure: a folder shown, as its listing told, or one above
+    /// it.
+    fn known_folder(&self, dest: &Path) -> bool {
+        let shown = self.panes[..self.shown()].iter().flat_map(|p| &p.tabs);
+        let mut told = shown.filter_map(|t| t.on_disk.as_ref());
+        told.any(|d| path::below(dest, d).is_some())
+    }
+
+    /// Whether an operation asks something (a conflict, the room).
+    pub(super) fn has_question(&self) -> bool {
+        !self.ops.questions.is_empty()
+    }
+
+    /// What the window open says ([`DialogView::shown`]); 0 without one.
+    pub fn dialog_shown(&self) -> u64 {
+        let dialog = self.ops.dialog.as_ref().map(|d| d.shown);
+        dialog.or_else(|| self.password_shown()).unwrap_or(0)
+    }
+
+    /// Escape, « Annuler », « Continuer les copies »: the window closes, nothing is done. What
+    /// waited for a password is given up. `shown`: what the view showed of the window
+    /// ([`DialogView::shown`]); meant for a window replaced since, it does nothing, but one that
+    /// only says something else since is closed.
+    pub fn dialog_cancel(&mut self, shown: u64) -> Effects {
+        if let Some(d) = &self.ops.dialog {
+            if (d.check..=d.shown).contains(&shown) {
+                self.ops.dialog = None;
+            }
+            return Effects::default();
+        }
+        if self.dialog_shown() != shown {
+            return Effects::default();
+        }
+        self.password_cancel()
+    }
+
+    /// What the window `shown` asks was changed by the person: the look at the destination asked
+    /// for before is dropped, and nothing starts until the next press.
+    pub fn dialog_edited(&mut self, shown: u64) {
+        if let Some(d) = &mut self.ops.dialog
+            && d.shown == shown
+        {
+            d.asked = None;
+        }
     }
 
     /// The window's main button (Enter): `text` is its field (empty without one),
     /// `on_conflict` « Si un fichier existe », `queued` « File d'attente » (F2), `shown`
     /// what the view showed of the window ([`DialogView::shown`]). A refusal keeps the window
     /// open with its sentence under the field; otherwise the operation starts and the
-    /// sources' marks go. A press on a window that says something else since (« Corbeille »
-    /// become « Supprimer définitivement ») does nothing: the view shows the window as it is.
+    /// sources' marks go. A destination that may be an archive is looked at first, the window
+    /// staying open meanwhile ([`on_dest_check`](Self::on_dest_check)). A press on a window
+    /// that says something else since (« Corbeille » become « Supprimer définitivement ») does
+    /// nothing: the view shows the window as it is.
     pub fn dialog_submit(
         &mut self,
         text: &str,
@@ -533,6 +684,7 @@ impl Core {
         };
         let refuse = |core: &mut Core, refusal: String| {
             if let Some(d) = &mut core.ops.dialog {
+                d.asked = None;
                 d.refusal = Some(refusal);
             }
         };
@@ -544,7 +696,18 @@ impl Core {
                     Mode::Move
                 };
                 let typed = self.env.vars.expand(text);
-                match dest::read(&typed, &d.base, &d.sources, mode) {
+                let read = dest::read(&typed, &d.base, &d.sources, mode);
+                // (out of an archive, and into it again)
+                let back = d.out.as_ref().is_some_and(|out| match &read {
+                    Ok(Dest::To(to)) => path::below(&out.archive, to).is_some(),
+                    Ok(Dest::Duplicate) => true,
+                    Err(e) => matches!(e, dest::DestRefusal::IntoItself { .. }),
+                });
+                if back {
+                    refuse(self, alerts::ARCHIVE_READ_ONLY.to_string());
+                    return fx;
+                }
+                match read {
                     Err(e) => {
                         refuse(self, e.text());
                         return fx;
@@ -553,13 +716,52 @@ impl Core {
                         sources: d.sources.clone(),
                         name: None,
                     }],
-                    Ok(Dest::To(dest)) => vec![Work::Transfer {
-                        mode,
-                        sources: d.sources.clone(),
-                        dest,
-                        on_conflict,
-                        answers: Vec::new(),
-                    }],
+                    Ok(Dest::To(dest)) => {
+                        let known = self.known_folder(&dest);
+                        // the other pane's folder, as the window proposed it, or typed as one
+                        let folder = typed.trim_end().ends_with(['\\', '/'])
+                            || d.field
+                                .as_ref()
+                                .is_some_and(|f| path::same(Path::new(&f.value), &dest));
+                        let work = match d.out.clone() {
+                            Some(out) => Work::Extract {
+                                archive: out.archive,
+                                members: out.members,
+                                base: out.base,
+                                dest,
+                                folder,
+                                on_conflict,
+                                answers: Vec::new(),
+                            },
+                            None => Work::Transfer {
+                                folder,
+                                mode,
+                                sources: d.sources.clone(),
+                                dest,
+                                on_conflict,
+                                answers: Vec::new(),
+                            },
+                        };
+                        if !known {
+                            // (the same press twice: its answer is on its way)
+                            let same = |a: &Asked| a.work == work && a.queued == queued;
+                            if d.asked.as_ref().is_some_and(same) {
+                                return fx;
+                            }
+                            let check = self.next_window();
+                            if let Some(d) = &mut self.ops.dialog {
+                                d.refusal = None;
+                                d.asked = Some(Asked {
+                                    check,
+                                    work: work.clone(),
+                                    queued,
+                                });
+                            }
+                            fx.dest_checks.push(DestCheckJob { check, work });
+                            return fx;
+                        }
+                        vec![work]
+                    }
                 }
             }
             DialogKind::Duplicate | DialogKind::NewFile | DialogKind::NewFolder => {
@@ -606,6 +808,8 @@ impl Core {
             DialogKind::Delete => vec![Work::Delete {
                 sources: d.sources.clone(),
             }],
+            // (its own command: `password_submit`)
+            DialogKind::Password => return fx,
             DialogKind::Quit => {
                 for o in self.ops.list.iter().filter(|o| !o.ended()) {
                     fx.op_control.push((o.id, OpControl::Cancel));
@@ -615,15 +819,22 @@ impl Core {
                 return fx;
             }
         };
-        self.ops.dialog = None;
-        if let Some((p, t)) = place {
+        self.start_asked(work, queued, &mut fx);
+        fx
+    }
+
+    /// The window closes and what it asked starts, its sources unmarked.
+    fn start_asked(&mut self, works: Vec<Work>, queued: bool, fx: &mut Effects) {
+        let Some(d) = self.ops.dialog.take() else {
+            return;
+        };
+        if let Some((p, t)) = self.locate(d.tab) {
             self.unmark_sources(p, t, &d.sources);
         }
-        for work in work {
-            self.start_op(work, d.tab, Origin::New, queued, &mut fx);
+        for work in works {
+            self.start_op(work, d.tab, Origin::New, queued, fx);
         }
         self.tick_ops();
-        fx
     }
 
     /// The sources' marks go when their operation starts.
@@ -658,7 +869,8 @@ impl Core {
             Origin::Undo(r) => words::undo_title(&r.title),
             _ => words::title(&work),
         };
-        if matches!(origin, Origin::New) {
+        // (a file of an archive opened changes nothing that could be redone)
+        if matches!(origin, Origin::New) && !matches!(work, Work::OpenMember { .. }) {
             self.ops.history.new_op();
         }
         let now = self.now();
@@ -679,6 +891,8 @@ impl Core {
             meter: SpeedMeter::default(),
             failures: Vec::new(),
             fatal: None,
+            links: 0,
+            queued,
             dismissed: false,
             clear_clip: false,
             seen: Stage::Hidden,
@@ -688,6 +902,39 @@ impl Core {
         }
         fx.ops.push(OpJob { id, work, short });
         id
+    }
+
+    /// Starts `work`, unless the same is under way already.
+    pub(super) fn start_once(&mut self, work: Work, tab: TabId, fx: &mut Effects) {
+        if !self.ops.list.iter().any(|o| !o.ended() && o.work == work) {
+            self.start_op(work, tab, Origin::New, false, fx);
+            self.tick_ops();
+        }
+    }
+
+    /// Whether operation `id` waits for its archive's password.
+    pub(super) fn is_held(&self, id: OpId) -> bool {
+        self.ops.held.iter().any(|h| h.id == id)
+    }
+
+    /// The password is known: operation `id` starts again, under another number.
+    pub(super) fn start_held(&mut self, id: OpId, fx: &mut Effects) {
+        if let Some(at) = self.ops.held.iter().position(|h| h.id == id) {
+            let h = self.ops.held.remove(at);
+            self.start_op(h.work, h.tab, h.origin, h.queued, fx);
+            self.tick_ops();
+        }
+    }
+
+    /// Operation `id` will not have its password: it is forgotten, but a redo can be asked again.
+    /// Gives the tab it was asked from.
+    pub(super) fn drop_held(&mut self, id: OpId) -> Option<TabId> {
+        let at = self.ops.held.iter().position(|h| h.id == id)?;
+        let h = self.ops.held.remove(at);
+        if let Origin::Redo(record, taken) = h.origin {
+            self.ops.history.give_back_redo(*record, taken);
+        }
+        Some(h.tab)
     }
 
     fn op_mut(&mut self, id: OpId) -> Option<&mut Op> {
@@ -826,7 +1073,7 @@ impl Core {
                 .collect();
             self.ops.questions.pop_front();
             if let Some(Op {
-                work: Work::Transfer { answers, .. },
+                work: Work::Transfer { answers, .. } | Work::Extract { answers, .. },
                 ..
             }) = self.op_mut(op)
             {
@@ -947,6 +1194,31 @@ impl Core {
             self.run_queue(&mut fx);
             return fx;
         };
+        // (closed without a card: a window or the alert line says it)
+        let archive = self.ops.list[at].work.archive().map(Path::to_path_buf);
+        if let Some(archive) = archive
+            && !outcome.cancelled
+            && (outcome.program || outcome.locked.is_some())
+        {
+            let op = self.ops.list.remove(at);
+            if outcome.program {
+                let (p, t) = self.locate(op.tab).unwrap_or_else(|| self.active());
+                self.say(p, t, alerts::PROGRAM_NOT_RUN);
+            } else {
+                self.ops.held.push(Held {
+                    id,
+                    work: op.work,
+                    tab: op.tab,
+                    origin: op.origin,
+                    queued: op.queued,
+                });
+                let wrong = outcome.locked == Some(true);
+                self.ask_password(archive, wrong, Waiting::Op(id));
+            }
+            self.run_queue(&mut fx);
+            self.tick_ops();
+            return fx;
+        }
         let result = if outcome.fatal.is_some() || !outcome.failed.is_empty() {
             pace::Outcome::Failed
         } else if outcome.cancelled {
@@ -959,6 +1231,7 @@ impl Core {
         op.ended = Some(now);
         op.failures = outcome.failed.clone();
         op.fatal = outcome.fatal.clone();
+        op.links = outcome.links;
         let (work, title, origin, tab) =
             (op.work.clone(), op.title.clone(), op.origin.clone(), op.tab);
         let record = |title: String| Record {
@@ -967,6 +1240,8 @@ impl Core {
             done: outcome.done.clone(),
             seen: outcome.seen.clone(),
         };
+        // (refused, or cancelled, before it did anything: it can be asked again)
+        let unbegun = (outcome.fatal.is_some() || outcome.cancelled) && outcome.done.is_empty();
         match origin {
             Origin::New if !matches!(work, Work::Delete { .. }) => {
                 self.ops.history.push(record(title.clone()));
@@ -978,15 +1253,31 @@ impl Core {
                 }
             }
             Origin::New => {}
+            Origin::Undo(asked) if unbegun => {
+                self.ops.history.push(*asked);
+            }
             Origin::Undo(undone) => {
                 if !outcome.done.is_empty() {
                     self.ops.history.push_redo(*undone);
                 }
             }
-            Origin::Redo => self.ops.history.push(record(title.clone())),
+            Origin::Redo(asked, taken) if unbegun => {
+                self.ops.history.give_back_redo(*asked, taken);
+            }
+            Origin::Redo(..) => self.ops.history.push(record(title.clone())),
         }
         if self.ops.list[at].clear_clip && result == pace::Outcome::Done {
             fx.clip.push(super::ClipJob::Clear);
+        }
+        if let (Work::OpenMember { member, .. }, Some(copy), pace::Outcome::Done) =
+            (&work, &outcome.copy, result)
+        {
+            fx.open.push(OpenJob {
+                tab,
+                path: copy.clone(),
+                name: member.name().to_string(),
+                from_archive: true,
+            });
         }
         self.op_alerts(&work, &outcome, tab);
         self.forget_touched_sizes(&work, &outcome.done, &mut fx);
@@ -1035,7 +1326,7 @@ impl Core {
                     vec![from.clone(), to.clone()]
                 }
                 Done::Binned { from, .. } => vec![from.clone()],
-                Done::Created { path } => vec![path.clone()],
+                Done::Created { path } | Done::Unpacked { path, .. } => vec![path.clone()],
             })
             .collect();
         if let Work::Delete { sources } = work {
@@ -1103,7 +1394,7 @@ impl Core {
                     Done::Renamed { to, .. }
                     | Done::Moved { to, .. }
                     | Done::Restored { to, .. } => Some(to.clone()),
-                    Done::Created { path } => Some(path.clone()),
+                    Done::Created { path } | Done::Unpacked { path, .. } => Some(path.clone()),
                     _ => None,
                 })
                 .collect(),
@@ -1165,15 +1456,19 @@ impl Core {
     /// Ctrl Y: the last operation undone is done again as it was asked, its conflicts
     /// answered as they were.
     fn redo(&mut self, fx: &mut Effects) {
-        let Some(record) = self.ops.history.take_redo() else {
+        let Some((record, taken)) = self.ops.history.take_redo() else {
             return;
         };
         let tab = self.tab(self.active().0, self.active().1).id;
-        self.start_op(record.work, tab, Origin::Redo, false, fx);
+        let work = record.work.clone();
+        self.start_op(work, tab, Origin::Redo(Box::new(record), taken), false, fx);
     }
 
     /// Shift F6: the entry under the cursor is renamed in the list.
     pub(super) fn rename_begin(&mut self, p: usize, t: usize) {
+        if self.refused_inside(p, t) {
+            return;
+        }
         let tab = self.tab(p, t);
         let Some(e) = tab.list.entry_at(tab.cursor.row, tab.up()) else {
             return;
@@ -1234,6 +1529,9 @@ impl Core {
     /// the alert line.
     pub(super) fn make_dir(&mut self, typed: &str, fx: &mut Effects) {
         let (p, t) = self.active();
+        if self.refused_inside(p, t) {
+            return;
+        }
         let cwd = self.tab(p, t).path().to_path_buf();
         let typed = self.env.vars.expand(typed);
         // the names under the root, as typed
@@ -1439,6 +1737,12 @@ impl Core {
                 (CardState::Running, words::percent(percent), detail)
             }
         };
+        let detail = match state {
+            CardState::Done | CardState::Errors if op.links > 0 => {
+                detail + &words::links_skipped(op.links)
+            }
+            _ => detail,
+        };
         OpCard {
             id: op.id,
             title: op.title.clone(),
@@ -1493,15 +1797,19 @@ impl Core {
         }
     }
 
-    /// The operation window open, for the snapshot.
+    /// The window open, for the snapshot: an operation's, else a password's.
     pub(crate) fn dialog_view(&self) -> Option<DialogView> {
-        let d = self.ops.dialog.as_ref()?;
+        let Some(d) = self.ops.dialog.as_ref() else {
+            return self.password_view();
+        };
         let cancel = "Annuler".to_string();
         let plain = |title: &str, text: String, button: &str| DialogView {
             kind: d.kind,
             title: title.to_string(),
             text,
             field: d.field.clone(),
+            secret: false,
+            busy: d.asked.as_ref().map(|_| alerts::CHECKING.to_string()),
             on_conflict: None,
             refusal: d.refusal.clone(),
             button: button.to_string(),
@@ -1565,6 +1873,8 @@ impl Core {
                     }
                 }
             }
+            // (not an operation's window: see `password_view`)
+            DialogKind::Password => return None,
             DialogKind::Quit => {
                 let n = self.ops.list.iter().filter(|o| !o.ended()).count();
                 DialogView {
@@ -1577,6 +1887,17 @@ impl Core {
                 }
             }
         })
+    }
+}
+
+/// A destination as the Copy window's field proposes it: the folder and `\`, all selected.
+fn destination(folder: &Path) -> FieldView {
+    let folder = folder.to_string_lossy();
+    let value = format!("{}\\", folder.trim_end_matches('\\'));
+    let len = value.encode_utf16().count() as u32;
+    FieldView {
+        value,
+        select: [0, len],
     }
 }
 

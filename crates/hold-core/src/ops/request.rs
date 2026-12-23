@@ -3,6 +3,7 @@
 //! conflict). Plain data: the engine (`hold-engine`, `hold-win`) carries it out.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -64,6 +65,24 @@ impl Source {
     }
 }
 
+/// A file or a folder of an archive an operation reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Member {
+    /// Its path in the archive, `/` separated.
+    pub path: String,
+    /// A folder: all that is in it.
+    pub is_dir: bool,
+    /// Its size, as the archive says it; 0 for a folder.
+    pub size: u64,
+}
+
+impl Member {
+    /// Its name.
+    pub fn name(&self) -> &str {
+        self.path.rsplit('/').next().unwrap_or_default()
+    }
+}
+
 /// Copy or move.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -85,6 +104,9 @@ pub enum Work {
         sources: Vec<Source>,
         /// The destination, a folder or (one entry, its folder there) the copy's new path.
         dest: PathBuf,
+        /// `dest` can only be a folder: typed with a final `\\`, or the other pane's. A file
+        /// there is then no name to take: the operation is refused.
+        folder: bool,
         /// The rule when a file exists.
         on_conflict: OnConflict,
         /// The conflicts answered, by the path of the file that existed: given again when
@@ -126,6 +148,32 @@ pub enum Work {
         /// The file.
         path: PathBuf,
     },
+    /// Copies `members` out of an archive to `dest`, read as [`Work::Transfer`]'s.
+    Extract {
+        /// The archive.
+        archive: PathBuf,
+        /// What to extract.
+        members: Vec<Member>,
+        /// The folder of the archive the paths start from: `photos/a.jpg` from `photos` is
+        /// written as `a.jpg`. `""` for its root.
+        base: String,
+        /// The destination, a folder or (one member, its folder there) the copy's new path.
+        dest: PathBuf,
+        /// `dest` can only be a folder.
+        folder: bool,
+        /// The rule when a file exists.
+        on_conflict: OnConflict,
+        /// The conflicts answered, by the path of the file that existed.
+        answers: Vec<(PathBuf, Resolve)>,
+    },
+    /// Extracts a file of an archive to a read-only temporary copy, which is then opened with its
+    /// default program ([`Outcome::copy`]). Not undone: it leaves nothing of the person's.
+    OpenMember {
+        /// The archive.
+        archive: PathBuf,
+        /// The file.
+        member: Member,
+    },
     /// The steps that undo an operation (Ctrl Z), in order.
     Steps(Vec<Step>),
 }
@@ -151,6 +199,24 @@ impl Work {
         }
     }
 
+    /// The archive it reads, for what comes out of one.
+    pub fn archive(&self) -> Option<&Path> {
+        match self {
+            Work::Extract { archive, .. } | Work::OpenMember { archive, .. } => Some(archive),
+            _ => None,
+        }
+    }
+
+    /// The destination typed for it, and whether that can only be a folder.
+    pub fn dest(&self) -> Option<(&Path, bool)> {
+        match self {
+            Work::Transfer { dest, folder, .. } | Work::Extract { dest, folder, .. } => {
+                Some((dest, *folder))
+            }
+            _ => None,
+        }
+    }
+
     /// The paths an operation reads or writes, for the queue's lanes: the sources, then the
     /// destination.
     pub fn paths(&self) -> Vec<PathBuf> {
@@ -164,12 +230,15 @@ impl Work {
             Work::Duplicate { sources, .. }
             | Work::Recycle { sources }
             | Work::Delete { sources } => of(sources),
+            // (the members are no paths of the disk)
+            Work::Extract { archive, dest, .. } => vec![archive.clone(), dest.clone()],
+            Work::OpenMember { archive, .. } => vec![archive.clone()],
             Work::Rename { from, to } => vec![from.clone(), to.clone()],
             Work::NewFolder { path } | Work::NewFile { path } => vec![path.clone()],
             Work::Steps(steps) => steps
                 .iter()
                 .flat_map(|s| match s {
-                    Step::Recycle(p, _) => vec![p.clone()],
+                    Step::Recycle(path, _) | Step::RecycleMade { path, .. } => vec![path.clone()],
                     Step::Restore { bin, to } => vec![bin.clone(), to.clone()],
                     Step::Move { from, to, .. } | Step::Rename { from, to, .. } => {
                         vec![from.clone(), to.clone()]
@@ -227,6 +296,16 @@ pub enum Step {
     /// To the recycle bin (a copy made, a folder created, an item restored), unless the item
     /// is no longer the one stamped.
     Recycle(PathBuf, Option<Stamp>),
+    /// To the recycle bin, a folder an extraction made: only what it wrote in it and that has not
+    /// changed since. A folder that holds anything else stays, with it.
+    RecycleMade {
+        /// The folder.
+        path: PathBuf,
+        /// What the extraction left there.
+        seen: Option<Stamp>,
+        /// What it made in it ([`Done::Unpacked`]).
+        made: Made,
+    },
     /// Back from the recycle bin: `bin` is where it lies there, `to` where it goes.
     Restore {
         /// Its place in the bin.
@@ -297,7 +376,18 @@ pub enum Done {
         /// The item.
         path: PathBuf,
     },
+    /// A folder an extraction made, with what it wrote in it.
+    Unpacked {
+        /// The highest folder made.
+        path: PathBuf,
+        /// All that was made in it.
+        made: Made,
+    },
 }
+
+/// The files and the folders an extraction made in a folder: their path from it, and what they
+/// were as they were made. An archive can hold a great many: they are never copied.
+pub type Made = Arc<[(PathBuf, Stamp)]>;
 
 /// An item an operation could not do, for the card's « Détails ».
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -325,6 +415,15 @@ pub struct Outcome {
     /// What it left at each result (a copy, an item moved, renamed, brought back or made),
     /// for its undo.
     pub seen: Vec<(PathBuf, Stamp)>,
+    /// It did nothing, for want of its archive's password: none is known, or (`true`) the one
+    /// known is wrong. It is asked for, and the operation starts again.
+    pub locked: Option<bool>,
+    /// Links of the archive left out.
+    pub links: u64,
+    /// The temporary copy to open ([`Work::OpenMember`]).
+    pub copy: Option<PathBuf>,
+    /// Refused: what it would open is a program, by Windows' own word.
+    pub program: bool,
 }
 
 /// Where an operation stands, as the engine reports it while it runs.

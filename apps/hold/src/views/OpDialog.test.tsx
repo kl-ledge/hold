@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import fixture from "../../../../crates/hold-core/tests/fixtures/snapshot.json";
 import type { DialogView, KeyBinding } from "../lib/snapshot";
@@ -24,6 +24,8 @@ function copy(more: Partial<DialogView> = {}): DialogView {
     title: "Copier",
     text: "Copier « rapport.pdf » vers :",
     field: { value: "E:\\Sauvegarde\\", select: [0, 14] },
+    secret: false,
+    busy: null,
     onConflict: "ask",
     refusal: null,
     button: "Copier",
@@ -78,7 +80,7 @@ test("F2 and « File d'attente » put it behind the queue", () => {
 test("Échap and « Annuler » close it", () => {
   render(<OpDialog dialog={copy()} keymap={keymap} />);
   fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape", code: "Escape" });
-  expect(invoke).toHaveBeenLastCalledWith("dialog_cancel");
+  expect(invoke).toHaveBeenLastCalledWith("dialog_cancel", { shown: 7 });
   fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
   expect(invoke).toHaveBeenCalledTimes(2);
 });
@@ -225,7 +227,7 @@ test("Des copies sont en cours: « Continuer les copies » has the focus", () =>
   const stay = screen.getByRole("button", { name: "Continuer les copies" });
   expect(document.activeElement).toBe(stay);
   fireEvent.keyDown(stay, { key: "Enter", code: "Enter" });
-  expect(invoke).toHaveBeenCalledWith("dialog_cancel");
+  expect(invoke).toHaveBeenCalledWith("dialog_cancel", { shown: 7 });
   expect(screen.getByRole("button", { name: "Quitter quand même" }).className).not.toContain("is-primary");
 });
 
@@ -235,4 +237,171 @@ test("a key of the WebView pressed on a button does nothing", () => {
   screen.getByRole("button", { name: "Corbeille" }).dispatchEvent(event);
   expect(event.defaultPrevented).toBe(true);
   expect(invoke).not.toHaveBeenCalled();
+});
+
+/** The password window as `password_view` gives it, with `more` over it. */
+const password = (more: Partial<DialogView> = {}) =>
+  copy({
+    kind: "password",
+    title: "Mot de passe",
+    text: "Mot de passe de « a.7z » :",
+    field: { value: "", select: [0, 0] },
+    secret: true,
+    onConflict: null,
+    button: "Valider",
+    ...more,
+  });
+
+test("Mot de passe: a masked field with the keyboard, sent with its own command, then cleared", () => {
+  const { container, rerender } = render(<OpDialog dialog={password()} keymap={keymap} />);
+  const field = screen.getByLabelText("Mot de passe de « a.7z » :") as HTMLInputElement;
+  expect(field.type).toBe("password");
+  expect(field.autocomplete).toBe("off");
+  expect(document.activeElement).toBe(field);
+  expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Annuler", "Valider"]);
+  fireEvent.change(field, { target: { value: "sésame" } });
+  fireEvent.keyDown(field, { key: "Enter", code: "Enter" });
+  expect(invoke.mock.calls).toEqual([["password_submit", { shown: 7, password: "sésame" }]]);
+  expect(field.value).toBe("");
+  expect(container.innerHTML).not.toContain("sésame");
+  // a wrong one: the window stays, its field ready
+  rerender(<OpDialog dialog={password({ refusal: "Mot de passe incorrect." })} keymap={keymap} />);
+  expect(screen.getByText("Mot de passe incorrect.").className).toContain("hold-modal-refusal");
+  fireEvent.change(field, { target: { value: "sésame 2" } });
+  fireEvent.click(screen.getByRole("button", { name: "Valider" }));
+  expect(invoke).toHaveBeenLastCalledWith("password_submit", { shown: 7, password: "sésame 2" });
+  expect(document.activeElement).toBe(field);
+});
+
+test("Mot de passe: Échap gives up, and F2 queues nothing", () => {
+  render(<OpDialog dialog={password()} keymap={keymap} />);
+  const field = screen.getByLabelText("Mot de passe de « a.7z » :");
+  fireEvent.keyDown(field, { key: "F2", code: "F2" });
+  expect(invoke).not.toHaveBeenCalled();
+  fireEvent.keyDown(field, { key: "Escape", code: "Escape" });
+  expect(invoke.mock.calls).toEqual([["dialog_cancel", { shown: 7 }]]);
+});
+
+test("Mot de passe: while it is tried the window says so, and takes nothing but Échap", () => {
+  const { rerender } = render(<OpDialog dialog={password()} keymap={keymap} />);
+  const field = screen.getByLabelText("Mot de passe de « a.7z » :") as HTMLInputElement;
+  fireEvent.change(field, { target: { value: "sésame" } });
+  fireEvent.keyDown(field, { key: "Enter", code: "Enter" });
+  rerender(<OpDialog dialog={password({ busy: "Vérification…" })} keymap={keymap} />);
+  expect(screen.getByRole("status").textContent).toBe("Vérification…");
+  const button = screen.getByRole("button", { name: "Valider" });
+  expect(button.getAttribute("aria-disabled")).toBe("true");
+  expect(field.readOnly).toBe(true);
+  fireEvent.click(button);
+  fireEvent.keyDown(field, { key: "Enter", code: "Enter" });
+  expect(invoke).toHaveBeenCalledTimes(1);
+  // (the keyboard stays there: Échap is heard)
+  expect(document.activeElement).toBe(field);
+  fireEvent.keyDown(field, { key: "Escape", code: "Escape" });
+  expect(invoke).toHaveBeenLastCalledWith("dialog_cancel", { shown: 7 });
+  rerender(<OpDialog dialog={password({ refusal: "Mot de passe incorrect." })} keymap={keymap} />);
+  expect(field.readOnly).toBe(false);
+  expect(screen.queryByRole("status")).toBeNull();
+});
+
+test("Copier: looking at the destination says so after 300 ms only", () => {
+  vi.useFakeTimers();
+  try {
+    const { rerender } = render(<OpDialog dialog={copy()} keymap={keymap} />);
+    rerender(<OpDialog dialog={copy({ busy: "Vérification…" })} keymap={keymap} />);
+    act(() => vi.advanceTimersByTime(299));
+    expect(screen.queryByRole("status")).toBeNull();
+    act(() => vi.advanceTimersByTime(1));
+    expect(screen.getByRole("status").textContent).toBe("Vérification…");
+    rerender(<OpDialog dialog={copy({ refusal: "Non." })} keymap={keymap} />);
+    expect(screen.queryByRole("status")).toBeNull();
+    // the next look waits its own 300 ms
+    rerender(<OpDialog dialog={copy({ busy: "Vérification…" })} keymap={keymap} />);
+    expect(screen.queryByRole("status")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("another destination proposed takes the place of the old proposal, all selected", () => {
+  const { rerender } = render(<OpDialog dialog={copy()} keymap={keymap} />);
+  const field = screen.getByRole("textbox") as HTMLInputElement;
+  screen.getByRole("button", { name: "Copier" }).focus();
+  const moved = copy({ shown: 9, field: { value: "E:\\", select: [0, 3] }, refusal: "Cette archive est en lecture seule." });
+  rerender(<OpDialog dialog={moved} keymap={keymap} />);
+  expect(field.value).toBe("E:\\");
+  expect(document.activeElement).toBe(field);
+  expect([field.selectionStart, field.selectionEnd]).toEqual([0, 3]);
+  expect(screen.getByText("Cette archive est en lecture seule.")).toBeTruthy();
+  fireEvent.keyDown(field, { key: "Enter", code: "Enter" });
+  expect(invoke).toHaveBeenCalledWith("dialog_submit", { text: "E:\\", onConflict: "ask", queued: false, shown: 9 });
+});
+
+test("another destination proposed leaves what is being typed, and the caret", () => {
+  const { rerender } = render(<OpDialog dialog={copy()} keymap={keymap} />);
+  const field = screen.getByRole("textbox") as HTMLInputElement;
+  fireEvent.change(field, { target: { value: "D:\\tapé\\" } });
+  field.setSelectionRange(3, 3);
+  const moved = copy({ shown: 9, field: { value: "E:\\", select: [0, 3] }, refusal: "Cette archive est en lecture seule." });
+  rerender(<OpDialog dialog={moved} keymap={keymap} />);
+  expect(field.value).toBe("D:\\tapé\\");
+  expect([field.selectionStart, field.selectionEnd]).toEqual([3, 3]);
+  expect(screen.getByText("Cette archive est en lecture seule.")).toBeTruthy();
+});
+
+/** Lets the pending calls go on. */
+const settle = () => act(async () => void (await new Promise((done) => setTimeout(done, 0))));
+
+test("what is typed or chosen after Entrée drops what it asked, until the next one", async () => {
+  render(<OpDialog dialog={copy()} keymap={keymap} />);
+  const field = screen.getByRole("textbox");
+  const change = (value: string) => fireEvent.change(field, { target: { value } });
+  change("D:\\u");
+  await settle();
+  expect(invoke).not.toHaveBeenCalled(); // (nothing asked yet)
+  fireEvent.keyDown(field, { key: "Enter", code: "Enter" });
+  await settle();
+  // (also before the window is drawn « Vérification… »)
+  change("D:\\un");
+  change("D:\\une");
+  await settle();
+  expect(invoke.mock.calls.slice(1)).toEqual([["dialog_edited", { shown: 7 }]]);
+  fireEvent.keyDown(field, { key: "Enter", code: "Enter" });
+  expect(invoke).toHaveBeenLastCalledWith("dialog_submit", { text: "D:\\une", onConflict: "ask", queued: false, shown: 7 });
+  await settle();
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "skip" } });
+  await settle();
+  expect(invoke.mock.calls.slice(3)).toEqual([["dialog_edited", { shown: 7 }]]);
+});
+
+test("Entrée, a change, Entrée: each reaches Rust after the one before", async () => {
+  const answers: (() => void)[] = [];
+  invoke.mockImplementation(() => new Promise<void>((done) => answers.push(done)));
+  render(<OpDialog dialog={copy()} keymap={keymap} />);
+  const field = screen.getByRole("textbox");
+  fireEvent.keyDown(field, { key: "Enter", code: "Enter" });
+  fireEvent.change(field, { target: { value: "D:\\autre" } });
+  fireEvent.keyDown(field, { key: "Enter", code: "Enter" });
+  const names = () => invoke.mock.calls.map(([name]) => name as string);
+  await settle();
+  expect(names()).toEqual(["dialog_submit"]);
+  answers[0]!();
+  await settle();
+  expect(names()).toEqual(["dialog_submit", "dialog_edited"]);
+  answers[1]!();
+  await settle();
+  expect(names()).toEqual(["dialog_submit", "dialog_edited", "dialog_submit"]);
+  expect(invoke.mock.calls[2]![1]).toMatchObject({ text: "D:\\autre" });
+});
+
+test("behind a question it never takes the keyboard, and has it back after", () => {
+  const { rerender } = render(<OpDialog dialog={copy()} keymap={keymap} behind />);
+  const field = screen.getByRole("textbox") as HTMLInputElement;
+  expect(document.activeElement).toBe(document.body);
+  const moved = copy({ shown: 9, field: { value: "E:\\", select: [0, 3] } });
+  rerender(<OpDialog dialog={moved} keymap={keymap} behind />);
+  expect(field.value).toBe("E:\\");
+  expect(document.activeElement).toBe(document.body);
+  rerender(<OpDialog dialog={moved} keymap={keymap} behind={false} />);
+  expect(document.activeElement).toBe(field);
 });

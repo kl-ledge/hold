@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use crate::archive::Place;
 use crate::entry::Entry;
 use crate::history::History;
 use crate::listing::{Changed, Changes, MAX_CHANGED_NAMES, TabId};
@@ -593,6 +594,7 @@ pub(crate) enum Fallback {
 #[derive(Debug, Clone)]
 pub(crate) struct Saved {
     pub history: History,
+    pub place: Place,
     pub list: Listing,
     pub cursor: Cursor,
     pub marks: Marks,
@@ -617,6 +619,11 @@ pub(crate) enum Missing {
 pub(crate) struct Tab {
     pub id: TabId,
     pub history: History,
+    /// Where its folder is, as its listing says ([`Core::on_place`](super::Core::on_place));
+    /// until then, as far as the state can tell.
+    pub place: Place,
+    /// The folder a listing last told to be on the disk: so are those above it.
+    pub on_disk: Option<PathBuf>,
     pub sort: SortSpec,
     pub view: View,
     pub locked: bool,
@@ -638,6 +645,11 @@ pub(crate) struct Tab {
     pub fallback: Option<Fallback>,
     pub missing: Missing,
     pub alert: Option<Alert>,
+    /// The listing under way was asked by the watch, not by a person.
+    pub by_watch: bool,
+    /// The alert left by a folder shown that could not be read again (the watch, Ctrl R), and
+    /// that folder: a good listing of it takes it back.
+    pub said: Option<(PathBuf, Alert)>,
     /// The path line is a field (Ctrl L).
     pub editing: bool,
     /// The entries marked.
@@ -668,6 +680,8 @@ impl Tab {
         Self {
             id,
             history: History::new(path),
+            place: Place::Disk,
+            on_disk: None,
             sort,
             view,
             locked,
@@ -681,6 +695,8 @@ impl Tab {
             fallback: None,
             missing: Missing::Alert,
             alert: None,
+            by_watch: false,
+            said: None,
             editing: false,
             marks: Marks::default(),
             sizes: Sizes::default(),
@@ -703,6 +719,23 @@ impl Tab {
         crate::path::has_parent_row(self.path())
     }
 
+    /// Whether the tab shows the inside of an archive, or may: a folder being read whose place
+    /// was not told yet, under a name that is an archive's. The names down to a folder told to be
+    /// on the disk are folders.
+    pub fn inside(&self) -> bool {
+        use crate::path::below;
+        let known = |s: &crate::path::Segment| {
+            let told = self.on_disk.as_ref();
+            told.is_some_and(|d| below(&s.path, d).is_some())
+        };
+        self.place != Place::Disk
+            || (self.list.state == ListState::Reading
+                && self.list.entries.is_empty()
+                && crate::path::breadcrumb(self.path())
+                    .iter()
+                    .any(|s| crate::archive::opens_on_enter(&s.name) && !known(s)))
+    }
+
     /// Whether nothing is under way: no listing, no sort.
     pub fn settled(&self) -> bool {
         self.awaiting == self.generation
@@ -711,6 +744,7 @@ impl Tab {
     pub fn saved(&self) -> Saved {
         Saved {
             history: self.history.clone(),
+            place: self.place.clone(),
             list: self.list.clone(),
             cursor: self.cursor.clone(),
             marks: self.marks.clone(),

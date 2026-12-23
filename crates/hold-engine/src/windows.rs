@@ -2,6 +2,7 @@
 //! shell's pictures, the file operations ([`WinOps`]), the previews ([`WinPreview`]), the
 //! clipboard ([`WinClip`]) and the right-click menu ([`WinMenu`]).
 
+mod extract;
 mod ops;
 mod preview;
 mod shell;
@@ -12,11 +13,13 @@ pub use shell::{WinClip, WinMenu};
 
 use std::path::Path;
 
+use hold_core::archive::Place;
 use hold_core::drive::Drive;
 use hold_core::entry::Entry;
 use hold_core::listing::{Changed, FolderSize, ListError};
+use hold_win::process::{Process, process};
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -24,7 +27,36 @@ use crate::drives::DriveSource;
 use crate::icons::{Done, Job, Painter, Png, Target};
 use crate::lister::DirSource;
 use crate::sizes::SizeSource;
+use crate::temp::{self, TempDir};
 use crate::watcher::{WatchEvent, WatchSource};
+
+/// The folder of all Holds' temporary copies: `%TEMP%\Hold`.
+fn temp_root() -> std::path::PathBuf {
+    std::env::temp_dir().join("Hold")
+}
+
+/// This Hold's folder for its temporary copies.
+pub fn temp_dir() -> Arc<TempDir> {
+    let me = std::process::id();
+    let started = match process(me) {
+        Process::Since(t) => t,
+        _ => 0,
+    };
+    TempDir::new(temp_root(), me, started)
+}
+
+/// Removes the temporary copies of the Holds that no longer run, on a thread of its own.
+pub fn sweep_temp() {
+    let lives = |pid, started| match process(pid) {
+        Process::Since(t) => t == started,
+        Process::Gone => false,
+        // (in doubt, they are left)
+        Process::Unknown => true,
+    };
+    let _ = std::thread::Builder::new()
+        .name("hold-sweep".into())
+        .spawn(move || temp::sweep(&temp_root(), &lives));
+}
 
 /// Folders read from the disk.
 pub struct WinDirs;
@@ -37,18 +69,36 @@ impl DirSource for WinDirs {
         cancelled: &dyn Fn() -> bool,
         on_batch: &mut dyn FnMut(Vec<Entry>),
     ) -> Result<usize, ListError> {
+        self.list_placed(dir, batch, cancelled, &mut |_| {}, on_batch)
+    }
+
+    /// On the disk, told as soon as Windows opens the folder: its entries may be slow to come.
+    fn list_placed(
+        &self,
+        dir: &Path,
+        batch: usize,
+        cancelled: &dyn Fn() -> bool,
+        on_place: &mut dyn FnMut(Place),
+        on_batch: &mut dyn FnMut(Vec<Entry>),
+    ) -> Result<usize, ListError> {
         // each new type's registry entries are read here, on the listing's worker, so that
         // the rows' icon keys never read the registry under the state's lock
-        let mut types = std::collections::HashSet::<std::sync::Arc<str>>::new();
-        hold_win::listing::list_dir(dir, batch, cancelled, &mut |entries| {
-            for e in &entries {
-                if !e.ext.is_empty() && !types.contains(&e.ext) {
-                    hold_win::thumbs::learn_type(&e.ext);
-                    types.insert(e.ext.clone());
-                }
-            }
+        let mut types = HashSet::new();
+        let mut opened = || on_place(Place::Disk);
+        hold_win::listing::list_dir_opened(dir, batch, cancelled, &mut opened, &mut |entries| {
+            learn_types(&entries, &mut types);
             on_batch(entries);
         })
+    }
+}
+
+/// Reads the registry entries of the types of `entries` that are not in `seen` yet.
+pub(crate) fn learn_types(entries: &[Entry], seen: &mut HashSet<Arc<str>>) {
+    for e in entries {
+        if !e.ext.is_empty() && !seen.contains(&e.ext) {
+            hold_win::thumbs::learn_type(&e.ext);
+            seen.insert(e.ext.clone());
+        }
     }
 }
 
@@ -58,6 +108,11 @@ pub struct WinWatch;
 
 impl WatchSource for WinWatch {
     fn watch(&self, dir: &Path, on_event: Box<dyn Fn(WatchEvent) + Send>) -> Option<Box<dyn Send>> {
+        // (an archive typed as a path, until its listing says what it is: Windows would watch
+        // its folder, for changes that are not those of a list)
+        if std::fs::metadata(dir).is_ok_and(|m| m.is_file()) {
+            return None;
+        }
         let watch = hold_win::watch::watch_dir(dir, move |e| {
             on_event(match e {
                 hold_win::watch::Event::Names(names) => WatchEvent::Names(names),
@@ -183,6 +238,8 @@ mod tests {
     struct Sink(Mutex<mpsc::Sender<(Vec<String>, bool)>>);
 
     impl ListingSink for Sink {
+        fn place(&self, _: TabId, _: u64, _: hold_core::archive::Place) {}
+
         fn progress(&self, _: TabId, _: u64, entries: Arc<[Entry]>, order: Arc<[u32]>, done: bool) {
             let names = order
                 .iter()

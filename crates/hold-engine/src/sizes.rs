@@ -17,6 +17,18 @@ pub trait SizeSource: Send + Sync + 'static {
     /// What `dir` weighs, its subfolders included; asks `cancelled` now and then and, when it
     /// says yes, stops with what it has (the service drops it).
     fn size(&self, dir: &Path, cancelled: &dyn Fn() -> bool) -> FolderSize;
+
+    /// [`size`](Self::size), calling `waits` before a wait that is no walk of the disk (an
+    /// archive being read): the walks that follow do not wait for it.
+    fn size_or_wait(
+        &self,
+        dir: &Path,
+        cancelled: &dyn Fn() -> bool,
+        waits: &mut dyn FnMut(),
+    ) -> FolderSize {
+        let _ = waits;
+        self.size(dir, cancelled)
+    }
 }
 
 /// Where the sizes go: the state, in the app. Called on the walk's thread; it must not call
@@ -27,7 +39,8 @@ pub trait SizeSink: Send + Sync {
 }
 
 /// How many folders are walked at once; more wait their turn. A walk given up (its tab went
-/// elsewhere) no longer counts, even while its thread is still stuck in the disk.
+/// elsewhere) no longer counts, even while its thread is still stuck in the disk; nor does one
+/// that waits for an archive to be read.
 pub const MAX_RUNNING: usize = 4;
 
 /// How many walk threads may live at once, given-up ones still stuck in the disk included.
@@ -78,7 +91,7 @@ struct Walk {
     batch: Batch,
     sink: Arc<dyn SizeSink>,
     /// Whether the walk takes one of the [`MAX_RUNNING`] places: from its start until it ends
-    /// or is given up, whichever comes first.
+    /// or is given up or waits for an archive, whichever comes first.
     counted: Arc<AtomicBool>,
 }
 
@@ -203,6 +216,7 @@ fn pump(shared: &Arc<Mutex<Inner>>, inner: &mut Inner, source: &Arc<dyn SizeSour
         let counted = walk.counted.clone();
         let tab = walk.tab;
         let (shared_there, source_there) = (shared.clone(), source.clone());
+        let shared_run = shared.clone();
         let spawned = std::thread::Builder::new()
             .name("hold-size".into())
             .spawn(move || {
@@ -213,7 +227,7 @@ fn pump(shared: &Arc<Mutex<Inner>>, inner: &mut Inner, source: &Arc<dyn SizeSour
                     batch: walk.batch.clone(),
                     source: source_there.clone(),
                 };
-                run(source_there.as_ref(), &walk);
+                run(&source_there, &shared_run, &walk);
             });
         if spawned.is_err() {
             inner.threads -= 1;
@@ -261,8 +275,14 @@ impl Drop for Finished {
 }
 
 /// One walk, on its own thread.
-fn run(source: &dyn SizeSource, walk: &Walk) {
-    let size = source.size(&walk.dir, &|| walk.batch.is_cancelled());
+fn run(source: &Arc<dyn SizeSource>, shared: &Arc<Mutex<Inner>>, walk: &Walk) {
+    let cancelled = || walk.batch.is_cancelled();
+    let mut waits = || {
+        let mut inner = lock(shared);
+        inner.release(&walk.counted);
+        pump(shared, &mut inner, source);
+    };
+    let size = source.size_or_wait(&walk.dir, &cancelled, &mut waits);
     let live = lock(&walk.batch.live);
     if *live && !walk.batch.is_cancelled() {
         walk.sink.size(walk.tab, walk.batch.epoch, walk.index, size);
@@ -419,6 +439,53 @@ mod tests {
                 partial: false,
             }
         }
+    }
+
+    /// Archives, each being read until its walk is given up.
+    struct Reading;
+
+    impl SizeSource for Reading {
+        fn size(&self, dir: &Path, _: &dyn Fn() -> bool) -> FolderSize {
+            FolderSize {
+                bytes: dir.as_os_str().len() as u64,
+                partial: false,
+            }
+        }
+
+        fn size_or_wait(
+            &self,
+            dir: &Path,
+            cancelled: &dyn Fn() -> bool,
+            waits: &mut dyn FnMut(),
+        ) -> FolderSize {
+            if dir.starts_with("/zip") {
+                waits();
+                while !cancelled() {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            }
+            self.size(dir, cancelled)
+        }
+    }
+
+    #[test]
+    fn walks_that_wait_for_an_archive_hold_no_place() {
+        let (tx, rx) = mpsc::channel();
+        let sink: Arc<dyn SizeSink> = Arc::new(Sink(Mutex::new(tx)));
+        let sizer = Sizer::new(Arc::new(Reading));
+        for i in 0..MAX_RUNNING as u32 + 2 {
+            sizer.start(TabId(1), 1, i, "/zip/x".into(), sink.clone());
+        }
+        sizer.start(TabId(2), 1, 0, "/abc".into(), sink);
+        assert_eq!(rx.recv_timeout(WAIT), Ok((TabId(2), 1, 0, 4)));
+        sizer.cancel(TabId(1));
+        // (each place given back once)
+        let end = std::time::Instant::now() + WAIT;
+        while lock(&sizer.inner).threads != 0 {
+            assert!(std::time::Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(lock(&sizer.inner).running, 0);
     }
 
     type Got = (TabId, u64, u32, u64);

@@ -12,12 +12,15 @@ use windows::Win32::System::Diagnostics::Debug::{
 };
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
-    ILFree, SEE_MASK_FLAG_NO_UI, SEE_MASK_IDLIST, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW,
-    SHParseDisplayName, ShellExecuteExW,
+    AssocIsDangerous, ILFree, SEE_MASK_FLAG_NO_UI, SEE_MASK_IDLIST, SEE_MASK_NOASYNC,
+    SHELLEXECUTEINFOW, SHParseDisplayName, ShellExecuteExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{PCWSTR, PWSTR};
 
+use hold_core::programs::is_program;
+
+use crate::env;
 use crate::wide::{from_wide, long_path, wide};
 
 /// Why a file did not open.
@@ -25,6 +28,8 @@ use crate::wide::{from_wide, long_path, wide};
 pub enum OpenError {
     /// No program is associated with the file's type.
     NoAssociation,
+    /// What Windows was to be given would run something ([`open_document`]).
+    Program,
     /// Another failure: Windows' error code and its own message (in the system's language).
     Os {
         /// The `GetLastError` code.
@@ -48,51 +53,100 @@ const MAX_SHELL_PATH: usize = 259;
 /// so (`ERROR_NO_ASSOCIATION`).
 ///
 /// A path longer than the shell takes is handed over in its short (8.3) form when the volume
-/// has one, otherwise as the shell's own item (an ID list).
+/// has one of the same type, otherwise as the shell's own item (an ID list).
 pub fn open_with_default(path: &Path) -> Result<(), OpenError> {
-    with_com(|| {
-        let target = target_of(path).ok_or_else(|| error_of(ERROR_FILENAME_EXCED_RANGE.0))?;
-        let file = match &target {
-            Target::Path(p) => Some(wide(p)),
-            Target::IdList(_) => None,
-        };
-        // (the program starts in the file's folder; with an ID list in none, since a working
-        // folder past MAX_PATH is refused)
-        let folder = match &target {
-            Target::Path(p) => p.parent().map(wide),
-            Target::IdList(_) => None,
-        };
-        let mut info = SHELLEXECUTEINFOW {
-            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-            fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
-            lpFile: file.as_ref().map_or(PCWSTR::null(), |f| PCWSTR(f.as_ptr())),
-            lpDirectory: folder
-                .as_ref()
-                .map_or(PCWSTR::null(), |f| PCWSTR(f.as_ptr())),
-            nShow: SW_SHOWNORMAL.0,
-            ..Default::default()
-        };
-        if let Target::IdList(list) = &target {
-            info.fMask |= SEE_MASK_IDLIST;
-            info.lpIDList = list.0.cast();
-        }
-        // SAFETY: `info` is a live SHELLEXECUTEINFOW of the size it says; its strings are
-        // NUL-terminated UTF-16 and its ID list a valid PIDL, all outliving the call; a null
-        // verb is the default verb.
-        // https://learn.microsoft.com/windows/win32/api/shellapi/nf-shellapi-shellexecuteexw
-        let opened = unsafe { ShellExecuteExW(&mut info) };
-        // SAFETY: the last error of the call just above, read before anything else can set it.
-        // https://learn.microsoft.com/windows/win32/api/errhandlingapi/nf-errhandlingapi-getlasterror
-        let code = unsafe { GetLastError() }.0;
-        match opened {
-            Ok(()) => Ok(()),
-            Err(e) => Err(error_of(if code == 0 {
-                e.code().0 as u32 & 0xFFFF
-            } else {
-                code
-            })),
-        }
-    })
+    with_com(|| shell_open(&handed(path)?))
+}
+
+/// [`open_with_default`] for a file whose name came from elsewhere, an archive's: never a program
+/// nor a script ([`runs`]), by the name Windows is really given.
+///
+/// # Errors
+///
+/// [`OpenError::Program`], and those of [`open_with_default`].
+pub fn open_document(path: &Path) -> Result<(), OpenError> {
+    with_com(|| shell_open(&document(path)?))
+}
+
+fn handed(path: &Path) -> Result<Target, OpenError> {
+    target_of(path).ok_or_else(|| error_of(ERROR_FILENAME_EXCED_RANGE.0))
+}
+
+/// What the shell is handed for `path`, when it is no program under that name either.
+fn document(path: &Path) -> Result<Target, OpenError> {
+    let target = handed(path)?;
+    let is_program = |p: &Path| p.file_name().is_none_or(|n| runs(&n.to_string_lossy()));
+    let safe = match &target {
+        Target::Path(given) => !is_program(given) && !is_program(path),
+        // (its name there is not known for sure)
+        Target::IdList(_) => false,
+    };
+    if safe {
+        Ok(target)
+    } else {
+        Err(OpenError::Program)
+    }
+}
+
+/// Whether opening a file of this name would run something: by Hold's rule, or by Windows' own.
+pub fn runs(name: &str) -> bool {
+    is_program(name, &env::expand("%PATHEXT%")) || is_dangerous(name)
+}
+
+/// Opens `target` with its default program; COM is initialised on the thread.
+fn shell_open(target: &Target) -> Result<(), OpenError> {
+    let file = match target {
+        Target::Path(p) => Some(wide(p)),
+        Target::IdList(_) => None,
+    };
+    // (the program starts in the file's folder; with an ID list in none, since a working
+    // folder past MAX_PATH is refused)
+    let folder = match target {
+        Target::Path(p) => p.parent().map(wide),
+        Target::IdList(_) => None,
+    };
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        lpFile: file.as_ref().map_or(PCWSTR::null(), |f| PCWSTR(f.as_ptr())),
+        lpDirectory: folder
+            .as_ref()
+            .map_or(PCWSTR::null(), |f| PCWSTR(f.as_ptr())),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    if let Target::IdList(list) = target {
+        info.fMask |= SEE_MASK_IDLIST;
+        info.lpIDList = list.0.cast();
+    }
+    // SAFETY: `info` is a live SHELLEXECUTEINFOW of the size it says; its strings are
+    // NUL-terminated UTF-16 and its ID list a valid PIDL, all outliving the call; a null
+    // verb is the default verb.
+    // https://learn.microsoft.com/windows/win32/api/shellapi/nf-shellapi-shellexecuteexw
+    let opened = unsafe { ShellExecuteExW(&mut info) };
+    // SAFETY: the last error of the call just above, read before anything else can set it.
+    // https://learn.microsoft.com/windows/win32/api/errhandlingapi/nf-errhandlingapi-getlasterror
+    let code = unsafe { GetLastError() }.0;
+    match opened {
+        Ok(()) => Ok(()),
+        Err(e) => Err(error_of(if code == 0 {
+            e.code().0 as u32 & 0xFFFF
+        } else {
+            code
+        })),
+    }
+}
+
+/// Whether Windows holds a file of this name for one that can run something, by its extension: its
+/// own list, and what a policy adds to it.
+pub fn is_dangerous(name: &str) -> bool {
+    let Some((_, ext)) = name.rsplit_once('.') else {
+        return false;
+    };
+    let ext = wide(format!(".{ext}"));
+    // SAFETY: `ext` is NUL-terminated UTF-16 that outlives the call, which only reads it.
+    // https://learn.microsoft.com/windows/win32/api/shlwapi/nf-shlwapi-associsdangerous
+    unsafe { AssocIsDangerous(PCWSTR(ext.as_ptr())) }.as_bool()
 }
 
 /// Runs `f` with COM initialised on this thread for the shell's handlers, as ShellExecuteEx
@@ -130,16 +184,28 @@ impl Drop for IdList {
     }
 }
 
-/// How to hand `path` to the shell: itself when it is short enough, else its 8.3 form, else
+/// How to hand `path` to the shell: itself when it is short enough, else its 8.3 form when that
+/// keeps its type, else
 /// the shell's item for it; `None` when none of them works.
 fn target_of(path: &Path) -> Option<Target> {
     if path.as_os_str().len() <= MAX_SHELL_PATH {
         return Some(Target::Path(path.to_path_buf()));
     }
-    if let Some(short) = short_path(path).filter(|s| s.as_os_str().len() <= MAX_SHELL_PATH) {
+    let fits = |s: &PathBuf| s.as_os_str().len() <= MAX_SHELL_PATH && same_type(s, path);
+    if let Some(short) = short_path(path).filter(fits) {
         return Some(Target::Path(short));
     }
     id_list(path).map(Target::IdList)
+}
+
+/// Whether two names have the same extension. A short name keeps three letters of it: the program
+/// Windows would start could be another type's, or the file itself (`.exemple` → `.EXE`).
+fn same_type(a: &Path, b: &Path) -> bool {
+    let ext = |p: &Path| {
+        let name = p.file_name().unwrap_or_default().to_string_lossy();
+        name.rsplit_once('.').map(|(_, ext)| ext.to_lowercase())
+    };
+    ext(a) == ext(b)
 }
 
 /// The shell's item for `path`, parsed from its `\\?\` form (the plain form past MAX_PATH
@@ -233,10 +299,73 @@ mod tests {
         assert!(matches!(error_of(5), OpenError::Os { code: 5, message } if !message.is_empty()));
     }
 
+    /// Windows' word on a type, held against what people open every day.
+    #[test]
+    fn windows_knows_the_dangerous_types_and_leaves_documents_alone() {
+        for name in [
+            "a.exe",
+            "a.bat",
+            "a.vbs",
+            "a.LNK",
+            "a.hta",
+            "a.msi",
+            "a.pdf.scr",
+        ] {
+            assert!(is_dangerous(name), "{name}");
+        }
+        let documents = "pdf doc docx docm xls xlsx xlsm ppt pptx odt ods rtf txt md csv log json \
+            xml html htm svg jpg jpeg png gif webp bmp tif tiff heic psd ico mp3 wav flac m4a mp4 \
+            mkv avi mov webm zip 7z rar tar gz epub cbz eml msg ics vcf ttf css c rs ts yml toml ini";
+        let refused: Vec<&str> = documents
+            .split_whitespace()
+            .filter(|ext| is_dangerous(&format!("a.{ext}")))
+            .collect();
+        assert!(refused.is_empty(), "{refused:?}");
+        assert!(!is_dangerous("LICENSE"));
+    }
+
     #[test]
     fn system_messages_are_read() {
         assert!(!system_message(5).is_empty());
         assert_eq!(system_message(0xDEAD_BEEF), "");
+    }
+
+    /// Past 259 characters Windows' short names have three letters of the type: `.exemple` would
+    /// be opened as `.EXE`, `.htaccess` as `.HTA`. (Nothing is opened: only what would be handed
+    /// over is looked at.)
+    #[test]
+    fn a_long_name_never_changes_its_type() {
+        let dir = std::env::temp_dir().join(format!("hold-type-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let long = "rapport-annuel-".repeat(14);
+        for ext in ["exemple", "htaccess", "comptes", "txt"] {
+            let file = dir.join(format!("{long}.{ext}"));
+            std::fs::write(crate::wide::verbatim(&file), b"x").unwrap();
+            assert!(file.as_os_str().len() > MAX_SHELL_PATH);
+            with_com(|| {
+                match target_of(&file) {
+                    Some(Target::Path(given)) => {
+                        let given = given.to_string_lossy().to_lowercase();
+                        assert!(given.ends_with(&format!(".{ext}")), "{given}");
+                    }
+                    Some(Target::IdList(_)) => {}
+                    None => panic!("{ext}"),
+                }
+                // what came from an archive: by the name given, or not at all
+                match document(&file) {
+                    Ok(Target::Path(given)) => {
+                        assert!(!runs(&given.file_name().unwrap().to_string_lossy()));
+                    }
+                    Ok(Target::IdList(_)) => panic!("a name nobody looked at"),
+                    Err(e) => assert_eq!(e, OpenError::Program),
+                }
+            });
+        }
+        assert!(matches!(document(&dir.join("a.txt")), Ok(Target::Path(_))));
+        for name in ["a.exe", "a.pdf.lnk", "a.xlam"] {
+            assert_eq!(document(&dir.join(name)).err(), Some(OpenError::Program));
+        }
+        let _ = std::fs::remove_dir_all(crate::wide::verbatim(&dir));
     }
 
     #[test]

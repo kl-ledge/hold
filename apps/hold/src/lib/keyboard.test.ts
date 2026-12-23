@@ -365,6 +365,7 @@ test("in the line, ↑ ↓ PgPréc PgSuiv, the function keys and Ctrl or Alt key
     [{ key: "ArrowDown", code: "ArrowDown" }, "down"],
     [{ key: "ArrowUp", code: "ArrowUp" }, "up"],
     [{ key: "PageDown", code: "PageDown" }, "pageDown"],
+    [{ key: "PageDown", code: "PageDown", ctrlKey: true }, "enterArchive"],
     [{ key: "PageUp", code: "PageUp" }, "pageUp"],
     [{ key: "F5", code: "F5" }, "copyToOther"],
     [{ key: "F11", code: "F11", ctrlKey: true }, "twoPanes"],

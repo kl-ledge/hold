@@ -18,6 +18,12 @@ pub const IMAGE_MAX_BYTES: u64 = 64 << 20;
 /// Above this many pixels, the view does not draw an image itself.
 pub const IMAGE_MAX_PIXELS: u64 = 50_000_000;
 
+/// The most the quick view decodes of a file of an archive; past it, only its details show. Up to
+/// that size it is kept in memory.
+pub const MEMBER_QUICK_MAX: u64 = 64 << 20;
+/// The same, for the viewer.
+pub const MEMBER_VIEWER_MAX: u64 = 512 << 20;
+
 /// How a file's content is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {

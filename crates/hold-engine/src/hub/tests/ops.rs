@@ -165,6 +165,10 @@ impl Rig {
             }
             fx.merge(core.act(Action::CopyToOther, 10, 1));
             fx.merge(core.dialog_submit(&dest, OnConflict::Ask, false, core.dialog_shown()));
+            // (its destination will do: `archives.rs` has the look at it)
+            for job in std::mem::take(&mut fx.dest_checks) {
+                fx.merge(core.on_dest_check(job.check, None));
+            }
             fx
         });
         ids[0]
@@ -619,18 +623,29 @@ mod on_disk {
 
     /// The real engine, noting what it did: the test takes its own items back out of the
     /// recycle bin.
-    #[derive(Default)]
     struct Noted {
+        on: WinOps,
         done: Mutex<Vec<Done>>,
+    }
+
+    impl Default for Noted {
+        fn default() -> Self {
+            let nowhere = std::env::temp_dir().join("hold-hub-nowhere");
+            let temp = crate::temp::TempDir::new(nowhere, 0, 0);
+            Self {
+                on: WinOps::new(crate::archives::Tables::new(), temp),
+                done: Mutex::default(),
+            }
+        }
     }
 
     impl OpSource for Noted {
         fn lanes(&self, paths: &[PathBuf]) -> Lanes {
-            WinOps.lanes(paths)
+            self.on.lanes(paths)
         }
 
         fn run(&self, work: &Work, ctl: &OpCtl) -> Outcome {
-            let outcome = WinOps.run(work, ctl);
+            let outcome = self.on.run(work, ctl);
             self.done
                 .lock()
                 .unwrap()
@@ -639,7 +654,7 @@ mod on_disk {
         }
 
         fn bin_refused(&self, paths: &[PathBuf]) -> Vec<PathBuf> {
-            WinOps.bin_refused(paths)
+            self.on.bin_refused(paths)
         }
     }
 
@@ -699,6 +714,7 @@ mod on_disk {
                     started: Instant::now(),
                     frame: FRAME,
                     icons: None,
+                    archives: None,
                     sizes: Arc::new(WinSizes),
                     watch: Some(Arc::new(WinWatch)),
                     ops: Some(noted.clone()),

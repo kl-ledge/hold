@@ -376,7 +376,7 @@ fn hold_rows_do_hold_actions() {
         d.title,
         d.text
     );
-    core.dialog_cancel();
+    core.dialog_cancel(core.dialog_shown());
     // Renommer: in the list, on the menu's entry
     choose(&mut core, one(), HoldAction::Rename);
     assert_eq!(

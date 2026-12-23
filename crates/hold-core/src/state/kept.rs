@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use super::tab::{DirSize, ListState};
 use super::{Core, Effects, SizeJob};
+use crate::archive::Place;
 use crate::listing::{FolderSize, TabId};
 use crate::path;
 use crate::sizes_cache::{Kept, KeptSizes, now_secs};
@@ -55,6 +56,10 @@ impl Core {
     /// it, and are queued to be checked; the checks start.
     pub(super) fn adopt_kept(&mut self, p: usize, t: usize, fx: &mut Effects) {
         let tab = &self.panes[p].tabs[t];
+        // (an archive's folders are never kept: a size of that path is an older real folder's)
+        if tab.place != Place::Disk {
+            return;
+        }
         if self.kept.is_empty() || tab.list.state != ListState::Ready || tab.reading.is_some() {
             return;
         }
@@ -117,6 +122,9 @@ impl Core {
     /// Keeps the size walked of tab `t`'s folder `name`, if the folder is still in its list.
     pub(super) fn keep_size(&mut self, p: usize, t: usize, name: &str, size: FolderSize) {
         let tab = self.tab(p, t);
+        if tab.place != Place::Disk {
+            return;
+        }
         if !tab
             .list
             .entries

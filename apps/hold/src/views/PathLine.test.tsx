@@ -42,6 +42,13 @@ test("the drive is the path's first segment, a chip that opens the drives popup"
   expect(screen.getByRole("button", { name: "D:" }).getAttribute("aria-expanded")).toBe("true");
 });
 
+test("inside an archive, its label takes the place of the free space", () => {
+  const free = (view: TabView) => render(<PathLine tab={view} act={() => {}} />).container.querySelector(".hold-free")?.textContent;
+  expect(free(tab)).toBe(tab.free);
+  expect(free({ ...tab, free: null, archive: "archive zip, lecture seule" })).toBe("archive zip, lecture seule");
+  expect(free({ ...tab, free: null, archive: null })).toBeUndefined();
+});
+
 test("a UNC path's chip is the share", () => {
   const unc: TabView = {
     ...tab,

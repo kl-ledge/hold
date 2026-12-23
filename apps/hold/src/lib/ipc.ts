@@ -107,10 +107,26 @@ export const dialogSubmit = (text: string, onConflict: OnConflict, queued: boole
   invoke<void>("dialog_submit", { text, onConflict, queued, shown });
 
 /**
+ * The operation window's text or choice changed since its main button: what that press asked does
+ * not start.
+ * @param shown - The window's `shown` as drawn.
+ * @returns The command's pending result.
+ */
+export const dialogEdited = (shown: number) => invoke<void>("dialog_edited", { shown });
+
+/**
  * Échap, « Annuler », « Continuer les copies »: the operation window closes.
  * @returns The command's pending result.
  */
-export const dialogCancel = () => invoke<void>("dialog_cancel");
+export const dialogCancel = (shown: number) => invoke<void>("dialog_cancel", { shown });
+
+/**
+ * The password window's main button (Entrée). The view forgets the password once it is sent.
+ * @param shown - The window's `shown` as drawn: nothing happens for a window replaced since.
+ * @param password - Its field.
+ * @returns The command's pending result.
+ */
+export const passwordSubmit = (shown: number, password: string) => invoke<void>("password_submit", { shown, password });
 
 /**
  * Entrée (`next` false) or Tab (`next` true, the next row is renamed then) in the rename field.

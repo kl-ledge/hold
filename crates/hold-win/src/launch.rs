@@ -4,7 +4,7 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
-use hold_core::command::has_scheme;
+use hold_core::command::{has_scheme, program_path};
 use windows::Win32::Foundation::{ERROR_INVALID_NAME, GetLastError};
 use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows::Win32::UI::Shell::{
@@ -188,21 +188,15 @@ fn argument(text: &OsStr) -> OsString {
     quoted
 }
 
-/// The program to hand the shell, as typed in `dir`: a relative path with a folder in it
-/// (`outils\x.exe`, `.\build.bat`) and a name that is a file of `dir` (`rapport.pdf`) are
-/// taken from `dir`; anything else is left to the shell, which looks in App Paths and the
-/// `PATH` (`notepad`), and so is a URL (`https://…`, see [`has_scheme`]).
+/// The program to hand the shell, as typed in `dir`: a path is read from `dir` (see
+/// [`program_path`]), and so is a name that is a file of `dir` (`rapport.pdf`); anything else is
+/// left to the shell, which looks in App Paths and the `PATH` (`notepad`), and so is a URL
+/// (`https://…`).
 pub fn program_in(program: &str, dir: &Path) -> String {
-    if has_scheme(program) {
-        return program.to_string();
-    }
-    let typed = Path::new(program);
-    let has_folder = program.contains(['\\', '/']);
-    let in_dir = dir.join(program);
-    if (typed.is_relative() && has_folder) || (!has_folder && in_dir.is_file()) {
-        in_dir.to_string_lossy().into_owned()
-    } else {
-        program.to_string()
+    let in_dir = || Some(dir.join(program)).filter(|p| !has_scheme(program) && p.is_file());
+    match program_path(program, dir).or_else(in_dir) {
+        Some(path) => path.to_string_lossy().into_owned(),
+        None => program.to_string(),
     }
 }
 
@@ -290,7 +284,7 @@ mod tests {
         let in_dir = |p: &str| dir.join(p).to_string_lossy().into_owned();
         assert_eq!(program_in("rapport.txt", &dir), in_dir("rapport.txt"));
         assert_eq!(program_in(r"outils\x.exe", &dir), in_dir(r"outils\x.exe"));
-        assert_eq!(program_in(r".\build.bat", &dir), in_dir(r".\build.bat"));
+        assert_eq!(program_in(r".\build.bat", &dir), in_dir("build.bat"));
         assert_eq!(program_in("notepad", &dir), "notepad");
         assert_eq!(program_in(r"C:\x\y.exe", &dir), r"C:\x\y.exe");
         assert_eq!(

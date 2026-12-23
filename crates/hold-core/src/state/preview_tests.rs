@@ -272,7 +272,7 @@ fn hidden_pane_is_still_the_destination() {
         act(&mut core, key);
         let d = core.snapshot().dialog.unwrap();
         assert_eq!(d.field.unwrap().value, value);
-        core.dialog_cancel();
+        core.dialog_cancel(core.dialog_shown());
         assert!(core.snapshot().preview.is_some(), "{key:?} leaves it open");
     }
 }
@@ -972,7 +972,7 @@ fn copies_go_on_under_the_viewer_and_quitting_asks() {
         "« Des copies sont en cours »"
     );
     assert!(core.snapshot().dialog.is_some());
-    core.dialog_cancel();
+    core.dialog_cancel(core.dialog_shown());
     assert!(core.on_op_done(id, Outcome::default()).preview.is_none());
     assert!(core.snapshot().viewer.is_some());
 }

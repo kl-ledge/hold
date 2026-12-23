@@ -89,12 +89,14 @@ impl ClipSource for WinClip {
 /// Windows' right-click menu and properties.
 pub struct WinMenu;
 
-fn shell_target(target: &MenuTarget) -> ShellTarget {
-    match target {
+/// `None` when there is nothing for the shell ([`MenuTarget::Own`]).
+fn shell_target(target: &MenuTarget) -> Option<ShellTarget> {
+    Some(match target {
         MenuTarget::Items(paths) => ShellTarget::Items(paths.clone()),
         MenuTarget::One(path) => ShellTarget::One(path.clone()),
         MenuTarget::Background(dir) => ShellTarget::Background(dir.clone()),
-    }
+        MenuTarget::Own => return None,
+    })
 }
 
 /// What a menu's outcome is for the state.
@@ -131,7 +133,10 @@ impl MenuSource for WinMenu {
                 return;
             }
             let window = (window != 0).then_some(HWND(window as *mut _));
-            let _ = tx.send(ctxmenu::show(owner, window, &target, at, false, &extras));
+            let _ = tx.send(match &target {
+                Some(target) => ctxmenu::show(owner, window, target, at, false, &extras),
+                None => ctxmenu::show_own(owner, window, at, &extras),
+            });
         });
         let asked = Instant::now();
         while state.load(Ordering::SeqCst) == WAITING {
@@ -160,7 +165,9 @@ impl MenuSource for WinMenu {
     }
 
     fn properties(&self, job: &PropertiesJob) {
-        let target = shell_target(&job.target);
+        let Some(target) = shell_target(&job.target) else {
+            return;
+        };
         let at = ctxmenu::cursor_pos();
         sta::run_menu(move |owner| {
             if let Err(e) = ctxmenu::invoke_verb(owner, &target, "properties", at) {
@@ -194,11 +201,12 @@ mod tests {
         let p = PathBuf::from(r"C:\x");
         assert!(matches!(
             shell_target(&MenuTarget::Background(p.clone())),
-            ShellTarget::Background(d) if d == p
+            Some(ShellTarget::Background(d)) if d == p
         ));
         assert!(matches!(
             shell_target(&MenuTarget::One(p.clone())),
-            ShellTarget::One(d) if d == p
+            Some(ShellTarget::One(d)) if d == p
         ));
+        assert!(shell_target(&MenuTarget::Own).is_none());
     }
 }

@@ -8,8 +8,10 @@
 //! size, lines of the command line to carry out, an entry to preview). Their results come
 //! back through [`Core::on_progress`], [`Core::on_failed`], [`Core::on_open_failed`],
 //! [`Core::on_size`], [`Core::on_command_folder`], [`Core::on_folder_missing`],
-//! [`Core::on_launch_failed`] and [`Core::on_preview`].
+//! [`Core::on_launch_failed`], [`Core::on_preview`], [`Core::on_dest_check`] and
+//! [`Core::on_password`].
 
+mod archives;
 mod clip;
 mod command;
 mod favorites;
@@ -19,14 +21,19 @@ mod jumps;
 mod kept;
 mod ops;
 mod pane;
+mod passwords;
 mod preview;
 mod tab;
 mod watch;
 
 #[cfg(test)]
+mod archive_tests;
+#[cfg(test)]
 mod clip_tests;
 #[cfg(test)]
 mod command_tests;
+#[cfg(test)]
+mod extract_tests;
 #[cfg(test)]
 mod favorite_tests;
 #[cfg(test)]
@@ -43,6 +50,8 @@ mod mark_tests;
 mod ops_tests;
 #[cfg(test)]
 mod pane_tests;
+#[cfg(test)]
+mod password_tests;
 #[cfg(test)]
 mod path_tests;
 #[cfg(test)]
@@ -75,9 +84,11 @@ use crate::update::UpdateView;
 
 pub use clip::{ClipJob, MenuAt, MenuChoice, MenuJob, MenuTarget, PropertiesJob};
 pub use ops::{
-    BinCheckJob, Conflict, ConflictChoice, Facts, OpAnswer, OpControl, OpJob, RoomChoice,
+    BinCheckJob, Conflict, ConflictChoice, DestCheckJob, DestRefused, Facts, OpAnswer, OpControl,
+    OpJob, RoomChoice,
 };
 pub use pane::MAX_CLOSED;
+pub use passwords::PasswordJob;
 pub use preview::{Content, EditJob, PreviewJob, ViewToken};
 pub use tab::View;
 pub use watch::WatchJob;
@@ -203,6 +214,19 @@ pub struct OpenJob {
     pub path: PathBuf,
     /// Its name, for the alert.
     pub name: String,
+    /// The temporary copy of a file of an archive: opened as a document, never run
+    /// ([`OpenFailure::Program`](crate::messages::OpenFailure)).
+    pub from_archive: bool,
+}
+
+/// Looks at a file's content, off the window's thread and the state's lock: is it an archive?
+/// The answer comes back through [`Core::on_looked`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LookJob {
+    /// The tab it is asked from.
+    pub tab: TabId,
+    /// The file.
+    pub path: PathBuf,
 }
 
 /// A line of the command line to carry out off the window's thread and the state's lock:
@@ -253,6 +277,8 @@ pub struct Effects {
     pub resort: Vec<ResortJob>,
     /// Files to open.
     pub open: Vec<OpenJob>,
+    /// Files whose content may be an archive's (Ctrl PgDn).
+    pub look: Vec<LookJob>,
     /// Folder sizes to walk for: a new epoch of a tab gives up that tab's older walks.
     pub sizes: Vec<SizeJob>,
     /// Tabs whose folder walks are given up (a folder change, Ctrl R, the tab closed), before
@@ -271,6 +297,13 @@ pub struct Effects {
     pub op_answers: Vec<(crate::ops::OpId, OpAnswer)>,
     /// What the recycle bin refuses, for the Delete window.
     pub bin_checks: Vec<BinCheckJob>,
+    /// Whether the Copy and Move windows' destination will do.
+    pub dest_checks: Vec<DestCheckJob>,
+    /// Passwords typed, to try on their archives.
+    pub passwords: Vec<PasswordJob>,
+    /// Password windows closed: what was typed in them is no longer tried
+    /// ([`PasswordJob::ask`]).
+    pub password_stops: Vec<u64>,
     /// The clipboard's work (Ctrl C, X, V, Ctrl Shift C…).
     pub clip: Vec<ClipJob>,
     /// Right-click menus to open.
@@ -294,6 +327,7 @@ impl Effects {
         self.sort.extend(other.sort);
         self.resort.extend(other.resort);
         self.open.extend(other.open);
+        self.look.extend(other.look);
         self.sizes.extend(other.sizes);
         self.cancel_sizes.extend(other.cancel_sizes);
         self.commands.extend(other.commands);
@@ -302,6 +336,9 @@ impl Effects {
         self.op_control.extend(other.op_control);
         self.op_answers.extend(other.op_answers);
         self.bin_checks.extend(other.bin_checks);
+        self.dest_checks.extend(other.dest_checks);
+        self.passwords.extend(other.passwords);
+        self.password_stops.extend(other.password_stops);
         self.clip.extend(other.clip);
         self.menus.extend(other.menus);
         self.properties.extend(other.properties);
@@ -319,6 +356,7 @@ impl Effects {
             && self.sort.is_empty()
             && self.resort.is_empty()
             && self.open.is_empty()
+            && self.look.is_empty()
             && self.sizes.is_empty()
             && self.cancel_sizes.is_empty()
             && self.commands.is_empty()
@@ -327,6 +365,9 @@ impl Effects {
             && self.op_control.is_empty()
             && self.op_answers.is_empty()
             && self.bin_checks.is_empty()
+            && self.dest_checks.is_empty()
+            && self.passwords.is_empty()
+            && self.password_stops.is_empty()
             && self.clip.is_empty()
             && self.menus.is_empty()
             && self.properties.is_empty()
@@ -430,6 +471,8 @@ pub struct Core {
     pub(crate) favorites: serde_json::Value,
     /// The operations, their queue, the copies window, the questions, undo and redo.
     pub(crate) ops: ops::Ops,
+    /// The archives' passwords asked for.
+    pub(crate) asks: passwords::Asks,
     /// The quick view and the viewer.
     pub(crate) preview: preview::Previews,
     /// The clock the operations' times are read on.
@@ -471,6 +514,7 @@ impl Core {
                 .collect(),
             favorites: settings.favorites.clone(),
             ops: ops::Ops::default(),
+            asks: passwords::Asks::default(),
             preview: preview::Previews::default(),
             clock: ops::Clock(Arc::new(std::time::Instant::now)),
             kept: crate::sizes_cache::KeptSizes::default(),

@@ -159,6 +159,116 @@ pub fn resolve(cwd: &Path, typed: &str) -> Option<PathBuf> {
     path::clean(&format!("{}\\{typed}", cwd.to_string_lossy()))
 }
 
+/// Where the program `typed` is, run from `dir`: absolute, from the root (`\x.exe`), relative to a
+/// drive (`E:x.exe`: to `dir` if it is on it, else to its root), or a relative path with a folder
+/// in it (`outils\x.exe`, `.\build.bat`), tidied and without quotes, which no name has. A form of
+/// Windows' own (`\\?\Volume{…}\x.exe`) is given as typed. `None` for what the shell finds itself:
+/// a URL, a bare name (App Paths, the `PATH`).
+///
+/// What is looked at before a launch and what is launched both come from here.
+pub fn program_path(typed: &str, dir: &Path) -> Option<PathBuf> {
+    if has_scheme(typed) {
+        return None;
+    }
+    let typed = typed.replace('"', "").replace('/', "\\");
+    let typed = typed.trim_start();
+    // (`\\.\E:\x` is `E:\x` too)
+    let device = typed.strip_prefix(r"\\.\").and_then(path::clean);
+    if device.is_some() {
+        return device;
+    }
+    let drive = typed.get(..2).filter(|d| {
+        let d = d.as_bytes();
+        d[0].is_ascii_alphabetic() && d[1] == b':'
+    });
+    let found = match (drive, typed.get(2..).unwrap_or_default()) {
+        (Some(_), "") => return None,
+        (Some(drive), rest) if !rest.starts_with('\\') => {
+            let here = dir.to_string_lossy();
+            let on_it = here.get(..2).is_some_and(|d| d.eq_ignore_ascii_case(drive));
+            let from = if on_it { &here } else { drive };
+            path::clean(&format!("{from}\\{rest}"))
+        }
+        (Some(_), _) => path::clean(typed),
+        (None, _) if typed.starts_with("\\\\") => path::clean(typed),
+        (None, _) if typed.contains('\\') => {
+            let from = match typed.starts_with('\\') {
+                true => path::root(dir)?,
+                false => dir.to_path_buf(),
+            };
+            path::clean(&format!("{}\\{typed}", from.to_string_lossy()))
+        }
+        (None, _) => return None,
+    };
+    Some(found.unwrap_or_else(|| typed.into()))
+}
+
+/// The paths the `file:` URL `typed` in `dir` may name, for looking at: the URL itself is what is
+/// launched. Two when it has a `#` or a `?`, which end an address but which a name may have.
+/// Nothing for another text.
+pub fn file_url_paths(typed: &str, dir: &Path) -> Vec<PathBuf> {
+    let typed = typed.replace('"', "");
+    let url = typed.trim();
+    let is_file = url
+        .get(..5)
+        .is_some_and(|s| s.eq_ignore_ascii_case("file:"));
+    if !is_file {
+        return Vec::new();
+    }
+    let whole = &url[5..];
+    let cut = whole.split(['#', '?']).next().unwrap_or_default();
+    let mut found = Vec::new();
+    for part in [whole, cut] {
+        let path = url_path(part).and_then(|p| program_path(&p, dir));
+        if let Some(path) = path.filter(|p| !found.contains(p)) {
+            found.push(path);
+        }
+    }
+    found
+}
+
+/// What follows `file:` in an address, as a path to read with [`program_path`].
+fn url_path(rest: &str) -> Option<String> {
+    let text = percent_decoded(rest).replace('/', "\\");
+    let bare = text.trim_start_matches('\\');
+    let slashes = text.len() - bare.len();
+    let local = bare
+        .get(..10)
+        .filter(|h| slashes >= 2 && h.eq_ignore_ascii_case(r"localhost\"));
+    let bare = local.map_or(bare, |h| bare[h.len()..].trim_start_matches('\\'));
+    let b = bare.as_bytes();
+    Some(match b {
+        // (`E|`, as addresses once wrote a drive)
+        [d, b':' | b'|', ..] if d.is_ascii_alphabetic() => format!("{}:{}", *d as char, &bare[2..]),
+        _ if slashes >= 2 && local.is_none() => format!(r"\\{bare}"),
+        _ if slashes == 1 => format!(r"\{bare}"),
+        [] => return None,
+        // (relative: a bare name is one too)
+        _ => format!(r".\{bare}"),
+    })
+}
+
+/// `text` with its `%C3%A9` read: as UTF-8, else each as a letter of Western Europe's page.
+fn percent_decoded(text: &str) -> String {
+    let b = text.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |at: usize| b.get(at).and_then(|c| (*c as char).to_digit(16));
+        match (b[i], hex(i + 1), hex(i + 2)) {
+            (b'%', Some(high), Some(low)) => {
+                out.push((high * 16 + low) as u8);
+                i += 3;
+            }
+            (c, ..) => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|e| e.as_bytes().iter().map(|&c| c as char).collect())
+}
+
 /// `name` as the command line writes it: between quotes when it has a space.
 pub fn quoted(name: &str) -> String {
     if name.contains(' ') {
@@ -341,6 +451,91 @@ mod tests {
         assert_eq!(at(r"D:\", "..").as_deref(), Some(r"D:\"));
         assert_eq!(at(cwd, "C:relatif"), None);
         assert_eq!(at(cwd, ""), None);
+    }
+
+    #[test]
+    fn a_program_s_path_is_read_from_the_folder() {
+        let at = |typed: &str, dir: &str| {
+            program_path(typed, Path::new(dir)).map(|p| p.to_string_lossy().into_owned())
+        };
+        let here = r"E:\arch";
+        for (typed, want) in [
+            (r"C:\x\y.exe", r"C:\x\y.exe"),
+            (r"outils\x.exe", r"E:\arch\outils\x.exe"),
+            ("outils/x.exe", r"E:\arch\outils\x.exe"),
+            (r".\build.bat", r"E:\arch\build.bat"),
+            (r"..\b\x.exe", r"E:\b\x.exe"),
+            (r"a.zip\..\b\x.exe", r"E:\arch\b\x.exe"),
+            (r"\b\x.exe", r"E:\b\x.exe"),
+            ("/b/x.exe", r"E:\b\x.exe"),
+            // relative to a drive: the folder on its own, the root on another
+            (r"e:a.zip\x.exe", r"E:\arch\a.zip\x.exe"),
+            ("E:x.exe", r"E:\arch\x.exe"),
+            (r"D:a\x.exe", r"D:\a\x.exe"),
+            // quotes, from a variable: no name of Windows has one
+            (r#""E:\a b\x.exe""#, r"E:\a b\x.exe"),
+            (r#"a.zip"\x.exe"#, r"E:\arch\a.zip\x.exe"),
+            (r"\\nas\p\x.exe", r"\\nas\p\x.exe"),
+            (r"\\?\E:\a.zip\x.exe", r"E:\a.zip\x.exe"),
+            (r"\\.\E:\a.zip\x.exe", r"E:\a.zip\x.exe"),
+            // (such a name is the launch's to refuse: Windows would run another file)
+            (r"outils\x.exe ", r"E:\arch\outils\x.exe "),
+        ] {
+            assert_eq!(at(typed, here).as_deref(), Some(want), "{typed}");
+        }
+        assert_eq!(
+            at(r"\x\y.exe", r"\\nas\p\z").as_deref(),
+            Some(r"\\nas\p\x\y.exe")
+        );
+        for typed in [
+            "notepad",
+            "notepad.exe",
+            "",
+            "https://example.com/a/b",
+            "mailto:a@b.fr",
+            "ms-settings:display",
+        ] {
+            assert_eq!(at(typed, here), None, "{typed}");
+        }
+    }
+
+    #[test]
+    fn a_file_url_is_the_path_it_names() {
+        let at = |typed: &str| -> Vec<String> {
+            let found = file_url_paths(typed, Path::new(r"E:\arch"));
+            found
+                .iter()
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect()
+        };
+        for (typed, want) in [
+            ("file:///E:/a.zip/x.exe", r"E:\a.zip\x.exe"),
+            ("FILE://E:/a.zip/x.exe", r"E:\a.zip\x.exe"),
+            ("file:/E:/a.zip/x.exe", r"E:\a.zip\x.exe"),
+            ("file:E:/a.zip/x.exe", r"E:\a.zip\x.exe"),
+            ("file:///E|/a.zip/x.exe", r"E:\a.zip\x.exe"),
+            (r"file:\\\E:\a.zip\x.exe", r"E:\a.zip\x.exe"),
+            ("file://localhost/E:/a.zip/x.exe", r"E:\a.zip\x.exe"),
+            ("file:///E:/%C3%A9t%C3%A9.zip/x.exe", r"E:\été.zip\x.exe"),
+            // (Windows' own page, as older programs write it)
+            ("file:///E:/%E9t%E9.zip/x.exe", r"E:\été.zip\x.exe"),
+            ("file:///E:/100%/x.exe", r"E:\100%\x.exe"),
+            ("file:///E:/b/../a.zip/x.exe", r"E:\a.zip\x.exe"),
+            ("file:a.zip/x.exe", r"E:\arch\a.zip\x.exe"),
+            ("file:/a.zip/x.exe", r"E:\a.zip\x.exe"),
+            ("file://nas/p/a.zip/x.exe", r"\\nas\p\a.zip\x.exe"),
+            (r#""file:///E:/a.zip/x.exe""#, r"E:\a.zip\x.exe"),
+        ] {
+            assert_eq!(at(typed), [want], "{typed}");
+        }
+        // what follows a `#` or a `?`, which a name may have too: read both ways
+        assert_eq!(
+            at("file:///E:/a.zip/x.exe#/../.."),
+            [r"E:\", r"E:\a.zip\x.exe"]
+        );
+        for typed in ["https://a.fr/x", r"E:\x.exe", "notepad", "filet:x/y"] {
+            assert!(at(typed).is_empty(), "{typed}");
+        }
     }
 
     #[test]
