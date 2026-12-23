@@ -245,6 +245,11 @@ pub const NO_NEW_FILE: &str = "Pas de nouveau fichier dans des résultats de rec
 /// decision of 2026-12-23).
 pub const ONE_ARCHIVE_AT_A_TIME: &str = "Copiez les résultats d'une archive à la fois.";
 
+/// F5 on results of one archive found in more than one of its folders (the owner's decision of
+/// 2026-12-23): one extraction has one folder to start from.
+pub const ONE_ARCHIVE_FOLDER_AT_A_TIME: &str =
+    "Copiez les résultats d'un dossier de l'archive à la fois.";
+
 /// The search in words, for the path line of its tab: `*.pdf · contenu « facture » · dans
 /// D:\Projets`.
 pub fn results_line(rule: &Advanced, tz: &dyn LocalOffset) -> String {
