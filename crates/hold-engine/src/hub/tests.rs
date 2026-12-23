@@ -122,6 +122,7 @@ impl DirSource for Disk {
             return Ok(600);
         }
         let entries = match dir.to_string_lossy().as_ref() {
+            r"\\nas" | r"\\wsl.localhost" => vec![Entry::new("un", EntryKind::Dir, 0, 0, 0)],
             r"D:\x" => vec![
                 f("a.txt"),
                 f("b.txt"),
@@ -787,6 +788,12 @@ fn a_command_line_runs_off_the_intents_thread_in_the_open_folder() {
         s.panes[0].tab.alert.as_ref().map(|a| a.text())
             == Some(r"Dossier introuvable : D:\x\sous\nulle-part".into())
     });
+    // a server alone is no folder of the disk, and is listed all the same
+    for line in [r"cd \\nas", r"\\wsl.localhost"] {
+        r.hub.intent(move |core| core.run_command(line));
+        let server = line.trim_start_matches("cd ");
+        r.until(|s| s.panes[0].tab.path == server && s.panes[0].tab.listing == ListingState::Ready);
+    }
     // a path alone: its folder, or launched when it is not one
     r.hub.intent(|core| core.run_command(r"D:\programmes"));
     r.until(|s| s.panes[0].tab.path == r"D:\programmes");

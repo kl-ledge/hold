@@ -33,7 +33,8 @@ use crate::wide::{from_wide, long_path, verbatim};
 /// A share's server is asked first whether it answers at all ([`crate::netprobe`]): a
 /// silent one gives [`ListError::ServerSilent`] in two seconds instead of Windows' own
 /// timeout. A legacy junction (`C:\ProgramData\Application Data`) whose own listing is
-/// denied is listed through its target.
+/// denied is listed through its target. A server alone (`\\nas`) lists its shares, and
+/// `\\wsl.localhost` the Linux distributions ([`crate::shares`]).
 pub fn list_dir(
     dir: &Path,
     batch_size: usize,
@@ -51,6 +52,15 @@ pub fn list_dir_opened(
     on_open: &mut dyn FnMut(),
     on_batch: &mut dyn FnMut(Vec<Entry>),
 ) -> Result<usize, ListError> {
+    if let Some(server) = hold_core::path::server(dir) {
+        let found = crate::shares::list(dir, &server)?;
+        on_open();
+        let total = found.len();
+        if total > 0 {
+            on_batch(found);
+        }
+        return Ok(total);
+    }
     match list_dir_here(dir, batch_size, cancelled, on_open, on_batch) {
         Err(ListError::AccessDenied) => match link_target(dir) {
             Some(target) if target != dir && target.is_dir() => {
