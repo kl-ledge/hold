@@ -293,7 +293,7 @@ fn a_rename_in_a_results_tab_looks_for_its_name_in_the_folder() {
         asked,
         [(
             PathBuf::from(r"D:\x\PRIS.xyz"),
-            Some("hold-rename-check".to_string())
+            Some("hold-rename-look".to_string())
         )]
     );
     assert!(r.ops.runs.lock().unwrap().is_empty(), "no rename");

@@ -118,6 +118,8 @@ fn last_n_months_from_now() {
         months(1).since_ms(utc(2028, 3, 31, 8), &UTC),
         utc(2028, 2, 29, 8)
     );
+    // a count past the calendar goes as far back as it can, without overflowing
+    assert!(months(u32::MAX).since_ms(now, &UTC) < 0);
     let days = DateRule::Last {
         count: 10,
         unit: Unit::Days,

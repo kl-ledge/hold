@@ -179,7 +179,10 @@ impl DateRule {
                 let months = year * 12 + i64::from(month) - 1 - i64::from(count);
                 let (year, month) = (months.div_euclid(12), months.rem_euclid(12) as u32 + 1);
                 let day = day.min(days_in_month(year, month));
-                days_from_civil(year, month, day) * DAY_MS + of_day
+                // (a count of months past the calendar: as far back as it goes)
+                days_from_civil(year, month, day)
+                    .saturating_mul(DAY_MS)
+                    .saturating_add(of_day)
             }
         };
         // back to UTC with the offset in effect then (daylight saving may differ from now's)

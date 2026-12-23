@@ -1712,6 +1712,11 @@ impl Core {
         let Some(e) = tab.list.entry_at(tab.cursor.row, tab.up()) else {
             return;
         };
+        // (the row under the cursor found in an archive, whatever the marks: read only there)
+        if tab.result_member(&e.name).is_some() {
+            self.say(p, t, alerts::ARCHIVE_READ_ONLY);
+            return;
+        }
         let renaming = super::tab::Renaming {
             name: e.name.clone(),
             is_dir: e.is_dir(),
