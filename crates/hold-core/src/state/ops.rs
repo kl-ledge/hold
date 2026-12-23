@@ -527,7 +527,8 @@ impl Core {
         self.open_dialog(p, t, kind, sources, Some(destination(&dir)));
     }
 
-    /// The folder of the disk F5, Alt F5 and Alt F9 propose: the other pane's, even hidden.
+    /// The folder of the disk F5, F6, Alt F5 and Alt F9 propose: the other pane's, even hidden
+    /// ([`disk_folder`](Self::disk_folder): never a results tab's own path).
     fn other_folder(&self, p: usize) -> PathBuf {
         let other = if self.panes.len() > 1 { 1 - p } else { p };
         self.disk_folder(other, self.panes[other].active)

@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use super::intents::Step;
 use super::tab::{Cursor, Fallback, ListState, Target};
 use super::{Core, Effects, LookJob};
-use crate::archive::{ArchivePlace, Place, opens_on_enter};
+use crate::archive::{ArchivePlace, Place, opens_on_enter, results_id};
 use crate::entry::Entry;
 use crate::keymap::Action;
 use crate::listing::TabId;
@@ -22,6 +22,7 @@ use crate::messages::{self, Alert};
 use crate::ops::{Member, Mode, Source, Work};
 use crate::path;
 use crate::programs::is_program;
+use crate::search::messages as search_text;
 
 impl Core {
     /// Where the folder of tab `tab`'s listing `generation` is: told before the entries, and
@@ -205,6 +206,19 @@ impl Core {
     /// one folder of an archive, or with results of the disk, come out of none: nothing opens.
     pub(super) fn copy_out(&mut self, p: usize, t: usize, sources: Vec<Source>) {
         if self.selects_members(p, t, &sources) && self.members(p, t, &sources).is_none() {
+            // (results of two archives, or of an archive and the disk, said; those of two
+            // folders of one archive come out of none either, without a word)
+            let tab = self.tab(p, t);
+            let files: Vec<_> = sources
+                .iter()
+                .map(|s| tab.result_member(&s.name).map(|a| a.file.clone()))
+                .collect();
+            let one_archive = files
+                .iter()
+                .all(|f| matches!((f, &files[0]), (Some(a), Some(b)) if path::same(a, b)));
+            if !one_archive {
+                self.say(p, t, search_text::ONE_ARCHIVE_AT_A_TIME);
+            }
             return;
         }
         self.open_transfer_of(p, t, Mode::Copy, sources);
@@ -316,9 +330,13 @@ impl Core {
         self.list(p, t, fx);
     }
 
-    /// The folder of the disk tab `t` is in: inside an archive, the archive's.
+    /// The folder of the disk tab `t` is in: inside an archive, the archive's; for results, the
+    /// folder the tab was on before the search, which it is on again closed or restarted.
     pub(super) fn disk_folder(&self, p: usize, t: usize) -> PathBuf {
         let tab = self.tab(p, t);
+        if results_id(tab.path()).is_some() {
+            return tab.kept_path().to_path_buf();
+        }
         folder_on_disk(&tab.place, tab.path())
     }
 }
