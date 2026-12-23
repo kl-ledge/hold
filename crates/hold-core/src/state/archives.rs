@@ -206,8 +206,8 @@ impl Core {
     /// one folder of an archive, or with results of the disk, come out of none: nothing opens.
     pub(super) fn copy_out(&mut self, p: usize, t: usize, sources: Vec<Source>) {
         if self.selects_members(p, t, &sources) && self.members(p, t, &sources).is_none() {
-            // (results of two archives, or of an archive and the disk, said; those of two
-            // folders of one archive come out of none either, without a word)
+            // (results of two archives, or of an archive and the disk; or of two folders of one
+            // archive: one extraction has one folder to start from)
             let tab = self.tab(p, t);
             let files: Vec<_> = sources
                 .iter()
@@ -216,9 +216,12 @@ impl Core {
             let one_archive = files
                 .iter()
                 .all(|f| matches!((f, &files[0]), (Some(a), Some(b)) if path::same(a, b)));
-            if !one_archive {
-                self.say(p, t, search_text::ONE_ARCHIVE_AT_A_TIME);
-            }
+            let text = if one_archive {
+                search_text::ONE_ARCHIVE_FOLDER_AT_A_TIME
+            } else {
+                search_text::ONE_ARCHIVE_AT_A_TIME
+            };
+            self.say(p, t, text);
             return;
         }
         self.open_transfer_of(p, t, Mode::Copy, sources);
