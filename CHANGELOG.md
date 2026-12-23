@@ -2,6 +2,20 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
+## 0.3.2 - 2026-12-23
+
+Signing in to a server. The window was seen by the owner as a picture before the release; signing in to a real server with a real account was not tried.
+
+### Features
+
+- a server or a share that refuses the Windows account opens « Se connecter à … »: the account goes to Windows, which keeps the password if « Retenir » is checked, and the folder is read again (#18)
+
+### Known limits
+
+- Windows takes one account a server: when it is connected with another one, Hold says so and does not offer to switch yet
+- the user typed is proposed again only until Hold closes
+- a copy to a share never opened does not ask for an account: open it in a pane first
+
 ## 0.3.1 - 2026-12-23
 
 Network addresses. The lists of shares and of distributions were read on a real PC by the tests; the window itself was not tried before the release.
