@@ -534,12 +534,9 @@ fn write_archive(
         let total: u64 = items.iter().map(|i| i.size).sum();
         let mut ctx = CompressCtx::new(progress, cancelled, total);
         let (mut part, hidden) = match volume {
-            Some(v) => (
-                Part::Split(volume::VolumeWriter::new(&final_path, v)?),
-                None,
-            ),
+            Some(v) => (Part::Split(volume::VolumeWriter::new(final_path, v)?), None),
             None => {
-                let (file, hidden) = create_hidden(&final_path).at(&final_path)?;
+                let (file, hidden) = create_hidden(final_path).at(final_path)?;
                 (Part::One(file, final_path.to_path_buf()), Some(hidden))
             }
         };
@@ -554,9 +551,9 @@ fn write_archive(
             }
             // (a share, or a disk that is full, may say so only now)
             if let Part::One(file, _) = &part {
-                file.sync_all().at(&final_path)?;
+                file.sync_all().at(final_path)?;
             }
-            at_moment(Moment::Written, hidden.as_deref().unwrap_or(&final_path));
+            at_moment(Moment::Written, hidden.as_deref().unwrap_or(final_path));
             // (the parts of a split one have no name to read them by yet; Hold makes none)
             if let Some(hidden) = &hidden {
                 let wrote = std::mem::take(&mut ctx.wrote);
@@ -574,9 +571,9 @@ fn write_archive(
                         let archive_bytes = file.metadata().map(|m| m.len()).unwrap_or(0);
                         drop(file);
                         // (never over an archive that took the name meanwhile: the next free one)
-                        let path = rename_free(hidden, &final_path, true)
+                        let path = rename_free(hidden, final_path, true)
                             .inspect_err(|_| drop(fs::remove_file(hidden)))
-                            .at(&final_path)?;
+                            .at(final_path)?;
                         (path, archive_bytes)
                     }
                     (Part::Split(parts), _) => {
