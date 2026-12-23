@@ -194,6 +194,25 @@ pub fn stand_in(is_dir: bool, ext: &str) -> PathBuf {
     })
 }
 
+/// Has the shell make one icon, alone, before any other is asked in this process; who asks
+/// meanwhile waits for it.
+///
+/// The shell sets its icons up at a process's first one. Asked by several threads at once then, it
+/// refused some of them (`E_PENDING`, 0x8000000A: measured in 24 starts of 25 with four threads,
+/// never once an icon had been made), and those types showed no icon.
+fn wake_icons() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        ensure_com();
+        let plain = stand_in(false, "");
+        let _ = std::fs::create_dir_all(stand_in_dir());
+        if !plain.exists() {
+            let _ = std::fs::write(&plain, b"");
+        }
+        let _ = shell_image(&plain, (16, 16), Kind::Icon);
+    });
+}
+
 /// The picture of `path`, fitted in a box of `bounds` pixels (width, height) with its shape
 /// kept. Blocking: from a worker.
 ///
@@ -219,6 +238,7 @@ pub fn get_image(
         };
     }
     keep_gdiplus_alive();
+    wake_icons();
     // A type's icon is drawn from a stand-in in %TEMP%: quick, on the caller's thread.
     if path.starts_with(stand_in_dir()) {
         ensure_com();
@@ -1229,5 +1249,50 @@ mod tests {
         // a type's icon is drawn from its stand-in at once, on the caller's thread
         let _ = get_image(&stand_in(false, "txt"), (16, 16), Kind::Icon).unwrap();
         assert_eq!(thumb_limit::calls_from_this_thread(), calls + 1);
+    }
+
+    /// The first icons of a process, asked by four workers at once, all come, and right: Hold's own
+    /// start. Each round is a process of its own, for only its first icons could fail.
+    #[test]
+    fn the_first_icons_of_a_process_all_come() {
+        const CHILD: &str = "HOLD_TEST_FIRST_ICONS";
+        if std::env::var_os(CHILD).is_none() {
+            for round in 0..5 {
+                let name = "thumbs::tests::the_first_icons_of_a_process_all_come";
+                let ended = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", name, "--nocapture"])
+                    .env(CHILD, "1")
+                    .output()
+                    .unwrap();
+                let said = String::from_utf8_lossy(&ended.stderr);
+                assert!(ended.status.success(), "round {round}: {said}");
+            }
+            return;
+        }
+        let types = ["png", "7z", "docx", "txt", "jpg", "pdf", "zip", "md"];
+        let icon = |ext: &str| {
+            get_image(&stand_in(false, ext), (16, 16), Kind::Icon)
+                .map(|b| b.data)
+                .map_err(|e| e.code())
+        };
+        let start = std::sync::Barrier::new(4);
+        let first: Vec<_> = std::thread::scope(|s| {
+            let asks: Vec<_> = types
+                .chunks(2)
+                .map(|some| {
+                    let (start, icon) = (&start, &icon);
+                    s.spawn(move || {
+                        ensure_com();
+                        start.wait();
+                        some.iter().map(|t| (*t, icon(t))).collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            asks.into_iter().flat_map(|a| a.join().unwrap()).collect()
+        });
+        for (ext, got) in first {
+            assert!(got.is_ok(), "{ext}: {got:?}");
+            assert!(got == icon(ext), "{ext}: another picture later");
+        }
     }
 }
