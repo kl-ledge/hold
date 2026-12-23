@@ -1178,20 +1178,61 @@ fn undone_with(
     [undo(false), undo(true)]
 }
 
+/// That, in [`undone_with`]'s two undos, the person's edit came when at most `most` files were
+/// gone, nothing edited went, and every file is either gone or left and told.
+///
+/// A file Windows will not rename into the bin at its turn (held open: an antivirus reads a file
+/// just written) is tried again after the others, edited by then: it stays too. So the files gone
+/// when the bar tells `most` may be fewer than `most`.
+fn edited_ones_stayed(ends: &[(Outcome, Vec<String>); 2], most: usize) {
+    for ((back, left), (all, own)) in ends.iter().zip([(12, 0), (13, 1)]) {
+        let (done, changed) = (back.done.len(), back.changed as usize);
+        assert!(done <= most, "{back:?}");
+        assert_eq!(done + changed, all, "{back:?}");
+        // (« perso.txt » is left too, and counted in a folder the extraction made)
+        assert_eq!(left.len(), changed + 1 - own, "{back:?} {left:?}");
+    }
+}
+
 /// A file the person edits while its group goes to the bin stays, and is told.
 #[test]
 fn a_file_edited_while_its_group_goes_stays() {
     let ends = undone_with("edited-group", 12, |p, d| {
-        // (two are gone, the ten others wait)
+        // (two have had their turn, the ten others wait)
         if p.items == 2 {
             for e in fs::read_dir(d).unwrap().flatten() {
                 fs::write(e.path(), "the person's").unwrap();
             }
         }
     });
-    let told = ends.map(|(back, left)| (back.done.len(), back.changed, left.len()));
-    // (« perso.txt » is left too, and counted in a folder the extraction made)
-    assert_eq!(told, [(2, 10, 11), (2, 11, 11)]);
+    edited_ones_stayed(&ends, 2);
+}
+
+/// The files held open without delete sharing, as an antivirus holds a file it reads.
+static HELD: std::sync::Mutex<Vec<fs::File>> = std::sync::Mutex::new(Vec::new());
+
+/// A file Windows will not rename into the bin at its turn, for it is held open, is tried again
+/// after the others: edited by then, it stays, and is told.
+#[test]
+fn a_file_held_at_its_turn_then_edited_stays() {
+    use std::os::windows::fs::OpenOptionsExt;
+    const SHARE_READ_WRITE: u32 = 1 | 2;
+    let ends = undone_with("held-group", 12, |p, d| {
+        // (one has had its turn; the next one's comes while all are held)
+        if p.items == 1 {
+            let mut open = fs::OpenOptions::new();
+            open.read(true).share_mode(SHARE_READ_WRITE);
+            let held = (fs::read_dir(d).unwrap().flatten()).map(|e| open.open(e.path()).unwrap());
+            HELD.lock().unwrap().extend(held);
+        }
+        if p.items == 2 {
+            HELD.lock().unwrap().clear();
+            for e in fs::read_dir(d).unwrap().flatten() {
+                fs::write(e.path(), "the person's").unwrap();
+            }
+        }
+    });
+    edited_ones_stayed(&ends, 1);
 }
 
 /// The bar of an undo of several groups fills once.
