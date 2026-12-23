@@ -822,6 +822,8 @@ impl Inner {
                     };
                     Some((entry, place))
                 };
+                // (Windows does not take a server alone for a folder: its listing says if it answers)
+                let is_dir = |path: &Path| path::server(path).is_some() || out.is_dir(path);
                 let CommandJob { tab, dir, kind } = job;
                 let back = |f: Box<dyn FnOnce(&mut Core) -> Effects + Send>| {
                     if let Some(inner) = me.upgrade() {
@@ -834,7 +836,7 @@ impl Inner {
                         let has = |(entry, _): (InArchive, ArchivePlace)| {
                             matches!(entry, InArchive::Folder | InArchive::Unread)
                         };
-                        if out.is_dir(&folder) || inside(&folder).is_some_and(has) {
+                        if is_dir(&folder) || inside(&folder).is_some_and(has) {
                             back(Box::new(move |core| core.on_command_folder(tab, folder)));
                         } else {
                             back(Box::new(move |core| {
@@ -851,7 +853,7 @@ impl Inner {
                             entry != InArchive::Nothing
                                 && (!place.inner.is_empty() || opens_on_enter(name))
                         };
-                        if out.is_dir(&folder) || inside(&folder).is_some_and(enters) {
+                        if is_dir(&folder) || inside(&folder).is_some_and(enters) {
                             back(Box::new(move |core| core.on_command_folder(tab, folder)));
                             return;
                         }

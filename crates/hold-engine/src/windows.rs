@@ -109,6 +109,10 @@ pub struct WinWatch;
 
 impl WatchSource for WinWatch {
     fn watch(&self, dir: &Path, on_event: Box<dyn Fn(WatchEvent) + Send>) -> Option<Box<dyn Send>> {
+        // (Windows tells nothing of a server's shares: Ctrl R reads them again)
+        if hold_core::path::server(dir).is_some() {
+            return None;
+        }
         // (an archive typed as a path, until its listing says what it is: Windows would watch
         // its folder, for changes that are not those of a list)
         if std::fs::metadata(dir).is_ok_and(|m| m.is_file()) {
@@ -148,12 +152,17 @@ impl SizeSource for WinSizes {
     }
 }
 
-/// The drives Windows has, less the hidden ones and the empty card slots.
+/// The drives Windows has, less the hidden ones and the empty card slots, then WSL when it has
+/// a distribution.
 pub struct WinDrives;
 
 impl DriveSource for WinDrives {
     fn drives(&self) -> Vec<Drive> {
-        hold_win::drives::visible_drives()
+        let mut drives = hold_win::drives::visible_drives();
+        if !hold_win::shares::distributions().is_empty() {
+            drives.push(Drive::wsl());
+        }
+        drives
     }
 }
 

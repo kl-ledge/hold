@@ -881,7 +881,12 @@ impl Core {
                     }
                 };
                 let Some(folder) = path::parent(&dest) else {
-                    refuse(self, NameRefusal::Empty.text());
+                    // (`\\nas\x.zip`: among the shares, not in one)
+                    let server = path::up(&dest).and_then(|up| path::server(&up));
+                    let text = server.map_or(NameRefusal::Empty.text(), |server| {
+                        dest::DestRefusal::Server(server).text()
+                    });
+                    refuse(self, text);
                     return fx;
                 };
                 let known = self.known_folder(&folder);

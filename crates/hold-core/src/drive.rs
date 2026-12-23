@@ -15,6 +15,8 @@ pub enum DriveKind {
     Optical,
     /// A RAM disk.
     RamDisk,
+    /// The Linux distributions of WSL, `\\wsl.localhost`: no letter.
+    Wsl,
     /// Windows did not say.
     Unknown,
 }
@@ -24,7 +26,7 @@ pub enum DriveKind {
 pub struct Drive {
     /// `C:\`.
     pub root: PathBuf,
-    /// `C`.
+    /// `C`; a space for WSL, which has none.
     pub letter: char,
     /// The volume's name (`Système`), or for a mapped share Explorer's name for it
     /// (`partage (\\nas)`); empty when it has none or did not answer in time.
@@ -40,17 +42,33 @@ pub struct Drive {
 }
 
 impl Drive {
+    /// The row of the Linux distributions, after the letters.
+    pub fn wsl() -> Self {
+        Self {
+            root: PathBuf::from(r"\\wsl.localhost"),
+            letter: ' ',
+            label: String::new(),
+            kind: DriveKind::Wsl,
+            total: 0,
+            free: 0,
+            no_media: false,
+        }
+    }
+
     /// The drive's name in the sidebar, as Explorer writes it: its label, then its letter in
     /// brackets (`Système (C:)`). Without a label, Explorer's name for its kind: `Disque local
     /// (D:)` for a fixed disk, a RAM disk or an unknown one, `Lecteur USB (E:)`, `Lecteur DVD
     /// (E:)`. A mapped share's label is its share name, which `hold-win` reads
     /// (`partage (\\nas) (Z:)`); when it did not answer, `Lecteur réseau (Z:)`.
     pub fn name_fr(&self) -> String {
+        if self.kind == DriveKind::Wsl {
+            return "Linux (WSL)".to_string();
+        }
         let label = match (self.label.trim(), self.kind) {
             ("", DriveKind::Removable) => "Lecteur USB",
             ("", DriveKind::Optical) => "Lecteur DVD",
             ("", DriveKind::Network) => "Lecteur réseau",
-            ("", DriveKind::Fixed | DriveKind::RamDisk | DriveKind::Unknown) => "Disque local",
+            ("", _) => "Disque local",
             (label, _) => label,
         };
         format!("{label} ({}:)", self.letter)
