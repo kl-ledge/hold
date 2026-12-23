@@ -256,7 +256,7 @@ button:focus-visible{outline:2px solid var(--coral);outline-offset:1px}
 </sc-if>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["sombre","clair"],"default":"sombre"},"scene":{"editor":"enum","options":["connexions","nouvelle-smb","nouvelle-s3","nouvelle-s3-compatible","nouvelle-sftp","nouvelle-ftp","sftp","s3","ftp","connexion","mot-de-passe","hote-inconnu","empreinte","perdue","lent","injoignable","refus","vide","beaucoup","copier","copies"],"default":"sftp"},"$preview":{"width":1280,"height":800}}'>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["sombre","clair"],"default":"sombre"},"scene":{"editor":"enum","options":["connexions","nouvelle-smb","nouvelle-s3","nouvelle-s3-compatible","nouvelle-sftp","nouvelle-ftp","sftp","s3","ftp","connexion","mot-de-passe","hote-inconnu","empreinte","perdue","lent","injoignable","refus","vide","beaucoup","copier","copies","certificat","non-renvoyes"],"default":"sftp"},"$preview":{"width":1280,"height":800}}'>
 class Component extends DCLogic {
   // ---- Data shared by every scene ----
   drives() {
@@ -358,6 +358,10 @@ class Component extends DCLogic {
         this.remote('sftp', 'vps-prod', ['var', 'www', 'site', 'uploads'], [this.up()], 0, { free: 'sftp · 48,2 Go libres', summary: '0 dossier · 0 fichier · sur vps-prod', empty: true })], active: 1 }),
       beaucoup: () => ({ panes: [L({ summary: '3 dossiers · 3 fichiers, 22,8 Ko' }),
         this.remote('s3', 'aws-perso', ['cameras', 'jardin'], this.manyRows(), 0, { free: 's3 · eu-west-3', summary: 'Lecture… 41 000 éléments · bucket s3', reading: true })], active: 1 }),
+      certificat: () => ({ panes: [L({ summary: '3 dossiers · 3 fichiers, 22,8 Ko' }),
+        this.remote('ftp', 'ovh-perso', [], [], -1, { free: 'ftps', summary: 'Connexion…', busy: true,
+          connecting: { title: 'Connexion à ovh-perso…', target: 'moi@ftp.cluster0.exemple.fr:21', step: 'Vérification du certificat' } })], active: 1, modal: 'cert' }),
+      'non-renvoyes': () => ({ panes: [L({ summary: '3 dossiers · 3 fichiers, 22,8 Ko' }), L({ summary: '3 dossiers · 3 fichiers, 22,8 Ko' })], active: 0, modal: 'unsent' }),
       copier: () => ({ panes: [L({ rows: this.localSite(true), summary: '3 marqués sur 6 · 3 dossiers · 3 fichiers, 22,8 Ko' }), sftp()], active: 0, modal: 'copy' }),
       copies: () => ({ panes: [L({ summary: '3 dossiers · 3 fichiers, 22,8 Ko' }), sftp()], active: 0, copies: 'run' }),
     };
@@ -467,6 +471,16 @@ class Component extends DCLogic {
         { box: [{ k: 'Connue', v: 'ED25519 SHA256:k3J0wqQ8m2vZx9TfL4bN7cR1yU6pE5sA0dH8gK2jW3o', color: 'var(--ink2)' }, { k: 'Reçue', v: 'ED25519 SHA256:Qz81vHn0Lr4YpT2aKc9Xe6Wm3Bf7Ds5Ug1Jo8Ni4Ek', color: 'var(--coral)' }] },
         { text: 'Remplacez l\'empreinte seulement si l\'administrateur du serveur vous a confirmé ce changement.' }],
         buttons: [this.btn('Remplacer l\'empreinte…', 'quiet', { mr: 'auto' }), this.btn('Ne pas se connecter', 'primary')] },
+      cert: { title: 'Le certificat de ftp.cluster0.exemple.fr n\'est pas valide', width: '500px', warn: true, rows: [
+        { text: 'Le certificat a expiré le 12/11/2026. Hold ne s\'est pas connecté, et ne passe jamais en FTP sans chiffrement à votre place.' },
+        { box: [{ k: 'Nom', v: 'ftp.cluster0.exemple.fr', color: 'var(--ink)' }, { k: 'Valide', v: 'du 13/08/2026 au 12/11/2026', color: 'var(--coral)' }, { k: 'Empreinte', v: 'SHA256:7F:3A:91:C4:0E:B2:58:6D:A1:FF:23:9C:4B:E0:17:D5', color: 'var(--ink)' }] },
+        { text: 'Faites confiance à ce certificat seulement si l\'hébergeur vous a confirmé ce changement. Hold le redemandera s\'il change encore.' }],
+        buttons: [this.btn('Faire confiance à ce certificat…', 'quiet', { mr: 'auto' }), this.btn('Ne pas se connecter', 'primary')] },
+      unsent: { title: 'Modifications non renvoyées', width: '520px', warn: true, rows: [
+        { text: 'Hold s\'est fermé avant de renvoyer ce fichier modifié. Rien n\'a été effacé.' },
+        { box: [{ k: 'Fichier', v: 'nginx.conf · modifié à 09:41', color: 'var(--ink)' }, { k: 'Vers', v: 'sftp://vps-prod/etc/nginx/nginx.conf', color: 'var(--ink)' }, { k: 'Copie', v: '%LOCALAPPDATA%\\Hold\\Édition\\e7f2\\nginx.conf', color: 'var(--ink2)' }] },
+        { text: 'Le renvoi a peut-être eu lieu : Hold compare avec le serveur avant de renvoyer.' }],
+        buttons: [this.btn('Abandonner…', 'quiet', { mr: 'auto' }), this.btn('Garder pour plus tard'), this.btn('Ouvrir la copie'), this.btn('Renvoyer…', 'primary')] },
       copy: { title: 'Copier', width: '460px', rows: [
         { text: 'Copier 3 éléments vers :' },
         this.line('', [this.input('sftp://vps-prod/var/www/site/', { focus: true })]),

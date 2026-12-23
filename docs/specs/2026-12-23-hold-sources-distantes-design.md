@@ -63,6 +63,7 @@ Décidé avec lui : quatre types de source, **SMB, S3, SFTP et FTP**. **SSH n'es
 | Connexion en cours, mot de passe refusé, première connexion, empreinte changée (sombre, clair) | `Connexion`, `MotDePasse`, `HoteInconnu`, `Empreinte`, `EmpreinteClair` |
 | Connexion perdue, serveur lent, hôte injoignable, accès refusé, dossier vide, 41 000 objets | `Perdue`, `Lent`, `Injoignable`, `Refus`, `Vide`, `Beaucoup` |
 | F5 vers SFTP, fenêtre des copies (sombre, clair) | `Copier`, `Copies`, `CopiesClair` |
+| Certificat FTPS invalide (refus par défaut), modifications F4 non renvoyées après un plantage | `Certificat`, `NonRenvoyes` |
 
 Tous les écrans sont des états d'un même composant, `Distant.dc.html` (réglages `theme` et `scene`), qui reprend la fenêtre réelle des lots 1 à 3 : barre de titre, volets, ligne de commande, barre des touches.
 
@@ -193,26 +194,53 @@ Total Commander : `Ctrl F` se connecte à un serveur FTP (sa liste de connexions
 
 Ajoutée après la revue du 2026-12-23 (review-qa). Règle commune : **dans le doute, Hold ne supprime rien et ne remplace rien** ; il le dit sur la carte et laisse l'utilisateur choisir.
 
+### Identité d'un fichier
+
+Une copie, une reprise, une suppression de source ou un renvoi ne s'appuient que sur une **identité fiable** du fichier, c'est-à-dire une preuve que son contenu n'a pas changé. Taille et date seules n'en sont pas une : un fichier peut changer en gardant les deux.
+
+| Où est le fichier | Identité fiable | Contrôle au moment d'agir |
+|---|---|---|
+| Disque local (NTFS) | Numéro de fichier, taille, date à 100 ns et numéro du journal des changements (USN) | Hold ouvre le fichier sans partage d'écriture, relit l'identité, puis agit par ce même accès : personne ne peut le changer entre les deux |
+| S3 | ETag (et `VersionId` si le bucket garde les versions) | Lectures avec `If-Match` ; écriture et suppression conditionnelles (`If-Match`) quand le service les accepte, sinon relecture de l'ETag juste avant, et la fenêtre de course restante est dite plus bas |
+| SFTP | Un hachage du contenu, si le serveur sait le calculer (extension `check-file`) | Hachage recalculé juste avant d'agir |
+| SFTP sans `check-file`, FTP | **Aucune** : taille et date seulement | Voir les règles prudentes ci-dessous |
+| SMB | Comme le disque local, par Windows (numéro de fichier, taille, date) | Accès sans partage d'écriture, comme le lot 3 |
+
 ### Reprise d'une copie
 
-- Une reprise n'a lieu que si les deux bouts n'ont pas changé depuis le départ. Hold note au départ, pour la source et pour la partie déjà écrite : taille, date de modification, et l'identité que le protocole donne (ETag et `UploadId` S3 ; pour SFTP et FTP, taille et date seulement).
-- SFTP, FTP : reprise à la fin de la partie écrite si la source a la même taille et la même date, et si la partie écrite a la taille notée. S3 : reprise de l'envoi en morceaux tant que le même `UploadId` existe et que la source n'a pas changé ; une réception reprend par plage seulement si l'ETag n'a pas changé.
-- Dans tout autre cas, ou si le serveur ne donne pas de quoi comparer, le fichier **recommence** depuis le début, sous le nom temporaire. Le détail de la carte le dit : « repris depuis le début : le fichier a changé ».
-- **Vérification** avant de considérer un fichier copié : la taille écrite égale celle de la source ; S3 compare en plus la somme de contrôle que le service rend ; SFTP compare un hachage si le serveur sait le calculer (extension `check-file`), sinon la taille seule.
-- **F6 (déplacer)** ne supprime une source qu'après la vérification de sa copie, fichier par fichier, comme le lot 3 (un déplacement garde chaque source dont la copie n'est pas finie). Annulé, interrompu ou en erreur : rien n'est supprimé de ce qui n'a pas été vérifié ; la carte dit « 3 éléments non déplacés : la source est gardée ».
+- **Réception depuis S3** : reprise par plage avec `If-Match` sur l'ETag noté au départ ; le service refuse si l'objet a changé, et le fichier recommence.
+- **Envoi vers S3** : reprise de l'envoi en morceaux tant que le même `UploadId` existe et que la source locale a la même identité (USN compris).
+- **Envoi vers SFTP ou FTP** depuis le disque : la partie déjà écrite est sous un nom temporaire que seul Hold écrit (voir « Noms temporaires ») ; reprise à sa fin si la source locale a la même identité et si la partie écrite a la taille notée. Sinon, elle recommence.
+- **Réception depuis SFTP ou FTP** : **jamais de reprise**, faute d'identité fiable de la source ; le fichier recommence depuis le début. La carte le dit : « repris depuis le début ».
+- **Vérification** quand un fichier est fini : S3 compare la somme de contrôle que le service rend (CRC ou MD5) ; SFTP avec `check-file` compare les hachages ; ailleurs, la **taille seule** est vérifiée, et Hold ne parle pas de vérification du contenu (la carte dit « copié », jamais « vérifié »).
+
+### Déplacer (F6) et renommer sur S3
+
+- F6 ne supprime une source qu'après sa copie finie, fichier par fichier, comme le lot 3 ; annulé, interrompu ou en erreur, rien n'est supprimé de ce qui n'est pas fini (« 3 éléments non déplacés : la source est gardée »).
+- **Juste avant de supprimer** une source, Hold contrôle qu'elle a encore l'identité notée **au départ de sa copie** (tableau ci-dessus). Différente : la source n'est pas supprimée, la carte la nomme (« rapport.pdf a changé pendant la copie : il est gardé »).
+- **Source sans identité fiable** (SFTP sans `check-file`, FTP) : F6 copie, puis **ne supprime pas tout seul**. La carte finit par « Copie faite. Les 3 sources sur vps-prod n'ont pas pu être vérifiées. » et un bouton « Supprimer les sources sur vps-prod » qui passe par la fenêtre « Supprimer définitivement » du lot 3 **(R, Question 13)**.
+- **Renommer un fichier sur S3** (copie sur le serveur, puis suppression) : la copie porte `x-amz-copy-source-if-match` (l'ETag lu) ; la suppression de l'ancien est conditionnelle à ce même ETag quand le service l'accepte, sinon précédée d'une relecture. L'ancien a changé : il est gardé et la ligne d'alerte le dit ; les deux objets restent.
+- Fenêtre de course restante, dite dans la spec et dans les tests : sur un service S3 sans suppression conditionnelle, un objet réécrit entre la relecture et la suppression est perdu. Avec un bucket qui garde les versions, la suppression vise le `VersionId` lu, et ce cas ne se produit pas.
 
 ### Remplacer, publier, annuler
 
 | Type | Comment « Remplacer » publie | Ce que l'utilisateur sait |
 |---|---|---|
 | SMB | Comme le lot 3 sur un partage : nom temporaire, puis remplacement d'un seul coup | L'ancien est perdu (pas de corbeille réseau) |
-| SFTP | Écrit `.nom.hold-<n>` à côté, puis `posix-rename` qui remplace d'un seul coup si le serveur l'offre ; sinon renomme l'ancien en `.nom.hold-old-<n>`, place le nouveau, puis supprime l'ancien | L'ancien est perdu une fois le nouveau en place |
-| FTP | Même suite que SFTP sans `posix-rename` (renommer l'ancien, placer, supprimer) | Idem |
-| S3 | L'écriture d'un objet est d'un seul coup : l'objet nouveau remplace l'ancien quand l'envoi se termine, jamais avant | L'ancien est perdu, sauf si le bucket garde les versions |
+| SFTP | Écrit sous un nom temporaire à côté, puis `posix-rename` qui remplace d'un seul coup si le serveur l'offre ; sinon renomme l'ancien sous un nom temporaire, place le nouveau, puis supprime l'ancien | L'ancien est perdu une fois le nouveau en place |
+| FTP | Même suite que SFTP sans `posix-rename` | Idem |
+| S3 | L'écriture d'un objet est d'un seul coup ; avec `If-Match` sur l'ETag vu à la question quand le service l'accepte | L'ancien est perdu, sauf si le bucket garde les versions |
 
-- **Échec au moment de publier** : le nouveau reste sous son nom temporaire, l'ancien est remis sous son nom s'il avait été renommé ; la carte dit « rapport.pdf non remplacé : l'ancien est gardé » et propose « Supprimer le fichier temporaire ». Si l'ancien ne peut pas être remis, la carte le dit avec son nom temporaire (`.rapport.pdf.hold-old-1`) : rien n'est effacé.
-- **Ctrl Z d'un envoi** : il supprime ce que l'envoi a créé, avec la fenêtre « Supprimer définitivement » du lot 3 (confirmation). Un fichier que l'envoi a **remplacé** n'est pas supprimé par Ctrl Z : l'ancien ne peut pas revenir, la fenêtre le dit (« L'ancien rapport.pdf a été remplacé : il ne peut pas revenir. Le nouveau reste. »). Un fichier changé sur le serveur depuis l'envoi (taille ou date) n'est pas supprimé : il est nommé dans la fenêtre et laissé.
-- **Renommer sur S3** (copie puis suppression) : la suppression de l'ancien n'a lieu qu'après la copie vérifiée ; un échec entre les deux laisse les deux objets et le dit.
+- **Noms temporaires** : `.<nom>.hold-<copie>-<n>` (nouveau) et `.<nom>.hold-<copie>-ancien` (ancien), où `<copie>` est 8 caractères aléatoires propres à cette copie ; Hold ne crée jamais un nom qui existe déjà (création exclusive) et note chaque nom temporaire dans le journal de la copie avant de l'écrire.
+- **Destination changée entre la question et la publication** : juste avant de publier, Hold relit l'identité de la destination et la compare à celle qu'il a montrée à la question. Différente : il redemande (« rapport.pdf a changé sur vps-prod depuis la question. »). Sans identité fiable, il compare taille et date et le dit : la fenêtre « Si un fichier existe » montre alors « vps-prod ne permet pas de savoir si un fichier a changé : Hold compare taille et date. »
+- **Échec ou coupure pendant la publication** : à la reconnexion, Hold **réconcilie** avant toute autre action sur ce fichier : il liste le nom final et les noms temporaires notés au journal, et en déduit l'état (rien de fait, ancien de côté, nouveau en place). Il ne supprime l'ancien que si le nouveau est en place sous le nom final, avec la taille attendue (et le hachage si le serveur le donne).
+  - État reconnu, publication pas faite : l'ancien est remis sous son nom ; la carte dit « rapport.pdf non remplacé : l'ancien est gardé » et propose « Supprimer le fichier temporaire ».
+  - État **indéterminé** (noms inattendus, tailles qui ne collent pas) : Hold ne touche plus à rien ; la carte dit « Hold ne sait pas si rapport.pdf a été remplacé sur vps-prod. Les fichiers .rapport.pdf.hold-… sont gardés. » avec « Ouvrir le dossier ».
+- **Ctrl Z d'un envoi** : il supprime ce que l'envoi a créé, par la fenêtre « Supprimer définitivement » du lot 3. Un fichier que l'envoi a **remplacé** n'est pas supprimé par Ctrl Z : l'ancien ne peut pas revenir, la fenêtre le dit (« L'ancien rapport.pdf a été remplacé : il ne peut pas revenir. Le nouveau reste. »). Un fichier qui n'a plus l'identité laissée par l'envoi, ou dont l'identité n'est pas fiable et dont taille ou date ont bougé, n'est pas supprimé : il est nommé dans la fenêtre et laissé.
+
+### Tests des garanties
+
+Contre des serveurs en conteneurs et MinIO, avec un mandataire réseau qui coupe à la demande : source changée **à taille et date égales** pendant une coupure (reprise refusée, F6 ne supprime pas) ; source changée entre la fin de la copie et sa suppression ; destination changée entre la question et la publication ; coupure avant, pendant et après chaque renommage de la publication (réconciliation, état indéterminé) ; renommage S3 avec l'ancien réécrit entre copie et suppression ; deux copies qui visent le même nom.
 
 ### Secrets
 
@@ -227,8 +255,11 @@ Ajoutée après la revue du 2026-12-23 (review-qa). Règle commune : **dans le d
 - Dans l'état, les favoris, l'historique, la session, les onglets et la file, une source distante est désignée par `id` de connexion et chemin, jamais par son nom. L'adresse `sftp://vps-prod/…` n'est qu'une **écriture** pour l'utilisateur.
 - Renommer une connexion change ce qu'on voit partout (onglets, favoris, titres) sans rien casser. La retirer laisse les favoris qui la visent, grisés, avec l'info-bulle « Connexion retirée » ; les onglets ouverts dessus retournent à leur dernier dossier local.
 - Un nom est unique sans casse, et ne contient ni `/`, ni `:`, ni `@`, ni espace au début ou à la fin (refus « Ce nom est déjà pris. », « Un nom de connexion ne peut pas contenir / : @ »).
-- Lire une adresse tapée : `type://nom/chemin` cherche le nom parmi les connexions de ce type ; `type://utilisateur@hôte[:port]/chemin` cherche une connexion de mêmes hôte, port et utilisateur, et ouvre « Nouvelle connexion » remplie s'il n'y en a pas, ou la liste des candidates s'il y en a plusieurs. Les caractères spéciaux d'un chemin s'écrivent tels quels ; `%` suivi de deux chiffres hexadécimaux est lu comme un octet (`%20`).
-- S3 : `s3://nom/bucket/clé`. Avec un bucket fixé dans la connexion, le premier segment est déjà dans le bucket.
+- Lire une adresse tapée : `type://nom/chemin` cherche le nom parmi les connexions de ce type ; `type://utilisateur@hôte[:port]/chemin` cherche une connexion de mêmes hôte, port et utilisateur, et ouvre « Nouvelle connexion » remplie s'il n'y en a pas, ou la liste des candidates s'il y en a plusieurs. Après `type://nom/`, le chemin est pris **tel quel**, sans aucun décodage : `%20` reste les trois caractères `%20`, une espace s'écrit comme une espace. Un chemin s'écrit donc et se relit à l'identique (aller-retour). Un caractère de contrôle n'est pas tapable ; une clé S3 qui en contient s'ouvre par la liste, pas par une adresse.
+- S3 : une seule forme, toujours avec le bucket : `s3://nom/bucket/clé`. Une connexion à bucket fixé l'ouvre à `s3://aws-perso/photos-famille/` et écrit ses adresses de la même façon ; une adresse vers un autre bucket est refusée : « aws-perso est limitée au bucket photos-famille. »
+  - Aller-retour, sans bucket fixé : la clé `2026/Noël 01.jpg` du bucket `photos-famille` s'écrit `s3://aws-perso/photos-famille/2026/Noël 01.jpg`, et cette adresse rouvre cette clé.
+  - Avec bucket fixé `photos-famille` : la même clé s'écrit à l'identique ; `s3://aws-perso/2026/Noël 01.jpg` est refusée (bucket `2026` différent), jamais lue comme une clé du bucket fixé.
+  - Une clé `rapport%20final.pdf` s'écrit `s3://aws-perso/docs/rapport%20final.pdf` et reste cette clé.
 
 ### Déconnexion et sessions partagées
 
@@ -239,10 +270,14 @@ Ajoutée après la revue du 2026-12-23 (review-qa). Règle commune : **dans le d
 ### S3 : buckets, préfixes et objets
 
 - Si le compte ne peut pas lister les buckets (`AccessDenied`), la racine ne montre rien et dit dans la ligne d'alerte : « Ce compte ne peut pas lister les buckets : indiquez le bucket dans la connexion. » Un bucket indiqué est ouvert directement, sans liste.
-- Un préfixe (`photos/`) est un dossier ; un objet de clé `photos/` (marqueur) n'est pas montré à part, il marque seulement que le dossier existe même vide. Un objet `photos` sans barre et un préfixe `photos/` qui coexistent sont deux lignes : le dossier et le fichier, comme dans la console S3.
-- Supprimer un dossier supprime tous les objets du préfixe et son marqueur, et rien d'autre (pas l'objet `photos` voisin). Copier un dossier vers le disque crée le dossier ; un objet et un préfixe de même nom copiés ensemble vers le disque donnent un conflit de noms du lot 3.
-- Une page de liste refusée au milieu laisse ce qui est déjà lu, avec « Lecture incomplète : accès refusé à une partie de ce dossier. » ; F8 et F6 sur ce dossier sont refusés tant qu'il n'est pas lu en entier.
-- Tests contre MinIO : compte limité à un bucket, objet et préfixe de même nom, marqueur seul, liste refusée en cours.
+- Un préfixe (`photos/`) est un dossier. Un objet de clé `photos/` **vide** est un marqueur : il n'est pas montré, il fait seulement exister le dossier vide. Un objet `photos/` **non vide** est montré dans le dossier comme un fichier nommé « (objet photos/) », avec sa taille ; copié vers le disque, il devient le fichier `photos\_objet-dossier-s3` ; copié vers S3, il redevient l'objet `photos/` **(R)**.
+- Un objet `photos` sans barre et un préfixe `photos/` qui coexistent sont deux lignes : le dossier et le fichier, comme dans la console S3. Copiés ensemble vers le disque, ils donnent un conflit de noms du lot 3.
+- Supprimer un dossier supprime les objets du préfixe, son marqueur et son objet non vide, tous nommés dans la confirmation (« dont l'objet photos/ de 12 Ko »), et rien d'autre (pas l'objet `photos` voisin).
+- **Liste incomplète** : une page refusée au milieu laisse ce qui est lu, avec « Lecture incomplète : accès refusé à une partie de ce dossier. » Toute opération **récursive** (F8, F6, taille d'un dossier, copie de dossier) énumère d'abord tout ce qu'elle va toucher, sous-dossiers compris :
+  - F8 et F6 : si une partie ne peut pas être listée, l'opération est refusée avant d'avoir rien supprimé : « Une partie de photos/ ne peut pas être lue : rien n'est supprimé. »
+  - Copie (F5) : elle copie ce qui est lisible, puis la carte dit « Copie incomplète : 2 parties de photos/ n'ont pas pu être lues » avec leur liste.
+  - Taille : « au moins 1,2 Go ».
+- Tests contre MinIO : compte limité à un bucket, objet et préfixe de même nom, marqueur seul, objet `photos/` non vide copié dans les deux sens, liste refusée dans un sous-dossier avant F8, F6 et F5.
 
 ### Certificats TLS (FTPS, S3)
 
@@ -262,11 +297,20 @@ Ajoutée après la revue du 2026-12-23 (review-qa). Règle commune : **dans le d
 
 ### Copies temporaires et F4
 
-- Les fichiers reçus pour Entrée, F4, Ctrl Q et F3 vivent sous `%TEMP%\Hold\<instance>\<id de connexion>\`, comme les copies d'archive du lot 4 : accès réservé à l'utilisateur (ACL par défaut du dossier temporaire du profil), effacés à la fermeture de Hold, et les dossiers d'un Hold qui n'existe plus effacés au lancement suivant (règle du lot 4).
-- **Exception F4** : une copie modifiée et pas encore renvoyée n'est **jamais** effacée. À la fermeture, Hold demande : « nginx.conf modifié n'a pas été renvoyé à vps-prod. » ; « Renvoyer », « Garder la copie » (elle va dans `%LOCALAPPDATA%\Hold\Non renvoyés\`), « Abandonner les changements ». Après un plantage, le lancement suivant fait la même proposition.
-- Enregistrements rapides : un seul renvoi à la fois par fichier ; un enregistrement pendant un renvoi attend sa fin, et seul le dernier état part. Pendant une coupure, les renvois attendent (« en pause : connexion perdue ») et partent au retour.
-- Changement sur le serveur : avant chaque renvoi, Hold compare taille et date du fichier distant (et l'ETag pour S3) à celles notées à la réception ou au dernier renvoi. Différent, ou impossible à savoir : « nginx.conf a changé sur vps-prod depuis que vous l'avez ouvert. » ; « Remplacer quand même », « Garder les deux » (renvoie `nginx (2).conf`), « Annuler ». FTP sans date fiable (`MDTM` absent) compare la taille seule et le dit dans cette fenêtre.
-
+- **Entrée, Ctrl Q, F3** : le fichier reçu vit sous `%TEMP%\Hold\<instance>\<id de connexion>\`, comme les copies d'archive du lot 4 (accès réservé à l'utilisateur par l'ACL du dossier temporaire du profil, lecture seule). Effacé à la fermeture ; les dossiers d'un Hold qui n'existe plus sont effacés au lancement suivant. Ces copies ne sont jamais renvoyées : les effacer ne perd rien.
+- **F4** : la copie à modifier vit **ailleurs**, sous `%LOCALAPPDATA%\Hold\Édition\<id d'édition>\`, que le nettoyage du dossier temporaire ne touche jamais.
+- **Journal d'édition** : `%LOCALAPPDATA%\Hold\edition.json`, écrit sur disque (écriture dans un fichier à côté, vidage, puis remplacement d'un seul coup) **avant** d'ouvrir l'éditeur. Pour chaque fichier : connexion (`id`), chemin distant, identité distante à la réception, chemin local, hachage SHA-256 et taille de la copie à la réception, puis, à chaque renvoi, l'état (`à renvoyer`, `renvoi en cours`, `renvoyé`) avec le hachage envoyé et l'identité distante obtenue.
+- **Ce qui est effacé** : une copie d'édition n'est effacée que si le journal dit `renvoyé` et que son hachage est celui du dernier renvoi, ou s'il dit qu'elle n'a jamais changé et que son hachage est celui de la réception. **Dans tout autre cas**, y compris une entrée illisible, un fichier verrouillé par l'éditeur ou un hachage qui ne correspond à rien, elle est **gardée**.
+- **À la fermeture** : si une copie a changé sans être renvoyée, Hold demande : « nginx.conf modifié n'a pas été renvoyé à vps-prod. » ; « Renvoyer » (par défaut), « Garder la copie », « Abandonner les changements » (confirmation).
+- **Après un plantage** : au lancement suivant, avant tout nettoyage, Hold lit le journal et montre la fenêtre « Modifications non renvoyées » pour chaque copie gardée par la règle ci-dessus : fichier, connexion, chemin distant, heure de la dernière modification ; un état `renvoi en cours` dit « Le renvoi a peut-être eu lieu : comparez avant de renvoyer. » Boutons « Renvoyer… » (par défaut, passe par la vérification du serveur ci-dessous), « Ouvrir la copie », « Garder pour plus tard » ; « Abandonner » à gauche, avec confirmation. Rien n'est effacé sans un de ces choix.
+- **Enregistrements rapides** : un seul renvoi à la fois par fichier ; un enregistrement pendant un renvoi attend sa fin, et seul le dernier état part. Pendant une coupure, les renvois attendent (« en pause : connexion perdue ») et partent au retour, avec la vérification ci-dessous.
+- **Changement sur le serveur** : avant chaque renvoi, Hold compare le fichier distant à l'identité notée à la réception ou au dernier renvoi.
+  - Identité fiable (S3, SFTP avec `check-file`) : même identité → renvoi sans question, publié avec `If-Match` sur S3 quand le service l'accepte.
+  - Sans identité fiable mais fichier de 16 Mo au plus : Hold relit le fichier distant et compare son hachage SHA-256 à celui noté ; même contenu → renvoi sans question.
+  - Sans identité fiable et plus de 16 Mo (FTP, SFTP sans `check-file`) : Hold **demande à chaque renvoi** : « Hold ne peut pas savoir si nginx.conf a changé sur vps-prod. » ; « Renvoyer », « Garder les deux », « Annuler ».
+  - Changé : « nginx.conf a changé sur vps-prod depuis que vous l'avez ouvert. » ; « Remplacer quand même », « Garder les deux » (renvoie `nginx (2).conf`), « Annuler » (par défaut).
+  - La publication suit « Remplacer, publier, annuler » : nom temporaire, relecture de taille et date juste avant de renommer, réconciliation après une coupure.
+- Tests : plantage simulé après la réception, après l'écriture du journal, pendant l'enregistrement de l'éditeur, pendant le renvoi, entre le renvoi et la mise à jour du journal ; à chaque fois, la copie modifiée est retrouvée et rien n'est effacé.
 
 ## Architecture
 
@@ -315,3 +359,4 @@ En PR empilées, comme le lot 4 **(R)** :
 10. **Certificats TLS.** Recommandé : refuser un certificat invalide, permettre de lui faire confiance après une seconde confirmation, jamais de repli vers FTP en clair. Ou refuser toujours.
 11. **Secrets partagés.** Recommandé : un secret par connexion, même sur le même hôte et le même compte. Ou un secret partagé par hôte et compte.
 12. **S3 : dates.** Garder la date d'un fichier dans une métadonnée `mtime` (comme rclone), ou montrer seulement la date d'envoi ?
+13. **F6 depuis SFTP ou FTP sans hachage.** Recommandé : copier, puis proposer de supprimer les sources par un bouton sur la carte. Ou les supprimer seules si taille et date n'ont pas bougé (plus rapide, moins sûr).
