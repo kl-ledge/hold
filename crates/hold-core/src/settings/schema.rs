@@ -175,10 +175,6 @@ pub struct Settings {
     /// ones (lot 5). Not a list of letters: none.
     #[serde(deserialize_with = "or_default")]
     pub index_drives: Vec<char>,
-    /// The drives whose « Indexer » offer was crossed out (« Ne plus proposer pour E: »), by
-    /// letter (lot 5). Not a list of letters: none.
-    #[serde(deserialize_with = "or_default")]
-    pub index_dismissed: Vec<char>,
 }
 
 /// How many searches [`Settings::search_history`] keeps.
@@ -216,7 +212,6 @@ impl Default for Settings {
             favorites: serde_json::Value::Array(Vec::new()),
             search_history: Vec::new(),
             index_drives: Vec::new(),
-            index_dismissed: Vec::new(),
         }
     }
 }

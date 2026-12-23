@@ -20,9 +20,7 @@ use crate::format::{datetime_fr, size_fr};
 use crate::icons;
 use crate::keymap::Action;
 use crate::path;
-use crate::search::{
-    Hit, Query, RootState, fold, indexing, messages as text, root_letter, utf16_ranges,
-};
+use crate::search::{Hit, Query, RootState, indexing, messages as text, root_letter, utf16_ranges};
 use crate::settings::{KeptSearch, SEARCH_HISTORY};
 
 /// The rows of the list shown at once; PgUp and PgDn move by as many.
@@ -30,9 +28,6 @@ pub const SEARCH_ROWS: usize = 12;
 
 /// The most results one search gives.
 pub const MAX_HITS: usize = 10_000;
-
-/// The excluded folders the gray line names, folded.
-const EXCLUDED_SHOWN: [&str; 3] = ["appdata", "node_modules", ".git"];
 
 /// A search to run in the index; its answer comes back through [`Core::on_search`] with
 /// `token`. A newer job makes it late: the index may drop it.
@@ -59,8 +54,6 @@ pub enum IndexNotice {
         letter: char,
         /// The button's text.
         label: String,
-        /// The cross's text, « Ne plus proposer pour E: » ([`Core::index_dismiss_drive`]).
-        dismiss: String,
     },
     /// « Réessayer »: walks a failed drive again ([`Core::index_retry`]).
     Retry {
@@ -158,12 +151,10 @@ pub(crate) struct Searches {
     asked: HashSet<PathBuf>,
     /// The index's roots and their states; `None` before the index says anything.
     roots: Option<Vec<(PathBuf, RootState)>>,
-    /// The gray line was shown this session, for the answer of that token.
+    /// The gray line is shown once a session, with the first search's answer (that token).
     excluded: Option<u64>,
     pub(crate) history: Vec<KeptSearch>,
     pub(crate) index_drives: Vec<char>,
-    /// The drives whose « Indexer » offer was crossed out (« Ne plus proposer pour E: »).
-    pub(crate) index_dismissed: Vec<char>,
     /// The wall clock, in milliseconds since 1970 (the past searches' dates).
     pub(crate) now: fn() -> i64,
 }
@@ -175,11 +166,7 @@ fn wall_ms() -> i64 {
 }
 
 impl Searches {
-    pub(crate) fn new(
-        history: &[KeptSearch],
-        index_drives: &[char],
-        index_dismissed: &[char],
-    ) -> Self {
+    pub(crate) fn new(history: &[KeptSearch], index_drives: &[char]) -> Self {
         Self {
             open: false,
             text: String::new(),
@@ -194,7 +181,6 @@ impl Searches {
             excluded: None,
             history: history.iter().take(SEARCH_HISTORY).cloned().collect(),
             index_drives: index_drives.to_vec(),
-            index_dismissed: index_dismissed.to_vec(),
             now: wall_ms,
         }
     }
@@ -327,7 +313,7 @@ impl Core {
         hits.truncate(MAX_HITS);
         s.answered = Some(token);
         s.hits = hits;
-        if s.excluded.is_none() && s.hits.iter().any(excluded_folder) {
+        if s.excluded.is_none() {
             s.excluded = Some(token);
         }
         s.settle();
@@ -480,16 +466,6 @@ impl Core {
         fx
     }
 
-    /// « Ne plus proposer pour E: »: the drive's offer is not made again; kept with the
-    /// settings.
-    pub fn index_dismiss_drive(&mut self, letter: char) -> Effects {
-        let letter = letter.to_ascii_uppercase();
-        if letter.is_ascii_alphabetic() && !self.search.index_dismissed.contains(&letter) {
-            self.search.index_dismissed.push(letter);
-        }
-        Effects::default()
-    }
-
     /// « Réessayer »: the failed drive is walked again ([`Effects::index_retry`]).
     pub fn index_retry(&mut self, letter: char) -> Effects {
         Effects {
@@ -551,17 +527,12 @@ impl Core {
             return (text::building(l, percent), Some(percent.unwrap_or(0)), None);
         }
         let drives = indexing(&self.drives, roots);
-        let dismissed = &self.search.index_dismissed;
-        let unindexed: Vec<_> = drives
-            .iter()
-            .filter(|d| d.state.is_none() && !dismissed.contains(&d.letter))
-            .collect();
+        let unindexed: Vec<_> = drives.iter().filter(|d| d.state.is_none()).collect();
         if let Some(offer) = unindexed.first() {
             let letters: Vec<char> = unindexed.iter().map(|d| d.letter).collect();
             let notice = IndexNotice::AddDrive {
                 letter: offer.letter,
                 label: text::add_drive(offer.letter, offer.kind),
-                dismiss: text::dismiss_drive(offer.letter),
             };
             let line = text::unindexed(roots.len(), &letters_fr(&letters), letters.len());
             return (line, None, Some(notice));
@@ -677,15 +648,4 @@ impl Core {
             modified,
         }
     }
-}
-
-/// A result that is one of the excluded folders the gray line names: the search could have
-/// found something inside.
-fn excluded_folder(hit: &Hit) -> bool {
-    hit.is_dir
-        && path::file_name(&hit.path).is_some_and(|n| {
-            EXCLUDED_SHOWN
-                .iter()
-                .any(|x| fold(n) == x.chars().collect::<Vec<_>>())
-        })
 }
