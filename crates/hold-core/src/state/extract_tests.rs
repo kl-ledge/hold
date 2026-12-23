@@ -307,6 +307,59 @@ fn an_undo_cancelled_at_once_can_be_asked_again() {
     assert_eq!((ops.can_undo, ops.can_redo), (false, true));
 }
 
+/// An undo, or a redo, cancelled while it waits behind another operation can be asked again: it is
+/// given back once, whatever its thread still says, and the other list is as it was.
+#[test]
+fn an_undo_cancelled_while_waiting_is_kept() {
+    fn waits(core: &mut Core, id: OpId) {
+        let disks = vec![1];
+        let network = false;
+        let fx = core.on_op_lanes(id, Lanes { disks, network });
+        assert!(fx.op_run.is_empty(), "the disk is busy: it waits");
+    }
+    fn cancelled(core: &mut Core, id: OpId) -> (bool, bool) {
+        core.op_cancel(id);
+        let late = Outcome {
+            cancelled: true,
+            ..Outcome::default()
+        };
+        core.on_op_done(id, late);
+        let ops = core.snapshot().ops;
+        (ops.can_undo, ops.can_redo)
+    }
+    let mut core = entered();
+    on(&mut core, "lisez.txt");
+    let first = extract(&mut core, r"E:\un\");
+    runs(&mut core, first.id);
+    core.on_op_done(first.id, done(&[r"E:\un\lisez.txt"]));
+    let busy = extract(&mut core, r"E:\deux\");
+    runs(&mut core, busy.id);
+
+    let undo = act(&mut core, Action::Undo).ops.remove(0);
+    waits(&mut core, undo.id);
+    assert_eq!(cancelled(&mut core, undo.id), (true, false));
+    let again = act(&mut core, Action::Undo).ops.remove(0);
+    assert_eq!(again.work, undo.work);
+    assert!(!core.snapshot().ops.can_undo, "given back once");
+    core.on_op_done(again.id, done(&["x"]));
+
+    let redo = act(&mut core, Action::Redo).ops.remove(0);
+    waits(&mut core, redo.id);
+    assert_eq!(cancelled(&mut core, redo.id), (false, true));
+    let again = act(&mut core, Action::Redo).ops.remove(0);
+    assert_eq!(again.work, redo.work);
+    assert!(!core.snapshot().ops.can_redo, "given back once");
+
+    // once something else was done, what could be redone stays forgotten
+    waits(&mut core, again.id);
+    let new = Work::NewFolder {
+        path: r"E:\neuf".into(),
+    };
+    let tab = core.tab(0, 0).id;
+    core.start_op(new, tab, Origin::New, false, &mut Effects::default());
+    assert_eq!(cancelled(&mut core, again.id), (false, false));
+}
+
 /// What was extracted before a stop can be undone.
 #[test]
 fn a_partial_extraction_can_be_undone() {
