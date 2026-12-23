@@ -2,7 +2,8 @@
 //! drives and their disks, the network probe, copying and moving files, opening a file,
 //! launching a program or the editor, a file's first bytes, a PDF's pages, environment
 //! variables, the local time zone, the window's frame, the shell's icons and thumbnails, and what
-//! the archive crate asks Windows, the mark of the web and the processes that live.
+//! the archive crate asks Windows, the mark of the web and the processes that live; and for the
+//! name index, folders listed with their file ids, the change journal and the idle time.
 //!
 //! All of Hold's `unsafe` lives here, each block with a `// SAFETY:` comment and a link to
 //! the API's documentation on Microsoft Learn. The crate is empty on other platforms, so
@@ -20,6 +21,8 @@ pub mod disk;
 pub mod drives;
 pub mod env;
 pub mod extpin;
+pub mod idle;
+pub mod index_dir;
 pub mod launch;
 pub mod listing;
 pub mod menu_theme;
@@ -39,6 +42,7 @@ pub mod thumb_limit;
 pub mod thumbs;
 pub mod time;
 pub mod trace;
+pub mod usn;
 pub mod watch;
 pub mod wide;
 pub mod window;
