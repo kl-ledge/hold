@@ -1,5 +1,6 @@
 //! The French texts of « Rechercher partout » (spec lot 5, Partie 1), word for word.
 
+use super::content::ContentError;
 use crate::drive::DriveKind;
 use crate::format::NBSP;
 use crate::messages::count_fr;
@@ -106,3 +107,20 @@ pub const NO_RESULT: &str = "Aucun résultat";
 
 /// The list's header over the past searches.
 pub const RECENT: &str = "Recherches récentes";
+
+/// Alt F7 with a content, a size or a date on « Tous les lecteurs indexés » (Partie 2).
+pub const FOLDERS_ONLY: &str =
+    "Choisissez où chercher : le contenu, la taille et la date se lisent dossier par dossier.";
+
+/// Alt F7 with « Dans » empty.
+pub const NO_PLACE: &str = "Choisissez où chercher.";
+
+/// The line under « Contenu » when its regular expression is refused.
+pub fn content_error(error: ContentError) -> &'static str {
+    match error {
+        ContentError::Invalid => {
+            "Expression régulière invalide : vérifiez les parenthèses, crochets et barres obliques inverses."
+        }
+        ContentError::TooBig => "Expression régulière trop lourde : simplifiez-la.",
+    }
+}
