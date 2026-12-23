@@ -53,6 +53,14 @@ Spec : [`2026-12-22-hold-lot-4-design.md`](../specs/2026-12-22-hold-lot-4-design
 - Texte et code, images, PDF.
 - Archives comme des dossiers (`rf-archive`), Alt F5, Alt F9, Alt Maj F9.
 
+## Sources distantes (après le lot 4)
+
+Spec : [`2026-12-23-hold-sources-distantes-design.md`](../specs/2026-12-23-hold-sources-distantes-design.md) · Maquettes : [`docs/mockups/sources-distantes/`](../mockups/sources-distantes/). Décidé par le propriétaire le 2026-12-23 : un lot à part, juste après le lot 4, sans renuméroter les suivants. Quatre PR, SMB d'abord.
+
+- SMB : partages ouverts par leur adresse (`\\serveur`, `\\serveur\partage`), liste des partages, identifiants demandés et retenus par Windows ; connexions enregistrées.
+- SFTP, puis S3, puis FTP et FTPS : connexions, copies avec reprise, garanties de remplacement de la spec.
+- Paramètres › Connexions (gérer, ranger, créer par le type d'abord) : ce lot apporte la fenêtre Paramètres avec cette seule rubrique ; les autres restent au lot 6.
+
 ## Lot 5, recherche
 
 - Index des noms (`rf-win/src/nameindex.rs`, `mft.rs`, `usn.rs`), champ de recherche, Ctrl F.
@@ -72,4 +80,4 @@ Spec : [`2026-12-22-hold-lot-4-design.md`](../specs/2026-12-22-hold-lot-4-design
 
 ## Lot 8, plus tard
 
-Transparence (flou Windows derrière la barre de titre), si le besoin se confirme. Renommage multiple, comparer et synchroniser les volets, glisser-déposer, vidéo et son dans l'aperçu, conversion, utilisation du disque, FTP et SFTP, onglets détachés et sessions, gestionnaire par défaut de Windows, boîtes Ouvrir et Enregistrer.
+Transparence (flou Windows derrière la barre de titre), si le besoin se confirme. Renommage multiple, comparer et synchroniser les volets, glisser-déposer, vidéo et son dans l'aperçu, conversion, utilisation du disque, onglets détachés et sessions, gestionnaire par défaut de Windows, boîtes Ouvrir et Enregistrer.
