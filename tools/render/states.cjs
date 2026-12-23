@@ -855,6 +855,8 @@ const PLACES = [
   { kind: "drive", text: "D:\\", note: "Données" },
   { kind: "drive", text: "E:\\", note: "Sauvegarde" },
   { kind: "otherPane", text: "E:\\Sauvegarde\\2026-12", note: "Autre volet" },
+  // (the cursor on `packages`, nothing marked: the selection is its folder)
+  { kind: "selection", text: "D:\\Projets\\berth\\packages", note: "Sélection" },
 ];
 /** The results tab's id. */
 const RESULTS_TAB = 9;
@@ -1000,6 +1002,7 @@ const LOT5 = {
       dateError: null,
       places: PLACES,
       names: ["facture", "*.pdf", "devis atelier", "nginx.conf"],
+      home: "D:\\Projets\\berth",
     };
   },
   // a rule Rust refuses: content on all the indexed drives, its line under « Dans »
