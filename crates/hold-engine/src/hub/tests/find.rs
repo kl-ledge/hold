@@ -6,8 +6,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use hold_core::keymap::Action;
+use hold_core::ops::Work;
 use hold_core::search::{Advanced, Hit, Places, Query, Rank};
 use hold_core::snapshot::{ListingState, Snapshot};
+use hold_core::state::Effects;
 
 use super::{Rig, rig};
 use crate::finder::{FindIndex, FindSkip, FindSource, Member};
@@ -244,4 +246,70 @@ fn results_found_in_an_archive_reach_the_tab() {
     // (a member's size and date are the table's: not read again)
     assert_eq!(*sink.unknown.lock().unwrap(), Vec::<PathBuf>::new());
     r.hub.intent(move |core| core.tab_close(tab));
+}
+
+/// A rename in a results tab: its name is looked for in the result's folder off the intents
+/// thread; taken, the field says so; free, the rename runs.
+#[test]
+fn a_rename_in_a_results_tab_looks_for_its_name_in_the_folder() {
+    let r = rig(None);
+    r.ready();
+    r.find(indexed("rapport"));
+    r.results_until(|status| status.contains("trouvés dans l'index"));
+    let commit = |name: &'static str| {
+        r.hub.intent_wait(move |core| {
+            let mut fx = Effects::default();
+            if core.snapshot().panes[0].tab.rename.is_none() {
+                for _ in 0..5 {
+                    let at = core.snapshot().panes[0].tab.cursor_name.clone();
+                    if at.is_some_and(|n| n.ends_with("rapport.xyz")) {
+                        break;
+                    }
+                    fx.merge(core.act(Action::Down, 10, 1));
+                }
+                fx.merge(core.act(Action::RenameInPlace, 10, 1));
+            }
+            let tab = core.snapshot().panes[0].tab.id;
+            fx.merge(core.rename_commit(tab, name, false));
+            fx
+        });
+    };
+    // taken: the refusal in the field, with the name found
+    commit("PRIS.xyz");
+    let s = r.until(|s| {
+        s.panes[0]
+            .tab
+            .rename
+            .as_ref()
+            .is_some_and(|f| f.refusal.is_some())
+    });
+    let field = s.panes[0].tab.rename.clone().expect("still open");
+    assert_eq!(
+        field.refusal.as_deref(),
+        Some("« Pris.xyz » existe déjà ici.")
+    );
+    let asked = r.ops.names_asked.lock().unwrap().clone();
+    assert_eq!(
+        asked,
+        [(
+            PathBuf::from(r"D:\x\PRIS.xyz"),
+            Some("hold-rename-check".to_string())
+        )]
+    );
+    assert!(r.ops.runs.lock().unwrap().is_empty(), "no rename");
+    // free: the rename runs, the field closes
+    commit("libre.xyz");
+    r.until(|s| s.panes[0].tab.rename.is_none());
+    let end = Instant::now() + Duration::from_secs(10);
+    while r.ops.runs.lock().unwrap().is_empty() {
+        assert!(Instant::now() < end, "the rename in time");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        r.ops.runs.lock().unwrap()[0].0,
+        Work::Rename {
+            from: PathBuf::from(r"D:\x\rapport.xyz"),
+            to: PathBuf::from(r"D:\x\libre.xyz"),
+        }
+    );
 }

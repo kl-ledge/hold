@@ -113,6 +113,15 @@ impl OpSource for WinOps {
     fn bin_refused(&self, paths: &[PathBuf]) -> Vec<PathBuf> {
         fastrecycle::bin_refused(paths)
     }
+
+    /// NTFS finds a name without case: anything there is taken. Its name is given as typed.
+    fn name_taken(&self, path: &Path) -> Option<String> {
+        std::fs::symlink_metadata(verbatim(path)).ok()?;
+        Some(
+            path::file_name(path)
+                .map_or_else(|| path.to_string_lossy().into_owned(), |n| n.to_string()),
+        )
+    }
 }
 
 /// `p`, or the nearest folder above it that exists (a destination not made yet).
