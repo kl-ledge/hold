@@ -47,6 +47,12 @@ pub fn list_failed(
     os_message: &dyn Fn(u32) -> String,
 ) -> Option<Alert> {
     let shown = dir.to_string_lossy();
+    if error == ListError::AccessDenied
+        && let Some(server) = path::server(dir)
+    {
+        let rest = format!(r" ne donne pas la liste de ses partages : tapez \\{server}\partage.");
+        return Some(Alert::new("", server, &rest));
+    }
     Some(match error {
         ListError::AccessDenied => Alert::new("Accès refusé : ", shown, ""),
         ListError::NotFound => Alert::new("Ce dossier n'existe plus : ", shown, ""),
@@ -124,6 +130,11 @@ pub fn password_prompt(archive: &str) -> String {
 /// What Alt F9 and Alt Shift F9 say when nothing they could take is an archive.
 pub const NO_ARCHIVE: &str = "Placez le curseur sur une archive.";
 
+/// Why nothing is written among the shares of a server.
+pub const SHARES_READ_ONLY: &str =
+    "Un partage ne se crée ni ne se supprime depuis Hold : ouvrez-le pour en gérer le contenu.";
+/// The same for WSL's distributions.
+pub const DISTRIBUTIONS_READ_ONLY: &str = "Une distribution Linux ne se crée ni ne se supprime depuis Hold : ouvrez-la pour en gérer le contenu.";
 /// Why nothing is written in an archive.
 pub const ARCHIVE_READ_ONLY: &str = "Cette archive est en lecture seule.";
 
@@ -282,6 +293,14 @@ pub fn summary(dirs: u64, files: u64, bytes: u64) -> String {
         counted(files, "fichier", "fichiers"),
         size_fr(bytes)
     )
+}
+
+/// The summary of a server's list: `5 partages sur nas`; of WSL's: `2 distributions Linux`.
+pub fn summary_shares(shares: u64, server: &str, wsl: bool) -> String {
+    match wsl {
+        true => counted(shares, "distribution Linux", "distributions Linux"),
+        false => format!("{} sur {server}", counted(shares, "partage", "partages")),
+    }
 }
 
 /// The summary of a listed folder with marks: `3 marqués sur 14, 1,2 Mo · ` before the

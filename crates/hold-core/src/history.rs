@@ -10,10 +10,12 @@ use crate::path;
 /// The name to put the cursor on in `to` after leaving `from`: the folder one came out of,
 /// when `to` is the folder it is in. That is going up, and going back to the folder one
 /// came down from. `None` when `to` is another place, or `from` has no name in it (a
-/// drive's root).
+/// drive's root). A share is in its server's list.
 pub fn came_from(from: &Path, to: &Path) -> Option<String> {
-    let up = path::parent(from)?;
-    path::same(&up, to).then(|| path::title(from))
+    let up = path::up(from)?;
+    // (a share's title is its whole address)
+    let name = |title: String| title.rsplit('\\').next().unwrap_or_default().to_string();
+    path::same(&up, to).then(|| name(path::title(from)))
 }
 
 /// The most places Back keeps; the oldest go first.

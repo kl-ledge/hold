@@ -299,6 +299,8 @@ pub enum DriveIcon {
     Usb,
     /// A network drive.
     Net,
+    /// The Linux distributions of WSL.
+    Wsl,
 }
 
 impl Core {
@@ -336,10 +338,14 @@ impl Core {
                     kind: match d.kind {
                         DriveKind::Removable => DriveIcon::Usb,
                         DriveKind::Network => DriveIcon::Net,
+                        DriveKind::Wsl => DriveIcon::Wsl,
                         _ => DriveIcon::Disk,
                     },
                     used: d.used_fraction(),
-                    current: current.eq_ignore_ascii_case(&format!("{}:", d.letter)),
+                    current: match d.kind {
+                        DriveKind::Wsl => path::is_wsl(self.tab(ap, at).path()),
+                        _ => current.eq_ignore_ascii_case(&format!("{}:", d.letter)),
+                    },
                 })
                 .collect(),
             show_hidden: self.show_hidden,
@@ -454,7 +460,7 @@ impl Core {
             editing: tab.editing,
             can_back: tab.history.can_back(),
             can_forward: tab.history.can_forward(),
-            can_parent: up,
+            can_parent: path::up(dir).is_some(),
             parent_row: up,
             row_count: list.rows(up),
             cursor: tab.cursor.row,
@@ -471,7 +477,10 @@ impl Core {
             empty: ready && list.order.is_empty() && tab.filter.is_none(),
             marked,
             summary: if ready {
-                let summary = messages::summary(list.dirs, list.files, list.bytes);
+                let summary = match path::server(dir) {
+                    Some(server) => messages::summary_shares(list.dirs, &server, path::is_wsl(dir)),
+                    None => messages::summary(list.dirs, list.files, list.bytes),
+                };
                 let summary = if marked > 0 {
                     messages::summary_marked(marked, list.dirs + list.files, marked_bytes, &summary)
                 } else {
