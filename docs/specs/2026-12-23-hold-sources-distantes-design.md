@@ -49,7 +49,7 @@ Décidé avec lui : quatre types de source, **SMB, S3, SFTP et FTP**. **SSH n'es
 
 **Comment s'écrit un chemin distant.** A **(R)** : une adresse `type://connexion/chemin` (`sftp://vps-prod/var/www/site`, `s3://aws-perso/photos-famille/2026`, `ftp://ovh-perso/www`), où `connexion` est le nom donné ; une connexion d'un jour s'écrit avec l'hôte (`sftp://deploy@203.0.113.10/var`). SMB reste un chemin UNC (`\\nas\photos`). B : l'hôte toujours, sans nom. A donne des chemins courts et stables (historique, favoris, session) même quand l'hôte change ; c'est la forme de rustyfiles et de Total Commander, avec un nom au lieu de l'hôte.
 
-**Où vivent les secrets.** A **(R)** : le Gestionnaire d'identification de Windows (`CredWriteW`, cible `Hold:<type>://<utilisateur>@<hôte>`). B : un fichier chiffré de Hold (DPAPI). C : jamais retenus. A est ce que Windows fait pour ses propres partages ; l'utilisateur les voit et les efface dans le Panneau de configuration.
+**Où vivent les secrets.** A **(R)** : le Gestionnaire d'identification de Windows (`CredWriteW`, une cible par connexion et par secret : voir « Garanties et cas limites »). B : un fichier chiffré de Hold (DPAPI). C : jamais retenus. A est ce que Windows fait pour ses propres partages ; l'utilisateur les voit et les efface dans le Panneau de configuration.
 
 ## Design
 
@@ -94,7 +94,7 @@ Tous les écrans sont des états d'un même composant, `Distant.dc.html` (régla
 - FTP sans chiffrement écrit sous le choix, en corail : « Sans chiffrement, le mot de passe et les fichiers passent en clair sur le réseau. »
 - Une case « Retenir le mot de passe dans le Gestionnaire d'identification de Windows » (« la clé secrète » pour S3) apparaît quand il y a un secret ; cochée par défaut **(R)**.
 - Boutons : « Tester » à gauche, « Annuler », « Enregistrer et ouvrir » (corail, Entrée). « Tester » se connecte, liste le dossier de départ et le dit sur une ligne : « Connexion réussie en 0,4 s. », « Connexion réussie : 3 buckets visibles, photos-famille accessible. », ou l'erreur en corail. Pendant le test, le bouton dit « Test… » et la fenêtre reste utilisable.
-- Refus sous le champ, en corail, la fenêtre restant ouverte : « Indiquez un nom. », « Ce nom est déjà pris. », « Indiquez un hôte. », « Le port est un nombre de 1 à 65535. », « Ce partage n'est pas un chemin \\serveur\partage. ».
+- Refus sous le champ, en corail, la fenêtre restant ouverte : « Indiquez un nom. », « Ce nom est déjà pris. », « Indiquez un hôte. », « Le port est un nombre de 1 à 65535. », « Indiquez \\serveur ou \\serveur\partage. ».
 
 ### Le volet sur une source distante
 
@@ -132,10 +132,10 @@ Tous les écrans sont des états d'un même composant, `Distant.dc.html` (régla
 ### Copier entre local et distant
 
 - F5, F6, Ctrl V depuis un volet local vers un volet distant, ou l'inverse, ou d'une source distante à une autre (les octets passent par ce PC : le détail le dit). La fenêtre « Copier » est celle du lot 3, la destination écrite en adresse.
-- Sous « Si un fichier existe », une ligne en encre secondaire quand la destination est distante : « Sur vps-prod, un fichier remplacé ne va pas à la corbeille : il est perdu. » « Remplacer » écrit sous un nom temporaire puis renomme, pour que l'ancien ne soit perdu qu'une fois le nouveau en place **(R)**.
+- Sous « Si un fichier existe », une ligne en encre secondaire quand la destination est distante : « Sur vps-prod, un fichier remplacé ne va pas à la corbeille : il est perdu. » « Remplacer » suit les garanties par type de « Garanties et cas limites ».
 - **Voies** : chaque connexion est sa propre voie, une opération à la fois par serveur ; deux serveurs différents avancent ensemble ; un disque local garde ses règles **(R : le lot 3 dit « une seule voie réseau » ; elle reste pour les chemins UNC)**. Raison affichée : « vps-prod, une copie à la fois ».
 - Cartes : titres du lot 3 avec l'adresse (`3 dossiers → sftp://vps-prod/var/www/site`) ; une réception dit sa source en tête du détail (`depuis aws-perso · 24,6 Mo/s · encore 0:04`).
-- Envoi d'un gros fichier : S3 par morceaux (multipart), SFTP et FTP à la suite ; une copie interrompue reprend là où elle en était quand le serveur le permet (offset SFTP, `REST` FTP, morceaux S3 déjà envoyés), sinon recommence le fichier.
+- Envoi d'un gros fichier : S3 par morceaux (multipart), SFTP et FTP à la suite ; une copie interrompue reprend selon les règles de « Garanties et cas limites », sinon recommence le fichier.
 
 ### États
 
@@ -161,7 +161,7 @@ Total Commander : `Ctrl F` se connecte à un serveur FTP (sa liste de connexions
 | Action | Touche par défaut | Note |
 |---|---|---|
 | Lecteurs et connexions, volet gauche, droit | `Alt F1`, `Alt F2` | existantes, la fenêtre gagne CONNEXIONS |
-| Se déconnecter de la source du volet | `Ctrl Maj F` | comme Total Commander ; ferme la session et ramène l'onglet au dernier dossier local de son historique **(R)** |
+| Se déconnecter de la source du volet | `Ctrl Maj F` | comme Total Commander ; ferme la session de la connexion du volet, pour tous ses onglets (voir « Déconnexion et sessions partagées ») **(R)** |
 | Nouvelle connexion | aucune | `Ctrl N` est pris ; dans la fenêtre des connexions, `N` |
 | Dans la fenêtre des connexions : choisir, modifier, retirer | `1`…`9`, `F4`, `Suppr` | touches de contexte |
 
@@ -177,8 +177,8 @@ Total Commander : `Ctrl F` se connecte à un serveur FTP (sa liste de connexions
 ```
 
   S3 : `service`, `endpoint`, `region`, `pathStyle`, `bucket`, `access` (`profile` ou `keys`), `profile`, `accessKeyId`. FTP : `tls` (`explicit`, `implicit`, `none`), `passive`. SMB : `share`, `account` (`windows` ou `other`), `user`, `letter`.
-- Mots de passe, clés secrètes S3 et phrases de passe retenus : **Gestionnaire d'identification de Windows**, cible `Hold:sftp://deploy@vps-prod.exemple.fr:22`. Non retenus : en mémoire jusqu'à la fermeture de Hold, comme le mot de passe d'une archive (lot 4). Jamais dans le journal, l'instantané ni la ligne de commande.
-- SMB avec un autre compte : `WNetAddConnection2W` avec ce compte (et la lettre s'il y en a une) ; Windows garde lui-même le mot de passe s'il est retenu (`CONNECT_UPDATE_PROFILE` seulement avec une lettre).
+- Mots de passe, clés secrètes S3 et phrases de passe retenus : **Gestionnaire d'identification de Windows**, une cible par connexion (voir « Garanties et cas limites »). Non retenus : en mémoire jusqu'à la fermeture de Hold, comme le mot de passe d'une archive (lot 4). Jamais dans le journal, l'instantané ni la ligne de commande.
+- SMB avec un autre compte : `WNetAddConnection2W` avec ce compte (et la lettre s'il y en a une) ; voir « Garanties et cas limites » pour ce qui est retenu.
 - Empreintes SFTP : `~/.ssh/known_hosts`, lu et écrit comme le fait `ssh` (rustyfiles fait de même).
 - Retirer une connexion efface son secret du Gestionnaire.
 
@@ -188,6 +188,85 @@ Total Commander : `Ctrl F` se connecte à un serveur FTP (sa liste de connexions
 - Délais : 15 s pour se connecter (comme rustyfiles), 20 s par requête ; « répond lentement » après 3 s.
 - Le listage distant passe par le même `DirSource` que les dossiers et les archives (lots 1 et 4) : les morceaux, la génération et le protocole des lignes de l'ADR 0005 ne changent pas.
 - Les questions (mot de passe, empreinte) sont des états de l'instantané auxquels la vue répond par une intention ; la session attend sans bloquer d'autre fil.
+
+## Garanties et cas limites
+
+Ajoutée après la revue du 2026-12-23 (review-qa). Règle commune : **dans le doute, Hold ne supprime rien et ne remplace rien** ; il le dit sur la carte et laisse l'utilisateur choisir.
+
+### Reprise d'une copie
+
+- Une reprise n'a lieu que si les deux bouts n'ont pas changé depuis le départ. Hold note au départ, pour la source et pour la partie déjà écrite : taille, date de modification, et l'identité que le protocole donne (ETag et `UploadId` S3 ; pour SFTP et FTP, taille et date seulement).
+- SFTP, FTP : reprise à la fin de la partie écrite si la source a la même taille et la même date, et si la partie écrite a la taille notée. S3 : reprise de l'envoi en morceaux tant que le même `UploadId` existe et que la source n'a pas changé ; une réception reprend par plage seulement si l'ETag n'a pas changé.
+- Dans tout autre cas, ou si le serveur ne donne pas de quoi comparer, le fichier **recommence** depuis le début, sous le nom temporaire. Le détail de la carte le dit : « repris depuis le début : le fichier a changé ».
+- **Vérification** avant de considérer un fichier copié : la taille écrite égale celle de la source ; S3 compare en plus la somme de contrôle que le service rend ; SFTP compare un hachage si le serveur sait le calculer (extension `check-file`), sinon la taille seule.
+- **F6 (déplacer)** ne supprime une source qu'après la vérification de sa copie, fichier par fichier, comme le lot 3 (un déplacement garde chaque source dont la copie n'est pas finie). Annulé, interrompu ou en erreur : rien n'est supprimé de ce qui n'a pas été vérifié ; la carte dit « 3 éléments non déplacés : la source est gardée ».
+
+### Remplacer, publier, annuler
+
+| Type | Comment « Remplacer » publie | Ce que l'utilisateur sait |
+|---|---|---|
+| SMB | Comme le lot 3 sur un partage : nom temporaire, puis remplacement d'un seul coup | L'ancien est perdu (pas de corbeille réseau) |
+| SFTP | Écrit `.nom.hold-<n>` à côté, puis `posix-rename` qui remplace d'un seul coup si le serveur l'offre ; sinon renomme l'ancien en `.nom.hold-old-<n>`, place le nouveau, puis supprime l'ancien | L'ancien est perdu une fois le nouveau en place |
+| FTP | Même suite que SFTP sans `posix-rename` (renommer l'ancien, placer, supprimer) | Idem |
+| S3 | L'écriture d'un objet est d'un seul coup : l'objet nouveau remplace l'ancien quand l'envoi se termine, jamais avant | L'ancien est perdu, sauf si le bucket garde les versions |
+
+- **Échec au moment de publier** : le nouveau reste sous son nom temporaire, l'ancien est remis sous son nom s'il avait été renommé ; la carte dit « rapport.pdf non remplacé : l'ancien est gardé » et propose « Supprimer le fichier temporaire ». Si l'ancien ne peut pas être remis, la carte le dit avec son nom temporaire (`.rapport.pdf.hold-old-1`) : rien n'est effacé.
+- **Ctrl Z d'un envoi** : il supprime ce que l'envoi a créé, avec la fenêtre « Supprimer définitivement » du lot 3 (confirmation). Un fichier que l'envoi a **remplacé** n'est pas supprimé par Ctrl Z : l'ancien ne peut pas revenir, la fenêtre le dit (« L'ancien rapport.pdf a été remplacé : il ne peut pas revenir. Le nouveau reste. »). Un fichier changé sur le serveur depuis l'envoi (taille ou date) n'est pas supprimé : il est nommé dans la fenêtre et laissé.
+- **Renommer sur S3** (copie puis suppression) : la suppression de l'ancien n'a lieu qu'après la copie vérifiée ; un échec entre les deux laisse les deux objets et le dit.
+
+### Secrets
+
+- Chaque connexion a un `id` stable (créé une fois, jamais réutilisé). Chaque secret a sa propre cible dans le Gestionnaire : `Hold/<id>/password`, `Hold/<id>/secret-key`, `Hold/<id>/passphrase`. Deux connexions sur le même hôte et le même compte ont donc chacune leur secret ; rien n'est partagé **(R)**.
+- Modifier une connexion garde ses cibles ; changer le mot de passe réécrit la sienne seulement. Retirer une connexion efface ses cibles, et elles seules.
+- Une erreur du Gestionnaire (plein, refus, profil itinérant indisponible) ne bloque pas : la connexion s'ouvre avec le secret tapé, gardé en mémoire, et la ligne d'alerte dit « Le mot de passe n'a pas pu être retenu : Windows a répondu … ». Une cible illisible au démarrage fait redemander le secret.
+- **SMB** : Hold retient lui-même le mot de passe dans sa cible, avec ou sans lettre, et le passe à `WNetAddConnection2W` à chaque connexion. Avec une lettre, la lettre n'est recréée par Windows au démarrage que si l'utilisateur coche « Reconnecter la lettre à l'ouverture de session » (`CONNECT_UPDATE_PROFILE`) ; sinon Hold la recrée quand il en a besoin.
+- Tests : secrets de deux connexions au même hôte indépendants ; retrait de l'une sans toucher l'autre ; redémarrage de Hold et de Windows avec et sans « Retenir », avec et sans lettre SMB.
+
+### Adresses, noms et identifiants
+
+- Dans l'état, les favoris, l'historique, la session, les onglets et la file, une source distante est désignée par `id` de connexion et chemin, jamais par son nom. L'adresse `sftp://vps-prod/…` n'est qu'une **écriture** pour l'utilisateur.
+- Renommer une connexion change ce qu'on voit partout (onglets, favoris, titres) sans rien casser. La retirer laisse les favoris qui la visent, grisés, avec l'info-bulle « Connexion retirée » ; les onglets ouverts dessus retournent à leur dernier dossier local.
+- Un nom est unique sans casse, et ne contient ni `/`, ni `:`, ni `@`, ni espace au début ou à la fin (refus « Ce nom est déjà pris. », « Un nom de connexion ne peut pas contenir / : @ »).
+- Lire une adresse tapée : `type://nom/chemin` cherche le nom parmi les connexions de ce type ; `type://utilisateur@hôte[:port]/chemin` cherche une connexion de mêmes hôte, port et utilisateur, et ouvre « Nouvelle connexion » remplie s'il n'y en a pas, ou la liste des candidates s'il y en a plusieurs. Les caractères spéciaux d'un chemin s'écrivent tels quels ; `%` suivi de deux chiffres hexadécimaux est lu comme un octet (`%20`).
+- S3 : `s3://nom/bucket/clé`. Avec un bucket fixé dans la connexion, le premier segment est déjà dans le bucket.
+
+### Déconnexion et sessions partagées
+
+- Une session sert tous les onglets et toutes les copies de sa connexion.
+- `Ctrl Maj F` porte sur la connexion du volet actif. Si des copies de cette connexion sont en cours, une fenêtre le demande : « 2 copies avec vps-prod sont en cours. » ; « Continuer les copies » (par défaut), « Mettre en pause et se déconnecter ». Les copies mises en pause reprennent à la reconnexion selon la règle de reprise.
+- Après la déconnexion, **chaque** onglet ouvert sur cette connexion retourne au dernier dossier local de son historique, ou, s'il n'en a pas, au dossier ouvert de l'autre volet ; son historique distant reste (Alt ← y revient en se reconnectant).
+
+### S3 : buckets, préfixes et objets
+
+- Si le compte ne peut pas lister les buckets (`AccessDenied`), la racine ne montre rien et dit dans la ligne d'alerte : « Ce compte ne peut pas lister les buckets : indiquez le bucket dans la connexion. » Un bucket indiqué est ouvert directement, sans liste.
+- Un préfixe (`photos/`) est un dossier ; un objet de clé `photos/` (marqueur) n'est pas montré à part, il marque seulement que le dossier existe même vide. Un objet `photos` sans barre et un préfixe `photos/` qui coexistent sont deux lignes : le dossier et le fichier, comme dans la console S3.
+- Supprimer un dossier supprime tous les objets du préfixe et son marqueur, et rien d'autre (pas l'objet `photos` voisin). Copier un dossier vers le disque crée le dossier ; un objet et un préfixe de même nom copiés ensemble vers le disque donnent un conflit de noms du lot 3.
+- Une page de liste refusée au milieu laisse ce qui est déjà lu, avec « Lecture incomplète : accès refusé à une partie de ce dossier. » ; F8 et F6 sur ce dossier sont refusés tant qu'il n'est pas lu en entier.
+- Tests contre MinIO : compte limité à un bucket, objet et préfixe de même nom, marqueur seul, liste refusée en cours.
+
+### Certificats TLS (FTPS, S3)
+
+- Les certificats sont vérifiés par le magasin de certificats de Windows : nom, date, autorité. Aucune exception enregistrée par défaut.
+- En cas d'échec, la connexion n'a pas lieu et une fenêtre « Le certificat de ftp.exemple.fr n'est pas valide » dit pourquoi (« expiré le 12/11/2026 », « émis pour *.autre.fr », « autorité inconnue ») avec l'empreinte SHA-256 ; boutons « Ne pas se connecter » (par défaut) et « Faire confiance à ce certificat… » (seconde confirmation, comme l'empreinte SSH). Une confiance ainsi donnée est notée dans la connexion (empreinte du certificat) et redemandée s'il change **(R)**.
+- **Jamais de repli vers FTP en clair** : une connexion FTPS qui échoue reste en échec. FTPS explicite qui ne trouve pas `AUTH TLS` : « Ce serveur ne propose pas le chiffrement. » ; passer à « Aucun » est un choix de l'utilisateur dans la connexion.
+
+### Formulaire SMB
+
+- Le champ Partage accepte `\\serveur` ou `\\serveur\partage`. Une connexion `\\serveur` s'enregistre : sa racine montre les partages du serveur (`NetShareEnum`), comme des dossiers. « Tester » liste les partages (ou le partage). Énumération refusée : la racine dit « nas ne donne pas la liste de ses partages : tapez \\nas\partage. » et Ctrl L reste ouvert sur `\\nas\`.
+
+### Hauteur, défilement, plus de neuf connexions
+
+- La fenêtre des lecteurs et connexions ne dépasse pas la hauteur du volet moins 16 px ; au-delà, elle défile (molette, ↑ ↓, PgPréc, PgSuiv, Début, Fin), les titres LECTEURS et CONNEXIONS restant en haut de leur partie.
+- Les connexions 1 à 9 ont un chiffre ; les suivantes n'en ont pas et se choisissent aux flèches, ou en tapant les premières lettres de leur nom après `/` (le curseur va à la première qui commence ainsi) **(R)**.
+- « Nouvelle connexion » : le contenu défile entre le titre et les boutons quand la fenêtre de Hold est trop basse (moins de 760 px) ; le titre, le choix du type et les boutons restent visibles. Avec le texte agrandi (Ctrl =), même règle.
+
+### Copies temporaires et F4
+
+- Les fichiers reçus pour Entrée, F4, Ctrl Q et F3 vivent sous `%TEMP%\Hold\<instance>\<id de connexion>\`, comme les copies d'archive du lot 4 : accès réservé à l'utilisateur (ACL par défaut du dossier temporaire du profil), effacés à la fermeture de Hold, et les dossiers d'un Hold qui n'existe plus effacés au lancement suivant (règle du lot 4).
+- **Exception F4** : une copie modifiée et pas encore renvoyée n'est **jamais** effacée. À la fermeture, Hold demande : « nginx.conf modifié n'a pas été renvoyé à vps-prod. » ; « Renvoyer », « Garder la copie » (elle va dans `%LOCALAPPDATA%\Hold\Non renvoyés\`), « Abandonner les changements ». Après un plantage, le lancement suivant fait la même proposition.
+- Enregistrements rapides : un seul renvoi à la fois par fichier ; un enregistrement pendant un renvoi attend sa fin, et seul le dernier état part. Pendant une coupure, les renvois attendent (« en pause : connexion perdue ») et partent au retour.
+- Changement sur le serveur : avant chaque renvoi, Hold compare taille et date du fichier distant (et l'ETag pour S3) à celles notées à la réception ou au dernier renvoi. Différent, ou impossible à savoir : « nginx.conf a changé sur vps-prod depuis que vous l'avez ouvert. » ; « Remplacer quand même », « Garder les deux » (renvoie `nginx (2).conf`), « Annuler ». FTP sans date fiable (`MDTM` absent) compare la taille seule et le dit dans cette fenêtre.
+
 
 ## Architecture
 
@@ -233,4 +312,6 @@ En PR empilées, comme le lot 4 **(R)** :
 7. **F4 sur un fichier distant.** Recommandé : renvoyer à chaque enregistrement, demander seulement si le fichier a changé sur le serveur. Ou demander à chaque fois.
 8. **Voies.** Recommandé : une voie par connexion. Ou garder la seule voie « réseau » du lot 3 pour tout.
 9. **Import.** Reprendre les connexions FTP de Total Commander (`wcx_ftp.ini`) avec l'import du lot 6, sans leurs mots de passe ?
+11. **Certificats TLS.** Recommandé : refuser un certificat invalide, permettre de lui faire confiance après une seconde confirmation, jamais de repli vers FTP en clair. Ou refuser toujours.
+12. **Secrets partagés.** Recommandé : un secret par connexion, même sur le même hôte et le même compte. Ou un secret partagé par hôte et compte.
 10. **S3 : dates.** Garder la date d'un fichier dans une métadonnée `mtime` (comme rclone), ou montrer seulement la date d'envoi ?
