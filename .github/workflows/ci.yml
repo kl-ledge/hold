@@ -87,6 +87,10 @@ jobs:
       - name: Version spots agree
         run: pnpm release-version --check
 
+      # THIRD-PARTY-NOTICES.txt, which the installer ships, follows Cargo.lock and pnpm-lock.yaml.
+      - name: Third-party notices are up to date
+        run: node tools/licences/notices.mjs --check
+
   deny:
     name: cargo-deny
     runs-on: ubuntu-latest
