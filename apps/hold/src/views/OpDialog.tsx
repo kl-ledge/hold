@@ -16,10 +16,17 @@ const ON_CONFLICT: readonly [OnConflict, string][] = [
 /** How long a destination is looked at before the window says so: an answer in no time never flashes it. */
 export const LOOKING_DELAY = 300;
 
-/** Whether the name `path` ends with has the extension `label`, after something else. */
-function hasExtension(path: string, label: string): boolean {
-  const before = path.at(-label.length - 2);
-  return path.toLowerCase().endsWith(`.${label}`) && before !== undefined && !"\\/".includes(before);
+/** Another way to write a format's extension (`PackFormat::of` in Rust). */
+const ALIASES: Partial<Record<PackFormat, string>> = { tarGz: "tgz", tarZst: "tzst" };
+
+/** The one of `formats` that the name `path` ends with says, after something else; or `null`. */
+function formatOf(path: string, formats: DialogView["formats"]): PackFormat | null {
+  const ends = (extension: string | undefined) => {
+    if (!extension || !path.toLowerCase().endsWith(`.${extension}`)) return false;
+    const before = path.at(-extension.length - 2);
+    return before !== undefined && !"\\/".includes(before);
+  };
+  return formats.find((f) => ends(f.label) || ends(ALIASES[f.format]))?.format ?? null;
 }
 
 /**
@@ -37,8 +44,8 @@ function hasExtension(path: string, label: string): boolean {
  * of what was typed since. The text or the choice changed after the main button drops what it asked
  * while the destination is looked at: only what is shown at the next press starts. « Compresser »
  * adds « Format : »: another one changes the extension of the name in the field (Rust's rule,
- * `dialog_format`), whatever was typed meanwhile, and keeps the keyboard; an extension typed is the
- * format shown.
+ * `dialog_format`), whatever name was typed meanwhile, and keeps the keyboard; an extension typed
+ * is the format shown, and nothing but a choice ever writes in the field.
  * @param props - `dialog`, the snapshot's; `keymap`, for F2 (« File d'attente », context
  * `copyDialog`); `behind`, a question is drawn over it: the keyboard is the question's, and comes
  * back after.
@@ -111,8 +118,8 @@ export function OpDialog({ dialog, keymap, behind = false }: { dialog: DialogVie
     if (asked.current) tell("dialog_edited", () => dialogEdited(dialog.shown));
   };
   const [format, setFormat] = useState(dialog.format);
-  // the format chosen whose name is not in the field yet
-  const naming = useRef<{ format: PackFormat } | null>(null);
+  // the format chosen whose name is not in the field yet, and the one the field said then
+  const naming = useRef<{ format: PackFormat; from: PackFormat | null } | null>(null);
   // the field as it is now, for an answer that comes later
   const latest = useRef(text);
   // where the caret goes once a new name is drawn
@@ -123,7 +130,7 @@ export function OpDialog({ dialog, keymap, behind = false }: { dialog: DialogVie
     caret.current = null;
   }, [text]);
   const choose = (chosen: PackFormat) => {
-    const turn = { format: chosen };
+    const turn = { format: chosen, from: formatOf(latest.current, dialog.formats) };
     naming.current = turn;
     setFormat(chosen);
     tell("dialog_format", async () => {
@@ -138,6 +145,21 @@ export function OpDialog({ dialog, keymap, behind = false }: { dialog: DialogVie
         setText(named);
       }
     });
+  };
+  const type = (value: string) => {
+    setText(value);
+    latest.current = value;
+    const said = formatOf(value, dialog.formats);
+    // (the extension a format just chosen is about to change)
+    if (naming.current?.from === said) return;
+    const now = said ?? format;
+    if (now === null || (now === format && !naming.current)) {
+      edited();
+      return;
+    }
+    naming.current = null;
+    setFormat(now);
+    tell("dialog_format", () => dialogFormat(dialog.shown, value, now));
   };
   const submit = (queued: boolean) => {
     if (trying) return;
@@ -181,16 +203,7 @@ export function OpDialog({ dialog, keymap, behind = false }: { dialog: DialogVie
             readOnly={trying}
             aria-disabled={trying ? "true" : undefined}
             spellCheck={false}
-            onChange={(e) => {
-              const value = e.target.value;
-              setText(value);
-              const said = dialog.formats.find((f) => hasExtension(value, f.label));
-              // (not the extension a format just chosen is about to change)
-              if (said && said.format !== format && !naming.current) {
-                latest.current = value;
-                choose(said.format);
-              } else edited();
-            }}
+            onChange={(e) => type(e.target.value)}
           />
         )}
         {dialog.refusal !== null && <div className="hold-modal-refusal">{dialog.refusal}</div>}
