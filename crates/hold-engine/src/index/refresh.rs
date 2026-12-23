@@ -8,7 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::{DIR, Excluded, Index, IndexDirs, LEFT_OUT, REMOVED, Skip, enters, flags_of};
 
@@ -67,6 +67,11 @@ struct Added {
 
 /// Step 2 of a refresh: lists the planned folders through `dirs` and walks new folders. Needs
 /// no access to the index (no lock: searches go on meanwhile).
+///
+/// A folder that cannot be listed now is left as the index has it: either it is gone (its
+/// parent's refresh removes it) or it could not be read for a moment (a sharing violation, a
+/// network hiccup), and emptying it would lose its contents until its next change. A folder
+/// renamed in the same batch is listed where it went.
 pub fn read_refresh(
     plan: RefreshPlan,
     dirs: &dyn IndexDirs,
@@ -78,73 +83,67 @@ pub fn read_refresh(
         generation: plan.generation,
         dirs: Vec::new(),
     };
-    // (path, the new entries: name, flags, file id) of each folder
+    // (path, the new entries: name, flags, file id) of each folder, as `out.dirs`
     let mut news: Vec<(PathBuf, Vec<NewEntry>)> = Vec::new();
-    // folders gone from where the index has them, by file id
-    let mut gone: HashMap<u64, u32> = HashMap::new();
+    // folders gone from where the index has them, by file id: (node, flags)
+    let mut gone: HashMap<u64, (u32, u8)> = HashMap::new();
+    let mut unreadable: Vec<PlanDir> = Vec::new();
     for d in plan.dirs {
         if cancel.load(Ordering::Relaxed) {
             break;
         }
-        // (unreadable now: gone, or about to be removed by its parent's refresh)
-        let mut now: HashMap<String, (u8, u64)> = dirs
-            .list(&d.path)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|e| e.name != "." && e.name != ".." && !e.name.is_empty())
-            .map(|e| (e.name, (flags_of(e.attrs, e.reparse_tag), e.file_id)))
-            .collect();
-        let mut diff = DirDiff {
-            node: d.node,
-            removed: Vec::new(),
-            flags: Vec::new(),
-            added: Vec::new(),
-            moved: Vec::new(),
-        };
-        for kid in d.kids {
-            let left = match now.remove(&kid.name) {
-                Some((f, frn)) => {
-                    // a folder made again under the same name, or a file that became a
-                    // folder: the old entry goes, the new one is read whole
-                    let replaced = kid.flags & DIR != 0
-                        && f & DIR != 0
-                        && kid.frn != 0
-                        && frn != 0
-                        && kid.frn != frn;
-                    if replaced || (kid.flags & DIR) != (f & DIR) {
-                        now.insert(kid.name, (f, frn));
-                        true
-                    } else {
-                        diff.flags.push((kid.id, f | (kid.flags & LEFT_OUT)));
-                        false
-                    }
-                }
-                None => true,
-            };
-            if left {
-                diff.removed.push(kid.id);
-                if kid.flags & DIR != 0 && kid.frn != 0 {
-                    gone.insert(kid.frn, kid.id);
-                }
+        match dirs.list(&d.path) {
+            Some(listed) => {
+                let (diff, new) = diff_dir(d.node, d.kids, listed, &mut gone);
+                news.push((d.path, new));
+                out.dirs.push(diff);
             }
+            None => unreadable.push(d),
         }
-        news.push((
-            d.path,
-            now.into_iter().map(|(n, (f, frn))| (n, f, frn)).collect(),
-        ));
-        out.dirs.push(diff);
     }
+    // the folders found under a new name or parent keep their node (and contents), unless
+    // the move takes them in or out of what the index leaves out
     let mut moved_ids = HashSet::new();
+    let mut moved_to: HashMap<u32, PathBuf> = HashMap::new();
+    for (diff, (path, new)) in out.dirs.iter_mut().zip(news.iter_mut()) {
+        new.retain(|(name, f, frn)| {
+            if f & DIR == 0 || *frn == 0 {
+                return true;
+            }
+            let Some(&(id, old)) = gone.get(frn) else {
+                return true;
+            };
+            let to = path.join(name);
+            if skip.skips(&to, name) != (old & LEFT_OUT != 0) {
+                return true;
+            }
+            gone.remove(frn);
+            moved_ids.insert(id);
+            diff.moved.push((id, name.clone(), *f));
+            moved_to.insert(id, to);
+            false
+        });
+    }
+    if !moved_ids.is_empty() {
+        for diff in &mut out.dirs {
+            diff.removed.retain(|id| !moved_ids.contains(id));
+        }
+    }
+    for d in unreadable {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let Some(to) = moved_to.get(&d.node) else {
+            continue;
+        };
+        if let Some(listed) = dirs.list(to) {
+            let (diff, new) = diff_dir(d.node, d.kids, listed, &mut HashMap::new());
+            news.push((to.clone(), new));
+            out.dirs.push(diff);
+        }
+    }
     for (diff, (path, new)) in out.dirs.iter_mut().zip(news) {
         for (name, f, frn) in new {
-            if f & DIR != 0
-                && frn != 0
-                && let Some(id) = gone.remove(&frn)
-            {
-                moved_ids.insert(id);
-                diff.moved.push((id, name, f));
-                continue;
-            }
             let sub_path = path.join(&name);
             let mut flags = f;
             let mut sub = None;
@@ -152,7 +151,7 @@ pub fn read_refresh(
                 if skip.skips(&sub_path, &name) {
                     flags |= LEFT_OUT;
                 } else if !cancel.load(Ordering::Relaxed) {
-                    let s = Index::build(&sub_path, dirs, excluded, cancel, &AtomicUsize::new(0));
+                    let s = Index::build_new_folder(&sub_path, dirs, excluded, cancel);
                     flags |= s.flags[0] & LEFT_OUT;
                     sub = Some(s);
                 }
@@ -165,12 +164,58 @@ pub fn read_refresh(
             });
         }
     }
-    if !moved_ids.is_empty() {
-        for diff in &mut out.dirs {
-            diff.removed.retain(|id| !moved_ids.contains(id));
+    out
+}
+
+/// A folder's children in the index against its listing: what went, what changed, and the
+/// names that are new. Child folders gone from here are noted in `gone` by file id.
+fn diff_dir(
+    node: u32,
+    kids: Vec<Kid>,
+    listed: Vec<super::Listed>,
+    gone: &mut HashMap<u64, (u32, u8)>,
+) -> (DirDiff, Vec<NewEntry>) {
+    let mut now: HashMap<String, (u8, u64)> = listed
+        .into_iter()
+        .filter(|e| e.name != "." && e.name != ".." && !e.name.is_empty())
+        .map(|e| (e.name, (flags_of(e.attrs, e.reparse_tag), e.file_id)))
+        .collect();
+    let mut diff = DirDiff {
+        node,
+        removed: Vec::new(),
+        flags: Vec::new(),
+        added: Vec::new(),
+        moved: Vec::new(),
+    };
+    for kid in kids {
+        let left = match now.remove(&kid.name) {
+            Some((f, frn)) => {
+                // a folder made again under the same name, or a file that became a
+                // folder: the old entry goes, the new one is read whole
+                let replaced = kid.flags & DIR != 0
+                    && f & DIR != 0
+                    && kid.frn != 0
+                    && frn != 0
+                    && kid.frn != frn;
+                if replaced || (kid.flags & DIR) != (f & DIR) {
+                    now.insert(kid.name, (f, frn));
+                    true
+                } else {
+                    diff.flags.push((kid.id, f | (kid.flags & LEFT_OUT)));
+                    false
+                }
+            }
+            None => true,
+        };
+        if left {
+            diff.removed.push(kid.id);
+            if kid.flags & DIR != 0 && kid.frn != 0 {
+                gone.insert(kid.frn, (kid.id, kid.flags));
+            }
         }
     }
-    out
+    let new = now.into_iter().map(|(n, (f, frn))| (n, f, frn)).collect();
+    (diff, new)
 }
 
 impl Index {

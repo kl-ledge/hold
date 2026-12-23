@@ -1425,10 +1425,7 @@ struct IndexTo(Weak<Inner>);
 impl IndexSink for IndexTo {
     fn state(&self, roots: Vec<(PathBuf, RootState)>) {
         if let Some(inner) = self.0.upgrade() {
-            inner.intent(move |core| {
-                core.on_index_state(roots);
-                Effects::default()
-            });
+            inner.intent(move |core| core.on_index_state(roots));
         }
     }
 }
