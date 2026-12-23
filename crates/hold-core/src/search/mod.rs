@@ -3,6 +3,7 @@
 //! the state share. Pure model: neither the disk nor Windows.
 
 mod fold;
+mod index;
 pub mod messages;
 mod query;
 mod rank;
@@ -11,5 +12,6 @@ mod rank;
 mod tests;
 
 pub use fold::fold;
+pub use index::{Indexing, RootState, indexing, root_letter};
 pub use query::{Query, Word, utf16_ranges};
 pub use rank::{Hit, Rank, is_system, rank};
