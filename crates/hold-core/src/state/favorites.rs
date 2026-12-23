@@ -41,6 +41,7 @@ impl Core {
         self.begin();
         let dir = self.tab(p, t).path().to_path_buf();
         self.edit_favorite(&dir, edit);
+        self.follow_preview(&mut fx);
         fx
     }
 

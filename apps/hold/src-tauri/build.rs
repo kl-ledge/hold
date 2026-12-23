@@ -41,6 +41,10 @@ fn main() {
             "answer_conflict",
             "answer_room",
             "context_menu",
+            "preview_text",
+            "viewer_step",
+            "viewer_close",
+            "viewer_open",
         ]),
     ))
     .expect("failed to run the Tauri build script");

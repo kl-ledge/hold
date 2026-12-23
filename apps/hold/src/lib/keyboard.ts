@@ -7,9 +7,9 @@
  *
  * The matching mirrors `match_key` in `crates/hold-core/src/keymap.rs`, whose module
  * documentation gives the rules: digits and the keypad's + - * / by their physical key (`code`),
- * other keys by what they type (`key`, letters without case), and with AltGr a character of its
- * own (`\`, `€`, `@`) is typed text, while a key that types its plain letter is Ctrl Alt and the
- * letter.
+ * other keys by what they type (`key`, letters without case, Shift not counting for a sign), and
+ * with AltGr a character of its own (`\`, `€`, `@`) is typed text, while a key that types its
+ * plain letter is Ctrl Alt and the letter.
  *
  * The command line: a character typed in a pane (no key of the table) goes into it, and it takes
  * the keyboard (or to the quick jump, with `letters: "quickJump"`). In the line, its own keys
@@ -21,9 +21,12 @@
  * (Ctrl S), two modes of one badge: while it shows, the characters typed, Retour arrière, ↓ ↑,
  * Échap, Entrée and the quick filter's key (Ctrl S, which changes the mode) are its own; any
  * other key closes it and acts as it would.
+ *
+ * The viewer (F3) takes every key while it is open, wherever the focus is; the quick view (Ctrl Q)
+ * takes its own once Tab or a click has given it the keyboard (`ViewKeys`).
  */
 
-import type { Action, KeyBinding, Letters } from "./snapshot";
+import type { Action, KeyBinding, KeyContext, Letters } from "./snapshot";
 
 /** A key press, with the fields of `KeyboardEvent` the matching reads (`KeyPress` in Rust). */
 export interface KeyPress {
@@ -76,15 +79,18 @@ const isAltGrCharacter = (press: KeyPress) => press.altGraph && charCount(press.
 function matches(keys: string, press: KeyPress): boolean {
   let parts = keys.split("+");
   let token: string;
-  // `Ctrl++` would bind the + key
-  if (keys.endsWith("++")) {
+  // `+` and `Ctrl++` bind the + key
+  if (keys === "+" || keys.endsWith("++")) {
     parts = parts.slice(0, -2);
     token = "+";
   } else {
     token = parts.pop() ?? "";
   }
   const has = (m: string) => parts.includes(m);
-  if (has("Ctrl") !== press.ctrl || has("Alt") !== press.alt || has("Shift") !== press.shift) return false;
+  // a sign may need Shift to be typed (`+` on AZERTY and QWERTY): it is not in the combination
+  const sign = charCount(token) === 1 && !/[\p{L}\p{N}]/u.test(token);
+  const shift = has("Shift") === press.shift || (sign && press.shift);
+  if (has("Ctrl") !== press.ctrl || has("Alt") !== press.alt || !shift) return false;
   const digit = /^Digit([0-9])$/.exec(token);
   if (digit) return press.code === token || (press.code === `Numpad${digit[1]}` && press.key === digit[1]);
   if (KEYPAD_KEYS.includes(token)) return press.code === token;
@@ -101,13 +107,14 @@ function matches(keys: string, press: KeyPress): boolean {
  * Alt and the letter, the quick jump.
  * @param keymap - The key table of the snapshot.
  * @param press - The key pressed.
- * @param where - In the list (the default), in the command line, or in the Copy and Move windows
- * (only their own keys there: F2 « File d'attente »).
+ * @param where - In the list (the default), in the command line, in the Copy and Move windows
+ * (only their own keys there: F2 « File d'attente »), in the quick view or in the viewer (only
+ * theirs).
  * @returns The action, or `null` when the key is not bound there.
  */
-export function matchKey(keymap: readonly KeyBinding[], press: KeyPress, where: "list" | "line" | "copyDialog" = "list"): Action | null {
+export function matchKey(keymap: readonly KeyBinding[], press: KeyPress, where: Exclude<KeyContext, "both"> = "list"): Action | null {
   if (isAltGrCharacter(press)) return null;
-  const seen = (context: KeyBinding["context"]) => context === where || (context === "both" && where !== "copyDialog");
+  const seen = (context: KeyBinding["context"]) => context === where || (context === "both" && (where === "list" || where === "line"));
   return keymap.find((b) => seen(b.context) && matches(b.keys, press))?.action ?? null;
 }
 
@@ -219,6 +226,123 @@ export interface CommandLineKeys {
   leave: () => void;
 }
 
+/** The quick view and the viewer, as the keyboard sees them. */
+export interface ViewKeys {
+  /** The viewer is open, or open with a window over it (« Quitter ? », a conflict); `null` when closed. */
+  viewer: "open" | "covered" | null;
+  /** The quick view has the keyboard. */
+  quick: boolean;
+  /** Tab in the viewer: the next of its buttons, or the previous one. */
+  tab: (back: boolean) => void;
+  /** An arrow in the quick view: its content moves by so many pixels. */
+  scroll: (dx: number, dy: number) => void;
+  /** Ctrl A in the quick view: its text selected, when it shows one. */
+  selectAll: () => void;
+}
+
+/** What an arrow scrolls the quick view by, in pixels. */
+const ARROW_SCROLL = 40;
+/** The arrows' directions, across and down. */
+const ARROWS: Readonly<Record<string, readonly [number, number]>> = {
+  ArrowUp: [0, -1],
+  ArrowDown: [0, 1],
+  ArrowLeft: [-1, 0],
+  ArrowRight: [1, 0],
+};
+
+/** The viewer's actions a key held down repeats; the others open or close something, once. */
+const REPEATED: readonly unknown[] = ["viewerPrevious", "viewerNext", "zoomIn", "zoomOut", "scrollPageUp", "scrollPageDown"] satisfies Action[];
+
+/** The actions a key held down never repeats, wherever the keyboard is: an editor per repeat, the quick view on and off. */
+const ONCE: readonly unknown[] = ["edit", "quickView"] satisfies Action[];
+
+/**
+ * Whether `press` is Ctrl C or Ctrl Inser, the WebView's copy of the text selected.
+ * @param press - The key pressed.
+ * @returns `true` for them, without another modifier.
+ */
+function isCopy(press: KeyPress): boolean {
+  return press.ctrl && !press.alt && !press.shift && (press.key.toLowerCase() === "c" || press.key === "Insert");
+}
+
+/**
+ * Whether the selection, or its caret, is in the text a preview shows.
+ * @returns `false` too without a selection.
+ */
+function inText(): boolean {
+  const node = document.getSelection()?.anchorNode;
+  return !!(node instanceof Element ? node : node?.parentElement)?.closest(".hold-view-text");
+}
+
+/**
+ * A key while the viewer is open: its own ones act, Tab goes round its buttons, Entrée and
+ * Espace press the button that has the focus, Ctrl C copies its text, and no other key goes
+ * anywhere, the panes and the command line least of all.
+ * @param event - The `keydown`.
+ * @param press - Its press.
+ * @param keymap - The key table.
+ * @param run - Runs an action.
+ * @param views - The viewer.
+ */
+function viewerKey(event: KeyboardEvent, press: KeyPress, keymap: readonly KeyBinding[], run: (action: Action) => void, views: ViewKeys): void {
+  const target = event.target instanceof Element ? event.target : null;
+  if (views.viewer === "covered") {
+    // (the window over it has its keys; from nowhere, Tab goes into it)
+    if (!target?.closest('[role="dialog"]:not(.hold-viewer)') && press.key !== "Tab") event.preventDefault();
+    return;
+  }
+  if (isCopy(press)) return;
+  if ((press.key === "Enter" || press.key === " ") && target?.closest("button") && !event.repeat) return;
+  event.preventDefault();
+  if (press.key === "Tab" && !press.ctrl && !press.alt) {
+    views.tab(press.shift);
+    return;
+  }
+  const action = matchKey(keymap, press, "viewer");
+  if (action !== null && (!event.repeat || REPEATED.includes(action))) run(action);
+}
+
+/**
+ * A key while the quick view has the keyboard: the arrows, its keys of the table (Tab and Échap
+ * leave it) and a text's own keys (Ctrl C, X and A, Shift and the arrows) are its own, whatever
+ * it shows: meant for the text, they must touch no file.
+ * @param event - The `keydown`.
+ * @param press - Its press.
+ * @param keymap - The key table.
+ * @param run - Runs an action.
+ * @param views - The quick view.
+ * @returns `true` when it took the key; the others are the list's.
+ */
+function quickViewKey(event: KeyboardEvent, press: KeyPress, keymap: readonly KeyBinding[], run: (action: Action) => void, views: ViewKeys): boolean {
+  const letter = press.ctrl && !press.alt && !press.shift ? press.key.toLowerCase() : "";
+  if (isCopy(press) || letter === "x") {
+    // (the WebView copies what is selected)
+    if (letter === "x" || !inText() || document.getSelection()?.isCollapsed !== false) event.preventDefault();
+    return true;
+  }
+  if (letter === "a") {
+    event.preventDefault();
+    views.selectAll();
+    return true;
+  }
+  const arrow = press.ctrl || press.alt ? undefined : ARROWS[press.key];
+  if (arrow && press.shift) {
+    // (the WebView moves the end of the selection)
+    if (!inText()) event.preventDefault();
+    return true;
+  }
+  if (arrow) {
+    event.preventDefault();
+    views.scroll(arrow[0] * ARROW_SCROLL, arrow[1] * ARROW_SCROLL);
+    return true;
+  }
+  const own = matchKey(keymap, press, "preview");
+  if (own === null) return false;
+  event.preventDefault();
+  run(own);
+  return true;
+}
+
 /** The quick jump's own keys, without a modifier. */
 const JUMP_KEYS: Readonly<Record<string, JumpKey>> = {
   Backspace: "erase",
@@ -268,15 +392,30 @@ function isField(target: EventTarget | null): boolean {
  * field's editing keys work and the WebView's are swallowed; in a menu or a dialog, it handles
  * its keys; anywhere else every key is swallowed but Tab (the focus moves), a key of the table
  * runs its action, and a character goes to the command line (or the quick jump). While the quick
- * jump shows, its keys go to it first.
+ * jump shows, its keys go to it first. The viewer, open, takes every key; the quick view its own
+ * while it has the keyboard. A key held down opens the editor or the quick view once.
  * @param event - The `keydown`.
  * @param keymap - The key table of the snapshot.
- * @param run - Runs an action.
+ * @param act - Runs an action.
  * @param line - The command line, when there is one.
+ * @param views - The quick view and the viewer, when there are some.
  */
-export function handleKey(event: KeyboardEvent, keymap: readonly KeyBinding[], run: (action: Action) => void, line?: CommandLineKeys): void {
+export function handleKey(
+  event: KeyboardEvent,
+  keymap: readonly KeyBinding[],
+  act: (action: Action) => void,
+  line?: CommandLineKeys,
+  views?: ViewKeys,
+): void {
   if (event.isComposing) return;
+  const run = (action: Action) => {
+    if (!event.repeat || !ONCE.includes(action)) act(action);
+  };
   const press = pressOf(event);
+  if (views && views.viewer !== null) {
+    viewerKey(event, press, keymap, run, views);
+    return;
+  }
   if (line?.field && event.target === line.field) {
     const own = matchKey(keymap, press, "line");
     if (own !== null) {
@@ -300,6 +439,7 @@ export function handleKey(event: KeyboardEvent, keymap: readonly KeyBinding[], r
     return;
   }
   if (event.target instanceof Element && event.target.closest('[role="menu"], [role="dialog"]')) return;
+  if (views?.quick && !line?.jumping && quickViewKey(event, press, keymap, run, views)) return;
   const action = matchKey(keymap, press);
   if (line?.jumping) {
     if (MODIFIER_KEYS.has(press.key)) return;
@@ -320,20 +460,30 @@ export function handleKey(event: KeyboardEvent, keymap: readonly KeyBinding[], r
 
 /**
  * Listens to the window's keys, and swallows the native context menu and the middle button's
- * scroll. Shift let go is told to `released`: it ends a run of Shift ↑ ↓.
+ * scroll. Shift let go is told to `released`: it ends a run of Shift ↑ ↓. A key pressed in the
+ * viewer and still held once it has closed does nothing more: F3 would open it again.
  * @param target - The window.
- * @param current - The key table, the action runner, what to do when Shift is let go and the command line, of the moment.
+ * @param current - The key table, the action runner, what to do when Shift is let go, the command line and the views, of the moment.
  * @returns A function that stops listening.
  */
 export function installKeyboard(
   target: Window,
-  current: () => { keymap: readonly KeyBinding[]; run: (action: Action) => void; released?: () => void; line?: CommandLineKeys },
+  current: () => { keymap: readonly KeyBinding[]; run: (action: Action) => void; released?: () => void; line?: CommandLineKeys; views?: ViewKeys },
 ): () => void {
+  // the keys pressed in the viewer, until they are let go
+  const held = new Set<string>();
   const onKey = (event: KeyboardEvent) => {
-    const { keymap, run, line } = current();
-    handleKey(event, keymap, run, line);
+    const { keymap, run, line, views } = current();
+    if (!event.repeat) held.delete(event.code);
+    if (views && views.viewer !== null) held.add(event.code);
+    else if (held.has(event.code)) {
+      event.preventDefault();
+      return;
+    }
+    handleKey(event, keymap, run, line, views);
   };
   const onKeyUp = (event: KeyboardEvent) => {
+    held.delete(event.code);
     if (event.key === "Shift") current().released?.();
   };
   const onMenu = (event: MouseEvent) => event.preventDefault();

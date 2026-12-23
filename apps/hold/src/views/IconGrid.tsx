@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { useFollowCursor, type Steer } from "../lib/followCursor";
+import { useFollowCursor, useKeptPlace, type Steer } from "../lib/followCursor";
 import { iconUrl, isTypeKey } from "../lib/icons";
 import { intents } from "../lib/ipc";
 import type { RowCache } from "../lib/rowCache";
@@ -61,7 +61,8 @@ export function IconGrid({
 
   useEffect(() => onLayout(pageLines * columns, columns), [pageLines, columns, onLayout]);
   useEffect(() => cache.ensure(first, last), [cache, first, last, tab.generation, tab.rowCount]);
-  useFollowCursor(ref, listKey, TILE.pad + Math.floor(tab.cursor / columns) * pitchY, TILE.height, view.height, steer, scrolled);
+  const put = useFollowCursor(ref, listKey, TILE.pad + Math.floor(tab.cursor / columns) * pitchY, TILE.height, view.height, steer, scrolled);
+  useKeptPlace(ref, view.measured, steer, tab.id, { list: `icons:${tab.path}:${tab.generation}`, cursor: tab.cursor }, put);
 
   // only the tiles in view ask for a picture: a type's at once, a file's own once the grid
   // stands still (see useSettled)

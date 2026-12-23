@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import fixture from "../../../../crates/hold-core/tests/fixtures/snapshot.json";
+import type { Steer } from "../lib/followCursor";
 import { RowCache } from "../lib/rowCache";
 import { ROW_MARKED, type Row, type TabView } from "../lib/snapshot";
 
@@ -109,6 +110,21 @@ test("a key brings the cursor's line into view", () => {
   expect(grid.scrollTop).toBe(TILE.pad + 10 * pitchY + TILE.height + 4 - 600);
   const selected = container.querySelector('[aria-current="true"]') as HTMLElement;
   expect(selected.style.top).toBe(`${TILE.pad + 10 * pitchY}px`);
+});
+
+test("a grid drawn again is where it was, at a width of another number of columns than the stand-in's", () => {
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(400);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(300);
+  const steer: Steer = { current: 0, places: new Map() };
+  const tab: TabView = { ...base, rowCount: 1000, cursor: 70, generation: 9 };
+  const cache = instant(tab);
+  const draw = () => render(<IconGrid tab={tab} cache={cache} onLayout={() => {}} steer={steer} />);
+  const first = draw();
+  const grid = first.container.querySelector(".hold-grid") as HTMLElement;
+  grid.scrollTop = 9000;
+  fireEvent.scroll(grid);
+  first.unmount();
+  expect((draw().container.querySelector(".hold-grid") as HTMLElement).scrollTop).toBe(9000);
 });
 
 test("a tile shows its thumbnail in the art box once the grid stands still", async () => {

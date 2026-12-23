@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import fixture from "../../../../crates/hold-core/tests/fixtures/snapshot.json";
+import type { Steer } from "../lib/followCursor";
 import { RowCache } from "../lib/rowCache";
 import { ROW_MARKED, type Row, type TabView } from "../lib/snapshot";
 
@@ -160,6 +161,59 @@ test("a batch keeps a cursor in view while the wheel has not moved the list", ()
   // Backspace: the folder left comes in a late batch, the view goes to it
   rerender(draw(at(300, 10)));
   expect(list.scrollTop).toBe(4 + 301 * ROW_HEIGHT + 4 - 10 * ROW_HEIGHT);
+  vi.restoreAllMocks();
+});
+
+test("a change in the folder does not bring the list back to a cursor that did not move", () => {
+  tall(10 * ROW_HEIGHT);
+  const steer: Steer = { current: 0, places: new Map() };
+  const cache = instant();
+  const at = (generation: number): TabView => ({ ...base, rowCount: 1000, cursor: 3, generation });
+  const draw = (tab: TabView) => <FileList tab={tab} cache={cache} onLayout={() => {}} steer={steer} />;
+  const { container, rerender } = render(draw(at(9)));
+  const list = container.querySelector(".hold-list") as HTMLElement;
+  // Ctrl C, F5, a click on the cursor's own row
+  steer.current++;
+  rerender(draw(at(9)));
+  list.scrollTop = 5000;
+  fireEvent.scroll(list);
+  rerender(draw(at(10)));
+  expect(list.scrollTop).toBe(5000);
+  rerender(draw(at(11)));
+  expect(list.scrollTop).toBe(5000);
+  vi.restoreAllMocks();
+});
+
+test("a list drawn again is where it was, its cursor out of view; not once the cursor or the folder has changed", () => {
+  tall(10 * ROW_HEIGHT);
+  const steer: Steer = { current: 0, places: new Map() };
+  const cache = instant();
+  const at = (cursor: number, generation: number): TabView => ({ ...base, rowCount: 1000, cursor, generation });
+  const draw = (tab: TabView) => <FileList tab={tab} cache={cache} onLayout={() => {}} steer={steer} />;
+  const shown = (tab: TabView) => {
+    const view = render(draw(tab));
+    return { ...view, list: view.container.querySelector(".hold-list") as HTMLElement };
+  };
+  const leave = () => {
+    const view = shown(at(3, 9));
+    view.list.scrollTop = 5000;
+    fireEvent.scroll(view.list);
+    // (a key for the other pane meanwhile)
+    steer.current++;
+    view.unmount();
+  };
+  leave();
+  const back = shown(at(3, 9));
+  expect(back.list.scrollTop).toBe(5000);
+  // and stays there when the folder changes
+  back.rerender(draw(at(4, 10)));
+  expect(back.list.scrollTop).toBe(5000);
+  back.unmount();
+  leave();
+  expect(shown(at(100, 9)).list.scrollTop).toBe(4 + 101 * ROW_HEIGHT + 4 - 10 * ROW_HEIGHT);
+  cleanup();
+  leave();
+  expect(shown(at(3, 10)).list.scrollTop).toBe(0);
   vi.restoreAllMocks();
 });
 

@@ -64,6 +64,25 @@ test("rows rejects a page of the wrong shape and other errors", async () => {
   await expect(intents.rows(2, 1, 0, 10)).rejects.toBe("broken pipe");
 });
 
+test("the previews' intents (lot 4) ask by token, never by path", async () => {
+  invoke.mockResolvedValueOnce("bonjour");
+  expect(await ipc.previewText(12)).toBe("bonjour");
+  expect(invoke).toHaveBeenCalledWith("preview_text", { token: 12 });
+  invoke.mockResolvedValueOnce(null);
+  expect(await ipc.previewText(11)).toBeNull();
+  await ipc.viewerStep(-1);
+  expect(invoke).toHaveBeenLastCalledWith("viewer_step", { delta: -1 });
+  await ipc.viewerClose();
+  expect(invoke).toHaveBeenLastCalledWith("viewer_close");
+  await ipc.viewerOpen();
+  expect(invoke).toHaveBeenLastCalledWith("viewer_open");
+});
+
+test("the previews' pictures are asked for by token", () => {
+  expect(ipc.previewImageUrl(12)).toBe("http://hold-view.localhost/12/image");
+  expect(ipc.previewPageUrl(12, 0, 959.6)).toBe("http://hold-view.localhost/12/page/0?width=960");
+});
+
 test("the operations' intents (lot 3) name the Core method in snake_case, with its arguments", async () => {
   const calls: [() => Promise<unknown>, string, Record<string, unknown> | undefined][] = [
     [() => ipc.dialogSubmit("E:\\", "keepBoth", true, 3), "dialog_submit", { text: "E:\\", onConflict: "keepBoth", queued: true, shown: 3 }],

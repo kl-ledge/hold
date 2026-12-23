@@ -153,12 +153,19 @@ Une case vide veut dire « pas de touche par défaut » : l’action existe, à 
 
 | Action | Raccourci | Autre combinaison |
 |---|---|---|
-| Ouvrir ou fermer l’aperçu | `Ctrl Q` | `Échap` |
-| Fichier précédent | `←` |  |
-| Fichier suivant | `→` |  |
-| Extraire et ouvrir | `Entrée` |  |
+| Donner le clavier à l’aperçu rapide, le rendre à la liste | `Tab` | `Échap` |
+| Fermer la visionneuse | `F3` | `Échap` |
+| Fichier précédent | `←` | `↑` |
+| Fichier suivant | `→` | `↓` |
+| Ouvrir le fichier montré | `Entrée` |  |
 | Zoom avant / arrière | `+` | `-` |
 | Taille réelle | `0` |  |
+| Page du contenu précédente | `PgPréc` |  |
+| Page du contenu suivante | `PgSuiv` | `Espace` |
+| Début du contenu | `Début` |  |
+| Fin du contenu | `Fin` |  |
+
+`Ctrl Q` ouvre et ferme l’aperçu rapide ; dans la visionneuse, il la ferme. `F4` y ouvre l’éditeur et `Alt F4` quitte Hold ; aucune autre touche des volets n’y agit. Le défilement (`PgPréc`, `PgSuiv`, `Espace`, `Début`, `Fin`) vaut dans la visionneuse et dans l’aperçu rapide qui a le clavier ; les voisins, l’ouverture et le zoom, dans la visionneuse seulement.
 
 ## Fenêtre et outils
 
@@ -184,7 +191,7 @@ Une case vide veut dire « pas de touche par défaut » : l’action existe, à 
 - `Menu` est la touche Menu du clavier (à droite de la barre d’espace).
 - Les touches du pavé numérique (`Num+`, `Num-`, `Num*`, `Num/`) ne servent qu’avec Verr Num ; `+` et `*` du clavier principal tapent dans la ligne de commande.
 
-112 actions au total.
+117 actions au total.
 
 ## Changer les touches dans `settings.json`
 
@@ -203,13 +210,15 @@ En attendant l’écran Paramètres (lot 6), les touches se changent à la main 
 
 - Une entrée remplace **toutes** les touches par défaut de son action. `"keys": []` laisse l’action sans touche.
 - Une touche prise par une entrée est retirée de l’action qui l’avait par défaut : avec `Ctrl+R` donné à `tabNew`, Actualiser garde seulement `F2`.
-- L’écriture d’une combinaison : les modificateurs `Ctrl`, `Alt`, `Shift` joints par `+`, puis la touche. La touche est une lettre ou un caractère (`Ctrl+\`), un chiffre par sa place sur le clavier (`Alt+Digit1`), `F1` à `F24`, ou l’un des noms `Enter`, `Backspace`, `Tab`, `Escape`, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight`, `Space`, `ContextMenu` (la touche Menu). Les touches `+`, `-`, `*` et `/` du pavé numérique s’écrivent `NumpadAdd`, `NumpadSubtract`, `NumpadMultiply` et `NumpadDivide` : ce ne sont pas celles du clavier principal. L’ordre des modificateurs et la casse ne comptent pas.
+- L’écriture d’une combinaison : les modificateurs `Ctrl`, `Alt`, `Shift` joints par `+`, puis la touche. La touche est une lettre ou un caractère (`Ctrl+\`), un chiffre par sa place sur le clavier (`Alt+Digit1`), `F1` à `F24`, ou l’un des noms `Enter`, `Backspace`, `Tab`, `Escape`, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight`, `Space`, `ContextMenu` (la touche Menu). Les touches `+`, `-`, `*` et `/` du pavé numérique s’écrivent `NumpadAdd`, `NumpadSubtract`, `NumpadMultiply` et `NumpadDivide` : ce ne sont pas celles du clavier principal. L’ordre des modificateurs et la casse ne comptent pas. `Maj` tenu pour taper un signe ne s’écrit pas : `+` est aussi `Maj =`.
 - Les actions du lot 1 : `open`, `parent`, `back`, `forward`, `driveRoot`, `drivesLeft`, `drivesRight`, `editPath`, `refresh`, `first`, `last`, `pageUp`, `pageDown`, `up`, `down`, `left`, `right`, `tabNew`, `tabOpenUnderCursor`, `tabClose`, `tabCloseOthers`, `tabReopen`, `tabNext`, `tabPrev`, `{ "tabGo": 1 }` à `{ "tabGo": 9 }`, `tabLock`, `viewDetails`, `viewIcons`, `sortName`, `sortExt`, `sortDate`, `sortSize`, `sortNone`, `sortReverse`, `toggleHidden`, `quit`.
-- Les actions du lot 2 : `otherPane`, `twoPanes`, `swapPanes`, `openLeft`, `openRight`, `mark`, `markNoSize`, `markUp`, `markDown`, `markAll`, `unmarkAll`, `markMask`, `unmarkMask`, `invertMarks`, `markSameExt`, `restoreMarks`, `folderSizes`, `favorites`, `history`, `{ "quickJump": "A" }` à `{ "quickJump": "Z" }`, `quickFilter` ; pour la ligne de commande, `insertName`, `insertPath`, `insertPanePath`, `commandHistory`, `complete`, `clearLine` ; et les touches de la barre : `view`, `edit` (lot 4), `copyToOther`, `moveToOther`, `newFolder`, `delete`.
+- Les actions du lot 2 : `otherPane`, `twoPanes`, `swapPanes`, `openLeft`, `openRight`, `mark`, `markNoSize`, `markUp`, `markDown`, `markAll`, `unmarkAll`, `markMask`, `unmarkMask`, `invertMarks`, `markSameExt`, `restoreMarks`, `folderSizes`, `favorites`, `history`, `{ "quickJump": "A" }` à `{ "quickJump": "Z" }`, `quickFilter` ; pour la ligne de commande, `insertName`, `insertPath`, `insertPanePath`, `commandHistory`, `complete`, `clearLine` ; et les touches de la barre : `view`, `edit` (qui agissent depuis le lot 4), `copyToOther`, `moveToOther`, `newFolder`, `delete`.
 - Les actions du lot 3 : `newFile`, `duplicate`, `renameInPlace`, `deletePermanent`, `clipCopy`, `clipCut`, `clipPaste`, `copyPath`, `copyNames`, `properties`, `contextMenu`, `undo`, `redo`, `showQueue`, `pauseAll`, `cancelCurrent` (sans touche) ; et `queue`, qui n’agit que dans les fenêtres Copier et Déplacer (sa touche `F2` y reste libre de celle d’Actualiser).
-- Où une touche agit dépend de son action, pas du fichier : `complete` et `clearLine` n’agissent que dans la ligne de commande ; `insertName`, `insertPath`, `insertPanePath` et `commandHistory` dans la liste comme dans la ligne ; toutes les autres dans la liste (tapées dans la ligne, elles rendent le clavier à la liste et y agissent). Une même combinaison peut donc servir une fois dans la liste et une fois dans la ligne : `Tab` passe à l’autre volet dans la liste et complète dans la ligne. Deux actions qui agissent au même endroit ne partagent pas une touche.
+- Les actions du lot 4 : `quickView` ; pour l’aperçu rapide, `focusPreview` ; pour la visionneuse, `viewerPrevious`, `viewerNext`, `viewerOpen`, `viewerClose`, `zoomIn`, `zoomOut`, `zoomReset` ; pour les deux, `scrollPageUp`, `scrollPageDown`, `scrollTop`, `scrollBottom`.
+- Où une touche agit dépend de son action, pas du fichier : `complete` et `clearLine` n’agissent que dans la ligne de commande ; `insertName`, `insertPath`, `insertPanePath` et `commandHistory` dans la liste comme dans la ligne ; `queue` et les actions du lot 4 où il est dit plus haut ; `quickView`, `edit` et `quit` dans la liste et dans la visionneuse ; toutes les autres dans la liste (tapées dans la ligne, elles rendent le clavier à la liste et y agissent). Une même combinaison peut donc servir une fois dans la liste et une fois dans la ligne : `Tab` passe à l’autre volet dans la liste et complète dans la ligne. Deux actions qui agissent au même endroit ne partagent pas une touche.
 - Une action inconnue, une combinaison mal écrite ou une touche déjà prise par une entrée précédente sont ignorées et notées dans le journal (`trace.log` avec `HOLD_TRACE=1`). Hold démarre quand même, et l’entrée reste dans le fichier telle qu’elle est écrite.
 - Deux autres clés touchent au clavier, sans attendre Paramètres : `"letters"` dit où vont les lettres tapées dans un volet, `"commandLine"` (la ligne de commande, par défaut) ou `"quickJump"` (le saut rapide par nom, lot 2) ; `"functionBar"` montre (`true`, par défaut) ou cache (`false`) la barre des touches de fonction.
+- La clé `"editor"` donne le programme de `F4` et de `Maj F4` : son chemin, par exemple `"C:\\Program Files\\Notepad++\\notepad++.exe"`. Sans elle, le Bloc-notes.
 - Aucune touche n’est écrite dans l’interface (info-bulles, menus) : seules la barre des touches de fonction (lot 2), qui montre les touches en vigueur, et Paramètres › Raccourcis (lot 6) en affichent.
 
 ## Écrire ses favoris dans `settings.json`

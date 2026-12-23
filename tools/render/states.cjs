@@ -188,6 +188,9 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     // lot 3: no operation, no window (the lot 3 states put theirs with `ops3`)
     ops: fixture.ops,
     dialog: null,
+    // lot 4: the quick view and the viewer closed
+    preview: null,
+    viewer: null,
   };
   return { snapshot, rows, rowCount, generation };
 }
@@ -568,4 +571,101 @@ STATES.push(
   { name: "attente", state: "normal", ops3: "copies", mockup: { file: "canvas/Apercu.dc.html" } },
 );
 
-module.exports = { scenario, STATES, THUMBS, thumbOf, LOT3 };
+// ---- Lot 4: the quick view and the viewer ----
+// Texts and facts as `preview_view` and `viewer_view` in crates/hold-core/src/state/preview.rs
+// give them; the text, the image and the pages come from fixtures.cjs.
+
+/** A preview of the snapshot. */
+const PREVIEW = (name, content, facts, more = {}) => ({
+  token: 1,
+  name,
+  folder: "D:\\Projets\\berth",
+  content,
+  facts,
+  icon: "t:md:72",
+  ...more,
+});
+/** The viewer on `preview`, at the ninth file of 32. */
+const VIEWER = (preview, more = {}) => ({ preview, position: "9 / 32", canPrevious: true, canNext: true, openLabel: "Ouvrir", ...more });
+const TEXT = { kind: "text", note: null };
+const MD_FACTS = [
+  ["Type", "Fichier MD"],
+  ["Taille", sz("24,0 Ko")],
+  ["Modifié", "20/12/2026 15:33"],
+];
+/** The mockup's image and its facts (canvas/Apercu.dc.html). */
+const PANORAMA = PREVIEW(
+  "panorama.png",
+  { kind: "image", width: 8192, height: 4572 },
+  [
+    ["Type", "Image PNG"],
+    ["Taille", sz("22,6 Mo")],
+    ["Dimensions", "8\u00a0192 × 4\u00a0572"],
+    ["Modifié", "04/12/2026 12:05"],
+  ],
+  { folder: "D:\\Images\\photos" },
+);
+const PDF = PREVIEW("rapport.pdf", { kind: "pdf", pages: Array(12).fill([794, 1123]) }, [
+  ["Type", "Fichier PDF"],
+  ["Taille", sz("1,2 Mo")],
+  ["Pages", "12"],
+  ["Modifié", "20/12/2026 15:33"],
+]);
+const FILM = PREVIEW("film.mkv", { kind: "info", line: null }, [
+  ["Type", "Fichier MKV"],
+  ["Taille", sz("4,2 Go")],
+  ["Modifié", "20/12/2026 15:33"],
+]);
+const LONG = "Compte rendu de la réunion du comité de pilotage du vingt-deux décembre, version corrigée et relue par tout le monde.md";
+
+/** What each lot 4 state puts in the snapshot (`ops4` of its entry in STATES). */
+const LOT4 = {
+  apercu: (s) => (s.preview = PREVIEW("AGENTS.md", TEXT, MD_FACTS)),
+  apercuimage: (s) => (s.preview = PANORAMA),
+  apercufiche: (s) => (s.preview = FILM),
+  apercuparent: (s) => (s.preview = PREVIEW("..", { kind: "info", line: "Dossier parent" }, [], { icon: "t:.folder:72" })),
+  apercuechec: (s) => (s.preview = PREVIEW("cles.pem", { kind: "failed", message: "Impossible de lire ce fichier : Accès refusé." }, MD_FACTS)),
+  visionneuse: (s) => (s.viewer = VIEWER(PANORAMA, { position: "9 / 9", canNext: false })),
+  visionneusetexte: (s) =>
+    (s.viewer = VIEWER(PREVIEW("AGENTS.md", { kind: "text", note: `Début du fichier : 2${NBSP}Mo sur 480${NBSP}Mo` }, MD_FACTS))),
+  visionneusepdf: (s) => (s.viewer = VIEWER(PDF)),
+  visionneusealerte: (s) => {
+    s.viewer = VIEWER(FILM);
+    s.panes[0].tab.alert = {
+      before: "Impossible d'ouvrir ",
+      subject: "D:\\Projets\\berth\\film.mkv",
+      after: " : aucune application n'est associée à ce fichier.",
+    };
+  },
+  visionneusefiche: (s) => (s.viewer = VIEWER(FILM)),
+  visionneuselongue: (s) => (s.viewer = VIEWER(PREVIEW(LONG, TEXT, MD_FACTS, { folder: "D:\\Projets\\berth\\documents\\réunions\\2026" }))),
+};
+
+STATES.push(
+  // the quick view beside the list (canvas/Prototype.dc.html), on its AGENTS.md
+  {
+    name: "apercu",
+    state: "normal",
+    ops4: "apercu",
+    mockup: { file: "canvas/Prototype.dc.html", setup: "c => { c.s.quick = true; const p = c.s.panes[0], t = p.tabs[p.ti]; t.cur = 'AGENTS.md'; }" },
+  },
+  { name: "apercuimage", state: "normal", ops4: "apercuimage" },
+  { name: "apercufiche", state: "normal", ops4: "apercufiche", split: true },
+  { name: "apercuparent", state: "normal", ops4: "apercuparent" },
+  { name: "apercuechec", state: "normal", ops4: "apercuechec" },
+  { name: "apercuclavier", state: "normal", ops4: "apercu" },
+  // the viewer (canvas/Apercu.dc.html), its card larger than the mockup's
+  { name: "visionneuse", state: "normal", ops4: "visionneuse", mockup: { file: "canvas/Apercu.dc.html" } },
+  { name: "visionneusetexte", state: "normal", ops4: "visionneusetexte" },
+  { name: "visionneusepdf", state: "normal", ops4: "visionneusepdf" },
+  { name: "visionneusezoom", state: "normal", ops4: "visionneuse" },
+  // a file that did not open, a page Windows cannot draw (window.cjs refuses it)
+  { name: "visionneusealerte", state: "normal", ops4: "visionneusealerte" },
+  { name: "visionneusepagerefusee", state: "normal", ops4: "visionneusepdf" },
+  { name: "visionneusefiche", state: "normal", ops4: "visionneusefiche" },
+  // small windows: no column under 900 px, a long name cut
+  { name: "visionneuseetroite", state: "normal", ops4: "visionneusefiche", size: [800, 560] },
+  { name: "visionneuselongue", state: "normal", ops4: "visionneuselongue", size: [800, 560] },
+);
+
+module.exports = { scenario, STATES, THUMBS, thumbOf, LOT3, LOT4 };

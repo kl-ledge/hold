@@ -970,6 +970,12 @@ impl Core {
         match origin {
             Origin::New if !matches!(work, Work::Delete { .. }) => {
                 self.ops.history.push(record(title.clone()));
+                // Shift F4's file opens in the editor (not when Ctrl Y makes it again)
+                if let (Work::NewFile { .. }, [Done::Created { path }, ..]) =
+                    (&work, outcome.done.as_slice())
+                {
+                    self.edit(tab, path.clone(), &mut fx);
+                }
             }
             Origin::New => {}
             Origin::Undo(undone) => {
@@ -987,6 +993,7 @@ impl Core {
         self.follow_done(&outcome.done, &work);
         self.run_queue(&mut fx);
         self.tick_ops();
+        self.follow_preview(&mut fx);
         fx
     }
 
@@ -1073,7 +1080,19 @@ impl Core {
 
     /// The cursor goes to what an operation made, renamed or brought back, in every tab
     /// whose folder holds it: at once if its entry is there, else when the watch brings it.
+    /// Under the viewer, the active tab's cursor stays on the file shown, or follows its new
+    /// name.
     fn follow_done(&mut self, done: &[Done], work: &Work) {
+        let viewing = self.viewing().then(|| self.active());
+        if let (Some((p, t)), Some(viewed)) = (viewing, self.viewed()) {
+            let name = done.iter().find_map(|d| match d {
+                Done::Renamed { from, to } if path::same(from, &viewed) => path::file_name(to),
+                _ => None,
+            });
+            if let Some(name) = name {
+                self.expect(p, t, name.into());
+            }
+        }
         let made: Vec<PathBuf> = match work {
             Work::Rename { .. }
             | Work::NewFolder { .. }
@@ -1099,7 +1118,7 @@ impl Core {
         let name: Arc<str> = name.into();
         for p in 0..self.panes.len() {
             for t in 0..self.panes[p].tabs.len() {
-                if path::same(self.tab(p, t).path(), &folder) {
+                if viewing != Some((p, t)) && path::same(self.tab(p, t).path(), &folder) {
                     self.expect(p, t, name.clone());
                 }
             }
@@ -1200,6 +1219,7 @@ impl Core {
             self.move_cursor(p, t, |row, _| row.saturating_add(1));
             self.rename_begin(p, t);
         }
+        self.follow_preview(&mut fx);
         fx
     }
 

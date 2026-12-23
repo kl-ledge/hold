@@ -115,14 +115,29 @@ export type Action =
   | "insertPanePath"
   | "commandHistory"
   | "complete"
-  | "clearLine";
+  | "clearLine"
+  | "quickView"
+  | "viewerPrevious"
+  | "viewerNext"
+  | "viewerOpen"
+  | "viewerClose"
+  | "zoomIn"
+  | "zoomOut"
+  | "zoomReset"
+  | "scrollPageUp"
+  | "scrollPageDown"
+  | "scrollTop"
+  | "scrollBottom"
+  | "focusPreview";
 
 /**
  * Where a key works: in the list (from the command line it gives the keyboard back to the list
- * first), in the command line only (Tab completes there), in both (Ctrl Entrée), or in the Copy
- * and Move windows only (F2 « File d'attente »).
+ * first), in the command line only (Tab completes there), in both (Ctrl Entrée), in the Copy
+ * and Move windows only (F2 « File d'attente »), in the quick view once it has the keyboard, or
+ * in the viewer. An action that works in two places (F4, in the list and the viewer) has a
+ * binding for each.
  */
-export type KeyContext = "list" | "line" | "both" | "copyDialog";
+export type KeyContext = "list" | "line" | "both" | "copyDialog" | "preview" | "viewer";
 
 /** One key of the table: `Ctrl+Shift+F3`, `Alt+ArrowLeft`, `Alt+Digit1`. */
 export interface KeyBinding {
@@ -316,6 +331,55 @@ export interface Snapshot {
   ops: OpsView;
   /** The operation window open (Copier, Supprimer, Nouveau dossier…), or `null`. */
   dialog: DialogView | null;
+  /** The quick view (Ctrl Q), or `null` while closed: in the place of the inactive pane, or at the right of the only one. `panes` keeps the pane it hides. */
+  preview: PreviewView | null;
+  /** The viewer (F3), or `null` while closed. */
+  viewer: ViewerView | null;
+}
+
+/** What a preview shows; the text and the bytes are asked for with its token. */
+export type Content =
+  /** « Lecture… ». */
+  | { kind: "reading" }
+  /** Text; `note`: `Début du fichier : 2 Mo sur 480 Mo`, when it is not whole. */
+  | { kind: "text"; note: string | null }
+  /** An image, its size in pixels when known. */
+  | { kind: "image"; width: number | null; height: number | null }
+  /** A PDF: the width and height of each page. */
+  | { kind: "pdf"; pages: [width: number, height: number][] }
+  /** Only the icon and the facts, with a sentence or not. */
+  | { kind: "info"; line: string | null }
+  /** It could not be read: the whole sentence. */
+  | { kind: "failed"; message: string };
+
+/** What the quick view or the viewer shows of an entry. */
+export interface PreviewView {
+  /** What to ask the text or the bytes with. */
+  token: number;
+  /** The entry's name; `..` on the parent row, empty when the cursor is on nothing. */
+  name: string;
+  /** The folder it is in. */
+  folder: string;
+  /** What to draw. */
+  content: Content;
+  /** The details, label and value: `Type`, `Taille`, `Dimensions`…, `Modifié`. */
+  facts: [label: string, value: string][];
+  /** The key of its picture, at the Icons view's size. */
+  icon: string;
+}
+
+/** The viewer. */
+export interface ViewerView {
+  /** The entry and its content. */
+  preview: PreviewView;
+  /** Its place among the files of the list, `9 / 32`; `null` on a folder. */
+  position: string | null;
+  /** There is a file before it. */
+  canPrevious: boolean;
+  /** There is a file after it. */
+  canNext: boolean;
+  /** The open button's label. */
+  openLabel: string;
 }
 
 /** The copies window: open, tucked away in the title bar (the indicator), or closed. */
@@ -459,7 +523,7 @@ export interface FunctionKey {
   action: Action;
   /** Its key as a person reads it (`F3`, `Alt F4`), or `null`: the label shows alone. */
   key: string | null;
-  /** It works: F5 to F8 and Quitter; F3 and F4 are greyed until lot 4. */
+  /** It works: all seven since lot 4. */
   enabled: boolean;
 }
 
