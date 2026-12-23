@@ -26,6 +26,7 @@ import type {
   RenameView,
   Row,
   RowsPage,
+  SearchView,
   Snapshot,
   SortSpec,
   TabTitle,
@@ -149,9 +150,19 @@ const UNIT_ACTIONS: readonly string[] = [
   "scrollTop",
   "scrollBottom",
   "focusPreview",
+  "searchEverywhere",
+  "searchUp",
+  "searchDown",
+  "searchPageUp",
+  "searchPageDown",
+  "searchOpen",
+  "searchOpenOther",
+  "searchClose",
+  "searchLeave",
+  "searchForget",
 ];
 
-const KEY_CONTEXTS: readonly unknown[] = ["list", "line", "both", "copyDialog", "preview", "viewer"];
+const KEY_CONTEXTS: readonly unknown[] = ["list", "line", "both", "copyDialog", "preview", "viewer", "search"];
 
 function isSort(value: unknown): value is SortSpec {
   return isRecord(value) && typeof value.key === "string" && SORT_KEYS.includes(value.key) && (value.dir === "asc" || value.dir === "desc");
@@ -468,7 +479,45 @@ export function isSnapshot(value: unknown): value is Snapshot {
     isOps(value.ops) &&
     (value.dialog === null || isDialog(value.dialog)) &&
     (value.preview === null || isPreview(value.preview)) &&
-    (value.viewer === null || isViewer(value.viewer))
+    (value.viewer === null || isViewer(value.viewer)) &&
+    (value.search === null || isSearch(value.search)) &&
+    typeof value.indexTip === "string"
+  );
+}
+
+/** A `[start, end)` pair of numbers: a coral part of a name, in UTF-16 units. */
+const isSpan = (value: unknown) => Array.isArray(value) && value.length === 2 && value.every((n) => typeof n === "number");
+
+/** A row of « Rechercher partout »: its name, coral parts and folder drawn as they come. */
+function isSearchRow(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    typeof value.name === "string" &&
+    Array.isArray(value.highlight) &&
+    value.highlight.every(isSpan) &&
+    typeof value.folder === "string" &&
+    typeof value.isDir === "boolean" &&
+    typeof value.icon === "string"
+  );
+}
+
+/** A `[key, text]` pair of the list's footer. */
+const isFooterKey = (value: unknown) => Array.isArray(value) && value.length === 2 && value.every((t) => typeof t === "string");
+
+/** « Rechercher partout »: the fields the views cannot do without (the rest is typed in `snapshot.ts`). */
+function isSearch(value: unknown): value is SearchView {
+  return (
+    isRecord(value) &&
+    typeof value.open === "boolean" &&
+    typeof value.text === "string" &&
+    Array.isArray(value.rows) &&
+    value.rows.every(isSearchRow) &&
+    typeof value.first === "number" &&
+    typeof value.total === "number" &&
+    (value.chosen === null || typeof value.chosen === "number") &&
+    Array.isArray(value.history) &&
+    typeof value.indexLine === "string" &&
+    (value.footer === null || (Array.isArray(value.footer) && value.footer.every(isFooterKey)))
   );
 }
 

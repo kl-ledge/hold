@@ -2,7 +2,7 @@
 
 A file manager for Windows 11, made for Berth (`kl-ledge/berth`): rustyfiles' engine, Total Commander's keyboard, Berth's look. Licensed Apache-2.0.
 
-**Status: lots 1 to 4 merged and released (0.3.0), then the shares of a server and the WSL distributions (0.3.1, PR #16) and the account a server asks for (0.3.2, PR #18); lot 5 (search) is specified and validated by the owner (2026-12-23), its code comes next.** The owner's acceptance of lots 2, 3 and 4 is still to do, on the released version (`docs/recette/2026-12-21-lot-2.md`, `docs/recette/2026-12-21-lot-3.md`, `docs/recette/2026-12-22-lot-4.md`); lot 4 was merged and released on 2026-12-23 after a CI run of the built app (`tools/smoke/`), not an owner's try. The owner decided on 2026-12-23 that the next lot is lot 5, search (`docs/plans/2026-12-21-hold-roadmap.md`), then lots 6 and 7, and that remote sources (SMB, SFTP, S3, FTP; spec `docs/specs/2026-12-23-hold-sources-distantes-design.md`, mockups `docs/mockups/sources-distantes/`, issue #15) come after lot 7.
+**Status: lots 1 to 4 merged and released (0.3.0), then the shares of a server and the WSL distributions (0.3.1, PR #16) and the account a server asks for (0.3.2, PR #18); lot 5 (search) is specified and validated by the owner (2026-12-23); its PR 2 (the name index and Ctrl F, `feat/lot-5-index`) is coded and tested on Linux, not yet tried in the window nor measured on Windows (`docs/recette/2026-12-23-lot-5.md`); PR 3 (Alt F7, the results tab) comes next.** The owner's acceptance of lots 2, 3 and 4 is still to do, on the released version (`docs/recette/2026-12-21-lot-2.md`, `docs/recette/2026-12-21-lot-3.md`, `docs/recette/2026-12-22-lot-4.md`); lot 4 was merged and released on 2026-12-23 after a CI run of the built app (`tools/smoke/`), not an owner's try. The owner decided on 2026-12-23 that the next lot is lot 5, search (`docs/plans/2026-12-21-hold-roadmap.md`), then lots 6 and 7, and that remote sources (SMB, SFTP, S3, FTP; spec `docs/specs/2026-12-23-hold-sources-distantes-design.md`, mockups `docs/mockups/sources-distantes/`, issue #15) come after lot 7.
 
 Read before any work: the spec (`docs/specs/2026-12-21-hold-design.md`), the ADRs in `docs/adr/`, and for anything visible the mockups in `docs/mockups/`.
 
@@ -18,7 +18,7 @@ Read before any work: the spec (`docs/specs/2026-12-21-hold-design.md`), the ADR
 
 ```
 crates/hold-core     model and state; neither Windows nor Tauri: tested on Linux
-crates/hold-engine   worker threads (listing, drives, icons, operations, previews, archive tables, passwords, temporary copies); tested on Linux with fake sources
+crates/hold-engine   worker threads (listing, drives, icons, operations, previews, archive tables, passwords, temporary copies, the name index and its indexer); tested on Linux with fake sources
 crates/hold-archive  reading, extracting, checking and making archives, taken from rustyfiles' rf-archive; tested on Linux, its Win32 calls are hold-win's
 crates/hold-win      Win32, all the unsafe; empty off Windows
 apps/hold/src-tauri  the Tauri app (window, thin commands)

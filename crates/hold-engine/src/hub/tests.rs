@@ -27,6 +27,7 @@ mod archives;
 mod clip;
 mod ops;
 mod preview;
+mod search;
 
 /// Folders: `D:\x` has three files and a folder `sous`; `D:\x\sous` one file;
 /// `D:\programmes` a program; `D:\interdit`
@@ -304,6 +305,10 @@ struct Rig {
     disk: Arc<Disk>,
     app: Arc<App>,
     snapshots: Receiver<Snapshot>,
+    /// The fake name index, started after the first snapshot.
+    search: Arc<search::FakeSearch>,
+    /// The fake sizes and dates of the search's rows.
+    facts: Arc<search::FakeFacts>,
 }
 
 fn rig(settings_path: Option<PathBuf>) -> Rig {
@@ -337,11 +342,18 @@ fn rig_full(settings_path: Option<PathBuf>, frame: Duration, kept_sizes: Option<
         locked: disk.locked.clone(),
         ..Default::default()
     });
+    let fake_search = Arc::new(search::FakeSearch::default());
+    let fake_facts = Arc::new(search::FakeFacts::default());
     let hub = Hub::new(
         core,
         disk.clone(),
         app.clone(),
         HubConfig {
+            search: Some(super::SearchConfig {
+                start: search::starter(&fake_search, &app),
+                dir: PathBuf::from(r"C:\index"),
+            }),
+            facts: Some(fake_facts.clone()),
             settings_path,
             trace: true,
             started: Instant::now(),
@@ -369,6 +381,8 @@ fn rig_full(settings_path: Option<PathBuf>, frame: Duration, kept_sizes: Option<
         disk,
         app,
         snapshots: rx,
+        search: fake_search,
+        facts: fake_facts,
     }
 }
 

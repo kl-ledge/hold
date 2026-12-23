@@ -92,6 +92,9 @@ impl Core {
     /// list shows, for PgUp and PgDn; `columns` how many tiles a line of the Icons view
     /// holds, for ↑ and ↓ there. While the viewer is open, only its own keys act.
     pub fn act(&mut self, action: Action, page_rows: u32, columns: u32) -> Effects {
+        if let Some(fx) = self.search_action(action) {
+            return fx;
+        }
         let mut fx = if self.viewing() {
             self.viewer_action(action)
         } else {
@@ -357,6 +360,17 @@ impl Core {
             | Action::ScrollTop
             | Action::ScrollBottom
             | Action::FocusPreview => {}
+            // « Rechercher partout », taken by `act` (`state/search.rs`)
+            Action::SearchEverywhere
+            | Action::SearchUp
+            | Action::SearchDown
+            | Action::SearchPageUp
+            | Action::SearchPageDown
+            | Action::SearchOpen
+            | Action::SearchOpenOther
+            | Action::SearchClose
+            | Action::SearchLeave
+            | Action::SearchForget => {}
             // lot 3's operations (`state/ops.rs`)
             Action::CopyToOther
             | Action::Compress
