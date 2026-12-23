@@ -2,13 +2,28 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { intents } from "../lib/ipc";
 import type { Ref } from "react";
 import { middle } from "../lib/middle";
+import { useWindowWidth } from "../lib/windowWidth";
 import type { Indicator, SearchView, UpdateView } from "../lib/snapshot";
 import { CopiesIndicator } from "./CopiesIndicator";
 import { Logo } from "./Logo";
 import { SearchField, type SearchFieldHandle } from "./SearchField";
 
-/** The most characters of the path while « Rechercher partout » is open, 480 px wide (the mockup's). */
-const PATH_BESIDE_SEARCH = 56;
+/** The path's room beside the open 480 px field: 56 characters at 1280 px (the mockup's)… */
+const PATH_AT_1280 = 56;
+/** …give or take one for each 7 px of window. */
+const PATH_CHAR_PX = 7;
+/** Under this, the path would say nothing. */
+const PATH_LEAST = 12;
+
+/**
+ * How many characters of the path fit beside the open field, so that it is cut by the middle
+ * rather than lose its last folder to the ellipsis.
+ * @param width - The window's width.
+ * @returns The most characters.
+ */
+export function pathBesideSearch(width: number): number {
+  return Math.max(PATH_LEAST, PATH_AT_1280 + Math.floor((width - 1280) / PATH_CHAR_PX));
+}
 
 /**
  * Runs a window call without waiting; a failure is logged.
@@ -78,13 +93,14 @@ export function TitleBar({
   searchRef?: Ref<SearchFieldHandle>;
 }) {
   const win = getCurrentWindow();
+  const width = useWindowWidth();
   return (
     <header className="hold-titlebar">
       <div className="hold-titlebar-grip" data-tauri-drag-region>
         <Logo size={16} className="hold-titlebar-icon" />
         <span className="hold-titlebar-name">Fichiers</span>
         <SearchField ref={searchRef} view={search} tip={indexTip} />
-        <span className="hold-titlebar-path">{search?.open ? middle(path, PATH_BESIDE_SEARCH) : path}</span>
+        <span className="hold-titlebar-path">{search?.open ? middle(path, pathBesideSearch(width)) : path}</span>
       </div>
       <UpdatePill update={update} />
       {indicator && <CopiesIndicator indicator={indicator} />}

@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { SearchRow, SearchView } from "../lib/snapshot";
-import { nameParts, SearchResults } from "./SearchResults";
+import { nameParts, SearchResults, wheelSteps } from "./SearchResults";
 
 afterEach(cleanup);
 
@@ -88,7 +88,27 @@ test("results_show_12_and_scroll: 12 rows from `first`, the chosen one marked; t
   expect(options()[3]!.classList.contains("is-chosen")).toBe(true);
   fireEvent.wheel(screen.getByRole("listbox"), { deltaY: 120 });
   fireEvent.wheel(screen.getByRole("listbox"), { deltaY: -40 });
-  expect(onStep.mock.calls).toEqual([[1], [-1]]);
+  expect(onStep.mock.calls).toEqual([[3], [-1]]);
+});
+
+test("the wheel steps a row each 36 px: a touchpad's small events add up, a turn back drops the rest", () => {
+  const onStep = vi.fn();
+  render(<SearchResults view={view()} onPick={noop} onStep={onStep} onNotice={noop} />);
+  const list = screen.getByRole("listbox");
+  for (let n = 0; n < 20; n++) fireEvent.wheel(list, { deltaY: 4 });
+  // 80 px: two rows, 8 px left
+  expect(onStep.mock.calls).toEqual([[1], [1]]);
+  onStep.mockClear();
+  fireEvent.wheel(list, { deltaY: -30 });
+  expect(onStep).not.toHaveBeenCalled();
+  fireEvent.wheel(list, { deltaY: -6 });
+  expect(onStep.mock.calls).toEqual([[-1]]);
+});
+
+test("wheelSteps: lines are rows, a page is the 12 shown", () => {
+  expect(wheelSteps(0, { deltaY: 3, deltaMode: 1 })).toEqual({ rows: 3, rest: 0 });
+  expect(wheelSteps(0, { deltaY: -1, deltaMode: 2 })).toEqual({ rows: -12, rest: 0 });
+  expect(wheelSteps(20, { deltaY: 20, deltaMode: 0 })).toEqual({ rows: 1, rest: 4 });
 });
 
 test("header_footer_texts: the count, the index line, the keys and what they do, all Rust's", () => {
@@ -194,11 +214,8 @@ test("add_drive_button_sends_the_letter: the index line's button hands its notic
     <SearchResults view={view({ indexLine: "2 lecteurs indexés · E: et F: non indexés", notice })} onPick={noop} onStep={noop} onNotice={onNotice} />,
   );
   fireEvent.click(screen.getByRole("button", { name: "Indexer E: (clé USB)" }));
-  fireEvent.click(screen.getByRole("button", { name: "Ne plus proposer pour E:" }));
-  expect(onNotice.mock.calls).toEqual([
-    [notice, false],
-    [notice, true],
-  ]);
+  expect(onNotice.mock.calls).toEqual([[notice]]);
+  expect(screen.getAllByRole("button")).toHaveLength(1);
 });
 
 test("a press on the list leaves the keyboard in the field", () => {
