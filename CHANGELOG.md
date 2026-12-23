@@ -1,10 +1,10 @@
 # Changelog
 
-Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; edit it before the release commit if a line needs it, and move what `Unreleased` holds into it.
+Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
 ## Unreleased
 
-Released without a try by the owner (their decision, 2026-12-23). The built app was driven by a script on a CI runner (Windows Server 2025); its acceptance on a real PC is still to do: docs/recette/2026-12-22-lot-4.md.
+Released without a try by the owner (their decision, 2026-12-23). The built app was driven by a script on a CI runner (Windows Server 2025); its acceptance on a real PC is still to do: docs/recette/2026-12-22-lot-4.md. Alt F5, Alt F9 and Alt Maj F9 count as driven only if the last green run named in the acceptance sheet has them; until then they have only passed automatic tests, without a window.
 
 ### Features
 
