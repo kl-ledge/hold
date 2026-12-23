@@ -32,6 +32,8 @@ mod watch;
 #[cfg(test)]
 mod account_tests;
 #[cfg(test)]
+mod advanced_tests;
+#[cfg(test)]
 mod archive_tests;
 #[cfg(test)]
 mod clip_tests;
@@ -105,7 +107,8 @@ pub use pane::MAX_CLOSED;
 pub use passwords::PasswordJob;
 pub use preview::{Content, EditJob, PreviewJob, ViewToken};
 pub use results::{
-    AdvancedWindow, FindEnd, FindJob, FindProgress, ResultFactsJob, ResultsStore, ResultsTab,
+    AdvancedWindow, FindEnd, FindJob, FindProgress, PlaceChoice, PlaceKind, ResultFactsJob,
+    ResultsStore, ResultsTab,
 };
 pub use search::{
     IndexNotice, MAX_HITS, PastSearch, SEARCH_ROWS, SearchJob, SearchRow, SearchView,
@@ -553,6 +556,8 @@ pub struct Core {
     pub(crate) search: search::Searches,
     /// Alt F7's window, while it is open.
     pub(crate) advanced: Option<results::AdvancedWin>,
+    /// The names Alt F7 searched for, the most recent first (« Rechercher »'s list).
+    pub(crate) advanced_names: Vec<String>,
     /// The last tab id and the last generation given out.
     next_tab: u64,
     next_generation: u64,
@@ -594,6 +599,12 @@ impl Core {
             next_menu: 0,
             search: search::Searches::new(&settings.search_history, &settings.index_drives),
             advanced: None,
+            advanced_names: settings
+                .advanced_names
+                .iter()
+                .take(crate::settings::ADVANCED_NAMES)
+                .cloned()
+                .collect(),
             next_tab: 0,
             next_generation: 0,
         };
@@ -668,6 +679,7 @@ impl Core {
             favorites: self.favorites.clone(),
             search_history: self.search.history.clone(),
             index_drives: self.search.index_drives.clone(),
+            advanced_names: self.advanced_names.clone(),
             ..Settings::default()
         }
     }

@@ -23,6 +23,7 @@ fn main() {
     context.config_mut().identifier = identifier;
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_dialog::init())
         .register_asynchronous_uri_scheme_protocol(icons::SCHEME, icons::handle)
         .register_asynchronous_uri_scheme_protocol(view::SCHEME, view::handle)
         .invoke_handler(tauri::generate_handler![
