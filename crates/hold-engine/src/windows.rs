@@ -1,14 +1,17 @@
 //! The real sources, read from Windows by `hold-win`: folders, their sizes, drives, the
 //! shell's pictures, the file operations ([`WinOps`]), the previews ([`WinPreview`]), the
 //! clipboard ([`WinClip`]), the right-click menu ([`WinMenu`]), and for the search the size
-//! and date of its rows ([`WinFacts`]) and the name index ([`search_start`]).
+//! and date of its rows ([`WinFacts`]), the name index ([`search_start`]) and its folders
+//! ([`WindowsIndexDirs`]).
 
 mod extract;
+mod index;
 mod ops;
 mod pack;
 mod preview;
 mod shell;
 
+pub use index::WindowsIndexDirs;
 pub use ops::WinOps;
 pub use preview::WinPreview;
 pub use shell::{WinClip, WinMenu};
