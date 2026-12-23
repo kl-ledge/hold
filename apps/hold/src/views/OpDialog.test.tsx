@@ -420,3 +420,154 @@ test("« Compresser » and « Extraire » drop it too", async () => {
     unmount();
   }
 });
+
+/** The Compress window as `dialog_view` gives it, with `more` over it. */
+const compress = (more: Partial<DialogView> = {}) =>
+  copy({
+    kind: "compress",
+    title: "Compresser",
+    text: "Compresser « photos » dans :",
+    field: { value: "E:\\photos.zip", select: [3, 9] },
+    onConflict: null,
+    formats: [
+      { format: "zip", label: "zip" },
+      { format: "sevenZ", label: "7z" },
+      { format: "tarGz", label: "tar.gz" },
+      { format: "tarZst", label: "tar.zst" },
+    ],
+    format: "zip",
+    button: "Compresser",
+    ...more,
+  });
+
+const EXTENSIONS = { zip: "zip", sevenZ: "7z", tarGz: "tar.gz", tarZst: "tar.zst" };
+type Asked = { text: string; format: keyof typeof EXTENSIONS };
+
+/** `dialog_format` as Rust answers it: the known extension changed, or added. */
+const named = ({ text, format }: Asked) => `${text.replace(/\.(zip|7z|tar\.gz|tar\.zst)$/, "")}.${EXTENSIONS[format]}`;
+
+/** Rust answers at once. */
+const answering = () => invoke.mockImplementation((name: string, args: Asked) => Promise.resolve(name === "dialog_format" ? named(args) : undefined));
+
+/** Rust answers a `dialog_format` when told to: the pending ones, in order. */
+function answeringLater() {
+  const pending: (() => void)[] = [];
+  invoke.mockImplementation((name: string, args: Asked) =>
+    name === "dialog_format" ? new Promise((done) => pending.push(() => done(named(args)))) : Promise.resolve(),
+  );
+  return async () => {
+    pending.shift()!();
+    await settle();
+  };
+}
+
+const fieldOf = () => screen.getByRole("textbox") as HTMLInputElement;
+const formatOf = () => screen.getByRole("combobox", { name: "Format :" }) as HTMLSelectElement;
+const choose = (format: string) => fireEvent.change(formatOf(), { target: { value: format } });
+const typed = (value: string) => fireEvent.change(fieldOf(), { target: { value } });
+const submits = () => invoke.mock.calls.filter(([name]) => name === "dialog_submit").map(([, args]) => (args as { text: string }).text);
+
+test("Compresser: the name selected without its extension, the formats after the field, two buttons", () => {
+  render(<OpDialog dialog={compress()} keymap={keymap} />);
+  expect(screen.getByRole("dialog", { name: "Compresser" }).textContent).toContain("Compresser « photos » dans :");
+  const field = fieldOf();
+  expect(document.activeElement).toBe(field);
+  expect(field.value.slice(field.selectionStart!, field.selectionEnd!)).toBe("photos");
+  const choice = formatOf();
+  expect([...choice.options].map((o) => o.textContent)).toEqual(["zip", "7z", "tar.gz", "tar.zst"]);
+  expect(choice.value).toBe("zip");
+  // Tab goes from the field to the choice
+  expect(field.compareDocumentPosition(choice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.getAllByRole("combobox")).toHaveLength(1);
+  expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Annuler", "Compresser"]);
+});
+
+test("Compresser: another format changes the extension of the name just typed, and Entrée there starts", async () => {
+  answering();
+  const { rerender } = render(<OpDialog dialog={compress()} keymap={keymap} />);
+  typed("E:\\vacances v1.2.zip");
+  formatOf().focus();
+  choose("sevenZ");
+  expect(invoke).toHaveBeenLastCalledWith("dialog_format", { shown: 7, text: "E:\\vacances v1.2.zip", format: "sevenZ" });
+  // the snapshot may come before the answer: neither takes the keyboard from the choice
+  rerender(<OpDialog dialog={compress({ format: "sevenZ", field: { value: "E:\\vacances v1.2.7z", select: [3, 16] } })} keymap={keymap} />);
+  expect(document.activeElement).toBe(formatOf());
+  await settle();
+  expect(fieldOf().value).toBe("E:\\vacances v1.2.7z");
+  expect(formatOf().value).toBe("sevenZ");
+  expect(document.activeElement).toBe(formatOf());
+  fireEvent.keyDown(formatOf(), { key: "Enter", code: "Enter" });
+  await settle();
+  expect(submits()).toEqual(["E:\\vacances v1.2.7z"]);
+  fireEvent.keyDown(formatOf(), { key: "Escape", code: "Escape" });
+  expect(invoke).toHaveBeenLastCalledWith("dialog_cancel", { shown: 7 });
+});
+
+test("Compresser: what is typed before the answer stays, and takes the extension too", async () => {
+  const answer = answeringLater();
+  render(<OpDialog dialog={compress()} keymap={keymap} />);
+  choose("tarGz");
+  typed("E:\\photos d'été.zip");
+  fieldOf().setSelectionRange(9, 9);
+  await answer();
+  expect(fieldOf().value).toBe("E:\\photos d'été.zip");
+  await answer();
+  expect(fieldOf().value).toBe("E:\\photos d'été.tar.gz");
+  expect([fieldOf().selectionStart, fieldOf().selectionEnd]).toEqual([9, 9]);
+  expect(formatOf().value).toBe("tarGz");
+});
+
+test("Compresser: arrows gone through quickly leave the last format", async () => {
+  const answer = answeringLater();
+  render(<OpDialog dialog={compress()} keymap={keymap} />);
+  choose("sevenZ");
+  choose("tarGz");
+  choose("tarZst");
+  // (the one passed over is not even asked)
+  await answer();
+  await answer();
+  expect(invoke.mock.calls.map(([, args]) => (args as Asked).format)).toEqual(["sevenZ", "tarZst"]);
+  expect(fieldOf().value).toBe("E:\\photos.tar.zst");
+  expect(formatOf().value).toBe("tarZst");
+});
+
+test("Compresser: Entrée before the answer starts in the format chosen, under the name of that moment", async () => {
+  const answer = answeringLater();
+  render(<OpDialog dialog={compress()} keymap={keymap} />);
+  choose("sevenZ");
+  fireEvent.keyDown(formatOf(), { key: "Enter", code: "Enter" });
+  expect(submits()).toEqual([]);
+  await answer();
+  await answer();
+  expect(submits()).toEqual(["E:\\photos.7z"]);
+});
+
+test("Compresser: the extension typed is the format shown", async () => {
+  answering();
+  render(<OpDialog dialog={compress()} keymap={keymap} />);
+  typed("E:\\photos.TAR.GZ");
+  await settle();
+  expect(formatOf().value).toBe("tarGz");
+  invoke.mockClear();
+  // no name yet before it: nothing is added to what is being typed
+  for (const text of [".7z", "E:\\.7z", "E:\\photos", ""]) {
+    typed(text);
+    await settle();
+    expect(fieldOf().value, text).toBe(text);
+  }
+  expect(formatOf().value).toBe("tarGz");
+  expect(invoke).not.toHaveBeenCalled();
+});
+
+test("Extraire: which archives get a folder is said under the field, before the choice", () => {
+  const note = "Une archive qui a plusieurs éléments à sa racine reçoit un dossier à son nom.";
+  const dialog = copy({ kind: "unpack", title: "Extraire", text: "Extraire « a.zip » vers :", button: "Extraire", note, refusal: "Non." });
+  render(<OpDialog dialog={dialog} keymap={keymap} />);
+  const line = screen.getByText(note);
+  const after = (a: Element, b: Element) => expect(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  after(fieldOf(), line);
+  after(screen.getByText("Non."), line);
+  after(line, screen.getByRole("combobox", { name: "Si un fichier existe :" }));
+  expect(screen.queryByRole("list")).toBeNull();
+  expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Annuler", "Extraire"]);
+});
