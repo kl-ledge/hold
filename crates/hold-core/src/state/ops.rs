@@ -1117,10 +1117,17 @@ impl Core {
     pub(super) fn drop_held(&mut self, id: OpId) -> Option<TabId> {
         let at = self.ops.held.iter().position(|h| h.id == id)?;
         let h = self.ops.held.remove(at);
-        if let Origin::Redo(record, taken) = h.origin {
-            self.ops.history.give_back_redo(*record, taken);
-        }
+        self.give_back(h.origin);
         Some(h.tab)
+    }
+
+    /// An operation did nothing: an undo, or a redo, can be asked again.
+    fn give_back(&mut self, origin: Origin) {
+        match origin {
+            Origin::New => {}
+            Origin::Undo(record) => self.ops.history.push(*record),
+            Origin::Redo(record, taken) => self.ops.history.give_back_redo(*record, taken),
+        }
     }
 
     fn op_mut(&mut self, id: OpId) -> Option<&mut Op> {
@@ -1336,14 +1343,17 @@ impl Core {
         }
     }
 
-    /// « Annuler » on a card: a waiting operation leaves the queue, its card with it; one
-    /// under way stops, what it did staying (its end comes through
+    /// « Annuler » on a card: a waiting operation leaves the queue, its card with it (an undo or a
+    /// redo can be asked again); one under way stops, what it did staying (its end comes through
     /// [`on_op_done`](Self::on_op_done)).
     pub fn op_cancel(&mut self, id: OpId) -> Effects {
         let mut fx = Effects::default();
         if self.ops.queue.is_waiting(id) {
             self.ops.queue.remove(id);
-            self.ops.list.retain(|o| o.id != id);
+            if let Some(at) = self.ops.list.iter().position(|o| o.id == id) {
+                let op = self.ops.list.remove(at);
+                self.give_back(op.origin);
+            }
             self.ops.questions.retain(|q| q.op() != id);
             fx.op_control.push((id, OpControl::Cancel));
             self.run_queue(&mut fx);
@@ -1455,16 +1465,11 @@ impl Core {
                 }
             }
             Origin::New => {}
-            Origin::Undo(asked) if unbegun => {
-                self.ops.history.push(*asked);
-            }
+            Origin::Undo(_) | Origin::Redo(..) if unbegun => self.give_back(origin),
             Origin::Undo(undone) => {
                 if !outcome.done.is_empty() {
                     self.ops.history.push_redo(*undone);
                 }
-            }
-            Origin::Redo(asked, taken) if unbegun => {
-                self.ops.history.give_back_redo(*asked, taken);
             }
             Origin::Redo(..) => self.ops.history.push(record(title.clone())),
         }
