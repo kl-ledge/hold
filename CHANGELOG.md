@@ -2,6 +2,27 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
+## Unreleased
+
+Lot 5, PR 3: the advanced search and the results tab. Tested on Linux with fake drives, the search's Windows tests run on a real PC; not yet tried in the window nor measured on Windows (docs/recette/2026-12-23-lot-5.md).
+
+### Features
+
+- Alt F7 opens « Recherche avancée »: the name, where to look (folders separated by `;`, or all the indexed drives for a name alone), the content with case, whole words or a regular expression, the size, the date, the names inside archives; Alt Maj F7 opens it with the cursor in Contenu
+- the content is read by Hold itself, file by file, its encoding found alone (UTF-8, UTF-16, Windows-1252); an online-only file or archive is never downloaded, it is counted with the refused and locked files, never an error that stops the search
+- the results fill a tab of the active pane while the search runs, with a Dossier column; Échap stops it, the status line counts the files read and found, and a search stops at 10,000 results (« Les 10 000 premiers résultats : précisez la recherche. »)
+- the file keys work on the results (F3, F4, Ctrl Q, F5, F6, F8, Maj F6, the context menu); Entrée opens as everywhere, Ctrl PgPréc goes to the result's folder and Retour arrière comes back, Ctrl ← and Ctrl → open it in the left or right pane; Ctrl R runs the search again, Alt F7 reopens it filled
+- Maj Entrée in Ctrl F's list puts all its results in a results tab; when nothing is found, « Chercher aussi dans le contenu (Alt Maj F7) »
+- F5 toward a results tab proposes the folder it was on before the search; F5 on results of several archives, or of several folders of one archive, says why it cannot copy them
+
+### Known limits
+
+- no « Parcourir… » folder picker in Dans, and its list only offers « Tous les lecteurs indexés »; no list of the last 20 names
+- with several folders searched through the index, the first 10,000 results come from the first folders
+- « Expression trop lente » names only the first file skipped
+- Espace on a folder found in an archive does not give its size
+- the results tab is not kept in the session (by design): after a restart it is the folder it was on before
+
 ## 0.4.0 - 2026-12-23
 
 Lot 5, PR 2: search by name. Tested on Linux with fake drives; not yet tried in the window nor measured on Windows (docs/recette/2026-12-23-lot-5.md).
