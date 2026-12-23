@@ -1,7 +1,6 @@
 //! Extraction on the disk, from archives made here; the bin keeps nothing of it.
 
 use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -440,32 +439,51 @@ fn midway(name: &str, then: impl FnOnce(&Path, &OpCtl)) -> (Own, Outcome, usize)
     (own, out, files)
 }
 
+type ToldOf = Box<dyn FnMut(&Path)>;
+
+std::thread_local! {
+    /// Given each file the extraction tells of, on the thread that extracts.
+    static TOLD_OF: std::cell::RefCell<Option<ToldOf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// A file extracted has its name: told to the test that runs the extraction on this thread.
+pub(in crate::windows) fn told_of(at: &Path) {
+    TOLD_OF.with_borrow_mut(|told| told.as_mut().map(|told| told(at)));
+}
+
 /// Runs the extraction of a tar, and `then` once a few files are whole, the operation held.
+///
+/// Held from the extracting thread itself, as the third file is told: nothing more is told until
+/// `then` is done, so the work cannot end before it, however slow the test's thread is.
 fn held_midway(name: &str, then: impl FnOnce(&Path, &OpCtl)) -> (Own, Outcome) {
     let own = Own::new(name);
     let tar = tar(&own, 48);
     set_zone(&tar, ZONE).unwrap();
     let work = extract(&tar, &[member("source", true)], "", &own.out());
     let ctl = OpCtl::answering(|_| Vec::new());
+    let (held, holding) = std::sync::mpsc::channel();
+    let (go, going) = std::sync::mpsc::channel::<()>();
     let out = std::thread::scope(|s| {
-        let run = s.spawn(|| own.ops.run(&work, &ctl));
-        let first = own.out().join("source");
-        let end = Instant::now() + Duration::from_secs(30);
-        let whole = |e: io::Result<fs::DirEntry>| {
-            let size = e.and_then(|e| fs::metadata(e.path())).map(|m| m.len());
-            size.is_ok_and(|n| n == 1 << 20)
-        };
-        let there = || {
-            fs::read_dir(&first).is_ok_and(|d| d.filter_map(|e| whole(e).then_some(())).count() > 2)
-        };
-        while !there() && !run.is_finished() && Instant::now() < end {
-            std::thread::yield_now();
-        }
-        ctl.pause_flag().store(true, Ordering::SeqCst);
+        let run = s.spawn(|| {
+            let (paused, mut told) = (ctl.pause_flag(), 0);
+            TOLD_OF.set(Some(Box::new(move |_: &Path| {
+                told += 1;
+                if told == 3 {
+                    paused.store(true, Ordering::SeqCst);
+                    let _ = held.send(());
+                    let _ = going.recv();
+                }
+            })));
+            own.ops.run(&work, &ctl)
+        });
+        // (no word, the thread gone: it ended before its third file)
+        let midway = holding.recv().is_ok();
+        assert!(midway, "the third file was never told: {:?}", run.join());
         // (what was being written ends)
         std::thread::sleep(Duration::from_millis(300));
         then(&tar, &ctl);
         ctl.pause_flag().store(false, Ordering::SeqCst);
+        let _ = go.send(());
         run.join().unwrap()
     });
     (own, out)
