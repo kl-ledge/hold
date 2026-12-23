@@ -60,6 +60,11 @@ debug = false
 [profile.dev.package.hold-core]
 opt-level = 2
 
+# The shell's pictures are brought to size here: 8 to 16 s for one of 2560 pixels when this is not
+# optimized, more than the 8 s a picture is given, and a fraction of a second when it is.
+[profile.dev.package.hold-win]
+opt-level = 2
+
 [profile.release]
 opt-level = 3
 lto = "thin"
