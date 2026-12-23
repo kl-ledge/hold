@@ -73,6 +73,7 @@ button:focus-visible{outline:2px solid var(--coral);outline-offset:1px}
 <span style="flex: 1; min-width: 0; display: flex; align-items: center; overflow: hidden; white-space: nowrap">
 <button aria-haspopup="menu" title="{{p.chipTip}}" style="position: relative; flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 0 4px 0 6px; margin-right: 2px; border-radius: 4px; background: var(--raise); box-shadow: {{p.chipRing}}; font-weight: 500">
 <sc-if value="{{p.k}}" hint-placeholder-val="{{false}}"><span style="display: grid; place-items: center; width: 12px; height: 12px; color: var(--ink2)">
+<sc-if value="{{p.k.smb}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="9" rx="2"/><path d="M7 8.5h.01M12 13v4M4 20h16M12 17v3"/></svg></sc-if>
 <sc-if value="{{p.k.sftp}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/></svg></sc-if>
 <sc-if value="{{p.k.ftp}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.7 5.6 3.7 9s-1.2 6.4-3.7 9c-2.5-2.6-3.7-5.6-3.7-9S9.5 5.6 12 3z"/></svg></sc-if>
 <sc-if value="{{p.k.s3}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6l2 12.5c.2 1.4 2.8 2.5 6 2.5s5.8-1.1 6-2.5L20 6"/></svg></sc-if>
@@ -167,6 +168,7 @@ button:focus-visible{outline:2px solid var(--coral);outline-offset:1px}
 </sc-for>
 <div style="height: 1px; margin: 4px 6px; background: var(--line)"></div>
 <button role="menuitem" class="mi" style="display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; border-radius: 6px; text-align: left"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="flex: none"><path d="M12 5v14M5 12h14"/></svg><span><u style="text-decoration-thickness: 1px; text-underline-offset: 2px">N</u>ouvelle connexion…</span></button>
+<button role="menuitem" class="mi" style="display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; border-radius: 6px; text-align: left"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg><span><u style="text-decoration-thickness: 1px; text-underline-offset: 2px">G</u>érer les connexions…</span></button>
 </div>
 </sc-if>
 </section>
@@ -256,7 +258,7 @@ button:focus-visible{outline:2px solid var(--coral);outline-offset:1px}
 </sc-if>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["sombre","clair"],"default":"sombre"},"scene":{"editor":"enum","options":["connexions","nouvelle-smb","nouvelle-s3","nouvelle-s3-compatible","nouvelle-sftp","nouvelle-ftp","sftp","s3","ftp","connexion","mot-de-passe","hote-inconnu","empreinte","perdue","lent","injoignable","refus","vide","beaucoup","copier","copies","certificat","non-renvoyes"],"default":"sftp"},"$preview":{"width":1280,"height":800}}'>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["sombre","clair"],"default":"sombre"},"scene":{"editor":"enum","options":["connexions","nouvelle-smb","nouvelle-s3","nouvelle-s3-compatible","nouvelle-sftp","nouvelle-ftp","sftp","s3","ftp","connexion","mot-de-passe","hote-inconnu","empreinte","perdue","lent","injoignable","refus","vide","beaucoup","copier","copies","certificat","non-renvoyes","smb-partages","smb-identifiants"],"default":"sftp"},"$preview":{"width":1280,"height":800}}'>
 class Component extends DCLogic {
   // ---- Data shared by every scene ----
   drives() {
@@ -362,6 +364,13 @@ class Component extends DCLogic {
         this.remote('ftp', 'ovh-perso', [], [], -1, { free: 'ftps', summary: 'Connexion…', busy: true,
           connecting: { title: 'Connexion à ovh-perso…', target: 'moi@ftp.cluster0.exemple.fr:21', step: 'Vérification du certificat' } })], active: 1, modal: 'cert' }),
       'non-renvoyes': () => ({ panes: [L({ summary: '3 dossiers · 3 fichiers, 22,8 Ko' }), L({ summary: '3 dossiers · 3 fichiers, 22,8 Ko' })], active: 0, modal: 'unsent' }),
+      'smb-partages': () => ({ panes: [L({ summary: '3 dossiers · 3 fichiers, 22,8 Ko' }),
+        { kind: null, chipName: '\\\\pdvipw01.dev.speos.lan', segs: [], sep: '\\', free: '', path: '\\\\pdvipw01.dev.speos.lan',
+          rows: ['depot', 'echange', 'logs', 'outils', 'releases'].map(n => this.D(n, '', { size: '<PARTAGE>' })), cur: 0,
+          tabs: ['pdvipw01.dev.speos.lan', 'Documents'], summary: '5 partages sur pdvipw01.dev.speos.lan' }], active: 1 }),
+      'smb-identifiants': () => ({ panes: [L({ summary: '3 dossiers · 3 fichiers, 22,8 Ko' }),
+        this.remote('smb', 'pdvipw01.dev.speos.lan', [], [], -1, { chipName: '\\\\pdvipw01.dev.speos.lan\\depot', sep: '\\', path: '\\\\pdvipw01.dev.speos.lan\\depot', free: '', summary: 'Connexion…', busy: true,
+          connecting: { title: 'Connexion à pdvipw01.dev.speos.lan…', target: '\\\\pdvipw01.dev.speos.lan\\depot', step: 'Windows demande des identifiants' } })], active: 1, modal: 'smbCred' }),
       copier: () => ({ panes: [L({ rows: this.localSite(true), summary: '3 marqués sur 6 · 3 dossiers · 3 fichiers, 22,8 Ko' }), sftp()], active: 0, modal: 'copy' }),
       copies: () => ({ panes: [L({ summary: '3 dossiers · 3 fichiers, 22,8 Ko' }), sftp()], active: 0, copies: 'run' }),
     };
@@ -481,6 +490,13 @@ class Component extends DCLogic {
         { box: [{ k: 'Fichier', v: 'nginx.conf · modifié à 09:41', color: 'var(--ink)' }, { k: 'Vers', v: 'sftp://vps-prod/etc/nginx/nginx.conf', color: 'var(--ink)' }, { k: 'Copie', v: '%LOCALAPPDATA%\\Hold\\Édition\\e7f2\\nginx.conf', color: 'var(--ink2)' }] },
         { text: 'Le renvoi a peut-être eu lieu : Hold compare avec le serveur avant de renvoyer.' }],
         buttons: [this.btn('Abandonner…', 'quiet', { mr: 'auto' }), this.btn('Garder pour plus tard'), this.btn('Ouvrir la copie'), this.btn('Renvoyer…', 'primary')] },
+      smbCred: { title: 'Se connecter à pdvipw01.dev.speos.lan', width: '480px', rows: [
+        { text: 'Le serveur refuse l\'accès avec votre compte Windows. Indiquez un compte autorisé sur ', mono: '\\\\pdvipw01.dev.speos.lan', after: ' :' },
+        this.line('Utilisateur', [this.input('DEV\\jdupont', { focus: true })]),
+        this.line('Mot de passe', [this.input('••••••••', { secret: true })]),
+        this.rowCheck('Retenir dans le Gestionnaire d\'identification de Windows', true),
+        { text: 'Hold les passe à Windows, comme l\'Explorateur : ils servent ensuite pour tous les partages de ce serveur.' }],
+        buttons: [this.btn('Annuler'), this.btn('Se connecter', 'primary')] },
       copy: { title: 'Copier', width: '460px', rows: [
         { text: 'Copier 3 éléments vers :' },
         this.line('', [this.input('sftp://vps-prod/var/www/site/', { focus: true })]),

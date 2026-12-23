@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Hold, sources distantes : Paramètres › Connexions</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0}
+.hd{--pane:#221f1b;--side:#1e1b17;--well:#191612;--field:#191612;--card:#2c2924;--raise:#35312d;--ink:#f3eee6;--ink2:#a09a93;--line:#f3eee617;--line2:#f3eee62b;--coral:#f27a63;--coralInk:#250e0a;}
+.hl{--pane:#fbf7f1;--side:#f3efe9;--well:#efebe5;--field:#fffefb;--card:#fffefb;--raise:#e9e5df;--ink:#251e14;--ink2:#70685c;--line:#251e141c;--line2:#251e1433;--coral:#d6543d;--coralInk:#ffffff}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:default}
+button:focus-visible{outline:2px solid var(--coral);outline-offset:1px}
+.mono{font-family:'Geist Mono',monospace}
+.crow:hover{background:var(--card)}
+</style>
+</helmet>
+<div class="{{themeClass}}" style="width: 1440px; height: 900px; display: flex; flex-direction: column; overflow: hidden; background: var(--pane); color: var(--ink); font-family: 'Geist', system-ui, sans-serif; font-size: 13px; line-height: 20px">
+
+<!-- Title bar -->
+<div style="display: flex; align-items: center; gap: 12px; height: 40px; padding-left: 14px; background: var(--side); border-bottom: 1px solid var(--line)">
+<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--coral)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+<span style="font-weight: 600">Paramètres</span>
+<span style="color: var(--ink2)">Fichiers</span>
+<div style="flex: 1"></div>
+<button aria-label="Fermer" style="width: 46px; height: 40px; display: grid; place-items: center; color: var(--ink2)"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor"/></svg></button>
+</div>
+
+<div style="flex: 1; display: flex; min-height: 0">
+
+<!-- Settings sections -->
+<nav aria-label="Sections des paramètres" style="width: 232px; flex: none; box-sizing: border-box; padding: 12px 8px; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px">
+<sc-for list="{{sections}}" as="s" hint-placeholder-count="10">
+<button style="height: 32px; padding: 0 12px; border-radius: 8px; text-align: left; background: {{s.bg}}; color: {{s.color}}; font-weight: {{s.weight}}">{{s.name}}</button>
+</sc-for>
+</nav>
+
+<main style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+<div style="padding: 24px 32px 16px; display: flex; align-items: flex-end; gap: 16px; border-bottom: 1px solid var(--line)">
+<div style="flex: 1; min-width: 0">
+<h1 style="margin: 0; font-size: 22px; line-height: 30px; font-weight: 600">Connexions</h1>
+<p style="margin: 4px 0 0; color: var(--ink2)">Les serveurs que Hold ouvre comme des dossiers. Ils s’ouvrent sous la puce du lecteur (Alt F1, Alt F2) ; un partage <span class="mono" style="font-size: 12px">\\serveur</span> s’ouvre aussi sans connexion, en tapant son adresse.</p>
+</div>
+<button style="height: 32px; padding: 0 12px; border-radius: 8px; background: var(--raise)">Importer depuis Total Commander</button>
+</div>
+
+<div style="flex: 1; min-height: 0; display: flex">
+
+<!-- List -->
+<div style="width: 340px; flex: none; display: flex; flex-direction: column; border-right: 1px solid var(--line)">
+<div style="display: flex; gap: 8px; padding: 12px 16px">
+<button style="height: 32px; padding: 0 12px; border-radius: 8px; background: var(--coral); color: var(--coralInk); font-weight: 600">Nouvelle connexion</button>
+<label style="flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; box-sizing: border-box; border-radius: 8px; background: var(--well); border: 1px solid var(--line2); color: var(--ink2)">
+<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><span>Filtrer</span></label>
+</div>
+<div style="flex: 1; min-height: 0; overflow: hidden; padding: 0 8px 12px">
+<sc-for list="{{groups}}" as="g" hint-placeholder-count="2">
+<div style="display: flex; align-items: center; gap: 6px; padding: 10px 10px 4px; font-size: 11px; line-height: 18px; font-weight: 600; color: var(--ink2); letter-spacing: .04em; text-transform: uppercase"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3.5l3 3 3-3"/></svg>{{g.name}}</div>
+<sc-for list="{{g.rows}}" as="c" hint-placeholder-count="3">
+<div class="crow" style="display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 10px; border-radius: 8px; background: {{c.bg}}; box-shadow: {{c.ring}}">
+<span aria-hidden="true" style="flex: none; width: 8px; color: var(--ink2); font-size: 10px; letter-spacing: -1px; line-height: 6px; opacity: {{c.grip}}">⋮⋮</span>
+<span style="flex: none; display: grid; place-items: center; width: 16px; color: var(--ink2)">
+<sc-if value="{{c.k.smb}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="9" rx="2"/><path d="M7 8.5h.01M12 13v4M4 20h16M12 17v3"/></svg></sc-if>
+<sc-if value="{{c.k.sftp}}" hint-placeholder-val="{{true}}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/></svg></sc-if>
+<sc-if value="{{c.k.ftp}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.7 5.6 3.7 9s-1.2 6.4-3.7 9c-2.5-2.6-3.7-5.6-3.7-9S9.5 5.6 12 3z"/></svg></sc-if>
+<sc-if value="{{c.k.s3}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6l2 12.5c.2 1.4 2.8 2.5 6 2.5s5.8-1.1 6-2.5L20 6"/></svg></sc-if>
+</span>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 18px">
+<span style="display: flex; gap: 6px; min-width: 0"><span style="min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: {{c.weight}}; font-style: {{c.style}}; color: {{c.nameColor}}">{{c.name}}</span><span style="flex: none; font-size: 11px; color: var(--ink2)">{{c.kindName}}</span></span>
+<span class="mono" style="min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--ink2)">{{c.addr}}</span>
+</span>
+</div>
+</sc-for>
+</sc-for>
+</div>
+<div style="padding: 10px 16px; border-top: 1px solid var(--line); font-size: 12px; line-height: 18px; color: var(--ink2)">Glisser pour ranger, ou Alt ↑ Alt ↓. L’ordre est celui de la fenêtre des lecteurs.</div>
+</div>
+
+<!-- Form -->
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+<div style="flex: 1; min-height: 0; overflow: hidden; padding: 20px 32px; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; align-items: center; gap: 10px">
+<span style="flex: 1; min-width: 0; display: flex; align-items: center; height: 36px; box-sizing: border-box; padding: 0 10px; border-radius: 8px; border: 1px solid {{nameEdge}}; background: var(--field); font-size: 16px; font-weight: 600"><span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: {{nameColor}}">{{name}}</span></span>
+<button style="height: 32px; padding: 0 12px; border-radius: 8px; background: var(--raise)">Dupliquer</button>
+<button style="height: 32px; padding: 0 12px; border-radius: 8px; color: var(--ink2)">Supprimer…</button>
+</div>
+
+<div style="display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 6px 12px; align-items: start">
+<span style="padding-top: 7px; color: var(--ink2)">Adresse</span>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; gap: 8px">
+<span class="mono" style="flex: 1; min-width: 0; display: flex; align-items: center; height: 34px; box-sizing: border-box; padding: 0 10px; border-radius: 8px; border: 1px solid {{addrEdge}}; background: var(--field); font-size: 12px; white-space: nowrap; overflow: hidden"><span style="overflow: hidden; text-overflow: ellipsis">{{address}}</span><sc-if value="{{caret}}" hint-placeholder-val="{{false}}"><span aria-hidden="true" style="width: 1px; height: 16px; background: var(--ink); margin-left: 1px"></span></sc-if></span>
+<span style="flex: none; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px; border-radius: 8px; background: var(--raise); white-space: nowrap">{{kindLabel}}<svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="var(--ink2)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3.5l3 3 3-3"/></svg></span>
+</div>
+<span style="font-size: 12px; line-height: 16px; color: var(--ink2)">{{addrHint}}</span>
+</div>
+<sc-for list="{{fields}}" as="r" hint-placeholder-count="5">
+<span style="padding-top: 7px; color: var(--ink2)">{{r.label}}</span>
+<div style="display: flex; flex-direction: column; gap: 6px; min-width: 0">
+<div style="display: flex; gap: 8px; min-width: 0">
+<sc-for list="{{r.cells}}" as="c" hint-placeholder-count="1">
+<sc-if value="{{c.input}}" hint-placeholder-val="{{true}}"><span style="flex: {{c.flex}}; min-width: 0; display: flex; align-items: center; height: 34px; box-sizing: border-box; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line2); background: var(--field); font-family: {{c.font}}; font-size: {{c.size}}; color: {{c.color}}; white-space: nowrap; overflow: hidden"><span style="overflow: hidden; text-overflow: ellipsis">{{c.v}}</span></span></sc-if>
+<sc-if value="{{c.select}}" hint-placeholder-val="{{false}}"><span style="flex: {{c.flex}}; min-width: 0; display: flex; align-items: center; gap: 8px; height: 34px; box-sizing: border-box; padding: 0 10px; border-radius: 8px; background: var(--raise); white-space: nowrap"><span style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis">{{c.v}}</span><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="var(--ink2)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3.5l3 3 3-3"/></svg></span></sc-if>
+<sc-if value="{{c.button}}" hint-placeholder-val="{{false}}"><button style="flex: none; height: 34px; padding: 0 12px; border-radius: 8px; background: var(--raise)">{{c.v}}</button></sc-if>
+<sc-if value="{{c.seg}}" hint-placeholder-val="{{false}}"><span role="radiogroup" style="flex: {{c.flex}}; min-width: 0; display: flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--well); border: 1px solid var(--line2)"><sc-for list="{{c.seg}}" as="o" hint-placeholder-count="2"><button role="radio" aria-checked="{{o.on}}" style="flex: 1; height: 28px; padding: 0 8px; border-radius: 7px; background: {{o.bg}}; color: {{o.color}}; font-weight: {{o.weight}}; white-space: nowrap">{{o.t}}</button></sc-for></span></sc-if>
+<sc-if value="{{c.check}}" hint-placeholder-val="{{false}}"><span style="flex: {{c.flex}}; display: flex; align-items: center; gap: 8px; height: 34px; color: var(--ink2); white-space: nowrap"><span aria-hidden="true" style="flex: none; width: 14px; height: 14px; display: grid; place-items: center; border-radius: 3px; background: {{c.boxBg}}; box-shadow: inset 0 0 0 1px {{c.boxEdge}}"><sc-if value="{{c.on}}" hint-placeholder-val="{{false}}"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="var(--coralInk)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></sc-if></span>{{c.v}}</span></sc-if>
+</sc-for>
+</div>
+<sc-if value="{{r.hint}}" hint-placeholder-val="{{false}}"><span style="font-size: 12px; line-height: 16px; color: {{r.hintColor}}">{{r.hint}}</span></sc-if>
+</div>
+</sc-for>
+</div>
+</div>
+
+<div style="display: flex; align-items: center; gap: 8px; padding: 12px 32px; border-top: 1px solid var(--line); background: var(--side)">
+<button style="height: 32px; padding: 0 14px; border-radius: 8px; background: var(--raise)">Tester</button>
+<span style="flex: 1; min-width: 0; padding-left: 4px; color: {{statusColor}}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{status}}</span>
+<button style="height: 32px; padding: 0 14px; border-radius: 8px; background: var(--raise)">Ouvrir dans le volet</button>
+<button style="height: 32px; padding: 0 14px; border-radius: 8px; background: var(--raise)">Annuler</button>
+<button style="height: 32px; padding: 0 14px; border-radius: 8px; background: var(--coral); color: var(--coralInk); font-weight: 600">{{applyLabel}}</button>
+</div>
+</div>
+
+</div>
+</main>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["sombre","clair"],"default":"sombre"},"scene":{"editor":"enum","options":["sftp","nouvelle","smb","ftp"],"default":"sftp"},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  kindName(k) { return { smb: 'SMB', sftp: 'SFTP', ftp: 'FTP', s3: 'S3' }[k]; }
+  input(v, x) { return { input: true, flex: '1', font: "'Geist Mono', monospace", size: '12px', color: 'var(--ink)', v, ...(x || {}) }; }
+  text(v, x) { return this.input(v, { font: "'Geist', sans-serif", size: '13px', ...(x || {}) }); }
+  select(v, x) { return { select: true, flex: '1', v, ...(x || {}) }; }
+  button(v) { return { button: true, v }; }
+  seg(opts, on) { return { seg: opts.map((t, i) => ({ t, on: i === on ? 'true' : 'false', bg: i === on ? 'var(--raise)' : 'transparent', color: i === on ? 'var(--ink)' : 'var(--ink2)', weight: i === on ? '500' : '400' })), flex: '1' }; }
+  check(v, on) { return { check: true, flex: '1', v, on, boxBg: on ? 'var(--coral)' : 'transparent', boxEdge: on ? 'var(--coral)' : 'var(--line2)' }; }
+  f(label, cells, hint, hintColor) { return { label, cells, hint: hint || '', hintColor: hintColor || 'var(--ink2)' }; }
+
+  renderVals() {
+    const sc = this.props.scene || 'sftp';
+    const sel = { sftp: 'vps-prod', nouvelle: '__new', smb: 'photos (nas)', ftp: 'ovh-perso' }[sc];
+    const G = [
+      { name: 'Travail', rows: [['vps-prod', 'sftp', 'deploy@vps-prod.exemple.fr'], ['vps-preprod', 'sftp', 'deploy@preprod.exemple.fr'], ['pdvipw01', 'smb', '\\\\pdvipw01.dev.speos.lan\\depot']] },
+      { name: 'Perso', rows: [['aws-perso', 's3', 's3://photos-famille · eu-west-3'], ['ovh-perso', 'ftp', 'ftps://moiperso@ftp.cluster021.hosting.ovh.net'], ['photos (nas)', 'smb', '\\\\nas\\photos · NAS\\jdupont']] }];
+    if (sc === 'nouvelle') G[1].rows.push(['Nouvelle connexion', 's3', 's3://photos-famille']);
+    const groups = G.map(g => ({ name: g.name, rows: g.rows.map(([name, k, addr]) => {
+      const on = sc === 'nouvelle' ? name === 'Nouvelle connexion' : name === sel;
+      const fresh = name === 'Nouvelle connexion';
+      return { name, addr, kindName: this.kindName(k), k: { smb: k === 'smb', sftp: k === 'sftp', ftp: k === 'ftp', s3: k === 's3' },
+        bg: on ? 'var(--raise)' : 'transparent', ring: on ? '0 0 0 1px var(--line2)' : 'none', weight: on ? '500' : '400',
+        style: fresh ? 'italic' : 'normal', nameColor: fresh ? 'var(--ink2)' : 'var(--ink)', grip: on ? '1' : '0.45' }; }) }));
+    const secret = (what) => this.f('', [this.check('Retenir ' + what + ' dans le Gestionnaire d’identification de Windows', true)]);
+    const forms = {
+      sftp: { name: 'vps-prod', address: 'sftp://deploy@vps-prod.exemple.fr:22/var/www/site', kind: 'SFTP',
+        hint: 'Le type, l’hôte, le port, l’utilisateur et le dossier de départ se lisent dans l’adresse. Un nom de ~/.ssh/config marche aussi.',
+        fields: [this.f('Authentification', [this.seg(['Agent SSH', 'Clé', 'Mot de passe'], 1)]),
+          this.f('Clé', [this.input('C:\\Users\\moi\\.ssh\\id_ed25519'), this.button('Parcourir…')]),
+          this.f('Empreinte de l’hôte', [this.input('ED25519 SHA256:k3J0wqQ8m2vZx9TfL4bN7cR1yU6pE5sA0dH8gK2jW3o', { color: 'var(--ink2)' })], 'Acceptée le 23/12/2026, lue dans C:\\Users\\moi\\.ssh\\known_hosts.'),
+          this.f('Groupe', [this.select('Travail')])],
+        status: 'Connexion réussie en 0,4 s.', statusColor: 'var(--ink)', apply: 'Appliquer' },
+      nouvelle: { name: 'Nouvelle connexion', newName: true, address: 's3://photos-famille', caret: true, kind: 'S3 · Amazon', addrEdge: 'var(--coral)',
+        hint: 'Type déduit de l’adresse : s3://. Collez une adresse sftp://, ftp://, ftps://, s3:// ou \\\\serveur\\partage ; le type se change aussi à droite.',
+        fields: [this.f('Région', [this.select('eu-west-3 · Paris')]),
+          this.f('Accès', [this.seg(['Profil AWS', 'Clés d’accès'], 0)]),
+          this.f('Profil', [this.select('perso')], 'Lu dans %USERPROFILE%\\.aws : Hold ne copie pas ses clés.'),
+          this.f('Nom', [this.text('photos-famille')], 'Proposé d’après l’adresse ; modifiable.'),
+          this.f('Groupe', [this.select('Perso')])],
+        status: 'Pas encore testée.', statusColor: 'var(--ink2)', apply: 'Créer' },
+      smb: { name: 'photos (nas)', address: '\\\\nas\\photos', kind: 'SMB',
+        hint: 'Un serveur seul (\\\\nas) montre ses partages. Sans connexion enregistrée, taper l’adresse dans la ligne du chemin suffit.',
+        fields: [this.f('Compte', [this.seg(['Mon compte Windows', 'Un autre compte'], 1)]),
+          this.f('Utilisateur', [this.input('NAS\\jdupont')]),
+          this.f('Mot de passe', [this.input('••••••••••')]), secret('le mot de passe'),
+          this.f('Lettre de lecteur', [this.select('Aucune', { flex: '0 0 160px' })]),
+          this.f('Groupe', [this.select('Perso')])],
+        status: 'Connexion réussie : 2 312 éléments dans \\\\nas\\photos.', statusColor: 'var(--ink)', apply: 'Appliquer' },
+      ftp: { name: 'ovh-perso', address: 'ftps://moiperso@ftp.cluster021.hosting.ovh.net:21/www', kind: 'FTP',
+        hint: 'ftps:// choisit le chiffrement ; ftp:// sans chiffrement est accepté mais signalé.',
+        fields: [this.f('Chiffrement', [this.seg(['FTPS explicite', 'FTPS implicite', 'Aucun : FTP simple'], 0)]),
+          this.f('Mot de passe', [this.input('••••••••••')]), secret('le mot de passe'),
+          this.f('Mode', [this.seg(['Passif', 'Actif'], 0)]),
+          this.f('Groupe', [this.select('Perso')])],
+        status: 'Connexion réussie en 0,9 s · certificat valide jusqu’au 03/2027.', statusColor: 'var(--ink)', apply: 'Appliquer' } };
+    const m = forms[sc];
+    const sec = ['Général', 'Affichage', 'Volets et onglets', 'Connexions', 'Raccourcis clavier', 'Copies', 'Recherche et index', 'Ligne de commande', 'Archives', 'Visionneuse'];
+    return {
+      themeClass: this.props.theme === 'clair' ? 'hl' : 'hd',
+      sections: sec.map(name => { const on = name === 'Connexions'; return { name, bg: on ? 'var(--raise)' : 'transparent', color: on ? 'var(--ink)' : 'var(--ink2)', weight: on ? '500' : '400' }; }),
+      groups, name: m.name, nameColor: m.newName ? 'var(--ink2)' : 'var(--ink)', nameEdge: 'var(--line2)',
+      address: m.address, caret: !!m.caret, addrEdge: m.addrEdge || 'var(--line2)', kindLabel: m.kind, addrHint: m.hint,
+      fields: m.fields, status: m.status, statusColor: m.statusColor, applyLabel: m.apply };
+  }
+}
+</script>
+</body>
+</html>
