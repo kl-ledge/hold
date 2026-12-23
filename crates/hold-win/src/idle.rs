@@ -37,6 +37,12 @@ pub fn idle_for() -> Duration {
 
 /// Lowers the calling thread: below normal, or Windows' background mode (low disk and memory
 /// priority too) for a walk of a spinning disk.
+///
+/// Nothing brings the thread back up (no `THREAD_MODE_BACKGROUND_END`): it is meant for threads
+/// that end with the walk. Its one caller, `hold-engine`'s index build, calls it only on the
+/// threads of a rayon pool made for that one walk and dropped after it, never on rayon's
+/// global pool nor on a thread that goes on to other work. A caller that reuses its thread
+/// would need a guard that ends the background mode.
 pub fn lower_this_thread(spinning: bool) {
     let p = if spinning {
         THREAD_MODE_BACKGROUND_BEGIN
@@ -57,7 +63,8 @@ pub struct VolumeFacts {
     pub external: bool,
     /// Windows calls it a fixed drive.
     pub fixed: bool,
-    /// It has a change journal now.
+    /// It has a change journal now that the index can read (never on ReFS: see
+    /// [`crate::usn::journal`]).
     pub journaled: bool,
     /// On a spinning disk (`None`: Windows did not say).
     pub spinning: Option<bool>,
