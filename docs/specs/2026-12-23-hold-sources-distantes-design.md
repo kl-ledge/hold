@@ -1,6 +1,6 @@
 # Hold : les sources distantes (SMB, S3, SFTP, FTP)
 
-Date : 2026-12-23 · État : maquette et spec à valider par le propriétaire ; les choix marqués **(R)** sont des recommandations, reprises dans « Questions ouvertes » · Spec générale : [`2026-12-21-hold-design.md`](2026-12-21-hold-design.md) · Maquette : [`docs/mockups/sources-distantes/`](../mockups/sources-distantes/)
+Date : 2026-12-23, tour 2 le même jour · État : maquette et spec à valider par le propriétaire ; les choix marqués **(R)** sont des recommandations, reprises dans « Questions ouvertes » · Spec générale : [`2026-12-21-hold-design.md`](2026-12-21-hold-design.md) · Maquette : [`docs/mockups/sources-distantes/`](../mockups/sources-distantes/)
 
 ## Intention
 
@@ -45,7 +45,7 @@ Décidé avec lui : quatre types de source, **SMB, S3, SFTP et FTP**. **SSH n'es
 
 ## Approches
 
-**Où vivent les connexions.** A **(R)** : sous la puce du lecteur, une rubrique CONNEXIONS après LECTEURS dans la même fenêtre (Alt F1, Alt F2). B : un menu de plus sous un bouton « Réseau » de la ligne du chemin. C : une fenêtre de gestion à part, comme celle de Total Commander (Ctrl F). A garde un seul endroit pour choisir « où » ouvrir un volet, comme le bouton de lecteur de Total Commander qui liste aussi le réseau ; B ajoute un bouton ; C ajoute une fenêtre pour un geste fréquent.
+**Où vivent les connexions.** Tour 2, à la demande du propriétaire : on les **gère** dans Paramètres › Connexions, on les **ouvre** sous la puce du lecteur (Alt F1, Alt F2), et une adresse tapée s'ouvre sans connexion **(R)**. Au tour 1 étaient pesés : la fenêtre des lecteurs seule, un bouton « Réseau » de la ligne du chemin, une fenêtre de gestion à part comme celle de Total Commander (Ctrl F). Paramètres réunit le rangement (groupes, ordre) sans ajouter de fenêtre ; la fenêtre des lecteurs garde le geste rapide.
 
 **Comment s'écrit un chemin distant.** A **(R)** : une adresse `type://connexion/chemin` (`sftp://vps-prod/var/www/site`, `s3://aws-perso/photos-famille/2026`, `ftp://ovh-perso/www`), où `connexion` est le nom donné ; une connexion d'un jour s'écrit avec l'hôte (`sftp://deploy@203.0.113.10/var`). SMB reste un chemin UNC (`\\nas\photos`). B : l'hôte toujours, sans nom. A donne des chemins courts et stables (historique, favoris, session) même quand l'hôte change ; c'est la forme de rustyfiles et de Total Commander, avec un nom au lieu de l'hôte.
 
@@ -58,7 +58,9 @@ Décidé avec lui : quatre types de source, **SMB, S3, SFTP et FTP**. **SSH n'es
 | Écran | Fichier |
 |---|---|
 | Lecteurs et connexions (sombre, clair) | `Connexions.dc.html`, `ConnexionsClair.dc.html` |
-| Nouvelle connexion : SMB, S3 (profil AWS), S3 compatible (clés), SFTP (sombre, clair), FTP | `NouvelleSmb`, `NouvelleS3`, `NouvelleS3Compatible`, `NouvelleSftp`, `NouvelleSftpClair`, `NouvelleFtp` |
+| Paramètres › Connexions : liste par groupes et formulaire (sombre, clair), nouvelle connexion par l'adresse, SMB, FTPS (tour 2) | `ReglagesSftp`, `ReglagesClair`, `ReglagesNouvelle`, `ReglagesSmb`, `ReglagesFtp` |
+| `\\serveur` tapé sans connexion : ses partages ; identifiants demandés (tour 2) | `SmbPartages`, `SmbIdentifiants` |
+| Alternative non retenue au tour 2 : fenêtre « Nouvelle connexion » à sélecteur de type (SMB, S3, S3 compatible, SFTP sombre et clair, FTP) | `NouvelleSmb`, `NouvelleS3`, `NouvelleS3Compatible`, `NouvelleSftp`, `NouvelleSftpClair`, `NouvelleFtp` |
 | Volet SFTP (sombre, clair), S3, FTPS | `Sftp`, `SftpClair`, `S3`, `Ftp` |
 | Connexion en cours, mot de passe refusé, première connexion, empreinte changée (sombre, clair) | `Connexion`, `MotDePasse`, `HoteInconnu`, `Empreinte`, `EmpreinteClair` |
 | Connexion perdue, serveur lent, hôte injoignable, accès refusé, dossier vide, 41 000 objets | `Perdue`, `Lent`, `Injoignable`, `Refus`, `Vide`, `Beaucoup` |
@@ -72,14 +74,58 @@ Tous les écrans sont des états d'un même composant, `Distant.dc.html` (régla
 - La fenêtre des lecteurs du lot 1 (sous la puce du lecteur, Alt F1, Alt F2) passe de 320 à 340 px et reçoit, après un trait, la rubrique **CONNEXIONS** : une ligne de 44 px par connexion enregistrée, dans l'ordre où elles ont été créées **(R)**.
 - Une ligne : le chiffre qui la choisit (1 à 9, comme la lettre d'un lecteur), l'icône du type, le nom, le type en encre secondaire (« SFTP »), « connectée » à droite si une session est ouverte, la coche si c'est la connexion du volet ; en dessous, en Geist Mono 11 px, l'adresse (`deploy@vps-prod.exemple.fr`, `photos-famille · eu-west-3`, `\\nas\photos · NAS\jdupont`), coupée par « … ».
 - Icônes de 16 px, au trait de la maquette : SMB celle du lecteur réseau, SFTP une invite de terminal, FTP un globe, S3 un seau.
-- La dernière ligne, **« Nouvelle connexion… »** (N souligné), ouvre la fenêtre « Nouvelle connexion ».
-- Clavier dans la fenêtre : une lettre choisit un lecteur, un chiffre une connexion, ↑ ↓ et Entrée aussi ; **F4** modifie la connexion sous le curseur, **Suppr** la retire (« Retirer la connexion vps-prod ? Son mot de passe retenu est effacé aussi. », boutons « Annuler » et « Retirer ») ; Échap ferme. Ce sont des touches de contexte (règle de `docs/shortcuts.md`).
+- Les deux dernières lignes, **« Nouvelle connexion… »** (N) et **« Gérer les connexions… »** (G), ouvrent Paramètres › Connexions (tour 2).
+- Clavier dans la fenêtre : une lettre choisit un lecteur, un chiffre une connexion, ↑ ↓ et Entrée aussi ; **F4** ouvre la connexion sous le curseur dans Paramètres, **Suppr** la retire (« Retirer la connexion vps-prod ? Son mot de passe retenu est effacé aussi. », boutons « Annuler » et « Retirer ») ; Échap ferme. Ce sont des touches de contexte (règle de `docs/shortcuts.md`).
 - Choisir une connexion l'ouvre dans ce volet, à son dossier de départ (dans un nouvel onglet si l'onglet est verrouillé).
 - Un partage SMB **avec une lettre** reste un lecteur réseau de LECTEURS (lot 1) ; sans lettre, il est dans CONNEXIONS.
 - Les connexions sont aussi des favoris possibles : « Ajouter le dossier courant » marche sur un volet distant et garde l'adresse (`sftp://vps-prod/var/www`).
 - **Ctrl L**, `cd` et la destination de F5 acceptent les adresses. Une adresse d'une connexion inconnue (`sftp://deploy@nouveau.exemple.fr/srv`) ouvre « Nouvelle connexion » remplie de ce qu'elle dit.
 
-### Nouvelle connexion
+### Paramètres › Connexions (tour 2)
+
+Demandé le 2026-12-23 par le propriétaire : « avoir [les connexions] dans les réglages afin de facilement pouvoir les gérer/modifier/organiser ». Écrans `ReglagesSftp`, `ReglagesNouvelle`, `ReglagesSmb`, `ReglagesFtp`, `ReglagesClair` (composant `Reglages.dc.html`, la fenêtre Paramètres de `canvas/Raccourcis.dc.html`).
+
+- **Une rubrique « Connexions »** dans Paramètres (Ctrl ,), après « Volets et onglets ». C'est là qu'on **gère** : créer, modifier, dupliquer, supprimer, ranger, tester. La fenêtre des lecteurs sous la puce reste l'endroit où l'on **ouvre** (geste fréquent, au clavier, sans quitter le volet).
+- **À gauche, la liste** (340 px) : « Nouvelle connexion » (corail), un champ « Filtrer » (nom, adresse, type), puis les connexions par **groupes** repliables (TRAVAIL, PERSO…) ; une ligne de 48 px : poignée, icône du type, nom, type, adresse en Geist Mono 11 px. **Ranger** : glisser une ligne (dans un groupe, ou vers un autre), ou Alt ↑ / Alt ↓ au clavier. L'ordre et les groupes sont ceux de la fenêtre des lecteurs. Un groupe se crée, se renomme et se supprime par son menu (clic droit) ; supprimer un groupe garde ses connexions, sans groupe.
+- **À droite, le formulaire** de la connexion choisie : le nom (16 px, en tête), « Dupliquer », « Supprimer… » (confirmation, qui efface aussi ses secrets), puis **l'adresse** et les seuls champs de son type, et « Groupe ». En bas : « Tester » et son résultat sur la même ligne, « Ouvrir dans le volet », « Annuler », « Appliquer » (« Créer » pour une nouvelle). Les champs de chaque type sont ceux du tableau de « Nouvelle connexion » ci-dessous, moins ceux que l'adresse porte.
+- **« Importer depuis Total Commander »** en tête de rubrique : les connexions FTP de `wcx_ftp.ini`, sans mot de passe (Question 9).
+- **Depuis la fenêtre des lecteurs** : sous CONNEXIONS, « Nouvelle connexion… » (N) et « Gérer les connexions… » (G) ouvrent Paramètres › Connexions, sur une connexion neuve ou sur la liste ; F4 sur une connexion l'ouvre dans Paramètres ; Suppr la supprime après confirmation, sans quitter la fenêtre.
+- Groupes dans la fenêtre des lecteurs : un titre gris de 11 px par groupe, sous CONNEXIONS ; les chiffres 1 à 9 suivent l'ordre affiché.
+
+### Créer une connexion : l'adresse d'abord (tour 2)
+
+Le propriétaire a demandé de remettre en cause la fenêtre unique avec un sélecteur de type. Quatre façons ont été pesées :
+
+| | Comment | Pour | Contre |
+|---|---|---|---|
+| A. Fenêtre unique, sélecteur de type (tour 1, `Nouvelle*.dc.html`) | Quatre boutons SMB / S3 / SFTP / FTP, puis les champs du type | Tout est visible | Il faut savoir le type avant de commencer ; on retape en champs séparés une adresse qu'on a souvent déjà (courriel d'un hébergeur, `ssh deploy@…`) ; une fenêtre modale ne sert pas à ranger |
+| **B. L'adresse d'abord (R)** | Un champ « Adresse » en tête ; le type se **déduit** (`sftp://`, `ftp://`, `ftps://`, `s3://`, `https://…` d'un service S3, `\\serveur`) ; ne restent que les champs que l'adresse ne dit pas | On colle ce qu'on a ; une seule grammaire, celle de la ligne du chemin et de Ctrl L ; moins de champs ; le type se change si la déduction se trompe | Un utilisateur sans adresse doit choisir le type dans la liste à droite du champ |
+| C. Le type d'abord, puis un formulaire propre | Une première étape « Quel serveur ? », puis le formulaire | Formulaires très clairs | Une étape de plus à chaque création, rien de gagné à la modification |
+| D. Formulaire seul dans Paramètres, sans raccourci | Pas de création depuis le volet | Un seul endroit | Rompt le geste « je tape une adresse et j'y vais » |
+
+**Recommandé : B, dans Paramètres › Connexions, plus l'adresse tapée dans le volet.** Deux chemins, un seul langage :
+- **Dans le volet** : taper une adresse dans Ctrl L, la ligne du chemin ou `cd` (`sftp://deploy@vps-prod.exemple.fr/var/www`, `ftps://…`, `s3://photos-famille`, `\\serveur\partage`) **ouvre directement**, sans créer de connexion : Hold demande ce qui manque (mot de passe, empreinte, profil AWS) dans les fenêtres d'état existantes. Après une ouverture réussie d'une adresse SFTP, FTP ou S3, la ligne d'alerte propose une fois « Garder vps-prod.exemple.fr comme connexion » (bouton), qui ouvre Paramètres › Connexions pré-rempli **(R, Question 16)**.
+- **Dans Paramètres** : « Nouvelle connexion » ouvre une ligne « Nouvelle connexion » en italique et le formulaire avec le curseur dans « Adresse ». Dès que l'adresse est lisible, le type s'affiche à droite du champ (« S3 · Amazon », « SFTP »…) et les champs du type apparaissent, remplis de ce que dit l'adresse ; « Nom » est proposé (hôte ou bucket). Une adresse illisible : « Adresse non reconnue : commencez par sftp://, ftp://, ftps://, s3:// ou \\serveur. » ; le type peut alors être choisi à la main dans la liste.
+- La fenêtre modale « Nouvelle connexion » du tour 1 disparaît. Ses écrans restent sur la toile, marqués « alternative non retenue ».
+
+### Un partage SMB sans connexion (tour 2)
+
+Demandé par le propriétaire : « dans le fil d'ariane "\\pdvipw01.dev.speos.lan" doit se connecter en samba automatiquement et si crédentials nécessaire, me le demander ». Écrans `SmbPartages`, `SmbIdentifiants`.
+
+- **Ce que le lot 1 fait déjà** (spec du lot 1 et code de `main`) : Ctrl L, la ligne du chemin et `cd` acceptent `\\serveur\partage\…` ; la puce montre la racine du partage ; le serveur est sondé 2 s au plus (`hold-win/src/netprobe.rs`, ports 445 et 139), et un serveur muet donne « \\serveur\partage ne répond pas. » ; un refus donne « Accès refusé : … ». Le lot 1 **ne sait ni lister les partages d'un serveur seul, ni demander un compte**. Ce sont les deux ajouts.
+- **`\\serveur` seul** : Hold liste ses partages (`NetShareEnum`, comme `rf-win/src/network.rs`), comme des dossiers, taille « <PARTAGE> », sans date ; les partages cachés (`C$`, `ADMIN$`, `IPC$`) ne sont pas montrés ; Ctrl H les montre **(R)**. La puce porte `\\serveur`, le résumé « 5 partages sur pdvipw01.dev.speos.lan ». Entrée ouvre un partage ; Retour arrière sur un partage revient à la liste du serveur.
+- **Identifiants demandés** : quand Windows refuse l'accès avec le compte de la session (`ERROR_ACCESS_DENIED`, `ERROR_LOGON_FAILURE`, `ERROR_BAD_USERNAME` sur le partage ou sur `IPC$` pour la liste), Hold ouvre « Se connecter à pdvipw01.dev.speos.lan » : « Le serveur refuse l'accès avec votre compte Windows. Indiquez un compte autorisé sur \\pdvipw01.dev.speos.lan : », Utilisateur (`DOMAINE\utilisateur` ou `utilisateur@domaine`, prérempli du dernier compte utilisé pour ce serveur), Mot de passe, « Retenir dans le Gestionnaire d'identification de Windows » (cochée, Question 3), « Annuler », « Se connecter ». Hold appelle `WNetAddConnection2W` sur le partage (ou `\\serveur\IPC$` pour la liste), sans lettre, puis relit.
+  - Refusé : la fenêtre reste, « Identifiants refusés par pdvipw01.dev.speos.lan. » en corail.
+  - **Retenir** écrit un identifiant Windows du serveur (`CRED_TYPE_DOMAIN_PASSWORD`, cible `pdvipw01.dev.speos.lan`), celui que l'Explorateur écrit avec « Mémoriser mes informations » : Windows le réutilise seul pour tous les partages de ce serveur, dans Hold comme dans l'Explorateur. C'est une exception voulue à la règle « un secret par connexion » : il n'y a pas de connexion **(R, Question 17)**.
+  - Annuler : l'onglet reste où il était, comme pour un serveur muet.
+  - Windows n'accepte qu'un compte par serveur et par session (`ERROR_SESSION_CREDENTIAL_CONFLICT`) : « Windows est déjà connecté à pdvipw01.dev.speos.lan avec un autre compte. » ; « Fermer l'autre accès et réessayer » (fait `WNetCancelConnection2W` sur les accès de Hold à ce serveur, jamais sur ceux d'un autre programme ni sur un lecteur), « Annuler ».
+- **Sans figer la fenêtre** : la sonde, l'énumération, l'appel à Windows et la relecture tournent hors du fil de la fenêtre, comme au lot 1 ; la fenêtre d'identifiants est un état de l'instantané. « Connexion à pdvipw01.dev.speos.lan… » s'affiche dès 300 ms, avec l'étape (« Sonde du serveur », « Windows demande des identifiants », « Lecture des partages »).
+- **Historique, favoris, session, onglets** : ils gardent le chemin UNC tel quel, comme au lot 1 ; rouvert plus tard, il suit le même chemin (identifiants retenus par Windows, sinon redemandés). La ligne de commande (`cd \\serveur\partage`) et la barre de titre montrent le chemin UNC.
+- **Garder comme connexion ?** Non proposé pour SMB **(R, Question 15)** : le chemin UNC, l'historique, les favoris (Ctrl D) et l'identifiant retenu par Windows suffisent ; une connexion SMB dans Paramètres sert seulement à un nom, un groupe, une lettre de lecteur ou un compte différent par partage.
+
+### Les champs de chaque type
+
+Tour 1 : la fenêtre modale ci-dessous n'est plus retenue (voir « Créer une connexion : l'adresse d'abord ») ; ses champs, textes et refus restent ceux du formulaire de Paramètres.
 
 - La fenêtre modale des lots 2 et 3 (rayon 16 px, fond `--at-card`, voile), à 560 px de large. Titre « Nouvelle connexion », ou « Modifier la connexion » avec F4.
 - En haut, le choix du type : quatre boutons en segments, « Partage SMB », « S3 », « SFTP », « FTP » (fond `--at-well`, l'actif en `--at-raise`). Changer de type garde le nom et l'utilisateur.
@@ -163,7 +209,7 @@ Total Commander : `Ctrl F` se connecte à un serveur FTP (sa liste de connexions
 |---|---|---|
 | Lecteurs et connexions, volet gauche, droit | `Alt F1`, `Alt F2` | existantes, la fenêtre gagne CONNEXIONS |
 | Se déconnecter de la source du volet | `Ctrl Maj F` | comme Total Commander ; ferme la session de la connexion du volet, pour tous ses onglets (voir « Déconnexion et sessions partagées ») **(R)** |
-| Nouvelle connexion | aucune | `Ctrl N` est pris ; dans la fenêtre des connexions, `N` |
+| Nouvelle connexion, gérer les connexions | aucune | `Ctrl N` est pris ; dans la fenêtre des lecteurs, `N` et `G` ; Paramètres par `Ctrl ,` |
 | Dans la fenêtre des connexions : choisir, modifier, retirer | `1`…`9`, `F4`, `Suppr` | touches de contexte |
 
 Écart à Total Commander : `Ctrl F` ne se connecte pas (Question 4). `docs/shortcuts.md` n'est pas changé par cette spec : le test `keymap.rs` exige que chaque ligne y soit une action codée (112). Ces lignes et cet écart s'y écrivent avec leur code, dans le même commit (règle d'`AGENTS.md`).
@@ -342,14 +388,14 @@ Contre des serveurs en conteneurs et MinIO (avec et sans `If-Match`, avec et san
 - **hold-remote** (nouvelle crate, testée sous Linux contre des serveurs de test) : SFTP adapté de `rf-win/src/sftp.rs` et `remote.rs` (avec leur mention MIT) ; FTP et FTPS ; S3.
 - **hold-engine** : les sessions, les canaux, le listage par `DirSource`, les transferts dans la file du lot 3, la reprise.
 - **hold-win** : `WNetAddConnection2W`, `NetShareEnum` (de `rf-win/src/network.rs`), le Gestionnaire d'identification (`CredReadW`, `CredWriteW`, `CredDeleteW`), le lancement de `ssh` dans le Terminal.
-- **L'application** : la rubrique CONNEXIONS, la fenêtre « Nouvelle connexion », les fenêtres de mot de passe et d'empreinte, les états du volet.
+- **L'application** : la rubrique CONNEXIONS, Paramètres › Connexions, la fenêtre d'identifiants SMB, les fenêtres de mot de passe et d'empreinte, les états du volet.
 - Un **ADR 0008** choisit les bibliothèques : SFTP (`russh` comme rustyfiles), FTPS (WinINet ne le fait pas : une bibliothèque Rust à choisir), S3 (SDK d'AWS ou plus léger), et leur poids sur la taille de `hold.exe`. Aucune n'est vérifiée ici.
 
 ## Découpage proposé
 
 En PR empilées, comme le lot 4 **(R)** :
 
-1. Le cadre commun : `connections`, la rubrique CONNEXIONS, « Nouvelle connexion », les adresses, le Gestionnaire d'identification, les états du volet ; **SMB** avec un autre compte (Windows fait le reste).
+1. Le cadre commun : `connections`, la rubrique CONNEXIONS, Paramètres › Connexions, l'adresse d'abord, les adresses, le Gestionnaire d'identification, les états du volet ; **SMB** avec un autre compte (Windows fait le reste).
 2. **SFTP** : la copie de rustyfiles, empreintes, agent, clés, F4 avec renvoi.
 3. **S3**.
 4. **FTP et FTPS**.
@@ -372,7 +418,7 @@ En PR empilées, comme le lot 4 **(R)** :
 ## Questions ouvertes
 
 1. **Le lot.** La feuille de route met FTP et SFTP au lot 8. Recommandé : en faire un lot à part, juste après le lot 4, découpé en quatre PR (SMB d'abord). Ou le laisser au lot 8.
-2. **Où vivent les connexions.** Recommandé : sous la puce du lecteur, avec les lecteurs (approche A). Ou un bouton « Réseau », ou une fenêtre à part.
+2. **Où vivent les connexions** (mise à jour au tour 2). Recommandé : gérer dans Paramètres › Connexions (groupes, ordre, formulaire), ouvrir sous la puce du lecteur, et ouvrir une adresse tapée sans connexion. Ou tout dans la fenêtre des lecteurs (tour 1).
 3. **Les secrets.** Recommandé : le Gestionnaire d'identification de Windows, case « Retenir » cochée par défaut. Ou décochée par défaut, ou jamais retenus.
 4. **Ctrl F.** Total Commander s'en sert pour se connecter ; Hold pour la recherche (lot 5). Recommandé : garder la recherche, se connecter par Alt F1 et Alt F2, et `Ctrl Maj F` pour se déconnecter comme Total Commander.
 5. **Empreinte changée.** Recommandé : refuser par défaut, permettre de remplacer après une seconde confirmation. Ou refuser toujours, comme rustyfiles (il faut alors éditer `known_hosts` à la main).
@@ -385,3 +431,7 @@ En PR empilées, comme le lot 4 **(R)** :
 12. **S3 : dates.** Garder la date d'un fichier dans une métadonnée `mtime` (comme rclone), ou montrer seulement la date d'envoi ?
 13. **F6 sans suppression conditionnelle** (SFTP, FTP, S3 sans `If-Match`). Recommandé : copier, puis proposer de supprimer les sources par un bouton de la carte, avec la limite écrite. Ou les supprimer seules après un contrôle, en acceptant qu'une écriture faite entre le contrôle et la suppression soit perdue.
 14. **Anciens fichiers gardés sur SFTP et FTP.** Recommandé : toujours garder l'ancien d'un remplacement et le supprimer par un bouton, quitte à laisser des fichiers cachés sur le serveur. Ou le supprimer seul après un contrôle, en acceptant qu'une écriture concurrente soit perdue.
+15. **Garder un partage SMB ouvert par son adresse ?** Recommandé : ne rien proposer ; l'historique, les favoris et l'identifiant retenu par Windows suffisent. Ou proposer « Garder comme connexion » comme pour SFTP.
+16. **Garder une adresse SFTP, FTP ou S3 tapée.** Recommandé : proposer une fois, dans la ligne d'alerte, « Garder … comme connexion ». Ou ne rien proposer, ou l'enregistrer d'office.
+17. **Identifiants SMB retenus.** Recommandé : l'identifiant Windows du serveur, partagé avec l'Explorateur (comme « Mémoriser mes informations »). Ou un secret propre à Hold, que l'Explorateur ne voit pas.
+18. **Création d'une connexion.** Recommandé : l'adresse d'abord, type déduit (B). Ou le sélecteur de type du tour 1 (A), ou le type d'abord en deux étapes (C).
