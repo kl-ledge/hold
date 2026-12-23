@@ -582,6 +582,19 @@ fn file_keys_work() {
 }
 
 #[test]
+fn f2_renames_a_result_and_does_not_search_again() {
+    let (mut core, _, _) = four();
+    on(&mut core, "b.pdf");
+    let fx = super::ops_tests::f2(&mut core);
+    assert!(
+        fx.list.is_empty() && fx.find.is_empty(),
+        "neither a listing nor a new search"
+    );
+    let rename = tab_view(&core).rename.expect("the field");
+    assert_eq!(rename.value, "b.pdf");
+}
+
+#[test]
 fn done_ops_update_the_results() {
     let (mut core, mut served, _) = four();
     let tab = tab_view(&core).id;
