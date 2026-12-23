@@ -83,6 +83,19 @@ button:focus-visible{outline:2px solid var(--coral);outline-offset:1px}
 <!-- Form -->
 <div style="flex: 1; min-width: 0; display: flex; flex-direction: column">
 <div style="flex: 1; min-height: 0; overflow: hidden; padding: 20px 32px; display: flex; flex-direction: column; gap: 14px">
+<sc-if value="{{typeStep}}" hint-placeholder-val="{{false}}">
+<div style="display: flex; flex-direction: column; gap: 4px"><span style="font-size: 16px; font-weight: 600">Nouvelle connexion</span><span style="color: var(--ink2)">Quel serveur voulez-vous ouvrir ? Les champs suivent le type choisi.</span></div>
+<div role="radiogroup" aria-label="Type de connexion" style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; max-width: 760px">
+<sc-for list="{{types}}" as="t" hint-placeholder-count="4">
+<button role="radio" aria-checked="{{t.on}}" style="display: flex; gap: 12px; align-items: flex-start; padding: 14px; border-radius: 10px; text-align: left; background: var(--card); box-shadow: {{t.ring}}">
+<span style="flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; background: var(--raise); font-family: 'Geist Mono', monospace; font-size: 12px; font-weight: 600; color: var(--coral)">{{t.key}}</span>
+<span style="display: flex; flex-direction: column; gap: 2px; min-width: 0"><span style="font-weight: 600">{{t.name}}</span><span style="font-size: 12px; line-height: 18px; color: var(--ink2)">{{t.text}}</span><span class="mono" style="font-size: 11px; color: var(--ink2)">{{t.ex}}</span></span>
+</button>
+</sc-for>
+</div>
+<span style="font-size: 12px; color: var(--ink2)">Pour ouvrir un serveur une seule fois, tapez son adresse dans la ligne du chemin du volet : rien n’est enregistré.</span>
+</sc-if>
+<sc-if value="{{formStep}}" hint-placeholder-val="{{true}}">
 <div style="display: flex; align-items: center; gap: 10px">
 <span style="flex: 1; min-width: 0; display: flex; align-items: center; height: 36px; box-sizing: border-box; padding: 0 10px; border-radius: 8px; border: 1px solid {{nameEdge}}; background: var(--field); font-size: 16px; font-weight: 600"><span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: {{nameColor}}">{{name}}</span></span>
 <sc-if value="{{existing}}" hint-placeholder-val="{{true}}"><button style="height: 32px; padding: 0 12px; border-radius: 8px; background: var(--raise)">Dupliquer</button>
@@ -114,12 +127,13 @@ button:focus-visible{outline:2px solid var(--coral);outline-offset:1px}
 </div>
 </sc-for>
 </div>
+</sc-if>
 </div>
 
 <div style="display: flex; align-items: center; gap: 8px; padding: 12px 32px; border-top: 1px solid var(--line); background: var(--side)">
-<button style="height: 32px; padding: 0 14px; border-radius: 8px; background: var(--raise)">Tester</button>
+<sc-if value="{{formStep}}" hint-placeholder-val="{{true}}"><button style="height: 32px; padding: 0 14px; border-radius: 8px; background: var(--raise)">Tester</button></sc-if>
 <span style="flex: 1; min-width: 0; padding-left: 4px; color: {{statusColor}}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{status}}</span>
-<button style="height: 32px; padding: 0 14px; border-radius: 8px; background: var(--raise)">Ouvrir dans le volet</button>
+<sc-if value="{{formStep}}" hint-placeholder-val="{{true}}"><button style="height: 32px; padding: 0 14px; border-radius: 8px; background: var(--raise)">Ouvrir dans le volet</button></sc-if>
 <button style="height: 32px; padding: 0 14px; border-radius: 8px; background: var(--raise)">Annuler</button>
 <button style="height: 32px; padding: 0 14px; border-radius: 8px; background: var(--coral); color: var(--coralInk); font-weight: 600">{{applyLabel}}</button>
 </div>
@@ -130,9 +144,9 @@ button:focus-visible{outline:2px solid var(--coral);outline-offset:1px}
 </div>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["sombre","clair"],"default":"sombre"},"scene":{"editor":"enum","options":["sftp","nouvelle","smb","ftp"],"default":"sftp"},"$preview":{"width":1440,"height":900}}'>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["sombre","clair"],"default":"sombre"},"scene":{"editor":"enum","options":["sftp","type","nouvelle","smb","ftp"],"default":"sftp"},"$preview":{"width":1440,"height":900}}'>
 class Component extends DCLogic {
-  kindName(k) { return { smb: 'SMB', sftp: 'SFTP', ftp: 'FTP', s3: 'S3' }[k]; }
+  kindName(k) { return { smb: 'SMB', sftp: 'SFTP', ftp: 'FTP', s3: 'S3' }[k] || ''; }
   input(v, x) { return { input: true, flex: '1', font: "'Geist Mono', monospace", size: '12px', color: 'var(--ink)', v, ...(x || {}) }; }
   text(v, x) { return this.input(v, { font: "'Geist', sans-serif", size: '13px', ...(x || {}) }); }
   select(v, x) { return { select: true, flex: '1', v, ...(x || {}) }; }
@@ -143,13 +157,14 @@ class Component extends DCLogic {
 
   renderVals() {
     const sc = this.props.scene || 'sftp';
-    const sel = { sftp: 'vps-prod', nouvelle: '__new', smb: 'photos (nas)', ftp: 'ovh-perso' }[sc];
+    const sel = { sftp: 'vps-prod', type: '__new', nouvelle: '__new', smb: 'photos (nas)', ftp: 'ovh-perso' }[sc];
     const G = [
       { name: 'Travail', rows: [['vps-prod', 'sftp', 'deploy@vps-prod.exemple.fr'], ['vps-preprod', 'sftp', 'deploy@preprod.exemple.fr'], ['pdvipw01', 'smb', '\\\\pdvipw01.dev.speos.lan\\depot']] },
       { name: 'Perso', rows: [['aws-perso', 's3', 's3://photos-famille · eu-west-3'], ['ovh-perso', 'ftp', 'ftps://moiperso@ftp.cluster021.hosting.ovh.net'], ['photos (nas)', 'smb', '\\\\nas\\photos · NAS\\jdupont']] }];
     if (sc === 'nouvelle') G[1].rows.push(['Nouvelle connexion', 's3', 's3://photos-famille']);
+    if (sc === 'type') G[1].rows.push(['Nouvelle connexion', '', 'type à choisir']);
     const groups = G.map(g => ({ name: g.name, rows: g.rows.map(([name, k, addr]) => {
-      const on = sc === 'nouvelle' ? name === 'Nouvelle connexion' : name === sel;
+      const on = (sc === 'nouvelle' || sc === 'type') ? name === 'Nouvelle connexion' : name === sel;
       const fresh = name === 'Nouvelle connexion';
       return { name, addr, kindName: this.kindName(k), k: { smb: k === 'smb', sftp: k === 'sftp', ftp: k === 'ftp', s3: k === 's3' },
         bg: on ? 'var(--raise)' : 'transparent', ring: on ? '0 0 0 1px var(--line2)' : 'none', weight: on ? '500' : '400',
@@ -164,7 +179,7 @@ class Component extends DCLogic {
           this.f('Groupe', [this.select('Travail')])],
         status: 'Connexion réussie en 0,4 s.', statusColor: 'var(--ink)', apply: 'Appliquer' },
       nouvelle: { name: 'Nouvelle connexion', newName: true, address: 's3://photos-famille', caret: true, kind: 'S3 · Amazon', addrEdge: 'var(--coral)',
-        hint: 'Type déduit de l’adresse : s3://. Collez une adresse sftp://, ftp://, ftps://, s3:// ou \\\\serveur\\partage ; le type se change aussi à droite.',
+        hint: 'Type choisi à l’étape précédente. Une adresse s3:// collée remplit le bucket et la région.',
         fields: [this.f('Région', [this.select('eu-west-3 · Paris')]),
           this.f('Accès', [this.seg(['Profil AWS', 'Clés d’accès'], 0)]),
           this.f('Profil', [this.select('perso')], 'Lu dans %USERPROFILE%\\.aws : Hold ne copie pas ses clés.'),
@@ -186,6 +201,7 @@ class Component extends DCLogic {
           this.f('Mode', [this.seg(['Passif', 'Actif'], 0)]),
           this.f('Groupe', [this.select('Perso')])],
         status: 'Connexion réussie en 0,9 s · certificat valide jusqu’au 03/2027.', statusColor: 'var(--ink)', apply: 'Appliquer' } };
+    forms.type = { ...forms.nouvelle, status: 'Choisissez un type : 1, 2, 3 ou 4, ou un clic.', apply: 'Continuer' };
     const m = forms[sc];
     const sec = ['Général', 'Affichage', 'Volets et onglets', 'Connexions', 'Raccourcis clavier', 'Copies', 'Recherche et index', 'Ligne de commande', 'Archives', 'Visionneuse'];
     return {
@@ -193,7 +209,8 @@ class Component extends DCLogic {
       sections: sec.map(name => { const on = name === 'Connexions'; return { name, bg: on ? 'var(--raise)' : 'transparent', color: on ? 'var(--ink)' : 'var(--ink2)', weight: on ? '500' : '400' }; }),
       groups, name: m.name, nameColor: m.newName ? 'var(--ink2)' : 'var(--ink)', nameEdge: 'var(--line2)',
       address: m.address, caret: !!m.caret, addrEdge: m.addrEdge || 'var(--line2)', kindLabel: m.kind, addrHint: m.hint,
-      fields: m.fields, existing: !m.newName, status: m.status, statusColor: m.statusColor, applyLabel: m.apply };
+      fields: m.fields, existing: !m.newName, typeStep: sc === 'type', formStep: sc !== 'type',
+      types: [['1', 'Partage SMB', 'Windows, NAS, Samba', '\\\\nas\\photos'], ['2', 'S3', 'Amazon S3 ou service compatible', 's3://photos-famille'], ['3', 'SFTP', 'Fichiers par SSH', 'sftp://deploy@vps-prod.exemple.fr'], ['4', 'FTP', 'FTP ou FTPS', 'ftps://ftp.exemple.fr']].map(([key, name, text, ex], i) => ({ key, name, text, ex, on: i === 1 ? 'true' : 'false', ring: i === 1 ? '0 0 0 1px var(--coral)' : '0 0 0 1px var(--line)' })), status: m.status, statusColor: m.statusColor, applyLabel: m.apply };
   }
 }
 </script>

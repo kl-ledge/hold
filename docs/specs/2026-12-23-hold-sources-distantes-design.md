@@ -1,6 +1,6 @@
 # Hold : les sources distantes (SMB, S3, SFTP, FTP)
 
-Date : 2026-12-23, tour 2 le même jour · État : maquette et spec à valider par le propriétaire ; les choix marqués **(R)** sont des recommandations, reprises dans « Questions ouvertes » · Spec générale : [`2026-12-21-hold-design.md`](2026-12-21-hold-design.md) · Maquette : [`docs/mockups/sources-distantes/`](../mockups/sources-distantes/)
+Date : 2026-12-23, tours 2 et 3 le même jour · État : **validée par le propriétaire le 2026-12-23**, sauf la question 12 (dates sur S3), encore ouverte.
 
 ## Intention
 
@@ -58,7 +58,7 @@ Décidé avec lui : quatre types de source, **SMB, S3, SFTP et FTP**. **SSH n'es
 | Écran | Fichier |
 |---|---|
 | Lecteurs et connexions (sombre, clair) | `Connexions.dc.html`, `ConnexionsClair.dc.html` |
-| Paramètres › Connexions : liste par groupes et formulaire (sombre, clair), nouvelle connexion par l'adresse, SMB, FTPS (tour 2) | `ReglagesSftp`, `ReglagesClair`, `ReglagesNouvelle`, `ReglagesSmb`, `ReglagesFtp` |
+| Paramètres › Connexions : liste par groupes et formulaire (sombre, clair), nouvelle connexion par le type d’abord, SMB, FTPS (tours 2 et 3) | `ReglagesSftp`, `ReglagesClair`, `ReglagesType` (choix du type), `ReglagesNouvelle` (formulaire S3), `ReglagesSmb`, `ReglagesFtp` |
 | `\\serveur` tapé sans connexion : ses partages ; identifiants demandés (tour 2) | `SmbPartages`, `SmbIdentifiants` |
 | Alternative non retenue au tour 2 : fenêtre « Nouvelle connexion » à sélecteur de type (SMB, S3, S3 compatible, SFTP sombre et clair, FTP) | `NouvelleSmb`, `NouvelleS3`, `NouvelleS3Compatible`, `NouvelleSftp`, `NouvelleSftpClair`, `NouvelleFtp` |
 | Volet SFTP (sombre, clair), S3, FTPS | `Sftp`, `SftpClair`, `S3`, `Ftp` |
@@ -79,7 +79,7 @@ Tous les écrans sont des états d'un même composant, `Distant.dc.html` (régla
 - Choisir une connexion l'ouvre dans ce volet, à son dossier de départ (dans un nouvel onglet si l'onglet est verrouillé).
 - Un partage SMB **avec une lettre** reste un lecteur réseau de LECTEURS (lot 1) ; sans lettre, il est dans CONNEXIONS.
 - Les connexions sont aussi des favoris possibles : « Ajouter le dossier courant » marche sur un volet distant et garde l'adresse (`sftp://vps-prod/var/www`).
-- **Ctrl L**, `cd` et la destination de F5 acceptent les adresses. Une adresse qui ne correspond à aucune connexion **s'ouvre directement**, sans en créer (voir « Créer une connexion : l'adresse d'abord »).
+- **Ctrl L**, `cd` et la destination de F5 acceptent les adresses. Une adresse qui ne correspond à aucune connexion **s'ouvre directement**, sans en créer (voir « Créer une connexion : le type d'abord »).
 
 ### Paramètres › Connexions (tour 2)
 
@@ -99,21 +99,21 @@ Demandé le 2026-12-23 par le propriétaire : « avoir [les connexions] dans les
 - **Depuis la fenêtre des lecteurs** : sous CONNEXIONS, « Nouvelle connexion… » (N) et « Gérer les connexions… » (G) ouvrent Paramètres › Connexions, sur une connexion neuve ou sur la liste ; F4 sur une connexion l'ouvre dans Paramètres ; Suppr la supprime après confirmation, sans quitter la fenêtre.
 - Groupes dans la fenêtre des lecteurs : un titre gris de 11 px par groupe, sous CONNEXIONS ; les chiffres 1 à 9 suivent l'ordre affiché.
 
-### Créer une connexion : l'adresse d'abord (tour 2)
+### Créer une connexion : le type d'abord (tours 2 et 3)
 
 Le propriétaire a demandé de remettre en cause la fenêtre unique avec un sélecteur de type. Quatre façons ont été pesées :
 
 | | Comment | Pour | Contre |
 |---|---|---|---|
 | A. Fenêtre unique, sélecteur de type (tour 1, `Nouvelle*.dc.html`) | Quatre boutons SMB / S3 / SFTP / FTP, puis les champs du type | Tout est visible | Il faut savoir le type avant de commencer ; on retape en champs séparés une adresse qu'on a souvent déjà (courriel d'un hébergeur, `ssh deploy@…`) ; une fenêtre modale ne sert pas à ranger |
-| **B. L'adresse d'abord (R)** | Un champ « Adresse » en tête ; le type se **déduit** (`sftp://`, `ftp://`, `ftps://`, `s3://`, `https://…` d'un service S3, `\\serveur`) ; ne restent que les champs que l'adresse ne dit pas | On colle ce qu'on a ; une seule grammaire, celle de la ligne du chemin et de Ctrl L ; moins de champs ; le type se change si la déduction se trompe | Un utilisateur sans adresse doit choisir le type dans la liste à droite du champ |
-| C. Le type d'abord, puis un formulaire propre | Une première étape « Quel serveur ? », puis le formulaire | Formulaires très clairs | Une étape de plus à chaque création, rien de gagné à la modification |
+| B. L'adresse d'abord (recommandée au tour 2, non retenue) | Un champ « Adresse » en tête ; le type se **déduit** (`sftp://`, `ftp://`, `ftps://`, `s3://`, `https://…` d'un service S3, `\\serveur`) ; ne restent que les champs que l'adresse ne dit pas | On colle ce qu'on a ; une seule grammaire, celle de la ligne du chemin et de Ctrl L ; moins de champs ; le type se change si la déduction se trompe | Un utilisateur sans adresse doit choisir le type dans la liste à droite du champ |
+| **C. Le type d'abord, puis un formulaire propre — retenu par le propriétaire le 2026-12-23** | Une première étape « Quel serveur ? », puis le formulaire | Formulaires très clairs | Une étape de plus à chaque création, rien de gagné à la modification |
 | D. Formulaire seul dans Paramètres, sans raccourci | Pas de création depuis le volet | Un seul endroit | Rompt le geste « je tape une adresse et j'y vais » |
 
-**Recommandé : B, dans Paramètres › Connexions, plus l'adresse tapée dans le volet.** Deux chemins, un seul langage :
+**Retenu : C, le type d'abord, dans Paramètres › Connexions, plus l'adresse tapée dans le volet** (décision du propriétaire, 2026-12-23). Deux chemins :
 - **Dans le volet** : taper une adresse dans Ctrl L, la ligne du chemin ou `cd` (`sftp://deploy@vps-prod.exemple.fr/var/www`, `ftps://…`, `s3://photos-famille`, `\\serveur\partage`) **ouvre directement**, sans créer de connexion : Hold demande ce qui manque (mot de passe, empreinte, profil AWS) dans les fenêtres d'état existantes. Après une ouverture réussie d'une adresse SFTP, FTP ou S3, la ligne d'alerte propose une fois « Garder vps-prod.exemple.fr comme connexion » (bouton), qui ouvre Paramètres › Connexions pré-rempli **(R, Question 16)**.
-- **Dans Paramètres** : « Nouvelle connexion » ouvre une ligne « Nouvelle connexion » en italique et le formulaire avec le curseur dans « Adresse ». Dès que l'adresse est lisible, le type s'affiche à droite du champ (« S3 · Amazon », « SFTP »…) et les champs du type apparaissent, remplis de ce que dit l'adresse ; « Nom » est proposé (hôte ou bucket). Une adresse illisible : « Adresse non reconnue : commencez par sftp://, ftp://, ftps://, s3:// ou \\serveur. » ; le type peut alors être choisi à la main dans la liste.
-- La fenêtre modale « Nouvelle connexion » du tour 1 disparaît. Ses écrans restent sur la toile, marqués « alternative non retenue ».
+- **Dans Paramètres** (`ReglagesType`, puis `ReglagesNouvelle`) : « Nouvelle connexion » ajoute une ligne « Nouvelle connexion » en italique (« type à choisir ») et montre d'abord **le choix du type** : quatre cartes, « Partage SMB » (Windows, NAS, Samba), « S3 » (Amazon S3 ou service compatible), « SFTP » (fichiers par SSH), « FTP » (FTP ou FTPS), chacune avec un exemple d'adresse ; touches 1 à 4 ou ← → ↑ ↓ puis Entrée, ou un clic ; « Continuer » et « Annuler » en bas, sans « Tester » ni « Ouvrir dans le volet ». Sous les cartes : « Pour ouvrir un serveur une seule fois, tapez son adresse dans la ligne du chemin du volet : rien n'est enregistré. » Ensuite vient **le formulaire du type**, celui d'une connexion existante : le type ne se change plus (il faut une nouvelle connexion) ; une adresse collée dans « Adresse » remplit les champs qu'elle porte (hôte, utilisateur, port, bucket) ; « Nom » est proposé d'après l'hôte ou le bucket. Échap au formulaire revient au choix du type. « Garder … comme connexion » (Question 16) saute le choix du type : il est connu.
+- La fenêtre modale « Nouvelle connexion » du tour 1 disparaît : le choix du type vit dans Paramètres. Ses écrans restent sur la toile, marqués « alternative non retenue ».
 
 ### Un partage SMB sans connexion (tour 2)
 
@@ -136,7 +136,7 @@ Demandé par le propriétaire : « dans le fil d'ariane "\\pdvipw01.dev.speos.la
 
 ### Les champs de chaque type
 
-Tour 1 : la fenêtre modale ci-dessous n'est plus retenue (voir « Créer une connexion : l'adresse d'abord ») ; ses champs, textes et refus restent ceux du formulaire de Paramètres.
+Tour 1 : la fenêtre modale ci-dessous n'est plus retenue (voir « Créer une connexion : le type d'abord ») ; ses champs, textes et refus restent ceux du formulaire de Paramètres.
 
 - La fenêtre modale des lots 2 et 3 (rayon 16 px, fond `--at-card`, voile), à 560 px de large. Titre « Nouvelle connexion », ou « Modifier la connexion » avec F4.
 - En haut, le choix du type : quatre boutons en segments, « Partage SMB », « S3 », « SFTP », « FTP » (fond `--at-well`, l'actif en `--at-raise`). Changer de type garde le nom et l'utilisateur.
@@ -428,23 +428,30 @@ En PR empilées, comme le lot 4 **(R)** :
 - Sous Windows : SMB avec un autre compte et une lettre, Gestionnaire d'identification, FTPS d'un vrai hébergeur.
 - À la main : une fiche de recette et les captures contre la maquette.
 
-## Questions ouvertes
+## Décisions du propriétaire (2026-12-23)
 
-1. **Le lot.** La feuille de route met FTP et SFTP au lot 8. Recommandé : en faire un lot à part, juste après le lot 4, découpé en quatre PR (SMB d'abord). Ou le laisser au lot 8.
-2. **Où vivent les connexions** (mise à jour au tour 2). Recommandé : gérer dans Paramètres › Connexions (groupes, ordre, formulaire), ouvrir sous la puce du lecteur, et ouvrir une adresse tapée sans connexion. Ou tout dans la fenêtre des lecteurs (tour 1).
-3. **Les secrets.** Recommandé : le Gestionnaire d'identification de Windows, case « Retenir » cochée par défaut. Ou décochée par défaut, ou jamais retenus.
-4. **Ctrl F.** Total Commander s'en sert pour se connecter ; Hold pour la recherche (lot 5). Recommandé : garder la recherche, se connecter par Alt F1 et Alt F2, et `Ctrl Maj F` pour se déconnecter comme Total Commander.
-5. **Empreinte changée.** Recommandé : refuser par défaut, permettre de remplacer après une seconde confirmation. Ou refuser toujours, comme rustyfiles (il faut alors éditer `known_hosts` à la main).
-6. **`known_hosts`.** Recommandé : celui d'OpenSSH (`~/.ssh/known_hosts`), partagé avec `ssh`. Ou un fichier propre à Hold.
-7. **F4 sur un fichier distant.** Recommandé : renvoyer à chaque enregistrement, demander seulement si le fichier a changé sur le serveur. Ou demander à chaque fois.
-8. **Voies.** Recommandé : une voie par connexion. Ou garder la seule voie « réseau » du lot 3 pour tout.
-9. **Import.** Reprendre les connexions FTP de Total Commander (`wcx_ftp.ini`) avec l'import du lot 6, sans leurs mots de passe ?
-10. **Certificats TLS.** Recommandé : refuser un certificat invalide, permettre de lui faire confiance après une seconde confirmation, jamais de repli vers FTP en clair. Ou refuser toujours.
-11. **Secrets partagés.** Recommandé : un secret par connexion, même sur le même hôte et le même compte. Ou un secret partagé par hôte et compte.
-12. **S3 : dates.** Garder la date d'un fichier dans une métadonnée `mtime` (comme rclone), ou montrer seulement la date d'envoi ?
-13. **F6 sans suppression conditionnelle** (SFTP, FTP, S3 sans `If-Match`). Recommandé : copier, puis proposer de supprimer les sources par un bouton de la carte, avec la limite écrite. Ou les supprimer seules après un contrôle, en acceptant qu'une écriture faite entre le contrôle et la suppression soit perdue.
-14. **Anciens fichiers gardés sur SFTP et FTP.** Recommandé : toujours garder l'ancien d'un remplacement et le supprimer par un bouton, quitte à laisser des fichiers cachés sur le serveur. Ou le supprimer seul après un contrôle, en acceptant qu'une écriture concurrente soit perdue.
-15. **Garder un partage SMB ouvert par son adresse ?** Recommandé : ne rien proposer ; l'historique, les favoris et l'identifiant retenu par Windows suffisent. Ou proposer « Garder comme connexion » comme pour SFTP.
-16. **Garder une adresse SFTP, FTP ou S3 tapée.** Recommandé : proposer une fois, dans la ligne d'alerte, « Garder … comme connexion ». Ou ne rien proposer, ou l'enregistrer d'office.
-17. **Identifiants SMB retenus.** Recommandé : l'identifiant Windows du serveur, partagé avec l'Explorateur (comme « Mémoriser mes informations »). Ou un secret propre à Hold, que l'Explorateur ne voit pas.
-18. **Création d'une connexion.** Recommandé : l'adresse d'abord, type déduit (B). Ou le sélecteur de type du tour 1 (A), ou le type d'abord en deux étapes (C).
+Toutes les questions des tours 1 et 2 sont tranchées comme recommandé, sauf la 9 (oui), la 18 (le type d'abord) et la 12, encore ouverte.
+
+1. **Le lot.** La feuille de route met FTP et SFTP au lot 8. Décidé : en faire un lot à part, juste après le lot 4, découpé en quatre PR (SMB d'abord). Ou le laisser au lot 8.
+2. **Où vivent les connexions** (mise à jour au tour 2). Décidé : gérer dans Paramètres › Connexions (groupes, ordre, formulaire), ouvrir sous la puce du lecteur, et ouvrir une adresse tapée sans connexion. Ou tout dans la fenêtre des lecteurs (tour 1).
+3. **Les secrets.** Décidé : le Gestionnaire d'identification de Windows, case « Retenir » cochée par défaut. Ou décochée par défaut, ou jamais retenus.
+4. **Ctrl F.** Total Commander s'en sert pour se connecter ; Hold pour la recherche (lot 5). Décidé : garder la recherche, se connecter par Alt F1 et Alt F2, et `Ctrl Maj F` pour se déconnecter comme Total Commander.
+5. **Empreinte changée.** Décidé : refuser par défaut, permettre de remplacer après une seconde confirmation. Ou refuser toujours, comme rustyfiles (il faut alors éditer `known_hosts` à la main).
+6. **`known_hosts`.** Décidé : celui d'OpenSSH (`~/.ssh/known_hosts`), partagé avec `ssh`. Ou un fichier propre à Hold.
+7. **F4 sur un fichier distant.** Décidé : renvoyer à chaque enregistrement, demander seulement si le fichier a changé sur le serveur. Ou demander à chaque fois.
+8. **Voies.** Décidé : une voie par connexion. Ou garder la seule voie « réseau » du lot 3 pour tout.
+9. **Import.** Décidé : oui par défaut, les connexions FTP de Total Commander (`wcx_ftp.ini`), sans mot de passe, par « Importer depuis Total Commander » dans Paramètres › Connexions.
+10. **Certificats TLS.** Décidé : refuser un certificat invalide, permettre de lui faire confiance après une seconde confirmation, jamais de repli vers FTP en clair. Ou refuser toujours.
+11. **Secrets partagés.** Décidé : un secret par connexion, même sur le même hôte et le même compte. Ou un secret partagé par hôte et compte.
+13. **F6 sans suppression conditionnelle** (SFTP, FTP, S3 sans `If-Match`). Décidé : copier, puis proposer de supprimer les sources par un bouton de la carte, avec la limite écrite. Ou les supprimer seules après un contrôle, en acceptant qu'une écriture faite entre le contrôle et la suppression soit perdue.
+14. **Anciens fichiers gardés sur SFTP et FTP.** Décidé : toujours garder l'ancien d'un remplacement et le supprimer par un bouton, quitte à laisser des fichiers cachés sur le serveur. Ou le supprimer seul après un contrôle, en acceptant qu'une écriture concurrente soit perdue.
+15. **Garder un partage SMB ouvert par son adresse ?** Décidé : ne rien proposer ; l'historique, les favoris et l'identifiant retenu par Windows suffisent. Ou proposer « Garder comme connexion » comme pour SFTP.
+16. **Garder une adresse SFTP, FTP ou S3 tapée.** Décidé : proposer une fois, dans la ligne d'alerte, « Garder … comme connexion ». Ou ne rien proposer, ou l'enregistrer d'office.
+17. **Identifiants SMB retenus.** Décidé : l'identifiant Windows du serveur, partagé avec l'Explorateur (comme « Mémoriser mes informations »). Ou un secret propre à Hold, que l'Explorateur ne voit pas.
+18. **Création d'une connexion.** Décidé : le type d'abord (C), puis le formulaire du type. Non retenus : l'adresse d'abord (B), le sélecteur de type en fenêtre modale (A).
+
+## Question ouverte
+
+12. **S3 : dates des fichiers.** S3 ne garde pas la date de modification d'un fichier : `LastModified` est la date d'envoi.
+    - **Recommandé : garder la date dans une métadonnée `mtime`** (`x-amz-meta-mtime`, secondes depuis 1970 avec décimales, le format de rclone). F5 et F6 vers S3 l'écrivent ; le volet montre `mtime` quand elle existe, sinon `LastModified` ; une copie de S3 vers un disque rend au fichier sa date. Pourquoi : une copie aller-retour garde les dates comme entre deux disques, la comparaison de dossiers et la synchronisation par date (comme dans Total Commander) restent justes, et les fichiers envoyés par rclone montrent leur vraie date. Le coût : changer la date seule d'un objet demande de le recopier sur lui-même (`CopyObject`) ; un objet envoyé par un autre outil montre sa date d'envoi, sans le signaler.
+    - Ou montrer seulement la date d'envoi : plus simple, mais une copie aller-retour change toutes les dates, et une synchronisation par date recopie tout.

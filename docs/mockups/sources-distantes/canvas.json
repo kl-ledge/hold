@@ -251,11 +251,11 @@
       "is_interactive": false
     },
     "ReglagesNouvelle.dc.html": {
-      "x": 1560,
+      "x": 4680,
       "y": 12200,
       "w": 1440,
       "h": 900,
-      "title": "25 · Nouvelle connexion : adresse d’abord, type déduit (recommandé)",
+      "title": "25b · Puis le formulaire du type choisi (S3)",
       "is_interactive": false
     },
     "ReglagesSmb.dc.html": {
@@ -297,6 +297,14 @@
       "h": 800,
       "title": "29 · \\\\serveur\\partage : identifiants demandés par Windows",
       "is_interactive": false
+    },
+    "ReglagesType.dc.html": {
+      "x": 1560,
+      "y": 12200,
+      "w": 1440,
+      "h": 900,
+      "title": "25 · Nouvelle connexion : le type d’abord (retenu par le propriétaire le 2026-12-23)",
+      "is_interactive": false
     }
   },
   "order": [
@@ -330,6 +338,7 @@
     "Certificat.dc.html",
     "NonRenvoyes.dc.html",
     "ReglagesSftp.dc.html",
+    "ReglagesType.dc.html",
     "ReglagesNouvelle.dc.html",
     "ReglagesSmb.dc.html",
     "ReglagesFtp.dc.html",
