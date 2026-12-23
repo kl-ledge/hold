@@ -856,7 +856,7 @@ const LOT5 = {
       chosen: 1,
       countLine: `1${NBSP}191 résultats`,
       indexLine: "2 lecteurs indexés · E: et F: non indexés",
-      notice: { kind: "addDrive", letter: "E", label: "Indexer E: (clé USB)", dismiss: "Ne plus proposer pour E:" },
+      notice: { kind: "addDrive", letter: "E", label: "Indexer E: (clé USB)" },
       excludedLine: "AppData, node_modules et .git ne sont pas indexés",
       footer: OPEN_KEYS,
     });

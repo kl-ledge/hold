@@ -81,7 +81,6 @@ fn main() {
             commands::search::search_leave,
             commands::search::search_forget,
             commands::search::index_add_drive,
-            commands::search::index_dismiss_drive,
             commands::search::index_retry,
         ])
         .setup(move |app| {

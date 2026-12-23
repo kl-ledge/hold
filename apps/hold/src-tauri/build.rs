@@ -57,7 +57,6 @@ fn main() {
             "search_leave",
             "search_forget",
             "index_add_drive",
-            "index_dismiss_drive",
             "index_retry",
         ]),
     ))
