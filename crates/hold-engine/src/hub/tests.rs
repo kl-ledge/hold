@@ -396,6 +396,7 @@ fn rig_full(settings_path: Option<PathBuf>, frame: Duration, kept_sizes: Option<
 
 impl Rig {
     /// Waits for a snapshot that satisfies `ok`.
+    #[track_caller]
     fn until(&self, ok: impl Fn(&Snapshot) -> bool) -> Snapshot {
         let end = Instant::now() + Duration::from_secs(10);
         loop {
@@ -410,6 +411,7 @@ impl Rig {
         }
     }
 
+    #[track_caller]
     fn ready(&self) -> Snapshot {
         self.until(|s| s.panes[0].tab.listing == ListingState::Ready)
     }
