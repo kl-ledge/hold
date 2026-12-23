@@ -26,6 +26,8 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 crossbeam-channel = "0.5"
 # (hold-engine's name index: its walk and its search on all cores, as rustyfiles)
 rayon = "1"
+# (hold-core: the content rule of Alt F7, size-limited)
+regex = "1"
 # (hold-win's folder watch, as rustyfiles)
 notify = { version = "8", default-features = false }
 proptest = { version = "1", default-features = false, features = ["std"] }
