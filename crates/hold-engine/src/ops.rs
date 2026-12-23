@@ -73,6 +73,10 @@ struct Slot {
     replies: Sender<Reply>,
 }
 
+/// What a test does with each progress told.
+#[cfg(all(test, windows))]
+type Watch = Box<dyn Fn(&Progress) + Send>;
+
 #[derive(Default)]
 struct Shared {
     slots: Mutex<HashMap<OpId, Slot>>,
@@ -80,7 +84,7 @@ struct Shared {
     progress: Mutex<HashMap<OpId, Progress>>,
     /// Given each progress, in a test.
     #[cfg(all(test, windows))]
-    watch: Mutex<Option<Box<dyn Fn(&Progress) + Send>>>,
+    watch: Mutex<Option<Watch>>,
     /// Told when the last operation ends.
     idle: Condvar,
 }
