@@ -128,6 +128,9 @@ mod tests {
         }
     }
 
+    /// What another thread has at most to answer: a busy machine may keep it waiting.
+    const SOON: Duration = Duration::from_secs(20);
+
     fn setup(every: Duration) -> (Arc<Fake>, mpsc::Receiver<Vec<Drive>>, DrivesRefresher) {
         let fake = Arc::new(Fake {
             now: Mutex::new(vec![drive('C', 10)]),
@@ -141,53 +144,52 @@ mod tests {
     #[test]
     fn drives_are_read_at_launch() {
         let (_, rx, _r) = setup(Duration::from_secs(3600));
-        assert_eq!(
-            rx.recv_timeout(Duration::from_secs(2)).unwrap(),
-            vec![drive('C', 10)]
-        );
+        assert_eq!(rx.recv_timeout(SOON).unwrap(), vec![drive('C', 10)]);
     }
 
     #[test]
     fn drives_are_read_again_on_their_own_and_told_only_when_they_change() {
         let (fake, rx, _r) = setup(Duration::from_millis(30));
-        rx.recv_timeout(Duration::from_secs(2)).unwrap();
-        std::thread::sleep(Duration::from_millis(200));
-        assert!(*fake.reads.lock().unwrap() >= 3, "read again every 30 ms");
+        rx.recv_timeout(SOON).unwrap();
+        let end = Instant::now() + SOON;
+        while *fake.reads.lock().unwrap() < 3 {
+            assert!(Instant::now() < end, "read again every 30 ms");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         assert!(
             rx.try_recv().is_err(),
             "unchanged drives are not told again"
         );
         fake.now.lock().unwrap().push(drive('E', 5));
-        assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap().len(), 2);
+        assert_eq!(rx.recv_timeout(SOON).unwrap().len(), 2);
     }
 
     #[test]
     fn refresh_reads_at_once() {
         let (fake, rx, r) = setup(Duration::from_secs(3600));
-        rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        rx.recv_timeout(SOON).unwrap();
         fake.now.lock().unwrap()[0].free = 7;
-        let t = Instant::now();
+        // (by itself, it would come in an hour)
         r.refresh();
-        assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap()[0].free, 7);
-        assert!(t.elapsed() < Duration::from_millis(500));
+        assert_eq!(rx.recv_timeout(SOON).unwrap()[0].free, 7);
     }
 
     #[test]
     fn dropping_the_refresher_stops_its_thread() {
-        let (fake, rx, r) = setup(Duration::from_millis(10));
-        rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let (_, rx, r) = setup(Duration::from_millis(10));
+        rx.recv_timeout(SOON).unwrap();
         drop(r);
-        let reads = *fake.reads.lock().unwrap();
-        std::thread::sleep(Duration::from_millis(100));
-        assert_eq!(*fake.reads.lock().unwrap(), reads);
+        // (the thread held the other end)
+        assert_eq!(rx.recv_timeout(SOON), Err(RecvTimeoutError::Disconnected));
     }
 
-    /// A drive that blocks (an optical drive spinning up): dropping does not wait for it.
-    struct Blocked;
+    /// A drive that blocks (an optical drive spinning up) until told: dropping does not wait for it.
+    struct Blocked(mpsc::Sender<()>, Mutex<mpsc::Receiver<()>>);
 
     impl DriveSource for Blocked {
         fn drives(&self) -> Vec<Drive> {
-            std::thread::sleep(Duration::from_secs(2));
+            let _ = self.0.send(());
+            let _ = self.1.lock().unwrap().recv_timeout(SOON * 3);
             Vec::new()
         }
     }
@@ -195,21 +197,21 @@ mod tests {
     #[test]
     fn dropping_does_not_wait_for_a_blocked_drive() {
         let (tx, rx) = mpsc::channel();
+        let (asked, reading) = mpsc::channel();
+        let (free, blocked) = mpsc::channel();
         let r = DrivesRefresher::start(
-            Arc::new(Blocked),
+            Arc::new(Blocked(asked, Mutex::new(blocked))),
             Arc::new(Sink(Mutex::new(tx))),
             REFRESH_EVERY,
         );
-        std::thread::sleep(Duration::from_millis(50));
+        reading.recv_timeout(SOON).unwrap();
         let t = Instant::now();
         drop(r);
-        assert!(
-            t.elapsed() < Duration::from_millis(200),
-            "took {:?}",
-            t.elapsed()
-        );
-        assert!(
-            rx.recv_timeout(Duration::from_secs(3)).is_err(),
+        assert!(t.elapsed() < SOON, "took {:?}", t.elapsed());
+        free.send(()).unwrap();
+        assert_eq!(
+            rx.recv_timeout(SOON),
+            Err(RecvTimeoutError::Disconnected),
             "nothing told after the drop"
         );
     }
