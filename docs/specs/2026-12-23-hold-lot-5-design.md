@@ -51,12 +51,12 @@ Décidé par le propriétaire le 2026-12-23 : le lot 5 est le prochain lot ; les
 
 - Une liste tombe sous le champ, alignée sur lui, 640 px de large, au plus 12 lignes de 36 px, fond `--card`, ombre des menus. Chaque ligne : icône, nom (la partie trouvée en corail, gras), dossier parent en Geist Mono 11 px gris, raccourci par le milieu ; à droite la taille ou « Dossier », et la date.
 - En tête : « 1 284 résultats » à gauche, l'état de l'index à droite (« Index à jour · 3 lecteurs »). En pied : « Entrée ouvrir · Ctrl Entrée dans l'autre volet · Maj Entrée tout dans un volet · Alt F7 recherche avancée ».
-- **Ce qu'on tape** **(R)** : des mots séparés par des espaces, tous dans le nom, dans n'importe quel ordre, sans tenir compte de la casse (les accents : à vérifier dans le moteur, qui compare sans la casse seulement) ; `*` et `?` comme jokers (`*.pdf`) ; un mot avec `\` cherche dans le chemin entier (`projets\ facture`). Rien d'autre au lot 5.
+- **Ce qu'on tape** **(R)** : des mots séparés par des espaces, tous dans le nom, dans n'importe quel ordre, sans tenir compte de la casse ni des accents : toutes les lettres accentuées sont pliées (`é`, `ô`, `ï`, `œ`…), plus largement que rustyfiles qui n'en plie qu'une partie **(R)** ; `*` et `?` comme jokers (`*.pdf`) ; un mot avec `\` cherche dans le chemin entier (`projets\ facture`). Rien d'autre au lot 5.
 - **Ordre** **(R)** : le nom exact, puis le nom qui commence par le texte, puis le reste ; à égalité, les dossiers d'abord, puis le chemin le plus court. Les dossiers de Windows et des programmes (`C:\Windows`, `Program Files`) passent après le reste, sans être cachés.
-- ↑ ↓ choisissent, PgPréc PgSuiv par 12, la liste défile au-delà de 12. **Entrée** ouvre le dossier du résultat dans le volet actif, curseur sur le résultat (sur un dossier : le dossier parent, curseur sur lui). **Ctrl Entrée** fait de même dans l'autre volet (et passe en deux volets s'il le faut). **Maj Entrée** met tous les résultats dans un onglet de résultats (Partie 3). Un clic fait comme Entrée.
+- ↑ ↓ choisissent, PgPréc PgSuiv par 12, la liste défile au-delà de 12. **Entrée** ouvre le dossier du résultat dans le volet actif, curseur sur le résultat (sur un dossier : le dossier parent, curseur sur lui). **Ctrl Entrée** fait de même dans l'autre volet (et passe en deux volets s'il le faut). **Maj Entrée** met les résultats dans un onglet de résultats (Partie 3), jusqu'à 10 000 ; au-delà, la ligne d'état de l'onglet dit « Les 10 000 premiers résultats : précisez la recherche. » Un clic fait comme Entrée.
 - La liste se met à jour à chaque lettre ; une lettre arrivée pendant une recherche l'annule (la dernière demande gagne). Rien ne montre une liste plus ancienne que le texte du champ.
 - **Aucun résultat** : « Aucun nom ne contient « facture 2025 ». » et, dessous, « Chercher aussi dans le contenu (Alt Maj F7) », qui ouvre Alt F7 rempli ; le pied dit « Entrée chercher dans le contenu · Alt F7 recherche avancée ».
-- **Historique** : le champ vide avec le curseur montre les 8 dernières recherches ouvertes (une recherche compte quand on a ouvert un de ses résultats), ↑ ↓ et Entrée les reprennent, Suppr en retire une ; chaque ligne porte sa date à droite, le pied dit « Entrée reprendre · Suppr retirer de la liste ».
+- **Historique** : gardé avec la session, d'un démarrage à l'autre. Le champ vide avec le curseur montre les 8 dernières recherches ouvertes (une recherche compte quand on a ouvert un de ses résultats), ↑ ↓ et Entrée les reprennent, Suppr en retire une ; chaque ligne porte sa date à droite, le pied dit « Entrée reprendre · Suppr retirer de la liste ».
 
 ### L'index
 
@@ -74,7 +74,7 @@ L'état se lit en tête de la liste, et dans une info-bulle sur le champ.
 - **Construire** : un parcours en parallèle, à basse priorité, un seul fil sur un disque dur ; environ 60 000 entrées par seconde à froid (C: d'1,4 million d'entrées en 23 s, chiffres de rustyfiles). Il démarre après que la fenêtre est dessinée. Un parcours de plus de 5 minutes est abandonné, et le disque laissé 10 minutes.
 - **Rester à jour** : sur NTFS et ReFS, le journal USN est lu chaque seconde et les dossiers changés sont relistés. Ailleurs (FAT, exFAT, réseau, nuage), un observateur note les dossiers changés ; les partages et les disques nuage sont reparcourus toutes les 30 minutes.
 - **Garder** : un fichier par racine dans `%LOCALAPPDATA%\dev.hold.app\index\`, avec la position du journal ; au démarrage, l'index gardé répond tout de suite et le journal rattrape la fermeture. Le fichier entier s'écrit au plus toutes les 30 minutes, la position toutes les 5. C'est un cache : le perdre ne coûte qu'un parcours.
-- **L'index n'a que des noms** : la taille et la date des 12 lignes visibles se lisent à l'affichage, hors du fil, et arrivent un instant après le nom.
+- **L'index n'a que des noms** : la taille et la date des 12 lignes visibles se lisent à l'affichage, hors du fil, et arrivent un instant après le nom ; leur lecture est bornée à 2 s par ligne (lecteur réseau lent) : au-delà, les cases restent vides.
 - **Lecteurs indexés par défaut** **(R, Question 2)** : les disques fixes internes NTFS et ReFS qui ne sont pas des disques durs ; un disque dur, une clé USB, un lecteur réseau ou un disque nuage s'ajoutent à la demande.
 - **Cachés** : les fichiers cachés ne sortent pas, sauf sous un dossier caché ouvert, comme dans rustyfiles. Les jonctions et liens symboliques sont listés, pas parcourus. Les dossiers OneDrive sont parcourus sans rien télécharger.
 
@@ -85,7 +85,7 @@ L'état se lit en tête de la liste, et dans une info-bulle sur le champ.
 Une fenêtre modale de 640 px (rayon 16, fond `--card`, voile), « Recherche avancée », comme celle de Total Commander mais réduite à ce qui sert :
 
 - **Rechercher** : le nom, mêmes règles que Ctrl F (jokers, mots) ; vide = tous les fichiers. Liste des 20 derniers (↓).
-- **Dans** : le dossier du volet actif par défaut (Geist Mono) ; une liste propose « Tous les lecteurs indexés », les lecteurs, l'autre volet, la sélection ; « Parcourir… ». Plusieurs dossiers se séparent par `;`. « Tous les lecteurs indexés » ne sert qu'au nom seul : avec un contenu, une taille ou une date, il faut des dossiers (« Choisissez où chercher : le contenu, la taille et la date se lisent dossier par dossier. »).
+- **Dans** : le dossier du volet actif par défaut (Geist Mono) ; une liste propose « Tous les lecteurs indexés », les lecteurs, l'autre volet, la sélection ; « Parcourir… ». Plusieurs dossiers se séparent par `;`. « Tous les lecteurs indexés » ne sert qu'au nom seul, et ne voit pas les dossiers exclus : l'onglet de résultats porte alors la même ligne grise que Ctrl F (« AppData, node_modules et .git ne sont pas cherchés : choisissez un dossier pour y chercher. ») ; avec un contenu, une taille ou une date, il faut des dossiers (« Choisissez où chercher : le contenu, la taille et la date se lisent dossier par dossier. »).
 - **Contenu** : un texte, vide par défaut. Avec lui : « Respecter la casse », « Mots entiers », « Expression régulière » (cases) ; l'encodage est reconnu seul (UTF-8, UTF-16, la page de code de Windows) **(R)**. **Alt Maj F7** ouvre la fenêtre avec le curseur ici.
 - **Taille** : « Toute taille » (par défaut), « Plus de » ou « Moins de » + nombre + unité (o, Ko, Mo, Go).
 - **Modifié** : « Toute date » (par défaut), « Depuis » une date, ou « Ces derniers » + nombre + jours / mois.
@@ -104,7 +104,7 @@ Une fenêtre modale de 640 px (rayon 16, fond `--card`, voile), « Recherche ava
 - Un onglet de plus dans le volet actif, titré « Recherche : *.pdf » (loupe à la place de l'icône de lecteur). La puce du chemin montre une loupe et « Résultats » ; le fil d'Ariane montre la requête en clair (« *.pdf · contenu « facture » · dans D:\Projets »).
 - La liste est celle d'un dossier, avec une colonne **Dossier** de plus (après le nom, Geist Mono, raccourcie par le milieu) : le chemin sous le dossier cherché (`2024\client-moreau\factures`), le chemin entier dans l'info-bulle ; avec plusieurs dossiers ou tous les lecteurs, le chemin entier. Tri par chaque colonne ; Ctrl S filtre.
 - Pendant la recherche : la ligne d'état dit « Recherche… 12 430 fichiers lus · 37 trouvés · D:\Projets\2024\… » et une barre fine corail court sous les onglets (un segment qui va et vient : le total n'est pas connu) ; les lignes arrivent sans bouger le curseur. **Échap** l'arrête (« Arrêtée : 37 trouvés »). À la fin : « 37 trouvés dans 12 430 fichiers, en 4,2 s » et, s'il y en a, « · 12 en ligne non lus · 3 refusés ».
-- Les touches de fichier marchent : F3, F4, Ctrl Q, F5 et F6 vers l'autre volet, F8, F2, la sélection, le menu contextuel. **Entrée** ouvre le dossier du résultat dans le même onglet, curseur dessus ; **Retour arrière** revient aux résultats (ils restent en mémoire tant que l'onglet est ouvert). **Ctrl PgHaut** de même.
+- Les touches de fichier marchent : F3, F4, Ctrl Q, F5 et F6 vers l'autre volet, F8, Maj F6 (renommer), la sélection, le menu contextuel. **Entrée** ouvre le dossier du résultat dans le même onglet, curseur dessus ; **Retour arrière** revient aux résultats (ils restent en mémoire tant que l'onglet est ouvert). **Ctrl PgHaut** de même.
 - Un fichier supprimé ou déplacé par F6 ou F8 sort de la liste ; renommé, il se met à jour.
 - **Alt F7** depuis cet onglet rouvre la fenêtre remplie de cette recherche. **Ctrl R** la relance.
 - L'onglet ne se garde pas dans la session : au redémarrage, il redevient le dossier où l'onglet était avant **(R)**.
@@ -146,7 +146,7 @@ D'après la note de dev-rust (lecture de `vendor/rustyfiles` au commit `00303a5`
 | PR | Branche | Base | Contenu |
 |---|---|---|---|
 | 1 | `docs/lot-5` | `main` | Cette spec, les maquettes, le plan, la feuille de route |
-| 2 | `feat/lot-5-index` | PR 1 | L'index (MFT, USN, parcours, disque) et Ctrl F |
+| 2 | `feat/lot-5-index` | PR 1 | L'index (parcours, journal USN, observateur, disque) et Ctrl F |
 | 3 | `feat/lot-5-advanced` | PR 2 | Alt F7, Alt Maj F7 et l'onglet de résultats |
 
 ## Mesures
