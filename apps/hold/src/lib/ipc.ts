@@ -107,6 +107,14 @@ export const dialogSubmit = (text: string, onConflict: OnConflict, queued: boole
   invoke<void>("dialog_submit", { text, onConflict, queued, shown });
 
 /**
+ * The operation window's text or choice changed since its main button: what that press asked does
+ * not start.
+ * @param shown - The window's `shown` as drawn.
+ * @returns The command's pending result.
+ */
+export const dialogEdited = (shown: number) => invoke<void>("dialog_edited", { shown });
+
+/**
  * Échap, « Annuler », « Continuer les copies »: the operation window closes.
  * @returns The command's pending result.
  */

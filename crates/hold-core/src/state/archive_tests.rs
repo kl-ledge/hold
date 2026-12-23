@@ -995,6 +995,29 @@ fn a_late_look_at_a_destination_starts_nothing() {
     assert!(core.snapshot().dialog.is_some());
 }
 
+/// What is typed, or chosen, while the destination is looked at: the look is dropped, and nothing
+/// starts until the next Enter.
+#[test]
+fn an_edit_drops_the_look_at_the_destination() {
+    let mut core = disk();
+    on(&mut core, "z.txt");
+    act(&mut core, Action::CopyToOther);
+    let look = submit(&mut core, r"E:\un").dest_checks.remove(0);
+    let shown = core.dialog_shown();
+    core.dialog_edited(shown + 1);
+    assert!(core.snapshot().dialog.unwrap().busy.is_some(), "another's");
+    core.dialog_edited(shown);
+    let d = core.snapshot().dialog.unwrap();
+    assert_eq!((d.busy, d.refusal), (None, None));
+    assert!(core.on_dest_check(look.check, None).is_empty(), "too late");
+    assert!(core.on_dest_check(look.check, through(r"E:\un")).is_empty());
+    let d = core.snapshot().dialog.expect("still open");
+    assert_eq!(d.refusal, None, "of a text no longer there");
+    // the same text again is asked again
+    let look = submit(&mut core, r"E:\un").dest_checks.remove(0);
+    assert_eq!(core.on_dest_check(look.check, None).ops.len(), 1);
+}
+
 fn second_dest() -> PathBuf {
     r"E:\deux".into()
 }

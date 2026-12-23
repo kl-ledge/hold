@@ -642,6 +642,16 @@ impl Core {
         self.password_cancel()
     }
 
+    /// What the window `shown` asks was changed by the person: the look at the destination asked
+    /// for before is dropped, and nothing starts until the next press.
+    pub fn dialog_edited(&mut self, shown: u64) {
+        if let Some(d) = &mut self.ops.dialog
+            && d.shown == shown
+        {
+            d.asked = None;
+        }
+    }
+
     /// The window's main button (Enter): `text` is its field (empty without one),
     /// `on_conflict` « Si un fichier existe », `queued` « File d'attente » (F2), `shown`
     /// what the view showed of the window ([`DialogView::shown`]). A refusal keeps the window

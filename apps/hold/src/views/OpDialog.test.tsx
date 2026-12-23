@@ -349,6 +349,51 @@ test("another destination proposed leaves what is being typed, and the caret", (
   expect(screen.getByText("Cette archive est en lecture seule.")).toBeTruthy();
 });
 
+/** Lets the pending calls go on. */
+const settle = () => act(async () => void (await new Promise((done) => setTimeout(done, 0))));
+
+test("what is typed or chosen after Entrée drops what it asked, until the next one", async () => {
+  render(<OpDialog dialog={copy()} keymap={keymap} />);
+  const field = screen.getByRole("textbox");
+  const change = (value: string) => fireEvent.change(field, { target: { value } });
+  change("D:\\u");
+  await settle();
+  expect(invoke).not.toHaveBeenCalled(); // (nothing asked yet)
+  fireEvent.keyDown(field, { key: "Enter", code: "Enter" });
+  await settle();
+  // (also before the window is drawn « Vérification… »)
+  change("D:\\un");
+  change("D:\\une");
+  await settle();
+  expect(invoke.mock.calls.slice(1)).toEqual([["dialog_edited", { shown: 7 }]]);
+  fireEvent.keyDown(field, { key: "Enter", code: "Enter" });
+  expect(invoke).toHaveBeenLastCalledWith("dialog_submit", { text: "D:\\une", onConflict: "ask", queued: false, shown: 7 });
+  await settle();
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "skip" } });
+  await settle();
+  expect(invoke.mock.calls.slice(3)).toEqual([["dialog_edited", { shown: 7 }]]);
+});
+
+test("Entrée, a change, Entrée: each reaches Rust after the one before", async () => {
+  const answers: (() => void)[] = [];
+  invoke.mockImplementation(() => new Promise<void>((done) => answers.push(done)));
+  render(<OpDialog dialog={copy()} keymap={keymap} />);
+  const field = screen.getByRole("textbox");
+  fireEvent.keyDown(field, { key: "Enter", code: "Enter" });
+  fireEvent.change(field, { target: { value: "D:\\autre" } });
+  fireEvent.keyDown(field, { key: "Enter", code: "Enter" });
+  const names = () => invoke.mock.calls.map(([name]) => name as string);
+  await settle();
+  expect(names()).toEqual(["dialog_submit"]);
+  answers[0]!();
+  await settle();
+  expect(names()).toEqual(["dialog_submit", "dialog_edited"]);
+  answers[1]!();
+  await settle();
+  expect(names()).toEqual(["dialog_submit", "dialog_edited", "dialog_submit"]);
+  expect(invoke.mock.calls[2]![1]).toMatchObject({ text: "D:\\autre" });
+});
+
 test("behind a question it never takes the keyboard, and has it back after", () => {
   const { rerender } = render(<OpDialog dialog={copy()} keymap={keymap} behind />);
   const field = screen.getByRole("textbox") as HTMLInputElement;

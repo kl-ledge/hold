@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dialog-edited"
+description = "Enables the dialog_edited command without any pre-configured scope."
+commands.allow = ["dialog_edited"]
+
+[[permission]]
+identifier = "deny-dialog-edited"
+description = "Denies the dialog_edited command without any pre-configured scope."
+commands.deny = ["dialog_edited"]
