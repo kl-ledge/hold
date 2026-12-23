@@ -574,6 +574,33 @@ fn check_writes_nothing() {
     assert!(!own.ops.temp.path().exists(), "nor a temporary copy");
 }
 
+/// A format without a checksum is said to have none, also among others that have one.
+#[test]
+fn check_says_what_it_could_not_verify() {
+    let own = Own::new("pack-unverified");
+    let from = own.dir.join("a.txt");
+    fs::write(&from, "a").unwrap();
+    let make = |name: &str, format| {
+        let (to, sources) = (own.dir.join(name), std::slice::from_ref(&from));
+        hold_archive::compress(sources, &to, format, 1, &mut |_| {}, &|| false).unwrap();
+        to
+    };
+    let zip = make("x.zip", hold_archive::Format::Zip);
+    let tar = make("x.tar", hold_archive::Format::Tar);
+    for (archives, unverified) in [
+        (&[&*zip][..], false),
+        (&[&*tar], true),
+        (&[&*tar, &zip], true),
+    ] {
+        let out = own.run(&check(archives));
+        well(&out);
+        assert_eq!(
+            (out.files, out.unverified),
+            (archives.len() as u64, unverified)
+        );
+    }
+}
+
 /// Before anything is written, whichever archive it is; then all goes on.
 #[test]
 fn the_archive_that_wants_a_password_is_named() {

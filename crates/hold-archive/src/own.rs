@@ -100,6 +100,8 @@ pub(crate) fn found(kind: Kind, e: &rarchive::Entry) -> Found {
         packed: if e.is_dir { 0 } else { e.packed_size },
         modified: mtime(e),
         encrypted: e.encrypted && !e.is_dir,
+        // (a zip has one always: AES' own code when it is not a CRC)
+        checked: kind == Kind::Zip || e.size == 0 || e.crc32.is_some() || e.blake2sp.is_some(),
     }
 }
 
