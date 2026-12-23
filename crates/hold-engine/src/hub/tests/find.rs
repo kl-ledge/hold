@@ -313,3 +313,45 @@ fn a_rename_in_a_results_tab_looks_for_its_name_in_the_folder() {
         }
     );
 }
+
+#[test]
+fn results_a_deletion_may_have_taken_are_looked_for_on_disk() {
+    let r = rig(None);
+    r.ready();
+    let run = std::sync::Arc::new(Mutex::new(0));
+    let ran = run.clone();
+    r.hub.intent(move |core| {
+        let mut fx = core.advanced_open(false);
+        let started = core.advanced_start(indexed("rapport"));
+        *ran.lock().unwrap() = started.find[0].run;
+        fx.merge(started);
+        fx
+    });
+    let s = r.results_until(|status| status.contains("trouvés dans l'index"));
+    let tab = s.panes[0].tab.id;
+    let run = *run.lock().unwrap();
+    // (the fake disk says what had `rapport` in its name is gone, the rest is there)
+    r.hub.intent(move |_| {
+        let mut fx = Effects::default();
+        fx.result_checks.push(hold_core::state::ResultCheckJob {
+            tab,
+            run,
+            paths: vec![
+                PathBuf::from(r"D:\x\rapport.xyz"),
+                PathBuf::from(r"D:\x\sous"),
+            ],
+        });
+        fx
+    });
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        let s = r.results_until(|_| true);
+        let names: Vec<String> = r.result_rows(&s).into_iter().map(|(n, _)| n).collect();
+        if names.len() == 1 {
+            assert!(names[0].ends_with("sous"), "{names:?}");
+            break;
+        }
+        assert!(Instant::now() < end, "the gone result left: {names:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}

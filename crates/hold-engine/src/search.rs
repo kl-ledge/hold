@@ -84,6 +84,11 @@ pub trait FactSource: Send + Sync + 'static {
     /// milliseconds since 1970; `None` for what could not be read. May block (a slow share):
     /// called on a thread of its own, and left behind past [`FACT_LIMIT`].
     fn facts(&self, path: &Path) -> (Option<u64>, Option<i64>);
+
+    /// Whether `path` is still there: `Some(false)` only when the disk says so (no such name
+    /// in its folder, or the folder itself gone); `None` when it cannot tell (refused, not
+    /// ready). May block, as [`facts`](Self::facts).
+    fn present(&self, path: &Path) -> Option<bool>;
 }
 
 /// The facts of a row: its path, its size, its date.
@@ -94,6 +99,40 @@ pub type Fact = (PathBuf, Option<u64>, Option<i64>);
 /// read had not ended (its thread is left behind and its answer dropped). Blocks: never on
 /// the window's thread nor under the state's lock.
 pub fn read_facts(source: &Arc<dyn FactSource>, paths: Vec<PathBuf>, limit: Duration) -> Vec<Fact> {
+    let read = read_each(source, &paths, limit, (None, None), |s, p| s.facts(p));
+    paths
+        .into_iter()
+        .zip(read)
+        .map(|(path, (size, modified))| (path, size, modified))
+        .collect()
+}
+
+/// Those of `paths` the disk says are gone, each asked on a thread of its own, all at once,
+/// `limit` at most: one that does not answer in time, or cannot be told about, is not gone.
+/// Blocks, as [`read_facts`].
+pub fn read_gone(
+    source: &Arc<dyn FactSource>,
+    paths: Vec<PathBuf>,
+    limit: Duration,
+) -> Vec<PathBuf> {
+    let read = read_each(source, &paths, limit, None, |s, p| s.present(p));
+    paths
+        .into_iter()
+        .zip(read)
+        .filter(|(_, present)| *present == Some(false))
+        .map(|(path, _)| path)
+        .collect()
+}
+
+/// `ask` of each of `paths` on a thread of its own, in `paths`' order; `late` for those
+/// whose answer had not come once `limit` has passed (their threads are left behind).
+fn read_each<T: Clone + Send + 'static>(
+    source: &Arc<dyn FactSource>,
+    paths: &[PathBuf],
+    limit: Duration,
+    late: T,
+    ask: fn(&dyn FactSource, &Path) -> T,
+) -> Vec<T> {
     let end = Instant::now() + limit;
     let (tx, rx) = mpsc::channel();
     for (i, path) in paths.iter().enumerate() {
@@ -103,27 +142,23 @@ pub fn read_facts(source: &Arc<dyn FactSource>, paths: Vec<PathBuf>, limit: Dura
         let _ = std::thread::Builder::new()
             .name("hold-fact".into())
             .spawn(move || {
-                let _ = tx.send((i, source.facts(&path)));
+                let _ = tx.send((i, ask(&*source, &path)));
             });
     }
     drop(tx);
-    let mut read = vec![(None, None); paths.len()];
+    let mut read = vec![late; paths.len()];
     let mut left = paths.len();
     while left > 0 {
         let wait = end.saturating_duration_since(Instant::now());
         match rx.recv_timeout(wait) {
-            Ok((i, facts)) => {
-                read[i] = facts;
+            Ok((i, answer)) => {
+                read[i] = answer;
                 left -= 1;
             }
             Err(_) => break,
         }
     }
-    paths
-        .into_iter()
-        .zip(read)
-        .map(|(path, (size, modified))| (path, size, modified))
-        .collect()
+    read
 }
 
 #[cfg(test)]
@@ -140,6 +175,33 @@ mod tests {
             }
             (Some(7), Some(1000))
         }
+
+        /// `parti` is gone, `refusé` cannot be told about, `lent` never answers in time.
+        fn present(&self, path: &Path) -> Option<bool> {
+            let path = path.to_string_lossy();
+            if path.ends_with("lent") {
+                std::thread::sleep(Duration::from_secs(30));
+            }
+            if path.ends_with("refusé") {
+                return None;
+            }
+            Some(!path.ends_with("parti"))
+        }
+    }
+
+    #[test]
+    fn only_what_the_disk_says_is_gone_is_gone_never_the_slow_or_refused() {
+        let source: Arc<dyn FactSource> = Arc::new(Slow);
+        let paths = vec![
+            PathBuf::from(r"D:\a\parti"),
+            PathBuf::from(r"\\nas\lent"),
+            PathBuf::from(r"D:\b\refusé"),
+            PathBuf::from(r"D:\c\là"),
+        ];
+        let started = Instant::now();
+        let gone = read_gone(&source, paths, Duration::from_millis(300));
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_eq!(gone, [PathBuf::from(r"D:\a\parti")]);
     }
 
     #[test]

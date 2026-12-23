@@ -98,6 +98,10 @@ impl FactSource for FakeFacts {
         }
         (Some(7), Some(1000))
     }
+    /// What a name with `rapport` in it was is gone; anything else is there.
+    fn present(&self, path: &Path) -> Option<bool> {
+        Some(!path.to_string_lossy().contains("rapport"))
+    }
 }
 
 fn drive(letter: char) -> Drive {

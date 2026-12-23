@@ -70,6 +70,20 @@ pub struct ResultFactsJob {
     pub paths: Vec<PathBuf>,
 }
 
+/// Results a deletion may or may not have taken away (cancelled, or some items failed): the
+/// disk is asked whether each is still there, and those it says are gone come back through
+/// [`Core::on_results_gone`] with `run`. A result the disk cannot tell about (too slow,
+/// refused) is not gone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResultCheckJob {
+    /// The tab.
+    pub tab: TabId,
+    /// Given back with the answer; another run in the tab makes it late.
+    pub run: u64,
+    /// The results to look for.
+    pub paths: Vec<PathBuf>,
+}
+
 /// Where a search stands while it runs.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FindProgress {
@@ -234,9 +248,6 @@ pub(crate) struct Results {
     /// the other pane. Not the history's: Backspace from a result's folder puts that folder
     /// behind the results.
     pub before: PathBuf,
-    /// Results a deletion may or may not have taken away (cancelled, or some items failed):
-    /// their facts are read again, and those the disk no longer has leave the list.
-    pub checking: std::collections::HashSet<Arc<str>>,
 }
 
 impl Results {
@@ -451,7 +462,6 @@ impl Core {
             back_to: None,
             members: HashMap::new(),
             before: PathBuf::new(),
-            checking: Default::default(),
         };
         let (p, t) = match again {
             Some((p, t)) => {
@@ -643,28 +653,12 @@ impl Core {
         let Some(r) = tab.results.as_mut().filter(|r| r.run == run) else {
             return fx;
         };
-        // (a result a deletion may have taken: no facts, the disk no longer has it)
-        let before = r.hits.len();
-        if !r.checking.is_empty() {
-            let missing: Vec<&PathBuf> = facts
-                .iter()
-                .filter(|(_, size, modified)| size.is_none() && modified.is_none())
-                .map(|(path, _, _)| path)
-                .collect();
-            r.hits.retain(|e| {
-                !(r.checking.contains(&e.name)
-                    && missing.iter().any(|m| path::same(m, Path::new(&*e.name))))
-            });
-            for (path, _, _) in &facts {
-                r.checking.remove(&*path.to_string_lossy());
-            }
-        }
-        let mut changed = r.hits.len() != before;
         let read: std::collections::HashMap<String, (Option<u64>, Option<i64>)> = facts
             .into_iter()
             .filter(|(_, size, modified)| size.is_some() || modified.is_some())
             .map(|(path, size, modified)| (path.to_string_lossy().into_owned(), (size, modified)))
             .collect();
+        let mut changed = false;
         for e in &mut r.hits {
             let Some(&(size, modified)) = read.get(&*e.name) else {
                 continue;
@@ -678,6 +672,36 @@ impl Core {
             changed = true;
         }
         if !changed {
+            return fx;
+        }
+        fx.results.push(r.store());
+        if tab.shows_results() {
+            self.relist(p, t, true, &mut fx);
+        }
+        fx
+    }
+
+    /// The results of run `run` of tab `tab` the disk says are gone, after a deletion that
+    /// did not end whole ([`ResultCheckJob`]): they leave the list, and with an archive gone,
+    /// the members found in it. Dropped when late.
+    pub fn on_results_gone(&mut self, tab: TabId, run: u64, gone: Vec<PathBuf>) -> Effects {
+        let mut fx = Effects::default();
+        let Some((p, t)) = self.locate(tab) else {
+            return fx;
+        };
+        let tab = self.tab_mut(p, t);
+        let Some(r) = tab.results.as_mut().filter(|r| r.run == run) else {
+            return fx;
+        };
+        let before = r.hits.len();
+        let members = &r.members;
+        r.hits.retain(|e| {
+            let whole = members
+                .get(&e.name)
+                .map_or(Path::new(&*e.name), |(a, _)| a.as_path());
+            !gone.iter().any(|g| path::same(g, whole))
+        });
+        if r.hits.len() == before {
             return fx;
         }
         fx.results.push(r.store());
@@ -942,7 +966,6 @@ impl Core {
             back_to: None,
             members: HashMap::new(),
             before: PathBuf::new(),
-            checking: Default::default(),
         };
         let store = results.store();
         let list = {
@@ -963,33 +986,38 @@ impl Core {
 
     // ---- operations ----------------------------------------------------------------------
 
-    /// The results among `paths` (or under them) have their facts read again; those the disk
-    /// no longer has leave the list ([`on_result_facts`](Self::on_result_facts)).
+    /// The disk is asked whether the results among `paths` (or under them) are still there;
+    /// those it says are gone leave the list ([`on_results_gone`](Self::on_results_gone)).
     fn results_check(&mut self, paths: &[PathBuf], fx: &mut Effects) {
         for p in 0..self.panes.len() {
             for t in 0..self.panes[p].tabs.len() {
                 let id = self.tab(p, t).id;
-                let Some(r) = self.tab_mut(p, t).results.as_mut() else {
+                let Some(r) = self.tab(p, t).results.as_ref() else {
                     continue;
                 };
-                let names: Vec<Arc<str>> = r
-                    .hits
-                    .iter()
-                    .filter(|e| {
-                        let hit = Path::new(&*e.name);
-                        paths.iter().any(|g| path::below(g, hit).is_some())
-                    })
-                    .map(|e| e.name.clone())
-                    .collect();
-                if names.is_empty() {
-                    continue;
+                // (a member found in an archive is there while its archive is: the disk is
+                // asked about the archive, which it can tell about, not about the member)
+                let mut found: Vec<PathBuf> = Vec::new();
+                for e in &r.hits {
+                    let hit = PathBuf::from(&*e.name);
+                    if !paths.iter().any(|g| path::below(g, &hit).is_some()) {
+                        continue;
+                    }
+                    let ask = r
+                        .members
+                        .get(&e.name)
+                        .map_or(hit, |(archive, _)| archive.clone());
+                    if !found.iter().any(|f| path::same(f, &ask)) {
+                        found.push(ask);
+                    }
                 }
-                fx.result_facts.push(ResultFactsJob {
-                    tab: id,
-                    run: r.run,
-                    paths: names.iter().map(|n| PathBuf::from(&**n)).collect(),
-                });
-                r.checking.extend(names);
+                if !found.is_empty() {
+                    fx.result_checks.push(ResultCheckJob {
+                        tab: id,
+                        run: r.run,
+                        paths: found,
+                    });
+                }
             }
         }
     }
