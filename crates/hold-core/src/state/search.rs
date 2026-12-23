@@ -1,0 +1,649 @@
+//! « Rechercher partout » (Ctrl F, lot 5, spec Partie 1) in the state: the field's text, the
+//! results of the last search asked (an older answer is dropped), the 12 rows shown, the
+//! result chosen, the past searches kept with the session, and where the index stands.
+//!
+//! The search itself runs in `hold-engine`'s index: [`Core::search_text`] gives a
+//! [`SearchJob`] with a new token, [`Core::on_search`] takes its answer. The size and the
+//! date of the rows shown are read apart ([`Effects::search_facts`],
+//! [`Core::on_search_facts`]): the index has names only.
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+
+use super::intents::Step;
+use super::tab::{Cursor, Target};
+use super::{Core, Effects};
+use crate::format::{datetime_fr, size_fr};
+use crate::icons;
+use crate::keymap::Action;
+use crate::path;
+use crate::search::{
+    Hit, Query, RootState, fold, indexing, messages as text, root_letter, utf16_ranges,
+};
+use crate::settings::{KeptSearch, SEARCH_HISTORY};
+
+/// The rows of the list shown at once; PgUp and PgDn move by as many.
+pub const SEARCH_ROWS: usize = 12;
+
+/// The most results one search gives.
+pub const MAX_HITS: usize = 10_000;
+
+/// The excluded folders the gray line names, folded.
+const EXCLUDED_SHOWN: [&str; 3] = ["appdata", "node_modules", ".git"];
+
+/// A search to run in the index; its answer comes back through [`Core::on_search`] with
+/// `token`. A newer job makes it late: the index may drop it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchJob {
+    /// Given back with the answer.
+    pub token: u64,
+    /// What to find.
+    pub query: Query,
+    /// Hidden files and folders are found too (Hold's « fichiers cachés », Ctrl H).
+    pub hidden: bool,
+    /// The most results to give back, the best ranked.
+    pub max: usize,
+}
+
+/// A button of the list's header that acts on a drive.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum IndexNotice {
+    /// « Indexer E: (clé USB) »: adds a drive the defaults leave out
+    /// ([`Core::index_add_drive`]).
+    AddDrive {
+        /// The drive's letter.
+        letter: char,
+        /// The button's text.
+        label: String,
+    },
+    /// « Réessayer »: walks a failed drive again ([`Core::index_retry`]).
+    Retry {
+        /// The drive's letter.
+        letter: char,
+        /// The button's text.
+        label: String,
+    },
+}
+
+/// A row of the list: a result, or a past search while the field is empty.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchRow {
+    /// The entry's name.
+    pub name: String,
+    /// The parts of `name` drawn in coral, bold: `[start, end)` ranges in **UTF-16 code
+    /// units** (what `String.prototype.slice` takes), sorted, not overlapping.
+    pub highlight: Vec<(usize, usize)>,
+    /// The folder it is in, whole (the view shortens it by the middle).
+    pub folder: String,
+    /// A folder.
+    pub is_dir: bool,
+    /// The key of its icon for the `hold-icon` protocol.
+    pub icon: String,
+    /// « Dossier », or the file's size once read; `None` until then.
+    pub size: Option<String>,
+    /// The date it was modified, once read (`20/12/2026 15:33`).
+    pub modified: Option<String>,
+}
+
+/// A past search, shown while the field is empty.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PastSearch {
+    /// The text searched.
+    pub text: String,
+    /// When a result of it was last opened (`20/12/2026 15:33`).
+    pub date: String,
+}
+
+/// « Rechercher partout », while it has the cursor or a text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchView {
+    /// The field has the cursor: the list is shown.
+    pub open: bool,
+    /// The field's text.
+    pub text: String,
+    /// The results shown, [`SEARCH_ROWS`] at most, from `first` on. Empty until the answer of
+    /// the field's text comes: never an older list.
+    pub rows: Vec<SearchRow>,
+    /// The index of the first row shown among the results.
+    pub first: usize,
+    /// How many results the answer holds.
+    pub total: usize,
+    /// The result chosen, an index among the results (or among `history` while the field is
+    /// empty); `None` when there is none.
+    pub chosen: Option<usize>,
+    /// The header's left part: `1 284 résultats`, `Plus de 10 000 résultats`; `None` while the
+    /// answer has not come, or with nothing found.
+    pub count_line: Option<String>,
+    /// The header's right part: where the index stands (`Index à jour · 3 lecteurs`).
+    pub index_line: String,
+    /// The first walk's share (`Index en construction : D: 62 %`): the thin coral bar.
+    pub building: Option<u8>,
+    /// A button after `index_line`: « Indexer E: (clé USB) », « Réessayer ».
+    pub notice: Option<IndexNotice>,
+    /// The gray line at the head of the results: `AppData, node_modules et .git ne sont pas
+    /// indexés`, once per session.
+    pub excluded_line: Option<String>,
+    /// The line of a search that found nothing: `Aucun nom ne contient « facture 2025 ».`
+    pub empty_line: Option<String>,
+    /// The past searches, the most recent first, while the field is empty.
+    pub history: Vec<PastSearch>,
+    /// The list's foot: the keys that act; `None` when none does.
+    pub footer: Option<String>,
+}
+
+/// The search's part of the state.
+#[derive(Debug)]
+pub(crate) struct Searches {
+    open: bool,
+    text: String,
+    /// The last token given out.
+    token: u64,
+    /// The token whose answer `hits` holds.
+    answered: Option<u64>,
+    hits: Vec<Hit>,
+    chosen: usize,
+    first: usize,
+    /// The size and the date read, by path.
+    facts: HashMap<PathBuf, (Option<u64>, Option<i64>)>,
+    asked: HashSet<PathBuf>,
+    /// The index's roots and their states; `None` before the index says anything.
+    roots: Option<Vec<(PathBuf, RootState)>>,
+    /// The gray line was shown this session, for the answer of that token.
+    excluded: Option<u64>,
+    pub(crate) history: Vec<KeptSearch>,
+    pub(crate) index_drives: Vec<char>,
+    /// The wall clock, in milliseconds since 1970 (the past searches' dates).
+    pub(crate) now: fn() -> i64,
+}
+
+fn wall_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+impl Searches {
+    pub(crate) fn new(history: &[KeptSearch], index_drives: &[char]) -> Self {
+        Self {
+            open: false,
+            text: String::new(),
+            token: 0,
+            answered: None,
+            hits: Vec::new(),
+            chosen: 0,
+            first: 0,
+            facts: HashMap::new(),
+            asked: HashSet::new(),
+            roots: None,
+            excluded: None,
+            history: history.iter().take(SEARCH_HISTORY).cloned().collect(),
+            index_drives: index_drives.to_vec(),
+            now: wall_ms,
+        }
+    }
+
+    /// The results of the field's text, once answered.
+    fn current(&self) -> Option<&[Hit]> {
+        (self.answered == Some(self.token) && !self.text.trim().is_empty())
+            .then_some(self.hits.as_slice())
+    }
+
+    /// How many rows ↑ ↓ choose among.
+    fn choices(&self) -> usize {
+        if self.text.trim().is_empty() {
+            self.history.len()
+        } else {
+            self.current().map_or(0, <[Hit]>::len)
+        }
+    }
+
+    /// The chosen row within bounds, and in sight.
+    fn settle(&mut self) {
+        let n = self.choices();
+        self.chosen = self.chosen.min(n.saturating_sub(1));
+        if self.chosen < self.first {
+            self.first = self.chosen;
+        } else if self.chosen >= self.first + SEARCH_ROWS {
+            self.first = self.chosen + 1 - SEARCH_ROWS;
+        }
+        self.first = self.first.min(n.saturating_sub(1));
+    }
+
+    /// Forgets the results: a newer token makes a late answer drop.
+    fn drop_results(&mut self) {
+        self.token += 1;
+        self.answered = None;
+        self.hits.clear();
+        self.chosen = 0;
+        self.first = 0;
+    }
+}
+
+/// `E:`, `E: et F:`, `E:, F: et G:`.
+fn letters_fr(letters: &[char]) -> String {
+    let named: Vec<String> = letters.iter().map(|l| format!("{l}:")).collect();
+    match named.split_last() {
+        None => String::new(),
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} et {last}", rest.join(", ")),
+    }
+}
+
+impl Core {
+    pub(crate) fn search_action(&mut self, action: Action) -> Option<Effects> {
+        // the list's keys act only while the field has the cursor
+        if action != Action::SearchEverywhere
+            && action.contexts() == [crate::keymap::KeyContext::Search]
+            && !self.search.open
+        {
+            return Some(Effects::default());
+        }
+        let fx = match action {
+            Action::SearchEverywhere => self.search_focus(),
+            Action::SearchUp => self.search_step(-1),
+            Action::SearchDown => self.search_step(1),
+            Action::SearchPageUp => self.search_step(-(SEARCH_ROWS as i32)),
+            Action::SearchPageDown => self.search_step(SEARCH_ROWS as i32),
+            Action::SearchOpen => self.search_open(false),
+            Action::SearchOpenOther => self.search_open(true),
+            Action::SearchClose => {
+                self.search_close();
+                Effects::default()
+            }
+            Action::SearchLeave => {
+                self.search_leave();
+                Effects::default()
+            }
+            Action::SearchForget => {
+                self.search_forget();
+                Effects::default()
+            }
+            _ => return None,
+        };
+        Some(fx)
+    }
+
+    /// Ctrl F: the cursor in the field (the view selects its text). The text there is
+    /// searched again: the index may have changed since. A modal window keeps its keys:
+    /// nothing then.
+    pub fn search_focus(&mut self) -> Effects {
+        if self.dialog_view().is_some() {
+            return Effects::default();
+        }
+        self.search.open = true;
+        let text = self.search.text.clone();
+        self.search_text(text)
+    }
+
+    /// The field's text changed: searched with a new token; an older answer is dropped.
+    /// Empty, or spaces only: nothing is searched, the past searches show.
+    pub fn search_text(&mut self, text: String) -> Effects {
+        let mut fx = Effects::default();
+        self.search.open = true;
+        self.search.text = text;
+        self.search.drop_results();
+        let query = Query::parse(&self.search.text);
+        if !query.is_empty() {
+            fx.search = Some(SearchJob {
+                token: self.search.token,
+                query,
+                hidden: self.show_hidden,
+                max: MAX_HITS,
+            });
+        }
+        fx
+    }
+
+    /// The index's answer to the search of `token`, the best ranked first; an answer to an
+    /// older token is dropped. The size and the date of the rows shown are asked for. A
+    /// second answer to the same token (more of the index walked) keeps the row chosen.
+    pub fn on_search(&mut self, token: u64, mut hits: Vec<Hit>) -> Effects {
+        let s = &mut self.search;
+        if token != s.token || s.text.trim().is_empty() {
+            return Effects::default();
+        }
+        if s.answered != Some(token) {
+            s.chosen = 0;
+            s.first = 0;
+        }
+        hits.sort();
+        hits.truncate(MAX_HITS);
+        s.answered = Some(token);
+        s.hits = hits;
+        if s.excluded.is_none() && s.hits.iter().any(excluded_folder) {
+            s.excluded = Some(token);
+        }
+        s.settle();
+        self.search_facts()
+    }
+
+    /// The size (files) and the date read for rows shown; `None` where they did not read in
+    /// time.
+    pub fn on_search_facts(&mut self, facts: Vec<(PathBuf, Option<u64>, Option<i64>)>) {
+        for (path, size, modified) in facts {
+            self.search.facts.insert(path, (size, modified));
+        }
+    }
+
+    /// ↑ ↓ (`delta` ±1), PgUp PgDn (±12): another result, or past search, chosen; the list
+    /// scrolls to keep it in sight. The facts of rows newly shown are asked for.
+    pub fn search_step(&mut self, delta: i32) -> Effects {
+        let s = &mut self.search;
+        let n = s.choices();
+        if n == 0 {
+            return Effects::default();
+        }
+        s.chosen = s.chosen.saturating_add_signed(delta as isize).min(n - 1);
+        s.settle();
+        self.search_facts()
+    }
+
+    /// A click on row `index` (among the results): as Enter on it.
+    pub fn search_pick(&mut self, index: usize) -> Effects {
+        if index >= self.search.choices() {
+            return Effects::default();
+        }
+        self.search.chosen = index;
+        self.search.settle();
+        self.search_open(false)
+    }
+
+    /// Enter (`other_pane` false), Ctrl Enter (true): the chosen result's folder in the
+    /// active pane, or in the other one (shown if need be; the active pane stays), the
+    /// cursor on the result; on a folder, its parent with the cursor on it. The search is
+    /// kept in the past searches, the field closes and empties. With the field empty, the
+    /// chosen past search is searched again.
+    pub fn search_open(&mut self, other_pane: bool) -> Effects {
+        if self.search.text.trim().is_empty() {
+            return match self.search.history.get(self.search.chosen) {
+                Some(past) => {
+                    let text = past.text.clone();
+                    self.search_text(text)
+                }
+                None => Effects::default(),
+            };
+        }
+        let Some(hit) = self
+            .search
+            .current()
+            .and_then(|h| h.get(self.search.chosen))
+            .cloned()
+        else {
+            return Effects::default();
+        };
+        let (Some(dir), Some(name)) = (path::parent(&hit.path), path::file_name(&hit.path)) else {
+            return Effects::default();
+        };
+        let name: Arc<str> = name.into();
+        self.keep_search();
+        let mut fx = Effects::default();
+        let (p, t) = self.active();
+        let to = if other_pane { 1 - p } else { p };
+        if other_pane {
+            self.open_dir_in_pane(to, dir, &mut fx);
+        } else if !path::same(&dir, self.tab(p, t).path()) {
+            self.go(p, t, Step::To(dir), &mut fx);
+        }
+        let tt = self.panes[to].active;
+        let tab = self.tab_mut(to, tt);
+        let up = tab.up();
+        tab.cursor = Cursor::on(Target::Entry(name));
+        tab.cursor.resolve(&tab.list, up);
+        self.search.open = false;
+        self.search.text.clear();
+        self.search.drop_results();
+        fx
+    }
+
+    /// The field's text joins the past searches, first, dated now.
+    fn keep_search(&mut self) {
+        let s = &mut self.search;
+        let text = s.text.trim().to_string();
+        s.history.retain(|k| k.text != text);
+        s.history.insert(
+            0,
+            KeptSearch {
+                text,
+                at: (s.now)(),
+            },
+        );
+        s.history.truncate(SEARCH_HISTORY);
+    }
+
+    /// Escape: empties the field if it has text; else gives the keyboard back to the pane.
+    pub fn search_close(&mut self) {
+        if self.search.text.is_empty() {
+            self.search.open = false;
+        } else {
+            self.search.text.clear();
+            self.search.drop_results();
+        }
+    }
+
+    /// Tab: gives the keyboard back to the pane, the text kept.
+    pub fn search_leave(&mut self) {
+        self.search.open = false;
+    }
+
+    /// Delete, the field empty: the chosen past search is taken off the list.
+    pub fn search_forget(&mut self) {
+        let s = &mut self.search;
+        if s.text.trim().is_empty() && s.chosen < s.history.len() {
+            s.history.remove(s.chosen);
+            s.settle();
+        }
+    }
+
+    /// Where the index of each root stands, all of them each time.
+    pub fn on_index_state(&mut self, roots: Vec<(PathBuf, RootState)>) {
+        self.search.roots = Some(roots);
+    }
+
+    /// « Indexer E: »: the drive joins the index, kept in the settings
+    /// ([`Effects::index_roots`]).
+    pub fn index_add_drive(&mut self, letter: char) -> Effects {
+        let letter = letter.to_ascii_uppercase();
+        let mut fx = Effects::default();
+        if !letter.is_ascii_alphabetic() {
+            return fx;
+        }
+        if !self.search.index_drives.contains(&letter) {
+            self.search.index_drives.push(letter);
+        }
+        fx.index_roots = Some(self.search.index_drives.clone());
+        fx
+    }
+
+    /// « Réessayer »: the failed drive is walked again ([`Effects::index_retry`]).
+    pub fn index_retry(&mut self, letter: char) -> Effects {
+        Effects {
+            index_retry: vec![letter.to_ascii_uppercase()],
+            ..Effects::default()
+        }
+    }
+
+    /// The facts of the rows shown not asked for yet.
+    fn search_facts(&mut self) -> Effects {
+        let s = &mut self.search;
+        let Some(hits) = s.current() else {
+            return Effects::default();
+        };
+        let wanted: Vec<PathBuf> = hits
+            .iter()
+            .skip(s.first)
+            .take(SEARCH_ROWS)
+            .filter(|h| !s.facts.contains_key(&h.path) && !s.asked.contains(&h.path))
+            .map(|h| h.path.clone())
+            .collect();
+        s.asked.extend(wanted.iter().cloned());
+        Effects {
+            search_facts: wanted,
+            ..Effects::default()
+        }
+    }
+
+    /// The header's right part, its bar and its button, by the spec's table; the first
+    /// state that applies, in this order: a failed drive, an index to redo, a walk given
+    /// up, the first walk, drives not indexed, up to date. Empty before the index says
+    /// anything.
+    fn index_header(&self) -> (String, Option<u8>, Option<IndexNotice>) {
+        let Some(roots) = &self.search.roots else {
+            return (String::new(), None, None);
+        };
+        let first = |want: fn(&RootState) -> bool| {
+            roots
+                .iter()
+                .find(|(_, s)| want(s))
+                .map(|(r, s)| (root_letter(r).unwrap_or('?'), *s))
+        };
+        if let Some((l, _)) = first(|s| matches!(s, RootState::Failed { .. })) {
+            let notice = IndexNotice::Retry {
+                letter: l,
+                label: "Réessayer".into(),
+            };
+            return (text::failed(l), None, Some(notice));
+        }
+        if let Some((l, _)) = first(|s| *s == RootState::Redo) {
+            return (text::redo(l), None, None);
+        }
+        if let Some((l, _)) = first(|s| *s == RootState::GivenUp) {
+            return (text::given_up(l), None, None);
+        }
+        if let Some((l, RootState::Building { percent })) =
+            first(|s| matches!(s, RootState::Building { .. }))
+        {
+            return (text::building(l, percent), Some(percent.unwrap_or(0)), None);
+        }
+        let drives = indexing(&self.drives, roots);
+        let unindexed: Vec<_> = drives.iter().filter(|d| d.state.is_none()).collect();
+        if let Some(offer) = unindexed.first() {
+            let letters: Vec<char> = unindexed.iter().map(|d| d.letter).collect();
+            let notice = IndexNotice::AddDrive {
+                letter: offer.letter,
+                label: text::add_drive(offer.letter, offer.kind),
+            };
+            let line = text::unindexed(roots.len(), &letters_fr(&letters), letters.len());
+            return (line, None, Some(notice));
+        }
+        (text::ready(roots.len()), None, None)
+    }
+
+    /// The tooltip of the field: where the index stands, `ancien` after a failed drive whose
+    /// kept index still answers. Empty before the index says anything.
+    pub(crate) fn index_tip(&self) -> String {
+        let (line, _, _) = self.index_header();
+        let old = self
+            .search
+            .roots
+            .iter()
+            .flatten()
+            .any(|(_, s)| matches!(s, RootState::Failed { old: true }));
+        if old {
+            format!("{line} (ancien)")
+        } else {
+            line
+        }
+    }
+
+    /// The snapshot's part: `None` while the field has neither the cursor nor a text.
+    pub(crate) fn search_view(&self) -> Option<SearchView> {
+        let s = &self.search;
+        if !s.open && s.text.is_empty() {
+            return None;
+        }
+        let (index_line, building, notice) = self.index_header();
+        let empty_text = s.text.trim().is_empty();
+        let hits = s.current();
+        let query = Query::parse(&s.text);
+        let rows: Vec<SearchRow> = hits
+            .unwrap_or_default()
+            .iter()
+            .skip(s.first)
+            .take(SEARCH_ROWS)
+            .map(|h| self.search_row(&query, h))
+            .collect();
+        let total = hits.map_or(0, <[Hit]>::len);
+        let count_line = (total > 0).then(|| text::results(total, total >= MAX_HITS));
+        let empty_line = (hits.is_some() && total == 0).then(|| text::no_name_contains(&s.text));
+        let history: Vec<PastSearch> = if empty_text {
+            s.history
+                .iter()
+                .map(|k| PastSearch {
+                    text: k.text.clone(),
+                    date: datetime_fr(k.at, &*self.env.tz),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let choices = if empty_text { history.len() } else { total };
+        let footer = if empty_text && !history.is_empty() {
+            Some(text::FOOTER_HISTORY.to_string())
+        } else if total > 0 {
+            Some(text::FOOTER.to_string())
+        } else {
+            None
+        };
+        Some(SearchView {
+            open: s.open,
+            text: s.text.clone(),
+            rows,
+            first: s.first,
+            total,
+            chosen: (choices > 0).then_some(s.chosen),
+            count_line,
+            index_line,
+            building,
+            notice,
+            excluded_line: (s.excluded.is_some() && s.excluded == s.answered && hits.is_some())
+                .then(|| text::EXCLUDED.to_string()),
+            empty_line,
+            history,
+            footer,
+        })
+    }
+
+    fn search_row(&self, query: &Query, hit: &Hit) -> SearchRow {
+        let name = path::file_name(&hit.path).unwrap_or_default().to_string();
+        let folder = path::parent(&hit.path)
+            .map(|d| d.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let facts = self.search.facts.get(&hit.path);
+        let size = if hit.is_dir {
+            Some("Dossier".to_string())
+        } else {
+            facts.and_then(|f| f.0).map(size_fr)
+        };
+        let modified = facts
+            .and_then(|f| f.1)
+            .map(|ms| datetime_fr(ms, &*self.env.tz))
+            .filter(|d| !d.is_empty());
+        SearchRow {
+            highlight: utf16_ranges(&name, &query.highlight(&name)),
+            icon: icons::name_key(&name, hit.is_dir, &*self.env.icons).to_string(),
+            name,
+            folder,
+            is_dir: hit.is_dir,
+            size,
+            modified,
+        }
+    }
+}
+
+/// A result that is one of the excluded folders the gray line names: the search could have
+/// found something inside.
+fn excluded_folder(hit: &Hit) -> bool {
+    hit.is_dir
+        && path::file_name(&hit.path).is_some_and(|n| {
+            EXCLUDED_SHOWN
+                .iter()
+                .any(|x| fold(n) == x.chars().collect::<Vec<_>>())
+        })
+}

@@ -13,7 +13,7 @@ mod store;
 
 pub use migrate::migrate;
 pub use schema::{
-    COMMAND_HISTORY, Letters, PaneSession, SETTINGS_VERSION, Session, Settings, SettingsError,
-    TabSession, WindowPlace, lenient_notes,
+    COMMAND_HISTORY, KeptSearch, Letters, PaneSession, SEARCH_HISTORY, SETTINGS_VERSION, Session,
+    Settings, SettingsError, TabSession, WindowPlace, lenient_notes,
 };
 pub use store::{LoadOutcome, load, save, write_atomic};

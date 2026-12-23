@@ -1,5 +1,7 @@
 //! The French texts of « Rechercher partout » (spec lot 5, Partie 1), word for word.
 
+use crate::drive::DriveKind;
+use crate::format::NBSP;
 use crate::messages::count_fr;
 
 /// The list's header, left: `1 284 résultats`; at the bound, `Plus de 10 000 résultats`.
@@ -15,4 +17,73 @@ pub fn results(n: usize, capped: bool) -> String {
 /// The line of a search that found nothing: `Aucun nom ne contient « facture 2025 ».`
 pub fn no_name_contains(text: &str) -> String {
     format!("Aucun nom ne contient « {} ».", text.trim())
+}
+
+/// The list's foot (PR 2: neither Maj Entrée nor Alt F7 yet).
+pub const FOOTER: &str = "Entrée ouvrir · Ctrl Entrée dans l'autre volet";
+
+/// The foot of the past searches.
+pub const FOOTER_HISTORY: &str = "Entrée reprendre · Suppr retirer de la liste";
+
+/// The gray line of the excluded folders.
+pub const EXCLUDED: &str = "AppData, node_modules et .git ne sont pas indexés";
+
+/// `n` and its noun, singular for 0 and 1.
+fn counted(n: usize, singular: &str, plural: &str) -> String {
+    format!(
+        "{} {}",
+        count_fr(n as u64),
+        if n <= 1 { singular } else { plural }
+    )
+}
+
+/// Up to date: `Index à jour · 3 lecteurs`.
+pub fn ready(roots: usize) -> String {
+    format!("Index à jour · {}", counted(roots, "lecteur", "lecteurs"))
+}
+
+/// The first walk: `Index en construction : D: 62 %` (`Index en construction : D:` before
+/// the share is known).
+pub fn building(letter: char, percent: Option<u8>) -> String {
+    match percent {
+        Some(p) => format!("Index en construction : {letter}: {p}{NBSP}%"),
+        None => format!("Index en construction : {letter}:"),
+    }
+}
+
+/// Drives not indexed: `2 lecteurs indexés · E: et F: non indexés`; `letters` written by the
+/// caller (`E: et F:`), `unindexed` of them.
+pub fn unindexed(indexed: usize, letters: &str, unindexed: usize) -> String {
+    let not = if unindexed <= 1 {
+        "non indexé"
+    } else {
+        "non indexés"
+    };
+    format!(
+        "{} · {letters} {not}",
+        counted(indexed, "lecteur indexé", "lecteurs indexés")
+    )
+}
+
+/// The button adding a drive: `Indexer E: (clé USB)`; the kind is said for a USB stick only.
+pub fn add_drive(letter: char, kind: DriveKind) -> String {
+    match kind {
+        DriveKind::Removable => format!("Indexer {letter}: (clé USB)"),
+        _ => format!("Indexer {letter}:"),
+    }
+}
+
+/// An index to walk again: `Index de D: à reprendre : journal perdu.`
+pub fn redo(letter: char) -> String {
+    format!("Index de {letter}: à reprendre : journal perdu.")
+}
+
+/// A walk given up: `Index de D: incomplet : parcours trop long, repris dans 10 min.`
+pub fn given_up(letter: char) -> String {
+    format!("Index de {letter}: incomplet : parcours trop long, repris dans 10 min.")
+}
+
+/// A failed drive: `D: non indexé : lecture refusée.`
+pub fn failed(letter: char) -> String {
+    format!("{letter}: non indexé : lecture refusée.")
 }

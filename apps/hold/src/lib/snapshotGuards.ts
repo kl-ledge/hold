@@ -26,6 +26,7 @@ import type {
   RenameView,
   Row,
   RowsPage,
+  SearchView,
   Snapshot,
   SortSpec,
   TabTitle,
@@ -149,9 +150,19 @@ const UNIT_ACTIONS: readonly string[] = [
   "scrollTop",
   "scrollBottom",
   "focusPreview",
+  "searchEverywhere",
+  "searchUp",
+  "searchDown",
+  "searchPageUp",
+  "searchPageDown",
+  "searchOpen",
+  "searchOpenOther",
+  "searchClose",
+  "searchLeave",
+  "searchForget",
 ];
 
-const KEY_CONTEXTS: readonly unknown[] = ["list", "line", "both", "copyDialog", "preview", "viewer"];
+const KEY_CONTEXTS: readonly unknown[] = ["list", "line", "both", "copyDialog", "preview", "viewer", "search"];
 
 function isSort(value: unknown): value is SortSpec {
   return isRecord(value) && typeof value.key === "string" && SORT_KEYS.includes(value.key) && (value.dir === "asc" || value.dir === "desc");
@@ -468,7 +479,21 @@ export function isSnapshot(value: unknown): value is Snapshot {
     isOps(value.ops) &&
     (value.dialog === null || isDialog(value.dialog)) &&
     (value.preview === null || isPreview(value.preview)) &&
-    (value.viewer === null || isViewer(value.viewer))
+    (value.viewer === null || isViewer(value.viewer)) &&
+    (value.search === null || isSearch(value.search)) &&
+    typeof value.indexTip === "string"
+  );
+}
+
+/** « Rechercher partout »: the fields the views cannot do without (the rest is typed in `snapshot.ts`). */
+function isSearch(value: unknown): value is SearchView {
+  return (
+    isRecord(value) &&
+    typeof value.open === "boolean" &&
+    typeof value.text === "string" &&
+    Array.isArray(value.rows) &&
+    Array.isArray(value.history) &&
+    typeof value.indexLine === "string"
   );
 }
 
