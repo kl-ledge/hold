@@ -31,7 +31,7 @@
       "y": 0,
       "w": 1280,
       "h": 800,
-      "title": "2 · Nouvelle connexion : partage SMB",
+      "title": "2 · Nouvelle connexion : partage SMB (alternative non retenue au tour 2)",
       "is_interactive": false
     },
     "NouvelleS3.dc.html": {
@@ -39,7 +39,7 @@
       "y": 0,
       "w": 1280,
       "h": 800,
-      "title": "3 · Nouvelle connexion : Amazon S3 par profil AWS",
+      "title": "3 · Nouvelle connexion : Amazon S3 par profil AWS (alternative non retenue au tour 2)",
       "is_interactive": false
     },
     "NouvelleS3Compatible.dc.html": {
@@ -47,7 +47,7 @@
       "y": 0,
       "w": 1280,
       "h": 800,
-      "title": "4 · Nouvelle connexion : service compatible S3, clés d'accès",
+      "title": "4 · Nouvelle connexion : service compatible S3, clés d'accès (alternative non retenue au tour 2)",
       "is_interactive": false
     },
     "NouvelleSftp.dc.html": {
@@ -55,7 +55,7 @@
       "y": 1840,
       "w": 1280,
       "h": 800,
-      "title": "5 · Nouvelle connexion : SFTP par clé SSH, test réussi",
+      "title": "5 · Nouvelle connexion : SFTP par clé SSH, test réussi (alternative non retenue au tour 2)",
       "is_interactive": false
     },
     "NouvelleSftpClair.dc.html": {
@@ -63,7 +63,7 @@
       "y": 2760,
       "w": 1280,
       "h": 800,
-      "title": "5 · Thème clair",
+      "title": "5 · Thème clair (alternative non retenue au tour 2)",
       "is_interactive": false
     },
     "NouvelleFtp.dc.html": {
@@ -71,7 +71,7 @@
       "y": 1840,
       "w": 1280,
       "h": 800,
-      "title": "6 · Nouvelle connexion : FTP sans chiffrement, avertissement",
+      "title": "6 · Nouvelle connexion : FTP sans chiffrement, avertissement (alternative non retenue au tour 2)",
       "is_interactive": false
     },
     "Sftp.dc.html": {
@@ -241,6 +241,62 @@
       "h": 800,
       "title": "23 · Après un plantage : modifications F4 non renvoyées, rien effacé",
       "is_interactive": false
+    },
+    "ReglagesSftp.dc.html": {
+      "x": 0,
+      "y": 12200,
+      "w": 1440,
+      "h": 900,
+      "title": "24 · Paramètres › Connexions : gérer, ranger, modifier (tour 2)",
+      "is_interactive": false
+    },
+    "ReglagesNouvelle.dc.html": {
+      "x": 1560,
+      "y": 12200,
+      "w": 1440,
+      "h": 900,
+      "title": "25 · Nouvelle connexion : adresse d’abord, type déduit (recommandé)",
+      "is_interactive": false
+    },
+    "ReglagesSmb.dc.html": {
+      "x": 0,
+      "y": 13220,
+      "w": 1440,
+      "h": 900,
+      "title": "26 · Connexion SMB dans les Paramètres",
+      "is_interactive": false
+    },
+    "ReglagesFtp.dc.html": {
+      "x": 1560,
+      "y": 13220,
+      "w": 1440,
+      "h": 900,
+      "title": "27 · Connexion FTPS dans les Paramètres",
+      "is_interactive": false
+    },
+    "ReglagesClair.dc.html": {
+      "x": 3120,
+      "y": 12200,
+      "w": 1440,
+      "h": 900,
+      "title": "24 · Thème clair",
+      "is_interactive": false
+    },
+    "SmbPartages.dc.html": {
+      "x": 0,
+      "y": 14240,
+      "w": 1280,
+      "h": 800,
+      "title": "28 · \\\\serveur tapé sans connexion : ses partages",
+      "is_interactive": false
+    },
+    "SmbIdentifiants.dc.html": {
+      "x": 1400,
+      "y": 14240,
+      "w": 1280,
+      "h": 800,
+      "title": "29 · \\\\serveur\\partage : identifiants demandés par Windows",
+      "is_interactive": false
     }
   },
   "order": [
@@ -272,7 +328,14 @@
     "Copies.dc.html",
     "CopiesClair.dc.html",
     "Certificat.dc.html",
-    "NonRenvoyes.dc.html"
+    "NonRenvoyes.dc.html",
+    "ReglagesSftp.dc.html",
+    "ReglagesNouvelle.dc.html",
+    "ReglagesSmb.dc.html",
+    "ReglagesFtp.dc.html",
+    "ReglagesClair.dc.html",
+    "SmbPartages.dc.html",
+    "SmbIdentifiants.dc.html"
   ],
   "notes": {
     "t1": {
