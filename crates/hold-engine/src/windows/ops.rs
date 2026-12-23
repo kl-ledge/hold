@@ -311,6 +311,20 @@ fn make_dirs(folder: &Path) -> std::io::Result<Option<PathBuf>> {
     Ok(Some(highest))
 }
 
+/// The new folder `top` and those made in it down to `folder`, for the undo: it takes them away,
+/// but not what else is in them by then.
+fn folder_made(top: PathBuf, folder: &Path) -> Done {
+    let inside = folder.ancestors().take_while(|p| *p != top);
+    let made = inside.filter_map(|p| {
+        let rel = p.strip_prefix(&top).ok()?.to_path_buf();
+        Some((rel, stamp_of(p)?))
+    });
+    Done::Unpacked {
+        made: made.collect(),
+        path: top,
+    }
+}
+
 /// Where what goes to `dest` goes, by what is there; `single`: one entry, which may take a new name.
 pub(super) fn target_at(dest: &Path, single: bool) -> dest::Target {
     let found = match std::fs::metadata(dest) {
@@ -574,7 +588,7 @@ impl<'a> Run<'a> {
         let target = target_at(dest, sources.len() == 1);
         if target.create {
             match make_dirs(&target.folder) {
-                Ok(Some(made)) => self.out.done.push(Done::Created { path: made }),
+                Ok(Some(made)) => self.out.done.push(folder_made(made, &target.folder)),
                 Ok(None) => {}
                 Err(e) => {
                     self.out.fatal = Some(code_text(e.raw_os_error().unwrap_or(0)));
@@ -784,14 +798,15 @@ impl<'a> Run<'a> {
     }
 
     fn recycle(&mut self, sources: &[Source]) {
-        self.recycle_seen(sources, &HashMap::new());
+        self.recycle_seen(sources, None);
     }
 
-    /// [`recycle`](Self::recycle), but a file that is no longer as it was `seen` when its turn
-    /// comes stays, and is counted as changed.
-    fn recycle_seen(&mut self, sources: &[Source], seen: &HashMap<&Path, &Stamp>) {
+    /// [`recycle`](Self::recycle) for an undo: an item gone, or a file that is no longer as it was
+    /// `seen`, when its turn comes, is counted as changed. Without `seen` (F8), what is there goes
+    /// and an item gone is an error, named.
+    fn recycle_seen(&mut self, sources: &[Source], seen: Option<&HashMap<&Path, &Stamp>>) {
         let mut t = self.tracker(None);
-        if let Some(t) = Arc::get_mut(&mut t) {
+        if let (Some(t), Some(seen)) = (Arc::get_mut(&mut t), seen) {
             let seen: HashMap<PathBuf, Stamp> = (sources.iter())
                 .filter_map(|s| Some((s.path.clone(), **seen.get(s.path.as_path())?)))
                 .collect();
@@ -838,7 +853,7 @@ impl<'a> Run<'a> {
     fn new_folder(&mut self, at: &Path) {
         let (dir, names) = split_existing(at);
         match fileops::new_folder(&dir, &names) {
-            Ok(made) => self.out.done.push(Done::Created { path: made.made }),
+            Ok(made) => self.out.done.push(folder_made(made.made, &made.path)),
             Err(e) => self.fail(name_of(at), error_text(&e)),
         }
     }
@@ -962,7 +977,7 @@ impl<'a> Run<'a> {
                     all: w.all,
                 }
             });
-            self.recycle_seen(some, seen);
+            self.recycle_seen(some, Some(seen));
         }
     }
 
@@ -981,7 +996,7 @@ impl<'a> Run<'a> {
             is_dir: p.is_dir(),
         };
         let seen = seen.map(|s| (p, s)).into_iter().collect();
-        self.recycle_seen(&[source], &seen);
+        self.recycle_seen(&[source], Some(&seen));
     }
 
     /// The folder `p` an extraction made goes to the bin with what it wrote there and nobody
