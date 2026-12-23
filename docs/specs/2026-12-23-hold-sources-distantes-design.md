@@ -411,7 +411,7 @@ Contre des serveurs en conteneurs et MinIO (avec et sans `If-Match`, avec et san
 
 En PR empilées, comme le lot 4 **(R)** :
 
-1. Le cadre commun et **SMB** : `connections`, la rubrique CONNEXIONS de la fenêtre des lecteurs, la fenêtre Paramètres avec sa seule rubrique « Connexions » (les autres rubriques restent au lot 6), le choix du type puis le formulaire, les adresses tapées, le Gestionnaire d'identification, les états du volet ; SMB : `\\serveur` et sa liste de partages, la fenêtre d'identifiants, le conflit de comptes. **La liste des partages et WSL sortent avant, dans une petite PR (`feat/server-shares`).**
+1. Le cadre commun et **SMB** : `connections`, la rubrique CONNEXIONS de la fenêtre des lecteurs, la rubrique « Connexions » de la fenêtre Paramètres (la fenêtre arrive avant, au lot 6), le choix du type puis le formulaire, les adresses tapées, le Gestionnaire d'identification, les états du volet ; SMB : `\\serveur` et sa liste de partages, la fenêtre d'identifiants, le conflit de comptes. **La liste des partages et WSL sortent avant, dans une petite PR (`feat/server-shares`).**
 2. **SFTP** : la copie de rustyfiles, empreintes, agent, clés, F4 avec renvoi.
 3. **S3**.
 4. **FTP et FTPS**.
@@ -435,7 +435,7 @@ En PR empilées, comme le lot 4 **(R)** :
 
 Toutes les questions des tours 1 et 2 sont tranchées comme recommandé, sauf la 9 (oui) et la 18 (le type d'abord) ; la 12 a été tranchée au tour 4, comme recommandé.
 
-1. **Le lot.** La feuille de route met FTP et SFTP au lot 8. Décidé : en faire un lot à part, juste après le lot 4, découpé en quatre PR (SMB d'abord). Écarté : le laisser au lot 8.
+1. **Le lot.** La feuille de route met FTP et SFTP au lot 8. Décidé : en faire un lot à part, découpé en quatre PR (SMB d'abord) ; d'abord prévu juste après le lot 4, il passe après les lots 5, 6 et 7 (décision du 2026-12-23, 12:41). Écarté : le laisser au lot 8.
 2. **Où vivent les connexions** (mise à jour au tour 2). Décidé : gérer dans Paramètres › Connexions (groupes, ordre, formulaire), ouvrir sous la puce du lecteur, et ouvrir une adresse tapée sans connexion. Écarté : tout dans la fenêtre des lecteurs (tour 1).
 3. **Les secrets.** Décidé : le Gestionnaire d'identification de Windows, case « Retenir » cochée par défaut. Écarté : décochée par défaut, ou jamais retenus.
 4. **Ctrl F.** Total Commander s'en sert pour se connecter ; Hold pour la recherche (lot 5). Décidé : garder la recherche, se connecter par Alt F1 et Alt F2, et `Ctrl Maj F` pour se déconnecter comme Total Commander.
