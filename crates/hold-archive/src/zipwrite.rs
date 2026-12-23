@@ -27,8 +27,8 @@ use flate2::write::DeflateEncoder;
 
 use crate::error::{ArchiveError, At, Result};
 use crate::list::CHUNK;
-use crate::pack::{CompressCtx, Item, Part, zip_options, zip_put};
-use crate::{fs, messages, timeconv};
+use crate::pack::{CompressCtx, Item, Part, open_item, zip_options, zip_put};
+use crate::{messages, timeconv};
 
 // tests use a small threshold so the streaming path runs on small files
 const IN_MEMORY: u64 = if cfg!(test) { 64 << 10 } else { 64 << 20 };
@@ -78,8 +78,13 @@ fn unix_secs(t: Option<SystemTime>) -> Option<u32> {
 
 /// Reads and compresses one file in memory (stored when Deflate doesn't help). The inner error: it
 /// cannot be read.
-fn pack(path: &Path, level: u32) -> Result<io::Result<Packed>> {
-    Ok(match fs::read(path) {
+fn pack(item: &Item, level: u32) -> Result<io::Result<Packed>> {
+    let read = open_item(item).and_then(|(mut file, meta)| {
+        let mut raw = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0));
+        file.read_to_end(&mut raw)?;
+        Ok(raw)
+    });
+    Ok(match read {
         Ok(raw) => Ok(pack_bytes(raw, level)?),
         Err(e) => Err(e),
     })
@@ -357,7 +362,7 @@ pub(crate) fn write(
     let threads = std::thread::available_parallelism()
         .map_or(4, |n| n.get())
         .clamp(1, 32);
-    let pack_one = |item: &Item| pack(&item.path, level);
+    let pack_one = |item: &Item| pack(item, level);
     let pool = Pool::new(items, &pack_one);
     let shown = part.path().display().to_string();
     let mut out = Out {
@@ -416,8 +421,8 @@ pub(crate) fn write(
                     pool.release(i);
                     ctx.done += w.size;
                 } else {
-                    let mut src = match fs::open(&item.path) {
-                        Ok(src) => src,
+                    let mut src = match open_item(item) {
+                        Ok((src, _)) => src,
                         Err(e) => {
                             ctx.leave_out(item, e);
                             continue;
@@ -600,7 +605,7 @@ pub(crate) fn write_aes(
 
 /// One file as a one-entry archive in memory, with a salt of its own; and the bytes read.
 fn seal(item: &Item, level: u32, password: &str) -> Result<(Vec<u8>, u64)> {
-    let src = fs::open(&item.path).at(&item.path)?;
+    let (src, _) = open_item(item).at(&item.path)?;
     let mut zw = zip::ZipWriter::new(io::Cursor::new(Vec::new()));
     zw.start_file(
         item.name.clone(),
