@@ -45,6 +45,9 @@ use hold_core::search::{Advanced, ContentError, ContentMatcher, Hit, Places, Que
 
 pub use archives::{Member, members_of};
 
+/// The local time zone a search counts « Ces derniers » days and months in.
+pub type Tz = Arc<dyn hold_core::format::LocalOffset + Send + Sync>;
+
 /// The most results sent at once, and the batches the walk hands over.
 pub const BATCH: usize = 200;
 
@@ -305,9 +308,16 @@ impl Finder {
     }
 
     /// Starts searching `rule` for `tab`, in place of the tab's search before (which ends
-    /// without a word). Returns at once: everything comes to `sink` tagged with `tab` and
-    /// `generation`.
-    pub fn start(&self, tab: TabId, generation: u64, rule: Advanced, sink: Arc<dyn FindSink>) {
+    /// without a word); « Ces derniers » days and months are counted in `tz`, the local time.
+    /// Returns at once: everything comes to `sink` tagged with `tab` and `generation`.
+    pub fn start(
+        &self,
+        tab: TabId,
+        generation: u64,
+        rule: Advanced,
+        tz: Tz,
+        sink: Arc<dyn FindSink>,
+    ) {
         let cancel = Arc::new(AtomicBool::new(false));
         let quiet = Arc::new(AtomicBool::new(false));
         if let Some(old) = lock(&self.running).insert(
@@ -325,6 +335,7 @@ impl Finder {
             tab,
             generation,
             rule,
+            tz,
             sink: sink.clone(),
             source: self.source.clone(),
             index: self.index.clone(),
@@ -356,6 +367,7 @@ struct Search {
     tab: TabId,
     generation: u64,
     rule: Advanced,
+    tz: Tz,
     sink: Arc<dyn FindSink>,
     source: Arc<dyn FindSource>,
     index: Arc<dyn FindIndex>,
@@ -509,6 +521,7 @@ impl Search {
         let shared = Arc::new(walk::Shared::new(
             self.source.clone(),
             self.rule.clone(),
+            &*self.tz,
             content,
             self.cancel.clone(),
             tx,

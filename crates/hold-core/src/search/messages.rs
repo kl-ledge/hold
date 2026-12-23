@@ -154,6 +154,17 @@ pub fn content_error(error: ContentError) -> &'static str {
     }
 }
 
+/// The line under « Taille » when its number is badly written (the view checks it: a size
+/// that is no number does not reach the state).
+pub const SIZE_INVALID: &str = "Taille invalide : écrivez un nombre, par exemple 1,5.";
+
+/// The line under « Modifié » for « Depuis » without a date (the view checks it).
+pub const DATE_INVALID: &str = "Date invalide : choisissez une date.";
+
+/// The line under « Modifié » for « Ces derniers » empty or at 0: the state refuses 0, the view
+/// an empty or badly written number.
+pub const COUNT_INVALID: &str = "Nombre invalide : écrivez un nombre de jours ou de mois.";
+
 // ---- Alt F7's results tab (spec lot 5, Partie 3) ---------------------------------------
 
 /// `n` and its noun, singular for 0 and 1, as `u64`.
@@ -199,8 +210,12 @@ pub fn running(read: u64, found: u64, at: &str) -> String {
     }
 }
 
-/// Escape stopped it: `Arrêtée : 37 trouvés`, `Arrêtée : 1 trouvé`.
+/// Escape stopped it: `Arrêtée : 37 trouvés`, `Arrêtée : 1 trouvé`; at zero, `Arrêtée : aucun
+/// trouvé`.
 pub fn stopped(found: u64) -> String {
+    if found == 0 {
+        return "Arrêtée : aucun trouvé".to_string();
+    }
     format!("Arrêtée : {}", counted_u64(found, "trouvé", "trouvés"))
 }
 
@@ -243,10 +258,17 @@ pub const FIRST_RESULTS: &str = "Les 10 000 premiers résultats : précisez la r
 pub const NOT_SEARCHED: &str =
     "AppData, node_modules et .git ne sont pas cherchés : choisissez un dossier pour y chercher.";
 
-/// A file the content rule took too long on (spec lot 5, Sécurité): `Expression trop lente
-/// sur facture.pdf : sautée.`
-pub fn too_slow(name: &str) -> String {
-    format!("Expression trop lente sur {name} : sautée.")
+/// Files the content rule took too long on (spec lot 5, Sécurité), `name` the first and
+/// `others` how many more: `Expression trop lente sur facture.pdf : sautée.`; `Expression trop
+/// lente sur facture.pdf et 3 autres : sautés.`, `… et 1 autre : sautés.`
+pub fn too_slow(name: &str, others: usize) -> String {
+    match others {
+        0 => format!("Expression trop lente sur {name} : sautée."),
+        n => format!(
+            "Expression trop lente sur {name} et {} : sautés.",
+            counted(n, "autre", "autres")
+        ),
+    }
 }
 
 /// F7 in a results tab.

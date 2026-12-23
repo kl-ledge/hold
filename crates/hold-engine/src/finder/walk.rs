@@ -11,6 +11,7 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
 use hold_core::entry::Entry;
+use hold_core::format::LocalOffset;
 use hold_core::path;
 use hold_core::search::{Advanced, ContentMatcher, fold};
 
@@ -42,11 +43,12 @@ impl Shared {
     pub(super) fn new(
         source: Arc<dyn FindSource>,
         rule: Advanced,
+        tz: &dyn LocalOffset,
         content: Option<ContentMatcher>,
         cancel: Arc<AtomicBool>,
         tx: Sender<Vec<Found>>,
     ) -> Shared {
-        let since_ms = rule.modified.map(|d| d.since_ms(source.now_ms()));
+        let since_ms = rule.modified.map(|d| d.since_ms(source.now_ms(), tz));
         Shared {
             source,
             rule,

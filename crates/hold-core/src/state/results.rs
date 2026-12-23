@@ -27,15 +27,16 @@ use super::tab::{Cursor, Target};
 use super::{Core, Effects, Tab};
 use crate::archive::{ArchivePlace, Place, ResultsPlace, results_id, results_path};
 use crate::entry::{Entry, EntryKind, result_entry, shown_name};
+use crate::format::LocalOffset;
 use crate::keymap::Action;
 use crate::listing::TabId;
 use crate::ops::{Done, Outcome, Work};
 use crate::path;
-use crate::search::{Advanced, ContentMatcher, Places, messages as text};
+use crate::search::{Advanced, ContentMatcher, DateRule, Places, messages as text};
 
 /// A search to run for a results tab; its results come back with `run`. Running another for the
 /// same tab replaces it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct FindJob {
     /// The tab.
     pub tab: TabId,
@@ -43,6 +44,18 @@ pub struct FindJob {
     pub run: u64,
     /// What to find.
     pub rule: Advanced,
+    /// The local time zone: « Ces derniers » days and months are counted in it.
+    pub tz: Arc<dyn LocalOffset + Send + Sync>,
+}
+
+impl std::fmt::Debug for FindJob {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FindJob")
+            .field("tab", &self.tab)
+            .field("run", &self.run)
+            .field("rule", &self.rule)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The size and date to read for results that came without them (Ctrl F's Shift Enter): read
@@ -135,6 +148,9 @@ pub struct AdvancedWindow {
     pub place_error: Option<String>,
     /// The line under « Contenu »: a regular expression refused.
     pub content_error: Option<String>,
+    /// The line under « Modifié »: « Ces derniers » at 0
+    /// ([`text::COUNT_INVALID`](crate::search::messages::COUNT_INVALID)).
+    pub date_error: Option<String>,
     /// « Dans »'s list, in its order ([`Core::place_choices`]).
     pub places: Vec<PlaceChoice>,
     /// « Rechercher »'s list: the names searched for, the most recent first.
@@ -360,6 +376,7 @@ impl Core {
                 content,
                 place_error: None,
                 content_error: None,
+                date_error: None,
                 places: Vec::new(),
                 names: Vec::new(),
             },
@@ -384,7 +401,9 @@ impl Core {
             .as_ref()
             .and_then(|c| ContentMatcher::new(c).err())
             .map(|e| text::content_error(e).to_string());
-        if place_error.is_some() || content_error.is_some() {
+        let date_error = matches!(rule.modified, Some(DateRule::Last { count: 0, .. }))
+            .then(|| text::COUNT_INVALID.to_string());
+        if place_error.is_some() || content_error.is_some() || date_error.is_some() {
             let from = self.advanced.as_ref().and_then(|w| w.from);
             let filled = self.advanced.as_ref().is_some_and(|w| w.view.filled);
             let content = self.advanced.as_ref().is_some_and(|w| w.view.content);
@@ -395,6 +414,7 @@ impl Core {
                     content,
                     place_error,
                     content_error,
+                    date_error,
                     places: Vec::new(),
                     names: Vec::new(),
                 },
@@ -455,6 +475,7 @@ impl Core {
             tab: tab.id,
             run,
             rule,
+            tz: self.env.tz.clone(),
         });
         fx
     }
@@ -581,16 +602,16 @@ impl Core {
         };
         let slow = match self.tab_mut(p, t).results.as_mut() {
             Some(r) if r.run == run && r.running() => {
-                let slow = end.slow.first().cloned();
+                let slow = end.slow.first().cloned().map(|f| (f, end.slow.len() - 1));
                 r.state = Run::Done(end);
                 slow
             }
             _ => return false,
         };
-        if let Some(file) = slow {
+        if let Some((file, others)) = slow {
             let name = path::file_name(&file)
                 .map_or_else(|| file.to_string_lossy().into_owned(), String::from);
-            self.say(p, t, &text::too_slow(&name));
+            self.say(p, t, &text::too_slow(&name, others));
         }
         true
     }
@@ -702,9 +723,16 @@ impl Core {
         r.state = Run::Running(FindProgress::default());
         let (store, rule) = (r.store(), r.place.rule.clone());
         tab.marks.clear();
+        tab.filter = None;
+        tab.unfiltered = None;
         tab.cursor = Cursor::on(Target::Top);
         fx.results.push(store);
-        fx.find.push(FindJob { tab: id, run, rule });
+        fx.find.push(FindJob {
+            tab: id,
+            run,
+            rule,
+            tz: self.env.tz.clone(),
+        });
         self.list(p, t, fx);
     }
 

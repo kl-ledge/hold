@@ -918,8 +918,55 @@ fn a_file_skipped_for_a_slow_expression_is_said_in_the_alert_line() {
     assert!(core.on_find_done(tab, run, end));
     assert_eq!(
         tab_view(&core).alert.as_ref().map(|a| a.text()),
-        Some("Expression trop lente sur facture.pdf : sautée.".to_string())
+        Some("Expression trop lente sur facture.pdf et 1 autre : sautés.".to_string())
     );
+}
+
+#[test]
+fn a_slow_expression_names_the_first_file_and_counts_the_others() {
+    let said = |slow: &[&str]| {
+        let (mut core, _, run) = four();
+        let tab = tab_view(&core).id;
+        let end = FindEnd {
+            found: 4,
+            slow: slow.iter().map(PathBuf::from).collect(),
+            ..FindEnd::default()
+        };
+        assert!(core.on_find_done(tab, run, end));
+        tab_view(&core).alert.as_ref().map(|a| a.text())
+    };
+    assert_eq!(
+        said(&[r"D:\Projets\facture.pdf"]).as_deref(),
+        Some("Expression trop lente sur facture.pdf : sautée.")
+    );
+    assert_eq!(
+        said(&[
+            r"D:\Projets\facture.pdf",
+            r"D:\Projets\a.pdf",
+            r"D:\Projets\b.pdf",
+            r"D:\Projets\c.pdf",
+        ])
+        .as_deref(),
+        Some("Expression trop lente sur facture.pdf et 3 autres : sautés.")
+    );
+    assert_eq!(said(&[]), None);
+}
+
+#[test]
+fn escape_on_a_search_that_found_nothing_says_none_found() {
+    assert_eq!(text::stopped(0), "Arrêtée : aucun trouvé");
+    assert_eq!(text::stopped(1), "Arrêtée : 1 trouvé");
+}
+
+#[test]
+fn ctrl_r_clears_the_quick_filter_as_a_new_search_does() {
+    let (mut core, _, _) = four();
+    let tab = tab_view(&core).id;
+    let fx = core.quick_filter(tab, "b");
+    run_sorts(&mut core, &fx);
+    assert_eq!(tab_view(&core).filter.as_deref(), Some("b"));
+    act(&mut core, Action::Refresh);
+    assert_eq!(tab_view(&core).filter, None);
 }
 
 // ---- results in an archive -------------------------------------------------------------------
@@ -1387,4 +1434,51 @@ fn while_alt_f7_s_window_is_open_the_pane_s_keys_do_nothing() {
     core.advanced_cancel();
     act(&mut core, Action::Delete);
     assert!(core.snapshot().dialog.is_some());
+}
+
+#[test]
+fn a_search_is_sent_with_the_local_time_zone_for_its_last_days_and_months() {
+    let mut core = listed(r"D:\Projets", vec![]);
+    core.env.tz = Arc::new(crate::format::FixedOffset(3600));
+    let fx = core.advanced_start(rule("*.pdf"));
+    assert_eq!(fx.find[0].tz.offset_seconds(0), 3600);
+    let fx = act(&mut core, Action::Refresh);
+    assert_eq!(fx.find[0].tz.offset_seconds(0), 3600);
+}
+
+#[test]
+fn the_last_zero_days_keeps_the_window_with_the_line_under_modified() {
+    use crate::search::{DateRule, Unit};
+    let mut core = listed(r"D:\Projets", vec![]);
+    act(&mut core, Action::AdvancedSearch);
+    let mut bad = rule("x");
+    bad.modified = Some(DateRule::Last {
+        count: 0,
+        unit: Unit::Days,
+    });
+    let fx = core.advanced_start(bad);
+    assert!(fx.find.is_empty());
+    let w = core.snapshot().advanced.expect("still open");
+    assert_eq!(
+        w.date_error.as_deref(),
+        Some("Nombre invalide : écrivez un nombre de jours ou de mois.")
+    );
+    assert_eq!(w.place_error, None);
+    // written right, the search starts and the window closes
+    let fx = core.advanced_start(rule("x"));
+    assert_eq!(fx.find.len(), 1);
+    assert!(core.snapshot().advanced.is_none());
+}
+
+#[test]
+fn the_texts_of_a_size_or_a_date_badly_written_are_the_spec_s() {
+    assert_eq!(
+        text::SIZE_INVALID,
+        "Taille invalide : écrivez un nombre, par exemple 1,5."
+    );
+    assert_eq!(text::DATE_INVALID, "Date invalide : choisissez une date.");
+    assert_eq!(
+        text::COUNT_INVALID,
+        "Nombre invalide : écrivez un nombre de jours ou de mois."
+    );
 }

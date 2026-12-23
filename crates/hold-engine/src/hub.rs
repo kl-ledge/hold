@@ -899,7 +899,7 @@ impl Inner {
                 me: self.me.clone(),
                 unknown: Mutex::default(),
             });
-            finder.start(job.tab, job.run, job.rule, sink);
+            finder.start(job.tab, job.run, job.rule, job.tz, sink);
         }
     }
 
