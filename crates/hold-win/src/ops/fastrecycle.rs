@@ -452,6 +452,30 @@ pub(crate) fn user_bin(root: &str) -> Option<PathBuf> {
     Some(bin)
 }
 
+/// Before each new look at the items that refused their rename, the batch waits this long: at
+/// most 200 ms in all, and only when something was refused.
+const AGAIN_AFTER: [std::time::Duration; 3] = [
+    std::time::Duration::ZERO,
+    std::time::Duration::from_millis(50),
+    std::time::Duration::from_millis(150),
+];
+
+/// Waits `wait`, looking at the cancel flag every few milliseconds; whether it was not cancelled.
+fn wait_unless_cancelled(tracker: &Tracker, wait: std::time::Duration) -> bool {
+    const TICK: std::time::Duration = std::time::Duration::from_millis(10);
+    let end = std::time::Instant::now() + wait;
+    loop {
+        if tracker.cancelled() {
+            return false;
+        }
+        let left = end.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return true;
+        }
+        std::thread::sleep(left.min(TICK));
+    }
+}
+
 /// How many items are renamed into the bin at once, at most, and how many make a thread worth it.
 const THREADS: usize = 4;
 const PER_THREAD: usize = 8;
@@ -459,8 +483,8 @@ const PER_THREAD: usize = 8;
 /// Sends what it can of `paths` to the Recycle Bin by renaming (see the module notes) and
 /// returns the rest, for the shell's engine. Each item done is added to `tracker.results` as
 /// (original, its `$R` path), as the engine does; one that is no longer what the asker saw goes in
-/// `tracker.changed` and stays where it is. One that refuses its rename is tried once more after
-/// the others. Nothing at all is done (all of `paths`
+/// `tracker.changed` and stays where it is. One that refuses its rename is tried again after the
+/// others, up to three times ([`AGAIN_AFTER`]). Nothing at all is done (all of `paths`
 /// come back) when the drive or the bin is not one this way is sure for.
 pub fn recycle(paths: &[PathBuf], tracker: &Arc<Tracker>) -> Vec<PathBuf> {
     let all = || paths.to_vec();
@@ -545,17 +569,26 @@ pub fn recycle(paths: &[PathBuf], tracker: &Arc<Tracker>) -> Vec<PathBuf> {
         }
         work();
     });
-    // A file held a moment refuses its rename (an antivirus reads a file just written): looked at
-    // once more, after the others, before the engine has it. No wait: the others were the wait.
-    let again: Vec<usize> = (lock(&ends).iter().enumerate())
-        .filter(|(i, end)| matches!(end, End::Left) && sizes.get(*i).is_some_and(|s| !s.1))
-        .map(|(i, _)| i)
-        .collect();
-    for i in again {
-        if tracker.cancelled() {
+    // A file held a moment refuses its rename (an antivirus reads a file just written): those
+    // refused are looked at again, after the others, before the engine has them. The first time at
+    // once (the others were the wait), then after short waits, for all of them together: the wait
+    // is the batch's, never a file's.
+    for (round, wait) in (1..).zip(AGAIN_AFTER) {
+        let again: Vec<usize> = (lock(&ends).iter().enumerate())
+            .filter(|(i, end)| matches!(end, End::Left) && sizes.get(*i).is_some_and(|s| !s.1))
+            .map(|(i, _)| i)
+            // (one gone is not held: no wait for it)
+            .filter(|i| std::fs::symlink_metadata(&paths[*i]).is_ok())
+            .collect();
+        if again.is_empty() || !wait_unless_cancelled(tracker, wait) {
             break;
         }
-        attempt(i, &paths[i], sizes[i].0, 1);
+        for i in again {
+            if tracker.cancelled() {
+                break;
+            }
+            attempt(i, &paths[i], sizes[i].0, round);
+        }
     }
     // (told in the order they were given)
     let mut rest = Vec::new();
@@ -1213,7 +1246,7 @@ mod tests {
     fn a_file_held_at_its_turn_goes_after_the_others() {
         use std::os::windows::fs::OpenOptionsExt;
         let _bin = hold_bin();
-        let s = Scratch::new("held");
+        let s = Scratch::new("held-at-its-turn");
         let test = "fastrecycle::tests::a_file_held_at_its_turn_goes_after_the_others";
         if not_run_without_fast_bin(test, &s.0) {
             return;
@@ -1245,6 +1278,54 @@ mod tests {
         assert_eq!(rest, <[PathBuf; 0]>::default(), "nothing for the engine");
         let went: Vec<&PathBuf> = pairs.iter().map(|(p, _)| p).collect();
         assert_eq!(went, [&files[0], &files[1], &files[2]]);
+    }
+
+    /// A file held a little longer than the first look again, beside a file that is gone (F8's
+    /// case: no other file to wait on), goes after a short wait, not to the engine; the one gone
+    /// is not waited for.
+    #[test]
+    fn a_file_held_a_little_longer_goes_after_a_short_wait() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let _bin = hold_bin();
+        let s = Scratch::new("held-longer");
+        let test = "fastrecycle::tests::a_file_held_a_little_longer_goes_after_a_short_wait";
+        if not_run_without_fast_bin(test, &s.0) {
+            return;
+        }
+        let (held, gone) = (s.0.join("held.txt"), s.0.join("gone.txt"));
+        std::fs::write(&held, "x").unwrap();
+        // (FILE_SHARE_READ | FILE_SHARE_WRITE, not FILE_SHARE_DELETE)
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1 | 2)
+            .open(&held)
+            .unwrap();
+        // (let go 30 ms after the first item's turn: after the first look again, before the next)
+        let file = Mutex::new(Some(file));
+        let later: Arc<Mutex<Option<std::thread::JoinHandle<()>>>> = Arc::default();
+        let joined = later.clone();
+        let let_go = Box::new(move |_, _, _| {
+            if let Some(f) = lock(&file).take() {
+                *lock(&later) = Some(std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(30));
+                    drop(f);
+                }));
+            }
+        });
+        let t = Arc::new(Tracker::new(let_go, Arc::new(AtomicBool::new(false))));
+        let rest = recycle(&[held.clone(), gone.clone()], &t);
+        if let Some(h) = lock(&joined).take() {
+            h.join().unwrap();
+        }
+        let pairs = lock(&t.results).clone();
+        take_out_of_bin(&pairs);
+        assert_eq!(
+            rest,
+            [gone],
+            "the one gone for the engine, the held one not"
+        );
+        let went: Vec<&PathBuf> = pairs.iter().map(|(p, _)| p).collect();
+        assert_eq!(went, [&held]);
     }
 
     #[test]
