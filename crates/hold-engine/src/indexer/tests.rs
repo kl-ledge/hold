@@ -34,6 +34,8 @@ struct Fake {
     /// Listings of each folder.
     lists: Mutex<HashMap<PathBuf, usize>>,
     max_asked: AtomicUsize,
+    /// Listings under way.
+    listing: AtomicUsize,
 }
 
 struct WatchGuard(Arc<AtomicUsize>);
@@ -71,6 +73,7 @@ impl Fake {
             gate_open: Condvar::new(),
             lists: Mutex::new(HashMap::new()),
             max_asked: AtomicUsize::new(0),
+            listing: AtomicUsize::new(0),
         })
     }
 
@@ -180,6 +183,7 @@ impl Fake {
 impl IndexDirs for Fake {
     fn list(&self, dir: &Path) -> Option<Vec<index::Listed>> {
         *lock(&self.lists).entry(dir.to_path_buf()).or_default() += 1;
+        self.listing.fetch_add(1, Ordering::SeqCst);
         let mut g = lock(&self.gate);
         while g.as_deref() == Some(dir) {
             g = self
@@ -188,9 +192,11 @@ impl IndexDirs for Fake {
                 .unwrap_or_else(PoisonError::into_inner);
         }
         drop(g);
-        lock(&self.tree)
+        let out = lock(&self.tree)
             .get(dir)
-            .map(|m| m.values().cloned().collect())
+            .map(|m| m.values().cloned().collect());
+        self.listing.fetch_sub(1, Ordering::SeqCst);
+        out
     }
 
     fn file_id(&self, _path: &Path) -> Option<u64> {
@@ -904,5 +910,61 @@ fn eject_asked_lets_go_then_takes_back_if_refused() {
     assert!(t.find("cle").is_empty(), "left alone meanwhile");
     fake.advance(RELEASE_GRACE);
     wait_until("taken back", || t.find("cle") == ["cle.txt"]);
+    t.ix.stop();
+}
+
+#[test]
+fn eject_waits_for_the_walk_to_let_go() {
+    let fake = Fake::new();
+    fake.volume(&e(), false);
+    let lent = fake.dir(&e(), "Lent");
+    fake.close_gate(&lent);
+    let dir = temp_dir();
+    let t = start(&fake, &dir, &['E'], FAST);
+    t.drives(&[(&e(), DriveKind::Removable)]);
+    wait_until("walking", || fake.lists_of(&lent) == 1);
+    let opener = {
+        let fake = fake.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            fake.open_gate();
+        })
+    };
+    let (tx, rx) = mpsc::channel();
+    t.ix.release('e', tx);
+    rx.recv_timeout(Duration::from_secs(10)).expect("told");
+    assert_eq!(
+        fake.listing.load(Ordering::SeqCst),
+        0,
+        "no listing of the drive under way when Windows is told"
+    );
+    opener.join().unwrap();
+    t.ix.stop();
+}
+
+#[test]
+fn a_stuck_relisting_is_given_up_and_the_rest_followed() {
+    let fake = Fake::new();
+    fake.volume(&e(), false);
+    let lent = fake.dir(&e(), "Lent");
+    let vite = fake.dir(&e(), "Vite");
+    let dir = temp_dir();
+    let t = start(&fake, &dir, &['E'], FAST);
+    t.drives(&[(&e(), DriveKind::Removable)]);
+    wait_until("walked", || t.state(&e()) == Some(RootState::Ready));
+    fake.close_gate(&lent);
+    fake.file(&e(), "Lent/coince.txt");
+    fake.report(&e(), Some(lent.clone()));
+    wait_until("relisting stuck", || fake.lists_of(&lent) == 2);
+    fake.advance(RELIST_LIMIT);
+    settle();
+    // given up: another folder is followed meanwhile
+    fake.file(&e(), "Vite/la.txt");
+    fake.report(&e(), Some(vite));
+    wait_until("followed", || t.find("la") == ["la.txt"]);
+    // later, the folder given up is listed again
+    fake.open_gate();
+    fake.advance(RELIST_LIMIT);
+    wait_until("listed again", || t.find("coince") == ["coince.txt"]);
     t.ix.stop();
 }

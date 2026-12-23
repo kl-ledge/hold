@@ -361,7 +361,11 @@ impl Core {
     /// The size (files) and the date read for rows shown; `None` where they did not read in
     /// time.
     /// Neither read in time: asked again when the row is shown again.
+    /// Nothing once the field has closed (read again at its next opening).
     pub fn on_search_facts(&mut self, facts: Vec<(PathBuf, Option<u64>, Option<i64>)>) {
+        if !self.search.open {
+            return;
+        }
         for (path, size, modified) in facts {
             if size.is_none() && modified.is_none() {
                 self.search.asked.remove(&path);
