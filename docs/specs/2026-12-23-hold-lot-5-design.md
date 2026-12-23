@@ -35,7 +35,7 @@ Décidé par le propriétaire le 2026-12-23 : le lot 5 est le prochain lot ; les
 
 **Place du champ.** La spec générale laisse la place ouverte, avec la barre de titre comme candidate. A **(R)** : un champ « Rechercher partout » au milieu de la barre de titre, comme dans le prototype (`canvas/Prototype.dc.html`) ; ses résultats tombent dessous, au-dessus des volets. B : une fenêtre de recherche au milieu, comme la palette de Berth, sans place dans la barre de titre ; plus de place pour les résultats, mais rien ne dit qu'elle existe. C : un onglet de résultats dans le volet actif à chaque frappe ; il bouge le volet pendant qu'on tape. A garde la recherche visible et le volet tranquille.
 
-**Index.** A **(R, en attente de la note de dev-rust)** : l'index de rustyfiles (`nameindex.rs`, `mft.rs`, `usn.rs`) : la MFT lue une fois par volume NTFS, puis tenue à jour par le journal USN ; un parcours des dossiers ailleurs. B : le service de recherche de Windows (`wsearch.rs`) : rien à lire, mais il n'indexe que ce que Windows a choisi, et répond lentement aux préfixes. C : Everything, s'il est installé (`everything.rs`) : parfait quand il est là, absent le plus souvent. La question de l'élévation est la Question 1.
+**Index.** A **(R)** : le moteur de rustyfiles tel qu'il tourne par défaut (`nameindex.rs`, `usn.rs`, `indexer.rs`) : un parcours des dossiers, puis le journal USN sur NTFS et ReFS, lu **sans droits d'administrateur** ; un observateur de dossiers ailleurs. B : lire la MFT : la première construction est plus rapide (C: en 9 s au lieu de 23 s, chiffres de rustyfiles), mais elle demande les droits d'administrateur, donc un assistant élevé que le lot 3 a écarté, et rustyfiles lui-même ne s'en sert pas pour la recherche. C : le service de recherche de Windows (`wsearch.rs`) : il n'indexe que ce que Windows a choisi. D : Everything, s'il est installé : absent le plus souvent. **La spec générale (« MFT et journal USN sur NTFS ») est corrigée en conséquence.**
 
 **Résultats d'Alt F7.** A **(R)** : un onglet de résultats dans le volet actif, comme le « Mettre dans le panneau » de Total Commander, mais d'office. B : une liste dans la fenêtre d'Alt F7, puis « Mettre dans le volet » : une étape de plus, sans rien gagner au clavier.
 
@@ -51,8 +51,8 @@ Décidé par le propriétaire le 2026-12-23 : le lot 5 est le prochain lot ; les
 
 - Une liste tombe sous le champ, alignée sur lui, 640 px de large, au plus 12 lignes de 36 px, fond `--card`, ombre des menus. Chaque ligne : icône, nom (la partie trouvée en corail, gras), dossier parent en Geist Mono 11 px gris, raccourci par le milieu ; à droite la taille ou « Dossier », et la date.
 - En tête : « 1 284 résultats » à gauche, l'état de l'index à droite (« Index à jour · 3 lecteurs »). En pied : « Entrée ouvrir · Ctrl Entrée dans l'autre volet · Maj Entrée tout dans un volet · Alt F7 recherche avancée ».
-- **Ce qu'on tape** **(R)** : des mots séparés par des espaces, tous dans le nom, dans n'importe quel ordre, sans tenir compte de la casse ni des accents ; `*` et `?` comme jokers (`*.pdf`) ; un mot avec `\` cherche dans le chemin entier (`projets\ facture`). Rien d'autre au lot 5.
-- **Ordre** **(R)** : le nom exact, puis le nom qui commence par le texte, puis le reste ; à égalité, les dossiers d'abord, puis le plus récent. Les dossiers de Windows et des programmes (`C:\Windows`, `Program Files`, `AppData`) passent après le reste, sans être cachés.
+- **Ce qu'on tape** **(R)** : des mots séparés par des espaces, tous dans le nom, dans n'importe quel ordre, sans tenir compte de la casse (les accents : à vérifier dans le moteur, qui compare sans la casse seulement) ; `*` et `?` comme jokers (`*.pdf`) ; un mot avec `\` cherche dans le chemin entier (`projets\ facture`). Rien d'autre au lot 5.
+- **Ordre** **(R)** : le nom exact, puis le nom qui commence par le texte, puis le reste ; à égalité, les dossiers d'abord, puis le chemin le plus court. Les dossiers de Windows et des programmes (`C:\Windows`, `Program Files`) passent après le reste, sans être cachés.
 - ↑ ↓ choisissent, PgPréc PgSuiv par 12, la liste défile au-delà de 12. **Entrée** ouvre le dossier du résultat dans le volet actif, curseur sur le résultat (sur un dossier : le dossier parent, curseur sur lui). **Ctrl Entrée** fait de même dans l'autre volet (et passe en deux volets s'il le faut). **Maj Entrée** met tous les résultats dans un onglet de résultats (Partie 3). Un clic fait comme Entrée.
 - La liste se met à jour à chaque lettre ; une lettre arrivée pendant une recherche l'annule (la dernière demande gagne). Rien ne montre une liste plus ancienne que le texte du champ.
 - **Aucun résultat** : « Aucun nom ne contient « facture 2025 ». » et, dessous, « Chercher aussi dans le contenu (Alt Maj F7) », qui ouvre Alt F7 rempli.
@@ -65,14 +65,18 @@ L'état se lit en tête de la liste, et dans une info-bulle sur le champ.
 | État | En tête de liste | Ce qui se passe |
 |---|---|---|
 | À jour | « Index à jour · 3 lecteurs » (gris) | Tout répond |
-| En construction | « Index en construction : D: 62 % » et une barre fine corail sous l'en-tête | Les résultats viennent déjà des lecteurs prêts, et de la partie lue des autres ; la liste grandit sans que la ligne choisie bouge |
-| Un lecteur sans index rapide | « E: (exFAT) parcouru : plus lent » | Le parcours (pas de MFT) ; mis à jour en surveillant les dossiers **(R)** |
-| MFT illisible sans droits d'administrateur | « C: et D: : index limité à votre dossier personnel » + bouton « Indexer tout » | Voir Question 1 |
-| Lecteur réseau, lecteur retiré | Rien | Pas indexé ; un lecteur retiré sort des résultats tout de suite |
-| Index arrêté par une erreur | « Index de D: arrêté : journal USN perdu. Relecture… » | Relu seul, une fois ; sinon « Réessayer » |
+| Première construction (20 à 40 s) | « Index en construction : D: 62 % » et une barre fine corail sous l'en-tête | Les résultats viennent déjà des lecteurs prêts et de la partie parcourue des autres ; la liste grandit sans que la ligne choisie bouge **(R, Question 4)** |
+| Lecteurs non indexés | « 2 lecteurs indexés · E: et F: non indexés » + « Indexer E: (clé USB) » | Un lecteur hors des défauts s'ajoute d'un clic, jusqu'au lot 6 (Paramètres › Recherche et index) ; le choix est gardé |
+| Dossiers exclus | Une ligne grise en tête : « AppData, node_modules et .git ne sont pas indexés » (quand la recherche aurait pu y trouver quelque chose, et une fois par session) | Voir Question 3 |
+| Lecteur retiré | Rien | Sort des résultats tout de suite ; son observateur est lâché |
+| Index à reprendre | « Index de D: à reprendre : journal perdu. » | Le journal recréé ou incomplet, ou plus de 200 000 dossiers changés : reparcours quand le PC est inactif ; l'ancien index répond en attendant |
 
-- L'index se garde sur disque (`%LOCALAPPDATA%\Hold\Index`), par volume, avec le numéro de journal USN : au démarrage suivant, Hold relit le journal depuis ce numéro au lieu de la MFT. Il démarre après que la fenêtre est dessinée, à basse priorité.
-- Lecteurs indexés par défaut **(R, Question 2)** : les lecteurs fixes, NTFS ou non ; pas les clés USB ni les lecteurs réseau.
+- **Construire** : un parcours en parallèle, à basse priorité, un seul fil sur un disque dur ; environ 60 000 entrées par seconde à froid (C: d'1,4 million d'entrées en 23 s, chiffres de rustyfiles). Il démarre après que la fenêtre est dessinée. Un parcours de plus de 5 minutes est abandonné, et le disque laissé 10 minutes.
+- **Rester à jour** : sur NTFS et ReFS, le journal USN est lu chaque seconde et les dossiers changés sont relistés. Ailleurs (FAT, exFAT, réseau, nuage), un observateur note les dossiers changés ; les partages et les disques nuage sont reparcourus toutes les 30 minutes.
+- **Garder** : un fichier par racine dans `%LOCALAPPDATA%\dev.hold.app\index\`, avec la position du journal ; au démarrage, l'index gardé répond tout de suite et le journal rattrape la fermeture. Le fichier entier s'écrit au plus toutes les 30 minutes, la position toutes les 5. C'est un cache : le perdre ne coûte qu'un parcours.
+- **L'index n'a que des noms** : la taille et la date des 12 lignes visibles se lisent à l'affichage, hors du fil, et arrivent un instant après le nom.
+- **Lecteurs indexés par défaut** **(R, Question 2)** : les disques fixes internes NTFS et ReFS qui ne sont pas des disques durs ; un disque dur, une clé USB, un lecteur réseau ou un disque nuage s'ajoutent à la demande.
+- **Cachés** : les fichiers cachés ne sortent pas, sauf sous un dossier caché ouvert, comme dans rustyfiles. Les jonctions et liens symboliques sont listés, pas parcourus. Les dossiers OneDrive sont parcourus sans rien télécharger.
 
 ## Partie 2 : Alt F7, la recherche avancée
 
@@ -81,7 +85,7 @@ L'état se lit en tête de la liste, et dans une info-bulle sur le champ.
 Une fenêtre modale de 640 px (rayon 16, fond `--card`, voile), « Recherche avancée », comme celle de Total Commander mais réduite à ce qui sert :
 
 - **Rechercher** : le nom, mêmes règles que Ctrl F (jokers, mots) ; vide = tous les fichiers. Liste des 20 derniers (↓).
-- **Dans** : le dossier du volet actif par défaut (Geist Mono) ; une liste propose « Tous les lecteurs indexés », les lecteurs, l'autre volet, la sélection ; « Parcourir… ». Plusieurs dossiers se séparent par `;`.
+- **Dans** : le dossier du volet actif par défaut (Geist Mono) ; une liste propose « Tous les lecteurs indexés », les lecteurs, l'autre volet, la sélection ; « Parcourir… ». Plusieurs dossiers se séparent par `;`. « Tous les lecteurs indexés » ne sert qu'au nom seul : avec un contenu, une taille ou une date, il faut des dossiers (« Choisissez où chercher : le contenu, la taille et la date se lisent dossier par dossier. »).
 - **Contenu** : un texte, vide par défaut. Avec lui : « Respecter la casse », « Mots entiers », « Expression régulière » (cases) ; l'encodage est reconnu seul (UTF-8, UTF-16, la page de code de Windows) **(R)**. **Alt Maj F7** ouvre la fenêtre avec le curseur ici.
 - **Taille** : « Plus de » / « Moins de » + nombre + unité (o, Ko, Mo, Go).
 - **Modifié** : « Depuis » une date, ou « Ces derniers » + nombre + jours / mois.
@@ -91,9 +95,9 @@ Une fenêtre modale de 640 px (rayon 16, fond `--card`, voile), « Recherche ava
 ### Ce qui se passe
 
 - « Rechercher » ferme la fenêtre et ouvre l'onglet de résultats dans le volet actif (Partie 3), qui se remplit pendant la recherche.
-- Sans contenu ni archives, sur des lecteurs indexés, la recherche passe par l'index (instantanée) ; sinon elle parcourt les dossiers, hors du fil de la fenêtre.
+- Avec le nom seul, sur des lecteurs indexés, la recherche passe par l'index (instantanée). Avec une taille ou une date, elle parcourt le dossier choisi et ses sous-dossiers (`search.rs` de rustyfiles : parcours parallèle, basse priorité, résultats par lots de 200), hors du fil de la fenêtre. Avec un contenu, Hold lit les fichiers lui-même, comme Total Commander **(R, Question 6)** : rustyfiles n'a pas de recherche de contenu à lui (il passe par la recherche de Windows, et seulement dans les dossiers qu'elle indexe).
 - Le contenu se lit fichier par fichier, sans ouvrir de programme ; un fichier en ligne seulement (OneDrive, attribut « hors connexion ») est sauté et compté (« 12 fichiers en ligne non lus ») ; un fichier verrouillé ou refusé est compté aussi, jamais affiché comme une erreur bloquante.
-- Dans les archives : par `hold-archive` (lot 4), noms et contenu, dans les limites de l'aperçu ; un résultat dans une archive s'ouvre comme un dossier d'archive.
+- Dans les archives : les **noms** seulement, par la table d'archive de `hold-archive` (lot 4) **(R, Question 7)** ; un résultat dans une archive s'ouvre comme un dossier d'archive. Le contenu demanderait d'extraire chaque entrée.
 
 ## Partie 3 : l'onglet de résultats
 
@@ -121,20 +125,21 @@ Les touches de contexte s'ajoutent à `docs/shortcuts.md` avec leur code, dans l
 
 ## Sécurité
 
-1. L'index lu par la MFT voit tous les noms du volume, y compris ceux des autres comptes et des dossiers interdits. Hold ne montre un résultat que si l'utilisateur peut lister son dossier : vérifié à l'affichage (avec un cache par dossier), et en tête de liste « 12 résultats cachés : dossiers sans droit » **(R)**.
-2. L'index sur disque est dans `%LOCALAPPDATA%` de l'utilisateur, lisible par lui seul ; il ne contient que des noms et des numéros de fichier.
+1. L'index se construit avec les droits de l'utilisateur : un dossier qu'il ne peut pas lister n'y entre pas. Aucune élévation n'est demandée pour la recherche.
+2. L'index sur disque est dans `%LOCALAPPDATA%` de l'utilisateur ; il ne contient que des noms, des parents et des drapeaux.
 3. La recherche de contenu ne lance rien et ne suit pas les liens symboliques ni les jonctions hors du dossier cherché.
 4. Une expression régulière trop lourde est arrêtée (temps par fichier borné) : « Expression trop lente sur facture.pdf : sautée. »
 
 ## Architecture
 
-À compléter avec la note de dev-rust@hold-dev (moteur de rustyfiles, droits sur la MFT, journal USN, mémoire).
+D'après la note de dev-rust (lecture de `vendor/rustyfiles` au commit `00303a5` : `nameindex.rs`, `mft.rs`, `usn.rs`, `indexer.rs`, `search.rs`, `wsearch.rs`).
 
-- **hold-core** : l'état de la recherche (texte, résultats visibles, ligne choisie, état de l'index par volume) dans l'instantané ; l'onglet de résultats comme un nouveau lieu d'onglet, à côté du disque et de l'archive : il touche `PaneView` et `TabView` (`crates/hold-core/src/snapshot.rs`) — colonne Dossier, requête, progression, compteurs. Les textes et les refus.
-- **hold-engine** : le service de recherche (la dernière demande gagne), la recherche avancée hors du fil, l'onglet de résultats par le même `DirSource` que les dossiers et les archives (ADR 0005) **(R)**.
-- **hold-win** : la MFT, le journal USN, le parcours, la surveillance des dossiers, les droits ; tout l'`unsafe`.
-- **L'application** : le champ de la barre de titre, la liste des résultats, la fenêtre d'Alt F7, la colonne Dossier ; Ctrl F retiré des touches avalées de `keyboard.ts`.
+- **hold-core** : la requête (texte tapé, critères d'Alt F7) et l'état de la recherche (résultats visibles, ligne choisie, état de l'index par lecteur), en modèle pur. L'onglet de résultats est un nouveau lieu d'onglet, à côté du disque et de l'archive : il touche `PaneView` et `TabView` (`crates/hold-core/src/snapshot.rs`) — requête, colonne Dossier, progression, compteurs. Les textes et les refus.
+- **hold-engine** : l'index (structure de `nameindex.rs` : par entrée le parent, le nom et des drapeaux, environ 9 octets, chaque nom stocké une fois ; recherche par sous-chaîne ou masque, en millisecondes), son rafraîchissement et son enregistrement, et le service qui le tient à jour, sur ses propres fils, jamais sur le fil de la fenêtre ni sous le verrou de l'état ; la recherche avancée ; l'onglet de résultats par le même `DirSource` que les dossiers et les archives (ADR 0005) **(R)**. Le disque passe par un trait (lister avec les identifiants de fichier, lire le journal, disque dur ou non, inactivité), pour tester sous Linux.
+- **hold-win** : tout le Win32 et l'`unsafe` (`GetFileInformationByHandleEx`, IOCTL USN dont `FSCTL_READ_UNPRIVILEGED_USN_JOURNAL`, priorité des fils, `GetLastInputInfo`) ; `seek_penalty` (`hold-win/src/disk.rs`) et l'observateur `notify` existent déjà.
+- **L'application** : le champ de la barre de titre, la liste des résultats, la fenêtre d'Alt F7, la colonne Dossier. Ctrl F est aujourd'hui avalé comme touche du WebView (`apps/hold/src/lib/keyboard.ts`) : il passe dans `keymap`.
 - Les résultats passent par l'instantané par morceaux bornés (les 12 visibles pour Ctrl F, la fenêtre visible pour l'onglet), jamais la liste entière.
+- Dépendances : `rayon` et `parking_lot` (celles de rustyfiles), à reprendre ou à remplacer par les fils et verrous de Hold : choix du plan. La MFT (`mft.rs`) n'est pas reprise.
 
 ## Les PR empilées
 
@@ -150,21 +155,26 @@ Les touches de contexte s'ajoutent à `docs/shortcuts.md` avec leur code, dans l
 |---|---|
 | Une lettre jusqu'aux résultats affichés, index d'un million de noms | < 100 ms au 95e centile |
 | Une touche jusqu'au curseur dessiné, index en construction | < 16 ms au 95e centile |
-| Première construction de l'index, volume NTFS d'un million de fichiers | < 30 s, à basse priorité |
-| Redémarrage, index sur disque | à jour en < 2 s |
+| Première construction de l'index, 1,4 million d'entrées (parcours) | < 30 s, à basse priorité (rustyfiles : 23 s) |
+| Redémarrage, index gardé | répond tout de suite ; à jour par le journal en < 5 s |
 | Fichier créé jusqu'à sa présence dans les résultats | < 2 s |
-| Mémoire de l'index, un million de noms | à fixer avec dev-rust |
+| Mémoire de l'index | environ 20 à 25 Mo pour 1,4 million d'entrées, 60 à 70 Mo pour 5 millions (calcul) ; la cible de 150 Mo au repos pour tout Hold est à surveiller (Question 8) |
 
 ## Tests
 
 - Sous Linux : le texte tapé (mots, jokers, `\`), l'ordre, la dernière demande gagnante, l'état de l'index, les règles d'Alt F7 (taille, date, contenu, encodages, expression lente), l'onglet de résultats (tri, Entrée, Retour arrière, fichiers qui disparaissent), les refus.
-- Sous Windows : MFT et USN (créer, renommer, supprimer, déplacer entre volumes), exFAT, clé retirée, sans droits d'administrateur, OneDrive en ligne seulement, droits sur un dossier.
+- Sous Linux aussi : l'index entier sur un faux arbre (construction, recherche, masques, exclus, cachés, rafraîchissement, enregistrement et relecture), la décision « rattraper ou reparcourir », les garde-fous de temps.
+- Sous Windows : le journal USN réel (créer, renommer, supprimer, déplacer entre volumes), exFAT, clé retirée, réseau, sans droits d'administrateur, OneDrive en ligne seulement, temps et mémoire sur un vrai disque.
 - À la main : une fiche de recette `docs/recette/` et les captures contre la maquette.
 
 ## Questions ouvertes
 
-1. **Lire la MFT demande les droits d'administrateur.** Recommandé : en attente de la note de dev-rust. Choix possibles : demander l'élévation une fois (UAC) pour un petit service d'index ; ou n'indexer sans droits que le dossier personnel, avec « Indexer tout » qui demande l'élévation ; ou parcourir tout sans droits (plus lent).
-2. **Lecteurs indexés par défaut.** Recommandé : les lecteurs fixes ; pas les clés USB ni le réseau. Le réglage vient au lot 6 (Paramètres › Recherche et index).
-3. **Place du champ.** Recommandé : au milieu de la barre de titre (A). Ou une fenêtre de recherche au milieu de l'écran (B).
-4. **Résultats d'Alt F7.** Recommandé : d'office dans un onglet du volet actif. Ou une liste dans la fenêtre, puis « Mettre dans le volet ».
-5. **Dossiers de Windows et des programmes.** Recommandé : dans les résultats, mais après le reste. Ou les cacher par défaut.
+1. **MFT ou pas.** Recommandé (dev-rust et design) : pas de MFT ; parcours et journal USN, sans droits d'administrateur. La première construction prend 23 s au lieu de 9 s sur C:. Ou lire la MFT par un assistant élevé.
+2. **Lecteurs indexés par défaut.** Recommandé : les disques fixes internes NTFS et ReFS qui ne sont pas des disques durs ; le reste en un clic (« Indexer E: »), puis dans Paramètres au lot 6. Ou tous les disques fixes, disques durs compris.
+3. **Dossiers exclus par défaut.** Recommandé : la liste de rustyfiles (`AppData`, `node_modules`, `.git`, `$Recycle.Bin`, caches de développement…), le dossier lui-même restant trouvable, avec la ligne grise qui le dit ; modifiable au lot 6. Ou tout indexer, au prix de la mémoire et du bruit.
+4. **Pendant la première construction.** Recommandé : chercher dans ce qui est déjà construit, avec l'état et la barre. Ou chercher en plus par un parcours du dossier ouvert.
+5. **Place du champ.** Recommandé : au milieu de la barre de titre (A). Ou une fenêtre de recherche au milieu de l'écran (B).
+6. **Le contenu dans Alt F7.** Recommandé : Hold lit les fichiers lui-même, partout, comme Total Commander (plus lent). Ou la recherche de Windows (rapide, seulement dans ses dossiers indexés, si elle est active), ou les deux.
+7. **Dans les archives.** Recommandé : les noms seulement. Ou aussi le contenu (chaque entrée extraite).
+8. **Mémoire.** Recommandé : accepter environ 60 à 70 Mo d'index pour 5 millions d'entrées. Ou réduire (exclusions plus larges, disques à la demande).
+9. **Résultats d'Alt F7.** Recommandé : d'office dans un onglet du volet actif. Ou une liste dans la fenêtre, puis « Mettre dans le volet ».

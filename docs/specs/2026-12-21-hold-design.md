@@ -92,7 +92,7 @@ Une archive s'ouvre comme un dossier (Entrée ou Ctrl PgSuiv). La ligne du chemi
 
 ### Recherche
 
-Ctrl F place le curseur dans le champ de recherche. L'index des noms (repris de rustyfiles : MFT et journal USN sur NTFS, parcours ailleurs) répond pendant la frappe. ↑ ↓ choisissent, Entrée ouvre le dossier du résultat avec le curseur dessus. Alt F7 (lot 5) ouvre la recherche avancée de Total Commander : contenu, taille, date, dans les archives.
+Ctrl F place le curseur dans le champ de recherche. L'index des noms (repris de rustyfiles : parcours des dossiers, puis journal USN sur NTFS et ReFS, sans droits d'administrateur ; voir la spec du lot 5) répond pendant la frappe. ↑ ↓ choisissent, Entrée ouvre le dossier du résultat avec le curseur dessus. Alt F7 (lot 5) ouvre la recherche avancée de Total Commander : contenu, taille, date, dans les archives.
 
 ### Ligne de commande
 
