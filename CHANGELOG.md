@@ -4,6 +4,8 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 
 ## Unreleased
 
+Released without a try by the owner (their decision, 2026-12-23). The built app was driven by a script on a CI runner (Windows Server 2025); its acceptance on a real PC is still to do: docs/recette/2026-12-22-lot-4.md.
+
 ### Features
 
 - quick view on Ctrl Q: the file under the cursor shown in place of the other pane, following the cursor; Tab gives it the keyboard to scroll
@@ -14,7 +16,18 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 - files of an archive previewed (Ctrl Q, F3) and opened with Entrée; a program or a script is never run from an archive
 - F5 extracts the selection through the queue, with conflicts, pause, cancel and undo; the Internet mark of the archive goes to what comes out
 - passwords of protected archives asked when needed and kept until Hold closes
-- the installer ships LICENSE and NOTICE
+- Alt F5 makes an archive (zip, 7z, tar.gz, tar.zst) of the selection and never replaces a file; a file that cannot be read is named and the rest is packed
+- Alt F9 extracts whole archives, into a folder of their name when they have several items at their root
+- Alt Maj F9 tests archives without writing anything; the result stays until closed
+- the installer ships LICENSE, NOTICE and the third-party notices
+
+### Fixes
+
+- the first window fits a small screen
+- the first icons asked at start all come
+- a long path keeps its last part in sight
+- an undo cancelled while waiting can be asked again
+- an undo leaves alone a file edited while the others go to the bin
 
 ## 0.2.0 - 2026-12-22
 

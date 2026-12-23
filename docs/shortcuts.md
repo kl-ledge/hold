@@ -101,7 +101,7 @@ Une case vide veut dire « pas de touche par défaut » : l’action existe, à 
 
 Dans une archive, `Entrée` ouvre une copie temporaire du fichier, en lecture seule, avec son programme ; un programme ou un script n’est jamais lancé de là. `F5` copie la sélection hors de l’archive.
 
-`Alt F9` et `Alt Maj F9` prennent les archives marquées, sinon celle du curseur, d’après leur nom ; dans une archive, celle où l’on est. Une archive qui a plusieurs éléments à sa racine s’extrait dans un dossier à son nom. `Alt F5` ne remplace jamais un fichier : un nom déjà pris donne `nom (2).zip` ; dans une archive, il est refusé.
+`Alt F9` et `Alt Maj F9` prennent les archives marquées, sinon celle du curseur, d’après leur nom ; dans une archive, celle où l’on est. Une archive qui a plusieurs éléments à sa racine s’extrait dans un dossier à son nom. `Alt F5` ne remplace jamais un fichier : un nom déjà pris donne `nom (2).zip` ; dans une archive, il est refusé. Dans sa fenêtre, `Tab` passe du nom au format, les flèches changent le format et l’extension du nom avec lui, `Entrée` compresse, `Échap` annule.
 
 ## Affichage
 
