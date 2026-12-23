@@ -12,7 +12,9 @@ use std::time::SystemTime;
 use crate::error::{ArchiveError, At, Result, guarded};
 use crate::format::{Kind, known_kind, split_name};
 use crate::volume::{ReadSeek, open_source, source_len};
-use crate::{Secret, drive, fs, iso, messages, names, names_on_disk, own, sevenz, timeconv};
+use crate::{
+    Secret, drive, fs, iso, messages, names, names_on_disk, own, sevenz, timeconv, zipend,
+};
 
 /// How much is read at once.
 pub(crate) const CHUNK: usize = 256 * 1024;
@@ -276,7 +278,9 @@ pub(crate) type Zip = zip::ZipArchive<BufReader<Box<dyn ReadSeek>>>;
 
 pub(crate) fn open_zip(path: &Path) -> Result<Zip> {
     let src = BufReader::new(open_source(path).at(path)?);
-    Ok(zip::ZipArchive::new(src)?)
+    let za = zip::ZipArchive::new(src)?;
+    zipend::found_at(path, za.central_directory_start())?;
+    Ok(za)
 }
 
 pub(crate) fn zip_found<R: Read>(f: &zip::read::ZipFile<R>) -> Result<Found> {
