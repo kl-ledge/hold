@@ -848,6 +848,14 @@ const FOUND = [
   ["offre-hébergement-ovh", "site\\docs", "512 Ko", "03/03/2026 21:30"],
   ["factures-exemple-zugferd", "berth\\docs\\exemples", "2,4 Mo", "09/11/2026 14:12"],
 ];
+/** « Dans »'s list, as `advanced::places` gives it: the indexed drives, the drives, the other pane. */
+const PLACES = [
+  { kind: "indexed", text: "Tous les lecteurs indexés", note: null },
+  { kind: "drive", text: "C:\\", note: "Système" },
+  { kind: "drive", text: "D:\\", note: "Données" },
+  { kind: "drive", text: "E:\\", note: "Sauvegarde" },
+  { kind: "otherPane", text: "E:\\Sauvegarde\\2026-12", note: "Autre volet" },
+];
 /** The results tab's id. */
 const RESULTS_TAB = 9;
 
@@ -874,7 +882,8 @@ function results(s, done) {
     crumbs: [],
     free: "",
     sort: { key: "name", dir: "asc" },
-    canBack: false,
+    // (‹ and Alt ← go back to the folder before the search)
+    canBack: true,
     canParent: false,
     parentRow: false,
     rowCount: rows.length,
@@ -937,7 +946,15 @@ const LOT5 = {
     s.indexTip = s.search.indexLine;
   },
   aucun: (s) => {
-    s.search = SEARCH("facture 2025", { countLine: "Aucun résultat", emptyLine: "Aucun nom ne contient « facture 2025 »." });
+    s.search = SEARCH("facture 2025", {
+      countLine: "Aucun résultat",
+      emptyLine: "Aucun nom ne contient « facture 2025 ».",
+      contentToo: "Chercher aussi dans le contenu (Alt Maj F7)",
+      footer: [
+        ["Entrée", "chercher dans le contenu"],
+        ["Alt F7", "recherche avancée"],
+      ],
+    });
     s.indexTip = "Index à jour · 3 lecteurs";
   },
   historique: (s) => {
@@ -980,8 +997,30 @@ const LOT5 = {
       content: true,
       placeError: null,
       contentError: null,
+      dateError: null,
+      places: PLACES,
+      names: ["facture", "*.pdf", "devis atelier", "nginx.conf"],
     };
   },
+  // a rule Rust refuses: content on all the indexed drives, its line under « Dans »
+  avanceeerreur: (s) => {
+    LOT5.avancee(s);
+    s.advanced.rule.places = { kind: "indexed" };
+    s.advanced.placeError = "Choisissez où chercher : le contenu, la taille et la date se lisent dossier par dossier.";
+  },
+  // the 10 000 first results (no mockup)
+  plafond: (s) => {
+    const pages = results(s, true);
+    s.panes[0].tab.results.status = `Les 10${NBSP}000 premiers résultats : précisez la recherche.`;
+    return pages;
+  },
+  // a content expression too slow on some files (no mockup)
+  lente: (s) => {
+    const pages = results(s, true);
+    s.panes[0].tab.alert = { before: "Expression trop lente sur facture-2026-118.pdf et 3 autres : sautés.", subject: "", after: "" };
+    return pages;
+  },
+  avanceeliste: (s) => LOT5.avancee(s),
   resultats: (s) => results(s, false),
   fin: (s) => results(s, true),
 };
@@ -1003,6 +1042,14 @@ STATES.push(
     ops5: scene,
     whole: true,
     mockup: { file: "lot-5/Recherche.dc.html", props: { scene }, themes: true },
+  })),
+  // a rule refused, the 10 000 first results, an expression too slow, the list of « Dans » open: no mockup
+  ...["avanceeerreur", "plafond", "lente", "avanceeliste"].map((scene) => ({
+    name: `recherche-${scene}`,
+    state: "normal",
+    split: true,
+    ops5: scene,
+    whole: true,
   })),
   // the field closed, and under 960 px a magnifier: no mockup
   { name: "recherche-fermee", state: "normal" },
