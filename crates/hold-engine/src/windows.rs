@@ -2,15 +2,17 @@
 //! shell's pictures, the file operations ([`WinOps`]), the previews ([`WinPreview`]), the
 //! clipboard ([`WinClip`]), the right-click menu ([`WinMenu`]), and for the search the size
 //! and date of its rows ([`WinFacts`]), the name index ([`search_start`]) and its folders
-//! ([`WindowsIndexDirs`]).
+//! ([`WindowsIndexDirs`]), and Alt F7's disk ([`WinFind`]).
 
 mod extract;
+mod finder;
 mod index;
 mod ops;
 mod pack;
 mod preview;
 mod shell;
 
+pub use finder::WinFind;
 pub use index::{WindowsIndexDirs, WindowsIndexSource};
 pub use ops::WinOps;
 pub use preview::WinPreview;
