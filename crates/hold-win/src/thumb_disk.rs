@@ -445,7 +445,7 @@ pub fn store() -> Option<Arc<Store>> {
 /// that cannot be asked about). `px` and `fit` are the width and height of the box the picture fits in; `kind` is 1 for a
 /// thumbnail that falls back to an icon.
 pub fn key_for(path: &Path, px: u32, fit: u32, kind: u8) -> Option<(Arc<Store>, Key)> {
-    if px > MAX_PX || fit > MAX_PX {
+    if px > MAX_PX || fit > MAX_PX || crate::wide::may_name_another(path) {
         return None;
     }
     let store = store()?;

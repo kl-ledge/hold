@@ -1,0 +1,300 @@
+{
+  "previews": [
+    {
+      "content": {
+        "kind": "reading"
+      },
+      "facts": [
+        [
+          "Type",
+          "Fichier TOML"
+        ],
+        [
+          "Taille",
+          "24,0 Ko"
+        ],
+        [
+          "Pages",
+          "2"
+        ],
+        [
+          "Modifié",
+          "20/12/2025 15:33"
+        ]
+      ],
+      "folder": "D:\\Projets\\berth",
+      "icon": "t:toml:72",
+      "name": "Cargo.toml",
+      "token": 1
+    },
+    {
+      "content": {
+        "kind": "text",
+        "note": null
+      },
+      "facts": [
+        [
+          "Type",
+          "Fichier TOML"
+        ],
+        [
+          "Taille",
+          "24,0 Ko"
+        ],
+        [
+          "Pages",
+          "2"
+        ],
+        [
+          "Modifié",
+          "20/12/2025 15:33"
+        ]
+      ],
+      "folder": "D:\\Projets\\berth",
+      "icon": "t:toml:72",
+      "name": "Cargo.toml",
+      "token": 1
+    },
+    {
+      "content": {
+        "kind": "text",
+        "note": "Début du fichier : 2 Mo sur 480 Mo"
+      },
+      "facts": [
+        [
+          "Type",
+          "Fichier TOML"
+        ],
+        [
+          "Taille",
+          "24,0 Ko"
+        ],
+        [
+          "Pages",
+          "2"
+        ],
+        [
+          "Modifié",
+          "20/12/2025 15:33"
+        ]
+      ],
+      "folder": "D:\\Projets\\berth",
+      "icon": "t:toml:72",
+      "name": "Cargo.toml",
+      "token": 1
+    },
+    {
+      "content": {
+        "height": 4572,
+        "kind": "image",
+        "width": 8192
+      },
+      "facts": [
+        [
+          "Type",
+          "Fichier TOML"
+        ],
+        [
+          "Taille",
+          "24,0 Ko"
+        ],
+        [
+          "Pages",
+          "2"
+        ],
+        [
+          "Modifié",
+          "20/12/2025 15:33"
+        ]
+      ],
+      "folder": "D:\\Projets\\berth",
+      "icon": "t:toml:72",
+      "name": "Cargo.toml",
+      "token": 1
+    },
+    {
+      "content": {
+        "height": null,
+        "kind": "image",
+        "width": null
+      },
+      "facts": [
+        [
+          "Type",
+          "Fichier TOML"
+        ],
+        [
+          "Taille",
+          "24,0 Ko"
+        ],
+        [
+          "Pages",
+          "2"
+        ],
+        [
+          "Modifié",
+          "20/12/2025 15:33"
+        ]
+      ],
+      "folder": "D:\\Projets\\berth",
+      "icon": "t:toml:72",
+      "name": "Cargo.toml",
+      "token": 1
+    },
+    {
+      "content": {
+        "kind": "pdf",
+        "pages": [
+          [
+            595.0,
+            842.0
+          ],
+          [
+            842.5,
+            595.0
+          ]
+        ]
+      },
+      "facts": [
+        [
+          "Type",
+          "Fichier TOML"
+        ],
+        [
+          "Taille",
+          "24,0 Ko"
+        ],
+        [
+          "Pages",
+          "2"
+        ],
+        [
+          "Modifié",
+          "20/12/2025 15:33"
+        ]
+      ],
+      "folder": "D:\\Projets\\berth",
+      "icon": "t:toml:72",
+      "name": "Cargo.toml",
+      "token": 1
+    },
+    {
+      "content": {
+        "kind": "info",
+        "line": null
+      },
+      "facts": [
+        [
+          "Type",
+          "Fichier TOML"
+        ],
+        [
+          "Taille",
+          "24,0 Ko"
+        ],
+        [
+          "Pages",
+          "2"
+        ],
+        [
+          "Modifié",
+          "20/12/2025 15:33"
+        ]
+      ],
+      "folder": "D:\\Projets\\berth",
+      "icon": "t:toml:72",
+      "name": "Cargo.toml",
+      "token": 1
+    },
+    {
+      "content": {
+        "kind": "info",
+        "line": "Ce fichier est en ligne seulement."
+      },
+      "facts": [
+        [
+          "Type",
+          "Fichier TOML"
+        ],
+        [
+          "Taille",
+          "24,0 Ko"
+        ],
+        [
+          "Pages",
+          "2"
+        ],
+        [
+          "Modifié",
+          "20/12/2025 15:33"
+        ]
+      ],
+      "folder": "D:\\Projets\\berth",
+      "icon": "t:toml:72",
+      "name": "Cargo.toml",
+      "token": 1
+    },
+    {
+      "content": {
+        "kind": "failed",
+        "message": "Impossible de lire ce fichier : Accès refusé."
+      },
+      "facts": [
+        [
+          "Type",
+          "Fichier TOML"
+        ],
+        [
+          "Taille",
+          "24,0 Ko"
+        ],
+        [
+          "Pages",
+          "2"
+        ],
+        [
+          "Modifié",
+          "20/12/2025 15:33"
+        ]
+      ],
+      "folder": "D:\\Projets\\berth",
+      "icon": "t:toml:72",
+      "name": "Cargo.toml",
+      "token": 1
+    }
+  ],
+  "viewer": {
+    "canNext": true,
+    "canPrevious": false,
+    "openLabel": "Ouvrir",
+    "position": "1 / 2",
+    "preview": {
+      "content": {
+        "kind": "failed",
+        "message": "Impossible de lire ce fichier : Accès refusé."
+      },
+      "facts": [
+        [
+          "Type",
+          "Fichier TOML"
+        ],
+        [
+          "Taille",
+          "24,0 Ko"
+        ],
+        [
+          "Pages",
+          "2"
+        ],
+        [
+          "Modifié",
+          "20/12/2025 15:33"
+        ]
+      ],
+      "folder": "D:\\Projets\\berth",
+      "icon": "t:toml:72",
+      "name": "Cargo.toml",
+      "token": 1
+    }
+  }
+}

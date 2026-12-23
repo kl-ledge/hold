@@ -1,0 +1,192 @@
+//! The `hold-view` protocol: what the quick view and the viewer show, as pictures.
+//!
+//! - `hold-view://localhost/<token>/image`: the image;
+//! - `hold-view://localhost/<token>/page/<n>?width=<px>`: page `n` (from 0) of the PDF, as a
+//!   PNG `px` pixels wide.
+//!
+//! (`http://hold-view.localhost/…` on Windows.) The view never names a file: the token is
+//! the one the snapshot gives with the content shown, and any other is answered 404, as is
+//! any other address. Asynchronous, as `hold-icon`: the window's thread only reads the
+//! address, the preview service (`hold_engine::preview`) answers from its threads.
+
+use hold_core::state::ViewToken;
+use hold_engine::hub::Hub;
+use hold_engine::preview::{Picture, Respond};
+use tauri::http::{Request, Response, StatusCode, header};
+use tauri::{Manager, Runtime, UriSchemeContext, UriSchemeResponder};
+
+/// The scheme's name.
+pub const SCHEME: &str = "hold-view";
+
+/// What a request asks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ask {
+    Image(ViewToken),
+    Page {
+        token: ViewToken,
+        page: u32,
+        width: u32,
+    },
+}
+
+/// The request of a URI's path and query, written exactly as this module says; `None` for
+/// anything else.
+fn parse(path: &str, query: Option<&str>) -> Option<Ask> {
+    let mut parts = path.strip_prefix('/')?.split('/');
+    let token = ViewToken(number(parts.next()?)?);
+    let ask = match (parts.next()?, query) {
+        ("image", None) => Ask::Image(token),
+        ("page", Some(query)) => Ask::Page {
+            token,
+            page: number(parts.next()?)?,
+            width: number(query.strip_prefix("width=")?)?,
+        },
+        _ => return None,
+    };
+    parts.next().is_none().then_some(ask)
+}
+
+/// A number in digits only (`parse` alone takes a `+` too).
+fn number<T: std::str::FromStr>(text: &str) -> Option<T> {
+    let digits = text.bytes().all(|b| b.is_ascii_digit());
+    digits.then(|| text.parse().ok()).flatten()
+}
+
+/// An SVG opened as a page of its own, not drawn as an image, would run its scripts: it may do
+/// nothing but style itself and draw the pictures and fonts it holds.
+const CSP: &str =
+    "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; sandbox";
+
+/// The answer: the picture, or 404; never kept by the WebView, whose memory would hold what
+/// a preview showed long after it closed.
+fn answer(picture: Option<Picture>) -> Response<Vec<u8>> {
+    let built = Response::builder()
+        .header(header::CACHE_CONTROL, "no-store")
+        .header(header::CONTENT_SECURITY_POLICY, CSP);
+    let built = match picture {
+        Some(p) => built
+            .header(header::CONTENT_TYPE, p.mime)
+            .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+            .body(p.bytes.to_vec()),
+        None => built.status(StatusCode::NOT_FOUND).body(Vec::new()),
+    };
+    built.unwrap_or_else(|_| Response::new(Vec::new()))
+}
+
+/// The protocol's handler.
+pub fn handle<R: Runtime>(
+    ctx: UriSchemeContext<'_, R>,
+    request: Request<Vec<u8>>,
+    responder: UriSchemeResponder,
+) {
+    let respond: Respond = Box::new(move |picture| responder.respond(answer(picture)));
+    let hub = ctx.app_handle().try_state::<Hub>();
+    let previews = hub.as_ref().and_then(|hub| hub.previews());
+    let ask = parse(request.uri().path(), request.uri().query());
+    match (previews, ask) {
+        (Some(previews), Some(Ask::Image(token))) => previews.image(token, respond),
+        (Some(previews), Some(Ask::Page { token, page, width })) => {
+            previews.page(token, page, width, respond);
+        }
+        _ => respond(None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn parses_image_and_page() {
+        let token = ViewToken(12);
+        assert_eq!(parse("/12/image", None), Some(Ask::Image(token)));
+        let page = Ask::Page {
+            token,
+            page: 0,
+            width: 960,
+        };
+        assert_eq!(parse("/12/page/0", Some("width=960")), Some(page));
+    }
+
+    #[test]
+    fn refuses_anything_else() {
+        for path in [
+            "",
+            "/",
+            "/12",
+            "/12/",
+            "/image",
+            "/12/image/",
+            "/12/image/x",
+            "/12/text",
+            "//12/image",
+            "/-1/image",
+            "/+1/image",
+            "/ 1/image",
+            "/1.0/image",
+            "/99999999999999999999/image",
+            "/12/../image",
+            "/../12/image",
+            "/12/..",
+            "/12%2Fimage",
+            "/C:/Windows/win.ini",
+            "/C%3A%5CWindows%5Cwin.ini",
+            r"/12/C:\Windows\win.ini",
+        ] {
+            assert_eq!(parse(path, None), None, "{path}");
+            assert_eq!(parse(path, Some("width=960")), None, "{path}");
+        }
+        assert_eq!(parse("/12/image", Some("path=x")), None);
+        for (path, query) in [
+            ("/12/page/0", None),
+            ("/12/page/0", Some("")),
+            ("/12/page/0", Some("width=")),
+            ("/12/page/0", Some("width=-1")),
+            ("/12/page/0", Some("width=960&x=1")),
+            ("/12/page/0", Some("w=960")),
+            ("/12/page/-1", Some("width=960")),
+            ("/12/page/", Some("width=960")),
+            ("/12/page", Some("width=960")),
+            ("/12/page/0/1", Some("width=960")),
+        ] {
+            assert_eq!(parse(path, query), None, "{path} {query:?}");
+        }
+    }
+
+    #[test]
+    fn nothing_is_kept_by_the_view() {
+        let found = answer(Some(Picture {
+            mime: "image/svg+xml",
+            bytes: Arc::from(&b"<svg/>"[..]),
+        }));
+        assert_eq!(found.status(), StatusCode::OK);
+        assert_eq!(found.headers()[header::CONTENT_TYPE], "image/svg+xml");
+        assert_eq!(found.headers()[header::CACHE_CONTROL], "no-store");
+        assert_eq!(found.body(), b"<svg/>");
+        let none = answer(None);
+        assert_eq!(none.status(), StatusCode::NOT_FOUND);
+        assert_eq!(none.headers()[header::CACHE_CONTROL], "no-store");
+        // opened as a page, a picture (an SVG) runs nothing and loads nothing
+        for answered in [found, none] {
+            assert_eq!(
+                answered.headers()[header::CONTENT_SECURITY_POLICY],
+                "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; sandbox"
+            );
+        }
+    }
+
+    /// The Content-Security-Policy lets the protocol draw images and nothing else.
+    #[test]
+    fn the_csp_opens_to_images_only() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        for csp in ["csp", "devCsp"] {
+            let rules = conf["app"]["security"][csp].as_object().unwrap();
+            for (rule, value) in rules {
+                let open = value.as_str().unwrap().contains(SCHEME);
+                assert_eq!(open, rule == "img-src", "{csp} {rule}");
+            }
+        }
+    }
+}

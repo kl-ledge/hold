@@ -68,7 +68,11 @@ test("Alt F1 and Alt F2 open the drives popup of the only pane, on its drive; É
     });
     expect(queryByRole("menu")).toBeNull();
   }
-  expect(invoke).not.toHaveBeenCalledWith("act", expect.anything());
+  // told to Rust, which closes the quick view when it hides that pane
+  expect(invoke.mock.calls.filter(([c]) => c === "act").map(([, args]) => (args as { action: string }).action)).toEqual([
+    "drivesLeft",
+    "drivesRight",
+  ]);
 });
 
 test("two panes: named left and right, Alt F2 opens the right one's drives, « Deux volets » pressed", async () => {
@@ -476,4 +480,150 @@ test("Maj F10 opens Windows' menu for the selection, under the cursor's row; Alt
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", altKey: true, cancelable: true }));
   });
   expect(invoke).toHaveBeenCalledWith("act", { action: "properties", pageRows: expect.any(Number), columns: 1 });
+});
+
+/** The quick view's part of a snapshot. */
+const quickView = {
+  token: 5,
+  name: "README.md",
+  folder: "D:\\Projets\\berth",
+  content: { kind: "info", line: null },
+  facts: [["Type", "Fichier MD"]],
+  icon: "t:md:72",
+};
+const viewer = { preview: { ...quickView, token: 6 }, position: "2 / 2", canPrevious: true, canNext: false, openLabel: "Ouvrir" };
+
+test("the quick view takes the place of the inactive pane, or the right of the only one", async () => {
+  answers.get_snapshot = { ...(split() as object), preview: quickView };
+  try {
+    const { container, getByRole } = render(<App />);
+    await waitFor(() => expect(getByRole("region", { name: "Aperçu rapide" })).toBeTruthy());
+    const names = () => [...container.querySelectorAll(".hold-bench > section")].map((s) => s.getAttribute("aria-label"));
+    expect(names()).toEqual(["Volet gauche", "Aperçu rapide"]);
+    act(() => listeners["hold://snapshot"]!({ payload: { ...(split() as object), activePane: 1, preview: quickView } }));
+    expect(names()).toEqual(["Aperçu rapide", "Volet droit"]);
+    act(() => listeners["hold://snapshot"]!({ payload: { ...fixture, preview: quickView } }));
+    expect(names()).toEqual(["Volet gauche", "Aperçu rapide"]);
+    expect(getByRole("region", { name: "Volet gauche" }).classList.contains("is-active")).toBe(true);
+    act(() => listeners["hold://snapshot"]!({ payload: split() }));
+    expect(names()).toEqual(["Volet gauche", "Volet droit"]);
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
+test("Tab gives the keyboard to the quick view and Tab or Échap gives it back; the state is not asked", async () => {
+  answers.get_snapshot = { ...fixture, preview: quickView };
+  try {
+    const { getByRole } = render(<App />);
+    await waitFor(() => expect(getByRole("region", { name: "Aperçu rapide" })).toBeTruthy());
+    const pane = getByRole("region", { name: "Aperçu rapide" });
+    const press = (key: string) =>
+      act(() => {
+        document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, code: key, bubbles: true, cancelable: true }));
+      });
+    invoke.mockClear();
+    for (const back of ["Tab", "Escape"]) {
+      press("Tab");
+      expect(document.activeElement).toBe(pane);
+      press("ArrowDown");
+      press(back);
+      expect(document.activeElement).toBe(document.body);
+    }
+    expect(invoke).not.toHaveBeenCalledWith("act", expect.anything());
+    press("ArrowDown");
+    expect(lastOf("act")).toMatchObject({ action: "down" });
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
+test("the viewer: its keys go to Rust, no other does, and the panes are not touched", async () => {
+  answers.get_snapshot = { ...fixture, viewer };
+  try {
+    const { getByRole } = render(<App />);
+    await waitFor(() => expect(getByRole("dialog", { name: "Aperçu de README.md" })).toBeTruthy());
+    const field = getByRole("textbox", { name: "Ligne de commande" }) as HTMLInputElement;
+    invoke.mockClear();
+    down({ key: "n", code: "KeyN" });
+    down({ key: "F8", code: "F8" });
+    down({ key: "e", code: "KeyE", ctrlKey: true, altKey: true });
+    down({ key: "PageDown", code: "PageDown" });
+    down({ key: "+", code: "NumpadAdd" });
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keyup", { key: "Shift", code: "ShiftLeft" }));
+    });
+    expect(invoke).not.toHaveBeenCalled();
+    expect(field.value).toBe("");
+    down({ key: "ArrowDown", code: "ArrowDown" });
+    expect(lastOf("act")).toMatchObject({ action: "viewerNext" });
+    down({ key: "Escape", code: "Escape" });
+    expect(lastOf("act")).toMatchObject({ action: "viewerClose" });
+    act(() => listeners["hold://snapshot"]!({ payload: fixture }));
+    expect(document.querySelector(".hold-viewer")).toBeNull();
+    down({ key: "ArrowDown", code: "ArrowDown" });
+    expect(lastOf("act")).toMatchObject({ action: "down" });
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
+test("an alert of the active tab shows in the viewer", async () => {
+  answers.get_snapshot = { ...fixture, viewer };
+  try {
+    const { findByRole } = render(<App />);
+    const card = await findByRole("dialog", { name: "Aperçu de README.md" });
+    expect(card.querySelector('[role="alert"]')?.textContent).toBe("Accès refusé : D:\\System Volume Information");
+    // the pane's own line, behind, is not announced too, nor once the viewer closes
+    const live = () => document.querySelectorAll('[role="alert"]').length;
+    expect(live()).toBe(1);
+    act(() => listeners["hold://snapshot"]!({ payload: fixture }));
+    expect(document.querySelector(".hold-viewer")).toBeNull();
+    expect(document.querySelector(".hold-pane .hold-alert")).not.toBeNull();
+    expect(live()).toBe(0);
+    // another alert is
+    const other = structuredClone(fixture);
+    other.panes[0]!.tab.alert!.subject = "D:\\Autre";
+    act(() => listeners["hold://snapshot"]!({ payload: other }));
+    expect(live()).toBe(1);
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
+test("the inactive pane's alert is still announced while the viewer is open", async () => {
+  const two = split() as typeof fixture;
+  two.panes[1]!.tab.alert!.subject = "D:\\Autre";
+  answers.get_snapshot = { ...two, viewer };
+  try {
+    const { container, findByRole } = render(<App />);
+    await findByRole("dialog", { name: "Aperçu de README.md" });
+    const said = (name: string) => container.querySelector(`[aria-label="${name}"] [role="alert"]`)?.textContent;
+    expect(said("Volet gauche")).toBeUndefined();
+    expect(said("Volet droit")).toBe("Accès refusé : D:\\Autre");
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
+test("the pane the quick view hid comes back at the scroll it had; a list read again starts at the cursor", async () => {
+  answers.get_snapshot = split();
+  try {
+    const { getByRole, queryByRole } = render(<App />);
+    await waitFor(() => expect(getByRole("region", { name: "Volet droit" })).toBeTruthy());
+    const list = () => getByRole("region", { name: "Volet droit" }).querySelector('[role="listbox"]')!;
+    const hide = () => act(() => listeners["hold://snapshot"]!({ payload: { ...(split() as object), preview: quickView } }));
+    list().scrollTop = 300;
+    hide();
+    expect(queryByRole("region", { name: "Volet droit" })).toBeNull();
+    act(() => listeners["hold://snapshot"]!({ payload: split() }));
+    expect(list().scrollTop).toBe(300);
+    hide();
+    const again = split() as typeof fixture;
+    again.panes[1]!.tab.generation++;
+    act(() => listeners["hold://snapshot"]!({ payload: again }));
+    expect(list().scrollTop).toBe(0);
+  } finally {
+    answers.get_snapshot = fixture;
+  }
 });

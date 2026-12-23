@@ -39,6 +39,7 @@ use windows::Win32::Storage::FileSystem::{
 use windows::core::{PCWSTR, PWSTR};
 
 use super::fileops::{Tracker, lock};
+use crate::read::is_online_only;
 use crate::trace::trace;
 use crate::wide::{from_wide, long_path, wide};
 
@@ -80,12 +81,6 @@ fn six_of(mut n: u64) -> String {
         .collect()
 }
 
-/// Whether the attributes say the content lives only in the cloud (OneDrive and the like).
-fn online_only(attrs: u32) -> bool {
-    // FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_OPEN, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
-    attrs & (0x1000 | 0x40000 | 0x40_0000) != 0
-}
-
 fn attrs_of(m: &std::fs::Metadata) -> u32 {
     use std::os::windows::fs::MetadataExt;
     m.file_attributes()
@@ -98,7 +93,7 @@ fn size_of(p: &Path) -> (u64, bool) {
     let Ok(m) = std::fs::symlink_metadata(p) else {
         return (0, false);
     };
-    let cloud = online_only(attrs_of(&m));
+    let cloud = is_online_only(attrs_of(&m));
     if !m.is_dir() || cloud {
         return (m.len(), cloud);
     }
@@ -112,7 +107,7 @@ fn size_of(p: &Path) -> (u64, bool) {
         for e in rd.flatten() {
             // (on Windows the entry's metadata comes from the listing itself)
             let Ok(m) = e.metadata() else { continue };
-            let entry_cloud = online_only(attrs_of(&m));
+            let entry_cloud = is_online_only(attrs_of(&m));
             cloud |= entry_cloud;
             if m.is_dir() && !m.file_type().is_symlink() && !entry_cloud {
                 stack.push(e.path());
@@ -129,7 +124,7 @@ pub(crate) fn size_of_parallel(p: &Path) -> (u64, bool) {
     let Ok(m) = std::fs::symlink_metadata(p) else {
         return (0, false);
     };
-    let cloud = online_only(attrs_of(&m));
+    let cloud = is_online_only(attrs_of(&m));
     if !m.is_dir() || cloud {
         return (m.len(), cloud);
     }
@@ -141,7 +136,7 @@ pub(crate) fn size_of_parallel(p: &Path) -> (u64, bool) {
     let mut dirs = Vec::new();
     for e in rd.flatten() {
         let Ok(m) = e.metadata() else { continue };
-        let entry_cloud = online_only(attrs_of(&m));
+        let entry_cloud = is_online_only(attrs_of(&m));
         cloud |= entry_cloud;
         if m.is_dir() && !m.file_type().is_symlink() && !entry_cloud {
             dirs.push(e.path());
@@ -817,15 +812,6 @@ mod tests {
             size_of(&tree),
             (7 + (100 + 101 + 102 + 103 + 104) + 5 * 10, false)
         );
-    }
-
-    #[test]
-    fn online_only_attributes_are_known() {
-        assert!(online_only(0x40_0000));
-        assert!(online_only(0x40000 | 0x20));
-        assert!(online_only(0x1000));
-        assert!(!online_only(0x20));
-        assert!(!online_only(0));
     }
 
     /// The bin's refusals Hold says before it asks (spec, F8): a drive with no bin, a bin

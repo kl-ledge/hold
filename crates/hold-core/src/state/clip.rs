@@ -185,6 +185,7 @@ impl Core {
             }
         };
         self.open_menu(p, t, sources, screen, &mut fx);
+        self.follow_preview(&mut fx);
         fx
     }
 
@@ -256,6 +257,7 @@ impl Core {
                 self.focus(p, t, &mut fx);
                 self.begin();
                 self.open_create(p, t, DialogKind::NewFolder);
+                self.follow_preview(&mut fx);
                 return fx;
             }
             MenuChoice::Hold(action) => action,
@@ -306,6 +308,7 @@ impl Core {
             HoldAction::ViewIcons => self.tab_mut(p, t).view = View::Icons,
             HoldAction::Refresh => self.refresh(p, t, &mut fx),
         }
+        self.follow_preview(&mut fx);
         fx
     }
 

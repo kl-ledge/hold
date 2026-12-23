@@ -23,7 +23,7 @@ use hold_engine::drives::{DrivesRefresher, REFRESH_EVERY};
 use hold_engine::hub::{FRAME, Hub, HubConfig};
 use hold_engine::icons::Icons;
 use hold_engine::windows::{
-    ShellPainter, WinClip, WinDirs, WinDrives, WinMenu, WinOps, WinSizes, WinWatch,
+    ShellPainter, WinClip, WinDirs, WinDrives, WinMenu, WinOps, WinPreview, WinSizes, WinWatch,
 };
 use tauri::{App, Manager, WindowEvent};
 
@@ -198,6 +198,7 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
             ops: Some(Arc::new(WinOps)),
             clipboard: Some(Arc::new(WinClip)),
             menus: Some(Arc::new(WinMenu)),
+            previews: Some(Arc::new(WinPreview::default())),
             kept_sizes: kept_sizes_file(),
         },
     );

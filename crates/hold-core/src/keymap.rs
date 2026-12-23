@@ -11,7 +11,8 @@
 //!   `Digit1`), or `NumpadN` when the keypad types the digit (Num Lock on).
 //! - any other token matches `KeyboardEvent.key`: a key name (`Enter`, `ArrowLeft`, `F3`,
 //!   `PageUp`) or the character typed, letters compared in upper case (`Ctrl+W` is the key
-//!   that types W on the layout in use, `Ctrl+\` the key or chord that types `\`).
+//!   that types W on the layout in use, `Ctrl+\` the key or chord that types `\`). Shift held to
+//!   type a sign is not in the combination: `+` is AZERTY's Shift and `=`.
 //! - `Space` is the space bar (`KeyboardEvent.key` ` `).
 //! - `NumpadAdd`, `NumpadSubtract`, `NumpadMultiply`, `NumpadDivide`: the keypad's `+`, `-`,
 //!   `*` and `/`, by their place (`KeyboardEvent.code`); the main keyboard's characters are
@@ -172,9 +173,12 @@ pub enum Action {
     /// that contain its text; in the badge, the other mode. The view opens it and sends
     /// `quick_filter`; the state does nothing.
     QuickFilter,
-    /// F3: view the file (lot 4). The function key bar shows it, greyed; it does nothing yet.
+    /// Ctrl Q: the quick view in the place of the inactive pane, or that pane back; in the
+    /// viewer, closes it.
+    QuickView,
+    /// F3: the viewer on the entry under the cursor; nothing on `..`.
     View,
-    /// F4: edit the file (lot 4). Greyed in the bar; nothing yet.
+    /// F4: the file under the cursor in the editor; in the viewer, its file.
     Edit,
     /// F5: the « Copier » window, the other pane's folder as destination.
     CopyToOther,
@@ -184,7 +188,8 @@ pub enum Action {
     NewFolder,
     /// F8, Delete: the « Supprimer » window (to the recycle bin).
     Delete,
-    /// Shift F4: the « Nouveau fichier texte » window; the file is made empty, not opened.
+    /// Shift F4: the « Nouveau fichier texte » window; the file is made empty, then opens in the
+    /// editor.
     NewFile,
     /// Shift F5: the « Dupliquer » window for one entry; several are copied in place at once.
     Duplicate,
@@ -234,6 +239,32 @@ pub enum Action {
     /// Escape, in the command line only: empties it and gives the keyboard back to the list.
     /// The view does it.
     ClearLine,
+    /// ← ↑, in the viewer: the file before, folders skipped.
+    ViewerPrevious,
+    /// → ↓, in the viewer: the file after.
+    ViewerNext,
+    /// Enter, in the viewer: the file with its default program.
+    ViewerOpen,
+    /// F3, Escape, in the viewer: closes it.
+    ViewerClose,
+    /// `+`, in the viewer: bigger. The view does it, as the zoom and the scroll below.
+    ZoomIn,
+    /// `-`, in the viewer: smaller.
+    ZoomOut,
+    /// `0`, in the viewer: the real size.
+    ZoomReset,
+    /// PgUp, in the viewer and the quick view: a page of the content up.
+    ScrollPageUp,
+    /// PgDn, Space, there: a page down.
+    ScrollPageDown,
+    /// Home, there: the content's start.
+    ScrollTop,
+    /// End, there: its end.
+    ScrollBottom,
+    /// Tab, Escape, in the quick view: the keyboard goes back to the list. (From the list, Tab
+    /// is [`OtherPane`](Self::OtherPane), which the view reads as « to the quick view » while
+    /// that is open.) The view does it.
+    FocusPreview,
 }
 
 /// Where a key works: the rule of `docs/shortcuts.md` « Règles », a key of one context may
@@ -251,31 +282,57 @@ pub enum KeyContext {
     /// In the Copy and Move windows only (F2 « File d'attente »): neither the list nor the
     /// command line.
     CopyDialog,
+    /// In the quick view, once Tab gave it the keyboard. The list's other keys still act.
+    Preview,
+    /// In the viewer, where no other key acts.
+    Viewer,
 }
 
 impl KeyContext {
     /// Whether a key bound in `self` and in `other` would be one key for two actions.
     pub fn overlaps(self, other: KeyContext) -> bool {
-        match (self, other) {
-            (a, b) if a == b => true,
-            (KeyContext::CopyDialog, _) | (_, KeyContext::CopyDialog) => false,
-            _ => self == KeyContext::Both || other == KeyContext::Both,
-        }
+        use KeyContext::{Both, Line, List};
+        self == other || matches!((self, other), (Both, List | Line) | (List | Line, Both))
     }
 }
 
 impl Action {
-    /// Where the action's keys work.
-    pub fn context(self) -> KeyContext {
+    /// Where the action's keys work: one line of the table each.
+    pub fn contexts(self) -> &'static [KeyContext] {
         match self {
-            Action::Complete | Action::ClearLine => KeyContext::Line,
-            Action::Queue => KeyContext::CopyDialog,
+            Action::Complete | Action::ClearLine => &[KeyContext::Line],
+            Action::Queue => &[KeyContext::CopyDialog],
+            Action::QuickView | Action::Edit | Action::Quit => {
+                &[KeyContext::List, KeyContext::Viewer]
+            }
+            Action::FocusPreview => &[KeyContext::Preview],
+            Action::ScrollPageUp
+            | Action::ScrollPageDown
+            | Action::ScrollTop
+            | Action::ScrollBottom => &[KeyContext::Preview, KeyContext::Viewer],
+            Action::ViewerPrevious
+            | Action::ViewerNext
+            | Action::ViewerOpen
+            | Action::ViewerClose
+            | Action::ZoomIn
+            | Action::ZoomOut
+            | Action::ZoomReset => &[KeyContext::Viewer],
             Action::InsertName
             | Action::InsertPath
             | Action::InsertPanePath
-            | Action::CommandHistory => KeyContext::Both,
-            _ => KeyContext::List,
+            | Action::CommandHistory => &[KeyContext::Both],
+            _ => &[KeyContext::List],
         }
+    }
+
+    /// Whether one key for this action and for `other` would be one key for two actions.
+    fn shares_a_place(self, other: Action) -> bool {
+        self.contexts().iter().any(|&c| other.works_in(c))
+    }
+
+    /// Whether the action's keys work somewhere `context`'s do.
+    fn works_in(self, context: KeyContext) -> bool {
+        self.contexts().iter().any(|c| c.overlaps(context))
     }
 }
 
@@ -288,18 +345,18 @@ pub struct KeyBinding {
     pub keys: String,
     /// What it does.
     pub action: Action,
-    /// Where it works: the action's ([`Action::context`]).
+    /// Where it works: one of the action's ([`Action::contexts`]).
     pub context: KeyContext,
 }
 
 impl KeyBinding {
-    /// `keys` doing `action`, where the action works.
-    pub fn new(keys: impl Into<String>, action: Action) -> Self {
-        Self {
-            keys: keys.into(),
+    /// `keys` doing `action`, once for each place the action works in.
+    pub fn each(keys: &str, action: Action) -> impl Iterator<Item = Self> + use<'_> {
+        action.contexts().iter().map(move |&context| Self {
+            keys: keys.to_string(),
             action,
-            context: action.context(),
-        }
+            context,
+        })
     }
 }
 
@@ -366,6 +423,7 @@ pub fn default_keymap() -> Vec<KeyBinding> {
         ("Ctrl+D", Favorites),
         ("Alt+ArrowDown", History),
         ("Ctrl+S", QuickFilter),
+        ("Ctrl+Q", QuickView),
         ("F3", View),
         ("F4", Edit),
         ("F5", CopyToOther),
@@ -397,6 +455,23 @@ pub fn default_keymap() -> Vec<KeyBinding> {
         ("Ctrl+ArrowDown", CommandHistory),
         ("Tab", Complete),
         ("Escape", ClearLine),
+        ("Tab", FocusPreview),
+        ("Escape", FocusPreview),
+        ("F3", ViewerClose),
+        ("Escape", ViewerClose),
+        ("ArrowLeft", ViewerPrevious),
+        ("ArrowUp", ViewerPrevious),
+        ("ArrowRight", ViewerNext),
+        ("ArrowDown", ViewerNext),
+        ("Enter", ViewerOpen),
+        ("+", ZoomIn),
+        ("-", ZoomOut),
+        ("Digit0", ZoomReset),
+        ("PageUp", ScrollPageUp),
+        ("PageDown", ScrollPageDown),
+        ("Space", ScrollPageDown),
+        ("Home", ScrollTop),
+        ("End", ScrollBottom),
     ]
     .into_iter()
     .map(|(k, a)| (k.to_string(), a))
@@ -408,8 +483,8 @@ pub fn default_keymap() -> Vec<KeyBinding> {
             .map(|c| (format!("Ctrl+Alt+{c}"), QuickJump(c))),
     );
     table
-        .into_iter()
-        .map(|(keys, action)| KeyBinding::new(keys, action))
+        .iter()
+        .flat_map(|(keys, action)| KeyBinding::each(keys, *action))
         .collect()
 }
 
@@ -544,14 +619,13 @@ pub fn effective(overrides: &serde_json::Value) -> (Vec<KeyBinding>, Vec<String>
             continue;
         };
         let mut keys = Vec::new();
-        let context = action.context();
         for k in list {
             match k.as_str().and_then(parse_keys) {
                 Some(k)
                     if !keys.contains(&k)
                         && !set
                             .iter()
-                            .any(|(a, ks)| a.context().overlaps(context) && ks.contains(&k)) =>
+                            .any(|(a, ks)| action.shares_a_place(*a) && ks.contains(&k)) =>
                 {
                     keys.push(k)
                 }
@@ -567,7 +641,7 @@ pub fn effective(overrides: &serde_json::Value) -> (Vec<KeyBinding>, Vec<String>
     }
     let taken = |b: &KeyBinding| {
         set.iter()
-            .any(|(a, ks)| a.context().overlaps(b.context) && ks.contains(&b.keys))
+            .any(|(a, ks)| a.works_in(b.context) && ks.contains(&b.keys))
     };
     let mut table: Vec<KeyBinding> = Vec::new();
     let mut placed: Vec<Action> = Vec::new();
@@ -576,7 +650,7 @@ pub fn effective(overrides: &serde_json::Value) -> (Vec<KeyBinding>, Vec<String>
             Some((action, keys)) => {
                 if !placed.contains(action) {
                     placed.push(*action);
-                    table.extend(keys.iter().map(|k| KeyBinding::new(k.clone(), *action)));
+                    table.extend(keys.iter().flat_map(|k| KeyBinding::each(k, *action)));
                 }
             }
             None if taken(&b) => notes.push(format!(
@@ -589,7 +663,7 @@ pub fn effective(overrides: &serde_json::Value) -> (Vec<KeyBinding>, Vec<String>
     // actions without a default key (the tab's lock)
     for (action, keys) in &set {
         if !placed.contains(action) {
-            table.extend(keys.iter().map(|k| KeyBinding::new(k.clone(), *action)));
+            table.extend(keys.iter().flat_map(|k| KeyBinding::each(k, *action)));
         }
     }
     (table, notes)
@@ -650,6 +724,7 @@ fn is_alt_gr_character(press: &KeyPress) -> bool {
 pub fn shown(keys: &str) -> String {
     let (mods, token) = match keys.strip_suffix("++") {
         Some(rest) => (rest, "+"),
+        None if keys == "+" => ("", "+"),
         None => keys.rsplit_once('+').unwrap_or(("", keys)),
     };
     let mut words: Vec<&str> = mods
@@ -685,15 +760,18 @@ pub fn shown(keys: &str) -> String {
 
 fn matches(keys: &str, press: &KeyPress) -> bool {
     let mut parts: Vec<&str> = keys.split('+').collect();
-    // `Ctrl++` would bind the + key
-    let token = if keys.ends_with("++") {
+    // `+` and `Ctrl++` bind the + key
+    let token = if keys == "+" || keys.ends_with("++") {
         parts.truncate(parts.len() - 2);
         "+"
     } else {
         parts.pop().unwrap_or_default()
     };
     let has = |m: &str| parts.contains(&m);
-    if has("Ctrl") != press.ctrl || has("Alt") != press.alt || has("Shift") != press.shift {
+    // a sign may need Shift to be typed (`+` on AZERTY and QWERTY): it is not in the combination
+    let sign = token.chars().count() == 1 && !token.chars().all(char::is_alphanumeric);
+    let shift = has("Shift") == press.shift || (sign && press.shift);
+    if has("Ctrl") != press.ctrl || has("Alt") != press.alt || !shift {
         return false;
     }
     match token.strip_prefix("Digit") {
@@ -712,9 +790,10 @@ mod tests {
     use super::*;
     use std::collections::{BTreeMap, BTreeSet};
 
-    /// The lines of `docs/shortcuts.md` lots 1 and 2 do, by their label, and their action.
-    /// `PageUp`, `Up`, `Left`, `Mark` and `MarkUp` stand for a line of two keys, the second
-    /// one `PageDown`'s, `Down`'s, `Right`'s, `MarkNoSize`'s and `MarkDown`'s; `TabGo(1)` for
+    /// The lines of `docs/shortcuts.md` lots 1 to 4 do, by their label, and their action.
+    /// `PageUp`, `Up`, `Left`, `Mark`, `MarkUp` and `ZoomIn` stand for a line of two keys, the
+    /// second one `PageDown`'s, `Down`'s, `Right`'s, `MarkNoSize`'s, `MarkDown`'s and
+    /// `ZoomOut`'s; `TabGo(1)` for
     /// « Aller à l'onglet 1 à 9 », `QuickJump('A')` for « Saut rapide par nom ».
     const DONE: &[(&str, Action)] = &[
         ("Ouvrir le fichier ou entrer dans le dossier", Action::Open),
@@ -778,6 +857,7 @@ mod tests {
         ("Historique des dossiers", Action::History),
         ("Saut rapide par nom", Action::QuickJump('A')),
         ("Filtrer le volet", Action::QuickFilter),
+        ("Aperçu rapide", Action::QuickView),
         ("Voir", Action::View),
         ("Modifier", Action::Edit),
         ("Copier vers l’autre volet", Action::CopyToOther),
@@ -807,6 +887,20 @@ mod tests {
         ("Historique des commandes", Action::CommandHistory),
         ("Compléter (dans la ligne de commande)", Action::Complete),
         ("Vider la ligne", Action::ClearLine),
+        (
+            "Donner le clavier à l’aperçu rapide, le rendre à la liste",
+            Action::FocusPreview,
+        ),
+        ("Fermer la visionneuse", Action::ViewerClose),
+        ("Fichier précédent", Action::ViewerPrevious),
+        ("Fichier suivant", Action::ViewerNext),
+        ("Ouvrir le fichier montré", Action::ViewerOpen),
+        ("Zoom avant / arrière", Action::ZoomIn),
+        ("Taille réelle", Action::ZoomReset),
+        ("Page du contenu précédente", Action::ScrollPageUp),
+        ("Page du contenu suivante", Action::ScrollPageDown),
+        ("Début du contenu", Action::ScrollTop),
+        ("Fin du contenu", Action::ScrollBottom),
     ];
 
     /// A key of `docs/shortcuts.md` (`Ctrl Maj F3`, `Retour arrière`) in the table's form.
@@ -838,6 +932,7 @@ mod tests {
                         "Num*" => "NumpadMultiply",
                         "Num/" => "NumpadDivide",
                         "Menu" => "ContextMenu",
+                        "0" => "Digit0",
                         k => k,
                     }
                     .to_string()
@@ -871,8 +966,8 @@ mod tests {
     #[test]
     fn shortcuts_md_counts_its_actions() {
         let text = include_str!("../../../docs/shortcuts.md");
-        assert!(text.contains("112 actions au total."));
-        assert_eq!(shortcuts_md().len(), 112, "one line per action");
+        assert!(text.contains("117 actions au total."));
+        assert_eq!(shortcuts_md().len(), 117, "one line per action");
         for label in ["Annuler", "Rétablir", "Menu contextuel"] {
             assert!(shortcuts_md().contains_key(label), "{label}");
         }
@@ -960,6 +1055,7 @@ mod tests {
                 Action::Left => Some(Action::Right),
                 Action::Mark => Some(Action::MarkNoSize),
                 Action::MarkUp => Some(Action::MarkDown),
+                Action::ZoomIn => Some(Action::ZoomOut),
                 _ => None,
             };
             let (actions, want): (Vec<Action>, Vec<BTreeSet<String>>) = match (action, pair) {
@@ -1179,7 +1275,11 @@ mod tests {
             press("z", "KeyW", true, false, false, false),
             Some(Action::Undo)
         );
-        assert_eq!(press("q", "KeyA", true, false, false, false), None);
+        assert_eq!(
+            press("q", "KeyA", true, false, false, false),
+            Some(Action::QuickView)
+        );
+        assert_eq!(press("g", "KeyG", true, false, false, false), None);
         assert_eq!(
             press("W", "KeyZ", true, false, true, false),
             Some(Action::TabCloseOthers)
@@ -1350,8 +1450,9 @@ mod tests {
             );
         }
         assert_eq!(
-            serde_json::to_value(KeyBinding::new("Tab", Action::Complete)).unwrap(),
-            serde_json::json!({"keys": "Tab", "action": "complete", "context": "line"})
+            serde_json::to_value(KeyBinding::each("Tab", Action::Complete).collect::<Vec<_>>())
+                .unwrap(),
+            serde_json::json!([{"keys": "Tab", "action": "complete", "context": "line"}])
         );
     }
 
@@ -1373,6 +1474,68 @@ mod tests {
     }
 
     #[test]
+    fn the_viewer_has_its_own_keys_and_a_few_of_the_list_s() {
+        let viewer = |key: &str| plain_in(key, KeyContext::Viewer);
+        assert_eq!(viewer("F3"), Some(Action::ViewerClose));
+        assert_eq!(viewer("Escape"), Some(Action::ViewerClose));
+        assert_eq!(viewer("ArrowDown"), Some(Action::ViewerNext));
+        assert_eq!(viewer("Enter"), Some(Action::ViewerOpen));
+        assert_eq!(viewer("F4"), Some(Action::Edit));
+        assert_eq!(viewer(" "), Some(Action::ScrollPageDown));
+        for key in ["F5", "F8", "Delete", "Tab", "Insert"] {
+            assert_eq!(viewer(key), None, "{key} does not reach the panes");
+        }
+        let with = |key: &str, code: &str, shift, ctrl| {
+            match_key_in(
+                &default_keymap(),
+                &KeyPress {
+                    key: key.into(),
+                    code: code.into(),
+                    shift,
+                    ctrl,
+                    ..KeyPress::default()
+                },
+                KeyContext::Viewer,
+            )
+        };
+        assert_eq!(with("q", "KeyA", false, true), Some(Action::QuickView));
+        assert_eq!(with("+", "NumpadAdd", false, false), Some(Action::ZoomIn));
+        assert_eq!(with("+", "Equal", true, false), Some(Action::ZoomIn));
+        assert_eq!(with("-", "Digit6", false, false), Some(Action::ZoomOut));
+        assert_eq!(with("à", "Digit0", false, false), Some(Action::ZoomReset));
+        // the quick view with the keyboard
+        let quick = |key: &str| plain_in(key, KeyContext::Preview);
+        assert_eq!(quick("Tab"), Some(Action::FocusPreview));
+        assert_eq!(quick("Escape"), Some(Action::FocusPreview));
+        assert_eq!(quick("End"), Some(Action::ScrollBottom));
+        assert_eq!(quick("F5"), None);
+        // the list keeps its own
+        assert_eq!(plain_in("Escape", KeyContext::List), None);
+        assert_eq!(plain_in("Tab", KeyContext::List), Some(Action::OtherPane));
+        assert_eq!(plain_in("F3", KeyContext::List), Some(Action::View));
+    }
+
+    #[test]
+    fn a_changed_key_follows_its_action_in_the_viewer() {
+        let (table, notes) = effective(&serde_json::json!([
+            {"action": "edit", "keys": ["F9"]},
+            {"action": "viewerNext", "keys": ["Ctrl+Q"]},
+        ]));
+        let of = |action, context| -> Vec<&str> {
+            table
+                .iter()
+                .filter(|b| b.action == action && b.context == context)
+                .map(|b| b.keys.as_str())
+                .collect()
+        };
+        assert_eq!(of(Action::Edit, KeyContext::List), ["F9"]);
+        assert_eq!(of(Action::Edit, KeyContext::Viewer), ["F9"]);
+        assert_eq!(of(Action::QuickView, KeyContext::List), ["Ctrl+Q"]);
+        assert!(of(Action::QuickView, KeyContext::Viewer).is_empty());
+        assert_eq!(notes, ["Ctrl+Q now does something else, not QuickView"]);
+    }
+
+    #[test]
     fn keys_are_shown_as_shortcuts_md_writes_them() {
         assert_eq!(shown("F3"), "F3");
         assert_eq!(shown("Alt+F4"), "Alt F4");
@@ -1383,6 +1546,7 @@ mod tests {
         assert_eq!(shown("Ctrl+ArrowDown"), "Ctrl ↓");
         assert_eq!(shown("Ctrl+\\"), "Ctrl \\");
         assert_eq!(shown("Ctrl++"), "Ctrl +");
+        assert_eq!(shown("+"), "+");
         assert_eq!(shown("NumpadAdd"), "Num+");
     }
 
@@ -1457,20 +1621,20 @@ mod tests {
     #[test]
     fn what_cannot_be_used_is_skipped_and_said() {
         let (table, notes) = effective(&serde_json::json!([
-            {"action": "teleport", "keys": ["Ctrl+Q"]},
+            {"action": "teleport", "keys": ["Ctrl+G"]},
             "tabNew",
             {"action": "tabNew", "keys": "Ctrl+N"},
-            {"action": "tabClose", "keys": ["Hyper+W", 7, "Ctrl+Q"]},
-            {"action": {"tabGo": 1}, "keys": ["Ctrl+Q"]},
+            {"action": "tabClose", "keys": ["Hyper+W", 7, "Ctrl+G"]},
+            {"action": {"tabGo": 1}, "keys": ["Ctrl+G"]},
         ]));
         assert_eq!(keys_of(&table, Action::TabNew), ["Ctrl+T"]);
-        assert_eq!(keys_of(&table, Action::TabClose), ["Ctrl+Q"]);
+        assert_eq!(keys_of(&table, Action::TabClose), ["Ctrl+G"]);
         assert_eq!(keys_of(&table, Action::TabGo(1)), Vec::<&str>::new());
         assert_eq!(keys_of(&table, Action::TabGo(2)), ["Alt+Digit2"]);
         assert_eq!(notes.len(), 6, "{notes:#?}");
         assert!(notes[0].starts_with("unknown action"));
         assert!(notes[3].starts_with("invalid key \"Hyper+W\""));
-        assert!(notes[5].starts_with("Ctrl+Q already bound"));
+        assert!(notes[5].starts_with("Ctrl+G already bound"));
         assert_eq!(effective(&serde_json::Value::Null).0, default_keymap());
         let (table, notes) = effective(&serde_json::json!({"tabNew": "Ctrl+N"}));
         assert_eq!(table, default_keymap());

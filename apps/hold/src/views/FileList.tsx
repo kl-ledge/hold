@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { useFollowCursor, type Steer } from "../lib/followCursor";
+import { useFollowCursor, useKeptPlace, type Steer } from "../lib/followCursor";
 import { iconUrl, isTypeKey } from "../lib/icons";
 import { intents } from "../lib/ipc";
 import { send } from "../lib/send";
@@ -50,7 +50,8 @@ export function FileList({
 
   useEffect(() => onLayout(page, 1), [page, onLayout]);
   useEffect(() => cache.ensure(first, last), [cache, first, last, tab.generation, tab.rowCount]);
-  useFollowCursor(ref, listKey, PAD + tab.cursor * ROW_HEIGHT, ROW_HEIGHT, view.height, steer, scrolled);
+  const put = useFollowCursor(ref, listKey, PAD + tab.cursor * ROW_HEIGHT, ROW_HEIGHT, view.height, steer, scrolled);
+  useKeptPlace(ref, view.measured, steer, tab.id, { list: `details:${tab.path}:${tab.generation}`, cursor: tab.cursor }, put);
 
   // only the rows in view ask for a picture: a type's at once, a file's own once the list
   // stands still (see useSettled)

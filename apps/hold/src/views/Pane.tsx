@@ -42,6 +42,7 @@ function useRowCache(tab: TabView): RowCache {
  * `favoritesOpen` (the favourites menu is open on this pane), `onFavorites` (opens or closes
  * it), `closesFavorites` (the key that closes the menu), `foldersOpen` (the history popup is open
  * on this pane), `onFolders` (opens or closes it), `closesFolders` (the key that closes it),
+ * `quietAlert` (the viewer, open over the active pane, says its alert),
  * `jump` (the badge's text and mode, while it shows on this pane), `act` (runs an action on the active
  * pane), `onLayout` (how many rows a
  * page of the list holds, and tiles a line of the grid), `steer` (the keys and clicks sent).
@@ -63,6 +64,7 @@ export function Pane({
   foldersOpen = false,
   onFolders = () => {},
   closesFolders,
+  quietAlert = false,
   jump = null,
   act,
   onLayout,
@@ -83,6 +85,7 @@ export function Pane({
   foldersOpen?: boolean;
   onFolders?: (open: boolean) => void;
   closesFolders?: (event: KeyboardEvent) => boolean;
+  quietAlert?: boolean;
   jump?: { text: string; mode: JumpMode } | null;
   act: (action: Action) => void;
   onLayout: (pageRows: number, columns: number) => void;
@@ -140,7 +143,10 @@ export function Pane({
         />
       )}
       {foldersOpen && <HistoryMenu tab={tab} name={name} closes={closesFolders} onClose={closeFolders} />}
-      {tab.alert && <AlertLine alert={tab.alert} />}
+      {tab.alert && (
+        // (another alert is another line, announced)
+        <AlertLine key={`${tab.alert.before}${tab.alert.subject}${tab.alert.after}`} alert={tab.alert} quiet={quietAlert} />
+      )}
       {tab.view === "details" ? (
         <>
           <ColumnHeaders tab={tab} />

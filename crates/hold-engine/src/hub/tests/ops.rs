@@ -685,6 +685,7 @@ mod on_disk {
                 quit: std::sync::atomic::AtomicBool::new(false),
                 logs: Mutex::new(Vec::new()),
                 launched: Mutex::new(Vec::new()),
+                edited: Mutex::new(Vec::new()),
             });
             let noted = Arc::new(Noted::default());
             let core = Core::new(Settings::default(), home.to_path_buf(), Env::plain());
@@ -703,6 +704,7 @@ mod on_disk {
                     ops: Some(noted.clone()),
                     clipboard: None,
                     menus: None,
+                    previews: None,
                     kept_sizes: None,
                 },
             );

@@ -99,6 +99,7 @@ impl Core {
                 self.adopt_kept(p, t, &mut fx);
             }
         }
+        self.follow_preview(&mut fx);
         fx
     }
 
@@ -136,6 +137,7 @@ impl Core {
         renamed: &[(Arc<str>, Arc<str>)],
     ) {
         let filter = self.filter(p, t);
+        let viewing = self.viewing() && self.active() == (p, t);
         let tab = self.tab_mut(p, t);
         let sizes = &tab.sizes;
         let folder_size = |e: &Entry| match sizes.get(&e.name) {
@@ -198,6 +200,18 @@ impl Core {
             && let Some(Some(j)) = applied.moved.get(i as usize)
         {
             tab.cursor.target = Target::Entry(new[*j as usize].name.clone());
+        }
+        // the file the viewer shows renamed: it stays on it (without the viewer, the cursor
+        // takes the row's next entry)
+        if viewing
+            && let Target::Entry(name) = &tab.cursor.target
+            && find(&in_new, name).is_none()
+            && let Some((_, to)) = renamed
+                .iter()
+                .find(|(from, _)| from.to_lowercase() == name.to_lowercase())
+            && let Some(j) = find(&in_new, to)
+        {
+            tab.cursor.target = Target::Entry(new[j as usize].name.clone());
         }
         tab.list = super::tab::Listing::new(applied.entries, applied.order, true);
         let up = tab.up();

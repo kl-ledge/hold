@@ -72,6 +72,7 @@ impl Core {
             tab.unfiltered = None;
         }
         self.reorder_within(p, t, within, &mut fx);
+        self.follow_preview(&mut fx);
         fx
     }
 }

@@ -21,7 +21,7 @@ use windows::Win32::Storage::FileSystem::{
 };
 use windows::core::PCWSTR;
 
-use crate::wide::{from_wide, long_path};
+use crate::wide::{from_wide, long_path, verbatim};
 
 /// Lists `dir` with the fastest Win32 path (basic info, large fetch) and streams entries to
 /// `on_batch` in batches of `batch_size`, so that the first ones show at once. Returns how
@@ -53,7 +53,7 @@ pub fn list_dir(
 
 /// The folder a link or junction at `dir` points at. A relative target stands beside the link.
 fn link_target(dir: &Path) -> Option<PathBuf> {
-    let target = std::fs::read_link(dir).ok()?;
+    let target = std::fs::read_link(verbatim(dir)).ok()?;
     Some(joined_target(dir, target))
 }
 
@@ -249,13 +249,15 @@ fn classify_find_failure(dir: &Path, code: u32) -> Result<usize, ListError> {
     // A file's path (typed in the path line, passed in): the state opens its folder with the
     // cursor on the file. Windows says ERROR_DIRECTORY, or a path error, depending on the
     // file system: the file itself is asked.
-    if matches!(code, 3 | 123 | 161 | 267) && std::fs::metadata(dir).is_ok_and(|m| m.is_file()) {
+    if matches!(code, 3 | 123 | 161 | 267)
+        && std::fs::metadata(verbatim(dir)).is_ok_and(|m| m.is_file())
+    {
         return Err(ListError::NotADirectory);
     }
     // "Nothing matches" also comes for a folder that is not there at all (one missing level
     // under an existing one): told apart from an empty root by asking for the folder itself.
     if matches!(code, 2 | 18)
-        && std::fs::metadata(dir).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        && std::fs::metadata(verbatim(dir)).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
     {
         return Err(ListError::NotFound);
     }
@@ -450,6 +452,39 @@ mod tests {
             (Some(true), Some(false))
         );
         let _ = std::fs::remove_dir(dir.0.join("joined"));
+    }
+
+    /// The plain path `a.` is `a` to Windows: the target read, and what a failure is told by,
+    /// would be the other's.
+    #[test]
+    fn a_folder_ending_in_a_dot_is_asked_itself() {
+        let dir = TempDir::new("dot");
+        let long = verbatim(&dir.0);
+        for (target, name) in [("ici", "a"), ("ailleurs", "a.")] {
+            let made = std::process::Command::new("cmd")
+                .args(["/d", "/c", "mklink", "/J"])
+                .args([dir.0.join("lien"), dir.0.join(target)])
+                .output()
+                .unwrap();
+            assert!(made.status.success(), "{made:?}");
+            std::fs::rename(long.join("lien"), long.join(name)).unwrap();
+        }
+        std::fs::write(dir.0.join("b"), b"un fichier").unwrap();
+        std::fs::create_dir(dir.0.join("c")).unwrap();
+        let targets = ["a", "a."].map(|name| link_target(&dir.0.join(name)));
+        let failed = |name: &str, code| classify_find_failure(&dir.0.join(name), code);
+        let failures = [failed("b.", 267), failed("c.", 2)];
+        for name in ["a", "a."] {
+            std::fs::remove_dir(long.join(name)).unwrap();
+        }
+        assert_eq!(
+            targets,
+            [Some(dir.0.join("ici")), Some(dir.0.join("ailleurs"))]
+        );
+        assert_eq!(
+            failures,
+            [Err(ListError::InvalidName), Err(ListError::NotFound)]
+        );
     }
 
     #[test]
