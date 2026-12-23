@@ -186,3 +186,61 @@ fn the_sizes_of_results_from_the_index_are_read() {
     }
     assert!(r.facts.reads.load(Ordering::SeqCst) >= 1);
 }
+
+#[test]
+fn results_found_in_an_archive_reach_the_tab() {
+    use std::sync::{Arc, mpsc};
+
+    use hold_core::entry::{Entry, EntryKind};
+
+    use crate::finder::{FindSink, Found};
+    use crate::hub::FindTo;
+
+    let r = rig(None);
+    r.ready();
+    // (a search of the index that runs until it is stopped: the results are handed by hand)
+    let (tx, rx) = mpsc::channel();
+    r.hub.intent(move |core| {
+        let mut fx = core.advanced_open(false);
+        fx.merge(core.advanced_start(indexed("attend")));
+        tx.send((fx.find[0].tab, fx.find[0].run)).unwrap();
+        fx
+    });
+    let (tab, run) = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    let sink = FindTo {
+        me: Arc::downgrade(&r.hub.inner),
+        unknown: Mutex::new(Vec::new()),
+    };
+    sink.found(
+        tab,
+        run,
+        vec![
+            Found {
+                path: PathBuf::from(r"D:\x\docs.zip"),
+                entry: Entry::new("facture.pdf", EntryKind::File, 42, 1, 0),
+                inside: Some("2024/facture.pdf".into()),
+            },
+            Found {
+                path: PathBuf::from(r"D:\x\a.pdf"),
+                entry: Entry::new("a.pdf", EntryKind::File, 7, 1, 0),
+                inside: None,
+            },
+        ],
+    );
+    let s = r.until(|s| {
+        let t = &s.panes[0].tab;
+        t.id == tab && t.row_count == 2 && t.listing == ListingState::Ready
+    });
+    let v = &s.panes[0].tab;
+    let page = r.hub.rows(v.id, v.generation, 0, 10).unwrap();
+    let names: Vec<&str> = page.rows.iter().map(|row| row.0.as_str()).collect();
+    let at = names
+        .iter()
+        .position(|n| *n == "facture")
+        .expect("the member's name");
+    let folders = page.folders.expect("the Folder column");
+    assert_eq!(folders[at][1], r"D:\x\docs.zip\2024");
+    // (a member's size and date are the table's: not read again)
+    assert_eq!(*sink.unknown.lock().unwrap(), Vec::<PathBuf>::new());
+    r.hub.intent(move |core| core.tab_close(tab));
+}

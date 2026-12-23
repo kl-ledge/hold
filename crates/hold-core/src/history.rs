@@ -111,6 +111,13 @@ impl History {
         Some(&self.current)
     }
 
+    /// Forgets the places behind and ahead that `gone` says are no place to come back to; the
+    /// current one stays.
+    pub fn forget(&mut self, gone: impl Fn(&Path) -> bool) {
+        self.back.retain(|p| !gone(p));
+        self.forward.retain(|p| !gone(p));
+    }
+
     /// Back entries, most recent first.
     pub fn back_entries(&self) -> impl Iterator<Item = &Path> {
         self.back.iter().rev().map(PathBuf::as_path)

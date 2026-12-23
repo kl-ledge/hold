@@ -1175,7 +1175,9 @@ impl Core {
             return;
         };
         let to = path::join(tab.path(), &entry.name);
-        if entry.is_dir() {
+        if tab.result_member(&entry.name).is_some() {
+            self.results_open_member(p, t, row, fx);
+        } else if entry.is_dir() {
             self.go(p, t, Step::To(to), fx);
         } else if tab.inside() {
             let entry = entry.clone();
