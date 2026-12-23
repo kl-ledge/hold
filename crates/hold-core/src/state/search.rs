@@ -151,8 +151,10 @@ pub(crate) struct Searches {
     asked: HashSet<PathBuf>,
     /// The index's roots and their states; `None` before the index says anything.
     roots: Option<Vec<(PathBuf, RootState)>>,
-    /// The gray line is shown once a session, with the first search's answer (that token).
-    excluded: Option<u64>,
+    /// The gray line: shown from the first search's answer until the field first closes.
+    excluded: Excluded,
+    /// Whether the index found more than [`MAX_HITS`].
+    more: bool,
     pub(crate) history: Vec<KeptSearch>,
     pub(crate) index_drives: Vec<char>,
     /// The wall clock, in milliseconds since 1970 (the past searches' dates).
@@ -178,7 +180,8 @@ impl Searches {
             facts: HashMap::new(),
             asked: HashSet::new(),
             roots: None,
-            excluded: None,
+            excluded: Excluded::NotYet,
+            more: false,
             history: history.iter().take(SEARCH_HISTORY).cloned().collect(),
             index_drives: index_drives.to_vec(),
             now: wall_ms,
@@ -217,9 +220,31 @@ impl Searches {
         self.token += 1;
         self.answered = None;
         self.hits.clear();
+        self.more = false;
         self.chosen = 0;
         self.first = 0;
     }
+
+    /// The field gives the keyboard back: the gray line has been seen for the session, and
+    /// the sizes and dates read are forgotten (read again at the next search: a file may
+    /// change in between).
+    fn closed(&mut self) {
+        self.open = false;
+        if self.excluded == Excluded::Showing {
+            self.excluded = Excluded::Seen;
+        }
+        self.facts.clear();
+        self.asked.clear();
+    }
+}
+
+/// The gray line « AppData, node_modules et .git ne sont pas indexés », once a session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Excluded {
+    NotYet,
+    /// From the first answer, through every letter typed, until the field closes.
+    Showing,
+    Seen,
 }
 
 /// `E:`, `E: et F:`, `E:, F: et G:`.
@@ -282,6 +307,9 @@ impl Core {
     /// Empty, or spaces only: nothing is searched, the past searches show.
     pub fn search_text(&mut self, text: String) -> Effects {
         let mut fx = Effects::default();
+        if self.dialog_view().is_some() {
+            return fx;
+        }
         self.search.open = true;
         self.search.text = text;
         self.search.drop_results();
@@ -291,7 +319,8 @@ impl Core {
                 token: self.search.token,
                 query,
                 hidden: self.show_hidden,
-                max: MAX_HITS,
+                // one more than shown: « Plus de 10 000 » only when there are more
+                max: MAX_HITS + 1,
             });
         }
         fx
@@ -299,22 +328,31 @@ impl Core {
 
     /// The index's answer to the search of `token`, the best ranked first; an answer to an
     /// older token is dropped. The size and the date of the rows shown are asked for. A
-    /// second answer to the same token (more of the index walked) keeps the row chosen.
+    /// second answer to the same token (more of the index walked) keeps the row chosen on
+    /// the same result, wherever it ranks now (in sight).
     pub fn on_search(&mut self, token: u64, mut hits: Vec<Hit>) -> Effects {
         let s = &mut self.search;
         if token != s.token || s.text.trim().is_empty() {
             return Effects::default();
         }
-        if s.answered != Some(token) {
-            s.chosen = 0;
-            s.first = 0;
-        }
         hits.sort();
+        s.more = hits.len() > MAX_HITS;
         hits.truncate(MAX_HITS);
+        let kept = match s.hits.get(s.chosen) {
+            Some(was) if s.answered == Some(token) => hits.iter().position(|h| h.path == was.path),
+            _ => None,
+        };
+        match kept {
+            Some(i) => s.chosen = i,
+            None => {
+                s.chosen = 0;
+                s.first = 0;
+            }
+        }
         s.answered = Some(token);
         s.hits = hits;
-        if s.excluded.is_none() {
-            s.excluded = Some(token);
+        if s.excluded == Excluded::NotYet {
+            s.excluded = Excluded::Showing;
         }
         s.settle();
         self.search_facts()
@@ -322,15 +360,23 @@ impl Core {
 
     /// The size (files) and the date read for rows shown; `None` where they did not read in
     /// time.
+    /// Neither read in time: asked again when the row is shown again.
     pub fn on_search_facts(&mut self, facts: Vec<(PathBuf, Option<u64>, Option<i64>)>) {
         for (path, size, modified) in facts {
-            self.search.facts.insert(path, (size, modified));
+            if size.is_none() && modified.is_none() {
+                self.search.asked.remove(&path);
+            } else {
+                self.search.facts.insert(path, (size, modified));
+            }
         }
     }
 
     /// ↑ ↓ (`delta` ±1), PgUp PgDn (±12): another result, or past search, chosen; the list
     /// scrolls to keep it in sight. The facts of rows newly shown are asked for.
     pub fn search_step(&mut self, delta: i32) -> Effects {
+        if self.dialog_view().is_some() {
+            return Effects::default();
+        }
         let s = &mut self.search;
         let n = s.choices();
         if n == 0 {
@@ -357,6 +403,9 @@ impl Core {
     /// kept in the past searches, the field closes and empties. With the field empty, the
     /// chosen past search is searched again.
     pub fn search_open(&mut self, other_pane: bool) -> Effects {
+        if self.dialog_view().is_some() {
+            return Effects::default();
+        }
         if self.search.text.trim().is_empty() {
             return match self.search.history.get(self.search.chosen) {
                 Some(past) => {
@@ -392,7 +441,7 @@ impl Core {
         let up = tab.up();
         tab.cursor = Cursor::on(Target::Entry(name));
         tab.cursor.resolve(&tab.list, up);
-        self.search.open = false;
+        self.search.closed();
         self.search.text.clear();
         self.search.drop_results();
         fx
@@ -416,7 +465,7 @@ impl Core {
     /// Escape: empties the field if it has text; else gives the keyboard back to the pane.
     pub fn search_close(&mut self) {
         if self.search.text.is_empty() {
-            self.search.open = false;
+            self.search.closed();
         } else {
             self.search.text.clear();
             self.search.drop_results();
@@ -425,7 +474,7 @@ impl Core {
 
     /// Tab: gives the keyboard back to the pane, the text kept.
     pub fn search_leave(&mut self) {
-        self.search.open = false;
+        self.search.closed();
     }
 
     /// Delete, the field empty: the chosen past search is taken off the list.
@@ -446,9 +495,31 @@ impl Core {
         }
     }
 
-    /// Where the index of each root stands, all of them each time.
-    pub fn on_index_state(&mut self, roots: Vec<(PathBuf, RootState)>) {
-        self.search.roots = Some(roots);
+    /// Where the index of each root stands, all of them each time; told again as a first walk
+    /// publishes more of its index. While a first walk goes on (and when it ends), the results
+    /// shown are searched again under the same token: the list grows, the row chosen stays on
+    /// its result ([`Self::on_search`]).
+    pub fn on_index_state(&mut self, roots: Vec<(PathBuf, RootState)>) -> Effects {
+        let building = |roots: &[(PathBuf, RootState)]| {
+            roots
+                .iter()
+                .any(|(_, st)| matches!(st, RootState::Building { .. }))
+        };
+        let s = &mut self.search;
+        let grows = s.roots.as_deref().is_some_and(building) || building(&roots);
+        s.roots = Some(roots);
+        if !grows || !s.open || s.answered != Some(s.token) || s.text.trim().is_empty() {
+            return Effects::default();
+        }
+        Effects {
+            search: Some(SearchJob {
+                token: s.token,
+                query: Query::parse(&s.text),
+                hidden: self.show_hidden,
+                max: MAX_HITS + 1,
+            }),
+            ..Effects::default()
+        }
     }
 
     /// « Indexer E: »: the drive joins the index, kept in the settings
@@ -576,7 +647,7 @@ impl Core {
             .collect();
         let total = hits.map_or(0, <[Hit]>::len);
         let count_line = if total > 0 {
-            Some(text::results(total, total >= MAX_HITS))
+            Some(text::results(total, s.more))
         } else if hits.is_some() && !empty_text {
             Some(text::NO_RESULT.to_string())
         } else if empty_text && !s.history.is_empty() {
@@ -615,7 +686,7 @@ impl Core {
             index_line,
             building,
             notice,
-            excluded_line: (s.excluded.is_some() && s.excluded == s.answered && hits.is_some())
+            excluded_line: (s.excluded == Excluded::Showing && hits.is_some())
                 .then(|| text::EXCLUDED.to_string()),
             empty_line,
             history,
