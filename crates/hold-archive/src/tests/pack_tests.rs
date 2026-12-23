@@ -1,7 +1,9 @@
 //! What a new archive never does: touch what is there, hold itself, or keep silent about what it
 //! left out.
 
+use super::samples::noise;
 use super::*;
+use crate::pack::{AT, Moment};
 use crate::{Failure, folder_name};
 
 const ALL: [Format; 5] = [
@@ -291,4 +293,147 @@ fn the_folder_of_an_archive_has_its_name() {
     ] {
         assert_eq!(folder_name(Path::new(archive)), want, "{archive}");
     }
+}
+
+/// [`pack`], with `at` done at each moment of it.
+fn pack_and(
+    sources: &[PathBuf],
+    to: &Path,
+    format: Format,
+    at: impl FnMut(Moment, &Path) + 'static,
+) -> Result<crate::CompressStats> {
+    AT.set(Some(Box::new(at)));
+    let made = pack(sources, to, format);
+    AT.set(None);
+    made
+}
+
+/// A folder of files whose contents all differ.
+fn six(out: &Path) -> PathBuf {
+    let from = out.join("d");
+    fs::create_dir(&from).unwrap();
+    for i in 0..6u8 {
+        fs::write(
+            from.join(format!("f{i}")),
+            noise(u32::from(i), 5000 + usize::from(i)),
+        )
+        .unwrap();
+    }
+    from
+}
+
+/// Every file `archive` holds has the bytes of the source of its name, and there are `n` of them.
+fn holds_the_sources(archive: &Path, out: &Path, n: u64, what: &str) {
+    let back = out.join("back");
+    let done = extract(archive, &back, &mut |_| {}, &|| false).unwrap();
+    assert_eq!((done.files, done.failed.len()), (n, 0), "{what}");
+    for i in 0..6u32 {
+        let name = format!("d/f{i}");
+        if let Ok(got) = fs::read(back.join(&name)) {
+            assert!(got == noise(i, 5000 + i as usize), "{what}: {name}");
+        }
+    }
+    fs::remove_dir_all(&back).unwrap();
+}
+
+/// A save by many programs removes the file and gives its name to another: it is missing between two
+/// looks. What is said of a file and what is read of it never come from two looks.
+#[test]
+fn a_file_that_comes_and_goes_never_spoils_the_others() {
+    let out = tmp("comes-and-goes");
+    let from = six(&out);
+    let (at, away) = (from.join("f2"), out.join("away"));
+    for format in ALL {
+        // missing as its block is described, back when it is read
+        let to = out.join(format!("x.{}", format.extension()));
+        let (file, aside) = (at.clone(), away.clone());
+        let made = pack_and(
+            std::slice::from_ref(&from),
+            &to,
+            format,
+            move |moment, _| match moment {
+                Moment::Described => fs::rename(&file, &aside).unwrap(),
+                Moment::Reading if aside.exists() => fs::rename(&aside, &file).unwrap(),
+                _ => {}
+            },
+        )
+        .unwrap();
+        assert_eq!((made.files, made.failed.len()), (6, 0), "{format:?}");
+        holds_the_sources(&to, &out, 6, &format!("{format:?} back"));
+        fs::remove_file(&to).unwrap();
+
+        // the same, alone
+        let (file, aside) = (at.clone(), away.clone());
+        pack_and(
+            std::slice::from_ref(&at),
+            &to,
+            format,
+            move |moment, _| match moment {
+                Moment::Described => fs::rename(&file, &aside).unwrap(),
+                Moment::Reading if aside.exists() => fs::rename(&aside, &file).unwrap(),
+                _ => {}
+            },
+        )
+        .unwrap();
+        let alone = out.join("alone");
+        extract(&to, &alone, &mut |_| {}, &|| false).unwrap();
+        assert!(
+            fs::read(alone.join("f2")).unwrap() == noise(2, 5002),
+            "{format:?}"
+        );
+        fs::remove_dir_all(&alone).unwrap();
+        fs::remove_file(&to).unwrap();
+    }
+    let _ = fs::remove_dir_all(&out);
+}
+
+/// A file that becomes a folder or a link, before it is looked at or after: it is left out, said, and
+/// what the link leads to is not in the archive.
+#[test]
+fn a_file_replaced_by_a_folder_or_a_link_is_left_out() {
+    let out = tmp("replaced");
+    let far = out.join("far");
+    fs::create_dir(&far).unwrap();
+    fs::write(far.join("secret.txt"), "far").unwrap();
+    let from = six(&out);
+    let at = from.join("f2");
+    for format in ALL {
+        for when in [Moment::Collected, Moment::Described] {
+            if when == Moment::Described && format != Format::SevenZ {
+                continue;
+            }
+            for by_link in [false, true] {
+                let what = format!("{format:?} {when:?} link: {by_link}");
+                let to = out.join(format!("x.{}", format.extension()));
+                let (file, far) = (at.clone(), far.clone());
+                let made = pack_and(
+                    std::slice::from_ref(&from),
+                    &to,
+                    format,
+                    move |moment, _| {
+                        if moment == when && file.is_file() {
+                            fs::remove_file(&file).unwrap();
+                            match by_link {
+                                true if cfg!(unix) => link(&far.join("secret.txt"), &file),
+                                true => link(&far, &file),
+                                false => fs::create_dir(&file).unwrap(),
+                            }
+                        }
+                    },
+                )
+                .unwrap();
+                let left: Vec<&str> = made.failed.iter().map(|f| f.name.as_str()).collect();
+                assert_eq!((made.files, &left[..]), (5, &["d/f2"][..]), "{what}");
+                assert_eq!(held(&to).len(), 6, "{what}");
+                holds_the_sources(&to, &out, 5, &what);
+                fs::remove_file(&to).unwrap();
+                // (a junction is removed as a folder is)
+                if fs::remove_file(&at).is_err() {
+                    fs::remove_dir(&at).unwrap();
+                }
+                fs::write(&at, noise(2, 5002)).unwrap();
+            }
+        }
+    }
+    let _ = fs::remove_dir_all(&out);
 }

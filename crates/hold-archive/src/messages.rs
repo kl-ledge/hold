@@ -26,6 +26,10 @@ pub(crate) const NAME_TOO_LONG: &str = "Son chemin est trop long pour une archiv
 /// A file being packed that became shorter than the archive already says.
 pub(crate) const FILE_SHRANK: &str = "le fichier a raccourci pendant la compression.";
 
+/// A file that a folder or a link has replaced since it was found.
+pub(crate) const NO_LONGER_A_FILE: &str =
+    "Remplacé par un dossier ou un lien pendant la compression.";
+
 /// Beside the name of a member whose content is not what was packed.
 pub(crate) const DAMAGED_MEMBER: &str = "Ce fichier est abîmé dans l'archive.";
 

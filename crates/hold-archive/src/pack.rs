@@ -5,7 +5,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashSet;
-use std::fs::File;
+use std::fs::{File, Metadata};
 use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -28,6 +28,25 @@ pub(crate) struct Item {
     pub(crate) is_dir: bool,
     pub(crate) size: u64,
     pub(crate) mtime: Option<SystemTime>,
+    /// All that was said of it when it was collected.
+    pub(crate) meta: Metadata,
+}
+
+/// The file of `item`, open, and what is said of the file that is open: the path may be another's a
+/// moment later, or nothing's.
+///
+/// # Errors
+///
+/// Those of the system, and a file that a folder or a link replaced since it was collected.
+pub(crate) fn open_item(item: &Item) -> io::Result<(File, Metadata)> {
+    let file = fs::open(&item.path)?;
+    let meta = file.metadata()?;
+    // (looked at once it is open: a link put there before was gone through)
+    if !meta.is_file() || fs::symlink_metadata(&item.path)?.file_type().is_symlink() {
+        let text = messages::NO_LONGER_A_FILE.into();
+        return Err(io::Error::other(ArchiveError::Io(text)));
+    }
+    Ok((file, meta))
 }
 
 /// What was found to pack.
@@ -38,6 +57,38 @@ pub(crate) struct Collected {
     pub(crate) links: u64,
     /// What could not be looked at.
     pub(crate) failed: Vec<Failure>,
+}
+
+/// Where the making of an archive stands, for a test to change its sources there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Moment {
+    /// The sources are listed.
+    Collected,
+    /// The files of a 7z's block were looked at, and none of them read.
+    Described,
+    /// This file of a 7z's block is about to be read.
+    Reading,
+    /// The archive is written, under its hidden name.
+    Written,
+}
+
+#[cfg(test)]
+type OnMoment = Box<dyn FnMut(Moment, &Path)>;
+
+#[cfg(test)]
+thread_local! {
+    /// What a test does at each [`Moment`] of the archives this thread makes.
+    pub(crate) static AT: RefCell<Option<OnMoment>> = const { RefCell::new(None) };
+}
+
+#[cfg_attr(not(test), allow(unused_variables, clippy::missing_const_for_fn))]
+fn at_moment(moment: Moment, path: &Path) {
+    #[cfg(test)]
+    AT.with_borrow_mut(|at| {
+        if let Some(at) = at {
+            at(moment, path);
+        }
+    });
 }
 
 /// The longest name of a member, in bytes: a zip has two for its length. (Windows' longest path can
@@ -137,6 +188,7 @@ pub(crate) fn collect(
             is_dir: m.is_dir(),
             size: if m.is_dir() { 0 } else { m.len() },
             mtime: m.modified().ok(),
+            meta: m.clone(),
         });
         if !m.is_dir() {
             continue;
@@ -345,6 +397,7 @@ pub fn compress_with(
     if let Some(parent) = final_path.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent).at(parent)?;
     }
+    at_moment(Moment::Collected, &final_path);
     let mut failed = found.failed;
     let mut again = 0;
     loop {
@@ -373,6 +426,7 @@ pub fn compress_with(
             if let Part::One(file, _) = &part {
                 file.sync_all().at(&final_path)?;
             }
+            at_moment(Moment::Written, hidden.as_deref().unwrap_or(&final_path));
             if (ctx.cancelled)() {
                 return Err(ArchiveError::Cancelled);
             }
@@ -506,8 +560,8 @@ pub(crate) fn write_items(
 fn feed<'a, 'b>(item: &'a Item, ctx: &'a mut CompressCtx<'b>) -> Option<Feed<'a, 'b>> {
     ctx.current = item.name.clone();
     ctx.emit(true);
-    match fs::open(&item.path) {
-        Ok(file) => Some(Feed {
+    match open_item(item) {
+        Ok((file, _)) => Some(Feed {
             file,
             path: &item.path,
             ctx,
@@ -620,7 +674,7 @@ pub(crate) fn sz_content_methods(
 /// readers of all its files up front: thousands of open handles otherwise). Reports
 /// progress and honours cancellation from the calling thread.
 struct LazySource<'a, 'b> {
-    path: PathBuf,
+    item: &'a Item,
     file: Option<File>,
     finished: bool,
     ctx: &'a RefCell<&'a mut CompressCtx<'b>>,
@@ -629,7 +683,7 @@ struct LazySource<'a, 'b> {
 impl LazySource<'_, '_> {
     fn broke(&self, e: &io::Error) {
         let message = messages::os_text(e);
-        self.ctx.borrow_mut().broke(&self.path, message);
+        self.ctx.borrow_mut().broke(&self.item.path, message);
     }
 }
 
@@ -646,9 +700,11 @@ impl Read for LazySource<'_, '_> {
             }
         }
         if self.file.is_none() {
-            let f = fs::open(&self.path).inspect_err(|e| self.broke(e))?;
+            at_moment(Moment::Reading, &self.item.path);
+            let (f, _) = open_item(self.item).inspect_err(|e| self.broke(e))?;
             self.file = Some(f);
             self.ctx.borrow_mut().current = self
+                .item
                 .path
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
@@ -780,6 +836,34 @@ impl Seek for CancelOnWrite<'_> {
     }
 }
 
+/// `item` as a 7z's header has it, `meta` being said of it. (Not the crate's own `from_path`, which
+/// asks the disk once more: an entry said to have no data, of a file missing at that moment, and
+/// every file after it has the bytes of its neighbour.)
+fn sz_entry(item: &Item, meta: &Metadata) -> sevenz_rust2::ArchiveEntry {
+    use sevenz_rust2::{ArchiveEntry, NtTime};
+    let date = |t: io::Result<SystemTime>| {
+        let t = t.ok().and_then(|t| NtTime::try_from(t).ok());
+        t.filter(|&t| u64::from(t) > 0)
+    };
+    let (modified, created, accessed) = (
+        date(meta.modified()),
+        date(meta.created()),
+        date(meta.accessed()),
+    );
+    ArchiveEntry {
+        name: item.name.clone(),
+        has_stream: !item.is_dir,
+        is_directory: item.is_dir,
+        has_last_modified_date: modified.is_some(),
+        last_modified_date: modified.unwrap_or_default(),
+        has_creation_date: created.is_some(),
+        creation_date: created.unwrap_or_default(),
+        has_access_date: accessed.is_some(),
+        access_date: accessed.unwrap_or_default(),
+        ..ArchiveEntry::default()
+    }
+}
+
 fn write_7z(
     items: &[Item],
     part: &mut Part,
@@ -806,9 +890,7 @@ fn write_7z(
             ctx.was_cancelled = true;
             return Err(ArchiveError::Cancelled);
         }
-        let mut entry = ArchiveEntry::from_path(fs::system(&item.path), item.name.clone());
-        // (as it was found, were it gone since)
-        entry.is_directory = item.is_dir;
+        let entry = sz_entry(item, &item.meta);
         sw.push_archive_entry::<&[u8]>(entry, None)?;
     }
     // the rest solid (like 7-Zip), in blocks; LZMA2 compresses each block on several threads
@@ -822,6 +904,7 @@ fn write_7z(
             end += 1;
         }
         // (nothing of the block is written yet: one that cannot be opened is left out here)
+        let mut entries: Vec<ArchiveEntry> = Vec::new();
         let block: Vec<&Item> = files[start..end]
             .iter()
             .copied()
@@ -833,8 +916,16 @@ fn write_7z(
                 if ctx.was_cancelled {
                     return false;
                 }
-                let opened = fs::open(&item.path);
-                opened.map_err(|e| ctx.leave_out(item, e)).is_ok()
+                match open_item(item) {
+                    Ok((_, meta)) => {
+                        entries.push(sz_entry(item, &meta));
+                        true
+                    }
+                    Err(e) => {
+                        ctx.leave_out(item, e);
+                        false
+                    }
+                }
             })
             .collect();
         if cell.borrow().was_cancelled {
@@ -844,15 +935,12 @@ fn write_7z(
         if block.is_empty() {
             continue;
         }
-        let entries: Vec<ArchiveEntry> = block
-            .iter()
-            .map(|i| ArchiveEntry::from_path(fs::system(&i.path), i.name.clone()))
-            .collect();
+        at_moment(Moment::Described, &block[0].path);
         let readers: Vec<SourceReader<LazySource>> = block
             .iter()
             .map(|i| {
                 SourceReader::new(LazySource {
-                    path: i.path.clone(),
+                    item: i,
                     file: None,
                     finished: false,
                     ctx: &cell,
@@ -885,13 +973,7 @@ pub(crate) fn tar_put<W: Write>(
     }
     let mut h = tar::Header::new_gnu();
     if item.is_dir {
-        match fs::metadata(&item.path) {
-            Ok(meta) => h.set_metadata(&meta),
-            Err(e) => {
-                ctx.leave_out(item, e);
-                return Ok(());
-            }
-        }
+        h.set_metadata(&item.meta);
         h.set_entry_type(tar::EntryType::Directory);
         h.set_size(0);
         let name = format!("{}/", item.name);
