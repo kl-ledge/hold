@@ -77,7 +77,7 @@ pub enum Action {
     DrivesRight,
     /// Ctrl L, Alt D: the path line becomes a field.
     EditPath,
-    /// Ctrl R, F2: list the folder again.
+    /// Ctrl R: list the folder again.
     Refresh,
     /// Home: the first row.
     First,
@@ -203,7 +203,7 @@ pub enum Action {
     NewFile,
     /// Shift F5: the « Dupliquer » window for one entry; several are copied in place at once.
     Duplicate,
-    /// Shift F6: the entry under the cursor renamed in the list.
+    /// Shift F6, F2: the entry under the cursor renamed in the list.
     RenameInPlace,
     /// Shift Delete: the « Supprimer définitivement » window.
     DeletePermanent,
@@ -461,7 +461,6 @@ pub fn default_keymap() -> Vec<KeyBinding> {
         ("Ctrl+Shift+F3", SortReverse),
         ("Ctrl+H", ToggleHidden),
         ("Ctrl+R", Refresh),
-        ("F2", Refresh),
         ("Alt+F4", Quit),
         ("Tab", OtherPane),
         ("Ctrl+F11", TwoPanes),
@@ -496,6 +495,7 @@ pub fn default_keymap() -> Vec<KeyBinding> {
         ("Shift+F4", NewFile),
         ("Shift+F5", Duplicate),
         ("Shift+F6", RenameInPlace),
+        ("F2", RenameInPlace),
         ("Shift+Delete", DeletePermanent),
         ("Ctrl+C", ClipCopy),
         ("Ctrl+X", ClipCut),
@@ -1093,7 +1093,7 @@ mod tests {
     }
 
     #[test]
-    fn queue_s_f2_works_in_the_copy_window_only() {
+    fn f2_renames_in_the_list_and_queues_in_the_copy_window() {
         let table = default_keymap();
         let f2: Vec<(Action, KeyContext)> = table
             .iter()
@@ -1103,7 +1103,7 @@ mod tests {
         assert_eq!(
             f2,
             [
-                (Action::Refresh, KeyContext::List),
+                (Action::RenameInPlace, KeyContext::List),
                 (Action::Queue, KeyContext::CopyDialog)
             ]
         );
@@ -1112,7 +1112,9 @@ mod tests {
             code: "F2".into(),
             ..KeyPress::default()
         };
-        assert_eq!(match_key(&table, &press), Some(Action::Refresh));
+        assert_eq!(match_key(&table, &press), Some(Action::RenameInPlace));
+        assert_eq!(keys_of(&table, Action::RenameInPlace), ["Shift+F6", "F2"]);
+        assert_eq!(keys_of(&table, Action::Refresh), ["Ctrl+R"]);
         assert_eq!(
             match_key_in(&table, &press, KeyContext::CopyDialog),
             Some(Action::Queue)
@@ -1712,8 +1714,8 @@ mod tests {
         assert_eq!(keys_of(&table, Action::TabNew), ["Ctrl+N", "Ctrl+R"]);
         assert!(keys_of(&table, Action::EditPath).is_empty());
         assert_eq!(keys_of(&table, Action::TabLock), ["Ctrl+K"]);
-        // Ctrl R was Refresh's: F2 stays
-        assert_eq!(keys_of(&table, Action::Refresh), ["F2"]);
+        // Ctrl R was Refresh's, its only key: Refresh has none left
+        assert!(keys_of(&table, Action::Refresh).is_empty());
         assert_eq!(notes, ["Ctrl+R now does something else, not Refresh"]);
         let press = |key: &str| {
             match_key(
@@ -1729,6 +1731,28 @@ mod tests {
         assert_eq!(press("r"), Some(Action::TabNew));
         assert_eq!(press("t"), None);
         assert_eq!(press("l"), None);
+    }
+
+    #[test]
+    fn a_user_keymap_can_give_f2_back_to_refresh() {
+        let (table, notes) = effective(&serde_json::json!([
+            {"action": "refresh", "keys": ["Ctrl+R", "F2"]},
+        ]));
+        assert_eq!(keys_of(&table, Action::Refresh), ["Ctrl+R", "F2"]);
+        // taken from Rename, which keeps Shift F6
+        assert_eq!(keys_of(&table, Action::RenameInPlace), ["Shift+F6"]);
+        assert_eq!(notes, ["F2 now does something else, not RenameInPlace"]);
+        let press = KeyPress {
+            key: "F2".into(),
+            code: "F2".into(),
+            ..KeyPress::default()
+        };
+        assert_eq!(match_key(&table, &press), Some(Action::Refresh));
+        // the Copy window's F2 is another context's: untouched
+        assert_eq!(
+            match_key_in(&table, &press, KeyContext::CopyDialog),
+            Some(Action::Queue)
+        );
     }
 
     #[test]

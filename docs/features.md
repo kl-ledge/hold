@@ -40,7 +40,7 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 | Icônes et miniatures du shell, en cache disque | RF | 1 | — |
 | Colonne d'état Git, étiquettes de couleur, regroupement | RF | 8 | — |
 | Fichiers cachés affichés ou non (Ctrl H) | RF | 1 | — |
-| Actualiser à la demande (Ctrl R, F2) | TC | 1 | — |
+| Actualiser à la demande (Ctrl R) | TC | 1 | — |
 | Liste qui suit les changements du dossier ouvert, sans Ctrl R | RF | 3 | — |
 
 ## Navigation
@@ -72,7 +72,7 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 | Copies en arrière-plan, en file d'attente : pause, reprise, annulation | RF | 3 | proto |
 | La copie s'ouvre d'abord dans une fenêtre ; Réduire la range dans un indicateur de la barre de titre (pourcentage, temps restant, nombre en attente), qui ne décale jamais les volets | Hold | 3 | proto, écran |
 | Conflits de noms : demander, remplacer (l'ancien à la corbeille), ignorer, garder les deux, renommer, « pour tous » ; un par un | TC, RF | 3 | — |
-| Maj F5 dupliquer sur place, Maj F6 renommer sur place, F7 nouveau dossier, Maj F4 nouveau fichier texte | TC | 3 | proto |
+| Maj F5 dupliquer sur place, Maj F6 ou F2 (lot 5) renommer sur place, F7 nouveau dossier, Maj F4 nouveau fichier texte | TC | 3 | proto |
 | F8 et Suppr vers la corbeille, Maj Suppr définitivement ; Ctrl Z annule, Ctrl Y rétablit | TC, RF | 3 | proto |
 | Annuler et rétablir les renommages, copies, déplacements et suppressions | RF | 3 | proto (suppression) |
 | Ctrl C, X, V entre Hold et les autres programmes ; copier le chemin (Ctrl Maj C), les noms (Ctrl Alt C) | TC, RF | 3 | proto |

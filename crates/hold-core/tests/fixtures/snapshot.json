@@ -290,11 +290,6 @@
       "context": "list"
     },
     {
-      "keys": "F2",
-      "action": "refresh",
-      "context": "list"
-    },
-    {
       "keys": "Alt+F4",
       "action": "quit",
       "context": "list"
@@ -476,6 +471,11 @@
     },
     {
       "keys": "Shift+F6",
+      "action": "renameInPlace",
+      "context": "list"
+    },
+    {
+      "keys": "F2",
       "action": "renameInPlace",
       "context": "list"
     },
