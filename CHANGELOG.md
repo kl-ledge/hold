@@ -2,7 +2,7 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
-## Unreleased
+## 0.3.0 - 2026-12-23
 
 Released without a try by the owner (their decision, 2026-12-23). The built app was driven by a script on a CI runner (Windows Server 2025): previews, archives entered and extracted, compressing, testing, a name conflict, undo. Its acceptance on a real PC is still to do: docs/recette/2026-12-22-lot-4.md.
 
@@ -27,10 +27,9 @@ Released without a try by the owner (their decision, 2026-12-23). The built app 
 - the first icons asked at start all come
 - a long path keeps its last part in sight
 - a folder change never scrolls the list back
-- an undo cancelled while it waits can be asked again, and undos given back keep their order
+- an undo cancelled while it waits can be asked again, and undos cancelled while they wait keep their order
 - an undo leaves alone a file edited while the others go to the bin, and what was put in a new folder since
 - replacing a file that another program uses opens no window of Windows: the file is named on the card, the others go on
-- a destination corrected while it is checked starts nothing before the next Entrée
 - the scroll bars of the copies window and of the lists of names follow the theme
 
 ### Known limits
