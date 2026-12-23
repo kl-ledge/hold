@@ -631,8 +631,42 @@ const FILM = PREVIEW("film.mkv", { kind: "info", line: null }, [
 ]);
 const LONG = "Compte rendu de la réunion du comité de pilotage du vingt-deux décembre, version corrigée et relue par tout le monde.md";
 
+/** The card of a test alone in the copies window: it stays until « Fermer ». */
+const TESTED = (state, status, detail, errors = []) =>
+  OPS("open", {
+    header: "Copies · 0 sur 1",
+    cards: [{ ...card(1, "Tester photos.zip", state, 100, status, detail, errors), close: true }],
+    waiting: [],
+    waitingButton: null,
+  });
+
 /** What each lot 4 state puts in the snapshot (`ops4` of its entry in STATES). */
 const LOT4 = {
+  compresser: (s) => {
+    s.dialog = DIALOG("compress", "Compresser", "Compresser « photos » dans :", "Compresser", {
+      field: { value: "E:\\Sauvegarde\\photos.tar.gz", select: [14, 20] },
+      formats: [
+        { format: "zip", label: "zip" },
+        { format: "sevenZ", label: "7z" },
+        { format: "tarGz", label: "tar.gz" },
+        { format: "tarZst", label: "tar.zst" },
+      ],
+      format: "tarGz",
+    });
+  },
+  extraire: (s) => {
+    s.dialog = DIALOG("unpack", "Extraire", "Extraire « photos.zip » vers :", "Extraire", {
+      field: { value: "E:\\Sauvegarde\\", select: [0, 14] },
+      onConflict: "ask",
+      note: "Une archive qui a plusieurs éléments à sa racine reçoit un dossier à son nom.",
+    });
+  },
+  testbon: (s) => (s.ops = TESTED("done", "fini", "Archive en bon état : 1\u00a0204 fichiers")),
+  testabime: (s) =>
+    (s.ops = TESTED("errors", "erreurs", "2 fichiers abîmés", [
+      { name: "2026\\été\\plage.jpg", message: "Ce fichier est abîmé dans l'archive." },
+      { name: "2026\\été\\bateau.jpg", message: "Ce fichier est abîmé dans l'archive." },
+    ])),
   apercu: (s) => (s.preview = PREVIEW("AGENTS.md", TEXT, MD_FACTS)),
   apercuimage: (s) => (s.preview = PANORAMA),
   apercufiche: (s) => (s.preview = FILM),
@@ -679,6 +713,11 @@ STATES.push(
   // small windows: no column under 900 px, a long name cut
   { name: "visionneuseetroite", state: "normal", ops4: "visionneusefiche", size: [800, 560] },
   { name: "visionneuselongue", state: "normal", ops4: "visionneuselongue", size: [800, 560] },
+  // the windows of whole archives and the card of a test: no mockup, drawn as the Copy window and the copies' cards
+  { name: "compresser", state: "normal", ops4: "compresser" },
+  { name: "extraire", state: "normal", ops4: "extraire" },
+  { name: "testbon", state: "normal", ops4: "testbon" },
+  { name: "testabime", state: "normal", ops4: "testabime" },
 );
 
 module.exports = { scenario, STATES, THUMBS, thumbOf, LOT3, LOT4 };

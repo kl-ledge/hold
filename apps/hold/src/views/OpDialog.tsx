@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
-import { answerRoom, dialogCancel, dialogEdited, dialogSubmit, passwordSubmit, type RoomChoice } from "../lib/ipc";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { answerRoom, dialogCancel, dialogEdited, dialogFormat, dialogSubmit, passwordSubmit, type RoomChoice } from "../lib/ipc";
 import { matchKey, pressOf } from "../lib/keyboard";
 import { send } from "../lib/send";
-import type { DialogView, KeyBinding, OnConflict, QuestionView } from "../lib/snapshot";
+import type { DialogView, KeyBinding, OnConflict, PackFormat, QuestionView } from "../lib/snapshot";
 import { focusField, modalKey } from "./modalKeys";
 
 /** « Si un fichier existe : »'s choices, in the spec's order. */
@@ -16,9 +16,15 @@ const ON_CONFLICT: readonly [OnConflict, string][] = [
 /** How long a destination is looked at before the window says so: an answer in no time never flashes it. */
 export const LOOKING_DELAY = 300;
 
+/** Whether the name `path` ends with has the extension `label`, after something else. */
+function hasExtension(path: string, label: string): boolean {
+  const before = path.at(-label.length - 2);
+  return path.toLowerCase().endsWith(`.${label}`) && before !== undefined && !"\\/".includes(before);
+}
+
 /**
  * An operation window (Copier, Déplacer, Dupliquer, Nouveau dossier, Nouveau fichier texte,
- * Supprimer, Supprimer définitivement, Des copies sont en cours): the prototype's 460 px modal
+ * Supprimer, Supprimer définitivement, Compresser, Extraire, Des copies sont en cours): the prototype's 460 px modal
  * over the window, whose texts, field and buttons the snapshot gives (`dialog`, held by Rust).
  * The field keeps what is typed until the window closes (a refusal, written under it in coral,
  * leaves it open); the Copy and Move windows add « Si un fichier existe : » and « File
@@ -29,7 +35,10 @@ export const LOOKING_DELAY = 300;
  * here at once; while it is tried the window says « Vérification… » and only gives up. Another
  * destination proposed by the snapshot takes the place of the one before, all selected, but never
  * of what was typed since. The text or the choice changed after the main button drops what it asked
- * while the destination is looked at: only what is shown at the next press starts.
+ * while the destination is looked at: only what is shown at the next press starts. « Compresser »
+ * adds « Format : »: another one changes the extension of the name in the field (Rust's rule,
+ * `dialog_format`), whatever was typed meanwhile, and keeps the keyboard; an extension typed is the
+ * format shown.
  * @param props - `dialog`, the snapshot's; `keymap`, for F2 (« File d'attente », context
  * `copyDialog`); `behind`, a question is drawn over it: the keyboard is the question's, and comes
  * back after.
@@ -47,15 +56,24 @@ export function OpDialog({ dialog, keymap, behind = false }: { dialog: DialogVie
   const looked = transfer || dialog.kind === "compress" || dialog.kind === "unpack";
   const select = dialog.field?.select;
   const proposed = dialog.field?.value ?? "";
-  const [shownValue, setShownValue] = useState(proposed);
-  if (shownValue !== proposed) {
-    setShownValue(proposed);
-    if (text === shownValue) setText(proposed);
+  // (a proposal of the same window is the format's change, whose answer writes the field itself)
+  const [seen, setSeen] = useState({ value: proposed, shown: dialog.shown });
+  if (seen.value !== proposed || seen.shown !== dialog.shown) {
+    setSeen({ value: proposed, shown: dialog.shown });
+    if (seen.shown !== dialog.shown && text === seen.value) setText(proposed);
   }
   // the text the field was last selected for
   const selected = useRef<string | null>(null);
+  // the window that has the keyboard, by its `shown`
+  const focused = useRef<number | null>(null);
   useEffect(() => {
-    if (behind) return;
+    if (behind) {
+      focused.current = null;
+      return;
+    }
+    // (another format: the keyboard stays on the choice)
+    if (focused.current === dialog.shown) return;
+    focused.current = dialog.shown;
     if (!select) (quit ? stay : main).current?.focus();
     else if (selected.current === proposed || text !== proposed) field.current?.focus();
     else focusField(field.current, select);
@@ -78,18 +96,48 @@ export function OpDialog({ dialog, keymap, behind = false }: { dialog: DialogVie
   const asked = useRef<Promise<unknown> | null>(null);
   // the last change told to Rust: a press after it waits for it, or it could come first
   const told = useRef<Promise<unknown> | null>(null);
-  const edited = () => {
-    const press = asked.current;
-    if (!press) return;
+  const tell = (name: string, command: () => Promise<unknown>) => {
+    const before = asked.current ?? told.current;
     asked.current = null;
-    const tell = () => dialogEdited(dialog.shown);
-    const call = press.then(tell, tell);
+    const call = before ? before.then(command, command) : command();
     const over = () => {
       if (told.current === call) told.current = null;
     };
     call.then(over, over);
     told.current = call;
-    send("dialog_edited", call);
+    send(name, call);
+  };
+  const edited = () => {
+    if (asked.current) tell("dialog_edited", () => dialogEdited(dialog.shown));
+  };
+  const [format, setFormat] = useState(dialog.format);
+  // the format chosen whose name is not in the field yet
+  const naming = useRef<{ format: PackFormat } | null>(null);
+  // the field as it is now, for an answer that comes later
+  const latest = useRef(text);
+  // where the caret goes once a new name is drawn
+  const caret = useRef<[number, number] | null>(null);
+  useLayoutEffect(() => {
+    latest.current = text;
+    if (caret.current) field.current?.setSelectionRange(...caret.current);
+    caret.current = null;
+  }, [text]);
+  const choose = (chosen: PackFormat) => {
+    const turn = { format: chosen };
+    naming.current = turn;
+    setFormat(chosen);
+    tell("dialog_format", async () => {
+      // what is typed before the answer is named in its turn
+      while (naming.current === turn) {
+        const asking = latest.current;
+        const named = await dialogFormat(dialog.shown, asking, chosen);
+        if (naming.current !== turn || latest.current !== asking) continue;
+        naming.current = null;
+        const { selectionStart, selectionEnd } = field.current ?? {};
+        if (named !== asking) caret.current = [selectionStart ?? named.length, selectionEnd ?? named.length];
+        setText(named);
+      }
+    });
   };
   const submit = (queued: boolean) => {
     if (trying) return;
@@ -99,7 +147,12 @@ export function OpDialog({ dialog, keymap, behind = false }: { dialog: DialogVie
       field.current?.focus();
       return;
     }
-    const press = () => dialogSubmit(text, onConflict, queued, dialog.shown);
+    // (a format just chosen: under its name, even if the field does not show it yet)
+    const chosen = naming.current?.format;
+    const press = async () => {
+      const value = chosen ? await dialogFormat(dialog.shown, text, chosen) : text;
+      return dialogSubmit(value, onConflict, queued, dialog.shown);
+    };
     const call = told.current ? told.current.then(press, press) : press();
     if (looked) asked.current = call;
     send("dialog_submit", call);
@@ -129,8 +182,14 @@ export function OpDialog({ dialog, keymap, behind = false }: { dialog: DialogVie
             aria-disabled={trying ? "true" : undefined}
             spellCheck={false}
             onChange={(e) => {
-              setText(e.target.value);
-              edited();
+              const value = e.target.value;
+              setText(value);
+              const said = dialog.formats.find((f) => hasExtension(value, f.label));
+              // (not the extension a format just chosen is about to change)
+              if (said && said.format !== format && !naming.current) {
+                latest.current = value;
+                choose(said.format);
+              } else edited();
             }}
           />
         )}
@@ -139,6 +198,30 @@ export function OpDialog({ dialog, keymap, behind = false }: { dialog: DialogVie
           <div role="status" className="hold-modal-busy">
             {dialog.busy}
           </div>
+        )}
+        {dialog.note !== null && (
+          <div className="hold-modal-note">
+            <div className="hold-modal-text">{dialog.note}</div>
+            {dialog.names.length > 0 && (
+              <ul aria-label="Supprimés définitivement" className="hold-modal-names">
+                {dialog.names.map((name) => (
+                  <li key={name}>{name}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+        {format !== null && (
+          <label className="hold-modal-choice">
+            <span>Format :</span>
+            <select className="hold-modal-select" value={format} onChange={(e) => choose(e.target.value as PackFormat)}>
+              {dialog.formats.map((f) => (
+                <option key={f.format} value={f.format}>
+                  {f.label}
+                </option>
+              ))}
+            </select>
+          </label>
         )}
         {dialog.onConflict !== null && (
           <label className="hold-modal-choice">
@@ -158,18 +241,6 @@ export function OpDialog({ dialog, keymap, behind = false }: { dialog: DialogVie
               ))}
             </select>
           </label>
-        )}
-        {dialog.note !== null && (
-          <div className="hold-modal-note">
-            <div className="hold-modal-text">{dialog.note}</div>
-            {dialog.names.length > 0 && (
-              <ul aria-label="Supprimés définitivement" className="hold-modal-names">
-                {dialog.names.map((name) => (
-                  <li key={name}>{name}</li>
-                ))}
-              </ul>
-            )}
-          </div>
         )}
         <div className="hold-modal-buttons">
           <button ref={stay} type="button" className={`hold-modal-button${quit ? " is-primary" : ""}`} onClick={cancel}>
