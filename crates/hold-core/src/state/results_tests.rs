@@ -1694,8 +1694,9 @@ fn a_deletion_partly_done_takes_away_only_the_results_the_disk_no_longer_has() {
     let fx = core.on_op_done(job.id, failed);
     served.serve(&mut core, &fx);
     assert_eq!(names(&core).len(), 3);
-    assert_eq!(fx.result_facts.len(), 1);
-    let ask = &fx.result_facts[0];
+    assert!(fx.result_facts.is_empty());
+    assert_eq!(fx.result_checks.len(), 1);
+    let ask = &fx.result_checks[0];
     assert_eq!(ask.tab, tab);
     let mut paths = ask.paths.clone();
     paths.sort();
@@ -1706,29 +1707,16 @@ fn a_deletion_partly_done_takes_away_only_the_results_the_disk_no_longer_has() {
             PathBuf::from(r"D:\Projets\b\README.md")
         ]
     );
-    // a's went to the bin, b's stayed
-    let fx = core.on_result_facts(
-        tab,
-        ask.run,
-        vec![
-            (PathBuf::from(r"D:\Projets\a\README.md"), None, None),
-            (PathBuf::from(r"D:\Projets\b\README.md"), Some(2), Some(9)),
-        ],
-    );
+    // a late answer (another run) does nothing
+    let late = core.on_results_gone(tab, ask.run + 1, vec![ask.paths[0].clone()]);
+    assert!(late.is_empty());
+    // a's went (the disk said so, in its own case), b's stayed or could not be told
+    let fx = core.on_results_gone(tab, ask.run, vec![PathBuf::from(r"d:\projets\A\readme.md")]);
     served.serve(&mut core, &fx);
-    let mut left: Vec<String> = folders(&core).iter().map(|f| f.join("|")).collect();
-    left.sort();
+    let left: Vec<String> = folders(&core).iter().map(|f| f.join("|")).collect();
     assert_eq!(left.len(), 2, "{left:?}");
     assert!(left.iter().any(|f| f.contains(r"\b")), "{left:?}");
     assert!(!left.iter().any(|f| f.ends_with(r"\a")), "{left:?}");
-    // a later answer without facts for b's leaves it: it is no longer being checked
-    let fx = core.on_result_facts(
-        tab,
-        ask.run,
-        vec![(PathBuf::from(r"D:\Projets\b\README.md"), None, None)],
-    );
-    served.serve(&mut core, &fx);
-    assert_eq!(names(&core).len(), 2);
 }
 
 #[test]
@@ -1742,13 +1730,45 @@ fn a_deletion_cancelled_asks_the_disk_one_done_whole_takes_all_its_results() {
             ..Outcome::default()
         },
     );
-    assert_eq!(fx.result_facts.len(), 1);
-    assert_eq!(fx.result_facts[0].paths.len(), 2);
+    assert_eq!(fx.result_checks.len(), 1);
+    assert_eq!(fx.result_checks[0].paths.len(), 2);
+    // the disk could tell of neither (too slow): both stay
+    served.serve(&mut core, &fx);
+    let fx = core.on_results_gone(tab_view(&core).id, run, vec![]);
+    assert!(fx.is_empty());
+    assert_eq!(names(&core).len(), 3);
     // done whole: both leave at once, nothing to ask
     let (mut core, mut served, run) = started();
     let job = two_readmes_deleted(&mut core, &mut served, run);
     let fx = core.on_op_done(job.id, Outcome::default());
-    assert!(fx.result_facts.is_empty());
+    assert!(fx.result_checks.is_empty());
     served.serve(&mut core, &fx);
     assert_eq!(names(&core), ["c.pdf"]);
+}
+
+#[test]
+fn a_deletion_cancelled_asks_about_an_archive_not_its_members() {
+    let (mut core, mut served, run) = zipped();
+    let tab = tab_view(&core).id;
+    let mut fx = Effects::default();
+    let delete = Work::Delete {
+        sources: vec![crate::ops::Source::new(Path::new(r"D:\"), "Projets", true)],
+    };
+    let cancelled = Outcome {
+        cancelled: true,
+        ..Outcome::default()
+    };
+    core.results_follow(&delete, &cancelled, &mut fx);
+    // the archive once for its two members, never a member's path the disk cannot tell about
+    let mut paths = fx.result_checks[0].paths.clone();
+    paths.sort();
+    assert_eq!(
+        paths,
+        [PathBuf::from(r"D:\Projets\a.pdf"), PathBuf::from(ZIP)]
+    );
+    assert_eq!(names(&core).len(), 3);
+    // the archive gone, its members leave with it; a.pdf stays
+    let fx = core.on_results_gone(tab, run, vec![PathBuf::from(ZIP)]);
+    served.serve(&mut core, &fx);
+    assert_eq!(names(&core), ["a.pdf"]);
 }

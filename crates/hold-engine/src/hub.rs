@@ -70,6 +70,7 @@ use crate::preview::{PreviewSink, PreviewSource, Previews};
 use crate::results::ResultsDirs;
 use crate::search::{
     FACT_LIMIT, FactSource, IndexSink, SearchService, SearchStart, StartSearch, read_facts,
+    read_gone,
 };
 use crate::sizes::{KeptWriter, SizeSink, SizeSource, Sizer};
 use crate::watcher::{WatchSink, WatchSource, Watcher};
@@ -634,6 +635,9 @@ impl Inner {
             lock(&self.find_runs).insert(job.tab, job.run);
             self.read_result_facts(job.tab, job.run, job.paths);
         }
+        for job in fx.result_checks {
+            self.check_results(job.tab, job.run, job.paths);
+        }
         // (before the listings that read them)
         for store in fx.results {
             self.results.keep(store);
@@ -928,6 +932,31 @@ impl Inner {
                         return;
                     };
                     inner.intent(move |core| core.on_result_facts(tab, run, facts));
+                }
+            });
+    }
+
+    /// Asks the disk whether the results `paths` of run `run` of tab `tab` are still there,
+    /// after a deletion that did not end whole, on a `hold-result-check` thread:
+    /// [`RESULT_FACTS`] at a time, each [`FACT_LIMIT`] at most. Those it says are gone go to
+    /// the state; a slow or refused one stays (the state drops a late answer by its run).
+    fn check_results(&self, tab: TabId, run: u64, paths: Vec<PathBuf>) {
+        let Some(source) = self.facts.clone().filter(|_| !paths.is_empty()) else {
+            return;
+        };
+        let me = self.me.clone();
+        let _ = std::thread::Builder::new()
+            .name("hold-result-check".into())
+            .spawn(move || {
+                for chunk in paths.chunks(RESULT_FACTS) {
+                    let gone = read_gone(&source, chunk.to_vec(), FACT_LIMIT);
+                    if gone.is_empty() {
+                        continue;
+                    }
+                    let Some(inner) = me.upgrade() else {
+                        return;
+                    };
+                    inner.intent(move |core| core.on_results_gone(tab, run, gone));
                 }
             });
     }

@@ -107,8 +107,8 @@ pub use pane::MAX_CLOSED;
 pub use passwords::PasswordJob;
 pub use preview::{Content, EditJob, PreviewJob, ViewToken};
 pub use results::{
-    AdvancedWindow, FindEnd, FindJob, FindProgress, PlaceChoice, PlaceKind, ResultFactsJob,
-    ResultsStore, ResultsTab,
+    AdvancedWindow, FindEnd, FindJob, FindProgress, PlaceChoice, PlaceKind, ResultCheckJob,
+    ResultFactsJob, ResultsStore, ResultsTab,
 };
 pub use search::{
     IndexNotice, MAX_HITS, PastSearch, SEARCH_ROWS, SearchJob, SearchRow, SearchView,
@@ -366,6 +366,8 @@ pub struct Effects {
     /// The size and date to read for results that came without them (Ctrl F's Shift Enter),
     /// as for Alt F7's results of the index.
     pub result_facts: Vec<ResultFactsJob>,
+    /// Results a deletion that did not end whole may have taken away, to look for on disk.
+    pub result_checks: Vec<ResultCheckJob>,
 }
 
 impl Effects {
@@ -410,6 +412,7 @@ impl Effects {
         self.find.extend(other.find);
         self.find_stop.extend(other.find_stop);
         self.result_facts.extend(other.result_facts);
+        self.result_checks.extend(other.result_checks);
     }
 
     /// Whether there is nothing to do.
@@ -447,6 +450,7 @@ impl Effects {
             && self.find.is_empty()
             && self.find_stop.is_empty()
             && self.result_facts.is_empty()
+            && self.result_checks.is_empty()
     }
 }
 
