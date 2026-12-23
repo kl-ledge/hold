@@ -1062,7 +1062,7 @@ fn alt_f7_finds_every_name_under_a_folder_and_nothing_off_the_index() {
     wait_until("the saved index answers", || !t.find("facture").is_empty());
     let no = AtomicBool::new(false);
     let names = |q: &str, under: Option<&Path>| {
-        t.ix.find(&Query::parse(q), under, false, 100, &no)
+        t.ix.find(&Query::parse(q), under, false, true, 100, &no)
             .map(|hits| {
                 let mut n: Vec<String> = hits
                     .into_iter()
@@ -1083,7 +1083,14 @@ fn alt_f7_finds_every_name_under_a_folder_and_nothing_off_the_index() {
     );
     assert_eq!(names("pdf", Some(&e())), None, "a drive the index has not");
     assert_eq!(
-        t.ix.find(&Query::parse(""), None, false, 100, &AtomicBool::new(true)),
+        t.ix.find(
+            &Query::parse(""),
+            None,
+            false,
+            true,
+            100,
+            &AtomicBool::new(true)
+        ),
         None,
         "cancelled"
     );

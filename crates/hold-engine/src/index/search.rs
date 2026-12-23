@@ -99,6 +99,7 @@ impl Index {
             .filter(|&i| m.demoted(&self.path(i)))
             .collect();
         let needs_path = m.needs_path();
+        let folders = m.folders();
         // then the entries carrying a matching name
         let mut hits: Vec<(u64, u32)> = (1..n)
             .into_par_iter()
@@ -110,7 +111,7 @@ impl Index {
                 }
                 for i in ids {
                     let f = self.flags[i];
-                    if f & REMOVED != 0 {
+                    if f & REMOVED != 0 || (!folders && f & DIR != 0) {
                         continue;
                     }
                     let r = rank_of[self.name_id[i] as usize];

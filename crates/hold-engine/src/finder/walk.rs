@@ -11,7 +11,8 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
 use hold_core::entry::Entry;
-use hold_core::search::{Advanced, fold};
+use hold_core::path;
+use hold_core::search::{Advanced, ContentMatcher, fold};
 
 use super::content::{self, Outcome};
 use super::{BATCH, FindSkip, FindSource, Found, Progress, is_online_only, lock};
@@ -20,6 +21,8 @@ use super::{BATCH, FindSkip, FindSource, Found, Progress, is_online_only, lock};
 pub(super) struct Shared {
     source: Arc<dyn FindSource>,
     rule: Advanced,
+    /// The content rule, compiled once for every file and thread.
+    content: Option<ContentMatcher>,
     /// The oldest date that passes « Modifié », computed once.
     since_ms: Option<i64>,
     /// The user's stop.
@@ -39,6 +42,7 @@ impl Shared {
     pub(super) fn new(
         source: Arc<dyn FindSource>,
         rule: Advanced,
+        content: Option<ContentMatcher>,
         cancel: Arc<AtomicBool>,
         tx: Sender<Vec<Found>>,
     ) -> Shared {
@@ -46,6 +50,7 @@ impl Shared {
         Shared {
             source,
             rule,
+            content,
             since_ms,
             cancel,
             halt: AtomicBool::new(false),
@@ -125,18 +130,26 @@ impl Shared {
     }
 }
 
-/// The folders to walk: each once, and none under another one already walked with its
-/// subfolders.
-pub(super) fn roots(paths: &[PathBuf]) -> Vec<PathBuf> {
+/// The folders to walk: each once, and, `subfolders` asked, none under another one already
+/// walked with its subfolders. Compared without case, as Windows does (`C:\A` is `c:\a`).
+pub(super) fn roots(paths: &[PathBuf], subfolders: bool) -> Vec<PathBuf> {
     let mut roots: Vec<PathBuf> = Vec::new();
     for p in paths {
-        if !roots.iter().any(|r| r == p) {
+        if !roots.iter().any(|r| path::same(r, p)) {
             roots.push(p.clone());
         }
     }
-    let all = roots.clone();
-    roots.retain(|r| !all.iter().any(|o| o != r && r.starts_with(o)));
+    if subfolders {
+        let all = roots.clone();
+        roots.retain(|r| !all.iter().any(|o| !path::same(o, r) && under(o, r)));
+    }
     roots
+}
+
+/// Whether `path` is `top` or under it; a path that is no Windows path (the tests' `/d`) by
+/// its components.
+fn under(top: &Path, path: &Path) -> bool {
+    path::below(top, path).is_some() || path.starts_with(top)
 }
 
 /// Walks `roots` (blocking) until done or [`Shared::stopped`], then lets the coordinator know.
@@ -235,7 +248,7 @@ fn file(sh: &Shared, path: PathBuf, e: Entry, batch: &mut Vec<Found>) {
     if !sh.named(&e.name, &path) || !sh.sized_and_dated(&e) {
         return;
     }
-    let Some(content) = &rule.content else {
+    let Some(content) = &sh.content else {
         batch.push(Found {
             path,
             entry: e,

@@ -7,8 +7,8 @@ use std::path::Path;
 use hold_archive::Table;
 use hold_core::entry::{Entry, EntryKind, attrs};
 
-use super::Found;
 use super::walk::Shared;
+use super::{FindSkip, Found};
 
 /// A member of an archive.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,14 +20,22 @@ pub struct Member {
 }
 
 /// The members of the archive `file`, every folder's included; `None` when its first bytes say
-/// it is no archive, or when its table cannot be read (damaged, names encrypted). Blocks: reads
-/// the archive's directory (a compressed tar to its end); `cancelled` is asked between members.
-/// Never call it for a file online only: it reads.
-pub fn members_of(file: &Path, cancelled: &dyn Fn() -> bool) -> Option<Vec<Member>> {
+/// it is no archive; [`FindSkip::Refused`] when its table cannot be read (damaged, names
+/// encrypted), unless `cancelled` (then `None`). Blocks: reads the archive's directory (a
+/// compressed tar to its end); `cancelled` is asked between members. Never call it for a file
+/// online only: it reads.
+pub fn members_of(
+    file: &Path,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Option<Vec<Member>>, FindSkip> {
     if !hold_archive::sniff(file) {
-        return None;
+        return Ok(None);
     }
-    let table = Table::read(file, None, cancelled).ok()?;
+    let table = match Table::read(file, None, cancelled) {
+        Ok(table) => table,
+        Err(_) if cancelled() => return Ok(None),
+        Err(_) => return Err(FindSkip::Refused),
+    };
     let mut members = Vec::new();
     let mut folders = vec![String::new()];
     while let Some(folder) = folders.pop() {
@@ -45,7 +53,7 @@ pub fn members_of(file: &Path, cancelled: &dyn Fn() -> bool) -> Option<Vec<Membe
             });
         }
     }
-    Some(members)
+    Ok(Some(members))
 }
 
 /// The members of `archive` that pass the rule's name, size, date and options, into `batch`.

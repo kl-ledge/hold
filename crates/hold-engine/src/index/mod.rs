@@ -113,6 +113,11 @@ pub trait NameMatch: Sync {
     fn matches_path(&self, _path: &Path) -> bool {
         true
     }
+    /// Whether folders can be hits; `false` leaves them out before the best `max` are kept, so
+    /// that they never take the files' room (Alt F7, « Dossiers aussi » unticked).
+    fn folders(&self) -> bool {
+        true
+    }
     /// Whether the hits under this folder of the root (`C:\Windows`, `C:\Program Files`) come
     /// after all the others. Asked for the root's own folders only, once a search.
     fn demoted(&self, _folder: &Path) -> bool {

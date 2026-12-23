@@ -62,10 +62,6 @@ pub const PROGRESS_EVERY: Duration = Duration::from_millis(100);
 /// précisez la recherche. »); past it, it ends with [`FindEnd::truncated`].
 pub const MAX_FOUND: usize = hold_core::state::MAX_HITS;
 
-/// What the index is asked for when folders are left out after it answers: every result,
-/// halved so the index's own arithmetic on it cannot overflow.
-const ALL: usize = usize::MAX / 2;
-
 /// How often the coordinator looks at the stop flag while it waits for the walk.
 const POLL: Duration = Duration::from_millis(10);
 
@@ -101,8 +97,8 @@ pub trait FindSource: Send + Sync + 'static {
     /// by the search). Never called for a file [`is_online_only`].
     fn open_read(&self, file: &Path) -> Result<Box<dyn Read + Send>, FindSkip>;
     /// The members of the archive `file` ([`members_of`]); `None` when it is not one (its first
-    /// bytes say) or cannot be read. Never called for a file [`is_online_only`]. `cancelled` is
-    /// asked between members.
+    /// bytes say), [`FindSkip::Refused`] when its table cannot be read. Never called for a file
+    /// [`is_online_only`]. `cancelled` is asked between members.
     fn members(
         &self,
         file: &Path,
@@ -131,14 +127,16 @@ pub trait FindSource: Send + Sync + 'static {
 /// The name index, as Alt F7 asks it ([`crate::indexer::Indexer`] in the app).
 pub trait FindIndex: Send + Sync + 'static {
     /// The entries whose name `query` accepts (all of them when it is empty) under `under` (on
-    /// every indexed drive when `None`), the best `max` first. Hidden ones only with `hidden`.
-    /// `None` when `under` is on no indexed drive, or its index is not ready, or when `cancel`
-    /// was raised. Blocks: called on the search's coordinator.
+    /// every indexed drive when `None`), the best `max` first. Hidden ones only with `hidden`;
+    /// folders only with `folders` (« Dossiers aussi »), so that they never take the files'
+    /// room. `None` when `under` is on no indexed drive, or its index is not ready, or when
+    /// `cancel` was raised. Blocks: called on the search's coordinator.
     fn find(
         &self,
         query: &Query,
         under: Option<&Path>,
         hidden: bool,
+        folders: bool,
         max: usize,
         cancel: &AtomicBool,
     ) -> Option<Vec<Hit>>;
@@ -153,6 +151,7 @@ impl FindIndex for NoIndex {
         _query: &Query,
         under: Option<&Path>,
         _hidden: bool,
+        _folders: bool,
         _max: usize,
         _cancel: &AtomicBool,
     ) -> Option<Vec<Hit>> {
@@ -179,12 +178,13 @@ impl FindIndex for LateIndex {
         query: &Query,
         under: Option<&Path>,
         hidden: bool,
+        folders: bool,
         max: usize,
         cancel: &AtomicBool,
     ) -> Option<Vec<Hit>> {
         match self.0.get() {
-            Some(index) => index.find(query, under, hidden, max, cancel),
-            None => NoIndex.find(query, under, hidden, max, cancel),
+            Some(index) => index.find(query, under, hidden, folders, max, cancel),
+            None => NoIndex.find(query, under, hidden, folders, max, cancel),
         }
     }
 }
@@ -243,8 +243,27 @@ pub struct FindEnd {
     pub truncated: bool,
 }
 
+impl FindEnd {
+    /// A search whose thread could not start: stopped, nothing found.
+    fn unstarted() -> FindEnd {
+        FindEnd {
+            stopped: true,
+            by_index: false,
+            read: 0,
+            found: 0,
+            online: 0,
+            refused: 0,
+            took: Duration::ZERO,
+            slow: Vec::new(),
+            rule_error: None,
+            truncated: false,
+        }
+    }
+}
+
 /// Where a search's results, progress and end go: into the state, through the hub's intents'
-/// queue. Called on the search's coordinator thread, one call at a time, never after
+/// queue. Called on the search's coordinator thread (on [`Finder::start`]'s caller when that
+/// thread could not start: then only [`ended`](Self::ended)), one call at a time, never after
 /// [`ended`](Self::ended), and nothing at all after a search was replaced by another on its tab.
 pub trait FindSink: Send + Sync + 'static {
     /// Results, [`BATCH`] at most.
@@ -306,7 +325,7 @@ impl Finder {
             tab,
             generation,
             rule,
-            sink,
+            sink: sink.clone(),
             source: self.source.clone(),
             index: self.index.clone(),
             cancel,
@@ -317,7 +336,10 @@ impl Finder {
             .name("hold-find".into())
             .spawn(move || search.run());
         if spawned.is_err() {
+            // (nothing was searched: the tab must not stay on « Recherche… », nor say all was
+            // looked at; this once, the sink is told on the caller's thread)
             lock(&self.running).remove(&tab);
+            sink.ended(tab, generation, FindEnd::unstarted());
         }
     }
 
@@ -403,20 +425,28 @@ impl Search {
             rule_error: None,
             truncated: false,
         };
-        let compiled = match &self.rule.content {
-            Some(rule) => ContentMatcher::new(rule).map(|_| ()),
-            None => Ok(()),
-        };
-        if let Err(e) = compiled {
-            end.rule_error = Some(e);
-        } else if let Some(hits) = self.by_index() {
-            end.by_index = true;
-            out.add(hits);
-        } else if !self.cancel.load(Ordering::Relaxed) {
-            self.walk(&mut out, &mut end);
+        // (compiled once: every file and thread of the walk share it)
+        let compiled = self
+            .rule
+            .content
+            .as_ref()
+            .map(ContentMatcher::new)
+            .transpose();
+        // a walk that could not start did not search: it ends as stopped, never as complete
+        let mut cut = false;
+        match compiled {
+            Err(e) => end.rule_error = Some(e),
+            Ok(content) => {
+                if let Some(hits) = self.by_index() {
+                    end.by_index = true;
+                    out.add(hits);
+                } else if !self.cancel.load(Ordering::Relaxed) {
+                    cut = !self.walk(content, &mut out, &mut end);
+                }
+            }
         }
         out.flush();
-        end.stopped = self.cancel.load(Ordering::Relaxed) && !out.truncated;
+        end.stopped = (cut || self.cancel.load(Ordering::Relaxed)) && !out.truncated;
         end.truncated = out.truncated;
         end.found = out.sent;
         end.took = self.source.now().saturating_duration_since(started);
@@ -442,18 +472,23 @@ impl Search {
             Places::Indexed => vec![None],
             // (the index knows neither the members of archives nor where a folder's top ends)
             Places::Folders(paths) if name_alone && r.subfolders && !r.in_archives => {
-                walk::roots(paths).into_iter().map(Some).collect()
+                walk::roots(paths, true).into_iter().map(Some).collect()
             }
             Places::Folders(_) => return None,
         };
-        // one more than kept, to know there are more; every one when folders are dropped
-        // after, or they would take the files' room
-        let max = if r.folders { MAX_FOUND + 1 } else { ALL };
+        // one more than kept, to know there are more; the folders left out by the index itself,
+        // or they would take the files' room
+        let max = MAX_FOUND + 1;
         let mut found = Vec::new();
         for under in unders {
-            let hits = self
-                .index
-                .find(&r.name, under.as_deref(), r.hidden, max, &self.cancel)?;
+            let hits = self.index.find(
+                &r.name,
+                under.as_deref(),
+                r.hidden,
+                r.folders,
+                max,
+                &self.cancel,
+            )?;
             found.extend(
                 hits.into_iter()
                     .filter(|h| r.folders || !h.is_dir)
@@ -464,26 +499,28 @@ impl Search {
     }
 
     /// Walks the folders, sending their results as they come, until the walk ends, the
-    /// search is stopped or [`MAX_FOUND`] is reached.
-    fn walk(&self, out: &mut Out<'_>, end: &mut FindEnd) {
+    /// search is stopped or [`MAX_FOUND`] is reached; `content` is the content rule compiled.
+    /// `false` when the walk's thread could not start: nothing was searched.
+    fn walk(&self, content: Option<ContentMatcher>, out: &mut Out<'_>, end: &mut FindEnd) -> bool {
         let Places::Folders(paths) = &self.rule.places else {
-            return;
+            return true;
         };
         let (tx, rx) = mpsc::channel();
         let shared = Arc::new(walk::Shared::new(
             self.source.clone(),
             self.rule.clone(),
+            content,
             self.cancel.clone(),
             tx,
         ));
-        let roots = walk::roots(paths);
+        let roots = walk::roots(paths, self.rule.subfolders);
         {
             let shared = shared.clone();
             let spawned = std::thread::Builder::new()
                 .name("hold-find-walk".into())
                 .spawn(move || walk::run(&shared, roots));
             if spawned.is_err() {
-                return;
+                return false;
             }
         }
         let mut last = self.source.now();
@@ -515,6 +552,7 @@ impl Search {
         end.online = p.online;
         end.refused = p.refused;
         end.slow = shared.slow();
+        true
     }
 }
 

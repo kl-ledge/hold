@@ -1,6 +1,8 @@
 //! Alt F7's content rule against a file read by blocks: one size-limited regular
 //! expression, the encoding found on the first block, and an overlap between blocks.
 
+use std::sync::Arc;
+
 use regex::{Regex, RegexBuilder};
 
 use super::advanced::ContentRule;
@@ -22,10 +24,19 @@ const LIMIT: usize = 1 << 20;
 /// whose matches have no length known in advance.
 const REGEX_OVERLAP: usize = 4096;
 
-/// A content rule, compiled once, fed a file's blocks in order.
-#[derive(Debug)]
+/// A content rule, compiled once, fed a file's blocks in order, then told where the file
+/// ends ([`finish`](Self::finish)). [`fresh`](Self::fresh) gives the same rule for another
+/// file, without compiling it again.
+///
+/// **Bounds of a block.** The text searched is the end kept from the blocks before plus the
+/// new block. One character before that end is kept as context only, so that `\b` and `^`
+/// see what precedes it; and a match that reaches the last character decoded so far waits for
+/// the next block or the end of the file, which decide whether `\b` or `$` hold there.
+/// `^` and `$` hold at each line's start and end (`\n`, `\r\n` or `\r`).
+#[derive(Debug, Clone)]
 pub struct ContentMatcher {
-    regex: Regex,
+    /// Shared by every file of a search, and by its threads.
+    regex: Arc<Regex>,
     /// The characters of the previous blocks kept, so a match across a boundary is found.
     overlap: usize,
     /// Found on the first block.
@@ -34,8 +45,11 @@ pub struct ContentMatcher {
     guessed: bool,
     /// A character or a UTF-16 unit cut at the end of the last block.
     pending: Vec<u8>,
-    /// The end of the text decoded so far, at most `overlap` characters.
+    /// The end of the text decoded so far: a character of context, then at most `overlap`
+    /// characters still to search from.
     tail: String,
+    /// Where the characters still to search start in `tail` (after the context).
+    from: usize,
     found: bool,
 }
 
@@ -54,6 +68,8 @@ impl ContentMatcher {
         };
         let regex = RegexBuilder::new(&pattern)
             .case_insensitive(!rule.case)
+            .multi_line(true)
+            .crlf(true)
             .size_limit(LIMIT)
             .dfa_size_limit(LIMIT)
             .build()
@@ -61,25 +77,39 @@ impl ContentMatcher {
                 regex::Error::CompiledTooBig(_) => ContentError::TooBig,
                 _ => ContentError::Invalid,
             })?;
-        // WHY one more character than the text: the `\b` before a whole word needs the one
-        // before it.
         let overlap = if rule.regex {
             REGEX_OVERLAP
         } else {
-            rule.text.chars().count() + 1
+            rule.text.chars().count()
         };
         Ok(ContentMatcher {
-            regex,
+            regex: Arc::new(regex),
             overlap,
             encoding: None,
             guessed: false,
             pending: Vec::new(),
             tail: String::new(),
+            from: 0,
             found: false,
         })
     }
 
-    /// Whether the rule is found in the file so far, `block` being its next bytes.
+    /// The same rule, compiled once already, for another file.
+    pub fn fresh(&self) -> ContentMatcher {
+        ContentMatcher {
+            regex: self.regex.clone(),
+            overlap: self.overlap,
+            encoding: None,
+            guessed: false,
+            pending: Vec::new(),
+            tail: String::new(),
+            from: 0,
+            found: false,
+        }
+    }
+
+    /// Whether the rule is found in the file so far, `block` being its next bytes. A match
+    /// that reaches the end of `block` is told by the next call, or by [`finish`](Self::finish).
     pub fn feed(&mut self, block: &[u8]) -> bool {
         if self.found || block.is_empty() {
             return self.found;
@@ -98,28 +128,83 @@ impl ContentMatcher {
                 self.pending = bytes.to_vec();
                 return false;
             }
-            None => {
-                let (encoding, bom) = detect(bytes);
-                bytes = &bytes[bom..];
-                self.encoding = Some(encoding);
-                self.guessed = encoding == Encoding::Utf8 && bom == 0;
-                encoding
-            }
+            None => self.detect(&mut bytes),
         };
         // WHY: a Windows-1252 file may start with a whole block of ASCII
         let encoding = if self.guessed && utf8(bytes).is_none() {
-            self.guessed = false;
-            self.encoding = Some(Encoding::Windows1252);
-            Encoding::Windows1252
+            self.become_windows_1252()
         } else {
             encoding
         };
         let (decoded, cut) = decode(bytes, encoding);
         self.pending = cut.to_vec();
+        self.search(&decoded, false)
+    }
+
+    /// Whether the rule is found in the whole file, its last block fed: what a cut character
+    /// left pending is decoded (in Windows-1252 when the file was only guessed UTF-8: « un
+    /// caf\xe9 » ends on an accent, not on half a character), and the end of the file is the
+    /// end of the text.
+    pub fn finish(&mut self) -> bool {
+        if self.found {
+            return true;
+        }
+        let pending = std::mem::take(&mut self.pending);
+        let mut bytes = pending.as_slice();
+        let encoding = match self.encoding {
+            Some(encoding) => encoding,
+            None if bytes.is_empty() => return false,
+            None => self.detect(&mut bytes),
+        };
+        let encoding = if self.guessed && std::str::from_utf8(bytes).is_err() {
+            self.become_windows_1252()
+        } else {
+            encoding
+        };
+        let decoded = match encoding {
+            Encoding::Utf8 => String::from_utf8_lossy(bytes).into_owned(),
+            // (an odd byte or half a surrogate pair at the end: not a character)
+            _ => decode(bytes, encoding).0,
+        };
+        self.search(&decoded, true)
+    }
+
+    /// The encoding of the file whose first bytes are `bytes`, its byte order mark skipped.
+    fn detect(&mut self, bytes: &mut &[u8]) -> Encoding {
+        let (encoding, bom) = detect(bytes);
+        *bytes = &bytes[bom..];
+        self.encoding = Some(encoding);
+        self.guessed = encoding == Encoding::Utf8 && bom == 0;
+        encoding
+    }
+
+    fn become_windows_1252(&mut self) -> Encoding {
+        self.guessed = false;
+        self.encoding = Some(Encoding::Windows1252);
+        Encoding::Windows1252
+    }
+
+    /// Searches the kept tail and `decoded`; `last` when nothing comes after.
+    fn search(&mut self, decoded: &str, last: bool) -> bool {
         let mut text = std::mem::take(&mut self.tail);
-        text.push_str(&decoded);
-        self.found = self.regex.is_match(&text);
-        self.tail = last_chars(&text, self.overlap).to_string();
+        text.push_str(decoded);
+        // WHY: a match reaching the end may be cut by it (« facture|s », « total|est »)
+        // (most blocks match nothing: the cheaper question first)
+        self.found = self.regex.is_match_at(&text, self.from)
+            && self
+                .regex
+                .find_at(&text, self.from)
+                .is_some_and(|m| last || m.end() < text.len());
+        if !self.found && !last {
+            // a match not told yet is at most `overlap` characters, after `from`
+            let keep = (text.len() - last_chars(&text, self.overlap).len()).max(self.from);
+            let context = text[..keep]
+                .char_indices()
+                .next_back()
+                .map_or(keep, |(at, _)| at);
+            self.tail = text[context..].to_string();
+            self.from = keep - context;
+        }
         self.found
     }
 }
