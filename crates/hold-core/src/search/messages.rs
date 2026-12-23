@@ -1,8 +1,9 @@
 //! The French texts of « Rechercher partout » (spec lot 5, Partie 1), word for word.
 
+use super::advanced::{Advanced, DateRule, Places, SizeRule, Unit};
 use super::content::ContentError;
 use crate::drive::DriveKind;
-use crate::format::NBSP;
+use crate::format::{LocalOffset, NBSP, datetime_fr, size_short_fr};
 use crate::messages::count_fr;
 
 /// The list's header, left: `1 284 résultats`; at the bound, `Plus de 10 000 résultats`;
@@ -25,8 +26,22 @@ pub fn no_name_contains(text: &str) -> String {
     format!("Aucun nom ne contient « {} ».", text.trim())
 }
 
-/// The list's foot (PR 2: neither Maj Entrée nor Alt F7 yet).
-pub const FOOTER: &[(&str, &str)] = &[("Entrée", "ouvrir"), ("Ctrl Entrée", "dans l'autre volet")];
+/// The list's foot.
+pub const FOOTER: &[(&str, &str)] = &[
+    ("Entrée", "ouvrir"),
+    ("Ctrl Entrée", "dans l'autre volet"),
+    ("Maj Entrée", "tout dans un volet"),
+    ("Alt F7", "recherche avancée"),
+];
+
+/// The list's foot when nothing is found.
+pub const FOOTER_NOTHING: &[(&str, &str)] = &[
+    ("Entrée", "chercher dans le contenu"),
+    ("Alt F7", "recherche avancée"),
+];
+
+/// Under the line of a search that found nothing: Enter, or Alt Shift F7, opens Alt F7 filled.
+pub const CONTENT_TOO: &str = "Chercher aussi dans le contenu (Alt Maj F7)";
 
 /// The foot of the past searches.
 pub const FOOTER_HISTORY: &[(&str, &str)] =
@@ -123,4 +138,140 @@ pub fn content_error(error: ContentError) -> &'static str {
         }
         ContentError::TooBig => "Expression régulière trop lourde : simplifiez-la.",
     }
+}
+
+// ---- Alt F7's results tab (spec lot 5, Partie 3) ---------------------------------------
+
+/// `n` and its noun, singular for 0 and 1, as `u64`.
+fn counted_u64(n: u64, singular: &str, plural: &str) -> String {
+    format!("{} {}", count_fr(n), if n <= 1 { singular } else { plural })
+}
+
+/// `37 trouvés`, `1 trouvé`; at zero, `Aucun trouvé`.
+fn found_fr(found: u64) -> String {
+    if found == 0 {
+        "Aucun trouvé".to_string()
+    } else {
+        counted_u64(found, "trouvé", "trouvés")
+    }
+}
+
+/// A duration as the end line writes it: `4,2 s`, one decimal, a decimal comma.
+pub fn seconds_fr(ms: u64) -> String {
+    let tenths = (ms + 50) / 100;
+    format!("{},{}{NBSP}s", tenths / 10, tenths % 10)
+}
+
+/// The tab's title: `Recherche : *.pdf`; `Recherche : tous les fichiers` when « Rechercher »
+/// is empty.
+pub fn results_title(text: &str) -> String {
+    match text.trim() {
+        "" => "Recherche : tous les fichiers".to_string(),
+        text => format!("Recherche : {text}"),
+    }
+}
+
+/// The status line while the search runs: `Recherche… 12 430 fichiers lus · 37 trouvés ·
+/// D:\Projets\2024\…`; without a folder read yet, the counts alone.
+pub fn running(read: u64, found: u64, at: &str) -> String {
+    let counts = format!(
+        "Recherche… {} · {}",
+        counted_u64(read, "fichier lu", "fichiers lus"),
+        counted_u64(found, "trouvé", "trouvés")
+    );
+    match at.trim_end_matches('\\') {
+        "" => counts,
+        at => format!("{counts} · {at}\\…"),
+    }
+}
+
+/// Escape stopped it: `Arrêtée : 37 trouvés`, `Arrêtée : 1 trouvé`.
+pub fn stopped(found: u64) -> String {
+    format!("Arrêtée : {}", counted_u64(found, "trouvé", "trouvés"))
+}
+
+/// The end of a search that read files: `37 trouvés dans 12 430 fichiers, en 4,2 s`, then
+/// `· 12 en ligne non lus · 3 refusés` for what was skipped; `Aucun trouvé dans …` at zero.
+pub fn finished(found: u64, read: u64, ms: u64, online: u64, refused: u64) -> String {
+    let mut line = format!(
+        "{} dans {}, en {}",
+        found_fr(found),
+        counted_u64(read, "fichier", "fichiers"),
+        seconds_fr(ms)
+    );
+    if online > 0 {
+        line.push_str(&format!(
+            " · {}",
+            counted_u64(online, "en ligne non lu", "en ligne non lus")
+        ));
+    }
+    if refused > 0 {
+        line.push_str(&format!(" · {}", counted_u64(refused, "refusé", "refusés")));
+    }
+    line
+}
+
+/// The end of a name alone found by the index: `37 trouvés dans l'index, en 0,1 s`.
+pub fn finished_by_index(found: u64, ms: u64) -> String {
+    format!("{} dans l'index, en {}", found_fr(found), seconds_fr(ms))
+}
+
+/// Ctrl F's results put in a tab (Maj Entrée), as the index gave them: `37 trouvés dans
+/// l'index`.
+pub fn from_index(found: u64) -> String {
+    format!("{} dans l'index", found_fr(found))
+}
+
+/// Maj Entrée past the bound.
+pub const FIRST_RESULTS: &str = "Les 10 000 premiers résultats : précisez la recherche.";
+
+/// The gray line of a search on « Tous les lecteurs indexés » (Partie 2).
+pub const NOT_SEARCHED: &str =
+    "AppData, node_modules et .git ne sont pas cherchés : choisissez un dossier pour y chercher.";
+
+/// F7 in a results tab.
+pub const NO_NEW_FOLDER: &str = "Pas de nouveau dossier dans des résultats de recherche.";
+
+/// Shift F4 in a results tab (the spec names the key without a text: F7's, for a file).
+pub const NO_NEW_FILE: &str = "Pas de nouveau fichier dans des résultats de recherche.";
+
+/// The search in words, for the path line of its tab: `*.pdf · contenu « facture » · dans
+/// D:\Projets`.
+pub fn results_line(rule: &Advanced, tz: &dyn LocalOffset) -> String {
+    let mut parts = vec![match rule.text.trim() {
+        "" => "tous les fichiers".to_string(),
+        text => text.to_string(),
+    }];
+    if let Some(c) = &rule.content {
+        parts.push(format!("contenu « {} »", c.text));
+    }
+    match rule.size {
+        Some(SizeRule::Over(b)) => parts.push(format!("plus de {}", size_short_fr(b))),
+        Some(SizeRule::Under(b)) => parts.push(format!("moins de {}", size_short_fr(b))),
+        None => {}
+    }
+    match rule.modified {
+        Some(DateRule::Since(ms)) => {
+            let date = datetime_fr(ms, tz);
+            let day = date.split(' ').next().unwrap_or_default();
+            parts.push(format!("depuis le {day}"));
+        }
+        Some(DateRule::Last { count: 1, unit }) => parts.push(match unit {
+            Unit::Days => "le dernier jour".to_string(),
+            Unit::Months => "le dernier mois".to_string(),
+        }),
+        Some(DateRule::Last { count, unit }) => parts.push(match unit {
+            Unit::Days => format!("ces {count} derniers jours"),
+            Unit::Months => format!("ces {count} derniers mois"),
+        }),
+        None => {}
+    }
+    parts.push(match &rule.places {
+        Places::Indexed => "dans tous les lecteurs indexés".to_string(),
+        Places::Folders(paths) => {
+            let paths: Vec<_> = paths.iter().map(|p| p.to_string_lossy()).collect();
+            format!("dans {}", paths.join(" ; "))
+        }
+    });
+    parts.join(" · ")
 }

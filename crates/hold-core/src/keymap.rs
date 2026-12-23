@@ -298,6 +298,15 @@ pub enum Action {
     SearchLeave,
     /// Delete, in the past searches (the field empty): takes the one chosen off the list.
     SearchForget,
+    /// Shift Enter, in the list of « Rechercher partout »: every result in a results tab of the
+    /// active pane.
+    SearchAllToPane,
+    /// Alt F7: the « Recherche avancée » window; in a results tab, filled with its search.
+    AdvancedSearch,
+    /// Alt Shift F7: the same window, the cursor in « Contenu ».
+    AdvancedSearchContent,
+    /// Escape, in a results tab: the search stops. Nothing elsewhere.
+    SearchStop,
 }
 
 /// Where a key works: the rule of `docs/shortcuts.md` « Règles », a key of one context may
@@ -350,7 +359,11 @@ impl Action {
             | Action::SearchOpenOther
             | Action::SearchClose
             | Action::SearchLeave
-            | Action::SearchForget => &[KeyContext::Search],
+            | Action::SearchForget
+            | Action::SearchAllToPane => &[KeyContext::Search],
+            Action::AdvancedSearch | Action::AdvancedSearchContent => {
+                &[KeyContext::List, KeyContext::Search]
+            }
             Action::ScrollPageUp
             | Action::ScrollPageDown
             | Action::ScrollTop
@@ -531,6 +544,10 @@ pub fn default_keymap() -> Vec<KeyBinding> {
         ("Escape", SearchClose),
         ("Tab", SearchLeave),
         ("Delete", SearchForget),
+        ("Shift+Enter", SearchAllToPane),
+        ("Alt+F7", AdvancedSearch),
+        ("Alt+Shift+F7", AdvancedSearchContent),
+        ("Escape", SearchStop),
     ]
     .into_iter()
     .map(|(k, a)| (k.to_string(), a))
@@ -983,6 +1000,13 @@ mod tests {
             "Retirer une recherche de l’historique",
             Action::SearchForget,
         ),
+        (
+            "Mettre tous les résultats dans un onglet",
+            Action::SearchAllToPane,
+        ),
+        ("Recherche avancée", Action::AdvancedSearch),
+        ("Rechercher dans le contenu", Action::AdvancedSearchContent),
+        ("Arrêter la recherche", Action::SearchStop),
     ];
 
     /// A key of `docs/shortcuts.md` (`Ctrl Maj F3`, `Retour arrière`) in the table's form.
@@ -1048,8 +1072,8 @@ mod tests {
     #[test]
     fn shortcuts_md_counts_its_actions() {
         let text = include_str!("../../../docs/shortcuts.md");
-        assert!(text.contains("126 actions au total."));
-        assert_eq!(shortcuts_md().len(), 126, "one line per action");
+        assert!(text.contains("128 actions au total."));
+        assert_eq!(shortcuts_md().len(), 128, "one line per action");
         for label in ["Annuler", "Rétablir", "Menu contextuel"] {
             assert!(shortcuts_md().contains_key(label), "{label}");
         }
@@ -1514,7 +1538,11 @@ mod tests {
             plain_in("Escape", KeyContext::Line),
             Some(Action::ClearLine)
         );
-        assert_eq!(plain_in("Escape", KeyContext::List), None);
+        // (in the list, Escape stops a results tab's search, and does nothing elsewhere)
+        assert_eq!(
+            plain_in("Escape", KeyContext::List),
+            Some(Action::SearchStop)
+        );
         // the line's own keys never reach the list's: Enter there is not Open
         assert_eq!(plain_in("Enter", KeyContext::Line), None);
         assert_eq!(plain_in("ArrowDown", KeyContext::Line), None);
@@ -1592,7 +1620,10 @@ mod tests {
         assert_eq!(quick("End"), Some(Action::ScrollBottom));
         assert_eq!(quick("F5"), None);
         // the list keeps its own
-        assert_eq!(plain_in("Escape", KeyContext::List), None);
+        assert_eq!(
+            plain_in("Escape", KeyContext::List),
+            Some(Action::SearchStop)
+        );
         assert_eq!(plain_in("Tab", KeyContext::List), Some(Action::OtherPane));
         assert_eq!(plain_in("F3", KeyContext::List), Some(Action::View));
     }

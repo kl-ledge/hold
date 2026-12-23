@@ -19,7 +19,9 @@ use crate::ops::view::{DialogView, OpsView, RenameView};
 use crate::path;
 use crate::settings::Letters;
 use crate::sort::SortSpec;
-use crate::state::{Content, Core, ListState, SearchView, Tab, View, ViewToken};
+use crate::state::{
+    AdvancedWindow, Content, Core, ListState, ResultsTab, SearchView, Tab, View, ViewToken,
+};
 use crate::update::UpdateView;
 
 /// Everything the views render.
@@ -66,6 +68,8 @@ pub struct Snapshot {
     /// The tooltip of « Rechercher partout »: where the index stands; empty before the
     /// index says anything.
     pub index_tip: String,
+    /// Alt F7's window, while it is open (lot 5).
+    pub advanced: Option<AdvancedWindow>,
 }
 
 /// What the quick view or the viewer shows of an entry.
@@ -261,6 +265,11 @@ pub struct TabView {
     pub history: Vec<HistoryPlace>,
     /// The entry being renamed in the list (Shift F6).
     pub rename: Option<RenameView>,
+    /// The tab shows a search's results (lot 5): their line, status and gray line. The rows
+    /// then have the « Dossier » column ([`RowsPage::folders`](crate::rows::RowsPage)), the
+    /// sort may be by it ([`SortKey::Folder`](crate::sort::SortKey)), `path` is the results'
+    /// own path, `drive` and `crumbs` are empty.
+    pub results: Option<ResultsTab>,
 }
 
 /// A folder of the history popup.
@@ -323,7 +332,10 @@ impl Core {
                         .iter()
                         .map(|t| TabTitle {
                             id: t.id,
-                            title: path::title(t.path()),
+                            title: match t.place.results().filter(|_| t.shows_results()) {
+                                Some(r) => r.title.clone(),
+                                None => path::title(t.path()),
+                            },
                             locked: t.locked,
                         })
                         .collect(),
@@ -378,6 +390,7 @@ impl Core {
             viewer: self.viewer_view(),
             search: self.search_view(),
             index_tip: self.index_tip(),
+            advanced: self.advanced_view(),
         }
     }
 
@@ -429,7 +442,11 @@ impl Core {
     /// A pane's active tab; `tree`, the favourites, for its star.
     fn tab_view(&self, tab: &Tab, tree: &[Favorite]) -> TabView {
         let dir = tab.path();
-        let drive = path::drive_label(dir);
+        let results = self.results_view(tab);
+        let drive = match results {
+            Some(_) => String::new(),
+            None => path::drive_label(dir),
+        };
         let archive = tab.place.archive();
         let up = tab.up();
         let list = &tab.list;
@@ -473,7 +490,7 @@ impl Core {
             cursor: tab.cursor.row,
             cursor_name: list
                 .entry_at(tab.cursor.row, up)
-                .map(|e| e.name.to_string()),
+                .map(|e| e.shown_name().to_string()),
             generation: tab.generation,
             listing: match list.state {
                 ListState::Ready => ListingState::Ready,
@@ -525,14 +542,16 @@ impl Core {
                         .get(i as usize)
                         .is_some_and(|e| e.name == r.name)
                 })?;
-                let (a, b) = names::selection(&r.name, r.is_dir);
+                let name = crate::entry::shown_name(&r.name);
+                let (a, b) = names::selection(name, r.is_dir);
                 Some(RenameView {
                     row: at as u32 + u32::from(up),
-                    value: r.name.to_string(),
+                    value: name.to_string(),
                     select: [a, b],
                     refusal: r.refusal.clone(),
                 })
             }),
+            results,
         }
     }
 }

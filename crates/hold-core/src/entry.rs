@@ -82,6 +82,32 @@ impl Entry {
     pub fn is_system(&self) -> bool {
         self.attrs & attrs::SYSTEM != 0
     }
+
+    /// The name the Name column shows: [`name`](Self::name), but for a search's result,
+    /// whose `name` is its whole path, the last part of it.
+    pub fn shown_name(&self) -> &str {
+        shown_name(&self.name)
+    }
+
+    /// The folder a search's result is in (`D:\Projets\2024`); `""` for an entry of a folder,
+    /// whose name has no `\`.
+    pub fn folder(&self) -> &str {
+        self.name.rsplit_once('\\').map_or("", |(dir, _)| dir)
+    }
+}
+
+/// The last part of `name`, after its last `\`: the whole of a folder's entry name, the file
+/// name of a search's result (see [`Entry::shown_name`]).
+pub fn shown_name(name: &str) -> &str {
+    name.rsplit('\\').next().unwrap_or(name)
+}
+
+/// The entry of a search's result: named by its whole `path` (a folder's entries are
+/// named by their name), its extension that of `entry`'s name.
+pub fn result_entry(path: &str, entry: &Entry) -> Entry {
+    let mut e = entry.clone();
+    e.name = path.into();
+    e
 }
 
 /// The Name and Ext. columns of an item: for a file, the extension is what follows the
@@ -114,7 +140,7 @@ impl Filter {
             && self
                 .name
                 .as_deref()
-                .is_none_or(|n| crate::jump::contains(&e.name, n))
+                .is_none_or(|n| crate::jump::contains(e.shown_name(), n))
     }
 
     /// Whether every entry this filter shows, `other` shows too: the same hidden files, and a

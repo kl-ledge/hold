@@ -32,6 +32,10 @@ impl Core {
             return false;
         };
         let tab = self.tab_mut(p, t);
+        // (a search's results are where the state says: the listing knows no more of them)
+        if crate::archive::results_id(tab.path()).is_some() {
+            return false;
+        }
         // (read again: it is still called what it was)
         if let (Place::Archive(new), Some(old)) = (&mut place, tab.place.archive())
             && new.kind.is_empty()
@@ -43,6 +47,7 @@ impl Core {
             return false;
         }
         match &place {
+            Place::Results(_) => {}
             Place::Disk => tab.on_disk = Some(tab.path().to_path_buf()),
             // (what is told to be the archive, or in it, is no folder of the disk any more)
             Place::Archive(a) => {
@@ -64,12 +69,15 @@ impl Core {
         self.panes
             .iter()
             .flat_map(|pane| &pane.tabs)
-            .any(|t| t.place != Place::Disk)
+            .any(|t| matches!(t.place, Place::Archive(_)))
     }
 
     /// Where tab `t`'s folder is, before its listing says: in the archive it is in already, or
     /// one another tab is in (of a pane shown: a hidden one is not kept up to date).
     pub(super) fn place_known(&self, p: usize, t: usize) -> Place {
+        if let Some(place) = self.results_known(p, t) {
+            return place;
+        }
         let tab = self.tab(p, t);
         let others = self.panes[..self.shown()].iter().flat_map(|p| &p.tabs);
         let known: Vec<ArchivePlace> = std::iter::once(&tab.place)

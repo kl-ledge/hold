@@ -540,6 +540,48 @@ fn rows_refuses_stale_generation() {
 }
 
 #[test]
+fn a_search_s_results_are_listed_like_a_folder_and_forgotten_with_their_tab() {
+    use hold_core::search::{Advanced, Places};
+    let r = rig(None);
+    r.ready();
+    let (tx, rx) = mpsc::channel();
+    r.hub.intent(move |core| {
+        let rule = Advanced::named("*.txt", Places::Folders(vec![PathBuf::from(r"D:\x")]));
+        let fx = core.advanced_start(rule);
+        tx.send((fx.find[0].tab, fx.find[0].run)).unwrap();
+        fx
+    });
+    let (tab, run) = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    let file = |path: &str| {
+        let name = path.rsplit('\\').next().unwrap();
+        (
+            PathBuf::from(path),
+            Entry::new(name, EntryKind::File, 10, 0, 0),
+        )
+    };
+    r.hub.intent(move |core| {
+        core.on_found(
+            tab,
+            run,
+            vec![file(r"D:\x\sous\b.txt"), file(r"D:\x\a.txt")],
+        )
+    });
+    let s = r.until(|s| {
+        let t = &s.panes[0].tab;
+        t.id == tab && t.results.is_some() && t.row_count == 2 && t.listing == ListingState::Ready
+    });
+    let page = r.hub.rows(tab, s.panes[0].tab.generation, 0, 10).unwrap();
+    let names: Vec<&str> = page.rows.iter().map(|row| row.0.as_str()).collect();
+    assert_eq!(names, ["a", "b"]);
+    let folders = page.folders.expect("the Folder column");
+    assert_eq!(folders[1], ["sous".to_string(), r"D:\x\sous".to_string()]);
+    assert_eq!(r.hub.inner.results.kept(), 1);
+    r.hub.intent(move |core| core.tab_close(tab));
+    r.until(|s| s.panes[0].tabs.len() == 1);
+    assert_eq!(r.hub.inner.results.kept(), 0);
+}
+
+#[test]
 fn two_intents_in_one_frame_give_one_snapshot() {
     // a long frame, so that a slow machine still sends both intents within it
     let r = rig_with(None, Duration::from_secs(1));
