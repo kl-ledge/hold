@@ -8,7 +8,7 @@
 //! size, lines of the command line to carry out, an entry to preview). Their results come
 //! back through [`Core::on_progress`], [`Core::on_failed`], [`Core::on_open_failed`],
 //! [`Core::on_size`], [`Core::on_command_folder`], [`Core::on_folder_missing`],
-//! [`Core::on_launch_failed`], [`Core::on_preview`], [`Core::on_dest_check`] and
+//! [`Core::on_launch_failed`], [`Core::on_preview`], [`Core::on_dest_check`], [`Core::on_rename_check`] and
 //! [`Core::on_password`].
 
 mod accounts;
@@ -101,7 +101,7 @@ pub use accounts::{AccountJob, ConnectError};
 pub use clip::{ClipJob, MenuAt, MenuChoice, MenuJob, MenuTarget, PropertiesJob};
 pub use ops::{
     BinCheckJob, Conflict, ConflictChoice, DestCheckJob, DestRefused, Facts, OpAnswer, OpControl,
-    OpJob, RoomChoice,
+    OpJob, RenameCheckJob, RoomChoice,
 };
 pub use pane::MAX_CLOSED;
 pub use passwords::PasswordJob;
@@ -322,6 +322,9 @@ pub struct Effects {
     pub bin_checks: Vec<BinCheckJob>,
     /// Whether the Copy and Move windows' destination will do.
     pub dest_checks: Vec<DestCheckJob>,
+    /// Whether the names committed in the rename field of results tabs are taken in their
+    /// result's folder.
+    pub rename_checks: Vec<RenameCheckJob>,
     /// Passwords typed, to try on their archives.
     pub passwords: Vec<PasswordJob>,
     /// Accounts to connect Windows to a server with.
@@ -383,6 +386,7 @@ impl Effects {
         self.op_answers.extend(other.op_answers);
         self.bin_checks.extend(other.bin_checks);
         self.dest_checks.extend(other.dest_checks);
+        self.rename_checks.extend(other.rename_checks);
         self.passwords.extend(other.passwords);
         self.accounts.extend(other.accounts);
         self.password_stops.extend(other.password_stops);
@@ -425,6 +429,7 @@ impl Effects {
             && self.op_answers.is_empty()
             && self.bin_checks.is_empty()
             && self.dest_checks.is_empty()
+            && self.rename_checks.is_empty()
             && self.passwords.is_empty()
             && self.accounts.is_empty()
             && self.password_stops.is_empty()

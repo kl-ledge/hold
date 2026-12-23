@@ -11,16 +11,18 @@
 //! one is `hold-win`'s engine (`windows::WinOps`).
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use hold_core::listing::TabId;
 use hold_core::ops::queue::Lanes;
 use hold_core::ops::{OpId, Outcome, Progress, Resolve, Work};
 use hold_core::state::{
-    BinCheckJob, Conflict, DestCheckJob, DestRefused, OpAnswer, OpControl, OpJob, RoomChoice,
+    BinCheckJob, Conflict, DestCheckJob, DestRefused, OpAnswer, OpControl, OpJob, RenameCheckJob,
+    RoomChoice,
 };
 
 /// Where operations are carried out: the disk (`hold-win`), or a test's fake.
@@ -34,6 +36,9 @@ pub trait OpSource: Send + Sync + 'static {
     /// What the recycle bin refuses of `paths` (a network drive, a USB key, an item larger
     /// than the bin, the bin switched off). Blocks: called on a worker.
     fn bin_refused(&self, paths: &[PathBuf]) -> Vec<PathBuf>;
+    /// The name of the file or folder at `path`, as on disk, when one is there: names
+    /// compared without case, as Windows does. Blocks: called on a worker.
+    fn name_taken(&self, path: &Path) -> Option<String>;
 }
 
 /// Where the service's news goes: the hub, which hands them to the state.
@@ -50,6 +55,9 @@ pub trait OpSink: Send + Sync + 'static {
     fn bin_check(&self, check: u64, refused: Vec<PathBuf>);
     /// Why the operation a Copy or Move window asks cannot go to its destination, if it cannot.
     fn dest_check(&self, check: u64, refused: Option<DestRefused>);
+    /// The name found where the rename field of results tab `tab` would put its result, if
+    /// one is there.
+    fn rename_check(&self, tab: TabId, check: u64, existing: Option<String>);
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -241,6 +249,29 @@ impl Operations {
             .spawn(move || answer.give(look(&job.work)));
     }
 
+    /// Looks for the name a rename in a results tab would give, in the result's folder, on a
+    /// `hold-rename-check` thread.
+    pub fn check_rename(&self, job: RenameCheckJob) {
+        let source = self.source.clone();
+        self.check_rename_with(job, move |to| source.name_taken(to));
+    }
+
+    fn check_rename_with(
+        &self,
+        job: RenameCheckJob,
+        look: impl FnOnce(&Path) -> Option<String> + Send + 'static,
+    ) {
+        let answer = RenameAnswer {
+            sink: self.sink.clone(),
+            tab: job.tab,
+            check: job.check,
+            existing: None,
+        };
+        let _ = std::thread::Builder::new()
+            .name("hold-rename-check".into())
+            .spawn(move || answer.give(look(&job.to)));
+    }
+
     /// The latest progress of each operation since the last call.
     pub fn take_progress(&self) -> Vec<(OpId, Progress)> {
         lock(&self.shared.progress).drain().collect()
@@ -297,6 +328,29 @@ impl DestAnswer {
 impl Drop for DestAnswer {
     fn drop(&mut self) {
         self.sink.dest_check(self.check, self.refused.take());
+    }
+}
+
+/// Answers a look for a rename's name as it goes: also when its thread panics or never starts
+/// (as free: the rename itself then says what is wrong), so that the field never waits for
+/// ever.
+struct RenameAnswer {
+    sink: Arc<dyn OpSink>,
+    tab: TabId,
+    check: u64,
+    existing: Option<String>,
+}
+
+impl RenameAnswer {
+    fn give(mut self, existing: Option<String>) {
+        self.existing = existing;
+    }
+}
+
+impl Drop for RenameAnswer {
+    fn drop(&mut self) {
+        self.sink
+            .rename_check(self.tab, self.check, self.existing.take());
     }
 }
 
@@ -461,6 +515,7 @@ impl OpCtl {
             fn done(&self, _: OpId, _: Outcome) {}
             fn bin_check(&self, _: u64, _: Vec<PathBuf>) {}
             fn dest_check(&self, _: u64, _: Option<DestRefused>) {}
+            fn rename_check(&self, _: TabId, _: u64, _: Option<String>) {}
         }
         let (send, replies) = mpsc::channel();
         OpCtl(Arc::new(CtlInner {
@@ -548,6 +603,10 @@ mod tests {
         fn bin_refused(&self, _: &[PathBuf]) -> Vec<PathBuf> {
             Vec::new()
         }
+
+        fn name_taken(&self, _: &Path) -> Option<String> {
+            None
+        }
     }
 
     struct Ends(Mutex<Sender<Outcome>>);
@@ -561,6 +620,7 @@ mod tests {
         }
         fn bin_check(&self, _: u64, _: Vec<PathBuf>) {}
         fn dest_check(&self, _: u64, _: Option<DestRefused>) {}
+        fn rename_check(&self, _: TabId, _: u64, _: Option<String>) {}
     }
 
     #[test]
@@ -603,6 +663,7 @@ mod tests {
             fn dest_check(&self, check: u64, refused: Option<DestRefused>) {
                 let _ = lock(&self.0).send((check, refused));
             }
+            fn rename_check(&self, _: TabId, _: u64, _: Option<String>) {}
         }
         let (tx, said) = mpsc::channel();
         let ops = Operations::new(Arc::new(Disk::default()), Arc::new(Said(Mutex::new(tx))));
@@ -637,5 +698,38 @@ mod tests {
         );
         assert_eq!(words::left(1), "1 élément");
         assert_eq!(words::left(3), "3 éléments");
+    }
+
+    /// A look for a rename's name that ends without an answer still gives one (free), on its
+    /// own thread.
+    #[test]
+    fn a_rename_name_always_has_an_answer() {
+        type Got = (TabId, u64, Option<String>, Option<String>);
+        struct Said(Mutex<Sender<Got>>);
+        impl OpSink for Said {
+            fn lanes(&self, _: OpId, _: Lanes) {}
+            fn conflicts(&self, _: OpId, _: Vec<Conflict>) {}
+            fn room(&self, _: OpId, _: u64, _: u64, _: String) {}
+            fn done(&self, _: OpId, _: Outcome) {}
+            fn bin_check(&self, _: u64, _: Vec<PathBuf>) {}
+            fn dest_check(&self, _: u64, _: Option<DestRefused>) {}
+            fn rename_check(&self, tab: TabId, check: u64, existing: Option<String>) {
+                let thread = std::thread::current().name().map(String::from);
+                let _ = lock(&self.0).send((tab, check, existing, thread));
+            }
+        }
+        let (tx, said) = mpsc::channel();
+        let ops = Operations::new(Arc::new(Disk::default()), Arc::new(Said(Mutex::new(tx))));
+        let job = |check| RenameCheckJob {
+            tab: TabId(7),
+            check,
+            to: "x".into(),
+        };
+        let next = || said.recv_timeout(Duration::from_secs(20)).unwrap();
+        let thread = Some("hold-rename-check".to_string());
+        ops.check_rename_with(job(1), |_| panic!("on purpose"));
+        assert_eq!(next(), (TabId(7), 1, None, thread.clone()));
+        ops.check_rename_with(job(2), |to| Some(to.display().to_string()));
+        assert_eq!(next(), (TabId(7), 2, Some("x".into()), thread));
     }
 }

@@ -143,6 +143,20 @@ pub struct DestCheckJob {
     pub work: Work,
 }
 
+/// Whether a name typed in the rename field of a results tab is taken in its result's folder,
+/// which the tab does not list. The answer comes back through [`Core::on_rename_check`] with
+/// `tab` and `check`, the field staying open until then.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenameCheckJob {
+    /// The tab of the field.
+    pub tab: TabId,
+    /// The commit of the field: a later one, or the field closing, makes it late.
+    pub check: u64,
+    /// The path the result would get. Taken when a file or folder of that name exists there,
+    /// names compared without case as Windows does.
+    pub to: PathBuf,
+}
+
 /// Why an operation cannot go to the destination asked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DestRefused {
@@ -1702,12 +1716,15 @@ impl Core {
             name: e.name.clone(),
             is_dir: e.is_dir(),
             refusal: None,
+            pending: None,
         };
         self.tab_mut(p, t).rename = Some(renaming);
     }
 
     /// Enter in the rename field (`next`: Tab, which then renames the next row). A name
-    /// unchanged closes the field; a refused one keeps it open with its bubble.
+    /// unchanged closes the field; a refused one keeps it open with its bubble. In a results
+    /// tab, whose list does not hold the result's folder, the field stays open while the name
+    /// is looked for there ([`on_rename_check`](Self::on_rename_check)).
     pub fn rename_commit(&mut self, tab: TabId, text: &str, next: bool) -> Effects {
         let mut fx = Effects::default();
         let Some((p, t)) = self.locate(tab) else {
@@ -1719,31 +1736,81 @@ impl Core {
         // (a search's result is named by its whole path: its name is the last part)
         let shown = crate::entry::shown_name(&r.name);
         if text != shown {
+            let results = self.tab(p, t).shows_results();
             let refusal = names::check(text, false).err().or_else(|| {
-                names::exists_here(&self.tab(p, t).list.entries, text, Some(&r.name))
+                // (a results tab lists whole paths: its folder is looked at on disk below)
+                (!results)
+                    .then(|| names::exists_here(&self.tab(p, t).list.entries, text, Some(&r.name)))
+                    .flatten()
                     .map(|e| NameRefusal::Exists(e.name.to_string()))
             });
             if let Some(refusal) = refusal {
                 if let Some(r) = &mut self.tab_mut(p, t).rename {
                     r.refusal = Some(refusal.text());
+                    r.pending = None;
                 }
                 return fx;
             }
             let from = path::join(self.tab(p, t).path(), &r.name);
             let dir = path::parent(&from).unwrap_or_else(|| self.tab(p, t).path().to_path_buf());
-            let work = Work::Rename {
-                to: path::join(&dir, text),
-                from,
-            };
-            self.start_op(work, tab, Origin::New, false, &mut fx);
+            let to = path::join(&dir, text);
+            // (only the case changed: the same file, which Windows does not count as taken)
+            if results && !path::same(&from, &to) {
+                let check = self.next_window();
+                if let Some(r) = &mut self.tab_mut(p, t).rename {
+                    r.pending = Some(super::tab::PendingRename {
+                        check,
+                        from,
+                        to: to.clone(),
+                        next,
+                    });
+                }
+                fx.rename_checks.push(RenameCheckJob { tab, check, to });
+                return fx;
+            }
+            self.start_op(Work::Rename { from, to }, tab, Origin::New, false, &mut fx);
         }
+        self.rename_done(p, t, next, &mut fx);
+        fx
+    }
+
+    /// Whether the name committed with `check` in the rename field of `tab` is taken in the
+    /// result's folder: `existing` is the name found there, as on disk. Taken, the field stays
+    /// open with « « nom » existe déjà ici. »; free, the rename starts and the field closes as
+    /// [`rename_commit`](Self::rename_commit) does. Late (another commit, the field closed):
+    /// nothing.
+    pub fn on_rename_check(&mut self, tab: TabId, check: u64, existing: Option<String>) -> Effects {
+        let mut fx = Effects::default();
+        let Some((p, t)) = self.locate(tab) else {
+            return fx;
+        };
+        let Some(r) = &mut self.tab_mut(p, t).rename else {
+            return fx;
+        };
+        let Some(pending) = r.pending.take_if(|q| q.check == check) else {
+            return fx;
+        };
+        if let Some(name) = existing {
+            r.refusal = Some(NameRefusal::Exists(name).text());
+            return fx;
+        }
+        let work = Work::Rename {
+            from: pending.from,
+            to: pending.to,
+        };
+        self.start_op(work, tab, Origin::New, false, &mut fx);
+        self.rename_done(p, t, pending.next, &mut fx);
+        fx
+    }
+
+    /// The rename field closes; `next` (Tab): the next row is renamed.
+    fn rename_done(&mut self, p: usize, t: usize, next: bool, fx: &mut Effects) {
         self.tab_mut(p, t).rename = None;
         if next {
             self.move_cursor(p, t, |row, _| row.saturating_add(1));
             self.rename_begin(p, t);
         }
-        self.follow_preview(&mut fx);
-        fx
+        self.follow_preview(fx);
     }
 
     /// Escape, a click elsewhere: the field closes, the name stays.

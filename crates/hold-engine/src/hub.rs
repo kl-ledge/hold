@@ -730,8 +730,8 @@ impl Inner {
     }
 
     /// Hands the operations' effects to the service: operations to start, those the queue
-    /// lets run, pauses, resumes, cancels, answers, and the checks of the recycle bin and of a
-    /// destination.
+    /// lets run, pauses, resumes, cancels, answers, and the checks of the recycle bin, of a
+    /// destination and of a rename's name in a results tab.
     fn operations(&self, fx: &Effects) {
         let Some(ops) = &self.ops else {
             return;
@@ -753,6 +753,9 @@ impl Inner {
         }
         for job in &fx.dest_checks {
             ops.check_dest(job.clone());
+        }
+        for job in &fx.rename_checks {
+            ops.check_rename(job.clone());
         }
         if !fx.ops.is_empty() {
             self.tick_on();
@@ -1505,6 +1508,10 @@ impl OpSink for OpsTo {
 
     fn dest_check(&self, check: u64, refused: Option<DestRefused>) {
         self.intent(move |core| core.on_dest_check(check, refused));
+    }
+
+    fn rename_check(&self, tab: TabId, check: u64, existing: Option<String>) {
+        self.intent(move |core| core.on_rename_check(tab, check, existing));
     }
 }
 

@@ -571,7 +571,7 @@ fn file_keys_work() {
     let rename = tab_view(&core).rename.expect("the field");
     assert_eq!(rename.value, "b.pdf");
     let tab = tab_view(&core).id;
-    let fx = core.rename_commit(tab, "c.pdf", false);
+    let fx = renamed(&mut core, tab, "c.pdf");
     match &fx.ops[0].work {
         Work::Rename { from, to } => {
             assert_eq!(from, &b);
@@ -601,7 +601,7 @@ fn done_ops_update_the_results() {
     // Shift F6 renames b.pdf: the row follows, the cursor on it
     on(&mut core, "b.pdf");
     act(&mut core, Action::RenameInPlace);
-    let job = core.rename_commit(tab, "e.pdf", false).ops.remove(0);
+    let job = renamed(&mut core, tab, "e.pdf").ops.remove(0);
     let renamed = Outcome {
         done: vec![Done::Renamed {
             from: r"D:\Projets\2024\client\b.pdf".into(),
@@ -1234,7 +1234,7 @@ fn results_in_an_archive_renamed_follow_it() {
     // (any operation's end says it: here a rename begun on a.pdf)
     on(&mut core, "a.pdf");
     act(&mut core, Action::RenameInPlace);
-    let job = core.rename_commit(tab, "b.pdf", false).ops.remove(0);
+    let job = renamed(&mut core, tab, "b.pdf").ops.remove(0);
     let renamed = Outcome {
         done: vec![Done::Renamed {
             from: ZIP.into(),
@@ -1494,4 +1494,139 @@ fn the_texts_of_a_size_or_a_date_badly_written_are_the_spec_s() {
         text::COUNT_INVALID,
         "Nombre invalide : écrivez un nombre de jours ou de mois."
     );
+}
+
+/// The rename field of `tab` committed with `name`, its result's folder holding no such name:
+/// what the rename starts.
+fn renamed(core: &mut Core, tab: TabId, name: &str) -> Effects {
+    let mut fx = core.rename_commit(tab, name, false);
+    let job = fx.rename_checks.pop().expect("the name looked for");
+    fx.merge(core.on_rename_check(job.tab, job.check, None));
+    fx
+}
+
+#[test]
+fn a_result_renamed_to_a_name_taken_in_its_folder_is_refused_in_the_field() {
+    let (mut core, _, _) = four();
+    let tab = tab_view(&core).id;
+    on(&mut core, "b.pdf");
+    act(&mut core, Action::RenameInPlace);
+    // (its folder is not listed: the name is looked for there, the field open meanwhile)
+    let fx = core.rename_commit(tab, "c.pdf", false);
+    assert!(fx.ops.is_empty(), "no rename yet");
+    assert_eq!(fx.rename_checks.len(), 1);
+    let job = &fx.rename_checks[0];
+    assert_eq!(job.tab, tab);
+    assert_eq!(job.to, Path::new(r"D:\Projets\2024\client\c.pdf"));
+    let field = tab_view(&core).rename.expect("still open");
+    assert_eq!(field.refusal, None);
+    // taken: the refusal in the field, which stays open
+    let fx = core.on_rename_check(tab, job.check, Some("c.pdf".into()));
+    assert!(fx.ops.is_empty());
+    let field = tab_view(&core).rename.expect("still open");
+    let exists = crate::ops::names::NameRefusal::Exists("c.pdf".into()).text();
+    assert_eq!(exists, "« c.pdf » existe déjà ici.");
+    assert_eq!(field.refusal.as_deref(), Some(exists.as_str()));
+    assert_eq!(field.value, "b.pdf");
+    // free: the rename starts as in a folder, the field closes
+    let fx = core.rename_commit(tab, "d.pdf", false);
+    let job = fx.rename_checks[0].clone();
+    let fx = core.on_rename_check(tab, job.check, None);
+    match &fx.ops[..] {
+        [op] => assert_eq!(
+            op.work,
+            Work::Rename {
+                from: r"D:\Projets\2024\client\b.pdf".into(),
+                to: r"D:\Projets\2024\client\d.pdf".into(),
+            }
+        ),
+        other => panic!("{other:?}"),
+    }
+    assert!(tab_view(&core).rename.is_none(), "closed");
+    // the same answer again: late
+    assert!(core.on_rename_check(tab, job.check, None).is_empty());
+}
+
+#[test]
+fn a_result_renamed_with_tab_goes_on_to_the_next_row_once_its_name_is_free() {
+    let (mut core, _, _) = four();
+    let tab = tab_view(&core).id;
+    on(&mut core, "b.pdf");
+    act(&mut core, Action::RenameInPlace);
+    let job = core
+        .rename_commit(tab, "e.pdf", true)
+        .rename_checks
+        .remove(0);
+    assert_eq!(tab_view(&core).rename.expect("open").value, "b.pdf");
+    let fx = core.on_rename_check(tab, job.check, None);
+    assert_eq!(fx.ops.len(), 1);
+    assert_eq!(tab_view(&core).rename.expect("the next row").value, "c.pdf");
+}
+
+#[test]
+fn a_late_answer_about_a_rename_name_does_nothing() {
+    let (mut core, _, _) = four();
+    let tab = tab_view(&core).id;
+    on(&mut core, "b.pdf");
+    // Escape: the field closed, its answer late
+    act(&mut core, Action::RenameInPlace);
+    let job = core
+        .rename_commit(tab, "c.pdf", false)
+        .rename_checks
+        .remove(0);
+    core.rename_cancel(tab);
+    assert!(core.on_rename_check(tab, job.check, None).is_empty());
+    assert!(tab_view(&core).rename.is_none());
+    // a second commit: the first answer is late, the second counts
+    act(&mut core, Action::RenameInPlace);
+    let first = core
+        .rename_commit(tab, "c.pdf", false)
+        .rename_checks
+        .remove(0);
+    let second = core
+        .rename_commit(tab, "d.pdf", false)
+        .rename_checks
+        .remove(0);
+    assert_ne!(first.check, second.check);
+    assert!(core.on_rename_check(tab, first.check, None).is_empty());
+    assert!(
+        core.on_rename_check(tab, first.check, Some("c.pdf".into()))
+            .is_empty()
+    );
+    let field = tab_view(&core).rename.expect("still open");
+    assert_eq!(field.refusal, None);
+    // a name refused at once: the look under way is late too
+    assert!(
+        core.rename_commit(tab, "d:e", false)
+            .rename_checks
+            .is_empty()
+    );
+    assert!(core.on_rename_check(tab, second.check, None).is_empty());
+    assert!(tab_view(&core).rename.expect("open").refusal.is_some());
+    // the field closed by another action: late
+    let third = core
+        .rename_commit(tab, "d.pdf", false)
+        .rename_checks
+        .remove(0);
+    act(&mut core, Action::Down);
+    assert!(core.on_rename_check(tab, third.check, None).is_empty());
+}
+
+#[test]
+fn a_result_renamed_in_its_case_only_is_not_refused() {
+    let (mut core, _, _) = four();
+    let tab = tab_view(&core).id;
+    on(&mut core, "b.pdf");
+    act(&mut core, Action::RenameInPlace);
+    // (the same file for Windows: nothing to look for)
+    let fx = core.rename_commit(tab, "B.pdf", false);
+    assert!(fx.rename_checks.is_empty());
+    assert_eq!(
+        fx.ops[0].work,
+        Work::Rename {
+            from: r"D:\Projets\2024\client\b.pdf".into(),
+            to: r"D:\Projets\2024\client\B.pdf".into(),
+        }
+    );
+    assert!(tab_view(&core).rename.is_none());
 }
