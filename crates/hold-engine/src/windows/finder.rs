@@ -44,7 +44,7 @@ impl FindSource for WinFind {
         file: &Path,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Option<Vec<Member>>, FindSkip> {
-        Ok(members_of(file, cancelled))
+        members_of(file, cancelled)
     }
 
     fn spinning(&self, root: &Path) -> bool {
