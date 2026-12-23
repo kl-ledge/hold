@@ -724,6 +724,7 @@ mod on_disk {
                     kept_sizes: None,
                     search: None,
                     facts: None,
+                    finder: None,
                 },
             );
             hub.intent(Core::start);

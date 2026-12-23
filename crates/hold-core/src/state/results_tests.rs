@@ -432,6 +432,7 @@ fn end_line_counts_online_and_refused() {
         refused: 3,
         elapsed_ms: 4_200,
         by_index: false,
+        slow: Vec::new(),
     };
     assert!(core.on_find_done(tab, run, end));
     let r = results(&core);
@@ -762,4 +763,65 @@ fn shift_enter_is_a_key_of_ctrl_f_s_list() {
     // Escape outside a results tab does nothing
     let mut core = listed(r"D:\Projets", vec![file("a", 1)]);
     assert!(act(&mut core, Action::SearchStop).is_empty());
+}
+
+#[test]
+fn facts_read_for_results_of_the_index_update_them() {
+    let (mut core, mut served, run) = started();
+    let tab = tab_view(&core).id;
+    let unknown = |path: &str| {
+        let name = path.rsplit('\\').next().unwrap();
+        (
+            PathBuf::from(path),
+            Entry::new(name, EntryKind::File, 0, 0, 0),
+        )
+    };
+    arrive(
+        &mut core,
+        &mut served,
+        run,
+        vec![unknown(r"D:\Projets\a.pdf"), unknown(r"D:\Projets\b.pdf")],
+    );
+    let fx = core.on_result_facts(
+        tab,
+        run,
+        vec![
+            (PathBuf::from(r"D:\Projets\a.pdf"), Some(500), Some(42)),
+            (PathBuf::from(r"D:\Projets\b.pdf"), None, None),
+        ],
+    );
+    served.serve(&mut core, &fx);
+    let all = served.0.values().next().expect("results served").clone();
+    let facts = |name: &str| {
+        let e = all.iter().find(|e| &*e.name == name).expect("a result");
+        (e.size, e.modified_ms)
+    };
+    assert_eq!(facts(r"D:\Projets\a.pdf"), (500, 42));
+    assert_eq!(facts(r"D:\Projets\b.pdf"), (0, 0));
+    // another run's facts are late
+    let late = core.on_result_facts(
+        tab,
+        run + 1_000,
+        vec![(PathBuf::from(r"D:\Projets\b.pdf"), Some(9), Some(9))],
+    );
+    assert!(late.results.is_empty());
+}
+
+#[test]
+fn a_file_skipped_for_a_slow_expression_is_said_in_the_alert_line() {
+    let (mut core, _, run) = four();
+    let tab = tab_view(&core).id;
+    let end = FindEnd {
+        found: 4,
+        slow: vec![
+            PathBuf::from(r"D:\Projets\facture.pdf"),
+            PathBuf::from(r"D:\Projets\autre.pdf"),
+        ],
+        ..FindEnd::default()
+    };
+    assert!(core.on_find_done(tab, run, end));
+    assert_eq!(
+        tab_view(&core).alert.as_ref().map(|a| a.text()),
+        Some("Expression trop lente sur facture.pdf : sautée.".to_string())
+    );
 }

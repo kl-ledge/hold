@@ -229,6 +229,12 @@ pub const FIRST_RESULTS: &str = "Les 10 000 premiers résultats : précisez la r
 pub const NOT_SEARCHED: &str =
     "AppData, node_modules et .git ne sont pas cherchés : choisissez un dossier pour y chercher.";
 
+/// A file the content rule took too long on (spec lot 5, Sécurité): `Expression trop lente
+/// sur facture.pdf : sautée.`
+pub fn too_slow(name: &str) -> String {
+    format!("Expression trop lente sur {name} : sautée.")
+}
+
 /// F7 in a results tab.
 pub const NO_NEW_FOLDER: &str = "Pas de nouveau dossier dans des résultats de recherche.";
 

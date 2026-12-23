@@ -70,6 +70,9 @@ pub struct FindEnd {
     pub elapsed_ms: u64,
     /// A name alone, found by the index: no file was read.
     pub by_index: bool,
+    /// The files skipped because the content rule took too long on them, in the order met:
+    /// the first is named in the alert line.
+    pub slow: Vec<PathBuf>,
 }
 
 /// The results the listing service serves under [`results_path`]`(id)`: all of them, as they
@@ -416,13 +419,66 @@ impl Core {
         let Some((p, t)) = self.locate(tab) else {
             return false;
         };
-        match self.tab_mut(p, t).results.as_mut() {
+        let slow = match self.tab_mut(p, t).results.as_mut() {
             Some(r) if r.run == run && r.running() => {
+                let slow = end.slow.first().cloned();
                 r.state = Run::Done(end);
-                true
+                slow
             }
-            _ => false,
+            _ => return false,
+        };
+        if let Some(file) = slow {
+            let name = path::file_name(&file)
+                .map_or_else(|| file.to_string_lossy().into_owned(), String::from);
+            self.say(p, t, &text::too_slow(&name));
         }
+        true
+    }
+
+    /// The size and date read for results of run `run` of tab `tab` that came without them (a
+    /// name alone, found by the index): their entries take them, and the list is sorted
+    /// again. `None` where it could not be read: the entry keeps what it had. Dropped when
+    /// late (another run, the tab closed).
+    pub fn on_result_facts(
+        &mut self,
+        tab: TabId,
+        run: u64,
+        facts: Vec<(PathBuf, Option<u64>, Option<i64>)>,
+    ) -> Effects {
+        let mut fx = Effects::default();
+        let Some((p, t)) = self.locate(tab) else {
+            return fx;
+        };
+        let tab = self.tab_mut(p, t);
+        let Some(r) = tab.results.as_mut().filter(|r| r.run == run) else {
+            return fx;
+        };
+        let read: std::collections::HashMap<String, (Option<u64>, Option<i64>)> = facts
+            .into_iter()
+            .filter(|(_, size, modified)| size.is_some() || modified.is_some())
+            .map(|(path, size, modified)| (path.to_string_lossy().into_owned(), (size, modified)))
+            .collect();
+        let mut changed = false;
+        for e in &mut r.hits {
+            let Some(&(size, modified)) = read.get(&*e.name) else {
+                continue;
+            };
+            if let Some(size) = size.filter(|_| e.kind != EntryKind::Dir) {
+                e.size = size;
+            }
+            if let Some(modified) = modified {
+                e.modified_ms = modified;
+            }
+            changed = true;
+        }
+        if !changed {
+            return fx;
+        }
+        fx.results.push(r.store());
+        if tab.shows_results() {
+            self.relist(p, t, true, &mut fx);
+        }
+        fx
     }
 
     // ---- keys ----------------------------------------------------------------------------
