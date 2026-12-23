@@ -254,6 +254,49 @@ pub(crate) fn opens_exclusively(path: &Path) -> bool {
     .is_ok()
 }
 
+/// The number of handles this process has open.
+#[cfg(test)]
+fn handle_count() -> u32 {
+    use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount};
+    let mut n = 0u32;
+    // SAFETY: the pseudo handle of this process, which needs no closing; `n` is a live u32.
+    // https://learn.microsoft.com/windows/win32/api/processthreadsapi/nf-processthreadsapi-getprocesshandlecount
+    let _ = unsafe { GetProcessHandleCount(GetCurrentProcess(), &mut n) };
+    n
+}
+
+/// Whether running `f` leaves no handle behind, by this process's handle count: unlike
+/// [`opens_exclusively`] it also sees handles opened with attribute access only.
+///
+/// The tests share their process and run in parallel: other tests open and close handles
+/// meanwhile (measured: a round's count moves by 8 or more either way during the full suite),
+/// so one before/after pair can't be compared strictly. `f` runs once to warm up (Windows may
+/// keep a few handles of a first use), then in 9 rounds of 64 calls. A leak of one handle per
+/// call makes a round grow by about 64, no leak by about 0, each give or take the others'
+/// noise: the median round, measured against half of that, tells them apart. `Err` gives each
+/// round's growth.
+#[cfg(test)]
+pub(crate) fn leaves_no_handle(mut f: impl FnMut()) -> Result<(), Vec<i64>> {
+    const CALLS: i64 = 64;
+    f();
+    let mut grown: Vec<i64> = (0..9)
+        .map(|_| {
+            let before = handle_count();
+            for _ in 0..CALLS {
+                f();
+            }
+            i64::from(handle_count()) - i64::from(before)
+        })
+        .collect();
+    let report = grown.clone();
+    grown.sort_unstable();
+    if grown[grown.len() / 2] < CALLS / 2 {
+        Ok(())
+    } else {
+        Err(report)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -355,6 +398,17 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// The count sees a handle with attribute access only left open (what an exclusive open
+    /// cannot see).
+    #[test]
+    fn a_left_handle_is_counted() {
+        let dir = temp("counted");
+        let grown = leaves_no_handle(|| std::mem::forget(open(&dir).unwrap())).unwrap_err();
+        assert!(grown.iter().filter(|&&g| g >= 32).count() >= 5, "{grown:?}");
+        // (the leaked handles share delete: the folder goes once the process ends)
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn no_handle_left_on_the_root() {
         let dir = temp("handle");
@@ -362,11 +416,16 @@ mod tests {
         std::fs::write(dir.join("sous").join("a.txt"), b"x").unwrap();
         let root = dir.join("racine");
         std::fs::rename(dir.join("sous"), &root).unwrap();
-        assert!(crate::index_dir::list_with_ids(&root).is_some());
-        let _ = file_id(&root);
-        if let Some(j) = journal(&root) {
-            let _ = changed_folders(&root, j.id, j.first.max(j.next - 4096), 100_000);
-        }
+        let index_ops = || {
+            assert!(crate::index_dir::list_with_ids(&root).is_some());
+            let _ = file_id(&root);
+            if let Some(j) = journal(&root) {
+                let _ = changed_folders(&root, j.id, j.first.max(j.next - 4096), 100_000);
+            }
+        };
+        index_ops();
+        // the handles of `open` (attribute access only) take no part in sharing: counted
+        assert_eq!(leaves_no_handle(index_ops), Ok(()), "handles left behind");
         // an open with no sharing fails while any handle that lists, reads, writes or deletes
         // is still open on the folder (every handle here shares delete: a rename alone would
         // not tell)
