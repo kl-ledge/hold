@@ -19,8 +19,8 @@ use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_ACCESS_DENIED, ERROR_BAD_NETPATH, ERROR_DELETE_PENDING, ERROR_DEV_NOT_EXIST,
     ERROR_FILE_NOT_FOUND, ERROR_INVALID_FUNCTION, ERROR_INVALID_HANDLE, ERROR_NETNAME_DELETED,
-    ERROR_NOT_READY, ERROR_NOTIFY_ENUM_DIR, ERROR_PATH_NOT_FOUND, HANDLE, WAIT_OBJECT_0,
-    WAIT_TIMEOUT,
+    ERROR_NOT_READY, ERROR_NOTIFY_ENUM_DIR, ERROR_PATH_NOT_FOUND, HANDLE, WAIT_EVENT,
+    WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY,
@@ -381,16 +381,11 @@ fn follow_tree(
             return;
         }
     };
-    // u64 elements: the records are DWORD-aligned, the buffer must be too
-    let mut buf = vec![0u64; TREE_BUF_BYTES / 8];
-    let mut ov = Box::new(OVERLAPPED {
-        hEvent: io.0,
-        ..Default::default()
-    });
-    // (the read writes through these while pending: neither the box nor the vector is touched
-    // otherwise until it has completed)
-    let buf_ptr = buf.as_mut_ptr();
-    let ov_ptr: *mut OVERLAPPED = &mut *ov;
+    // the read writes through these while pending: they are held as raw pointers only, no
+    // `Box` lives while the kernel may write to them ([`ReadMemory`])
+    let mem = ReadMemory::new(io.0);
+    let buf_ptr = mem.buf.cast::<u64>();
+    let ov_ptr = mem.ov;
     let mut ready = Some(ready);
     let mut failures = 0u32;
     // an error was met: once a read is pending again, tell that changes may have been lost
@@ -438,7 +433,7 @@ fn follow_tree(
         // https://learn.microsoft.com/windows/win32/api/synchapi/nf-synchapi-waitformultipleobjects
         let woke = unsafe { WaitForMultipleObjects(&[io.0, stop.0], false, INFINITE) };
         if woke != WAIT_OBJECT_0 {
-            // stopped (or the wait failed): cancel the read and wait for it to end
+            // stopped, or the wait failed: cancel the read and wait for it to end
             // SAFETY: `dir` is the handle the read was set on; `ov_ptr` names that read.
             // https://learn.microsoft.com/windows/win32/fileio/cancelioex-func
             let _ = unsafe { CancelIoEx(dir.0, Some(ov_ptr)) };
@@ -448,9 +443,12 @@ fn follow_tree(
                 // a driver that does not let go: the read may still write into the buffer,
                 // the OVERLAPPED and set the event, so they are left alive (a few KiB lost)
                 // rather than freed under it; closing the folder ends the read
-                std::mem::forget(buf);
-                std::mem::forget(ov);
+                mem.leak();
                 std::mem::forget(io);
+            }
+            if woke != WAIT_STOPPED {
+                // (not asked to stop: the watch ends on its own, changes from now on are lost)
+                on_changed(None);
             }
             return;
         }
@@ -481,6 +479,47 @@ fn follow_tree(
                 }
                 lost = true;
             }
+        }
+    }
+}
+
+/// [`WaitForMultipleObjects`]' answer when `stop`, the second handle, was set.
+const WAIT_STOPPED: WAIT_EVENT = WAIT_EVENT(WAIT_OBJECT_0.0 + 1);
+
+/// The read's buffer and OVERLAPPED, allocated by `Box` and then held only as raw pointers,
+/// so that no `Box` is live (and asserted unique) while the kernel writes through them. Freed
+/// on drop, or leaked when a cancelled read never completed.
+struct ReadMemory {
+    /// `TREE_BUF_BYTES` bytes as u64 (the records are DWORD-aligned, the buffer must be too).
+    buf: *mut [u64],
+    ov: *mut OVERLAPPED,
+}
+
+impl ReadMemory {
+    fn new(event: HANDLE) -> Self {
+        ReadMemory {
+            buf: Box::into_raw(vec![0u64; TREE_BUF_BYTES / 8].into_boxed_slice()),
+            ov: Box::into_raw(Box::new(OVERLAPPED {
+                hEvent: event,
+                ..Default::default()
+            })),
+        }
+    }
+
+    /// Never frees them: the kernel may still own them.
+    fn leak(self) {
+        std::mem::forget(self);
+    }
+}
+
+impl Drop for ReadMemory {
+    fn drop(&mut self) {
+        // SAFETY: both came from `Box::into_raw` in `new` and are freed once, here; drop only
+        // runs once no read is pending on them (completed, or its cancel waited for; else
+        // `leak` is called instead).
+        unsafe {
+            drop(Box::from_raw(self.buf));
+            drop(Box::from_raw(self.ov));
         }
     }
 }
@@ -525,6 +564,7 @@ fn changed_folders(root: &Path, bytes: &[u8]) -> Vec<PathBuf> {
             .iter()
             .map(|c| u16::from_le_bytes(*c))
             .collect();
+        // (known limit: Windows may give a name in its 8.3 short form, which the index won't match)
         let path = root.join(String::from_utf16_lossy(&name));
         if let Some(folder) = path.parent()
             && seen.insert(folder.to_path_buf())
@@ -719,6 +759,12 @@ mod tests {
         assert!(
             crate::usn::opens_exclusively(&root),
             "no handle is left on the root once the watch is dropped"
+        );
+        // nor anywhere else: the folder, the events, the thread
+        assert_eq!(
+            crate::usn::leaves_no_handle(|| drop(watch_tree(&root, |_| {}).unwrap())),
+            Ok(()),
+            "handles left behind by a dropped watch"
         );
     }
 
