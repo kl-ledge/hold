@@ -1772,3 +1772,17 @@ fn a_deletion_cancelled_asks_about_an_archive_not_its_members() {
     served.serve(&mut core, &fx);
     assert_eq!(names(&core), ["a.pdf"]);
 }
+
+#[test]
+fn f2_on_a_result_in_an_archive_is_refused_even_with_files_of_the_disk_marked() {
+    let (mut core, _, _) = zipped();
+    on(&mut core, "a.pdf");
+    act(&mut core, Action::Mark);
+    on(&mut core, "facture.pdf");
+    super::ops_tests::f2(&mut core);
+    assert!(tab_view(&core).rename.is_none());
+    assert_eq!(
+        tab_view(&core).alert.unwrap().text(),
+        crate::messages::sentence(crate::messages::ARCHIVE_READ_ONLY).text()
+    );
+}
