@@ -328,3 +328,51 @@ test("the active line is kept in sight", () => {
   expect(seen.mock.contexts.at(-1)).toBe(document.getElementById("hold-adv-text-option-1"));
   delete (Element.prototype as Partial<Element>).scrollIntoView;
 });
+
+test("a decimal size comes back as typed when the window opens again: 1,1 Go, 2,3 Mo", () => {
+  for (const [typed, unit] of [
+    ["1,1", "Go"],
+    ["2,3", "Mo"],
+    ["0,5", "Go"],
+  ] as const) {
+    const bytes = ruleOf({ ...fieldsOf(DEFAULTS), size: "over", sizeCount: typed, sizeUnit: unit }).size!.bytes;
+    const f = fieldsOf({ ...DEFAULTS, size: { kind: "over", bytes } });
+    expect(ruleOf(f).size!.bytes, typed).toBe(bytes);
+  }
+  expect(fieldsOf({ ...DEFAULTS, size: { kind: "over", bytes: Math.round(1.1 * 1024 ** 3) } }).sizeCount).toBe("1,1");
+  expect(fieldsOf({ ...DEFAULTS, size: { kind: "over", bytes: Math.round(2.3 * 1024 ** 2) } }).sizeCount).toBe("2,3");
+  expect(fieldsOf({ ...DEFAULTS, size: { kind: "over", bytes: 512 * 1024 ** 2 } }).sizeCount).toBe("512");
+});
+
+test("« Effacer » silences Rust's lines until the next « Rechercher »", () => {
+  const view = render(
+    <AdvancedSearch window={win({ placeError: "Choisissez où chercher.", contentError: "Expression refusée.", dateError: COUNT_INVALID })} />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Effacer" }));
+  for (const line of ["Choisissez où chercher.", "Expression refusée.", COUNT_INVALID]) expect(screen.queryByText(line)).toBeNull();
+  expect(field(/^Dans$/).getAttribute("aria-invalid")).toBe("false");
+  fireEvent.click(screen.getByRole("button", { name: "Rechercher" }));
+  view.rerender(<AdvancedSearch window={win({ placeError: "Choisissez où chercher." })} />);
+  expect(screen.getByText("Choisissez où chercher.")).toBeTruthy();
+});
+
+test("« Depuis » takes the year as typed (0050 is not 1950); a day that is none is refused", () => {
+  const f = { ...fieldsOf(DEFAULTS), date: "since" as const };
+  const day = new Date(2000, 0, 1);
+  day.setFullYear(50, 0, 1);
+  expect(ruleOf({ ...f, since: "0050-01-01" }).modified).toEqual({ kind: "since", ms: day.getTime() });
+  expect(fieldsOf({ ...DEFAULTS, modified: { kind: "since", ms: day.getTime() } }).since).toBe("0050-01-01");
+  for (const since of ["0000-01-01", "2026-02-30", "2026-13-01", ""]) {
+    expect(refusals({ ...f, since }).date, since).toBe(DATE_INVALID);
+    expect(ruleOf({ ...f, since }).modified, since).toBeNull();
+  }
+  expect(refusals({ ...f, since: "2026-12-01" }).date).toBeNull();
+});
+
+test("a size that rounds to 0 byte, or « Moins de 0 », is refused; « Plus de 0 » is a size", () => {
+  const f = fieldsOf(DEFAULTS);
+  expect(refusals({ ...f, size: "over", sizeCount: "0,0001", sizeUnit: "o" }).size).toBe(SIZE_INVALID);
+  expect(refusals({ ...f, size: "under", sizeCount: "0", sizeUnit: "Ko" }).size).toBe(SIZE_INVALID);
+  expect(refusals({ ...f, size: "over", sizeCount: "0", sizeUnit: "o" }).size).toBeNull();
+  expect(ruleOf({ ...f, size: "over", sizeCount: "0", sizeUnit: "o" }).size).toEqual({ kind: "over", bytes: 0 });
+});
