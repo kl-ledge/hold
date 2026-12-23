@@ -136,8 +136,9 @@ input:focus-visible {
   width: 280px;
 }
 
+/* Open: over the viewer's veil (15), under the operations' windows (20). */
 .hold-search.is-open {
-  z-index: 30;
+  z-index: 18;
   width: 480px;
 }
 
@@ -250,29 +251,6 @@ input:focus-visible {
   color: var(--at-ink);
   font-size: var(--text-sm);
   white-space: nowrap;
-}
-
-/* « Ne plus proposer pour E: »: a quiet cross after « Indexer E: » (no mockup: drawn as the tabs' cross). */
-.hold-search-dismiss {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 22px;
-  height: 22px;
-  margin-left: -6px;
-  border-radius: 6px;
-  color: var(--at-ink2);
-}
-
-.hold-search-dismiss:hover {
-  background: var(--at-raise);
-  color: var(--at-ink);
-}
-
-.hold-search-dismiss svg {
-  stroke: currentColor;
-  stroke-width: 1.5;
-  stroke-linecap: round;
 }
 
 /* The first walk's share: a thin coral bar under the head. */
