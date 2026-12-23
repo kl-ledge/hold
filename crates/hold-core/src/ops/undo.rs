@@ -25,6 +25,8 @@ pub struct Record {
     pub done: Vec<Done>,
     /// What it left at each result ([`Outcome::seen`](super::Outcome::seen)).
     pub seen: Vec<(PathBuf, Stamp)>,
+    /// Its place in the list it is on, or was taken from: the history sets it.
+    pub order: u64,
 }
 
 /// The steps that undo `done`: the last thing done is undone first. A copy goes to the
@@ -71,6 +73,17 @@ pub struct History {
     redo: Vec<Record>,
     /// How many times what could be redone was forgotten.
     forgotten: u64,
+    /// The place of the last record that came on a list: each new one comes after all the others.
+    last: u64,
+}
+
+/// Puts `record` on `list` at its place, the oldest going when there are too many.
+fn place(list: &mut Vec<Record>, record: Record) {
+    let at = list.partition_point(|r| r.order < record.order);
+    list.insert(at, record);
+    if list.len() > MAX_UNDO {
+        list.remove(0);
+    }
 }
 
 impl History {
@@ -81,14 +94,13 @@ impl History {
     }
 
     /// An operation is done: it can be undone. Nothing is kept for one that did nothing.
-    pub fn push(&mut self, record: Record) {
+    pub fn push(&mut self, mut record: Record) {
         if record.done.is_empty() {
             return;
         }
-        self.undo.push(record);
-        if self.undo.len() > MAX_UNDO {
-            self.undo.remove(0);
-        }
+        self.last += 1;
+        record.order = self.last;
+        place(&mut self.undo, record);
     }
 
     /// The last operation to undo, taken off the history.
@@ -96,12 +108,17 @@ impl History {
         self.undo.pop()
     }
 
+    /// The undo of `record` did nothing: it can be asked again, at the place it had, whatever was
+    /// done or given back since.
+    pub fn give_back_undo(&mut self, record: Record) {
+        place(&mut self.undo, record);
+    }
+
     /// An undo of `record` is done: it can be redone.
-    pub fn push_redo(&mut self, record: Record) {
-        self.redo.push(record);
-        if self.redo.len() > MAX_UNDO {
-            self.redo.remove(0);
-        }
+    pub fn push_redo(&mut self, mut record: Record) {
+        self.last += 1;
+        record.order = self.last;
+        place(&mut self.redo, record);
     }
 
     /// The last operation undone, to do again, taken off; with what
@@ -110,11 +127,11 @@ impl History {
         self.redo.pop().map(|record| (record, self.forgotten))
     }
 
-    /// The redo of `record` did nothing: it can be asked again, unless what could be redone was
-    /// forgotten since it was taken.
+    /// The redo of `record` did nothing: it can be asked again, at the place it had, unless what
+    /// could be redone was forgotten since it was taken.
     pub fn give_back_redo(&mut self, record: Record, taken: u64) {
         if taken == self.forgotten {
-            self.push_redo(record);
+            place(&mut self.redo, record);
         }
     }
 
@@ -159,6 +176,7 @@ mod tests {
             work: Work::Steps(Vec::new()),
             title: "x".into(),
             done,
+            order: 0,
         }
     }
 
