@@ -1,7 +1,8 @@
 // Renders the states of the lot 1 mockup (docs/mockups/lot-1/Window.dc.html) to PNGs at
 // 1280 × 800 and device scale 2, to lay beside the views' renders (window.cjs). A state with a
 // `mockup` renders a canvas mockup instead (canvas/Main.dc.html, canvas/Prototype.dc.html: 1440 × 900,
-// dark only), its `setup` setting the component's state before it renders.
+// dark only), its `setup` setting the component's state before it renders; or a lot's mockup
+// (lot-5/Recherche.dc.html: 1280 × 800, dark and light, `themes`), with `props` of its own.
 // Usage: pnpm --filter @hold/app build && node tools/render/mockup.cjs <outDir> [theme=dark|light] [state…]
 // The mockup is a template (`sc-if`, `sc-for`, `{{…}}`) driven by its own `Component`, whose
 // runtime (support.js) is not in the repository: a stand-in runs it with the artboard's
@@ -90,7 +91,7 @@ const server = http.createServer((req, res) => {
   const base = `http://127.0.0.1:${server.address().port}`;
   const browser = await launch();
   for (const shot of STATES.filter((s) => only.length === 0 || only.includes(s.name))) {
-    if (shot.mockup && theme !== "dark") {
+    if (shot.mockup && !shot.mockup.themes && theme !== "dark") {
       console.log(`${shot.name}: ${shot.mockup.file} is dark only`);
       continue;
     }
@@ -102,9 +103,11 @@ const server = http.createServer((req, res) => {
       ...(shot.update && { update: shot.update }),
       ...(shot.split && { split: true }),
       ...(shot.popupPane && { popupPane: shot.popupPane }),
+      ...shot.mockup?.props,
     };
     const file = shot.mockup ? shot.mockup.file : "lot-1/Window.dc.html";
-    const [width, height] = shot.mockup ? [1440, 900] : [1280, 800];
+    // (the canvas mockups are 1440 × 900; the lot mockups, as lot 1's, 1280 × 800)
+    const [width, height] = shot.mockup && shot.mockup.file.startsWith("canvas/") ? [1440, 900] : [1280, 800];
     const setup = shot.mockup?.setup ? `&setup=${encodeURIComponent(shot.mockup.setup)}` : "";
     const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, colorScheme: theme, locale: "fr-FR" });
     const page = await context.newPage();
