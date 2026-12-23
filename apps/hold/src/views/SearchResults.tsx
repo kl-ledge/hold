@@ -1,8 +1,28 @@
-import type { WheelEvent } from "react";
+import { useRef, type WheelEvent } from "react";
 import { iconUrl } from "../lib/icons";
 import { middle } from "../lib/middle";
 import type { IndexNotice, SearchRow, SearchView } from "../lib/snapshot";
 import { RowIcon } from "./RowIcon";
+
+/** A row of the list, in pixels: what the wheel scrolls for one step. */
+export const ROW_PX = 36;
+/** The rows shown, what a page of the wheel is worth. */
+const ROWS_SHOWN = 12;
+
+/**
+ * Makes the wheel's pixels rows: a precision touchpad sends many small events for one gesture,
+ * a mouse one of about 100 px a notch. A turn the other way drops what was left.
+ * @param rest - The pixels left over from the events before, signed.
+ * @param event - The wheel's event: `deltaY` in pixels, lines or pages (`deltaMode` 0, 1, 2).
+ * @returns `rows`, the steps to take (signed), and `rest`, the pixels left over.
+ */
+export function wheelSteps(rest: number, event: { deltaY: number; deltaMode: number }): { rows: number; rest: number } {
+  const unit = event.deltaMode === 1 ? ROW_PX : event.deltaMode === 2 ? ROW_PX * ROWS_SHOWN : 1;
+  const px = event.deltaY * unit;
+  const total = Math.sign(px) === -Math.sign(rest) ? px : rest + px;
+  const rows = Math.trunc(total / ROW_PX);
+  return { rows, rest: total - rows * ROW_PX };
+}
 
 /**
  * `name` in its plain and coral parts.
@@ -84,8 +104,7 @@ function ResultRow({ row, chosen, onPick }: { row: SearchRow; chosen: boolean; o
  * found; under them, the keys. Every text is Rust's. The list never takes the keyboard: a press
  * on it leaves it in the field.
  * @param props - `view`, the search; `onPick`, a click on a row (its index among all the
- * results, or the past searches); `onStep`, the wheel; `onNotice`, the index line's button, or
- * its cross (« Ne plus proposer pour E: », `dismiss`).
+ * results, or the past searches); `onStep`, the wheel; `onNotice`, the index line's button.
  * @returns The list.
  */
 export function SearchResults({
@@ -97,11 +116,15 @@ export function SearchResults({
   view: SearchView;
   onPick: (index: number) => void;
   onStep: (delta: number) => void;
-  onNotice: (notice: IndexNotice, dismiss: boolean) => void;
+  onNotice: (notice: IndexNotice) => void;
 }) {
   const past = view.text.trim() === "";
+  // the wheel's pixels not yet made into a row
+  const wheel = useRef(0);
   const onWheel = (event: WheelEvent) => {
-    if (event.deltaY !== 0) onStep(Math.sign(event.deltaY));
+    const steps = wheelSteps(wheel.current, event);
+    wheel.current = steps.rest;
+    if (steps.rows !== 0) onStep(steps.rows);
   };
   return (
     <div
@@ -116,21 +139,8 @@ export function SearchResults({
         <span className="hold-search-count">{view.countLine ?? ""}</span>
         <span className="hold-search-index">{view.indexLine}</span>
         {view.notice && (
-          <button type="button" className="hold-search-notice" onClick={() => onNotice(view.notice!, false)}>
+          <button type="button" className="hold-search-notice" onClick={() => onNotice(view.notice!)}>
             {view.notice.label}
-          </button>
-        )}
-        {view.notice?.kind === "addDrive" && (
-          <button
-            type="button"
-            className="hold-search-dismiss"
-            aria-label={view.notice.dismiss}
-            title={view.notice.dismiss}
-            onClick={() => onNotice(view.notice!, true)}
-          >
-            <svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10">
-              <path d="M1 1l8 8M9 1L1 9" />
-            </svg>
           </button>
         )}
       </div>

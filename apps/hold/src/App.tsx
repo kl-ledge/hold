@@ -93,6 +93,10 @@ export function App() {
     activeView.current = snapshot ? (snapshot.panes[snapshot.activePane]?.tab ?? null) : null;
     viewing.current = !snapshot?.viewer ? null : covered ? "covered" : "open";
   }, [snapshot, covered]);
+  // (a window over everything, a question of the copies, keeps its keys: the field lets go)
+  useLayoutEffect(() => {
+    if (covered) searchField.current?.leave();
+  }, [covered]);
   // (a closed tab's place is of no use)
   useLayoutEffect(() => {
     if (!snapshot || !steer.places?.size) return;

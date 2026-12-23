@@ -849,6 +849,31 @@ test("in the field: the list's keys go to Rust, Suppr only while empty, Tab give
   }
 });
 
+test("a question of the copies over the search keeps its keys: the field lets go", async () => {
+  answers.get_snapshot = searching();
+  try {
+    const { getByRole } = render(<App />);
+    await waitFor(() => expect(getByRole("listbox", { name: "Résultats de la recherche" })).toBeTruthy());
+    act(() => searchbox().focus());
+    invoke.mockClear();
+    const asked = searching();
+    act(() =>
+      listeners["hold://snapshot"]!({
+        payload: { ...asked, ops: { ...asked.ops, question: { kind: "room", op: 1, text: "Pas assez de place sur E:" } } },
+      }),
+    );
+    expect(document.activeElement).not.toBe(searchbox());
+    expect(invoke).toHaveBeenCalledWith("search_leave", undefined);
+    invoke.mockClear();
+    pressHere({ key: "Enter", code: "Enter" });
+    pressHere({ key: "ArrowDown", code: "ArrowDown" });
+    expect(invoke).not.toHaveBeenCalledWith("act", expect.objectContaining({ action: "searchOpen" }));
+    expect(invoke).not.toHaveBeenCalledWith("act", expect.objectContaining({ action: "searchDown" }));
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
 test("typing in the field sends the text; the title bar's path is cut while it is open", async () => {
   const { getByRole } = render(<App />);
   await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());

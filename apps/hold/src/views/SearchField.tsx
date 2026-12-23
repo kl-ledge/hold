@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
-import { indexAddDrive, indexDismissDrive, indexRetry, intents, searchLeave, searchPick, searchStep, searchText } from "../lib/ipc";
+import { useCallback, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
+import { indexAddDrive, indexRetry, intents, searchLeave, searchPick, searchStep, searchText } from "../lib/ipc";
 import { send } from "../lib/send";
 import type { IndexNotice, SearchView } from "../lib/snapshot";
+import { useWindowWidth } from "../lib/windowWidth";
 import { SearchResults } from "./SearchResults";
 
 /** Under this width of the window, the field is a magnifier that opens it (spec of lot 5). */
@@ -25,20 +26,6 @@ function Magnifier() {
       <path d="M20 20l-3.5-3.5" />
     </svg>
   );
-}
-
-/**
- * Follows the window's width.
- * @returns `innerWidth`, now.
- */
-function useWindowWidth(): number {
-  const [width, setWidth] = useState(() => window.innerWidth);
-  useEffect(() => {
-    const read = () => setWidth(window.innerWidth);
-    window.addEventListener("resize", read);
-    return () => window.removeEventListener("resize", read);
-  }, []);
-  return width;
 }
 
 /**
@@ -114,9 +101,8 @@ export function SearchField({ view, tip, ref }: { view: SearchView | null; tip: 
     pending.current.push(next);
     send("search_text", searchText(next));
   };
-  const onNotice = (notice: IndexNotice, dismiss: boolean) => {
+  const onNotice = (notice: IndexNotice) => {
     if (notice.kind === "retry") send("index_retry", indexRetry(notice.letter));
-    else if (dismiss) send("index_dismiss_drive", indexDismissDrive(notice.letter));
     else send("index_add_drive", indexAddDrive(notice.letter));
   };
   const wide = focused || open;

@@ -18,13 +18,12 @@ vi.mock("../lib/ipc", () => ({
   searchPick: record("searchPick"),
   searchLeave: record("searchLeave"),
   indexAddDrive: record("indexAddDrive"),
-  indexDismissDrive: record("indexDismissDrive"),
   indexRetry: record("indexRetry"),
 }));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({}) }));
 
 const { SearchField } = await import("./SearchField");
-const { TitleBar } = await import("./TitleBar");
+const { TitleBar, pathBesideSearch } = await import("./TitleBar");
 
 const view = (more: Partial<SearchView> = {}): SearchView => ({
   open: true,
@@ -66,6 +65,7 @@ test("the field: its placeholder, Ctrl F in gray, the index's state in its toolt
 });
 
 test("field_grows_to_480_and_path_shortens: open, it is wide and the path is cut by the middle", () => {
+  window.innerWidth = 1280;
   const { rerender } = render(<TitleBar path={LONG} update={idle} split={false} onSplit={() => {}} search={null} />);
   expect(document.querySelector(".hold-search")!.classList.contains("is-open")).toBe(false);
   expect(document.querySelector(".hold-titlebar-path")!.textContent).toBe(LONG);
@@ -76,6 +76,18 @@ test("field_grows_to_480_and_path_shortens: open, it is wide and the path is cut
   expect(path.startsWith("C:\\Users\\")).toBe(true);
   expect(path.endsWith("\\Trimestre 4")).toBe(true);
   expect(path).toContain("…");
+});
+
+test("beside the open field the path is as long as the window lets it: shorter under 1280 px, never under 12", () => {
+  expect(pathBesideSearch(1280)).toBe(56);
+  expect(pathBesideSearch(1100)).toBe(30);
+  expect(pathBesideSearch(960)).toBe(12);
+  expect(pathBesideSearch(1600)).toBe(101);
+  window.innerWidth = 1100;
+  render(<TitleBar path={LONG} update={idle} split={false} onSplit={() => {}} search={view({ text: "facture" })} />);
+  const path = document.querySelector(".hold-titlebar-path")!.textContent!;
+  expect([...path].length).toBe(30);
+  expect(path.endsWith("\\Trimestre 4")).toBe(true);
 });
 
 test("below_960_px_it_is_a_magnifier, which opens the field with the cursor in it", () => {
@@ -189,11 +201,9 @@ test("the list shows while open with a text or past searches; its buttons and ro
     />,
   );
   fireEvent.click(screen.getByRole("button", { name: "Indexer E: (clé USB)" }));
-  fireEvent.click(screen.getByRole("button", { name: "Ne plus proposer pour E:" }));
-  expect(calls).toEqual([
-    ["indexAddDrive", "E"],
-    ["indexDismissDrive", "E"],
-  ]);
+  expect(calls).toEqual([["indexAddDrive", "E"]]);
+  // (the cross « Ne plus proposer pour E: » comes with lot 6)
+  expect(screen.queryByRole("button", { name: "Ne plus proposer pour E:" })).toBeNull();
   rerender(<SearchField view={view({ open: false, text: "x" })} tip="" />);
   expect(screen.queryByRole("listbox")).toBeNull();
 });
