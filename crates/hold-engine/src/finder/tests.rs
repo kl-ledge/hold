@@ -117,8 +117,13 @@ fn collect(rx: &Receiver<Told>) -> Run {
 
 fn search(finder: &Finder, rule: Advanced) -> Run {
     let (sink, rx) = sink();
-    finder.start(TabId(1), 1, rule, sink);
+    finder.start(TabId(1), 1, rule, utc(), sink);
     collect(&rx)
+}
+
+/// The time zone of the tests: UTC.
+fn utc() -> Tz {
+    Arc::new(hold_core::format::FixedOffset(0))
 }
 
 // ------------------------------------------------------------------ a fake disk
@@ -848,7 +853,7 @@ fn stop_ends_within_100_ms() {
     fake.delay = Duration::from_millis(40);
     let (finder, _) = finder(fake);
     let (sink, rx) = sink();
-    finder.start(TabId(3), 7, rule("facture", "/d"), sink);
+    finder.start(TabId(3), 7, rule("facture", "/d"), utc(), sink);
     std::thread::sleep(Duration::from_millis(150));
     let asked = Instant::now();
     finder.stop(TabId(3));
@@ -909,10 +914,10 @@ fn one_search_per_tab_the_new_one_replaces_the_old() {
     fake.delay = Duration::from_millis(100);
     let (finder, _) = finder(fake);
     let (sink, rx) = sink();
-    finder.start(TabId(1), 1, rule("x", "/lent"), sink.clone());
+    finder.start(TabId(1), 1, rule("x", "/lent"), utc(), sink.clone());
     std::thread::sleep(Duration::from_millis(20));
-    finder.start(TabId(1), 2, rule("x", "/vite"), sink.clone());
-    finder.start(TabId(2), 1, rule("x", "/vite"), sink);
+    finder.start(TabId(1), 2, rule("x", "/vite"), utc(), sink.clone());
+    finder.start(TabId(2), 1, rule("x", "/vite"), utc(), sink);
     let mut ends = Vec::new();
     while let Ok((tab, generation, event)) = rx.recv_timeout(Duration::from_secs(2)) {
         if let Event::Ended(end) = event {
