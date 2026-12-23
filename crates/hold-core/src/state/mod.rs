@@ -11,6 +11,7 @@
 //! [`Core::on_launch_failed`], [`Core::on_preview`], [`Core::on_dest_check`] and
 //! [`Core::on_password`].
 
+mod accounts;
 mod archives;
 mod clip;
 mod command;
@@ -26,6 +27,8 @@ mod preview;
 mod tab;
 mod watch;
 
+#[cfg(test)]
+mod account_tests;
 #[cfg(test)]
 mod archive_tests;
 #[cfg(test)]
@@ -86,6 +89,7 @@ use crate::settings::{Letters, PaneSession, Session, Settings, TabSession, Windo
 use crate::sort::SortSpec;
 use crate::update::UpdateView;
 
+pub use accounts::{AccountJob, ConnectError};
 pub use clip::{ClipJob, MenuAt, MenuChoice, MenuJob, MenuTarget, PropertiesJob};
 pub use ops::{
     BinCheckJob, Conflict, ConflictChoice, DestCheckJob, DestRefused, Facts, OpAnswer, OpControl,
@@ -305,6 +309,8 @@ pub struct Effects {
     pub dest_checks: Vec<DestCheckJob>,
     /// Passwords typed, to try on their archives.
     pub passwords: Vec<PasswordJob>,
+    /// Accounts to connect Windows to a server with.
+    pub accounts: Vec<AccountJob>,
     /// Password windows closed: what was typed in them is no longer tried
     /// ([`PasswordJob::ask`]).
     pub password_stops: Vec<u64>,
@@ -342,6 +348,7 @@ impl Effects {
         self.bin_checks.extend(other.bin_checks);
         self.dest_checks.extend(other.dest_checks);
         self.passwords.extend(other.passwords);
+        self.accounts.extend(other.accounts);
         self.password_stops.extend(other.password_stops);
         self.clip.extend(other.clip);
         self.menus.extend(other.menus);
@@ -371,6 +378,7 @@ impl Effects {
             && self.bin_checks.is_empty()
             && self.dest_checks.is_empty()
             && self.passwords.is_empty()
+            && self.accounts.is_empty()
             && self.password_stops.is_empty()
             && self.clip.is_empty()
             && self.menus.is_empty()
@@ -477,6 +485,8 @@ pub struct Core {
     pub(crate) ops: ops::Ops,
     /// The archives' passwords asked for.
     pub(crate) asks: passwords::Asks,
+    /// The servers' accounts asked for.
+    pub(crate) accounts: accounts::Accounts,
     /// The quick view and the viewer.
     pub(crate) preview: preview::Previews,
     /// The clock the operations' times are read on.
@@ -519,6 +529,7 @@ impl Core {
             favorites: settings.favorites.clone(),
             ops: ops::Ops::default(),
             asks: passwords::Asks::default(),
+            accounts: accounts::Accounts::default(),
             preview: preview::Previews::default(),
             clock: ops::Clock(Arc::new(std::time::Instant::now)),
             kept: crate::sizes_cache::KeptSizes::default(),

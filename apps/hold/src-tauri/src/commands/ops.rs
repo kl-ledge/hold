@@ -64,6 +64,19 @@ pub async fn password_submit(app: AppHandle, shown: u64, password: Password) {
     hub(&app).intent(move |core| core.password_submit(shown, password));
 }
 
+/// « Se connecter » in the account window (Enter), drawn with `shown`: Windows connects to the
+/// server as `user`, and keeps the password if `remember`. It is written nowhere here.
+#[tauri::command]
+pub async fn account_submit(
+    app: AppHandle,
+    shown: u64,
+    user: String,
+    password: Password,
+    remember: bool,
+) {
+    hub(&app).intent(move |core| core.account_submit(shown, &user, password, remember));
+}
+
 /// Enter in tab `tab`'s rename field (`next`: Tab, which then renames the next row).
 #[tauri::command]
 pub async fn rename_commit(app: AppHandle, tab: TabId, text: String, next: bool) {

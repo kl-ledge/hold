@@ -138,6 +138,17 @@ export const dialogCancel = (shown: number) => invoke<void>("dialog_cancel", { s
 export const passwordSubmit = (shown: number, password: string) => invoke<void>("password_submit", { shown, password });
 
 /**
+ * « Se connecter » in the account window (Entrée). The view forgets the password once it is sent.
+ * @param shown - The window's `shown` as drawn: nothing happens for a window replaced since.
+ * @param user - `DOMAINE\\utilisateur`, `utilisateur@domaine`, or a name of the server's own.
+ * @param password - Its password.
+ * @param remember - Windows keeps it, for Explorer too.
+ * @returns The command's pending result.
+ */
+export const accountSubmit = (shown: number, user: string, password: string, remember: boolean) =>
+  invoke<void>("account_submit", { shown, user, password, remember });
+
+/**
  * Entrée (`next` false) or Tab (`next` true, the next row is renamed then) in the rename field.
  * @param tab - The tab whose row is renamed.
  * @param text - The name typed.

@@ -456,6 +456,7 @@ const DIALOG = (kind, title, text, button, more = {}) => ({
   text,
   field: null,
   secret: false,
+  account: null,
   busy: null,
   onConflict: null,
   formats: [],
@@ -473,6 +474,22 @@ const DIALOG = (kind, title, text, button, more = {}) => ({
 
 /** What each lot 3 state puts in the snapshot (`ops3` of its entry in STATES). */
 const LOT3 = {
+  compte: (s) => {
+    s.dialog = DIALOG(
+      "account",
+      "Se connecter à pdvipw01.dev.speos.lan",
+      "Le serveur refuse l'accès avec votre compte Windows. Indiquez un compte autorisé sur \\\\pdvipw01.dev.speos.lan :",
+      "Se connecter",
+      {
+        account: { user: "DEV\\jdupont", remember: true },
+        note: "Hold les passe à Windows, comme l'Explorateur : ils servent ensuite pour tous les partages de ce serveur.",
+      },
+    );
+  },
+  compterefuse: (s) => {
+    LOT3.compte(s);
+    s.dialog.refusal = "Identifiants refusés par pdvipw01.dev.speos.lan.";
+  },
   copier: (s) => {
     s.dialog = DIALOG("copy", "Copier", "Copier « rapport.pdf » vers :", "Copier", {
       field: { value: "E:\\Sauvegarde\\2026-12\\", select: [0, 23] },
@@ -562,6 +579,9 @@ STATES.push(
     },
   },
   { name: "copierrefus", state: "normal", ops3: "copierrefus" },
+  // remote sources: the account a server asks for (docs/mockups/sources-distantes/SmbIdentifiants.dc.html)
+  { name: "compte", state: "normal", ops3: "compte" },
+  { name: "compterefuse", state: "normal", ops3: "compterefuse" },
   {
     name: "supprimer",
     state: "normal",
