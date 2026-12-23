@@ -324,6 +324,26 @@ fn history_keeps_8_opened_and_delete_removes() {
     assert_eq!(view(&again).history.len(), 7);
 }
 
+#[test]
+fn a_past_search_is_forgotten_by_its_row() {
+    let mut core = home();
+    for text in ["un", "deux", "trois"] {
+        searched(&mut core, text, &[&format!(r"D:\Projets\{text}.txt")]);
+        core.search_open(false);
+    }
+    core.search_focus();
+    // (the row clicked, whatever the row chosen)
+    core.search_forget_at(1);
+    let texts: Vec<String> = view(&core).history.into_iter().map(|h| h.text).collect();
+    assert_eq!(texts, ["trois", "un"]);
+    core.search_forget_at(5);
+    assert_eq!(view(&core).history.len(), 2);
+    // with a text, the rows are results: nothing is forgotten
+    core.search_text("x".into());
+    core.search_forget_at(0);
+    assert_eq!(core.settings().search_history.len(), 2);
+}
+
 fn line(core: &Core) -> (String, Option<u8>, Option<IndexNotice>) {
     let v = view(core);
     (v.index_line, v.building, v.notice)

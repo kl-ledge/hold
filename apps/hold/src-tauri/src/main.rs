@@ -73,6 +73,15 @@ fn main() {
             commands::preview::viewer_step,
             commands::preview::viewer_close,
             commands::preview::viewer_open,
+            commands::search::search_text,
+            commands::search::search_step,
+            commands::search::search_pick,
+            commands::search::search_open,
+            commands::search::search_close,
+            commands::search::search_leave,
+            commands::search::search_forget,
+            commands::search::index_add_drive,
+            commands::search::index_retry,
         ])
         .setup(move |app| {
             app::setup(app, started)?;
