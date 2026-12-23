@@ -40,7 +40,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-windows-${{ github.ref }}
+  # On main each commit has its own run, which the next merge does not cancel: release.yml
+  # waits for the one of the commit tagged.
+  group: ci-windows-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: true
 
 jobs:
