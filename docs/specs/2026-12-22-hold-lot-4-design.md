@@ -97,7 +97,7 @@ Décidé avec le propriétaire le 2026-12-22 : le lot commence avant la fin de l
 - La ligne du chemin montre le chemin complet, segments cliquables, et « archive zip, lecture seule » à la place de l'espace libre. Le résumé finit par « · dans l'archive ».
 - Tri, marques, filtre, saut rapide, onglets, historique, favoris, Ctrl L et session marchent comme ailleurs. `..` à la racine remonte au dossier de l'archive, le curseur sur elle. Une archive se trie avec les fichiers.
 - Les icônes sont celles du type, sans miniature. La taille d'un dossier se calcule à la demande, depuis la table déjà lue.
-- L'archive changée sur le disque se relit ; disparue, l'onglet remonte comme pour un dossier disparu.
+- L'archive changée sur le disque se relit ; disparue, l'onglet remonte comme pour un dossier disparu. Devenue illisible, elle ne retient pas l'onglet : remonter mène au dossier de l'archive, le curseur sur elle, avec l'alerte.
 - La table des 4 dernières archives lues reste en mémoire : passer d'un dossier à l'autre ne relit rien.
 
 ### Voir et ouvrir un fichier de l'archive

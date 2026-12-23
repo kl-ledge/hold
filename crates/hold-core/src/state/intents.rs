@@ -730,6 +730,10 @@ impl Core {
             let (alert, said) = (tab.alert.clone(), tab.said.clone());
             self.go_back(p, t, dir, alert, &mut fx);
             self.tab_mut(p, t).said = said;
+        } else if let ListError::Archive(_) = error
+            && let Some(archive) = self.stuck_in(p, t, &dir)
+        {
+            self.leave_archive(p, t, &archive, alert, &mut fx);
         } else if self.goes_back(p, t) {
             self.go_back(p, t, dir, alert, &mut fx);
         } else {
