@@ -2,7 +2,7 @@
 
 Hold is a file manager for Windows 11, made for [Berth](https://github.com/kl-ledge/berth). In a ship, the hold is where the cargo is stowed; in Berth, it is where your files are. It takes what makes [rustyfiles](https://github.com/gelenmedya/rustyfiles) fast (listing, copies and previews that never wait on the window) and what makes [Total Commander](https://www.ghisler.com) quick to drive (two panes, function keys, marking, a command line), in Berth's look.
 
-**Status: lots 1 to 3 released (0.2.0), the acceptance of lots 2 and 3 still to do. Lot 4 (preview and archives) under way: the preview is built, and archives are entered like folders, seen into, opened and extracted (read only); compressing, extracting and testing whole archives is to do. Lot 4 will be released without a try in the real window (owner's decision, 2026-12-23); its acceptance comes after.** Lot 1 lists folders; lot 2 adds two panes, marking, the command line and favourites; lot 3 the file operations (copy, move, delete, the queue, undo, the clipboard, the context menu); lot 4 the preview (Ctrl Q, F3, F4) and archives. The [plan](docs/plans/2026-12-21-hold-roadmap.md) has the lots that follow.
+**Status: lots 1 to 3 released (0.2.0), the acceptance of lots 2 and 3 still to do. Lot 4 (preview and archives) is built: files previewed, archives entered like folders and read only, whole archives made, extracted and tested. It will be released as 0.3.0 without a try by the owner (their decision, 2026-12-23): the built app was only driven by a script on a CI runner, and the owner's acceptance comes after.** Lot 1 lists folders; lot 2 adds two panes, marking, the command line and favourites; lot 3 the file operations (copy, move, delete, the queue, undo, the clipboard, the context menu); lot 4 the preview (Ctrl Q, F3, F4) and archives. The [plan](docs/plans/2026-12-21-hold-roadmap.md) has the lots that follow.
 
 The UI is in French; code and code docs are in English, as in Berth.
 
@@ -40,7 +40,7 @@ docs/shortcuts.md    the 117 actions and their default keys
 crates/              Hold's Rust: core, engine, archives, Win32
 apps/hold/           the Tauri app and its React views
 vendor/rustyfiles/   rustyfiles' engine crates at commit 00303a5, unchanged, MIT
-tools/               sync-rustyfiles.sh: refresh the copy from upstream
+tools/               sync-rustyfiles.sh: refresh the copy from upstream; smoke/: the built app driven on a CI runner
 ```
 
 ## License
