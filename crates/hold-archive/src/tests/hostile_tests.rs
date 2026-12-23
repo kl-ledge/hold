@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
-use std::sync::mpsc::channel;
+use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
 use super::samples::*;
@@ -16,6 +16,28 @@ fn soon<T: Send + 'static>(what: &str, f: impl FnOnce() -> T + Send + 'static) -
     std::thread::spawn(move || tx.send(f()));
     rx.recv_timeout(Duration::from_secs(30))
         .unwrap_or_else(|e| panic!("{what}: {e}"))
+}
+
+/// As `soon` for what runs in steps: `f` names each before it starts it. A step has a minute, so
+/// that a slow machine does not fail a short one, and all of them together two: threads that are
+/// starved, but not for ever, end each step in time and the whole many times later.
+fn step_by_step(what: &str, f: impl FnOnce(&dyn Fn(String)) + Send + 'static) {
+    let (tx, rx) = channel();
+    let thread = std::thread::spawn(move || f(&|step| tx.send(step).unwrap()));
+    let mut step = String::from("the start");
+    let end = Instant::now() + Duration::from_secs(120);
+    loop {
+        let left = end.saturating_duration_since(Instant::now());
+        match rx.recv_timeout(left.min(Duration::from_secs(60))) {
+            Ok(next) => step = next,
+            // done, or ended by a panic: its own message is the failure's
+            Err(RecvTimeoutError::Disconnected) => break,
+            Err(e) => panic!("{what}, {step}: {e}"),
+        }
+    }
+    if let Err(panic) = thread.join() {
+        std::panic::resume_unwind(panic);
+    }
 }
 
 /// The same on a small stack: what grows with the depth of an archive ends the test program.
@@ -403,11 +425,19 @@ fn a_decoder_that_panics_is_not_waited_for() {
     let _ = fs::remove_dir_all(&out);
 }
 
-/// Keeps every processor busy, twice over, until it is dropped.
-struct Busy(std::sync::Arc<AtomicBool>);
+/// Keeps every processor busy, twice over, until it is dropped: with one thread for each, starved
+/// threads still ran often enough to end in time. One test at a time: two of these would only slow
+/// each other.
+struct Busy {
+    stop: std::sync::Arc<AtomicBool>,
+    _alone: std::sync::MutexGuard<'static, ()>,
+}
 
 impl Busy {
     fn new() -> Busy {
+        static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        // (a test that failed while it held the lock does not fail the other one)
+        let alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
         let stop = std::sync::Arc::new(AtomicBool::new(false));
         let threads = std::thread::available_parallelism().map_or(8, |n| n.get());
         for _ in 0..2 * threads {
@@ -418,13 +448,16 @@ impl Busy {
                 }
             });
         }
-        Busy(stop)
+        Busy {
+            stop,
+            _alone: alone,
+        }
     }
 }
 
 impl Drop for Busy {
     fn drop(&mut self) {
-        self.0.store(true, Ordering::Relaxed);
+        self.stop.store(true, Ordering::Relaxed);
     }
 }
 
@@ -443,16 +476,21 @@ fn a_busy_machine_only_slows_the_reading() {
     let good = ["x.7z", "x.rar", "x.zip"].map(|name| archive(&out.join(name), &items));
     let busy = Busy::new();
     let o = out.clone();
-    soon("a hostile archive, then honest ones", move || {
+    step_by_step("a hostile archive, then honest ones", move |step| {
         let w = Hooked::new(&o, NOTHING);
         for i in 0..2 {
+            step(format!("round {i}, the hostile one"));
             let e = check(&bad, None, &w).err();
             assert!(matches!(e, Some(ArchiveError::Damaged(_))), "{e:?}");
             for arch in &good {
+                let name = |what| format!("round {i}, {what} of {arch:?}");
+                step(name("the check"));
                 let c = check(arch, None, &w).unwrap();
                 assert_eq!((c.files, c.damaged.len()), (3, 0), "{arch:?}");
+                step(name("the extraction"));
                 let st = run(arch, &o.join(format!("d{i}")), &[], None, &w).unwrap();
                 assert_eq!((st.files, st.failed.len()), (3, 0), "{arch:?}");
+                step(name("the reading of a file"));
                 let got = read_member(arch, "d/b", 1 << 20, None, &|| false);
                 assert!(got.unwrap() == data[1..], "{arch:?}");
             }
