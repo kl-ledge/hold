@@ -31,6 +31,7 @@ fn main() {
             "install_update",
             "dialog_submit",
             "dialog_edited",
+            "dialog_format",
             "dialog_cancel",
             "password_submit",
             "rename_commit",

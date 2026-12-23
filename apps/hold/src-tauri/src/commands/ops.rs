@@ -4,8 +4,9 @@
 
 use hold_core::archive::Password;
 use hold_core::listing::TabId;
+use hold_core::ops::pack::with_format;
 use hold_core::ops::view::OpsWindow;
-use hold_core::ops::{OnConflict, OpId};
+use hold_core::ops::{OnConflict, OpId, PackFormat};
 use hold_core::state::{ConflictChoice, Effects, MenuAt, RoomChoice};
 use tauri::{AppHandle, WebviewWindow};
 
@@ -35,6 +36,18 @@ pub async fn dialog_edited(app: AppHandle, shown: u64) {
         core.dialog_edited(shown);
         Effects::default()
     });
+}
+
+/// Another format chosen in the « Compresser » window drawn with `shown`, whose field holds `text`.
+/// Gives what the field is to hold: the same name, with the format's extension.
+#[tauri::command]
+pub async fn dialog_format(app: AppHandle, shown: u64, text: String, format: PackFormat) -> String {
+    let named = with_format(&text, format);
+    hub(&app).intent(move |core| {
+        core.dialog_format(shown, &text, format);
+        Effects::default()
+    });
+    named
 }
 
 /// Escape, « Annuler », « Continuer les copies »: the window closes, nothing is done; what waited

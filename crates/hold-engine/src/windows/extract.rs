@@ -34,7 +34,7 @@ use crate::temp::{TempDir, TempFolder};
 pub(super) const KEEP_FREE: u64 = 1 << 30;
 
 /// How often a paused thread looks whether it may go on.
-const PAUSED_TICK: Duration = Duration::from_millis(50);
+pub(super) const PAUSED_TICK: Duration = Duration::from_millis(50);
 
 /// A member whose name was refused as it was written, when others were extracted.
 const NAME_REFUSED: &str = "Son nom n'a pas pu être écrit sans risque.";
@@ -52,7 +52,7 @@ fn not_marked(why: &str) -> String {
     format!("Extrait, mais sans la marque « venu d'Internet » de l'archive : {why}")
 }
 
-fn io_text(e: &io::Error) -> String {
+pub(super) fn io_text(e: &io::Error) -> String {
     e.raw_os_error().map_or_else(|| e.to_string(), code_text)
 }
 
@@ -185,6 +185,30 @@ fn shortened(name: &str, most: usize) -> Option<String> {
     let short = format!("{stem}{ext}");
     let short = short.trim_end_matches([' ', '.']);
     (!stem.is_empty() && short.len() <= most).then(|| short.to_string())
+}
+
+/// The files an extraction reads: what it writes never takes their place, whatever was answered.
+struct Own(Vec<(u64, Option<u128>, PathBuf)>);
+
+impl Own {
+    fn of(archives: &[PathBuf]) -> Self {
+        let file = |p: &PathBuf| {
+            let size = fs::metadata(verbatim(p)).ok()?.len();
+            Some((size, fastcopy::file_number(p), p.clone()))
+        };
+        Self(archives.iter().filter_map(file).collect())
+    }
+
+    /// Whether `at` is one of them, by this path or another.
+    fn has(&self, at: &Path) -> bool {
+        let Ok(there) = fs::metadata(verbatim(at)) else {
+            return false;
+        };
+        let mut same = self.0.iter().filter(|(size, ..)| *size == there.len());
+        same.any(|(_, id, p)| {
+            path::same(p, at) || (id.is_some() && *id == fastcopy::file_number(at))
+        })
+    }
 }
 
 /// What an extraction did so far.
@@ -484,8 +508,21 @@ impl Run<'_> {
         }
     }
 
+    /// All of `archive`, whose table is read, to the folder `dest`.
+    pub(super) fn extract_all(
+        &mut self,
+        archive: &Path,
+        table: &Table,
+        dest: &Path,
+        how: (OnConflict, &[(PathBuf, Resolve)]),
+    ) {
+        if let Err(stop) = self.extract_table(archive, table, &[], "", dest, how) {
+            self.stopped(archive, stop, false);
+        }
+    }
+
     /// Notes why an extraction ended before its end; `partly`: it had written files.
-    fn stopped(&mut self, archive: &Path, stop: Stop, partly: bool) {
+    pub(super) fn stopped(&mut self, archive: &Path, stop: Stop, partly: bool) {
         let why = match stop {
             Stop::Cancelled => {
                 self.out.cancelled = true;
@@ -517,13 +554,27 @@ impl Run<'_> {
         members: &[Member],
         base: &str,
         dest: &Path,
+        how: (OnConflict, &[(PathBuf, Resolve)]),
+    ) -> Result<(), Stop> {
+        let ctl = self.ctl;
+        let table = self.on.tables.table(archive, &|| ctl.cancelled())?;
+        self.extract_table(archive, &table, members, base, dest, how)
+    }
+
+    fn extract_table(
+        &mut self,
+        archive: &Path,
+        table: &Table,
+        members: &[Member],
+        base: &str,
+        dest: &Path,
         (rule, answers): (OnConflict, &[(PathBuf, Resolve)]),
     ) -> Result<(), Stop> {
         let ctl = self.ctl;
-        let tables = self.on.tables.clone();
-        let table = tables.table(archive, &|| ctl.cancelled())?;
-        let password = tables.passwords().get(archive);
-        if password.is_none() && needs_password(&table, members, base) {
+        let password = self.on.tables.passwords().get(archive);
+        self.kept.extend(hold_archive::volume_set(archive));
+        let own = Own::of(&self.kept);
+        if password.is_none() && needs_password(table, members, base) {
             return Err(Stop::Locked(false));
         }
         let mut need = match members {
@@ -540,7 +591,7 @@ impl Run<'_> {
             && name != one.name()
         {
             let to = path::join(&into, &name);
-            let Some(chosen) = self.place_for(&table, one, to, (rule, answers))? else {
+            let Some(chosen) = self.place_for(table, one, to, &own, (rule, answers))? else {
                 return Ok(());
             };
             if one.is_dir {
@@ -562,7 +613,10 @@ impl Run<'_> {
         };
         let mut taken = HashMap::new();
         if place.is_none() {
-            let clashes = hold_archive::clashes(&x, &table);
+            let clashes = hold_archive::clashes(&x, table);
+            let (read, clashes): (Vec<_>, Vec<_>) =
+                clashes.into_iter().partition(|c| own.has(&c.there));
+            taken.extend(read.into_iter().map(|c| (c.there, Taken::KeepBoth)));
             let list: Vec<_> = clashes.iter().map(conflict).collect();
             let given = match list.is_empty() {
                 true => Vec::new(),
@@ -582,11 +636,11 @@ impl Run<'_> {
             }
             x.taken = &taken;
         }
-        let room = self.room(&table, need, &into)?;
+        let room = self.room(table, need, &into)?;
         (x.keep_free, x.anyway) = (room.keep_free, room.anyway);
         match place {
-            None => self.write(archive, &table, &x, need),
-            Some((to, replace)) => self.write_as(archive, &table, &x, need, &to, replace),
+            None => self.write(archive, table, &x, need),
+            Some((to, replace)) => self.write_as(archive, table, &x, need, &to, replace),
         }
     }
 
@@ -597,6 +651,7 @@ impl Run<'_> {
         table: &Table,
         one: &Member,
         to: PathBuf,
+        own: &Own,
         (rule, answers): (OnConflict, &[(PathBuf, Resolve)]),
     ) -> Result<Option<(PathBuf, bool)>, Stop> {
         let Ok(there) = fs::symlink_metadata(verbatim(&to)) else {
@@ -604,6 +659,9 @@ impl Run<'_> {
         };
         let folder = path::parent(&to).unwrap_or_default();
         let free = |name: &str| (free_path(&folder, name, one.is_dir), false);
+        if own.has(&to) {
+            return Ok(Some(free(&name_of(&to))));
+        }
         let asked = fastcopy::Conflict {
             src: PathBuf::from(&one.path),
             dst: to.clone(),
@@ -656,16 +714,20 @@ impl Run<'_> {
     }
 
     /// Tells how far an extraction of `need` bytes is: only its proportion is known.
-    fn tell(&self, need: u64) -> impl Fn(u64, u64) + Sync + use<> {
+    pub(super) fn tell(&self, need: u64) -> impl Fn(u64, u64) + Sync + use<> {
         let ctl = self.ctl.clone();
+        let (before, all) = self.span;
         move |done, total| {
-            let bytes = match need {
-                0 => done,
-                need => (u128::from(done) * u128::from(need) / u128::from(total.max(1))) as u64,
+            let part =
+                |of: u64| (u128::from(done) * u128::from(of) / u128::from(total.max(1))) as u64;
+            let (bytes, total_bytes) = match (need, all) {
+                (0, 0) => (done, total),
+                (need, 0) => (part(need), need),
+                (need, all) => (before + part(need), all),
             };
             ctl.progress(Progress {
                 bytes,
-                total_bytes: if need == 0 { total } else { need },
+                total_bytes,
                 ..Progress::default()
             });
         }
@@ -873,4 +935,4 @@ fn conflict(c: &hold_archive::Clash) -> fastcopy::Conflict {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

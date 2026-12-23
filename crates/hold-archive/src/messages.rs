@@ -18,6 +18,11 @@ pub(crate) const NO_PASSWORD_HERE: &str = "ce format n'a pas de mot de passe";
 /// Nothing was given to pack.
 pub(crate) const NOTHING_TO_PACK: &str = "Rien à compresser.";
 
+/// Only links were given to pack.
+pub(crate) const ONLY_LINKS: &str = "Rien à compresser : les liens sont ignorés.";
+/// A source whose path no archive holds.
+pub(crate) const NAME_TOO_LONG: &str = "Son chemin est trop long pour une archive.";
+
 /// A file being packed that became shorter than the archive already says.
 pub(crate) const FILE_SHRANK: &str = "le fichier a raccourci pendant la compression.";
 
@@ -60,6 +65,7 @@ pub fn text(e: &ArchiveError) -> String {
             "Le contenu dépasse la taille prévue : l'opération est arrêtée.".into()
         }
         ArchiveError::Cancelled => "Annulé.".into(),
+        ArchiveError::NothingPacked(_) => NOTHING_TO_PACK.into(),
         ArchiveError::Io(text) => text.clone(),
     }
 }

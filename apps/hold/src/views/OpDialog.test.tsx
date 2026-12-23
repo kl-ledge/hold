@@ -27,6 +27,8 @@ function copy(more: Partial<DialogView> = {}): DialogView {
     secret: false,
     busy: null,
     onConflict: "ask",
+    formats: [],
+    format: null,
     refusal: null,
     button: "Copier",
     cancel: "Annuler",
@@ -404,4 +406,17 @@ test("behind a question it never takes the keyboard, and has it back after", () 
   expect(document.activeElement).toBe(document.body);
   rerender(<OpDialog dialog={moved} keymap={keymap} behind={false} />);
   expect(document.activeElement).toBe(field);
+});
+
+test("« Compresser » and « Extraire » drop it too", async () => {
+  for (const kind of ["compress", "unpack"] as const) {
+    const { unmount } = render(<OpDialog dialog={copy({ kind })} keymap={keymap} />);
+    const field = screen.getByRole("textbox");
+    fireEvent.keyDown(field, { key: "Enter", code: "Enter" });
+    fireEvent.change(field, { target: { value: "D:\\une" } });
+    await settle();
+    expect(invoke.mock.calls.slice(1), kind).toEqual([["dialog_edited", { shown: 7 }]]);
+    invoke.mockClear();
+    unmount();
+  }
 });
