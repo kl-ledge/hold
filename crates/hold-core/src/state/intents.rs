@@ -1109,7 +1109,7 @@ impl Core {
         self.list(p, t, fx);
     }
 
-    /// Ctrl R, F2: the folder listed again, the cursor kept on its entry. The list shown stays
+    /// Ctrl R: the folder listed again, the cursor kept on its entry. The list shown stays
     /// until the first batch comes in. A folder gone since gives its first parent that exists,
     /// with the alert.
     pub(super) fn refresh(&mut self, p: usize, t: usize, fx: &mut Effects) {
