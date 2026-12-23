@@ -60,14 +60,14 @@ Décidé par le propriétaire le 2026-12-23 : le lot 5 est le prochain lot ; les
 
 ### L'index
 
-L'état se lit en tête de la liste, et dans une info-bulle sur le champ.
+L'état se lit en tête de la liste, et dans une info-bulle sur le champ. Un seul état à la fois, par ordre de priorité : lecteur en échec, index à reprendre, parcours abandonné, première construction, à jour. Les dates s'écrivent `20/12/2026 15:33`, les pourcentages avec une espace insécable (`62 %`).
 
 | État | En tête de liste | Ce qui se passe |
 |---|---|---|
 | À jour | « Index à jour · 3 lecteurs » (gris) | Tout répond |
 | Première construction (20 à 40 s) | « Index en construction : D: 62 % » et une barre fine corail sous l'en-tête | Les résultats viennent déjà des lecteurs prêts et de la partie parcourue des autres ; la liste grandit sans que la ligne choisie bouge **(R, Question 4)** |
-| Lecteurs non indexés | « 2 lecteurs indexés · E: et F: non indexés » + « Indexer E: (clé USB) » | Un lecteur hors des défauts s'ajoute d'un clic, jusqu'au lot 6 (Paramètres › Recherche et index) ; le choix est gardé |
-| Dossiers exclus | Une ligne grise en tête : « AppData, node_modules et .git ne sont pas indexés » (quand la recherche aurait pu y trouver quelque chose, et une fois par session) | Voir Question 3 |
+| Lecteurs non indexés | Ajouté à l'état « À jour » : « 2 lecteurs indexés · E: et F: non indexés » + « Indexer E: (clé USB) » et une croix « Ne plus proposer pour E: » | Ce n'est pas un état à part : il s'ajoute à « À jour » et seulement à lui. Un lecteur hors des défauts s'ajoute d'un clic, jusqu'au lot 6 (Paramètres › Recherche et index) ; la croix le retire de la proposition ; les deux choix sont gardés |
+| Dossiers exclus | Une ligne grise en tête : « AppData, node_modules et .git ne sont pas indexés » | Elle s'affiche quand un des résultats **est** un dossier exclu (le dossier est trouvé, pas son contenu), une fois par session ; pas de déclencheur plus fin au lot 5 |
 | Lecteur retiré | Rien | Sort des résultats tout de suite ; son observateur est lâché |
 | Index à reprendre | « Index de D: à reprendre : journal perdu. » | Le journal recréé ou incomplet, ou plus de 200 000 dossiers changés : reparcours quand le PC est inactif ; l'ancien index répond en attendant |
 | Parcours abandonné | « Index de D: incomplet : parcours trop long, repris dans 10 min. » | Un parcours de plus de 5 minutes s'arrête ; ce qui a été parcouru reste cherchable ; il repart seul 10 minutes plus tard, à basse priorité |
