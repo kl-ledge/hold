@@ -1464,8 +1464,14 @@ input:focus-visible {
 }
 
 .hold-modal-line > span {
-  flex: 0 0 100px;
+  flex: 0 0 130px;
   color: var(--at-ink2);
+}
+
+.hold-modal-address {
+  font-family: var(--hold-mono);
+  font-size: var(--text-sm);
+  color: var(--at-ink);
 }
 
 .hold-modal-line > .hold-modal-field {

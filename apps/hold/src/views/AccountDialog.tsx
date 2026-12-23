@@ -27,6 +27,8 @@ export function AccountDialog({
   const userField = useRef<HTMLInputElement>(null);
   const passwordField = useRef<HTMLInputElement>(null);
   const trying = dialog.busy !== null;
+  // the server's address, `\\\\nas`, stands out in the text
+  const [before, address, after] = dialog.text.split(/(\\\\\S+)/);
   useEffect(() => {
     if (behind) return;
     (userField.current?.value ? passwordField : userField).current?.focus();
@@ -47,7 +49,11 @@ export function AccountDialog({
         onKeyDown={(event) => modalKey(event, cancel, submit)}
       >
         <div className="hold-modal-title">{dialog.title}</div>
-        <div className="hold-modal-text">{dialog.text}</div>
+        <div className="hold-modal-text">
+          {before}
+          <span className="hold-modal-address">{address}</span>
+          {after}
+        </div>
         <label className="hold-modal-line">
           <span>Utilisateur</span>
           <input
