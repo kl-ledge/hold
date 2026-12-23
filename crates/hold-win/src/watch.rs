@@ -182,6 +182,44 @@ pub fn watch_dir(
     Ok(DirWatch { _w: w })
 }
 
+/// Watches `root` and all its subfolders for the name index of a volume without a change
+/// journal: calls `on_changed` (from `notify`'s thread) with the folder something was added,
+/// removed, renamed or changed in, or `None` when Windows lost track (its buffer overflowed:
+/// walk again). The watch holds the root open until it is dropped: drop it to let an external
+/// drive be ejected.
+///
+/// # Errors
+///
+/// `notify`'s, when the watch cannot be set (a share that does not report, a root gone).
+pub fn watch_tree(
+    root: &Path,
+    on_changed: impl Fn(Option<PathBuf>) + Send + 'static,
+) -> anyhow::Result<DirWatch> {
+    let mut w = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+        let ev = match res {
+            Ok(ev) => ev,
+            Err(_) => {
+                on_changed(None);
+                return;
+            }
+        };
+        if matches!(ev.kind, EventKind::Access(_)) {
+            return;
+        }
+        if ev.need_rescan() {
+            on_changed(None);
+            return;
+        }
+        for p in &ev.paths {
+            if let Some(parent) = p.parent() {
+                on_changed(Some(parent.to_path_buf()));
+            }
+        }
+    })?;
+    w.watch(&openable(root), RecursiveMode::Recursive)?;
+    Ok(DirWatch { _w: w })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

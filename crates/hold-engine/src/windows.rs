@@ -11,7 +11,7 @@ mod pack;
 mod preview;
 mod shell;
 
-pub use index::WindowsIndexDirs;
+pub use index::{WindowsIndexDirs, WindowsIndexSource};
 pub use ops::WinOps;
 pub use preview::WinPreview;
 pub use shell::{WinClip, WinMenu};
@@ -30,8 +30,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::drives::DriveSource;
 use crate::icons::{Done, Job, Painter, Png, Target};
+use crate::index::Excluded;
+use crate::indexer::{Indexer, Timing};
 use crate::lister::DirSource;
-use crate::search::{FactSource, NoSearch, SearchService, SearchStart, StartSearch};
+use crate::search::{FactSource, SearchService, SearchStart, StartSearch};
 use crate::sizes::SizeSource;
 use crate::temp::{self, TempDir};
 use crate::watcher::{WatchEvent, WatchSource};
@@ -171,11 +173,17 @@ impl FactSource for WinFacts {
     }
 }
 
-/// Starts the name index. Until the `Indexer` (lot 5, Task 4) takes its place here, a
-/// service that finds nothing.
+/// Starts the name index of the drives: the [`Indexer`] on Windows' disks and journals.
 pub fn search_start() -> StartSearch {
-    Box::new(|_start: SearchStart| {
-        let service: Arc<dyn SearchService> = Arc::new(NoSearch);
+    Box::new(|start: SearchStart| {
+        let service: Arc<dyn SearchService> = Arc::new(Indexer::start(
+            Arc::new(WindowsIndexSource),
+            start.sink,
+            start.dir,
+            start.extra,
+            Excluded::default(),
+            Timing::default(),
+        ));
         service
     })
 }

@@ -40,6 +40,7 @@ mod tests;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+pub use build::Partial;
 pub use pattern::Pattern;
 pub use refresh::{Refresh, RefreshPlan, read_refresh};
 

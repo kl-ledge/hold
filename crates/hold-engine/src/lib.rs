@@ -19,6 +19,7 @@ pub mod drives;
 pub mod hub;
 pub mod icons;
 pub mod index;
+pub mod indexer;
 pub mod lister;
 pub mod menu;
 pub mod ops;
