@@ -48,10 +48,26 @@ async function act(page, name) {
   if (name === "visionneusepagerefusee") await page.waitForSelector("text=Impossible d'afficher cette page.");
   // lot 5: Ctrl F puts the cursor in the field, its text selected, then at its end as typed (not
   // for the states without the field: Alt F7's window, a results tab)
-  const fieldless = ["recherche-fermee", "recherche-loupe", "recherche-avancee", "recherche-resultats", "recherche-fin"];
+  const fieldless = [
+    "recherche-fermee",
+    "recherche-loupe",
+    "recherche-avancee",
+    "recherche-resultats",
+    "recherche-fin",
+    "recherche-avanceeerreur",
+    "recherche-plafond",
+    "recherche-lente",
+    "recherche-avanceeliste",
+  ];
   if (name.startsWith("recherche-") && !fieldless.includes(name)) {
     await page.keyboard.press("Control+KeyF");
     await page.keyboard.press("End");
+  }
+  // Alt F7: « Dans » and its list open (Alt D, ↓ ↓), its notes in gray
+  if (name === "recherche-avanceeliste") {
+    await page.keyboard.press("Alt+KeyD");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
   }
   if (name === "visionneusezoom") {
     await page.waitForSelector(".hold-view-image:not(.is-coming)");
