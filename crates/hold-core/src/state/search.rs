@@ -441,6 +441,15 @@ impl Core {
         }
     }
 
+    /// The past search of row `index` taken off the list (the view's `search_forget`), as
+    /// Delete on it; nothing while the field has text (its rows are results).
+    pub fn search_forget_at(&mut self, index: usize) {
+        if self.search.text.trim().is_empty() && index < self.search.history.len() {
+            self.search.chosen = index;
+            self.search_forget();
+        }
+    }
+
     /// Where the index of each root stands, all of them each time.
     pub fn on_index_state(&mut self, roots: Vec<(PathBuf, RootState)>) {
         self.search.roots = Some(roots);

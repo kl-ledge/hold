@@ -1,6 +1,7 @@
 //! The real sources, read from Windows by `hold-win`: folders, their sizes, drives, the
 //! shell's pictures, the file operations ([`WinOps`]), the previews ([`WinPreview`]), the
-//! clipboard ([`WinClip`]) and the right-click menu ([`WinMenu`]).
+//! clipboard ([`WinClip`]), the right-click menu ([`WinMenu`]), and for the search the size
+//! and date of its rows ([`WinFacts`]) and the name index ([`search_start`]).
 
 mod extract;
 mod ops;
@@ -27,6 +28,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use crate::drives::DriveSource;
 use crate::icons::{Done, Job, Painter, Png, Target};
 use crate::lister::DirSource;
+use crate::search::{FactSource, NoSearch, SearchService, SearchStart, StartSearch};
 use crate::sizes::SizeSource;
 use crate::temp::{self, TempDir};
 use crate::watcher::{WatchEvent, WatchSource};
@@ -141,6 +143,38 @@ impl WatchSource for WinWatch {
         }
         Ok(changed)
     }
+}
+
+/// The size and date of a search's rows, read as the listing reads an entry.
+pub struct WinFacts;
+
+impl FactSource for WinFacts {
+    fn facts(&self, path: &Path) -> (Option<u64>, Option<i64>) {
+        let (Some(dir), Some(name)) = (
+            hold_core::path::parent(path),
+            hold_core::path::file_name(path),
+        ) else {
+            return (None, None);
+        };
+        let name: Arc<str> = name.into();
+        let entry = hold_win::stat::stat_names(&dir, &[name])
+            .ok()
+            .and_then(|mut changed| changed.pop())
+            .and_then(|c| c.entry);
+        match entry {
+            Some(e) => ((!e.is_dir()).then_some(e.size), Some(e.modified_ms)),
+            None => (None, None),
+        }
+    }
+}
+
+/// Starts the name index. Until the `Indexer` (lot 5, Task 4) takes its place here, a
+/// service that finds nothing.
+pub fn search_start() -> StartSearch {
+    Box::new(|_start: SearchStart| {
+        let service: Arc<dyn SearchService> = Arc::new(NoSearch);
+        service
+    })
 }
 
 /// Folders walked on the disk for their size, links not followed.

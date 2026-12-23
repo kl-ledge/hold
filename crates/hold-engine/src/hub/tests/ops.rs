@@ -722,6 +722,8 @@ mod on_disk {
                     menus: None,
                     previews: None,
                     kept_sizes: None,
+                    search: None,
+                    facts: None,
                 },
             );
             hub.intent(Core::start);
