@@ -1,0 +1,188 @@
+//! Alt F7's search through the hub (lot 5): a real [`Finder`] over a fake index.
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use hold_core::keymap::Action;
+use hold_core::search::{Advanced, Hit, Places, Query, Rank};
+use hold_core::snapshot::{ListingState, Snapshot};
+
+use super::{Rig, rig};
+use crate::finder::{FindIndex, FindSkip, FindSource, Member};
+
+/// An index that finds `D:\x\rapport.xyz` and `D:\x\sous` for `rapport`; any other name's
+/// search waits until it is cancelled, and notes it (the hub's other tests hand their results
+/// by hand to a search that runs).
+#[derive(Default)]
+pub(in crate::hub) struct FakeFindIndex {
+    /// How many searches were cancelled.
+    pub cancelled: Mutex<usize>,
+}
+
+impl FindIndex for FakeFindIndex {
+    fn find(
+        &self,
+        query: &Query,
+        _under: Option<&Path>,
+        _hidden: bool,
+        _max: usize,
+        cancel: &AtomicBool,
+    ) -> Option<Vec<Hit>> {
+        if *query != Query::parse("rapport") {
+            let end = Instant::now() + Duration::from_secs(10);
+            while !cancel.load(Ordering::Relaxed) && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            *self.cancelled.lock().unwrap() += 1;
+            return None;
+        }
+        let hit = |path: &str, is_dir: bool| Hit {
+            rank: Rank::default(),
+            path: PathBuf::from(path),
+            is_dir,
+        };
+        Some(vec![
+            hit(r"D:\x\rapport.xyz", false),
+            hit(r"D:\x\sous", true),
+        ])
+    }
+}
+
+/// A disk where nothing is.
+pub(in crate::hub) struct NoDisk;
+
+impl FindSource for NoDisk {
+    fn list(&self, _dir: &Path) -> Result<Vec<hold_core::entry::Entry>, FindSkip> {
+        Err(FindSkip::Gone)
+    }
+
+    fn open_read(&self, _file: &Path) -> Result<Box<dyn std::io::Read + Send>, FindSkip> {
+        Err(FindSkip::Gone)
+    }
+
+    fn members(
+        &self,
+        _file: &Path,
+        _cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<Vec<Member>>, FindSkip> {
+        Ok(None)
+    }
+}
+
+fn indexed(text: &str) -> Advanced {
+    let mut rule = Advanced::named(text, Places::Indexed);
+    rule.folders = true;
+    rule
+}
+
+impl Rig {
+    /// Alt F7's search `rule` started from the active tab.
+    fn find(&self, rule: Advanced) {
+        self.hub.intent(move |core| {
+            let mut fx = core.advanced_open(false);
+            fx.merge(core.advanced_start(rule));
+            fx
+        });
+    }
+
+    /// Waits for a results tab, listed, whose status line satisfies `ok`.
+    fn results_until(&self, ok: impl Fn(&str) -> bool) -> Snapshot {
+        self.until(|s| {
+            let tab = &s.panes[0].tab;
+            tab.listing == ListingState::Ready
+                && tab.results.as_ref().is_some_and(|r| ok(&r.status))
+        })
+    }
+
+    /// The rows of the active tab: name and size.
+    fn result_rows(&self, s: &Snapshot) -> Vec<(String, String)> {
+        let v = &s.panes[0].tab;
+        self.hub
+            .rows(v.id, v.generation, 0, 50)
+            .unwrap()
+            .rows
+            .into_iter()
+            .map(|r| (r.0, r.2))
+            .collect()
+    }
+
+    fn cancelled(&self) -> usize {
+        *self.find_index.cancelled.lock().unwrap()
+    }
+
+    /// Waits until the fake index saw `n` searches cancelled.
+    fn until_cancelled(&self, n: usize) {
+        let end = Instant::now() + Duration::from_secs(10);
+        while self.cancelled() < n {
+            assert!(Instant::now() < end, "the search was never stopped");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+#[test]
+fn a_search_started_fills_its_tab() {
+    let r = rig(None);
+    r.ready();
+    r.find(indexed("rapport"));
+    let s = r.results_until(|status| status.contains("trouvés dans l'index"));
+    let names: Vec<String> = r.result_rows(&s).into_iter().map(|(n, _)| n).collect();
+    assert!(names.iter().any(|n| n.ends_with("rapport")), "{names:?}");
+    assert!(names.iter().any(|n| n.ends_with("sous")), "{names:?}");
+}
+
+#[test]
+fn escape_stops_the_search_with_its_line() {
+    let r = rig(None);
+    r.ready();
+    r.find(indexed("lent"));
+    r.results_until(|status| status.starts_with("Recherche"));
+    r.hub.intent(|core| core.act(Action::SearchStop, 10, 1));
+    r.results_until(|status| status.starts_with("Arrêtée"));
+    // the finder was told: the index's search gave up
+    r.until_cancelled(1);
+}
+
+#[test]
+fn a_search_started_again_replaces_the_one_before() {
+    let r = rig(None);
+    r.ready();
+    r.find(indexed("lent"));
+    r.results_until(|status| status.starts_with("Recherche"));
+    // « Rechercher » again from the results tab, another name
+    r.find(indexed("rapport"));
+    r.until_cancelled(1);
+    let s = r.results_until(|status| status.contains("trouvés dans l'index"));
+    assert_eq!(s.panes[0].tabs.len(), 2, "the same results tab");
+    assert!(
+        r.result_rows(&s)
+            .iter()
+            .any(|(n, _)| n.ends_with("rapport")),
+        "the new search's results"
+    );
+}
+
+#[test]
+fn the_sizes_of_results_from_the_index_are_read() {
+    let r = rig(None);
+    r.ready();
+    r.find(indexed("rapport"));
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        let s = r.results_until(|status| status.contains("trouvés dans l'index"));
+        let rows = r.result_rows(&s);
+        let size = rows
+            .iter()
+            .find(|(n, _)| n.ends_with("rapport"))
+            .map(|(_, size)| size.clone())
+            .unwrap_or_default();
+        if size == "7\u{a0}o" {
+            break;
+        }
+        assert!(Instant::now() < end, "the size never read: {rows:?}");
+        r.hub.intent(|_| hold_core::state::Effects::default());
+    }
+    assert!(r.facts.reads.load(Ordering::SeqCst) >= 1);
+}

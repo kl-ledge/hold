@@ -156,6 +156,35 @@ impl FindIndex for NoIndex {
     }
 }
 
+/// An index known later: the name index starts after the first snapshot
+/// ([`crate::hub::SearchConfig`]), the finder before. Until it is [`set`](Self::set), it
+/// answers as [`NoIndex`].
+#[derive(Default)]
+pub struct LateIndex(std::sync::OnceLock<Arc<dyn FindIndex>>);
+
+impl LateIndex {
+    /// The index, from now on; a second one is ignored.
+    pub fn set(&self, index: Arc<dyn FindIndex>) {
+        let _ = self.0.set(index);
+    }
+}
+
+impl FindIndex for LateIndex {
+    fn find(
+        &self,
+        query: &Query,
+        under: Option<&Path>,
+        hidden: bool,
+        max: usize,
+        cancel: &AtomicBool,
+    ) -> Option<Vec<Hit>> {
+        match self.0.get() {
+            Some(index) => index.find(query, under, hidden, max, cancel),
+            None => NoIndex.find(query, under, hidden, max, cancel),
+        }
+    }
+}
+
 /// One result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Found {
