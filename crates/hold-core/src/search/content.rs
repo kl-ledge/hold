@@ -24,6 +24,11 @@ const LIMIT: usize = 1 << 20;
 /// whose matches have no length known in advance.
 const REGEX_OVERLAP: usize = 4096;
 
+/// The bytes kept at most for a match that waits on the next block, from its start: past
+/// them, the match is counted found, so that a file of one long line keeps a bounded tail
+/// and is not searched again from its start at each block.
+const DEFERRED: usize = 1 << 20;
+
 /// A content rule, compiled once, fed a file's blocks in order, then told where the file
 /// ends ([`finish`](Self::finish)). [`fresh`](Self::fresh) gives the same rule for another
 /// file, without compiling it again.
@@ -188,16 +193,28 @@ impl ContentMatcher {
     fn search(&mut self, decoded: &str, last: bool) -> bool {
         let mut text = std::mem::take(&mut self.tail);
         text.push_str(decoded);
-        // WHY: a match reaching the end may be cut by it (« facture|s », « total|est »)
-        // (most blocks match nothing: the cheaper question first)
-        self.found = self.regex.is_match_at(&text, self.from)
-            && self
-                .regex
-                .find_at(&text, self.from)
-                .is_some_and(|m| last || m.end() < text.len());
+        // WHY: a match reaching the end may be cut by it (« facture|s », « total|est »); one
+        // that ends before it is decided, its next character known. The earliest end is
+        // asked, not the leftmost match's: « facture.* » is found at « facture », not left
+        // waiting for the end of a 2 MiB line.
+        let end = self.regex.shortest_match_at(&text, self.from);
+        self.found = end.is_some_and(|end| last || end < text.len());
         if !self.found && !last {
             // a match not told yet is at most `overlap` characters, after `from`
-            let keep = (text.len() - last_chars(&text, self.overlap).len()).max(self.from);
+            let mut keep = (text.len() - last_chars(&text, self.overlap).len()).max(self.from);
+            if end.is_some() {
+                // every match reaches the end, which only `$` or `\b` there can undo: kept
+                // whole from its start, up to `DEFERRED` bytes; longer, it is counted found
+                let start = self
+                    .regex
+                    .find_at(&text, self.from)
+                    .map_or(keep, |m| m.start());
+                if text.len() - start > DEFERRED {
+                    self.found = true;
+                    return true;
+                }
+                keep = keep.min(start);
+            }
             let context = text[..keep]
                 .char_indices()
                 .next_back()

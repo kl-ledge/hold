@@ -189,6 +189,34 @@ fn a_whole_word_across_a_block_boundary_or_at_the_end_is_found() {
     }
 }
 
+/// One long line, as minified JSON or a log without line ends, read by 1 MiB blocks.
+const BLOCK: usize = 1 << 20;
+
+#[test]
+fn a_long_match_across_a_block_boundary_is_found() {
+    // review-qa's cases: the match starts far more than the overlap before the boundary
+    let mut x = b"facture".to_vec();
+    x.extend(vec![b'x'; 2 * BLOCK]);
+    assert!(found_in(&regex("facture.*"), &x, BLOCK));
+    let mut y = b"fact".to_vec();
+    y.extend(vec![b'y'; BLOCK + 10]);
+    assert!(found_in(&regex(r"fact\w+"), &y, BLOCK));
+    // a match the end of the line alone decides, the line going on in the next block
+    let mut line = b"facture ".to_vec();
+    line.extend(vec![b'z'; BLOCK]);
+    line.extend_from_slice(b" fin\nsuite");
+    assert!(found_in(&regex(r"facture[^\n]*$"), &line, BLOCK));
+    // and one the next block undoes: the line goes on, and ends on another letter
+    let mut word = b"x".to_vec();
+    word.extend(vec![b'a'; 5000]);
+    assert!(!found_in_blocks(&regex("xa+$"), &[&word, b"aaa b"]));
+    assert!(found_in_blocks(&regex("xa+$"), &[&word, b"aaa\nb"]));
+    // past DEFERRED (1 MiB) waiting, a match is counted found: a bounded tail
+    let mut long = b"x".to_vec();
+    long.extend(vec![b'a'; BLOCK + 10]);
+    assert!(found_in_blocks(&regex("xa+$"), &[&long, b"aaa b"]));
+}
+
 #[test]
 fn caret_and_dollar_hold_for_each_line() {
     for block in [1, 2, 5, 64] {
