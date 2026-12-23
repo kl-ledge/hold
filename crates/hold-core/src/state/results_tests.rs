@@ -433,6 +433,7 @@ fn end_line_counts_online_and_refused() {
         elapsed_ms: 4_200,
         by_index: false,
         slow: Vec::new(),
+        truncated: false,
     };
     assert!(core.on_find_done(tab, run, end));
     let r = results(&core);
@@ -443,6 +444,43 @@ fn end_line_counts_online_and_refused() {
             "37 trouvés dans 12{NBSP}430 fichiers, en 4,2{NBSP}s · 12 en ligne non lus · 3 refusés"
         )
     );
+}
+
+#[test]
+fn a_search_past_the_most_results_says_to_narrow_it() {
+    for by_index in [false, true] {
+        let (mut core, _, run) = four();
+        let tab = tab_view(&core).id;
+        let end = FindEnd {
+            read: 12_430,
+            found: MAX_HITS as u64,
+            elapsed_ms: 4_200,
+            by_index,
+            truncated: true,
+            ..FindEnd::default()
+        };
+        assert!(core.on_find_done(tab, run, end));
+        let r = results(&core);
+        assert!(!r.running);
+        assert_eq!(
+            r.status,
+            "Les 10 000 premiers résultats : précisez la recherche."
+        );
+    }
+}
+
+#[test]
+fn escape_keeps_its_line_over_a_search_past_the_most_results() {
+    let (mut core, _, run) = four();
+    let tab = tab_view(&core).id;
+    act(&mut core, Action::SearchStop);
+    let end = FindEnd {
+        found: MAX_HITS as u64,
+        truncated: true,
+        ..FindEnd::default()
+    };
+    assert!(!core.on_find_done(tab, run, end));
+    assert_eq!(results(&core).status, "Arrêtée : 4 trouvés");
 }
 
 #[test]

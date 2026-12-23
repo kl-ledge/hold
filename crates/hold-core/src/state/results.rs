@@ -90,6 +90,9 @@ pub struct FindEnd {
     /// The files skipped because the content rule took too long on them, in the order met:
     /// the first is named in the alert line.
     pub slow: Vec<PathBuf>,
+    /// It stopped at [`MAX_HITS`] results, with more to find: « Les 10 000 premiers
+    /// résultats : précisez la recherche. » in place of the end line.
+    pub truncated: bool,
 }
 
 /// The results the listing service serves under [`results_path`]`(id)`: all of them, as they
@@ -201,6 +204,7 @@ impl Results {
                 text::running(p.read, self.hits.len() as u64, &p.at.to_string_lossy())
             }
             Run::Stopped(found) => text::stopped(*found),
+            Run::Done(end) if end.truncated => text::FIRST_RESULTS.to_string(),
             Run::Done(end) if end.by_index => text::finished_by_index(end.found, end.elapsed_ms),
             Run::Done(end) => {
                 text::finished(end.found, end.read, end.elapsed_ms, end.online, end.refused)
