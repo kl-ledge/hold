@@ -2,7 +2,7 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
-## Unreleased
+## 0.5.0 - 2026-12-23
 
 Lot 5, PR 3: the advanced search and the results tab. Tested on Linux with fake drives, the search's Windows tests run on a real PC; not yet tried in the window nor measured on Windows (docs/recette/2026-12-23-lot-5.md).
 
@@ -15,6 +15,10 @@ Lot 5, PR 3: the advanced search and the results tab. Tested on Linux with fake 
 - Maj Entrée in Ctrl F's list puts all its results in a results tab; when nothing is found, « Chercher aussi dans le contenu (Alt Maj F7) »
 - F2 renames, in folders and in the results tab, as a second key of Maj F6; Refresh keeps Ctrl R alone, and F2 in the Copy window still queues
 - F5 toward a results tab proposes the folder it was on before the search; F5 on results of several archives, or of several folders of one archive, says why it cannot copy them
+
+### Fixes
+
+- a file held a moment as it goes to the Recycle Bin (an antivirus reading a file just written) is tried again, after the others and after a short wait if it is still held, instead of being handed to the shell's engine (#24, #25)
 
 ### Known limits
 
