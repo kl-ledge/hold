@@ -15,3 +15,4 @@ pnpm format:check
 pnpm -r test
 node --test "tools/version/*.test.mjs" "tools/release/*.test.mjs"
 pnpm release-version --check
+node tools/licences/notices.mjs --check
