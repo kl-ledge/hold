@@ -651,7 +651,12 @@ impl Core {
             .collect();
         let total = hits.map_or(0, <[Hit]>::len);
         let count_line = if total > 0 {
-            Some(text::results(total, s.more))
+            let partial = s
+                .roots
+                .iter()
+                .flatten()
+                .any(|(_, st)| matches!(st, RootState::Building { .. }));
+            Some(text::results(total, s.more, partial))
         } else if hits.is_some() && !empty_text {
             Some(text::NO_RESULT.to_string())
         } else if empty_text && !s.history.is_empty() {

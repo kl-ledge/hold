@@ -658,6 +658,28 @@ fn a_modal_window_keeps_the_search_keys() {
 }
 
 #[test]
+fn results_during_a_first_walk_say_for_now() {
+    // the mockup's « 10 résultats pour l'instant », until the walk ends
+    let mut core = home();
+    let building = vec![(
+        PathBuf::from(r"C:\"),
+        RootState::Building { percent: Some(62) },
+    )];
+    core.on_index_state(building);
+    let token = core.search_text("f".into()).search.unwrap().token;
+    core.on_search(
+        token,
+        vec![hit("f", r"C:\fa.txt", false), hit("f", r"C:\fb.txt", false)],
+    );
+    assert_eq!(
+        view(&core).count_line.as_deref(),
+        Some("2 résultats pour l'instant")
+    );
+    core.on_index_state(ready("C"));
+    assert_eq!(view(&core).count_line.as_deref(), Some("2 résultats"));
+}
+
+#[test]
 fn a_first_walk_growing_searches_again() {
     let mut core = home();
     let building = vec![(PathBuf::from(r"C:\"), RootState::Building { percent: None })];
