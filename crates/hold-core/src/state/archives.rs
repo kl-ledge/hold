@@ -12,13 +12,13 @@
 use std::path::{Path, PathBuf};
 
 use super::intents::Step;
-use super::tab::{Cursor, ListState, Target};
+use super::tab::{Cursor, Fallback, ListState, Target};
 use super::{Core, Effects, LookJob};
 use crate::archive::{ArchivePlace, Place, opens_on_enter};
 use crate::entry::Entry;
 use crate::keymap::Action;
 use crate::listing::TabId;
-use crate::messages;
+use crate::messages::{self, Alert};
 use crate::ops::{Member, Mode, Source, Work};
 use crate::path;
 use crate::programs::is_program;
@@ -211,10 +211,39 @@ impl Core {
     /// folder passed in). No alert.
     pub(super) fn leave_unread(&mut self, p: usize, t: usize, archive: &Path, fx: &mut Effects) {
         let dir = self.tab(p, t).path().to_path_buf();
-        if self.goes_back(p, t) {
+        if self.goes_back(p, t) && self.stuck_in(p, t, &dir).is_none() {
             self.go_back(p, t, dir, None, fx);
             return;
         }
+        self.leave_archive(p, t, archive, None, fx);
+    }
+
+    /// The archive tab `t` cannot be left from, one folder up after another: its folder `dir` could
+    /// not be read, and there is nowhere good to go back to. That is nowhere at all, a list that
+    /// itself failed, or a folder under `dir`, which every try to go up would bring back.
+    pub(super) fn stuck_in(&self, p: usize, t: usize, dir: &Path) -> Option<PathBuf> {
+        let tab = self.tab(p, t);
+        let archive = &tab.place.archive()?.file;
+        path::below(archive, dir)?;
+        let good = match &tab.fallback {
+            Some(Fallback::Restore(saved)) => {
+                let under = path::below(dir, saved.history.current());
+                saved.list.state != ListState::Failed && under.is_none_or(|rest| rest.is_empty())
+            }
+            _ => self.goes_back(p, t),
+        };
+        (!good).then(|| archive.clone())
+    }
+
+    /// Tab `t` goes to the folder of `archive`, the cursor on it, with `alert`.
+    pub(super) fn leave_archive(
+        &mut self,
+        p: usize,
+        t: usize,
+        archive: &Path,
+        alert: Option<Alert>,
+        fx: &mut Effects,
+    ) {
         let (Some(up), Some(name)) = (path::parent(archive), path::file_name(archive)) else {
             return;
         };
@@ -223,6 +252,12 @@ impl Core {
         tab.history.replace_current(up);
         tab.cursor = Cursor::on(Target::Entry(name.into()));
         tab.marks.clear();
+        tab.filter = None;
+        tab.filter_first = false;
+        tab.unfiltered = None;
+        if alert.is_some() {
+            tab.alert = alert;
+        }
         self.list(p, t, fx);
     }
 

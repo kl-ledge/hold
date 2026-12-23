@@ -430,3 +430,87 @@ fn the_window_waits_for_the_questions() {
     core.answer_room(id, Some(RoomChoice::Anyway));
     assert_eq!(window(&core).kind, DialogKind::Password);
 }
+
+/// The listing of `fx` fails with `error`, in `a.7z`.
+fn unread(core: &mut Core, fx: &Effects, inner: &str, error: ListError) -> Effects {
+    let feed = Feed::of(fx);
+    let place = inside(r"E:\arch\a.7z", inner, "");
+    core.on_place(feed.job.tab, feed.job.generation, place);
+    feed.fail(core, error)
+}
+
+/// `fx` lists the folder of `a.7z`: the tab is there, the cursor on the archive.
+fn left(core: &mut Core, fx: &Effects) {
+    let mut feed = Feed::of(fx);
+    assert_eq!(feed.job.dir, Path::new(r"E:\arch"));
+    core.on_place(feed.job.tab, feed.job.generation, Place::Disk);
+    feed.batch(core, vec![dir("docs"), file("a.7z", 1)], true);
+    assert_eq!(tab_view(core).path, r"E:\arch");
+    assert_eq!(under_cursor(core), "a.7z");
+}
+
+const BAD: [ListError; 2] = [
+    ListError::Archive(ArchiveFault::Damaged),
+    ListError::Archive(ArchiveFault::Unsupported),
+];
+
+/// A tab of the session, deep in an archive that can no longer be read: nowhere to go back to.
+#[test]
+fn a_tab_deep_in_a_damaged_archive_goes_to_its_folder() {
+    for error in BAD {
+        let (mut core, feed) = super::tests::at(r"E:\arch\a.7z\x\y");
+        let place = inside(r"E:\arch\a.7z", "x/y", "");
+        core.on_place(feed.job.tab, feed.job.generation, place);
+        let fx = feed.fail(&mut core, error);
+        assert!(tab_view(&core).alert.is_some(), "{error:?}");
+        left(&mut core, &fx);
+        assert!(tab_view(&core).alert.is_some(), "it still says why");
+    }
+}
+
+/// The list shown was good, the archive no longer is: its folders above cannot be listed either.
+#[test]
+fn backspace_leaves_an_archive_damaged_since() {
+    for error in BAD {
+        let mut core = deep();
+        let fx = act(&mut core, Action::Parent);
+        let fx = unread(&mut core, &fx, "x", error);
+        left(&mut core, &fx);
+        assert!(tab_view(&core).alert.is_some());
+    }
+    // protected since: asked, and « Annuler » leaves it too, without a word
+    let mut core = deep();
+    let fx = act(&mut core, Action::Parent);
+    assert!(unread(&mut core, &fx, "x", NEEDED).list.is_empty());
+    let fx = core.dialog_cancel(core.dialog_shown());
+    left(&mut core, &fx);
+    assert_eq!(tab_view(&core).alert, None);
+}
+
+/// Elsewhere than up, or read again where it is, the list shown is still good to go back to.
+#[test]
+fn a_good_list_of_a_damaged_archive_stays() {
+    for action in [Action::Open, Action::Refresh] {
+        let mut core = deep();
+        on(&mut core, "z");
+        let fx = act(&mut core, action);
+        let inner = if action == Action::Open {
+            "x/y/z"
+        } else {
+            "x/y"
+        };
+        let fx = unread(&mut core, &fx, inner, BAD[0]);
+        assert!(fx.list.is_empty(), "{fx:?}");
+        assert_eq!(tab_view(&core).path, r"E:\arch\a.7z\x\y");
+        assert!(tab_view(&core).alert.is_some());
+    }
+}
+
+/// In `x\y` of `a.7z`, listed: `..`, `z`.
+fn deep() -> Core {
+    let (mut core, mut feed) = super::tests::at(r"E:\arch\a.7z\x\y");
+    let place = inside(r"E:\arch\a.7z", "x/y", "7z");
+    core.on_place(feed.job.tab, feed.job.generation, place);
+    feed.batch(&mut core, vec![dir("z")], true);
+    core
+}
