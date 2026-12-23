@@ -368,7 +368,14 @@ impl Core {
             show_hidden: self.show_hidden,
             keymap: self.keymap.clone(),
             update: self.update.clone(),
-            prompt: format!("{}>", self.tab(ap, at).path().to_string_lossy()),
+            prompt: {
+                let tab = self.tab(ap, at);
+                let dir = tab.results_folder();
+                format!(
+                    "{}>",
+                    dir.as_deref().unwrap_or(tab.path()).to_string_lossy()
+                )
+            },
             letters: self.letters,
             function_bar: self.function_bar,
             function_keys: FUNCTION_KEYS
@@ -530,10 +537,21 @@ impl Core {
                 .history
                 .places(history::PLACES)
                 .into_iter()
-                .map(|h| HistoryPlace {
-                    name: path::title(&h.path),
-                    path: h.path.to_string_lossy().into_owned(),
-                    step: h.step,
+                .filter_map(|h| {
+                    // (a search's results: by their title and their search in words, only
+                    // while the tab shows them)
+                    let (name, path) = match crate::archive::results_id(&h.path) {
+                        Some(_) => {
+                            let r = tab.results.as_ref().filter(|_| h.step == 0)?;
+                            (r.place.title.clone(), r.place.line.clone())
+                        }
+                        None => (path::title(&h.path), h.path.to_string_lossy().into_owned()),
+                    };
+                    Some(HistoryPlace {
+                        name,
+                        path,
+                        step: h.step,
+                    })
                 })
                 .collect(),
             rename: tab.rename.as_ref().and_then(|r| {

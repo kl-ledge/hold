@@ -380,7 +380,7 @@ impl Core {
             return;
         }
         match action {
-            Action::CopyToOther if self.tab(p, t).inside() => {
+            Action::CopyToOther if self.in_archive(p, t) => {
                 self.copy_out(p, t, self.selection(p, t));
             }
             Action::CopyToOther => self.open_transfer(p, t, Mode::Copy),

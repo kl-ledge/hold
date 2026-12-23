@@ -7,10 +7,15 @@
 //! [`results_path`], which the listing service serves from memory ([`Effects::results`], ADR
 //! 0005): sorts, the quick filter, the cursor and the marks are those of any folder.
 //!
+//! A result found in an archive is named by the archive's path and the member's
+//! (`D:\a.zip\photos\x.jpg`); the results know which archive it is in ([`Results::members`]).
+//! It opens as a folder of the archive, and its keys are those of an archive (lot 4).
+//!
 //! The search itself runs in `hold-engine` ([`Effects::find`], [`Effects::find_stop`]); its
 //! results come back through [`Core::on_found`], its progress through
 //! [`Core::on_find_progress`] and its end through [`Core::on_find_done`].
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -20,7 +25,7 @@ use super::intents::Step;
 use super::search::MAX_HITS;
 use super::tab::{Cursor, Target};
 use super::{Core, Effects, Tab};
-use crate::archive::{Place, ResultsPlace, results_id, results_path};
+use crate::archive::{ArchivePlace, Place, ResultsPlace, results_id, results_path};
 use crate::entry::{Entry, EntryKind, result_entry, shown_name};
 use crate::keymap::Action;
 use crate::listing::TabId;
@@ -38,6 +43,18 @@ pub struct FindJob {
     pub run: u64,
     /// What to find.
     pub rule: Advanced,
+}
+
+/// The size and date to read for results that came without them (Ctrl F's Shift Enter): read
+/// as Alt F7's results of the index are, and handed to [`Core::on_result_facts`] with `run`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResultFactsJob {
+    /// The tab.
+    pub tab: TabId,
+    /// Given back with the facts; another run started in the tab stops the reading.
+    pub run: u64,
+    /// The results whose size and date to read.
+    pub paths: Vec<PathBuf>,
 }
 
 /// Where a search stands while it runs.
@@ -156,6 +173,9 @@ pub(crate) struct Results {
     /// The result the cursor was on when the tab left the results: it is on it again when they
     /// come back.
     pub back_to: Option<Arc<str>>,
+    /// The results found in an archive (« Dans les archives »), by name: the archive, and the
+    /// member's path in it (`/` separated). The state reads no disk: this is how it knows.
+    pub members: HashMap<Arc<str>, (PathBuf, String)>,
 }
 
 impl Results {
@@ -209,6 +229,51 @@ impl Tab {
     /// Whether the tab shows its results (and not a folder a result led to).
     pub(crate) fn shows_results(&self) -> bool {
         matches!((&self.results, results_id(self.path())), (Some(r), Some(id)) if r.place.id == id)
+    }
+
+    /// The folder of an archive the result named `name` is in, when it was found in one; `None`
+    /// for any other entry, and outside the results.
+    pub(crate) fn result_member(&self, name: &str) -> Option<ArchivePlace> {
+        let r = self.results.as_ref().filter(|_| self.shows_results())?;
+        let (file, inner) = r.members.get(name)?;
+        let folder = inner.rsplit_once('/').map_or("", |(dir, _)| dir);
+        Some(ArchivePlace {
+            file: file.clone(),
+            inner: folder.to_string(),
+            kind: String::new(),
+        })
+    }
+
+    /// The folder of an archive the entry `name` of the list is in, and its name there: every
+    /// entry's inside an archive, a result's found in one.
+    pub(crate) fn archive_of<'a>(&self, name: &'a str) -> Option<(ArchivePlace, &'a str)> {
+        match self.result_member(name) {
+            Some(place) => Some((place, shown_name(name))),
+            None => Some((self.place.at(self.path())?, name)),
+        }
+    }
+
+    /// The folder a results tab shows where a folder is named (the command line's prompt, the
+    /// quick view and the viewer): that of the result under the cursor, which may be in an
+    /// archive (`E:\a.zip\photos`), else the folder the tab was on before. `None` outside
+    /// results, whose own path is no folder.
+    pub(crate) fn results_folder(&self) -> Option<PathBuf> {
+        if !self.shows_results() {
+            return None;
+        }
+        let hit = self.list.entry_at(self.cursor.row, self.up());
+        let dir = hit.and_then(|e| path::parent(Path::new(&*e.name)));
+        Some(dir.unwrap_or_else(|| self.kept_path().to_path_buf()))
+    }
+
+    /// The folder of the disk a results tab stands for (a program started from the command
+    /// line, a `cd`): [`results_folder`](Self::results_folder), but beside the archive for a
+    /// result found in one, as inside an archive.
+    pub(crate) fn results_disk_folder(&self) -> Option<PathBuf> {
+        let dir = self.results_folder()?;
+        let hit = self.list.entry_at(self.cursor.row, self.up());
+        let archive = hit.and_then(|e| self.result_member(&e.name));
+        Some(archive.and_then(|a| path::parent(&a.file)).unwrap_or(dir))
     }
 
     /// The folder kept for the tab in the session and for Ctrl Shift T: its own, but for a
@@ -308,6 +373,7 @@ impl Core {
             base,
             reached: None,
             back_to: None,
+            members: HashMap::new(),
         };
         let (p, t) = match again {
             Some((p, t)) => {
@@ -376,6 +442,47 @@ impl Core {
     /// Results of run `run` of tab `tab`: added to the list, the cursor staying on its entry.
     /// Dropped when late (another run, Escape, the tab closed).
     pub fn on_found(&mut self, tab: TabId, run: u64, found: Vec<(PathBuf, Entry)>) -> Effects {
+        let found = found
+            .into_iter()
+            .map(|(path, e)| (result_entry(&path.to_string_lossy(), &e), None))
+            .collect();
+        self.take_found(tab, run, found)
+    }
+
+    /// Results of run `run` of tab `tab` found in archives (« Dans les archives »): each is the
+    /// archive, the member's path in it (`/` separated) and its entry. Named by the archive's
+    /// path and the member's (`D:\a.zip\photos\x.jpg`), they show the member's name, and the
+    /// archive and its folder in the « Dossier » column; they open as a folder of the archive.
+    pub fn on_found_members(
+        &mut self,
+        tab: TabId,
+        run: u64,
+        found: Vec<(PathBuf, String, Entry)>,
+    ) -> Effects {
+        let found = found
+            .into_iter()
+            .map(|(archive, inner, e)| {
+                // (not `path::join`: a member's path is no path of the disk, even `C:/x`)
+                let at = archive.to_string_lossy();
+                let whole = format!(
+                    "{}\\{}",
+                    at.trim_end_matches('\\'),
+                    inner.replace('/', "\\")
+                );
+                let e = result_entry(&whole, &e);
+                (e, Some((archive, inner)))
+            })
+            .collect();
+        self.take_found(tab, run, found)
+    }
+
+    /// Results, as entries named by their whole path, with the archive they were found in.
+    fn take_found(
+        &mut self,
+        tab: TabId,
+        run: u64,
+        found: Vec<(Entry, Option<(PathBuf, String)>)>,
+    ) -> Effects {
         let mut fx = Effects::default();
         let Some((p, t)) = self.locate(tab) else {
             return fx;
@@ -387,11 +494,12 @@ impl Core {
         if found.is_empty() {
             return fx;
         }
-        r.hits.extend(
-            found
-                .iter()
-                .map(|(path, e)| result_entry(&path.to_string_lossy(), e)),
-        );
+        for (e, member) in found {
+            if let Some(member) = member {
+                r.members.insert(e.name.clone(), member);
+            }
+            r.hits.push(e);
+        }
         fx.results.push(r.store());
         if tab.shows_results() {
             self.relist(p, t, true, &mut fx);
@@ -537,6 +645,7 @@ impl Core {
             fx.find_stop.push(id);
         }
         r.hits.clear();
+        r.members.clear();
         r.run = run;
         r.state = Run::Running(FindProgress::default());
         let (store, rule) = (r.store(), r.place.rule.clone());
@@ -550,10 +659,25 @@ impl Core {
     /// Ctrl PgUp (and Backspace, the same key's action) on a result: its folder in the tab, the
     /// cursor on it; Ctrl ←, Ctrl → (`pane`): the same in that pane's active tab.
     fn results_to_hit(&mut self, p: usize, t: usize, pane: Option<usize>, fx: &mut Effects) {
+        let row = self.tab(p, t).cursor.row;
+        self.results_to_hit_at(p, t, row, pane, fx);
+    }
+
+    /// [`results_to_hit`](Self::results_to_hit) for the result on `row`. One found in an
+    /// archive: the folder of the archive it is in.
+    pub(super) fn results_to_hit_at(
+        &mut self,
+        p: usize,
+        t: usize,
+        row: u32,
+        pane: Option<usize>,
+        fx: &mut Effects,
+    ) {
         let tab = self.tab(p, t);
-        let Some(e) = tab.list.entry_at(tab.cursor.row, tab.up()) else {
+        let Some(e) = tab.list.entry_at(row, tab.up()) else {
             return;
         };
+        let inside = tab.result_member(&e.name);
         let hit = PathBuf::from(&*e.name);
         let (Some(dir), Some(name)) = (path::parent(&hit), path::file_name(&hit)) else {
             return;
@@ -561,19 +685,54 @@ impl Core {
         let name: Arc<str> = name.into();
         let to = match pane {
             Some(to) => {
-                self.open_dir_in_pane(to, dir, fx);
+                self.open_dir_in_pane(to, dir.clone(), fx);
                 to
             }
             None => {
-                self.go(p, t, Step::To(dir), fx);
+                self.go(p, t, Step::To(dir.clone()), fx);
                 p
             }
         };
         let tt = self.panes[to].active;
+        if let Some(place) = inside {
+            self.known_in_archive(to, tt, &dir, place);
+        }
         let tab = self.tab_mut(to, tt);
         let up = tab.up();
         tab.cursor = Cursor::on(Target::Entry(name));
         tab.cursor.resolve(&tab.list, up);
+    }
+
+    /// Enter on the result on `row`, found in an archive: a folder of the archive is entered;
+    /// a file's folder of the archive opens, the cursor on it, as Ctrl PgUp does.
+    pub(super) fn results_open_member(&mut self, p: usize, t: usize, row: u32, fx: &mut Effects) {
+        let tab = self.tab(p, t);
+        let Some(e) = tab.list.entry_at(row, tab.up()) else {
+            return;
+        };
+        let member = tab.results.as_ref().and_then(|r| r.members.get(&e.name));
+        let (Some((file, inner)), true) = (member, e.is_dir()) else {
+            self.results_to_hit_at(p, t, row, None, fx);
+            return;
+        };
+        let place = ArchivePlace {
+            file: file.clone(),
+            inner: inner.clone(),
+            kind: String::new(),
+        };
+        let dir = PathBuf::from(&*e.name);
+        self.go(p, t, Step::To(dir.clone()), fx);
+        let t = self.panes[p].active;
+        self.known_in_archive(p, t, &dir, place);
+    }
+
+    /// Tab `t`, which went to `dir`, a folder of an archive a result is in: it is at `place`
+    /// before its listing says, as when Enter goes into an archive (its keys are refused).
+    fn known_in_archive(&mut self, p: usize, t: usize, dir: &Path, place: ArchivePlace) {
+        let tab = self.tab_mut(p, t);
+        if path::same(tab.path(), dir) && tab.place.at(dir).is_none() {
+            tab.place = Place::Archive(place);
+        }
     }
 
     /// Backspace, Ctrl PgUp in the folder a result led to: back to the results, the cursor on
@@ -599,13 +758,16 @@ impl Core {
         to: &Path,
         was: &Target,
     ) {
-        let Some(r) = self.tab_mut(p, t).results.as_mut() else {
+        let tab = self.tab_mut(p, t);
+        let Some(r) = tab.results.as_mut() else {
             return;
         };
         let mine = |at: &Path| results_id(at) == Some(r.place.id);
         if mine(to) {
             r.reached = None;
         } else if mine(from) {
+            // (the history keeps no results to come back to: Backspace does, from there)
+            tab.history.forget(|at| results_id(at).is_some());
             r.reached = Some(to.to_path_buf());
             r.back_to = match was {
                 Target::Entry(name) => Some(name.clone()),
@@ -626,7 +788,8 @@ impl Core {
     /// Tab `tab` closes: its results are forgotten, its search stopped.
     pub(super) fn results_closed(&mut self, tab: &Tab, fx: &mut Effects) {
         if let Some(r) = &tab.results {
-            if r.running() {
+            // (Shift Enter's results may still have their size and date read)
+            if r.running() || matches!(r.state, Run::Index { .. }) {
                 fx.find_stop.push(tab.id);
             }
             fx.results.push(ResultsStore {
@@ -662,14 +825,17 @@ impl Core {
             .collect();
         let rule = Advanced::named(text, Places::Indexed);
         let place = self.results_place(rule);
+        let run = self.next_generation();
+        let paths = entries.iter().map(|e| PathBuf::from(&*e.name)).collect();
         let results = Results {
             place,
             hits: entries,
-            run: 0,
+            run,
             state: Run::Index { capped },
             base: None,
             reached: None,
             back_to: None,
+            members: HashMap::new(),
         };
         let store = results.store();
         let list = {
@@ -677,6 +843,12 @@ impl Core {
             self.open_results(results, &mut list);
             list
         };
+        let (p, t) = self.active();
+        fx.result_facts.push(ResultFactsJob {
+            tab: self.tab(p, t).id,
+            run,
+            paths,
+        });
         fx.results.push(store);
         fx.merge(list);
         fx
@@ -746,7 +918,17 @@ impl Core {
                                 e.modified_ms,
                                 e.attrs,
                             );
-                            *e = result_entry(&whole, &fresh);
+                            let fresh = result_entry(&whole, &fresh);
+                            // (an archive renamed, or a folder it is in: its results follow it)
+                            if let Some((archive, inner)) = r.members.remove(&e.name) {
+                                let archive = match path::below(from, &archive).as_deref() {
+                                    Some("") => to.clone(),
+                                    Some(rest) => path::join(to, &rest.replace('/', "\\")),
+                                    None => archive,
+                                };
+                                r.members.insert(fresh.name.clone(), (archive, inner));
+                            }
+                            *e = fresh;
                             changed = true;
                         }
                     }

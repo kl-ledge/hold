@@ -30,10 +30,17 @@ impl Core {
         }
         let mut fx = Effects::default();
         let (p, t) = self.active();
-        let (tab, cwd) = (self.tab(p, t).id, self.tab(p, t).path().to_path_buf());
+        let at = self.tab(p, t);
+        // (a results tab: where its prompt says)
+        let cwd = at
+            .results_folder()
+            .unwrap_or_else(|| at.path().to_path_buf());
+        let tab = at.id;
         let vars = self.env.vars.clone();
-        // (a program cannot start inside an archive: it starts beside it)
-        let dir = self.disk_folder(p, t);
+        // (a program cannot start inside an archive: it starts beside it; nor in results)
+        let dir = at
+            .results_disk_folder()
+            .unwrap_or_else(|| self.disk_folder(p, t));
         let job = |kind| CommandJob {
             tab,
             dir: dir.clone(),

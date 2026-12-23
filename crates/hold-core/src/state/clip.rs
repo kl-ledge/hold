@@ -208,7 +208,8 @@ impl Core {
         }
         let tab = self.tab(p, t);
         let (dir, view, tab_id) = (tab.path().to_path_buf(), tab.view, tab.id);
-        let inside = tab.inside().then(|| dir.clone());
+        let members = self.selects_members(p, t, &sources);
+        let inside = (tab.inside() || members).then(|| dir.clone());
         let (target, menu_for) = match sources.as_slice() {
             // (no path of an archive goes to the shell)
             of if inside.is_some() => (MenuTarget::Own, MenuFor::Inside(of.len())),

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use super::archive_tests::act;
 use super::tests::{Feed, dir, file, listed, names, run_sorts, tab_view, under_cursor};
 use super::*;
-use crate::archive::{results_id, results_path};
+use crate::archive::{Place, results_id, results_path};
 use crate::entry::EntryKind;
 use crate::format::NBSP;
 use crate::keymap::Action;
@@ -343,7 +343,7 @@ fn ctrl_pgup_goes_to_the_hit_backspace_comes_back() {
     Feed::new(job).batch(&mut core, vec![dir("sub"), file("b.pdf", 30)], true);
     let fx = act(&mut core, Action::Parent);
     assert_eq!(fx.list[0].dir, Path::new(r"D:\Projets\2024"));
-    // Alt ← still finds the results in memory
+    // Alt ← goes on, to the folder before the search
     let tab = tab_view(&core);
     assert!(tab.can_back);
 }
@@ -729,6 +729,64 @@ fn maj_enter_from_ctrl_f_puts_all_hits_in_a_tab() {
 }
 
 #[test]
+fn shift_enter_reads_the_size_and_date_of_its_results() {
+    use crate::search::{Hit, Query, is_system, rank};
+    let mut core = listed(r"D:\Projets", vec![]);
+    let hit = |path: &str, is_dir: bool| Hit {
+        path: path.into(),
+        is_dir,
+        rank: rank(
+            &Query::parse("fac"),
+            path.rsplit('\\').next().unwrap(),
+            is_dir,
+            path.len(),
+            is_system(Path::new(path)),
+        ),
+    };
+    let token = core.search_text("fac".into()).search.unwrap().token;
+    core.on_search(
+        token,
+        vec![hit(r"D:\a\facture.pdf", false), hit(r"E:\factures", true)],
+    );
+    let fx = core.act(Action::SearchAllToPane, 10, 1);
+    let mut served = Served::default();
+    served.serve(&mut core, &fx);
+    let tab = tab_view(&core).id;
+    // read as Alt F7's results of the index are: every result, on the same thread
+    assert_eq!(fx.result_facts.len(), 1);
+    let job = &fx.result_facts[0];
+    assert_eq!(job.tab, tab);
+    let mut paths = job.paths.clone();
+    paths.sort();
+    assert_eq!(
+        paths,
+        [
+            PathBuf::from(r"D:\a\facture.pdf"),
+            PathBuf::from(r"E:\factures")
+        ]
+    );
+    let fx = core.on_result_facts(
+        tab,
+        job.run,
+        vec![
+            (PathBuf::from(r"D:\a\facture.pdf"), Some(500), Some(42)),
+            (PathBuf::from(r"E:\factures"), Some(0), Some(7)),
+        ],
+    );
+    served.serve(&mut core, &fx);
+    let all = served.0.values().last().expect("results served").clone();
+    let facts = |name: &str| {
+        let e = all.iter().find(|e| &*e.name == name).expect("a result");
+        (e.size, e.modified_ms)
+    };
+    assert_eq!(facts(r"D:\a\facture.pdf"), (500, 42));
+    assert_eq!(facts(r"E:\factures"), (0, 7));
+    // the tab closed: its reading stops
+    let fx = core.act(Action::TabClose, 10, 1);
+    assert_eq!(fx.find_stop, [tab]);
+}
+
+#[test]
 fn shift_enter_is_a_key_of_ctrl_f_s_list() {
     use crate::keymap::{KeyContext, default_keymap};
     let keys = |a: Action| -> Vec<(String, KeyContext)> {
@@ -824,4 +882,321 @@ fn a_file_skipped_for_a_slow_expression_is_said_in_the_alert_line() {
         tab_view(&core).alert.as_ref().map(|a| a.text()),
         Some("Expression trop lente sur facture.pdf : sautée.".to_string())
     );
+}
+
+// ---- results in an archive -------------------------------------------------------------------
+
+const ZIP: &str = r"D:\Projets\docs.zip";
+
+/// A result found in the archive `ZIP`: its member `inner` (`/` separated), a file of `size`
+/// bytes, or a folder.
+fn in_zip(inner: &str, size: Option<u64>) -> (PathBuf, String, Entry) {
+    let name = inner.rsplit('/').next().unwrap();
+    let entry = match size {
+        Some(size) => Entry::new(name, EntryKind::File, size, 1_766_244_780_000, 0),
+        None => Entry::new(name, EntryKind::Dir, 0, 0, 0),
+    };
+    (ZIP.into(), inner.into(), entry)
+}
+
+/// The place of the folder `inner` of `ZIP`, as the state knows it before its listing says.
+fn zip_at(inner: &str) -> Place {
+    Place::Archive(crate::archive::ArchivePlace {
+        file: ZIP.into(),
+        inner: inner.into(),
+        kind: String::new(),
+    })
+}
+
+/// The results tab with `a.pdf` on the disk, and in `ZIP` the file `2024/facture.pdf` and the
+/// folder `2024/scans`.
+fn zipped() -> (Core, Served, u64) {
+    let (mut core, mut served, run) = started();
+    arrive(
+        &mut core,
+        &mut served,
+        run,
+        vec![found(r"D:\Projets\a.pdf", 10)],
+    );
+    let tab = tab_view(&core).id;
+    let fx = core.on_found_members(
+        tab,
+        run,
+        vec![
+            in_zip("2024/facture.pdf", Some(42)),
+            in_zip("2024/scans", None),
+        ],
+    );
+    served.serve(&mut core, &fx);
+    (core, served, run)
+}
+
+/// The active tab's place.
+fn place(core: &Core) -> Place {
+    let (p, t) = core.active();
+    core.tab(p, t).place.clone()
+}
+
+#[test]
+fn a_result_in_an_archive_shows_its_member_and_the_archive_s_folder() {
+    let (core, _, _) = zipped();
+    let mut shown = names(&core);
+    shown.sort();
+    assert_eq!(shown, ["a.pdf", "facture.pdf", "scans"]);
+    let rows = names(&core);
+    let at = rows.iter().position(|n| n == "facture.pdf").unwrap();
+    assert_eq!(
+        folders(&core)[at],
+        [
+            r"docs.zip\2024".to_string(),
+            r"D:\Projets\docs.zip\2024".to_string()
+        ]
+    );
+}
+
+#[test]
+fn enter_on_a_result_in_an_archive_opens_its_folder_of_the_archive() {
+    let (mut core, mut served, _) = zipped();
+    on(&mut core, "facture.pdf");
+    let fx = act(&mut core, Action::Open);
+    assert!(fx.open.is_empty(), "no path of an archive goes to Windows");
+    let job = served.serve(&mut core, &fx).remove(0);
+    assert_eq!(job.dir, Path::new(r"D:\Projets\docs.zip\2024"));
+    assert_eq!(place(&core), zip_at("2024"));
+    // the listing says where it is, then its entries come
+    let mut told = zip_at("2024");
+    if let Place::Archive(a) = &mut told {
+        a.kind = "zip".into();
+    }
+    core.on_place(job.tab, job.generation, told);
+    Feed::new(job).batch(
+        &mut core,
+        vec![dir("scans"), file("facture.pdf", 42), file("z.txt", 1)],
+        true,
+    );
+    assert_eq!(under_cursor(&core), "facture.pdf");
+    assert!(core.in_archives());
+    // Backspace comes back to the results, the cursor on the result
+    let fx = act(&mut core, Action::Parent);
+    assert!(served.serve(&mut core, &fx).is_empty());
+    assert!(tab_view(&core).results.is_some());
+    assert_eq!(under_cursor(&core), "facture.pdf");
+    // a folder of the archive: Enter goes into it
+    on(&mut core, "scans");
+    let fx = act(&mut core, Action::Open);
+    let job = served.serve(&mut core, &fx).remove(0);
+    assert_eq!(job.dir, Path::new(r"D:\Projets\docs.zip\2024\scans"));
+    assert_eq!(place(&core), zip_at("2024/scans"));
+}
+
+#[test]
+fn ctrl_pgup_and_ctrl_arrows_on_a_result_in_an_archive() {
+    let (mut core, mut served, _) = zipped();
+    on(&mut core, "scans");
+    let fx = act(&mut core, Action::Parent);
+    let job = served.serve(&mut core, &fx).remove(0);
+    assert_eq!(job.dir, Path::new(r"D:\Projets\docs.zip\2024"));
+    assert_eq!(place(&core), zip_at("2024"));
+    Feed::new(job).batch(&mut core, vec![dir("scans"), file("facture.pdf", 42)], true);
+    assert_eq!(under_cursor(&core), "scans");
+    let fx = act(&mut core, Action::Parent);
+    assert!(
+        served.serve(&mut core, &fx).is_empty(),
+        "back to the results"
+    );
+    // Ctrl →: the right pane
+    on(&mut core, "facture.pdf");
+    let fx = act(&mut core, Action::OpenRight);
+    let job = served.serve(&mut core, &fx).remove(0);
+    assert_eq!(job.dir, Path::new(r"D:\Projets\docs.zip\2024"));
+    let right = core.panes[1].active;
+    assert_eq!(core.tab(1, right).place, zip_at("2024"));
+    Feed::new(job).batch(&mut core, vec![file("facture.pdf", 42)], true);
+    let s = core.snapshot();
+    assert_eq!(s.panes[1].tab.cursor_name.as_deref(), Some("facture.pdf"));
+    assert!(s.panes[0].tab.results.is_some());
+}
+
+#[test]
+fn file_keys_on_a_result_in_an_archive_act_as_in_an_archive() {
+    use super::archive_tests::said;
+    use crate::ops::Member;
+    const READ_ONLY: &str = "Cette archive est en lecture seule.";
+    let (mut core, _, _) = zipped();
+    on(&mut core, "facture.pdf");
+    let facture = Member {
+        path: "2024/facture.pdf".into(),
+        is_dir: false,
+        size: 42,
+    };
+    // Ctrl Q, F3: read from the archive
+    let fx = act(&mut core, Action::QuickView);
+    let job = fx.preview.flatten().expect("a preview");
+    assert_eq!(job.member, Some((PathBuf::from(ZIP), facture.clone())));
+    act(&mut core, Action::QuickView);
+    act(&mut core, Action::View);
+    let viewer = core.snapshot().viewer.expect("the viewer");
+    assert_eq!(viewer.open_label, crate::messages::EXTRACT_AND_OPEN);
+    // its button: a temporary copy, opened
+    let fx = act(&mut core, Action::ViewerOpen);
+    assert!(fx.open.is_empty());
+    assert!(
+        matches!(&fx.ops[0].work, Work::OpenMember { member, archive }
+            if *member == facture && archive == Path::new(ZIP)),
+        "{:?}",
+        fx.ops
+    );
+    act(&mut core, Action::ViewerClose);
+    // F4: refused, as in an archive
+    let fx = act(&mut core, Action::Edit);
+    assert!(fx.edit.is_empty());
+    assert_eq!(said(&core).as_deref(), Some(READ_ONLY));
+    // F5: extracted
+    let copy = super::ops_tests::copy_to(&mut core, r"E:\x");
+    match &copy.work {
+        Work::Extract {
+            archive,
+            members,
+            base,
+            ..
+        } => {
+            assert_eq!(archive, Path::new(ZIP));
+            assert_eq!(members, std::slice::from_ref(&facture));
+            assert_eq!(base, "2024");
+        }
+        other => panic!("{other:?}"),
+    }
+    // F6, F8, Shift F6, Ctrl C: refused with the archive's texts
+    for action in [Action::MoveToOther, Action::Delete, Action::RenameInPlace] {
+        let fx = act(&mut core, action);
+        assert!(core.snapshot().dialog.is_none(), "{action:?}");
+        assert!(fx.bin_checks.is_empty(), "{action:?}");
+        assert!(tab_view(&core).rename.is_none(), "{action:?}");
+        assert_eq!(said(&core).as_deref(), Some(READ_ONLY), "{action:?}");
+    }
+    act(&mut core, Action::ClipCopy);
+    assert_eq!(
+        said(&core).as_deref(),
+        Some(crate::messages::COPY_OUT_INSTEAD)
+    );
+    // the menu: Hold's own, no path of the archive goes to the shell
+    let fx = act(&mut core, Action::ContextMenu);
+    assert!(matches!(fx.menus[0].target, MenuTarget::Own));
+}
+
+#[test]
+fn a_selection_mixing_the_disk_and_an_archive_is_refused_as_in_an_archive() {
+    use super::archive_tests::said;
+    const READ_ONLY: &str = "Cette archive est en lecture seule.";
+    let (mut core, _, _) = zipped();
+    act(&mut core, Action::MarkAll);
+    on(&mut core, "a.pdf");
+    let fx = act(&mut core, Action::Delete);
+    assert!(fx.bin_checks.is_empty());
+    assert_eq!(said(&core).as_deref(), Some(READ_ONLY));
+    act(&mut core, Action::MoveToOther);
+    assert!(core.snapshot().dialog.is_none());
+    // F5 takes nothing out of two places at once
+    act(&mut core, Action::CopyToOther);
+    assert!(core.snapshot().dialog.is_none());
+    // the disk alone still is the disk
+    act(&mut core, Action::UnmarkAll);
+    on(&mut core, "a.pdf");
+    let fx = act(&mut core, Action::Delete);
+    assert_eq!(fx.bin_checks[0].paths, [PathBuf::from(r"D:\Projets\a.pdf")]);
+}
+
+#[test]
+fn ctrl_r_forgets_the_results_in_archives() {
+    let (mut core, mut served, run) = zipped();
+    let fx = act(&mut core, Action::Refresh);
+    served.serve(&mut core, &fx);
+    let run2 = fx.find[0].run;
+    assert_ne!(run, run2);
+    // a disk result of the new run under a name an archive's member had: the disk's
+    arrive(
+        &mut core,
+        &mut served,
+        run2,
+        vec![found(r"D:\Projets\docs.zip\2024\facture.pdf", 1)],
+    );
+    on(&mut core, "facture.pdf");
+    let fx = act(&mut core, Action::Edit);
+    assert_eq!(
+        fx.edit[0].path,
+        Path::new(r"D:\Projets\docs.zip\2024\facture.pdf")
+    );
+}
+
+#[test]
+fn results_in_an_archive_renamed_follow_it() {
+    let (mut core, mut served, _) = zipped();
+    let tab = tab_view(&core).id;
+    // (any operation's end says it: here a rename begun on a.pdf)
+    on(&mut core, "a.pdf");
+    act(&mut core, Action::RenameInPlace);
+    let job = core.rename_commit(tab, "b.pdf", false).ops.remove(0);
+    let renamed = Outcome {
+        done: vec![Done::Renamed {
+            from: ZIP.into(),
+            to: r"D:\Projets\vieux.zip".into(),
+        }],
+        ..Outcome::default()
+    };
+    let fx = core.on_op_done(job.id, renamed);
+    served.serve(&mut core, &fx);
+    on(&mut core, "facture.pdf");
+    let fx = act(&mut core, Action::QuickView);
+    let job = fx.preview.flatten().expect("a preview");
+    let (archive, member) = job.member.expect("read from the archive");
+    assert_eq!(archive, Path::new(r"D:\Projets\vieux.zip"));
+    assert_eq!(member.path, "2024/facture.pdf");
+}
+
+#[test]
+fn the_prompt_shows_the_folder_of_the_result_under_the_cursor() {
+    let (mut core, _served, _) = four();
+    on(&mut core, "b.pdf");
+    assert_eq!(core.snapshot().prompt, r"D:\Projets\2024\client>");
+    on(&mut core, "a.pdf");
+    assert_eq!(core.snapshot().prompt, r"D:\Projets>");
+    // a command runs there, not in the results' own path
+    let fx = core.run_command("notepad a.pdf");
+    assert_eq!(fx.commands[0].dir, Path::new(r"D:\Projets"));
+}
+
+#[test]
+fn the_viewer_shows_the_result_s_name_and_folder() {
+    let (mut core, _served, _) = four();
+    on(&mut core, "b.pdf");
+    act(&mut core, Action::QuickView);
+    let preview = core.snapshot().preview.expect("the quick view");
+    assert_eq!(preview.name, "b.pdf");
+    assert_eq!(preview.folder, r"D:\Projets\2024\client");
+}
+
+#[test]
+fn the_history_keeps_no_results_to_come_back_to() {
+    let (mut core, mut served, _) = four();
+    // in the results: the open place is named by the tab's title and the search in words
+    let here = tab_view(&core).history;
+    let now = here.iter().find(|h| h.step == 0).expect("the open place");
+    assert_eq!(now.name, "Recherche : *.pdf");
+    assert_eq!(now.path, results(&core).line);
+    assert!(here.iter().all(|h| !h.path.starts_with('<')));
+    // a result's folder: the results are no place of the history any more
+    on(&mut core, "b.pdf");
+    let fx = act(&mut core, Action::Parent);
+    let job = served.serve(&mut core, &fx).remove(0);
+    Feed::new(job).batch(&mut core, vec![file("b.pdf", 30)], true);
+    let history = tab_view(&core).history;
+    assert!(
+        history
+            .iter()
+            .all(|h| results_id(Path::new(&h.path)).is_none()),
+        "{history:?}"
+    );
+    // Alt ← goes to the folder before the search
+    let fx = act(&mut core, Action::Back);
+    assert_eq!(fx.list[0].dir, Path::new(r"D:\Projets"));
 }

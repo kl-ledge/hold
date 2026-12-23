@@ -630,6 +630,10 @@ impl Inner {
         self.searching(fx.search, fx.index_roots, fx.index_retry);
         self.read_facts(fx.search_facts);
         self.finding(fx.find_stop, fx.find);
+        for job in fx.result_facts {
+            lock(&self.find_runs).insert(job.tab, job.run);
+            self.read_result_facts(job.tab, job.run, job.paths);
+        }
         // (before the listings that read them)
         for store in fx.results {
             self.results.keep(store);
@@ -1334,22 +1338,29 @@ impl FindSink for FindTo {
             return;
         };
         let mut unknown = lock(&self.unknown);
-        let found: Vec<(PathBuf, Entry)> = batch
-            .into_iter()
-            // (a member of an archive: the results have no place for it yet)
-            .filter(|f| f.inside.is_none())
-            .map(|f| {
-                if f.entry.size == 0 && f.entry.modified_ms == 0 {
-                    unknown.push(f.path.clone());
+        let mut found: Vec<(PathBuf, Entry)> = Vec::new();
+        // (a member of an archive: its size and date are the table's)
+        let mut members: Vec<(PathBuf, String, Entry)> = Vec::new();
+        for f in batch {
+            match f.inside {
+                Some(inner) => members.push((f.path, inner, f.entry)),
+                None => {
+                    if f.entry.size == 0 && f.entry.modified_ms == 0 {
+                        unknown.push(f.path.clone());
+                    }
+                    found.push((f.path, f.entry));
                 }
-                (f.path, f.entry)
-            })
-            .collect();
+            }
+        }
         drop(unknown);
-        if found.is_empty() {
+        if found.is_empty() && members.is_empty() {
             return;
         }
-        inner.intent(move |core| core.on_found(tab, generation, found));
+        inner.intent(move |core| {
+            let mut fx = core.on_found(tab, generation, found);
+            fx.merge(core.on_found_members(tab, generation, members));
+            fx
+        });
     }
 
     fn progress(&self, tab: TabId, generation: u64, p: finder::Progress) {
