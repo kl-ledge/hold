@@ -394,12 +394,17 @@ fn search_loop(shared: &Shared, mail: &Mailbox, wait: Duration) {
     }
 }
 
-/// Alt F7's name: every name when it is empty (« tous les fichiers »).
-struct FindMatch<'a>(&'a Query);
+/// Alt F7's name: every name when it is empty (« tous les fichiers »); folders only with
+/// « Dossiers aussi ».
+struct FindMatch<'a>(&'a Query, bool);
 
 impl NameMatch for FindMatch<'_> {
     fn matches(&self, name: &str) -> bool {
         self.0.is_empty() || QueryMatch(self.0).matches(name)
+    }
+
+    fn folders(&self) -> bool {
+        self.1
     }
 
     fn name_rank(&self, name: &str) -> u8 {
@@ -432,11 +437,12 @@ impl crate::finder::FindIndex for Indexer {
         query: &Query,
         under: Option<&Path>,
         hidden: bool,
+        folders: bool,
         max: usize,
         cancel: &AtomicBool,
     ) -> Option<Vec<Hit>> {
         let slots = lock(&self.shared.slots).clone();
-        let m = FindMatch(query);
+        let m = FindMatch(query, folders);
         let mut all = Vec::new();
         let mut covered = under.is_none();
         let until = Instant::now() + FIND_WAIT;

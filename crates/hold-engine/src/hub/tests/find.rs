@@ -27,6 +27,7 @@ impl FindIndex for FakeFindIndex {
         query: &Query,
         _under: Option<&Path>,
         _hidden: bool,
+        _folders: bool,
         _max: usize,
         cancel: &AtomicBool,
     ) -> Option<Vec<Hit>> {

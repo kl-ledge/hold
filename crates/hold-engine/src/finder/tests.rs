@@ -261,6 +261,8 @@ impl FindSource for Disk {
 struct FakeIndex {
     hits: Vec<Hit>,
     asked: Mutex<Vec<Option<PathBuf>>>,
+    /// « Dossiers aussi » and the most results of each search asked.
+    asked_max: Mutex<Vec<(bool, usize)>>,
 }
 
 impl FindIndex for FakeIndex {
@@ -269,6 +271,7 @@ impl FindIndex for FakeIndex {
         query: &Query,
         under: Option<&Path>,
         _hidden: bool,
+        folders: bool,
         max: usize,
         _cancel: &AtomicBool,
     ) -> Option<Vec<Hit>> {
@@ -276,6 +279,7 @@ impl FindIndex for FakeIndex {
             .lock()
             .unwrap()
             .push(under.map(Path::to_path_buf));
+        self.asked_max.lock().unwrap().push((folders, max));
         if under.is_some_and(|u| !u.starts_with("/idx")) {
             return None;
         }
@@ -283,6 +287,7 @@ impl FindIndex for FakeIndex {
             self.hits
                 .iter()
                 .filter(|h| under.is_none_or(|u| h.path.starts_with(u)))
+                .filter(|h| folders || !h.is_dir)
                 .filter(|h| {
                     let name = h.path.file_name().unwrap().to_string_lossy();
                     query.is_empty() || query.matches_name(&fold(&name))
@@ -386,7 +391,7 @@ impl FindSource for StdDisk {
         file: &Path,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Option<Vec<Member>>, FindSkip> {
-        Ok(members_of(file, cancelled))
+        members_of(file, cancelled)
     }
 }
 
@@ -1015,4 +1020,119 @@ fn folders_left_out_do_not_take_the_index_results_room() {
     let run = search(&finder, r);
     assert_eq!(run.found.len(), 5);
     assert!(!run.end.truncated);
+}
+
+#[test]
+fn content_is_searched_to_the_end_of_the_file_and_across_blocks() {
+    // a Windows-1252 file ending on an accent
+    let mut at_block = vec![b' '; BLOCK - 7];
+    at_block.extend_from_slice(b"facture");
+    let mut cut_word = at_block.clone();
+    cut_word.extend_from_slice(b"s de mars");
+    let fake = Fake::new()
+        .dir(
+            "/d",
+            vec![
+                file("ansi.txt", 9),
+                file("pile.txt", BLOCK as u64),
+                file("coupe.txt", (BLOCK + 9) as u64),
+            ],
+        )
+        .content("/d/ansi.txt", b"un caf\xe9")
+        .content("/d/pile.txt", &at_block)
+        .content("/d/coupe.txt", &cut_word);
+    let (finder, _) = finder(fake);
+    let mut r = rule("", "/d");
+    r.content = content("café");
+    assert_eq!(search(&finder, r.clone()).paths(), paths(&["/d/ansi.txt"]));
+    r.content = Some(ContentRule {
+        whole_words: true,
+        ..content("facture").unwrap()
+    });
+    assert_eq!(
+        search(&finder, r).paths(),
+        paths(&["/d/pile.txt"]),
+        "a whole word ending a file of one block is found; one cut by the block's end is not"
+    );
+}
+
+#[test]
+fn a_folder_under_another_is_searched_too_without_subfolders() {
+    let fake = Fake::new()
+        .dir("/d", vec![file("rapport.txt", 1), folder("2024")])
+        .dir("/d/2024", vec![file("rapport.txt", 1)]);
+    let (finder, fake) = finder(fake);
+    let mut r = Advanced::named("rapport", Places::Folders(paths(&["/d", "/d/2024"])));
+    r.subfolders = false;
+    assert_eq!(
+        search(&finder, r.clone()).paths(),
+        paths(&["/d/2024/rapport.txt", "/d/rapport.txt"])
+    );
+    fake.listed.lock().unwrap().clear();
+    r.subfolders = true;
+    assert_eq!(
+        search(&finder, r).paths(),
+        paths(&["/d/2024/rapport.txt", "/d/rapport.txt"])
+    );
+    let mut listed = fake.listed.lock().unwrap().clone();
+    listed.sort();
+    assert_eq!(listed, paths(&["/d", "/d/2024"]), "each folder once");
+}
+
+#[test]
+fn roots_compare_paths_without_case_as_windows() {
+    let p = |list: &[&str]| -> Vec<PathBuf> { list.iter().map(PathBuf::from).collect() };
+    assert_eq!(
+        walk::roots(&p(&[r"C:\A", r"c:\a\b", r"C:\a"]), true),
+        p(&[r"C:\A"])
+    );
+    assert_eq!(
+        walk::roots(&p(&[r"C:\A", r"c:\a\b", r"C:\a"]), false),
+        p(&[r"C:\A", r"c:\a\b"])
+    );
+    assert_eq!(
+        walk::roots(&p(&[r"C:\Ab", r"C:\a"]), true),
+        p(&[r"C:\Ab", r"C:\a"]),
+        "a name that starts like another is not under it"
+    );
+}
+
+#[test]
+fn files_only_are_asked_of_the_index_within_the_most_results() {
+    // more folders than the most results, ranked before the files
+    let mut hits: Vec<Hit> = (0..MAX_FOUND + 1)
+        .map(|i| hit(&format!("/idx/d{i}"), true))
+        .collect();
+    hits.extend((0..5).map(|i| hit(&format!("/idx/f{i}"), false)));
+    let index = Arc::new(FakeIndex {
+        hits,
+        ..FakeIndex::default()
+    });
+    let (finder, _) = finder_with(Fake::new(), index.clone());
+    let mut r = Advanced::named("", Places::Indexed);
+    r.folders = false;
+    let run = search(&finder, r);
+    assert_eq!(run.found.len(), 5);
+    assert!(!run.end.truncated);
+    let asked = index.asked_max.lock().unwrap().clone();
+    assert_eq!(asked, [(false, MAX_FOUND + 1)], "files only, never more");
+    let run = search(&finder, Advanced::named("", Places::Indexed));
+    assert!(run.end.truncated);
+    assert_eq!(index.asked_max.lock().unwrap()[1], (true, MAX_FOUND + 1));
+}
+
+#[test]
+fn an_unreadable_archive_is_counted_refused() {
+    let root = temp("bad-zip");
+    write(
+        &root.join("abime.zip"),
+        b"PK\x03\x04 ceci n'est pas une archive",
+    );
+    write(&root.join("note.txt"), b"PK");
+    let mut r = rule("", root.to_str().unwrap());
+    r.in_archives = true;
+    let run = search(&real(), r);
+    assert_eq!(run.end.refused, 1, "the damaged archive, not the text file");
+    assert_eq!(run.found.len(), 2, "both still found by their names");
+    let _ = std::fs::remove_dir_all(&root);
 }

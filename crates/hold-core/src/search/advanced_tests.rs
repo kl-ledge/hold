@@ -16,10 +16,30 @@ fn content(text: &str) -> ContentRule {
     }
 }
 
-/// Whether `rule` is found in `bytes` fed as blocks of `block` bytes.
+/// Whether `rule` is found in `bytes` fed as blocks of `block` bytes, then the end.
 fn found_in(rule: &ContentRule, bytes: &[u8], block: usize) -> bool {
     let mut matcher = ContentMatcher::new(rule).unwrap();
-    bytes.chunks(block).any(|b| matcher.feed(b))
+    bytes.chunks(block).any(|b| matcher.feed(b)) || matcher.finish()
+}
+
+/// Whether `rule` is found in `blocks` fed in turn, then the end.
+fn found_in_blocks(rule: &ContentRule, blocks: &[&[u8]]) -> bool {
+    let mut matcher = ContentMatcher::new(rule).unwrap();
+    blocks.iter().any(|b| matcher.feed(b)) || matcher.finish()
+}
+
+fn regex(text: &str) -> ContentRule {
+    ContentRule {
+        regex: true,
+        ..content(text)
+    }
+}
+
+fn whole_word(text: &str) -> ContentRule {
+    ContentRule {
+        whole_words: true,
+        ..content(text)
+    }
 }
 
 #[test]
@@ -119,6 +139,106 @@ fn match_across_a_block_boundary() {
     for block in 1..accented.len() {
         assert!(found_in(&content("é facturé"), accented, block), "{block}");
     }
+}
+
+#[test]
+fn whole_words_see_the_characters_around_a_block_boundary() {
+    // a word cut by the boundary is not a whole word
+    assert!(!found_in_blocks(
+        &whole_word("facture"),
+        &[b"la facture", b"s de mars"]
+    ));
+    assert!(!found_in_blocks(
+        &regex(r"\bfacture\b"),
+        &[b"la facture", b"s"]
+    ));
+    // a kept tail that starts inside a word: « refacture » is no « facture »
+    let mut first = b"re".to_vec();
+    first.extend_from_slice(b"facture ");
+    first.extend(vec![b'y'; 4096 - 8]);
+    assert!(!found_in_blocks(&regex(r"\bfacture\b"), &[&first, b" fin"]));
+    assert!(!found_in_blocks(
+        &ContentRule {
+            whole_words: true,
+            ..regex("facture")
+        },
+        &[&first, b" fin"]
+    ));
+}
+
+#[test]
+fn a_whole_word_across_a_block_boundary_or_at_the_end_is_found() {
+    let text = b"la facture est due";
+    for block in 1..text.len() {
+        assert!(found_in(&whole_word("facture"), text, block), "{block}");
+        assert!(found_in(&regex(r"\bfacture\b"), text, block), "{block}");
+    }
+    let end = b"voici la facture";
+    for block in 1..=end.len() {
+        assert!(found_in(&whole_word("facture"), end, block), "{block}");
+        assert!(found_in(&regex(r"facture$"), end, block), "{block}");
+    }
+}
+
+#[test]
+fn caret_and_dollar_hold_for_each_line() {
+    for block in [1, 2, 5, 64] {
+        assert!(found_in(&regex("^TODO"), b"a\nTODO fix", block), "{block}");
+        // (Windows' line ends too)
+        assert!(
+            found_in(&regex("total$"), b"le total\r\nest faux", block),
+            "{block}"
+        );
+        assert!(
+            found_in(&regex("^est"), b"le total\r\nest faux", block),
+            "{block}"
+        );
+        assert!(
+            found_in(&regex("total$"), b"le total\nest faux", block),
+            "{block}"
+        );
+        assert!(!found_in(&regex("^fix"), b"a\nTODO fix", block), "{block}");
+    }
+    // the end of a block is not the end of a line
+    assert!(!found_in_blocks(
+        &regex("total$"),
+        &[b"le total", b" est faux"]
+    ));
+    assert!(!found_in_blocks(
+        &regex("^est"),
+        &[b"le total ", b"est faux"]
+    ));
+    assert!(found_in_blocks(
+        &regex("^est"),
+        &[b"le total\n", b"est faux"]
+    ));
+}
+
+#[test]
+fn windows_1252_file_ending_on_an_accent_is_found() {
+    let text = b"un caf\xe9";
+    for block in 1..=text.len() {
+        assert!(found_in(&content("café"), text, block), "{block}");
+        assert!(found_in(&whole_word("café"), text, block), "{block}");
+    }
+    assert!(found_in(&content("É"), b"CAF\xc9", 64));
+    // a UTF-8 file stays UTF-8
+    assert!(found_in(&content("café"), "un café".as_bytes(), 3));
+    assert!(!found_in(&content("cafÃ"), "un café".as_bytes(), 3));
+    // a file shorter than a byte order mark
+    assert!(found_in(&content("ï"), b"\xef", 64));
+}
+
+#[test]
+fn a_fresh_matcher_forgets_the_file_before() {
+    let mut first = ContentMatcher::new(&content("facture")).unwrap();
+    assert!(first.feed(b"une facture ici"));
+    let mut second = first.fresh();
+    assert!(!second.feed(b"rien "));
+    assert!(!second.finish());
+    let mut third = first.fresh();
+    assert!(!third.feed(b"fac"));
+    assert!(third.feed(b"ture ici"));
 }
 
 #[test]

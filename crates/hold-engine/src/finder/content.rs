@@ -7,7 +7,7 @@ use std::io::{self, Read};
 use std::path::Path;
 use std::time::Duration;
 
-use hold_core::search::{ContentMatcher, ContentRule};
+use hold_core::search::ContentMatcher;
 
 use super::{BLOCK, FindSkip, FindSource, SLOW_REGEX};
 
@@ -31,16 +31,15 @@ thread_local! {
     static BUFFER: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Searches `rule` in `file`, read through `source`; `stopped` is asked before each block.
+/// Searches the rule of `rule` (compiled once for the whole search) in `file`, read through
+/// `source`; `stopped` is asked before each block.
 pub(super) fn search(
     source: &dyn FindSource,
     file: &Path,
-    rule: &ContentRule,
+    rule: &ContentMatcher,
     stopped: &dyn Fn() -> bool,
 ) -> Outcome {
-    let Ok(mut matcher) = ContentMatcher::new(rule) else {
-        return Outcome::Absent;
-    };
+    let mut matcher = rule.fresh();
     let mut reader = match source.open_read(file) {
         Ok(r) => r,
         Err(skip) => return Outcome::Skipped(skip),
@@ -56,12 +55,13 @@ pub(super) fn search(
                 return Outcome::Slow;
             }
             let n = match fill(&mut *reader, buf) {
-                Ok(0) => return Outcome::Absent,
                 Ok(n) => n,
                 Err(e) => return Outcome::Skipped(skip_of(&e)),
             };
+            // (a short block is the last: the end of the file decides a match reaching it)
+            let last = n < buf.len();
             let before = source.now();
-            let found = matcher.feed(&buf[..n]);
+            let found = matcher.feed(&buf[..n]) || (last && matcher.finish());
             spent += source.now().saturating_duration_since(before);
             if found {
                 return Outcome::Found;
@@ -69,7 +69,7 @@ pub(super) fn search(
             if spent > SLOW_REGEX {
                 return Outcome::Slow;
             }
-            if n < buf.len() {
+            if last {
                 return Outcome::Absent;
             }
         }
