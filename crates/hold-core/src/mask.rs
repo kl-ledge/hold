@@ -61,7 +61,7 @@ impl Mask {
 }
 
 /// Whether `text` matches `pattern`, `?` one character and `*` any number.
-fn wildcard(pattern: &[char], text: &[char]) -> bool {
+pub(crate) fn wildcard(pattern: &[char], text: &[char]) -> bool {
     let (mut p, mut t) = (0, 0);
     // the last `*` seen, and where in `text` it started
     let mut star: Option<(usize, usize)> = None;
