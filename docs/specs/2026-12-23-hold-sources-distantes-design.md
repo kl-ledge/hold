@@ -312,6 +312,6 @@ En PR empilées, comme le lot 4 **(R)** :
 7. **F4 sur un fichier distant.** Recommandé : renvoyer à chaque enregistrement, demander seulement si le fichier a changé sur le serveur. Ou demander à chaque fois.
 8. **Voies.** Recommandé : une voie par connexion. Ou garder la seule voie « réseau » du lot 3 pour tout.
 9. **Import.** Reprendre les connexions FTP de Total Commander (`wcx_ftp.ini`) avec l'import du lot 6, sans leurs mots de passe ?
-11. **Certificats TLS.** Recommandé : refuser un certificat invalide, permettre de lui faire confiance après une seconde confirmation, jamais de repli vers FTP en clair. Ou refuser toujours.
-12. **Secrets partagés.** Recommandé : un secret par connexion, même sur le même hôte et le même compte. Ou un secret partagé par hôte et compte.
-10. **S3 : dates.** Garder la date d'un fichier dans une métadonnée `mtime` (comme rclone), ou montrer seulement la date d'envoi ?
+10. **Certificats TLS.** Recommandé : refuser un certificat invalide, permettre de lui faire confiance après une seconde confirmation, jamais de repli vers FTP en clair. Ou refuser toujours.
+11. **Secrets partagés.** Recommandé : un secret par connexion, même sur le même hôte et le même compte. Ou un secret partagé par hôte et compte.
+12. **S3 : dates.** Garder la date d'un fichier dans une métadonnée `mtime` (comme rclone), ou montrer seulement la date d'envoi ?
