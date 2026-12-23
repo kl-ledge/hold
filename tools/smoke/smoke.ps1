@@ -1,4 +1,5 @@
-# Installs the built Hold, starts it, drives its real window with key presses and checks what
+# Installs the built Hold, starts it, drives its real window with key presses (and the buttons
+# of the cards, which only a click reaches) and checks what
 # comes out: on the disk, in its trace, in its page and in the pixels of the screen.
 #
 #   pwsh tools/smoke/smoke.ps1 -Installer <Hold_x.y.z_x64-setup.exe> -Out <folder>
@@ -160,7 +161,7 @@ function Reset-Panes {
     for ($i = 0; $i -lt 12; $i++) {
         $s = Get-State
         $t = $s.panes[$s.activePane].tab
-        if ($s.viewer -or $s.dialog) { Send-Keys 'Escape' }
+        if ($s.viewer -or $s.dialog -or $s.ops.question) { Send-Keys 'Escape' }
         elseif ($s.preview) { Send-Keys 'Ctrl+Q' }
         elseif ($s.activePane -ne 0) { Send-Keys 'Tab' }
         elseif ($t.path -ne $F.Left) { Send-Keys 'Back' }
@@ -224,6 +225,12 @@ $Kinds = @(
 
 # ---- extracting -----------------------------------------------------------------------
 
+# Whether $Dir holds the files $Wanted (`Get-Tree`) and no other. One that goes while it is read
+# (a temporary name, an undo): not yet.
+function Test-Tree($Wanted, [string]$Dir) {
+    try { -not (Compare-Object @($Wanted) @(Get-Tree $Dir)) } catch { $false }
+}
+
 # F5 on everything in the archive shown; the other pane's folder then holds the originals.
 function Copy-Out([string]$Shot) {
     Send-Keys 'Ctrl+A'
@@ -232,7 +239,7 @@ function Copy-Out([string]$Shot) {
     Save-Shot "$Shot-window"
     Send-Keys 'Enter'
     $wanted = @(Get-Tree $F.Originals) + @($RightBefore) | Sort-Object
-    try { [void](Wait-Until 'every file is out' 30 { -not (Compare-Object $wanted @(Get-Tree $F.Right)) }) }
+    try { [void](Wait-Until 'every file is out' 30 { Test-Tree $wanted $F.Right }) }
     catch {
         $differences = Compare-Object $wanted @(Get-Tree $F.Right) | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" }
         throw "what was extracted is not what was packed: $($differences -join ' | ')"
@@ -243,10 +250,111 @@ function Copy-Out([string]$Shot) {
 
 function Undo-Copy([string]$Shot) {
     Send-Keys 'Ctrl+Z'
-    [void](Wait-Until 'Ctrl Z takes the extracted files away' 20 { -not (Compare-Object $RightBefore @(Get-Tree $F.Right)) })
+    [void](Wait-Until 'Ctrl Z takes the extracted files away' 20 { Test-Tree $RightBefore $F.Right })
     Save-Shot $Shot
     $folders = @(Get-ChildItem -Directory $F.Right)
     Assert-That ($folders.Count -eq 0) "folders are left after Ctrl Z: $($folders.Name -join ', ')"
+}
+
+# ---- whole archives: Alt F5, Alt F9, Alt Maj F9 -----------------------------------------
+
+function Get-Plain([string]$Text) { $Text -replace '[\u00a0\u202f]', ' ' }
+
+function Get-Field { Read-Page "document.querySelector('.hold-modal-field')?.value ?? null" }
+
+function Get-Format { Read-Page "document.querySelector('.hold-modal-select')?.selectedOptions[0].textContent ?? null" }
+
+# What is directly in the right pane's folder must be repère.txt and $Names: no temporary file.
+function Assert-OnlyRight([string[]]$Names) {
+    $there = @(Get-ChildItem -Force $F.Right | ForEach-Object Name | Sort-Object)
+    $wanted = @(@('repère.txt') + $Names | Sort-Object)
+    Assert-That (($there -join '|') -eq ($wanted -join '|')) "in $($F.Right): $($there -join ', ') where $($wanted -join ', ') was expected"
+}
+
+# The left pane, its cursor on $Name, then the keys: the operation window $Kind opens.
+function Open-Dialog([string]$Name, [string]$Keys, [string]$Kind) {
+    Reset-Panes
+    Set-Cursor $Name
+    Send-Keys $Keys
+    [void](Wait-Until "$Keys opens the window « $Kind »" 5 { (Get-State).dialog.kind -eq $Kind })
+}
+
+# The card whose title begins with $Title, once it is in $State.
+function Wait-Card([string]$Title, [string]$State) {
+    Wait-Until "a card « $Title… » is « $State »" 30 {
+        (Get-State).ops.cards | Where-Object { $_.title.StartsWith($Title) -and $_.state -eq $State } | Select-Object -First 1
+    }
+}
+
+# « Détails » of a card in error, which must name $File alone; the picture; then « Fermer ».
+function Close-FailedCard($Card, [string]$File, [string]$Shot) {
+    Invoke-CardButton $Card.title 'Détails'
+    [void](Wait-Until 'the details unfold' 5 { Read-Page "!!document.querySelector('.hold-copy-errors li')" })
+    Save-Shot $Shot
+    $names = @(Read-Page "[...document.querySelectorAll('.hold-copy-error-name')].map((e) => e.textContent)")
+    Assert-That ($names.Count -eq 1 -and (Split-Path -Leaf $names[0]) -eq $File) "the details name « $($names -join ', ') », $File expected"
+    Close-Card $Card
+}
+
+function Close-Card($Card) {
+    Invoke-CardButton $Card.title 'Fermer'
+    [void](Wait-Until '« Fermer » takes the card away' 5 { -not ((Get-State).ops.cards | Where-Object id -EQ $Card.id) })
+}
+
+# The archive $Name of the right pane's folder begins with $Magic, and 7-Zip takes out of it
+# `Un dossier` as it is in the left pane, but for $Missing.
+function Assert-Packed([string]$Name, [byte[]]$Magic, [string]$Missing) {
+    $archive = Join-Path $F.Right $Name
+    [void](Wait-Until "$Name is made" 30 { Test-Path -LiteralPath $archive })
+    Assert-OnlyRight $Name
+    $first = [System.IO.File]::ReadAllBytes($archive)[0..($Magic.Count - 1)]
+    Assert-That (($first -join ' ') -eq ($Magic -join ' ')) "$Name is of another format: it begins with $($first -join ' ')"
+    $to = Join-Path $Work "sorti-$([guid]::NewGuid())"
+    Invoke-SevenZip x '-y' "-o$to" $archive
+    $roots = @(Get-ChildItem -Force $to | ForEach-Object Name)
+    Assert-That (($roots -join '|') -eq 'Un dossier') "at the root of ${Name}: $($roots -join ', ')"
+    $wanted = @(Get-Tree (Join-Path $F.Left 'Un dossier') | Where-Object { -not $Missing -or -not $_.StartsWith("$Missing ") })
+    $differences = @(Compare-Object $wanted @(Get-Tree (Join-Path $to 'Un dossier')) | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" })
+    Assert-That ($differences.Count -eq 0) "what $Name holds is not the folder: $($differences -join ' | ')"
+}
+
+# Alt F9 on $Archive: the files are then in the folder $Folder of the right pane.
+function Expand-Whole([string]$Archive, [string]$Folder, $Wanted, [string]$Shot) {
+    Open-Dialog $Archive 'Alt+F9' 'unpack'
+    Assert-That ((Get-Field) -eq "$($F.Right)\") "the window proposes « $(Get-Field) »"
+    Assert-That ((Get-Text '.hold-modal') -match 'plusieurs éléments à sa racine reçoit un dossier à son nom') 'the line on the folder is not there'
+    Save-Shot "$Shot-window"
+    Send-Keys 'Enter'
+    $to = Join-Path $F.Right $Folder
+    try { [void](Wait-Until "every file is in $Folder" 30 { Test-Tree $Wanted $to }) }
+    catch {
+        Assert-OnlyRight $Folder
+        $differences = Compare-Object @($Wanted) @(Get-Tree $to) | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" }
+        throw "what was extracted is not what was packed: $($differences -join ' | ')"
+    }
+    Save-Shot $Shot
+    Assert-OnlyRight $Folder
+}
+
+# ---- a conflict -----------------------------------------------------------------------
+
+function Read-File([string]$Path) { try { [System.IO.File]::ReadAllText($Path) } catch { $null } }
+
+# F5 on conflit.txt, which the right pane's folder has too: the question comes.
+function Open-Conflict([string]$Shot) {
+    Open-Dialog 'conflit.txt' 'F5' 'copy'
+    Send-Keys 'Enter'
+    [void](Wait-Until 'the conflict is asked' 10 { (Get-State).ops.question.kind -eq 'conflict' })
+    [void](Wait-Until '« Ignorer » has the keyboard' 5 { (Get-Focused) -eq 'Ignorer' })
+    Save-Shot $Shot
+    Assert-That ((Read-File $Clash) -eq 'ancien') 'the file was replaced before the answer'
+}
+
+function Wait-Answered {
+    [void](Wait-Until 'the question is answered and the copy over' 10 {
+            $o = (Get-State).ops
+            -not $o.question -and -not ($o.cards | Where-Object state -In 'running', 'waiting', 'asking')
+        })
 }
 
 # ======================================================================================
@@ -455,6 +563,114 @@ try {
         Copy-Out 'secret-extracted'
         Undo-Copy 'secret-undone'
     }
+
+    # ---- whole archives ----
+    Step 'Alt F5 on a folder makes a zip, Ctrl Z takes it away' {
+        Open-Dialog 'Un dossier' 'Alt+F5' 'compress'
+        Assert-That ((Get-Field) -eq (Join-Path $F.Right 'Un dossier.zip')) "the window proposes « $(Get-Field) »"
+        Assert-That ((Get-Format) -eq 'zip') "the format proposed is $(Get-Format)"
+        Save-Shot 'compress-window'
+        Send-Keys 'Enter'
+        Assert-Packed 'Un dossier.zip' 0x50, 0x4B
+        Save-Shot 'compressed-zip'
+        Undo-Copy 'compressed-zip-undone'
+    }
+    Step 'Alt F5, a name typed, then 7z chosen with the keyboard: the name is kept' {
+        Open-Dialog 'Un dossier' 'Alt+F5' 'compress'
+        # (the name proposed is selected without its extension)
+        Send-Text 'Mes fichiers été'
+        [void](Wait-Until 'the name typed takes the place of the one proposed' 5 { (Get-Field) -eq (Join-Path $F.Right 'Mes fichiers été.zip') })
+        Send-Keys 'Tab'
+        Send-Keys 'Down'
+        [void](Wait-Until 'the extension follows the format' 5 { (Get-Format) -eq '7z' -and (Get-Field) -eq (Join-Path $F.Right 'Mes fichiers été.7z') })
+        Assert-That (Read-Page "document.activeElement === document.querySelector('.hold-modal-select')") 'the choice lost the keyboard'
+        Save-Shot 'compress-window-7z'
+        Send-Keys 'Enter'
+        Assert-Packed 'Mes fichiers été.7z' 0x37, 0x7A, 0xBC, 0xAF
+        Save-Shot 'compressed-7z'
+        Undo-Copy 'compressed-7z-undone'
+    }
+    Step 'Alt F5 with a file in use: the card names it, the rest is packed' {
+        $held = [System.IO.File]::Open((Join-Path $F.Left 'Un dossier\dedans.txt'), 'Open', 'ReadWrite', 'None')
+        try {
+            Open-Dialog 'Un dossier' 'Alt+F5' 'compress'
+            Send-Keys 'Enter'
+            $card = Wait-Card 'Compresser → Un dossier.zip' 'errors'
+        }
+        finally { $held.Dispose() }
+        Assert-That ((Get-Plain $card.detail) -eq '1 élément non compressé') "the card says « $($card.detail) »"
+        Assert-Packed 'Un dossier.zip' 0x50, 0x4B 'dedans.txt'
+        Close-FailedCard $card 'dedans.txt' 'compress-card'
+        Undo-Copy 'compress-card-undone'
+    }
+    Step 'Alt F9 on a zip with several roots: a folder of its name, Ctrl Z' {
+        Expand-Whole 'archive.zip' 'archive' @(Get-Tree $F.Originals) 'unpack-several'
+        Undo-Copy 'unpack-several-undone'
+    }
+    Step 'Alt F9 on a zip with one root: no other folder, Ctrl Z' {
+        Expand-Whole 'une-racine.zip' (Split-Path -Leaf $F.Originals) @(Get-Tree $F.Originals) 'unpack-one'
+        Undo-Copy 'unpack-one-undone'
+    }
+    Step 'Alt F9 on a zip with a damaged file: the card names it, the others are out' {
+        $sound = @(Get-Tree $F.Originals | Where-Object { -not $_.StartsWith('texte.txt ') })
+        Expand-Whole 'abimee.zip' 'abimee' $sound 'unpack-damaged'
+        $card = Wait-Card 'Extraire abimee.zip → ' 'errors'
+        Assert-That ((Get-Plain $card.detail) -eq '1 élément non extrait') "the card says « $($card.detail) »"
+        Assert-That (Test-Tree $sound (Join-Path $F.Right 'abimee')) 'the damaged file was left on the disk'
+        Close-FailedCard $card 'texte.txt' 'unpack-card'
+        Undo-Copy 'unpack-damaged-undone'
+    }
+    Step 'Alt Maj F9 on a good zip: its card stays until « Fermer »' {
+        Reset-Panes
+        Set-Cursor 'archive.zip'
+        Send-Keys 'Alt+Shift+F9'
+        $card = Wait-Card 'Tester archive.zip' 'done'
+        $files = @(Get-ChildItem -Recurse -File $F.Originals).Count
+        Assert-That ((Get-Plain $card.detail) -eq "Archive en bon état : $files fichiers") "the card says « $($card.detail) »"
+        # (a card that goes by itself does after 4 s)
+        Start-Sleep -Seconds 6
+        [void](Wait-Card 'Tester archive.zip' 'done')
+        Save-Shot 'test-good-card'
+        Close-Card $card
+        Assert-OnlyRight @()
+        Assert-That ((Get-FileHash $Zip).Hash -eq $ZipHash) 'the zip changed'
+    }
+    Step 'Alt Maj F9 on a zip with a damaged byte: « Détails » names the file' {
+        Reset-Panes
+        Set-Cursor 'abimee.zip'
+        Send-Keys 'Alt+Shift+F9'
+        $card = Wait-Card 'Tester abimee.zip' 'errors'
+        Assert-That ((Get-Plain $card.detail) -eq '1 fichier abîmé') "the card says « $($card.detail) »"
+        Close-FailedCard $card 'texte.txt' 'test-damaged-card'
+        Assert-OnlyRight @()
+    }
+
+    # ---- a copy onto a name already there ----
+    $Clash = Join-Path $F.Right 'conflit.txt'
+    [System.IO.File]::WriteAllText($Clash, 'ancien')
+    Step 'F5 on a name already there, « Ignorer »: the old file stays' {
+        Open-Conflict 'conflict-window'
+        Send-Keys 'Enter'
+        Wait-Answered
+        Assert-That ((Read-File $Clash) -eq 'ancien') 'the old file is not there any more'
+        Assert-OnlyRight 'conflit.txt'
+    }
+    Step 'F5 again, « Remplacer », then Ctrl Z brings the old file back' {
+        Open-Conflict 'conflict-window-again'
+        Send-Keys 'Shift+Tab'
+        [void](Wait-Until '« Remplacer » has the keyboard' 5 { (Get-Focused) -eq 'Remplacer' })
+        Send-Keys 'Enter'
+        [void](Wait-Until 'the new file is there' 10 { (Read-File $Clash) -eq 'nouveau' })
+        Wait-Answered
+        Save-Shot 'conflict-replaced'
+        Assert-OnlyRight 'conflit.txt'
+        Send-Keys 'Ctrl+Z'
+        [void](Wait-Until 'Ctrl Z brings the old file back' 20 { (Read-File $Clash) -eq 'ancien' })
+        Save-Shot 'conflict-undone'
+        Assert-OnlyRight 'conflit.txt'
+        Assert-That ((Read-File (Join-Path $F.Left 'conflit.txt')) -eq 'nouveau') 'the file copied changed'
+    }
+    Remove-Item -ErrorAction Ignore $Clash
 
     # ---- a document opened from the zip, then the end ----
     Step 'Enter on a text inside the zip opens a read-only copy' {

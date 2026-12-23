@@ -1,4 +1,4 @@
-# The desktop as a person has it: real key presses, pictures of the screen. Dot-sourced by
+# The desktop as a person has it: real key presses and clicks, pictures of the screen. Dot-sourced by
 # smoke.ps1.
 
 Add-Type -AssemblyName System.Drawing
@@ -29,6 +29,8 @@ public static class Desk {
     }
 
     [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint n, INPUT[] inputs, int size);
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint x, uint y, uint data, IntPtr extra);
     [DllImport("user32.dll")] static extern uint MapVirtualKeyW(uint code, uint type);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr w);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
@@ -71,6 +73,17 @@ public static class Desk {
 
     public static void Type(string text) {
         foreach (char c in text) Send(new[] { Input(0, c, UNICODE), Input(0, c, UNICODE | UP) });
+    }
+
+    // A left click at a point of the screen; the pointer then leaves for the corner, where it
+    // hovers nothing.
+    public static void Click(int x, int y) {
+        SetCursorPos(x, y);
+        System.Threading.Thread.Sleep(100);
+        mouse_event(2, 0, 0, 0, IntPtr.Zero);
+        mouse_event(4, 0, 0, 0, IntPtr.Zero);
+        System.Threading.Thread.Sleep(100);
+        SetCursorPos(0, 0);
     }
 
     // Windows gives the foreground to who had the last input: a lone Alt release is one.
@@ -129,7 +142,7 @@ public static class Desk {
 $KeyCodes = @{
     Ctrl = 0x11; Shift = 0x10; Alt = 0x12; Enter = 0x0D; Escape = 0x1B; Tab = 0x09; Back = 0x08
     PageUp = 0x21; PageDown = 0x22; End = 0x23; Home = 0x24; Left = 0x25; Up = 0x26; Right = 0x27; Down = 0x28
-    A = 0x41; Q = 0x51; Z = 0x5A; F3 = 0x72; F4 = 0x73; F5 = 0x74; F8 = 0x77
+    A = 0x41; Q = 0x51; Z = 0x5A; F3 = 0x72; F4 = 0x73; F5 = 0x74; F8 = 0x77; F9 = 0x78
 }
 
 # Presses `Ctrl+Q` and the like in Hold's window, which must be in front: keys never go elsewhere.

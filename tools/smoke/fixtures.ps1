@@ -118,6 +118,10 @@ function New-Fixtures([string]$Work, [string]$Password) {
     New-Pdf (Join-Path $f.Left 'pages.pdf')
     New-Docx (Join-Path $f.Left 'lettre.docx')
     [System.IO.File]::WriteAllText((Join-Path $f.Left 'Un dossier\dedans.txt'), 'dedans')
+    New-Item -ItemType Directory (Join-Path $f.Left 'Un dossier\été') | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $f.Left 'Un dossier\été\août.txt'), $text)
+    # (the right pane gets another file of this name when the conflicts are tried)
+    [System.IO.File]::WriteAllText((Join-Path $f.Left 'conflit.txt'), 'nouveau')
     [System.IO.File]::WriteAllText((Join-Path $f.Right 'repère.txt'), 'repère')
 
     foreach ($name in 'texte.txt', 'image.png', 'photo.jpg', 'pages.pdf') {
@@ -130,13 +134,25 @@ function New-Fixtures([string]$Work, [string]$Password) {
     [System.IO.File]::WriteAllBytes((Join-Path $deep 'données.bin'), $bytes)
 
     [System.IO.Compression.ZipFile]::CreateFromDirectory($f.Originals, (Join-Path $f.Left 'archive.zip'))
+    # the same files in one folder at the root
+    [System.IO.Compression.ZipFile]::CreateFromDirectory($f.Originals, (Join-Path $f.Left 'une-racine.zip'), 'Optimal', $true)
     Push-Location $f.Originals
     try {
         Invoke-SevenZip a (Join-Path $f.Left 'autre.7z') '.'
         # -mhe=on: the names are encrypted too, so that entering asks for the password
         Invoke-SevenZip a "-p$Password" '-mhe=on' (Join-Path $f.Left 'secret.7z') '.'
+        # stored, so that a byte of texte.txt can be found and changed
+        $damaged = Join-Path $f.Left 'abimee.zip'
+        Invoke-SevenZip a '-tzip' '-mx=0' $damaged '.'
     }
     finally { Pop-Location }
+    $bytes = [System.IO.File]::ReadAllBytes($damaged)
+    $at = [System.Text.Encoding]::Latin1.GetString($bytes).IndexOf('Ligne 30', [System.StringComparison]::Ordinal)
+    if ($at -lt 0) { throw 'texte.txt is not stored as it is in abimee.zip' }
+    $bytes[$at] = $bytes[$at] -bxor 1
+    [System.IO.File]::WriteAllBytes($damaged, $bytes)
+    & 7z t $damaged | Out-File -Append (Join-Path $Out 'fixtures.log')
+    if ($LASTEXITCODE -eq 0) { throw '7-Zip finds nothing wrong in abimee.zip' }
     $f
 }
 
