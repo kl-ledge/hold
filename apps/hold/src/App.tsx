@@ -535,7 +535,7 @@ export function App() {
           behind={snapshot.ops.question !== null}
         />
       )}
-      {snapshot?.advanced && <AdvancedSearch window={snapshot.advanced} />}
+      {snapshot?.advanced && <AdvancedSearch window={snapshot.advanced} home={active?.tab.path ?? ""} />}
       {snapshot?.dialog && !snapshot.dialog.account && (
         <OpDialog key={snapshot.dialog.id} dialog={snapshot.dialog} keymap={snapshot.keymap} behind={snapshot.ops.question !== null} />
       )}

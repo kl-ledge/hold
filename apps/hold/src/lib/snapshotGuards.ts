@@ -315,6 +315,14 @@ function isAdvanced(value: unknown): value is Advanced {
 }
 
 /** Alt F7's window. */
+const PLACE_KINDS: readonly string[] = ["indexed", "drive", "otherPane", "selection"];
+const isPlaceChoice = (value: unknown) =>
+  isRecord(value) &&
+  typeof value.kind === "string" &&
+  PLACE_KINDS.includes(value.kind) &&
+  typeof value.text === "string" &&
+  isNullableString(value.note);
+
 function isAdvancedWindow(value: unknown): value is AdvancedWindow {
   return (
     isRecord(value) &&
@@ -322,7 +330,12 @@ function isAdvancedWindow(value: unknown): value is AdvancedWindow {
     isFlag(value.filled) &&
     isFlag(value.content) &&
     isNullableString(value.placeError) &&
-    isNullableString(value.contentError)
+    isNullableString(value.contentError) &&
+    isNullableString(value.dateError) &&
+    Array.isArray(value.places) &&
+    value.places.every(isPlaceChoice) &&
+    Array.isArray(value.names) &&
+    value.names.every((n) => typeof n === "string")
   );
 }
 
