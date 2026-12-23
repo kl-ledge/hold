@@ -370,7 +370,8 @@ input:focus-visible {
 
 .hold-crumbs {
   flex: 1;
-  min-width: 0;
+  /* (the drive and some of the last name, even beside a long note in a narrow pane) */
+  min-width: 140px;
   align-self: stretch;
   display: flex;
   align-items: center;
@@ -379,12 +380,26 @@ input:focus-visible {
   cursor: text;
 }
 
+/* The folders between the drive and the last one: they give way before it, the first ones first,
+   each down to a letter and « … »; past that they go off at the left. */
+.hold-crumbs-between {
+  flex: 0 1000000 auto;
+  min-width: 0;
+  display: flex;
+  justify-content: flex-end;
+  overflow: hidden;
+}
+
 .hold-crumb-wrap {
   display: contents;
 }
 
 .hold-crumb {
-  flex: none;
+  flex: 0 1 auto;
+  box-sizing: content-box;
+  min-width: 1ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: 0 1px;
   cursor: default;
   border-radius: 3px;
@@ -398,6 +413,7 @@ input:focus-visible {
 
 /* The drive, the path's first segment: a chip, in full ink. */
 .hold-crumb.is-root {
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -437,7 +453,10 @@ input:focus-visible {
 }
 
 .hold-free {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--at-ink2);
   white-space: nowrap;
 }

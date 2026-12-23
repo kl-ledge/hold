@@ -27,6 +27,17 @@ test("the path's segments lead to their folders, the last in full ink", () => {
   expect(screen.getByRole("button", { name: "Projets" }).title).toBe("Aller à D:\\Projets");
 });
 
+test("too long a path gives way at its beginning: the first folders before the next, the last one apart", () => {
+  const names = ["D:", "a", "_temp", "gauche", "archive.zip"];
+  const crumbs = names.map((name, n) => ({ name, path: n === 0 ? "D:\\" : names.slice(0, n + 1).join("\\") }));
+  const { container } = render(<PathLine tab={{ ...tab, crumbs }} act={() => {}} />);
+  expect(container.querySelector(".hold-crumbs")?.textContent).toBe("D:\\a\\_temp\\gauche\\archive.zip\\*.*");
+  const between = container.querySelector(".hold-crumbs-between") as HTMLElement;
+  expect(between.textContent).toBe("a\\_temp\\gauche\\");
+  const shrink = [...between.querySelectorAll("button")].map((b) => Number(b.style.flexShrink));
+  expect(shrink).toEqual([10000, 100, 1]);
+});
+
 test("the drive is the path's first segment, a chip that opens the drives popup", () => {
   const onDrives = vi.fn();
   const { rerender } = render(<PathLine tab={tab} act={() => {}} onDrives={onDrives} />);
