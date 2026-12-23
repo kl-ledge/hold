@@ -394,6 +394,96 @@ fn search_loop(shared: &Shared, mail: &Mailbox, wait: Duration) {
     }
 }
 
+/// Alt F7's name: every name when it is empty (« tous les fichiers »).
+struct FindMatch<'a>(&'a Query);
+
+impl NameMatch for FindMatch<'_> {
+    fn matches(&self, name: &str) -> bool {
+        self.0.is_empty() || QueryMatch(self.0).matches(name)
+    }
+
+    fn name_rank(&self, name: &str) -> u8 {
+        if self.0.is_empty() {
+            0
+        } else {
+            QueryMatch(self.0).name_rank(name)
+        }
+    }
+
+    fn needs_path(&self) -> bool {
+        self.0.needs_path()
+    }
+
+    fn matches_path(&self, path: &Path) -> bool {
+        QueryMatch(self.0).matches_path(path)
+    }
+
+    fn demoted(&self, folder: &Path) -> bool {
+        is_system(folder)
+    }
+}
+
+/// How long Alt F7 waits for an index held by a writer before walking instead.
+const FIND_WAIT: Duration = Duration::from_secs(2);
+
+impl crate::finder::FindIndex for Indexer {
+    fn find(
+        &self,
+        query: &Query,
+        under: Option<&Path>,
+        hidden: bool,
+        max: usize,
+        cancel: &AtomicBool,
+    ) -> Option<Vec<Hit>> {
+        let slots = lock(&self.shared.slots).clone();
+        let m = FindMatch(query);
+        let mut all = Vec::new();
+        let mut covered = under.is_none();
+        let until = Instant::now() + FIND_WAIT;
+        for slot in slots {
+            // (a root held by a writer past the wait is left out: it is not covered)
+            let guard = loop {
+                match slot.index.try_read() {
+                    Ok(g) => break Some(g),
+                    Err(TryLockError::Poisoned(p)) => break Some(p.into_inner()),
+                    Err(TryLockError::WouldBlock) => {
+                        if cancel.load(Ordering::Relaxed) {
+                            return None;
+                        }
+                        if Instant::now() >= until {
+                            break None;
+                        }
+                        std::thread::sleep(Duration::from_millis(2));
+                    }
+                }
+            };
+            let Some(ix) = guard.as_ref().and_then(|g| g.as_ref()) else {
+                continue;
+            };
+            match ix.search(&m, under, hidden, max, cancel) {
+                Some(hits) => {
+                    covered = true;
+                    // (the folder searched is not one of its results)
+                    all.extend(
+                        hits.into_iter()
+                            .filter(|h| Some(h.path.as_path()) != under)
+                            .map(to_core),
+                    );
+                }
+                None if cancel.load(Ordering::Relaxed) => return None,
+                // (`under` is not on this root)
+                None => {}
+            }
+        }
+        if !covered || cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        all.sort_unstable();
+        all.truncate(max);
+        Some(all)
+    }
+}
+
 /// Searches every root, the best `job.max` first; `None` when cancelled. A root whose index a
 /// writer holds past `wait` (from the start) is left out.
 fn search_all(

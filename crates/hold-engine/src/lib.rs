@@ -7,7 +7,7 @@
 //! The services reach the disk through traits ([`lister::DirSource`],
 //! [`sizes::SizeSource`], [`drives::DriveSource`], [`watcher::WatchSource`],
 //! [`ops::OpSource`], [`preview::PreviewSource`], [`clip::ClipSource`], [`menu::MenuSource`],
-//! [`search::SearchService`], [`search::FactSource`]),
+//! [`search::SearchService`], [`search::FactSource`], [`finder::FindSource`]),
 //! so that they are testable on Linux with fake sources; on Windows the real ones come from
 //! `hold-win` (`windows` module).
 
@@ -16,6 +16,7 @@
 pub mod archives;
 pub mod clip;
 pub mod drives;
+pub mod finder;
 pub mod hub;
 pub mod icons;
 pub mod index;
