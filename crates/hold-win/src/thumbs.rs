@@ -202,14 +202,27 @@ pub fn stand_in(is_dir: bool, ext: &str) -> PathBuf {
 /// never once an icon had been made), and those types showed no icon.
 fn wake_icons() {
     static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| {
-        ensure_com();
-        let plain = stand_in(false, "");
+    let plain = stand_in(false, "");
+    let path = plain.clone();
+    alone_first(&ONCE, thumb_limit::LIMIT, &plain, move || {
         let _ = std::fs::create_dir_all(stand_in_dir());
-        if !plain.exists() {
-            let _ = std::fs::write(&plain, b"");
+        if !path.exists() {
+            let _ = std::fs::write(&path, b"");
         }
-        let _ = shell_image(&plain, (16, 16), Kind::Icon);
+        let _ = shell_image(&path, (16, 16), Kind::Icon);
+    });
+}
+
+/// Runs `job` (`path`'s shell call) at the first call with `once`; the calls made meanwhile wait
+/// for it, but none longer than `wait`: past it they all go on without it.
+fn alone_first(
+    once: &std::sync::Once,
+    wait: std::time::Duration,
+    path: &Path,
+    job: impl FnOnce() + Send + 'static,
+) {
+    once.call_once(|| {
+        let _ = thumb_limit::run_within(wait, path, job);
     });
 }
 
@@ -1238,6 +1251,8 @@ mod tests {
     #[test]
     fn a_file_s_icon_is_made_under_the_time_limit() {
         let exe = PathBuf::from(r"C:\Windows\explorer.exe");
+        // (the first icon of the process is a call of its own)
+        wake_icons();
         let calls = thumb_limit::calls_from_this_thread();
         let img = get_image(&exe, (32, 32), Kind::Icon).unwrap();
         assert!(img.width > 0);
@@ -1249,6 +1264,30 @@ mod tests {
         // a type's icon is drawn from its stand-in at once, on the caller's thread
         let _ = get_image(&stand_in(false, "txt"), (16, 16), Kind::Icon).unwrap();
         assert_eq!(thumb_limit::calls_from_this_thread(), calls + 1);
+    }
+
+    /// A shell that hangs at the first icon holds the others back for the time limit only.
+    #[test]
+    fn a_first_icon_that_never_comes_holds_nobody_for_good() {
+        let once = std::sync::Once::new();
+        let (free, hung) = std::sync::mpsc::channel::<()>();
+        let hung = Mutex::new(hung);
+        let path = Path::new(r"Z:\hold-test-first-icon");
+        let at = std::time::Instant::now();
+        std::thread::scope(|s| {
+            let job = move || {
+                let _ = lock(&hung).recv_timeout(Duration::from_secs(3));
+            };
+            s.spawn(|| alone_first(&once, Duration::from_millis(100), path, job));
+            s.spawn(|| {
+                while !once.is_completed() && at.elapsed() < Duration::from_secs(5) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                alone_first(&once, Duration::ZERO, path, || panic!("once only"));
+            });
+        });
+        assert!(at.elapsed() < Duration::from_secs(2), "{:?}", at.elapsed());
+        drop(free);
     }
 
     /// The first icons of a process, asked by four workers at once, all come, and right: Hold's own
