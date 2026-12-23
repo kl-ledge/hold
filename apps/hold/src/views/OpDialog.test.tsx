@@ -548,6 +548,15 @@ test("Compresser: the extension typed is the format shown", async () => {
   typed("E:\\photos.TAR.GZ");
   await settle();
   expect(formatOf().value).toBe("tarGz");
+  for (const [alias, format] of [
+    ["E:\\photos.tzst", "tarZst"],
+    ["E:\\photos.TGZ", "tarGz"],
+  ] as const) {
+    typed(alias);
+    expect(formatOf().value).toBe(format);
+    await settle();
+    expect(fieldOf().value).toBe(alias);
+  }
   invoke.mockClear();
   // no name yet before it: nothing is added to what is being typed
   for (const text of [".7z", "E:\\.7z", "E:\\photos", ""]) {
@@ -557,6 +566,49 @@ test("Compresser: the extension typed is the format shown", async () => {
   }
   expect(formatOf().value).toBe("tarGz");
   expect(invoke).not.toHaveBeenCalled();
+});
+
+test("Compresser: an extension typed is told to Rust, whose answer writes nothing in the field", async () => {
+  for (const [first, then] of [
+    ["E:\\old.7z", "E:\\old.7z."],
+    ["E:\\x.7z", "E:\\x.7"],
+  ] as const) {
+    const answer = answeringLater();
+    const { unmount } = render(<OpDialog dialog={compress()} keymap={keymap} />);
+    typed(first);
+    expect(formatOf().value).toBe("sevenZ");
+    expect(invoke.mock.calls).toEqual([["dialog_format", { shown: 7, text: first, format: "sevenZ" }]]);
+    typed(then);
+    await answer();
+    expect(fieldOf().value).toBe(then);
+    expect(invoke).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(fieldOf(), { key: "Enter", code: "Enter" });
+    expect(submits()).toEqual([then]);
+    invoke.mockReset();
+    unmount();
+  }
+});
+
+test("Compresser: the extension edited after a choice, before its answer, is left as typed", async () => {
+  // (the last text, the format then shown and told)
+  for (const [then, shown] of [
+    ["E:\\photos.zi", "sevenZ"],
+    ["E:\\photos.tar.gz", "tarGz"],
+  ] as const) {
+    const answer = answeringLater();
+    const { unmount } = render(<OpDialog dialog={compress()} keymap={keymap} />);
+    choose("sevenZ");
+    typed(then);
+    await answer();
+    await answer();
+    expect(fieldOf().value).toBe(then);
+    expect(formatOf().value).toBe(shown);
+    expect(invoke).toHaveBeenLastCalledWith("dialog_format", { shown: 7, text: then, format: shown });
+    fireEvent.keyDown(fieldOf(), { key: "Enter", code: "Enter" });
+    expect(submits()).toEqual([then]);
+    invoke.mockReset();
+    unmount();
+  }
 });
 
 test("Extraire: which archives get a folder is said under the field, before the choice", () => {
