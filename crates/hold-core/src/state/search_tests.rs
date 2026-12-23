@@ -239,7 +239,7 @@ fn no_results_line_is_plain_in_pr2() {
         Some("Aucun nom ne contient « facture 2025 ».")
     );
     assert!(v.rows.is_empty());
-    assert_eq!(v.count_line, None);
+    assert_eq!(v.count_line.as_deref(), Some("Aucun résultat"));
     // neither « Chercher aussi dans le contenu (Alt Maj F7) » nor its foot before PR 3
     assert_eq!(v.footer, None);
     let json = serde_json::to_string(&v).unwrap();
@@ -252,8 +252,11 @@ fn footer_lists_only_pr2_keys() {
     searched(&mut core, "facture", &[r"D:\facture.pdf"]);
     let v = view(&core);
     assert_eq!(
-        v.footer.as_deref(),
-        Some("Entrée ouvrir · Ctrl Entrée dans l'autre volet")
+        v.footer,
+        Some(vec![
+            ("Entrée".into(), "ouvrir".into()),
+            ("Ctrl Entrée".into(), "dans l'autre volet".into())
+        ])
     );
     assert_eq!(v.count_line.as_deref(), Some("1 résultat"));
     // Maj Entrée is not a key yet
@@ -302,9 +305,13 @@ fn history_keeps_8_opened_and_delete_removes() {
     assert_eq!(v.history[0].text, "doc9");
     assert_eq!(v.history[0].date, "20/12/2025 15:33");
     assert_eq!(
-        v.footer.as_deref(),
-        Some("Entrée reprendre · Suppr retirer de la liste")
+        v.footer,
+        Some(vec![
+            ("Entrée".into(), "reprendre".into()),
+            ("Suppr".into(), "retirer de la liste".into())
+        ])
     );
+    assert_eq!(v.count_line.as_deref(), Some("Recherches récentes"));
     // kept with the session
     let kept = core.settings().search_history;
     assert_eq!(kept.len(), 8);
@@ -394,7 +401,7 @@ fn index_line_building() {
 
 #[test]
 fn index_line_unindexed_drives() {
-    let core = indexed_core(
+    let mut core = indexed_core(
         vec![
             drive('C', DriveKind::Fixed),
             drive('D', DriveKind::Fixed),
@@ -410,10 +417,20 @@ fn index_line_unindexed_drives() {
             None,
             Some(IndexNotice::AddDrive {
                 letter: 'E',
-                label: "Indexer E: (clé USB)".into()
+                label: "Indexer E: (clé USB)".into(),
+                dismiss: "Ne plus proposer pour E:".into()
             })
         )
     );
+    // « Ne plus proposer pour E: »: F: is offered instead, and the choice is kept
+    core.index_dismiss_drive('e');
+    assert_eq!(core.settings().index_dismissed, vec!['E']);
+    let (text, _, notice) = line(&core);
+    assert_eq!(text, "2 lecteurs indexés · F: non indexé");
+    assert!(matches!(
+        notice,
+        Some(IndexNotice::AddDrive { letter: 'F', .. })
+    ));
 }
 
 #[test]
@@ -554,11 +571,11 @@ fn search_view_json_for_the_views() {
         "countLine": "2 résultats",
         "indexLine": "1 lecteur indexé · E: non indexé",
         "building": null,
-        "notice": { "kind": "addDrive", "letter": "E", "label": "Indexer E: (clé USB)" },
+        "notice": { "kind": "addDrive", "letter": "E", "label": "Indexer E: (clé USB)", "dismiss": "Ne plus proposer pour E:" },
         "excludedLine": null,
         "emptyLine": null,
         "history": [],
-        "footer": "Entrée ouvrir · Ctrl Entrée dans l'autre volet"
+        "footer": [["Entrée", "ouvrir"], ["Ctrl Entrée", "dans l'autre volet"]]
     });
     assert_eq!(got, want, "{}", serde_json::to_string_pretty(&got).unwrap());
 }
