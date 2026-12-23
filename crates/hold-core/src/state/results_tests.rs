@@ -583,6 +583,17 @@ fn file_keys_work() {
 
 #[test]
 fn f2_renames_a_result_and_does_not_search_again() {
+    // (Ctrl R, which F2 did before, searches again in a results tab)
+    let (mut core, _, _) = four();
+    let press = crate::keymap::KeyPress {
+        key: "r".into(),
+        code: "KeyR".into(),
+        ctrl: true,
+        ..crate::keymap::KeyPress::default()
+    };
+    let action = crate::keymap::match_key(&crate::keymap::default_keymap(), &press);
+    assert_eq!(action, Some(Action::Refresh));
+    assert!(!act(&mut core, Action::Refresh).find.is_empty());
     let (mut core, _, _) = four();
     on(&mut core, "b.pdf");
     let fx = super::ops_tests::f2(&mut core);
@@ -1629,4 +1640,115 @@ fn a_result_renamed_in_its_case_only_is_not_refused() {
         }
     );
     assert!(tab_view(&core).rename.is_none());
+}
+
+/// Two README.md in two folders and a third result, both README.md marked and
+/// deleted for good with Shift Delete (F8 says what it binned, path by path).
+fn two_readmes_deleted(core: &mut Core, served: &mut Served, run: u64) -> OpJob {
+    arrive(
+        core,
+        served,
+        run,
+        vec![
+            found(r"D:\Projets\a\README.md", 1),
+            found(r"D:\Projets\b\README.md", 2),
+            found(r"D:\Projets\c.pdf", 3),
+        ],
+    );
+    for row in 0..2 {
+        let v = tab_view(core);
+        let at = core
+            .rows(v.id, v.generation, 0, 100)
+            .unwrap()
+            .folders
+            .unwrap()
+            .iter()
+            .position(|f| f[1].ends_with(["a", "b"][row]))
+            .expect("a README.md row");
+        core.cursor_to(v.id, v.generation, at as u32);
+        act(core, Action::Mark);
+    }
+    act(core, Action::DeletePermanent);
+    let fx = core.dialog_submit("", OnConflict::Ask, false, core.dialog_shown());
+    let job = fx.ops.into_iter().next().expect("the deletion");
+    let Work::Delete { sources } = &job.work else {
+        panic!("a deletion");
+    };
+    assert_eq!(sources.len(), 2);
+    job
+}
+
+#[test]
+fn a_deletion_partly_done_takes_away_only_the_results_the_disk_no_longer_has() {
+    let (mut core, mut served, run) = started();
+    let tab = tab_view(&core).id;
+    let job = two_readmes_deleted(&mut core, &mut served, run);
+    // one README.md failed: its name alone does not say which; the disk is asked
+    let failed = Outcome {
+        failed: vec![crate::ops::Failure {
+            name: "README.md".into(),
+            message: "Accès refusé.".into(),
+        }],
+        ..Outcome::default()
+    };
+    let fx = core.on_op_done(job.id, failed);
+    served.serve(&mut core, &fx);
+    assert_eq!(names(&core).len(), 3);
+    assert_eq!(fx.result_facts.len(), 1);
+    let ask = &fx.result_facts[0];
+    assert_eq!(ask.tab, tab);
+    let mut paths = ask.paths.clone();
+    paths.sort();
+    assert_eq!(
+        paths,
+        [
+            PathBuf::from(r"D:\Projets\a\README.md"),
+            PathBuf::from(r"D:\Projets\b\README.md")
+        ]
+    );
+    // a's went to the bin, b's stayed
+    let fx = core.on_result_facts(
+        tab,
+        ask.run,
+        vec![
+            (PathBuf::from(r"D:\Projets\a\README.md"), None, None),
+            (PathBuf::from(r"D:\Projets\b\README.md"), Some(2), Some(9)),
+        ],
+    );
+    served.serve(&mut core, &fx);
+    let mut left: Vec<String> = folders(&core).iter().map(|f| f.join("|")).collect();
+    left.sort();
+    assert_eq!(left.len(), 2, "{left:?}");
+    assert!(left.iter().any(|f| f.contains(r"\b")), "{left:?}");
+    assert!(!left.iter().any(|f| f.ends_with(r"\a")), "{left:?}");
+    // a later answer without facts for b's leaves it: it is no longer being checked
+    let fx = core.on_result_facts(
+        tab,
+        ask.run,
+        vec![(PathBuf::from(r"D:\Projets\b\README.md"), None, None)],
+    );
+    served.serve(&mut core, &fx);
+    assert_eq!(names(&core).len(), 2);
+}
+
+#[test]
+fn a_deletion_cancelled_asks_the_disk_one_done_whole_takes_all_its_results() {
+    let (mut core, mut served, run) = started();
+    let job = two_readmes_deleted(&mut core, &mut served, run);
+    let fx = core.on_op_done(
+        job.id,
+        Outcome {
+            cancelled: true,
+            ..Outcome::default()
+        },
+    );
+    assert_eq!(fx.result_facts.len(), 1);
+    assert_eq!(fx.result_facts[0].paths.len(), 2);
+    // done whole: both leave at once, nothing to ask
+    let (mut core, mut served, run) = started();
+    let job = two_readmes_deleted(&mut core, &mut served, run);
+    let fx = core.on_op_done(job.id, Outcome::default());
+    assert!(fx.result_facts.is_empty());
+    served.serve(&mut core, &fx);
+    assert_eq!(names(&core), ["c.pdf"]);
 }

@@ -234,6 +234,9 @@ pub(crate) struct Results {
     /// the other pane. Not the history's: Backspace from a result's folder puts that folder
     /// behind the results.
     pub before: PathBuf,
+    /// Results a deletion may or may not have taken away (cancelled, or some items failed):
+    /// their facts are read again, and those the disk no longer has leave the list.
+    pub checking: std::collections::HashSet<Arc<str>>,
 }
 
 impl Results {
@@ -448,6 +451,7 @@ impl Core {
             back_to: None,
             members: HashMap::new(),
             before: PathBuf::new(),
+            checking: Default::default(),
         };
         let (p, t) = match again {
             Some((p, t)) => {
@@ -639,12 +643,28 @@ impl Core {
         let Some(r) = tab.results.as_mut().filter(|r| r.run == run) else {
             return fx;
         };
+        // (a result a deletion may have taken: no facts, the disk no longer has it)
+        let before = r.hits.len();
+        if !r.checking.is_empty() {
+            let missing: Vec<&PathBuf> = facts
+                .iter()
+                .filter(|(_, size, modified)| size.is_none() && modified.is_none())
+                .map(|(path, _, _)| path)
+                .collect();
+            r.hits.retain(|e| {
+                !(r.checking.contains(&e.name)
+                    && missing.iter().any(|m| path::same(m, Path::new(&*e.name))))
+            });
+            for (path, _, _) in &facts {
+                r.checking.remove(&*path.to_string_lossy());
+            }
+        }
+        let mut changed = r.hits.len() != before;
         let read: std::collections::HashMap<String, (Option<u64>, Option<i64>)> = facts
             .into_iter()
             .filter(|(_, size, modified)| size.is_some() || modified.is_some())
             .map(|(path, size, modified)| (path.to_string_lossy().into_owned(), (size, modified)))
             .collect();
-        let mut changed = false;
         for e in &mut r.hits {
             let Some(&(size, modified)) = read.get(&*e.name) else {
                 continue;
@@ -922,6 +942,7 @@ impl Core {
             back_to: None,
             members: HashMap::new(),
             before: PathBuf::new(),
+            checking: Default::default(),
         };
         let store = results.store();
         let list = {
@@ -942,6 +963,37 @@ impl Core {
 
     // ---- operations ----------------------------------------------------------------------
 
+    /// The results among `paths` (or under them) have their facts read again; those the disk
+    /// no longer has leave the list ([`on_result_facts`](Self::on_result_facts)).
+    fn results_check(&mut self, paths: &[PathBuf], fx: &mut Effects) {
+        for p in 0..self.panes.len() {
+            for t in 0..self.panes[p].tabs.len() {
+                let id = self.tab(p, t).id;
+                let Some(r) = self.tab_mut(p, t).results.as_mut() else {
+                    continue;
+                };
+                let names: Vec<Arc<str>> = r
+                    .hits
+                    .iter()
+                    .filter(|e| {
+                        let hit = Path::new(&*e.name);
+                        paths.iter().any(|g| path::below(g, hit).is_some())
+                    })
+                    .map(|e| e.name.clone())
+                    .collect();
+                if names.is_empty() {
+                    continue;
+                }
+                fx.result_facts.push(ResultFactsJob {
+                    tab: id,
+                    run: r.run,
+                    paths: names.iter().map(|n| PathBuf::from(&**n)).collect(),
+                });
+                r.checking.extend(names);
+            }
+        }
+    }
+
     /// What an operation did, in the results: a result deleted or moved leaves the list, one
     /// renamed is under its new name; the search does not run again.
     pub(super) fn results_follow(&mut self, work: &Work, outcome: &Outcome, fx: &mut Effects) {
@@ -954,23 +1006,20 @@ impl Core {
                 _ => {}
             }
         }
-        // (a deletion says nothing of what it took away: its sources but those that failed)
-        if let Work::Delete { sources } = work
-            && outcome.fatal.is_none()
-            && !outcome.cancelled
-        {
-            gone.extend(
-                sources
-                    .iter()
-                    .filter(|s| {
-                        let name = path::file_name(&s.path).unwrap_or(&s.name);
-                        !outcome
-                            .failed
-                            .iter()
-                            .any(|f| f.name == name || f.name == s.name)
-                    })
-                    .map(|s| s.path.clone()),
-            );
+        // WHY: a deletion says nothing of what it took away, its failures name items by their
+        // name alone, and results of the same name are common (README.md in many folders):
+        // whole, all its sources are gone; otherwise the disk tells which, path by path
+        let mut unsure: Vec<PathBuf> = Vec::new();
+        if let Work::Delete { sources } = work {
+            let paths = sources.iter().map(|s| s.path.clone());
+            if outcome.fatal.is_none() && !outcome.cancelled && outcome.failed.is_empty() {
+                gone.extend(paths);
+            } else {
+                unsure.extend(paths);
+            }
+        }
+        if !unsure.is_empty() {
+            self.results_check(&unsure, fx);
         }
         if gone.is_empty() && renamed.is_empty() {
             return;
