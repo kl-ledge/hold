@@ -1,6 +1,6 @@
 # Reads Hold's page through WebView2's debugging port: the snapshot Rust holds and what is
-# really in the page. It only reads: every gesture is a key press (desktop.ps1). Dot-sourced
-# by smoke.ps1.
+# really in the page. It only reads: every gesture is a key press or a click (desktop.ps1).
+# Dot-sourced by smoke.ps1.
 
 $script:Socket = $null
 $script:CallId = 0
@@ -69,6 +69,26 @@ function Get-Tab { $s = Get-State; $s.panes[$s.activePane].tab }
 
 function Get-Text([string]$Selector) {
     Read-Page "[...document.querySelectorAll('$Selector')].map((e) => e.innerText).join('\n')"
+}
+
+# The text of the element that has the keyboard.
+function Get-Focused { Read-Page '(document.activeElement?.innerText ?? "").trim()' }
+
+# Clicks the button $Label of the copies window's card $Title, where the page has it.
+function Invoke-CardButton([string]$Title, [string]$Label) {
+    $r = Read-Page @"
+(() => {
+    const card = [...document.querySelectorAll('.hold-copy-card')].find((c) => c.querySelector('.hold-copy-title').textContent === $(ConvertTo-Json $Title));
+    const button = [...(card?.querySelectorAll('button') ?? [])].find((b) => b.textContent === $(ConvertTo-Json $Label));
+    if (!button) return null;
+    const r = button.getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2, s: devicePixelRatio };
+})()
+"@
+    if (-not $r) { throw "no button « $Label » on a card « $Title »" }
+    Assert-Front
+    $o = [Desk]::Client($script:Window)
+    [Desk]::Click([int]($o.X + $r.x * $r.s), [int]($o.Y + $r.y * $r.s))
 }
 
 # The colour the last picture has inside the element, at a share of its width and height.
