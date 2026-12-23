@@ -18,7 +18,7 @@ use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES,
     FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, GetFileInformationByHandle,
-    OPEN_EXISTING,
+    GetVolumeInformationByHandleW, OPEN_EXISTING,
 };
 use windows::Win32::System::IO::DeviceIoControl;
 use windows::Win32::System::Ioctl::{
@@ -71,6 +71,26 @@ fn open(path: &Path) -> Option<Handle> {
     .map(Handle)
 }
 
+/// Whether the volume holding `h` is ReFS. Its journal writes V3 records with 128-bit file
+/// ids, which the index (64-bit ids, V2 records) cannot follow: such a volume is treated as
+/// having no usable journal, and gets the watcher instead.
+fn is_refs(h: &Handle) -> bool {
+    let mut fs = [0u16; 32];
+    // SAFETY: `h` is an open handle; `fs` is a writable buffer whose length the slice gives;
+    // nothing else is asked.
+    // https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-getvolumeinformationbyhandlew
+    let ok = unsafe { GetVolumeInformationByHandleW(h.0, None, None, None, None, Some(&mut fs)) };
+    ok.is_ok() && crate::wide::from_wide(&fs).eq_ignore_ascii_case("ReFS")
+}
+
+/// The journal of the volume `h` is on, when the index can read it (not ReFS: [`is_refs`]).
+fn query_usable(h: &Handle) -> Option<Journal> {
+    if is_refs(h) {
+        return None;
+    }
+    query_open(h)
+}
+
 fn query_open(h: &Handle) -> Option<Journal> {
     let mut jd = USN_JOURNAL_DATA_V0::default();
     let mut got = 0u32;
@@ -98,9 +118,9 @@ fn query_open(h: &Handle) -> Option<Journal> {
 }
 
 /// The journal of the volume holding `path`; `None` when it has none (FAT, exFAT, network,
-/// journal turned off).
+/// journal turned off) or none the index can read (ReFS, whose records carry 128-bit ids).
 pub fn journal(path: &Path) -> Option<Journal> {
-    query_open(&open(path)?)
+    query_usable(&open(path)?)
 }
 
 /// Why changes since a kept position can't be read.
@@ -123,7 +143,7 @@ pub fn changed_folders(
     max: usize,
 ) -> Result<(HashSet<u64>, i64), Gap> {
     let h = open(path).ok_or(Gap::Unreadable)?;
-    let j = query_open(&h).ok_or(Gap::Unreadable)?;
+    let j = query_usable(&h).ok_or(Gap::Unreadable)?;
     if j.id != id || from < j.first || from > j.next {
         return Err(Gap::Lost);
     }
@@ -207,6 +227,31 @@ pub fn file_id(path: &Path) -> Option<u64> {
     // https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-getfileinformationbyhandle
     unsafe { GetFileInformationByHandle(h.0, &mut info) }.ok()?;
     Some((u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow))
+}
+
+/// Whether `path` (a folder) can be opened with no sharing at all: only when no other handle
+/// with read, write or delete access is open on it. (A handle with only attribute access, as
+/// [`open`]'s, takes no part in sharing and cannot be seen this way.)
+#[cfg(test)]
+pub(crate) fn opens_exclusively(path: &Path) -> bool {
+    use windows::Win32::Storage::FileSystem::{FILE_LIST_DIRECTORY, FILE_SHARE_MODE};
+    let w = long_path(path);
+    // SAFETY: `w` is NUL-terminated UTF-16 that outlives the call; no security attributes, no
+    // template; the handle, when there is one, is closed by `Handle`'s drop.
+    // https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-createfilew
+    unsafe {
+        CreateFileW(
+            PCWSTR(w.as_ptr()),
+            FILE_LIST_DIRECTORY.0,
+            FILE_SHARE_MODE(0),
+            None,
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS,
+            None,
+        )
+    }
+    .map(Handle)
+    .is_ok()
 }
 
 #[cfg(test)]
@@ -322,7 +367,10 @@ mod tests {
         if let Some(j) = journal(&root) {
             let _ = changed_folders(&root, j.id, j.first.max(j.next - 4096), 100_000);
         }
-        // renaming fails while anything holds the folder open without sharing delete
+        // an open with no sharing fails while any handle that lists, reads, writes or deletes
+        // is still open on the folder (every handle here shares delete: a rename alone would
+        // not tell)
+        assert!(opens_exclusively(&root), "a handle is left on the root");
         let moved = dir.join("renommée");
         std::fs::rename(&root, &moved).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();

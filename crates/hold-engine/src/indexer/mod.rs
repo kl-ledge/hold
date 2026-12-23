@@ -188,6 +188,7 @@ enum Command {
     Drives(Vec<Drive>),
     Extra(Vec<char>),
     Retry(char),
+    Release(char, Sender<()>),
     Stop,
 }
 
@@ -244,6 +245,7 @@ impl Indexer {
                 roots: Vec::new(),
                 sent: None,
                 grown: Cell::new(false),
+                released: HashMap::new(),
                 timing,
             };
             std::thread::Builder::new()
@@ -278,7 +280,25 @@ impl Indexer {
     fn send(&self, c: Command) {
         let _ = lock(&self.commands).send(c);
     }
+
+    /// Windows asks to eject or lock drive `letter`: its results leave now, its walk is
+    /// cancelled and its watcher dropped, then `done` is told (nothing of Hold's is open on it
+    /// any more). Taken again after [`RELEASE_GRACE`] if the drive is still there (the eject
+    /// refused by another program).
+    pub fn release(&self, letter: char, done: Sender<()>) {
+        lock(&self.shared.slots).retain(|s| {
+            let keep = !s.letter.is_some_and(|l| l.eq_ignore_ascii_case(&letter));
+            if !keep && let Some(cancel) = lock(&s.walk_cancel).as_ref() {
+                cancel.store(true, Ordering::Relaxed);
+            }
+            keep
+        });
+        self.send(Command::Release(letter.to_ascii_uppercase(), done));
+    }
 }
+
+/// How long a drive Windows asked to eject is left alone, if it is still there after.
+pub const RELEASE_GRACE: Duration = Duration::from_secs(10);
 
 impl SearchService for Indexer {
     fn search(&self, job: SearchJob, reply: Reply) {
@@ -489,6 +509,8 @@ struct Controller {
     facts: HashMap<PathBuf, Option<VolumeFacts>>,
     roots: Vec<Root>,
     sent: Option<Vec<(PathBuf, RootState)>>,
+    /// Drives Windows asked to eject, since then: left alone for [`RELEASE_GRACE`].
+    released: HashMap<char, Instant>,
     /// A first walk published more of its index: told again even if no state changed (the
     /// state searches again, the list grows).
     grown: Cell<bool>,
@@ -513,6 +535,11 @@ impl Controller {
                     self.place();
                 }
                 Ok(Command::Retry(letter)) => self.retry(letter),
+                Ok(Command::Release(letter, done)) => {
+                    self.released.insert(letter, self.source.now());
+                    self.place();
+                    let _ = done.send(());
+                }
                 Err(RecvTimeoutError::Timeout) => {
                     self.tick();
                     next = Instant::now() + self.timing.tick;
@@ -544,7 +571,10 @@ impl Controller {
                 (d.clone(), facts)
             })
             .collect();
-        let wanted = default_roots(&with_facts, &self.extra);
+        let mut wanted = default_roots(&with_facts, &self.extra);
+        wanted.retain(|root| {
+            !core_search::root_letter(root).is_some_and(|l| self.released.contains_key(&l))
+        });
         let (keep, gone): (Vec<Root>, Vec<Root>) = std::mem::take(&mut self.roots)
             .into_iter()
             .partition(|r| wanted.contains(&r.slot.root));
@@ -687,6 +717,12 @@ impl Controller {
     /// One round: walks looked after, changes followed, indexes written when due.
     fn tick(&mut self) {
         let now = self.source.now();
+        let before = self.released.len();
+        self.released
+            .retain(|_, at| now.saturating_duration_since(*at) < RELEASE_GRACE);
+        if self.released.len() != before {
+            self.place();
+        }
         let idle = self.source.idle_for();
         let mut roots = std::mem::take(&mut self.roots);
         for r in &mut roots {
