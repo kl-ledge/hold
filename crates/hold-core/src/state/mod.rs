@@ -104,7 +104,9 @@ pub use ops::{
 pub use pane::MAX_CLOSED;
 pub use passwords::PasswordJob;
 pub use preview::{Content, EditJob, PreviewJob, ViewToken};
-pub use results::{AdvancedWindow, FindEnd, FindJob, FindProgress, ResultsStore, ResultsTab};
+pub use results::{
+    AdvancedWindow, FindEnd, FindJob, FindProgress, ResultFactsJob, ResultsStore, ResultsTab,
+};
 pub use search::{
     IndexNotice, MAX_HITS, PastSearch, SEARCH_ROWS, SearchJob, SearchRow, SearchView,
 };
@@ -355,6 +357,9 @@ pub struct Effects {
     /// The advanced searches of these tabs to stop (Escape, the tab closed), before those to
     /// start.
     pub find_stop: Vec<TabId>,
+    /// The size and date to read for results that came without them (Ctrl F's Shift Enter),
+    /// as for Alt F7's results of the index.
+    pub result_facts: Vec<ResultFactsJob>,
 }
 
 impl Effects {
@@ -397,6 +402,7 @@ impl Effects {
         self.results.extend(other.results);
         self.find.extend(other.find);
         self.find_stop.extend(other.find_stop);
+        self.result_facts.extend(other.result_facts);
     }
 
     /// Whether there is nothing to do.
@@ -432,6 +438,7 @@ impl Effects {
             && self.results.is_empty()
             && self.find.is_empty()
             && self.find_stop.is_empty()
+            && self.result_facts.is_empty()
     }
 }
 

@@ -99,7 +99,7 @@ impl Core {
         let at = path::join(tab.path(), &entry.name);
         if entry.is_dir() {
             self.go(p, t, Step::To(at), fx);
-        } else if tab.inside() {
+        } else if tab.inside() || tab.result_member(&entry.name).is_some() {
             // (an archive in an archive is a file like another)
         } else if opens_on_enter(&entry.name) {
             self.go(p, t, Step::Into(at), fx);
@@ -151,11 +151,25 @@ impl Core {
             self.say(p, t, text);
             return true;
         }
-        let inside = self.tab(p, t).inside();
+        let inside = self.in_archive(p, t);
         if inside {
             self.say(p, t, messages::ARCHIVE_READ_ONLY);
         }
         inside
+    }
+
+    /// Whether what tab `t`'s keys act on is inside an archive: the tab is, or a result selected
+    /// was found in one (with results of the disk too: what is refused in an archive is
+    /// refused for all of them).
+    pub(super) fn in_archive(&self, p: usize, t: usize) -> bool {
+        let tab = self.tab(p, t);
+        tab.inside() || self.selects_members(p, t, &self.selection(p, t))
+    }
+
+    /// Whether some of `sources`, entries of tab `t`, are results found in an archive.
+    pub(super) fn selects_members(&self, p: usize, t: usize, sources: &[Source]) -> bool {
+        let tab = self.tab(p, t);
+        sources.iter().any(|s| tab.result_member(&s.name).is_some())
     }
 
     /// Whether `action` is not done because tab `t` is inside an archive, said in the alert line;
@@ -177,31 +191,44 @@ impl Core {
                 self.refused_inside(p, t)
             }
             Action::Properties | Action::ContextMenu if self.on_server(p, t) => true,
-            Action::ClipCopy if self.tab(p, t).inside() => {
+            Action::ClipCopy if self.in_archive(p, t) => {
                 self.say(p, t, messages::COPY_OUT_INSTEAD);
                 true
             }
-            Action::Properties => self.tab(p, t).inside(),
+            Action::Properties => self.in_archive(p, t),
             _ => false,
         }
     }
 
     /// F5 inside an archive, and its menu's « Copier vers l'autre volet »: the Copy window for
-    /// `sources`, entries of tab `t`'s folder, which come out of it.
+    /// `sources`, entries of tab `t`'s folder, which come out of it. Results found in more than
+    /// one folder of an archive, or with results of the disk, come out of none: nothing opens.
     pub(super) fn copy_out(&mut self, p: usize, t: usize, sources: Vec<Source>) {
+        if self.selects_members(p, t, &sources) && self.members(p, t, &sources).is_none() {
+            return;
+        }
         self.open_transfer_of(p, t, Mode::Copy, sources);
     }
 
-    /// What comes out of the archive tab `t` is in, for `sources`, entries of its folder; `None` on
-    /// the disk.
+    /// What comes out of the archive tab `t` is in, for `sources`, entries of its folder; or of
+    /// the folder of an archive results selected were found in. `None` on the disk, and for
+    /// sources of more than one such folder.
     pub(super) fn members(&self, p: usize, t: usize, sources: &[Source]) -> Option<Out> {
         let tab = self.tab(p, t);
-        let place = tab.place.at(tab.path())?;
-        let members = sources.iter().map(|s| {
+        let mut places = Vec::with_capacity(sources.len());
+        for s in sources {
+            places.push(tab.archive_of(&s.name)?);
+        }
+        let (place, _) = places.first()?;
+        let one = |a: &ArchivePlace| path::same(&a.file, &place.file) && a.inner == place.inner;
+        if !places.iter().all(|(a, _)| one(a)) {
+            return None;
+        }
+        let members = sources.iter().zip(&places).map(|(s, (_, name))| {
             let entries = tab.list.entries.iter();
             let entry = entries.into_iter().find(|e| *e.name == *s.name);
             let size = entry.filter(|e| !e.is_dir()).map_or(0, |e| e.size);
-            member(&place, &s.name, s.is_dir, size)
+            member(place, name, s.is_dir, size)
         });
         Some(Out {
             members: members.collect(),
@@ -214,16 +241,16 @@ impl Core {
     /// temporary copy of it, opened with its program. A program is never run from there (the
     /// owner's decision of 2026-12-22): nothing is extracted, and the alert line says so.
     pub(super) fn open_member(&mut self, p: usize, t: usize, entry: &Entry, fx: &mut Effects) {
-        if is_program(&entry.name, &self.env.vars.expand("%PATHEXT%")) {
+        if is_program(entry.shown_name(), &self.env.vars.expand("%PATHEXT%")) {
             self.say(p, t, messages::PROGRAM_NOT_RUN);
             return;
         }
         let tab = self.tab(p, t);
-        let (id, Some(place)) = (tab.id, tab.place.at(tab.path())) else {
+        let (id, Some((place, name))) = (tab.id, tab.archive_of(&entry.name)) else {
             return;
         };
         let work = Work::OpenMember {
-            member: member(&place, &entry.name, false, entry.size),
+            member: member(&place, name, false, entry.size),
             archive: place.file,
         };
         self.start_once(work, id, fx);

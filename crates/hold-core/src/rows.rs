@@ -119,7 +119,9 @@ impl Core {
                         let flags = if e.is_hidden() { HIDDEN } else { 0 }
                             | if e.link { LINK } else { 0 }
                             | if tab.marks.is(i) { MARKED } else { 0 };
-                        let (key, path) = if inside || server {
+                        // (a result found in an archive: no path of it goes to Windows)
+                        let member = || tab.result_member(&e.name).is_some();
+                        let (key, path) = if inside || server || member() {
                             (icons::type_key(e, tab.view, kinds), None)
                         } else {
                             icons::key_for(e, dir, tab.view, kinds)

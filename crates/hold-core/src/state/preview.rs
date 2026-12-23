@@ -259,11 +259,19 @@ impl Core {
         let (p, t) = self.active();
         let tab = self.tab(p, t);
         let row = tab.cursor.row;
-        if tab.list.entry_at(row, tab.up()).is_some_and(Entry::is_dir) {
+        let entry = tab.list.entry_at(row, tab.up());
+        let is_dir = entry.is_some_and(Entry::is_dir);
+        // (a result found in an archive: its temporary copy, as in the archive)
+        let member = entry.filter(|e| !e.is_dir() && tab.result_member(&e.name).is_some());
+        let member = member.cloned();
+        if is_dir {
             self.preview.viewer = None;
         }
         self.begin();
-        self.open_at(p, t, row, &mut fx);
+        match member {
+            Some(e) => self.open_member(p, t, &e, &mut fx),
+            None => self.open_at(p, t, row, &mut fx),
+        }
         self.follow_preview(&mut fx);
         fx
     }
@@ -497,10 +505,9 @@ impl Core {
         match entry {
             _ if !self.cursor_is_in() => Next::Wait,
             Some(entry) => {
-                let place = tab.place.at(tab.path());
                 let size = if entry.is_dir() { 0 } else { entry.size };
-                let member = place.map(|a| {
-                    let m = member(&a, &entry.name, entry.is_dir(), size);
+                let member = tab.archive_of(&entry.name).map(|(a, name)| {
+                    let m = member(&a, name, entry.is_dir(), size);
                     (a.file, m)
                 });
                 Next::Entry(Subject {
@@ -556,7 +563,8 @@ impl Core {
             messages::position(at, tab.list.files)
         });
         let on = tab.list.entry_at(row, up);
-        let extracts = tab.inside() && on.is_some_and(|e| !e.is_dir());
+        let inside = |e: &Entry| tab.inside() || tab.result_member(&e.name).is_some();
+        let extracts = on.is_some_and(|e| !e.is_dir() && inside(e));
         let open_label = if extracts {
             messages::EXTRACT_AND_OPEN
         } else {
@@ -582,6 +590,17 @@ impl Core {
             icon,
         };
         Some(match &shown.item {
+            // (a search's result: its name, and the folder it is in, not the results' path)
+            Item::Entry(s) if crate::archive::results_id(&s.folder).is_some() => {
+                let whole = Path::new(&*s.entry.name);
+                let folder = path::parent(whole).unwrap_or_else(|| s.folder.clone());
+                view(
+                    crate::entry::shown_name(&s.entry.name),
+                    &folder,
+                    self.facts_of(s, &shown.facts),
+                    self.icon_of(s).0,
+                )
+            }
             Item::Entry(s) => view(
                 &s.entry.name,
                 &s.folder,
@@ -590,11 +609,20 @@ impl Core {
             ),
             Item::None { folder, parent } => view(
                 if *parent { ".." } else { "" },
-                folder,
+                // (no result under the cursor: the results' title, as the tab says)
+                &self.results_title(folder).unwrap_or_else(|| folder.clone()),
                 Vec::new(),
                 icons::folder_key(View::Icons).to_string(),
             ),
         })
+    }
+
+    /// The title of the results whose path `folder` is (`Recherche : *.pdf`), as a path to show.
+    fn results_title(&self, folder: &Path) -> Option<PathBuf> {
+        let id = crate::archive::results_id(folder)?;
+        let mut tabs = self.panes.iter().flat_map(|p| &p.tabs);
+        let r = tabs.find_map(|t| t.results.as_ref().filter(|r| r.place.id == id))?;
+        Some(PathBuf::from(&r.place.title))
     }
 
     fn icon_of(&self, s: &Subject) -> (String, Option<PathBuf>) {
