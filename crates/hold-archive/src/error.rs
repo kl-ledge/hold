@@ -4,7 +4,7 @@ use std::error::Error as StdError;
 use std::io;
 use std::path::Path;
 
-use crate::messages;
+use crate::{Failure, messages};
 
 /// Why reading or writing an archive stopped. `Display` gives the text a person sees.
 ///
@@ -26,6 +26,8 @@ pub enum ArchiveError {
     TooBig,
     /// The caller's `cancelled` answered yes.
     Cancelled,
+    /// None of the files to pack could be read: each, and why. No archive was made.
+    NothingPacked(Vec<Failure>),
     /// Windows' own message, after the path it is about when that is known.
     Io(String),
 }

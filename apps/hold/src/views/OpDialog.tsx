@@ -43,6 +43,8 @@ export function OpDialog({ dialog, keymap, behind = false }: { dialog: DialogVie
   const stay = useRef<HTMLButtonElement>(null);
   const quit = dialog.kind === "quit";
   const transfer = dialog.kind === "copy" || dialog.kind === "move";
+  // their destination is looked at before they start
+  const looked = transfer || dialog.kind === "compress" || dialog.kind === "unpack";
   const select = dialog.field?.select;
   const proposed = dialog.field?.value ?? "";
   const [shownValue, setShownValue] = useState(proposed);
@@ -99,7 +101,7 @@ export function OpDialog({ dialog, keymap, behind = false }: { dialog: DialogVie
     }
     const press = () => dialogSubmit(text, onConflict, queued, dialog.shown);
     const call = told.current ? told.current.then(press, press) : press();
-    if (transfer) asked.current = call;
+    if (looked) asked.current = call;
     send("dialog_submit", call);
   };
   const cancel = () => send("dialog_cancel", dialogCancel(dialog.shown));

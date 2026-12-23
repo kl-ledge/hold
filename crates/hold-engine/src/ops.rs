@@ -419,6 +419,11 @@ impl OpCtl {
 
 #[cfg(all(test, windows))]
 impl OpCtl {
+    /// What was told last of the progress, once.
+    pub(crate) fn told(&self) -> Option<Progress> {
+        lock(&self.0.shared.progress).remove(&self.0.id)
+    }
+
     /// A handle for a test of a source alone: its conflicts answered by `answer`, the room
     /// question by « Copier quand même ».
     pub(crate) fn answering(

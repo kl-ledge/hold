@@ -121,6 +121,9 @@ pub fn password_prompt(archive: &str) -> String {
     format!("Mot de passe de « {archive} » :")
 }
 
+/// What Alt F9 and Alt Shift F9 say when nothing they could take is an archive.
+pub const NO_ARCHIVE: &str = "Placez le curseur sur une archive.";
+
 /// Why nothing is written in an archive.
 pub const ARCHIVE_READ_ONLY: &str = "Cette archive est en lecture seule.";
 

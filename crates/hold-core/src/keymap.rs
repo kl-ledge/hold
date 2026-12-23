@@ -57,6 +57,13 @@ pub enum Action {
     /// Ctrl PgDn: into the folder under the cursor, or into the file, if its content is an
     /// archive, whatever its name (docx, jar, epub…); nothing on another file.
     EnterArchive,
+    /// Alt F5: the « Compresser » window, the other pane's folder as destination.
+    Compress,
+    /// Alt F9: the « Extraire » window for whole archives: those marked, else the one under the
+    /// cursor; inside one, that one.
+    Unpack,
+    /// Alt Shift F9: the same archives tested, nothing being written.
+    CheckArchive,
     /// Alt ←: back in the tab's history.
     Back,
     /// Alt →: forward in the tab's history.
@@ -371,6 +378,9 @@ pub fn default_keymap() -> Vec<KeyBinding> {
         ("Backspace", Parent),
         ("Ctrl+PageUp", Parent),
         ("Ctrl+PageDown", EnterArchive),
+        ("Alt+F5", Compress),
+        ("Alt+F9", Unpack),
+        ("Alt+Shift+F9", CheckArchive),
         ("Alt+ArrowLeft", Back),
         ("Alt+ArrowRight", Forward),
         ("Ctrl+\\", DriveRoot),
@@ -803,6 +813,9 @@ mod tests {
         ("Ouvrir le fichier ou entrer dans le dossier", Action::Open),
         ("Dossier parent", Action::Parent),
         ("Entrer dans l’archive ou le dossier", Action::EnterArchive),
+        ("Compresser la sélection", Action::Compress),
+        ("Extraire", Action::Unpack),
+        ("Tester l’archive", Action::CheckArchive),
         ("Précédent dans l’historique", Action::Back),
         ("Suivant dans l’historique", Action::Forward),
         ("Racine du lecteur", Action::DriveRoot),

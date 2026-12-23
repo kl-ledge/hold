@@ -28,7 +28,7 @@ use flate2::write::DeflateEncoder;
 use crate::error::{ArchiveError, At, Result};
 use crate::list::CHUNK;
 use crate::pack::{CompressCtx, Item, Part, zip_options, zip_put};
-use crate::{fs, timeconv};
+use crate::{fs, messages, timeconv};
 
 // tests use a small threshold so the streaming path runs on small files
 const IN_MEMORY: u64 = if cfg!(test) { 64 << 10 } else { 64 << 20 };
@@ -76,10 +76,13 @@ fn unix_secs(t: Option<SystemTime>) -> Option<u32> {
         .and_then(|d| u32::try_from(d.as_secs()).ok())
 }
 
-/// Reads and compresses one file in memory (stored when Deflate doesn't help).
-fn pack(path: &Path, level: u32) -> Result<Packed> {
-    let raw = fs::read(path).at(path)?;
-    pack_bytes(raw, level)
+/// Reads and compresses one file in memory (stored when Deflate doesn't help). The inner error: it
+/// cannot be read.
+fn pack(path: &Path, level: u32) -> Result<io::Result<Packed>> {
+    Ok(match fs::read(path) {
+        Ok(raw) => Ok(pack_bytes(raw, level)?),
+        Err(e) => Err(e),
+    })
 }
 
 fn pack_bytes(raw: Vec<u8>, level: u32) -> Result<Packed> {
@@ -396,7 +399,14 @@ pub(crate) fn write(
                         ctx.was_cancelled = true;
                         return Err(ArchiveError::Cancelled);
                     };
-                    let p = p?;
+                    let p = match p? {
+                        Ok(p) => p,
+                        Err(e) => {
+                            ctx.leave_out(item, e);
+                            pool.release(i);
+                            continue;
+                        }
+                    };
                     (w.method, w.crc, w.size, w.packed) =
                         (p.method, p.crc, p.size, p.data.len() as u64);
                     let zip64 = force64 || w.size >= U32_MAX || w.packed >= U32_MAX;
@@ -406,15 +416,14 @@ pub(crate) fn write(
                     pool.release(i);
                     ctx.done += w.size;
                 } else {
-                    let mut src = fs::open(&item.path).at(&item.path)?;
-                    stream_big(
-                        &mut out,
-                        &mut w,
-                        &mut src,
-                        &item.path.display().to_string(),
-                        level,
-                        ctx,
-                    )?;
+                    let mut src = match fs::open(&item.path) {
+                        Ok(src) => src,
+                        Err(e) => {
+                            ctx.leave_out(item, e);
+                            continue;
+                        }
+                    };
+                    stream_big(&mut out, &mut w, &mut src, &item.path, level, ctx)?;
                 }
                 ctx.emit(false);
                 written.push(w);
@@ -487,7 +496,7 @@ fn stream_big<W: Write + Seek>(
     out: &mut Out<W>,
     w: &mut Written,
     src: &mut dyn Read,
-    shown: &str,
+    path: &Path,
     level: u32,
     ctx: &mut CompressCtx,
 ) -> Result<()> {
@@ -505,7 +514,10 @@ fn stream_big<W: Write + Seek>(
                 ctx.was_cancelled = true;
                 return Err(ArchiveError::Cancelled);
             }
-            let k = src.read(&mut buf).at(shown)?;
+            let read = src.read(&mut buf).inspect_err(|e| {
+                ctx.broke(path, messages::os_text(e));
+            });
+            let k = read.at(path)?;
             if k == 0 {
                 return Ok(());
             }

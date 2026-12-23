@@ -423,7 +423,16 @@ const STATES = [
 // `ops_view` in crates/hold-core/src/state/ops.rs give them.
 
 /** A card of the copies window. */
-const card = (id, title, state, percent, status, detail, errors = []) => ({ id, title, state, percent, status, detail, errors });
+const card = (id, title, state, percent, status, detail, errors = []) => ({
+  id,
+  title,
+  state,
+  percent,
+  status,
+  detail,
+  errors,
+  close: state === "errors",
+});
 const RUNNING = card(1, "1\u00a0248 fichiers → E:\\Sauvegarde", "running", 62, "62 %", "184 Mo/s · encore 0:41");
 const WAITING = [
   card(2, "Déplacer 3 éléments → D:\\Archives", "waiting", 0, "en attente", "après la copie en cours"),
@@ -449,6 +458,8 @@ const DIALOG = (kind, title, text, button, more = {}) => ({
   secret: false,
   busy: null,
   onConflict: null,
+  formats: [],
+  format: null,
   refusal: null,
   button,
   cancel: "Annuler",

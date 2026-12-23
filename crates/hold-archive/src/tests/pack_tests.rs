@@ -1,0 +1,294 @@
+//! What a new archive never does: touch what is there, hold itself, or keep silent about what it
+//! left out.
+
+use super::*;
+use crate::{Failure, folder_name};
+
+const ALL: [Format; 5] = [
+    Format::Zip,
+    Format::SevenZ,
+    Format::Tar,
+    Format::TarGz,
+    Format::TarZst,
+];
+
+fn pack(sources: &[PathBuf], to: &Path, format: Format) -> Result<crate::CompressStats> {
+    compress(sources, to, format, 1, &mut |_| {}, &|| false)
+}
+
+/// `at` cannot be read while this is held.
+struct Locked(
+    #[cfg(windows)]
+    #[allow(dead_code)]
+    File,
+    #[cfg(unix)] PathBuf,
+);
+
+#[cfg(windows)]
+fn lock(at: &Path) -> Locked {
+    use std::os::windows::fs::OpenOptionsExt;
+    let mut open = File::options();
+    Locked(open.read(true).share_mode(0).open(at).unwrap())
+}
+
+#[cfg(unix)]
+fn lock(at: &Path) -> Locked {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(at, fs::Permissions::from_mode(0o0)).unwrap();
+    Locked(at.to_path_buf())
+}
+
+#[cfg(unix)]
+impl Drop for Locked {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+    }
+}
+
+fn names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// What is in `dir` in the end: an antivirus keeps a file of its own there (`X.ZIP.tmp`) for a few
+/// milliseconds.
+fn ends_with(dir: &Path, want: &[&str]) {
+    for _ in 0..100 {
+        if names(dir) == want {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(names(dir), want);
+}
+
+fn held(archive: &Path) -> Vec<String> {
+    let mut all: Vec<String> = list(archive).unwrap().into_iter().map(|e| e.path).collect();
+    all.sort();
+    all
+}
+
+#[test]
+fn a_file_that_cannot_be_read_is_listed_and_the_rest_is_packed() {
+    let out = tmp("unreadable");
+    let from = out.join("d");
+    fs::create_dir(&from).unwrap();
+    // (one that zip packs in memory, one that it reads as it writes)
+    fs::write(from.join("a.txt"), "a").unwrap();
+    fs::write(from.join("b.bin"), vec![7; 200_000]).unwrap();
+    fs::write(from.join("c.txt"), "c").unwrap();
+    fs::write(from.join("z.bin"), vec![8; 200_000]).unwrap();
+    for format in ALL {
+        for locked in ["a.txt", "b.bin"] {
+            let held_open = lock(&from.join(locked));
+            let to = out.join(format!("x.{}", format.extension()));
+            let made = pack(std::slice::from_ref(&from), &to, format).unwrap();
+            drop(held_open);
+            let [Failure { name, message }] = made.failed.as_slice() else {
+                panic!("{format:?}: {:?}", made.failed);
+            };
+            assert_eq!(*name, format!("d/{locked}"));
+            assert!(!message.is_empty() && !message.contains("d/"), "{message}");
+            assert_eq!(made.files, 3, "{format:?}");
+            let want: Vec<String> = ["a.txt", "b.bin", "c.txt", "z.bin"]
+                .iter()
+                .filter(|n| **n != locked)
+                .map(|n| format!("d/{n}"))
+                .collect();
+            assert_eq!(held(&to)[1..], want, "{format:?}");
+            let done = extract(&to, &out.join("back"), &mut |_| {}, &|| false).unwrap();
+            assert_eq!(done.files, 3);
+            assert_eq!(
+                fs::read(out.join("back/d/z.bin")).unwrap(),
+                vec![8; 200_000]
+            );
+            fs::remove_dir_all(out.join("back")).unwrap();
+            fs::remove_file(&to).unwrap();
+        }
+    }
+    let _ = fs::remove_dir_all(&out);
+}
+
+/// One that opens and then does not read (a database's lock, a bad sector): the archive is begun
+/// again without it.
+#[cfg(windows)]
+#[test]
+fn a_file_that_opens_and_does_not_read_is_left_out() {
+    let out = tmp("does-not-read");
+    let from = out.join("d");
+    fs::create_dir(&from).unwrap();
+    for name in ["a.bin", "b.bin", "c.bin", "d.txt"] {
+        fs::write(from.join(name), vec![name.as_bytes()[0]; 200_000]).unwrap();
+    }
+    let held_locked = ["b.bin", "c.bin"].map(|name| {
+        let file = File::options().write(true).open(from.join(name)).unwrap();
+        file.lock().unwrap();
+        file
+    });
+    for format in ALL {
+        let to = out.join(format!("x.{}", format.extension()));
+        let made = pack(std::slice::from_ref(&from), &to, format).unwrap();
+        let mut left: Vec<&str> = made.failed.iter().map(|f| f.name.as_str()).collect();
+        left.sort_unstable();
+        assert_eq!(left, ["d/b.bin", "d/c.bin"], "{format:?}");
+        assert_eq!(made.files, 2);
+        assert_eq!(held(&to), ["d", "d/a.bin", "d/d.txt"]);
+        extract(&to, &out.join("back"), &mut |_| {}, &|| false).unwrap();
+        let text = fs::read(out.join("back/d/d.txt")).unwrap();
+        assert!(text == vec![b'd'; 200_000], "{format:?}");
+        fs::remove_dir_all(out.join("back")).unwrap();
+        fs::remove_file(&to).unwrap();
+        ends_with(&out, &["d"]);
+    }
+    drop(held_locked);
+    let _ = fs::remove_dir_all(&out);
+}
+
+#[test]
+fn an_archive_of_nothing_readable_is_not_made() {
+    let out = tmp("nothing");
+    let from = out.join("a.txt");
+    fs::write(&from, "a").unwrap();
+    for format in ALL {
+        let held_open = lock(&from);
+        let sources = [from.clone(), out.join("gone.txt")];
+        let e = pack(&sources, &out.join("sub").join("x.zip"), format).unwrap_err();
+        drop(held_open);
+        let ArchiveError::NothingPacked(failed) = e else {
+            panic!("{e:?}");
+        };
+        let left: Vec<&str> = failed.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(left.len(), 2, "{failed:?}");
+        assert!(left.contains(&"a.txt") && left.contains(&"gone.txt"));
+        assert!(is_empty(&out.join("sub")), "{format:?}");
+    }
+    let _ = fs::remove_dir_all(&out);
+}
+
+/// A download under way is `x.zip.part` too: what the archive is written into is never a file that
+/// is there.
+#[test]
+fn a_file_of_the_name_and_part_is_left_alone() {
+    let out = tmp("own-part");
+    fs::write(out.join("a.txt"), "a").unwrap();
+    fs::write(out.join("x.zip.part"), "mine").unwrap();
+    for format in ALL {
+        let made = pack(&[out.join("a.txt")], &out.join("x.zip"), format).unwrap();
+        fs::remove_file(made.path).unwrap();
+        ends_with(&out, &["a.txt", "x.zip.part"]);
+    }
+    assert_eq!(fs::read(out.join("x.zip.part")).unwrap(), b"mine");
+    let _ = fs::remove_dir_all(&out);
+}
+
+#[test]
+fn an_archive_made_in_its_source_holds_neither_itself_nor_what_it_is_written_into() {
+    let out = tmp("in-source");
+    let from = out.join("d");
+    fs::create_dir(&from).unwrap();
+    fs::write(from.join("a.txt"), "a").unwrap();
+    // (an older one, which is a file like another)
+    fs::write(from.join("x.zip"), "old").unwrap();
+    for format in ALL {
+        let mut seen = false;
+        let made = compress(
+            std::slice::from_ref(&from),
+            &from.join("x.zip"),
+            format,
+            1,
+            &mut |_| seen |= names(&from).iter().any(|n| n.starts_with(".hold-")),
+            &|| false,
+        )
+        .unwrap();
+        assert!(seen, "written under another name first");
+        assert_eq!(made.path, from.join("x (2).zip"));
+        let there = from.join("x (2).bin");
+        fs::rename(&made.path, &there).unwrap();
+        // (read by its content's kind, whatever its name)
+        let copy = out.join(format!("x.{}", format.extension()));
+        fs::rename(&there, &copy).unwrap();
+        assert_eq!(held(&copy), ["d", "d/a.txt", "d/x.zip"], "{format:?}");
+        ends_with(&from, &["a.txt", "x.zip"]);
+    }
+    assert_eq!(fs::read(from.join("x.zip")).unwrap(), b"old");
+    let _ = fs::remove_dir_all(&out);
+}
+
+/// A link to a folder `to` at `at`: a junction on Windows, which asks for no right.
+fn link(to: &Path, at: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(to, at).unwrap();
+    #[cfg(windows)]
+    {
+        let mut mklink = std::process::Command::new("cmd");
+        let done = mklink.args(["/c", "mklink", "/J"]).arg(at).arg(to).output();
+        assert!(done.unwrap().status.success());
+    }
+}
+
+#[test]
+fn links_are_left_out_and_counted() {
+    let out = tmp("links");
+    let (from, other) = (out.join("d"), out.join("other"));
+    fs::create_dir_all(from.join("e")).unwrap();
+    fs::create_dir(&other).unwrap();
+    fs::write(other.join("far.txt"), "far").unwrap();
+    fs::write(from.join("a.txt"), "a").unwrap();
+    link(&other, &from.join("e").join("in"));
+    link(&other, &out.join("top"));
+    // (one that goes round for ever)
+    link(&from, &from.join("round"));
+    for format in ALL {
+        let to = out.join(format!("x.{}", format.extension()));
+        let made = pack(&[from.clone(), out.join("top")], &to, format).unwrap();
+        assert_eq!((made.skipped_links, &made.failed), (3, &Vec::new()));
+        assert_eq!(held(&to), ["d", "d/a.txt", "d/e"], "{format:?}");
+        let e = pack(&[out.join("top")], &out.join("y.zip"), format).unwrap_err();
+        assert_eq!(e.to_string(), "Rien à compresser : les liens sont ignorés.");
+        fs::remove_file(&to).unwrap();
+    }
+    assert!(!out.join("y.zip").exists());
+    let _ = fs::remove_dir_all(&out);
+}
+
+/// Cancelled while the files are still being listed: not even the folder of the archive is made.
+#[test]
+fn a_cancel_is_heard_before_the_first_file() {
+    let out = tmp("early-cancel");
+    let from = out.join("d");
+    fs::create_dir(&from).unwrap();
+    for i in 0..50 {
+        fs::write(from.join(format!("{i}")), "a").unwrap();
+    }
+    let asked = std::cell::Cell::new(0);
+    let stop = || {
+        asked.set(asked.get() + 1);
+        asked.get() > 1
+    };
+    let to = out.join("sub").join("x.zip");
+    let r = compress(&[from], &to, Format::Zip, 1, &mut |_| {}, &stop);
+    assert_eq!(r.unwrap_err(), ArchiveError::Cancelled);
+    ends_with(&out, &["d"]);
+    let _ = fs::remove_dir_all(&out);
+}
+
+#[test]
+fn the_folder_of_an_archive_has_its_name() {
+    for (archive, want) in [
+        ("photos.zip", "photos"),
+        ("photos.tar.gz", "photos"),
+        ("photos.part1.rar", "photos"),
+        ("photos.7z.001", "photos"),
+        ("v1.2.zip", "v1.2"),
+        ("fin..zip", "fin_"),
+        ("con.zip", "con_"),
+        (".zip", ".zip"),
+    ] {
+        assert_eq!(folder_name(Path::new(archive)), want, "{archive}");
+    }
+}

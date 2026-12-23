@@ -61,11 +61,7 @@ impl OpSource for WinOps {
     }
 
     fn run(&self, work: &Work, ctl: &OpCtl) -> Outcome {
-        let mut run = Run {
-            on: self,
-            ctl,
-            out: Outcome::default(),
-        };
+        let mut run = Run::new(self, ctl);
         ctl.progress(Progress {
             planning: true,
             ..Progress::default()
@@ -95,6 +91,18 @@ impl OpSource for WinOps {
                 answers,
             } => run.extract(archive, members, base, dest, (*on_conflict, answers)),
             Work::OpenMember { archive, member } => run.open_member(archive, member),
+            Work::Compress {
+                sources,
+                dest,
+                format,
+            } => run.compress(sources, dest, *format),
+            Work::Unpack {
+                archives,
+                dest,
+                on_conflict,
+                answers,
+            } => run.unpack(archives, dest, (*on_conflict, answers)),
+            Work::Check { archives } => run.check(archives),
             Work::Steps(steps) => run.steps(steps),
         }
         run.stamp();
@@ -356,9 +364,24 @@ pub(super) struct Run<'a> {
     pub(super) on: &'a WinOps,
     pub(super) ctl: &'a OpCtl,
     pub(super) out: Outcome,
+    /// Where what it extracts, or tests, is in the whole operation: the bytes before it, and those
+    /// of all. No bytes in all: it is alone.
+    pub(super) span: (u64, u64),
+    /// Files this extraction never replaces: the archives it reads.
+    pub(super) kept: Vec<PathBuf>,
 }
 
-impl Run<'_> {
+impl<'a> Run<'a> {
+    pub(super) fn new(on: &'a WinOps, ctl: &'a OpCtl) -> Self {
+        Self {
+            on,
+            ctl,
+            out: Outcome::default(),
+            span: (0, 0),
+            kept: Vec::new(),
+        }
+    }
+
     /// What the operation left at each of its results, for its undo. (An extraction, which lasts,
     /// has looked at its own as it made them.)
     fn stamp(&mut self) {
@@ -700,11 +723,7 @@ impl Run<'_> {
             lock(&t.results).clear();
             lock(&t.failures).clear();
             let result = fastcopy::transfer(Transfer::Copy, &paths, &folder, t.clone());
-            let mut sub = Run {
-                on: self.on,
-                ctl: self.ctl,
-                out: Outcome::default(),
-            };
+            let mut sub = Run::new(self.on, self.ctl);
             sub.collect(&t, Mode::Copy, result, &group);
             self.merge(sub.out);
         }

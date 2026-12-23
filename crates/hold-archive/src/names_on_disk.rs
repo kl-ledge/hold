@@ -93,20 +93,23 @@ pub(crate) fn is_within(dest: &Path, at: &Path) -> bool {
     })
 }
 
-/// A folder that is not there yet, in `into`, named after the archive (`photos.tar.gz` ->
-/// `photos`, `photos (2)`).
-pub fn named_dir(archive: &Path, into: &Path) -> PathBuf {
+/// The name of the folder an archive is extracted into: its own without what says its kind
+/// (`photos.tar.gz` -> `photos`), as Windows takes it.
+pub fn folder_name(archive: &Path) -> String {
     let name = archive
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let (stem, _) = split_name(&name);
-    let stem = if stem.is_empty() {
-        messages::UNNAMED_ARCHIVE
-    } else {
-        stem
-    };
-    unique_path(&into.join(stem), false)
+    match split_name(&name).0 {
+        "" => messages::UNNAMED_ARCHIVE.to_string(),
+        stem => on_disk(stem),
+    }
+}
+
+/// A folder that is not there yet, in `into`, named after the archive (`photos.tar.gz` ->
+/// `photos`, `photos (2)`).
+pub fn named_dir(archive: &Path, into: &Path) -> PathBuf {
+    unique_path(&into.join(folder_name(archive)), false)
 }
 
 /// A device name of Windows (CON, NUL, COM1… with or without an extension) can't be a file:
