@@ -351,6 +351,10 @@ impl Watcher for Follow<'_> {
     }
 
     fn wrote(&self, at: &Path, was: &Path) {
+        #[cfg(test)]
+        if at != was {
+            tests::told_of(at);
+        }
         let mut did = self.did();
         if at == was {
             did.folders.insert(at.to_path_buf(), Vec::new());

@@ -9,7 +9,7 @@ use hold_core::keymap::Action;
 use hold_core::ops::Work;
 use hold_core::search::{Advanced, Hit, Places, Query, Rank};
 use hold_core::snapshot::{ListingState, Snapshot};
-use hold_core::state::Effects;
+use hold_core::state::{Effects, Refusal};
 
 use super::{Rig, rig};
 use crate::finder::{FindIndex, FindSkip, FindSource, Member};
@@ -91,6 +91,7 @@ impl Rig {
     }
 
     /// Waits for a results tab, listed, whose status line satisfies `ok`.
+    #[track_caller]
     fn results_until(&self, ok: impl Fn(&str) -> bool) -> Snapshot {
         self.until(|s| {
             let tab = &s.panes[0].tab;
@@ -99,16 +100,32 @@ impl Rig {
         })
     }
 
-    /// The rows of the active tab: name and size.
+    /// The rows of the active tab: name and size. A snapshot whose listing has since changed (its
+    /// sizes read meanwhile) gives way to the snapshots after it, as the window does.
+    #[track_caller]
     fn result_rows(&self, s: &Snapshot) -> Vec<(String, String)> {
-        let v = &s.panes[0].tab;
-        self.hub
-            .rows(v.id, v.generation, 0, 50)
-            .unwrap()
-            .rows
-            .into_iter()
-            .map(|r| (r.0, r.2))
-            .collect()
+        let mut newer: Option<Snapshot> = None;
+        loop {
+            let v = &newer.as_ref().unwrap_or(s).panes[0].tab;
+            match self.hub.rows(v.id, v.generation, 0, 50) {
+                Ok(page) => return page.rows.into_iter().map(|r| (r.0, r.2)).collect(),
+                Err(Refusal::Stale) => newer = Some(self.until(|_| true)),
+                Err(e) => panic!("{e:?}"),
+            }
+        }
+    }
+
+    /// Waits for a results tab whose status line satisfies `ok` and whose rows hold `name`: the
+    /// line can come before the listing that brings the results (the list is listed again
+    /// without being emptied meanwhile).
+    #[track_caller]
+    fn results_with(&self, ok: impl Fn(&str) -> bool, name: &str) -> Snapshot {
+        loop {
+            let s = self.results_until(&ok);
+            if self.result_rows(&s).iter().any(|(n, _)| n.ends_with(name)) {
+                return s;
+            }
+        }
     }
 
     fn cancelled(&self) -> usize {
@@ -130,7 +147,7 @@ fn a_search_started_fills_its_tab() {
     let r = rig(None);
     r.ready();
     r.find(indexed("rapport"));
-    let s = r.results_until(|status| status.contains("trouvés dans l'index"));
+    let s = r.results_with(|status| status.contains("trouvés dans l'index"), "rapport");
     let names: Vec<String> = r.result_rows(&s).into_iter().map(|(n, _)| n).collect();
     assert!(names.iter().any(|n| n.ends_with("rapport")), "{names:?}");
     assert!(names.iter().any(|n| n.ends_with("sous")), "{names:?}");
@@ -157,14 +174,9 @@ fn a_search_started_again_replaces_the_one_before() {
     // « Rechercher » again from the results tab, another name
     r.find(indexed("rapport"));
     r.until_cancelled(1);
-    let s = r.results_until(|status| status.contains("trouvés dans l'index"));
+    // (the new search's results)
+    let s = r.results_with(|status| status.contains("trouvés dans l'index"), "rapport");
     assert_eq!(s.panes[0].tabs.len(), 2, "the same results tab");
-    assert!(
-        r.result_rows(&s)
-            .iter()
-            .any(|(n, _)| n.ends_with("rapport")),
-        "the new search's results"
-    );
 }
 
 #[test]
@@ -255,7 +267,7 @@ fn a_rename_in_a_results_tab_looks_for_its_name_in_the_folder() {
     let r = rig(None);
     r.ready();
     r.find(indexed("rapport"));
-    r.results_until(|status| status.contains("trouvés dans l'index"));
+    r.results_with(|status| status.contains("trouvés dans l'index"), "rapport");
     let commit = |name: &'static str| {
         r.hub.intent_wait(move |core| {
             let mut fx = Effects::default();
