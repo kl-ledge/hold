@@ -431,6 +431,7 @@ pub(crate) fn write(
                     stream_big(&mut out, &mut w, &mut src, &item.path, level, ctx)?;
                 }
                 ctx.emit(false);
+                ctx.wrote(item, w.size);
                 written.push(w);
             }
             Ok(())
@@ -590,6 +591,7 @@ pub(crate) fn write_aes(
                 // its local header and data are copied as they are
                 zw.merge_archive(zip::ZipArchive::new(io::Cursor::new(one))?)?;
                 pool.release(i);
+                ctx.wrote(item, size);
                 ctx.done += size;
                 ctx.emit(false);
             }

@@ -33,6 +33,10 @@ pub(crate) const NO_LONGER_A_FILE: &str =
 /// Beside the name of a member whose content is not what was packed.
 pub(crate) const DAMAGED_MEMBER: &str = "Ce fichier est abîmé dans l'archive.";
 
+/// A new archive that does not give back the names and the sizes of what was packed.
+pub(crate) const NOT_AS_PACKED: &str =
+    "L'archive n'a pas été gardée : relue, elle ne contient pas ce qui a été compressé.";
+
 /// An archive cut between two of its files.
 pub(crate) const END_MISSING: &str =
     "La fin de cette archive manque : elle avait peut-être d'autres fichiers.";
