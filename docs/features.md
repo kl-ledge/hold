@@ -52,7 +52,7 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 | Saut rapide par nom (Ctrl Alt lettre, ou lettres seules au choix) | TC | 2 | proto |
 | Début, Fin, Page préc., Page suiv. | TC | 1 | proto |
 | Choisir le lecteur d'un volet (Alt F1, Alt F2) : `Alt F1` ouvre la liste des lecteurs pour le volet gauche, `Alt F2` pour le volet droit ; une lettre ou les flèches puis Entrée choisissent, et le lecteur s'ouvre dans ce volet ; avec un seul volet, les deux ouvrent les lecteurs de ce volet | TC | 1 | écran |
-| Partages réseau, FTP et SFTP comme des dossiers | RF, TC | 8 | — |
+| Partages SMB, buckets S3, SFTP et FTP comme des dossiers, connexions enregistrées sous la puce du lecteur ([spec](specs/2026-12-23-hold-sources-distantes-design.md), lot à décider) | RF, TC, Hold | 8 | écran |
 
 ## Sélection
 
