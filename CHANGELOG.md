@@ -20,6 +20,7 @@ Lot 5, PR 3: the advanced search and the results tab. Tested on Linux with fake 
 
 - with several folders searched through the index, the first 10,000 results come from the first folders
 - Espace on a folder found in an archive does not give its size
+- a content search by regular expression may count found a match longer than 1 MiB that a final `$` or `\b` undoes afterwards
 - the results tab is not kept in the session (by design): after a restart it is the folder it was on before
 
 ## 0.4.0 - 2026-12-23
