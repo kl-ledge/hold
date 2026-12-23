@@ -279,6 +279,26 @@ fn a_fresh_matcher_forgets_the_file_before() {
 }
 
 #[test]
+fn utf16_without_a_mark_is_told_by_its_zero_bytes() {
+    let text = "Facture n° 12 : relevé été, à payer";
+    let le: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let be: Vec<u8> = text.encode_utf16().flat_map(u16::to_be_bytes).collect();
+    for block in [64, BLOCK] {
+        for bytes in [&le, &be] {
+            assert!(found_in(&content("relevé été"), bytes, block), "{block}");
+            assert!(!found_in(&content("ete"), bytes, block), "{block}");
+        }
+    }
+    // a binary file has zeros on both sides: not UTF-16, its ASCII still found
+    let mut binary = vec![0u8; 100];
+    binary.extend_from_slice(b"facture");
+    binary.extend([0, 0, 1, 0, 0, 2]);
+    assert!(found_in(&content("facture"), &binary, BLOCK));
+    // nor is a text without zeros
+    assert!(found_in(&content("été"), "relevé été".as_bytes(), BLOCK));
+}
+
+#[test]
 fn utf16_and_1252_files_match() {
     let mut le = vec![0xff, 0xfe];
     le.extend("relevé été".encode_utf16().flat_map(u16::to_le_bytes));

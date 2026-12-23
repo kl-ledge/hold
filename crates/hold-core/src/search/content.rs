@@ -236,12 +236,39 @@ fn detect(head: &[u8]) -> (Encoding, usize) {
         (Encoding::Utf16Be, UTF16_BE_BOM.len())
     } else if head.starts_with(UTF8_BOM) {
         (Encoding::Utf8, UTF8_BOM.len())
+    } else if let Some(utf16) = utf16_unmarked(head) {
+        (utf16, 0)
     } else if utf8(head).is_some() {
         (Encoding::Utf8, 0)
     } else {
         (Encoding::Windows1252, 0)
     }
 }
+
+/// UTF-16 told by no mark, as Notepad and PowerShell may write it: in the first
+/// [`UNMARKED_SAMPLE`] bytes, most units have a zero high byte (Latin text) on one side and
+/// almost none on the other. A binary file has zeros on both sides, a text in UTF-8 or
+/// Windows-1252 none.
+fn utf16_unmarked(head: &[u8]) -> Option<Encoding> {
+    let (pairs, _) = head[..head.len().min(UNMARKED_SAMPLE)].as_chunks::<2>();
+    if pairs.len() < 2 {
+        return None;
+    }
+    let zeros = |side: usize| pairs.iter().filter(|p| p[side] == 0).count() * 10;
+    let (even, odd) = (zeros(0), zeros(1));
+    // (at least 6 units in 10 zero on one side, at most 1 in 10 on the other)
+    let n = pairs.len();
+    if odd >= 6 * n && even <= n {
+        Some(Encoding::Utf16Le)
+    } else if even >= 6 * n && odd <= n {
+        Some(Encoding::Utf16Be)
+    } else {
+        None
+    }
+}
+
+/// The bytes looked at for [`utf16_unmarked`].
+const UNMARKED_SAMPLE: usize = 4096;
 
 /// `bytes` decoded, and apart the bytes of a character or a unit cut at their end.
 fn decode(bytes: &[u8], encoding: Encoding) -> (String, &[u8]) {
