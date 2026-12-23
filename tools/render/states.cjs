@@ -580,7 +580,12 @@ STATES.push(
   },
   { name: "copierrefus", state: "normal", ops3: "copierrefus" },
   // remote sources: the account a server asks for (docs/mockups/sources-distantes/SmbIdentifiants.dc.html)
-  { name: "compte", state: "normal", ops3: "compte" },
+  {
+    name: "compte",
+    state: "normal",
+    ops3: "compte",
+    mockup: { file: "sources-distantes/Distant.dc.html", setup: "c => { c.props = { ...c.props, scene: 'smb-identifiants' }; }" },
+  },
   { name: "compterefuse", state: "normal", ops3: "compterefuse" },
   {
     name: "supprimer",
