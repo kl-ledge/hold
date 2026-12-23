@@ -59,6 +59,8 @@ mod path_tests;
 #[cfg(test)]
 mod preview_tests;
 #[cfg(test)]
+mod server_tests;
+#[cfg(test)]
 mod size_tests;
 #[cfg(test)]
 mod tab_tests;

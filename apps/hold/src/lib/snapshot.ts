@@ -280,14 +280,14 @@ export interface PaneView {
 
 /** A drive of the drives popup. */
 export interface DriveView {
-  /** `C:\`, for `drive_open`. */
+  /** `C:\`, or `\\wsl.localhost` for the Linux distributions, for `drive_open`. */
   root: string;
   /** `Système (C:)`. */
   name: string;
   /** `188,0 Go libres sur 1,0 To`, or `null` when unknown. */
   free: string | null;
   /** Its icon. */
-  kind: "disk" | "usb" | "net";
+  kind: "disk" | "usb" | "net" | "wsl";
   /** Share in use, 0 to 1. */
   used: number;
   /** The active tab is on it. */

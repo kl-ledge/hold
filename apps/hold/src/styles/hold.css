@@ -916,6 +916,11 @@ input:focus-visible {
   color: var(--at-ink2);
 }
 
+/* Linux (WSL) has no letter: its place stays, for the names to line up. */
+.hold-drive-key.is-none {
+  box-shadow: none;
+}
+
 .hold-drive-icon {
   flex: none;
   fill: none;

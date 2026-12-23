@@ -17,7 +17,7 @@ pub struct Segment {
 
 /// The root of a path and the names under it, as [`parse`] reads them.
 struct Parts {
-    /// `D:` for a drive, `\\server\share` for a share.
+    /// `D:` for a drive, `\\server\share` for a share, `\\server` for a server's list of shares.
     root: String,
     /// The names under the root, `.` and `..` resolved.
     names: Vec<String>,
@@ -59,11 +59,15 @@ fn parse(path: &str) -> Option<Parts> {
     };
     let (root, rest) = if let Some(body) = s.strip_prefix(r"\\") {
         let mut it = body.split('\\').filter(|x| !x.is_empty());
-        let (server, share) = (it.next()?, it.next()?);
+        let server = it.next()?;
         if server == "?" || server == "." {
             return None;
         }
-        (format!(r"\\{server}\{share}"), it.collect::<Vec<_>>())
+        // (nothing is above a server: `\\nas\..` is `\\nas`)
+        match it.find(|x| !matches!(*x, "." | "..")) {
+            Some(share) => (format!(r"\\{server}\{share}"), it.collect::<Vec<_>>()),
+            None => (format!(r"\\{server}"), Vec::new()),
+        }
     } else {
         let b = s.as_bytes();
         if b.len() < 2 || !b[0].is_ascii_alphabetic() || b[1] != b':' {
@@ -99,7 +103,8 @@ fn parts(path: &Path) -> Option<Parts> {
 /// Tidies an absolute path typed, passed in or listed: `/` becomes `\`, doubled
 /// separators collapse, `.` and `..` resolve lexically, the drive letter is upper case,
 /// the `\\?\` and `\\?\UNC\` prefixes are dropped, and there is no trailing separator
-/// except on a drive's root. `None` for anything that is not an absolute drive or UNC path.
+/// except on a drive's root. A server alone (`\\nas`) is a path: the list of its shares.
+/// `None` for anything that is not an absolute drive or UNC path.
 pub fn clean(path: &str) -> Option<PathBuf> {
     let p = parse(path)?;
     Some(p.render(p.names.len()))
@@ -110,7 +115,36 @@ pub fn root(path: &Path) -> Option<PathBuf> {
     parts(path).map(|p| p.render(0))
 }
 
-/// The folder above `path`; `None` at a drive's root and a share's root.
+/// The server `path` is alone (`nas` for `\\nas`), whose folders are its shares; `None` for
+/// every other path, a share included.
+pub fn server(path: &Path) -> Option<String> {
+    let root = parts(path)?.root;
+    let name = root.strip_prefix(r"\\")?;
+    (!name.contains('\\')).then(|| name.to_string())
+}
+
+/// Whether `path` is of Windows' own server for WSL, `\\wsl.localhost` or `\\wsl$`, whose shares
+/// are the Linux distributions.
+pub fn is_wsl(path: &Path) -> bool {
+    parts(path).is_some_and(|p| {
+        let server = p.root.trim_start_matches('\\').split('\\').next();
+        server.is_some_and(|s| {
+            s.eq_ignore_ascii_case("wsl.localhost") || s.eq_ignore_ascii_case("wsl$")
+        })
+    })
+}
+
+/// Where going up from `path` leads: its [`parent`], or for a share its server's list. Only for
+/// moving about: an operation on files stops at the share, which is its volume.
+pub fn up(path: &Path) -> Option<PathBuf> {
+    parent(path).or_else(|| {
+        let root = parts(path)?.root;
+        let (server, _) = root.strip_prefix(r"\\")?.split_once('\\')?;
+        Some(PathBuf::from(format!(r"\\{server}")))
+    })
+}
+
+/// The folder above `path`; `None` at a drive's root, a share's root and a server.
 pub fn parent(path: &Path) -> Option<PathBuf> {
     let p = parts(path)?;
     let n = p.names.len().checked_sub(1)?;
@@ -234,6 +268,36 @@ mod tests {
     }
 
     #[test]
+    fn a_server_alone_is_a_root() {
+        for s in [
+            r"\\nas",
+            r"\\nas\",
+            "//nas/",
+            r"\\nas\..",
+            r"\\nas\.",
+            r"\\?\UNC\nas",
+        ] {
+            assert_eq!(c(s).as_deref(), Some(r"\\nas"), "{s}");
+        }
+        let nas = p(r"\\nas");
+        assert_eq!(server(&nas).as_deref(), Some("nas"));
+        assert_eq!(server(&p(r"\\nas\partage")), None);
+        assert_eq!(server(&p(r"D:\")), None);
+        assert_eq!(parent(&nas), None);
+        assert_eq!(root(&nas), Some(nas.clone()));
+        assert!(!has_parent_row(&nas));
+        assert_eq!(file_name(&nas), None);
+        assert_eq!(star_path(&nas), r"\\nas\*.*");
+        assert_eq!(join(&nas, "partage"), p(r"\\nas\partage"));
+        assert_eq!(up(&p(r"\\nas\partage")), Some(nas.clone()));
+        assert_eq!(up(&p(r"\\nas\partage\x")), Some(p(r"\\nas\partage")));
+        assert_eq!(up(&nas), None);
+        assert_eq!(up(&p(r"D:\")), None);
+        assert!(is_wsl(&p(r"\\WSL.localhost\Ubuntu")) && is_wsl(&p(r"\\wsl$")));
+        assert!(!is_wsl(&nas) && !is_wsl(&p(r"D:\")));
+    }
+
+    #[test]
     fn verbatim_paths_are_read_as_plain_ones() {
         assert_eq!(
             c(r"\\?\D:\Projets\berth").as_deref(),
@@ -255,8 +319,9 @@ mod tests {
             r"..\x",
             r"\x",
             "C:relatif",
-            r"\\server",
             r"\\",
+            r"\\?",
+            r"\\.",
             "ftp://h/x",
             "shell:Downloads",
             "1:\\",
