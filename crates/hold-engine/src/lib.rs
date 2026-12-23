@@ -12,6 +12,7 @@
 
 #![warn(missing_docs)]
 
+pub mod archives;
 pub mod clip;
 pub mod drives;
 pub mod hub;
@@ -19,8 +20,10 @@ pub mod icons;
 pub mod lister;
 pub mod menu;
 pub mod ops;
+pub mod passwords;
 pub mod preview;
 pub mod sizes;
+pub mod temp;
 pub mod watcher;
 #[cfg(windows)]
 pub mod windows;

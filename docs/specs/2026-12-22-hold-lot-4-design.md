@@ -74,7 +74,7 @@ Décidé avec le propriétaire le 2026-12-22 : le lot commence avant la fin de l
 | Autres images (HEIC, TIFF, RAW, PSD…), et images de plus de 50 mégapixels ou 64 Mo | La miniature du shell en 2048 px, par le code du lot 1. Sans miniature : la fiche |
 | PDF | Les pages l'une sous l'autre, dessinées à la largeur de la vue quand elles arrivent à l'écran ; au plus 8 pages gardées. Protégé : la fiche, avec « Ce PDF est protégé par un mot de passe. » |
 | Dossier | La fiche : nombre de dossiers et de fichiers, taille si elle est connue |
-| Archive | La fiche, puis son contenu résumé avec la partie 2 : « Archive zip, lue sans extraire : 3 dossiers, 120 fichiers » |
+| Archive | La fiche, puis son contenu résumé avec la partie 2 : « Archive zip, lue sans extraire : 3 dossiers, 120 fichiers » ; protégée ou abîmée, elle le dit, et le mot de passe n'est jamais demandé ici |
 | Le reste | La fiche : icône, type, taille, dates |
 
 - Un SVG se montre en image ; sa source se lit avec F4.
@@ -97,7 +97,7 @@ Décidé avec le propriétaire le 2026-12-22 : le lot commence avant la fin de l
 - La ligne du chemin montre le chemin complet, segments cliquables, et « archive zip, lecture seule » à la place de l'espace libre. Le résumé finit par « · dans l'archive ».
 - Tri, marques, filtre, saut rapide, onglets, historique, favoris, Ctrl L et session marchent comme ailleurs. `..` à la racine remonte au dossier de l'archive, le curseur sur elle. Une archive se trie avec les fichiers.
 - Les icônes sont celles du type, sans miniature. La taille d'un dossier se calcule à la demande, depuis la table déjà lue.
-- L'archive changée sur le disque se relit ; disparue, l'onglet remonte comme pour un dossier disparu.
+- L'archive changée sur le disque se relit ; disparue, l'onglet remonte comme pour un dossier disparu. Devenue illisible, elle ne retient pas l'onglet : remonter mène au dossier de l'archive, le curseur sur elle, avec l'alerte.
 - La table des 4 dernières archives lues reste en mémoire : passer d'un dossier à l'autre ne relit rien.
 
 ### Voir et ouvrir un fichier de l'archive
@@ -105,12 +105,15 @@ Décidé avec le propriétaire le 2026-12-22 : le lot commence avant la fin de l
 - Ctrl Q et F3 marchent : le fichier est décompressé, dans la limite de 64 Mo pour Ctrl Q et 512 Mo pour F3 **(R)** ; au-delà, la fiche. INFORMATIONS ajoute « Archive : lue sans extraire ». Bouger le curseur arrête la décompression.
 - Jusqu'à 64 Mo, le contenu reste en mémoire. Au-delà, ou quand Windows veut un fichier (HEIC, RAW, PSD), il passe par une copie temporaire, effacée dès que l'aperçu change.
 - **Entrée** sur un fichier l'extrait et l'ouvre ; dans la visionneuse le bouton dit « Extraire et ouvrir ». C'est une opération de la file **(R)** : si elle dure plus de 600 ms, sa carte « Extraire film.mkv pour l'ouvrir » donne l'avancement, Pause et Annuler ; la place libre est vérifiée avant. Elle n'entre pas dans l'historique de Ctrl Z.
-- La copie temporaire est en lecture seule, pour que le programme ne laisse pas croire qu'il a enregistré dans l'archive. Elle vit sous `%TEMP%\Hold`, dans un dossier propre à chaque Hold lancé, vidé à la fermeture. Au lancement, Hold efface les dossiers dont le Hold n'existe plus, jamais ceux d'un autre encore ouvert.
+- **Un programme ou un script n'est jamais lancé depuis une archive** (décision du propriétaire, 2026-12-22) : Entrée, le double-clic, « Extraire et ouvrir » et « Ouvrir » du menu disent « Ce programme est dans une archive : extrayez-le d'abord pour le lancer. » dans la ligne d'alerte, et rien n'est extrait. La règle regarde l'extension telle que Windows la lira : programmes, scripts, installateurs, raccourcis, fichiers qui changent un réglage de Windows, images de disque (iso, img, vhd, vhdx…), que Windows monterait hors de Hold, compléments et applications compilées d'Office (xlam, ppam, accde…), la liste `PATHEXT` de Windows et les types qu'il tient lui-même pour dangereux. Un document Office qui peut porter des macros (docm, xlsm…) s'ouvre, avec la marque d'Internet de l'archive. F5 les copie comme les autres fichiers.
+- La copie temporaire est en lecture seule, pour que le programme ne laisse pas croire qu'il a enregistré dans l'archive. Elle vit sous `%TEMP%\Hold`, dans un dossier propre à chaque Hold lancé, vidé à la fermeture. Au lancement, Hold efface les dossiers dont le Hold n'existe plus, jamais ceux d'un autre encore ouvert ; une copie qu'un programme tient ouverte n'en retient aucune autre. Un nom trop long pour Windows (chemin de plus de 259 caractères) est raccourci, son extension entière ; si elle est trop longue à elle seule, le fichier ne s'ouvre pas et la carte dit de l'extraire.
 
 ### F5, extraire la sélection
 
 - F5 ouvre la fenêtre « Copier » du lot 3 et passe par la file. Les chemins partent du dossier montré : `photos\a.jpg`, copié depuis `photos`, donne `a.jpg`.
 - Mêmes règles que le lot 3 : dossiers fusionnés, conflits, place, remplacé mis à la corbeille, Pause, Annuler, Ctrl Z qui envoie les fichiers extraits à la corbeille.
+- Ctrl Z ne prend que ce que l'extraction a écrit et que personne n'a touché : un fichier modifié, même pendant l'extraction, ou ajouté dans un dossier extrait reste, avec son dossier, et l'alerte le compte.
+- « Copier quand même » commence et laisse un peu de place (1 Go, ou un dixième de ce qui est libre sur un petit disque). Un fichier utilisé par un autre programme n'ouvre aucune fenêtre de Windows : il est nommé sur la carte, les autres continuent.
 - Une extraction annulée ne laisse aucun fichier à moitié écrit ; les fichiers finis restent.
 
 ### Ce qui est refusé
@@ -139,7 +142,7 @@ Décidé avec le propriétaire le 2026-12-22 : le lot commence avant la fin de l
 
 1. La vue ne demande jamais un chemin : Rust lui donne un jeton pour le contenu en cours, et refuse tout autre jeton. La CSP ne s'ouvre qu'aux images de ce protocole.
 2. Un nom absolu ou avec `..` ne se montre pas dans la liste. S'il fait partie de ce qu'on extrait, rien n'est écrit : « Cette archive contient un nom dangereux : rien n'a été extrait. » **(R : comme rustyfiles)**. Hold le vérifie sur la table, avant d'écrire. Un lien déjà présent dans la destination n'est jamais suivi. Les liens d'une archive sont sautés et comptés sur la carte.
-3. Une archive venue d'Internet donne sa marque (`Zone.Identifier`) à tout ce qui en sort, copies temporaires comprises, pour que Windows prévienne avant de lancer un programme.
+3. Une archive venue d'Internet donne sa marque (`Zone.Identifier`) à tout ce qui en sort, copies temporaires comprises, avant que le fichier ait son nom, pour que Windows prévienne avant de lancer un programme une fois extrait, et que les programmes ouvrent les documents avec prudence. Hold, lui, ne lance aucun programme depuis une archive (décision du propriétaire, 2026-12-22 : une archive sans marque, venue d'une clé USB ou d'un partage, le lancerait sans avertissement).
 4. Pour zip, 7z, rar, tar et iso, un fichier plus gros que ce que l'archive annonce arrête la décompression. gz, xz, zst et bz2 n'annoncent pas de taille sûre : l'aperçu s'arrête à sa limite, et une extraction demandée s'arrête avant de remplir le disque (1 Go gardé libre).
 5. Une archive abîmée donne un message, jamais un plantage.
 

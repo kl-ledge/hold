@@ -32,9 +32,11 @@ impl Core {
         let (p, t) = self.active();
         let (tab, cwd) = (self.tab(p, t).id, self.tab(p, t).path().to_path_buf());
         let vars = self.env.vars.clone();
+        // (a program cannot start inside an archive: it starts beside it)
+        let dir = self.disk_folder(p, t);
         let job = |kind| CommandJob {
             tab,
-            dir: cwd.clone(),
+            dir: dir.clone(),
             kind,
         };
         match command::parse(line) {

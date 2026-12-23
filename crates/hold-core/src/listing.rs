@@ -7,6 +7,7 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use crate::archive::ArchiveFault;
 use crate::entry::{Entry, Filter};
 use crate::sort::SortSpec;
 
@@ -29,6 +30,8 @@ pub enum ListError {
     NetworkPath,
     /// The share's server did not answer the quick question asked before listing.
     ServerSilent,
+    /// The path is an archive, or in one, that could not be read.
+    Archive(ArchiveFault),
     /// Another system error, by its code.
     Os(u32),
     /// The listing was abandoned (another folder was asked for).

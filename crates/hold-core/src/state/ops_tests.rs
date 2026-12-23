@@ -62,10 +62,19 @@ fn sources_of(work: &Work) -> Vec<String> {
     }
 }
 
+/// The destinations `fx` asks about will do: what the operations then start.
+pub(super) fn looked(core: &mut Core, mut fx: Effects) -> Effects {
+    for job in std::mem::take(&mut fx.dest_checks) {
+        fx.merge(core.on_dest_check(job.check, None));
+    }
+    fx
+}
+
 /// F5 with `dest` typed: the job of the copy started.
 pub(super) fn copy_to(core: &mut Core, dest: &str) -> OpJob {
     act(core, Action::CopyToOther);
     let fx = core.dialog_submit(dest, OnConflict::Ask, false, core.dialog_shown());
+    let fx = looked(core, fx);
     fx.ops.into_iter().next().expect("an operation started")
 }
 
@@ -150,12 +159,13 @@ fn marks_cleared_when_started() {
     // a refusal: the marks stay
     core.dialog_submit("", OnConflict::Ask, false, core.dialog_shown());
     assert!(core.snapshot().dialog.is_some());
-    core.dialog_submit(
+    let fx = core.dialog_submit(
         r"E:\Sauvegarde",
         OnConflict::Ask,
         false,
         core.dialog_shown(),
     );
+    looked(&mut core, fx);
     assert!(core.snapshot().dialog.is_none());
     let fx = core.quick_filter(tab, "");
     run_sorts(&mut core, &fx);
@@ -194,7 +204,7 @@ fn copy_window_texts_field_and_refusals() {
         dialog(&core).refusal.as_deref(),
         Some(r#"Un nom ne peut pas contenir \ / : * ? " < > |"#)
     );
-    core.dialog_cancel();
+    core.dialog_cancel(core.dialog_shown());
     assert!(core.snapshot().dialog.is_none());
     act(&mut core, Action::MarkAll);
     act(&mut core, Action::MoveToOther);
@@ -233,6 +243,7 @@ fn copy_window_offers_the_hidden_other_pane() {
         true,
         core.dialog_shown(),
     );
+    let fx = looked(&mut core, fx);
     let job = &fx.ops[0];
     assert!(!job.short);
     match &job.work {
@@ -403,7 +414,7 @@ fn delete_windows_and_what_the_bin_refuses() {
         ("Supprimer définitivement", "Supprimer", true)
     );
     // Shift Delete always asks, and says it does not undo
-    core.dialog_cancel();
+    core.dialog_cancel(core.dialog_shown());
     act(&mut core, Action::DeletePermanent);
     let d = dialog(&core);
     assert_eq!(
@@ -555,9 +566,11 @@ fn short_ops_skip_queue() {
     act(&mut core, Action::Last);
     act(&mut core, Action::MoveToOther);
     let fx = core.dialog_submit(r"D:\ailleurs", OnConflict::Ask, false, core.dialog_shown());
+    let fx = looked(&mut core, fx);
     assert!(fx.ops[0].short, "a move on the same volume is a rename");
     act(&mut core, Action::MoveToOther);
     let fx = core.dialog_submit(r"E:\ailleurs", OnConflict::Ask, false, core.dialog_shown());
+    let fx = looked(&mut core, fx);
     assert!(!fx.ops[0].short, "to another volume: the queue");
     let id = fx.ops[0].id;
     let fx = core.on_op_lanes(
@@ -1117,7 +1130,7 @@ fn quit_with_running_ops_asks() {
         (d.button.as_str(), d.cancel.as_str()),
         ("Quitter quand même", "Continuer les copies")
     );
-    core.dialog_cancel();
+    core.dialog_cancel(core.dialog_shown());
     assert!(!act(&mut core, Action::Quit).quit);
     let fx = core.dialog_submit("", OnConflict::Ask, false, core.dialog_shown());
     assert!(fx.quit);

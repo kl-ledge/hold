@@ -33,6 +33,7 @@
           }
         ],
         "free": "612,0 Go libres sur 1,8 To",
+        "archive": null,
         "sort": {
           "key": "name",
           "dir": "asc"
@@ -105,6 +106,11 @@
     {
       "keys": "Ctrl+PageUp",
       "action": "parent",
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+PageDown",
+      "action": "enterArchive",
       "context": "list"
     },
     {

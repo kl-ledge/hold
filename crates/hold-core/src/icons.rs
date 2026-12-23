@@ -217,6 +217,23 @@ fn view_px(view: View) -> u32 {
     }
 }
 
+/// The key of the icon of `entry`'s type, whatever the entry itself: all there is for a file
+/// inside an archive, of which the shell knows nothing.
+pub fn type_key(entry: &Entry, view: View, kinds: &dyn IconKinds) -> IconKey {
+    let folder = entry.kind == EntryKind::Dir;
+    let ext = &*entry.ext;
+    let ext = if folder || !safe_ext(ext) || !kinds.known(ext) {
+        String::new()
+    } else {
+        ext.to_string()
+    };
+    IconKey::Type {
+        ext,
+        folder,
+        size: view_px(view),
+    }
+}
+
 /// The key of `entry`'s picture in a list of `dir` shown in `view`, and the path the icon
 /// service needs for a key of a file (none for a type's).
 pub fn key_for(
@@ -235,13 +252,7 @@ pub fn key_for(
     };
     let thumb = view == View::Icons && entry.kind == EntryKind::File && kinds.thumbnail(ext);
     if !own && !thumb {
-        let folder = entry.kind == EntryKind::Dir;
-        let ext = if folder || !kinds.known(ext) {
-            String::new()
-        } else {
-            ext.to_string()
-        };
-        return (IconKey::Type { ext, folder, size }, None);
+        return (type_key(entry, view, kinds), None);
     }
     let path = dir.join(&*entry.name);
     let hash = file_hash(&path, entry.size, entry.modified_ms);

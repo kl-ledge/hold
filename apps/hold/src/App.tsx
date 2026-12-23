@@ -498,7 +498,15 @@ export function App() {
       {maskOn && <MaskDialog key={`${maskOn.mark}`} tab={maskOn.tab} mark={maskOn.mark} onClose={closeMask} />}
       {snapshot && <CopiesWindow ops={snapshot.ops} />}
       {snapshot?.viewer && <Viewer ref={viewer} viewer={snapshot.viewer} alert={active?.tab.alert ?? null} covered={covered} />}
-      {snapshot?.dialog && <OpDialog key={snapshot.dialog.kind} dialog={snapshot.dialog} keymap={snapshot.keymap} />}
+      {/* (another password window starts empty; an operation's keeps its field when it says something else) */}
+      {snapshot?.dialog && (
+        <OpDialog
+          key={snapshot.dialog.secret ? snapshot.dialog.shown : snapshot.dialog.kind}
+          dialog={snapshot.dialog}
+          keymap={snapshot.keymap}
+          behind={snapshot.ops.question !== null}
+        />
+      )}
       {snapshot?.ops.question?.kind === "conflict" && (
         <ConflictDialog key={`${snapshot.ops.question.op}:${snapshot.ops.question.text}`} question={snapshot.ops.question} />
       )}

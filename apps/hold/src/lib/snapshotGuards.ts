@@ -50,6 +50,7 @@ const SORT_KEYS: readonly string[] = ["name", "ext", "size", "modified", "unsort
 const UNIT_ACTIONS: readonly string[] = [
   "open",
   "parent",
+  "enterArchive",
   "back",
   "forward",
   "driveRoot",
@@ -212,6 +213,7 @@ function isTabView(value: unknown): value is TabView {
     Array.isArray(value.crumbs) &&
     value.crumbs.every(isCrumb) &&
     isNullableString(value.free) &&
+    isNullableString(value.archive) &&
     isSort(value.sort) &&
     (value.view === "details" || value.view === "icons") &&
     typeof value.editing === "boolean" &&
@@ -308,7 +310,7 @@ function isOps(value: unknown): value is OpsView {
   );
 }
 
-const DIALOG_KINDS: readonly unknown[] = ["copy", "move", "duplicate", "newFolder", "newFile", "recycle", "delete", "quit"];
+const DIALOG_KINDS: readonly unknown[] = ["copy", "move", "duplicate", "newFolder", "newFile", "recycle", "delete", "quit", "password"];
 const ON_CONFLICTS: readonly unknown[] = ["ask", "replace", "skip", "keepBoth"];
 
 function isDialog(value: unknown): value is DialogView {
@@ -318,6 +320,8 @@ function isDialog(value: unknown): value is DialogView {
     typeof value.title === "string" &&
     typeof value.text === "string" &&
     (value.field === null || (isRecord(value.field) && typeof value.field.value === "string" && isSelect(value.field.select))) &&
+    typeof value.secret === "boolean" &&
+    isNullableString(value.busy) &&
     (value.onConflict === null || ON_CONFLICTS.includes(value.onConflict)) &&
     isNullableString(value.refusal) &&
     typeof value.button === "string" &&

@@ -152,13 +152,8 @@ struct Plan {
 }
 
 /// The volume serial and file index of `p` (a file or a folder; links are not followed).
-fn file_id(p: &Path) -> Option<(u32, u32, u32)> {
+fn file_id(p: &Path) -> Option<(u32, u64)> {
     use std::os::windows::fs::OpenOptionsExt;
-    use std::os::windows::io::AsRawHandle;
-    use windows::Win32::Foundation::HANDLE;
-    use windows::Win32::Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
-    };
     // (std opens long paths and resolves `..`; no access rights needed, folders too)
     const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
     const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
@@ -168,22 +163,13 @@ fn file_id(p: &Path) -> Option<(u32, u32, u32)> {
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
         .open(p)
         .ok()?;
-    let mut info = BY_HANDLE_FILE_INFORMATION::default();
-    // SAFETY: `f` is an open handle that outlives the call; `info` is a live out value.
-    // https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-getfileinformationbyhandle
-    unsafe { GetFileInformationByHandle(HANDLE(f.as_raw_handle()), &mut info) }.ok()?;
-    Some((
-        info.dwVolumeSerialNumber,
-        info.nFileIndexHigh,
-        info.nFileIndexLow,
-    ))
+    crate::archive_sys::file_id(&f).ok()
 }
 
 /// The volume serial and file index of `p` as one number (links are not followed): what
 /// tells an item from another that took its name. `None` where the file system gives none.
 pub fn file_number(p: &Path) -> Option<u128> {
-    let (volume, high, low) = file_id(p)?;
-    let index = (u64::from(high) << 32) | u64::from(low);
+    let (volume, index) = file_id(p)?;
     (index != 0 && index != u64::MAX).then_some((u128::from(volume) << 64) | u128::from(index))
 }
 
