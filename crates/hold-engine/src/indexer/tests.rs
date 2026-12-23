@@ -654,8 +654,11 @@ fn searches_ready_and_partial_roots_while_building() {
     wait_until("D: partly searched", || t.find("facture").len() == 2);
     assert_eq!(t.state(&d()), Some(RootState::Building { percent: None }));
     fake.open_gate();
-    wait_until("D: walked", || t.find("facture").len() == 3);
-    assert_eq!(t.state(&d()), Some(RootState::Ready));
+    // WHY wait for the state, not read it once the third name is found: the whole index
+    // answers searches as soon as it is put, and the state is told at the end of the round,
+    // after the index is written to disk (slow on Windows)
+    wait_until("D: told ready", || t.state(&d()) == Some(RootState::Ready));
+    assert_eq!(t.find("facture").len(), 3);
     t.ix.stop();
 }
 
