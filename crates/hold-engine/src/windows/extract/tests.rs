@@ -14,8 +14,10 @@ use hold_core::path;
 use hold_win::wide::verbatim;
 use hold_win::zone::{set_zone, zone_of};
 
+use super::super::WinDirs;
 use super::super::ops::WinOps;
-use crate::archives::{ArchiveFinder, Tables};
+use crate::archives::{ArchiveDirs, ArchiveFinder, Tables};
+use crate::lister::DirSource;
 use crate::ops::{OpCtl, OpSource};
 use crate::temp::TempDir;
 
@@ -1017,4 +1019,79 @@ fn an_old_file_set_aside_goes_last_or_comes_back() {
 fn name_of_aside(r: &super::Replaced, name: &str) -> String {
     let (_, aside) = r.aside.iter().find(|(old, _)| old.ends_with(name)).unwrap();
     aside.file_name().unwrap().to_string_lossy().into_owned()
+}
+
+/// The two measures of lot 4 about archives, three runs each. Everything is made in the test's
+/// own folder of `%TEMP%` (about 2 GB at most, 5 GB asked free) and removed with it.
+#[test]
+#[ignore = "a measure, in release"]
+fn measure_entering_and_extracting() {
+    let own = Own::new("measure");
+    let (free, _) = hold_win::drives::space_of(&own.dir).unwrap();
+    assert!(free > 5 << 30, "5 GB free are needed, {free} bytes are");
+
+    let names: Vec<String> = (0..10_000).map(|i| format!("fichier-{i:05}.txt")).collect();
+    let files: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b"Hold"[..])).collect();
+    let many = own.zip("dix-mille.zip", &files);
+    for run in 1..=3 {
+        // (new tables each time: nothing is kept from the run before)
+        let dirs = ArchiveDirs::new(Arc::new(WinDirs), Tables::new());
+        let mut rows = 0;
+        let start = Instant::now();
+        let listed = dirs.list(&many, 1000, &|| false, &mut |batch| rows += batch.len());
+        let took = start.elapsed();
+        assert_eq!((listed, rows), (Ok(10_000), 10_000));
+        println!("enter, run {run}: {} ms", took.as_millis());
+    }
+
+    // 100 files of 10 MiB, each half noise and half one repeated sentence, deflated
+    let source = own.dir.join("un-giga");
+    fs::create_dir(&source).unwrap();
+    let sentence = b"Hold lists, copies and opens archives. ";
+    let mut seed = 0x2545_F491_4F6C_DD1Du64;
+    let mut bytes = vec![0u8; 10 << 20];
+    for file in 0..100 {
+        for (i, chunk) in bytes.chunks_mut(4096).enumerate() {
+            for (j, b) in chunk.iter_mut().enumerate() {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                *b = match i % 2 {
+                    0 => (seed >> 32) as u8,
+                    _ => sentence[j % sentence.len()],
+                };
+            }
+        }
+        fs::write(source.join(format!("part-{file:03}.bin")), &bytes).unwrap();
+    }
+    let big = own.dir.join("un-giga.zip");
+    hold_archive::compress(
+        std::slice::from_ref(&source),
+        &big,
+        hold_archive::Format::Zip,
+        6,
+        &mut |_| {},
+        &|| false,
+    )
+    .unwrap();
+    fs::remove_dir_all(verbatim(&source)).unwrap();
+    println!("zip of 1 GiB: {} bytes", fs::metadata(&big).unwrap().len());
+    for run in 1..=3 {
+        let work = extract(&big, &[member("un-giga", true)], "", &own.out());
+        let start = Instant::now();
+        let out = own.run(&work);
+        let took = start.elapsed();
+        assert_eq!((&out.fatal, &out.failed), (&None, &Vec::new()));
+        println!("extract, run {run}: {} ms", took.as_millis());
+        let written: Vec<u64> = fs::read_dir(own.out().join("un-giga"))
+            .unwrap()
+            .map(|e| e.unwrap().metadata().unwrap().len())
+            .collect();
+        assert_eq!(
+            (written.len(), written.iter().sum::<u64>()),
+            (100, 100 * (10 << 20))
+        );
+        fs::remove_dir_all(verbatim(&own.out())).unwrap();
+        fs::create_dir(own.out()).unwrap();
+    }
 }
