@@ -1,4 +1,4 @@
-import { type Ref, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, type Ref, useLayoutEffect, useRef, useState } from "react";
 import { intents } from "../lib/ipc";
 import { send } from "../lib/send";
 import type { Action, TabView } from "../lib/snapshot";
@@ -75,8 +75,8 @@ function PathField({ tab }: { tab: TabView }) {
 /**
  * The pane's path line, 38 px, left to right: Précédent, Suivant, Parent, the favourites' star
  * (full when the folder is a favourite; it opens the favourites menu), the path in Geist
- * Mono with each segment a link to its folder (the last one in full ink) and `*.*` (a field
- * instead with Ctrl L), the free space (inside an archive, what it is), and the view switch (Détails, Icônes). The first
+ * Mono with each segment a link to its folder (the last one in full ink, and the last to be
+ * cut when the pane is narrow) and `*.*` (a field instead with Ctrl L), the free space (inside an archive, what it is), and the view switch (Détails, Icônes). The first
  * segment, the drive (`D:`, `\\nas\partage`), is a chip with a chevron that opens the drives
  * popup.
  * @param props - `tab` (the active tab's view), `act` (runs an action on the active pane),
@@ -104,8 +104,23 @@ export function PathLine({
   onFavorites?: () => void;
   starRef?: Ref<HTMLButtonElement>;
 }) {
-  const last = tab.crumbs.length - 1;
+  const [root, ...folders] = tab.crumbs;
+  const last = folders.at(-1);
+  // too long a path: the folders between the drive and the last one give way, the first ones first
+  // (each shrinks a hundred times more than the next), down to a letter and « … »
+  const between = folders.slice(0, -1);
   const note = tab.archive ?? tab.free;
+  const folder = (c: TabView["crumbs"][number], more: string, style?: CSSProperties) => (
+    <button
+      type="button"
+      className={`hold-crumb${more}`}
+      style={style}
+      title={`Aller à ${c.path}`}
+      onClick={() => send("navigate", intents.navigate(tab.id, c.path))}
+    >
+      {c.name}
+    </button>
+  );
   return (
     <div className="hold-pathline">
       <div role="group" aria-label="Navigation" className="hold-navs">
@@ -138,40 +153,49 @@ export function PathLine({
             if (target === e.currentTarget || target.classList.contains("hold-crumb-tail")) act("editPath");
           }}
         >
-          {tab.crumbs.map((c, n) => (
-            <span key={c.path} className="hold-crumb-wrap">
-              {n === 0 ? (
-                <button
-                  ref={chipRef}
-                  type="button"
-                  className={`hold-crumb is-root${drivesOpen ? " is-open" : ""}`}
-                  aria-haspopup="menu"
-                  aria-expanded={drivesOpen}
-                  title="Lecteurs"
-                  onClick={onDrives}
-                >
-                  {c.name}
-                  <svg aria-hidden="true" width="8" height="8" viewBox="0 0 10 10" className="hold-crumb-chevron">
-                    <path d="M2 3.5l3 3 3-3" />
-                  </svg>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className={`hold-crumb${n === last ? " is-last" : ""}`}
-                  title={`Aller à ${c.path}`}
-                  onClick={() => send("navigate", intents.navigate(tab.id, c.path))}
-                >
-                  {c.name}
-                </button>
-              )}
+          {root && (
+            <>
+              <button
+                ref={chipRef}
+                type="button"
+                className={`hold-crumb is-root${drivesOpen ? " is-open" : ""}`}
+                aria-haspopup="menu"
+                aria-expanded={drivesOpen}
+                title="Lecteurs"
+                onClick={onDrives}
+              >
+                {root.name}
+                <svg aria-hidden="true" width="8" height="8" viewBox="0 0 10 10" className="hold-crumb-chevron">
+                  <path d="M2 3.5l3 3 3-3" />
+                </svg>
+              </button>
               <span className="hold-crumb-sep">\</span>
+            </>
+          )}
+          {between.length > 0 && (
+            <span className="hold-crumbs-between">
+              {between.map((c, n) => (
+                <span key={c.path} className="hold-crumb-wrap">
+                  {folder(c, "", { flexShrink: 100 ** Math.min(between.length - 1 - n, 15), minWidth: `${Math.min(c.name.length, 2)}ch` })}
+                  <span className="hold-crumb-sep">\</span>
+                </span>
+              ))}
             </span>
-          ))}
+          )}
+          {last && (
+            <>
+              {folder(last, " is-last")}
+              <span className="hold-crumb-sep">\</span>
+            </>
+          )}
           <span className="hold-crumb-sep hold-crumb-tail">*.*</span>
         </span>
       )}
-      {note !== null && <span className="hold-free">{note}</span>}
+      {note !== null && (
+        <span className="hold-free" title={note}>
+          {note}
+        </span>
+      )}
       <div role="group" aria-label="Affichage" className="hold-views">
         <button
           type="button"
