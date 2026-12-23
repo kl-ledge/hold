@@ -936,3 +936,41 @@ fn memory_is_about_nine_bytes_an_entry_plus_names() {
         ix.memory()
     );
 }
+
+/// Leaves folders out of the hits.
+struct FilesOnly(Pattern);
+
+impl NameMatch for FilesOnly {
+    fn matches(&self, name: &str) -> bool {
+        self.0.matches(name)
+    }
+    fn folders(&self) -> bool {
+        false
+    }
+}
+
+#[test]
+fn folders_left_out_do_not_take_the_room_of_files() {
+    let f = FakeDirs::new();
+    for i in 0..20 {
+        f.dir(&format!("facture-{i}"));
+    }
+    f.file("facture-20/facture.pdf").file("x/facture.txt");
+    let ix = build(&f);
+    let hits = ix
+        .search(
+            &FilesOnly(Pattern::new("facture")),
+            None,
+            false,
+            2,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+    let mut got: Vec<String> = hits
+        .iter()
+        .map(|h| h.path.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    got.sort();
+    assert_eq!(got, ["facture.pdf", "facture.txt"]);
+    assert!(hits.iter().all(|h| !h.is_dir));
+}

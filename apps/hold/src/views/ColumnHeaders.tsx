@@ -8,9 +8,12 @@ const COLUMNS: { key: SortKey; name: string; align: "left" | "right" }[] = [
   { key: "size", name: "Taille", align: "right" },
   { key: "modified", name: "Modifié", align: "left" },
 ];
+/** A search's results tab: « Dossier » after the name (lot 5). */
+const RESULTS_COLUMNS = [COLUMNS[0]!, { key: "folder" as const, name: "Dossier", align: "left" as const }, ...COLUMNS.slice(1)];
 
 /**
- * The column headers of Détails: Nom, Ext., Taille, Modifié. A click sorts by that column, a
+ * The column headers of Détails: Nom, Ext., Taille, Modifié; in a search's results tab, Dossier
+ * after Nom. A click sorts by that column, a
  * second click the other way; the sorted column is in full ink with ↑ or ↓ after its name.
  * @param props - `tab`, the active tab's view.
  * @returns The headers.
@@ -18,7 +21,7 @@ const COLUMNS: { key: SortKey; name: string; align: "left" | "right" }[] = [
 export function ColumnHeaders({ tab }: { tab: TabView }) {
   return (
     <div className="hold-columns">
-      {COLUMNS.map((c) => {
+      {(tab.results ? RESULTS_COLUMNS : COLUMNS).map((c) => {
         const sorted = tab.sort.key === c.key;
         return (
           <button

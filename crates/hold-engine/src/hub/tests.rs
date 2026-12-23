@@ -25,6 +25,7 @@ use crate::watcher::{WatchEvent, WatchSource};
 
 mod archives;
 mod clip;
+mod find;
 mod ops;
 mod preview;
 mod search;
@@ -309,6 +310,8 @@ struct Rig {
     search: Arc<search::FakeSearch>,
     /// The fake sizes and dates of the search's rows.
     facts: Arc<search::FakeFacts>,
+    /// The name index Alt F7's finder asks.
+    find_index: Arc<find::FakeFindIndex>,
 }
 
 fn rig(settings_path: Option<PathBuf>) -> Rig {
@@ -344,6 +347,9 @@ fn rig_full(settings_path: Option<PathBuf>, frame: Duration, kept_sizes: Option<
     });
     let fake_search = Arc::new(search::FakeSearch::default());
     let fake_facts = Arc::new(search::FakeFacts::default());
+    let find_index = Arc::new(find::FakeFindIndex::default());
+    // (the finder walks through a source that finds nothing: the tests ask the index)
+    let finder = crate::finder::Finder::new(Arc::new(find::NoDisk), find_index.clone());
     let hub = Hub::new(
         core,
         disk.clone(),
@@ -354,6 +360,7 @@ fn rig_full(settings_path: Option<PathBuf>, frame: Duration, kept_sizes: Option<
                 dir: PathBuf::from(r"C:\index"),
             }),
             facts: Some(fake_facts.clone()),
+            finder: Some(Arc::new(finder)),
             settings_path,
             trace: true,
             started: Instant::now(),
@@ -383,6 +390,7 @@ fn rig_full(settings_path: Option<PathBuf>, frame: Duration, kept_sizes: Option<
         snapshots: rx,
         search: fake_search,
         facts: fake_facts,
+        find_index,
     }
 }
 
@@ -537,6 +545,48 @@ fn rows_refuses_stale_generation() {
             .rows(s.panes[0].tab.id, s.panes[0].tab.generation, 0, 100)
             .is_ok()
     );
+}
+
+#[test]
+fn a_search_s_results_are_listed_like_a_folder_and_forgotten_with_their_tab() {
+    use hold_core::search::{Advanced, Places};
+    let r = rig(None);
+    r.ready();
+    let (tx, rx) = mpsc::channel();
+    r.hub.intent(move |core| {
+        let rule = Advanced::named("*.txt", Places::Folders(vec![PathBuf::from(r"D:\x")]));
+        let fx = core.advanced_start(rule);
+        tx.send((fx.find[0].tab, fx.find[0].run)).unwrap();
+        fx
+    });
+    let (tab, run) = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    let file = |path: &str| {
+        let name = path.rsplit('\\').next().unwrap();
+        (
+            PathBuf::from(path),
+            Entry::new(name, EntryKind::File, 10, 0, 0),
+        )
+    };
+    r.hub.intent(move |core| {
+        core.on_found(
+            tab,
+            run,
+            vec![file(r"D:\x\sous\b.txt"), file(r"D:\x\a.txt")],
+        )
+    });
+    let s = r.until(|s| {
+        let t = &s.panes[0].tab;
+        t.id == tab && t.results.is_some() && t.row_count == 2 && t.listing == ListingState::Ready
+    });
+    let page = r.hub.rows(tab, s.panes[0].tab.generation, 0, 10).unwrap();
+    let names: Vec<&str> = page.rows.iter().map(|row| row.0.as_str()).collect();
+    assert_eq!(names, ["a", "b"]);
+    let folders = page.folders.expect("the Folder column");
+    assert_eq!(folders[1], ["sous".to_string(), r"D:\x\sous".to_string()]);
+    assert_eq!(r.hub.inner.results.kept(), 1);
+    r.hub.intent(move |core| core.tab_close(tab));
+    r.until(|s| s.panes[0].tabs.len() == 1);
+    assert_eq!(r.hub.inner.results.kept(), 0);
 }
 
 #[test]

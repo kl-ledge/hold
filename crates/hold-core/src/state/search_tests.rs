@@ -234,7 +234,7 @@ fn rows_carry_utf16_highlights_and_the_folder() {
 }
 
 #[test]
-fn no_results_line_is_plain_in_pr2() {
+fn no_results_offer_the_content() {
     let mut core = home();
     searched(&mut core, "facture 2025", &[]);
     let v = view(&core);
@@ -244,14 +244,32 @@ fn no_results_line_is_plain_in_pr2() {
     );
     assert!(v.rows.is_empty());
     assert_eq!(v.count_line.as_deref(), Some("Aucun résultat"));
-    // neither « Chercher aussi dans le contenu (Alt Maj F7) » nor its foot before PR 3
-    assert_eq!(v.footer, None);
-    let json = serde_json::to_string(&v).unwrap();
-    assert!(!json.contains("Alt"), "{json}");
+    // from PR 3, « Chercher aussi dans le contenu (Alt Maj F7) » and its foot
+    assert_eq!(
+        v.content_too.as_deref(),
+        Some("Chercher aussi dans le contenu (Alt Maj F7)")
+    );
+    assert_eq!(
+        v.footer,
+        Some(vec![
+            ("Entrée".into(), "chercher dans le contenu".into()),
+            ("Alt F7".into(), "recherche avancée".into())
+        ])
+    );
+    // Enter there opens Alt F7, the text in « Contenu », in the active pane's folder
+    core.act(Action::SearchOpen, 10, 1);
+    let w = core.snapshot().advanced.expect("the window");
+    assert!(w.content);
+    assert_eq!(w.rule.content.unwrap().text, "facture 2025");
+    assert_eq!(
+        w.rule.places,
+        crate::search::Places::Folders(vec![PathBuf::from(r"D:\Projets")])
+    );
+    assert!(!core.snapshot().search.unwrap().open);
 }
 
 #[test]
-fn footer_lists_only_pr2_keys() {
+fn footer_lists_pr3_keys() {
     let mut core = home();
     searched(&mut core, "facture", &[r"D:\facture.pdf"]);
     let v = view(&core);
@@ -259,16 +277,26 @@ fn footer_lists_only_pr2_keys() {
         v.footer,
         Some(vec![
             ("Entrée".into(), "ouvrir".into()),
-            ("Ctrl Entrée".into(), "dans l'autre volet".into())
+            ("Ctrl Entrée".into(), "dans l'autre volet".into()),
+            ("Maj Entrée".into(), "tout dans un volet".into()),
+            ("Alt F7".into(), "recherche avancée".into())
         ])
     );
     assert_eq!(v.count_line.as_deref(), Some("1 résultat"));
-    // Maj Entrée is not a key yet
     let search_keys: Vec<_> = default_keymap()
         .into_iter()
-        .filter(|b| b.action.contexts().contains(&KeyContext::Search))
+        .filter(|b| b.context == KeyContext::Search)
         .collect();
-    assert!(search_keys.iter().all(|b| b.keys != "Shift+Enter"));
+    assert!(
+        search_keys
+            .iter()
+            .any(|b| b.keys == "Shift+Enter" && b.action == Action::SearchAllToPane)
+    );
+    assert!(
+        search_keys
+            .iter()
+            .any(|b| b.keys == "Alt+F7" && b.action == Action::AdvancedSearch)
+    );
     assert!(
         search_keys
             .iter()
@@ -637,8 +665,14 @@ fn search_view_json_for_the_views() {
         "notice": { "kind": "addDrive", "letter": "E", "label": "Indexer E: (clé USB)" },
         "excludedLine": "AppData, node_modules et .git ne sont pas indexés",
         "emptyLine": null,
+        "contentToo": null,
         "history": [],
-        "footer": [["Entrée", "ouvrir"], ["Ctrl Entrée", "dans l'autre volet"]]
+        "footer": [
+            ["Entrée", "ouvrir"],
+            ["Ctrl Entrée", "dans l'autre volet"],
+            ["Maj Entrée", "tout dans un volet"],
+            ["Alt F7", "recherche avancée"]
+        ]
     });
     assert_eq!(got, want, "{}", serde_json::to_string_pretty(&got).unwrap());
 }

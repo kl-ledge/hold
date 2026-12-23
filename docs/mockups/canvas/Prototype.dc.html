@@ -644,13 +644,13 @@ class Component extends DCLogic {
     if (k === 'F5' && shift) { const names = this.selection(); if (names.length) this.queue({ kind: 'copy', names, from: t.path.slice(), to: t.path.slice(), label: 'Dupliquer ' + (names.length === 1 ? names[0] : names.length + ' éléments') }); return handled(); }
     if (k === 'F5' && alt) { const names = this.selection(); if (names.length) this.ask({ kind: 'zip', names, title: 'Compresser', text: 'Nom de l\u2019archive :', value: (names.length === 1 ? this.split(names[0], false)[0] : t.path[t.path.length - 1]) + '.zip', ok: 'Compresser' }); return handled(); }
     if (k === 'F5') { this.startCopy('copy'); return handled(); }
-    if (k === 'F6' && shift) { const c = r[i]; if (c && !c.up) this.ask({ kind: 'rename', names: [c.name], title: 'Renommer', text: 'Nouveau nom :', value: c.name, ok: 'Renommer' }); return handled(); }
+    if ((k === 'F6' && shift) || (k === 'F2' && !ctrl && !alt && !shift)) { const c = r[i]; if (c && !c.up) this.ask({ kind: 'rename', names: [c.name], title: 'Renommer', text: 'Nouveau nom :', value: c.name, ok: 'Renommer' }); return handled(); }
     if (k === 'F6') { this.startCopy('move'); return handled(); }
     if (k === 'F7') { this.ask({ kind: 'mkdir', title: 'Nouveau dossier', text: 'Nom du dossier :', value: 'Nouveau dossier', ok: 'Créer' }); return handled(); }
     if (k === 'F8' || k === 'Delete') { const names = this.selection(); if (!names.length) return handled(); if (this.inArchive(t.path)) { this.toast('Cette archive est en lecture seule dans le prototype'); return handled(); } const perm = shift; this.ask({ kind: 'delete', perm, names, title: perm ? 'Supprimer définitivement' : 'Supprimer', text: (perm ? 'Supprimer définitivement ' : 'Envoyer à la corbeille ') + (names.length === 1 ? '« ' + names[0] + ' »' : names.length + ' éléments') + ' ?', ok: perm ? 'Supprimer' : 'Corbeille' }); return handled(); }
     if (k === 'F9' && alt) { const c = r[i]; if (c && c.node && c.node.archive) { const dest = this.parsePath(this.pstr(this.T(this.other()).path), t.path); this.queue({ kind: 'extract', names: [c.name], from: t.path.slice(), to: this.inArchive(dest) ? ['E:', 'Sauvegarde'] : dest, label: 'Extraire ' + c.name }); } else this.toast('Place le curseur sur une archive pour l\u2019extraire'); return handled(); }
     if ((shift && k === 'F10') || k === 'ContextMenu') { stop(); this.ctxAtCursor(); this.up(); return; }
-    if (k === 'F2') { this.toast('Actualisé'); return handled(); }
+    if (ctrl && !shift && (k === 'r' || k === 'R')) { this.toast('Actualisé'); return handled(); }
     if (k === 'F1') { s.help = true; return handled(); }
     if (k === 'F11' && ctrl) { s.split = !s.split; if (!s.split) s.active = 0; return handled(); }
     if (ctrl && (k === 'f' || k === 'F')) { stop(); if (this.searchEl) { this.searchEl.focus(); this.searchEl.select(); } s.searchOpen = !!s.search; this.up(); return; }
@@ -831,7 +831,7 @@ class Component extends DCLogic {
       case 'paths': this.toast('Chemins copiés : ' + c.names.length + ' éléments'); break;
       case 'mkdir': K('F7'); break;
       case 'mkfile': K('F4', { shiftKey: true }); break;
-      case 'refresh': K('F2'); break;
+      case 'refresh': K('r', { ctrlKey: true }); break;
       case 'icons': this.toast('Vue Icônes : pas dans ce prototype'); break;
       default: break;
     }
@@ -1019,7 +1019,7 @@ class Component extends DCLogic {
       helpGroups: [
         { name: 'NAVIGATION', items: [['Ouvrir, entrer', 'Entrée'], ['Dossier parent', 'Retour arr.'], ['Historique', 'Alt ← →'], ['Racine du lecteur', 'Ctrl \\'], ['Autre volet', 'Tab'], ['Dossier dans l\u2019autre volet', 'Ctrl →'], ['Échanger les volets', 'Ctrl U'], ['Taper un chemin', 'Ctrl L'], ['Lecteurs, volet gauche, droit', 'Alt F1, Alt F2'], ['Favoris', 'Ctrl D'], ['Saut rapide par nom', 'Alt lettre'], ['Début, fin, pages', 'Début Fin PgPréc PgSuiv']].map(([l, k]) => ({ l, k })) },
         { name: 'SÉLECTION', items: [['Marquer et descendre', 'Espace, Inser'], ['Étendre', 'Maj ↑ ↓'], ['Tout', 'Ctrl A'], ['Rien', 'Ctrl Maj A'], ['Inverser', '*'], ['Même extension', 'Alt +'], ['Clic', 'Ctrl clic, Maj clic']].map(([l, k]) => ({ l, k })) },
-        { name: 'FICHIERS', items: [['Aperçu rapide', 'Ctrl Q'], ['Voir', 'F3'], ['Modifier', 'F4'], ['Nouveau fichier', 'Maj F4'], ['Copier', 'F5'], ['Dupliquer', 'Maj F5'], ['Déplacer', 'F6'], ['Renommer', 'Maj F6'], ['Nouveau dossier', 'F7'], ['Corbeille', 'F8, Suppr'], ['Annuler la suppression', 'Ctrl Z'], ['Copier, couper, coller', 'Ctrl C X V'], ['Copier le chemin', 'Ctrl Maj C'], ['Propriétés', 'Alt Entrée'], ['Menu contextuel', 'Maj F10']].map(([l, k]) => ({ l, k })) },
+        { name: 'FICHIERS', items: [['Aperçu rapide', 'Ctrl Q'], ['Voir', 'F3'], ['Modifier', 'F4'], ['Nouveau fichier', 'Maj F4'], ['Copier', 'F5'], ['Dupliquer', 'Maj F5'], ['Déplacer', 'F6'], ['Renommer', 'Maj F6, F2'], ['Nouveau dossier', 'F7'], ['Corbeille', 'F8, Suppr'], ['Annuler la suppression', 'Ctrl Z'], ['Copier, couper, coller', 'Ctrl C X V'], ['Copier le chemin', 'Ctrl Maj C'], ['Propriétés', 'Alt Entrée'], ['Menu contextuel', 'Maj F10']].map(([l, k]) => ({ l, k })) },
         { name: 'ARCHIVES, VUE, ONGLETS', items: [['Entrer dans l\u2019archive', 'Ctrl PgSuiv'], ['Compresser', 'Alt F5'], ['Extraire', 'Alt F9'], ['Deux volets', 'Ctrl F11'], ['Recherche partout', 'Ctrl F'], ['Nouvel onglet', 'Alt T'], ['Fermer l\u2019onglet', 'Alt W'], ['Onglet 1 à 9', 'Alt 1…9'], ['Paramètres', 'Ctrl ,'], ['Lettres seules', 'ligne de commande']].map(([l, k]) => ({ l, k })) }
       ],
       toastShow: !!s.toast, toastText: s.toast

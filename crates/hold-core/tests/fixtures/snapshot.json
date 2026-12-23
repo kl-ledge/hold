@@ -67,7 +67,8 @@
             "step": 0
           }
         ],
-        "rename": null
+        "rename": null,
+        "results": null
       }
     }
   ],
@@ -289,11 +290,6 @@
       "context": "list"
     },
     {
-      "keys": "F2",
-      "action": "refresh",
-      "context": "list"
-    },
-    {
       "keys": "Alt+F4",
       "action": "quit",
       "context": "list"
@@ -475,6 +471,11 @@
     },
     {
       "keys": "Shift+F6",
+      "action": "renameInPlace",
+      "context": "list"
+    },
+    {
+      "keys": "F2",
       "action": "renameInPlace",
       "context": "list"
     },
@@ -747,6 +748,36 @@
       "keys": "Delete",
       "action": "searchForget",
       "context": "search"
+    },
+    {
+      "keys": "Shift+Enter",
+      "action": "searchAllToPane",
+      "context": "search"
+    },
+    {
+      "keys": "Alt+F7",
+      "action": "advancedSearch",
+      "context": "list"
+    },
+    {
+      "keys": "Alt+F7",
+      "action": "advancedSearch",
+      "context": "search"
+    },
+    {
+      "keys": "Alt+Shift+F7",
+      "action": "advancedSearchContent",
+      "context": "list"
+    },
+    {
+      "keys": "Alt+Shift+F7",
+      "action": "advancedSearchContent",
+      "context": "search"
+    },
+    {
+      "keys": "Escape",
+      "action": "searchStop",
+      "context": "list"
     },
     {
       "keys": "Alt+Digit1",
@@ -1080,5 +1111,6 @@
   "preview": null,
   "viewer": null,
   "search": null,
-  "indexTip": ""
+  "indexTip": "",
+  "advanced": null
 }

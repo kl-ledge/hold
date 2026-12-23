@@ -376,6 +376,30 @@ input:focus-visible {
   color: var(--at-ink2);
 }
 
+.hold-search-content {
+  margin-bottom: 4px;
+}
+
+.hold-search-content-icon {
+  fill: none;
+  stroke: var(--at-coral);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.hold-search-content .hold-search-what {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.hold-search-key-mono {
+  font-family: var(--hold-mono);
+  font-size: 11px;
+  color: var(--at-ink2);
+}
+
 .hold-search-foot {
   display: flex;
   align-items: center;
@@ -578,6 +602,87 @@ input:focus-visible {
   stroke: currentColor;
   stroke-width: 2.2;
   stroke-linecap: round;
+}
+
+/* A search's results tab (lot 5): the magnifier before its title. */
+.hold-tab-search {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+}
+
+/* While a search runs: a thin coral segment that comes and goes under the tabs (the total is not known). */
+.hold-results-bar {
+  position: relative;
+  flex: none;
+  height: 2px;
+  overflow: hidden;
+  background: var(--at-well);
+}
+
+.hold-results-bar > span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 26%;
+  border-radius: 1px;
+  background: var(--at-coral);
+  animation: hold-results-run 1.6s ease-in-out infinite alternate;
+}
+
+@keyframes hold-results-run {
+  from {
+    left: 0;
+  }
+  to {
+    left: 74%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hold-results-bar > span {
+    left: 28%;
+    animation: none;
+  }
+}
+
+/* The chip of a results tab: the magnifier and « Résultats »; then the search in words, in Geist. */
+.hold-crumb-glass {
+  flex: none;
+  fill: none;
+  stroke: var(--at-ink2);
+  stroke-width: 2.4;
+  stroke-linecap: round;
+}
+
+.hold-crumb.is-results {
+  gap: 5px;
+}
+
+.hold-results-line {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-left: 6px;
+  font-family: var(--hold-font);
+  font-size: var(--text-base);
+  color: var(--at-ink);
+}
+
+/* The gray line of a search on « Tous les lecteurs indexés ». */
+.hold-results-note {
+  flex: none;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--at-line);
+  font-size: var(--text-sm);
+  color: var(--at-ink2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .hold-tab-new {
@@ -804,6 +909,20 @@ input:focus-visible {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 64px 84px 128px;
   gap: 8px;
+}
+
+/* A search's results: « Dossier » after the name (the mockup's columns). */
+.hold-pane.is-results .hold-columns,
+.hold-pane.is-results .hold-row {
+  grid-template-columns: minmax(0, 1fr) 168px 32px 64px 116px;
+}
+
+.hold-row-folder {
+  overflow: hidden;
+  white-space: nowrap;
+  font-family: var(--hold-mono);
+  font-size: var(--text-sm);
+  color: var(--at-ink2);
 }
 
 /* The rows' right edge: the list's 4 px and the row's 8 px, plus the scroll bar's 12 px gutter. */
@@ -1979,6 +2098,11 @@ input:focus-visible {
   grid-column: 1 / span 2;
 }
 
+/* (in a search's results, over Dossier too) */
+.hold-pane.is-results .hold-row-name.is-renaming {
+  grid-column: 1 / span 3;
+}
+
 .hold-rename-place {
   position: relative;
   display: flex;
@@ -2392,4 +2516,298 @@ input:focus-visible {
 
 .hold-viewer .hold-alert > span {
   min-width: 0;
+}
+
+/* Alt F7, « Recherche avancée » (lot 5, mockup Avancee): 640 px, radius 16; a 112 px label
+   column, then the fields; the access letters underlined. */
+.hold-modal.hold-adv {
+  width: 640px;
+  padding: 20px;
+}
+
+.hold-adv-line {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+}
+
+.hold-adv-label {
+  padding-top: 7px;
+  color: var(--at-ink2);
+}
+
+.hold-adv u,
+.hold-adv-label u {
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+.hold-adv-cells {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.hold-adv-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  min-width: 0;
+}
+
+.hold-adv-input {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 34px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  border: 1px solid var(--at-line2);
+  border-radius: var(--radius-sm);
+  background: var(--at-field);
+  color: var(--at-ink);
+  font-size: var(--text-base);
+  user-select: text;
+}
+
+.hold-adv-input:focus {
+  outline: none;
+  border-color: var(--at-coral);
+}
+
+.hold-adv-input[aria-invalid="true"] {
+  border-color: var(--at-coral);
+}
+
+.hold-adv-input.is-mono {
+  font-family: var(--hold-mono);
+  font-size: var(--text-sm);
+}
+
+.hold-adv-input.is-count {
+  flex: 0 0 80px;
+}
+
+.hold-adv-input.is-day {
+  flex: 0 0 160px;
+}
+
+.hold-adv-pick {
+  position: relative;
+  display: flex;
+}
+
+.hold-adv-pick.is-kind {
+  flex: 0 0 140px;
+}
+
+.hold-adv-pick.is-unit {
+  flex: 0 0 80px;
+}
+
+.hold-adv-pick.is-unit.is-wide {
+  flex: 0 0 96px;
+}
+
+.hold-adv-select {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  box-sizing: border-box;
+  padding: 0 28px 0 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--at-raise);
+  color: var(--at-ink);
+  font: inherit;
+  appearance: none;
+}
+
+.hold-adv-select:focus-visible,
+.hold-adv-browse:focus-visible {
+  outline: 2px solid var(--at-coral);
+  outline-offset: 1px;
+}
+
+/* the mockup's chevron, 10 px from the right, in the second ink */
+.hold-adv-chevron-icon {
+  fill: none;
+  stroke: var(--at-ink2);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.hold-adv-pick > .hold-adv-chevron-icon {
+  position: absolute;
+  top: 12px;
+  right: 10px;
+  pointer-events: none;
+}
+
+.hold-adv-combo {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.hold-adv-combo > .hold-adv-input {
+  padding-right: 30px;
+}
+
+.hold-adv-chevron {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.hold-adv-list {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  left: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  max-height: 248px;
+  overflow-y: auto;
+  padding: 4px;
+  border-radius: var(--radius-sm);
+  background: var(--at-card);
+  box-shadow:
+    0 0 0 1px var(--at-line2),
+    var(--shadow-overlay);
+}
+
+.hold-adv-option {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 6px;
+}
+
+.hold-adv-option.is-active {
+  background: var(--hold-cursor);
+  box-shadow: var(--hold-cursor-ring);
+}
+
+.hold-adv-option-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--hold-mono);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hold-adv-option-note {
+  flex: none;
+  color: var(--at-ink2);
+}
+
+/* on the cursor's tint the second ink falls to 4,0:1 in dark: 5,4:1 dark, 6,4:1 light */
+.hold-adv-option.is-active .hold-adv-option-note {
+  color: color-mix(in oklab, var(--at-ink2) 70%, var(--at-ink));
+}
+
+.hold-adv:focus {
+  outline: none;
+}
+
+.hold-adv-browse {
+  flex: none;
+  height: 34px;
+}
+
+.hold-adv-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  white-space: nowrap;
+}
+
+.hold-adv-check input {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  border-radius: 3px;
+  background: var(--at-field);
+  box-shadow: inset 0 0 0 1px var(--at-line2);
+  appearance: none;
+}
+
+/* the mockup's box: coral when ticked, the tick in --at-coral-ink over it */
+.hold-adv-check input:checked {
+  background: var(--at-coral);
+  box-shadow: none;
+}
+
+.hold-adv-box {
+  position: relative;
+  display: grid;
+  flex: none;
+}
+
+.hold-adv-box svg {
+  position: absolute;
+  inset: 2px;
+  display: none;
+  fill: none;
+  stroke: var(--at-coral-ink);
+  stroke-width: 3.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.hold-adv-box input:checked + svg {
+  display: block;
+}
+
+.hold-adv-check input:focus-visible {
+  outline: 2px solid var(--at-coral);
+  outline-offset: 2px;
+}
+
+.hold-adv-hint {
+  font-size: var(--text-sm);
+  line-height: 16px;
+  color: var(--at-ink2);
+}
+
+/* What Rust refused: under « Dans » or « Contenu », in coral. */
+/* coral darkened by the ink: 5,3:1 on the light card (the plain coral is 4,0:1) */
+.hold-adv-error {
+  font-size: var(--text-sm);
+  line-height: 16px;
+  color: color-mix(in oklab, var(--at-coral) 80%, var(--at-ink));
+}
+
+.hold-adv .hold-modal-buttons {
+  margin-top: 6px;
+}
+
+.hold-modal-button.is-quiet {
+  background: transparent;
+  color: var(--at-ink2);
+}
+
+.hold-adv .hold-modal-button.is-left {
+  margin-right: auto;
 }

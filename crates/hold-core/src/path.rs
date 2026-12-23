@@ -164,6 +164,11 @@ pub fn file_name(path: &Path) -> Option<&str> {
 
 /// `path` with `name` added under it.
 pub fn join(path: &Path, name: &str) -> PathBuf {
+    // (a search's results hold whole paths for names. No name in a folder or an archive
+    // holds a `\`, so a member named `C:` stays inside its archive)
+    if name.contains('\\') && parse(name).is_some() {
+        return PathBuf::from(name);
+    }
     let base = path.to_string_lossy();
     PathBuf::from(format!("{}\\{name}", base.trim_end_matches('\\')))
 }
@@ -366,6 +371,9 @@ mod tests {
         assert_eq!(join(&p(r"D:\"), "Projets"), p(r"D:\Projets"));
         assert_eq!(join(&p(r"D:\Projets"), "berth"), p(r"D:\Projets\berth"));
         assert_eq!(join(&p(r"\\nas\partage"), "x"), p(r"\\nas\partage\x"));
+        // a search's result is named by its whole path; an archive's member named `C:` is not
+        assert_eq!(join(&p(r"<résultats 1>"), r"D:\a\b.pdf"), p(r"D:\a\b.pdf"));
+        assert_eq!(join(&p(r"D:\x.zip"), "C:"), p(r"D:\x.zip\C:"));
     }
 
     #[test]

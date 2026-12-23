@@ -24,7 +24,11 @@ const REGIONS = {
   const page = await browser.newPage({ deviceScaleFactor: 1 });
   for (const shot of STATES.filter((s) => only.length === 0 || only.includes(s.name))) {
     // (lot 5: the title bar and the list under its field)
-    const regions = shot.ops5 ? { recherche: { x: 0, y: 0, width: 760, height: 620 }, haut: REGIONS.haut } : REGIONS;
+    const regions = shot.whole
+      ? { volet: { x: 0, y: 0, width: 760, height: 800 }, haut: REGIONS.haut }
+      : shot.ops5
+        ? { recherche: { x: 0, y: 0, width: 760, height: 620 }, haut: REGIONS.haut }
+        : REGIONS;
     const files = ["mockup", "app"].map((kind) => path.join(outDir, `${kind}-${shot.name}-${theme}.png`));
     if (!files.every((f) => fs.existsSync(f))) continue;
     const [mock, app] = files.map((f) => `data:image/png;base64,${fs.readFileSync(f).toString("base64")}`);

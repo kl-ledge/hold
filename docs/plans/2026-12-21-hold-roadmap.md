@@ -55,6 +55,8 @@ Spec : [`2026-12-22-hold-lot-4-design.md`](../specs/2026-12-22-hold-lot-4-design
 
 ## Lot 5, recherche
 
+Spec : [`2026-12-23-hold-lot-5-design.md`](../specs/2026-12-23-hold-lot-5-design.md) · Plan : [`2026-12-23-hold-lot-5.md`](2026-12-23-hold-lot-5.md). **L'index des noms et Ctrl F (PR 2) sont sortis dans la 0.4.0. Alt F7 et l'onglet de résultats (PR 3, `feat/lot-5-advanced`) sont codés et testés sous Linux, la recherche aussi sous Windows ; rien n'a tourné dans la fenêtre, et la recette du propriétaire reste à faire** ([`../recette/2026-12-23-lot-5.md`](../recette/2026-12-23-lot-5.md)).
+
 - Index des noms (`rf-win/src/nameindex.rs`, `mft.rs`, `usn.rs`), champ de recherche, Ctrl F.
 - Recherche avancée Alt F7, résultats dans un volet.
 

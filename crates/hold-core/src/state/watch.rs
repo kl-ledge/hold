@@ -41,6 +41,10 @@ impl Core {
                 if !tab.listed || !matches!(tab.list.state, ListState::Reading | ListState::Ready) {
                     continue;
                 }
+                // (a search's results follow the operations, not a folder)
+                if matches!(tab.place, Place::Results(_)) {
+                    continue;
+                }
                 // (an archive changes in its folder)
                 let dir = self.disk_folder(p, t);
                 let epoch = match &tab.watch {
@@ -86,6 +90,7 @@ impl Core {
         }
         let changes = match &self.tab(p, t).place {
             Place::Disk => changes,
+            Place::Results(_) => return fx,
             // the archive changed, or may have: its table tells. Its folder's other changes do
             // not show here
             Place::Archive(a) => {

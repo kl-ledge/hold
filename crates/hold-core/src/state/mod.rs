@@ -8,7 +8,7 @@
 //! size, lines of the command line to carry out, an entry to preview). Their results come
 //! back through [`Core::on_progress`], [`Core::on_failed`], [`Core::on_open_failed`],
 //! [`Core::on_size`], [`Core::on_command_folder`], [`Core::on_folder_missing`],
-//! [`Core::on_launch_failed`], [`Core::on_preview`], [`Core::on_dest_check`] and
+//! [`Core::on_launch_failed`], [`Core::on_preview`], [`Core::on_dest_check`], [`Core::on_rename_check`] and
 //! [`Core::on_password`].
 
 mod accounts;
@@ -24,12 +24,15 @@ mod ops;
 mod pane;
 mod passwords;
 mod preview;
+mod results;
 mod search;
 mod tab;
 mod watch;
 
 #[cfg(test)]
 mod account_tests;
+#[cfg(test)]
+mod advanced_tests;
 #[cfg(test)]
 mod archive_tests;
 #[cfg(test)]
@@ -62,6 +65,8 @@ mod password_tests;
 mod path_tests;
 #[cfg(test)]
 mod preview_tests;
+#[cfg(test)]
+mod results_tests;
 #[cfg(test)]
 mod search_tests;
 #[cfg(test)]
@@ -96,11 +101,15 @@ pub use accounts::{AccountJob, ConnectError};
 pub use clip::{ClipJob, MenuAt, MenuChoice, MenuJob, MenuTarget, PropertiesJob};
 pub use ops::{
     BinCheckJob, Conflict, ConflictChoice, DestCheckJob, DestRefused, Facts, OpAnswer, OpControl,
-    OpJob, RoomChoice,
+    OpJob, RenameCheckJob, RoomChoice,
 };
 pub use pane::MAX_CLOSED;
 pub use passwords::PasswordJob;
 pub use preview::{Content, EditJob, PreviewJob, ViewToken};
+pub use results::{
+    AdvancedWindow, FindEnd, FindJob, FindProgress, PlaceChoice, PlaceKind, ResultCheckJob,
+    ResultFactsJob, ResultsStore, ResultsTab,
+};
 pub use search::{
     IndexNotice, MAX_HITS, PastSearch, SEARCH_ROWS, SearchJob, SearchRow, SearchView,
 };
@@ -313,6 +322,9 @@ pub struct Effects {
     pub bin_checks: Vec<BinCheckJob>,
     /// Whether the Copy and Move windows' destination will do.
     pub dest_checks: Vec<DestCheckJob>,
+    /// Whether the names committed in the rename field of results tabs are taken in their
+    /// result's folder.
+    pub rename_checks: Vec<RenameCheckJob>,
     /// Passwords typed, to try on their archives.
     pub passwords: Vec<PasswordJob>,
     /// Accounts to connect Windows to a server with.
@@ -343,6 +355,19 @@ pub struct Effects {
     pub index_roots: Option<Vec<char>>,
     /// Failed drives to walk again (« Réessayer »).
     pub index_retry: Vec<char>,
+    /// The results to serve under their path, or to forget, before the listings to start
+    /// (lot 5, the results tab).
+    pub results: Vec<ResultsStore>,
+    /// Advanced searches to start (Alt F7, Ctrl R in a results tab).
+    pub find: Vec<FindJob>,
+    /// The advanced searches of these tabs to stop (Escape, the tab closed), before those to
+    /// start.
+    pub find_stop: Vec<TabId>,
+    /// The size and date to read for results that came without them (Ctrl F's Shift Enter),
+    /// as for Alt F7's results of the index.
+    pub result_facts: Vec<ResultFactsJob>,
+    /// Results a deletion that did not end whole may have taken away, to look for on disk.
+    pub result_checks: Vec<ResultCheckJob>,
 }
 
 impl Effects {
@@ -363,6 +388,7 @@ impl Effects {
         self.op_answers.extend(other.op_answers);
         self.bin_checks.extend(other.bin_checks);
         self.dest_checks.extend(other.dest_checks);
+        self.rename_checks.extend(other.rename_checks);
         self.passwords.extend(other.passwords);
         self.accounts.extend(other.accounts);
         self.password_stops.extend(other.password_stops);
@@ -382,6 +408,11 @@ impl Effects {
             self.index_roots = other.index_roots;
         }
         self.index_retry.extend(other.index_retry);
+        self.results.extend(other.results);
+        self.find.extend(other.find);
+        self.find_stop.extend(other.find_stop);
+        self.result_facts.extend(other.result_facts);
+        self.result_checks.extend(other.result_checks);
     }
 
     /// Whether there is nothing to do.
@@ -401,6 +432,7 @@ impl Effects {
             && self.op_answers.is_empty()
             && self.bin_checks.is_empty()
             && self.dest_checks.is_empty()
+            && self.rename_checks.is_empty()
             && self.passwords.is_empty()
             && self.accounts.is_empty()
             && self.password_stops.is_empty()
@@ -414,6 +446,11 @@ impl Effects {
             && self.search_facts.is_empty()
             && self.index_roots.is_none()
             && self.index_retry.is_empty()
+            && self.results.is_empty()
+            && self.find.is_empty()
+            && self.find_stop.is_empty()
+            && self.result_facts.is_empty()
+            && self.result_checks.is_empty()
     }
 }
 
@@ -526,6 +563,10 @@ pub struct Core {
     next_menu: u64,
     /// « Rechercher partout » (lot 5).
     pub(crate) search: search::Searches,
+    /// Alt F7's window, while it is open.
+    pub(crate) advanced: Option<results::AdvancedWin>,
+    /// The names Alt F7 searched for, the most recent first (« Rechercher »'s list).
+    pub(crate) advanced_names: Vec<String>,
     /// The last tab id and the last generation given out.
     next_tab: u64,
     next_generation: u64,
@@ -566,6 +607,13 @@ impl Core {
             menu: None,
             next_menu: 0,
             search: search::Searches::new(&settings.search_history, &settings.index_drives),
+            advanced: None,
+            advanced_names: settings
+                .advanced_names
+                .iter()
+                .take(crate::settings::ADVANCED_NAMES)
+                .cloned()
+                .collect(),
             next_tab: 0,
             next_generation: 0,
         };
@@ -618,7 +666,8 @@ impl Core {
                             .tabs
                             .iter()
                             .map(|t| TabSession {
-                                path: t.path().to_string_lossy().into_owned(),
+                                // (a results tab is the folder it was on before)
+                                path: t.kept_path().to_string_lossy().into_owned(),
                                 sort: t.sort,
                                 view: t.view,
                                 locked: t.locked,
@@ -639,6 +688,7 @@ impl Core {
             favorites: self.favorites.clone(),
             search_history: self.search.history.clone(),
             index_drives: self.search.index_drives.clone(),
+            advanced_names: self.advanced_names.clone(),
             ..Settings::default()
         }
     }

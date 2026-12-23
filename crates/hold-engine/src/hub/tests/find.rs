@@ -1,0 +1,357 @@
+//! Alt F7's search through the hub (lot 5): a real [`Finder`] over a fake index.
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use hold_core::keymap::Action;
+use hold_core::ops::Work;
+use hold_core::search::{Advanced, Hit, Places, Query, Rank};
+use hold_core::snapshot::{ListingState, Snapshot};
+use hold_core::state::Effects;
+
+use super::{Rig, rig};
+use crate::finder::{FindIndex, FindSkip, FindSource, Member};
+
+/// An index that finds `D:\x\rapport.xyz` and `D:\x\sous` for `rapport`; any other name's
+/// search waits until it is cancelled, and notes it (the hub's other tests hand their results
+/// by hand to a search that runs).
+#[derive(Default)]
+pub(in crate::hub) struct FakeFindIndex {
+    /// How many searches were cancelled.
+    pub cancelled: Mutex<usize>,
+}
+
+impl FindIndex for FakeFindIndex {
+    fn find(
+        &self,
+        query: &Query,
+        _under: Option<&Path>,
+        _hidden: bool,
+        _folders: bool,
+        _max: usize,
+        cancel: &AtomicBool,
+    ) -> Option<Vec<Hit>> {
+        if *query != Query::parse("rapport") {
+            let end = Instant::now() + Duration::from_secs(10);
+            while !cancel.load(Ordering::Relaxed) && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            *self.cancelled.lock().unwrap() += 1;
+            return None;
+        }
+        let hit = |path: &str, is_dir: bool| Hit {
+            rank: Rank::default(),
+            path: PathBuf::from(path),
+            is_dir,
+        };
+        Some(vec![
+            hit(r"D:\x\rapport.xyz", false),
+            hit(r"D:\x\sous", true),
+        ])
+    }
+}
+
+/// A disk where nothing is.
+pub(in crate::hub) struct NoDisk;
+
+impl FindSource for NoDisk {
+    fn list(&self, _dir: &Path) -> Result<Vec<hold_core::entry::Entry>, FindSkip> {
+        Err(FindSkip::Gone)
+    }
+
+    fn open_read(&self, _file: &Path) -> Result<Box<dyn std::io::Read + Send>, FindSkip> {
+        Err(FindSkip::Gone)
+    }
+
+    fn members(
+        &self,
+        _file: &Path,
+        _cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<Vec<Member>>, FindSkip> {
+        Ok(None)
+    }
+}
+
+fn indexed(text: &str) -> Advanced {
+    let mut rule = Advanced::named(text, Places::Indexed);
+    rule.folders = true;
+    rule
+}
+
+impl Rig {
+    /// Alt F7's search `rule` started from the active tab.
+    fn find(&self, rule: Advanced) {
+        self.hub.intent(move |core| {
+            let mut fx = core.advanced_open(false);
+            fx.merge(core.advanced_start(rule));
+            fx
+        });
+    }
+
+    /// Waits for a results tab, listed, whose status line satisfies `ok`.
+    fn results_until(&self, ok: impl Fn(&str) -> bool) -> Snapshot {
+        self.until(|s| {
+            let tab = &s.panes[0].tab;
+            tab.listing == ListingState::Ready
+                && tab.results.as_ref().is_some_and(|r| ok(&r.status))
+        })
+    }
+
+    /// The rows of the active tab: name and size.
+    fn result_rows(&self, s: &Snapshot) -> Vec<(String, String)> {
+        let v = &s.panes[0].tab;
+        self.hub
+            .rows(v.id, v.generation, 0, 50)
+            .unwrap()
+            .rows
+            .into_iter()
+            .map(|r| (r.0, r.2))
+            .collect()
+    }
+
+    fn cancelled(&self) -> usize {
+        *self.find_index.cancelled.lock().unwrap()
+    }
+
+    /// Waits until the fake index saw `n` searches cancelled.
+    fn until_cancelled(&self, n: usize) {
+        let end = Instant::now() + Duration::from_secs(10);
+        while self.cancelled() < n {
+            assert!(Instant::now() < end, "the search was never stopped");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+#[test]
+fn a_search_started_fills_its_tab() {
+    let r = rig(None);
+    r.ready();
+    r.find(indexed("rapport"));
+    let s = r.results_until(|status| status.contains("trouvés dans l'index"));
+    let names: Vec<String> = r.result_rows(&s).into_iter().map(|(n, _)| n).collect();
+    assert!(names.iter().any(|n| n.ends_with("rapport")), "{names:?}");
+    assert!(names.iter().any(|n| n.ends_with("sous")), "{names:?}");
+}
+
+#[test]
+fn escape_stops_the_search_with_its_line() {
+    let r = rig(None);
+    r.ready();
+    r.find(indexed("lent"));
+    r.results_until(|status| status.starts_with("Recherche"));
+    r.hub.intent(|core| core.act(Action::SearchStop, 10, 1));
+    r.results_until(|status| status.starts_with("Arrêtée"));
+    // the finder was told: the index's search gave up
+    r.until_cancelled(1);
+}
+
+#[test]
+fn a_search_started_again_replaces_the_one_before() {
+    let r = rig(None);
+    r.ready();
+    r.find(indexed("lent"));
+    r.results_until(|status| status.starts_with("Recherche"));
+    // « Rechercher » again from the results tab, another name
+    r.find(indexed("rapport"));
+    r.until_cancelled(1);
+    let s = r.results_until(|status| status.contains("trouvés dans l'index"));
+    assert_eq!(s.panes[0].tabs.len(), 2, "the same results tab");
+    assert!(
+        r.result_rows(&s)
+            .iter()
+            .any(|(n, _)| n.ends_with("rapport")),
+        "the new search's results"
+    );
+}
+
+#[test]
+fn the_sizes_of_results_from_the_index_are_read() {
+    let r = rig(None);
+    r.ready();
+    r.find(indexed("rapport"));
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        let s = r.results_until(|status| status.contains("trouvés dans l'index"));
+        let rows = r.result_rows(&s);
+        let size = rows
+            .iter()
+            .find(|(n, _)| n.ends_with("rapport"))
+            .map(|(_, size)| size.clone())
+            .unwrap_or_default();
+        if size == "7\u{a0}o" {
+            break;
+        }
+        assert!(Instant::now() < end, "the size never read: {rows:?}");
+        r.hub.intent(|_| hold_core::state::Effects::default());
+    }
+    assert!(r.facts.reads.load(Ordering::SeqCst) >= 1);
+}
+
+#[test]
+fn results_found_in_an_archive_reach_the_tab() {
+    use std::sync::{Arc, mpsc};
+
+    use hold_core::entry::{Entry, EntryKind};
+
+    use crate::finder::{FindSink, Found};
+    use crate::hub::FindTo;
+
+    let r = rig(None);
+    r.ready();
+    // (a search of the index that runs until it is stopped: the results are handed by hand)
+    let (tx, rx) = mpsc::channel();
+    r.hub.intent(move |core| {
+        let mut fx = core.advanced_open(false);
+        fx.merge(core.advanced_start(indexed("attend")));
+        tx.send((fx.find[0].tab, fx.find[0].run)).unwrap();
+        fx
+    });
+    let (tab, run) = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    let sink = FindTo {
+        me: Arc::downgrade(&r.hub.inner),
+        unknown: Mutex::new(Vec::new()),
+    };
+    sink.found(
+        tab,
+        run,
+        vec![
+            Found {
+                path: PathBuf::from(r"D:\x\docs.zip"),
+                entry: Entry::new("facture.pdf", EntryKind::File, 42, 1, 0),
+                inside: Some("2024/facture.pdf".into()),
+            },
+            Found {
+                path: PathBuf::from(r"D:\x\a.pdf"),
+                entry: Entry::new("a.pdf", EntryKind::File, 7, 1, 0),
+                inside: None,
+            },
+        ],
+    );
+    let s = r.until(|s| {
+        let t = &s.panes[0].tab;
+        t.id == tab && t.row_count == 2 && t.listing == ListingState::Ready
+    });
+    let v = &s.panes[0].tab;
+    let page = r.hub.rows(v.id, v.generation, 0, 10).unwrap();
+    let names: Vec<&str> = page.rows.iter().map(|row| row.0.as_str()).collect();
+    let at = names
+        .iter()
+        .position(|n| *n == "facture")
+        .expect("the member's name");
+    let folders = page.folders.expect("the Folder column");
+    assert_eq!(folders[at][1], r"D:\x\docs.zip\2024");
+    // (a member's size and date are the table's: not read again)
+    assert_eq!(*sink.unknown.lock().unwrap(), Vec::<PathBuf>::new());
+    r.hub.intent(move |core| core.tab_close(tab));
+}
+
+/// A rename in a results tab: its name is looked for in the result's folder off the intents
+/// thread; taken, the field says so; free, the rename runs.
+#[test]
+fn a_rename_in_a_results_tab_looks_for_its_name_in_the_folder() {
+    let r = rig(None);
+    r.ready();
+    r.find(indexed("rapport"));
+    r.results_until(|status| status.contains("trouvés dans l'index"));
+    let commit = |name: &'static str| {
+        r.hub.intent_wait(move |core| {
+            let mut fx = Effects::default();
+            if core.snapshot().panes[0].tab.rename.is_none() {
+                for _ in 0..5 {
+                    let at = core.snapshot().panes[0].tab.cursor_name.clone();
+                    if at.is_some_and(|n| n.ends_with("rapport.xyz")) {
+                        break;
+                    }
+                    fx.merge(core.act(Action::Down, 10, 1));
+                }
+                fx.merge(core.act(Action::RenameInPlace, 10, 1));
+            }
+            let tab = core.snapshot().panes[0].tab.id;
+            fx.merge(core.rename_commit(tab, name, false));
+            fx
+        });
+    };
+    // taken: the refusal in the field, with the name found
+    commit("PRIS.xyz");
+    let s = r.until(|s| {
+        s.panes[0]
+            .tab
+            .rename
+            .as_ref()
+            .is_some_and(|f| f.refusal.is_some())
+    });
+    let field = s.panes[0].tab.rename.clone().expect("still open");
+    assert_eq!(
+        field.refusal.as_deref(),
+        Some("« Pris.xyz » existe déjà ici.")
+    );
+    let asked = r.ops.names_asked.lock().unwrap().clone();
+    assert_eq!(
+        asked,
+        [(
+            PathBuf::from(r"D:\x\PRIS.xyz"),
+            Some("hold-rename-look".to_string())
+        )]
+    );
+    assert!(r.ops.runs.lock().unwrap().is_empty(), "no rename");
+    // free: the rename runs, the field closes
+    commit("libre.xyz");
+    r.until(|s| s.panes[0].tab.rename.is_none());
+    let end = Instant::now() + Duration::from_secs(10);
+    while r.ops.runs.lock().unwrap().is_empty() {
+        assert!(Instant::now() < end, "the rename in time");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        r.ops.runs.lock().unwrap()[0].0,
+        Work::Rename {
+            from: PathBuf::from(r"D:\x\rapport.xyz"),
+            to: PathBuf::from(r"D:\x\libre.xyz"),
+        }
+    );
+}
+
+#[test]
+fn results_a_deletion_may_have_taken_are_looked_for_on_disk() {
+    let r = rig(None);
+    r.ready();
+    let run = std::sync::Arc::new(Mutex::new(0));
+    let ran = run.clone();
+    r.hub.intent(move |core| {
+        let mut fx = core.advanced_open(false);
+        let started = core.advanced_start(indexed("rapport"));
+        *ran.lock().unwrap() = started.find[0].run;
+        fx.merge(started);
+        fx
+    });
+    let s = r.results_until(|status| status.contains("trouvés dans l'index"));
+    let tab = s.panes[0].tab.id;
+    let run = *run.lock().unwrap();
+    // (the fake disk says what had `rapport` in its name is gone, the rest is there)
+    r.hub.intent(move |_| {
+        let mut fx = Effects::default();
+        fx.result_checks.push(hold_core::state::ResultCheckJob {
+            tab,
+            run,
+            paths: vec![
+                PathBuf::from(r"D:\x\rapport.xyz"),
+                PathBuf::from(r"D:\x\sous"),
+            ],
+        });
+        fx
+    });
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        let s = r.results_until(|_| true);
+        let names: Vec<String> = r.result_rows(&s).into_iter().map(|(n, _)| n).collect();
+        if names.len() == 1 {
+            assert!(names[0].ends_with("sous"), "{names:?}");
+            break;
+        }
+        assert!(Instant::now() < end, "the gone result left: {names:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}

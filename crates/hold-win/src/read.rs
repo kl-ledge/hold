@@ -63,9 +63,11 @@ pub fn is_online_only(attrs: u32) -> bool {
     attrs & cloud.0 != 0
 }
 
-/// Opens `path`, that very name ([`verbatim`]), for reading, shared for reading, writing and
-/// deleting.
-fn open_shared(path: &Path) -> io::Result<File> {
+/// Opens `path`, that very name ([`verbatim`], so a path past 260 characters too), for
+/// reading, shared for reading, writing and deleting: nobody is stopped by the reading.
+///
+/// Reading a file that is online only downloads it: see [`is_online_only`] first.
+pub fn open_shared(path: &Path) -> io::Result<File> {
     OpenOptions::new()
         .read(true)
         .share_mode((FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE).0)

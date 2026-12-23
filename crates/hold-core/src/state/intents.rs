@@ -90,8 +90,12 @@ impl Core {
 
     /// A key, a button or a menu, on the active pane. `page_rows` is how many rows the
     /// list shows, for PgUp and PgDn; `columns` how many tiles a line of the Icons view
-    /// holds, for ↑ and ↓ there. While the viewer is open, only its own keys act.
+    /// holds, for ↑ and ↓ there. While the viewer is open, only its own keys act; while Alt
+    /// F7's window is, none: it has its own (« Rechercher », « Annuler »).
     pub fn act(&mut self, action: Action, page_rows: u32, columns: u32) -> Effects {
+        if self.advanced.is_some() {
+            return Effects::default();
+        }
         if let Some(fx) = self.search_action(action) {
             return fx;
         }
@@ -108,6 +112,9 @@ impl Core {
         let run = self.mark_run;
         self.begin();
         let mut fx = Effects::default();
+        if self.results_key(action, &mut fx) {
+            return fx;
+        }
         let (p, t) = self.active();
         let page = page_rows.max(1);
         let icons = self.tab(p, t).view == View::Icons;
@@ -370,7 +377,10 @@ impl Core {
             | Action::SearchOpenOther
             | Action::SearchClose
             | Action::SearchLeave
-            | Action::SearchForget => {}
+            | Action::SearchForget
+            | Action::SearchAllToPane => {}
+            // the results tab's (`state/results.rs`), taken before
+            Action::AdvancedSearch | Action::AdvancedSearchContent | Action::SearchStop => {}
             // lot 3's operations (`state/ops.rs`)
             Action::CopyToOther
             | Action::Compress
@@ -1061,6 +1071,7 @@ impl Core {
             }
             return;
         }
+        let was = self.tab(p, t).cursor.target.clone();
         let tab = self.tab_mut(p, t);
         // Going on from a folder whose first entries have not come in yet: the place to go
         // back to on failure stays the one before it.
@@ -1081,6 +1092,8 @@ impl Core {
             }
         }
         let to = tab.path().to_path_buf();
+        self.results_went(p, t, &from, &to, &was);
+        let tab = self.tab_mut(p, t);
         tab.marks.clear();
         // another folder: no quick filter
         tab.filter = None;
@@ -1096,7 +1109,7 @@ impl Core {
         self.list(p, t, fx);
     }
 
-    /// Ctrl R, F2: the folder listed again, the cursor kept on its entry. The list shown stays
+    /// Ctrl R: the folder listed again, the cursor kept on its entry. The list shown stays
     /// until the first batch comes in. A folder gone since gives its first parent that exists,
     /// with the alert.
     pub(super) fn refresh(&mut self, p: usize, t: usize, fx: &mut Effects) {
@@ -1141,7 +1154,7 @@ impl Core {
         };
         // (inside an archive the sizes are the table's: asked again of the new one)
         let again = match tab.place {
-            Place::Disk => Vec::new(),
+            Place::Disk | Place::Results(_) => Vec::new(),
             Place::Archive(_) => tab.sizes.names(),
         };
         let keep_sizes = again.is_empty();
@@ -1166,7 +1179,9 @@ impl Core {
             return;
         };
         let to = path::join(tab.path(), &entry.name);
-        if entry.is_dir() {
+        if tab.result_member(&entry.name).is_some() {
+            self.results_open_member(p, t, row, fx);
+        } else if entry.is_dir() {
             self.go(p, t, Step::To(to), fx);
         } else if tab.inside() {
             let entry = entry.clone();
@@ -1619,6 +1634,8 @@ impl Core {
         if remember {
             pane.remember(t, &tab);
         }
+        self.results_closed(&tab, fx);
+        let pane = &mut self.panes[p];
         fx.cancel.push(tab.id);
         if tab.sizes.busy() {
             fx.cancel_sizes.push(tab.id);

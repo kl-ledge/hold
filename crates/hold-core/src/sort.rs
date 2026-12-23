@@ -25,6 +25,8 @@ pub enum SortKey {
     Modified,
     /// No sort: the order the disk gave (Ctrl F7).
     Unsorted,
+    /// The folder a search's result is in (the results tab's « Dossier » column).
+    Folder,
 }
 
 /// Ascending or descending.
@@ -77,7 +79,7 @@ impl SortSpec {
         }
         let dir = match key {
             SortKey::Modified | SortKey::Size => SortDir::Desc,
-            SortKey::Name | SortKey::Ext | SortKey::Unsorted => SortDir::Asc,
+            SortKey::Name | SortKey::Ext | SortKey::Unsorted | SortKey::Folder => SortDir::Asc,
         };
         Self { key, dir }
     }
@@ -111,7 +113,9 @@ impl SortSpec {
     /// Compares two entries. Ties of the key are broken by name; without a sort, entries of
     /// a kind compare equal (their order is the disk's, see [`sort_indices`](Self::sort_indices)).
     pub fn compare(&self, a: &Entry, b: &Entry) -> Ordering {
-        self.compare_with(a, b, || natural_cmp(&a.name, &b.name))
+        self.compare_with(a, b, || {
+            natural_cmp(a.shown_name(), b.shown_name()).then_with(|| a.name.cmp(&b.name))
+        })
     }
 
     /// [`compare`](Self::compare) with the order of the two names handed in: `names` is asked
@@ -126,6 +130,7 @@ impl SortSpec {
             SortKey::Modified => a.modified_ms.cmp(&b.modified_ms),
             SortKey::Size => a.size.cmp(&b.size),
             SortKey::Ext => natural_cmp(&a.ext, &b.ext),
+            SortKey::Folder => natural_cmp(a.folder(), b.folder()),
             SortKey::Unsorted => return Ordering::Equal,
         };
         self.directed(primary.then_with(names))
@@ -158,7 +163,7 @@ impl SortSpec {
                 self.directed(
                     size(a)
                         .cmp(&size(b))
-                        .then_with(|| natural_cmp(&a.name, &b.name)),
+                        .then_with(|| natural_cmp(a.shown_name(), b.shown_name())),
                 )
             }
             _ => self.compare(a, b),
@@ -168,7 +173,7 @@ impl SortSpec {
     /// Whether this sort breaks many ties by name, so that making each name's key once
     /// ([`NameKeys`]) pays: a sort by name, and by extension, which most entries share.
     fn names_decide(&self) -> bool {
-        matches!(self.key, SortKey::Name | SortKey::Ext)
+        matches!(self.key, SortKey::Name | SortKey::Ext | SortKey::Folder)
     }
 
     /// [`sort_indices`](Self::sort_indices), with the folders' sizes known: by index in
@@ -190,7 +195,7 @@ impl SortSpec {
                 self.directed(
                     size(x)
                         .cmp(&size(y))
-                        .then_with(|| natural_cmp(&a.name, &b.name)),
+                        .then_with(|| natural_cmp(a.shown_name(), b.shown_name())),
                 )
             })
         });
@@ -252,7 +257,7 @@ impl NameKeys {
         for &i in idx {
             if let Some(e) = entries.get(i as usize) {
                 let start = keys.weights.len();
-                keys.push_key(&e.name);
+                keys.push_key(e.shown_name());
                 keys.spans[i as usize] = (start as u32, (keys.weights.len() - start) as u32);
             }
         }
@@ -290,14 +295,17 @@ impl NameKeys {
     /// The order [`natural_cmp`] gives `a` and `b` (entries `x` and `y`).
     fn compare(&self, x: u32, y: u32, a: &Entry, b: &Entry) -> Ordering {
         let (Some(ka), Some(kb)) = (self.key(x), self.key(y)) else {
-            return natural_cmp(&a.name, &b.name);
+            return natural_cmp(a.shown_name(), b.shown_name()).then_with(|| a.name.cmp(&b.name));
         };
         let by_weights = match ka.iter().zip(kb).position(|(p, q)| p != q) {
             Some(i) => ka[i].cmp(&kb[i]),
             None => ka.len().cmp(&kb.len()),
         };
-        // (names alike in every weight: their exact bytes, as `natural_cmp` breaks the tie)
-        by_weights.then_with(|| a.name.cmp(&b.name))
+        // (names alike in every weight: their exact bytes, as `natural_cmp` breaks the tie; a
+        // search's results of one name, by their whole path)
+        by_weights
+            .then_with(|| a.shown_name().cmp(b.shown_name()))
+            .then_with(|| a.name.cmp(&b.name))
     }
 }
 
