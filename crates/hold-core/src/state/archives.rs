@@ -1,0 +1,298 @@
+//! Inside archives (lot 4): where a tab is, how one is entered, and what is not done there.
+//!
+//! A tab's place is what its listing says ([`Core::on_place`]). Before that the state keeps what
+//! it knows itself: the file it just entered, or an archive a tab is in already.
+//!
+//! Nothing is written inside an archive, and no path of one is handed to Windows, whose shell
+//! would go into a zip and change it. The keys are refused by [`Core::refused_key`], every other
+//! way to write by [`Core::refused_inside`], both before anything is done.
+//! What the state cannot know (a destination typed, a hidden pane's folder), the operation's
+//! worker looks at on the disk before it starts (`hold-engine`).
+
+use std::path::{Path, PathBuf};
+
+use super::intents::Step;
+use super::tab::{Cursor, Fallback, ListState, Target};
+use super::{Core, Effects, LookJob};
+use crate::archive::{ArchivePlace, Place, opens_on_enter};
+use crate::entry::Entry;
+use crate::keymap::Action;
+use crate::listing::TabId;
+use crate::messages::{self, Alert};
+use crate::ops::{Member, Mode, Source, Work};
+use crate::path;
+use crate::programs::is_program;
+
+impl Core {
+    /// Where the folder of tab `tab`'s listing `generation` is: told before the entries, and
+    /// again when more is known (an archive's kind, once it is read). Returns whether the state
+    /// changed; dropped when late.
+    pub fn on_place(&mut self, tab: TabId, generation: u64, mut place: Place) -> bool {
+        let Some((p, t)) = self.locate(tab) else {
+            return false;
+        };
+        let tab = self.tab_mut(p, t);
+        // (read again: it is still called what it was)
+        if let (Place::Archive(new), Some(old)) = (&mut place, tab.place.archive())
+            && new.kind.is_empty()
+            && path::same(&new.file, &old.file)
+        {
+            new.kind.clone_from(&old.kind);
+        }
+        if tab.awaiting != generation {
+            return false;
+        }
+        match &place {
+            Place::Disk => tab.on_disk = Some(tab.path().to_path_buf()),
+            // (what is told to be the archive, or in it, is no folder of the disk any more)
+            Place::Archive(a) => {
+                let within = |d: &PathBuf| path::below(&a.file, d).is_some();
+                if tab.on_disk.as_ref().is_some_and(within) {
+                    tab.on_disk = None;
+                }
+            }
+        }
+        if tab.place == place {
+            return false;
+        }
+        tab.place = place;
+        true
+    }
+
+    /// Whether a tab is inside an archive: the tables read are worth keeping.
+    pub fn in_archives(&self) -> bool {
+        self.panes
+            .iter()
+            .flat_map(|pane| &pane.tabs)
+            .any(|t| t.place != Place::Disk)
+    }
+
+    /// Where tab `t`'s folder is, before its listing says: in the archive it is in already, or
+    /// one another tab is in (of a pane shown: a hidden one is not kept up to date).
+    pub(super) fn place_known(&self, p: usize, t: usize) -> Place {
+        let tab = self.tab(p, t);
+        let others = self.panes[..self.shown()].iter().flat_map(|p| &p.tabs);
+        let known: Vec<ArchivePlace> = std::iter::once(&tab.place)
+            .chain(others.map(|t| &t.place))
+            .filter_map(|place| place.at(tab.path()))
+            .collect();
+        // (one whose kind is read, rather)
+        let best = known.iter().find(|a| !a.kind.is_empty()).or(known.first());
+        best.map_or(Place::Disk, |a| Place::Archive(a.clone()))
+    }
+
+    /// Ctrl PgDn: into the folder under the cursor, or the archive; for a file whose name is not
+    /// one that Enter enters, its content is looked at first ([`on_looked`](Self::on_looked)).
+    pub(super) fn enter_cursor(&mut self, p: usize, t: usize, fx: &mut Effects) {
+        let tab = self.tab(p, t);
+        let Some(entry) = tab.list.entry_at(tab.cursor.row, tab.up()) else {
+            return;
+        };
+        let at = path::join(tab.path(), &entry.name);
+        if entry.is_dir() {
+            self.go(p, t, Step::To(at), fx);
+        } else if tab.inside() {
+            // (an archive in an archive is a file like another)
+        } else if opens_on_enter(&entry.name) {
+            self.go(p, t, Step::Into(at), fx);
+        } else {
+            fx.look.push(LookJob {
+                tab: tab.id,
+                path: at,
+            });
+        }
+    }
+
+    /// The content of the file at `path` was looked at for tab `tab` (Ctrl PgDn): the tab enters
+    /// it if it is an archive. Nothing when the cursor has left it since, or the tab is not
+    /// shown any more.
+    pub fn on_looked(&mut self, tab: TabId, path: PathBuf, is_archive: bool) -> Effects {
+        let mut fx = Effects::default();
+        let Some((p, t)) = self.locate(tab).filter(|&(p, _)| p < self.shown()) else {
+            return fx;
+        };
+        let tab = self.tab(p, t);
+        let still = tab.list.state == ListState::Ready
+            && matches!(&tab.cursor.target,
+                Target::Entry(name) if path::same(&path::join(tab.path(), name), &path));
+        if is_archive && still {
+            // (as any action: a rename begun meanwhile closes, the alert goes)
+            let tab = self.tab_mut(p, t);
+            tab.rename = None;
+            tab.alert = None;
+            self.go(p, t, Step::Into(path), &mut fx);
+            self.follow_preview(&mut fx);
+        }
+        fx
+    }
+
+    /// Whether tab `t` is inside an archive, where the command asked is not done: the archive is
+    /// read only, and the alert line says so. Every command that writes asks this first.
+    pub(super) fn refused_inside(&mut self, p: usize, t: usize) -> bool {
+        let inside = self.tab(p, t).inside();
+        if inside {
+            self.say(p, t, messages::ARCHIVE_READ_ONLY);
+        }
+        inside
+    }
+
+    /// Whether `action` is not done because tab `t` is inside an archive, said in the alert line;
+    /// Alt Enter does nothing, without a word.
+    pub(super) fn refused_key(&mut self, p: usize, t: usize, action: Action) -> bool {
+        match action {
+            Action::MoveToOther
+            | Action::NewFolder
+            | Action::NewFile
+            | Action::Delete
+            | Action::DeletePermanent
+            | Action::Duplicate
+            | Action::RenameInPlace
+            | Action::ClipCut
+            | Action::ClipPaste => self.refused_inside(p, t),
+            Action::ClipCopy if self.tab(p, t).inside() => {
+                self.say(p, t, messages::COPY_OUT_INSTEAD);
+                true
+            }
+            Action::Properties => self.tab(p, t).inside(),
+            _ => false,
+        }
+    }
+
+    /// F5 inside an archive, and its menu's « Copier vers l'autre volet »: the Copy window for
+    /// `sources`, entries of tab `t`'s folder, which come out of it.
+    pub(super) fn copy_out(&mut self, p: usize, t: usize, sources: Vec<Source>) {
+        self.open_transfer_of(p, t, Mode::Copy, sources);
+    }
+
+    /// What comes out of the archive tab `t` is in, for `sources`, entries of its folder; `None` on
+    /// the disk.
+    pub(super) fn members(&self, p: usize, t: usize, sources: &[Source]) -> Option<Out> {
+        let tab = self.tab(p, t);
+        let place = tab.place.at(tab.path())?;
+        let members = sources.iter().map(|s| {
+            let entries = tab.list.entries.iter();
+            let entry = entries.into_iter().find(|e| *e.name == *s.name);
+            let size = entry.filter(|e| !e.is_dir()).map_or(0, |e| e.size);
+            member(&place, &s.name, s.is_dir, size)
+        });
+        Some(Out {
+            members: members.collect(),
+            archive: place.file.clone(),
+            base: place.inner.clone(),
+        })
+    }
+
+    /// Enter on the file `entry` of an archive (the viewer's button, the menu's « Ouvrir »): a
+    /// temporary copy of it, opened with its program. A program is never run from there (the
+    /// owner's decision of 2026-12-22): nothing is extracted, and the alert line says so.
+    pub(super) fn open_member(&mut self, p: usize, t: usize, entry: &Entry, fx: &mut Effects) {
+        if is_program(&entry.name, &self.env.vars.expand("%PATHEXT%")) {
+            self.say(p, t, messages::PROGRAM_NOT_RUN);
+            return;
+        }
+        let tab = self.tab(p, t);
+        let (id, Some(place)) = (tab.id, tab.place.at(tab.path())) else {
+            return;
+        };
+        let work = Work::OpenMember {
+            member: member(&place, &entry.name, false, entry.size),
+            archive: place.file,
+        };
+        self.start_once(work, id, fx);
+    }
+
+    /// Says `text` in tab `t`'s alert line.
+    pub(super) fn say(&mut self, p: usize, t: usize, text: &str) {
+        self.tab_mut(p, t).alert = Some(messages::sentence(text));
+    }
+
+    /// « Annuler » in the password window of `archive`, which tab `t` was entering: the tab goes
+    /// back to where it was, or to the archive's folder when it was nowhere (the session, a
+    /// folder passed in). No alert.
+    pub(super) fn leave_unread(&mut self, p: usize, t: usize, archive: &Path, fx: &mut Effects) {
+        let dir = self.tab(p, t).path().to_path_buf();
+        if self.goes_back(p, t) && self.stuck_in(p, t, &dir).is_none() {
+            self.go_back(p, t, dir, None, fx);
+            return;
+        }
+        self.leave_archive(p, t, archive, None, fx);
+    }
+
+    /// The archive tab `t` cannot be left from, one folder up after another: its folder `dir` could
+    /// not be read, and there is nowhere good to go back to. That is nowhere at all, a list that
+    /// itself failed, or a folder under `dir`, which every try to go up would bring back.
+    pub(super) fn stuck_in(&self, p: usize, t: usize, dir: &Path) -> Option<PathBuf> {
+        let tab = self.tab(p, t);
+        let archive = &tab.place.archive()?.file;
+        path::below(archive, dir)?;
+        let good = match &tab.fallback {
+            Some(Fallback::Restore(saved)) => {
+                let under = path::below(dir, saved.history.current());
+                saved.list.state != ListState::Failed && under.is_none_or(|rest| rest.is_empty())
+            }
+            _ => self.goes_back(p, t),
+        };
+        (!good).then(|| archive.clone())
+    }
+
+    /// Tab `t` goes to the folder of `archive`, the cursor on it, with `alert`.
+    pub(super) fn leave_archive(
+        &mut self,
+        p: usize,
+        t: usize,
+        archive: &Path,
+        alert: Option<Alert>,
+        fx: &mut Effects,
+    ) {
+        let (Some(up), Some(name)) = (path::parent(archive), path::file_name(archive)) else {
+            return;
+        };
+        let tab = self.tab_mut(p, t);
+        tab.fallback = None;
+        tab.history.replace_current(up);
+        tab.cursor = Cursor::on(Target::Entry(name.into()));
+        tab.marks.clear();
+        tab.filter = None;
+        tab.filter_first = false;
+        tab.unfiltered = None;
+        if alert.is_some() {
+            tab.alert = alert;
+        }
+        self.list(p, t, fx);
+    }
+
+    /// The folder of the disk tab `t` is in: inside an archive, the archive's.
+    pub(super) fn disk_folder(&self, p: usize, t: usize) -> PathBuf {
+        let tab = self.tab(p, t);
+        folder_on_disk(&tab.place, tab.path())
+    }
+}
+
+/// What an operation takes out of an archive.
+#[derive(Debug, Clone)]
+pub(super) struct Out {
+    pub archive: PathBuf,
+    pub members: Vec<Member>,
+    /// The folder they are in.
+    pub base: String,
+}
+
+/// The entry `name` of the folder `place` of an archive.
+pub(super) fn member(place: &ArchivePlace, name: &str, is_dir: bool, size: u64) -> Member {
+    Member {
+        path: match place.inner.as_str() {
+            "" => name.to_string(),
+            inner => format!("{inner}/{name}"),
+        },
+        is_dir,
+        size,
+    }
+}
+
+/// The folder of the disk that shows `path`, which is at `place`: itself, or its archive's.
+pub(super) fn folder_on_disk(place: &Place, path: &Path) -> PathBuf {
+    place
+        .archive()
+        .and_then(|a| path::parent(&a.file))
+        .unwrap_or_else(|| path.to_path_buf())
+}

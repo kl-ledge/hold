@@ -19,7 +19,9 @@ use std::time::{Duration, Instant};
 
 use hold_core::ops::queue::Lanes;
 use hold_core::ops::{OpId, Outcome, Progress, Resolve, Work};
-use hold_core::state::{BinCheckJob, Conflict, OpAnswer, OpControl, OpJob, RoomChoice};
+use hold_core::state::{
+    BinCheckJob, Conflict, DestCheckJob, DestRefused, OpAnswer, OpControl, OpJob, RoomChoice,
+};
 
 /// Where operations are carried out: the disk (`hold-win`), or a test's fake.
 pub trait OpSource: Send + Sync + 'static {
@@ -46,6 +48,8 @@ pub trait OpSink: Send + Sync + 'static {
     fn done(&self, id: OpId, outcome: Outcome);
     /// What the recycle bin refuses of a Delete window's items.
     fn bin_check(&self, check: u64, refused: Vec<PathBuf>);
+    /// Why the operation a Copy or Move window asks cannot go to its destination, if it cannot.
+    fn dest_check(&self, check: u64, refused: Option<DestRefused>);
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -207,6 +211,29 @@ impl Operations {
             });
     }
 
+    /// Looks at the destination a Copy or Move window asks for, on a `hold-dest-check` thread.
+    pub fn check_dest(&self, job: DestCheckJob) {
+        self.check_dest_with(job, crate::archives::refused_as_typed);
+    }
+
+    fn check_dest_with(
+        &self,
+        job: DestCheckJob,
+        look: impl FnOnce(&Work) -> Option<DestRefused> + Send + 'static,
+    ) {
+        let answer = DestAnswer {
+            sink: self.sink.clone(),
+            check: job.check,
+            refused: Some(DestRefused {
+                text: words::DEST_UNKNOWN.into(),
+                archive: None,
+            }),
+        };
+        let _ = std::thread::Builder::new()
+            .name("hold-dest-check".into())
+            .spawn(move || answer.give(look(&job.work)));
+    }
+
     /// The latest progress of each operation since the last call.
     pub fn take_progress(&self) -> Vec<(OpId, Progress)> {
         lock(&self.shared.progress).drain().collect()
@@ -246,6 +273,26 @@ impl Operations {
     }
 }
 
+/// Answers a look at a destination as it goes: also when its thread panics or never starts, so
+/// that the window never waits for ever.
+struct DestAnswer {
+    sink: Arc<dyn OpSink>,
+    check: u64,
+    refused: Option<DestRefused>,
+}
+
+impl DestAnswer {
+    fn give(mut self, refused: Option<DestRefused>) {
+        self.refused = refused;
+    }
+}
+
+impl Drop for DestAnswer {
+    fn drop(&mut self) {
+        self.sink.dest_check(self.check, self.refused.take());
+    }
+}
+
 impl Drop for Operations {
     fn drop(&mut self) {
         lock(&self.lanes).take();
@@ -270,6 +317,13 @@ fn carry_out(source: &dyn OpSource, job: &OpJob, ctl: &OpCtl) -> Outcome {
     }
     if ctl.cancelled() {
         return cancelled();
+    }
+    // (the state knows neither what a hidden pane's folder is, nor a path typed)
+    if let Some(why) = crate::archives::refused(&job.work) {
+        return Outcome {
+            fatal: Some(why.text),
+            ..Outcome::default()
+        };
     }
     let mut outcome = source.run(&job.work, ctl);
     outcome.cancelled |= ctl.cancelled();
@@ -385,6 +439,7 @@ impl OpCtl {
             }
             fn done(&self, _: OpId, _: Outcome) {}
             fn bin_check(&self, _: u64, _: Vec<PathBuf>) {}
+            fn dest_check(&self, _: u64, _: Option<DestRefused>) {}
         }
         let (send, replies) = mpsc::channel();
         OpCtl(Arc::new(CtlInner {
@@ -419,6 +474,9 @@ pub mod words {
     /// No thread could be started for the operation.
     pub const NO_THREAD: &str = "Hold n'a pas pu lancer l'opération.";
 
+    /// The destination could not be looked at.
+    pub const DEST_UNKNOWN: &str = "Impossible de vérifier cette destination.";
+
     /// Windows' message without the ` (os error 5)` Rust adds, and without its line end.
     pub fn os_text(message: &str) -> String {
         let text = message.trim();
@@ -450,7 +508,101 @@ pub mod words {
 
 #[cfg(test)]
 mod tests {
-    use super::words;
+    use super::*;
+
+    /// Notes what it is asked to carry out.
+    #[derive(Default)]
+    struct Disk(Mutex<Vec<Work>>);
+
+    impl OpSource for Disk {
+        fn lanes(&self, _: &[PathBuf]) -> Lanes {
+            Lanes::default()
+        }
+
+        fn run(&self, work: &Work, _: &OpCtl) -> Outcome {
+            lock(&self.0).push(work.clone());
+            Outcome::default()
+        }
+
+        fn bin_refused(&self, _: &[PathBuf]) -> Vec<PathBuf> {
+            Vec::new()
+        }
+    }
+
+    struct Ends(Mutex<Sender<Outcome>>);
+
+    impl OpSink for Ends {
+        fn lanes(&self, _: OpId, _: Lanes) {}
+        fn conflicts(&self, _: OpId, _: Vec<Conflict>) {}
+        fn room(&self, _: OpId, _: u64, _: u64, _: String) {}
+        fn done(&self, _: OpId, outcome: Outcome) {
+            let _ = lock(&self.0).send(outcome);
+        }
+        fn bin_check(&self, _: u64, _: Vec<PathBuf>) {}
+        fn dest_check(&self, _: u64, _: Option<DestRefused>) {}
+    }
+
+    #[test]
+    fn what_goes_through_a_file_is_never_carried_out() {
+        let file = std::env::temp_dir().join(format!("hold-through-{}.txt", std::process::id()));
+        std::fs::write(&file, "x").unwrap();
+        let disk = Arc::new(Disk::default());
+        let (tx, ended) = mpsc::channel();
+        let ops = Operations::new(disk.clone(), Arc::new(Ends(Mutex::new(tx))));
+        let run = |id: u64, path: PathBuf| {
+            ops.start(OpJob {
+                id: OpId(id),
+                work: Work::NewFolder { path },
+                short: true,
+            });
+            ended.recv_timeout(Duration::from_secs(20)).unwrap()
+        };
+        let out = run(1, file.join("neuf"));
+        assert!(
+            out.fatal
+                .unwrap()
+                .ends_with("est un fichier, pas un dossier.")
+        );
+        assert!(lock(&disk.0).is_empty());
+        assert_eq!(run(2, file.with_extension("neuf")).fatal, None);
+        assert_eq!(lock(&disk.0).len(), 1);
+        std::fs::remove_file(&file).unwrap();
+    }
+
+    /// A look at a destination that ends without an answer, or never starts, still gives one.
+    #[test]
+    fn a_destination_always_has_an_answer() {
+        struct Said(Mutex<Sender<(u64, Option<DestRefused>)>>);
+        impl OpSink for Said {
+            fn lanes(&self, _: OpId, _: Lanes) {}
+            fn conflicts(&self, _: OpId, _: Vec<Conflict>) {}
+            fn room(&self, _: OpId, _: u64, _: u64, _: String) {}
+            fn done(&self, _: OpId, _: Outcome) {}
+            fn bin_check(&self, _: u64, _: Vec<PathBuf>) {}
+            fn dest_check(&self, check: u64, refused: Option<DestRefused>) {
+                let _ = lock(&self.0).send((check, refused));
+            }
+        }
+        let (tx, said) = mpsc::channel();
+        let ops = Operations::new(Arc::new(Disk::default()), Arc::new(Said(Mutex::new(tx))));
+        let job = |check| DestCheckJob {
+            check,
+            work: Work::NewFolder { path: "x".into() },
+        };
+        ops.check_dest_with(job(1), |_| panic!("on purpose"));
+        let unknown = Some(DestRefused {
+            text: words::DEST_UNKNOWN.into(),
+            archive: None,
+        });
+        let next = || said.recv_timeout(Duration::from_secs(20)).unwrap();
+        assert_eq!(next(), (1, unknown));
+        ops.check_dest_with(job(2), |_| None);
+        assert_eq!(next(), (2, None));
+        assert!(
+            said.recv_timeout(Duration::from_millis(50)).is_err(),
+            "once"
+        );
+    }
 
     #[test]
     fn windows_messages_lose_rust_s_code() {

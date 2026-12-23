@@ -29,7 +29,8 @@
 //! Blocking: call from a worker thread.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use windows::Win32::Foundation::{HLOCAL, LocalFree};
 use windows::Win32::Storage::FileSystem::{
@@ -450,6 +451,10 @@ pub(crate) fn user_bin(root: &str) -> Option<PathBuf> {
     Some(bin)
 }
 
+/// How many items are renamed into the bin at once, at most, and how many make a thread worth it.
+const THREADS: usize = 4;
+const PER_THREAD: usize = 8;
+
 /// Sends what it can of `paths` to the Recycle Bin by renaming (see the module notes) and
 /// returns the rest, for the shell's engine. Each item done is added to `tracker.results` as
 /// (original, its `$R` path), as the engine does. Nothing at all is done (all of `paths`
@@ -491,35 +496,52 @@ pub fn recycle(paths: &[PathBuf], tracker: &Arc<Tracker>) -> Vec<PathBuf> {
         return all();
     }
 
-    let mut rest = Vec::new();
     let deleted = now_filetime();
-    let mut seed = deleted ^ u64::from(std::process::id()).rotate_left(32);
+    let seed = deleted ^ u64::from(std::process::id()).rotate_left(32);
     let count = u32::try_from(paths.len()).unwrap_or(u32::MAX);
-    for (i, (p, &(size, cloud))) in paths.iter().zip(&sizes).enumerate() {
-        if tracker.cancelled() {
-            rest.extend_from_slice(&paths[i..]);
-            break;
-        }
-        (tracker.on_progress)(
-            count,
-            u32::try_from(i).unwrap_or(u32::MAX),
-            p.file_name().map(|n| n.to_string_lossy().into_owned()),
-        );
-        if cloud {
-            // the shell's engine takes it: renaming it into the bin would fetch it first
-            rest.push(p.clone());
-            continue;
-        }
-        let original = p.to_string_lossy();
-        let original = original
-            .strip_prefix(r"\\?\")
-            .unwrap_or(&original)
-            .to_string();
-        match recycle_one(p, &original, size, deleted, &bin, &mut seed) {
-            Some(r) => {
-                notify_gone(p, r.is_dir);
-                lock(&tracker.results).push((p.clone(), r.path));
+    let (next, over) = (AtomicUsize::new(0), AtomicU32::new(0));
+    let gone: Mutex<Vec<Option<PathBuf>>> = Mutex::new(vec![None; paths.len()]);
+    let work = || {
+        while !tracker.cancelled() {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            let (Some(p), Some(&(size, cloud))) = (paths.get(i), sizes.get(i)) else {
+                break;
+            };
+            (tracker.on_progress)(
+                count,
+                over.load(Ordering::Relaxed),
+                p.file_name().map(|n| n.to_string_lossy().into_owned()),
+            );
+            // (what is only in the cloud is the shell's engine's: renaming it into the bin would
+            // fetch it first)
+            if !cloud {
+                let original = p.to_string_lossy();
+                let original = original.strip_prefix(r"\\?\").unwrap_or(&original);
+                // (its own names in the bin)
+                let mut seed = seed.wrapping_add((i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+                if let Some(r) = recycle_one(p, original, size, deleted, &bin, &mut seed) {
+                    notify_gone(p, r.is_dir);
+                    lock(&gone)[i] = Some(r.path);
+                }
             }
+            over.fetch_add(1, Ordering::Relaxed);
+        }
+    };
+    // Windows' rename into the bin waits, over ten milliseconds a file where an antivirus looks at
+    // it: several at once
+    let threads = (paths.len() / PER_THREAD).clamp(1, THREADS);
+    std::thread::scope(|s| {
+        for _ in 1..threads {
+            // (one that does not start leaves its share to the others)
+            let _ = std::thread::Builder::new().spawn_scoped(s, work);
+        }
+        work();
+    });
+    // (told in the order they were given)
+    let mut rest = Vec::new();
+    for (p, r) in paths.iter().zip(lock(&gone).drain(..)) {
+        match r {
+            Some(r) => lock(&tracker.results).push((p.clone(), r)),
             None => rest.push(p.clone()),
         }
     }
@@ -545,16 +567,44 @@ pub fn bin_refuses(settings: BinSettings, fixed: bool, size: u64) -> bool {
 /// Whether Windows will not recycle at least one of `paths` (see [`bin_refuses`]). Reads
 /// the bin's settings and the items' sizes: not for the window's thread.
 pub fn bin_refuses_any(paths: &[PathBuf]) -> bool {
-    paths.iter().any(|p| {
-        if !on_fixed_drive(p) {
+    let mut refuses = refusals();
+    paths.iter().any(|p| refuses(p))
+}
+
+/// Those of `paths` that Windows will not recycle ([`bin_refuses_any`]), in their order.
+pub fn bin_refused(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut refuses = refusals();
+    paths.iter().filter(|p| refuses(p)).cloned().collect()
+}
+
+/// Whether Windows will not recycle a path, asked for several: the settings of a drive's bin are
+/// read once, for they take milliseconds.
+fn refusals() -> impl FnMut(&Path) -> bool {
+    let mut drives: Vec<(String, bool, BinSettings)> = Vec::new();
+    move |p| {
+        // (a share: no bin)
+        let Some(root) = drive_root(p) else {
             return true;
-        }
-        let settings = bin_settings(p);
-        settings.disabled
-            || settings
-                .max_bytes
-                .is_some_and(|_| bin_refuses(settings, true, size_of(p).0))
-    })
+        };
+        let at = drives.iter().position(|(r, ..)| *r == root);
+        let at = at.unwrap_or_else(|| {
+            let fixed = on_fixed_drive(p);
+            let settings = if fixed {
+                bin_settings(p)
+            } else {
+                BinSettings::default()
+            };
+            drives.push((root, fixed, settings));
+            drives.len() - 1
+        });
+        let (_, fixed, settings) = drives[at];
+        // (the size, only where it counts)
+        let size = match settings.max_bytes {
+            Some(_) if fixed && !settings.disabled => size_of(p).0,
+            _ => 0,
+        };
+        bin_refuses(settings, fixed, size)
+    }
 }
 
 struct Done {
@@ -857,6 +907,15 @@ mod tests {
         let t = std::env::temp_dir();
         let s = bin_settings(&t);
         assert_eq!(bin_refuses_any(&[t.join("absent")]), s.disabled);
+        // each on its own, whatever is beside it
+        let (share, here) = (
+            PathBuf::from(r"\\hold-test-nobody\share\b"),
+            t.join("absent"),
+        );
+        let refused = bin_refused(&[here.clone(), share.clone(), here.clone()]);
+        if !s.disabled {
+            assert_eq!(refused, [share]);
+        }
     }
 
     /// The bin's icon state in the registry is what Windows' own count says after an update.
@@ -962,6 +1021,44 @@ mod tests {
     /// A folder and a file go to the real bin, one rename each: each is in this user's
     /// `$Recycle.Bin` with its `$I` record, and Explorer lists it. Then taken back out (only
     /// the test's own items).
+    /// Several at once, told in the order they were given; what cannot go is given back.
+    #[test]
+    fn many_items_keep_their_order() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let _bin = hold_bin();
+        let s = Scratch::new("many");
+        if not_run_without_fast_bin("fastrecycle::tests::many_items_keep_their_order", &s.0) {
+            return;
+        }
+        let files: Vec<PathBuf> = (0..200).map(|i| s.0.join(format!("f{i}.txt"))).collect();
+        for (i, f) in files.iter().enumerate() {
+            std::fs::write(f, format!("{i}")).unwrap();
+        }
+        let mut open = std::fs::File::options();
+        let held = open.read(true).share_mode(1).open(&files[120]).unwrap();
+        let t = tracker();
+        let rest = recycle(&files, &t);
+        drop(held);
+        let pairs = lock(&t.results).clone();
+        let of_each: Vec<Option<String>> = pairs
+            .iter()
+            .map(|(_, r)| std::fs::read_to_string(r).ok())
+            .collect();
+        take_out_of_bin(&pairs);
+        assert_eq!(rest, [files[120].clone()]);
+        let went: Vec<usize> = (0..200).filter(|&i| i != 120).collect();
+        let from: Vec<&PathBuf> = pairs.iter().map(|(p, _)| p).collect();
+        assert_eq!(from, went.iter().map(|&i| &files[i]).collect::<Vec<_>>());
+        let want: Vec<_> = went.iter().map(|i| Some(i.to_string())).collect();
+        assert_eq!(of_each, want);
+        // cancelled: nothing goes
+        let t = tracker();
+        t.cancel.store(true, Ordering::Relaxed);
+        std::fs::write(&files[0], "0").unwrap();
+        assert_eq!(recycle(&files[..1], &t), files[..1]);
+        assert!(files[0].exists());
+    }
+
     #[test]
     fn recycle_ntfs_one_rename_per_item() {
         let _bin = hold_bin();

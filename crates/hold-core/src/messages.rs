@@ -5,6 +5,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::archive::ArchiveFault;
 use crate::format::{NBSP, size_fr};
 use crate::listing::ListError;
 use crate::path;
@@ -58,6 +59,7 @@ pub fn list_failed(
         }
         // (a file's path opens its folder instead: this is only for a file without one)
         ListError::InvalidName | ListError::NotADirectory => invalid_path(&shown),
+        ListError::Archive(fault) => sentence(archive_fault(fault)),
         // The spec has no sentence for other errors: Windows' message, in the form the spec
         // gives a file that does not open. See the open questions of task 6.
         ListError::Os(code) => Alert::new(
@@ -67,6 +69,98 @@ pub fn list_failed(
         ),
         ListError::Cancelled => return None,
     })
+}
+
+/// Why an archive could not be read, in the words of `hold_archive::messages` where it has a
+/// whole sentence.
+pub fn archive_fault(fault: ArchiveFault) -> &'static str {
+    match fault {
+        ArchiveFault::PasswordNeeded => "Cette archive est protégée par un mot de passe.",
+        ArchiveFault::PasswordWrong => WRONG_PASSWORD,
+        ArchiveFault::Damaged => "Cette archive est abîmée ou incomplète.",
+        ArchiveFault::Unsupported => "Cette archive n'est pas prise en charge.",
+    }
+}
+
+/// Why something was not read, as the end of a sentence; `os_message` gives Windows' own message.
+pub fn error_text(error: ListError, os_message: &dyn Fn(u32) -> String) -> String {
+    os_message(match error {
+        ListError::Archive(fault) => return archive_fault(fault).to_string(),
+        ListError::AccessDenied => 5,
+        ListError::NotFound => 2,
+        ListError::NoMedia => 1112,
+        ListError::NotReady => 21,
+        ListError::NetworkPath | ListError::ServerSilent => 53,
+        ListError::InvalidName => 123,
+        ListError::NotADirectory => 267,
+        ListError::Os(code) => code,
+        ListError::Cancelled => 995,
+    })
+}
+
+/// The alert for the archive `file`, asked for something else than its list, that could not be
+/// read.
+pub fn archive_unread(error: ListError, file: &Path, os_message: &dyn Fn(u32) -> String) -> Alert {
+    match error {
+        ListError::Archive(fault) => sentence(archive_fault(fault)),
+        error => {
+            let name = path::file_name(file).unwrap_or_default();
+            open_failed(name, &OpenFailure::Os(error_text(error, os_message)))
+        }
+    }
+}
+
+/// What a window says while what was asked in it is looked at (a password, a destination).
+pub const CHECKING: &str = "Vérification…";
+
+/// What the password window says of a password that is not the archive's.
+pub const WRONG_PASSWORD: &str = "Mot de passe incorrect.";
+
+/// The password window's text: `Mot de passe de « photos.7z » :`.
+pub fn password_prompt(archive: &str) -> String {
+    format!("Mot de passe de « {archive} » :")
+}
+
+/// Why nothing is written in an archive.
+pub const ARCHIVE_READ_ONLY: &str = "Cette archive est en lecture seule.";
+
+/// What Ctrl C says in an archive, whose files no other program can be given.
+pub const COPY_OUT_INSTEAD: &str =
+    "Pour sortir ces fichiers de l'archive, copiez-les vers l'autre volet.";
+
+/// Why the command line does not launch a program that is in an archive, after
+/// `Impossible de lancer « … » : `.
+pub const PROGRAM_IN_ARCHIVE: &str = "ce programme est dans une archive.";
+
+/// Why a program of an archive is not opened, whatever asks for it.
+pub const PROGRAM_NOT_RUN: &str =
+    "Ce programme est dans une archive : extrayez-le d'abord pour le lancer.";
+
+/// What the quick view says of a file it cannot read without a password.
+pub const MEMBER_LOCKED: &str = "Protégé par un mot de passe.";
+
+/// The viewer's button on a file of an archive.
+pub const EXTRACT_AND_OPEN: &str = "Extraire et ouvrir";
+
+/// The details of what is in an archive: the label and the value.
+pub fn archive_fact() -> [String; 2] {
+    ["Archive".into(), "lue sans extraire".into()]
+}
+
+/// The alert that is one sentence, `text`.
+pub fn sentence(text: &str) -> Alert {
+    Alert::new(text, "", "")
+}
+
+/// Why nothing goes into the file `name`: `« notes.txt » est un fichier, pas un dossier.`
+pub fn not_a_folder(name: &str) -> String {
+    format!("« {name} » est un fichier, pas un dossier.")
+}
+
+/// What the path line says inside an archive, in the place of the free space: `archive zip,
+/// lecture seule`.
+pub fn archive_label(kind: &str) -> String {
+    format!("archive {kind}, lecture seule")
 }
 
 /// The alert for a path typed in the path line (Ctrl L) that is not one.
@@ -79,6 +173,8 @@ pub fn invalid_path(typed: &str) -> Alert {
 pub enum OpenFailure {
     /// Windows says no program is associated with the file's type.
     NoAssociation,
+    /// It comes from an archive, and what Windows was about to be given would run something.
+    Program,
     /// Another failure, with Windows' own message.
     Os(String),
 }
@@ -89,6 +185,7 @@ pub fn open_failed(name: &str, failure: &OpenFailure) -> Alert {
         OpenFailure::NoAssociation => {
             Alert::new("Impossible d'ouvrir ", name, " : aucun programme associé.")
         }
+        OpenFailure::Program => sentence(PROGRAM_NOT_RUN),
         OpenFailure::Os(message) => {
             Alert::new("Impossible d'ouvrir ", name, &format!(" : {message}"))
         }
@@ -202,6 +299,11 @@ pub fn summary_filtered(summary: &str, text: &str) -> String {
     format!("{summary} · filtre « {text} »")
 }
 
+/// The summary of a folder inside an archive: `summary`, then ` · dans l'archive`.
+pub fn summary_inside(summary: &str) -> String {
+    format!("{summary} · dans l'archive")
+}
+
 /// The summary while a folder is read: `Lecture… 41 200 éléments`.
 pub fn reading(received: u64) -> String {
     format!("Lecture… {}", counted(received, "élément", "éléments"))
@@ -272,6 +374,18 @@ pub fn folder_fact(folders: u64, files: u64) -> [String; 2] {
     ]
 }
 
+/// What the previews say of an archive, of the kind `kind` (`zip`, `tar.gz`):
+/// `Archive zip, lue sans extraire : 3 dossiers, 120 fichiers`; `locked`: with a password.
+pub fn archive_summary(kind: &str, folders: u64, files: u64, locked: bool) -> String {
+    let [_, holds] = folder_fact(folders, files);
+    let locked = if locked {
+        ". Protégée par un mot de passe."
+    } else {
+        ""
+    };
+    format!("Archive {kind}, lue sans extraire : {holds}{locked}")
+}
+
 /// What an empty folder shows in the middle of the list.
 pub const EMPTY_FOLDER: &str = "Ce dossier est vide.";
 
@@ -319,6 +433,10 @@ mod tests {
             "Impossible d'ouvrir rapport.pdf : Accès refusé."
         );
         assert_eq!(
+            open_failed("a.exemple", &OpenFailure::Program).text(),
+            PROGRAM_NOT_RUN
+        );
+        assert_eq!(
             open_failed("rapport.xyz", &OpenFailure::NoAssociation).text(),
             "Impossible d'ouvrir rapport.xyz : aucun programme associé."
         );
@@ -360,6 +478,14 @@ mod tests {
         assert_eq!(pages_fact(3)[1], "3");
         assert_eq!(folder_fact(1, 120)[1], "1 dossier, 120 fichiers");
         assert_eq!(folder_fact(0, 0)[1], "0 dossier, 0 fichier");
+        assert_eq!(
+            archive_summary("zip", 3, 120, false),
+            "Archive zip, lue sans extraire : 3 dossiers, 120 fichiers"
+        );
+        assert_eq!(
+            archive_summary("7z", 0, 1, true),
+            "Archive 7z, lue sans extraire : 0 dossier, 1 fichier. Protégée par un mot de passe."
+        );
         assert_eq!(
             read_failed(false, "Accès refusé."),
             "Impossible de lire ce fichier : Accès refusé."

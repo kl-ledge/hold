@@ -138,7 +138,7 @@ pub struct OpsView {
     pub can_redo: bool,
 }
 
-/// Which operation window is open.
+/// Which window is open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DialogKind {
@@ -158,6 +158,8 @@ pub enum DialogKind {
     Delete,
     /// « Des copies sont en cours », quitting.
     Quit,
+    /// « Mot de passe » of an archive.
+    Password,
 }
 
 /// A text field of an operation window.
@@ -180,8 +182,12 @@ pub struct DialogView {
     pub title: String,
     /// `Copier « rapport.pdf » vers :`.
     pub text: String,
-    /// The field, for Copy, Move, Duplicate and the new items.
+    /// The field, for Copy, Move, Duplicate, the new items and a password.
     pub field: Option<FieldView>,
+    /// The field is a password's: masked, always empty here, sent with its own command.
+    pub secret: bool,
+    /// What was asked is being looked at, the window waiting for the answer: `Vérification…`.
+    pub busy: Option<String>,
     /// « Si un fichier existe », for Copy and Move: `ask` when it opens.
     pub on_conflict: Option<OnConflict>,
     /// Why the last « Copier » was refused, under the field in coral.

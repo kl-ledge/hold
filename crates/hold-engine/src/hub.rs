@@ -8,15 +8,17 @@
 //! directly, under the lock.
 //!
 //! Lock rule: the state's lock is held only while the state changes or is read. Listings
-//! and folder walks are started and cancelled, sorts run, files open, the editor starts, the
+//! and folder walks are started and cancelled, sorts run, files open, the editor starts, files
+//! are looked at for archives, passwords tried on them, the destinations typed looked at, the
 //! command line's folders are looked for and its programs launched, folders' watches set and
 //! dropped, operations started, paused, answered and cancelled, settings are written and
-//! snapshots published after it is released ([`Lister::start`] may wait for a hand-over to
-//! the sink, which takes the lock). Three things are only noted under it, by services that
+//! snapshots published after it is released ([`Lister::start`] may wait for a hand-over to the
+//! sink, which takes the lock). Three things are only noted under it, by services that
 //! neither wait nor touch the disk there, so that they come in the changes' order: the
 //! settings and the folder sizes to write, and the preview to read ([`Previews::show`]). The
 //! preview service in turn never takes the state's lock: what it read comes back through the
-//! queue.
+//! queue. Where a listing's folder is (the disk or an archive) goes into the state as its
+//! entries do, straight from the listing's thread.
 //!
 //! Operations (lot 3): each runs on a thread of its own ([`Operations`]); what it reports
 //! comes back as intents, except its progress, which a `hold-ops-tick` thread takes
@@ -30,20 +32,25 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
+use hold_core::archive::ArchiveFault;
+use hold_core::archive::{ArchivePlace, Place, opens_on_enter};
+use hold_core::command::{file_url_paths, program_path};
 use hold_core::drive::Drive;
 use hold_core::entry::Entry;
 use hold_core::listing::{FolderSize, ListError, TabId};
 use hold_core::messages::{self, OpenFailure};
 use hold_core::ops::queue::Lanes;
 use hold_core::ops::{OpId, Outcome};
+use hold_core::path;
 use hold_core::rows::RowsPage;
 use hold_core::settings::{self, Settings};
 use hold_core::snapshot::Snapshot;
 use hold_core::state::{
-    CommandJob, CommandKind, Conflict, Content, Core, EditJob, Effects, ListJob, Refusal, SortJob,
-    ViewToken, WatchJob,
+    CommandJob, CommandKind, Conflict, Content, Core, DestRefused, EditJob, Effects, ListJob,
+    LookJob, PasswordJob, Refusal, SortJob, ViewToken, WatchJob,
 };
 
+use crate::archives::{ArchiveFinder, InArchive};
 use crate::clip::{ClipSink, ClipSource, Clipboard};
 use crate::drives::DrivesSink;
 use crate::icons::Icons;
@@ -71,7 +78,7 @@ pub trait Outside: Send + Sync + 'static {
     /// # Errors
     ///
     /// Why it did not open, for the alert line.
-    fn open(&self, path: &Path) -> Result<(), OpenFailure>;
+    fn open(&self, path: &Path, from_archive: bool) -> Result<(), OpenFailure>;
     /// Quits Hold (the settings are written already).
     fn quit(&self);
     /// Whether `path` is a folder (`cd`, a path typed alone in the command line). Blocks:
@@ -109,6 +116,9 @@ pub struct HubConfig {
     /// The icon service: a listing started drops the icons still queued, and the pages of
     /// rows teach it the files of their keys.
     pub icons: Option<Arc<Icons>>,
+    /// Finds the archives (lot 4): what Ctrl PgDn and `cd` look at, and what is told when no tab
+    /// is inside one any more. `None` finds none.
+    pub archives: Option<Arc<dyn ArchiveFinder>>,
     /// Where folders are walked for their size.
     pub sizes: Arc<dyn SizeSource>,
     /// Where folders are watched, so that the lists follow the disk; `None` watches nothing.
@@ -141,6 +151,7 @@ type Task = Box<dyn FnOnce(&Inner) + Send>;
 struct Inner {
     core: Mutex<Core>,
     lister: Lister,
+    archives: Option<Arc<dyn ArchiveFinder>>,
     sizer: Sizer,
     /// The folders' watches, when there is a source.
     watcher: Option<Watcher>,
@@ -168,11 +179,55 @@ struct Inner {
     listed: Mutex<HashMap<TabId, PathBuf>>,
     /// The intents' queue; taken away when the hub goes, which ends its thread.
     queue: Mutex<Option<Sender<Task>>>,
+    /// The archives whose passwords are being tried.
+    tries: Mutex<Vec<Try>>,
     /// Each tab's sort: the one to run next, and whether its thread runs.
     sorts: Mutex<HashMap<TabId, SortSlot>>,
     /// How many sorts ran, for the tests.
     sorts_run: AtomicUsize,
     me: Weak<Inner>,
+}
+
+/// The passwords tried on an archive, one after the other.
+struct Try {
+    archive: PathBuf,
+    /// The one tried now, by its window ([`PasswordJob::ask`]), and what stops it.
+    ask: u64,
+    stop: Arc<AtomicBool>,
+    next: Vec<PasswordJob>,
+}
+
+/// Held by the thread that tries an archive's passwords. When it goes before the end (the thread
+/// panicked, or never started), every window that waits for that thread has an answer, and the
+/// archive's next password a thread of its own.
+struct Trying {
+    me: Weak<Inner>,
+    archive: PathBuf,
+    /// The answer then: [`ListError::Cancelled`] leaves the window ready for another password.
+    error: ListError,
+    /// The thread ended, its passwords all answered.
+    over: bool,
+}
+
+impl Drop for Trying {
+    fn drop(&mut self) {
+        let Some(inner) = self.me.upgrade().filter(|_| !self.over) else {
+            return;
+        };
+        let error = self.error;
+        let mut tries = lock(&inner.tries);
+        let at = tries
+            .iter()
+            .position(|t| path::same(&t.archive, &self.archive));
+        let gone = at.map(|at| tries.remove(at));
+        drop(tries);
+        if let Some(on) = gone {
+            let waiting = on.next.iter().map(|job| job.ask);
+            for ask in std::iter::once(on.ask).chain(waiting) {
+                inner.intent(move |core| core.on_password(ask, Err(error)));
+            }
+        }
+    }
 }
 
 /// A tab's sorting: one thread at most, running the latest sort asked.
@@ -218,6 +273,7 @@ impl Hub {
             Inner {
                 core: Mutex::new(core),
                 lister: Lister::new(dirs),
+                archives: config.archives,
                 sizer: Sizer::new(config.sizes),
                 watcher: config.watch.map(|source| {
                     let sink: Arc<dyn WatchSink> = Arc::new(WatchTo(me.clone()));
@@ -243,6 +299,7 @@ impl Hub {
                 icons: config.icons,
                 listed: Mutex::default(),
                 queue: Mutex::new(Some(send)),
+                tries: Mutex::default(),
                 sorts: Mutex::default(),
                 sorts_run: AtomicUsize::new(0),
                 me: me.clone(),
@@ -405,7 +462,10 @@ impl Inner {
     /// An intent, on the `hold-intents` thread.
     fn apply_intent(&self, f: impl FnOnce(&mut Core) -> Effects) {
         let asked = Instant::now();
-        let (fx, watches) = self.change(f);
+        let (fx, watches, in_archives) = self.change(f);
+        if let Some(archives) = &self.archives {
+            archives.in_use(in_archives);
+        }
         // (the watches first: a change made as a listing starts is then not missed)
         self.watch(watches);
         self.apply(fx);
@@ -414,8 +474,11 @@ impl Inner {
 
     /// Changes the state under its lock, and offers its settings to the writer there: the
     /// offer does no I/O, and offers so made follow the changes' order. Gives the folders to
-    /// watch now too, when there is a watch service.
-    fn change(&self, f: impl FnOnce(&mut Core) -> Effects) -> (Effects, Option<Vec<WatchJob>>) {
+    /// watch now too, when there is a watch service, and whether a tab is inside an archive.
+    fn change(
+        &self,
+        f: impl FnOnce(&mut Core) -> Effects,
+    ) -> (Effects, Option<Vec<WatchJob>>, bool) {
         let mut core = lock(&self.core);
         let mut fx = f(&mut core);
         self.offer_preview(&mut fx);
@@ -430,7 +493,7 @@ impl Inner {
             }
         }
         let watches = self.watcher.is_some().then(|| core.watches());
-        (fx, watches)
+        (fx, watches, core.in_archives())
     }
 
     /// Hands the preview to read, or the stop, to its service, under the state's lock: a stop
@@ -498,7 +561,7 @@ impl Inner {
             let _ = std::thread::Builder::new()
                 .name("hold-open".into())
                 .spawn(move || {
-                    if let Err(failure) = out.open(&job.path)
+                    if let Err(failure) = out.open(&job.path, job.from_archive)
                         && let Some(inner) = me.upgrade()
                     {
                         inner.intent(move |core| {
@@ -507,6 +570,15 @@ impl Inner {
                         });
                     }
                 });
+        }
+        for job in fx.look {
+            self.look(job);
+        }
+        for ask in fx.password_stops {
+            self.stop_try(ask);
+        }
+        for job in fx.passwords {
+            self.unlock(job);
         }
         for job in fx.commands {
             self.command(job);
@@ -543,7 +615,8 @@ impl Inner {
     }
 
     /// Hands the operations' effects to the service: operations to start, those the queue
-    /// lets run, pauses, resumes, cancels, answers, and the recycle bin's checks.
+    /// lets run, pauses, resumes, cancels, answers, and the checks of the recycle bin and of a
+    /// destination.
     fn operations(&self, fx: &Effects) {
         let Some(ops) = &self.ops else {
             return;
@@ -562,6 +635,9 @@ impl Inner {
         }
         for job in &fx.bin_checks {
             ops.check_bin(job.clone());
+        }
+        for job in &fx.dest_checks {
+            ops.check_dest(job.clone());
         }
         if !fx.ops.is_empty() {
             self.tick_on();
@@ -622,14 +698,130 @@ impl Inner {
         alive
     }
 
+    /// Looks at whether a file is an archive on a `hold-look` thread, and tells the state.
+    fn look(&self, job: LookJob) {
+        let Some(archives) = self.archives.clone() else {
+            return;
+        };
+        let me = self.me.clone();
+        let _ = std::thread::Builder::new()
+            .name("hold-look".into())
+            .spawn(move || {
+                let found = archives.locate(&job.path);
+                let is_archive = found.is_some_and(|a| a.inner.is_empty());
+                if let Some(inner) = me.upgrade() {
+                    inner.intent(move |core| core.on_looked(job.tab, job.path, is_archive));
+                }
+            });
+    }
+
+    /// Tries a password on its archive on a `hold-password` thread, and tells the state whether it
+    /// is the right one. An archive has one such thread: some tries cannot be stopped, and those
+    /// asked meanwhile wait for its end. Nothing here prints a password.
+    fn unlock(&self, job: PasswordJob) {
+        let Some(archives) = self.archives.clone() else {
+            return;
+        };
+        let Some((trying, mut stop)) = self.begin_try(&job) else {
+            return;
+        };
+        let me = self.me.clone();
+        // (no thread: `trying` goes with what it was given, and answers)
+        let _ = std::thread::Builder::new()
+            .name("hold-password".into())
+            .spawn(move || {
+                // (the whole of it, not its fields: it is here that it goes)
+                let mut trying = trying;
+                trying.error = ListError::Archive(ArchiveFault::Damaged);
+                let mut job = job;
+                loop {
+                    let cancelled = || stop.load(Ordering::Relaxed);
+                    let result = archives.unlock(&job.archive, &job.password, &cancelled);
+                    let Some(inner) = me.upgrade() else {
+                        return;
+                    };
+                    let ask = job.ask;
+                    let next = inner.next_try(&job.archive);
+                    trying.over = next.is_none();
+                    inner.intent(move |core| core.on_password(ask, result));
+                    let Some(next) = next else {
+                        return;
+                    };
+                    (job, stop) = next;
+                }
+            });
+    }
+
+    /// Notes that the password of `job` is tried now; `None` when its archive has a thread
+    /// already, which `job` then waits for.
+    fn begin_try(&self, job: &PasswordJob) -> Option<(Trying, Arc<AtomicBool>)> {
+        let mut tries = lock(&self.tries);
+        if let Some(on) = tries
+            .iter_mut()
+            .find(|t| path::same(&t.archive, &job.archive))
+        {
+            on.next.push(job.clone());
+            return None;
+        }
+        let stop = Arc::<AtomicBool>::default();
+        tries.push(Try {
+            archive: job.archive.clone(),
+            ask: job.ask,
+            stop: stop.clone(),
+            next: Vec::new(),
+        });
+        let trying = Trying {
+            me: self.me.clone(),
+            archive: job.archive.clone(),
+            error: ListError::Cancelled,
+            over: false,
+        };
+        Some((trying, stop))
+    }
+
+    /// What the thread that tries the passwords of `archive` does next; nothing: it ends.
+    fn next_try(&self, archive: &Path) -> Option<(PasswordJob, Arc<AtomicBool>)> {
+        let mut tries = lock(&self.tries);
+        let at = tries.iter().position(|t| path::same(&t.archive, archive))?;
+        if tries[at].next.is_empty() {
+            tries.remove(at);
+            return None;
+        }
+        let job = tries[at].next.remove(0);
+        tries[at].ask = job.ask;
+        tries[at].stop = Arc::default();
+        Some((job, tries[at].stop.clone()))
+    }
+
+    /// The password typed in window `ask` is not wanted any more: its try stops, or never starts.
+    fn stop_try(&self, ask: u64) {
+        for on in lock(&self.tries).iter_mut() {
+            on.next.retain(|job| job.ask != ask);
+            if on.ask == ask {
+                on.stop.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+
     /// Carries out a line of the command line on a `hold-command` thread: a folder looked
     /// for, a program launched; what comes of it goes back to the state as an intent.
     fn command(&self, job: CommandJob) {
         let me = self.me.clone();
         let out = self.out.clone();
+        let archives = self.archives.clone();
         let _ = std::thread::Builder::new()
             .name("hold-command".into())
             .spawn(move || {
+                // what an archive has at a path; its table is not read for the archive itself
+                let inside = |path: &Path| {
+                    let archives = archives.as_ref()?;
+                    let place = archives.locate(path)?;
+                    let entry = match place.inner.as_str() {
+                        "" => InArchive::Folder,
+                        _ => archives.entry(&place),
+                    };
+                    Some((entry, place))
+                };
                 let CommandJob { tab, dir, kind } = job;
                 let back = |f: Box<dyn FnOnce(&mut Core) -> Effects + Send>| {
                     if let Some(inner) = me.upgrade() {
@@ -638,7 +830,11 @@ impl Inner {
                 };
                 let (program, args) = match kind {
                     CommandKind::Cd(folder) => {
-                        if out.is_dir(&folder) {
+                        // (one that cannot be read: its listing says why)
+                        let has = |(entry, _): (InArchive, ArchivePlace)| {
+                            matches!(entry, InArchive::Folder | InArchive::Unread)
+                        };
+                        if out.is_dir(&folder) || inside(&folder).is_some_and(has) {
                             back(Box::new(move |core| core.on_command_folder(tab, folder)));
                         } else {
                             back(Box::new(move |core| {
@@ -649,7 +845,13 @@ impl Inner {
                         return;
                     }
                     CommandKind::FolderOrLaunch { folder, program } => {
-                        if out.is_dir(&folder) {
+                        // (an archive itself: as Enter does, a document runs)
+                        let enters = |(entry, place): (InArchive, ArchivePlace)| {
+                            let name = path::file_name(&place.file).unwrap_or_default();
+                            entry != InArchive::Nothing
+                                && (!place.inner.is_empty() || opens_on_enter(name))
+                        };
+                        if out.is_dir(&folder) || inside(&folder).is_some_and(enters) {
                             back(Box::new(move |core| core.on_command_folder(tab, folder)));
                             return;
                         }
@@ -657,7 +859,24 @@ impl Inner {
                     }
                     CommandKind::Launch { program, args } => (program, args),
                 };
-                if let Err(message) = out.launch(&program, &args, &dir) {
+                // (a program of an archive: Windows would look for it in the zip itself. It is
+                // read as the launch will: `program_path`)
+                let mut named = file_url_paths(&program, &dir);
+                named.extend(program_path(&program, &dir));
+                let in_archive = named.into_iter().any(|p| {
+                    let folder = path::parent(&p).or_else(|| p.parent().map(Path::to_path_buf));
+                    let Some(f) = folder else {
+                        return false;
+                    };
+                    let archives = archives.as_ref().filter(|_| !out.is_dir(&f));
+                    archives.is_some_and(|a| a.locate(&f).is_some())
+                });
+                let launched = if in_archive {
+                    Err(messages::PROGRAM_IN_ARCHIVE.to_string())
+                } else {
+                    out.launch(&program, &args, &dir)
+                };
+                if let Err(message) = launched {
                     back(Box::new(move |core| {
                         core.on_launch_failed(tab, &program, &message);
                         Effects::default()
@@ -744,6 +963,15 @@ impl Inner {
             .start(job.tab, job.generation, job.dir, job.sort, job.filter, sink);
     }
 
+    /// Where a listing's folder is, straight into the state: before its entries. What follows
+    /// from another place (the folder to watch, the tables to keep) goes through the queue.
+    fn place(&self, tab: TabId, generation: u64, place: Place) {
+        let changed = lock(&self.core).on_place(tab, generation, place);
+        if changed {
+            self.intent(|_| Effects::default());
+        }
+    }
+
     fn progress(
         &self,
         tab: TabId,
@@ -790,6 +1018,12 @@ impl Inner {
 struct ListingTo(Weak<Inner>);
 
 impl ListingSink for ListingTo {
+    fn place(&self, tab: TabId, generation: u64, place: Place) {
+        if let Some(inner) = self.0.upgrade() {
+            inner.place(tab, generation, place);
+        }
+    }
+
     fn progress(
         &self,
         tab: TabId,
@@ -875,6 +1109,10 @@ impl OpSink for OpsTo {
             Effects::default()
         });
     }
+
+    fn dest_check(&self, check: u64, refused: Option<DestRefused>) {
+        self.intent(move |core| core.on_dest_check(check, refused));
+    }
 }
 
 /// The clipboard's pastes, into the state: through the queue, as intents.
@@ -903,6 +1141,15 @@ impl PreviewSink for PreviewTo {
         if let Some(inner) = self.0.upgrade() {
             inner.intent(move |core| {
                 core.on_preview(token, content, facts);
+                Effects::default()
+            });
+        }
+    }
+
+    fn locked(&self, token: ViewToken, wrong: bool) {
+        if let Some(inner) = self.0.upgrade() {
+            inner.intent(move |core| {
+                core.on_preview_locked(token, wrong);
                 Effects::default()
             });
         }

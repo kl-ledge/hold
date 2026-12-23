@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { answerRoom, dialogCancel, dialogSubmit, type RoomChoice } from "../lib/ipc";
+import { answerRoom, dialogCancel, dialogEdited, dialogSubmit, passwordSubmit, type RoomChoice } from "../lib/ipc";
 import { matchKey, pressOf } from "../lib/keyboard";
 import { send } from "../lib/send";
 import type { DialogView, KeyBinding, OnConflict, QuestionView } from "../lib/snapshot";
@@ -13,6 +13,9 @@ const ON_CONFLICT: readonly [OnConflict, string][] = [
   ["keepBoth", "garder les deux"],
 ];
 
+/** How long a destination is looked at before the window says so: an answer in no time never flashes it. */
+export const LOOKING_DELAY = 300;
+
 /**
  * An operation window (Copier, Déplacer, Dupliquer, Nouveau dossier, Nouveau fichier texte,
  * Supprimer, Supprimer définitivement, Des copies sont en cours): the prototype's 460 px modal
@@ -21,11 +24,18 @@ const ON_CONFLICT: readonly [OnConflict, string][] = [
  * leaves it open); the Copy and Move windows add « Si un fichier existe : » and « File
  * d'attente » (F2). Entrée is the main button (from a button, the one that has the focus),
  * Échap « Annuler ». Without a field the main button has the focus; « Des copies sont en
- * cours » gives it to « Continuer les copies », the default there.
- * @param props - `dialog`, the snapshot's; `keymap`, for F2 (« File d'attente », context `copyDialog`).
+ * cours » gives it to « Continuer les copies », the default there. « Mot de passe » is the same
+ * window with its field masked: what is typed there goes with its own command and is forgotten
+ * here at once; while it is tried the window says « Vérification… » and only gives up. Another
+ * destination proposed by the snapshot takes the place of the one before, all selected, but never
+ * of what was typed since. The text or the choice changed after the main button drops what it asked
+ * while the destination is looked at: only what is shown at the next press starts.
+ * @param props - `dialog`, the snapshot's; `keymap`, for F2 (« File d'attente », context
+ * `copyDialog`); `behind`, a question is drawn over it: the keyboard is the question's, and comes
+ * back after.
  * @returns The window over the panes.
  */
-export function OpDialog({ dialog, keymap }: { dialog: DialogView; keymap: readonly KeyBinding[] }) {
+export function OpDialog({ dialog, keymap, behind = false }: { dialog: DialogView; keymap: readonly KeyBinding[]; behind?: boolean }) {
   const [text, setText] = useState(dialog.field?.value ?? "");
   const [onConflict, setOnConflict] = useState<OnConflict>(dialog.onConflict ?? "ask");
   const field = useRef<HTMLInputElement>(null);
@@ -34,14 +44,65 @@ export function OpDialog({ dialog, keymap }: { dialog: DialogView; keymap: reado
   const quit = dialog.kind === "quit";
   const transfer = dialog.kind === "copy" || dialog.kind === "move";
   const select = dialog.field?.select;
+  const proposed = dialog.field?.value ?? "";
+  const [shownValue, setShownValue] = useState(proposed);
+  if (shownValue !== proposed) {
+    setShownValue(proposed);
+    if (text === shownValue) setText(proposed);
+  }
+  // the text the field was last selected for
+  const selected = useRef<string | null>(null);
   useEffect(() => {
-    if (select) focusField(field.current, select);
-    else (quit ? stay : main).current?.focus();
-    // (once, as the window opens: a refusal later leaves the caret where it is)
+    if (behind) return;
+    if (!select) (quit ? stay : main).current?.focus();
+    else if (selected.current === proposed || text !== proposed) field.current?.focus();
+    else focusField(field.current, select);
+    selected.current = proposed;
+    // (as the window opens, or proposes something else: a refusal leaves the caret where it is)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  const submit = (queued: boolean) => send("dialog_submit", dialogSubmit(text, onConflict, queued, dialog.shown));
-  const cancel = () => send("dialog_cancel", dialogCancel());
+  }, [behind, proposed]);
+  const trying = dialog.secret && dialog.busy !== null;
+  const looking = !dialog.secret && dialog.busy !== null;
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    if (!looking) return;
+    const timer = setTimeout(() => setLate(true), LOOKING_DELAY);
+    return () => {
+      clearTimeout(timer);
+      setLate(false);
+    };
+  }, [looking]);
+  // the last press of the main button, until something changes
+  const asked = useRef<Promise<unknown> | null>(null);
+  // the last change told to Rust: a press after it waits for it, or it could come first
+  const told = useRef<Promise<unknown> | null>(null);
+  const edited = () => {
+    const press = asked.current;
+    if (!press) return;
+    asked.current = null;
+    const tell = () => dialogEdited(dialog.shown);
+    const call = press.then(tell, tell);
+    const over = () => {
+      if (told.current === call) told.current = null;
+    };
+    call.then(over, over);
+    told.current = call;
+    send("dialog_edited", call);
+  };
+  const submit = (queued: boolean) => {
+    if (trying) return;
+    if (dialog.secret) {
+      send("password_submit", passwordSubmit(dialog.shown, text));
+      setText("");
+      field.current?.focus();
+      return;
+    }
+    const press = () => dialogSubmit(text, onConflict, queued, dialog.shown);
+    const call = told.current ? told.current.then(press, press) : press();
+    if (transfer) asked.current = call;
+    send("dialog_submit", call);
+  };
+  const cancel = () => send("dialog_cancel", dialogCancel(dialog.shown));
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (modalKey(event, cancel, () => submit(false))) return;
     if (transfer && matchKey(keymap, pressOf(event.nativeEvent), "copyDialog") === "queue") {
@@ -57,18 +118,37 @@ export function OpDialog({ dialog, keymap }: { dialog: DialogView; keymap: reado
         {dialog.field && (
           <input
             ref={field}
+            type={dialog.secret ? "password" : "text"}
+            autoComplete="off"
             aria-label={dialog.text}
             className="hold-modal-field"
             value={text}
+            readOnly={trying}
+            aria-disabled={trying ? "true" : undefined}
             spellCheck={false}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              setText(e.target.value);
+              edited();
+            }}
           />
         )}
         {dialog.refusal !== null && <div className="hold-modal-refusal">{dialog.refusal}</div>}
+        {(trying || (looking && late)) && (
+          <div role="status" className="hold-modal-busy">
+            {dialog.busy}
+          </div>
+        )}
         {dialog.onConflict !== null && (
           <label className="hold-modal-choice">
             <span>Si un fichier existe :</span>
-            <select className="hold-modal-select" value={onConflict} onChange={(e) => setOnConflict(e.target.value as OnConflict)}>
+            <select
+              className="hold-modal-select"
+              value={onConflict}
+              onChange={(e) => {
+                setOnConflict(e.target.value as OnConflict);
+                edited();
+              }}
+            >
               {ON_CONFLICT.map(([value, label]) => (
                 <option key={value} value={value}>
                   {label}
@@ -102,6 +182,7 @@ export function OpDialog({ dialog, keymap }: { dialog: DialogView; keymap: reado
             ref={main}
             type="button"
             className={`hold-modal-button${dialog.danger ? " is-danger" : quit ? "" : " is-primary"}`}
+            aria-disabled={trying ? "true" : undefined}
             onClick={() => submit(false)}
           >
             {dialog.button}

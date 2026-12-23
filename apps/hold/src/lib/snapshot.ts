@@ -32,6 +32,7 @@ export type ListingState = "reading" | "ready" | "failed";
 export type Action =
   | "open"
   | "parent"
+  | "enterArchive"
   | "back"
   | "forward"
   | "driveRoot"
@@ -194,8 +195,10 @@ export interface TabView {
   drive: string;
   /** The path line's segments, root first. */
   crumbs: Crumb[];
-  /** `612,0 Go libres sur 1,8 To` (`612,0 Go libres` in two panes), or `null` when unknown. */
+  /** `612,0 Go libres sur 1,8 To` (`612,0 Go libres` in two panes), or `null` when unknown and inside an archive. */
   free: string | null;
+  /** Inside an archive, `archive zip, lecture seule` in the place of the free space; else `null`. */
+  archive: string | null;
   /** The sort. */
   sort: SortSpec;
   /** Details or Icons. */
@@ -468,7 +471,7 @@ export interface OpsView {
 export type OnConflict = "ask" | "replace" | "skip" | "keepBoth";
 
 /** Which operation window. */
-export type DialogKind = "copy" | "move" | "duplicate" | "newFolder" | "newFile" | "recycle" | "delete" | "quit";
+export type DialogKind = "copy" | "move" | "duplicate" | "newFolder" | "newFile" | "recycle" | "delete" | "quit" | "password";
 
 /** An operation window: its texts, its field, its buttons. */
 export interface DialogView {
@@ -477,6 +480,10 @@ export interface DialogView {
   text: string;
   /** The field and what is selected in it (UTF-16 units), or `null`. */
   field: { value: string; select: [number, number] } | null;
+  /** The field is a password's: masked, never filled from here, sent with `password_submit`. */
+  secret: boolean;
+  /** `Vérification…`: what was asked is being looked at, the window waiting for the answer; or `null`. */
+  busy: string | null;
   /** The Copy and Move windows' « Si un fichier existe », or `null`. */
   onConflict: OnConflict | null;
   /** The sentence under the field, or `null`. */

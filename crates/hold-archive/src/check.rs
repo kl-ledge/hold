@@ -1,0 +1,58 @@
+//! Testing an archive: everything is decoded and compared with its checksums, nothing is written.
+
+use std::path::Path;
+
+use crate::disk::{Aim, Job};
+use crate::error::{ArchiveError, Result, guarded};
+use crate::{Failure, Secret, Table, Watcher, messages};
+
+/// What [`check`] found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Checked {
+    /// The files read, damaged or not. Links are not read.
+    pub files: u64,
+    /// Those whose content is not what was packed. In a tar and a single compressed file the
+    /// reading ends at the first one.
+    pub damaged: Vec<Failure>,
+}
+
+/// Reads all of `file` without writing anything, not even a temporary file. Blocks. `w` is asked
+/// and told as by [`extract`](crate::extract), but nothing is replaced or written.
+///
+/// A plain tar and an iso keep no checksum of their files, and a zst may have none: only a missing
+/// part, or data that does not decode, shows.
+///
+/// # Errors
+///
+/// A wrong password, and an archive whose table cannot be read; a damaged file is in
+/// [`Checked::damaged`].
+pub fn check(file: &Path, password: Option<&Secret>, w: &dyn Watcher) -> Result<Checked> {
+    guarded(|| {
+        // (a cancel's own error is given back, whichever it is)
+        let stopped = std::cell::RefCell::new(None);
+        let cancelled = || match w.check() {
+            Ok(()) => false,
+            Err(e) => {
+                stopped.replace(Some(e));
+                true
+            }
+        };
+        let table = Table::read(file, password, &cancelled)
+            .map_err(|e| stopped.borrow_mut().take().unwrap_or(e))?;
+        let job = Job::new(file, &table, password, w, Aim::Test);
+        match job.run() {
+            Ok(done) => Ok(Checked {
+                files: done.files + done.failed.len() as u64,
+                damaged: done.failed,
+            }),
+            Err(ArchiveError::Damaged(Some(name))) => Ok(Checked {
+                files: job.finished() + 1,
+                damaged: vec![Failure {
+                    name,
+                    message: messages::DAMAGED_MEMBER.into(),
+                }],
+            }),
+            Err(e) => Err(e),
+        }
+    })
+}

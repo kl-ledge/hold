@@ -54,6 +54,9 @@ pub enum Action {
     Open,
     /// Backspace, Ctrl PgUp: the parent folder, the cursor on the folder left.
     Parent,
+    /// Ctrl PgDn: into the folder under the cursor, or into the file, if its content is an
+    /// archive, whatever its name (docx, jar, epub…); nothing on another file.
+    EnterArchive,
     /// Alt ←: back in the tab's history.
     Back,
     /// Alt →: forward in the tab's history.
@@ -367,6 +370,7 @@ pub fn default_keymap() -> Vec<KeyBinding> {
         ("Enter", Open),
         ("Backspace", Parent),
         ("Ctrl+PageUp", Parent),
+        ("Ctrl+PageDown", EnterArchive),
         ("Alt+ArrowLeft", Back),
         ("Alt+ArrowRight", Forward),
         ("Ctrl+\\", DriveRoot),
@@ -798,6 +802,7 @@ mod tests {
     const DONE: &[(&str, Action)] = &[
         ("Ouvrir le fichier ou entrer dans le dossier", Action::Open),
         ("Dossier parent", Action::Parent),
+        ("Entrer dans l’archive ou le dossier", Action::EnterArchive),
         ("Précédent dans l’historique", Action::Back),
         ("Suivant dans l’historique", Action::Forward),
         ("Racine du lecteur", Action::DriveRoot),

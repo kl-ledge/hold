@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::archives::member;
+use super::passwords::Waiting;
 use super::tab::{DirSize, ListState, Target};
 use super::{Core, Effects, View};
 use crate::entry::Entry;
@@ -17,8 +19,9 @@ use crate::icons;
 use crate::keymap::Action;
 use crate::listing::TabId;
 use crate::messages;
+use crate::ops::Member;
 use crate::path;
-use crate::preview::type_name;
+use crate::preview::{MEMBER_QUICK_MAX, MEMBER_VIEWER_MAX, type_name};
 use crate::snapshot::{PreviewView, ViewerView};
 
 /// A preview asked for: its content is served under this token and no other, never by path.
@@ -36,6 +39,10 @@ pub struct PreviewJob {
     pub path: PathBuf,
     /// Its entry in the list.
     pub entry: Entry,
+    /// The archive it is in, and where: `path` is then no path of the disk.
+    pub member: Option<(PathBuf, Member)>,
+    /// The most bytes a member may have to be decoded.
+    pub limit: u64,
 }
 
 /// Opens a file in the editor, without administrator rights (F4, Shift F4). A failure comes
@@ -90,6 +97,8 @@ pub enum Content {
 struct Subject {
     folder: PathBuf,
     entry: Entry,
+    /// In an archive, and where: no path of the disk leads to it.
+    member: Option<(PathBuf, Member)>,
 }
 
 /// What the views show.
@@ -125,6 +134,10 @@ pub(crate) struct Previews {
     last_token: u64,
     /// The last request, answered or not.
     asked: Option<(ViewToken, Subject)>,
+    /// Its limit ([`PreviewJob::limit`]).
+    limit: u64,
+    /// The last request that needed a password.
+    locked: Option<ViewToken>,
     shown: Option<Shown>,
 }
 
@@ -152,6 +165,62 @@ impl Core {
                 facts,
             });
         }
+    }
+
+    /// The member asked for with `token` needs its archive's password; `wrong`: the one known is
+    /// not its own. Comes before its content.
+    /// The viewer asks for it; the quick view never does.
+    pub fn on_preview_locked(&mut self, token: ViewToken, wrong: bool) {
+        let Some((asked, subject)) = &self.preview.asked else {
+            return;
+        };
+        let Some((archive, _)) = subject.member.as_ref().filter(|_| *asked == token) else {
+            return;
+        };
+        let archive = archive.clone();
+        self.preview.locked = Some(token);
+        if self.viewing() {
+            self.ask_password(archive, wrong, Waiting::Preview(token));
+        }
+    }
+
+    /// Whether the viewer still wants what was asked with `token`.
+    pub(super) fn views_member(&self, token: ViewToken) -> bool {
+        let asked = self.preview.asked.as_ref();
+        self.viewing() && asked.is_some_and(|(t, _)| *t == token)
+    }
+
+    /// The password of `archive` is known: its member shown, which needed it, is read again by the
+    /// next [`follow_preview`](Self::follow_preview).
+    pub(super) fn unlock_preview(&mut self, archive: &Path) {
+        let its = |(token, s): &(ViewToken, Subject)| {
+            self.preview.locked == Some(*token)
+                && s.member
+                    .as_ref()
+                    .is_some_and(|(a, _)| path::same(a, archive))
+        };
+        if self.preview.asked.as_ref().is_some_and(its) {
+            self.preview.asked = None;
+        }
+    }
+
+    /// What was asked with `token` cannot be read: `why`.
+    pub(super) fn preview_failed(&mut self, token: ViewToken, why: &str) {
+        let message = messages::read_failed(false, why);
+        self.on_preview(token, Content::Failed { message }, Vec::new());
+    }
+
+    /// Whether what was asked for is worth asking again now that `limit` bytes may be decoded: not
+    /// when it came whole.
+    fn worth_more(&self, token: ViewToken, subject: &Subject, limit: u64) -> bool {
+        let size = subject.entry.size;
+        let shown = self.preview.shown.as_ref();
+        let came = shown.is_some_and(|s| s.token == token && s.content != Content::Reading);
+        subject.member.is_some()
+            && !subject.entry.is_dir()
+            && limit > self.preview.limit
+            // (0: a compressed file too big for its size to be known)
+            && (!came || size > self.preview.limit || size == 0 || self.preview.locked == Some(token))
     }
 
     /// The viewer goes `delta` files down the list (up when negative), folders skipped, as
@@ -267,12 +336,12 @@ impl Core {
     }
 
     /// F4: the file under the cursor in the editor; nothing on a folder or `..`, nor while the
-    /// cursor's entry has not come in.
+    /// cursor's entry has not come in. Refused in an archive, whatever is under the cursor.
     pub(super) fn edit_cursor(&mut self, fx: &mut Effects) {
-        if !self.cursor_is_in() {
+        let (p, t) = self.active();
+        if self.refused_inside(p, t) || !self.cursor_is_in() {
             return;
         }
-        let (p, t) = self.active();
         let tab = self.tab(p, t);
         if let Some(e) = tab.list.entry_at(tab.cursor.row, tab.up())
             && !e.is_dir()
@@ -335,19 +404,25 @@ impl Core {
                 }
             }
             Some(Next::Entry(subject)) => {
-                if self
-                    .preview
-                    .asked
-                    .as_ref()
-                    .is_some_and(|(_, s)| *s == subject)
+                let limit = match (&subject.member, self.viewing()) {
+                    (None, _) => u64::MAX,
+                    (Some(_), false) => MEMBER_QUICK_MAX,
+                    (Some(_), true) => MEMBER_VIEWER_MAX,
+                };
+                if let Some((token, asked)) = &self.preview.asked
+                    && *asked == subject
+                    && !self.worth_more(*token, &subject, limit)
                 {
                     return;
                 }
+                self.preview.limit = limit;
                 let token = self.new_token();
                 fx.preview = Some(Some(PreviewJob {
                     token,
                     path: path::join(&subject.folder, &subject.entry.name),
                     entry: subject.entry.clone(),
+                    member: subject.member.clone(),
+                    limit,
                 }));
                 if self.preview.shown.is_none() {
                     // nothing to keep meanwhile: the entry's own details
@@ -421,10 +496,19 @@ impl Core {
         let folder = tab.path().to_path_buf();
         match entry {
             _ if !self.cursor_is_in() => Next::Wait,
-            Some(entry) => Next::Entry(Subject {
-                folder,
-                entry: entry.clone(),
-            }),
+            Some(entry) => {
+                let place = tab.place.at(tab.path());
+                let size = if entry.is_dir() { 0 } else { entry.size };
+                let member = place.map(|a| {
+                    let m = member(&a, &entry.name, entry.is_dir(), size);
+                    (a.file, m)
+                });
+                Next::Entry(Subject {
+                    member,
+                    folder,
+                    entry: entry.clone(),
+                })
+            }
             None => Next::Nothing(folder, up),
         }
     }
@@ -471,12 +555,19 @@ impl Core {
             let at = (0..=row).filter(|&r| is_file(r)).count() as u64;
             messages::position(at, tab.list.files)
         });
+        let on = tab.list.entry_at(row, up);
+        let extracts = tab.inside() && on.is_some_and(|e| !e.is_dir());
+        let open_label = if extracts {
+            messages::EXTRACT_AND_OPEN
+        } else {
+            messages::OPEN
+        };
         Some(ViewerView {
             preview,
             position,
             can_previous: self.neighbour(-1).is_some(),
             can_next: self.neighbour(1).is_some(),
-            open_label: messages::OPEN.to_string(),
+            open_label: open_label.to_string(),
         })
     }
 
@@ -507,6 +598,10 @@ impl Core {
     }
 
     fn icon_of(&self, s: &Subject) -> (String, Option<PathBuf>) {
+        if s.member.is_some() {
+            let key = icons::type_key(&s.entry, View::Icons, &*self.env.icons);
+            return (key.to_string(), None);
+        }
         let (key, path) = icons::key_for(&s.entry, &s.folder, View::Icons, &*self.env.icons);
         (key.to_string(), path)
     }
@@ -534,6 +629,9 @@ impl Core {
         facts.extend_from_slice(read);
         if !modified.is_empty() {
             facts.push(fact("Modifié", modified));
+        }
+        if s.member.is_some() {
+            facts.push(messages::archive_fact());
         }
         facts
     }

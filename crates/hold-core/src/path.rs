@@ -185,6 +185,17 @@ pub fn same(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// Where `path` is under `top`, its names joined with `/`: `""` for `top` itself. `None` when it
+/// is elsewhere. Names are compared without case.
+pub fn below(top: &Path, path: &Path) -> Option<String> {
+    let (top, path) = (parts(top)?, parts(path)?);
+    let same = |a: &String, b: &String| a == b || a.to_lowercase() == b.to_lowercase();
+    (same(&top.root, &path.root)
+        && top.names.len() <= path.names.len()
+        && top.names.iter().zip(&path.names).all(|(a, b)| same(a, b)))
+    .then(|| path.names[top.names.len()..].join("/"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -290,6 +301,19 @@ mod tests {
         assert_eq!(join(&p(r"D:\"), "Projets"), p(r"D:\Projets"));
         assert_eq!(join(&p(r"D:\Projets"), "berth"), p(r"D:\Projets\berth"));
         assert_eq!(join(&p(r"\\nas\partage"), "x"), p(r"\\nas\partage\x"));
+    }
+
+    #[test]
+    fn what_is_below_a_path() {
+        let below = |a: &str, b: &str| below(&p(a), &p(b));
+        assert_eq!(
+            below(r"E:\a.zip", r"E:\A.ZIP\Photos\x").as_deref(),
+            Some("Photos/x")
+        );
+        assert_eq!(below(r"E:\a.zip", r"e:\a.zip").as_deref(), Some(""));
+        assert_eq!(below(r"E:\a.zip", r"E:\a.zip2\x"), None);
+        assert_eq!(below(r"E:\a.zip", r"E:\"), None);
+        assert_eq!(below(r"E:\a.zip", r"D:\a.zip\x"), None);
     }
 
     #[test]

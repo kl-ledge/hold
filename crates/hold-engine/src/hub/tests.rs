@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
+use hold_core::archive::{ArchiveFault, Place};
 use hold_core::entry::{Entry, EntryKind};
 use hold_core::keymap::Action;
 use hold_core::listing::{Changed, FolderSize, ListError};
@@ -22,6 +23,7 @@ use crate::lister::DirSource;
 use crate::sizes::SizeSource;
 use crate::watcher::{WatchEvent, WatchSource};
 
+mod archives;
 mod clip;
 mod ops;
 mod preview;
@@ -40,6 +42,8 @@ struct Disk {
     /// How many folders were walked for their size.
     walks: AtomicUsize,
     gate: Mutex<Option<Receiver<()>>>,
+    /// The archives want their password.
+    locked: Arc<AtomicBool>,
     /// The folders watched, each with where its notifications go.
     watched: Arc<Mutex<HashMap<PathBuf, OnEvent>>>,
 }
@@ -133,6 +137,29 @@ impl DirSource for Disk {
         on_batch(entries);
         Ok(n)
     }
+
+    fn list_placed(
+        &self,
+        dir: &Path,
+        batch: usize,
+        cancelled: &dyn Fn() -> bool,
+        on_place: &mut dyn FnMut(Place),
+        on_batch: &mut dyn FnMut(Vec<Entry>),
+    ) -> Result<usize, ListError> {
+        let Some(place) = archives::place(dir) else {
+            return self.list(dir, batch, cancelled, on_batch);
+        };
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        if self.locked.load(Ordering::SeqCst) {
+            on_place(archives::inside(place));
+            return Err(ListError::Archive(ArchiveFault::PasswordNeeded));
+        }
+        let entries = archives::list(&place)?;
+        on_place(archives::inside(place));
+        let n = entries.len();
+        on_batch(entries);
+        Ok(n)
+    }
 }
 
 /// `D:\x\sous` weighs 1,2 Mo; any other folder nothing. Notes a walk made on a forbidden
@@ -179,7 +206,7 @@ impl Outside for App {
         let _ = self.snapshots.lock().unwrap().send(snapshot.clone());
     }
 
-    fn open(&self, path: &Path) -> Result<(), OpenFailure> {
+    fn open(&self, path: &Path, _: bool) -> Result<(), OpenFailure> {
         self.opened.lock().unwrap().push(path.to_path_buf());
         if path.extension().is_some_and(|e| e == "xyz") {
             Err(OpenFailure::NoAssociation)
@@ -259,6 +286,7 @@ struct Rig {
     clip: Arc<clip::FakeClip>,
     /// The fake menus.
     menus: Arc<clip::FakeMenus>,
+    archives: Arc<archives::FakeArchives>,
     brush: Arc<Brush>,
     icons: Arc<Icons>,
     disk: Arc<Disk>,
@@ -293,6 +321,10 @@ fn rig_full(settings_path: Option<PathBuf>, frame: Duration, kept_sizes: Option<
     let fake_ops = Arc::new(ops::FakeOps::default());
     let fake_clip = Arc::new(clip::FakeClip::default());
     let fake_menus = Arc::new(clip::FakeMenus::default());
+    let fake_archives = Arc::new(archives::FakeArchives {
+        locked: disk.locked.clone(),
+        ..Default::default()
+    });
     let hub = Hub::new(
         core,
         disk.clone(),
@@ -303,6 +335,7 @@ fn rig_full(settings_path: Option<PathBuf>, frame: Duration, kept_sizes: Option<
             started: Instant::now(),
             frame,
             icons: Some(icons.clone()),
+            archives: Some(fake_archives.clone()),
             sizes: disk.clone(),
             watch: Some(disk.clone()),
             ops: Some(fake_ops.clone()),
@@ -318,6 +351,7 @@ fn rig_full(settings_path: Option<PathBuf>, frame: Duration, kept_sizes: Option<
         ops: fake_ops,
         clip: fake_clip,
         menus: fake_menus,
+        archives: fake_archives,
         brush,
         icons,
         disk,
@@ -414,6 +448,8 @@ fn sorting_while_reading_does_not_read_the_disk_again() {
     r.hub.intent(move |core| core.navigate(tab, r"D:\grand"));
     r.until(|s| s.panes[0].tab.received == 300);
     r.hub.intent(|core| core.act(Action::SortSize, 10, 1));
+    // the sort is in before the reading goes on: else it may end first, and is then done again
+    r.until(|s| s.panes[0].tab.sort.key == hold_core::sort::SortKey::Size);
     open.send(()).unwrap();
     let s = r.until(|s| {
         s.panes[0].tab.path == r"D:\grand" && s.panes[0].tab.listing == ListingState::Ready

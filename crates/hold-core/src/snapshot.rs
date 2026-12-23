@@ -204,8 +204,10 @@ pub struct TabView {
     pub crumbs: Vec<Crumb>,
     /// The free space at the right of the path line, `612,0 Go libres sur 1,8 To`, or
     /// `612,0 Go libres` in two panes or beside the quick view; `None` when the drive's size
-    /// is not known.
+    /// is not known, and inside an archive.
     pub free: Option<String>,
+    /// Inside an archive, what is in the place of the free space: `archive zip, lecture seule`.
+    pub archive: Option<String>,
     /// The sort, for the column headers' arrow.
     pub sort: SortSpec,
     /// Details or Icons.
@@ -415,6 +417,7 @@ impl Core {
     fn tab_view(&self, tab: &Tab, tree: &[Favorite]) -> TabView {
         let dir = tab.path();
         let drive = path::drive_label(dir);
+        let archive = tab.place.archive();
         let up = tab.up();
         let list = &tab.list;
         let ready = list.state == ListState::Ready;
@@ -433,6 +436,7 @@ impl Core {
             free: self
                 .drives
                 .iter()
+                .filter(|_| archive.is_none())
                 .find(|d| d.total > 0 && drive.eq_ignore_ascii_case(&format!("{}:", d.letter)))
                 .map(|d| {
                     if self.shown() == 2 || self.preview.quick {
@@ -441,6 +445,9 @@ impl Core {
                         free_of_fr(d.free, d.total)
                     }
                 }),
+            archive: archive
+                .filter(|a| !a.kind.is_empty())
+                .map(|a| messages::archive_label(&a.kind)),
             drive,
             sort: tab.sort,
             view: tab.view,
@@ -470,8 +477,12 @@ impl Core {
                 } else {
                     summary
                 };
-                match &tab.filter {
+                let summary = match &tab.filter {
                     Some(f) => messages::summary_filtered(&summary, &f.text),
+                    None => summary,
+                };
+                match archive {
+                    Some(_) => messages::summary_inside(&summary),
                     None => summary,
                 }
             } else if failed {

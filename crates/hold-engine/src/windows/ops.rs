@@ -4,6 +4,7 @@
 //! here: its results become [`Done`], its errors French texts ([`words`]) or Windows' own
 //! messages.
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -21,11 +22,26 @@ use hold_win::ops::engine_guard::{EngineStalled, NoShellEngine, PartlyDone};
 use hold_win::ops::fastcopy::{self, NotVerified};
 use hold_win::ops::fileops::{self, IntoOwnFolder, NoRoom, Tracker, Transfer};
 use hold_win::ops::{fastrecycle, recycle};
+use hold_win::wide::verbatim;
 
+use crate::archives::Tables;
 use crate::ops::{OpCtl, OpSource, words};
+use crate::temp::TempDir;
 
-/// The disk, through `hold-win`.
-pub struct WinOps;
+/// The disk, through `hold-win`, and the archives on it.
+pub struct WinOps {
+    /// The archives' tables and passwords.
+    pub(super) tables: Arc<Tables>,
+    /// Where a file of an archive goes to be opened.
+    pub(super) temp: Arc<TempDir>,
+}
+
+impl WinOps {
+    /// Reading the archives through `tables`, and opening their files from `temp`.
+    pub fn new(tables: Arc<Tables>, temp: Arc<TempDir>) -> Self {
+        Self { tables, temp }
+    }
+}
 
 impl OpSource for WinOps {
     fn lanes(&self, paths: &[PathBuf]) -> Lanes {
@@ -46,6 +62,7 @@ impl OpSource for WinOps {
 
     fn run(&self, work: &Work, ctl: &OpCtl) -> Outcome {
         let mut run = Run {
+            on: self,
             ctl,
             out: Outcome::default(),
         };
@@ -58,6 +75,7 @@ impl OpSource for WinOps {
                 mode,
                 sources,
                 dest,
+                folder: _,
                 on_conflict,
                 answers,
             } => run.transfer(*mode, sources, dest, *on_conflict, answers),
@@ -67,6 +85,16 @@ impl OpSource for WinOps {
             Work::Rename { from, to } => run.rename(from, to),
             Work::NewFolder { path } => run.new_folder(path),
             Work::NewFile { path } => run.new_file(path),
+            Work::Extract {
+                archive,
+                members,
+                base,
+                dest,
+                folder: _,
+                on_conflict,
+                answers,
+            } => run.extract(archive, members, base, dest, (*on_conflict, answers)),
+            Work::OpenMember { archive, member } => run.open_member(archive, member),
             Work::Steps(steps) => run.steps(steps),
         }
         run.stamp();
@@ -75,16 +103,12 @@ impl OpSource for WinOps {
     }
 
     fn bin_refused(&self, paths: &[PathBuf]) -> Vec<PathBuf> {
-        paths
-            .iter()
-            .filter(|p| fastrecycle::bin_refuses_any(std::slice::from_ref(*p)))
-            .cloned()
-            .collect()
+        fastrecycle::bin_refused(paths)
     }
 }
 
 /// `p`, or the nearest folder above it that exists (a destination not made yet).
-fn existing(p: &Path) -> PathBuf {
+pub(super) fn existing(p: &Path) -> PathBuf {
     let mut cur = p.to_path_buf();
     while std::fs::symlink_metadata(&cur).is_err() {
         match path::parent(&cur) {
@@ -107,20 +131,20 @@ fn volume_lane(p: &Path) -> u32 {
     10_000 + letter
 }
 
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub(super) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn exists(p: &Path) -> bool {
+pub(super) fn exists(p: &Path) -> bool {
     std::fs::symlink_metadata(p).is_ok()
 }
 
-fn name_of(p: &Path) -> String {
+pub(super) fn name_of(p: &Path) -> String {
     path::file_name(p).unwrap_or_default().to_string()
 }
 
 /// What is at `p` now, for an undo to know it later ([`Stamp`]).
-fn stamp_of(p: &Path) -> Option<Stamp> {
+pub(super) fn stamp_of(p: &Path) -> Option<Stamp> {
     let m = std::fs::symlink_metadata(p).ok()?;
     Some(Stamp {
         dir: m.is_dir(),
@@ -135,6 +159,77 @@ fn unchanged(p: &Path, seen: Option<&Stamp>) -> bool {
     seen.is_none_or(|s| stamp_of(p).is_some_and(|now| s.same_item(&now)))
 }
 
+/// What of the folder `top` is still as it was `made` (by its path from it): the highest folders
+/// that hold nothing else, and the files beside something else. And how many items are something
+/// else; a folder counts for all that is in it. No link is gone through.
+fn untouched(
+    top: &Path,
+    made: &HashMap<&Path, &Stamp>,
+    stop: &dyn Fn() -> bool,
+) -> (Vec<PathBuf>, u32) {
+    struct Item {
+        rel: PathBuf,
+        above: usize,
+        dir: bool,
+        /// Nothing else is in it.
+        ours: bool,
+    }
+    let mut items = vec![Item {
+        rel: PathBuf::new(),
+        above: 0,
+        dir: true,
+        ours: true,
+    }];
+    let mut others = 0;
+    let mut at = 0;
+    while at < items.len() && !stop() {
+        if items[at].dir {
+            let rel = items[at].rel.clone();
+            let mut other = 0;
+            match std::fs::read_dir(verbatim(&top.join(&rel))) {
+                Ok(inside) => {
+                    for e in inside {
+                        let Ok(e) = e else {
+                            other += 1;
+                            continue;
+                        };
+                        let rel = rel.join(e.file_name());
+                        let now = stamp_of(&e.path());
+                        match (made.get(rel.as_path()), now) {
+                            (Some(then), Some(now)) if then.same_item(&now) => items.push(Item {
+                                rel,
+                                above: at,
+                                dir: now.dir,
+                                ours: true,
+                            }),
+                            _ => other += 1,
+                        }
+                    }
+                }
+                // (what it holds is not known)
+                Err(_) => other += 1,
+            }
+            others += other;
+            let mut up = at;
+            while other > 0 && items[up].ours {
+                items[up].ours = false;
+                up = items[up].above;
+            }
+        }
+        at += 1;
+    }
+    let ours = items
+        .iter()
+        .enumerate()
+        .filter(|(i, item)| item.ours && (*i == 0 || !items[item.above].ours))
+        .map(|(i, item)| match i {
+            0 => top.to_path_buf(),
+            _ => top.join(&item.rel),
+        })
+        .collect();
+    (ours, others)
+}
+
 /// Milliseconds since 1970, for a conflict's dates.
 fn ms(t: Option<SystemTime>) -> i64 {
     t.and_then(|t| t.duration_since(UNIX_EPOCH).ok())
@@ -142,14 +237,14 @@ fn ms(t: Option<SystemTime>) -> i64 {
 }
 
 /// `E:` for a path on E:, `\\serveur\partage` for a share.
-fn drive_of(p: &Path) -> String {
+pub(super) fn drive_of(p: &Path) -> String {
     path::root(p).map_or_else(String::new, |r| {
         r.to_string_lossy().trim_end_matches('\\').to_string()
     })
 }
 
 /// The first free `name (n).ext` beside `name` in `folder` (`name` itself when free).
-fn free_path(folder: &Path, name: &str, is_dir: bool) -> PathBuf {
+pub(super) fn free_path(folder: &Path, name: &str, is_dir: bool) -> PathBuf {
     let (stem, ext) = split_name(name, is_dir);
     fileops::unique_name(folder, &stem, &ext)
 }
@@ -164,7 +259,7 @@ fn split_name(name: &str, is_dir: bool) -> (String, String) {
 }
 
 /// Windows' message for an error code (an `HRESULT` or a Win32 code).
-fn code_text(code: i32) -> String {
+pub(super) fn code_text(code: i32) -> String {
     let text = words::os_text(&hold_win::open::system_message(code as u32));
     if !text.is_empty() {
         return text;
@@ -204,6 +299,18 @@ fn make_dirs(folder: &Path) -> std::io::Result<Option<PathBuf>> {
     Ok(Some(highest))
 }
 
+/// Where what goes to `dest` goes, by what is there; `single`: one entry, which may take a new name.
+pub(super) fn target_at(dest: &Path, single: bool) -> dest::Target {
+    let found = match std::fs::metadata(dest) {
+        Ok(m) if m.is_dir() => Found::Folder,
+        Ok(_) => Found::File,
+        Err(_) => Found::Nothing {
+            parent: path::parent(dest).is_some_and(|p| p.is_dir()),
+        },
+    };
+    dest::target(dest, single, found)
+}
+
 /// Folder and the names under it, `a\b\c`, for the highest folder of `path` that is missing.
 fn split_existing(p: &Path) -> (PathBuf, String) {
     let mut dir = path::parent(p).unwrap_or_else(|| p.to_path_buf());
@@ -225,15 +332,37 @@ fn split_existing(p: &Path) -> (PathBuf, String) {
 
 static STAGE: AtomicU64 = AtomicU64::new(0);
 
+/// How many items go to the bin at once: a change made meanwhile to one that waits is not seen, and
+/// it goes with the others, to the bin.
+const TOGETHER: usize = 500;
+
+/// The files at the start of `steps` that go to the bin one after the other, at most
+/// [`TOGETHER`]. Not a folder, which may hold others of them, nor a file told twice.
+fn files_together(steps: &[Step]) -> Vec<(&Path, &Stamp)> {
+    let mut known = HashSet::new();
+    steps
+        .iter()
+        .take(TOGETHER)
+        .map_while(|step| match step {
+            Step::Recycle(p, Some(seen)) if !seen.dir => Some((p.as_path(), seen)),
+            _ => None,
+        })
+        .take_while(|(p, _)| known.insert(*p))
+        .collect()
+}
+
 /// One operation being carried out, and what it did so far.
-struct Run<'a> {
-    ctl: &'a OpCtl,
-    out: Outcome,
+pub(super) struct Run<'a> {
+    pub(super) on: &'a WinOps,
+    pub(super) ctl: &'a OpCtl,
+    pub(super) out: Outcome,
 }
 
 impl Run<'_> {
-    /// What the operation left at each of its results, for its undo.
+    /// What the operation left at each of its results, for its undo. (An extraction, which lasts,
+    /// has looked at its own as it made them.)
     fn stamp(&mut self) {
+        let seen: HashSet<&Path> = self.out.seen.iter().map(|(p, _)| p.as_path()).collect();
         let left: Vec<PathBuf> = self
             .out
             .done
@@ -243,9 +372,10 @@ impl Run<'_> {
                 | Done::Moved { to, .. }
                 | Done::Renamed { to, .. }
                 | Done::Restored { to, .. } => Some(to.clone()),
-                Done::Created { path } => Some(path.clone()),
+                Done::Created { path } | Done::Unpacked { path, .. } => Some(path.clone()),
                 Done::Binned { .. } => None,
             })
+            .filter(|p| !seen.contains(p.as_path()))
             .collect();
         for p in left {
             if let Some(s) = stamp_of(&p) {
@@ -254,7 +384,7 @@ impl Run<'_> {
         }
     }
 
-    fn fail(&mut self, name: impl Into<String>, message: impl Into<String>) {
+    pub(super) fn fail(&mut self, name: impl Into<String>, message: impl Into<String>) {
         self.out.failed.push(Failure {
             name: name.into(),
             message: message.into(),
@@ -371,14 +501,7 @@ impl Run<'_> {
         rule: OnConflict,
         answers: &[(PathBuf, Resolve)],
     ) {
-        let found = match std::fs::metadata(dest) {
-            Ok(m) if m.is_dir() => Found::Folder,
-            Ok(_) => Found::File,
-            Err(_) => Found::Nothing {
-                parent: path::parent(dest).is_some_and(|p| p.is_dir()),
-            },
-        };
-        let target = dest::target(dest, sources.len() == 1, found);
+        let target = target_at(dest, sources.len() == 1);
         if target.create {
             match make_dirs(&target.folder) {
                 Ok(Some(made)) => self.out.done.push(Done::Created { path: made }),
@@ -578,6 +701,7 @@ impl Run<'_> {
             lock(&t.failures).clear();
             let result = fastcopy::transfer(Transfer::Copy, &paths, &folder, t.clone());
             let mut sub = Run {
+                on: self.on,
                 ctl: self.ctl,
                 out: Outcome::default(),
             };
@@ -600,7 +724,14 @@ impl Run<'_> {
         for (from, bin) in lock(&t.results).iter().cloned() {
             self.out.done.push(Done::Binned { from, bin });
         }
-        self.result(&t, result, sources);
+        // (an error is about those that did not go)
+        let gone: HashSet<PathBuf> = lock(&t.results).iter().map(|(p, _)| p.clone()).collect();
+        let left: Vec<Source> = sources
+            .iter()
+            .filter(|s| !gone.contains(&s.path))
+            .cloned()
+            .collect();
+        self.result(&t, result, &left);
     }
 
     fn delete(&mut self, sources: &[Source]) {
@@ -642,17 +773,27 @@ impl Run<'_> {
     /// does not take is left.
     fn steps(&mut self, steps: &[Step]) {
         let total = steps.len() as u64;
-        for (i, step) in steps.iter().enumerate() {
-            if self.ctl.cancelled() {
-                break;
-            }
+        let mut i = 0;
+        while let Some(step) = steps.get(i)
+            && !self.ctl.cancelled()
+        {
             self.ctl.progress(Progress {
                 items: i as u64,
                 total_items: total,
                 ..Progress::default()
             });
+            let files = files_together(&steps[i..]);
+            if files.len() > 1 {
+                i += files.len();
+                self.undo_files(&files);
+                continue;
+            }
+            i += 1;
             match step {
                 Step::Recycle(p, seen) => self.undo_recycle(p, seen.as_ref()),
+                Step::RecycleMade { path, seen, made } => {
+                    self.undo_unpacked(path, seen.as_ref(), made);
+                }
                 Step::Restore { bin, to } => {
                     let back = recycle::restore_moved(&[(to.clone(), bin.clone())], &|| {
                         self.ctl.cancelled()
@@ -682,6 +823,41 @@ impl Run<'_> {
         }
     }
 
+    /// [`undo_recycle`](Self::undo_recycle) for several files at once: the bin is looked at, and
+    /// told, once for all.
+    fn undo_files(&mut self, files: &[(&Path, &Stamp)]) {
+        let (ours, others): (Vec<_>, Vec<_>) = files
+            .iter()
+            .partition(|(p, seen)| exists(p) && unchanged(p, Some(seen)));
+        self.out.changed += u32::try_from(others.len()).unwrap_or(u32::MAX);
+        let ours: Vec<PathBuf> = ours.into_iter().map(|(p, _)| p.to_path_buf()).collect();
+        let refused = fastrecycle::bin_refused(&ours);
+        for p in &refused {
+            self.fail(name_of(p), words::BIN_REFUSES);
+        }
+        self.bin_together(ours, &refused);
+    }
+
+    /// Sends to the bin, in groups, those of `items` that are not `refused`.
+    fn bin_together(&mut self, items: Vec<PathBuf>, refused: &[PathBuf]) {
+        let refused: HashSet<&Path> = refused.iter().map(PathBuf::as_path).collect();
+        let sources: Vec<Source> = items
+            .into_iter()
+            .filter(|p| !refused.contains(p.as_path()))
+            .map(|path| Source {
+                name: name_of(&path),
+                is_dir: path.is_dir(),
+                path,
+            })
+            .collect();
+        for some in sources.chunks(TOGETHER) {
+            if self.ctl.cancelled() {
+                return;
+            }
+            self.recycle(some);
+        }
+    }
+
     fn undo_recycle(&mut self, p: &Path, seen: Option<&Stamp>) {
         if !exists(p) || !unchanged(p, seen) {
             self.out.changed += 1;
@@ -697,6 +873,27 @@ impl Run<'_> {
             is_dir: p.is_dir(),
         };
         self.recycle(&[source]);
+    }
+
+    /// The folder `p` an extraction made goes to the bin with what it wrote there and nobody
+    /// touched. What the person put or changed in it stays, in the folders it is in, and is
+    /// counted; what they took away is theirs too.
+    fn undo_unpacked(&mut self, p: &Path, seen: Option<&Stamp>, made: &[(PathBuf, Stamp)]) {
+        if !exists(p) || !unchanged(p, seen) {
+            self.out.changed += 1;
+            return;
+        }
+        let made: HashMap<&Path, &Stamp> = made.iter().map(|(p, s)| (p.as_path(), s)).collect();
+        let (ours, others) = untouched(p, &made, &|| self.ctl.cancelled());
+        if self.ctl.cancelled() {
+            return;
+        }
+        self.out.changed += others;
+        let refused = fastrecycle::bin_refused(&ours);
+        if !refused.is_empty() {
+            self.fail(name_of(p), words::BIN_REFUSES);
+        }
+        self.bin_together(ours, &refused);
     }
 
     fn undo_move(&mut self, from: &Path, to: &Path, seen: Option<&Stamp>) {
@@ -746,7 +943,7 @@ impl Run<'_> {
 
 /// The engine's conflicts answered: those given before (a redo's), those the rule « Si un
 /// fichier existe » settles, then the rest asked of the view; `None` cancels the copy.
-fn ask(
+pub(super) fn ask(
     ctl: &OpCtl,
     rule: OnConflict,
     given: &[(PathBuf, Resolve)],
@@ -911,6 +1108,12 @@ mod tests {
             }
         }
 
+        /// The engine, with nothing of an archive.
+        fn engine() -> WinOps {
+            let nowhere = std::env::temp_dir().join("hold-winops-nowhere");
+            WinOps::new(Tables::new(), TempDir::new(nowhere, 0, 0))
+        }
+
         /// `from` copied or moved to `dest`, every conflict answered `answer`.
         fn transfer(mode: Mode, from: &Path, dest: &Path, answer: Resolve) -> Outcome {
             let ctl = OpCtl::answering(move |list| {
@@ -922,10 +1125,11 @@ mod tests {
                 mode,
                 sources: vec![source(from)],
                 dest: dest.to_path_buf(),
+                folder: false,
                 on_conflict: OnConflict::Ask,
                 answers: Vec::new(),
             };
-            let out = WinOps.run(&work, &ctl);
+            let out = engine().run(&work, &ctl);
             out_of_bin(&out);
             out
         }
@@ -1146,7 +1350,7 @@ mod tests {
                 std::fs::remove_file(dst.join("a.txt")).unwrap();
                 std::fs::write(dst.join("a.txt"), "plus récent").unwrap();
                 let undo = Work::Steps(hold_core::ops::undo::inverse(&out.done, &out.seen));
-                let back = WinOps.run(&undo, &OpCtl::answering(|_| Vec::new()));
+                let back = engine().run(&undo, &OpCtl::answering(|_| Vec::new()));
                 out_of_bin(&back);
                 assert_eq!(back.changed, 1, "{mode:?}: {back:?}");
                 assert_eq!(

@@ -35,6 +35,7 @@
     "active": true,
     "targets": ["nsis"],
     "icon": ["icons/icon.ico"],
+    "resources": { "../../../LICENSE": "LICENSE", "../../../NOTICE": "NOTICE" },
     "windows": { "nsis": { "installMode": "currentUser" } }
   },
   "plugins": {
