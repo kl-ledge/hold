@@ -9,7 +9,7 @@ use std::time::SystemTime;
 
 use crate::error::{ArchiveError, At, Result, guarded};
 use crate::format::{Kind, known_kind, split_name};
-use crate::list::{Found, What, mtime_ms, scan};
+use crate::list::{End, Found, What, mtime_ms, scan};
 use crate::names_on_disk::parts;
 use crate::volume::source_len;
 use crate::{Entry, Secret, fs, messages};
@@ -53,6 +53,8 @@ pub struct Table {
     files: u64,
     /// Every file has a checksum.
     pub(crate) verified: bool,
+    /// What the archive's end says.
+    pub(crate) end: End,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -178,7 +180,7 @@ impl Table {
             let (kind, stamp) = (known_kind(file)?, Stamp::of(file)?);
             let mut table = Table::empty(kind, stamp);
             let mut making = Making::default();
-            scan(kind, file, password, cancelled, &mut |found| {
+            table.end = scan(kind, file, password, cancelled, &mut |found| {
                 table.add(&mut making, &found).map(|_| ())
             })?;
             table.weigh();
@@ -205,6 +207,7 @@ impl Table {
             folders: 0,
             files: 0,
             verified: true,
+            end: End::Whole,
         }
     }
 
@@ -232,6 +235,15 @@ impl Table {
     /// How many folders and how many files show.
     pub fn counts(&self) -> (u64, u64) {
         (self.folders, self.files)
+    }
+
+    /// What there is to say of an archive that was not read to its end, or that has not all of it: cut
+    /// between two files, or followed by another one. What it holds can be read all the same.
+    pub fn cut(&self) -> Option<&'static str> {
+        match self.end {
+            End::Wrong(why) => Some(why),
+            End::Whole | End::Unknown => None,
+        }
     }
 
     /// Whether a file of it is encrypted.

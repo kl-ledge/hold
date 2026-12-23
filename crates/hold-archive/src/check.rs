@@ -5,7 +5,8 @@ use std::path::Path;
 use crate::disk::{Aim, Job};
 use crate::error::{ArchiveError, Result, guarded};
 use crate::format::Kind;
-use crate::{Failure, Secret, Table, Watcher, drive, messages, rar, zipend};
+use crate::list::End;
+use crate::{Failure, Secret, Table, Watcher, messages, zipend};
 
 /// What [`check`] found.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +19,9 @@ pub struct Checked {
     /// Whether the archive keeps a checksum of every file. Otherwise (a plain tar, an iso, some zst)
     /// all of it was read, and nothing says that a content is the one that was packed.
     pub verified: bool,
+    /// Whether the archive says where it ends. Otherwise (a rar 4, a rar 5 whose names are encrypted)
+    /// it could have been cut between two files, and nothing tells.
+    pub complete: bool,
 }
 
 /// Reads all of `file` without writing anything, not even a temporary file. Blocks. `w` is asked
@@ -78,12 +82,7 @@ pub fn check_table(
                         }
                     }
                 }
-                let end = match table.format {
-                    Kind::Tar => drive::tar_end(file, &|| w.check())?,
-                    Kind::Rar => rar::end(file, &|| w.check())?,
-                    _ => None,
-                };
-                if let Some(message) = end.filter(|_| damaged.is_empty()) {
+                if let Some(message) = table.cut().filter(|_| damaged.is_empty()) {
                     let name = file.file_name().unwrap_or_default();
                     damaged.push(Failure {
                         name: name.to_string_lossy().into_owned(),
@@ -94,6 +93,7 @@ pub fn check_table(
                     files,
                     damaged,
                     verified: table.verified,
+                    complete: table.end != End::Unknown,
                 })
             }
             Err(ArchiveError::Damaged(Some(name))) => Ok(Checked {
@@ -103,6 +103,7 @@ pub fn check_table(
                     message: messages::DAMAGED_MEMBER.into(),
                 }],
                 verified: table.verified,
+                complete: table.end != End::Unknown,
             }),
             Err(e) => Err(e),
         }
