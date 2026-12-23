@@ -85,8 +85,8 @@ pub fn read_refresh(
     };
     // (path, the new entries: name, flags, file id) of each folder, as `out.dirs`
     let mut news: Vec<(PathBuf, Vec<NewEntry>)> = Vec::new();
-    // folders gone from where the index has them, by file id: (node, flags)
-    let mut gone: HashMap<u64, (u32, u8)> = HashMap::new();
+    // folders gone from where the index has them, by file id: (node, flags, old path)
+    let mut gone: HashMap<u64, (u32, u8, PathBuf)> = HashMap::new();
     let mut unreadable: Vec<PlanDir> = Vec::new();
     for d in plan.dirs {
         if cancel.load(Ordering::Relaxed) {
@@ -94,7 +94,7 @@ pub fn read_refresh(
         }
         match dirs.list(&d.path) {
             Some(listed) => {
-                let (diff, new) = diff_dir(d.node, d.kids, listed, &mut gone);
+                let (diff, new) = diff_dir(d.node, &d.path, d.kids, listed, &mut gone);
                 news.push((d.path, new));
                 out.dirs.push(diff);
             }
@@ -104,23 +104,26 @@ pub fn read_refresh(
     // the folders found under a new name or parent keep their node (and contents), unless
     // the move takes them in or out of what the index leaves out
     let mut moved_ids = HashSet::new();
-    let mut moved_to: HashMap<u32, PathBuf> = HashMap::new();
+    // (old path, new path) of each folder followed
+    let mut moved_to: Vec<(PathBuf, PathBuf)> = Vec::new();
     for (diff, (path, new)) in out.dirs.iter_mut().zip(news.iter_mut()) {
         new.retain(|(name, f, frn)| {
             if f & DIR == 0 || *frn == 0 {
                 return true;
             }
-            let Some(&(id, old)) = gone.get(frn) else {
+            let Some((id, old, _)) = gone.get(frn) else {
                 return true;
             };
+            let (id, old) = (*id, *old);
             let to = path.join(name);
             if skip.skips(&to, name) != (old & LEFT_OUT != 0) {
                 return true;
             }
-            gone.remove(frn);
+            if let Some((_, _, from)) = gone.remove(frn) {
+                moved_to.push((from, to));
+            }
             moved_ids.insert(id);
             diff.moved.push((id, name.clone(), *f));
-            moved_to.insert(id, to);
             false
         });
     }
@@ -133,12 +136,18 @@ pub fn read_refresh(
         if cancel.load(Ordering::Relaxed) {
             break;
         }
-        let Some(to) = moved_to.get(&d.node) else {
+        // where it went: under the folder followed nearest above it (or itself)
+        let Some(to) = moved_to
+            .iter()
+            .filter(|(from, _)| d.path.starts_with(from))
+            .max_by_key(|(from, _)| from.components().count())
+            .and_then(|(from, to)| d.path.strip_prefix(from).ok().map(|rest| to.join(rest)))
+        else {
             continue;
         };
-        if let Some(listed) = dirs.list(to) {
-            let (diff, new) = diff_dir(d.node, d.kids, listed, &mut HashMap::new());
-            news.push((to.clone(), new));
+        if let Some(listed) = dirs.list(&to) {
+            let (diff, new) = diff_dir(d.node, &to, d.kids, listed, &mut HashMap::new());
+            news.push((to, new));
             out.dirs.push(diff);
         }
     }
@@ -171,9 +180,10 @@ pub fn read_refresh(
 /// names that are new. Child folders gone from here are noted in `gone` by file id.
 fn diff_dir(
     node: u32,
+    path: &std::path::Path,
     kids: Vec<Kid>,
     listed: Vec<super::Listed>,
-    gone: &mut HashMap<u64, (u32, u8)>,
+    gone: &mut HashMap<u64, (u32, u8, PathBuf)>,
 ) -> (DirDiff, Vec<NewEntry>) {
     let mut now: HashMap<String, (u8, u64)> = listed
         .into_iter()
@@ -188,6 +198,7 @@ fn diff_dir(
         moved: Vec::new(),
     };
     for kid in kids {
+        let old = (kid.flags & DIR != 0 && kid.frn != 0).then(|| path.join(&kid.name));
         let left = match now.remove(&kid.name) {
             Some((f, frn)) => {
                 // a folder made again under the same name, or a file that became a
@@ -209,8 +220,8 @@ fn diff_dir(
         };
         if left {
             diff.removed.push(kid.id);
-            if kid.flags & DIR != 0 && kid.frn != 0 {
-                gone.insert(kid.frn, (kid.id, kid.flags));
+            if let Some(old) = old {
+                gone.insert(kid.frn, (kid.id, kid.flags, old));
             }
         }
     }

@@ -300,6 +300,24 @@ impl Indexer {
 /// How long a drive Windows asked to eject is left alone, if it is still there after.
 pub const RELEASE_GRACE: Duration = Duration::from_secs(10);
 
+/// How long an eject waits for the index's threads on the drive to end (Windows itself waits
+/// a few seconds for the answer).
+const RELEASE_WAIT: Duration = Duration::from_secs(2);
+
+/// How long a relisting may take before it is given up (a share that stops answering): the
+/// index keeps what it had, the folders are listed again later.
+pub const RELIST_LIMIT: Duration = Duration::from_secs(60);
+
+/// Joins `handle` if it ends before `until`; else leaves it (it ends on its own).
+fn join_until<T>(handle: JoinHandle<T>, until: Instant) {
+    while !handle.is_finished() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    if handle.is_finished() {
+        let _ = handle.join();
+    }
+}
+
 impl SearchService for Indexer {
     fn search(&self, job: SearchJob, reply: Reply) {
         let mut s = lock(&self.mail.state);
@@ -468,6 +486,7 @@ struct Relist {
     dirs: Vec<PathBuf>,
     /// The journal's position once applied: (journal id, next record).
     journal: Option<(u64, i64)>,
+    started: Instant,
 }
 
 /// A root, as the controller follows it.
@@ -481,6 +500,9 @@ struct Root {
     walk: Option<Walk>,
     /// Changed folders being listed again, off the controller's thread.
     relist: Option<Relist>,
+    /// Folders of a relisting given up, listed again after [`RELIST_LIMIT`] (a watcher's root:
+    /// the other folders are followed meanwhile).
+    late: Option<(Vec<PathBuf>, Instant)>,
     /// A walk is wanted: `Some(true)` when it can wait for the idle PC.
     wanted: Option<bool>,
     given_up: Option<Instant>,
@@ -535,11 +557,7 @@ impl Controller {
                     self.place();
                 }
                 Ok(Command::Retry(letter)) => self.retry(letter),
-                Ok(Command::Release(letter, done)) => {
-                    self.released.insert(letter, self.source.now());
-                    self.place();
-                    let _ = done.send(());
-                }
+                Ok(Command::Release(letter, done)) => self.release(letter, &done),
                 Err(RecvTimeoutError::Timeout) => {
                     self.tick();
                     next = Instant::now() + self.timing.tick;
@@ -640,6 +658,7 @@ impl Controller {
             state: RootState::Ready,
             walk: None,
             relist: None,
+            late: None,
             wanted: None,
             given_up: None,
             dirty: Arc::new(Mutex::new(Dirty::default())),
@@ -679,6 +698,38 @@ impl Controller {
             );
         }
         r
+    }
+
+    /// Windows asks to eject drive `letter`: its roots are let go, their threads waited for
+    /// (a short while: each stops at its next folder), Windows told, and only then the
+    /// indexes written (a write takes a moment the eject need not wait for).
+    fn release(&mut self, letter: char, done: &Sender<()>) {
+        self.released.insert(letter, self.source.now());
+        let (gone, keep): (Vec<Root>, Vec<Root>) = std::mem::take(&mut self.roots)
+            .into_iter()
+            .partition(|r| r.slot.letter == Some(letter));
+        self.roots = keep;
+        lock(&self.shared.slots).retain(|s| s.letter != Some(letter));
+        let until = Instant::now() + RELEASE_WAIT;
+        let mut kept = Vec::new();
+        for mut r in gone {
+            r.watcher = None;
+            if let Some(w) = r.walk.take() {
+                w.cancel.store(true, Ordering::Relaxed);
+                join_until(w.handle, until);
+            }
+            if let Some(l) = r.relist.take() {
+                l.cancel.store(true, Ordering::Relaxed);
+                join_until(l.handle, until);
+            }
+            kept.push(r);
+        }
+        let _ = done.send(());
+        for mut r in kept {
+            if r.changed {
+                self.save(&mut r, Save::Whole);
+            }
+        }
     }
 
     /// A root no longer wanted (its drive gone, or no longer asked for): out of the searches,
@@ -734,7 +785,7 @@ impl Controller {
     fn step(&self, r: &mut Root, now: Instant, idle: Duration) {
         if r.relist.is_some() {
             // (no walk starts meanwhile: its index would take the relisting's place)
-            self.end_relist(r);
+            self.end_relist(r, now);
         } else if r.walk.is_some() {
             self.watch_walk(r, now);
         } else if let Some(can_wait) = r.wanted {
@@ -745,7 +796,7 @@ impl Controller {
             if r.journaled {
                 self.follow_journal(r);
             } else {
-                self.follow_watcher(r);
+                self.follow_watcher(r, now);
             }
             if r.rewalked
                 && r.wanted.is_none()
@@ -944,7 +995,14 @@ impl Controller {
     }
 
     /// Lists again the folders the watcher reported.
-    fn follow_watcher(&self, r: &mut Root) {
+    fn follow_watcher(&self, r: &mut Root, now: Instant) {
+        if r.late
+            .as_ref()
+            .is_some_and(|(_, at)| now.saturating_duration_since(*at) >= RELIST_LIMIT)
+            && let Some((late, _)) = r.late.take()
+        {
+            lock(&r.dirty).dirs.extend(late);
+        }
         let (dirs, lost) = {
             let mut d = lock(&r.dirty);
             (
@@ -993,6 +1051,7 @@ impl Controller {
                     cancel,
                     dirs,
                     journal,
+                    started: self.source.now(),
                 });
                 true
             }
@@ -1008,13 +1067,27 @@ impl Controller {
     }
 
     /// A relisting done: applied, the journal's position moved after it. Refused (the index
-    /// compacted meanwhile): listed again next round.
-    fn end_relist(&self, r: &mut Root) {
-        if !r.relist.as_ref().is_some_and(|l| l.handle.is_finished()) {
+    /// compacted meanwhile), failed, or over [`RELIST_LIMIT`]: listed again next round.
+    fn end_relist(&self, r: &mut Root, now: Instant) {
+        let Some(l) = r.relist.as_ref() else { return };
+        if !l.handle.is_finished() {
+            if now.saturating_duration_since(l.started) >= RELIST_LIMIT
+                && let Some(l) = r.relist.take()
+            {
+                // given up: the old index answers, the folders are listed again later (the
+                // journal from the same place; a watcher's kept)
+                l.cancel.store(true, Ordering::Relaxed);
+                if l.journal.is_none() {
+                    r.late = Some((l.dirs, now));
+                }
+            }
             return;
         }
         let Some(l) = r.relist.take() else { return };
         let Ok(refresh) = l.handle.join() else {
+            if l.journal.is_none() {
+                lock(&r.dirty).dirs.extend(l.dirs);
+            }
             return;
         };
         let mut g = write(&r.slot.index);

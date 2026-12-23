@@ -655,6 +655,16 @@ fn folder_filled_then_renamed_in_one_batch() {
 }
 
 #[test]
+fn subfolder_of_a_folder_renamed_in_one_batch() {
+    let f = sample();
+    let mut ix = build(&f);
+    f.file("Projets/Plans/neuf.png");
+    f.rename("Projets", "Projets2");
+    assert!(refresh(&mut ix, &f, &["", "Projets", "Projets/Plans"]));
+    assert_eq!(find(&ix, "neuf"), ["Projets2/Plans/neuf.png"]);
+}
+
+#[test]
 fn rename_into_or_out_of_left_out() {
     let f = sample();
     f.file("node_modules/autre.js");
