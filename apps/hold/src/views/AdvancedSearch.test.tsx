@@ -8,9 +8,10 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(
 const openFolder = vi.fn();
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: (...args: unknown[]) => openFolder(...args) }));
 
-const { AdvancedSearch, fieldsOf, ruleOf, refusals, numberOf, INDEXED, SIZE_INVALID, DATE_INVALID, COUNT_INVALID } = await import("./AdvancedSearch");
+const { AdvancedSearch, fieldsOf, ruleOf, refusals, numberOf, countOf, INDEXED, SIZE_INVALID, DATE_INVALID, COUNT_INVALID } =
+  await import("./AdvancedSearch");
 
-/** The active pane's folder. */
+/** What « Effacer » puts back: the active pane's folder (Rust's `home`). */
 const HOME = "D:\\Projets";
 /** The window as Alt F7 opens it from `D:\Projets`: the defaults. */
 const DEFAULTS: Advanced = {
@@ -37,6 +38,7 @@ const win = (more: Partial<AdvancedWindow> = {}): AdvancedWindow => ({
     { kind: "otherPane", text: "E:\\x", note: "Autre volet" },
   ],
   names: ["facture", "*.pdf"],
+  home: HOME,
   ...more,
 });
 
@@ -53,7 +55,7 @@ const alt = (code: string) => fireEvent.keyDown(document.activeElement!, { key: 
 const sent = () => invoke.mock.calls.filter(([c]) => c === "advanced_start").map(([, args]) => (args as { rule: Advanced }).rule);
 
 test("the window shows the spec's fields, the cursor in Rechercher, the pane's folder in Dans", () => {
-  render(<AdvancedSearch home={HOME} window={win()} />);
+  render(<AdvancedSearch window={win()} />);
   expect(screen.getByRole("dialog", { name: "Recherche avancée" })).toBeTruthy();
   expect(document.activeElement).toBe(field(/Rechercher/));
   expect(field(/^Dans$/).value).toBe(HOME);
@@ -68,7 +70,7 @@ test("the window shows the spec's fields, the cursor in Rechercher, the pane's f
 });
 
 test("Alt + the underlined letter goes to each field and ticks a box", () => {
-  render(<AdvancedSearch home={HOME} window={win()} />);
+  render(<AdvancedSearch window={win()} />);
   const goes: [string, RegExp][] = [
     ["KeyD", /^Dans$/],
     ["KeyC", /Contenu/],
@@ -92,12 +94,12 @@ test("Alt + the underlined letter goes to each field and ticks a box", () => {
 });
 
 test("Alt Maj F7 puts the cursor in Contenu", () => {
-  render(<AdvancedSearch home={HOME} window={win({ content: true })} />);
+  render(<AdvancedSearch window={win({ content: true })} />);
   expect(document.activeElement).toBe(field(/Contenu/));
 });
 
 test("Rechercher and Entrée send the rule as filled; Échap and Annuler close", () => {
-  render(<AdvancedSearch home={HOME} window={win()} />);
+  render(<AdvancedSearch window={win()} />);
   fireEvent.change(field(/Rechercher/), { target: { value: "*.pdf" } });
   fireEvent.change(field(/Contenu/), { target: { value: "facture" } });
   fireEvent.change(screen.getByLabelText(/Taille/, { selector: "select" }), { target: { value: "over" } });
@@ -122,7 +124,7 @@ test("Rechercher and Entrée send the rule as filled; Échap and Annuler close",
 
 test("« Tous les lecteurs indexés » with a content: Rust's line under Dans, and the window stays", () => {
   const refused = "Choisissez où chercher : le contenu, la taille et la date se lisent dossier par dossier.";
-  render(<AdvancedSearch home={HOME} window={win({ rule: { ...DEFAULTS, places: { kind: "indexed" } }, placeError: refused })} />);
+  render(<AdvancedSearch window={win({ rule: { ...DEFAULTS, places: { kind: "indexed" } }, placeError: refused })} />);
   expect(field(/^Dans$/).value).toBe(INDEXED);
   expect(field(/^Dans$/).getAttribute("aria-invalid")).toBe("true");
   expect(screen.getByText(refused)).toBeTruthy();
@@ -132,7 +134,7 @@ test("« Tous les lecteurs indexés » with a content: Rust's line under Dans, a
 
 test("a refused regular expression is written under Contenu", () => {
   const refused = "Expression régulière invalide : vérifiez les parenthèses, crochets et barres obliques inverses.";
-  render(<AdvancedSearch home={HOME} window={win({ contentError: refused })} />);
+  render(<AdvancedSearch window={win({ contentError: refused })} />);
   expect(screen.getByText(refused)).toBeTruthy();
   expect(field(/Contenu/).getAttribute("aria-invalid")).toBe("true");
 });
@@ -147,7 +149,8 @@ test("« Effacer » empties everything, Alt E too", () => {
     inArchives: true,
     subfolders: false,
   };
-  render(<AdvancedSearch home={HOME} window={win({ rule: filled, filled: true })} />);
+  // (from a results tab, Rust's home is the folder before the search, not the rule's places)
+  render(<AdvancedSearch window={win({ rule: { ...filled, places: { kind: "indexed" } }, filled: true })} />);
   expect(field(/Contenu/).value).toBe("facture");
   expect((screen.getByLabelText("Depuis le") as HTMLInputElement).value).toBe("2026-12-01");
   alt("KeyE");
@@ -178,7 +181,7 @@ test("fieldsOf and ruleOf: a rule comes back as it went, places split on « ; »
 });
 
 test("« Dans »'s list: ↓ opens it, its notes in gray, Entrée takes a line and leaves the window open", () => {
-  render(<AdvancedSearch home={HOME} window={win()} />);
+  render(<AdvancedSearch window={win()} />);
   const dans = field(/^Dans$/);
   dans.focus();
   fireEvent.keyDown(dans, { key: "ArrowDown", code: "ArrowDown" });
@@ -203,7 +206,7 @@ test("« Dans »'s list: ↓ opens it, its notes in gray, Entrée takes a line a
 });
 
 test("« Rechercher »'s list: the last names, a click takes one", () => {
-  render(<AdvancedSearch home={HOME} window={win()} />);
+  render(<AdvancedSearch window={win()} />);
   fireEvent.click(screen.getByRole("button", { name: "Derniers noms cherchés" }));
   fireEvent.click(screen.getByRole("option", { name: "*.pdf" }));
   expect(field(/Rechercher/).value).toBe("*.pdf");
@@ -211,7 +214,7 @@ test("« Rechercher »'s list: the last names, a click takes one", () => {
 
 test("« Parcourir… » (Alt P) asks Windows for a folder from the field's first one; Annuler changes nothing", async () => {
   openFolder.mockResolvedValueOnce("D:\\Archives").mockResolvedValueOnce(null);
-  render(<AdvancedSearch home={HOME} window={win()} />);
+  render(<AdvancedSearch window={win()} />);
   fireEvent.click(screen.getByRole("button", { name: "Parcourir…" }));
   expect(openFolder).toHaveBeenCalledWith({ directory: true, defaultPath: "D:\\Projets" });
   await vi.waitFor(() => expect(field(/^Dans$/).value).toBe("D:\\Archives"));
@@ -222,7 +225,7 @@ test("« Parcourir… » (Alt P) asks Windows for a folder from the field's firs
 });
 
 test("a size or a date it cannot send is refused under its line, the window open; « 1,5 » Go is a size", () => {
-  render(<AdvancedSearch home={HOME} window={win()} />);
+  render(<AdvancedSearch window={win()} />);
   fireEvent.change(screen.getByLabelText(/Taille/, { selector: "select" }), { target: { value: "over" } });
   fireEvent.change(screen.getByLabelText("Taille", { selector: "input" }), { target: { value: "beaucoup" } });
   fireEvent.click(screen.getByRole("button", { name: "Rechercher" }));
@@ -236,7 +239,7 @@ test("a size or a date it cannot send is refused under its line, the window open
 });
 
 test("Rust's dateError is written under « Modifié »", () => {
-  render(<AdvancedSearch home={HOME} window={win({ dateError: COUNT_INVALID })} />);
+  render(<AdvancedSearch window={win({ dateError: COUNT_INVALID })} />);
   expect(screen.getByText(COUNT_INVALID)).toBeTruthy();
 });
 
@@ -251,11 +254,77 @@ test("refusals and numberOf: the spec's texts", () => {
 });
 
 test("Tab and Maj Tab stay in the window", () => {
-  render(<AdvancedSearch home={HOME} window={win()} />);
+  render(<AdvancedSearch window={win()} />);
   const search = screen.getByRole("button", { name: "Rechercher" });
   search.focus();
   fireEvent.keyDown(search, { key: "Tab", code: "Tab" });
   expect(document.activeElement).toBe(field(/Rechercher/));
   fireEvent.keyDown(field(/Rechercher/), { key: "Tab", code: "Tab", shiftKey: true });
   expect(document.activeElement).toBe(search);
+});
+
+test("a refusal puts the cursor in the number at fault; Effacer clears the lines", () => {
+  render(<AdvancedSearch window={win()} />);
+  fireEvent.change(screen.getByLabelText(/Taille/, { selector: "select" }), { target: { value: "over" } });
+  fireEvent.click(screen.getByRole("button", { name: "Rechercher" }));
+  expect(document.activeElement).toBe(screen.getByLabelText("Taille", { selector: "input" }));
+  fireEvent.change(screen.getByLabelText(/Taille/, { selector: "select" }), { target: { value: "any" } });
+  fireEvent.change(screen.getByLabelText(/Modifié/, { selector: "select" }), { target: { value: "since" } });
+  fireEvent.click(screen.getByRole("button", { name: "Rechercher" }));
+  expect(screen.getByText(DATE_INVALID)).toBeTruthy();
+  expect(document.activeElement).toBe(screen.getByLabelText("Depuis le"));
+  fireEvent.change(screen.getByLabelText(/Modifié/, { selector: "select" }), { target: { value: "last" } });
+  fireEvent.click(screen.getByRole("button", { name: "Rechercher" }));
+  expect(document.activeElement).toBe(screen.getByLabelText("Nombre"));
+  expect(screen.getByText(COUNT_INVALID)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Effacer" }));
+  expect(screen.queryByText(COUNT_INVALID)).toBeNull();
+  expect(sent()).toEqual([]);
+});
+
+test("numbers past what Rust holds are refused: a size past 2^53 bytes, « Ces derniers » before 1970", () => {
+  const f = fieldsOf(DEFAULTS);
+  const now = Date.UTC(2026, 11, 23);
+  expect(refusals({ ...f, size: "over", sizeCount: "8388607", sizeUnit: "Go" }).size).toBeNull();
+  expect(refusals({ ...f, size: "over", sizeCount: "99999999999", sizeUnit: "Go" }).size).toBe(SIZE_INVALID);
+  expect(refusals({ ...f, date: "last", lastCount: "20000", lastUnit: "days" }, now).date).toBeNull();
+  expect(refusals({ ...f, date: "last", lastCount: "30000", lastUnit: "days" }, now).date).toBe(COUNT_INVALID);
+  expect(refusals({ ...f, date: "last", lastCount: "600", lastUnit: "months" }, now).date).toBeNull();
+  expect(refusals({ ...f, date: "last", lastCount: "1000", lastUnit: "months" }, now).date).toBe(COUNT_INVALID);
+  expect([countOf("4294967296", "days", now), countOf("99999999999999999999", "months", now), countOf("1", "months", now)]).toEqual([null, null, 1]);
+});
+
+test("« 1,5 » Go comes back as typed", () => {
+  const f = fieldsOf({ ...DEFAULTS, size: { kind: "over", bytes: 1.5 * 1024 ** 3 } });
+  expect([f.sizeCount, f.sizeUnit]).toEqual(["1,5", "Go"]);
+  expect(fieldsOf({ ...DEFAULTS, size: { kind: "over", bytes: 1000 } }).sizeCount).toBe("1000");
+});
+
+test("the list: aria-activedescendant on the line, a key typed closes it, the chevron puts the cursor in the field", () => {
+  render(<AdvancedSearch window={win()} />);
+  const dans = field(/^Dans$/);
+  expect(dans.getAttribute("aria-controls")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Où chercher" }));
+  expect(document.activeElement).toBe(dans);
+  expect(dans.getAttribute("aria-controls")).toBe("hold-adv-places-list");
+  expect(dans.getAttribute("aria-activedescendant")).toBe("hold-adv-places-option-0");
+  fireEvent.keyDown(dans, { key: "ArrowDown", code: "ArrowDown" });
+  expect(dans.getAttribute("aria-activedescendant")).toBe("hold-adv-places-option-1");
+  expect(document.getElementById("hold-adv-places-option-1")?.getAttribute("aria-selected")).toBe("true");
+  fireEvent.change(dans, { target: { value: "D:\\Autre" } });
+  expect(screen.queryByRole("listbox")).toBeNull();
+  fireEvent.keyDown(dans, { key: "Enter", code: "Enter" });
+  expect(sent()[0]!.places).toEqual({ kind: "folders", paths: ["D:\\Autre"] });
+});
+
+test("the active line is kept in sight", () => {
+  const seen = vi.fn();
+  Element.prototype.scrollIntoView = seen;
+  render(<AdvancedSearch window={win()} />);
+  const search = field(/Rechercher/);
+  fireEvent.keyDown(search, { key: "ArrowDown", code: "ArrowDown" });
+  fireEvent.keyDown(search, { key: "ArrowDown", code: "ArrowDown" });
+  expect(seen).toHaveBeenLastCalledWith({ block: "nearest" });
+  expect(seen.mock.contexts.at(-1)).toBe(document.getElementById("hold-adv-text-option-1"));
+  delete (Element.prototype as Partial<Element>).scrollIntoView;
 });

@@ -1,5 +1,5 @@
 import { open as openFolder } from "@tauri-apps/plugin-dialog";
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefCallback } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefCallback } from "react";
 import { advancedStart, advancedStop } from "../lib/ipc";
 import { send } from "../lib/send";
 import type { Advanced, AdvancedWindow, DateRule, PlaceChoice, SizeRule } from "../lib/snapshot";
@@ -25,8 +25,41 @@ export function numberOf(text: string): number | null {
   return /^\d+([.,]\d+)?$/.test(t) ? Number(t.replace(",", ".")) : null;
 }
 
-/** A count of days or months: a whole number above 0. */
-const countOf = (text: string) => (/^\d+$/.test(text.trim()) && Number(text) > 0 ? Number(text.trim()) : null);
+/** The largest `count` Rust's `DateRule::Last` holds (a `u32`). */
+const U32_MAX = 4_294_967_295;
+
+/**
+ * A count of « Ces derniers »: a whole number above 0, a `u32`, and not so many days or months that
+ * it goes back before 1970 (Rust's `since_ms` would not be above 0).
+ * @param text - The field.
+ * @param unit - Days or months.
+ * @param now - Now, in Unix milliseconds.
+ * @returns The count, or `null`.
+ */
+export function countOf(text: string, unit: "days" | "months", now = Date.now()): number | null {
+  const t = text.trim();
+  if (!/^\d+$/.test(t)) return null;
+  const n = Number(t);
+  if (n < 1 || n > U32_MAX) return null;
+  const back = new Date(now);
+  if (unit === "days") back.setTime(now - n * 86_400_000);
+  else back.setMonth(back.getMonth() - n);
+  return back.getTime() > 0 ? n : null;
+}
+
+/**
+ * The bytes of « Taille »: its number times its unit, whole, and no more than a number carries
+ * exactly to Rust's `u64` (2^53 − 1, 8 Po).
+ * @param count - The field.
+ * @param unit - Its unit.
+ * @returns The bytes, or `null`.
+ */
+function bytesOf(count: string, unit: SizeUnit): number | null {
+  const n = numberOf(count);
+  if (n === null) return null;
+  const bytes = Math.round(n * 1024 ** UNITS.indexOf(unit));
+  return bytes <= Number.MAX_SAFE_INTEGER ? bytes : null;
+}
 
 /** The window's fields, as typed: the rule is made of them at « Rechercher ». */
 interface Fields {
@@ -50,14 +83,16 @@ interface Fields {
 }
 
 /**
- * A size in bytes as the window shows it: the largest unit that divides it.
+ * A size in bytes as the window shows it: the largest unit it fills with at most two decimals
+ * (« 1,5 » Go as typed, not 1536 Mo).
  * @param bytes - The size.
  * @returns The count and its unit.
  */
 function sizeFields(bytes: number): [string, SizeUnit] {
   for (let n = UNITS.length - 1; n > 0; n--) {
-    const unit = 1024 ** n;
-    if (bytes % unit === 0) return [String(bytes / unit), UNITS[n]!];
+    const count = bytes / 1024 ** n;
+    if (count >= 1 && Math.round(count * 100) === count * 100 && Math.round(count * 1024 ** n) === bytes)
+      return [String(count).replace(".", ","), UNITS[n]!];
   }
   return [String(bytes), "o"];
 }
@@ -108,10 +143,9 @@ export function fieldsOf(rule: Advanced): Fields {
  * @returns The rule sent with « Rechercher ».
  */
 export function ruleOf(f: Fields): Advanced {
-  const sizeCount = numberOf(f.sizeCount);
-  const size: SizeRule | null =
-    f.size !== "any" && sizeCount !== null ? { kind: f.size, bytes: Math.round(sizeCount * 1024 ** UNITS.indexOf(f.sizeUnit)) } : null;
-  const lastCount = countOf(f.lastCount);
+  const bytes = bytesOf(f.sizeCount, f.sizeUnit);
+  const size: SizeRule | null = f.size !== "any" && bytes !== null ? { kind: f.size, bytes } : null;
+  const lastCount = countOf(f.lastCount, f.lastUnit);
   const [y, mo, d] = f.since.split("-").map(Number);
   const modified: DateRule | null =
     f.date === "since" && y && mo && d
@@ -142,26 +176,28 @@ export function ruleOf(f: Fields): Advanced {
 }
 
 /**
- * What the window refuses itself, before anything goes to Rust: a size that is no number, « Depuis »
- * without its day, « Ces derniers » empty or at 0.
+ * What the window refuses itself, before anything goes to Rust: a size that is no number or too
+ * large, « Depuis » without its day, « Ces derniers » empty, at 0 or going back before 1970.
  * @param f - The fields.
+ * @param now - Now, in Unix milliseconds.
  * @returns The lines under « Taille » and « Modifié », or `null`.
  */
-export function refusals(f: Fields): { size: string | null; date: string | null } {
+export function refusals(f: Fields, now = Date.now()): { size: string | null; date: string | null } {
   return {
-    size: f.size !== "any" && numberOf(f.sizeCount) === null ? SIZE_INVALID : null,
+    size: f.size !== "any" && bytesOf(f.sizeCount, f.sizeUnit) === null ? SIZE_INVALID : null,
     date:
       f.date === "since" && !/^\d{4}-\d{2}-\d{2}$/.test(f.since)
         ? DATE_INVALID
-        : f.date === "last" && countOf(f.lastCount) === null
+        : f.date === "last" && countOf(f.lastCount, f.lastUnit, now) === null
           ? COUNT_INVALID
           : null,
   };
 }
 
 /**
- * A field with its list under it (▾, or ↓ in the field): ↑ ↓ go through it, Entrée or a click
- * takes a line, Échap closes it. The list has the keys while it is open.
+ * A field with its list under it (▾, or ↓ in the field): ↑ ↓ go through it, the active line kept in
+ * sight, Entrée or a click takes a line, Échap or a key typed closes it. The list has the keys while
+ * it is open.
  * @param props - The field's `id`, `value`, `onChange`, `inputRef`; `items`, the lines; `label`,
  * the list's name; `invalid`, the field's error.
  * @returns The field and its list.
@@ -184,8 +220,17 @@ function Combo({
   invalid: boolean;
 }) {
   const [at, setAt] = useState<number | null>(null);
+  const field = useRef<HTMLInputElement | null>(null);
+  const option = (n: number) => `${id}-option-${n}`;
+  useEffect(() => {
+    if (at !== null) document.getElementById(option(at))?.scrollIntoView?.({ block: "nearest" });
+    // (the id is the field's, fixed)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [at]);
   const take = (n: number) => {
-    onChange(items[n]!.text);
+    // (the list may have grown shorter while open)
+    const item = items[n];
+    if (item) onChange(item.text);
     setAt(null);
   };
   const onKeyDown = (event: KeyboardEvent) => {
@@ -208,16 +253,23 @@ function Combo({
     <span className="hold-adv-combo">
       <input
         id={id}
-        ref={inputRef}
+        ref={(node) => {
+          field.current = node;
+          inputRef(node);
+        }}
         role="combobox"
         aria-expanded={at !== null}
-        aria-controls={`${id}-list`}
+        aria-controls={at !== null ? `${id}-list` : undefined}
+        aria-activedescendant={at !== null && at < items.length ? option(at) : undefined}
         className="hold-adv-input is-mono"
         spellCheck={false}
         autoComplete="off"
         aria-invalid={invalid}
         value={value}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={(e) => {
+          setAt(null);
+          onChange(e.target.value);
+        }}
         onKeyDown={onKeyDown}
         onBlur={() => setAt(null)}
       />
@@ -228,7 +280,10 @@ function Combo({
           aria-label={label}
           className="hold-adv-chevron"
           onMouseDown={(e) => e.preventDefault()}
-          onClick={() => setAt((old) => (old === null ? 0 : null))}
+          onClick={() => {
+            field.current?.focus();
+            setAt((old) => (old === null ? 0 : null));
+          }}
         >
           <Chevron />
         </button>
@@ -238,6 +293,7 @@ function Combo({
           {items.map((item, n) => (
             <span
               key={`${n}:${item.text}`}
+              id={option(n)}
               role="option"
               aria-selected={n === at}
               className={`hold-adv-option${n === at ? " is-active" : ""}`}
@@ -305,7 +361,7 @@ function Line({ label, id, children, under }: { label: string; id?: string; chil
   );
 }
 
-/** The fields an access letter goes to (Alt + letter), from the mockup `Avancee`. */
+/** The fields an access letter goes to (Alt + letter), from the mockup `Avancee`; the numbers a refusal goes back to. */
 type Target =
   | "text"
   | "places"
@@ -320,7 +376,10 @@ type Target =
   | "inArchives"
   | "hidden"
   | "folders"
-  | "clear";
+  | "clear"
+  | "sizeCount"
+  | "since"
+  | "lastCount";
 const LETTERS: Readonly<Record<string, Target>> = {
   KeyR: "text",
   KeyD: "places",
@@ -349,11 +408,11 @@ const CHECKS: readonly Target[] = ["case", "wholeWords", "regex", "subfolders", 
  * « Dans » and « Rechercher » have their lists (`places`, `names`); « Parcourir… » asks Windows for
  * a folder. A size or a date the window cannot send is refused under its line, and Tab stays in
  * the window.
- * @param props - `window`, the window as the snapshot gives it; `home`, the active pane's folder,
- * where « Effacer » puts « Dans ».
+ * « Effacer » puts back in « Dans » the folder Rust gives (`home`).
+ * @param props - `window`, the window as the snapshot gives it.
  * @returns The window.
  */
-export function AdvancedSearch({ window: win, home }: { window: AdvancedWindow; home: string }) {
+export function AdvancedSearch({ window: win }: { window: AdvancedWindow }) {
   const [f, setF] = useState<Fields>(() => fieldsOf(win.rule));
   // the lines the window writes itself, until the line they refuse changes
   const [refused, setRefused] = useState<{ size: string | null; date: string | null }>({ size: null, date: null });
@@ -379,7 +438,8 @@ export function AdvancedSearch({ window: win, home }: { window: AdvancedWindow; 
     const no = refusals(f);
     setRefused(no);
     if (no.size || no.date) {
-      refs.current[no.size ? "size" : "date"]?.focus();
+      // the field at fault: the number, or the day
+      refs.current[no.size ? "sizeCount" : f.date === "since" ? "since" : "lastCount"]?.focus();
       return;
     }
     send("advanced_start", advancedStart(ruleOf(f)));
@@ -398,10 +458,11 @@ export function AdvancedSearch({ window: win, home }: { window: AdvancedWindow; 
   };
   const cancel = () => send("advanced_stop", advancedStop());
   const clear = () => {
+    setRefused({ size: null, date: null });
     setF((old) => ({
       ...fieldsOf({
         text: "",
-        places: { kind: "folders", paths: home === "" ? [] : [home] },
+        places: { kind: "folders", paths: win.home === "" ? [] : [win.home] },
         content: null,
         size: null,
         modified: null,
@@ -458,7 +519,15 @@ export function AdvancedSearch({ window: win, home }: { window: AdvancedWindow; 
   );
   return (
     <div className="hold-modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && e.preventDefault()}>
-      <div ref={dialog} role="dialog" aria-modal="true" aria-label="Recherche avancée" className="hold-modal hold-adv" onKeyDown={onKeyDown}>
+      <div
+        ref={dialog}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Recherche avancée"
+        tabIndex={-1}
+        className="hold-modal hold-adv"
+        onKeyDown={onKeyDown}
+      >
         <div className="hold-modal-title">Recherche avancée</div>
         <Line
           label="&Rechercher"
@@ -523,6 +592,7 @@ export function AdvancedSearch({ window: win, home }: { window: AdvancedWindow; 
           {f.size !== "any" && (
             <>
               <input
+                ref={ref("sizeCount")}
                 aria-label="Taille"
                 aria-invalid={refused.size !== null}
                 className="hold-adv-input is-mono is-count"
@@ -569,6 +639,7 @@ export function AdvancedSearch({ window: win, home }: { window: AdvancedWindow; 
           </span>
           {f.date === "since" && (
             <input
+              ref={ref("since")}
               aria-label="Depuis le"
               aria-invalid={refused.date !== null}
               type="date"
@@ -580,6 +651,7 @@ export function AdvancedSearch({ window: win, home }: { window: AdvancedWindow; 
           {f.date === "last" && (
             <>
               <input
+                ref={ref("lastCount")}
                 aria-label="Nombre"
                 aria-invalid={(refused.date ?? win.dateError) !== null}
                 className="hold-adv-input is-mono is-count"

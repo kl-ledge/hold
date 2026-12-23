@@ -335,7 +335,8 @@ function isAdvancedWindow(value: unknown): value is AdvancedWindow {
     Array.isArray(value.places) &&
     value.places.every(isPlaceChoice) &&
     Array.isArray(value.names) &&
-    value.names.every((n) => typeof n === "string")
+    value.names.every((n) => typeof n === "string") &&
+    typeof value.home === "string"
   );
 }
 

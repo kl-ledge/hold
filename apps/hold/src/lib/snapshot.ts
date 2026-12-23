@@ -323,6 +323,8 @@ export interface AdvancedWindow {
   places: PlaceChoice[];
   /** « Rechercher »'s list: the 20 last names, the most recent first. */
   names: string[];
+  /** What « Effacer » puts back in « Dans »: the active pane's folder; in a results tab, the folder before the search. */
+  home: string;
 }
 
 /** A line of « Dans »'s list: choosing it puts its `text` in the field. */
