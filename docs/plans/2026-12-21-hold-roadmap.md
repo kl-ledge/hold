@@ -74,7 +74,7 @@ Spec : [`2026-12-22-hold-lot-4-design.md`](../specs/2026-12-22-hold-lot-4-design
 
 Spec : [`2026-12-23-hold-sources-distantes-design.md`](../specs/2026-12-23-hold-sources-distantes-design.md) · Maquettes : [`docs/mockups/sources-distantes/`](../mockups/sources-distantes/). Décidé par le propriétaire le 2026-12-23 : un lot à part, sans renuméroter les autres ; d'abord prévu juste après le lot 4, il passe après les lots 5, 6 et 7 (décision du 2026-12-23, 12:41). Quatre PR, SMB d'abord.
 
-- SMB : partages ouverts par leur adresse (`\\serveur`, `\\serveur\partage`), liste des partages, identifiants demandés et retenus par Windows ; connexions enregistrées.
+- SMB : partages ouverts par leur adresse (`\\serveur`, `\\serveur\partage` ; la liste des partages d'un serveur et les distributions WSL sont déjà sorties en 0.3.1), identifiants demandés et retenus par Windows ; connexions enregistrées.
 - SFTP, puis S3, puis FTP et FTPS : connexions, copies avec reprise, garanties de remplacement de la spec.
 - Paramètres › Connexions (gérer, ranger, créer par le type d'abord) : la fenêtre Paramètres arrive avant, au lot 6 ; ce lot y ajoute la rubrique « Connexions ».
 
