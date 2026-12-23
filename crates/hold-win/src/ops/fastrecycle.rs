@@ -1213,7 +1213,7 @@ mod tests {
     fn a_file_held_at_its_turn_goes_after_the_others() {
         use std::os::windows::fs::OpenOptionsExt;
         let _bin = hold_bin();
-        let s = Scratch::new("held");
+        let s = Scratch::new("held-at-its-turn");
         let test = "fastrecycle::tests::a_file_held_at_its_turn_goes_after_the_others";
         if not_run_without_fast_bin(test, &s.0) {
             return;
