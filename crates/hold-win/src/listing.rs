@@ -258,10 +258,42 @@ pub(crate) fn asks_again_plainly(code: u32) -> bool {
     matches!(code, 18 | 87 | 50 | 1)
 }
 
+/// Whether `code`, the failure of `dir`, is its server refusing the account: said so, or access
+/// denied to the share itself. Denied to a folder of a share that opens, it is that folder's own
+/// rights, which another account is not asked for.
+fn refuses_the_account(dir: &Path, code: u32) -> bool {
+    let Some(share) = hold_core::path::root(dir) else {
+        return false;
+    };
+    if !share.to_string_lossy().starts_with(r"\\") || hold_core::path::is_wsl(&share) {
+        return false;
+    }
+    if code != ERROR_ACCESS_DENIED.0 {
+        return crate::shares::wants_account(code);
+    }
+    if hold_core::path::same(&share, dir) {
+        return true;
+    }
+    let mut data = WIN32_FIND_DATAW::default();
+    let pattern = long_path(&share.join("*"));
+    match find_first(&pattern, &mut data, FindExInfoBasic, FIND_FIRST_EX_FLAGS(0)) {
+        Ok(handle) => {
+            // SAFETY: closes the search opened above, once.
+            // https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-findclose
+            let _ = unsafe { FindClose(handle) };
+            false
+        }
+        Err(code) => code == ERROR_ACCESS_DENIED.0 || crate::shares::wants_account(code),
+    }
+}
+
 /// Classifies a failed `FindFirstFileExW` on `dir`, checking whether an optical or removable drive
 /// has no media loaded only for the error codes that can mean empty media.
 fn classify_find_failure(dir: &Path, code: u32) -> Result<usize, ListError> {
     use crate::drives::{DriveKind, has_no_media, kind_of};
+    if refuses_the_account(dir, code) {
+        return Err(ListError::Account);
+    }
     let drive_root = is_drive_root(dir);
     let removable = |l| matches!(kind_of(l), DriveKind::Optical | DriveKind::Removable);
     let no_media = match code {

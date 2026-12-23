@@ -78,7 +78,7 @@ impl Core {
     }
 
     /// Whether `waiting` still waits, and then whether it is in sight.
-    fn waits(&self, waiting: &Waiting) -> Option<bool> {
+    pub(super) fn waits(&self, waiting: &Waiting) -> Option<bool> {
         match *waiting {
             Waiting::Listing { tab, generation } => {
                 let (p, t) = self.locate(tab)?;
@@ -252,6 +252,7 @@ impl Core {
                 select: [0, 0],
             }),
             secret: true,
+            account: None,
             busy: ask.trying.then(|| messages::CHECKING.to_string()),
             on_conflict: None,
             formats: Vec::new(),
@@ -269,7 +270,7 @@ impl Core {
 
     /// Lists tab `t`'s folder again where its listing stopped, its way back kept: the list shown
     /// stays if there was one (Ctrl R).
-    fn read_again(&mut self, p: usize, t: usize, fx: &mut Effects) {
+    pub(super) fn read_again(&mut self, p: usize, t: usize, fx: &mut Effects) {
         let sizes = self.tab(p, t).sizes.names();
         if self.tab(p, t).list.state == ListState::Ready {
             self.relist(p, t, false, fx);

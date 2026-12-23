@@ -53,12 +53,20 @@ fn hidden_folder(ty: u32, name: &str) -> Option<bool> {
         .then(|| ty & STYPE_SPECIAL.0 != 0 || name.ends_with('$'))
 }
 
+/// Whether the error `code` of a server is about the account itself, whatever the folder:
+/// ERROR_INVALID_PASSWORD, ERROR_SESSION_CREDENTIAL_CONFLICT, ERROR_NOT_AUTHENTICATED,
+/// ERROR_LOGON_FAILURE, ERROR_ACCOUNT_RESTRICTION, ERROR_ACCOUNT_DISABLED,
+/// ERROR_LOGON_TYPE_NOT_GRANTED, ERROR_BAD_USERNAME.
+pub(crate) fn wants_account(code: u32) -> bool {
+    matches!(code, 86 | 1219 | 1244 | 1326 | 1327 | 1331 | 1385 | 2202)
+}
+
 /// Why a server did not give its shares.
 fn failure(code: u32) -> ListError {
     match code {
-        // ERROR_ACCESS_DENIED, ERROR_INVALID_PASSWORD, ERROR_SESSION_CREDENTIAL_CONFLICT,
-        // ERROR_LOGON_FAILURE, ERROR_ACCOUNT_RESTRICTION, ERROR_BAD_USERNAME
-        5 | 86 | 1219 | 1326 | 1327 | 2202 => ListError::AccessDenied,
+        // ERROR_ACCESS_DENIED
+        5 => ListError::Account,
+        code if wants_account(code) => ListError::Account,
         // ERROR_BAD_NETPATH, ERROR_NETNAME_DELETED, ERROR_BAD_NET_NAME, ERROR_NETWORK_UNREACHABLE,
         // RPC_S_SERVER_UNAVAILABLE, NERR_InvalidComputer
         53 | 64 | 67 | 1231 | 1722 | 2351 => ListError::NetworkPath,
@@ -212,8 +220,8 @@ mod tests {
 
     #[test]
     fn a_refusal_and_a_silence_are_told_apart() {
-        assert_eq!(failure(5), ListError::AccessDenied);
-        assert_eq!(failure(1326), ListError::AccessDenied);
+        assert_eq!(failure(5), ListError::Account);
+        assert_eq!(failure(1326), ListError::Account);
         assert_eq!(failure(53), ListError::NetworkPath);
         assert_eq!(failure(87), ListError::Os(87));
     }

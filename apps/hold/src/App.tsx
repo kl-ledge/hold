@@ -8,6 +8,7 @@ import type { Action, Letters, TabId, TabView } from "./lib/snapshot";
 import { useSnapshot } from "./lib/useSnapshot";
 import { useRootTheme } from "./lib/theme";
 import { CommandLine } from "./views/CommandLine";
+import { AccountDialog } from "./views/AccountDialog";
 import { ConflictDialog } from "./views/ConflictDialog";
 import { CopiesWindow } from "./views/CopiesWindow";
 import { FunctionBar } from "./views/FunctionBar";
@@ -499,7 +500,14 @@ export function App() {
       {snapshot && <CopiesWindow ops={snapshot.ops} />}
       {snapshot?.viewer && <Viewer ref={viewer} viewer={snapshot.viewer} alert={active?.tab.alert ?? null} covered={covered} />}
       {/* (another window starts from its own field; the same one keeps it when it says something else) */}
-      {snapshot?.dialog && (
+      {snapshot?.dialog?.account && (
+        <AccountDialog
+          key={snapshot.dialog.id}
+          dialog={{ ...snapshot.dialog, account: snapshot.dialog.account }}
+          behind={snapshot.ops.question !== null}
+        />
+      )}
+      {snapshot?.dialog && !snapshot.dialog.account && (
         <OpDialog key={snapshot.dialog.id} dialog={snapshot.dialog} keymap={snapshot.keymap} behind={snapshot.ops.question !== null} />
       )}
       {snapshot?.ops.question?.kind === "conflict" && (

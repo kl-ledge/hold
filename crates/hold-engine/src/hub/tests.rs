@@ -8,14 +8,14 @@ use std::sync::{Arc, Mutex};
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
-use hold_core::archive::{ArchiveFault, Place};
+use hold_core::archive::{ArchiveFault, Password, Place};
 use hold_core::entry::{Entry, EntryKind};
 use hold_core::keymap::Action;
 use hold_core::listing::{Changed, FolderSize, ListError};
 use hold_core::messages::OpenFailure;
 use hold_core::settings::{self, LoadOutcome, Settings};
 use hold_core::snapshot::{ListingState, Snapshot};
-use hold_core::state::{Core, Effects, Env, Refusal};
+use hold_core::state::{AccountJob, ConnectError, Core, Effects, Env, Refusal};
 
 use super::{Hub, HubConfig, Outside};
 use crate::icons::{Done, Icons, Job, Painter, Target};
@@ -122,6 +122,7 @@ impl DirSource for Disk {
             return Ok(600);
         }
         let entries = match dir.to_string_lossy().as_ref() {
+            r"\\coffre" => return Err(ListError::Account),
             r"\\nas" | r"\\wsl.localhost" => vec![Entry::new("un", EntryKind::Dir, 0, 0, 0)],
             r"D:\x" => vec![
                 f("a.txt"),
@@ -219,6 +220,16 @@ impl Outside for App {
     fn quit(&self) {
         self.quit.store(true, Ordering::SeqCst);
     }
+
+    /// The server `nas` knows « bon ».
+    fn connect(&self, job: &AccountJob) -> Result<bool, ConnectError> {
+        match job.password.expose() {
+            "bon" => Ok(job.remember),
+            _ => Err(ConnectError::Refused),
+        }
+    }
+
+    fn disconnect(&self) {}
 
     /// The folders of the fake disk.
     fn is_dir(&self, path: &Path) -> bool {
@@ -750,6 +761,28 @@ fn a_tab_sorts_on_one_thread_the_latest_sort_only() {
     r.settle(Duration::from_millis(100));
     let ran = r.hub.sorts_run();
     assert!(ran <= 2, "{ran} sorts ran, not the 21 asked");
+}
+
+/// A server that refuses the account: another goes to Windows and back, off the intents' thread.
+#[test]
+fn an_account_goes_to_windows_and_its_answer_to_the_window() {
+    let r = rig(None);
+    r.ready();
+    r.hub.intent(|core| core.run_command(r"cd \\coffre"));
+    let mut wrong = "Identifiants refusés par coffre.";
+    r.until(|s| s.dialog.is_some());
+    for password in ["faux", "bon"] {
+        r.hub.intent(move |core| {
+            let shown = core.dialog_shown();
+            core.account_submit(shown, "moi", Password::new(password), true)
+        });
+        // (the right one is taken, and the fake server refuses its list still)
+        r.until(|s| {
+            let refusal = s.dialog.as_ref().and_then(|d| d.refusal.as_deref());
+            refusal == Some(wrong)
+        });
+        wrong = r"Ce compte n'a pas accès à \\coffre.";
+    }
 }
 
 #[test]
