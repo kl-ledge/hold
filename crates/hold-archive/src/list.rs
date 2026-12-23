@@ -13,7 +13,7 @@ use crate::error::{ArchiveError, At, Result, guarded};
 use crate::format::{Kind, known_kind, split_name};
 use crate::volume::{ReadSeek, open_source, source_len};
 use crate::{
-    Secret, drive, fs, iso, messages, names, names_on_disk, own, sevenz, timeconv, zipend,
+    Secret, drive, fs, iso, messages, names, names_on_disk, own, rar, sevenz, timeconv, zipend,
 };
 
 /// How much is read at once.
@@ -48,6 +48,17 @@ pub(crate) struct Found {
     pub encrypted: bool,
     /// Whether its content has a checksum, its own or that of the whole archive.
     pub checked: bool,
+}
+
+/// What the end of an archive says of what was read before it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum End {
+    /// All of it was read.
+    Whole,
+    /// Nothing: files may be missing, and it cannot be known.
+    Unknown,
+    /// Something is missing or was not read, in the words a person reads.
+    Wrong(&'static str),
 }
 
 /// Counts the bytes read, or for a file read here and there, where the reading is.
@@ -194,7 +205,8 @@ pub(crate) fn map_7z_pw(e: sevenz_rust2::Error, given: bool) -> ArchiveError {
     }
 }
 
-/// Gives every member of an archive to `each`, in the order all the readers count them.
+/// Gives every member of an archive to `each`, in the order all the readers count them; and what its
+/// end says.
 /// `cancelled` is asked on this thread, between members or pieces of them.
 pub(crate) fn scan(
     kind: Kind,
@@ -202,7 +214,7 @@ pub(crate) fn scan(
     password: Option<&Secret>,
     cancelled: &dyn Fn() -> bool,
     each: &mut dyn FnMut(Found) -> Result<()>,
-) -> Result<()> {
+) -> Result<End> {
     let go_on = || match cancelled() {
         true => Err(ArchiveError::Cancelled),
         false => Ok(()),
@@ -217,10 +229,13 @@ pub(crate) fn scan(
         each(found)
     };
     if let Some((a, _)) = own::open(path, kind, password)? {
-        return a
-            .entries()
+        a.entries()
             .iter()
-            .try_for_each(|e| each(own::found(kind, e)));
+            .try_for_each(|e| each(own::found(kind, e)))?;
+        return match kind {
+            Kind::Rar => rar::end(path, &go_on),
+            _ => Ok(End::Whole),
+        };
     }
     match kind {
         Kind::Zip => {
@@ -237,9 +252,9 @@ pub(crate) fn scan(
         Kind::Iso => iso::list(path, &go_on, &mut each),
         k if k.is_tar() => {
             let checked = has_checksum(k, path)?;
-            drive::list_tar(k, path, &go_on, &mut |found| {
+            return drive::list_tar(k, path, &go_on, &mut |found| {
                 each(Found { checked, ..found })
-            })
+            });
         }
         k => {
             // Single compressed file. (its first byte tells whether it is one at all)
@@ -267,7 +282,8 @@ pub(crate) fn scan(
                 ..single_found(path)?
             })
         }
-    }
+    }?;
+    Ok(End::Whole)
 }
 
 /// Whether the stream of a tar or of a single compressed file has a checksum of what it holds.
@@ -378,7 +394,7 @@ pub fn needs_password(path: &Path) -> Result<bool> {
             Ok(())
         });
         match read {
-            Ok(()) => Ok(encrypted),
+            Ok(_) => Ok(encrypted),
             Err(ArchiveError::PasswordNeeded | ArchiveError::PasswordWrong) => Ok(true),
             Err(e) => Err(e),
         }

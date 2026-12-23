@@ -623,6 +623,65 @@ fn check_says_what_it_could_not_verify() {
     }
 }
 
+/// A tar cut between two files gives what it has, and the card says that more may be missing: by F5
+/// from inside as by Alt F9, one archive or several. What was extracted stays, and can be undone.
+#[test]
+fn an_archive_cut_between_two_files_says_so() {
+    let own = Own::new("pack-cut");
+    let from = own.dir.join("d");
+    fs::create_dir(&from).unwrap();
+    for name in ["a.txt", "b.txt"] {
+        fs::write(from.join(name), name).unwrap();
+    }
+    let cut = own.dir.join("x.tar");
+    let sources = std::slice::from_ref(&from);
+    let format = hold_archive::Format::Tar;
+    hold_archive::compress(sources, &cut, format, 1, &mut |_| {}, &|| false).unwrap();
+    // (the folder, then a header and a block for the first file)
+    let file = File::options().write(true).open(&cut).unwrap();
+    file.set_len(3 * 512).unwrap();
+    drop(file);
+    let good = own.zip("bon.zip", &[("z.txt", b"z")]);
+    let member = |path: &str, is_dir| hold_core::ops::Member {
+        path: path.into(),
+        is_dir,
+        size: 5,
+    };
+    let inside = |member| Work::Extract {
+        archive: cut.clone(),
+        members: vec![member],
+        base: String::new(),
+        dest: own.out(),
+        folder: true,
+        on_conflict: OnConflict::Ask,
+        answers: Vec::new(),
+    };
+    let here = [(r"d\", ""), (r"d\a.txt", "a.txt")];
+    let with_the_other = [here[0], here[1], ("z.txt", "z")];
+    for (work, want) in [
+        (inside(member("d", true)), &here[..]),
+        (unpack(&[&cut], &own.out()), &here),
+        (unpack(&[&good, &cut], &own.out()), &with_the_other),
+    ] {
+        let out = own.run(&work);
+        assert!(out.fatal.is_none() && !out.cancelled, "{out:?}");
+        let said: Vec<_> = out.failed.iter().map(|f| (&*f.name, &*f.message)).collect();
+        let end = "La fin de cette archive manque : elle avait peut-être d'autres fichiers.";
+        assert_eq!(said, [("x.tar", end)]);
+        has(&own.out(), want);
+        let back = own.run(&undo(&out));
+        well(&back);
+        has(&own.out(), &[]);
+        out_of_bin(&back);
+    }
+    // a file asked for by its name is there, whole: nothing of it is missing
+    well(&own.run(&inside(member("d/a.txt", false))));
+    has(&own.out(), &[("a.txt", "a.txt")]);
+    // and the test names it once among others
+    let out = own.run(&check(&[&good, &cut]));
+    assert_eq!(out.failed[0].name, "x.tar");
+}
+
 /// Before anything is written, whichever archive it is; then all goes on.
 #[test]
 fn the_archive_that_wants_a_password_is_named() {

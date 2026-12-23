@@ -13,7 +13,7 @@ use std::time::SystemTime;
 
 use crate::error::{ArchiveError, At, Result, guarded};
 use crate::format::{Kind, split_name};
-use crate::list::{CHUNK, What, scan};
+use crate::list::{CHUNK, End, What, scan};
 use crate::names_on_disk::unique_path;
 use crate::place::rename_free;
 use crate::{
@@ -346,7 +346,8 @@ fn reads_back(
         Ok(())
     });
     match read {
-        Ok(()) => {}
+        Ok(End::Whole) => {}
+        Ok(_) => return refused(),
         // (more members than Hold opens: another program does)
         Err(ArchiveError::TooBig) => return Ok(()),
         Err(e @ (ArchiveError::Cancelled | ArchiveError::Io(_))) => return Err(e),

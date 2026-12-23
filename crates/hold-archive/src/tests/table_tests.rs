@@ -657,3 +657,49 @@ fn a_test_says_whether_the_contents_were_verified() {
     }
     let _ = fs::remove_dir_all(&out);
 }
+
+/// Two tars joined, then compressed; or compressed, then joined. The second is not read.
+#[test]
+fn files_after_the_end_of_a_compressed_tar_are_said() {
+    let out = tmp("tar-joined");
+    let one = tar(&[("a", b"a")]);
+    let two = tar(&[("b", b"b")]);
+    let both = [&one[..], &two].concat();
+    for (name, pack) in [("x.tar.gz", gz as fn(&[u8]) -> Vec<u8>), ("x.tar.zst", zst)] {
+        let arch = out.join(name);
+        let zeros = [&one[..], &[0; 9000]].concat();
+        for (bytes, good) in [
+            (pack(&one), true),
+            (pack(&zeros), true),
+            (pack(&both), false),
+            ([pack(&one), pack(&two)].concat(), false),
+        ] {
+            fs::write(&arch, bytes).unwrap();
+            let c = check(&arch, None, &Quiet).unwrap();
+            assert_eq!((c.files, c.damaged.is_empty()), (1, good), "{name}");
+            if !good {
+                let said = "Des fichiers suivent la fin de cette archive : ils n'ont pas été lus.";
+                assert_eq!(c.damaged[0].message, said);
+            }
+        }
+    }
+    let _ = fs::remove_dir_all(&out);
+}
+
+/// The end of a rar 4, and that of a rar 5 whose names are encrypted, is not known.
+#[test]
+fn a_test_says_whether_files_may_be_missing() {
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
+    for (name, password, complete) in [
+        ("rar4-enc.rar", "parola ✓ 123", false),
+        ("generated/enc-solid-headers.rar", "şifre 123", false),
+        ("volumes/vol-enc.part1.rar", "parça şifresi", false),
+        ("generated/enc-files.rar", "şifre 123", true),
+        ("volumes/vol.part1.rar", "", true),
+        ("volumes/vol-solid.rar", "", true),
+    ] {
+        let password = (!password.is_empty()).then(|| pw(password));
+        let c = check(&data.join(name), password.as_ref(), &Quiet).unwrap();
+        assert_eq!((c.damaged, c.complete), (vec![], complete), "{name}");
+    }
+}
