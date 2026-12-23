@@ -213,3 +213,38 @@ fn texts_of_the_header() {
         "Aucun nom ne contient « facture 2025 »."
     );
 }
+
+#[test]
+fn drives_say_whether_they_are_indexed() {
+    use crate::drive::{Drive, DriveKind};
+    use std::path::PathBuf;
+    let drive = |letter: char, kind: DriveKind| Drive {
+        letter,
+        kind,
+        ..Drive::wsl()
+    };
+    let drives = [
+        drive('C', DriveKind::Fixed),
+        drive('E', DriveKind::Removable),
+        drive('G', DriveKind::Optical),
+        Drive::wsl(),
+    ];
+    let roots = [(PathBuf::from(r"C:\"), RootState::Ready)];
+    let got = indexing(&drives, &roots);
+    assert_eq!(got.len(), 2);
+    assert_eq!((got[0].letter, got[0].state), ('C', Some(RootState::Ready)));
+    assert_eq!(
+        (got[1].letter, got[1].kind, got[1].state),
+        ('E', DriveKind::Removable, None)
+    );
+    assert_eq!(root_letter(std::path::Path::new(r"d:\")), Some('D'));
+    assert_eq!(root_letter(std::path::Path::new(r"\\srv\share")), None);
+    assert_eq!(
+        serde_json::to_value(RootState::Building { percent: Some(62) }).unwrap(),
+        serde_json::json!({"kind": "building", "percent": 62})
+    );
+    assert_eq!(
+        serde_json::to_value(RootState::Failed { old: true }).unwrap(),
+        serde_json::json!({"kind": "failed", "old": true})
+    );
+}
