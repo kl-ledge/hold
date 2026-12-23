@@ -676,7 +676,7 @@ fn an_archive_cut_between_two_files_says_so() {
     }
     // a file asked for by its name is there, whole: nothing of it is missing
     well(&own.run(&inside(member("d/a.txt", false))));
-    has(&own.out(), &[("a.txt", "a.txt")]);
+    has(&own.out(), &here);
     // and the test names it once among others
     let out = own.run(&check(&[&good, &cut]));
     assert_eq!(out.failed[0].name, "x.tar");
