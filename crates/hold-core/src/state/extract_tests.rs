@@ -271,6 +271,42 @@ fn a_redo_given_up_late_stays_forgotten() {
     }
 }
 
+/// An undo, or a redo, cancelled before it did anything can be asked again.
+#[test]
+fn an_undo_cancelled_at_once_can_be_asked_again() {
+    let mut core = entered();
+    on(&mut core, "lisez.txt");
+    let job = extract(&mut core, r"E:\sortie\");
+    runs(&mut core, job.id);
+    core.on_op_done(job.id, done(&[r"E:\sortie\lisez.txt"]));
+    let nothing = || Outcome {
+        cancelled: true,
+        ..Outcome::default()
+    };
+    let undo = act(&mut core, Action::Undo).ops.remove(0);
+    core.on_op_done(undo.id, nothing());
+    let ops = core.snapshot().ops;
+    assert_eq!((ops.can_undo, ops.can_redo), (true, false));
+    let again = act(&mut core, Action::Undo).ops.remove(0);
+    assert_eq!(again.work, undo.work);
+    core.on_op_done(again.id, done(&["x"]));
+    let redo = act(&mut core, Action::Redo).ops.remove(0);
+    core.on_op_done(redo.id, nothing());
+    let ops = core.snapshot().ops;
+    assert_eq!((ops.can_undo, ops.can_redo), (false, true));
+    // stopped after it did something: what it did can be redone, as before
+    let redo = act(&mut core, Action::Redo).ops.remove(0);
+    core.on_op_done(redo.id, done(&["x"]));
+    let undo = act(&mut core, Action::Undo).ops.remove(0);
+    let part = Outcome {
+        cancelled: true,
+        ..done(&["x"])
+    };
+    core.on_op_done(undo.id, part);
+    let ops = core.snapshot().ops;
+    assert_eq!((ops.can_undo, ops.can_redo), (false, true));
+}
+
 /// What was extracted before a stop can be undone.
 #[test]
 fn a_partial_extraction_can_be_undone() {

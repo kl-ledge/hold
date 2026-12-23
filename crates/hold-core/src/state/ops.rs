@@ -1230,6 +1230,8 @@ impl Core {
             done: outcome.done.clone(),
             seen: outcome.seen.clone(),
         };
+        // (refused, or cancelled, before it did anything: it can be asked again)
+        let unbegun = (outcome.fatal.is_some() || outcome.cancelled) && outcome.done.is_empty();
         match origin {
             Origin::New if !matches!(work, Work::Delete { .. }) => {
                 self.ops.history.push(record(title.clone()));
@@ -1241,8 +1243,7 @@ impl Core {
                 }
             }
             Origin::New => {}
-            // (refused before it did anything: it can be asked again)
-            Origin::Undo(asked) if outcome.fatal.is_some() && outcome.done.is_empty() => {
+            Origin::Undo(asked) if unbegun => {
                 self.ops.history.push(*asked);
             }
             Origin::Undo(undone) => {
@@ -1250,8 +1251,7 @@ impl Core {
                     self.ops.history.push_redo(*undone);
                 }
             }
-            // (the same)
-            Origin::Redo(asked, taken) if outcome.fatal.is_some() && outcome.done.is_empty() => {
+            Origin::Redo(asked, taken) if unbegun => {
                 self.ops.history.give_back_redo(*asked, taken);
             }
             Origin::Redo(..) => self.ops.history.push(record(title.clone())),
