@@ -360,6 +360,66 @@ fn an_undo_cancelled_while_waiting_is_kept() {
     assert_eq!(cancelled(&mut core, again.id), (false, false));
 }
 
+/// Several undos cancelled while they wait, in either order and with another operation done
+/// meanwhile: Ctrl Z then undoes the most recent operation first, as if nothing had been asked.
+/// The same for redos and Ctrl Y.
+#[test]
+fn waiting_undos_and_redos_cancelled_keep_their_order() {
+    fn asked(core: &mut Core, action: Action) -> OpJob {
+        act(core, action).ops.remove(0)
+    }
+    fn given_up(core: &mut Core, first: &OpJob, second: &OpJob) {
+        for job in [first, second] {
+            assert!(!core.op_cancel(job.id).op_control.is_empty());
+        }
+    }
+    for newest_first in [true, false] {
+        for meanwhile in [false, true] {
+            let mut core = entered();
+            on(&mut core, "lisez.txt");
+            for to in [r"E:\un\", r"E:\deux\"] {
+                let job = extract(&mut core, to);
+                runs(&mut core, job.id);
+                core.on_op_done(job.id, done(&[&format!("{to}lisez.txt")]));
+            }
+            // (the first asked undoes the newest)
+            let new = asked(&mut core, Action::Undo);
+            let old = asked(&mut core, Action::Undo);
+            if meanwhile {
+                let job = extract(&mut core, r"E:\trois\");
+                runs(&mut core, job.id);
+                core.on_op_done(job.id, done(&[r"E:\trois\lisez.txt"]));
+            }
+            match newest_first {
+                true => given_up(&mut core, &new, &old),
+                false => given_up(&mut core, &old, &new),
+            }
+            if meanwhile {
+                let third = asked(&mut core, Action::Undo);
+                assert!(third.work != new.work && third.work != old.work);
+                core.on_op_done(third.id, done(&["x"]));
+            }
+            let what = format!("newest first: {newest_first}, meanwhile: {meanwhile}");
+            for want in [&new, &old] {
+                let job = asked(&mut core, Action::Undo);
+                assert_eq!(job.work, want.work, "undo, {what}");
+                core.on_op_done(job.id, done(&["x"]));
+            }
+            // the last undone is redone first
+            let one = asked(&mut core, Action::Redo);
+            let two = asked(&mut core, Action::Redo);
+            match newest_first {
+                true => given_up(&mut core, &one, &two),
+                false => given_up(&mut core, &two, &one),
+            }
+            for want in [&one, &two] {
+                let job = asked(&mut core, Action::Redo);
+                assert_eq!(job.work, want.work, "redo, {what}");
+            }
+        }
+    }
+}
+
 /// What was extracted before a stop can be undone.
 #[test]
 fn a_partial_extraction_can_be_undone() {

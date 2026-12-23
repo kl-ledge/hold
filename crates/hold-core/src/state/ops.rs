@@ -1125,7 +1125,7 @@ impl Core {
     fn give_back(&mut self, origin: Origin) {
         match origin {
             Origin::New => {}
-            Origin::Undo(record) => self.ops.history.push(*record),
+            Origin::Undo(record) => self.ops.history.give_back_undo(*record),
             Origin::Redo(record, taken) => self.ops.history.give_back_redo(*record, taken),
         }
     }
@@ -1455,6 +1455,7 @@ impl Core {
             title,
             done: outcome.done.clone(),
             seen: outcome.seen.clone(),
+            order: 0,
         };
         // (refused, or cancelled, before it did anything: it can be asked again)
         let unbegun = (outcome.fatal.is_some() || outcome.cancelled) && outcome.done.is_empty();
