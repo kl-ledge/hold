@@ -878,3 +878,31 @@ fn removed_drive_cancels_its_walk() {
     );
     t.ix.stop();
 }
+
+#[test]
+fn eject_asked_lets_go_then_takes_back_if_refused() {
+    let fake = Fake::new();
+    fake.volume(&e(), false);
+    fake.file(&e(), "cle.txt");
+    let dir = temp_dir();
+    let t = start(&fake, &dir, &['E'], FAST);
+    t.drives(&[(&e(), DriveKind::Removable)]);
+    wait_until("walked", || t.find("cle") == ["cle.txt"]);
+    assert_eq!(fake.live_watches.load(Ordering::Relaxed), 1);
+    let (tx, rx) = mpsc::channel();
+    t.ix.release('e', tx);
+    // out of the searches at once
+    assert!(t.find("cle").is_empty());
+    rx.recv_timeout(Duration::from_secs(10)).expect("told");
+    assert_eq!(
+        fake.live_watches.load(Ordering::Relaxed),
+        0,
+        "nothing open on it when Windows is told"
+    );
+    // the eject refused by another program: the drive still there, taken back later
+    settle();
+    assert!(t.find("cle").is_empty(), "left alone meanwhile");
+    fake.advance(RELEASE_GRACE);
+    wait_until("taken back", || t.find("cle") == ["cle.txt"]);
+    t.ix.stop();
+}

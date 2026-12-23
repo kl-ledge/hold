@@ -3,7 +3,8 @@
 //! launching a program or the editor, a file's first bytes, a PDF's pages, environment
 //! variables, the local time zone, the window's frame, the shell's icons and thumbnails, and what
 //! the archive crate asks Windows, the mark of the web and the processes that live; and for the
-//! name index, folders listed with their file ids, the change journal and the idle time.
+//! name index, folders listed with their file ids, the change journal, the idle time, and letting
+//! go of a drive about to be ejected.
 //!
 //! All of Hold's `unsafe` lives here, each block with a `// SAFETY:` comment and a link to
 //! the API's documentation on Microsoft Learn. The crate is empty on other platforms, so
@@ -33,6 +34,7 @@ pub mod osver;
 pub mod pdf;
 pub mod process;
 pub mod read;
+pub mod removal;
 pub mod shares;
 pub mod shell;
 pub mod sta;

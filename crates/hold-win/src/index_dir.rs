@@ -10,13 +10,13 @@
 use std::path::Path;
 
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES, GENERIC_READ, GetLastError, HANDLE,
+    CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES, GetLastError, HANDLE,
 };
 use windows::Win32::Storage::FileSystem::{
-    CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_ID_EXTD_DIR_INFO, FILE_SHARE_DELETE,
-    FILE_SHARE_READ, FILE_SHARE_WRITE, FIND_FIRST_EX_LARGE_FETCH, FileIdExtdDirectoryInfo,
-    FileIdExtdDirectoryRestartInfo, FindClose, FindExInfoBasic, FindNextFileW,
-    GetFileInformationByHandleEx, OPEN_EXISTING, WIN32_FIND_DATAW,
+    CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_ID_EXTD_DIR_INFO, FILE_LIST_DIRECTORY,
+    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FIND_FIRST_EX_LARGE_FETCH,
+    FileIdExtdDirectoryInfo, FileIdExtdDirectoryRestartInfo, FindClose, FindExInfoBasic,
+    FindNextFileW, GetFileInformationByHandleEx, OPEN_EXISTING, SYNCHRONIZE, WIN32_FIND_DATAW,
 };
 use windows::core::PCWSTR;
 
@@ -63,12 +63,14 @@ impl Drop for Owned {
 fn with_ids(dir: &Path) -> Option<Vec<Listed>> {
     let w = long_path(dir);
     // SAFETY: `w` is NUL-terminated UTF-16 that outlives the call; no security attributes, no
-    // template; every sharing mode, so that nobody is kept from renaming or deleting.
+    // template; every sharing mode, so that nobody is kept from renaming or deleting. Only the
+    // right to list (what the directory classes need) and to wait on the handle: a folder
+    // whose ACL lets one list it but not read its permissions still gives its ids.
     // https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-createfilew
     let h = unsafe {
         CreateFileW(
             PCWSTR(w.as_ptr()),
-            GENERIC_READ.0,
+            (FILE_LIST_DIRECTORY | SYNCHRONIZE).0,
             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
             None,
             OPEN_EXISTING,
@@ -99,9 +101,10 @@ fn with_ids(dir: &Path) -> Option<Vec<Listed>> {
             // SAFETY: the last error of the failed call just above.
             // https://learn.microsoft.com/windows/win32/api/errhandlingapi/nf-errhandlingapi-getlasterror
             let code = unsafe { GetLastError() };
-            // no more entries ends a listing (an empty root has not even `.`); anything else
-            // on the first call means "not here"
-            return (!first || code == ERROR_NO_MORE_FILES).then_some(out);
+            // only "no more entries" ends a listing (an empty root has not even `.`); any
+            // other error, on the first batch or a later one, means "unreadable": a partial
+            // listing would read as entries deleted
+            return (code == ERROR_NO_MORE_FILES).then_some(out);
         }
         first = false;
         let base = buf.as_ptr().cast::<u8>();
@@ -119,8 +122,10 @@ fn with_ids(dir: &Path) -> Option<Vec<Listed>> {
                 break;
             }
             // SAFETY: the name's `FileNameLength` bytes follow the header inside the buffer
-            // (checked above); UTF-16 is 2-byte aligned there.
-            let name = unsafe { std::slice::from_raw_parts(info.FileName.as_ptr(), len) };
+            // (checked above); UTF-16 is 2-byte aligned there. The pointer is taken from the
+            // buffer's base, not from the one-element `FileName` array, so that reading past
+            // that array stays inside the allocation it was derived from.
+            let name = unsafe { std::slice::from_raw_parts(base.add(name_at).cast::<u16>(), len) };
             if !is_dot(name) {
                 let id = &info.FileId.Identifier;
                 out.push(Listed {
@@ -180,10 +185,14 @@ fn without_ids(dir: &Path) -> Option<Vec<Listed>> {
             break;
         }
     }
+    // SAFETY: the last error of the failed `FindNextFileW` that ended the loop.
+    // https://learn.microsoft.com/windows/win32/api/errhandlingapi/nf-errhandlingapi-getlasterror
+    let code = unsafe { GetLastError() };
     // SAFETY: closes the search opened above, once.
     // https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-findclose
     let _ = unsafe { FindClose(h) };
-    Some(out)
+    // (as above: only "no more entries" makes the listing complete)
+    (code == ERROR_NO_MORE_FILES).then_some(out)
 }
 
 #[cfg(test)]

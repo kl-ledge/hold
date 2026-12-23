@@ -176,7 +176,7 @@ impl FactSource for WinFacts {
 /// Starts the name index of the drives: the [`Indexer`] on Windows' disks and journals.
 pub fn search_start() -> StartSearch {
     Box::new(|start: SearchStart| {
-        let service: Arc<dyn SearchService> = Arc::new(Indexer::start(
+        let indexer = Arc::new(Indexer::start(
             Arc::new(WindowsIndexSource),
             start.sink,
             start.dir,
@@ -184,6 +184,16 @@ pub fn search_start() -> StartSearch {
             Excluded::default(),
             Timing::default(),
         ));
+        // an eject or a lock of a drive asks first: the index lets it go (its watcher keeps a
+        // handle on it)
+        let weak = Arc::downgrade(&indexer);
+        hold_win::removal::start(move |letter, done| match weak.upgrade() {
+            Some(ix) => ix.release(letter, done),
+            None => {
+                let _ = done.send(());
+            }
+        });
+        let service: Arc<dyn SearchService> = indexer;
         service
     })
 }
