@@ -496,8 +496,9 @@ struct Root {
     journaled: bool,
     spinning: bool,
     rewalked: bool,
-    /// Its walk is given up past the limit: a volume without a journal that is not NTFS or
-    /// ReFS (a key, a share; ReFS has no journal Hold reads, its walk still goes to the end).
+    /// Its walk is given up past the limit: a volume without a journal that is a share or is
+    /// not NTFS or ReFS (a key; ReFS has no journal Hold reads, its walk still goes to the end).
+    /// WHY a share whatever its file system: a mounted share reports the server's, often NTFS.
     bounded: bool,
     state: RootState,
     walk: Option<Walk>,
@@ -658,7 +659,8 @@ impl Controller {
             journaled,
             spinning: facts.as_ref().is_some_and(|f| f.spinning == Some(true)),
             rewalked: facts.as_ref().is_some_and(|f| rewalked(kind, f)),
-            bounded: !journaled && !facts.as_ref().is_some_and(roots::local_fs),
+            bounded: !journaled
+                && (kind == DriveKind::Network || !facts.as_ref().is_some_and(roots::local_fs)),
             state: RootState::Ready,
             walk: None,
             relist: None,
@@ -1082,7 +1084,10 @@ impl Controller {
                 // journal from the same place; a watcher's kept)
                 l.cancel.store(true, Ordering::Relaxed);
                 if l.journal.is_none() {
-                    r.late = Some((l.dirs, now));
+                    // added to the folders of a relisting given up before, not in their place
+                    let mut dirs = r.late.take().map(|(d, _)| d).unwrap_or_default();
+                    dirs.extend(l.dirs);
+                    r.late = Some((dirs, now));
                 }
             }
             return;

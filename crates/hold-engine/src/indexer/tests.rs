@@ -29,7 +29,7 @@ struct Fake {
     watchers: Mutex<HashMap<PathBuf, Arc<Changed>>>,
     live_watches: Arc<AtomicUsize>,
     /// Listing this folder waits until it is cleared.
-    gate: Mutex<Option<PathBuf>>,
+    gate: Mutex<Vec<PathBuf>>,
     gate_open: Condvar,
     /// Listings of each folder.
     lists: Mutex<HashMap<PathBuf, usize>>,
@@ -69,7 +69,7 @@ impl Fake {
             journals: Mutex::new(HashMap::new()),
             watchers: Mutex::new(HashMap::new()),
             live_watches: Arc::new(AtomicUsize::new(0)),
-            gate: Mutex::new(None),
+            gate: Mutex::new(Vec::new()),
             gate_open: Condvar::new(),
             lists: Mutex::new(HashMap::new()),
             max_asked: AtomicUsize::new(0),
@@ -165,11 +165,11 @@ impl Fake {
     }
 
     fn close_gate(&self, dir: &Path) {
-        *lock(&self.gate) = Some(dir.to_path_buf());
+        lock(&self.gate).push(dir.to_path_buf());
     }
 
     fn open_gate(&self) {
-        *lock(&self.gate) = None;
+        lock(&self.gate).clear();
         self.gate_open.notify_all();
     }
 
@@ -185,7 +185,7 @@ impl IndexDirs for Fake {
         *lock(&self.lists).entry(dir.to_path_buf()).or_default() += 1;
         self.listing.fetch_add(1, Ordering::SeqCst);
         let mut g = lock(&self.gate);
-        while g.as_deref() == Some(dir) {
+        while g.iter().any(|x| x == dir) {
             g = self
                 .gate_open
                 .wait(g)
@@ -966,6 +966,58 @@ fn a_stuck_relisting_is_given_up_and_the_rest_followed() {
     fake.open_gate();
     fake.advance(RELIST_LIMIT);
     wait_until("listed again", || t.find("coince") == ["coince.txt"]);
+    t.ix.stop();
+}
+
+#[test]
+fn two_relistings_given_up_both_listed_again() {
+    // the second one given up adds its folders to the first one's, not in their place
+    let fake = Fake::new();
+    fake.volume(&e(), false);
+    let un = fake.dir(&e(), "Un");
+    let deux = fake.dir(&e(), "Deux");
+    let dir = temp_dir();
+    let t = start(&fake, &dir, &['E'], FAST);
+    t.drives(&[(&e(), DriveKind::Removable)]);
+    wait_until("walked", || t.state(&e()) == Some(RootState::Ready));
+    fake.close_gate(&un);
+    fake.close_gate(&deux);
+    fake.file(&e(), "Un/premier.txt");
+    fake.report(&e(), Some(un.clone()));
+    wait_until("first stuck", || fake.lists_of(&un) == 2);
+    fake.advance(RELIST_LIMIT);
+    settle();
+    fake.file(&e(), "Deux/second.txt");
+    fake.report(&e(), Some(deux.clone()));
+    wait_until("second stuck", || fake.lists_of(&deux) == 2);
+    fake.advance(RELIST_LIMIT);
+    settle();
+    fake.open_gate();
+    fake.advance(RELIST_LIMIT);
+    wait_until("second listed again", || t.find("second") == ["second.txt"]);
+    wait_until("first listed again", || {
+        t.find("premier") == ["premier.txt"]
+    });
+    t.ix.stop();
+}
+
+#[test]
+fn ntfs_share_walk_is_given_up() {
+    // a mounted share reports the server's file system, often NTFS: still limited (M6a)
+    let fake = Fake::new();
+    let n = PathBuf::from(r"N:\");
+    fake.volume(&n, false);
+    lock(&fake.volumes).get_mut(&n).unwrap().fs = "NTFS".into();
+    let lent = fake.dir(&n, "Lent");
+    fake.file(&n, "Lent/dedans.txt");
+    fake.close_gate(&lent);
+    let dir = temp_dir();
+    let t = start(&fake, &dir, &['N'], FAST);
+    t.drives(&[(&n, DriveKind::Network)]);
+    wait_until("walking", || fake.lists_of(&lent) == 1);
+    fake.advance(WALK_LIMIT);
+    wait_until("given up", || t.state(&n) == Some(RootState::GivenUp));
+    fake.open_gate();
     t.ix.stop();
 }
 
