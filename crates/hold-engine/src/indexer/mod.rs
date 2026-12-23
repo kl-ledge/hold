@@ -496,6 +496,9 @@ struct Root {
     journaled: bool,
     spinning: bool,
     rewalked: bool,
+    /// Its walk is given up past the limit: a volume without a journal that is not NTFS or
+    /// ReFS (a key, a share; ReFS has no journal Hold reads, its walk still goes to the end).
+    bounded: bool,
     state: RootState,
     walk: Option<Walk>,
     /// Changed folders being listed again, off the controller's thread.
@@ -655,6 +658,7 @@ impl Controller {
             journaled,
             spinning: facts.as_ref().is_some_and(|f| f.spinning == Some(true)),
             rewalked: facts.as_ref().is_some_and(|f| rewalked(kind, f)),
+            bounded: !journaled && !facts.as_ref().is_some_and(roots::local_fs),
             state: RootState::Ready,
             walk: None,
             relist: None,
@@ -877,7 +881,7 @@ impl Controller {
             }
             return;
         }
-        if !w.given_up && quota::walking(!r.journaled, w.started, now) == Quota::GiveUp {
+        if !w.given_up && quota::walking(r.bounded, w.started, now) == Quota::GiveUp {
             w.given_up = true;
             w.cancel.store(true, Ordering::Relaxed);
             r.given_up = Some(now);

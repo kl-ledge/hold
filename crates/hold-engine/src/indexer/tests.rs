@@ -968,3 +968,25 @@ fn a_stuck_relisting_is_given_up_and_the_rest_followed() {
     wait_until("listed again", || t.find("coince") == ["coince.txt"]);
     t.ix.stop();
 }
+
+#[test]
+fn refs_walk_goes_to_the_end() {
+    // ReFS has no journal Hold reads, but it is a local volume: no 5-minute limit (M6a)
+    let fake = Fake::new();
+    fake.volume(&d(), false);
+    lock(&fake.volumes).get_mut(&d()).unwrap().fs = "ReFS".into();
+    let lent = fake.dir(&d(), "Lent");
+    fake.file(&d(), "Lent/dedans.txt");
+    fake.close_gate(&lent);
+    let dir = temp_dir();
+    let t = start(&fake, &dir, &['D'], FAST);
+    t.drives(&[(&d(), DriveKind::Fixed)]);
+    wait_until("walking", || fake.lists_of(&lent) == 1);
+    fake.advance(WALK_LIMIT);
+    settle();
+    assert_eq!(t.state(&d()), Some(RootState::Building { percent: None }));
+    fake.open_gate();
+    wait_until("walked", || t.state(&d()) == Some(RootState::Ready));
+    assert_eq!(t.find("dedans"), ["dedans.txt"]);
+    t.ix.stop();
+}
