@@ -168,7 +168,10 @@ fn an_archive_of_nothing_readable_is_not_made() {
         let left: Vec<&str> = failed.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(left.len(), 2, "{failed:?}");
         assert!(left.contains(&"a.txt") && left.contains(&"gone.txt"));
-        assert!(is_empty(&out.join("sub")), "{format:?}");
+        assert!(
+            !out.join("sub").exists(),
+            "{format:?}: nor the folder for it"
+        );
     }
     let _ = fs::remove_dir_all(&out);
 }
@@ -474,8 +477,10 @@ fn one_changed_byte_is_always_found() {
         let want = extracted(&to, &out.join("back"));
         assert_eq!(want.len(), 3);
         let whole = fs::read(&to).unwrap();
-        let mut found = 0;
-        for at in 0..whole.len() {
+        let (mut found, mut tried) = (0, 0);
+        // (an antivirus looks at each of them on Windows, where the code is the same)
+        for at in (0..whole.len()).step_by(if cfg!(windows) { 7 } else { 1 }) {
+            tried += 1;
             // (a zip has fields that no checksum covers: more of their bits)
             let bits = match format {
                 Format::Zip => &[0x01, 0x10, 0x80][..],
@@ -499,7 +504,7 @@ fn one_changed_byte_is_always_found() {
             }
         }
         // (what is left: dates, and fields that say nothing of a file)
-        assert!(found > whole.len() / 2, "{format:?}: {found}");
+        assert!(found > tried / 2, "{format:?}: {found}");
     }
     let _ = fs::remove_dir_all(&out);
 }
@@ -609,6 +614,104 @@ fn odd_names_read_back_as_packed() {
             made.failed.is_empty() && made.files >= odd.len() as u64,
             "{format:?}"
         );
+    }
+    let _ = fs::remove_dir_all(&out);
+}
+
+/// What Hold is writing, or left when the PC stopped, is no file of the person's. What has a name that
+/// only looks like it is, and so is what was set aside while its replacement was written (`.old`).
+#[test]
+fn hold_s_own_temporary_files_are_left_out() {
+    let out = tmp("own-temporary");
+    let from = out.join("d");
+    fs::create_dir(&from).unwrap();
+    let ours = [".hold-12-3.tmp", ".hold-12-a3.tmp", ".hold-12-3.part"];
+    let theirs = [
+        ".hold-.tmp",
+        ".hold-12-3.old",
+        ".hold-12-3.tmp.txt",
+        ".hold-12-b3.tmp",
+        ".hold-12.tmp",
+        ".hold-a-3.tmp",
+        ".hold-notes",
+        "a.hold-12-3.tmp",
+    ];
+    for name in ours.iter().chain(&theirs) {
+        fs::write(from.join(name), "x").unwrap();
+    }
+    for format in ALL {
+        let to = out.join(format!("x.{}", format.extension()));
+        let made = pack(std::slice::from_ref(&from), &to, format).unwrap();
+        assert!(made.failed.is_empty());
+        let want: Vec<String> = theirs.iter().map(|n| format!("d/{n}")).collect();
+        assert_eq!(held(&to)[1..], want, "{format:?}");
+    }
+    // (asked for by name, it is packed)
+    let made = pack(&[from.join(ours[0])], &out.join("one.zip"), Format::Zip).unwrap();
+    assert_eq!(made.files, 1);
+    let _ = fs::remove_dir_all(&out);
+}
+
+/// Dates that a format has no plain field for, to the second (to two for a zip).
+#[test]
+fn old_and_far_dates_come_back() {
+    let out = tmp("dates");
+    let from = out.join("d");
+    fs::create_dir(&from).unwrap();
+    let dates: [i64; 9] = [
+        -11_000_000_000, // 1621
+        -1_000_000_000,  // 1938
+        -1,
+        157_766_400,   // 1975
+        1_700_000_000, // 2023
+        2_200_000_000, // 2039, past 31 bits of seconds
+        4_300_000_000, // 2106, past 32
+        5_700_000_000, // 2150, past a zip's own field
+        9_000_000_000, // 2255, past a tar's
+    ];
+    let name = |i: usize| match i % 3 {
+        0 => format!("f{i}"),
+        1 => format!("\u{e9}{i}"),
+        _ => format!("{}{i}", "long".repeat(40)),
+    };
+    let at = |secs: i64| crate::timeconv::from_unix(secs).unwrap();
+    for (i, &secs) in dates.iter().enumerate() {
+        let file = File::create(from.join(name(i))).unwrap();
+        file.set_modified(at(secs)).unwrap();
+    }
+    // (as the disk holds them: Linux' go back to 1901 only)
+    let date = |at: &Path| {
+        let date = fs::metadata(at).unwrap().modified().unwrap();
+        crate::timeconv::unix_secs(date)
+    };
+    let dates: Vec<i64> = (0..dates.len())
+        .map(|i| date(&from.join(name(i))))
+        .collect();
+    for format in ALL {
+        let to = out.join(format!("x.{}", format.extension()));
+        pack(std::slice::from_ref(&from), &to, format).unwrap();
+        let back = out.join("back");
+        extract(&to, &back, &mut |_| {}, &|| false).unwrap();
+        for (i, &secs) in dates.iter().enumerate() {
+            let got = date(&back.join("d").join(name(i)));
+            assert!(
+                (got - secs).abs() <= 2,
+                "{format:?}: {secs} came back as {got}"
+            );
+        }
+        fs::remove_dir_all(&back).unwrap();
+        // (and the system's tar reads them)
+        #[cfg(target_os = "linux")]
+        if matches!(format, Format::Tar | Format::TarGz) {
+            fs::create_dir(&back).unwrap();
+            let mut tar = std::process::Command::new("tar");
+            let done = tar.arg("-xf").arg(&to).arg("-C").arg(&back).output();
+            assert!(done.unwrap().status.success());
+            for (i, &secs) in dates.iter().enumerate() {
+                assert_eq!(date(&back.join("d").join(name(i))), secs, "{format:?}");
+            }
+            fs::remove_dir_all(&back).unwrap();
+        }
     }
     let _ = fs::remove_dir_all(&out);
 }

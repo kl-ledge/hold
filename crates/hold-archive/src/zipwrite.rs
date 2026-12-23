@@ -10,7 +10,7 @@
 //!   its share: no deadlock, at most [`BUDGET`] (or one big file) in flight.
 //! * Bigger files are compressed by the writer itself, streaming, and their local header is
 //!   patched afterwards (the output is a file, so it can seek back).
-//! * Format: UTF-8 names (flag bit 11), DOS time + the Unix "UT" extra field, Deflate or
+//! * Format: UTF-8 names (flag bit 11), DOS time + the Unix "UT" extra field (NTFS' for a date they do not hold), Deflate or
 //!   stored (whatever is smaller), ZIP64 where sizes, offsets or the entry count need it.
 //! * A password goes through the `zip` crate (WinZip AES), see [`write_aes`]: the same pool
 //!   has it seal each small file alone, so the key derivation every file needs runs in parallel.
@@ -53,7 +53,7 @@ struct Written {
     packed: u64,
     offset: u64,
     dos: (u16, u16),
-    unix: Option<u32>,
+    dates: Vec<u8>,
     is_dir: bool,
 }
 
@@ -70,10 +70,24 @@ fn dos_time(t: Option<SystemTime>) -> (u16, u16) {
     }
 }
 
-fn unix_secs(t: Option<SystemTime>) -> Option<u32> {
-    t?.duration_since(SystemTime::UNIX_EPOCH)
-        .ok()
-        .and_then(|d| u32::try_from(d.as_secs()).ok())
+/// The extra fields of the modification time: "UT", in seconds since 1970, which has 31 bits for them;
+/// and for a date that this one or MS-DOS' field (1980 to 2107) does not hold, NTFS' own.
+fn date_fields(t: Option<SystemTime>) -> Vec<u8> {
+    /// 1980-01-02: the first day may still be 1979 in the PC's own time.
+    const DOS_BEGINS: i64 = 315_619_200;
+    let Some(t) = t else { return Vec::new() };
+    let secs = timeconv::unix_secs(t);
+    let mut e = Le::default();
+    if let Ok(secs @ 0..) = i32::try_from(secs) {
+        e.u16(0x5455).u16(5).bytes(&[1]).u32(secs.cast_unsigned());
+    }
+    let plain = (DOS_BEGINS..=i64::from(i32::MAX)).contains(&secs);
+    if let Some(ticks) = timeconv::to_filetime(t).filter(|_| !plain) {
+        // (the dates of the last change, of the last use, and of its making)
+        e.u16(0x000A).u16(32).u32(0).u16(1).u16(24);
+        e.u64(ticks).u64(ticks).u64(ticks);
+    }
+    e.0
 }
 
 /// Reads and compresses one file in memory (stored when Deflate doesn't help). The inner error: it
@@ -266,21 +280,9 @@ impl Le {
 
 const U32_MAX: u64 = 0xFFFF_FFFF;
 
-/// "UT" extra field with the modification time.
-fn ut_extra(unix: Option<u32>) -> Vec<u8> {
-    match unix {
-        Some(t) => {
-            let mut e = Le::default();
-            e.u16(0x5455).u16(5).bytes(&[1]).u32(t);
-            e.0
-        }
-        None => Vec::new(),
-    }
-}
-
 /// Local header. `zip64`: sizes go in a ZIP64 extra field (0xFFFFFFFF in the header).
 fn local_header(w: &Written, zip64: bool) -> Vec<u8> {
-    let mut extra = ut_extra(w.unix);
+    let mut extra = w.dates.clone();
     let (s32, p32) = if zip64 {
         let mut z = Le::default();
         z.u16(1).u16(16).u64(w.size).u64(w.packed);
@@ -320,7 +322,7 @@ fn central_entry(w: &Written, force64: bool) -> Vec<u8> {
     if big_off {
         z.u64(w.offset);
     }
-    let mut extra = ut_extra(w.unix);
+    let mut extra = w.dates.clone();
     let zip64 = !z.0.is_empty();
     if zip64 {
         let mut x = Le::default();
@@ -393,7 +395,7 @@ pub(crate) fn write(
                     packed: 0,
                     offset: out.pos,
                     dos: dos_time(item.mtime),
-                    unix: unix_secs(item.mtime),
+                    dates: date_fields(item.mtime),
                     is_dir: item.is_dir,
                 };
                 ctx.current = item.name.clone();

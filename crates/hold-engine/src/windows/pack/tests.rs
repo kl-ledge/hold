@@ -574,6 +574,28 @@ fn check_writes_nothing() {
     assert!(!own.ops.temp.path().exists(), "nor a temporary copy");
 }
 
+/// The folder made for the archive in what is packed is not something that was packed.
+#[test]
+fn an_archive_does_not_hold_the_folder_made_for_it() {
+    let own = Own::new("pack-into-itself");
+    let from = own.dir.join("d");
+    fs::create_dir(&from).unwrap();
+    fs::write(from.join("a.txt"), "a").unwrap();
+    for format in PackFormat::ALL {
+        let to = from.join("neuf").join("ici");
+        let to = to.join(format!("x.{}", format.extension()));
+        let out = own.run(&compress(std::slice::from_ref(&from), &to));
+        well(&out);
+        let table = hold_archive::Table::read(&to, None, &|| false).unwrap();
+        assert_eq!(table.counts(), (1, 1), "{format:?}");
+        // (they go with it)
+        let back = own.run(&undo(&out));
+        well(&back);
+        has(&from, &[("a.txt", "a")]);
+        out_of_bin(&back);
+    }
+}
+
 /// A format without a checksum is said to have none, also among others that have one.
 #[test]
 fn check_says_what_it_could_not_verify() {
@@ -692,6 +714,29 @@ fn other_programs_and_hold_read_each_other() {
         let file = File::options().write(true).open(from.join(name)).unwrap();
         file.set_modified(date).unwrap();
     }
+    // (dates that their own fields do not hold: 1938 and 2150)
+    let odd = [
+        (
+            "vieux.txt",
+            SystemTime::UNIX_EPOCH - Duration::from_secs(1_000_000_000),
+        ),
+        (
+            "futur.txt",
+            SystemTime::UNIX_EPOCH + Duration::from_secs(5_700_000_000),
+        ),
+    ];
+    for (name, date) in odd {
+        let file = File::create(from.join(name)).unwrap();
+        file.set_modified(date).unwrap();
+    }
+    let odd_dates = |dir: &Path, what: &str| {
+        for (name, date) in odd {
+            let at = fs::metadata(dir.join("Été").join(name)).unwrap();
+            let at = at.modified().unwrap();
+            let far = at.duration_since(date).unwrap_or_else(|e| e.duration());
+            assert!(far <= Duration::from_secs(2), "{what} {name}: {far:?}");
+        }
+    };
     let want = tree(&from);
     let same = |dir: &Path, what: &str| {
         let there = tree(&dir.join("Été"));
@@ -744,6 +789,10 @@ fn other_programs_and_hold_read_each_other() {
                 assert!(good, "{what}: {said}");
             }
             same(&dir, &what);
+            // (tar.exe sets no date before 1970, not even GNU tar's, and reads only a zip's own field)
+            if name == "7-Zip" {
+                odd_dates(&dir, &what);
+            }
             // and what they make
             let made = own.dir.join(format!("{name}.{ext}"));
             let at = made.to_str().unwrap();

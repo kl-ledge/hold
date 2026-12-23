@@ -14,7 +14,7 @@ use hold_core::ops::{Done, Failure, OnConflict, Outcome, PackFormat, Progress, R
 use hold_core::path;
 use hold_win::wide::verbatim;
 
-use super::extract::{PAUSED_TICK, Stop, io_text, needs_password};
+use super::extract::{PAUSED_TICK, Stop, needs_password};
 use super::ops::{Run, free_path, name_of, stamp_of};
 use crate::ops::OpCtl;
 
@@ -27,40 +27,6 @@ fn stopped(ctl: &OpCtl) -> bool {
         std::thread::sleep(PAUSED_TICK);
     }
     ctl.cancelled()
-}
-
-/// Makes the folder `at` and those missing above it; gives those it made, the highest first. On an
-/// error none of them stays.
-fn make_folders(at: &Path) -> io::Result<Vec<PathBuf>> {
-    let mut missing = Vec::new();
-    let mut up = at.to_path_buf();
-    while !verbatim(&up).is_dir() {
-        missing.push(up.clone());
-        match path::parent(&up) {
-            Some(above) => up = above,
-            None => break,
-        }
-    }
-    let mut made = Vec::new();
-    for dir in missing.into_iter().rev() {
-        match fs::create_dir(verbatim(&dir)) {
-            Ok(()) => made.push(dir),
-            // (another program's, meanwhile)
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists && verbatim(&dir).is_dir() => {}
-            Err(e) => {
-                remove_folders(&made);
-                return Err(e);
-            }
-        }
-    }
-    Ok(made)
-}
-
-/// Removes `made` again, but what is no longer empty.
-fn remove_folders(made: &[PathBuf]) {
-    for dir in made.iter().rev() {
-        let _ = fs::remove_dir(verbatim(dir));
-    }
 }
 
 /// The folder of `dest` for an archive that has several items at its root: of its own name, gone
@@ -105,14 +71,6 @@ impl Watcher for Testing<'_> {
 impl Run<'_> {
     /// A new archive of `sources` at `dest`, or beside what has that name.
     pub(super) fn compress(&mut self, sources: &[Source], dest: &Path, format: PackFormat) {
-        let folder = path::parent(dest).unwrap_or_default();
-        let folders = match make_folders(&folder) {
-            Ok(folders) => folders,
-            Err(e) => {
-                self.out.fatal = Some(io_text(&e));
-                return;
-            }
-        };
         let paths: Vec<PathBuf> = sources.iter().map(|s| s.path.clone()).collect();
         let format = match format {
             PackFormat::Zip => Format::Zip,
@@ -135,22 +93,17 @@ impl Run<'_> {
         let failed = match made {
             Ok(stats) => {
                 self.out.links = stats.skipped_links;
-                self.out.done.push(archive_made(stats.path, &folders));
+                self.out.done.push(archive_made(stats.path, &stats.folders));
                 stats.failed
             }
+            Err(ArchiveError::Cancelled) => {
+                self.out.cancelled = true;
+                return;
+            }
+            Err(ArchiveError::NothingPacked(failed)) => failed,
             Err(e) => {
-                remove_folders(&folders);
-                match e {
-                    ArchiveError::Cancelled => {
-                        self.out.cancelled = true;
-                        return;
-                    }
-                    ArchiveError::NothingPacked(failed) => failed,
-                    e => {
-                        self.out.fatal = Some(e.to_string());
-                        return;
-                    }
-                }
+                self.out.fatal = Some(e.to_string());
+                return;
             }
         };
         for f in failed {
