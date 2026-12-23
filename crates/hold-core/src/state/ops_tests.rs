@@ -455,6 +455,28 @@ fn a_permanent_deletion_the_view_never_showed_is_not_done() {
 
 // ---- rename in the list --------------------------------------------------------------------
 
+/// F2 as the keyboard sends it, through Hold's default keys (List context).
+pub(super) fn f2(core: &mut Core) -> Effects {
+    let press = crate::keymap::KeyPress {
+        key: "F2".into(),
+        code: "F2".into(),
+        ..crate::keymap::KeyPress::default()
+    };
+    let action = crate::keymap::match_key(&crate::keymap::default_keymap(), &press);
+    assert_eq!(action, Some(Action::RenameInPlace));
+    act(core, Action::RenameInPlace)
+}
+
+#[test]
+fn f2_renames_in_a_folder_and_no_longer_refreshes() {
+    let mut core = sample();
+    act(&mut core, Action::Down);
+    let fx = f2(&mut core);
+    assert!(fx.list.is_empty(), "no listing: F2 is not Refresh any more");
+    let r = tab_view(&core).rename.expect("the field");
+    assert_eq!((r.row, r.value.as_str()), (1, "docs"));
+}
+
 #[test]
 fn rename_in_the_list() {
     let mut core = sample();

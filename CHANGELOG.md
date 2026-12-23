@@ -13,6 +13,7 @@ Lot 5, PR 3: the advanced search and the results tab. Tested on Linux with fake 
 - the results fill a tab of the active pane while the search runs, with a Dossier column; Échap stops it, the status line counts the files read and found, and a search stops at 10,000 results (« Les 10 000 premiers résultats : précisez la recherche. »)
 - the file keys work on the results (F3, F4, Ctrl Q, F5, F6, F8, Maj F6, the context menu); Entrée opens as everywhere, Ctrl PgPréc goes to the result's folder and Retour arrière comes back, Ctrl ← and Ctrl → open it in the left or right pane; Ctrl R runs the search again, Alt F7 reopens it filled
 - Maj Entrée in Ctrl F's list puts all its results in a results tab; when nothing is found, « Chercher aussi dans le contenu (Alt Maj F7) »
+- F2 renames, in folders and in the results tab, as a second key of Maj F6; Refresh keeps Ctrl R alone, and F2 in the Copy window still queues
 - F5 toward a results tab proposes the folder it was on before the search; F5 on results of several archives, or of several folders of one archive, says why it cannot copy them
 
 ### Known limits
