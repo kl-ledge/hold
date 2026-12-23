@@ -412,3 +412,131 @@ fn a_damaged_solid_rar_names_what_is_lost() {
     assert_eq!(c.damaged.len(), 3 - first, "{:?}", c.damaged);
     let _ = fs::remove_dir_all(&out);
 }
+
+/// The entries of a zip written by hand, which are its central directory and what is before it.
+fn by_hand(n: usize) -> (Vec<u8>, Vec<u8>) {
+    let (mut data, mut directory) = (Vec::new(), Vec::new());
+    for i in 0..n {
+        let (at, name) = (data.len() as u32, format!("f{i}"));
+        let size = [1u32.to_le_bytes(), 1u32.to_le_bytes()].concat();
+        let crc = crc32fast::hash(b"x").to_le_bytes();
+        let lens = [(name.len() as u16).to_le_bytes(), [0; 2]].concat();
+        let about = [&[20, 0, 0, 0, 0, 0, 0, 0, 0x21, 0][..], &crc, &size, &lens].concat();
+        data.extend([b"PK\x03\x04", &about[..], name.as_bytes(), b"x"].concat());
+        let rest = [&[0; 10][..], &at.to_le_bytes(), name.as_bytes()].concat();
+        directory.extend([b"PK\x01\x02\x14\0", &about[..], &rest].concat());
+    }
+    (data, directory)
+}
+
+/// The end record of a directory of `size` bytes at `at`.
+fn end_of(entries: u16, size: usize, at: usize, comment: &[u8]) -> Vec<u8> {
+    let n = entries.to_le_bytes();
+    let (size, at) = ((size as u32).to_le_bytes(), (at as u32).to_le_bytes());
+    let len = (comment.len() as u16).to_le_bytes();
+    [b"PK\x05\x06\0\0\0\0", &n[..], &n, &size, &at, &len, comment].concat()
+}
+
+/// The reader stops at the first entry it does not know: the files after it were missing from the
+/// table, from what was extracted and from the test, without a word.
+#[test]
+fn a_zip_whose_directory_is_damaged_is_not_read_in_part() {
+    let out = tmp("zip-directory");
+    let arch = out.join("x.zip");
+    let (data, directory) = by_hand(6);
+    let end = end_of(6, directory.len(), data.len(), b"");
+    let entry = directory.len() / 6;
+    for (what, at) in [("first", 0), ("second", entry), ("last", 5 * entry)] {
+        let mut directory = directory.clone();
+        directory[at] ^= 1;
+        fs::write(&arch, [&data, &directory, &end].map(|b| &b[..]).concat()).unwrap();
+        let damaged = Err(ArchiveError::Damaged(None));
+        assert_eq!(
+            Table::read(&arch, None, &|| false).map(|_| ()),
+            damaged,
+            "{what}"
+        );
+        assert!(matches!(
+            check(&arch, None, &Quiet),
+            Err(ArchiveError::Damaged(_))
+        ));
+        assert!(extract(&arch, &out.join("back"), &mut |_| {}, &|| false).is_err());
+    }
+    // a zip in it, stored: it is not the one that is read, whatever of the outer one is damaged
+    let inner = zip(&[("inner.txt", b"x")], None);
+    let whole = zip(&[("a.txt", b"x"), ("in.zip", &inner)], None);
+    let last = |mark: &[u8]| whole.windows(4).rposition(|w| w == mark).unwrap();
+    let (entry, end) = (last(b"PK\x01\x02"), last(b"PK\x05\x06"));
+    for at in [entry, end, end + 10, end + 15, end + 19] {
+        let mut bytes = whole.clone();
+        bytes[at] ^= 0x41;
+        fs::write(&arch, bytes).unwrap();
+        if let Ok(t) = Table::read(&arch, None, &|| false) {
+            assert_eq!(names(&t, "").len(), 2, "{at} of {end}");
+            assert!(t.is_file("in.zip"));
+        }
+    }
+    let _ = fs::remove_dir_all(&out);
+}
+
+/// What honest programs write at the end of a zip.
+#[test]
+fn a_zip_with_an_odd_end_opens_all_the_same() {
+    let out = tmp("zip-ends");
+    let arch = out.join("x.zip");
+    let good = |bytes: Vec<u8>, files: u64, what: &str| {
+        fs::write(&arch, bytes).unwrap();
+        assert_eq!(read(&arch).counts(), (0, files), "{what}");
+        let checked = check(&arch, None, &Quiet).unwrap();
+        assert_eq!((checked.files, checked.damaged), (files, vec![]), "{what}");
+    };
+    let (data, directory) = by_hand(6);
+    let (size, at) = (directory.len(), data.len());
+    let zip = |end: Vec<u8>| [&data[..], &directory, &end].concat();
+    good(zip(end_of(6, size, at, b"")), 6, "plain");
+    good(
+        zip(end_of(6, size, at, b"a comment PK\x05\x06 of it")),
+        6,
+        "comment",
+    );
+    good(
+        [zip(end_of(6, size, at, b"")), vec![0; 300]].concat(),
+        6,
+        "zeros after",
+    );
+    let program = noise(5, 7000);
+    let before = [&program[..], &zip(end_of(6, size, at, b""))].concat();
+    good(before, 6, "a program before, places not moved");
+    // (places counted from the start of the program, as `zip -A` makes them)
+    let mut moved = directory.clone();
+    for entry in moved.chunks_mut(size / 6) {
+        let place = u32::from_le_bytes(entry[42..46].try_into().unwrap()) + 7000;
+        entry[42..46].copy_from_slice(&place.to_le_bytes());
+    }
+    let end = end_of(6, size, at + 7000, b"");
+    good(
+        [&program[..], &data, &moved, &end].concat(),
+        6,
+        "places moved",
+    );
+    good(end_of(0, 0, 0, b""), 0, "empty");
+    // 65,535 is also how a 64-bit record is announced; and past it, a number cut to 16 bits
+    for n in [65_534, 65_535, 65_536 + 3] {
+        let (data, directory) = by_hand(n);
+        let end = end_of(n as u16, directory.len(), data.len(), b"");
+        good(
+            [data, directory, end].concat(),
+            n as u64,
+            &format!("{n} files"),
+        );
+    }
+    // sizes after the data, as a program that cannot go back writes them
+    let mut stream = zip::ZipWriter::new_stream(Vec::new());
+    for i in 0..3 {
+        let options = zip::write::SimpleFileOptions::default();
+        stream.start_file(format!("s{i}"), options).unwrap();
+        stream.write_all(b"streamed").unwrap();
+    }
+    good(stream.finish().unwrap().into_inner(), 3, "streamed");
+    let _ = fs::remove_dir_all(&out);
+}

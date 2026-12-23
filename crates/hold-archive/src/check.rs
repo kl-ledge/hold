@@ -4,7 +4,8 @@ use std::path::Path;
 
 use crate::disk::{Aim, Job};
 use crate::error::{ArchiveError, Result, guarded};
-use crate::{Failure, Secret, Table, Watcher, messages};
+use crate::format::Kind;
+use crate::{Failure, Secret, Table, Watcher, messages, zipend};
 
 /// What [`check`] found.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,10 +59,24 @@ pub fn check_table(
     guarded(|| {
         let job = Job::new(file, table, password, w, Aim::Test);
         match job.run() {
-            Ok(done) => Ok(Checked {
-                files: done.files + done.failed.len() as u64,
-                damaged: done.failed,
-            }),
+            Ok(done) => {
+                let files = done.files + done.failed.len() as u64;
+                // (whatever the reader, one that ends early does not pass for the whole)
+                if files < table.counts().1 {
+                    return Err(ArchiveError::Damaged(None));
+                }
+                let mut damaged = done.failed;
+                if table.format == Kind::Zip {
+                    for i in zipend::altered(file, &|| w.check())? {
+                        let name = table.path_of(i).unwrap_or(messages::UNNAMED_FILE.into());
+                        if !damaged.iter().any(|f| f.name == name) {
+                            let message = messages::DAMAGED_MEMBER.into();
+                            damaged.push(Failure { name, message });
+                        }
+                    }
+                }
+                Ok(Checked { files, damaged })
+            }
             Err(ArchiveError::Damaged(Some(name))) => Ok(Checked {
                 files: job.finished() + 1,
                 damaged: vec![Failure {

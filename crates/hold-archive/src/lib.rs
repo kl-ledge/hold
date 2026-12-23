@@ -78,6 +78,7 @@ mod table;
 mod tests;
 mod timeconv;
 mod volume;
+mod zipend;
 mod zipwrite;
 
 pub use check::{Checked, check, check_table};

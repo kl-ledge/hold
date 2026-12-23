@@ -2,9 +2,10 @@
 //! left out.
 
 use super::samples::noise;
+use super::table_tests::Quiet;
 use super::*;
 use crate::pack::{AT, Moment};
-use crate::{Failure, folder_name};
+use crate::{Failure, check, folder_name};
 
 const ALL: [Format; 5] = [
     Format::Zip,
@@ -434,6 +435,71 @@ fn a_file_replaced_by_a_folder_or_a_link_is_left_out() {
                 fs::write(&at, noise(2, 5002)).unwrap();
             }
         }
+    }
+    let _ = fs::remove_dir_all(&out);
+}
+
+/// The files of an archive once extracted, by their names.
+fn extracted(archive: &Path, to: &Path) -> Vec<(String, Vec<u8>)> {
+    let done = extract(archive, to, &mut |_| {}, &|| false);
+    let mut files = Vec::new();
+    let mut left = vec![(to.to_path_buf(), String::new())];
+    while let Some((dir, above)) = left.pop().filter(|_| done.is_ok()) {
+        for name in names(&dir) {
+            let (at, name) = (dir.join(&name), format!("{above}/{name}"));
+            match at.is_dir() {
+                true => left.push((at, name)),
+                false => files.push((name, fs::read(&at).unwrap())),
+            }
+        }
+    }
+    let _ = fs::remove_dir_all(to);
+    files.sort();
+    files
+}
+
+/// A person who tests a backup is told of a damage: with any one byte changed, an archive that is
+/// said good still gives every file, under its name and with its content.
+#[test]
+fn one_changed_byte_is_always_found() {
+    let out = tmp("one-byte");
+    let from = out.join("d");
+    fs::create_dir(&from).unwrap();
+    fs::write(from.join("un.txt"), b"bonjour ".repeat(20)).unwrap();
+    fs::write(from.join("\u{e9}t\u{e9}.bin"), noise(3, 150)).unwrap();
+    fs::write(from.join("trois"), b"3").unwrap();
+    for format in [Format::Zip, Format::SevenZ, Format::TarGz, Format::TarZst] {
+        let to = out.join(format!("x.{}", format.extension()));
+        pack(std::slice::from_ref(&from), &to, format).unwrap();
+        let want = extracted(&to, &out.join("back"));
+        assert_eq!(want.len(), 3);
+        let whole = fs::read(&to).unwrap();
+        let mut found = 0;
+        for at in 0..whole.len() {
+            // (a zip has fields that no checksum covers: more of their bits)
+            let bits = match format {
+                Format::Zip => &[0x01, 0x10, 0x80][..],
+                _ => &[[0x01, 0x10, 0x80][at % 3]],
+            };
+            for &bit in bits {
+                let mut bytes = whole.clone();
+                bytes[at] ^= bit;
+                fs::write(&to, bytes).unwrap();
+                match check(&to, None, &Quiet) {
+                    Ok(c) if c.damaged.is_empty() => {
+                        let got = extracted(&to, &out.join("back"));
+                        assert!(
+                            got == want,
+                            "{format:?}: byte {at} of {}, {bit:#x}",
+                            whole.len()
+                        );
+                    }
+                    _ => found += 1,
+                }
+            }
+        }
+        // (what is left: dates, and fields that say nothing of a file)
+        assert!(found > whole.len() / 2, "{format:?}: {found}");
     }
     let _ = fs::remove_dir_all(&out);
 }

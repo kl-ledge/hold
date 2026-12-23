@@ -311,6 +311,8 @@ fn zstd_level(level: u32) -> i32 {
 /// The zstd encoder a tar.zst is written through, for `level` 0 to 9.
 fn zstd_encoder<W: Write>(out: W, level: u32) -> io::Result<zstd::Encoder<'static, W>> {
     let mut enc = zstd::Encoder::new(out, zstd_level(level))?;
+    // (without it a changed byte gives other files, and nothing tells)
+    enc.include_checksum(true)?;
     let _ = enc.long_distance_matching(level >= 7);
     // zstd's own worker threads (it compresses jobs of ~a few MB in parallel)
     let _ = enc.multithread(
