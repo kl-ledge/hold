@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use super::advanced::days_from_civil;
 use super::*;
+use crate::format::FixedOffset;
 
 fn advanced(places: Places) -> Advanced {
     Advanced::named("*.pdf", places)
@@ -92,6 +93,8 @@ fn size_units() {
 }
 
 /// Unix milliseconds of a UTC date and time.
+const UTC: FixedOffset = FixedOffset(0);
+
 fn utc(year: i64, month: u32, day: u32, hour: i64) -> i64 {
     (days_from_civil(year, month, day) * 86_400 + hour * 3600) * 1000
 }
@@ -103,18 +106,24 @@ fn last_n_months_from_now() {
         unit: Unit::Months,
     };
     let now = utc(2026, 12, 23, 15);
-    assert_eq!(months(3).since_ms(now), utc(2026, 9, 23, 15));
-    assert_eq!(months(12).since_ms(now), utc(2025, 12, 23, 15));
-    assert_eq!(months(14).since_ms(now), utc(2025, 10, 23, 15));
+    assert_eq!(months(3).since_ms(now, &UTC), utc(2026, 9, 23, 15));
+    assert_eq!(months(12).since_ms(now, &UTC), utc(2025, 12, 23, 15));
+    assert_eq!(months(14).since_ms(now, &UTC), utc(2025, 10, 23, 15));
     // a day the month has not: its last day
-    assert_eq!(months(1).since_ms(utc(2026, 3, 31, 8)), utc(2026, 2, 28, 8));
-    assert_eq!(months(1).since_ms(utc(2028, 3, 31, 8)), utc(2028, 2, 29, 8));
+    assert_eq!(
+        months(1).since_ms(utc(2026, 3, 31, 8), &UTC),
+        utc(2026, 2, 28, 8)
+    );
+    assert_eq!(
+        months(1).since_ms(utc(2028, 3, 31, 8), &UTC),
+        utc(2028, 2, 29, 8)
+    );
     let days = DateRule::Last {
         count: 10,
         unit: Unit::Days,
     };
-    assert_eq!(days.since_ms(now), utc(2026, 12, 13, 15));
-    assert_eq!(DateRule::Since { ms: 42 }.since_ms(now), 42);
+    assert_eq!(days.since_ms(now, &UTC), utc(2026, 12, 13, 15));
+    assert_eq!(DateRule::Since { ms: 42 }.since_ms(now, &UTC), 42);
 }
 
 #[test]
@@ -420,4 +429,31 @@ fn results_line_says_every_rule_as_the_spec_writes_it() {
         messages::results_line(&all, &utc),
         "tous les fichiers · depuis le 01/12/2026 · dans tous les lecteurs indexés"
     );
+}
+
+#[test]
+fn the_last_months_and_days_are_counted_in_local_time() {
+    let paris = FixedOffset(3600);
+    let months = |count| DateRule::Last {
+        count,
+        unit: Unit::Months,
+    };
+    // 1 March 2026 at 00:30 in Paris is still 28 February at 23:30 in UTC: a month before is
+    // 1 February at 00:30 in Paris, not 28 January
+    let now = utc(2026, 2, 28, 23) + 30 * 60_000;
+    assert_eq!(
+        months(1).since_ms(now, &paris),
+        utc(2026, 1, 31, 23) + 30 * 60_000
+    );
+    // 31 March at 00:30 in Paris (30 March in UTC): a month before is the last of February
+    let now = utc(2026, 3, 30, 23) + 30 * 60_000;
+    assert_eq!(
+        months(1).since_ms(now, &paris),
+        utc(2026, 2, 27, 23) + 30 * 60_000
+    );
+    let days = DateRule::Last {
+        count: 1,
+        unit: Unit::Days,
+    };
+    assert_eq!(days.since_ms(now, &paris), now - 86_400_000);
 }

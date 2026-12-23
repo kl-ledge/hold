@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::messages;
 use super::query::Query;
-use crate::format::civil_from_days;
+use crate::format::{LocalOffset, civil_from_days};
 
 /// An advanced search, as the window fills it.
 ///
@@ -157,27 +157,34 @@ pub enum Unit {
 
 impl DateRule {
     /// The oldest modification time that passes, in Unix milliseconds, `now_ms` being now.
-    /// Months are calendar months; a day the month has not becomes its last day.
-    pub fn since_ms(self, now_ms: i64) -> i64 {
+    /// « Ces derniers » is counted on the calendar of `tz`, the local time: days and months go
+    /// back from the local date and hour. Months are calendar months; a day the month has not
+    /// becomes its last day.
+    pub fn since_ms(self, now_ms: i64, tz: &dyn LocalOffset) -> i64 {
         const DAY_MS: i64 = 86_400_000;
-        match self {
-            DateRule::Since { ms } => ms,
+        let offset_ms = |at: i64| i64::from(tz.offset_seconds(at)) * 1000;
+        let local_now = now_ms.saturating_add(offset_ms(now_ms));
+        let local = match self {
+            DateRule::Since { ms } => return ms,
             DateRule::Last {
                 count,
                 unit: Unit::Days,
-            } => now_ms.saturating_sub(i64::from(count) * DAY_MS),
+            } => local_now.saturating_sub(i64::from(count) * DAY_MS),
             DateRule::Last {
                 count,
                 unit: Unit::Months,
             } => {
-                let (days, of_day) = (now_ms.div_euclid(DAY_MS), now_ms.rem_euclid(DAY_MS));
+                let (days, of_day) = (local_now.div_euclid(DAY_MS), local_now.rem_euclid(DAY_MS));
                 let (year, month, day) = civil_from_days(days);
                 let months = year * 12 + i64::from(month) - 1 - i64::from(count);
                 let (year, month) = (months.div_euclid(12), months.rem_euclid(12) as u32 + 1);
                 let day = day.min(days_in_month(year, month));
                 days_from_civil(year, month, day) * DAY_MS + of_day
             }
-        }
+        };
+        // back to UTC with the offset in effect then (daylight saving may differ from now's)
+        let guess = local.saturating_sub(offset_ms(now_ms));
+        local.saturating_sub(offset_ms(guess))
     }
 }
 
