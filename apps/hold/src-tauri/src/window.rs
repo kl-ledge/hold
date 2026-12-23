@@ -83,6 +83,15 @@ struct Screen {
     scale: f64,
 }
 
+/// The screen that shows most of `of`, `home`'s when none does.
+fn main_screen<'a>(of: &Rect, screens: &'a [Screen], home: usize) -> Option<&'a Screen> {
+    let shown = |s: &Screen| of.within(&s.area);
+    (screens.iter().max_by_key(|s| shown(s)))
+        .filter(|s| shown(s) > 0)
+        .or(screens.get(home))
+        .or(screens.first())
+}
+
 /// Where the window's inside goes when `wanted` is asked: there if the screens show all of it, on
 /// one or across several; else in the screen that shows most of it (`home`'s when none does), moved
 /// and made smaller as far as needed. Never under [`MIN_SIZE`], but on a screen smaller than that.
@@ -92,12 +101,7 @@ fn fitted(wanted: Rect, screens: &[Screen], home: usize) -> Rect {
     if screens.iter().map(shown).sum::<u64>() >= all {
         return wanted;
     }
-    let most = screens.iter().max_by_key(|s| shown(s));
-    let Some(Screen { area, scale }) = most
-        .filter(|s| shown(s) > 0)
-        .or(screens.get(home))
-        .or(screens.first())
-    else {
+    let Some(Screen { area, scale }) = main_screen(&wanted, screens, home) else {
         return wanted;
     };
     let side = |long: u32, min: f64, room: u32| long.max((min * scale).round() as u32).min(room);
@@ -112,6 +116,40 @@ fn fitted(wanted: Rect, screens: &[Screen], home: usize) -> Rect {
         width,
         height,
     }
+}
+
+/// Where a window kept at `place` opens: its corner, its inside's size, and the scaling of the
+/// screen it goes on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Opening {
+    corner: (i32, i32),
+    size: (u32, u32),
+    scale: f64,
+}
+
+/// Where the window opens when `place` is asked (its corner and its inside's size): there, to the
+/// pixel, if it fits ([`fitted`]). `edge` says how far the inside is from the corner on a screen at
+/// some scaling. `None` when no screen is known: Windows puts it.
+fn opening(
+    place: Rect,
+    screens: &[Screen],
+    home: usize,
+    edge: impl Fn(f64) -> (i32, i32),
+) -> Option<Opening> {
+    let inside = |edge: (i32, i32)| Rect {
+        x: place.x + edge.0,
+        y: place.y + edge.1,
+        ..place
+    };
+    let on = main_screen(&inside(edge(1.0)), screens, home)?;
+    let edge = edge(on.scale);
+    let wanted = inside(edge);
+    let at = fitted(wanted, screens, home);
+    Some(Opening {
+        corner: (at.x - edge.0, at.y - edge.1),
+        size: (at.width, at.height),
+        scale: on.scale,
+    })
 }
 
 /// Puts the hidden window where it was closed, maximized if it was, or leaves it where Windows
@@ -131,14 +169,13 @@ fn put(window: &WebviewWindow, place: Option<WindowPlace>) {
             scale: m.scale_factor(),
         })
         .collect();
-    let (Ok(corner), Ok(size)) = (window.inner_position(), window.inner_size()) else {
+    let (Ok(corner), Ok(size)) = (window.outer_position(), window.inner_size()) else {
         return;
     };
-    let edge = edge(window);
     let wanted = match place {
         Some(p) => Rect {
-            x: p.x + edge.0,
-            y: p.y + edge.1,
+            x: p.x,
+            y: p.y,
             width: p.width,
             height: p.height,
         },
@@ -149,36 +186,37 @@ fn put(window: &WebviewWindow, place: Option<WindowPlace>) {
             height: size.height,
         },
     };
-    let at = fitted(wanted, &screens, home.unwrap_or(0));
-    if place.is_some() || at != wanted {
-        let go = |edge: (i32, i32)| {
-            let _ = window.set_position(PhysicalPosition::new(at.x - edge.0, at.y - edge.1));
-        };
-        go(edge);
-        // (a screen with another scaling changes the edges, and the size)
-        let now = self::edge(window);
-        if now != edge {
-            go(now);
+    // (at the top, Windows 11 alone keeps one, of a pixel or two)
+    let top = edge_above(window) > 0;
+    let edge = |scale: f64| {
+        let above = if top { scale.round() as i32 } else { 0 };
+        (hold_win::window::resize_edge(scale), above)
+    };
+    if let Some(to) = opening(wanted, &screens, home.unwrap_or(0), edge)
+        && (place.is_some() || to.corner != (corner.x, corner.y) || to.size != size.into())
+    {
+        let (x, y) = to.corner;
+        let least = |min: f64| (min * to.scale).floor() as u32;
+        let _ = window.set_position(PhysicalPosition::new(x, y));
+        if to.size.0 < least(MIN_SIZE.0) || to.size.1 < least(MIN_SIZE.1) {
+            let _ = window.set_min_size(Some(PhysicalSize::new(to.size.0, to.size.1)));
         }
-        let min = window.scale_factor().unwrap_or(1.0);
-        if f64::from(at.width) < (MIN_SIZE.0 * min).floor()
-            || f64::from(at.height) < (MIN_SIZE.1 * min).floor()
-        {
-            let _ = window.set_min_size(Some(PhysicalSize::new(at.width, at.height)));
+        let _ = window.set_size(PhysicalSize::new(to.size.0, to.size.1));
+        // (a screen at another scaling can have moved it)
+        if (window.outer_position()).is_ok_and(|now| (now.x, now.y) != (x, y)) {
+            let _ = window.set_position(PhysicalPosition::new(x, y));
         }
-        let _ = window.set_size(PhysicalSize::new(at.width, at.height));
     }
     if place.is_some_and(|p| p.maximized) {
         let _ = window.maximize();
     }
 }
 
-/// How far the window's inside is from its corner: the edges Windows keeps around it to resize it,
-/// which are not seen and may lie off the screen.
-fn edge(window: &WebviewWindow) -> (i32, i32) {
+/// How far below its corner the window's inside begins.
+fn edge_above(window: &WebviewWindow) -> i32 {
     match (window.inner_position(), window.outer_position()) {
-        (Ok(inner), Ok(outer)) => (inner.x - outer.x, inner.y - outer.y),
-        _ => (0, 0),
+        (Ok(inner), Ok(outer)) => inner.y - outer.y,
+        _ => 0,
     }
 }
 
@@ -383,5 +421,47 @@ mod tests {
         for (what, wanted, screens, home, want) in cases {
             assert_eq!(fitted(rect(wanted), screens, home), rect(want), "{what}");
         }
+    }
+
+    /// A place kept is taken again to the pixel, on a screen at any scaling, start after start;
+    /// one that does not fit any more is moved by its inside, with that screen's own edges.
+    #[test]
+    fn a_place_kept_does_not_drift() {
+        let rect = |x, y, width, height| Rect {
+            x,
+            y,
+            width,
+            height,
+        };
+        let screens = [
+            Screen {
+                area: rect(0, 0, 1920, 1032),
+                scale: 1.0,
+            },
+            Screen {
+                area: rect(1920, 0, 2880, 1728),
+                scale: 1.5,
+            },
+        ];
+        // (Windows 11's, measured)
+        let edge = |scale: f64| if scale > 1.2 { (11, 2) } else { (8, 1) };
+        let open = |place| opening(place, &screens, 0, edge).unwrap();
+        for (place, scale) in [
+            (rect(100, 100, 1180, 760), 1.0),
+            (rect(2500, 300, 1770, 1140), 1.5),
+            // snapped to the left, then to the right, of the second screen
+            (rect(1920 - 11, -2, 1440, 1728), 1.5),
+            (rect(3360 - 11, -2, 1440, 1728), 1.5),
+        ] {
+            let at = open(place);
+            assert_eq!(at.corner, (place.x, place.y), "{place:?}");
+            assert_eq!((at.size, at.scale), ((place.width, place.height), scale));
+        }
+        // out at the right: its inside ends with the screen, and it stays there the next time
+        let at = open(rect(4000, 300, 1770, 1140));
+        assert_eq!(at.corner, (4800 - 1770 - 11, 300));
+        let again = open(rect(at.corner.0, at.corner.1, at.size.0, at.size.1));
+        assert_eq!(again, at);
+        assert_eq!(opening(rect(5, 5, 1180, 760), &[], 0, edge), None);
     }
 }
