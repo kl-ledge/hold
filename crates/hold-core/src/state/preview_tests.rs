@@ -647,6 +647,7 @@ fn no_pane_action_while_open() {
         Action::ViewerOpen,
         Action::ViewerPrevious,
         Action::View,
+        Action::SearchEverywhere,
     ];
     let mut tried = 0;
     for b in crate::keymap::default_keymap() {
