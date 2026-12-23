@@ -55,8 +55,8 @@ Décidé par le propriétaire le 2026-12-23 : le lot 5 est le prochain lot ; les
 - **Ordre** **(R)** : le nom exact, puis le nom qui commence par le texte, puis le reste ; à égalité, les dossiers d'abord, puis le chemin le plus court. Les dossiers de Windows et des programmes (`C:\Windows`, `Program Files`) passent après le reste, sans être cachés.
 - ↑ ↓ choisissent, PgPréc PgSuiv par 12, la liste défile au-delà de 12. **Entrée** ouvre le dossier du résultat dans le volet actif, curseur sur le résultat (sur un dossier : le dossier parent, curseur sur lui). **Ctrl Entrée** fait de même dans l'autre volet (et passe en deux volets s'il le faut). **Maj Entrée** met tous les résultats dans un onglet de résultats (Partie 3). Un clic fait comme Entrée.
 - La liste se met à jour à chaque lettre ; une lettre arrivée pendant une recherche l'annule (la dernière demande gagne). Rien ne montre une liste plus ancienne que le texte du champ.
-- **Aucun résultat** : « Aucun nom ne contient « facture 2025 ». » et, dessous, « Chercher aussi dans le contenu (Alt Maj F7) », qui ouvre Alt F7 rempli.
-- **Historique** : le champ vide avec le curseur montre les 8 dernières recherches ouvertes (une recherche compte quand on a ouvert un de ses résultats), ↑ ↓ et Entrée les reprennent, Suppr en retire une.
+- **Aucun résultat** : « Aucun nom ne contient « facture 2025 ». » et, dessous, « Chercher aussi dans le contenu (Alt Maj F7) », qui ouvre Alt F7 rempli ; le pied dit « Entrée chercher dans le contenu · Alt F7 recherche avancée ».
+- **Historique** : le champ vide avec le curseur montre les 8 dernières recherches ouvertes (une recherche compte quand on a ouvert un de ses résultats), ↑ ↓ et Entrée les reprennent, Suppr en retire une ; chaque ligne porte sa date à droite, le pied dit « Entrée reprendre · Suppr retirer de la liste ».
 
 ### L'index
 
@@ -87,10 +87,10 @@ Une fenêtre modale de 640 px (rayon 16, fond `--card`, voile), « Recherche ava
 - **Rechercher** : le nom, mêmes règles que Ctrl F (jokers, mots) ; vide = tous les fichiers. Liste des 20 derniers (↓).
 - **Dans** : le dossier du volet actif par défaut (Geist Mono) ; une liste propose « Tous les lecteurs indexés », les lecteurs, l'autre volet, la sélection ; « Parcourir… ». Plusieurs dossiers se séparent par `;`. « Tous les lecteurs indexés » ne sert qu'au nom seul : avec un contenu, une taille ou une date, il faut des dossiers (« Choisissez où chercher : le contenu, la taille et la date se lisent dossier par dossier. »).
 - **Contenu** : un texte, vide par défaut. Avec lui : « Respecter la casse », « Mots entiers », « Expression régulière » (cases) ; l'encodage est reconnu seul (UTF-8, UTF-16, la page de code de Windows) **(R)**. **Alt Maj F7** ouvre la fenêtre avec le curseur ici.
-- **Taille** : « Plus de » / « Moins de » + nombre + unité (o, Ko, Mo, Go).
-- **Modifié** : « Depuis » une date, ou « Ces derniers » + nombre + jours / mois.
+- **Taille** : « Toute taille » (par défaut), « Plus de » ou « Moins de » + nombre + unité (o, Ko, Mo, Go).
+- **Modifié** : « Toute date » (par défaut), « Depuis » une date, ou « Ces derniers » + nombre + jours / mois.
 - **Options** : « Sous-dossiers » (coché) ; « Dans les archives » (décoché) ; « Fichiers cachés et système » (suit l'affichage du volet) ; « Dossiers aussi » (coché).
-- Boutons : « Effacer », « Annuler », « Rechercher » (Entrée, primaire). Alt + la lettre soulignée va à chaque champ.
+- Boutons : « Effacer », « Annuler », « Rechercher » (Entrée, primaire). Alt + la lettre soulignée va à chaque champ (celles de la maquette `Avancee`) ; « Rechercher » n'en a pas : c'est le bouton d'Entrée.
 
 ### Ce qui se passe
 
@@ -102,8 +102,8 @@ Une fenêtre modale de 640 px (rayon 16, fond `--card`, voile), « Recherche ava
 ## Partie 3 : l'onglet de résultats
 
 - Un onglet de plus dans le volet actif, titré « Recherche : *.pdf » (loupe à la place de l'icône de lecteur). La puce du chemin montre une loupe et « Résultats » ; le fil d'Ariane montre la requête en clair (« *.pdf · contenu « facture » · dans D:\Projets »).
-- La liste est celle d'un dossier, avec une colonne **Dossier** de plus (après le nom, Geist Mono, raccourcie par le milieu) ; tri par chaque colonne ; Ctrl S filtre.
-- Pendant la recherche : la ligne d'état dit « Recherche… 12 430 fichiers lus · 37 trouvés · D:\Projets\2024\… » et une barre fine corail court sous les onglets ; les lignes arrivent sans bouger le curseur. **Échap** l'arrête (« Arrêtée : 37 trouvés »). À la fin : « 37 trouvés dans 12 430 fichiers, en 4,2 s » et, s'il y en a, « · 12 en ligne non lus · 3 refusés ».
+- La liste est celle d'un dossier, avec une colonne **Dossier** de plus (après le nom, Geist Mono, raccourcie par le milieu) : le chemin sous le dossier cherché (`2024\client-moreau\factures`), le chemin entier dans l'info-bulle ; avec plusieurs dossiers ou tous les lecteurs, le chemin entier. Tri par chaque colonne ; Ctrl S filtre.
+- Pendant la recherche : la ligne d'état dit « Recherche… 12 430 fichiers lus · 37 trouvés · D:\Projets\2024\… » et une barre fine corail court sous les onglets (un segment qui va et vient : le total n'est pas connu) ; les lignes arrivent sans bouger le curseur. **Échap** l'arrête (« Arrêtée : 37 trouvés »). À la fin : « 37 trouvés dans 12 430 fichiers, en 4,2 s » et, s'il y en a, « · 12 en ligne non lus · 3 refusés ».
 - Les touches de fichier marchent : F3, F4, Ctrl Q, F5 et F6 vers l'autre volet, F8, F2, la sélection, le menu contextuel. **Entrée** ouvre le dossier du résultat dans le même onglet, curseur dessus ; **Retour arrière** revient aux résultats (ils restent en mémoire tant que l'onglet est ouvert). **Ctrl PgHaut** de même.
 - Un fichier supprimé ou déplacé par F6 ou F8 sort de la liste ; renommé, il se met à jour.
 - **Alt F7** depuis cet onglet rouvre la fenêtre remplie de cette recherche. **Ctrl R** la relance.
