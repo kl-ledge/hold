@@ -24,6 +24,12 @@
  *
  * The viewer (F3) takes every key while it is open, wherever the focus is; the quick view (Ctrl Q)
  * takes its own once Tab or a click has given it the keyboard (`ViewKeys`).
+ *
+ * « Rechercher partout » (Ctrl F, lot 5): Ctrl F is Hold's, from the panes, the quick view and the
+ * viewer. In its field, the keys of context `search` act (↑ ↓ PgPréc PgSuiv, Entrée, Ctrl Entrée,
+ * Échap, Tab; Suppr only while the field is empty: it takes a past search off the list), Ctrl F
+ * selects the text, the field's editing keys are its own and the WebView's are swallowed. It comes
+ * before the viewer: Ctrl F gave the keyboard to the field over it.
  */
 
 import type { Action, KeyBinding, KeyContext, Letters } from "./snapshot";
@@ -240,6 +246,42 @@ export interface ViewKeys {
   selectAll: () => void;
 }
 
+/** « Rechercher partout », as the keyboard sees it. */
+export interface SearchKeys {
+  /** Its field, while drawn: a key pressed there is the search's. */
+  field: HTMLInputElement | null;
+}
+
+/**
+ * A key pressed in the field of « Rechercher partout ».
+ * @param event - The `keydown`.
+ * @param press - Its press.
+ * @param keymap - The key table.
+ * @param run - Runs an action.
+ * @param field - The field.
+ */
+function searchKey(
+  event: KeyboardEvent,
+  press: KeyPress,
+  keymap: readonly KeyBinding[],
+  run: (action: Action) => void,
+  field: HTMLInputElement,
+): void {
+  const own = matchKey(keymap, press, "search");
+  // (with text, Suppr deletes a character)
+  if (own !== null && !(own === "searchForget" && field.value !== "")) {
+    event.preventDefault();
+    run(own);
+    return;
+  }
+  if (matchKey(keymap, press) === "searchEverywhere") {
+    event.preventDefault();
+    field.select();
+    return;
+  }
+  if (webViewKeyInField(press)) event.preventDefault();
+}
+
 /** What an arrow scrolls the quick view by, in pixels. */
 const ARROW_SCROLL = 40;
 /** The arrows' directions, across and down. */
@@ -382,7 +424,7 @@ function jumpKey(press: KeyPress, action: Action | null, line: CommandLineKeys):
  * @param target - Where the key was pressed.
  * @returns `true` for an input or a text area.
  */
-function isField(target: EventTarget | null): boolean {
+function isField(target: EventTarget | null): target is HTMLInputElement | HTMLTextAreaElement {
   return target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
 }
 
@@ -393,12 +435,14 @@ function isField(target: EventTarget | null): boolean {
  * its keys; anywhere else every key is swallowed but Tab (the focus moves), a key of the table
  * runs its action, and a character goes to the command line (or the quick jump). While the quick
  * jump shows, its keys go to it first. The viewer, open, takes every key; the quick view its own
- * while it has the keyboard. A key held down opens the editor or the quick view once.
+ * while it has the keyboard. A key held down opens the editor or the quick view once. The field
+ * of « Rechercher partout » takes its keys before all of them.
  * @param event - The `keydown`.
  * @param keymap - The key table of the snapshot.
  * @param act - Runs an action.
  * @param line - The command line, when there is one.
  * @param views - The quick view and the viewer, when there are some.
+ * @param search - « Rechercher partout », when there is one.
  */
 export function handleKey(
   event: KeyboardEvent,
@@ -406,12 +450,17 @@ export function handleKey(
   act: (action: Action) => void,
   line?: CommandLineKeys,
   views?: ViewKeys,
+  search?: SearchKeys,
 ): void {
   if (event.isComposing) return;
   const run = (action: Action) => {
     if (!event.repeat || !ONCE.includes(action)) act(action);
   };
   const press = pressOf(event);
+  if (search?.field && event.target === search.field) {
+    searchKey(event, press, keymap, run, search.field);
+    return;
+  }
   if (views && views.viewer !== null) {
     viewerKey(event, press, keymap, run, views);
     return;
@@ -436,6 +485,8 @@ export function handleKey(
   }
   if (isField(event.target)) {
     if (webViewKeyInField(press)) event.preventDefault();
+    // (Ctrl F from any field of the window: the path's, a rename)
+    if (matchKey(keymap, press) === "searchEverywhere" && !event.target.closest('[role="dialog"]')) run("searchEverywhere");
     return;
   }
   if (event.target instanceof Element && event.target.closest('[role="menu"], [role="dialog"]')) return;
@@ -468,19 +519,26 @@ export function handleKey(
  */
 export function installKeyboard(
   target: Window,
-  current: () => { keymap: readonly KeyBinding[]; run: (action: Action) => void; released?: () => void; line?: CommandLineKeys; views?: ViewKeys },
+  current: () => {
+    keymap: readonly KeyBinding[];
+    run: (action: Action) => void;
+    released?: () => void;
+    line?: CommandLineKeys;
+    views?: ViewKeys;
+    search?: SearchKeys;
+  },
 ): () => void {
   // the keys pressed in the viewer, until they are let go
   const held = new Set<string>();
   const onKey = (event: KeyboardEvent) => {
-    const { keymap, run, line, views } = current();
+    const { keymap, run, line, views, search } = current();
     if (!event.repeat) held.delete(event.code);
     if (views && views.viewer !== null) held.add(event.code);
     else if (held.has(event.code)) {
       event.preventDefault();
       return;
     }
-    handleKey(event, keymap, run, line, views);
+    handleKey(event, keymap, run, line, views, search);
   };
   const onKeyUp = (event: KeyboardEvent) => {
     held.delete(event.code);
