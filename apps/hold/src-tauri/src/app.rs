@@ -22,11 +22,12 @@ use hold_core::settings::{self, LoadOutcome, Settings};
 use hold_core::state::{Core, Effects, Env};
 use hold_engine::archives::{ArchiveDirs, ArchiveSizes, Tables};
 use hold_engine::drives::{DrivesRefresher, REFRESH_EVERY};
+use hold_engine::finder::{FindIndex, Finder, LateIndex, NoIndex};
 use hold_engine::hub::{FRAME, Hub, HubConfig, SearchConfig};
 use hold_engine::icons::Icons;
 use hold_engine::windows::{
-    ShellPainter, WinClip, WinDirs, WinDrives, WinFacts, WinMenu, WinOps, WinPreview, WinSizes,
-    WinWatch, search_start, sweep_temp, temp_dir,
+    ShellPainter, WinClip, WinDirs, WinDrives, WinFacts, WinFind, WinMenu, WinOps, WinPreview,
+    WinSizes, WinWatch, search_start, sweep_temp, temp_dir,
 };
 use tauri::{App, Manager, WindowEvent};
 
@@ -196,6 +197,15 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
     // (what the Holds that ended badly left there goes, on a worker)
     sweep_temp();
     let temp = temp_dir();
+    // (Alt F7 asks the name index once it runs; without %LOCALAPPDATA% there is none)
+    let index_dir = index_dir();
+    let late = Arc::new(LateIndex::default());
+    let find_index: Arc<dyn FindIndex> = if index_dir.is_some() {
+        late.clone()
+    } else {
+        Arc::new(NoIndex)
+    };
+    let finder = Arc::new(Finder::new(Arc::new(WinFind), find_index));
     let hub = Hub::new(
         core,
         Arc::new(ArchiveDirs::new(Arc::new(WinDirs), tables.clone())),
@@ -215,11 +225,12 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
             previews: Some(Arc::new(WinPreview::new(tables, temp.clone()))),
             kept_sizes: kept_sizes_file(),
             // (no %LOCALAPPDATA%: nothing is indexed)
-            search: index_dir().map(|dir| SearchConfig {
-                start: search_start(),
+            search: index_dir.map(|dir| SearchConfig {
+                start: search_start(late),
                 dir,
             }),
             facts: Some(Arc::new(WinFacts)),
+            finder: Some(finder),
         },
     );
     let arg = folder_argument();

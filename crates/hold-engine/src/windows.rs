@@ -31,6 +31,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::drives::DriveSource;
+use crate::finder::LateIndex;
 use crate::icons::{Done, Job, Painter, Png, Target};
 use crate::index::Excluded;
 use crate::indexer::{Indexer, Timing};
@@ -175,9 +176,10 @@ impl FactSource for WinFacts {
     }
 }
 
-/// Starts the name index of the drives: the [`Indexer`] on Windows' disks and journals.
-pub fn search_start() -> StartSearch {
-    Box::new(|start: SearchStart| {
+/// Starts the name index of the drives: the [`Indexer`] on Windows' disks and journals; Alt
+/// F7 asks it through `find`, once it runs.
+pub fn search_start(find: Arc<LateIndex>) -> StartSearch {
+    Box::new(move |start: SearchStart| {
         let indexer = Arc::new(Indexer::start(
             Arc::new(WindowsIndexSource),
             start.sink,
@@ -195,6 +197,7 @@ pub fn search_start() -> StartSearch {
                 let _ = done.send(());
             }
         });
+        find.set(indexer.clone());
         let service: Arc<dyn SearchService> = indexer;
         service
     })

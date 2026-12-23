@@ -25,6 +25,7 @@ use crate::watcher::{WatchEvent, WatchSource};
 
 mod archives;
 mod clip;
+mod find;
 mod ops;
 mod preview;
 mod search;
@@ -309,6 +310,8 @@ struct Rig {
     search: Arc<search::FakeSearch>,
     /// The fake sizes and dates of the search's rows.
     facts: Arc<search::FakeFacts>,
+    /// The name index Alt F7's finder asks.
+    find_index: Arc<find::FakeFindIndex>,
 }
 
 fn rig(settings_path: Option<PathBuf>) -> Rig {
@@ -344,6 +347,9 @@ fn rig_full(settings_path: Option<PathBuf>, frame: Duration, kept_sizes: Option<
     });
     let fake_search = Arc::new(search::FakeSearch::default());
     let fake_facts = Arc::new(search::FakeFacts::default());
+    let find_index = Arc::new(find::FakeFindIndex::default());
+    // (the finder walks through a source that finds nothing: the tests ask the index)
+    let finder = crate::finder::Finder::new(Arc::new(find::NoDisk), find_index.clone());
     let hub = Hub::new(
         core,
         disk.clone(),
@@ -354,6 +360,7 @@ fn rig_full(settings_path: Option<PathBuf>, frame: Duration, kept_sizes: Option<
                 dir: PathBuf::from(r"C:\index"),
             }),
             facts: Some(fake_facts.clone()),
+            finder: Some(Arc::new(finder)),
             settings_path,
             trace: true,
             started: Instant::now(),
@@ -383,6 +390,7 @@ fn rig_full(settings_path: Option<PathBuf>, frame: Duration, kept_sizes: Option<
         snapshots: rx,
         search: fake_search,
         facts: fake_facts,
+        find_index,
     }
 }
 
