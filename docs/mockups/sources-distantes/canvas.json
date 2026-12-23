@@ -1,1 +1,293 @@
-{"v": 3, "createdOnFiles": {"v": 1, "at": "2026-12-23T10:00:00Z"}, "title": "Hold : sources distantes (SMB, S3, SFTP, FTP)", "launch": {"view": "canvas"}, "pages": [], "boards": {"Connexions.dc.html": {"x": 0, "y": 0, "w": 1280, "h": 800, "title": "1 · Lecteurs et connexions sous la puce du lecteur (Alt F1)", "is_interactive": false}, "ConnexionsClair.dc.html": {"x": 0, "y": 920, "w": 1280, "h": 800, "title": "1 · Thème clair", "is_interactive": false}, "NouvelleSmb.dc.html": {"x": 1360, "y": 0, "w": 1280, "h": 800, "title": "2 · Nouvelle connexion : partage SMB", "is_interactive": false}, "NouvelleS3.dc.html": {"x": 2720, "y": 0, "w": 1280, "h": 800, "title": "3 · Nouvelle connexion : Amazon S3 par profil AWS", "is_interactive": false}, "NouvelleS3Compatible.dc.html": {"x": 4080, "y": 0, "w": 1280, "h": 800, "title": "4 · Nouvelle connexion : service compatible S3, clés d'accès", "is_interactive": false}, "NouvelleSftp.dc.html": {"x": 0, "y": 1840, "w": 1280, "h": 800, "title": "5 · Nouvelle connexion : SFTP par clé SSH, test réussi", "is_interactive": false}, "NouvelleSftpClair.dc.html": {"x": 0, "y": 2760, "w": 1280, "h": 800, "title": "5 · Thème clair", "is_interactive": false}, "NouvelleFtp.dc.html": {"x": 1360, "y": 1840, "w": 1280, "h": 800, "title": "6 · Nouvelle connexion : FTP sans chiffrement, avertissement", "is_interactive": false}, "Sftp.dc.html": {"x": 2720, "y": 1840, "w": 1280, "h": 800, "title": "7 · Volet SFTP à côté d'un dossier local", "is_interactive": false}, "SftpClair.dc.html": {"x": 2720, "y": 2760, "w": 1280, "h": 800, "title": "7 · Thème clair", "is_interactive": false}, "S3.dc.html": {"x": 4080, "y": 1840, "w": 1280, "h": 800, "title": "8 · Volet S3 : dossiers virtuels, renommage d'un dossier refusé", "is_interactive": false}, "Ftp.dc.html": {"x": 0, "y": 3680, "w": 1280, "h": 800, "title": "9 · Volet FTPS", "is_interactive": false}, "Connexion.dc.html": {"x": 1360, "y": 3680, "w": 1280, "h": 800, "title": "10 · Connexion en cours : le volet attend, la fenêtre répond", "is_interactive": false}, "MotDePasse.dc.html": {"x": 2720, "y": 3680, "w": 1280, "h": 800, "title": "11 · Échec d'authentification : mot de passe refusé", "is_interactive": false}, "HoteInconnu.dc.html": {"x": 4080, "y": 3680, "w": 1280, "h": 800, "title": "12 · Première connexion : empreinte de l'hôte à vérifier", "is_interactive": false}, "Empreinte.dc.html": {"x": 0, "y": 5520, "w": 1280, "h": 800, "title": "13 · Empreinte changée : connexion refusée par défaut", "is_interactive": false}, "EmpreinteClair.dc.html": {"x": 0, "y": 6440, "w": 1280, "h": 800, "title": "13 · Thème clair", "is_interactive": false}, "Perdue.dc.html": {"x": 1360, "y": 5520, "w": 1280, "h": 800, "title": "14 · Connexion perdue : liste gardée, copie en pause", "is_interactive": false}, "Lent.dc.html": {"x": 2720, "y": 5520, "w": 1280, "h": 800, "title": "15 · Serveur lent : lecture progressive, copie lente dans l'indicateur", "is_interactive": false}, "Injoignable.dc.html": {"x": 4080, "y": 5520, "w": 1280, "h": 800, "title": "16 · Hôte injoignable : l'onglet reste où il était", "is_interactive": false}, "Refus.dc.html": {"x": 0, "y": 7360, "w": 1280, "h": 800, "title": "17 · Accès refusé sur le serveur", "is_interactive": false}, "Vide.dc.html": {"x": 1360, "y": 7360, "w": 1280, "h": 800, "title": "18 · Dossier distant vide", "is_interactive": false}, "Beaucoup.dc.html": {"x": 2720, "y": 7360, "w": 1280, "h": 800, "title": "19 · Beaucoup d'éléments : 41 000 objets S3 lus par pages", "is_interactive": false}, "Copier.dc.html": {"x": 4080, "y": 7360, "w": 1280, "h": 800, "title": "20 · F5 vers SFTP : le remplacement n'a pas de corbeille", "is_interactive": false}, "Copies.dc.html": {"x": 0, "y": 9200, "w": 1280, "h": 800, "title": "21 · Fenêtre des copies : envoi SFTP, réception S3, file par serveur", "is_interactive": false}, "CopiesClair.dc.html": {"x": 0, "y": 10120, "w": 1280, "h": 800, "title": "21 · Thème clair", "is_interactive": false}, "Distant.dc.html": {"x": 0, "y": -1100, "w": 1280, "h": 800, "title": "Composant : la fenêtre et ses scènes (réglages dans Tweaks)", "is_interactive": false}}, "order": ["Distant.dc.html", "Connexions.dc.html", "ConnexionsClair.dc.html", "NouvelleSmb.dc.html", "NouvelleS3.dc.html", "NouvelleS3Compatible.dc.html", "NouvelleSftp.dc.html", "NouvelleSftpClair.dc.html", "NouvelleFtp.dc.html", "Sftp.dc.html", "SftpClair.dc.html", "S3.dc.html", "Ftp.dc.html", "Connexion.dc.html", "MotDePasse.dc.html", "HoteInconnu.dc.html", "Empreinte.dc.html", "EmpreinteClair.dc.html", "Perdue.dc.html", "Lent.dc.html", "Injoignable.dc.html", "Refus.dc.html", "Vide.dc.html", "Beaucoup.dc.html", "Copier.dc.html", "Copies.dc.html", "CopiesClair.dc.html"], "notes": {"t1": {"x": 0, "y": -1400, "text": "Hold : sources distantes (SMB, S3, SFTP, FTP). Spec : docs/specs/2026-12-23-hold-sources-distantes-design.md", "kind": "title1", "maxW": 5400}, "n1": {"x": 1360, "y": -1100, "w": 420, "text": "Pas de barre latérale : les connexions vivent sous la puce du lecteur, avec les lecteurs (Alt F1, Alt F2). Un chiffre ouvre une connexion comme une lettre ouvre un lecteur.\n\nSSH n'est que le transport de SFTP. Un partage SMB est un chemin UNC : il passe par Windows, comme au lot 1.\n\nLes états clairs sont rangés sous leur version sombre. Aucune touche n'est écrite dans ces écrans, sauf dans la barre des touches."}}, "designSystems": []}
+{
+  "v": 3,
+  "createdOnFiles": {
+    "v": 1,
+    "at": "2026-12-23T10:00:00Z"
+  },
+  "title": "Hold : sources distantes (SMB, S3, SFTP, FTP)",
+  "launch": {
+    "view": "canvas"
+  },
+  "pages": [],
+  "boards": {
+    "Connexions.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 1280,
+      "h": 800,
+      "title": "1 · Lecteurs et connexions sous la puce du lecteur (Alt F1)",
+      "is_interactive": false
+    },
+    "ConnexionsClair.dc.html": {
+      "x": 0,
+      "y": 920,
+      "w": 1280,
+      "h": 800,
+      "title": "1 · Thème clair",
+      "is_interactive": false
+    },
+    "NouvelleSmb.dc.html": {
+      "x": 1360,
+      "y": 0,
+      "w": 1280,
+      "h": 800,
+      "title": "2 · Nouvelle connexion : partage SMB",
+      "is_interactive": false
+    },
+    "NouvelleS3.dc.html": {
+      "x": 2720,
+      "y": 0,
+      "w": 1280,
+      "h": 800,
+      "title": "3 · Nouvelle connexion : Amazon S3 par profil AWS",
+      "is_interactive": false
+    },
+    "NouvelleS3Compatible.dc.html": {
+      "x": 4080,
+      "y": 0,
+      "w": 1280,
+      "h": 800,
+      "title": "4 · Nouvelle connexion : service compatible S3, clés d'accès",
+      "is_interactive": false
+    },
+    "NouvelleSftp.dc.html": {
+      "x": 0,
+      "y": 1840,
+      "w": 1280,
+      "h": 800,
+      "title": "5 · Nouvelle connexion : SFTP par clé SSH, test réussi",
+      "is_interactive": false
+    },
+    "NouvelleSftpClair.dc.html": {
+      "x": 0,
+      "y": 2760,
+      "w": 1280,
+      "h": 800,
+      "title": "5 · Thème clair",
+      "is_interactive": false
+    },
+    "NouvelleFtp.dc.html": {
+      "x": 1360,
+      "y": 1840,
+      "w": 1280,
+      "h": 800,
+      "title": "6 · Nouvelle connexion : FTP sans chiffrement, avertissement",
+      "is_interactive": false
+    },
+    "Sftp.dc.html": {
+      "x": 2720,
+      "y": 1840,
+      "w": 1280,
+      "h": 800,
+      "title": "7 · Volet SFTP à côté d'un dossier local",
+      "is_interactive": false
+    },
+    "SftpClair.dc.html": {
+      "x": 2720,
+      "y": 2760,
+      "w": 1280,
+      "h": 800,
+      "title": "7 · Thème clair",
+      "is_interactive": false
+    },
+    "S3.dc.html": {
+      "x": 4080,
+      "y": 1840,
+      "w": 1280,
+      "h": 800,
+      "title": "8 · Volet S3 : dossiers virtuels, renommage d'un dossier refusé",
+      "is_interactive": false
+    },
+    "Ftp.dc.html": {
+      "x": 0,
+      "y": 3680,
+      "w": 1280,
+      "h": 800,
+      "title": "9 · Volet FTPS",
+      "is_interactive": false
+    },
+    "Connexion.dc.html": {
+      "x": 1360,
+      "y": 3680,
+      "w": 1280,
+      "h": 800,
+      "title": "10 · Connexion en cours : le volet attend, la fenêtre répond",
+      "is_interactive": false
+    },
+    "MotDePasse.dc.html": {
+      "x": 2720,
+      "y": 3680,
+      "w": 1280,
+      "h": 800,
+      "title": "11 · Échec d'authentification : mot de passe refusé",
+      "is_interactive": false
+    },
+    "HoteInconnu.dc.html": {
+      "x": 4080,
+      "y": 3680,
+      "w": 1280,
+      "h": 800,
+      "title": "12 · Première connexion : empreinte de l'hôte à vérifier",
+      "is_interactive": false
+    },
+    "Empreinte.dc.html": {
+      "x": 0,
+      "y": 5520,
+      "w": 1280,
+      "h": 800,
+      "title": "13 · Empreinte changée : connexion refusée par défaut",
+      "is_interactive": false
+    },
+    "EmpreinteClair.dc.html": {
+      "x": 0,
+      "y": 6440,
+      "w": 1280,
+      "h": 800,
+      "title": "13 · Thème clair",
+      "is_interactive": false
+    },
+    "Perdue.dc.html": {
+      "x": 1360,
+      "y": 5520,
+      "w": 1280,
+      "h": 800,
+      "title": "14 · Connexion perdue : liste gardée, copie en pause",
+      "is_interactive": false
+    },
+    "Lent.dc.html": {
+      "x": 2720,
+      "y": 5520,
+      "w": 1280,
+      "h": 800,
+      "title": "15 · Serveur lent : lecture progressive, copie lente dans l'indicateur",
+      "is_interactive": false
+    },
+    "Injoignable.dc.html": {
+      "x": 4080,
+      "y": 5520,
+      "w": 1280,
+      "h": 800,
+      "title": "16 · Hôte injoignable : l'onglet reste où il était",
+      "is_interactive": false
+    },
+    "Refus.dc.html": {
+      "x": 0,
+      "y": 7360,
+      "w": 1280,
+      "h": 800,
+      "title": "17 · Accès refusé sur le serveur",
+      "is_interactive": false
+    },
+    "Vide.dc.html": {
+      "x": 1360,
+      "y": 7360,
+      "w": 1280,
+      "h": 800,
+      "title": "18 · Dossier distant vide",
+      "is_interactive": false
+    },
+    "Beaucoup.dc.html": {
+      "x": 2720,
+      "y": 7360,
+      "w": 1280,
+      "h": 800,
+      "title": "19 · Beaucoup d'éléments : 41 000 objets S3 lus par pages",
+      "is_interactive": false
+    },
+    "Copier.dc.html": {
+      "x": 4080,
+      "y": 7360,
+      "w": 1280,
+      "h": 800,
+      "title": "20 · F5 vers SFTP : le remplacement n'a pas de corbeille",
+      "is_interactive": false
+    },
+    "Copies.dc.html": {
+      "x": 0,
+      "y": 9200,
+      "w": 1280,
+      "h": 800,
+      "title": "21 · Fenêtre des copies : envoi SFTP, réception S3, file par serveur",
+      "is_interactive": false
+    },
+    "CopiesClair.dc.html": {
+      "x": 0,
+      "y": 10120,
+      "w": 1280,
+      "h": 800,
+      "title": "21 · Thème clair",
+      "is_interactive": false
+    },
+    "Distant.dc.html": {
+      "x": 0,
+      "y": -1100,
+      "w": 1280,
+      "h": 800,
+      "title": "Composant : la fenêtre et ses scènes (réglages dans Tweaks)",
+      "is_interactive": false
+    },
+    "Certificat.dc.html": {
+      "x": 0,
+      "y": 11160,
+      "w": 1280,
+      "h": 800,
+      "title": "22 · Certificat FTPS invalide : connexion refusée par défaut",
+      "is_interactive": false
+    },
+    "NonRenvoyes.dc.html": {
+      "x": 1400,
+      "y": 11160,
+      "w": 1280,
+      "h": 800,
+      "title": "23 · Après un plantage : modifications F4 non renvoyées, rien effacé",
+      "is_interactive": false
+    }
+  },
+  "order": [
+    "Distant.dc.html",
+    "Connexions.dc.html",
+    "ConnexionsClair.dc.html",
+    "NouvelleSmb.dc.html",
+    "NouvelleS3.dc.html",
+    "NouvelleS3Compatible.dc.html",
+    "NouvelleSftp.dc.html",
+    "NouvelleSftpClair.dc.html",
+    "NouvelleFtp.dc.html",
+    "Sftp.dc.html",
+    "SftpClair.dc.html",
+    "S3.dc.html",
+    "Ftp.dc.html",
+    "Connexion.dc.html",
+    "MotDePasse.dc.html",
+    "HoteInconnu.dc.html",
+    "Empreinte.dc.html",
+    "EmpreinteClair.dc.html",
+    "Perdue.dc.html",
+    "Lent.dc.html",
+    "Injoignable.dc.html",
+    "Refus.dc.html",
+    "Vide.dc.html",
+    "Beaucoup.dc.html",
+    "Copier.dc.html",
+    "Copies.dc.html",
+    "CopiesClair.dc.html",
+    "Certificat.dc.html",
+    "NonRenvoyes.dc.html"
+  ],
+  "notes": {
+    "t1": {
+      "x": 0,
+      "y": -1400,
+      "text": "Hold : sources distantes (SMB, S3, SFTP, FTP). Spec : docs/specs/2026-12-23-hold-sources-distantes-design.md",
+      "kind": "title1",
+      "maxW": 5400
+    },
+    "n1": {
+      "x": 1360,
+      "y": -1100,
+      "w": 420,
+      "text": "Pas de barre latérale : les connexions vivent sous la puce du lecteur, avec les lecteurs (Alt F1, Alt F2). Un chiffre ouvre une connexion comme une lettre ouvre un lecteur.\n\nSSH n'est que le transport de SFTP. Un partage SMB est un chemin UNC : il passe par Windows, comme au lot 1.\n\nLes états clairs sont rangés sous leur version sombre. Aucune touche n'est écrite dans ces écrans, sauf dans la barre des touches."
+    }
+  },
+  "designSystems": []
+}
