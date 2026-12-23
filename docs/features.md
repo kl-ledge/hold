@@ -107,11 +107,11 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 
 | Fonctionnalité | Source | Lot | Maquette |
 |---|---|---|---|
-| Index des noms de tous les lecteurs (MFT, journal USN), résultats pendant la frappe (Ctrl F) | RF | 5 | proto |
+| Index des noms de tous les lecteurs (parcours et journal USN, sans la MFT ni droits d'administrateur), résultats pendant la frappe (Ctrl F) | RF | 5 | proto |
 | Entrée sur un résultat ouvre son dossier avec le curseur dessus | Hold | 5 | proto |
-| Recherche avancée : contenu, taille, date, dans les archives (Alt F7) | TC | 5 | — |
+| Recherche avancée (Alt F7) : nom, contenu (Alt Maj F7), taille, date, noms dans les archives ; sans figer la fenêtre, arrêtée par Échap, 10 000 résultats au plus | TC | 5 | écran |
 | Filtre rapide du volet (Ctrl S) : la liste ne montre que les noms qui contiennent le texte tapé ; Ctrl S dans le badge passe au saut rapide et retour | TC | 2 | — |
-| Résultats envoyés dans un volet pour y travailler (« liste de résultats ») | TC | 5 | — |
+| Résultats dans un onglet du volet actif (Alt F7, ou Maj Entrée dans la liste de Ctrl F), avec une colonne Dossier ; les touches de fichier y marchent, Ctrl PgPréc va au dossier du résultat, Retour arrière y revient, Ctrl R relance | TC | 5 | écran |
 
 ## Ligne de commande
 
