@@ -1,7 +1,9 @@
 //! « Rechercher partout » (Ctrl F, lot 5): the field's text, the list's keys and clicks, the
 //! buttons of the index line. Ctrl F itself and the list's keys go through `act` like the
-//! others; these are what the view sends from the field and the mouse.
+//! others; these are what the view sends from the field and the mouse. Then Alt F7's window:
+//! « Rechercher » and « Annuler » (Alt F7 itself, and Échap stopping a search, go through `act`).
 
+use hold_core::search::Advanced;
 use hold_core::state::{Core, Effects};
 use tauri::AppHandle;
 
@@ -77,4 +79,20 @@ pub async fn index_retry(app: AppHandle, letter: String) {
     if let Some(l) = drive_letter(&letter) {
         hub(&app).intent(move |core| core.index_retry(l));
     }
+}
+
+/// Alt F7's « Rechercher »: the search starts in a results tab of the active pane, or the window
+/// stays open with the line under the field that is wrong.
+#[tauri::command]
+pub async fn advanced_start(app: AppHandle, rule: Advanced) {
+    hub(&app).intent(move |core| core.advanced_start(rule));
+}
+
+/// Alt F7's « Annuler », Échap: the window closes.
+#[tauri::command]
+pub async fn advanced_stop(app: AppHandle) {
+    hub(&app).intent(|core: &mut Core| {
+        core.advanced_cancel();
+        Effects::default()
+    });
 }
