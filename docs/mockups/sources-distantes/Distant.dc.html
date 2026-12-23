@@ -1,0 +1,518 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Hold, sources distantes : la fenêtre</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0}
+.hd{--pane:#221f1b;--side:#1e1b17;--well:#191612;--field:#191612;--bench:#12100c;--card:#2c2924;--raise:#35312d;--ink:#f3eee6;--ink2:#a09a93;--line:#f3eee617;--line2:#f3eee62b;--coral:#f27a63;--coralInk:#250e0a;--folder:#d9a35a;--veil:rgba(10,8,6,.55);--shadow:0 20px 40px -12px rgba(0,0,0,.7)}
+.hl{--pane:#fbf7f1;--side:#f3efe9;--well:#efebe5;--field:#fffefb;--bench:#e1dcd6;--card:#fffefb;--raise:#e9e5df;--ink:#251e14;--ink2:#70685c;--line:#251e141c;--line2:#251e1433;--coral:#d6543d;--coralInk:#ffffff;--folder:#c98f3e;--veil:rgba(37,30,20,.32);--shadow:0 20px 40px -12px rgba(0,0,0,.25)}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:default}
+button:focus-visible{outline:2px solid var(--coral);outline-offset:1px}
+.row:hover{background:var(--card)}
+.mi:hover{background:var(--raise)!important}
+.mono{font-family:'Geist Mono',monospace}
+</style>
+</helmet>
+<div class="{{themeClass}}" style="position: relative; width: 1280px; height: 800px; display: flex; flex-direction: column; overflow: hidden; background: var(--pane); color: var(--ink); font-family: 'Geist', system-ui, sans-serif; font-size: 13px; line-height: 20px">
+
+<!-- Title bar: mark, « Fichiers », path of the active pane, copies indicator, « Deux volets », window buttons -->
+<div style="display: flex; align-items: center; gap: 12px; height: 40px; flex: none; padding-left: 14px; background: var(--side); border-bottom: 1px solid var(--line)">
+<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--coral)" stroke-width="2" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+<span style="font-weight: 600">Fichiers</span>
+<span style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink2)">{{titlePath}}</span>
+<sc-if value="{{chip}}" hint-placeholder-val="{{false}}">
+<button aria-label="{{chip.aria}}" title="{{chip.aria}}" style="display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 10px; border-radius: 8px; background: var(--card); font-size: 12px; white-space: nowrap">
+<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--coral)" stroke-width="2" stroke-linecap="round"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>
+<span style="font-variant-numeric: tabular-nums">{{chip.pct}}</span>
+<span style="display: block; width: 64px; height: 4px; border-radius: 2px; background: var(--well)"><span style="display: block; height: 4px; border-radius: 2px; background: var(--coral); width: {{chip.pct}}"></span></span>
+<span style="color: var(--ink2); font-variant-numeric: tabular-nums">{{chip.time}}</span>
+<sc-if value="{{chip.more}}" hint-placeholder-val="{{true}}"><span style="padding: 0 6px; border-radius: 6px; background: var(--raise)">{{chip.more}}</span></sc-if>
+</button>
+</sc-if>
+<button aria-label="Deux volets" title="Deux volets" aria-pressed="{{splitPressed}}" style="width: 32px; height: 28px; display: grid; place-items: center; border-radius: 8px; background: {{splitBg}}; color: {{splitColor}}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg></button>
+<button aria-label="Réduire" style="width: 46px; height: 40px; display: grid; place-items: center; color: var(--ink2)"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="M0 5h10" stroke="currentColor"/></svg></button>
+<button aria-label="Agrandir" style="width: 46px; height: 40px; display: grid; place-items: center; color: var(--ink2)"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="currentColor"/></svg></button>
+<button aria-label="Fermer" style="width: 46px; height: 40px; display: grid; place-items: center; color: var(--ink2)"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor"/></svg></button>
+</div>
+
+<!-- Panes -->
+<div style="flex: 1; min-height: 0; display: flex; gap: 6px; padding: 6px; background: var(--bench)">
+<sc-for list="{{panes}}" as="p" hint-placeholder-count="2">
+<section aria-label="{{p.label}}" style="position: relative; flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; border-radius: 10px; overflow: hidden; background: var(--pane); box-shadow: {{p.ring}}">
+
+<div style="display: flex; align-items: center; gap: 4px; height: 38px; flex: none; padding: 0 6px; border-bottom: 1px solid var(--line)">
+<sc-for list="{{p.tabs}}" as="t" hint-placeholder-count="2">
+<button style="display: flex; align-items: center; gap: 6px; max-width: 180px; height: 28px; padding: 0 12px; border-radius: 7px; white-space: nowrap; background: {{t.bg}}; color: {{t.color}}; font-weight: {{t.weight}}">
+<sc-if value="{{t.k}}" hint-placeholder-val="{{false}}"><span style="display: grid; place-items: center; width: 12px; height: 12px; flex: none" title="{{t.kindName}}">
+<sc-if value="{{t.k.smb}}" hint-placeholder-val="{{false}}"><svg role="img" aria-label="{{t.kindName}}" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="9" rx="2"/><path d="M7 8.5h.01M12 13v4M4 20h16M12 17v3"/></svg></sc-if>
+<sc-if value="{{t.k.sftp}}" hint-placeholder-val="{{false}}"><svg role="img" aria-label="{{t.kindName}}" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/></svg></sc-if>
+<sc-if value="{{t.k.ftp}}" hint-placeholder-val="{{false}}"><svg role="img" aria-label="{{t.kindName}}" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.7 5.6 3.7 9s-1.2 6.4-3.7 9c-2.5-2.6-3.7-5.6-3.7-9S9.5 5.6 12 3z"/></svg></sc-if>
+<sc-if value="{{t.k.s3}}" hint-placeholder-val="{{false}}"><svg role="img" aria-label="{{t.kindName}}" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6l2 12.5c.2 1.4 2.8 2.5 6 2.5s5.8-1.1 6-2.5L20 6"/></svg></sc-if>
+</span></sc-if>
+<span style="overflow: hidden; text-overflow: ellipsis">{{t.name}}</span>
+</button>
+</sc-for>
+<button aria-label="Nouvel onglet" title="Nouvel onglet" style="width: 26px; height: 26px; display: grid; place-items: center; border-radius: 6px; color: var(--ink2)">+</button>
+</div>
+
+<!-- Path line -->
+<div style="display: flex; align-items: center; gap: 8px; height: 38px; flex: none; padding: 0 6px; border-bottom: 1px solid var(--line); font-family: 'Geist Mono', monospace; font-size: 12px">
+<div role="group" aria-label="Navigation" style="display: flex; flex: none; gap: 2px">
+<button aria-label="Précédent" title="Précédent" style="width: 26px; height: 26px; display: grid; place-items: center; border-radius: 6px; background: var(--card)"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 18l-6-6 6-6"/></svg></button>
+<button aria-label="Suivant" title="Suivant" disabled style="width: 26px; height: 26px; display: grid; place-items: center; border-radius: 6px; color: var(--ink2); opacity: .45"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg></button>
+<button aria-label="Dossier parent" title="Dossier parent" style="width: 26px; height: 26px; display: grid; place-items: center; border-radius: 6px; color: var(--ink2)"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+</div>
+<button aria-label="Favoris" title="Favoris" style="flex: none; width: 26px; height: 26px; display: grid; place-items: center; border-radius: 6px; color: var(--ink2)"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg></button>
+<span style="flex: 1; min-width: 0; display: flex; align-items: center; overflow: hidden; white-space: nowrap">
+<button aria-haspopup="menu" title="{{p.chipTip}}" style="position: relative; flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 0 4px 0 6px; margin-right: 2px; border-radius: 4px; background: var(--raise); box-shadow: {{p.chipRing}}; font-weight: 500">
+<sc-if value="{{p.k}}" hint-placeholder-val="{{false}}"><span style="display: grid; place-items: center; width: 12px; height: 12px; color: var(--ink2)">
+<sc-if value="{{p.k.sftp}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/></svg></sc-if>
+<sc-if value="{{p.k.ftp}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.7 5.6 3.7 9s-1.2 6.4-3.7 9c-2.5-2.6-3.7-5.6-3.7-9S9.5 5.6 12 3z"/></svg></sc-if>
+<sc-if value="{{p.k.s3}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6l2 12.5c.2 1.4 2.8 2.5 6 2.5s5.8-1.1 6-2.5L20 6"/></svg></sc-if>
+</span></sc-if>
+<span>{{p.chipName}}</span>
+<sc-if value="{{p.chipDot}}" hint-placeholder-val="{{false}}"><span role="img" aria-label="Connexion perdue" style="width: 6px; height: 6px; border-radius: 3px; background: var(--coral)"></span></sc-if>
+<svg aria-hidden="true" width="8" height="8" viewBox="0 0 10 10" fill="none" stroke="var(--ink2)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3.5l3 3 3-3"/></svg>
+</button>
+<sc-for list="{{p.segs}}" as="s" hint-placeholder-count="3"><span style="color: var(--ink2)">{{p.sep}}</span><button style="padding: 0 1px; color: {{s.color}}; font-weight: {{s.weight}}">{{s.name}}</button></sc-for>
+<span style="color: var(--ink2)">{{p.sep}}*.*</span>
+</span>
+<span style="flex: none; color: {{p.freeColor}}">{{p.freeLine}}</span>
+<div role="group" aria-label="Affichage" style="display: flex; flex: none; font-family: 'Geist', sans-serif; padding: 1px; border-radius: 7px; background: var(--well); border: 1px solid var(--line2)">
+<button aria-pressed="true" aria-label="Vue détails" title="Détails" style="width: 26px; height: 22px; display: grid; place-items: center; border-radius: 6px; background: var(--raise)"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 6h12M9 12h12M9 18h12"/><path d="M4 6h.01M4 12h.01M4 18h.01" stroke-width="3"/></svg></button>
+<button aria-pressed="false" aria-label="Vue icônes" title="Icônes" style="width: 26px; height: 22px; display: grid; place-items: center; border-radius: 6px; color: var(--ink2)"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></button>
+</div>
+</div>
+
+<!-- Alert line -->
+<sc-if value="{{p.alert}}" hint-placeholder-val="{{false}}">
+<div role="alert" style="display: flex; align-items: center; gap: 10px; margin: 8px 8px 0; padding: 8px 12px; border-radius: 8px; background: color-mix(in oklab, var(--coral) 12%, var(--pane)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--coral) 45%, transparent)">
+<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--coral)" stroke-width="2" stroke-linecap="round" style="flex: none"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/></svg>
+<span style="flex: 1; min-width: 0">{{p.alert.text}}<span class="mono" style="font-size: 12px">{{p.alert.mono}}</span>{{p.alert.after}}</span>
+<sc-if value="{{p.alert.button}}" hint-placeholder-val="{{false}}"><button style="flex: none; height: 26px; padding: 0 10px; border-radius: 6px; background: var(--raise); font-size: 12px">{{p.alert.button}}</button></sc-if>
+</div>
+</sc-if>
+
+<!-- Column headers and rows -->
+<div style="display: grid; grid-template-columns: minmax(0, 1fr) 64px 84px 128px; gap: 8px; padding: 6px 12px; font-size: 12px; color: var(--ink2); border-bottom: 1px solid var(--line)">
+<button style="text-align: left; color: var(--ink)">Nom ↑</button><button style="text-align: left">Ext.</button><button style="text-align: right">Taille</button><button style="text-align: left">Modifié</button>
+</div>
+<div role="listbox" aria-label="Fichiers" aria-busy="{{p.busy}}" style="position: relative; flex: 1; min-height: 0; padding: 4px; overflow: hidden; opacity: {{p.listOpacity}}">
+<sc-for list="{{p.rows}}" as="r" hint-placeholder-count="10">
+<div role="option" aria-selected="{{r.sel}}" class="row" style="display: grid; grid-template-columns: minmax(0, 1fr) 64px 84px 128px; gap: 8px; align-items: center; height: 28px; padding: 0 8px; border-radius: 6px; background: {{r.bg}}; box-shadow: {{r.ring}}; color: {{r.color}}; font-weight: {{r.weight}}">
+<span style="display: flex; align-items: center; gap: 8px; min-width: 0">
+<sc-if value="{{r.dir}}" hint-placeholder-val="{{true}}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="var(--folder)" fill-opacity="{{r.iconOpacity}}" style="flex: none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></sc-if>
+<sc-if value="{{r.prefix}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--folder)" stroke-width="1.8" stroke-dasharray="3 2" stroke-linejoin="round" style="flex: none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></sc-if>
+<sc-if value="{{r.file}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--ink2)" stroke-width="1.8" stroke-linejoin="round" style="flex: none"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/></svg></sc-if>
+<span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{r.name}}</span>
+</span>
+<span style="color: {{r.color2}}">{{r.ext}}</span>
+<span style="text-align: right; font-variant-numeric: tabular-nums">{{r.size}}</span>
+<span style="color: {{r.color2}}; font-variant-numeric: tabular-nums">{{r.date}}</span>
+</div>
+</sc-for>
+<sc-if value="{{p.empty}}" hint-placeholder-val="{{false}}"><div style="padding: 120px 0; text-align: center; color: var(--ink2)">Ce dossier est vide.</div></sc-if>
+<sc-if value="{{p.reading}}" hint-placeholder-val="{{false}}"><div aria-hidden="true" style="position: absolute; right: 3px; top: 6px; width: 6px; height: 22px; border-radius: 3px; background: var(--line2)"></div></sc-if>
+<sc-if value="{{p.connecting}}" hint-placeholder-val="{{false}}">
+<div role="status" style="position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center">
+<svg aria-hidden="true" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9" stroke="var(--line2)"/><path d="M12 3a9 9 0 0 1 9 9" stroke="var(--coral)"/></svg>
+<span style="font-weight: 600">{{p.connecting.title}}</span>
+<span class="mono" style="font-size: 12px; color: var(--ink2)">{{p.connecting.target}}</span>
+<span style="color: var(--ink2)">{{p.connecting.step}}</span>
+<button style="margin-top: 6px; height: 30px; padding: 0 14px; border-radius: 8px; background: var(--raise)">Annuler</button>
+</div>
+</sc-if>
+</div>
+<div style="flex: none; padding: 6px 12px; border-top: 1px solid var(--line); font-size: 12px; color: var(--ink2); font-variant-numeric: tabular-nums">{{p.summary}}</div>
+
+<!-- Drives and connections window, under the chip -->
+<sc-if value="{{p.popup}}" hint-placeholder-val="{{false}}">
+<div role="menu" aria-label="Lecteurs et connexions, {{p.label}}" style="position: absolute; left: 112px; top: 72px; z-index: 3; width: 340px; padding: 4px; box-sizing: border-box; border-radius: 10px; background: var(--card); box-shadow: 0 0 0 1px var(--line2), 0 16px 32px -12px rgba(0,0,0,.55); display: flex; flex-direction: column">
+<div style="display: flex; align-items: center; height: 26px; padding: 0 10px; font-size: 11px; font-weight: 600; letter-spacing: .04em; color: var(--ink2)">LECTEURS</div>
+<sc-for list="{{p.popup.drives}}" as="d" hint-placeholder-count="5">
+<button role="menuitem" class="mi" aria-current="{{d.ariaCur}}" style="display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 10px; border-radius: 6px; background: {{d.bg}}; text-align: left">
+<span aria-hidden="true" style="flex: none; width: 20px; height: 20px; display: grid; place-items: center; border-radius: 4px; box-shadow: inset 0 0 0 1px var(--line2); font-family: 'Geist Mono', monospace; font-size: 11px; line-height: 20px; color: var(--ink2)">{{d.key}}</span>
+<sc-if value="{{d.disk}}" hint-placeholder-val="{{true}}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--ink2)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 12h.01M11 12h6"/></svg></sc-if>
+<sc-if value="{{d.usb}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--ink2)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><rect x="7" y="9" width="10" height="12" rx="2"/><path d="M9 9V4h6v5M11 6.5h.01M13 6.5h.01"/></svg></sc-if>
+<sc-if value="{{d.net}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--ink2)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><rect x="3" y="4" width="18" height="9" rx="2"/><path d="M7 8.5h.01M12 13v4M4 20h16M12 17v3"/></svg></sc-if>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px">
+<span style="display: flex; align-items: center; gap: 6px; min-width: 0; line-height: 18px"><span style="display: flex; min-width: 0; white-space: nowrap; font-weight: {{d.weight}}"><span style="min-width: 0; overflow: hidden; text-overflow: ellipsis">{{d.label}}</span><span style="flex: none">&nbsp;{{d.letter}}</span></span><span style="flex: 1"></span><sc-if value="{{d.current}}" hint-placeholder-val="{{false}}"><svg role="img" aria-label="Lecteur du volet" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--ink)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></sc-if></span>
+<span style="display: flex; align-items: center; gap: 8px; line-height: 14px"><span style="flex: none; width: 52px; height: 4px; border-radius: 2px; background: var(--raise)"><span style="display: block; height: 4px; border-radius: 2px; background: var(--ink2); width: {{d.used}}"></span></span><span style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--ink2); font-variant-numeric: tabular-nums">{{d.freeLine}}</span></span>
+</span>
+</button>
+</sc-for>
+<div style="height: 1px; margin: 4px 6px; background: var(--line)"></div>
+<div style="display: flex; align-items: center; height: 26px; padding: 0 10px; font-size: 11px; font-weight: 600; letter-spacing: .04em; color: var(--ink2)">CONNEXIONS</div>
+<sc-for list="{{p.popup.conns}}" as="c" hint-placeholder-count="4">
+<button role="menuitem" class="mi" aria-current="{{c.ariaCur}}" title="{{c.tip}}" style="display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 10px; border-radius: 6px; background: {{c.bg}}; text-align: left">
+<span aria-hidden="true" style="flex: none; width: 20px; height: 20px; display: grid; place-items: center; border-radius: 4px; box-shadow: inset 0 0 0 1px var(--line2); font-family: 'Geist Mono', monospace; font-size: 11px; line-height: 20px; color: var(--ink2)">{{c.key}}</span>
+<span style="flex: none; display: grid; place-items: center; width: 16px; height: 16px; color: var(--ink2)">
+<sc-if value="{{c.k.smb}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="9" rx="2"/><path d="M7 8.5h.01M12 13v4M4 20h16M12 17v3"/></svg></sc-if>
+<sc-if value="{{c.k.sftp}}" hint-placeholder-val="{{true}}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/></svg></sc-if>
+<sc-if value="{{c.k.ftp}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.7 5.6 3.7 9s-1.2 6.4-3.7 9c-2.5-2.6-3.7-5.6-3.7-9S9.5 5.6 12 3z"/></svg></sc-if>
+<sc-if value="{{c.k.s3}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6l2 12.5c.2 1.4 2.8 2.5 6 2.5s5.8-1.1 6-2.5L20 6"/></svg></sc-if>
+</span>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px">
+<span style="display: flex; align-items: center; gap: 6px; min-width: 0; line-height: 18px"><span style="min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: {{c.weight}}">{{c.name}}</span><span style="flex: none; font-size: 11px; color: var(--ink2)">{{c.kindName}}</span><span style="flex: 1"></span><sc-if value="{{c.live}}" hint-placeholder-val="{{false}}"><span style="flex: none; font-size: 11px; color: var(--ink2)">connectée</span></sc-if><sc-if value="{{c.current}}" hint-placeholder-val="{{false}}"><svg role="img" aria-label="Connexion du volet" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--ink)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></sc-if></span>
+<span class="mono" style="min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 14px; color: var(--ink2)">{{c.addr}}</span>
+</span>
+</button>
+</sc-for>
+<div style="height: 1px; margin: 4px 6px; background: var(--line)"></div>
+<button role="menuitem" class="mi" style="display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; border-radius: 6px; text-align: left"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="flex: none"><path d="M12 5v14M5 12h14"/></svg><span><u style="text-decoration-thickness: 1px; text-underline-offset: 2px">N</u>ouvelle connexion…</span></button>
+</div>
+</sc-if>
+</section>
+</sc-for>
+</div>
+
+<!-- Command line -->
+<div style="flex: none; margin: 0 6px 6px; display: flex; align-items: center; gap: 8px; height: 32px; box-sizing: border-box; padding: 0 12px; border-radius: 10px; background: var(--well); box-shadow: 0 0 0 1px var(--line); font-family: 'Geist Mono', monospace; font-size: 12px">
+<span style="color: var(--ink2); white-space: nowrap">{{prompt}}&gt;</span>
+</div>
+
+<!-- Function key bar -->
+<div role="group" aria-label="Touches de fonction" style="flex: none; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; padding: 6px; background: var(--side); border-top: 1px solid var(--line)">
+<sc-for list="{{fkeys}}" as="f" hint-placeholder-count="7">
+<button style="display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; height: 30px; border-radius: 8px; background: var(--card); white-space: nowrap; overflow: hidden"><span style="font-size: 11px; font-weight: 600; color: var(--coral)">{{f.k}}</span> {{f.t}}</button>
+</sc-for>
+</div>
+
+<!-- Copies window -->
+<sc-if value="{{copies}}" hint-placeholder-val="{{false}}">
+<section aria-label="Copies en cours" style="position: absolute; right: 16px; bottom: 96px; z-index: 10; width: 340px; box-sizing: border-box; padding: 12px; border-radius: 14px; background: var(--card); box-shadow: 0 0 0 1px var(--line2), var(--shadow); display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; align-items: center; gap: 8px"><span style="flex: 1; font-weight: 600">{{copies.head}}</span><button aria-label="Réduire dans la barre de titre" title="Réduire dans la barre de titre" style="width: 28px; height: 28px; display: grid; place-items: center; border-radius: 6px; color: var(--ink2)"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="M0 5h10" stroke="currentColor" stroke-width="1.4"/></svg></button></div>
+<sc-for list="{{copies.cards}}" as="j" hint-placeholder-count="2">
+<div style="display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: 10px; background: var(--raise)">
+<div style="display: flex; gap: 8px"><span style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500">{{j.title}}</span><span style="font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; color: {{j.stateColor}}">{{j.state}}</span></div>
+<span style="display: block; height: 6px; border-radius: 3px; background: var(--well)"><span style="display: block; height: 6px; border-radius: 3px; background: {{j.barColor}}; width: {{j.pct}}"></span></span>
+<span class="mono" style="font-size: 12px; color: var(--ink2)">{{j.detail}}</span>
+<sc-if value="{{j.buttons}}" hint-placeholder-val="{{true}}"><div style="display: flex; gap: 8px"><sc-for list="{{j.buttons}}" as="b" hint-placeholder-count="2"><button style="height: 28px; padding: 0 12px; border-radius: 8px; background: {{b.bg}}; color: {{b.color}}">{{b.t}}</button></sc-for></div></sc-if>
+</div>
+</sc-for>
+<sc-if value="{{copies.queue}}" hint-placeholder-val="{{false}}"><button style="align-self: flex-start; height: 28px; padding: 0 12px; border-radius: 8px; color: var(--ink2)">{{copies.queue}}</button></sc-if>
+<sc-for list="{{copies.waiting}}" as="j" hint-placeholder-count="1">
+<div style="display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: 10px; background: var(--raise)">
+<div style="display: flex; gap: 8px"><span style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500">{{j.title}}</span><span style="font-size: 12px; color: var(--ink2); white-space: nowrap">en attente</span></div>
+<span style="display: block; height: 6px; border-radius: 3px; background: var(--well)"></span>
+<span class="mono" style="font-size: 12px; color: var(--ink2)">{{j.detail}}</span>
+<div style="display: flex; gap: 8px"><button style="height: 28px; padding: 0 12px; border-radius: 8px; color: var(--ink2)">Annuler</button></div>
+</div>
+</sc-for>
+</section>
+</sc-if>
+
+<!-- Modal windows: new connection, host key, password, copy -->
+<sc-if value="{{modal}}" hint-placeholder-val="{{false}}">
+<div style="position: absolute; inset: 0; z-index: 20; display: grid; place-items: center; background: var(--veil)">
+<section role="dialog" aria-modal="true" aria-label="{{modal.title}}" style="display: flex; flex-direction: column; gap: 12px; width: {{modal.width}}; box-sizing: border-box; padding: 18px; border-radius: 16px; background: var(--card); box-shadow: 0 0 0 1px var(--line2), var(--shadow); color: var(--ink)">
+<div style="display: flex; align-items: center; gap: 10px"><sc-if value="{{modal.warn}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--coral)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18v.5"/></svg></sc-if><span style="font-size: 16px; font-weight: 600">{{modal.title}}</span></div>
+<sc-for list="{{modal.rows}}" as="r" hint-placeholder-count="4">
+<sc-if value="{{r.text}}" hint-placeholder-val="{{false}}"><div style="color: var(--ink2)">{{r.text}}<sc-if value="{{r.mono}}" hint-placeholder-val="{{false}}"><span class="mono" style="font-size: 12px; color: var(--ink)">{{r.mono}}</span></sc-if>{{r.after}}</div></sc-if>
+<sc-if value="{{r.types}}" hint-placeholder-val="{{false}}">
+<div role="radiogroup" aria-label="Type de connexion" style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; padding: 2px; border-radius: 9px; background: var(--well); border: 1px solid var(--line2)">
+<sc-for list="{{r.types}}" as="o" hint-placeholder-count="4"><button role="radio" aria-checked="{{o.on}}" style="height: 30px; border-radius: 7px; background: {{o.bg}}; color: {{o.color}}; font-weight: {{o.weight}}">{{o.t}}</button></sc-for>
+</div>
+</sc-if>
+<sc-if value="{{r.choice}}" hint-placeholder-val="{{false}}"><div style="display: flex; align-items: center; gap: 8px; color: var(--ink2)">{{r.choice}}<span style="display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 8px; background: var(--raise); color: var(--ink)">{{r.v}}<svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="var(--ink2)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3.5l3 3 3-3"/></svg></span></div></sc-if>
+<sc-if value="{{r.cells}}" hint-placeholder-val="{{false}}">
+<div style="display: grid; grid-template-columns: {{r.cols}}; align-items: start; gap: 12px">
+<sc-if value="{{r.label}}" hint-placeholder-val="{{true}}"><span style="padding-top: 7px; color: var(--ink2)">{{r.label}}</span></sc-if>
+<div style="display: flex; flex-direction: column; gap: 4px; min-width: 0">
+<div style="display: flex; gap: 8px; min-width: 0">
+<sc-for list="{{r.cells}}" as="c" hint-placeholder-count="1">
+<sc-if value="{{c.input}}" hint-placeholder-val="{{true}}"><span style="flex: {{c.flex}}; min-width: 0; display: flex; align-items: center; height: 34px; box-sizing: border-box; padding: 0 10px; border-radius: 8px; border: 1px solid {{c.edge}}; background: var(--field); font-family: {{c.font}}; font-size: {{c.size}}; color: {{c.color}}; white-space: nowrap; overflow: hidden"><span style="overflow: hidden; text-overflow: ellipsis">{{c.v}}</span></span></sc-if>
+<sc-if value="{{c.select}}" hint-placeholder-val="{{false}}"><span style="flex: {{c.flex}}; min-width: 0; display: flex; align-items: center; gap: 8px; height: 34px; box-sizing: border-box; padding: 0 10px; border-radius: 8px; background: var(--raise); white-space: nowrap"><span style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis">{{c.v}}</span><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="var(--ink2)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M2 3.5l3 3 3-3"/></svg></span></sc-if>
+<sc-if value="{{c.button}}" hint-placeholder-val="{{false}}"><button style="flex: none; height: 34px; padding: 0 12px; border-radius: 8px; background: var(--raise)">{{c.v}}</button></sc-if>
+<sc-if value="{{c.seg}}" hint-placeholder-val="{{false}}"><span role="radiogroup" style="flex: {{c.flex}}; min-width: 0; display: flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--well); border: 1px solid var(--line2)"><sc-for list="{{c.seg}}" as="o" hint-placeholder-count="2"><button role="radio" aria-checked="{{o.on}}" style="flex: 1; height: 28px; padding: 0 8px; border-radius: 7px; background: {{o.bg}}; color: {{o.color}}; font-weight: {{o.weight}}; white-space: nowrap">{{o.t}}</button></sc-for></span></sc-if>
+<sc-if value="{{c.check}}" hint-placeholder-val="{{false}}"><span style="flex: {{c.flex}}; display: flex; align-items: center; gap: 8px; height: 34px; color: var(--ink2); white-space: nowrap"><span aria-hidden="true" style="flex: none; width: 14px; height: 14px; display: grid; place-items: center; border-radius: 3px; background: {{c.boxBg}}; box-shadow: inset 0 0 0 1px {{c.boxEdge}}"><sc-if value="{{c.on}}" hint-placeholder-val="{{false}}"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="var(--coralInk)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></sc-if></span>{{c.v}}</span></sc-if>
+</sc-for>
+</div>
+<sc-if value="{{r.hint}}" hint-placeholder-val="{{false}}"><span style="font-size: 12px; line-height: 16px; color: {{r.hintColor}}">{{r.hint}}</span></sc-if>
+</div>
+</div>
+</sc-if>
+<sc-if value="{{r.box}}" hint-placeholder-val="{{false}}">
+<div class="mono" style="display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: 8px; background: var(--well); box-shadow: inset 0 0 0 1px var(--line2); font-size: 12px; line-height: 18px">
+<sc-for list="{{r.box}}" as="l" hint-placeholder-count="2"><div style="display: flex; gap: 10px; min-width: 0"><sc-if value="{{l.k}}" hint-placeholder-val="{{false}}"><span style="flex: none; width: 52px; color: var(--ink2); font-family: 'Geist', sans-serif">{{l.k}}</span></sc-if><span style="min-width: 0; overflow-wrap: anywhere; color: {{l.color}}">{{l.v}}</span></div></sc-for>
+</div>
+</sc-if>
+<sc-if value="{{r.check}}" hint-placeholder-val="{{false}}"><span style="display: flex; align-items: center; gap: 8px; color: var(--ink2)"><span aria-hidden="true" style="flex: none; width: 14px; height: 14px; display: grid; place-items: center; border-radius: 3px; background: {{r.boxBg}}; box-shadow: inset 0 0 0 1px {{r.boxEdge}}"><sc-if value="{{r.on}}" hint-placeholder-val="{{false}}"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="var(--coralInk)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></sc-if></span>{{r.check}}</span></sc-if>
+<sc-if value="{{r.refusal}}" hint-placeholder-val="{{false}}"><div role="alert" style="margin-top: -4px; font-size: 12px; color: var(--coral)">{{r.refusal}}</div></sc-if>
+<sc-if value="{{r.ok}}" hint-placeholder-val="{{false}}"><div role="status" style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink2)"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--ink)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>{{r.ok}}</div></sc-if>
+</sc-for>
+<div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px">
+<sc-for list="{{modal.buttons}}" as="b" hint-placeholder-count="3"><button style="height: 32px; padding: 0 14px; border-radius: 8px; white-space: nowrap; background: {{b.bg}}; color: {{b.color}}; font-weight: {{b.weight}}; margin-right: {{b.mr}}; box-shadow: {{b.ring}}">{{b.t}}</button></sc-for>
+</div>
+</section>
+</div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["sombre","clair"],"default":"sombre"},"scene":{"editor":"enum","options":["connexions","nouvelle-smb","nouvelle-s3","nouvelle-s3-compatible","nouvelle-sftp","nouvelle-ftp","sftp","s3","ftp","connexion","mot-de-passe","hote-inconnu","empreinte","perdue","lent","injoignable","refus","vide","beaucoup","copier","copies"],"default":"sftp"},"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+  // ---- Data shared by every scene ----
+  drives() {
+    return [
+      { l: 'C:', name: 'Système', free: '188,0 Go', total: '1,0 To', used: 81, kind: 'disk' },
+      { l: 'D:', name: 'Données', free: '612,0 Go', total: '1,8 To', used: 66, kind: 'disk' },
+      { l: 'E:', name: 'Sauvegarde', free: '1,1 To', total: '2,0 To', used: 45, kind: 'disk' },
+      { l: 'F:', name: 'Lecteur USB', free: '12,4 Go', total: '15,9 Go', used: 22, kind: 'usb' },
+      { l: 'W:', name: 'work (\\\\bxlvdevfs01)', free: '162,3 Go', total: '400,0 Go', used: 59, kind: 'net' },
+      { l: 'Z:', name: 'partage (\\\\nas)', free: '2,4 To', total: '4,0 To', used: 40, kind: 'net' }];
+  }
+  // Saved connections (settings.json, `connections`): no secret here.
+  conns() {
+    return [
+      { name: 'vps-prod', kind: 'sftp', addr: 'deploy@vps-prod.exemple.fr' },
+      { name: 'aws-perso', kind: 's3', addr: 'photos-famille · eu-west-3' },
+      { name: 'ovh-perso', kind: 'ftp', addr: 'moiperso@ftp.cluster021.hosting.ovh.net' },
+      { name: 'photos (nas)', kind: 'smb', addr: '\\\\nas\\photos · NAS\\jdupont' }];
+  }
+  kindName(k) { return { smb: 'SMB', sftp: 'SFTP', ftp: 'FTP', s3: 'S3' }[k]; }
+  kindFlags(k) { return { smb: k === 'smb', sftp: k === 'sftp', ftp: k === 'ftp', s3: k === 's3' }; }
+
+  // ---- Rows ----
+  D(name, date, x) { return { name, ext: '', size: '<DOSSIER>', date, dir: true, ...(x || {}) }; }
+  F(name, ext, size, date, x) { return { name, ext, size, date, file: true, ...(x || {}) }; }
+  up() { return { name: '..', ext: '', size: '<HAUT>', date: '', dir: true }; }
+
+  localSite(marked) {
+    const m = marked ? { mark: true } : {};
+    return [this.up(), this.D('assets', '22/12/2026 18:40', m), this.D('css', '22/12/2026 18:40', m), this.D('js', '22/12/2026 18:40', m),
+      this.F('index', 'html', '18,6 Ko', '22/12/2026 18:40'), this.F('robots', 'txt', '68 o', '02/11/2026 10:12'), this.F('sitemap', 'xml', '4,1 Ko', '22/12/2026 18:40')];
+  }
+  remoteSite() {
+    return [this.up(), this.D('assets', '15/12/2026 09:02'), this.D('css', '15/12/2026 09:02'), this.D('js', '15/12/2026 09:02'), this.D('uploads', '21/12/2026 22:47'),
+      this.F('.htaccess', '', '1,2 Ko', '03/06/2026 14:20', { hidden: true }), this.F('index', 'html', '18,4 Ko', '15/12/2026 09:02'),
+      this.F('robots', 'txt', '68 o', '02/11/2026 10:12'), this.F('sitemap', 'xml', '4,0 Ko', '15/12/2026 09:02')];
+  }
+  s3Rows() {
+    return [this.up(), { name: 'Marché de Noël', ext: '', size: '<DOSSIER>', date: '', prefix: true }, { name: 'Réveillon', ext: '', size: '<DOSSIER>', date: '', prefix: true },
+      this.F('IMG_4102', 'jpg', '4,1 Mo', '21/12/2026 20:14'), this.F('IMG_4103', 'jpg', '3,8 Mo', '21/12/2026 20:14'), this.F('IMG_4107', 'heic', '2,6 Mo', '21/12/2026 20:15'),
+      this.F('VID_0098', 'mp4', '18,9 Mo', '21/12/2026 20:16'), this.F('carte-voeux', 'pdf', '1,4 Mo', '22/12/2026 08:03'), this.F('liste-cadeaux', 'txt', '612 o', '22/12/2026 08:03')];
+  }
+  ftpRows() {
+    return [this.up(), this.D('blog', '12/10/2026 16:30'), this.D('images', '12/10/2026 16:30'), this.D('wp-admin', '04/04/2026 11:05'),
+      this.F('.ovhconfig', '', '170 o', '04/04/2026 11:05', { hidden: true }), this.F('index', 'php', '405 o', '04/04/2026 11:05'), this.F('wp-config', 'php', '3,1 Ko', '04/04/2026 11:07')];
+  }
+  manyRows() {
+    const rows = [this.up()];
+    for (let n = 1; n <= 17; n++) rows.push(this.F('cam-01_2026-12-2' + (n < 10 ? '1' : '2') + 'T' + String(6 + n).padStart(2, '0') + '-00-00', 'jpg', (2.1 + n / 10).toFixed(1).replace('.', ',') + ' Mo', '2' + (n < 10 ? '1' : '2') + '/12/2026 ' + String(6 + n).padStart(2, '0') + ':00'));
+    return rows;
+  }
+
+  // ---- Panes ----
+  local(path, rows, cur, x) {
+    const segs = path.split('\\');
+    return { kind: null, chipName: segs[0], segs: segs.slice(1), sep: '\\', free: '612,0 Go libres', path, rows, cur, tabs: [segs[segs.length - 1], 'Documents'], ...(x || {}) };
+  }
+  remote(kind, conn, dirs, rows, cur, x) {
+    const scheme = kind === 's3' ? 's3' : kind;
+    return { kind, chipName: conn, segs: dirs, sep: '/', path: scheme + '://' + conn + '/' + dirs.join('/'), rows, cur,
+      tabs: [dirs.length ? dirs[dirs.length - 1] : conn, 'Documents'], remoteTab: 0, ...(x || {}) };
+  }
+
+  scene(sc) {
+    const site = 'D:\\Projets\\site\\dist';
+    const L = (x) => this.local(site, this.localSite(false), 4, x);
+    const sftp = (x) => this.remote('sftp', 'vps-prod', ['var', 'www', 'site'], this.remoteSite(), 6, { free: 'sftp · 48,2 Go libres', summary: '4 dossiers · 4 fichiers, 23,7 Ko · sur vps-prod', ...(x || {}) });
+    const pick = {
+      connexions: () => ({ panes: [this.local('D:\\Projets\\berth', [this.up(), this.D('.github', '20/12/2026 15:33'), this.D('apps', '20/12/2026 15:33'), this.D('crates', '20/12/2026 15:33'), this.D('docs', '19/12/2026 22:10'), this.D('tools', '17/12/2026 18:02'), this.F('AGENTS', 'md', '24,0 Ko', '20/12/2026 15:33'), this.F('Cargo', 'toml', '260 o', '14/12/2026 11:20'), this.F('README', 'md', '9,9 Ko', '18/12/2026 20:47')], 3, { free: '612,0 Go libres sur 1,8 To', summary: '5 dossiers · 3 fichiers, 34,2 Ko', popup: true, tabs: ['berth', 'Téléchargements', 'Documents'] })], active: 0 }),
+      sftp: () => ({ panes: [L({ summary: '3 dossiers · 3 fichiers, 22,8 Ko' }), sftp()], active: 1 }),
+      s3: () => ({ panes: [this.local('C:\\Utilisateurs\\moi\\Images\\2026-12 Noël', [this.up(), this.D('Marché de Noël', '21/12/2026 19:02'), this.D('Réveillon', '24/12/2026 23:50'), this.F('IMG_4102', 'jpg', '4,1 Mo', '21/12/2026 20:14'), this.F('IMG_4103', 'jpg', '3,8 Mo', '21/12/2026 20:14'), this.F('panorama', 'png', '22,6 Mo', '04/12/2026 12:05')], 1, { free: '188,0 Go libres', summary: '2 dossiers · 3 fichiers, 30,5 Mo' }),
+        this.remote('s3', 'aws-perso', ['photos-famille', '2026', '12'], this.s3Rows(), 1, { free: 's3 · eu-west-3', summary: '2 dossiers · 7 fichiers, 30,8 Mo · bucket s3',
+          alert: { text: 'Un dossier S3 ne se renomme pas : copiez-le sous le nouveau nom, puis supprimez l\'ancien.', mono: '', after: '' } })], active: 1 }),
+      ftp: () => ({ panes: [this.local('D:\\Projets\\blog\\export', [this.up(), this.D('images', '20/12/2026 21:10'), this.F('index', 'php', '405 o', '20/12/2026 21:10'), this.F('wp-config', 'php', '3,2 Ko', '20/12/2026 21:12')], 2, { summary: '1 dossier · 2 fichiers, 3,6 Ko' }),
+        this.remote('ftp', 'ovh-perso', ['www'], this.ftpRows(), 5, { free: 'ftps', summary: '3 dossiers · 2 fichiers, 3,5 Ko · sur ovh-perso' })], active: 1 }),
+      connexion: () => ({ panes: [L({ summary: '3 dossiers · 3 fichiers, 22,8 Ko' }),
+        this.remote('sftp', 'vps-prod', [], [], -1, { free: 'sftp', summary: 'Connexion…', busy: true,
+          connecting: { title: 'Connexion à vps-prod…', target: 'deploy@vps-prod.exemple.fr:22', step: 'Authentification par la clé id_ed25519' } })], active: 1 }),
+      'mot-de-passe': () => ({ panes: [L({ summary: '3 dossiers · 3 fichiers, 22,8 Ko' }),
+        this.remote('sftp', 'vps-prod', [], [], -1, { free: 'sftp', summary: 'Connexion…', busy: true,
+          connecting: { title: 'Connexion à vps-prod…', target: 'deploy@vps-prod.exemple.fr:22', step: 'Mot de passe demandé' } })], active: 1, modal: 'password' }),
+      'hote-inconnu': () => ({ panes: [L({ summary: '3 dossiers · 3 fichiers, 22,8 Ko' }),
+        this.remote('sftp', 'vps-prod', [], [], -1, { free: 'sftp', summary: 'Connexion…', busy: true,
+          connecting: { title: 'Connexion à vps-prod…', target: 'deploy@vps-prod.exemple.fr:22', step: 'Vérification de l\'hôte' } })], active: 1, modal: 'hostNew' }),
+      empreinte: () => ({ panes: [L({ summary: '3 dossiers · 3 fichiers, 22,8 Ko' }),
+        this.remote('sftp', 'vps-prod', [], [], -1, { free: 'sftp', summary: 'Connexion…', busy: true,
+          connecting: { title: 'Connexion à vps-prod…', target: 'deploy@vps-prod.exemple.fr:22', step: 'Vérification de l\'hôte' } })], active: 1, modal: 'hostChanged' }),
+      perdue: () => ({ panes: [L({ summary: '3 dossiers · 3 fichiers, 22,8 Ko' }),
+        sftp({ dim: true, chipDot: true, free: 'sftp · hors ligne', summary: '4 dossiers · 4 fichiers, 23,7 Ko · hors ligne',
+          alert: { text: 'La connexion à vps-prod est perdue. Nouvel essai dans 5 s.', mono: '', after: '', button: 'Reconnecter' } })], active: 1, copies: 'lost' }),
+      lent: () => ({ panes: [L({ summary: '3 dossiers · 3 fichiers, 22,8 Ko' }),
+        this.remote('sftp', 'vps-prod', ['var', 'log', 'nginx'], [this.up(), this.F('access.log', '1', '48,2 Mo', '22/12/2026 23:59'), this.F('access.log', '2', '51,0 Mo', '21/12/2026 23:59'), this.F('access.log.3', 'gz', '6,1 Mo', '20/12/2026 23:59'), this.F('access.log.4', 'gz', '5,8 Mo', '19/12/2026 23:59'), this.F('access', 'log', '12,6 Mo', '23/12/2026 09:41')], 1,
+          { free: 'sftp · 48,2 Go libres', summary: 'Lecture… 1 200 éléments · vps-prod répond lentement', reading: true })], active: 1, indicator: 'slow' }),
+      injoignable: () => ({ panes: [L({ summary: '3 dossiers · 3 fichiers, 22,8 Ko', alert: { text: '', mono: 'vps-prod.exemple.fr', after: ' ne répond pas (délai de 15 s dépassé).', button: 'Réessayer' } })], active: 0 }),
+      refus: () => ({ panes: [L({ summary: '3 dossiers · 3 fichiers, 22,8 Ko' }),
+        this.remote('sftp', 'vps-prod', ['var', 'www'], [this.up(), this.D('html', '04/04/2026 11:05'), this.D('site', '15/12/2026 09:02')], 2,
+          { free: 'sftp · 48,2 Go libres', summary: '2 dossiers · 0 fichier · sur vps-prod', alert: { text: 'Accès refusé : ', mono: 'sftp://vps-prod/var/www/backups', after: '' } })], active: 1 }),
+      vide: () => ({ panes: [L({ summary: '3 dossiers · 3 fichiers, 22,8 Ko' }),
+        this.remote('sftp', 'vps-prod', ['var', 'www', 'site', 'uploads'], [this.up()], 0, { free: 'sftp · 48,2 Go libres', summary: '0 dossier · 0 fichier · sur vps-prod', empty: true })], active: 1 }),
+      beaucoup: () => ({ panes: [L({ summary: '3 dossiers · 3 fichiers, 22,8 Ko' }),
+        this.remote('s3', 'aws-perso', ['cameras', 'jardin'], this.manyRows(), 0, { free: 's3 · eu-west-3', summary: 'Lecture… 41 000 éléments · bucket s3', reading: true })], active: 1 }),
+      copier: () => ({ panes: [L({ rows: this.localSite(true), summary: '3 marqués sur 6 · 3 dossiers · 3 fichiers, 22,8 Ko' }), sftp()], active: 0, modal: 'copy' }),
+      copies: () => ({ panes: [L({ summary: '3 dossiers · 3 fichiers, 22,8 Ko' }), sftp()], active: 0, copies: 'run' }),
+    };
+    if (sc.startsWith('nouvelle')) return { panes: [L({ summary: '3 dossiers · 3 fichiers, 22,8 Ko' })], active: 0, modal: sc };
+    return (pick[sc] || pick.sftp)();
+  }
+
+  paneVals(p, i, isActive, split) {
+    const wash = isActive ? 'color-mix(in oklab, var(--coral) 16%, transparent)' : 'var(--card)';
+    const ring = isActive ? 'inset 0 0 0 1px color-mix(in oklab, var(--coral) 60%, transparent)' : 'none';
+    const conns = this.conns();
+    const k = p.kind ? this.kindFlags(p.kind) : null;
+    return {
+      label: i === 0 ? 'Volet gauche' : 'Volet droit',
+      ring: split && isActive ? '0 0 0 1px var(--coral)' : '0 0 0 1px var(--line)',
+      tabs: p.tabs.map((name, n) => ({ name, k: n === 0 && k ? k : null, kindName: p.kind ? 'Connexion ' + this.kindName(p.kind) : '',
+        bg: n === 0 ? 'var(--raise)' : 'transparent', color: n === 0 ? 'var(--ink)' : 'var(--ink2)', weight: n === 0 ? 500 : 400 })),
+      k, chipName: p.chipName, chipDot: !!p.chipDot, chipTip: p.kind ? 'Lecteurs et connexions · ' + p.chipName : 'Lecteurs et connexions',
+      chipRing: p.popup ? '0 0 0 1px var(--line2)' : 'none',
+      sep: p.sep, segs: p.segs.map((name, n) => ({ name, color: n === p.segs.length - 1 ? 'var(--ink)' : 'var(--ink2)', weight: n === p.segs.length - 1 ? 500 : 400 })),
+      freeLine: split ? p.free : (p.free || ''), freeColor: 'var(--ink2)',
+      alert: p.alert || null,
+      rows: p.rows.map((r, n) => ({ ...r, dir: !!r.dir, prefix: !!r.prefix, file: !!r.file,
+        sel: p.cur === n ? 'true' : 'false', bg: p.cur === n ? wash : 'transparent', ring: p.cur === n ? ring : 'none',
+        color: r.mark ? 'var(--coral)' : (r.hidden ? 'var(--ink2)' : 'var(--ink)'), color2: r.mark ? 'var(--coral)' : 'var(--ink2)', weight: r.mark ? 600 : 400,
+        iconOpacity: r.hidden ? '.45' : '.85' })),
+      listOpacity: p.dim ? '.5' : '1', busy: p.busy ? 'true' : 'false',
+      empty: !!p.empty, reading: !!p.reading, connecting: p.connecting || null,
+      summary: p.summary || '',
+      popup: p.popup ? {
+        drives: this.drives().map((d) => { const cur = d.l === 'D:'; return { key: d.l[0], label: d.name, letter: '(' + d.l + ')', freeLine: d.free + ' libres sur ' + d.total, used: d.used + '%',
+          disk: d.kind === 'disk', usb: d.kind === 'usb', net: d.kind === 'net', current: cur, ariaCur: cur ? 'true' : 'false', weight: cur ? 500 : 400, bg: cur ? 'var(--raise)' : 'transparent' }; }),
+        conns: conns.map((c, n) => ({ key: String(n + 1), name: c.name, kindName: this.kindName(c.kind), addr: c.addr, k: this.kindFlags(c.kind),
+          live: n === 0, current: false, ariaCur: 'false', weight: 400, bg: 'transparent', tip: c.name + ' · ' + c.addr }))
+      } : null,
+    };
+  }
+
+  // ---- Modal windows ----
+  seg(opts, on) { return opts.map((t) => ({ t, on: t === on ? 'true' : 'false', bg: t === on ? 'var(--raise)' : 'transparent', color: t === on ? 'var(--ink)' : 'var(--ink2)', weight: t === on ? 500 : 400 })); }
+  input(v, x) { const o = { input: true, v, flex: '1 1 0', font: "'Geist Mono', monospace", size: '12px', color: 'var(--ink)', edge: 'var(--line2)', ...(x || {}) }; if (o.dim) o.color = 'var(--ink2)'; if (o.plain) { o.font = "'Geist', sans-serif"; o.size = '13px'; } if (o.focus) o.edge = 'var(--coral)'; return o; }
+  select(v, x) { return { select: true, v, flex: '1 1 0', ...(x || {}) }; }
+  check(v, on, x) { return { check: true, v, on, flex: '0 0 auto', boxBg: on ? 'var(--coral)' : 'var(--field)', boxEdge: on ? 'var(--coral)' : 'var(--line2)', ...(x || {}) }; }
+  rowCheck(v, on) { return { check: v, on, boxBg: on ? 'var(--coral)' : 'var(--field)', boxEdge: on ? 'var(--coral)' : 'var(--line2)' }; }
+  line(label, cells, hint, hintColor) { return { label, cells, hint: hint || '', hintColor: hintColor || 'var(--ink2)' }; }
+  btn(t, kind, x) {
+    const s = { primary: { bg: 'var(--coral)', color: 'var(--coralInk)', weight: 600 }, plain: { bg: 'var(--raise)', color: 'var(--ink)', weight: 400 }, quiet: { bg: 'transparent', color: 'var(--ink2)', weight: 400 } }[kind || 'plain'];
+    return { t, ...s, mr: '0', ring: 'none', ...(x || {}) };
+  }
+  modal(name) {
+    const types = (on) => ({ types: this.seg(['Partage SMB', 'S3', 'SFTP', 'FTP'], on) });
+    const name0 = (v) => this.line('Nom', [this.input(v, { plain: true, focus: true })], 'Le nom montré dans la liste des connexions et sur l\'onglet.');
+    const remember = this.rowCheck('Retenir le mot de passe dans le Gestionnaire d\'identification de Windows', true);
+    const newButtons = [this.btn('Tester', 'plain', { mr: 'auto' }), this.btn('Annuler'), this.btn('Enregistrer et ouvrir', 'primary')];
+    const M = {
+      'nouvelle-smb': { title: 'Nouvelle connexion', width: '560px', rows: [types('Partage SMB'), name0('photos (nas)'),
+        this.line('Partage', [this.input('\\\\nas\\photos')], 'Un serveur seul (\\\\nas) montre ses partages.'),
+        this.line('Compte', [{ seg: this.seg(['Mon compte Windows', 'Un autre compte'], 'Un autre compte'), flex: '1 1 0' }]),
+        this.line('Utilisateur', [this.input('NAS\\jdupont')], 'domaine\\utilisateur, ou utilisateur@domaine'),
+        this.line('Mot de passe', [this.input('••••••••••', { secret: true })]),
+        this.line('Lettre de lecteur', [this.select('Aucune', { flex: '0 0 140px' })], 'Avec une lettre, le partage apparaît aussi dans les autres programmes.'),
+        remember], buttons: newButtons },
+      'nouvelle-s3': { title: 'Nouvelle connexion', width: '560px', rows: [types('S3'), name0('aws-perso'),
+        this.line('Service', [this.select('Amazon S3')]),
+        this.line('Région', [this.select('eu-west-3 · Paris')]),
+        this.line('Bucket', [this.input('photos-famille')], 'Vide : tous les buckets du compte, comme des dossiers.'),
+        this.line('Accès', [{ seg: this.seg(['Profil AWS', 'Clés d\'accès'], 'Profil AWS'), flex: '1 1 0' }]),
+        this.line('Profil', [this.select('perso')], 'Lu dans %USERPROFILE%\\.aws : Hold ne copie pas ses clés.'),
+        { ok: 'Connexion réussie : 3 buckets visibles, photos-famille accessible.' }], buttons: newButtons },
+      'nouvelle-s3-compatible': { title: 'Nouvelle connexion', width: '560px', rows: [types('S3'), name0('scaleway-archives'),
+        this.line('Service', [this.select('Autre service compatible S3')]),
+        this.line('Point d\'accès', [this.input('https://s3.fr-par.scw.cloud')], 'L\'adresse que donne le fournisseur (MinIO, Wasabi, Scaleway, R2…).'),
+        this.line('Région', [this.input('fr-par', { flex: '0 0 140px' }), this.check('Adresse avec le bucket dans le chemin', true)]),
+        this.line('Bucket', [this.input('', { dim: true })], 'Vide : tous les buckets du compte, comme des dossiers.'),
+        this.line('Accès', [{ seg: this.seg(['Profil AWS', 'Clés d\'accès'], 'Clés d\'accès'), flex: '1 1 0' }]),
+        this.line('Clé d\'accès', [this.input('SCWX8E4K2N7Q1V0P3R5T')]),
+        this.line('Clé secrète', [this.input('••••••••••••••••••••••••••••', { secret: true })]),
+        this.rowCheck('Retenir la clé secrète dans le Gestionnaire d\'identification de Windows', true)], buttons: newButtons },
+      'nouvelle-sftp': { title: 'Nouvelle connexion', width: '560px', rows: [types('SFTP'), name0('vps-prod'),
+        this.line('Hôte', [this.input('vps-prod.exemple.fr'), this.input('22', { flex: '0 0 64px' })], 'Un nom de ~/.ssh/config marche aussi.'),
+        this.line('Utilisateur', [this.input('deploy')]),
+        this.line('Authentification', [{ seg: this.seg(['Agent SSH', 'Clé', 'Mot de passe'], 'Clé'), flex: '1 1 0' }]),
+        this.line('Clé', [this.input('C:\\Users\\moi\\.ssh\\id_ed25519'), { button: true, v: 'Parcourir…' }], 'Une clé protégée demande sa phrase de passe à la connexion.'),
+        this.line('Dossier de départ', [this.input('/var/www/site')], 'Vide : le dossier personnel sur le serveur.'),
+        this.line('Empreinte de l\'hôte', [this.input('ED25519 SHA256:k3J0wqQ8m2vZx9TfL4bN7cR1yU6pE5sA0dH8gK2jW3o', { dim: true })], 'Connue de ~/.ssh/known_hosts depuis le test.'),
+        { ok: 'Connexion réussie en 0,4 s.' }], buttons: newButtons },
+      'nouvelle-ftp': { title: 'Nouvelle connexion', width: '560px', rows: [types('FTP'), name0('ovh-perso'),
+        this.line('Hôte', [this.input('ftp.cluster021.hosting.ovh.net'), this.input('21', { flex: '0 0 64px' })]),
+        this.line('Chiffrement', [this.select('Aucun : FTP simple')], 'Sans chiffrement, le mot de passe et les fichiers passent en clair sur le réseau.', 'var(--coral)'),
+        this.line('Utilisateur', [this.input('moiperso'), this.check('Anonyme', false)]),
+        this.line('Mot de passe', [this.input('••••••••••', { secret: true })]),
+        this.line('Mode', [this.select('Passif', { flex: '0 0 140px' })]),
+        remember], buttons: newButtons },
+      password: { title: 'Se connecter à vps-prod', width: '460px', rows: [
+        { text: 'La clé id_ed25519 n\'a pas suffi. Mot de passe de ', mono: 'deploy@vps-prod.exemple.fr', after: ' :' },
+        this.line('', [this.input('••••••', { secret: true, focus: true })]),
+        { refusal: 'Mot de passe refusé par vps-prod.' },
+        this.rowCheck('Retenir le mot de passe dans le Gestionnaire d\'identification de Windows', false)],
+        buttons: [this.btn('Annuler'), this.btn('Se connecter', 'primary')] },
+      hostNew: { title: 'Première connexion à vps-prod', width: '500px', rows: [
+        { text: 'Hold ne connaît pas encore ce serveur. Vérifiez que son empreinte est bien celle que donne son administrateur :' },
+        { box: [{ k: 'Hôte', v: 'vps-prod.exemple.fr:22 (203.0.113.10)', color: 'var(--ink)' }, { k: 'Clé', v: 'ED25519 SHA256:k3J0wqQ8m2vZx9TfL4bN7cR1yU6pE5sA0dH8gK2jW3o', color: 'var(--ink)' }] },
+        { text: 'Faire confiance l\'ajoute à ', mono: 'C:\\Users\\moi\\.ssh\\known_hosts', after: ', comme le fait ssh.' }],
+        buttons: [this.btn('Annuler'), this.btn('Faire confiance et se connecter', 'primary')] },
+      hostChanged: { title: 'L\'empreinte de vps-prod a changé', width: '500px', warn: true, rows: [
+        { text: 'Le serveur ne présente plus la clé que vous aviez acceptée. C\'est normal s\'il a été réinstallé ; sinon quelqu\'un se fait peut-être passer pour lui. Hold ne s\'est pas connecté.' },
+        { box: [{ k: 'Connue', v: 'ED25519 SHA256:k3J0wqQ8m2vZx9TfL4bN7cR1yU6pE5sA0dH8gK2jW3o', color: 'var(--ink2)' }, { k: 'Reçue', v: 'ED25519 SHA256:Qz81vHn0Lr4YpT2aKc9Xe6Wm3Bf7Ds5Ug1Jo8Ni4Ek', color: 'var(--coral)' }] },
+        { text: 'Remplacez l\'empreinte seulement si l\'administrateur du serveur vous a confirmé ce changement.' }],
+        buttons: [this.btn('Remplacer l\'empreinte…', 'quiet', { mr: 'auto' }), this.btn('Ne pas se connecter', 'primary')] },
+      copy: { title: 'Copier', width: '460px', rows: [
+        { text: 'Copier 3 éléments vers :' },
+        this.line('', [this.input('sftp://vps-prod/var/www/site/', { focus: true })]),
+        { choice: 'Si un fichier existe :', v: 'demander' },
+        { text: 'Sur vps-prod, un fichier remplacé ne va pas à la corbeille : il est perdu.' }],
+        buttons: [this.btn('Annuler'), this.btn('File d\'attente'), this.btn('Copier', 'primary')] },
+    };
+    const m = M[name];
+    if (!m) return null;
+    // A row with an empty label shows its field on the whole width; the others get a 128 px label column.
+    m.rows = m.rows.map((r) => (r.text !== undefined ? { mono: '', after: '', ...r } : r));
+    m.rows = m.rows.map((r) => (r.label === undefined ? r : { ...r, label: r.label === '' ? null : r.label, wide: r.label === '', cols: r.label === '' ? 'minmax(0, 1fr)' : '128px minmax(0, 1fr)' }));
+    return m;
+  }
+
+  copiesVals(kind) {
+    if (kind === 'lost') return { head: 'Copies · 1', cards: [
+      { title: '3 dossiers → sftp://vps-prod/var/www/site', state: 'en pause', stateColor: 'var(--coral)', pct: '41%', barColor: 'var(--ink2)', detail: 'connexion perdue · reprise au retour', buttons: [{ t: 'Reprendre', bg: 'var(--card)', color: 'var(--ink)' }, { t: 'Annuler', bg: 'transparent', color: 'var(--ink2)' }] }], queue: '', waiting: [] };
+    return { head: 'Copies · 2 sur 3', cards: [
+      { title: '3 dossiers → sftp://vps-prod/var/www/site', state: '41 %', stateColor: 'var(--ink2)', pct: '41%', barColor: 'var(--coral)', detail: '1,8 Mo/s · encore 0:52', buttons: [{ t: 'Pause', bg: 'var(--card)', color: 'var(--ink)' }, { t: 'Annuler', bg: 'transparent', color: 'var(--ink2)' }] },
+      { title: '12 fichiers → C:\\Utilisateurs\\moi\\Images', state: '78 %', stateColor: 'var(--ink2)', pct: '78%', barColor: 'var(--coral)', detail: 'depuis aws-perso · 24,6 Mo/s · encore 0:04', buttons: [{ t: 'Pause', bg: 'var(--card)', color: 'var(--ink)' }, { t: 'Annuler', bg: 'transparent', color: 'var(--ink2)' }] }],
+      queue: 'File d\'attente (1)', waiting: [{ title: 'Déplacer 2 éléments → sftp://vps-prod/var/backups', detail: 'vps-prod, une copie à la fois' }] };
+  }
+
+  renderVals() {
+    const sc = this.props.scene ?? 'sftp';
+    const dark = (this.props.theme ?? 'sombre') === 'sombre';
+    const s = this.scene(sc);
+    const split = s.panes.length > 1;
+    const panes = s.panes.map((p, i) => this.paneVals(p, i, i === s.active, split));
+    const act = s.panes[s.active];
+    const remoteAct = !!act.kind;
+    return {
+      themeClass: dark ? 'hd' : 'hl',
+      titlePath: act.path,
+      prompt: act.path,
+      splitPressed: split ? 'true' : 'false', splitBg: split ? 'var(--raise)' : 'transparent', splitColor: split ? 'var(--ink)' : 'var(--ink2)',
+      chip: s.indicator === 'slow' ? { pct: '12%', time: 'encore 2 h 40', more: '', aria: 'Copies en cours : 12 %' } : null,
+      panes,
+      fkeys: [['F3', 'Voir'], ['F4', 'Modifier'], ['F5', 'Copier'], ['F6', 'Déplacer'], ['F7', 'Nouveau dossier'], ['F8', 'Supprimer'], ['Alt F4', 'Quitter']].map(([k, t]) => ({ k, t })),
+      copies: s.copies ? this.copiesVals(s.copies) : null,
+      modal: s.modal ? this.modal(s.modal) : null,
+      remoteAct,
+    };
+  }
+}
+</script>
+</body>
+</html>
