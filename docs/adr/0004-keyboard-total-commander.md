@@ -17,3 +17,5 @@ Le propriétaire utilise Total Commander tous les jours. rustyfiles suit plutôt
 
 - Un utilisateur venu de l'Explorateur choisit son schéma au premier lancement (une question, pas une page de réglages).
 - Les touches réservées par Windows (Alt F4, Win+…) ne sont pas proposées à l'attribution.
+
+**Mise à jour du 2026-12-23 (lot 5).** F2 renomme, comme Maj F6, à la demande du propriétaire ; Actualiser garde Ctrl R seul. La décision ci-dessus n'est pas réécrite ; la liste à jour est dans [`docs/shortcuts.md`](../shortcuts.md).
