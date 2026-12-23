@@ -450,7 +450,8 @@ test("from the list, Ctrl Entrée inserts the name and Tab still changes pane", 
   const line = lineKeys();
   expect(keydownWith(line, { key: "Enter", code: "Enter", ctrlKey: true }).ran).toEqual(["insertName"]);
   expect(keydownWith(line, { key: "Tab", code: "Tab" }).ran).toEqual(["otherPane"]);
-  expect(keydownWith(line, { key: "Escape", code: "Escape" }).ran).toEqual([]);
+  // (Échap stops a search in a results tab; Rust does nothing with it elsewhere)
+  expect(keydownWith(line, { key: "Escape", code: "Escape" }).ran).toEqual(["searchStop"]);
   expect(matchKey(keymap, press("Tab", "Tab"), "line")).toBe("complete");
   expect(matchKey(keymap, press("Tab", "Tab"))).toBe("otherPane");
 });
