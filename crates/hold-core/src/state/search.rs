@@ -127,6 +127,9 @@ pub struct SearchView {
     pub excluded_line: Option<String>,
     /// The line of a search that found nothing: `Aucun nom ne contient « facture 2025 ».`
     pub empty_line: Option<String>,
+    /// Under it: `Chercher aussi dans le contenu (Alt Maj F7)`, which opens Alt F7 filled (as
+    /// Enter does then).
+    pub content_too: Option<String>,
     /// The past searches, the most recent first, while the field is empty.
     pub history: Vec<PastSearch>,
     /// The list's foot: the keys that act; `None` when none does.
@@ -274,6 +277,10 @@ impl Core {
             Action::SearchPageDown => self.search_step(SEARCH_ROWS as i32),
             Action::SearchOpen => self.search_open(false),
             Action::SearchOpenOther => self.search_open(true),
+            Action::SearchAllToPane => self.search_all(),
+            // (from the panes, the results tab's: `state/results.rs`)
+            Action::AdvancedSearch if self.search.open => self.search_advanced(false),
+            Action::AdvancedSearchContent if self.search.open => self.search_advanced(true),
             Action::SearchClose => {
                 self.search_close();
                 Effects::default()
@@ -419,6 +426,10 @@ impl Core {
                 None => Effects::default(),
             };
         }
+        if self.search.current().is_some_and(<[Hit]>::is_empty) {
+            // « Entrée chercher dans le contenu »
+            return self.search_advanced(true);
+        }
         let Some(hit) = self
             .search
             .current()
@@ -448,6 +459,56 @@ impl Core {
         self.search.closed();
         self.search.text.clear();
         self.search.drop_results();
+        fx
+    }
+
+    /// Shift Enter: every result in a results tab of the active pane ([`MAX_HITS`] at most);
+    /// the search is kept in the past searches, the field closes and empties. Nothing before
+    /// the answer, nor with nothing found.
+    pub fn search_all(&mut self) -> Effects {
+        if self.dialog_view().is_some() {
+            return Effects::default();
+        }
+        let hits: Vec<(PathBuf, bool)> = match self.search.current() {
+            Some(hits) if !hits.is_empty() => {
+                hits.iter().map(|h| (h.path.clone(), h.is_dir)).collect()
+            }
+            _ => return Effects::default(),
+        };
+        let (text, capped) = (self.search.text.trim().to_string(), self.search.more);
+        self.keep_search();
+        self.search.closed();
+        self.search.text.clear();
+        self.search.drop_results();
+        self.search_all_to_pane(&text, hits, capped)
+    }
+
+    /// Alt F7 from the field (`content` false): the window with its text in « Rechercher »;
+    /// Alt Shift F7, and Enter when nothing is found: with it in « Contenu ». « Dans » is the
+    /// active pane's folder. The field gives the keyboard back, its text kept.
+    pub fn search_advanced(&mut self, content: bool) -> Effects {
+        if self.dialog_view().is_some() {
+            return Effects::default();
+        }
+        let typed = self.search.text.trim().to_string();
+        self.search.closed();
+        let fx = self.advanced_open(content);
+        if let Some(w) = self.advanced.as_mut() {
+            if content && !typed.is_empty() {
+                w.view.rule.content = Some(crate::search::ContentRule {
+                    text: typed,
+                    case: false,
+                    whole_words: false,
+                    regex: false,
+                });
+            } else if !content {
+                w.view.rule = crate::search::Advanced {
+                    places: w.view.rule.places.clone(),
+                    hidden: w.view.rule.hidden,
+                    ..crate::search::Advanced::named(&typed, crate::search::Places::Indexed)
+                };
+            }
+        }
         fx
     }
 
@@ -681,6 +742,8 @@ impl Core {
             Some(text::footer(text::FOOTER_HISTORY))
         } else if total > 0 {
             Some(text::footer(text::FOOTER))
+        } else if empty_line.is_some() {
+            Some(text::footer(text::FOOTER_NOTHING))
         } else {
             None
         };
@@ -697,6 +760,7 @@ impl Core {
             notice,
             excluded_line: (s.excluded == Excluded::Showing && hits.is_some())
                 .then(|| text::EXCLUDED.to_string()),
+            content_too: empty_line.as_ref().map(|_| text::CONTENT_TOO.to_string()),
             empty_line,
             history,
             footer,

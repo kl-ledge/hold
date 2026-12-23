@@ -13,7 +13,7 @@ use crate::format::civil_from_days;
 ///
 /// It travels to the engine and back to reopen the window filled, so it keeps the name as
 /// typed ([`text`](Self::text)); [`name`](Self::name) is parsed from it and not sent.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", from = "Wire")]
 pub struct Advanced {
     /// « Rechercher » as typed: Ctrl F's words and wildcards; empty, all files.

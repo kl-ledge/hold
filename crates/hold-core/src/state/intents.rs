@@ -108,6 +108,9 @@ impl Core {
         let run = self.mark_run;
         self.begin();
         let mut fx = Effects::default();
+        if self.results_key(action, &mut fx) {
+            return fx;
+        }
         let (p, t) = self.active();
         let page = page_rows.max(1);
         let icons = self.tab(p, t).view == View::Icons;
@@ -370,7 +373,10 @@ impl Core {
             | Action::SearchOpenOther
             | Action::SearchClose
             | Action::SearchLeave
-            | Action::SearchForget => {}
+            | Action::SearchForget
+            | Action::SearchAllToPane => {}
+            // the results tab's (`state/results.rs`), taken before
+            Action::AdvancedSearch | Action::AdvancedSearchContent | Action::SearchStop => {}
             // lot 3's operations (`state/ops.rs`)
             Action::CopyToOther
             | Action::Compress
@@ -1061,6 +1067,7 @@ impl Core {
             }
             return;
         }
+        let was = self.tab(p, t).cursor.target.clone();
         let tab = self.tab_mut(p, t);
         // Going on from a folder whose first entries have not come in yet: the place to go
         // back to on failure stays the one before it.
@@ -1081,6 +1088,8 @@ impl Core {
             }
         }
         let to = tab.path().to_path_buf();
+        self.results_went(p, t, &from, &to, &was);
+        let tab = self.tab_mut(p, t);
         tab.marks.clear();
         // another folder: no quick filter
         tab.filter = None;
@@ -1141,7 +1150,7 @@ impl Core {
         };
         // (inside an archive the sizes are the table's: asked again of the new one)
         let again = match tab.place {
-            Place::Disk => Vec::new(),
+            Place::Disk | Place::Results(_) => Vec::new(),
             Place::Archive(_) => tab.sizes.names(),
         };
         let keep_sizes = again.is_empty();
@@ -1619,6 +1628,8 @@ impl Core {
         if remember {
             pane.remember(t, &tab);
         }
+        self.results_closed(&tab, fx);
+        let pane = &mut self.panes[p];
         fx.cancel.push(tab.id);
         if tab.sizes.busy() {
             fx.cancel_sizes.push(tab.id);

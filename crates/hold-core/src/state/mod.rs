@@ -24,6 +24,7 @@ mod ops;
 mod pane;
 mod passwords;
 mod preview;
+mod results;
 mod search;
 mod tab;
 mod watch;
@@ -63,6 +64,8 @@ mod path_tests;
 #[cfg(test)]
 mod preview_tests;
 #[cfg(test)]
+mod results_tests;
+#[cfg(test)]
 mod search_tests;
 #[cfg(test)]
 mod server_tests;
@@ -101,6 +104,7 @@ pub use ops::{
 pub use pane::MAX_CLOSED;
 pub use passwords::PasswordJob;
 pub use preview::{Content, EditJob, PreviewJob, ViewToken};
+pub use results::{AdvancedWindow, FindEnd, FindJob, FindProgress, ResultsStore, ResultsTab};
 pub use search::{
     IndexNotice, MAX_HITS, PastSearch, SEARCH_ROWS, SearchJob, SearchRow, SearchView,
 };
@@ -343,6 +347,14 @@ pub struct Effects {
     pub index_roots: Option<Vec<char>>,
     /// Failed drives to walk again (« Réessayer »).
     pub index_retry: Vec<char>,
+    /// The results to serve under their path, or to forget, before the listings to start
+    /// (lot 5, the results tab).
+    pub results: Vec<ResultsStore>,
+    /// Advanced searches to start (Alt F7, Ctrl R in a results tab).
+    pub find: Vec<FindJob>,
+    /// The advanced searches of these tabs to stop (Escape, the tab closed), before those to
+    /// start.
+    pub find_stop: Vec<TabId>,
 }
 
 impl Effects {
@@ -382,6 +394,9 @@ impl Effects {
             self.index_roots = other.index_roots;
         }
         self.index_retry.extend(other.index_retry);
+        self.results.extend(other.results);
+        self.find.extend(other.find);
+        self.find_stop.extend(other.find_stop);
     }
 
     /// Whether there is nothing to do.
@@ -414,6 +429,9 @@ impl Effects {
             && self.search_facts.is_empty()
             && self.index_roots.is_none()
             && self.index_retry.is_empty()
+            && self.results.is_empty()
+            && self.find.is_empty()
+            && self.find_stop.is_empty()
     }
 }
 
@@ -526,6 +544,8 @@ pub struct Core {
     next_menu: u64,
     /// « Rechercher partout » (lot 5).
     pub(crate) search: search::Searches,
+    /// Alt F7's window, while it is open.
+    pub(crate) advanced: Option<results::AdvancedWin>,
     /// The last tab id and the last generation given out.
     next_tab: u64,
     next_generation: u64,
@@ -566,6 +586,7 @@ impl Core {
             menu: None,
             next_menu: 0,
             search: search::Searches::new(&settings.search_history, &settings.index_drives),
+            advanced: None,
             next_tab: 0,
             next_generation: 0,
         };
@@ -618,7 +639,8 @@ impl Core {
                             .tabs
                             .iter()
                             .map(|t| TabSession {
-                                path: t.path().to_string_lossy().into_owned(),
+                                // (a results tab is the folder it was on before)
+                                path: t.kept_path().to_string_lossy().into_owned(),
                                 sort: t.sort,
                                 view: t.view,
                                 locked: t.locked,
