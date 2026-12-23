@@ -49,16 +49,34 @@ export function countOf(text: string, unit: "days" | "months", now = Date.now())
 
 /**
  * The bytes of « Taille »: its number times its unit, whole, and no more than a number carries
- * exactly to Rust's `u64` (2^53 − 1, 8 Po).
+ * exactly to Rust's `u64` (2^53 − 1, 8 Po). A number that rounds to 0 byte (« 0,0001 o ») is no
+ * size, nor « Moins de 0 » that nothing passes.
  * @param count - The field.
  * @param unit - Its unit.
+ * @param kind - « Plus de » or « Moins de ».
  * @returns The bytes, or `null`.
  */
-function bytesOf(count: string, unit: SizeUnit): number | null {
+function bytesOf(count: string, unit: SizeUnit, kind: "over" | "under"): number | null {
   const n = numberOf(count);
   if (n === null) return null;
   const bytes = Math.round(n * 1024 ** UNITS.indexOf(unit));
+  if (bytes === 0 && (n > 0 || kind === "under")) return null;
   return bytes <= Number.MAX_SAFE_INTEGER ? bytes : null;
+}
+
+/**
+ * The day of « Depuis », at 0:00 in the local calendar: a real date of years 1 to 9999 (the year
+ * set as is: `new Date(50, 0, 1)` would be 1950).
+ * @param text - The field, `2026-12-01`.
+ * @returns Unix milliseconds, or `null`.
+ */
+function dayMs(text: string): number | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  if (!m) return null;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const day = new Date(2000, 0, 1);
+  day.setFullYear(y, mo - 1, d);
+  return y >= 1 && day.getFullYear() === y && day.getMonth() === mo - 1 && day.getDate() === d ? day.getTime() : null;
 }
 
 /** The window's fields, as typed: the rule is made of them at « Rechercher ». */
@@ -90,9 +108,9 @@ interface Fields {
  */
 function sizeFields(bytes: number): [string, SizeUnit] {
   for (let n = UNITS.length - 1; n > 0; n--) {
-    const count = bytes / 1024 ** n;
-    if (count >= 1 && Math.round(count * 100) === count * 100 && Math.round(count * 1024 ** n) === bytes)
-      return [String(count).replace(".", ","), UNITS[n]!];
+    // (1,1 Go is not a whole number of hundredths in binary: rounded, it must give the bytes back)
+    const count = Math.round((bytes / 1024 ** n) * 100) / 100;
+    if (count >= 1 && Math.round(count * 1024 ** n) === bytes) return [String(count).replace(".", ","), UNITS[n]!];
   }
   return [String(bytes), "o"];
 }
@@ -104,7 +122,7 @@ function sizeFields(bytes: number): [string, SizeUnit] {
  */
 function dayOf(ms: number): string {
   const d = new Date(ms);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  return `${String(d.getFullYear()).padStart(4, "0")}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
 /**
@@ -143,13 +161,13 @@ export function fieldsOf(rule: Advanced): Fields {
  * @returns The rule sent with « Rechercher ».
  */
 export function ruleOf(f: Fields): Advanced {
-  const bytes = bytesOf(f.sizeCount, f.sizeUnit);
+  const bytes = f.size === "any" ? null : bytesOf(f.sizeCount, f.sizeUnit, f.size);
   const size: SizeRule | null = f.size !== "any" && bytes !== null ? { kind: f.size, bytes } : null;
   const lastCount = countOf(f.lastCount, f.lastUnit);
-  const [y, mo, d] = f.since.split("-").map(Number);
+  const since = dayMs(f.since);
   const modified: DateRule | null =
-    f.date === "since" && y && mo && d
-      ? { kind: "since", ms: new Date(y, mo - 1, d).getTime() }
+    f.date === "since" && since !== null
+      ? { kind: "since", ms: since }
       : f.date === "last" && lastCount !== null
         ? { kind: "last", count: lastCount, unit: f.lastUnit }
         : null;
@@ -184,9 +202,9 @@ export function ruleOf(f: Fields): Advanced {
  */
 export function refusals(f: Fields, now = Date.now()): { size: string | null; date: string | null } {
   return {
-    size: f.size !== "any" && bytesOf(f.sizeCount, f.sizeUnit) === null ? SIZE_INVALID : null,
+    size: f.size !== "any" && bytesOf(f.sizeCount, f.sizeUnit, f.size) === null ? SIZE_INVALID : null,
     date:
-      f.date === "since" && !/^\d{4}-\d{2}-\d{2}$/.test(f.since)
+      f.date === "since" && dayMs(f.since) === null
         ? DATE_INVALID
         : f.date === "last" && countOf(f.lastCount, f.lastUnit, now) === null
           ? COUNT_INVALID
@@ -422,6 +440,11 @@ export function AdvancedSearch({ window: win }: { window: AdvancedWindow }) {
     if (keys.some((k) => k.startsWith("size"))) setRefused((old) => ({ ...old, size: null }));
     if (keys.some((k) => ["date", "since", "lastCount", "lastUnit"].includes(k))) setRefused((old) => ({ ...old, date: null }));
   };
+  // « Effacer » silences Rust's lines too, until the next « Rechercher » asks it again
+  const [quiet, setQuiet] = useState(false);
+  const placeError = quiet ? null : win.placeError;
+  const contentError = quiet ? null : win.contentError;
+  const dateError = quiet ? null : win.dateError;
   const dialog = useRef<HTMLDivElement>(null);
   const refs = useRef<Partial<Record<Target, HTMLInputElement | HTMLSelectElement | HTMLButtonElement | null>>>({});
   const ref = (target: Target) => (node: HTMLInputElement | HTMLSelectElement | HTMLButtonElement | null) => {
@@ -442,6 +465,7 @@ export function AdvancedSearch({ window: win }: { window: AdvancedWindow }) {
       refs.current[no.size ? "sizeCount" : f.date === "since" ? "since" : "lastCount"]?.focus();
       return;
     }
+    setQuiet(false);
     send("advanced_start", advancedStart(ruleOf(f)));
   };
   // Windows' folder picker, in the first folder of the field; Annuler changes nothing
@@ -459,6 +483,7 @@ export function AdvancedSearch({ window: win }: { window: AdvancedWindow }) {
   const cancel = () => send("advanced_stop", advancedStop());
   const clear = () => {
     setRefused({ size: null, date: null });
+    setQuiet(true);
     setF((old) => ({
       ...fieldsOf({
         text: "",
@@ -544,7 +569,7 @@ export function AdvancedSearch({ window: win }: { window: AdvancedWindow }) {
             invalid={false}
           />
         </Line>
-        <Line label="&Dans" id="hold-adv-places" under={win.placeError && <span className="hold-adv-error">{win.placeError}</span>}>
+        <Line label="&Dans" id="hold-adv-places" under={placeError && <span className="hold-adv-error">{placeError}</span>}>
           <Combo
             id="hold-adv-places"
             inputRef={ref("places")}
@@ -552,19 +577,19 @@ export function AdvancedSearch({ window: win }: { window: AdvancedWindow }) {
             onChange={(places) => set({ places })}
             items={win.places}
             label="Où chercher"
-            invalid={win.placeError !== null}
+            invalid={placeError !== null}
           />
           <button ref={ref("browse")} type="button" className="hold-modal-button hold-adv-browse" onClick={browse}>
             <Access text="&Parcourir…" />
           </button>
         </Line>
-        <Line label="&Contenu" id="hold-adv-content" under={win.contentError && <span className="hold-adv-error">{win.contentError}</span>}>
+        <Line label="&Contenu" id="hold-adv-content" under={contentError && <span className="hold-adv-error">{contentError}</span>}>
           <input
             id="hold-adv-content"
             ref={ref("content")}
             className="hold-adv-input"
             spellCheck={false}
-            aria-invalid={win.contentError !== null}
+            aria-invalid={contentError !== null}
             value={f.content}
             onChange={(e) => set({ content: e.target.value })}
           />
@@ -621,7 +646,7 @@ export function AdvancedSearch({ window: win }: { window: AdvancedWindow }) {
         <Line
           label="Mod&ifié"
           id="hold-adv-date"
-          under={(refused.date ?? win.dateError) && <span className="hold-adv-error">{refused.date ?? win.dateError}</span>}
+          under={(refused.date ?? dateError) && <span className="hold-adv-error">{refused.date ?? dateError}</span>}
         >
           <span className="hold-adv-pick is-kind">
             <select
@@ -653,7 +678,7 @@ export function AdvancedSearch({ window: win }: { window: AdvancedWindow }) {
               <input
                 ref={ref("lastCount")}
                 aria-label="Nombre"
-                aria-invalid={(refused.date ?? win.dateError) !== null}
+                aria-invalid={(refused.date ?? dateError) !== null}
                 className="hold-adv-input is-mono is-count"
                 inputMode="numeric"
                 value={f.lastCount}
