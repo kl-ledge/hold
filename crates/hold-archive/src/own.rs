@@ -15,7 +15,7 @@ use crate::error::{ArchiveError, At, Result};
 use crate::format::Kind;
 use crate::list::{Found, What, open_7z_archive, open_zip};
 use crate::sevenz::Needs;
-use crate::{Secret, fs, messages, names, rar, sevenz, timeconv};
+use crate::{Secret, fs, messages, names, rar, sevenz, timeconv, zipend};
 
 /// rarchive's errors as this crate's. Its English words are never shown.
 pub(crate) fn map_err(e: rarchive::Error) -> ArchiveError {
@@ -71,8 +71,16 @@ pub(crate) fn open(
     }
     let opened = rarchive::Archive::open_with_password(fs::system(path), Secret::given(password));
     match opened {
-        // (a zip member of a method rarchive lacks fails alone)
-        Ok(a) if kind == Kind::Zip || a.can_extract() => Ok(Some((a, needs))),
+        Ok(a) if kind == Kind::Zip && a.is_volume() && a.entries().is_empty() => {
+            let what = messages::feature("ZIP volume set").map(Into::into);
+            Err(ArchiveError::Unsupported(what))
+        }
+        // (a member of a method rarchive lacks fails alone)
+        Ok(a) if kind == Kind::Zip => {
+            zipend::all_read(path, a.entries().len())?;
+            Ok(Some((a, needs)))
+        }
+        Ok(a) if a.can_extract() => Ok(Some((a, needs))),
         Err(e @ (rarchive::Error::NeedPassword | rarchive::Error::BadPassword)) => Err(map_err(e)),
         _ => Ok(None),
     }
@@ -92,6 +100,8 @@ pub(crate) fn found(kind: Kind, e: &rarchive::Entry) -> Found {
         packed: if e.is_dir { 0 } else { e.packed_size },
         modified: mtime(e),
         encrypted: e.encrypted && !e.is_dir,
+        // (a zip has one always: AES' own code when it is not a CRC)
+        checked: kind == Kind::Zip || e.size == 0 || e.crc32.is_some() || e.blake2sp.is_some(),
     }
 }
 

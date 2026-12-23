@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 
 use hold_core::archive::Password;
 use hold_core::ops::undo::inverse;
-use hold_core::ops::{Done, Member, OnConflict, Outcome, Resolve, Step, Work};
+use hold_core::ops::{
+    Done, Member, Mode, OnConflict, Outcome, Progress, Resolve, Source, Step, Work,
+};
 use hold_core::path;
 use hold_win::wide::verbatim;
 use hold_win::zone::{set_zone, zone_of};
@@ -21,16 +23,16 @@ use crate::lister::DirSource;
 use crate::ops::{OpCtl, OpSource};
 use crate::temp::TempDir;
 
-const ZONE: &[u8] = b"[ZoneTransfer]\r\nZoneId=3\r\n";
+pub(in crate::windows) const ZONE: &[u8] = b"[ZoneTransfer]\r\nZoneId=3\r\n";
 
 /// A folder of the test's own, with an engine whose temporary copies are in it.
-struct Own {
-    dir: PathBuf,
-    ops: WinOps,
+pub(in crate::windows) struct Own {
+    pub dir: PathBuf,
+    pub ops: WinOps,
 }
 
 impl Own {
-    fn new(name: &str) -> Self {
+    pub fn new(name: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("hold-extract-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("sortie")).unwrap();
@@ -39,22 +41,22 @@ impl Own {
         Self { dir, ops }
     }
 
-    fn out(&self) -> PathBuf {
+    pub fn out(&self) -> PathBuf {
         self.dir.join("sortie")
     }
 
     /// `name`, a stored zip of `files`.
-    fn zip(&self, name: &str, files: &[(&str, &[u8])]) -> PathBuf {
+    pub fn zip(&self, name: &str, files: &[(&str, &[u8])]) -> PathBuf {
         let at = self.dir.join(name);
         fs::write(&at, stored(files)).unwrap();
         at
     }
 
-    fn run(&self, work: &Work) -> Outcome {
+    pub fn run(&self, work: &Work) -> Outcome {
         self.answering(work, Resolve::Replace)
     }
 
-    fn answering(&self, work: &Work, answer: Resolve) -> Outcome {
+    pub fn answering(&self, work: &Work, answer: Resolve) -> Outcome {
         let ctl = OpCtl::answering(move |list| {
             list.iter()
                 .map(|c| (path::join(&c.folder, &c.name), answer.clone()))
@@ -72,7 +74,7 @@ impl Drop for Own {
 
 /// A zip whose files are not compressed, by hand: no program would write some of these names. One
 /// that ends in `->` is a link.
-fn stored(files: &[(&str, &[u8])]) -> Vec<u8> {
+pub(in crate::windows) fn stored(files: &[(&str, &[u8])]) -> Vec<u8> {
     let crc = |bytes: &[u8]| {
         !bytes.iter().fold(!0u32, |crc, &b| {
             (0..8).fold(crc ^ u32::from(b), |c, _| {
@@ -144,7 +146,7 @@ fn open(archive: &Path, path: &str) -> Work {
 }
 
 /// Everything under `dir`, folders with a final `\`, and what each file holds.
-fn tree(dir: &Path) -> Vec<(String, String)> {
+pub(in crate::windows) fn tree(dir: &Path) -> Vec<(String, String)> {
     let mut found = Vec::new();
     let mut left = vec![verbatim(dir)];
     while let Some(at) = left.pop() {
@@ -165,7 +167,7 @@ fn tree(dir: &Path) -> Vec<(String, String)> {
     found
 }
 
-fn has(dir: &Path, want: &[(&str, &str)]) {
+pub(in crate::windows) fn has(dir: &Path, want: &[(&str, &str)]) {
     let want: Vec<(String, String)> = want
         .iter()
         .map(|(n, t)| (n.to_string(), t.to_string()))
@@ -174,7 +176,7 @@ fn has(dir: &Path, want: &[(&str, &str)]) {
 }
 
 /// Removes for good what `out` sent to the bin and is still there.
-fn out_of_bin(out: &Outcome) {
+pub(in crate::windows) fn out_of_bin(out: &Outcome) {
     for d in &out.done {
         if let Done::Binned { bin, .. } = d {
             let _ = match bin.is_dir() {
@@ -301,6 +303,23 @@ fn each_answer_to_a_conflict() {
         assert_eq!(out.done.is_empty(), answer == Resolve::Skip);
         out_of_bin(&out);
     }
+}
+
+/// Extracted where it is, an archive that holds a file of its own name is not replaced by it.
+#[test]
+fn f5_never_replaces_the_archive_it_reads() {
+    let own = Own::new("itself");
+    let zip = own.zip("a.zip", &[("A.zip", b"dedans"), ("d/b.txt", b"b")]);
+    let bytes = fs::read(&zip).unwrap();
+    let out = own.run(&extract(&zip, &[member("A.zip", false)], "", &own.dir));
+    assert!(fs::read(&zip).unwrap() == bytes);
+    assert_eq!(fs::read(own.dir.join("A (2).zip")).unwrap(), b"dedans");
+    // nor by a file given its name
+    let to = own.dir.join("a.zip");
+    let out2 = own.run(&extract(&zip, &[member("d/b.txt", false)], "d", &to));
+    assert!(fs::read(&zip).unwrap() == bytes);
+    assert_eq!(fs::read(own.dir.join("a (3).zip")).unwrap(), b"b");
+    assert!(out.failed.is_empty() && out2.failed.is_empty());
 }
 
 /// One file, or one folder, to a path that is not there: its new name, as a copy's.
@@ -599,11 +618,7 @@ fn going_on_without_the_room_leaves_some() {
     let zip = own.zip("a.zip", &[("a.txt", b"a")]);
     let table = own.ops.tables.table(&zip, &|| false).unwrap();
     let ctl = OpCtl::answering(|_| Vec::new());
-    let run = Run {
-        on: &own.ops,
-        ctl: &ctl,
-        out: Outcome::default(),
-    };
+    let run = Run::new(&own.ops, &ctl);
     let Ok(room) = run.room(&table, u64::MAX, &own.out()) else {
         panic!("it was accepted");
     };
@@ -949,14 +964,8 @@ fn a_wrong_password_found_late_loses_no_undo() {
         if partly {
             done.push(binned.clone());
         }
-        let mut run = Run {
-            on: &own.ops,
-            ctl: &ctl,
-            out: Outcome {
-                done: done.clone(),
-                ..Outcome::default()
-            },
-        };
+        let mut run = Run::new(&own.ops, &ctl);
+        run.out.done.clone_from(&done);
         let wrong = Err(hold_archive::ArchiveError::PasswordWrong);
         run.settle(&own.dir.join("a.zip"), wrong, partly);
         if partly {
@@ -1057,6 +1066,156 @@ fn files_undone_together_are_each_told() {
     assert_eq!(told, want);
     out_of_bin(&back);
     out_of_bin(&out);
+}
+
+/// The undo of « Nouveau dossier », and of the folder a copy made, leaves what the person put there
+/// since, and says so; the folders alone, however deep, go.
+#[test]
+fn a_new_folder_with_something_in_it_since_stays() {
+    let own = Own::new("new-folder");
+    let deep = own.out().join(r"a\b\c");
+    let make = Work::NewFolder { path: deep.clone() };
+    let undo = |out: &Outcome| own.run(&Work::Steps(inverse(&out.done, &out.seen)));
+
+    let back = undo(&own.run(&make));
+    out_of_bin(&back);
+    assert_eq!(
+        (back.done.len(), back.changed, &back.failed),
+        (1, 0, &Vec::new())
+    );
+    has(&own.out(), &[]);
+
+    let made = own.run(&make);
+    fs::write(deep.join("seul.txt"), "the only copy").unwrap();
+    let back = undo(&made);
+    out_of_bin(&back);
+    assert_eq!(
+        (back.done.len(), back.changed, &back.failed),
+        (0, 1, &Vec::new())
+    );
+    assert_eq!(fs::read(deep.join("seul.txt")).unwrap(), b"the only copy");
+    fs::remove_dir_all(own.out().join("a")).unwrap();
+
+    // a copy to a folder that is not there: the copy goes, then the folders, but for what is new
+    let from = own.dir.join("x.txt");
+    fs::write(&from, "x").unwrap();
+    let copy = Work::Transfer {
+        mode: Mode::Copy,
+        sources: vec![Source {
+            path: from,
+            name: "x.txt".into(),
+            is_dir: false,
+        }],
+        dest: PathBuf::from(format!("{}\\", deep.display())),
+        folder: false,
+        on_conflict: OnConflict::Ask,
+        answers: Vec::new(),
+    };
+    let back = undo(&own.run(&copy));
+    out_of_bin(&back);
+    assert_eq!((back.done.len(), back.changed), (2, 0));
+    has(&own.out(), &[]);
+    let made = own.run(&copy);
+    fs::write(deep.join("seul.txt"), "the only copy").unwrap();
+    let back = undo(&made);
+    out_of_bin(&back);
+    assert_eq!((back.done.len(), back.changed), (1, 1));
+    assert_eq!(fs::read(deep.join("seul.txt")).unwrap(), b"the only copy");
+    assert!(!deep.join("x.txt").exists());
+}
+
+/// F8 on a file gone since the question is an error, named, as for any item not done; what is
+/// there goes.
+#[test]
+fn f8_names_a_file_that_is_gone() {
+    let own = Own::new("f8-gone");
+    let source = |name: &str| Source {
+        path: own.out().join(name),
+        name: name.into(),
+        is_dir: false,
+    };
+    fs::write(own.out().join("là.txt"), "x").unwrap();
+    let sources = vec![source("là.txt"), source("parti.txt")];
+    let out = own.run(&Work::Recycle { sources });
+    out_of_bin(&out);
+    has(&own.out(), &[]);
+    assert_eq!((out.done.len(), out.changed), (1, 0), "{out:?}");
+    let said = out.fatal.is_some() || out.failed.iter().any(|f| f.name == "parti.txt");
+    assert!(said, "{out:?}");
+}
+
+/// The undo of `n` files, in a folder that was there, then in one the extraction made, with a file
+/// of the person's: `meanwhile` is given each progress told, and the folder. With each undo, the
+/// files left.
+fn undone_with(
+    name: &str,
+    n: usize,
+    meanwhile: fn(&Progress, &Path),
+) -> [(Outcome, Vec<String>); 2] {
+    let own = Own::new(name);
+    let names: Vec<String> = (0..n).map(|i| format!("d/{i:04}.txt")).collect();
+    let files: Vec<(&str, &[u8])> = names.iter().map(|n| (&**n, &b"Hold"[..])).collect();
+    let zip = own.zip("a.zip", &files);
+    let d = own.out().join("d");
+    let undo = |made: bool| {
+        if !made {
+            fs::create_dir(&d).unwrap();
+        }
+        let out = own.run(&extract(&zip, &[member("d", true)], "", &own.out()));
+        fs::write(d.join("perso.txt"), "perso").unwrap();
+        let undo = Work::Steps(inverse(&out.done, &out.seen));
+        let ctl = OpCtl::answering(|_| Vec::new());
+        let at = d.clone();
+        ctl.watch(move |p| meanwhile(p, &at));
+        let back = own.ops.run(&undo, &ctl);
+        out_of_bin(&back);
+        assert_eq!(back.failed, []);
+        let left = fs::read_dir(&d).unwrap().flatten();
+        let left = left.map(|e| e.file_name().into_string().unwrap()).collect();
+        fs::remove_dir_all(&d).unwrap();
+        (back, left)
+    };
+    [undo(false), undo(true)]
+}
+
+/// A file the person edits while its group goes to the bin stays, and is told.
+#[test]
+fn a_file_edited_while_its_group_goes_stays() {
+    let ends = undone_with("edited-group", 12, |p, d| {
+        // (two are gone, the ten others wait)
+        if p.items == 2 {
+            for e in fs::read_dir(d).unwrap().flatten() {
+                fs::write(e.path(), "the person's").unwrap();
+            }
+        }
+    });
+    let told = ends.map(|(back, left)| (back.done.len(), back.changed, left.len()));
+    // (« perso.txt » is left too, and counted in a folder the extraction made)
+    assert_eq!(told, [(2, 10, 11), (2, 11, 11)]);
+}
+
+/// The bar of an undo of several groups fills once.
+#[test]
+fn the_progress_of_an_undo_is_of_the_whole() {
+    static TOLD: std::sync::Mutex<Vec<(u64, u64)>> = std::sync::Mutex::new(Vec::new());
+    undone_with("whole", 1_100, |p, _| {
+        if !p.planning {
+            TOLD.lock().unwrap().push((p.items, p.total_items));
+        }
+    });
+    let told = std::mem::take(&mut *TOLD.lock().unwrap());
+    // (the second undo starts from nothing again)
+    let second = told.iter().rposition(|t| t.0 == 0).unwrap();
+    let start = told[..second].iter().rposition(|t| t.0 > 0).unwrap() + 1;
+    for one in [&told[..start], &told[start..]] {
+        assert!(one.is_sorted_by_key(|t| t.0), "{one:?}");
+        assert!(
+            one.iter().all(|t| t.1 == one[0].1 && t.1 >= 1_100),
+            "{one:?}"
+        );
+        assert_eq!(one.last().unwrap().0, one[0].1);
+        assert!(one.iter().any(|t| (400..700).contains(&t.0)));
+    }
 }
 
 /// The undo of 2,000 files extracted beside one of the person's: in a folder that was there, then

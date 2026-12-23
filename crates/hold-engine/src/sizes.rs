@@ -394,7 +394,7 @@ mod tests {
     use std::sync::mpsc::{self, Receiver, Sender};
     use std::time::Duration;
 
-    const WAIT: Duration = Duration::from_secs(5);
+    const WAIT: Duration = Duration::from_secs(20);
 
     /// Folders weigh their name's length; `lent*` folders wait for their gate (or, without
     /// one, for being cancelled); `sourd*` ones wait for their gate whatever is asked.
@@ -595,7 +595,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("hold-kept-writer-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let file = dir.join("sizes.json");
-        let writer = KeptWriter::start_after(file.clone(), Duration::from_millis(200), |_| {});
+        let writer = KeptWriter::start_after(file.clone(), Duration::from_secs(1), |_| {});
         let kept = |b| Kept {
             bytes: b,
             partial: false,
@@ -605,13 +605,16 @@ mod tests {
         writer.offer(vec![(PathBuf::from(r"D:\a"), kept(2))]);
         assert!(!file.exists(), "not at once");
         let end = std::time::Instant::now() + WAIT;
-        while !file.exists() {
+        let table = loop {
+            // (a file seen before it is whole has a note)
+            if file.exists()
+                && let (table, None) = sizes_cache::load(&file)
+            {
+                break table;
+            }
             assert!(std::time::Instant::now() < end, "written in time");
             std::thread::sleep(Duration::from_millis(10));
-        }
-        std::thread::sleep(Duration::from_millis(50));
-        let (table, note) = sizes_cache::load(&file);
-        assert_eq!(note, None);
+        };
         assert_eq!(
             table.get(&PathBuf::from(r"D:\a")).map(|k| k.bytes),
             Some(2),

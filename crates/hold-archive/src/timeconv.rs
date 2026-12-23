@@ -26,9 +26,29 @@ pub(crate) fn from_unix(secs: i64) -> Option<SystemTime> {
     }
 }
 
-/// The same for a FILETIME (100 ns since 1601).
+/// The other way: whole seconds since 1970, those before it negative.
+pub(crate) fn unix_secs(t: SystemTime) -> i64 {
+    let secs = |d: Duration| i64::try_from(d.as_secs()).unwrap_or(i64::MAX);
+    match t.duration_since(UNIX_EPOCH) {
+        Ok(d) => secs(d),
+        Err(e) => -secs(e.duration()) - i64::from(e.duration().subsec_nanos() > 0),
+    }
+}
+
+/// `t` as a FILETIME; `None` before 1601.
+pub(crate) fn to_filetime(t: SystemTime) -> Option<u64> {
+    let ticks = |d: Duration| u64::try_from(d.as_nanos() / 100).ok();
+    match t.duration_since(UNIX_EPOCH) {
+        Ok(d) => UNIX_OFFSET.checked_add(ticks(d)?),
+        Err(e) => UNIX_OFFSET.checked_sub(ticks(e.duration())?),
+    }
+}
+
+/// 1970 as a FILETIME.
+const UNIX_OFFSET: u64 = 116_444_736_000_000_000;
+
+/// [`from_unix`] for a FILETIME (100 ns since 1601).
 pub(crate) fn from_filetime(ticks: u64) -> Option<SystemTime> {
-    const UNIX_OFFSET: u64 = 116_444_736_000_000_000;
     let d = |t: u64| Duration::new(t / 10_000_000, (t % 10_000_000) as u32 * 100);
     if ticks >= UNIX_OFFSET {
         UNIX_EPOCH.checked_add(d(ticks - UNIX_OFFSET))
@@ -101,7 +121,6 @@ mod tests {
             }
         }
 
-        const UNIX_OFFSET: u64 = 116_444_736_000_000_000;
         assert_eq!(from_filetime(UNIX_OFFSET), Some(UNIX_EPOCH));
         // 1601-01-01
         assert_eq!(unix_ms(from_filetime(0).unwrap()), -11_644_473_600_000);

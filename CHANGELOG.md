@@ -1,8 +1,10 @@
 # Changelog
 
-Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; edit it before the release commit if a line needs it, and move what `Unreleased` holds into it.
+Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
 ## Unreleased
+
+Released without a try by the owner (their decision, 2026-12-23). The built app was driven by a script on a CI runner (Windows Server 2025): previews, archives entered and extracted, compressing, testing, a name conflict, undo. Its acceptance on a real PC is still to do: docs/recette/2026-12-22-lot-4.md.
 
 ### Features
 
@@ -14,7 +16,28 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 - files of an archive previewed (Ctrl Q, F3) and opened with Entrée; a program or a script is never run from an archive
 - F5 extracts the selection through the queue, with conflicts, pause, cancel and undo; the Internet mark of the archive goes to what comes out
 - passwords of protected archives asked when needed and kept until Hold closes
-- the installer ships LICENSE and NOTICE
+- Alt F5 makes an archive (zip, 7z, tar.gz, tar.zst) of the selection and never replaces a file; a file that cannot be read is named and the rest is packed
+- Alt F9 extracts whole archives, into a folder of their name when they have several items at their root
+- Alt Maj F9 tests archives without writing anything; the result stays until closed
+- the installer ships LICENSE, NOTICE and the third-party notices
+
+### Fixes
+
+- the first window fits a small screen, and the window opens where it was closed on a screen at another scaling
+- the first icons asked at start all come
+- a long path keeps its last part in sight
+- a folder change never scrolls the list back
+- an undo cancelled while it waits can be asked again, and undos given back keep their order
+- an undo leaves alone a file edited while the others go to the bin, and what was put in a new folder since
+- replacing a file that another program uses opens no window of Windows: the file is named on the card, the others go on
+- a destination corrected while it is checked starts nothing before the next Entrée
+- the scroll bars of the copies window and of the lists of names follow the theme
+
+### Known limits
+
+- Ctrl Z of a copied folder sends the whole copy to the recycle bin, with what was added to it since; everything can be restored from there
+- on a FAT drive and some network shares, files extracted from a downloaded archive do not get the Internet mark
+- not tried on Windows 11, nor with a screen scaled to 125 or 150 %
 
 ## 0.2.0 - 2026-12-22
 

@@ -100,7 +100,7 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 |---|---|---|---|
 | ZIP, 7z, RAR, tar, ISO ouverts comme des dossiers, y compris protégés par mot de passe ; voir, ouvrir et extraire (F5) leurs fichiers ; un programme n'est jamais lancé depuis une archive | RF | 4 | proto (ZIP) |
 | Lecture seule signalée dans la ligne du chemin (« archive zip, lecture seule ») | Hold | 4 | proto |
-| Entrer (Ctrl PgSuiv) ; compresser (Alt F5), extraire (Alt F9), tester (Alt Maj F9) : ces trois-là restent à faire | TC | 4 | proto |
+| Entrer (Ctrl PgSuiv) ; compresser (Alt F5) en zip, 7z, tar.gz ou tar.zst, sans jamais remplacer un fichier ; extraire (Alt F9) ; tester (Alt Maj F9) sans rien écrire | TC | 4 | proto |
 | Ajouter, supprimer, renommer dans ZIP, 7z et tar | RF | 8 | — |
 
 ## Recherche

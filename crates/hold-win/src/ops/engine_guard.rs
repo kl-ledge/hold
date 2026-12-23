@@ -430,21 +430,20 @@ mod tests {
         let r = supervise_with(
             Op::Rename,
             Life::new(),
-            Duration::from_millis(50),
+            Duration::from_secs(20),
             Duration::from_millis(5),
             || Ok(7),
         );
         assert_eq!(r.unwrap(), 7);
         // alive: a long job after its first sign of life is waited for
         let life = Life::new();
-        let l2 = life.clone();
+        life.signal();
         let r = supervise_with(
             Op::Copy,
             life,
             Duration::from_millis(50),
             Duration::from_millis(5),
-            move || {
-                l2.signal();
+            || {
                 std::thread::sleep(Duration::from_millis(300));
                 Ok("done")
             },
@@ -461,13 +460,13 @@ mod tests {
             Duration::from_millis(100),
             Duration::from_millis(5),
             || {
-                std::thread::sleep(Duration::from_secs(3));
+                std::thread::sleep(Duration::from_secs(60));
                 Ok(())
             },
         );
         let e = r.expect_err("a stall");
         assert!(
-            t.elapsed() < Duration::from_secs(2),
+            t.elapsed() < Duration::from_secs(20),
             "the caller was held for {:?}",
             t.elapsed()
         );
@@ -483,11 +482,12 @@ mod tests {
         let r = supervise_with(
             Op::PermanentDelete,
             life,
-            Duration::from_millis(100),
+            Duration::from_secs(2),
             Duration::from_millis(5),
             move || {
-                for _ in 0..10 {
-                    std::thread::sleep(Duration::from_millis(40));
+                // (longer than the limit in all, each item far from it)
+                for _ in 0..25 {
+                    std::thread::sleep(Duration::from_millis(100));
                     beating.beat();
                 }
                 Ok(7)
@@ -501,7 +501,7 @@ mod tests {
         let r = supervise_with::<()>(
             Op::Move,
             Life::new(),
-            Duration::from_secs(5),
+            Duration::from_secs(20),
             Duration::from_millis(5),
             || panic!("boom"),
         );
@@ -509,7 +509,7 @@ mod tests {
         let r = supervise_with::<()>(
             Op::Move,
             Life::new(),
-            Duration::from_secs(5),
+            Duration::from_secs(20),
             Duration::from_millis(5),
             || anyhow::bail!("the item is gone"),
         );

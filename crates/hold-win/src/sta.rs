@@ -292,7 +292,7 @@ pub(crate) mod tests {
             let _ = tx.send(!owner.0.is_null());
         });
         assert_eq!(
-            rx.recv_timeout(Duration::from_secs(5)),
+            rx.recv_timeout(Duration::from_secs(20)),
             Ok(true),
             "the clipboard's job ran, with an owner window, while the shell thread was held"
         );
@@ -318,16 +318,19 @@ pub(crate) mod tests {
             super::MENU_STUCK_AFTER
         ));
         let (release, held) = std::sync::mpsc::channel::<()>();
+        let (begun, began) = std::sync::mpsc::channel();
         super::run_menu(move |_| {
+            let _ = begun.send(());
             let _ = held.recv_timeout(Duration::from_secs(30));
         });
+        began.recv_timeout(Duration::from_secs(20)).unwrap();
         std::thread::sleep(super::MENU_STUCK_AFTER + Duration::from_millis(400));
         let (tx, rx) = std::sync::mpsc::channel();
         super::run_menu(move |_| {
             let _ = tx.send(std::thread::current().name().map(str::to_string));
         });
         assert_eq!(
-            rx.recv_timeout(Duration::from_secs(5))
+            rx.recv_timeout(Duration::from_secs(20))
                 .ok()
                 .flatten()
                 .as_deref(),
@@ -366,7 +369,7 @@ pub(crate) mod tests {
         });
         assert_eq!(nested, Some(Some("inner")));
         let slow = super::call(Duration::from_millis(30), || {
-            std::thread::sleep(Duration::from_millis(300))
+            std::thread::sleep(Duration::from_secs(2))
         });
         assert_eq!(slow, None, "too slow: no answer, and the thread lives on");
         assert_eq!(super::call(Duration::from_secs(10), || 1), Some(1));

@@ -28,9 +28,12 @@ impl Lanes {
 /// Why an operation waits, for its card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaitReason {
-    /// The same disk as an operation under way, or put in the queue: « après la copie en
+    /// The same disk as a copy or a move under way, or put in the queue: « après la copie en
     /// cours ».
     AfterCurrent,
+    /// The same, when nothing it waits for copies (a test, a compression, a deletion): « après
+    /// l'opération en cours ».
+    AfterOther,
     /// Behind another network operation: « réseau, une copie à la fois ».
     Network,
 }
@@ -40,6 +43,7 @@ impl WaitReason {
     pub fn text(self) -> &'static str {
         match self {
             WaitReason::AfterCurrent => "après la copie en cours",
+            WaitReason::AfterOther => "après l'opération en cours",
             WaitReason::Network => "réseau, une copie à la fois",
         }
     }
@@ -59,6 +63,8 @@ struct Item {
     /// `None` until the disks are known: it cannot start, and holds nothing.
     lanes: Option<Lanes>,
     state: State,
+    /// It is a copy for the person (a move too): what waits for it says so.
+    copy: bool,
     /// Put in the queue: the operations it waits for, whatever their disks.
     behind: Vec<OpId>,
 }
@@ -71,8 +77,8 @@ pub struct Queue {
 
 impl Queue {
     /// A new operation, its lanes not known yet. `queued` (« File d'attente »): behind every
-    /// operation already there.
-    pub fn add(&mut self, id: OpId, queued: bool) {
+    /// operation already there. `copy`: it copies or moves ([`Work::copies`](super::Work::copies)).
+    pub fn add(&mut self, id: OpId, queued: bool, copy: bool) {
         let behind = if queued {
             self.items.iter().map(|i| i.id).collect()
         } else {
@@ -82,6 +88,7 @@ impl Queue {
             id,
             lanes: None,
             state: State::Waiting,
+            copy,
             behind,
         });
     }
@@ -99,38 +106,35 @@ impl Queue {
         let Some(lanes) = &item.lanes else {
             return Some(WaitReason::AfterCurrent);
         };
-        if item
-            .behind
-            .iter()
-            .any(|b| self.items.iter().any(|i| i.id == *b))
-        {
-            return Some(WaitReason::AfterCurrent);
+        let after = |copy: bool| match copy {
+            true => WaitReason::AfterCurrent,
+            false => WaitReason::AfterOther,
+        };
+        let mut behind = (self.items.iter())
+            .filter(|i| item.behind.contains(&i.id))
+            .peekable();
+        if behind.peek().is_some() {
+            return Some(after(behind.any(|i| i.copy)));
         }
         // what holds its lanes: those under way, and those waiting before it (first come,
         // first served on a lane)
-        let mut reason = None;
-        for (j, other) in self.items.iter().enumerate() {
-            if j == at || (other.state == State::Waiting && j > at) {
-                continue;
-            }
-            let Some(theirs) = &other.lanes else {
-                continue;
-            };
-            if lanes.clash(theirs) {
-                let network = lanes.network
-                    && theirs.network
-                    && !lanes.disks.iter().any(|d| theirs.disks.contains(d));
-                let r = if network {
-                    WaitReason::Network
-                } else {
-                    WaitReason::AfterCurrent
-                };
-                if reason.is_none() || r == WaitReason::AfterCurrent {
-                    reason = Some(r);
-                }
+        let holds = |(j, other): &(usize, &Item)| {
+            let theirs = other.lanes.as_ref();
+            *j != at
+                && (other.state != State::Waiting || *j < at)
+                && theirs.is_some_and(|theirs| lanes.clash(theirs))
+        };
+        let (mut network, mut disk) = (false, None);
+        for (_, other) in self.items.iter().enumerate().filter(holds) {
+            let theirs = other.lanes.as_ref();
+            if theirs.is_some_and(|t| lanes.disks.iter().any(|d| t.disks.contains(d))) {
+                disk = Some(disk.unwrap_or(false) || other.copy);
+            } else {
+                network = true;
             }
         }
-        reason
+        // (the same disk says so before the network)
+        disk.map(after).or(network.then_some(WaitReason::Network))
     }
 
     /// Starts every waiting operation that can start, in order; returns them.
@@ -217,7 +221,7 @@ mod tests {
     fn queue(ops: &[(u64, Lanes, bool)]) -> Queue {
         let mut q = Queue::default();
         for (id, lanes, queued) in ops {
-            q.add(OpId(*id), *queued);
+            q.add(OpId(*id), *queued, true);
             q.set_lanes(OpId(*id), lanes.clone());
         }
         q
@@ -243,7 +247,7 @@ mod tests {
     fn first_come_first_served_on_a_lane() {
         let mut q = queue(&[(1, disks(&[0]), false), (2, disks(&[0, 1]), false)]);
         assert_eq!(q.start_ready(), [OpId(1)]);
-        q.add(OpId(3), false);
+        q.add(OpId(3), false, true);
         q.set_lanes(OpId(3), disks(&[1]));
         assert!(
             q.start_ready().is_empty(),
@@ -254,12 +258,33 @@ mod tests {
     #[test]
     fn unknown_lanes_cannot_start_and_hold_nothing() {
         let mut q = Queue::default();
-        q.add(OpId(1), false);
-        q.add(OpId(2), false);
+        q.add(OpId(1), false, true);
+        q.add(OpId(2), false, true);
         q.set_lanes(OpId(2), disks(&[0]));
         assert_eq!(q.start_ready(), [OpId(2)]);
         q.set_lanes(OpId(1), disks(&[0]));
         assert!(q.start_ready().is_empty());
+    }
+
+    /// What it waits for says the words: a copy or not.
+    #[test]
+    fn what_waits_for_no_copy_does_not_say_so() {
+        let mut q = Queue::default();
+        for (id, queued, copy) in [(1, false, false), (2, false, false), (3, true, true)] {
+            q.add(OpId(id), queued, copy);
+            q.set_lanes(OpId(id), disks(&[0]));
+        }
+        assert_eq!(q.start_ready(), [OpId(1)]);
+        assert_eq!(q.wait_reason(OpId(2)), Some(WaitReason::AfterOther));
+        assert_eq!(q.wait_reason(OpId(3)), Some(WaitReason::AfterOther));
+        assert_eq!(WaitReason::AfterOther.text(), "après l'opération en cours");
+        // a copy among those it waits for
+        q.add(OpId(4), false, false);
+        q.set_lanes(OpId(4), disks(&[0]));
+        assert_eq!(q.wait_reason(OpId(4)), Some(WaitReason::AfterCurrent));
+        q.add(OpId(5), true, false);
+        q.set_lanes(OpId(5), disks(&[9]));
+        assert_eq!(q.wait_reason(OpId(5)), Some(WaitReason::AfterCurrent));
     }
 
     #[test]
@@ -279,7 +304,7 @@ mod tests {
     fn queued_goes_behind_all() {
         let mut q = queue(&[(1, disks(&[0]), false), (2, disks(&[1]), false)]);
         assert_eq!(q.start_ready(), [OpId(1), OpId(2)]);
-        q.add(OpId(3), true);
+        q.add(OpId(3), true, true);
         q.set_lanes(OpId(3), disks(&[5]));
         assert!(
             q.start_ready().is_empty(),
@@ -290,7 +315,7 @@ mod tests {
         q.remove(OpId(1));
         assert!(q.start_ready().is_empty());
         // one that comes after it, not queued, starts on a free disk
-        q.add(OpId(4), false);
+        q.add(OpId(4), false, true);
         q.set_lanes(OpId(4), disks(&[7]));
         assert_eq!(q.start_ready(), [OpId(4)]);
         q.remove(OpId(2));

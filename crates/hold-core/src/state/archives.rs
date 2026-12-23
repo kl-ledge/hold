@@ -140,7 +140,8 @@ impl Core {
     /// Alt Enter does nothing, without a word.
     pub(super) fn refused_key(&mut self, p: usize, t: usize, action: Action) -> bool {
         match action {
-            Action::MoveToOther
+            Action::Compress
+            | Action::MoveToOther
             | Action::NewFolder
             | Action::NewFile
             | Action::Delete

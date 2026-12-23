@@ -18,11 +18,31 @@ pub(crate) const NO_PASSWORD_HERE: &str = "ce format n'a pas de mot de passe";
 /// Nothing was given to pack.
 pub(crate) const NOTHING_TO_PACK: &str = "Rien à compresser.";
 
+/// Only links were given to pack.
+pub(crate) const ONLY_LINKS: &str = "Rien à compresser : les liens sont ignorés.";
+/// A source whose path no archive holds.
+pub(crate) const NAME_TOO_LONG: &str = "Son chemin est trop long pour une archive.";
+
 /// A file being packed that became shorter than the archive already says.
 pub(crate) const FILE_SHRANK: &str = "le fichier a raccourci pendant la compression.";
 
+/// A file that a folder or a link has replaced since it was found.
+pub(crate) const NO_LONGER_A_FILE: &str =
+    "Remplacé par un dossier ou un lien pendant la compression.";
+
 /// Beside the name of a member whose content is not what was packed.
 pub(crate) const DAMAGED_MEMBER: &str = "Ce fichier est abîmé dans l'archive.";
+
+/// A new archive that does not give back the names and the sizes of what was packed.
+pub(crate) const NOT_AS_PACKED: &str =
+    "L'archive n'a pas été gardée : relue, elle ne contient pas ce qui a été compressé.";
+
+/// An archive cut between two of its files.
+pub(crate) const END_MISSING: &str =
+    "La fin de cette archive manque : elle avait peut-être d'autres fichiers.";
+/// Files put after the mark that ends an archive.
+pub(crate) const MORE_AFTER_END: &str =
+    "Des fichiers suivent la fin de cette archive : ils n'ont pas été lus.";
 
 /// An archive that is no longer the one whose table was read.
 pub(crate) const ARCHIVE_CHANGED: &str = "l'archive a changé depuis sa lecture.";
@@ -60,6 +80,7 @@ pub fn text(e: &ArchiveError) -> String {
             "Le contenu dépasse la taille prévue : l'opération est arrêtée.".into()
         }
         ArchiveError::Cancelled => "Annulé.".into(),
+        ArchiveError::NothingPacked(_) => NOTHING_TO_PACK.into(),
         ArchiveError::Io(text) => text.clone(),
     }
 }

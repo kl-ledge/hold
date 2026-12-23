@@ -278,18 +278,13 @@ fn absurd_dates_and_sizes_do_not_panic() {
         fs::write(out.join(name), [7; 300]).unwrap();
     }
     let sources = [out.join("one"), out.join("two")];
-    let items = crate::pack::collect(&sources, &[]).unwrap();
+    let items = crate::pack::collect(&sources, &[], &|| false)
+        .unwrap()
+        .items;
     let zip = out.join("sizes.zip");
     let mut part = crate::pack::Part::One(File::create(&zip).unwrap(), zip.clone());
-    let mut ctx = crate::pack::CompressCtx {
-        progress: &mut |_| {},
-        cancelled: &|| false,
-        done: 0,
-        total: 0,
-        last_emit: 0,
-        was_cancelled: false,
-        current: String::new(),
-    };
+    let mut silent = |_| {};
+    let mut ctx = crate::pack::CompressCtx::new(&mut silent, &|| false, 0);
     // (the ZIP64 records hold the sizes as u64s)
     crate::zipwrite::write(&items, &mut part, 0, &mut ctx, true).unwrap();
     drop(part);
@@ -332,20 +327,15 @@ fn a_file_that_changed_since_it_was_collected_is_packed_as_it_is() {
     for (format, password) in WRITTEN {
         for size in [0, 1, 700, 99_000, 100_002, 100_004, 300_000] {
             let what = format!("{format:?} {password:?} {size}");
-            let mut items = crate::pack::collect(&sources, &[]).unwrap();
+            let mut items = crate::pack::collect(&sources, &[], &|| false)
+                .unwrap()
+                .items;
             items[0].size = size;
             items[1].size = size;
             let arch = out.join(format!("x.{}", format.extension()));
             let mut part = crate::pack::Part::One(File::create(&arch).unwrap(), arch.clone());
-            let mut ctx = crate::pack::CompressCtx {
-                progress: &mut |_| {},
-                cancelled: &|| false,
-                done: 0,
-                total: 0,
-                last_emit: 0,
-                was_cancelled: false,
-                current: String::new(),
-            };
+            let mut silent = |_| {};
+            let mut ctx = crate::pack::CompressCtx::new(&mut silent, &|| false, 0);
             crate::pack::write_items(&items, &mut part, format, 1, password, None, &mut ctx)
                 .unwrap();
             drop(part);
@@ -366,7 +356,7 @@ fn a_file_that_changed_since_it_was_collected_is_packed_as_it_is() {
 }
 
 /// Packs a file of 2 MB that `change` changes once some of it is read, then a small one.
-/// Gives the first file's bytes in the archive.
+/// Gives the first file's bytes in the archive, or the failures when it is not there.
 fn pack_while(
     format: Format,
     password: Option<&str>,
@@ -391,20 +381,21 @@ fn pack_while(
     let sources = [log, out.join("b.txt")];
     let made = compress_with(&sources, &arch, format, 1, &opts, &mut progress, &|| false);
     assert!(changed.get());
-    if let Err(e) = made {
-        assert_eq!(fs::read_dir(&out).unwrap().count(), 2, "nothing is left");
-        let _ = fs::remove_dir_all(&out);
-        return Err(e);
-    }
+    let made = made?;
+    assert_eq!(
+        fs::read_dir(&out).unwrap().count(),
+        3,
+        "nothing else is left"
+    );
     let opts = Options {
         password: password.map(Into::into),
         ..Default::default()
     };
     extract_with(&arch, &out.join("d"), &opts, &mut |_| {}, &|| false)?;
     assert_eq!(fs::read(out.join("d/b.txt")).unwrap(), b"after");
-    let got = fs::read(out.join("d/a.log")).unwrap();
+    let got = fs::read(out.join("d/a.log"));
     let _ = fs::remove_dir_all(&out);
-    Ok(got)
+    got.map_err(|_| ArchiveError::NothingPacked(made.failed))
 }
 
 /// A log that grows while it is packed: a tar holds what there was when it was opened, zip and
@@ -420,19 +411,20 @@ fn a_file_that_grows_while_it_is_packed_spoils_nothing() {
     }
 }
 
-/// One that is cut meanwhile: a tar said its size already, so it stops and names the file; zip
-/// and 7z hold what they read.
+/// One that is cut meanwhile: a tar said its size already, so it is begun again without it, and says
+/// so; zip and 7z hold what they read.
 #[test]
-fn a_file_that_shrinks_while_it_is_packed_stops_a_tar() {
+fn a_file_that_shrinks_while_it_is_packed_spoils_nothing() {
     for (format, password) in WRITTEN {
         let cut = pack_while(format, password, &|f| f.set_len(1 << 20).unwrap());
         if matches!(format, Format::Zip | Format::SevenZ) {
             assert_eq!(cut.map(|b| b.len()), Ok(1 << 20), "{format:?}");
             continue;
         }
-        match cut {
-            Err(ArchiveError::Io(text)) if text.contains("a.log") => {}
-            other => panic!("{format:?}: {:?}", other.map(|b| b.len())),
-        }
+        let ArchiveError::NothingPacked(left) = cut.unwrap_err() else {
+            panic!("{format:?}");
+        };
+        assert_eq!((left.len(), left[0].name.as_str()), (1, "a.log"));
+        assert_eq!(left[0].message, crate::messages::FILE_SHRANK);
     }
 }

@@ -9,10 +9,13 @@
 //! RAR 7's dictionaries over 4 GB) is refused up front with an error that says why, before anything is
 //! written.
 
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
-use crate::error::{ArchiveError, Result};
-use crate::{Secret, fs, own};
+use crate::error::{ArchiveError, At, Result};
+use crate::list::End;
+use crate::volume::volume_set;
+use crate::{Secret, fs, messages, own};
 
 /// Opens the archive (any volume of a set), with the password when one is given. Works also for
 /// archives that can't be extracted: their names still show.
@@ -34,6 +37,60 @@ pub(crate) fn extractable(a: &rarchive::Archive) -> Result<()> {
         return Err(ArchiveError::TooBig);
     }
     Ok(())
+}
+
+/// What the end of a RAR says. That of a RAR 5 is wrong when the mark of the last volume that is there is
+/// missing, or says that another one follows: rarchive takes the end of the file for the end of the
+/// archive. Older archives may have no mark, and that of encrypted names cannot be read here.
+pub(crate) fn end(path: &Path, go_on: &dyn Fn() -> Result<()>) -> Result<End> {
+    let last = volume_set(path).pop().unwrap_or_else(|| path.into());
+    let mut f = BufReader::new(fs::open(&last).at(&last)?);
+    let mut mark = [0; 8];
+    if f.read_exact(&mut mark).is_err() || &mark != b"Rar!\x1a\x07\x01\0" {
+        return Ok(End::Unknown);
+    }
+    loop {
+        go_on()?;
+        // (each block was read once, and its checksum compared)
+        let Ok((kind, flags)) = block(&mut f) else {
+            return Ok(End::Wrong(messages::END_MISSING));
+        };
+        match kind {
+            4 => return Ok(End::Unknown),
+            5 if flags & 1 != 0 => return Ok(End::Wrong(messages::END_MISSING)),
+            5 => return Ok(End::Whole),
+            _ => {}
+        }
+    }
+}
+
+/// Passes over a block of a RAR 5; gives its kind, and for the last one its flags.
+fn block(f: &mut (impl BufRead + Seek)) -> io::Result<(u64, u64)> {
+    fn number(f: &mut impl Read) -> io::Result<u64> {
+        let (mut n, mut shift) = (0, 0);
+        loop {
+            let mut b = [0];
+            f.read_exact(&mut b)?;
+            n |= u64::from(b[0] & 0x7f) << shift;
+            shift += 7;
+            if b[0] & 0x80 == 0 || shift > 56 {
+                return Ok(n);
+            }
+        }
+    }
+    f.read_exact(&mut [0; 4])?;
+    let len = number(f)?;
+    let mut head = Vec::new();
+    f.take(len.min(4 << 20)).read_to_end(&mut head)?;
+    let head = &mut &head[..];
+    let (kind, flags) = (number(head)?, number(head)?);
+    if flags & 1 != 0 {
+        number(head)?;
+    }
+    let data = if flags & 2 != 0 { number(head)? } else { 0 };
+    f.seek(SeekFrom::Current(i64::try_from(data).unwrap_or(i64::MAX)))?;
+    let about = if kind == 5 { number(head)? } else { 0 };
+    Ok((kind, about))
 }
 
 #[cfg(test)]

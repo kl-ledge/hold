@@ -51,6 +51,9 @@ const UNIT_ACTIONS: readonly string[] = [
   "open",
   "parent",
   "enterArchive",
+  "compress",
+  "unpack",
+  "checkArchive",
   "back",
   "forward",
   "driveRoot",
@@ -263,7 +266,8 @@ function isCard(value: unknown): value is OpCard {
     typeof value.status === "string" &&
     typeof value.detail === "string" &&
     Array.isArray(value.errors) &&
-    value.errors.every(isFailure)
+    value.errors.every(isFailure) &&
+    typeof value.close === "boolean"
   );
 }
 
@@ -310,7 +314,20 @@ function isOps(value: unknown): value is OpsView {
   );
 }
 
-const DIALOG_KINDS: readonly unknown[] = ["copy", "move", "duplicate", "newFolder", "newFile", "recycle", "delete", "quit", "password"];
+const DIALOG_KINDS: readonly unknown[] = [
+  "copy",
+  "move",
+  "duplicate",
+  "newFolder",
+  "newFile",
+  "recycle",
+  "delete",
+  "quit",
+  "password",
+  "compress",
+  "unpack",
+];
+const PACK_FORMATS: readonly unknown[] = ["zip", "sevenZ", "tarGz", "tarZst"];
 const ON_CONFLICTS: readonly unknown[] = ["ask", "replace", "skip", "keepBoth"];
 
 function isDialog(value: unknown): value is DialogView {
@@ -323,12 +340,16 @@ function isDialog(value: unknown): value is DialogView {
     typeof value.secret === "boolean" &&
     isNullableString(value.busy) &&
     (value.onConflict === null || ON_CONFLICTS.includes(value.onConflict)) &&
+    Array.isArray(value.formats) &&
+    value.formats.every((f) => isRecord(f) && PACK_FORMATS.includes(f.format) && typeof f.label === "string") &&
+    (value.format === null || PACK_FORMATS.includes(value.format)) &&
     isNullableString(value.refusal) &&
     typeof value.button === "string" &&
     typeof value.cancel === "string" &&
     typeof value.danger === "boolean" &&
     isNullableString(value.note) &&
     isStrings(value.names) &&
+    typeof value.id === "number" &&
     typeof value.shown === "number"
   );
 }

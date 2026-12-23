@@ -12,6 +12,9 @@ use hold_win::window::{set_dark_frame, set_round_corners};
 /// Label of Hold's only window; `capabilities/main.json` grants it Hold's commands.
 pub const MAIN: &str = "main";
 
+/// The least the window's inside is, at 100 %.
+const MIN_SIZE: (f64, f64) = (720.0, 420.0);
+
 /// The page's background before the page paints, as the theme's `--at-pane`
 /// (`styles/tokens.css`): no white flash at start, nor when the theme changes.
 fn pane_colour(theme: Theme) -> Color {
@@ -24,12 +27,12 @@ fn pane_colour(theme: Theme) -> Color {
 /// Creates the main window: opaque, without the system's frame (Hold draws its title bar),
 /// with Windows 11's corners and a frame that follows the theme.
 ///
-/// It opens where it was closed (`place`), if that is still on a screen.
+/// It opens where it was closed (`place`), whole on a screen ([`fitted`]).
 pub fn create_main(app: &AppHandle, place: Option<WindowPlace>) -> tauri::Result<WebviewWindow> {
     let window = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
         .title("Hold")
         .inner_size(1180.0, 760.0)
-        .min_inner_size(720.0, 420.0)
+        .min_inner_size(MIN_SIZE.0, MIN_SIZE.1)
         .decorations(false)
         .transparent(false)
         .background_color(pane_colour(Theme::Dark))
@@ -41,9 +44,7 @@ pub fn create_main(app: &AppHandle, place: Option<WindowPlace>) -> tauri::Result
         .zoom_hotkeys_enabled(false)
         .build()?;
     dress(&window);
-    if let Some(place) = place {
-        put(&window, place);
-    }
+    put(&window, place);
     window.show()?;
     let follower = window.clone();
     window.on_window_event(move |event| {
@@ -54,45 +55,168 @@ pub fn create_main(app: &AppHandle, place: Option<WindowPlace>) -> tauri::Result
     Ok(window)
 }
 
-/// The most of a window that may lie off every screen for it to come back where it was:
-/// at least this much of it must be on one.
-const MIN_VISIBLE: i64 = 64;
+/// A rectangle of the desktop, in physical pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Rect {
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+}
 
-/// Whether enough of `place` lies on one of `screens` (position and size, physical pixels).
-fn on_a_screen(place: &WindowPlace, screens: &[(i32, i32, u32, u32)]) -> bool {
-    screens.iter().any(|&(x, y, w, h)| {
-        let left = i64::from(place.x).max(i64::from(x));
-        let right = (i64::from(place.x) + i64::from(place.width)).min(i64::from(x) + i64::from(w));
-        let top = i64::from(place.y).max(i64::from(y));
-        let bottom =
-            (i64::from(place.y) + i64::from(place.height)).min(i64::from(y) + i64::from(h));
-        right - left >= MIN_VISIBLE && bottom - top >= MIN_VISIBLE
+impl Rect {
+    /// How many pixels of it are in `other`.
+    fn within(&self, other: &Rect) -> u64 {
+        let side = |a: i32, long: u32, b: i32, other: u32| {
+            let end = (i64::from(a) + i64::from(long)).min(i64::from(b) + i64::from(other));
+            u64::try_from(end - i64::from(a.max(b))).unwrap_or(0)
+        };
+        side(self.x, self.width, other.x, other.width)
+            * side(self.y, self.height, other.y, other.height)
+    }
+}
+
+/// A screen: what the taskbar leaves of it, and its scaling (1.5 at 150 %).
+#[derive(Debug, Clone, Copy)]
+struct Screen {
+    area: Rect,
+    scale: f64,
+}
+
+/// The screen that shows most of `of`, `home`'s when none does.
+fn main_screen<'a>(of: &Rect, screens: &'a [Screen], home: usize) -> Option<&'a Screen> {
+    let shown = |s: &Screen| of.within(&s.area);
+    (screens.iter().max_by_key(|s| shown(s)))
+        .filter(|s| shown(s) > 0)
+        .or(screens.get(home))
+        .or(screens.first())
+}
+
+/// Where the window's inside goes when `wanted` is asked: there if the screens show all of it, on
+/// one or across several; else in the screen that shows most of it (`home`'s when none does), moved
+/// and made smaller as far as needed. Never under [`MIN_SIZE`], but on a screen smaller than that.
+fn fitted(wanted: Rect, screens: &[Screen], home: usize) -> Rect {
+    let shown = |s: &Screen| wanted.within(&s.area);
+    let all = u64::from(wanted.width) * u64::from(wanted.height);
+    if screens.iter().map(shown).sum::<u64>() >= all {
+        return wanted;
+    }
+    let Some(Screen { area, scale }) = main_screen(&wanted, screens, home) else {
+        return wanted;
+    };
+    let side = |long: u32, min: f64, room: u32| long.max((min * scale).round() as u32).min(room);
+    let width = side(wanted.width, MIN_SIZE.0, area.width);
+    let height = side(wanted.height, MIN_SIZE.1, area.height);
+    let start = |at: i32, long: u32, from: i32, room: u32| {
+        at.clamp(from, from.saturating_add_unsigned(room - long))
+    };
+    Rect {
+        x: start(wanted.x, width, area.x, area.width),
+        y: start(wanted.y, height, area.y, area.height),
+        width,
+        height,
+    }
+}
+
+/// Where a window kept at `place` opens: its corner, its inside's size, and the scaling of the
+/// screen it goes on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Opening {
+    corner: (i32, i32),
+    size: (u32, u32),
+    scale: f64,
+}
+
+/// Where the window opens when `place` is asked (its corner and its inside's size): there, to the
+/// pixel, if it fits ([`fitted`]). `edge` says how far the inside is from the corner on a screen at
+/// some scaling. `None` when no screen is known: Windows puts it.
+fn opening(
+    place: Rect,
+    screens: &[Screen],
+    home: usize,
+    edge: impl Fn(f64) -> (i32, i32),
+) -> Option<Opening> {
+    let inside = |edge: (i32, i32)| Rect {
+        x: place.x + edge.0,
+        y: place.y + edge.1,
+        ..place
+    };
+    let on = main_screen(&inside(edge(1.0)), screens, home)?;
+    let edge = edge(on.scale);
+    let wanted = inside(edge);
+    let at = fitted(wanted, screens, home);
+    Some(Opening {
+        corner: (at.x - edge.0, at.y - edge.1),
+        size: (at.width, at.height),
+        scale: on.scale,
     })
 }
 
-/// Puts the hidden window back where it was closed, maximized if it was; left where Windows
-/// puts it when that place is off every screen now.
-fn put(window: &WebviewWindow, place: WindowPlace) {
-    let screens: Vec<_> = window
-        .available_monitors()
-        .unwrap_or_default()
-        .iter()
-        .map(|m| {
-            (
-                m.position().x,
-                m.position().y,
-                m.size().width,
-                m.size().height,
-            )
+/// Puts the hidden window where it was closed, maximized if it was, or leaves it where Windows
+/// puts a first one; whole on a screen either way.
+fn put(window: &WebviewWindow, place: Option<WindowPlace>) {
+    let screens = window.available_monitors().unwrap_or_default();
+    let here = window.current_monitor().ok().flatten();
+    let home = here.and_then(|h| screens.iter().position(|m| m.position() == h.position()));
+    let screens: Vec<Screen> = (screens.iter())
+        .map(|m| Screen {
+            area: Rect {
+                x: m.work_area().position.x,
+                y: m.work_area().position.y,
+                width: m.work_area().size.width,
+                height: m.work_area().size.height,
+            },
+            scale: m.scale_factor(),
         })
         .collect();
-    if !on_a_screen(&place, &screens) {
+    let (Ok(corner), Ok(size)) = (window.outer_position(), window.inner_size()) else {
         return;
+    };
+    let wanted = match place {
+        Some(p) => Rect {
+            x: p.x,
+            y: p.y,
+            width: p.width,
+            height: p.height,
+        },
+        None => Rect {
+            x: corner.x,
+            y: corner.y,
+            width: size.width,
+            height: size.height,
+        },
+    };
+    // (at the top, Windows 11 alone keeps one, of a pixel or two)
+    let top = edge_above(window) > 0;
+    let edge = |scale: f64| {
+        let above = if top { scale.round() as i32 } else { 0 };
+        (hold_win::window::resize_edge(scale), above)
+    };
+    if let Some(to) = opening(wanted, &screens, home.unwrap_or(0), edge)
+        && (place.is_some() || to.corner != (corner.x, corner.y) || to.size != size.into())
+    {
+        let (x, y) = to.corner;
+        let least = |min: f64| (min * to.scale).floor() as u32;
+        let _ = window.set_position(PhysicalPosition::new(x, y));
+        if to.size.0 < least(MIN_SIZE.0) || to.size.1 < least(MIN_SIZE.1) {
+            let _ = window.set_min_size(Some(PhysicalSize::new(to.size.0, to.size.1)));
+        }
+        let _ = window.set_size(PhysicalSize::new(to.size.0, to.size.1));
+        // (a screen at another scaling can have moved it)
+        if (window.outer_position()).is_ok_and(|now| (now.x, now.y) != (x, y)) {
+            let _ = window.set_position(PhysicalPosition::new(x, y));
+        }
     }
-    let _ = window.set_position(PhysicalPosition::new(place.x, place.y));
-    let _ = window.set_size(PhysicalSize::new(place.width, place.height));
-    if place.maximized {
+    if place.is_some_and(|p| p.maximized) {
         let _ = window.maximize();
+    }
+}
+
+/// How far below its corner the window's inside begins.
+fn edge_above(window: &WebviewWindow) -> i32 {
+    match (window.inner_position(), window.outer_position()) {
+        (Ok(inner), Ok(outer)) => inner.y - outer.y,
+        _ => 0,
     }
 }
 
@@ -148,30 +272,196 @@ fn follow_theme(window: &WebviewWindow, theme: Theme) {
 mod tests {
     use super::*;
 
-    fn place(x: i32, y: i32) -> WindowPlace {
-        WindowPlace {
+    #[test]
+    fn the_window_opens_whole_on_a_screen() {
+        type R = (i32, i32, u32, u32);
+        let rect = |(x, y, width, height): R| Rect {
             x,
             y,
-            width: 1180,
-            height: 760,
-            maximized: false,
+            width,
+            height,
+        };
+        let screen = |area: R, scale: f64| Screen {
+            area: rect(area),
+            scale,
+        };
+        // (a taskbar of 48 px at 100 %)
+        let small = [screen((0, 0, 1280, 672), 1.0)];
+        let laptop = [screen((0, 0, 1920, 1008), 1.5)];
+        let two = [
+            screen((0, 0, 2560, 1392), 1.0),
+            screen((2560, 0, 1920, 1032), 1.0),
+        ];
+        let left = [
+            screen((0, 0, 1920, 1032), 1.0),
+            screen((-1920, 40, 1920, 1040), 1.0),
+        ];
+        let tiny = [screen((0, 0, 640, 360), 1.0)];
+        let cases: [(&str, R, &[Screen], usize, R); 17] = [
+            (
+                "first start, room",
+                (60, 60, 1180, 760),
+                &two,
+                0,
+                (60, 60, 1180, 760),
+            ),
+            (
+                "first start, 1280 x 720",
+                (60, 0, 1180, 760),
+                &small,
+                0,
+                (60, 0, 1180, 672),
+            ),
+            (
+                "under the taskbar",
+                (60, 100, 1180, 600),
+                &small,
+                0,
+                (60, 72, 1180, 600),
+            ),
+            (
+                "first start, 150 %",
+                (78, 78, 1770, 1140),
+                &laptop,
+                0,
+                (78, 0, 1770, 1008),
+            ),
+            (
+                "wider than the screen",
+                (0, 0, 2560, 1392),
+                &small,
+                0,
+                (0, 0, 1280, 672),
+            ),
+            (
+                "the second screen",
+                (3000, 200, 1180, 760),
+                &two,
+                0,
+                (3000, 200, 1180, 760),
+            ),
+            (
+                "across both",
+                (2000, 100, 1180, 760),
+                &two,
+                0,
+                (2000, 100, 1180, 760),
+            ),
+            (
+                "across both, too low",
+                (2000, 500, 1180, 760),
+                &two,
+                0,
+                (1380, 500, 1180, 760),
+            ),
+            (
+                "half off the left",
+                (-600, 0, 1180, 760),
+                &two,
+                0,
+                (0, 0, 1180, 760),
+            ),
+            (
+                "half off the right",
+                (4000, 0, 1180, 760),
+                &two,
+                0,
+                (3300, 0, 1180, 760),
+            ),
+            (
+                "a screen gone",
+                (5000, 90, 1180, 760),
+                &two[..1],
+                0,
+                (1380, 90, 1180, 760),
+            ),
+            (
+                "a screen gone, home",
+                (9000, 90, 1180, 760),
+                &two,
+                1,
+                (3300, 90, 1180, 760),
+            ),
+            (
+                "left of the first, above",
+                (-1800, 0, 1180, 760),
+                &left,
+                0,
+                (-1800, 40, 1180, 760),
+            ),
+            (
+                "too small, off",
+                (-50, 0, 200, 100),
+                &small,
+                0,
+                (0, 0, 720, 420),
+            ),
+            (
+                "too small, off, 150 %",
+                (-50, 0, 200, 100),
+                &laptop,
+                0,
+                (0, 0, 1080, 630),
+            ),
+            (
+                "less room than the least",
+                (0, 0, 1180, 760),
+                &tiny,
+                0,
+                (0, 0, 640, 360),
+            ),
+            (
+                "no screen known",
+                (5, 5, 1180, 760),
+                &[],
+                0,
+                (5, 5, 1180, 760),
+            ),
+        ];
+        for (what, wanted, screens, home, want) in cases {
+            assert_eq!(fitted(rect(wanted), screens, home), rect(want), "{what}");
         }
     }
 
+    /// A place kept is taken again to the pixel, on a screen at any scaling, start after start;
+    /// one that does not fit any more is moved by its inside, with that screen's own edges.
     #[test]
-    fn a_window_comes_back_only_onto_a_screen() {
-        let screens = [(0, 0, 2560, 1440), (2560, 0, 1920, 1080)];
-        assert!(on_a_screen(&place(100, 100), &screens));
-        assert!(
-            on_a_screen(&place(3000, 200), &screens),
-            "the second screen"
-        );
-        assert!(
-            on_a_screen(&place(-1100, 0), &screens),
-            "80 px still on the first"
-        );
-        assert!(!on_a_screen(&place(-1150, 0), &screens), "30 px only");
-        assert!(!on_a_screen(&place(5000, 0), &screens), "a screen gone");
-        assert!(!on_a_screen(&place(100, 100), &[]));
+    fn a_place_kept_does_not_drift() {
+        let rect = |x, y, width, height| Rect {
+            x,
+            y,
+            width,
+            height,
+        };
+        let screens = [
+            Screen {
+                area: rect(0, 0, 1920, 1032),
+                scale: 1.0,
+            },
+            Screen {
+                area: rect(1920, 0, 2880, 1728),
+                scale: 1.5,
+            },
+        ];
+        // (Windows 11's, measured)
+        let edge = |scale: f64| if scale > 1.2 { (11, 2) } else { (8, 1) };
+        let open = |place| opening(place, &screens, 0, edge).unwrap();
+        for (place, scale) in [
+            (rect(100, 100, 1180, 760), 1.0),
+            (rect(2500, 300, 1770, 1140), 1.5),
+            // snapped to the left, then to the right, of the second screen
+            (rect(1920 - 11, -2, 1440, 1728), 1.5),
+            (rect(3360 - 11, -2, 1440, 1728), 1.5),
+        ] {
+            let at = open(place);
+            assert_eq!(at.corner, (place.x, place.y), "{place:?}");
+            assert_eq!((at.size, at.scale), ((place.width, place.height), scale));
+        }
+        // out at the right: its inside ends with the screen, and it stays there the next time
+        let at = open(rect(4000, 300, 1770, 1140));
+        assert_eq!(at.corner, (4800 - 1770 - 11, 300));
+        let again = open(rect(at.corner.0, at.corner.1, at.size.0, at.size.1));
+        assert_eq!(again, at);
+        assert_eq!(opening(rect(5, 5, 1180, 760), &[], 0, edge), None);
     }
 }

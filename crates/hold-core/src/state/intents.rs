@@ -359,6 +359,9 @@ impl Core {
             | Action::FocusPreview => {}
             // lot 3's operations (`state/ops.rs`)
             Action::CopyToOther
+            | Action::Compress
+            | Action::Unpack
+            | Action::CheckArchive
             | Action::MoveToOther
             | Action::NewFolder
             | Action::Delete

@@ -17,6 +17,7 @@ use super::archives::Out;
 use super::passwords::Waiting;
 use super::tab::Target;
 use super::{Core, Effects, OpenJob};
+use crate::archive::opens_on_enter;
 use crate::format::datetime_fr;
 use crate::keymap::Action;
 use crate::listing::TabId;
@@ -25,11 +26,12 @@ use crate::ops::dest::{self, Dest};
 use crate::ops::messages as words;
 use crate::ops::names::{self, NameRefusal};
 use crate::ops::pace::{self, CardIn, SpeedMeter, Stage};
+use crate::ops::pack::{self, PackFormat};
 use crate::ops::queue::{Lanes, Queue};
 use crate::ops::undo::{History, Record, inverse};
 use crate::ops::view::{
-    CardState, DialogKind, DialogView, FieldView, Indicator, OpCard, OpsView, OpsWindow,
-    QuestionView,
+    CardState, DialogKind, DialogView, FieldView, FormatView, Indicator, OpCard, OpsView,
+    OpsWindow, QuestionView,
 };
 use crate::ops::{Done, Failure, Mode, OnConflict, OpId, Outcome, Progress, Resolve, Source, Work};
 use crate::path;
@@ -186,8 +188,10 @@ struct Op {
     meter: SpeedMeter,
     failures: Vec<Failure>,
     fatal: Option<String>,
-    /// Links of an archive left out.
+    /// Links left out, of an archive or of what is compressed.
     links: u64,
+    /// What its card says once all went well, when that is more than its title.
+    result: Option<String>,
     /// « File d'attente »: behind the queue.
     queued: bool,
     /// « Fermer » on its error card.
@@ -225,6 +229,7 @@ impl Op {
             since_end_ms: since_end,
             asking,
             dismissed: self.dismissed,
+            stays: self.stays(),
         })
     }
 
@@ -234,6 +239,11 @@ impl Op {
 
     fn ended(&self) -> bool {
         matches!(self.state, OpState::Ended(_))
+    }
+
+    /// Its card stays until « Fermer » even when all went well: a test.
+    fn stays(&self) -> bool {
+        matches!(self.work, Work::Check { .. })
     }
 
     /// Counted by bytes, or by items (a deletion).
@@ -274,6 +284,8 @@ struct Dialog {
     /// The sources are in an archive: what comes out of it.
     out: Option<Out>,
     field: Option<FieldView>,
+    /// « Compresser »'s.
+    format: Option<PackFormat>,
     refusal: Option<String>,
     /// The window's number when it opened, which the Delete window's check of the recycle bin
     /// has too, and what that refuses (`None` until known).
@@ -373,6 +385,9 @@ impl Core {
             }
             Action::CopyToOther => self.open_transfer(p, t, Mode::Copy),
             Action::MoveToOther => self.open_transfer(p, t, Mode::Move),
+            Action::Compress => self.open_compress(p, t),
+            Action::Unpack => self.open_unpack(p, t),
+            Action::CheckArchive => self.check_archives(p, t, fx),
             Action::NewFolder => self.open_create(p, t, DialogKind::NewFolder),
             Action::NewFile => self.open_create(p, t, DialogKind::NewFile),
             Action::Delete => self.open_delete(p, t, false, fx),
@@ -465,7 +480,11 @@ impl Core {
         field: Option<FieldView>,
     ) {
         self.ops.next_check += 1;
-        let out = self.members(p, t, &sources);
+        // (whole archives are files of the disk, wherever the tab is)
+        let out = match kind {
+            DialogKind::Unpack => None,
+            _ => self.members(p, t, &sources),
+        };
         self.ops.dialog = Some(Dialog {
             out,
             kind,
@@ -473,6 +492,7 @@ impl Core {
             base: self.tab(p, t).path().to_path_buf(),
             sources,
             field,
+            format: (kind == DialogKind::Compress).then(PackFormat::default),
             refusal: None,
             check: self.ops.next_check,
             refused: None,
@@ -499,13 +519,77 @@ impl Core {
         if sources.is_empty() {
             return;
         }
-        let other = if self.panes.len() > 1 { 1 - p } else { p };
-        let dir = self.disk_folder(other, self.panes[other].active);
+        let dir = self.other_folder(p);
         let kind = match mode {
             Mode::Copy => DialogKind::Copy,
             Mode::Move => DialogKind::Move,
         };
         self.open_dialog(p, t, kind, sources, Some(destination(&dir)));
+    }
+
+    /// The folder of the disk F5, Alt F5 and Alt F9 propose: the other pane's, even hidden.
+    fn other_folder(&self, p: usize) -> PathBuf {
+        let other = if self.panes.len() > 1 { 1 - p } else { p };
+        self.disk_folder(other, self.panes[other].active)
+    }
+
+    /// Alt F5: a new archive in the other pane's folder, its name selected without its extension.
+    fn open_compress(&mut self, p: usize, t: usize) {
+        let sources = self.selection(p, t);
+        if sources.is_empty() {
+            return;
+        }
+        let name = pack::archive_name(&sources, self.tab(p, t).path(), PackFormat::default());
+        let field = archive_field(&path::join(&self.other_folder(p), &name));
+        self.open_dialog(p, t, DialogKind::Compress, sources, Some(field));
+    }
+
+    /// The archives Alt F9 and Alt Shift F9 take: those marked, else the one under the cursor;
+    /// inside one, that one. By their names. None: the alert line says so.
+    fn archives_here(&mut self, p: usize, t: usize) -> Vec<Source> {
+        let tab = self.tab(p, t);
+        if let Some(place) = tab.place.archive().filter(|_| tab.inside()) {
+            let name = path::file_name(&place.file).unwrap_or_default().to_string();
+            return vec![Source {
+                path: place.file.clone(),
+                name,
+                is_dir: false,
+            }];
+        }
+        let is_archive = |s: &Source| !s.is_dir && opens_on_enter(&s.name);
+        let mut found = self.selection(p, t);
+        found.retain(is_archive);
+        if found.is_empty() {
+            let under = tab.list.entry_at(tab.cursor.row, tab.up());
+            let under = under.map(|e| Source::new(tab.path(), &e.name, e.is_dir()));
+            found.extend(under.filter(is_archive));
+        }
+        if found.is_empty() {
+            self.say(p, t, alerts::NO_ARCHIVE);
+        }
+        found
+    }
+
+    /// Alt F9: the « Extraire » window.
+    fn open_unpack(&mut self, p: usize, t: usize) {
+        let archives = self.archives_here(p, t);
+        if !archives.is_empty() {
+            let field = destination(&self.other_folder(p));
+            self.open_dialog(p, t, DialogKind::Unpack, archives, Some(field));
+        }
+    }
+
+    /// Alt Shift F9: the test starts, its card says the rest.
+    fn check_archives(&mut self, p: usize, t: usize, fx: &mut Effects) {
+        let found = self.archives_here(p, t);
+        if found.is_empty() {
+            return;
+        }
+        if !self.tab(p, t).inside() {
+            self.unmark_sources(p, t, &found);
+        }
+        let archives = paths_of_each(&found);
+        self.start_once(Work::Check { archives }, self.tab(p, t).id, fx);
     }
 
     /// F7, Shift F4.
@@ -584,8 +668,13 @@ impl Core {
         };
         if let Some(refused) = refused {
             // (proposed for a hidden tab nobody listed yet: the state could not know)
+            let new = match &asked.work {
+                Work::Compress { dest, .. } => Some(dest.as_path()),
+                _ => None,
+            };
             let field = d.field.as_mut().filter(|f| {
-                asked.work.dest().is_some_and(|(dest, _)| {
+                let dest = new.or(asked.work.dest().map(|(dest, _)| dest));
+                dest.is_some_and(|dest| {
                     path::same(Path::new(&f.value), dest)
                         && refused
                             .archive
@@ -595,7 +684,10 @@ impl Core {
             });
             let folder = refused.archive.as_deref().and_then(path::parent);
             if let (Some(field), Some(folder)) = (field, folder) {
-                *field = destination(&folder);
+                *field = match new.and_then(path::file_name) {
+                    Some(name) => archive_field(&path::join(&folder, name)),
+                    None => destination(&folder),
+                };
                 self.ops.next_check += 1;
                 d.shown = self.ops.next_check;
             }
@@ -649,6 +741,21 @@ impl Core {
             && d.shown == shown
         {
             d.asked = None;
+        }
+    }
+
+    /// Another format chosen in the « Compresser » window `shown`, its field holding `text`: the
+    /// extension is changed ([`pack::with_format`]), the name typed kept, and nothing starts until
+    /// the next press.
+    pub fn dialog_format(&mut self, shown: u64, text: &str, format: PackFormat) {
+        if let Some(d) = &mut self.ops.dialog
+            && d.shown == shown
+            && d.kind == DialogKind::Compress
+        {
+            d.format = Some(format);
+            d.field = Some(archive_field(Path::new(&pack::with_format(text, format))));
+            d.asked = None;
+            d.refusal = None;
         }
     }
 
@@ -743,26 +850,79 @@ impl Core {
                             },
                         };
                         if !known {
-                            // (the same press twice: its answer is on its way)
-                            let same = |a: &Asked| a.work == work && a.queued == queued;
-                            if d.asked.as_ref().is_some_and(same) {
-                                return fx;
-                            }
-                            let check = self.next_window();
-                            if let Some(d) = &mut self.ops.dialog {
-                                d.refusal = None;
-                                d.asked = Some(Asked {
-                                    check,
-                                    work: work.clone(),
-                                    queued,
-                                });
-                            }
-                            fx.dest_checks.push(DestCheckJob { check, work });
+                            self.look_first(work, queued, &mut fx);
                             return fx;
                         }
                         vec![work]
                     }
                 }
+            }
+            DialogKind::Compress => {
+                let typed = self.env.vars.expand(text);
+                let typed = typed.trim();
+                let chosen = d.format.unwrap_or_default();
+                // (the extension typed says the format; without one, the format chosen gives it)
+                let format = PackFormat::of(typed).unwrap_or(chosen);
+                let typed = match typed.ends_with(['\\', '/']) {
+                    true => typed.to_string() + &pack::archive_name(&d.sources, &d.base, format),
+                    false => pack::with_format(typed, format),
+                };
+                let dest = match dest::read(&typed, &d.base, &[], Mode::Copy) {
+                    Ok(Dest::To(dest)) => dest,
+                    // (a folder may have an archive's name)
+                    Ok(Dest::Duplicate) => d.base.clone(),
+                    Err(dest::DestRefusal::Empty) => {
+                        refuse(self, NameRefusal::Empty.text());
+                        return fx;
+                    }
+                    Err(e) => {
+                        refuse(self, e.text());
+                        return fx;
+                    }
+                };
+                let Some(folder) = path::parent(&dest) else {
+                    refuse(self, NameRefusal::Empty.text());
+                    return fx;
+                };
+                let known = self.known_folder(&folder);
+                let work = Work::Compress {
+                    sources: d.sources.clone(),
+                    dest,
+                    format,
+                };
+                if !known {
+                    self.look_first(work, queued, &mut fx);
+                    return fx;
+                }
+                vec![work]
+            }
+            DialogKind::Unpack => {
+                let typed = self.env.vars.expand(text);
+                let dest = match dest::read(&typed, &d.base, &[], Mode::Copy) {
+                    Ok(Dest::To(dest)) => dest,
+                    Ok(Dest::Duplicate) => d.base.clone(),
+                    Err(e) => {
+                        refuse(self, e.text());
+                        return fx;
+                    }
+                };
+                let into_one = |s: &Source| path::below(&s.path, &dest).is_some();
+                if d.sources.iter().any(into_one) {
+                    refuse(self, alerts::ARCHIVE_READ_ONLY.to_string());
+                    return fx;
+                }
+                let known = self.known_folder(&dest);
+                let work = Work::Unpack {
+                    archives: paths_of_each(&d.sources),
+                    dest,
+                    on_conflict,
+                    answers: Vec::new(),
+                };
+                if !known {
+                    self.look_first(work, queued, &mut fx);
+                    return fx;
+                }
+                vec![work]
             }
             DialogKind::Duplicate | DialogKind::NewFile | DialogKind::NewFolder => {
                 let nested = d.kind == DialogKind::NewFolder;
@@ -823,12 +983,36 @@ impl Core {
         fx
     }
 
+    /// The window stays while its destination is looked at ([`on_dest_check`](Self::on_dest_check)),
+    /// then `work` starts.
+    fn look_first(&mut self, work: Work, queued: bool, fx: &mut Effects) {
+        let check = self.next_window();
+        let Some(d) = &mut self.ops.dialog else {
+            return;
+        };
+        // (the same press twice: its answer is on its way)
+        let same = |a: &Asked| a.work == work && a.queued == queued;
+        if d.asked.as_ref().is_some_and(same) {
+            return;
+        }
+        d.refusal = None;
+        d.asked = Some(Asked {
+            check,
+            work: work.clone(),
+            queued,
+        });
+        fx.dest_checks.push(DestCheckJob { check, work });
+    }
+
     /// The window closes and what it asked starts, its sources unmarked.
     fn start_asked(&mut self, works: Vec<Work>, queued: bool, fx: &mut Effects) {
         let Some(d) = self.ops.dialog.take() else {
             return;
         };
-        if let Some((p, t)) = self.locate(d.tab) {
+        // (an archive taken from inside it is no entry of the list)
+        if let Some((p, t)) = self.locate(d.tab)
+            && (d.kind != DialogKind::Unpack || !self.tab(p, t).inside())
+        {
             self.unmark_sources(p, t, &d.sources);
         }
         for work in works {
@@ -869,8 +1053,9 @@ impl Core {
             Origin::Undo(r) => words::undo_title(&r.title),
             _ => words::title(&work),
         };
-        // (a file of an archive opened changes nothing that could be redone)
-        if matches!(origin, Origin::New) && !matches!(work, Work::OpenMember { .. }) {
+        // (a file of an archive opened, or a test, changes nothing that could be redone)
+        let changes = !matches!(work, Work::OpenMember { .. } | Work::Check { .. });
+        if matches!(origin, Origin::New) && changes {
             self.ops.history.new_op();
         }
         let now = self.now();
@@ -892,13 +1077,14 @@ impl Core {
             failures: Vec::new(),
             fatal: None,
             links: 0,
+            result: None,
             queued,
             dismissed: false,
             clear_clip: false,
             seen: Stage::Hidden,
         });
         if !short {
-            self.ops.queue.add(id, queued);
+            self.ops.queue.add(id, queued, work.copies());
         }
         fx.ops.push(OpJob { id, work, short });
         id
@@ -931,10 +1117,17 @@ impl Core {
     pub(super) fn drop_held(&mut self, id: OpId) -> Option<TabId> {
         let at = self.ops.held.iter().position(|h| h.id == id)?;
         let h = self.ops.held.remove(at);
-        if let Origin::Redo(record, taken) = h.origin {
-            self.ops.history.give_back_redo(*record, taken);
-        }
+        self.give_back(h.origin);
         Some(h.tab)
+    }
+
+    /// An operation did nothing: an undo, or a redo, can be asked again.
+    fn give_back(&mut self, origin: Origin) {
+        match origin {
+            Origin::New => {}
+            Origin::Undo(record) => self.ops.history.give_back_undo(*record),
+            Origin::Redo(record, taken) => self.ops.history.give_back_redo(*record, taken),
+        }
     }
 
     fn op_mut(&mut self, id: OpId) -> Option<&mut Op> {
@@ -1073,7 +1266,10 @@ impl Core {
                 .collect();
             self.ops.questions.pop_front();
             if let Some(Op {
-                work: Work::Transfer { answers, .. } | Work::Extract { answers, .. },
+                work:
+                    Work::Transfer { answers, .. }
+                    | Work::Extract { answers, .. }
+                    | Work::Unpack { answers, .. },
                 ..
             }) = self.op_mut(op)
             {
@@ -1147,14 +1343,17 @@ impl Core {
         }
     }
 
-    /// « Annuler » on a card: a waiting operation leaves the queue, its card with it; one
-    /// under way stops, what it did staying (its end comes through
+    /// « Annuler » on a card: a waiting operation leaves the queue, its card with it (an undo or a
+    /// redo can be asked again); one under way stops, what it did staying (its end comes through
     /// [`on_op_done`](Self::on_op_done)).
     pub fn op_cancel(&mut self, id: OpId) -> Effects {
         let mut fx = Effects::default();
         if self.ops.queue.is_waiting(id) {
             self.ops.queue.remove(id);
-            self.ops.list.retain(|o| o.id != id);
+            if let Some(at) = self.ops.list.iter().position(|o| o.id == id) {
+                let op = self.ops.list.remove(at);
+                self.give_back(op.origin);
+            }
             self.ops.questions.retain(|q| q.op() != id);
             fx.op_control.push((id, OpControl::Cancel));
             self.run_queue(&mut fx);
@@ -1195,7 +1394,8 @@ impl Core {
             return fx;
         };
         // (closed without a card: a window or the alert line says it)
-        let archive = self.ops.list[at].work.archive().map(Path::to_path_buf);
+        let own = self.ops.list[at].work.archive();
+        let archive = outcome.archive.as_deref().or(own).map(Path::to_path_buf);
         if let Some(archive) = archive
             && !outcome.cancelled
             && (outcome.program || outcome.locked.is_some())
@@ -1232,6 +1432,22 @@ impl Core {
         op.failures = outcome.failed.clone();
         op.fatal = outcome.fatal.clone();
         op.links = outcome.links;
+        op.result = match (&op.work, outcome.done.last()) {
+            (Work::Check { archives }, _) => Some(words::checked(
+                archives.len(),
+                outcome.files,
+                (outcome.unverified, outcome.open_ended),
+            )),
+            // (under the name it has; in a folder made for it, the last thing made there)
+            (Work::Compress { .. }, Some(Done::Created { path })) => {
+                path::file_name(path).map(words::compressed)
+            }
+            (Work::Compress { .. }, Some(Done::Unpacked { made, .. })) => made
+                .last()
+                .and_then(|(rel, _)| rel.to_str()?.rsplit('\\').next())
+                .map(words::compressed),
+            _ => None,
+        };
         let (work, title, origin, tab) =
             (op.work.clone(), op.title.clone(), op.origin.clone(), op.tab);
         let record = |title: String| Record {
@@ -1239,6 +1455,7 @@ impl Core {
             title,
             done: outcome.done.clone(),
             seen: outcome.seen.clone(),
+            order: 0,
         };
         // (refused, or cancelled, before it did anything: it can be asked again)
         let unbegun = (outcome.fatal.is_some() || outcome.cancelled) && outcome.done.is_empty();
@@ -1253,16 +1470,11 @@ impl Core {
                 }
             }
             Origin::New => {}
-            Origin::Undo(asked) if unbegun => {
-                self.ops.history.push(*asked);
-            }
+            Origin::Undo(_) | Origin::Redo(..) if unbegun => self.give_back(origin),
             Origin::Undo(undone) => {
                 if !outcome.done.is_empty() {
                     self.ops.history.push_redo(*undone);
                 }
-            }
-            Origin::Redo(asked, taken) if unbegun => {
-                self.ops.history.give_back_redo(*asked, taken);
             }
             Origin::Redo(..) => self.ops.history.push(record(title.clone())),
         }
@@ -1622,6 +1834,7 @@ impl Core {
                         status: words::WAITING.to_string(),
                         detail: reason.text().to_string(),
                         errors: Vec::new(),
+                        close: false,
                     });
                 }
                 continue;
@@ -1699,7 +1912,10 @@ impl Core {
             (Stage::Result(pace::Outcome::Done), _) => (
                 CardState::Done,
                 "fini".to_string(),
-                words::done_detail(&op.work, &op.title),
+                match &op.result {
+                    Some(result) => result.clone(),
+                    None => words::done_detail(&op.work, &op.title),
+                },
             ),
             (Stage::Result(pace::Outcome::Cancelled), _) => {
                 (CardState::Cancelled, "annulé".to_string(), String::new())
@@ -1751,6 +1967,7 @@ impl Core {
             status,
             detail,
             errors: op.failures.clone(),
+            close: state == CardState::Errors || (state == CardState::Done && op.stays()),
         }
     }
 
@@ -1811,12 +2028,15 @@ impl Core {
             secret: false,
             busy: d.asked.as_ref().map(|_| alerts::CHECKING.to_string()),
             on_conflict: None,
+            formats: Vec::new(),
+            format: d.format,
             refusal: d.refusal.clone(),
             button: button.to_string(),
             cancel: cancel.clone(),
             danger: false,
             note: None,
             names: Vec::new(),
+            id: d.check,
             shown: d.shown,
         };
         Some(match d.kind {
@@ -1834,6 +2054,28 @@ impl Core {
                     "Déplacer",
                     words::transfer_prompt(Mode::Move, &d.sources),
                     "Déplacer",
+                )
+            },
+            DialogKind::Compress => DialogView {
+                formats: PackFormat::ALL
+                    .map(|format| FormatView {
+                        format,
+                        label: format.extension().to_string(),
+                    })
+                    .to_vec(),
+                ..plain(
+                    "Compresser",
+                    words::compress_prompt(&d.sources),
+                    "Compresser",
+                )
+            },
+            DialogKind::Unpack => DialogView {
+                on_conflict: Some(OnConflict::Ask),
+                note: Some(words::OWN_FOLDER.to_string()),
+                ..plain(
+                    "Extraire",
+                    words::unpack_prompt(&pack::one_of_each(&d.sources)),
+                    "Extraire",
                 )
             },
             DialogKind::Duplicate => plain("Dupliquer", "Nom de la copie :".into(), "Dupliquer"),
@@ -1899,6 +2141,25 @@ fn destination(folder: &Path) -> FieldView {
         value,
         select: [0, len],
     }
+}
+
+/// The path of a new archive as the « Compresser » window's field holds it, its name selected
+/// without its extension.
+fn archive_field(at: &Path) -> FieldView {
+    let value = at.to_string_lossy().into_owned();
+    let units = |text: &str| text.encode_utf16().count() as u32;
+    let start = value.rfind(['\\', '/']).map_or(0, |i| i + 1);
+    let stem = pack::without_format(&value[start..]);
+    FieldView {
+        select: [units(&value[..start]), units(&value[..start + stem.len()])],
+        value,
+    }
+}
+
+/// The paths of `archives`, a set in several parts once.
+fn paths_of_each(archives: &[Source]) -> Vec<PathBuf> {
+    let each = pack::one_of_each(archives).into_iter();
+    each.map(|a| a.path.clone()).collect()
 }
 
 /// The name of the entry of folder `dir` that holds `path` (or is it), if `path` is under

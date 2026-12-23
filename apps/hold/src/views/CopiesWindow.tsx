@@ -6,7 +6,8 @@ import type { OpCard, OpsView } from "../lib/snapshot";
 /**
  * One card: the title on one line (cut by …) and the state at its right, the 6 px bar, the
  * detail in Geist Mono, then its buttons: « Pause » or « Reprendre » and « Annuler » while it
- * runs, « Annuler » while it waits or asks, « Détails » and « Fermer » once it ended in error.
+ * runs, « Annuler » while it waits or asks, « Fermer » once it ended in error or tested an
+ * archive, with « Détails » when something was wrong.
  * @param props - `card`, the snapshot's.
  * @returns The card.
  */
@@ -36,7 +37,7 @@ function Card({ card }: { card: OpCard }) {
     );
   } else if (waiting || card.state === "asking") {
     buttons = cancel;
-  } else if (failed) {
+  } else if (card.close) {
     buttons = (
       <>
         {card.errors.length > 0 && (

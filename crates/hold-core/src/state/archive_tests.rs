@@ -776,7 +776,7 @@ fn a_menu_answered_from_elsewhere_does_nothing() {
 // ---- towards an archive -----------------------------------------------------------------
 
 /// Two panes, the right one hidden: it was never listed.
-fn hidden_pane(left: &str, right: &str) -> Core {
+pub(super) fn hidden_pane(left: &str, right: &str) -> Core {
     let pane = |path: &str| PaneSession {
         tabs: vec![TabSession {
             path: path.into(),

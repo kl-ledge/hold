@@ -73,11 +73,18 @@ struct Slot {
     replies: Sender<Reply>,
 }
 
+/// What a test does with each progress told.
+#[cfg(all(test, windows))]
+type Watch = Box<dyn Fn(&Progress) + Send>;
+
 #[derive(Default)]
 struct Shared {
     slots: Mutex<HashMap<OpId, Slot>>,
     /// The latest progress of each operation, not yet taken by the hub.
     progress: Mutex<HashMap<OpId, Progress>>,
+    /// Given each progress, in a test.
+    #[cfg(all(test, windows))]
+    watch: Mutex<Option<Watch>>,
     /// Told when the last operation ends.
     idle: Condvar,
 }
@@ -372,6 +379,10 @@ impl OpCtl {
 
     /// Where it stands: kept until the hub takes it (a few times a second).
     pub fn progress(&self, progress: Progress) {
+        #[cfg(all(test, windows))]
+        if let Some(watch) = &*lock(&self.0.shared.watch) {
+            watch(&progress);
+        }
         lock(&self.0.shared.progress).insert(self.0.id, progress);
     }
 
@@ -419,6 +430,16 @@ impl OpCtl {
 
 #[cfg(all(test, windows))]
 impl OpCtl {
+    /// What was told last of the progress, once.
+    pub(crate) fn told(&self) -> Option<Progress> {
+        lock(&self.0.shared.progress).remove(&self.0.id)
+    }
+
+    /// Gives `watch` each progress told, on the thread that tells it.
+    pub(crate) fn watch(&self, watch: impl Fn(&Progress) + Send + 'static) {
+        *lock(&self.0.shared.watch) = Some(Box::new(watch));
+    }
+
     /// A handle for a test of a source alone: its conflicts answered by `answer`, the room
     /// question by « Copier quand même ».
     pub(crate) fn answering(
