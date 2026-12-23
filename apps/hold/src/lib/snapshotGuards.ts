@@ -349,6 +349,7 @@ function isDialog(value: unknown): value is DialogView {
     typeof value.danger === "boolean" &&
     isNullableString(value.note) &&
     isStrings(value.names) &&
+    typeof value.id === "number" &&
     typeof value.shown === "number"
   );
 }
