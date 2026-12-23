@@ -5,7 +5,7 @@ const path = require("path");
 const fs = require("fs");
 const http = require("http");
 const { launch } = require("./browser.cjs");
-const { scenario, STATES, LOT3, LOT4 } = require("./states.cjs");
+const { scenario, STATES, LOT3, LOT4, LOT5 } = require("./states.cjs");
 const { painter, views } = require("./fixtures.cjs");
 
 const root = path.resolve(__dirname, "../..");
@@ -46,6 +46,11 @@ async function act(page, name) {
   // lot 4: the keyboard in the quick view, the viewer's zoom
   if (name === "apercuclavier") await page.keyboard.press("Tab");
   if (name === "visionneusepagerefusee") await page.waitForSelector("text=Impossible d'afficher cette page.");
+  // lot 5: Ctrl F puts the cursor in the field, its text selected, then at its end as typed
+  if (name.startsWith("recherche-") && name !== "recherche-fermee" && name !== "recherche-loupe") {
+    await page.keyboard.press("Control+KeyF");
+    await page.keyboard.press("End");
+  }
   if (name === "visionneusezoom") {
     await page.waitForSelector(".hold-view-image:not(.is-coming)");
     for (let i = 0; i < 4; i++) await page.keyboard.press("+");
@@ -67,6 +72,7 @@ async function render(browser, base, shot) {
   });
   if (shot.ops3) LOT3[shot.ops3](snapshot);
   if (shot.ops4) LOT4[shot.ops4](snapshot);
+  if (shot.ops5) LOT5[shot.ops5](snapshot);
   const [width, height] = shot.size ?? [1280, 800];
   const served = Object.fromEntries(
     snapshot.panes.map(({ tab }) => [tab.id, Array.from({ length: Math.min(tab.rowCount, 1024) }, (_, i) => rows(tab.id, i))]),

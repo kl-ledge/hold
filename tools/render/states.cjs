@@ -191,6 +191,9 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     // lot 4: the quick view and the viewer closed
     preview: null,
     viewer: null,
+    // lot 5: « Rechercher partout » closed (the lot 5 states put theirs with `ops5`)
+    search: null,
+    indexTip: "Index à jour · 3 lecteurs",
   };
   return { snapshot, rows, rowCount, generation };
 }
@@ -754,4 +757,151 @@ STATES.push(
   { name: "testlong", state: "normal", ops4: "testlong" },
 );
 
-module.exports = { scenario, STATES, THUMBS, thumbOf, LOT3, LOT4 };
+// ---- Lot 5: « Rechercher partout » (Ctrl F) and its list ----
+// The scenes of docs/mockups/lot-5/Recherche.dc.html (`dropFor()`), as `search_view` in
+// crates/hold-core/src/state/search.rs gives them: its texts, its 12 results, the second chosen.
+
+/** The mockup's results for « facture » (`allHits()`): name, folder, size or « Dossier », date. */
+const U = "C:\\Users\\jdupont";
+const HITS = [
+  ["Factures", `${U}\\Documents`, "Dossier", "19/12/2026 17:42"],
+  ["Factures fournisseurs", "D:\\Projets\\atelier-bois\\admin", "Dossier", "02/12/2026 10:15"],
+  ["facture-2026-118.pdf", `${U}\\Documents\\Factures\\2026`, "184 Ko", "22/12/2026 16:08"],
+  ["facture-2026-117.pdf", `${U}\\Documents\\Factures\\2026`, "176 Ko", "15/12/2026 09:31"],
+  ["facture_edf_novembre-2026.pdf", `${U}\\Documents\\Factures\\Énergie`, "92 Ko", "04/12/2026 08:12"],
+  ["facture-modele.docx", "D:\\Projets\\atelier-bois\\admin\\modèles", "38 Ko", "12/09/2026 14:20"],
+  ["modele-facture-client.odt", "D:\\Projets\\atelier-bois\\admin\\modèles", "41 Ko", "21/11/2026 11:02"],
+  ["Relevé-factures-2025.xlsx", `${U}\\Documents\\Comptabilité\\2025`, "62 Ko", "30/01/2026 18:47"],
+  ["scan_facture_garage_peugeot.jpg", `${U}\\Pictures\\Scans`, "1,4 Mo", "08/10/2026 12:55"],
+  ["numerotation-factures.md", "D:\\Projets\\berth\\docs\\notes", "3,2 Ko", "27/08/2026 21:10"],
+  ["export-factures-q3.csv", "D:\\Projets\\atelier-bois\\compta\\exports\\2026", "214 Ko", "03/10/2026 09:00"],
+  ["FactureRenderer.cs", "D:\\Projets\\2024\\client-moreau\\src\\Billing\\Pdf", "7,9 Ko", "14/06/2024 16:33"],
+];
+
+/** A result row, its coral part where the mockup's `hit()` finds the text, case and accents folded. */
+function hitRow([name, folder, size, date], text) {
+  const fold = (x) =>
+    x
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase();
+  const at = fold(name).indexOf(fold(text));
+  const dir = size === "Dossier";
+  const ext = dir ? ".folder" : name.slice(name.lastIndexOf(".") + 1).toLowerCase();
+  return {
+    name,
+    highlight: at < 0 ? [] : [[at, at + text.length]],
+    folder,
+    isDir: dir,
+    icon: `t:${ext}:16`,
+    size: dir ? size : sz(size),
+    modified: date,
+  };
+}
+
+const OPEN_KEYS = [
+  ["Entrée", "ouvrir"],
+  ["Ctrl Entrée", "dans l'autre volet"],
+];
+
+/** The search open on `text`, with `more` over it. */
+const SEARCH = (text, more = {}) => ({
+  open: true,
+  text,
+  rows: [],
+  first: 0,
+  total: 0,
+  chosen: null,
+  countLine: null,
+  indexLine: "Index à jour · 3 lecteurs",
+  building: null,
+  notice: null,
+  excludedLine: null,
+  emptyLine: null,
+  history: [],
+  footer: null,
+  ...more,
+});
+
+/** What each lot 5 state puts in the snapshot (`ops5` of its entry in STATES). */
+const LOT5 = {
+  frappe: (s) => {
+    s.search = SEARCH("facture", {
+      rows: HITS.map((h) => hitRow(h, "facture")),
+      total: 1284,
+      chosen: 1,
+      countLine: `1${NBSP}284 résultats`,
+      footer: OPEN_KEYS,
+    });
+    s.indexTip = "Index à jour · 3 lecteurs";
+  },
+  construction: (s) => {
+    const ready = HITS.filter(([, w]) => w.startsWith("C:") || w.startsWith("D:\\Projets\\atelier"));
+    s.search = SEARCH("facture", {
+      rows: ready.map((h) => hitRow(h, "facture")),
+      total: ready.length,
+      chosen: 1,
+      countLine: `${ready.length} résultats`,
+      indexLine: `Index en construction : D: 62${NBSP}%`,
+      building: 62,
+      footer: OPEN_KEYS,
+    });
+    s.indexTip = s.search.indexLine;
+  },
+  limite: (s) => {
+    const rows = HITS.filter(([, w]) => !w.startsWith("E:")).slice(0, 9);
+    s.search = SEARCH("facture", {
+      rows: rows.map((h) => hitRow(h, "facture")),
+      total: 1191,
+      chosen: 1,
+      countLine: `1${NBSP}191 résultats`,
+      indexLine: "2 lecteurs indexés · E: et F: non indexés",
+      notice: { kind: "addDrive", letter: "E", label: "Indexer E: (clé USB)", dismiss: "Ne plus proposer pour E:" },
+      excludedLine: "AppData, node_modules et .git ne sont pas indexés",
+      footer: OPEN_KEYS,
+    });
+    s.indexTip = s.search.indexLine;
+  },
+  aucun: (s) => {
+    s.search = SEARCH("facture 2025", { countLine: "Aucun résultat", emptyLine: "Aucun nom ne contient « facture 2025 »." });
+    s.indexTip = "Index à jour · 3 lecteurs";
+  },
+  historique: (s) => {
+    const past = [
+      ["facture", "aujourd'hui 09:12"],
+      ["*.pdf contrat", "aujourd'hui 08:40"],
+      ["projets\\ budget", "hier 18:05"],
+      ["IMG_41", "hier 11:22"],
+      ["nginx.conf", "21/12/2026"],
+      ["devis atelier", "20/12/2026"],
+      ["*.psd", "18/12/2026"],
+      ["cv jdupont", "14/12/2026"],
+    ];
+    s.search = SEARCH("", {
+      chosen: 0,
+      countLine: "Recherches récentes",
+      history: past.map(([text, date]) => ({ text, date })),
+      footer: [
+        ["Entrée", "reprendre"],
+        ["Suppr", "retirer de la liste"],
+      ],
+    });
+    s.indexTip = "Index à jour · 3 lecteurs";
+  },
+};
+
+STATES.push(
+  // the field and its list over the panes (lot-5/Recherche.dc.html, 1280 × 800, dark and light)
+  ...["frappe", "construction", "limite", "aucun", "historique"].map((scene) => ({
+    name: `recherche-${scene}`,
+    state: "normal",
+    split: true,
+    ops5: scene,
+    mockup: { file: "lot-5/Recherche.dc.html", props: { scene }, themes: true },
+  })),
+  // the field closed, and under 960 px a magnifier: no mockup
+  { name: "recherche-fermee", state: "normal" },
+  { name: "recherche-loupe", state: "normal", size: [900, 640] },
+);
+
+module.exports = { scenario, STATES, THUMBS, thumbOf, LOT3, LOT4, LOT5 };

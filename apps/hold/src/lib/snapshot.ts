@@ -395,7 +395,8 @@ export interface SearchView {
   excludedLine: string | null;
   emptyLine: string | null;
   history: { text: string; date: string }[];
-  footer: [string, string][] | null;
+  /** The keys under the list, each with what it does: `["Entrée", "ouvrir"]`; the view puts the « · » between them. */
+  footer: [key: string, text: string][] | null;
 }
 
 /** What a preview shows; the text and the bytes are asked for with its token. */

@@ -23,10 +23,12 @@ const REGIONS = {
   const browser = await launch();
   const page = await browser.newPage({ deviceScaleFactor: 1 });
   for (const shot of STATES.filter((s) => only.length === 0 || only.includes(s.name))) {
+    // (lot 5: the title bar and the list under its field)
+    const regions = shot.ops5 ? { recherche: { x: 0, y: 0, width: 760, height: 620 }, haut: REGIONS.haut } : REGIONS;
     const files = ["mockup", "app"].map((kind) => path.join(outDir, `${kind}-${shot.name}-${theme}.png`));
     if (!files.every((f) => fs.existsSync(f))) continue;
     const [mock, app] = files.map((f) => `data:image/png;base64,${fs.readFileSync(f).toString("base64")}`);
-    for (const [region, r] of Object.entries(REGIONS)) {
+    for (const [region, r] of Object.entries(regions)) {
       const w = r.width * 2;
       const h = r.height * 2;
       const crop = (src) =>

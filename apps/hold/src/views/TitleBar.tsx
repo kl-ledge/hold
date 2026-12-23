@@ -1,8 +1,14 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { intents } from "../lib/ipc";
-import type { Indicator, UpdateView } from "../lib/snapshot";
+import type { Ref } from "react";
+import { middle } from "../lib/middle";
+import type { Indicator, SearchView, UpdateView } from "../lib/snapshot";
 import { CopiesIndicator } from "./CopiesIndicator";
 import { Logo } from "./Logo";
+import { SearchField, type SearchFieldHandle } from "./SearchField";
+
+/** The most characters of the path while « Rechercher partout » is open, 480 px wide (the mockup's). */
+const PATH_BESIDE_SEARCH = 56;
 
 /**
  * Runs a window call without waiting; a failure is logged.
@@ -41,14 +47,15 @@ function UpdatePill({ update }: { update: UpdateView }) {
 }
 
 /**
- * The 40 px title bar Hold draws: Hold's coral mark, « Fichiers », the active tab's path (cut by
- * … to make room), the update's pill when there is one, the copies' indicator while the copies
+ * The 40 px title bar Hold draws: Hold's coral mark, « Fichiers », « Rechercher partout » (Ctrl F,
+ * lot 5), the active tab's path (cut by … to make room, by the middle while the search is open), the update's pill when there is one, the copies' indicator while the copies
  * window is tucked away, then « Deux volets » (Ctrl F11), Réduire, Agrandir and Fermer. The grip (everything left of the pill and the buttons) drags the window and maximises
  * it on a double click; its children
  * let the press through to it.
  * @param props - `path`, the active tab's folder; `update`, where Hold's own update stands;
  * `split`, two panes shown; `onSplit`, shows or hides the second pane; `indicator`, the copies'
- * indicator or `null`.
+ * indicator or `null`; `search`, « Rechercher partout » or `null`; `indexTip`, its tooltip;
+ * `searchRef`, its handle (Ctrl F).
  * @returns The title bar.
  */
 export function TitleBar({
@@ -57,12 +64,18 @@ export function TitleBar({
   split,
   onSplit,
   indicator = null,
+  search = null,
+  indexTip = "",
+  searchRef,
 }: {
   path: string;
   update: UpdateView;
   split: boolean;
   onSplit: () => void;
   indicator?: Indicator | null;
+  search?: SearchView | null;
+  indexTip?: string;
+  searchRef?: Ref<SearchFieldHandle>;
 }) {
   const win = getCurrentWindow();
   return (
@@ -70,7 +83,8 @@ export function TitleBar({
       <div className="hold-titlebar-grip" data-tauri-drag-region>
         <Logo size={16} className="hold-titlebar-icon" />
         <span className="hold-titlebar-name">Fichiers</span>
-        <span className="hold-titlebar-path">{path}</span>
+        <SearchField ref={searchRef} view={search} tip={indexTip} />
+        <span className="hold-titlebar-path">{search?.open ? middle(path, PATH_BESIDE_SEARCH) : path}</span>
       </div>
       <UpdatePill update={update} />
       {indicator && <CopiesIndicator indicator={indicator} />}

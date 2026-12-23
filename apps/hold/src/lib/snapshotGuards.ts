@@ -485,6 +485,25 @@ export function isSnapshot(value: unknown): value is Snapshot {
   );
 }
 
+/** A `[start, end)` pair of numbers: a coral part of a name, in UTF-16 units. */
+const isSpan = (value: unknown) => Array.isArray(value) && value.length === 2 && value.every((n) => typeof n === "number");
+
+/** A row of « Rechercher partout »: its name, coral parts and folder drawn as they come. */
+function isSearchRow(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    typeof value.name === "string" &&
+    Array.isArray(value.highlight) &&
+    value.highlight.every(isSpan) &&
+    typeof value.folder === "string" &&
+    typeof value.isDir === "boolean" &&
+    typeof value.icon === "string"
+  );
+}
+
+/** A `[key, text]` pair of the list's footer. */
+const isFooterKey = (value: unknown) => Array.isArray(value) && value.length === 2 && value.every((t) => typeof t === "string");
+
 /** « Rechercher partout »: the fields the views cannot do without (the rest is typed in `snapshot.ts`). */
 function isSearch(value: unknown): value is SearchView {
   return (
@@ -492,8 +511,13 @@ function isSearch(value: unknown): value is SearchView {
     typeof value.open === "boolean" &&
     typeof value.text === "string" &&
     Array.isArray(value.rows) &&
+    value.rows.every(isSearchRow) &&
+    typeof value.first === "number" &&
+    typeof value.total === "number" &&
+    (value.chosen === null || typeof value.chosen === "number") &&
     Array.isArray(value.history) &&
-    typeof value.indexLine === "string"
+    typeof value.indexLine === "string" &&
+    (value.footer === null || (Array.isArray(value.footer) && value.footer.every(isFooterKey)))
   );
 }
 

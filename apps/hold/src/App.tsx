@@ -17,6 +17,7 @@ import { OpDialog, RoomDialog } from "./views/OpDialog";
 import { Pane } from "./views/Pane";
 import { PreviewPane, type PreviewPaneHandle } from "./views/PreviewPane";
 import type { JumpMode } from "./views/QuickJump";
+import type { SearchFieldHandle } from "./views/SearchField";
 import { TitleBar } from "./views/TitleBar";
 import { Viewer, type ViewerHandle } from "./views/Viewer";
 
@@ -79,6 +80,8 @@ export function App() {
   const quickView = useRef<PreviewPaneHandle>(null);
   const viewer = useRef<ViewerHandle>(null);
   const viewing = useRef<ViewKeys["viewer"]>(null);
+  // « Rechercher partout » (Ctrl F)
+  const searchField = useRef<SearchFieldHandle>(null);
   const covered = snapshot !== null && (snapshot.dialog !== null || snapshot.ops.question !== null);
   // (at the commit, before the browser hands over a key: a key pressed as the first snapshot
   // shows is read with its table)
@@ -332,6 +335,16 @@ export function App() {
         quickView.current.focus();
         return;
       }
+      if (action === "searchEverywhere") {
+        // (the field tells Rust as it takes the cursor)
+        searchField.current?.focus();
+        return;
+      }
+      if (action === "searchLeave") {
+        // (the field tells Rust as it loses it)
+        searchField.current?.leave();
+        return;
+      }
       if (action === "favorites") {
         showFavorites(activePane.current);
         return;
@@ -418,7 +431,14 @@ export function App() {
       scroll: (dx, dy) => quickView.current?.scroll(dx, dy),
       selectAll: () => quickView.current?.selectAll(),
     });
-    return installKeyboard(window, () => ({ keymap: keymap.current, run: act, released, line: lineKeys.current, views: views() }));
+    return installKeyboard(window, () => ({
+      keymap: keymap.current,
+      run: act,
+      released,
+      line: lineKeys.current,
+      views: views(),
+      search: { field: searchField.current?.field() ?? null },
+    }));
   }, [act, released]);
   const closeMask = useCallback(() => setMaskOn(null), []);
   const closeHistory = useCallback(() => {
@@ -449,6 +469,9 @@ export function App() {
         split={snapshot?.split ?? false}
         onSplit={() => act("twoPanes")}
         indicator={snapshot?.ops.indicator ?? null}
+        search={snapshot?.search ?? null}
+        indexTip={snapshot?.indexTip ?? ""}
+        searchRef={searchField}
       />
       <div className="hold-body">
         <main className="hold-bench">
