@@ -26,6 +26,7 @@ pub mod path;
 pub mod preview;
 pub mod programs;
 pub mod rows;
+pub mod search;
 pub mod settings;
 pub mod sizes_cache;
 pub mod snapshot;
