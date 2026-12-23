@@ -841,7 +841,7 @@ const LOT5 = {
       rows: ready.map((h) => hitRow(h, "facture")),
       total: ready.length,
       chosen: 1,
-      countLine: `${ready.length} résultats`,
+      countLine: `${ready.length} résultats pour l'instant`,
       indexLine: `Index en construction : D: 62${NBSP}%`,
       building: 62,
       footer: OPEN_KEYS,

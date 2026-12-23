@@ -202,10 +202,17 @@ fn system_folders_come_last_not_hidden() {
 
 #[test]
 fn texts_of_the_header() {
-    assert_eq!(messages::results(1, false), "1 résultat");
-    assert_eq!(messages::results(1284, false), "1\u{a0}284 résultats");
+    assert_eq!(messages::results(1, false, false), "1 résultat");
     assert_eq!(
-        messages::results(10_000, true),
+        messages::results(1284, false, false),
+        "1\u{a0}284 résultats"
+    );
+    assert_eq!(
+        messages::results(10, false, true),
+        "10 résultats pour l'instant"
+    );
+    assert_eq!(
+        messages::results(10_000, true, false),
         "Plus de 10\u{a0}000 résultats"
     );
     assert_eq!(

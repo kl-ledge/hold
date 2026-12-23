@@ -4,14 +4,19 @@ use crate::drive::DriveKind;
 use crate::format::NBSP;
 use crate::messages::count_fr;
 
-/// The list's header, left: `1 284 résultats`; at the bound, `Plus de 10 000 résultats`.
-pub fn results(n: usize, capped: bool) -> String {
+/// The list's header, left: `1 284 résultats`; at the bound, `Plus de 10 000 résultats`;
+/// while a drive is walked for the first time, `10 résultats pour l'instant` (the mockup).
+pub fn results(n: usize, capped: bool, partial: bool) -> String {
     let n = n as u64;
     if capped {
         return format!("Plus de {} résultats", count_fr(n));
     }
     let word = if n <= 1 { "résultat" } else { "résultats" };
-    format!("{} {word}", count_fr(n))
+    if partial {
+        format!("{} {word} pour l'instant", count_fr(n))
+    } else {
+        format!("{} {word}", count_fr(n))
+    }
 }
 
 /// The line of a search that found nothing: `Aucun nom ne contient « facture 2025 ».`
