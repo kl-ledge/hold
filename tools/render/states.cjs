@@ -662,6 +662,13 @@ const LOT4 = {
     });
   },
   testbon: (s) => (s.ops = TESTED("done", "fini", "Archive en bon état : 1\u00a0204 fichiers")),
+  testlong: (s) => {
+    const errors = Array.from({ length: 40 }, (_, i) => ({
+      name: `2026\\${"vacances".repeat(12)}-${i}.jpg`,
+      message: "Ce fichier est abîmé dans l'archive.",
+    }));
+    s.ops = TESTED("errors", "erreurs", "40 fichiers abîmés", errors);
+  },
   testabime: (s) =>
     (s.ops = TESTED("errors", "erreurs", "2 fichiers abîmés", [
       { name: "2026\\été\\plage.jpg", message: "Ce fichier est abîmé dans l'archive." },
@@ -718,6 +725,7 @@ STATES.push(
   { name: "extraire", state: "normal", ops4: "extraire" },
   { name: "testbon", state: "normal", ops4: "testbon" },
   { name: "testabime", state: "normal", ops4: "testabime" },
+  { name: "testlong", state: "normal", ops4: "testlong" },
 );
 
 module.exports = { scenario, STATES, THUMBS, thumbOf, LOT3, LOT4 };
