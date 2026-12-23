@@ -315,7 +315,7 @@ class Component extends DCLogic {
       ['offre-hébergement-ovh', P + '\\site\\docs', '512 Ko', '03/03/2026 21:30'],
       ['factures-exemple-zugferd', P + '\\berth\\docs\\exemples', '2,4 Mo', '09/11/2026 14:12'],
     ];
-    const rows = list.map(([n, w, size, date]) => ({ name: n + '.pdf', ext: 'pdf', size, date, file: true, full: w, where: this.mid(w.replace(P + '\\', ''), 24) }));
+    const rows = list.map(([n, w, size, date]) => ({ name: n, ext: 'pdf', size, date, file: true, full: w, where: this.mid(w.replace(P + '\\', ''), 24) }));
     return { path: 'Recherche : *.pdf', chipName: 'Résultats', query: '*.pdf · contenu « facture » · dans D:\\Projets', segs: [], free: '',
       tabs: ['Projets', 'Recherche : *.pdf'], activeTab: 1, searchTab: 1, cur: 2, rows, bar: !done, busy: !done,
       summary: done ? '37 trouvés dans 12 430 fichiers, en 4,2 s · 12 en ligne non lus · 3 refusés'

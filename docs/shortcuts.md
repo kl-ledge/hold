@@ -70,7 +70,7 @@ Une case vide veut dire « pas de touche par défaut » : l’action existe, à 
 | Copier vers l’autre volet | `F5` |  |
 | Dupliquer sur place | `Maj F5` |  |
 | Déplacer vers l’autre volet | `F6` |  |
-| Renommer sur place | `Maj F6` |  |
+| Renommer sur place | `Maj F6` | `F2` |
 | Renommage multiple | `Ctrl M` |  |
 | Nouveau dossier | `F7` |  |
 | Supprimer (corbeille) | `F8` | `Suppr` |
@@ -119,7 +119,7 @@ Dans une archive, `Entrée` ouvre une copie temporaire du fichier, en lecture se
 | Inverser l’ordre du tri | `Ctrl Maj F3` |  |
 | Afficher les fichiers cachés | `Ctrl H` |  |
 | Vue à plat, sous-dossiers compris | `Ctrl B` |  |
-| Actualiser | `Ctrl R` | `F2` |
+| Actualiser | `Ctrl R` |  |
 | Agrandir le texte | `Ctrl =` |  |
 | Réduire le texte | `Ctrl -` |  |
 | Taille normale | `Ctrl 0` |  |
@@ -240,7 +240,7 @@ En attendant l’écran Paramètres (lot 6), les touches se changent à la main 
 ```
 
 - Une entrée remplace **toutes** les touches par défaut de son action. `"keys": []` laisse l’action sans touche.
-- Une touche prise par une entrée est retirée de l’action qui l’avait par défaut : avec `Ctrl+R` donné à `tabNew`, Actualiser garde seulement `F2`.
+- Une touche prise par une entrée est retirée de l’action qui l’avait par défaut : avec `F2` donné à `tabNew`, Renommer sur place garde seulement `Maj F6`.
 - L’écriture d’une combinaison : les modificateurs `Ctrl`, `Alt`, `Shift` joints par `+`, puis la touche. La touche est une lettre ou un caractère (`Ctrl+\`), un chiffre par sa place sur le clavier (`Alt+Digit1`), `F1` à `F24`, ou l’un des noms `Enter`, `Backspace`, `Tab`, `Escape`, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight`, `Space`, `ContextMenu` (la touche Menu). Les touches `+`, `-`, `*` et `/` du pavé numérique s’écrivent `NumpadAdd`, `NumpadSubtract`, `NumpadMultiply` et `NumpadDivide` : ce ne sont pas celles du clavier principal. L’ordre des modificateurs et la casse ne comptent pas. `Maj` tenu pour taper un signe ne s’écrit pas : `+` est aussi `Maj =`.
 - Les actions du lot 1 : `open`, `parent`, `back`, `forward`, `driveRoot`, `drivesLeft`, `drivesRight`, `editPath`, `refresh`, `first`, `last`, `pageUp`, `pageDown`, `up`, `down`, `left`, `right`, `tabNew`, `tabOpenUnderCursor`, `tabClose`, `tabCloseOthers`, `tabReopen`, `tabNext`, `tabPrev`, `{ "tabGo": 1 }` à `{ "tabGo": 9 }`, `tabLock`, `viewDetails`, `viewIcons`, `sortName`, `sortExt`, `sortDate`, `sortSize`, `sortNone`, `sortReverse`, `toggleHidden`, `quit`.
 - Les actions du lot 2 : `otherPane`, `twoPanes`, `swapPanes`, `openLeft`, `openRight`, `mark`, `markNoSize`, `markUp`, `markDown`, `markAll`, `unmarkAll`, `markMask`, `unmarkMask`, `invertMarks`, `markSameExt`, `restoreMarks`, `folderSizes`, `favorites`, `history`, `{ "quickJump": "A" }` à `{ "quickJump": "Z" }`, `quickFilter` ; pour la ligne de commande, `insertName`, `insertPath`, `insertPanePath`, `commandHistory`, `complete`, `clearLine` ; et les touches de la barre : `view`, `edit` (qui agissent depuis le lot 4), `copyToOther`, `moveToOther`, `newFolder`, `delete`.
