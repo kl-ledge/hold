@@ -2719,6 +2719,15 @@ input:focus-visible {
   color: var(--at-ink2);
 }
 
+/* on the cursor's tint the second ink falls to 4,0:1 in dark: 5,4:1 dark, 6,4:1 light */
+.hold-adv-option.is-active .hold-adv-option-note {
+  color: color-mix(in oklab, var(--at-ink2) 70%, var(--at-ink));
+}
+
+.hold-adv:focus {
+  outline: none;
+}
+
 .hold-adv-browse {
   flex: none;
   height: 34px;
