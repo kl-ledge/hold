@@ -103,7 +103,8 @@ mod tests {
     fn run(rule: Advanced) -> (Vec<Found>, FindEnd) {
         let (tx, rx): (_, Receiver<_>) = mpsc::channel();
         let finder = Finder::new(Arc::new(WinFind), Arc::new(NoIndex));
-        finder.start(TabId(1), 1, rule, Arc::new(Rec(Mutex::new(tx))));
+        let utc = Arc::new(hold_core::format::FixedOffset(0));
+        finder.start(TabId(1), 1, rule, utc, Arc::new(Rec(Mutex::new(tx))));
         let mut found = Vec::new();
         loop {
             let (batch, end) = rx.recv_timeout(Duration::from_secs(20)).unwrap();
