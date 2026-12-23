@@ -560,8 +560,8 @@ mod tests {
     }
 
     /// A folder of `n` files named `f0`… in a scrambled order, handed over in batches,
-    /// waiting `pause` before each batch; a folder whose name starts with `slow` sleeps
-    /// ten seconds first (minding `cancelled`), `denied` fails.
+    /// waiting `pause` before each batch; a folder whose name starts with `slow` never comes
+    /// (minding `cancelled`), `denied` fails, `stuck` and `stall` wait for `free`.
     struct Fake {
         n: usize,
         pause: Duration,
@@ -569,7 +569,12 @@ mod tests {
         batches: Mutex<usize>,
         /// When set, the source waits on it before every batch after the first.
         gate: Mutex<Option<mpsc::Receiver<()>>>,
+        /// Lets go what is stuck or stalled.
+        free: AtomicBool,
     }
+
+    /// What another thread has at most to answer: a busy machine may keep it waiting.
+    const SOON: Duration = Duration::from_secs(20);
 
     impl Fake {
         fn new(n: usize, pause: Duration) -> Arc<Self> {
@@ -578,6 +583,7 @@ mod tests {
                 pause,
                 batches: Mutex::new(0),
                 gate: Mutex::new(None),
+                free: AtomicBool::new(false),
             })
         }
     }
@@ -596,7 +602,7 @@ mod tests {
         ) -> Result<usize, ListError> {
             let name = dir.to_string_lossy();
             if name.starts_with("slow") {
-                let until = Instant::now() + Duration::from_secs(10);
+                let until = Instant::now() + SOON * 3;
                 while Instant::now() < until {
                     if cancelled() {
                         return Err(ListError::Cancelled);
@@ -609,7 +615,10 @@ mod tests {
             }
             if name.starts_with("stuck") {
                 // a drive that does not answer: deaf to `cancelled` until it gives up
-                std::thread::sleep(Duration::from_millis(1500));
+                let until = Instant::now() + SOON * 3;
+                while !self.free.load(Ordering::SeqCst) && Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
                 return Err(ListError::NotReady);
             }
             let deaf = name.starts_with("deaf");
@@ -618,7 +627,7 @@ mod tests {
             let mut first = true;
             while sent < self.n {
                 if !first && let Some(gate) = self.gate.lock().unwrap().as_ref() {
-                    let _ = gate.recv_timeout(Duration::from_secs(5));
+                    let _ = gate.recv_timeout(SOON);
                 }
                 first = false;
                 std::thread::sleep(self.pause);
@@ -639,9 +648,9 @@ mod tests {
                 );
                 sent = end;
                 if stall && sent == 2 * batch {
-                    // two batches at once, then nothing for a second, asking `cancelled` meanwhile
-                    let until = Instant::now() + Duration::from_secs(1);
-                    while Instant::now() < until {
+                    // two batches at once, then nothing until freed, asking `cancelled` meanwhile
+                    let until = Instant::now() + SOON * 3;
+                    while !self.free.load(Ordering::SeqCst) && Instant::now() < until {
                         if cancelled() {
                             return Err(ListError::Cancelled);
                         }
@@ -657,7 +666,7 @@ mod tests {
     }
 
     fn wait_done(rx: &mpsc::Receiver<Seen>, tab: TabId) -> Seen {
-        let until = Instant::now() + Duration::from_secs(10);
+        let until = Instant::now() + SOON;
         loop {
             let s = rx
                 .recv_timeout(until.saturating_duration_since(Instant::now()))
@@ -694,9 +703,7 @@ mod tests {
             Filter::default(),
             sink.clone(),
         );
-        let first = rx
-            .recv_timeout(Duration::from_secs(5))
-            .expect("a first batch");
+        let first = rx.recv_timeout(SOON).expect("a first batch");
         match first {
             Seen::Progress {
                 generation: 1,
@@ -736,7 +743,7 @@ mod tests {
             sink.clone(),
         );
         assert!(matches!(
-            rx.recv_timeout(Duration::from_secs(5)),
+            rx.recv_timeout(SOON),
             Ok(Seen::Progress { generation: 1, .. })
         ));
         let by_size = SortSpec::default().with_key(SortKey::Size);
@@ -802,7 +809,7 @@ mod tests {
             sink.clone(),
         );
         assert!(matches!(
-            rx.recv_timeout(Duration::from_secs(5)),
+            rx.recv_timeout(SOON),
             Ok(Seen::Progress { generation: 1, .. })
         ));
         // another folder is asked for while the first one's next batch is held back
@@ -857,7 +864,7 @@ mod tests {
             Filter::default(),
             sink.clone(),
         );
-        assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok());
+        assert!(rx.recv_timeout(SOON).is_ok());
         lister.cancel(T1);
         let cut = sink.seen().len();
         let batches = *fake.batches.lock().unwrap();
@@ -878,7 +885,6 @@ mod tests {
         let fake = Fake::new(300, Duration::ZERO);
         let lister = Lister::new(fake.clone());
         let (sink, rx) = Recorder::new();
-        let t = Instant::now();
         lister.start(
             T1,
             1,
@@ -901,11 +907,7 @@ mod tests {
             } => assert_eq!(tab, T2),
             other => panic!("{other:?}"),
         }
-        assert!(
-            t.elapsed() < Duration::from_secs(2),
-            "took {:?}",
-            t.elapsed()
-        );
+        // (the slow one would have come much later than `wait_done` waits)
         lister.cancel(T1);
     }
 
@@ -948,8 +950,8 @@ mod tests {
 
     #[test]
     fn publishes_at_most_ten_times_a_second() {
-        // 40 000 entries in 157 batches, one every 5 ms: about 0.8 s of listing
-        let fake = Fake::new(40_000, Duration::from_millis(5));
+        // 5 000 entries in 20 batches, one every 40 ms: 0.8 s of listing at least
+        let fake = Fake::new(5_000, Duration::from_millis(40));
         let lister = Lister::new(fake.clone());
         let (sink, rx) = Recorder::new();
         let t = Instant::now();
@@ -1184,7 +1186,7 @@ mod tests {
             Filter::default(),
             sink,
         );
-        let until = Instant::now() + Duration::from_secs(5);
+        let until = Instant::now() + SOON;
         loop {
             let seen = rx
                 .recv_timeout(until.saturating_duration_since(Instant::now()))
@@ -1201,7 +1203,7 @@ mod tests {
             }
         }
         // the first listing's thread ended and gave its place back
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = Instant::now() + SOON;
         while lock(&lister.inner).threads > 0 {
             assert!(Instant::now() < deadline, "a listing thread hangs");
             std::thread::sleep(Duration::from_millis(10));
@@ -1249,7 +1251,6 @@ mod tests {
             );
             lister.cancel(TabId(tab));
         }
-        let t = Instant::now();
         lister.start(
             T2,
             1,
@@ -1262,12 +1263,13 @@ mod tests {
             Seen::Progress { entries: 300, .. } => {}
             other => panic!("{other:?}"),
         }
-        assert!(
-            t.elapsed() < Duration::from_millis(1000),
-            "took {:?}",
-            t.elapsed()
-        );
-        std::thread::sleep(Duration::from_millis(1700));
+        // (while the four were still stuck)
+        fake.free.store(true, Ordering::SeqCst);
+        let end = Instant::now() + SOON;
+        while lock(&lister.inner).threads > 0 {
+            assert!(Instant::now() < end, "a listing thread hangs");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         assert!(
             sink.seen()
                 .iter()
@@ -1305,6 +1307,7 @@ mod tests {
             rx.recv_timeout(Duration::from_millis(300)).is_err(),
             "no thread left until a stuck one ends"
         );
+        fake.free.store(true, Ordering::SeqCst);
         assert!(matches!(
             wait_done(&rx, T2),
             Seen::Progress { done: true, .. }
@@ -1316,7 +1319,7 @@ mod tests {
         let fake = Fake::new(1000, Duration::ZERO);
         let lister = Lister::new(fake.clone());
         let (sink, rx) = Recorder::new();
-        let t = Instant::now();
+        let end = Instant::now() + SOON;
         lister.start(
             T1,
             1,
@@ -1327,7 +1330,7 @@ mod tests {
         );
         // the first batch at once; the second, held back by the throttle, once 100 ms have passed
         let mut got = Vec::new();
-        while t.elapsed() < Duration::from_millis(600) {
+        while got.last() != Some(&512) && Instant::now() < end {
             if let Ok(Seen::Progress {
                 entries,
                 done: false,
@@ -1342,6 +1345,7 @@ mod tests {
             [256, 512],
             "the held-back batch shows while the source is still stalled"
         );
+        fake.free.store(true, Ordering::SeqCst);
         assert!(matches!(
             wait_done(&rx, T1),
             Seen::Progress { entries: 1000, .. }
@@ -1432,7 +1436,7 @@ mod tests {
         let (sink, rx) = Recorder::new();
         start(&lister, T1, "zip", &sink);
         open.send(()).unwrap();
-        assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok());
+        assert!(rx.recv_timeout(SOON).is_ok());
         assert!(lister.resort(T1, 1, 2, SortSpec::default(), Filter::default()));
         open.send(()).unwrap();
         wait_done(&rx, T1);

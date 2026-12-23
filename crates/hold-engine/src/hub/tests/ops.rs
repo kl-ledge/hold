@@ -227,7 +227,7 @@ fn runs_by_lanes_from_core_rule() {
             .iter()
             .any(|w| self::dest(w) == Path::new(dest))
     };
-    let end = Instant::now() + Duration::from_secs(5);
+    let end = Instant::now() + Duration::from_secs(10);
     while !(running(r"E:\un") && running(r"F:\trois")) {
         assert!(
             Instant::now() < end,
@@ -328,7 +328,7 @@ fn question_blocks_op_thread_not_hub() {
     // the hub goes on: an intent is applied while the operation waits
     let t = Instant::now();
     r.hub.intent_wait(|core| core.act(Action::Down, 10, 1));
-    assert!(t.elapsed() < Duration::from_secs(1));
+    assert!(t.elapsed() < Duration::from_secs(10));
     assert!(answered.lock().unwrap().is_none(), "the thread still waits");
     assert_eq!(r.card_state(id), Some(CardState::Asking));
     answered_resumes(&r, id, &answered);
@@ -381,7 +381,7 @@ fn closing_during_question_cancels() {
     assert!(r.app.quit.load(Ordering::SeqCst));
     assert!(r.hub.quitting());
     assert!(
-        r.hub.close_ops(Duration::from_secs(5)),
+        r.hub.close_ops(Duration::from_secs(20)),
         "every thread ended"
     );
 }

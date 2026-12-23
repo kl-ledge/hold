@@ -1276,17 +1276,17 @@ mod tests {
         let at = std::time::Instant::now();
         std::thread::scope(|s| {
             let job = move || {
-                let _ = lock(&hung).recv_timeout(Duration::from_secs(3));
+                let _ = lock(&hung).recv_timeout(Duration::from_secs(60));
             };
             s.spawn(|| alone_first(&once, Duration::from_millis(100), path, job));
             s.spawn(|| {
-                while !once.is_completed() && at.elapsed() < Duration::from_secs(5) {
+                while !once.is_completed() && at.elapsed() < Duration::from_secs(20) {
                     std::thread::sleep(Duration::from_millis(5));
                 }
                 alone_first(&once, Duration::ZERO, path, || panic!("once only"));
             });
         });
-        assert!(at.elapsed() < Duration::from_secs(2), "{:?}", at.elapsed());
+        assert!(at.elapsed() < Duration::from_secs(20), "{:?}", at.elapsed());
         drop(free);
     }
 

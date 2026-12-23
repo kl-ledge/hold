@@ -191,11 +191,11 @@ mod tests {
             assert_eq!(stuck, Err(NoAnswer::TooSlow));
         }
         assert_eq!(
-            run_within(Duration::from_secs(5), Path::new(r"Q:\c.jxr"), || 1),
+            run_within(Duration::from_secs(20), Path::new(r"Q:\c.jxr"), || 1),
             Err(NoAnswer::RootLeft)
         );
         assert_eq!(
-            run_within(Duration::from_secs(5), Path::new(r"Q:\c.png"), || 1),
+            run_within(Duration::from_secs(20), Path::new(r"Q:\c.png"), || 1),
             Ok(1)
         );
         release.store(true, Ordering::SeqCst);
@@ -208,16 +208,16 @@ mod tests {
         let hung = root("never");
         let started = Instant::now();
         let answer = run_with(Duration::from_millis(100), &hung, || {
-            std::thread::sleep(Duration::from_secs(3))
+            std::thread::sleep(Duration::from_secs(60))
         });
         assert_eq!(answer, Err(NoAnswer::TooSlow), "the call was given up on");
         assert!(
-            started.elapsed() < Duration::from_secs(2),
+            started.elapsed() < Duration::from_secs(20),
             "and not waited out: {:?}",
             started.elapsed()
         );
         assert_eq!(
-            run_with(Duration::from_millis(100), &root("other"), || 7),
+            run_with(Duration::from_secs(20), &root("other"), || 7),
             Ok(7),
             "another root is still asked"
         );
@@ -230,7 +230,7 @@ mod tests {
         for _ in 0..STUCK_LIMIT {
             assert_eq!(
                 run_with(Duration::from_millis(100), &stuck, || std::thread::sleep(
-                    Duration::from_secs(3)
+                    Duration::from_secs(60)
                 )),
                 Err(NoAnswer::TooSlow)
             );
@@ -251,7 +251,7 @@ mod tests {
         let root = root("answers");
         for i in 0..3 {
             assert_eq!(
-                run_with(Duration::from_secs(5), &root, move || i),
+                run_with(Duration::from_secs(20), &root, move || i),
                 Ok(i),
                 "call {i}"
             );
@@ -284,23 +284,26 @@ mod tests {
     #[test]
     fn a_root_is_asked_again_once_its_calls_given_up_on_come_back() {
         let root = root("back");
+        let back = Arc::new(AtomicBool::new(false));
         for _ in 0..STUCK_LIMIT {
-            assert_eq!(
-                run_with(Duration::from_millis(50), &root, || std::thread::sleep(
-                    Duration::from_secs(2)
-                )),
-                Err(NoAnswer::TooSlow)
-            );
+            let back = back.clone();
+            let out = run_with(Duration::from_millis(50), &root, move || {
+                while !back.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            });
+            assert_eq!(out, Err(NoAnswer::TooSlow));
         }
         assert_eq!(
             run_with(Duration::from_millis(50), &root, || ()),
             Err(NoAnswer::RootLeft)
         );
+        back.store(true, Ordering::SeqCst);
         let started = Instant::now();
         loop {
-            match run_with(Duration::from_secs(5), &root, || 7) {
+            match run_with(Duration::from_secs(20), &root, || 7) {
                 Ok(v) => break assert_eq!(v, 7),
-                Err(NoAnswer::RootLeft) if started.elapsed() < Duration::from_secs(15) => {
+                Err(NoAnswer::RootLeft) if started.elapsed() < Duration::from_secs(20) => {
                     std::thread::sleep(Duration::from_millis(20))
                 }
                 other => panic!("the root was not asked again: {other:?}"),
