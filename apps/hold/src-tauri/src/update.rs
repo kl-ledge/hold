@@ -195,6 +195,7 @@ fn stop_hook(app: &AppHandle) -> impl Fn() + Send + Sync + 'static {
                 Effects::default()
             });
         }
+        hub.stop_search();
         hub.flush();
     }
 }

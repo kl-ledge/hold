@@ -22,11 +22,11 @@ use hold_core::settings::{self, LoadOutcome, Settings};
 use hold_core::state::{Core, Effects, Env};
 use hold_engine::archives::{ArchiveDirs, ArchiveSizes, Tables};
 use hold_engine::drives::{DrivesRefresher, REFRESH_EVERY};
-use hold_engine::hub::{FRAME, Hub, HubConfig};
+use hold_engine::hub::{FRAME, Hub, HubConfig, SearchConfig};
 use hold_engine::icons::Icons;
 use hold_engine::windows::{
-    ShellPainter, WinClip, WinDirs, WinDrives, WinMenu, WinOps, WinPreview, WinSizes, WinWatch,
-    sweep_temp, temp_dir,
+    ShellPainter, WinClip, WinDirs, WinDrives, WinFacts, WinMenu, WinOps, WinPreview, WinSizes,
+    WinWatch, search_start, sweep_temp, temp_dir,
 };
 use tauri::{App, Manager, WindowEvent};
 
@@ -63,6 +63,12 @@ fn kept_sizes_file() -> Option<PathBuf> {
 fn thumbs_dir_in(local: &std::path::Path, debug: bool) -> PathBuf {
     let name = if debug { "Hold-dev" } else { "dev.hold.app" };
     local.join(name).join("thumbs")
+}
+
+/// The folder of the name index (lot 5), one file per drive: `%LOCALAPPDATA%\dev.hold.app\index`
+/// beside the thumbnails (`Hold-dev\index` for a debug build). A cache: losing it costs a walk.
+fn index_dir() -> Option<PathBuf> {
+    thumbs_dir()?.parent().map(|d| d.join("index"))
 }
 
 /// How long Hold waits, as it exits, for its operations to stop between two chunks.
@@ -208,6 +214,12 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
             menus: Some(Arc::new(WinMenu)),
             previews: Some(Arc::new(WinPreview::new(tables, temp.clone()))),
             kept_sizes: kept_sizes_file(),
+            // (no %LOCALAPPDATA%: nothing is indexed)
+            search: index_dir().map(|dir| SearchConfig {
+                start: search_start(),
+                dir,
+            }),
+            facts: Some(Arc::new(WinFacts)),
         },
     );
     let arg = folder_argument();
@@ -261,6 +273,8 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
                             Effects::default()
                         });
                     }
+                    // (the name index saves what changed)
+                    hub.stop_search();
                     hub.flush();
                     // (the files of archives that were opened: they do not outlive Hold)
                     temp.clear();
@@ -315,6 +329,11 @@ mod tests {
             .parent()
             .map(|d| d.join("sizes.json"));
         assert_eq!(sizes, Some(local.join("dev.hold.app").join("sizes.json")));
+        // and the name index
+        let index = thumbs_dir_in(&local, false)
+            .parent()
+            .map(|d| d.join("index"));
+        assert_eq!(index, Some(local.join("dev.hold.app").join("index")));
     }
 
     #[test]
