@@ -7,7 +7,7 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
-import type { Action, JumpFrom, MenuAt, OnConflict, OpsWindow, Refusal, RowsPage, Snapshot, SortKey, TabId } from "./snapshot";
+import type { Action, JumpFrom, MenuAt, OnConflict, OpsWindow, PackFormat, Refusal, RowsPage, Snapshot, SortKey, TabId } from "./snapshot";
 import { isRowsPage } from "./snapshotGuards";
 
 const REFUSALS: readonly unknown[] = ["stale", "unknownTab"] satisfies Refusal[];
@@ -113,6 +113,15 @@ export const dialogSubmit = (text: string, onConflict: OnConflict, queued: boole
  * @returns The command's pending result.
  */
 export const dialogEdited = (shown: number) => invoke<void>("dialog_edited", { shown });
+
+/**
+ * Another format chosen in the « Compresser » window.
+ * @param shown - The window's `shown` as drawn.
+ * @param text - What its field holds.
+ * @param format - The format.
+ * @returns What the field is to hold: the same name, with the format's extension.
+ */
+export const dialogFormat = (shown: number, text: string, format: PackFormat) => invoke<string>("dialog_format", { shown, text, format });
 
 /**
  * Échap, « Annuler », « Continuer les copies »: the operation window closes.

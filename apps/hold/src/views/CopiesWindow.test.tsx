@@ -22,6 +22,7 @@ const running: OpCard = {
   status: "62 %",
   detail: "184 Mo/s · encore 0:41",
   errors: [],
+  close: false,
 };
 const waiting: OpCard[] = [
   {
@@ -32,6 +33,7 @@ const waiting: OpCard[] = [
     status: "en attente",
     detail: "après la copie en cours",
     errors: [],
+    close: false,
   },
   {
     id: 3,
@@ -41,6 +43,7 @@ const waiting: OpCard[] = [
     status: "en attente",
     detail: "réseau, une copie à la fois",
     errors: [],
+    close: false,
   },
 ];
 
@@ -114,6 +117,7 @@ test("a card in error: « erreurs » in coral, « Détails » unfolds the list, 
     state: "errors",
     status: "erreurs",
     detail: "3 éléments non copiés",
+    close: true,
     errors: [
       { name: "a.txt", message: "Accès refusé." },
       { name: "b.txt", message: "Le fichier est utilisé par un autre processus." },
@@ -164,4 +168,25 @@ test("closed or tucked away, nothing shows", () => {
   expect(container.innerHTML).toBe("");
   rerender(<CopiesWindow ops={ops({ window: "closed", cards: [], waiting: [], waitingButton: null })} />);
   expect(container.innerHTML).toBe("");
+});
+
+test("a test that found nothing wrong stays, with « Fermer » alone", () => {
+  const tested: OpCard = {
+    ...running,
+    title: "Tester photos.zip",
+    state: "done",
+    percent: 100,
+    status: "fini",
+    detail: "Archive en bon état : 1 204 fichiers",
+    close: true,
+  };
+  render(<CopiesWindow ops={ops({ cards: [tested], waiting: [], waitingButton: null })} />);
+  const card = screen.getByRole("group", { name: "Tester photos.zip" });
+  expect(
+    within(card)
+      .getAllByRole("button")
+      .map((b) => b.textContent),
+  ).toEqual(["Fermer"]);
+  fireEvent.click(within(card).getByRole("button", { name: "Fermer" }));
+  expect(invoke).toHaveBeenLastCalledWith("op_dismiss", { id: 1 });
 });

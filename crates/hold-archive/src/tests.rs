@@ -23,6 +23,7 @@ pub(crate) use upstream::{
 mod extract_tests;
 mod hold_tests;
 mod hostile_tests;
+mod pack_tests;
 mod samples;
 mod table_tests;
 mod upstream;

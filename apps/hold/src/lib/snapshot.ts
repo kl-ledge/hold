@@ -33,6 +33,9 @@ export type Action =
   | "open"
   | "parent"
   | "enterArchive"
+  | "compress"
+  | "unpack"
+  | "checkArchive"
   | "back"
   | "forward"
   | "driveRoot"
@@ -418,6 +421,8 @@ export interface OpCard {
   detail: string;
   /** What could not be done, for « Détails ». */
   errors: Failure[];
+  /** It stays until « Fermer », which it shows: an error, or the result of a test. */
+  close: boolean;
 }
 
 /** The indicator in the title bar, while the window is tucked away. */
@@ -471,7 +476,10 @@ export interface OpsView {
 export type OnConflict = "ask" | "replace" | "skip" | "keepBoth";
 
 /** Which operation window. */
-export type DialogKind = "copy" | "move" | "duplicate" | "newFolder" | "newFile" | "recycle" | "delete" | "quit" | "password";
+export type DialogKind = "copy" | "move" | "duplicate" | "newFolder" | "newFile" | "recycle" | "delete" | "quit" | "password" | "compress" | "unpack";
+
+/** What a new archive is. */
+export type PackFormat = "zip" | "sevenZ" | "tarGz" | "tarZst";
 
 /** An operation window: its texts, its field, its buttons. */
 export interface DialogView {
@@ -484,15 +492,19 @@ export interface DialogView {
   secret: boolean;
   /** `Vérification…`: what was asked is being looked at, the window waiting for the answer; or `null`. */
   busy: string | null;
-  /** The Copy and Move windows' « Si un fichier existe », or `null`. */
+  /** « Si un fichier existe » of the Copy, Move and Unpack windows, or `null`. */
   onConflict: OnConflict | null;
+  /** The « Compresser » window's formats, in order, as they are shown (`tar.gz`); empty in the others. */
+  formats: { format: PackFormat; label: string }[];
+  /** The one chosen, or `null` in the other windows. */
+  format: PackFormat | null;
   /** The sentence under the field, or `null`. */
   refusal: string | null;
   button: string;
   cancel: string;
   /** The main button is red. */
   danger: boolean;
-  /** « Ces éléments ne peuvent pas aller à la corbeille… », or `null`. */
+  /** « Ces éléments ne peuvent pas aller à la corbeille… », which archives get a folder, or `null`. */
   note: string | null;
   /** The names the note lists. */
   names: string[];

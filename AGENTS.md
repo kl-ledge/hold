@@ -19,7 +19,7 @@ Read before any work: the spec (`docs/specs/2026-12-21-hold-design.md`), the ADR
 ```
 crates/hold-core     model and state; neither Windows nor Tauri: tested on Linux
 crates/hold-engine   worker threads (listing, drives, icons, operations, previews, archive tables, passwords, temporary copies); tested on Linux with fake sources
-crates/hold-archive  reading, extracting and checking archives (and writing them, not used yet), taken from rustyfiles' rf-archive; tested on Linux, its Win32 calls are hold-win's
+crates/hold-archive  reading, extracting, checking and making archives, taken from rustyfiles' rf-archive; tested on Linux, its Win32 calls are hold-win's
 crates/hold-win      Win32, all the unsafe; empty off Windows
 apps/hold/src-tauri  the Tauri app (window, thin commands)
 apps/hold/src        React views (Vite, port 1421: Berth's dev server keeps 1420)

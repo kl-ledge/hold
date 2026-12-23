@@ -49,6 +49,8 @@ mod mark_tests;
 #[cfg(test)]
 mod ops_tests;
 #[cfg(test)]
+mod pack_tests;
+#[cfg(test)]
 mod pane_tests;
 #[cfg(test)]
 mod password_tests;

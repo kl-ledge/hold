@@ -39,7 +39,24 @@ pub fn check(file: &Path, password: Option<&Secret>, w: &dyn Watcher) -> Result<
         };
         let table = Table::read(file, password, &cancelled)
             .map_err(|e| stopped.borrow_mut().take().unwrap_or(e))?;
-        let job = Job::new(file, &table, password, w, Aim::Test);
+        check_table(file, &table, password, w)
+    })
+}
+
+/// [`check`], by the table read from the same archive: a compressed tar is not decoded once more to
+/// know what it holds.
+///
+/// # Errors
+///
+/// As [`check`], and an archive that changed since its table was read.
+pub fn check_table(
+    file: &Path,
+    table: &Table,
+    password: Option<&Secret>,
+    w: &dyn Watcher,
+) -> Result<Checked> {
+    guarded(|| {
+        let job = Job::new(file, table, password, w, Aim::Test);
         match job.run() {
             Ok(done) => Ok(Checked {
                 files: done.files + done.failed.len() as u64,

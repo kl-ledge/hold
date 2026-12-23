@@ -193,6 +193,8 @@ pub struct CardIn {
     pub asking: bool,
     /// The user sent the card away.
     pub dismissed: bool,
+    /// Its result is what was asked for (a test): it stays until sent away, however short it was.
+    pub stays: bool,
 }
 
 /// Where a card stands.
@@ -219,6 +221,7 @@ pub fn card_stage(c: &CardIn) -> Stage {
         None => Stage::Hidden,
         // a failure always says so, however short the operation was; it stays until sent away
         Some(Outcome::Failed) => Stage::Result(Outcome::Failed),
+        Some(Outcome::Done) if c.stays => Stage::Result(Outcome::Done),
         // the result of an operation whose card never showed would be a flash out of nowhere
         Some(_) if c.ran_ms < CARD_APPEAR_MS => Stage::Hidden,
         Some(Outcome::Done) if c.since_end_ms < CARD_DONE_MS => Stage::Result(Outcome::Done),
@@ -299,6 +302,7 @@ mod tests {
             since_end_ms,
             asking: false,
             dismissed: false,
+            stays: false,
         };
         assert_eq!(card_stage(&card(None, 599, 0)), Stage::Hidden);
         assert_eq!(card_stage(&card(None, 600, 0)), Stage::Running);

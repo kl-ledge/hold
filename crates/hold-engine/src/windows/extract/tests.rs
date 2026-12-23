@@ -21,16 +21,16 @@ use crate::lister::DirSource;
 use crate::ops::{OpCtl, OpSource};
 use crate::temp::TempDir;
 
-const ZONE: &[u8] = b"[ZoneTransfer]\r\nZoneId=3\r\n";
+pub(in crate::windows) const ZONE: &[u8] = b"[ZoneTransfer]\r\nZoneId=3\r\n";
 
 /// A folder of the test's own, with an engine whose temporary copies are in it.
-struct Own {
-    dir: PathBuf,
-    ops: WinOps,
+pub(in crate::windows) struct Own {
+    pub dir: PathBuf,
+    pub ops: WinOps,
 }
 
 impl Own {
-    fn new(name: &str) -> Self {
+    pub fn new(name: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("hold-extract-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("sortie")).unwrap();
@@ -39,22 +39,22 @@ impl Own {
         Self { dir, ops }
     }
 
-    fn out(&self) -> PathBuf {
+    pub fn out(&self) -> PathBuf {
         self.dir.join("sortie")
     }
 
     /// `name`, a stored zip of `files`.
-    fn zip(&self, name: &str, files: &[(&str, &[u8])]) -> PathBuf {
+    pub fn zip(&self, name: &str, files: &[(&str, &[u8])]) -> PathBuf {
         let at = self.dir.join(name);
         fs::write(&at, stored(files)).unwrap();
         at
     }
 
-    fn run(&self, work: &Work) -> Outcome {
+    pub fn run(&self, work: &Work) -> Outcome {
         self.answering(work, Resolve::Replace)
     }
 
-    fn answering(&self, work: &Work, answer: Resolve) -> Outcome {
+    pub fn answering(&self, work: &Work, answer: Resolve) -> Outcome {
         let ctl = OpCtl::answering(move |list| {
             list.iter()
                 .map(|c| (path::join(&c.folder, &c.name), answer.clone()))
@@ -72,7 +72,7 @@ impl Drop for Own {
 
 /// A zip whose files are not compressed, by hand: no program would write some of these names. One
 /// that ends in `->` is a link.
-fn stored(files: &[(&str, &[u8])]) -> Vec<u8> {
+pub(in crate::windows) fn stored(files: &[(&str, &[u8])]) -> Vec<u8> {
     let crc = |bytes: &[u8]| {
         !bytes.iter().fold(!0u32, |crc, &b| {
             (0..8).fold(crc ^ u32::from(b), |c, _| {
@@ -144,7 +144,7 @@ fn open(archive: &Path, path: &str) -> Work {
 }
 
 /// Everything under `dir`, folders with a final `\`, and what each file holds.
-fn tree(dir: &Path) -> Vec<(String, String)> {
+pub(in crate::windows) fn tree(dir: &Path) -> Vec<(String, String)> {
     let mut found = Vec::new();
     let mut left = vec![verbatim(dir)];
     while let Some(at) = left.pop() {
@@ -165,7 +165,7 @@ fn tree(dir: &Path) -> Vec<(String, String)> {
     found
 }
 
-fn has(dir: &Path, want: &[(&str, &str)]) {
+pub(in crate::windows) fn has(dir: &Path, want: &[(&str, &str)]) {
     let want: Vec<(String, String)> = want
         .iter()
         .map(|(n, t)| (n.to_string(), t.to_string()))
@@ -174,7 +174,7 @@ fn has(dir: &Path, want: &[(&str, &str)]) {
 }
 
 /// Removes for good what `out` sent to the bin and is still there.
-fn out_of_bin(out: &Outcome) {
+pub(in crate::windows) fn out_of_bin(out: &Outcome) {
     for d in &out.done {
         if let Done::Binned { bin, .. } = d {
             let _ = match bin.is_dir() {
@@ -301,6 +301,23 @@ fn each_answer_to_a_conflict() {
         assert_eq!(out.done.is_empty(), answer == Resolve::Skip);
         out_of_bin(&out);
     }
+}
+
+/// Extracted where it is, an archive that holds a file of its own name is not replaced by it.
+#[test]
+fn f5_never_replaces_the_archive_it_reads() {
+    let own = Own::new("itself");
+    let zip = own.zip("a.zip", &[("A.zip", b"dedans"), ("d/b.txt", b"b")]);
+    let bytes = fs::read(&zip).unwrap();
+    let out = own.run(&extract(&zip, &[member("A.zip", false)], "", &own.dir));
+    assert!(fs::read(&zip).unwrap() == bytes);
+    assert_eq!(fs::read(own.dir.join("A (2).zip")).unwrap(), b"dedans");
+    // nor by a file given its name
+    let to = own.dir.join("a.zip");
+    let out2 = own.run(&extract(&zip, &[member("d/b.txt", false)], "d", &to));
+    assert!(fs::read(&zip).unwrap() == bytes);
+    assert_eq!(fs::read(own.dir.join("a (3).zip")).unwrap(), b"b");
+    assert!(out.failed.is_empty() && out2.failed.is_empty());
 }
 
 /// One file, or one folder, to a path that is not there: its new name, as a copy's.
@@ -599,11 +616,7 @@ fn going_on_without_the_room_leaves_some() {
     let zip = own.zip("a.zip", &[("a.txt", b"a")]);
     let table = own.ops.tables.table(&zip, &|| false).unwrap();
     let ctl = OpCtl::answering(|_| Vec::new());
-    let run = Run {
-        on: &own.ops,
-        ctl: &ctl,
-        out: Outcome::default(),
-    };
+    let run = Run::new(&own.ops, &ctl);
     let Ok(room) = run.room(&table, u64::MAX, &own.out()) else {
         panic!("it was accepted");
     };
@@ -949,14 +962,8 @@ fn a_wrong_password_found_late_loses_no_undo() {
         if partly {
             done.push(binned.clone());
         }
-        let mut run = Run {
-            on: &own.ops,
-            ctl: &ctl,
-            out: Outcome {
-                done: done.clone(),
-                ..Outcome::default()
-            },
-        };
+        let mut run = Run::new(&own.ops, &ctl);
+        run.out.done.clone_from(&done);
         let wrong = Err(hold_archive::ArchiveError::PasswordWrong);
         run.settle(&own.dir.join("a.zip"), wrong, partly);
         if partly {

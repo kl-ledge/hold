@@ -639,6 +639,8 @@ test("what is typed for one password window is not in the next one", async () =>
       secret: true,
       busy: null,
       onConflict: null,
+      formats: [],
+      format: null,
       refusal: null,
       button: "Valider",
       cancel: "Annuler",

@@ -4,6 +4,7 @@
 
 mod extract;
 mod ops;
+mod pack;
 mod preview;
 mod shell;
 
