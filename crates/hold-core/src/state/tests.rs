@@ -239,7 +239,9 @@ fn parent_row_absent_at_drive_root() {
     for root in [r"D:\", r"\\nas\partage"] {
         let core = listed(root, vec![dir("x"), file("y.txt", 260)]);
         let v = tab_view(&core);
-        assert!(!v.parent_row && !v.can_parent, "{root}");
+        assert!(!v.parent_row, "{root}");
+        // (a share's server lists its shares: ↑ goes there, without a `..` row)
+        assert_eq!(v.can_parent, root.starts_with(r"\\"), "{root}");
         assert_eq!(v.row_count, 2);
         assert_eq!(names(&core), ["x", "y.txt"]);
     }

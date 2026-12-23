@@ -84,6 +84,12 @@ impl Core {
         let kinds = &*self.env.icons;
         let dir = tab.path();
         let inside = tab.inside();
+        let server = crate::path::server(dir).is_some();
+        let folder = match server {
+            true if crate::path::is_wsl(dir) => "<LINUX>",
+            true => "<PARTAGE>",
+            false => "<DOSSIER>",
+        };
         let mut paths = Vec::new();
         let rows = (start..end)
             .map(|row| {
@@ -107,7 +113,7 @@ impl Core {
                         let flags = if e.is_hidden() { HIDDEN } else { 0 }
                             | if e.link { LINK } else { 0 }
                             | if tab.marks.is(i) { MARKED } else { 0 };
-                        let (key, path) = if inside {
+                        let (key, path) = if inside || server {
                             (icons::type_key(e, tab.view, kinds), None)
                         } else {
                             icons::key_for(e, dir, tab.view, kinds)
@@ -121,7 +127,7 @@ impl Core {
                             ext.to_string(),
                             if is_dir {
                                 match tab.sizes.get(&e.name) {
-                                    None => "<DOSSIER>".to_string(),
+                                    None => folder.to_string(),
                                     Some(DirSize::Computing) => "…".to_string(),
                                     Some(DirSize::Known { bytes, partial }) => {
                                         let mut s = size_fr(bytes);

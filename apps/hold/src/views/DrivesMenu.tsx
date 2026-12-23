@@ -14,7 +14,7 @@ export function splitDriveName(name: string): { label: string; letter: string } 
   return m ? { label: m[1]!, letter: m[2]! } : { label: name, letter: "" };
 }
 
-/** The 16 px icons of the drives: a disk, a USB key, a network drive. */
+/** The 16 px icons of the drives: a disk, a USB key, a network drive, a terminal prompt for Linux. */
 const ICONS = {
   disk: (
     <>
@@ -34,12 +34,19 @@ const ICONS = {
       <path d="M7 8.5h.01M12 13v4M4 20h16M12 17v3" />
     </>
   ),
+  wsl: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M7 9l3 3-3 3M12.5 15H17" />
+    </>
+  ),
 };
 
 /**
  * The drives popup, under the drive's chip of the path line (Alt F1, Alt F2, or a click on the
  * chip): « LECTEURS », then a row per drive with the letter that picks it, its icon, its name
- * with its letter, a gauge and « 612,0 Go libres sur 1,8 To ». The pane's drive has a check,
+ * with its letter, a gauge and « 612,0 Go libres sur 1,8 To »; last, « Linux (WSL) », without a
+ * letter nor a gauge, when Windows has a distribution. The pane's drive has a check,
  * and the keyboard starts on it. A letter, or ↑ ↓ and Entrée, opens a drive's root in the
  * pane (a locked tab opens it in a new tab); Échap or a click elsewhere closes the popup.
  * @param props - `drives`, `current` (the pane's drive, `D:`), `tab` (the pane's active tab,
@@ -64,7 +71,7 @@ export function DrivesMenu({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const letterOf = (d: DriveView) => d.root.slice(0, 2).toUpperCase();
-  const isCurrent = (d: DriveView) => letterOf(d) === current.toUpperCase();
+  const isCurrent = (d: DriveView) => (d.kind === "wsl" ? /^\\\\wsl(\.localhost|\$)(\\|$)/i.test(current) : letterOf(d) === current.toUpperCase());
   useEffect(() => {
     const items = [...(ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
     (items.find((i) => i.getAttribute("aria-current") === "true") ?? items[0])?.focus();
@@ -106,8 +113,8 @@ export function DrivesMenu({
             aria-current={here ? "true" : undefined}
             onClick={() => open(d)}
           >
-            <span aria-hidden="true" className="hold-drive-key">
-              {d.root[0]?.toUpperCase()}
+            <span aria-hidden="true" className={`hold-drive-key${d.kind === "wsl" ? " is-none" : ""}`}>
+              {d.kind === "wsl" ? "" : d.root[0]?.toUpperCase()}
             </span>
             <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" className="hold-drive-icon">
               {ICONS[d.kind]}
@@ -125,10 +132,12 @@ export function DrivesMenu({
                 )}
               </span>
               <span className="hold-drive-space">
-                <span className="hold-gauge">
-                  <span style={{ width: `${Math.round(Math.min(1, Math.max(0, d.used)) * 100)}%` }} />
-                </span>
-                <span className="hold-drive-free">{d.free ?? ""}</span>
+                {d.kind !== "wsl" && (
+                  <span className="hold-gauge">
+                    <span style={{ width: `${Math.round(Math.min(1, Math.max(0, d.used)) * 100)}%` }} />
+                  </span>
+                )}
+                <span className="hold-drive-free">{d.kind === "wsl" ? d.root : (d.free ?? "")}</span>
               </span>
             </span>
           </button>

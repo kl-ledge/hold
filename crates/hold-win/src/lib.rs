@@ -29,6 +29,7 @@ pub mod osver;
 pub mod pdf;
 pub mod process;
 pub mod read;
+pub mod shares;
 pub mod shell;
 pub mod sta;
 pub mod stat;

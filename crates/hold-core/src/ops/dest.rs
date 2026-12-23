@@ -25,6 +25,8 @@ pub enum DestRefusal {
     },
     /// Moving to the folder the entries are in.
     MoveInPlace,
+    /// A server alone, `\\nas`: the copies go into one of its shares. The server's name.
+    Server(String),
 }
 
 impl DestRefusal {
@@ -42,6 +44,9 @@ impl DestRefusal {
                     Mode::Move => "déplacer",
                 }
             ),
+            DestRefusal::Server(name) => {
+                format!(r"Indiquez un dossier de ce serveur : \\{name}\partage.")
+            }
             DestRefusal::MoveInPlace => "Ces éléments sont déjà dans ce dossier.".to_string(),
         }
     }
@@ -79,6 +84,9 @@ pub fn read(typed: &str, base: &Path, sources: &[Source], mode: Mode) -> Result<
         return Err(DestRefusal::Forbidden);
     }
     let dest = command::resolve(base, typed).ok_or(DestRefusal::Forbidden)?;
+    if let Some(server) = path::server(&dest) {
+        return Err(DestRefusal::Server(server));
+    }
     if let Some(s) = sources.iter().find(|s| s.is_dir && inside(&dest, &s.path)) {
         return Err(DestRefusal::IntoItself {
             name: s.name.clone(),
@@ -160,6 +168,16 @@ pub fn target(dest: &Path, single: bool, found: Found) -> Target {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_server_alone_takes_no_copy() {
+        let refused = copy(r"\\nas\").unwrap_err();
+        assert_eq!(refused, DestRefusal::Server("nas".into()));
+        assert_eq!(
+            refused.text(),
+            r"Indiquez un dossier de ce serveur : \\nas\partage."
+        );
+    }
 
     fn p(s: &str) -> PathBuf {
         PathBuf::from(s)

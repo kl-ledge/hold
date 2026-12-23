@@ -126,9 +126,23 @@ impl Core {
         fx
     }
 
-    /// Whether tab `t` is inside an archive, where the command asked is not done: the archive is
-    /// read only, and the alert line says so. Every command that writes asks this first.
+    /// Whether tab `t` lists a server's shares (or WSL's distributions).
+    pub(super) fn on_server(&self, p: usize, t: usize) -> bool {
+        path::server(self.tab(p, t).path()).is_some()
+    }
+
+    /// Whether tab `t` is inside an archive or on a server's shares, where the command asked is
+    /// not done, and the alert line says so. Every command that writes asks this first.
     pub(super) fn refused_inside(&mut self, p: usize, t: usize) -> bool {
+        if self.on_server(p, t) {
+            let wsl = path::is_wsl(self.tab(p, t).path());
+            let text = match wsl {
+                true => messages::DISTRIBUTIONS_READ_ONLY,
+                false => messages::SHARES_READ_ONLY,
+            };
+            self.say(p, t, text);
+            return true;
+        }
         let inside = self.tab(p, t).inside();
         if inside {
             self.say(p, t, messages::ARCHIVE_READ_ONLY);
@@ -150,6 +164,11 @@ impl Core {
             | Action::RenameInPlace
             | Action::ClipCut
             | Action::ClipPaste => self.refused_inside(p, t),
+            // (out of an archive, F5 copies; a share is copied from inside it)
+            Action::CopyToOther | Action::ClipCopy if self.on_server(p, t) => {
+                self.refused_inside(p, t)
+            }
+            Action::Properties | Action::ContextMenu if self.on_server(p, t) => true,
             Action::ClipCopy if self.tab(p, t).inside() => {
                 self.say(p, t, messages::COPY_OUT_INSTEAD);
                 true

@@ -418,7 +418,7 @@ function isDrive(value: unknown): value is DriveView {
     typeof value.root === "string" &&
     typeof value.name === "string" &&
     isNullableString(value.free) &&
-    (value.kind === "disk" || value.kind === "usb" || value.kind === "net") &&
+    (value.kind === "disk" || value.kind === "usb" || value.kind === "net" || value.kind === "wsl") &&
     typeof value.used === "number" &&
     typeof value.current === "boolean"
   );
