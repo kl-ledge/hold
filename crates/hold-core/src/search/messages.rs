@@ -241,6 +241,10 @@ pub const NO_NEW_FOLDER: &str = "Pas de nouveau dossier dans des résultats de r
 /// Shift F4 in a results tab (the spec names the key without a text: F7's, for a file).
 pub const NO_NEW_FILE: &str = "Pas de nouveau fichier dans des résultats de recherche.";
 
+/// F5 on results found in more than one archive, or in archives and on the disk (the owner's
+/// decision of 2026-12-23).
+pub const ONE_ARCHIVE_AT_A_TIME: &str = "Copiez les résultats d'une archive à la fois.";
+
 /// The search in words, for the path line of its tab: `*.pdf · contenu « facture » · dans
 /// D:\Projets`.
 pub fn results_line(rule: &Advanced, tz: &dyn LocalOffset) -> String {

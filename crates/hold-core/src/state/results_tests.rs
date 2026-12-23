@@ -1099,6 +1099,7 @@ fn a_selection_mixing_the_disk_and_an_archive_is_refused_as_in_an_archive() {
     // F5 takes nothing out of two places at once
     act(&mut core, Action::CopyToOther);
     assert!(core.snapshot().dialog.is_none());
+    assert_eq!(said(&core).as_deref(), Some(text::ONE_ARCHIVE_AT_A_TIME));
     // the disk alone still is the disk
     act(&mut core, Action::UnmarkAll);
     on(&mut core, "a.pdf");
@@ -1199,4 +1200,102 @@ fn the_history_keeps_no_results_to_come_back_to() {
     // Alt ← goes to the folder before the search
     let fx = act(&mut core, Action::Back);
     assert_eq!(fx.list[0].dir, Path::new(r"D:\Projets"));
+}
+
+#[test]
+fn the_other_pane_s_results_propose_the_folder_before_the_search() {
+    let (mut core, mut served, _) = four();
+    // the results in the left pane, the keyboard in the right one, on `E:\x`
+    act(&mut core, Action::TwoPanes);
+    act(&mut core, Action::OtherPane);
+    let s = core.snapshot();
+    assert_eq!(s.active_pane, 1);
+    assert!(s.panes[0].tab.results.is_some(), "the results on the left");
+    let fx = core.navigate(s.panes[1].tab.id, r"E:\x");
+    let job = served.serve(&mut core, &fx).remove(0);
+    Feed::new(job).batch(&mut core, vec![file("a.txt", 1), file("b.zip", 2)], true);
+    on(&mut core, "a.txt");
+    let folder = |core: &Core| {
+        core.snapshot()
+            .dialog
+            .expect("a window")
+            .field
+            .unwrap()
+            .value
+    };
+    // F5, F6: the folder the results tab was on before the search
+    for action in [Action::CopyToOther, Action::MoveToOther] {
+        act(&mut core, action);
+        assert_eq!(folder(&core), r"D:\Projets\", "{action:?}");
+        core.dialog_cancel(core.dialog_shown());
+    }
+    // Alt F5: the new archive there
+    act(&mut core, Action::Compress);
+    let value = folder(&core);
+    assert!(value.starts_with(r"D:\Projets\a."), "{value}");
+    core.dialog_cancel(core.dialog_shown());
+    // Alt F9: extracted there
+    on(&mut core, "b.zip");
+    act(&mut core, Action::Unpack);
+    assert_eq!(folder(&core), r"D:\Projets\");
+    core.dialog_cancel(core.dialog_shown());
+}
+
+#[test]
+fn f5_on_results_of_two_archives_is_refused_with_its_text() {
+    use super::archive_tests::said;
+    let (mut core, mut served, run) = zipped();
+    let tab = tab_view(&core).id;
+    // `x.pdf` in another archive
+    let (_, inner, entry) = in_zip("x.pdf", Some(7));
+    let fx = core.on_found_members(
+        tab,
+        run,
+        vec![(r"D:\Projets\autre.zip".into(), inner, entry)],
+    );
+    served.serve(&mut core, &fx);
+    // (the disk's `a.pdf` left out: two archives alone)
+    act(&mut core, Action::MarkAll);
+    on(&mut core, "a.pdf");
+    act(&mut core, Action::Mark);
+    act(&mut core, Action::CopyToOther);
+    assert!(core.snapshot().dialog.is_none());
+    assert_eq!(said(&core).as_deref(), Some(text::ONE_ARCHIVE_AT_A_TIME));
+    assert_eq!(
+        text::ONE_ARCHIVE_AT_A_TIME,
+        "Copiez les résultats d'une archive à la fois."
+    );
+}
+
+#[test]
+fn back_from_a_hit_s_folder_the_results_keep_the_folder_before_the_search() {
+    let (mut core, mut served, _) = four();
+    // to the result's folder, and back with Backspace
+    on(&mut core, "b.pdf");
+    let fx = act(&mut core, Action::Parent);
+    let job = served.serve(&mut core, &fx).remove(0);
+    Feed::new(job).batch(&mut core, vec![file("b.pdf", 30)], true);
+    let fx = act(&mut core, Action::Parent);
+    served.serve(&mut core, &fx);
+    assert!(tab_view(&core).results.is_some());
+    // the session keeps the folder before the search, not the result's
+    let tabs = &core.settings().session.panes[0].tabs;
+    assert_eq!(tabs[1].path, r"D:\Projets");
+    // and F5 from the other pane proposes it
+    act(&mut core, Action::TwoPanes);
+    act(&mut core, Action::OtherPane);
+    let s = core.snapshot();
+    let fx = core.navigate(s.panes[1].tab.id, r"E:\x");
+    let job = served.serve(&mut core, &fx).remove(0);
+    Feed::new(job).batch(&mut core, vec![file("a.txt", 1)], true);
+    on(&mut core, "a.txt");
+    act(&mut core, Action::CopyToOther);
+    let value = core
+        .snapshot()
+        .dialog
+        .expect("a window")
+        .field
+        .unwrap()
+        .value;
+    assert_eq!(value, r"D:\Projets\");
 }
