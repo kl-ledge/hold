@@ -324,6 +324,7 @@ const DIALOG_KINDS: readonly unknown[] = [
   "delete",
   "quit",
   "password",
+  "account",
   "compress",
   "unpack",
 ];
@@ -338,6 +339,9 @@ function isDialog(value: unknown): value is DialogView {
     typeof value.text === "string" &&
     (value.field === null || (isRecord(value.field) && typeof value.field.value === "string" && isSelect(value.field.select))) &&
     typeof value.secret === "boolean" &&
+    (value.kind === "account"
+      ? isRecord(value.account) && typeof value.account.user === "string" && typeof value.account.remember === "boolean"
+      : value.account === null) &&
     isNullableString(value.busy) &&
     (value.onConflict === null || ON_CONFLICTS.includes(value.onConflict)) &&
     Array.isArray(value.formats) &&

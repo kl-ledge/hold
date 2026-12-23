@@ -46,8 +46,8 @@ use hold_core::rows::RowsPage;
 use hold_core::settings::{self, Settings};
 use hold_core::snapshot::Snapshot;
 use hold_core::state::{
-    CommandJob, CommandKind, Conflict, Content, Core, DestRefused, EditJob, Effects, ListJob,
-    LookJob, PasswordJob, Refusal, SortJob, ViewToken, WatchJob,
+    AccountJob, CommandJob, CommandKind, Conflict, ConnectError, Content, Core, DestRefused,
+    EditJob, Effects, ListJob, LookJob, PasswordJob, Refusal, SortJob, ViewToken, WatchJob,
 };
 
 use crate::archives::{ArchiveFinder, InArchive};
@@ -98,6 +98,16 @@ pub trait Outside: Send + Sync + 'static {
     ///
     /// Why it did not start, for the alert line.
     fn edit(&self, editor: Option<&str>, file: &Path) -> Result<(), String>;
+    /// Connects Windows to a server with the account of `job`; whether the password was kept as
+    /// asked. Blocks: called on a worker thread. The password is written nowhere.
+    ///
+    /// # Errors
+    ///
+    /// Why Windows did not connect, for the window.
+    fn connect(&self, job: &AccountJob) -> Result<bool, ConnectError>;
+    /// Closes the connections [`connect`](Self::connect) opened, before Hold exits. Blocks for a
+    /// short while.
+    fn disconnect(&self);
     /// One line of the log: `HOLD_TRACE` timings, a settings file that could not be written.
     fn log(&self, line: &str);
 }
@@ -435,6 +445,7 @@ impl Hub {
         if let Some((writer, _)) = &self.inner.kept {
             writer.flush();
         }
+        self.inner.out.disconnect();
     }
 }
 
@@ -580,6 +591,9 @@ impl Inner {
         for job in fx.passwords {
             self.unlock(job);
         }
+        for job in fx.accounts {
+            self.connect(job);
+        }
         for job in fx.commands {
             self.command(job);
         }
@@ -715,6 +729,25 @@ impl Inner {
             });
     }
 
+    /// Connects Windows to a server on a `hold-account` thread, and tells the state how it went.
+    /// Nothing here prints a password.
+    fn connect(&self, job: AccountJob) {
+        let (me, out, ask) = (self.me.clone(), self.out.clone(), job.ask);
+        let started = std::thread::Builder::new()
+            .name("hold-account".into())
+            .spawn(move || {
+                let result = out.connect(&job);
+                drop(job);
+                if let Some(inner) = me.upgrade() {
+                    inner.intent(move |core| core.on_account(ask, result));
+                }
+            });
+        // ERROR_NOT_ENOUGH_MEMORY: the window says so, and takes another press
+        if started.is_err() {
+            self.intent(move |core| core.on_account(ask, Err(ConnectError::Os(8))));
+        }
+    }
+
     /// Tries a password on its archive on a `hold-password` thread, and tells the state whether it
     /// is the right one. An archive has one such thread: some tries cannot be stopped, and those
     /// asked meanwhile wait for its end. Nothing here prints a password.
@@ -822,8 +855,12 @@ impl Inner {
                     };
                     Some((entry, place))
                 };
-                // (Windows does not take a server alone for a folder: its listing says if it answers)
-                let is_dir = |path: &Path| path::server(path).is_some() || out.is_dir(path);
+                // (a server alone or a share: its listing says if it answers, or asks for an account)
+                let is_dir = |path: &Path| {
+                    let on_server =
+                        path::parent(path).is_none() && path.to_string_lossy().starts_with(r"\\");
+                    on_server || out.is_dir(path)
+                };
                 let CommandJob { tab, dir, kind } = job;
                 let back = |f: Box<dyn FnOnce(&mut Core) -> Effects + Send>| {
                     if let Some(inner) = me.upgrade() {

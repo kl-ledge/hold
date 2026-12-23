@@ -1452,6 +1452,33 @@ input:focus-visible {
   font-size: var(--text-sm);
 }
 
+/* « Se connecter à nas » (SmbIdentifiants): the names of its fields at their left. */
+.hold-modal.is-account {
+  width: 480px;
+}
+
+.hold-modal-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.hold-modal-line > span {
+  flex: 0 0 130px;
+  color: var(--at-ink2);
+}
+
+.hold-modal-address {
+  font-family: var(--hold-mono);
+  font-size: var(--text-sm);
+  color: var(--at-ink);
+}
+
+.hold-modal-line > .hold-modal-field {
+  flex: 1;
+  min-width: 0;
+}
+
 .hold-modal-check {
   display: flex;
   align-items: center;

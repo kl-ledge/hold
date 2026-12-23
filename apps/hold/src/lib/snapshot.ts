@@ -476,7 +476,8 @@ export interface OpsView {
 export type OnConflict = "ask" | "replace" | "skip" | "keepBoth";
 
 /** Which operation window. */
-export type DialogKind = "copy" | "move" | "duplicate" | "newFolder" | "newFile" | "recycle" | "delete" | "quit" | "password" | "compress" | "unpack";
+export type DialogKind =
+  "copy" | "move" | "duplicate" | "newFolder" | "newFile" | "recycle" | "delete" | "quit" | "password" | "account" | "compress" | "unpack";
 
 /** What a new archive is. */
 export type PackFormat = "zip" | "sevenZ" | "tarGz" | "tarZst";
@@ -490,6 +491,8 @@ export interface DialogView {
   field: { value: string; select: [number, number] } | null;
   /** The field is a password's: masked, never filled from here, sent with `password_submit`. */
   secret: boolean;
+  /** The fields of « Se connecter à nas », sent with `account_submit`, or `null`. The password is never there. */
+  account: { user: string; remember: boolean } | null;
   /** `Vérification…`: what was asked is being looked at, the window waiting for the answer; or `null`. */
   busy: string | null;
   /** « Si un fichier existe » of the Copy, Move and Unpack windows, or `null`. */

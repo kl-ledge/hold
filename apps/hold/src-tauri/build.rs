@@ -34,6 +34,7 @@ fn main() {
             "dialog_format",
             "dialog_cancel",
             "password_submit",
+            "account_submit",
             "rename_commit",
             "rename_cancel",
             "op_pause",

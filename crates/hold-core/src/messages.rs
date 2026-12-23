@@ -9,6 +9,7 @@ use crate::archive::ArchiveFault;
 use crate::format::{NBSP, size_fr};
 use crate::listing::ListError;
 use crate::path;
+use crate::state::ConnectError;
 
 /// The alert line above the list: a sentence around a path or a name, which the view sets
 /// in Geist Mono. The whole sentence is `before + subject + after`.
@@ -47,14 +48,14 @@ pub fn list_failed(
     os_message: &dyn Fn(u32) -> String,
 ) -> Option<Alert> {
     let shown = dir.to_string_lossy();
-    if error == ListError::AccessDenied
+    if matches!(error, ListError::AccessDenied | ListError::Account)
         && let Some(server) = path::server(dir)
     {
         let rest = format!(r" ne donne pas la liste de ses partages : tapez \\{server}\partage.");
         return Some(Alert::new("", server, &rest));
     }
     Some(match error {
-        ListError::AccessDenied => Alert::new("Accès refusé : ", shown, ""),
+        ListError::AccessDenied | ListError::Account => Alert::new("Accès refusé : ", shown, ""),
         ListError::NotFound => Alert::new("Ce dossier n'existe plus : ", shown, ""),
         ListError::NoMedia => Alert::new("Le lecteur ", path::drive_label(dir), " est vide."),
         ListError::NotReady => {
@@ -92,7 +93,7 @@ pub fn archive_fault(fault: ArchiveFault) -> &'static str {
 pub fn error_text(error: ListError, os_message: &dyn Fn(u32) -> String) -> String {
     os_message(match error {
         ListError::Archive(fault) => return archive_fault(fault).to_string(),
-        ListError::AccessDenied => 5,
+        ListError::AccessDenied | ListError::Account => 5,
         ListError::NotFound => 2,
         ListError::NoMedia => 1112,
         ListError::NotReady => 21,
@@ -125,6 +126,44 @@ pub const WRONG_PASSWORD: &str = "Mot de passe incorrect.";
 /// The password window's text: `Mot de passe de « photos.7z » :`.
 pub fn password_prompt(archive: &str) -> String {
     format!("Mot de passe de « {archive} » :")
+}
+
+/// The account window's text.
+pub fn account_prompt(server: &str) -> String {
+    format!(
+        r"Le serveur refuse l'accès avec votre compte Windows. Indiquez un compte autorisé sur \\{server} :"
+    )
+}
+
+/// The note under the account window's fields.
+pub const ACCOUNT_NOTE: &str = "Hold les passe à Windows, comme l'Explorateur : ils servent ensuite pour tous les partages de ce serveur.";
+
+/// The account window without a user.
+pub const USER_NEEDED: &str = "Indiquez un utilisateur.";
+
+/// Windows took the account, the share does not.
+pub fn account_without_access(address: &Path) -> String {
+    format!("Ce compte n'a pas accès à {}.", address.to_string_lossy())
+}
+
+/// Connected, but the password is asked again next time.
+pub fn password_not_kept(server: &str) -> String {
+    format!("Connecté à {server}, mais Windows n'a pas retenu le mot de passe.")
+}
+
+/// Why Windows did not connect to `server`, under the account window's fields.
+pub fn connect_failed(
+    error: ConnectError,
+    server: &str,
+    os_message: &dyn Fn(u32) -> String,
+) -> String {
+    match error {
+        ConnectError::Refused => format!("Identifiants refusés par {server}."),
+        ConnectError::OtherAccount => format!(
+            "Windows est déjà connecté à {server} avec un autre compte (un lecteur réseau ou un autre programme). Hold ne ferme pas cet accès."
+        ),
+        ConnectError::Os(code) => format!("Connexion impossible à {server} : {}", os_message(code)),
+    }
 }
 
 /// What Alt F9 and Alt Shift F9 say when nothing they could take is an archive.

@@ -11,6 +11,7 @@
 #![cfg(windows)]
 #![warn(missing_docs)]
 
+pub mod accounts;
 pub mod archive_sys;
 pub mod clipboard;
 pub mod ctxmenu;
