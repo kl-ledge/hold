@@ -503,7 +503,9 @@ fn size_and_date_walk_the_folder() {
     assert_eq!(run.end.read, 3, "every file looked at");
     assert!(run.found.iter().all(|f| f.entry.size == 5000));
 
-    big.modified = Some(DateRule::Since(1_000_000_000_000)); // 2001
+    big.modified = Some(DateRule::Since {
+        ms: 1_000_000_000_000,
+    }); // 2001
     assert_eq!(search(&finder, big).paths(), [root.join("2024/gros.txt")]);
 
     let mut small = rule("*.txt", root.to_str().unwrap());
