@@ -113,12 +113,18 @@ export function Pane({
     <section
       ref={section}
       aria-label={name}
-      className={`hold-pane${split ? (active ? " is-active" : " is-inactive") : ""}`}
+      className={`hold-pane${split ? (active ? " is-active" : " is-inactive") : ""}${tab.results ? " is-results" : ""}`}
       onMouseDown={() => {
         if (!active) send("tab_select", intents.tabSelect(tab.id));
       }}
     >
       <TabBar pane={pane} act={act} />
+      {tab.results?.running && (
+        // (a segment that comes and goes: the total is not known)
+        <div role="progressbar" aria-label="Recherche en cours" className="hold-results-bar">
+          <span />
+        </div>
+      )}
       <PathLine
         tab={tab}
         act={act}
@@ -147,6 +153,7 @@ export function Pane({
         // (another alert is another line, announced)
         <AlertLine key={`${tab.alert.before}${tab.alert.subject}${tab.alert.after}`} alert={tab.alert} quiet={quietAlert} />
       )}
+      {tab.results?.excludedLine && <div className="hold-results-note">{tab.results.excludedLine}</div>}
       {tab.view === "details" ? (
         <>
           <ColumnHeaders tab={tab} />

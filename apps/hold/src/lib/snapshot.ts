@@ -9,7 +9,7 @@
 export type TabId = number;
 
 /** The column a list is sorted by. */
-export type SortKey = "name" | "ext" | "size" | "modified" | "unsorted";
+export type SortKey = "name" | "ext" | "size" | "modified" | "unsorted" | "folder";
 
 /** The direction of the sort. */
 export type SortDir = "asc" | "desc";
@@ -142,7 +142,11 @@ export type Action =
   | "searchOpenOther"
   | "searchClose"
   | "searchLeave"
-  | "searchForget";
+  | "searchForget"
+  | "searchAllToPane"
+  | "advancedSearch"
+  | "advancedSearchContent"
+  | "searchStop";
 
 /**
  * Where a key works: in the list (from the command line it gives the keyboard back to the list
@@ -254,6 +258,65 @@ export interface TabView {
   history: HistoryPlace[];
   /** The entry being renamed in the list (Shift F6), or `null`. */
   rename: RenameView | null;
+  /** The tab shows a search's results (lot 5): the rows then have the « Dossier » column, `drive` is empty. */
+  results: ResultsTab | null;
+}
+
+/** A search's results tab (lot 5, Partie 3). */
+export interface ResultsTab {
+  /** The search in words, in the path line: `*.pdf · contenu « facture » · dans D:\Projets`. */
+  line: string;
+  /** The status line: `Recherche… 12 430 fichiers lus · 37 trouvés · D:\Projets\2024\…`, `Arrêtée : 37 trouvés`, the end line. */
+  status: string;
+  /** The search runs: the thin coral bar under the tabs. */
+  running: boolean;
+  /** The gray line of a search on « Tous les lecteurs indexés ». */
+  excludedLine: string | null;
+}
+
+/** « Dans » of Alt F7. */
+export type Places = { kind: "indexed" } | { kind: "folders"; paths: string[] };
+/** « Contenu » of Alt F7. */
+export interface ContentRule {
+  text: string;
+  /** « Respecter la casse ». */
+  case: boolean;
+  /** « Mots entiers ». */
+  wholeWords: boolean;
+  /** « Expression régulière ». */
+  regex: boolean;
+}
+/** « Taille », in bytes, both bounds strict. */
+export type SizeRule = { kind: "over" | "under"; bytes: number };
+/** « Modifié »: since a date (Unix milliseconds), or the last days or months. */
+export type DateRule = { kind: "since"; ms: number } | { kind: "last"; count: number; unit: "days" | "months" };
+
+/** An advanced search (Alt F7), as the window fills it. */
+export interface Advanced {
+  /** « Rechercher » as typed; empty, all files. */
+  text: string;
+  places: Places;
+  content: ContentRule | null;
+  size: SizeRule | null;
+  modified: DateRule | null;
+  subfolders: boolean;
+  inArchives: boolean;
+  hidden: boolean;
+  folders: boolean;
+}
+
+/** Alt F7's window, while it is open. */
+export interface AdvancedWindow {
+  /** What fills it. */
+  rule: Advanced;
+  /** Filled from a results tab's search. */
+  filled: boolean;
+  /** The cursor starts in « Contenu » (Alt Maj F7). */
+  content: boolean;
+  /** The line under « Dans »: `Choisissez où chercher.`… */
+  placeError: string | null;
+  /** The line under « Contenu »: a regular expression refused. */
+  contentError: string | null;
 }
 
 /** The rename field in the list: its row, the name, what is selected, the refusal's bubble. */
@@ -355,6 +418,8 @@ export interface Snapshot {
   search: SearchView | null;
   /** The tooltip of « Rechercher partout »: where the index stands; empty before the index says anything. */
   indexTip: string;
+  /** Alt F7's window, while it is open (lot 5). */
+  advanced: AdvancedWindow | null;
 }
 
 /** A row of the list of « Rechercher partout ». */
@@ -397,6 +462,8 @@ export interface SearchView {
   history: { text: string; date: string }[];
   /** The keys under the list, each with what it does: `["Entrée", "ouvrir"]`; the view puts the « · » between them. */
   footer: [key: string, text: string][] | null;
+  /** « Chercher aussi dans le contenu » when no name is found (Alt Maj F7). */
+  contentToo: string | null;
 }
 
 /** What a preview shows; the text and the bytes are asked for with its token. */
@@ -628,6 +695,8 @@ export interface RowsPage {
   start: number;
   /** The rows. */
   rows: Row[];
+  /** In a results tab only: the « Dossier » column of each row, `[shown, whole]`; the whole path is the tip. */
+  folders?: [shown: string, whole: string][];
 }
 
 /** Why `rows` gave nothing: the generation is old, or the tab is closed. */

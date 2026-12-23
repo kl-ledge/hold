@@ -194,6 +194,8 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     // lot 5: « Rechercher partout » closed (the lot 5 states put theirs with `ops5`)
     search: null,
     indexTip: "Index à jour · 3 lecteurs",
+    // lot 5 PR 3: Alt F7's window closed (the lot 5 states put theirs with `ops5`)
+    advanced: null,
   };
   return { snapshot, rows, rowCount, generation };
 }
@@ -820,8 +822,80 @@ const SEARCH = (text, more = {}) => ({
   emptyLine: null,
   history: [],
   footer: null,
+  contentToo: null,
   ...more,
 });
+
+/** The mockup's results tab (`results()`): name, folder under D:\\Projets, size, date. */
+const P = "D:\\Projets";
+const FOUND = [
+  ["facture-2024-031", "2024\\client-moreau\\factures", "212 Ko", "28/03/2024 17:02"],
+  ["facture-2024-044", "2024\\client-moreau\\factures", "208 Ko", "30/04/2024 16:47"],
+  ["devis-signé-moreau", "2024\\client-moreau\\contrat", "1,1 Mo", "12/02/2024 09:15"],
+  ["facture-2024-057", "2024\\client-lefebvre\\factures", "196 Ko", "31/05/2024 18:20"],
+  ["relance-impayé-juin", "2024\\client-lefebvre\\courriers", "84 Ko", "18/06/2024 11:03"],
+  ["facture-2025-002", "2025\\mairie-vernon\\factures", "231 Ko", "31/01/2025 17:40"],
+  ["bon-de-commande-1188", "2025\\mairie-vernon\\marché", "362 Ko", "06/01/2025 10:12"],
+  ["facture-2025-019", "2025\\mairie-vernon\\factures", "228 Ko", "28/03/2025 16:55"],
+  ["conditions-générales", "atelier-bois\\admin", "146 Ko", "02/09/2025 14:08"],
+  ["facture-acompte-2026-004", "atelier-bois\\admin\\factures\\2026", "174 Ko", "15/02/2026 10:30"],
+  ["facture-2026-031", "atelier-bois\\admin\\factures\\2026", "181 Ko", "30/04/2026 18:02"],
+  ["récap-tva-t2", "atelier-bois\\compta\\2026", "96 Ko", "15/07/2026 09:44"],
+  ["facture-2026-058", "atelier-bois\\admin\\factures\\2026", "186 Ko", "31/07/2026 17:20"],
+  ["facture-2026-092", "atelier-bois\\admin\\factures\\2026", "179 Ko", "30/10/2026 18:11"],
+  ["avoir-2026-003", "atelier-bois\\admin\\factures\\2026", "88 Ko", "12/11/2026 08:50"],
+  ["facture-2026-118", "atelier-bois\\admin\\factures\\2026", "184 Ko", "22/12/2026 16:08"],
+  ["offre-hébergement-ovh", "site\\docs", "512 Ko", "03/03/2026 21:30"],
+  ["factures-exemple-zugferd", "berth\\docs\\exemples", "2,4 Mo", "09/11/2026 14:12"],
+];
+/** The results tab's id. */
+const RESULTS_TAB = 9;
+
+/**
+ * The left pane as a results tab of « *.pdf · contenu « facture » · dans D:\\Projets », the
+ * search running or done (the mockup's scenes `resultats` and `fin`).
+ * @param s - The snapshot.
+ * @param done - The search is over.
+ * @returns The tab's rows and folders, for the `rows` command.
+ */
+function results(s, done) {
+  const left = s.panes[0];
+  const rows = FOUND.map(([name, , size, date]) => withKey(F(name, "pdf", size, date), "details"));
+  left.tabs = [
+    { id: 1, title: "Projets", locked: false },
+    { id: RESULTS_TAB, title: "Recherche : *.pdf", locked: false },
+  ];
+  left.activeTab = 1;
+  left.tab = {
+    ...left.tab,
+    id: RESULTS_TAB,
+    path: "<résultats 1>",
+    drive: "",
+    crumbs: [],
+    free: "",
+    sort: { key: "name", dir: "asc" },
+    canBack: false,
+    canParent: false,
+    parentRow: false,
+    rowCount: rows.length,
+    received: rows.length,
+    cursor: 2,
+    cursorName: null,
+    favorite: false,
+    history: [],
+    summary: "",
+    results: {
+      line: "*.pdf · contenu « facture » · dans D:\\Projets",
+      status: done
+        ? "37 trouvés dans 12 430 fichiers, en 4,2 s · 12 en ligne non lus · 3 refusés".replace(/ (\d{3})/g, `${NBSP}$1`)
+        : `Recherche… 12${NBSP}430 fichiers lus · 37 trouvés · D:\\Projets\\2024\\…`,
+      running: !done,
+      excludedLine: null,
+    },
+  };
+  s.prompt = `${P}>`;
+  return { [RESULTS_TAB]: { rows, folders: FOUND.map(([, w]) => [w, `${P}\\${w}`]) } };
+}
 
 /** What each lot 5 state puts in the snapshot (`ops5` of its entry in STATES). */
 const LOT5 = {
@@ -888,6 +962,28 @@ const LOT5 = {
     });
     s.indexTip = "Index à jour · 3 lecteurs";
   },
+  // Alt F7 (the mockup's `modal()`): opened by Alt Maj F7, the cursor in Contenu
+  avancee: (s) => {
+    s.advanced = {
+      rule: {
+        text: "*.pdf",
+        places: { kind: "folders", paths: [P] },
+        content: { text: "facture", case: false, wholeWords: false, regex: false },
+        size: { kind: "over", bytes: 100 * 1024 },
+        modified: { kind: "last", count: 6, unit: "months" },
+        subfolders: true,
+        inArchives: false,
+        hidden: false,
+        folders: true,
+      },
+      filled: false,
+      content: true,
+      placeError: null,
+      contentError: null,
+    };
+  },
+  resultats: (s) => results(s, false),
+  fin: (s) => results(s, true),
 };
 
 STATES.push(
@@ -897,6 +993,15 @@ STATES.push(
     state: "normal",
     split: true,
     ops5: scene,
+    mockup: { file: "lot-5/Recherche.dc.html", props: { scene }, themes: true },
+  })),
+  // Alt F7's window, a results tab running and done (lot-5/Recherche.dc.html, dark and light)
+  ...["avancee", "resultats", "fin"].map((scene) => ({
+    name: `recherche-${scene}`,
+    state: "normal",
+    split: true,
+    ops5: scene,
+    whole: true,
     mockup: { file: "lot-5/Recherche.dc.html", props: { scene }, themes: true },
   })),
   // the field closed, and under 960 px a magnifier: no mockup

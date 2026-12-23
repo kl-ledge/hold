@@ -58,6 +58,8 @@ fn main() {
             "search_forget",
             "index_add_drive",
             "index_retry",
+            "advanced_start",
+            "advanced_stop",
         ]),
     ))
     .expect("failed to run the Tauri build script");
