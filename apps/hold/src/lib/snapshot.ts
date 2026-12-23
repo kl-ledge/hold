@@ -317,6 +317,21 @@ export interface AdvancedWindow {
   placeError: string | null;
   /** The line under « Contenu »: a regular expression refused. */
   contentError: string | null;
+  /** The line under « Modifié »: « Ces derniers 0 » refused. */
+  dateError: string | null;
+  /** « Dans »'s list, in its order. */
+  places: PlaceChoice[];
+  /** « Rechercher »'s list: the 20 last names, the most recent first. */
+  names: string[];
+}
+
+/** A line of « Dans »'s list: choosing it puts its `text` in the field. */
+export interface PlaceChoice {
+  kind: "indexed" | "drive" | "otherPane" | "selection";
+  /** What the line puts in the field, in Geist Mono. */
+  text: string;
+  /** The gray label on its right: the volume's name, « Autre volet », « Sélection »; none for all the indexed drives. */
+  note: string | null;
 }
 
 /** The rename field in the list: its row, the name, what is selected, the refusal's bubble. */
