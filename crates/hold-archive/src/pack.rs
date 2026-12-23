@@ -103,6 +103,25 @@ fn why(e: io::Error) -> String {
     }
 }
 
+/// Whether the last part of `name` is one that Hold gives to a file it is writing:
+/// `.hold-<process>-<number>.tmp`, an `a` before the number for an archive, `.part` for a member. (Not
+/// `.old`: a person's file, set aside while another takes its place.)
+fn is_own_temporary(name: &str) -> bool {
+    let name = name.rsplit('/').next().unwrap_or_default();
+    let number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+    let ours = || {
+        let (process, rest) = name.strip_prefix(".hold-")?.split_once('-')?;
+        let (n, kind) = rest.split_once('.')?;
+        let n = match kind {
+            "tmp" => n.strip_prefix('a').unwrap_or(n),
+            "part" => n,
+            _ => return None,
+        };
+        Some(number(process) && number(n))
+    };
+    ours().unwrap_or(false)
+}
+
 /// Everything in `sources`, folders before what is in them, but `skip`. Only the names and what the
 /// folders say of them are read. What cannot be is noted, and the others go on.
 ///
@@ -159,6 +178,9 @@ pub(crate) fn collect(
                 continue;
             }
         };
+        if !top && m.is_file() && is_own_temporary(&name) {
+            continue;
+        }
         // (a link or a junction only: a OneDrive file is a reparse point too, and is no link)
         if m.file_type().is_symlink() {
             found.links += 1;
@@ -443,17 +465,69 @@ pub fn compress_with(
         volume::remove_leftover_parts(&final_path);
     }
     let found = collect(sources, std::slice::from_ref(&final_path), cancelled)?;
-    let mut items = found.items;
-    if items.is_empty() {
+    if found.items.is_empty() {
         return Err(match found.failed.is_empty() {
             true => ArchiveError::Io(messages::ONLY_LINKS.into()),
             false => ArchiveError::NothingPacked(found.failed),
         });
     }
-    if let Some(parent) = final_path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        fs::create_dir_all(parent).at(parent)?;
-    }
     at_moment(Moment::Collected, &final_path);
+    // (once the sources are listed: it may be in one of them)
+    let folder = final_path.parent().unwrap_or(Path::new(""));
+    let folders = make_folders(folder).at(folder)?;
+    match write_archive(found, &final_path, format, level, opts, progress, cancelled) {
+        Ok(made) => Ok(CompressStats { folders, ..made }),
+        Err(e) => {
+            remove_folders(&folders);
+            Err(e)
+        }
+    }
+}
+
+/// Makes the folder `at` and those missing above it; gives those it made, the highest first. On an
+/// error none of them stays.
+fn make_folders(at: &Path) -> io::Result<Vec<PathBuf>> {
+    let above = at.ancestors().filter(|p| !p.as_os_str().is_empty());
+    let missing: Vec<&Path> = above
+        .take_while(|p| !fs::metadata(p).is_ok_and(|m| m.is_dir()))
+        .collect();
+    let mut made = Vec::new();
+    for dir in missing.into_iter().rev() {
+        match fs::create_dir(dir) {
+            Ok(()) => made.push(dir.to_path_buf()),
+            // (another program's, meanwhile)
+            Err(e)
+                if e.kind() == io::ErrorKind::AlreadyExists
+                    && fs::metadata(dir).is_ok_and(|m| m.is_dir()) => {}
+            Err(e) => {
+                remove_folders(&made);
+                return Err(e);
+            }
+        }
+    }
+    Ok(made)
+}
+
+/// Removes `made` again, but what is no longer empty.
+fn remove_folders(made: &[PathBuf]) {
+    for dir in made.iter().rev() {
+        let _ = fs::remove_dir(dir);
+    }
+}
+
+/// Writes what was `found` as the archive `final_path`, or beside what has taken that name.
+fn write_archive(
+    found: Collected,
+    final_path: &Path,
+    format: Format,
+    level: u32,
+    opts: &CompressOptions,
+    progress: &mut dyn FnMut(Progress),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<CompressStats> {
+    let password = opts.password.as_deref().filter(|p| !p.is_empty());
+    let volume = opts.volume_size.filter(|v| *v > 0);
+    let mut items = found.items;
     let mut failed = found.failed;
     let mut again = 0;
     loop {
@@ -466,7 +540,7 @@ pub fn compress_with(
             ),
             None => {
                 let (file, hidden) = create_hidden(&final_path).at(&final_path)?;
-                (Part::One(file, final_path.clone()), Some(hidden))
+                (Part::One(file, final_path.to_path_buf()), Some(hidden))
             }
         };
         let dict = opts.dict_size;
@@ -522,6 +596,7 @@ pub fn compress_with(
                     archive_bytes,
                     skipped_links: found.links,
                     failed,
+                    folders: Vec::new(),
                 });
             }
             Err(e) => e,
@@ -1044,11 +1119,11 @@ pub(crate) fn tar_put<W: Write>(
     }
     let mut h = tar::Header::new_gnu();
     if item.is_dir {
-        h.set_metadata(&item.meta);
+        let date = tar_metadata(&mut h, &item.meta);
         h.set_entry_type(tar::EntryType::Directory);
         h.set_size(0);
         let name = format!("{}/", item.name);
-        tar_add(tb, &mut h, &name, io::empty())?;
+        tar_add(tb, &mut h, &name, date, io::empty())?;
         ctx.wrote(item, 0);
     } else {
         // the size of the file as it is open: a log may have grown since it was collected
@@ -1063,7 +1138,7 @@ pub(crate) fn tar_put<W: Write>(
             }
         };
         let size = meta.len();
-        h.set_metadata(&meta);
+        let date = tar_metadata(&mut h, &meta);
         h.set_entry_type(tar::EntryType::Regular);
         h.set_size(size);
         let src = Exactly {
@@ -1071,24 +1146,51 @@ pub(crate) fn tar_put<W: Write>(
             left: size,
         };
         let src = BufReader::with_capacity(CHUNK, src);
-        tar_add(tb, &mut h, &item.name, src)?;
+        tar_add(tb, &mut h, &item.name, date, src)?;
         ctx.wrote(item, size);
     }
     Ok(())
 }
 
+/// Says in `header` what `meta` says. A date before 1970, which its field cannot hold, is given back, in
+/// seconds: there it is 1970.
+fn tar_metadata(header: &mut tar::Header, meta: &Metadata) -> Option<i64> {
+    #[cfg(not(windows))]
+    header.set_metadata(meta);
+    // (what the crate says there, but that it cannot count back from 1970)
+    #[cfg(windows)]
+    {
+        let all = if meta.is_dir() { 0o555 } else { 0o444 };
+        let write = if meta.permissions().readonly() {
+            0
+        } else {
+            0o200
+        };
+        header.set_uid(0);
+        header.set_gid(0);
+        header.set_mode(all | write);
+    }
+    let secs = meta.modified().map_or(0, timeconv::unix_secs);
+    header.set_mtime(u64::try_from(secs).unwrap_or(0));
+    (secs < 0).then_some(secs)
+}
+
 /// Adds an entry named `name`. One that has more than ASCII is said to be UTF-8, in a header of its own
 /// (pax): Windows' `tar.exe` takes the bytes of the entry's header for letters of the PC's code page.
+/// `date`: the one that has to be there too ([`tar_metadata`]).
 fn tar_add<W: Write>(
     tb: &mut tar::Builder<W>,
     header: &mut tar::Header,
     name: &str,
+    date: Option<i64>,
     data: impl Read,
 ) -> io::Result<()> {
-    if name.is_ascii() {
+    if name.is_ascii() && date.is_none() {
         return tb.append_data(header, name, data);
     }
-    tb.append_pax_extensions([("path", name.as_bytes())])?;
+    let date = date.map(|secs| secs.to_string());
+    let date = date.as_ref().map(|secs| ("mtime", secs.as_bytes()));
+    tb.append_pax_extensions([("path", name.as_bytes())].into_iter().chain(date))?;
     // (the entry's own has what fits, for a reader that knows no pax. Not the GNU way of a long name
     // besides: tar.exe reads nothing right of an entry that has both)
     let field = &mut header.as_old_mut().name;

@@ -72,6 +72,7 @@ pub(crate) fn create_dir(p: impl AsRef<Path>) -> io::Result<()> {
     std::fs::create_dir(system(p.as_ref()))
 }
 
+#[cfg(test)]
 pub(crate) fn create_dir_all(p: impl AsRef<Path>) -> io::Result<()> {
     std::fs::create_dir_all(system(p.as_ref()))
 }

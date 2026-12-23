@@ -284,4 +284,6 @@ pub struct CompressStats {
     pub skipped_links: u64,
     /// Files and folders that could not be read, by their name in the archive, which has not them.
     pub failed: Vec<Failure>,
+    /// The folders that were made for it, the highest first.
+    pub folders: Vec<PathBuf>,
 }

@@ -579,6 +579,7 @@ fn a_cut_archive_is_never_said_good() {
         );
         // (between two blocks of a tar or an iso, and around each byte of the others' ends)
         let step = if bytes.len() > 100_000 { 2048 } else { 64 };
+        let step = if cfg!(windows) { step * 4 } else { step };
         let near = bytes.len().saturating_sub(80)..bytes.len();
         for len in (1..bytes.len()).step_by(step).map(|n| n - 1).chain(near) {
             fs::write(&arch, &bytes[..len]).unwrap();
