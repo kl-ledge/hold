@@ -150,7 +150,7 @@ export function changelogSection(version, date, subjects, since) {
 }
 
 // `## Unreleased` and what is written under it before its first list.
-const UNRELEASED_INTRO = /^(## Unreleased[^\n]*\n\n)((?!#)[^\n]+\n(?:(?!#)[^\n]*\n)*)/m;
+const UNRELEASED_INTRO = /^(## Unreleased[^\n]*)\n+((?!#)[^\n]+\n(?:(?!#)[^\n]*\n)*)/m;
 
 /**
  * Inserts `section` above the first `## ` heading, or at the end of the intro. What `Unreleased` says before
@@ -161,7 +161,7 @@ export function prependSection(changelog, section) {
   let text = toLf(original);
   const words = UNRELEASED_INTRO.exec(text)?.[2].trim();
   if (words) {
-    text = text.replace(UNRELEASED_INTRO, "$1");
+    text = text.replace(UNRELEASED_INTRO, "$1\n\n");
     section = section.replace("\n", () => `\n\n${words}\n`);
   }
   const at = text.search(/^## /m);
