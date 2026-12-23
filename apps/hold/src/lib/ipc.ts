@@ -321,6 +321,7 @@ export const indexAddDrive = (letter: string) => invoke<void>("index_add_drive",
  * @param letter - The drive's letter.
  * @returns The command's pending result.
  */
+export const indexDismissDrive = (letter: string) => invoke<void>("index_dismiss_drive", { letter });
 export const indexRetry = (letter: string) => invoke<void>("index_retry", { letter });
 
 /**

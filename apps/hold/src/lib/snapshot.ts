@@ -374,7 +374,7 @@ export interface SearchRow {
 }
 
 /** A button after the index line. */
-export type IndexNotice = { kind: "addDrive"; letter: string; label: string } | { kind: "retry"; letter: string; label: string };
+export type IndexNotice = { kind: "addDrive"; letter: string; label: string; dismiss: string } | { kind: "retry"; letter: string; label: string };
 
 /** « Rechercher partout » (lot 5). */
 export interface SearchView {
@@ -395,7 +395,7 @@ export interface SearchView {
   excludedLine: string | null;
   emptyLine: string | null;
   history: { text: string; date: string }[];
-  footer: string | null;
+  footer: [string, string][] | null;
 }
 
 /** What a preview shows; the text and the bytes are asked for with its token. */

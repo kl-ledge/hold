@@ -565,7 +565,11 @@ impl Core {
             kept: crate::sizes_cache::KeptSizes::default(),
             menu: None,
             next_menu: 0,
-            search: search::Searches::new(&settings.search_history, &settings.index_drives),
+            search: search::Searches::new(
+                &settings.search_history,
+                &settings.index_drives,
+                &settings.index_dismissed,
+            ),
             next_tab: 0,
             next_generation: 0,
         };
@@ -639,6 +643,7 @@ impl Core {
             favorites: self.favorites.clone(),
             search_history: self.search.history.clone(),
             index_drives: self.search.index_drives.clone(),
+            index_dismissed: self.search.index_dismissed.clone(),
             ..Settings::default()
         }
     }

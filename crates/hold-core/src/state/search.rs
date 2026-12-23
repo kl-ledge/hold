@@ -59,6 +59,8 @@ pub enum IndexNotice {
         letter: char,
         /// The button's text.
         label: String,
+        /// The cross's text, « Ne plus proposer pour E: » ([`Core::index_dismiss_drive`]).
+        dismiss: String,
     },
     /// « Réessayer »: walks a failed drive again ([`Core::index_retry`]).
     Retry {
@@ -135,7 +137,8 @@ pub struct SearchView {
     /// The past searches, the most recent first, while the field is empty.
     pub history: Vec<PastSearch>,
     /// The list's foot: the keys that act; `None` when none does.
-    pub footer: Option<String>,
+    /// The keys of the footer and what they do: `[key, text]`, the views put the « · ».
+    pub footer: Option<Vec<(String, String)>>,
 }
 
 /// The search's part of the state.
@@ -159,6 +162,8 @@ pub(crate) struct Searches {
     excluded: Option<u64>,
     pub(crate) history: Vec<KeptSearch>,
     pub(crate) index_drives: Vec<char>,
+    /// The drives whose « Indexer » offer was crossed out (« Ne plus proposer pour E: »).
+    pub(crate) index_dismissed: Vec<char>,
     /// The wall clock, in milliseconds since 1970 (the past searches' dates).
     pub(crate) now: fn() -> i64,
 }
@@ -170,7 +175,11 @@ fn wall_ms() -> i64 {
 }
 
 impl Searches {
-    pub(crate) fn new(history: &[KeptSearch], index_drives: &[char]) -> Self {
+    pub(crate) fn new(
+        history: &[KeptSearch],
+        index_drives: &[char],
+        index_dismissed: &[char],
+    ) -> Self {
         Self {
             open: false,
             text: String::new(),
@@ -185,6 +194,7 @@ impl Searches {
             excluded: None,
             history: history.iter().take(SEARCH_HISTORY).cloned().collect(),
             index_drives: index_drives.to_vec(),
+            index_dismissed: index_dismissed.to_vec(),
             now: wall_ms,
         }
     }
@@ -470,6 +480,16 @@ impl Core {
         fx
     }
 
+    /// « Ne plus proposer pour E: »: the drive's offer is not made again; kept with the
+    /// settings.
+    pub fn index_dismiss_drive(&mut self, letter: char) -> Effects {
+        let letter = letter.to_ascii_uppercase();
+        if letter.is_ascii_alphabetic() && !self.search.index_dismissed.contains(&letter) {
+            self.search.index_dismissed.push(letter);
+        }
+        Effects::default()
+    }
+
     /// « Réessayer »: the failed drive is walked again ([`Effects::index_retry`]).
     pub fn index_retry(&mut self, letter: char) -> Effects {
         Effects {
@@ -531,12 +551,17 @@ impl Core {
             return (text::building(l, percent), Some(percent.unwrap_or(0)), None);
         }
         let drives = indexing(&self.drives, roots);
-        let unindexed: Vec<_> = drives.iter().filter(|d| d.state.is_none()).collect();
+        let dismissed = &self.search.index_dismissed;
+        let unindexed: Vec<_> = drives
+            .iter()
+            .filter(|d| d.state.is_none() && !dismissed.contains(&d.letter))
+            .collect();
         if let Some(offer) = unindexed.first() {
             let letters: Vec<char> = unindexed.iter().map(|d| d.letter).collect();
             let notice = IndexNotice::AddDrive {
                 letter: offer.letter,
                 label: text::add_drive(offer.letter, offer.kind),
+                dismiss: text::dismiss_drive(offer.letter),
             };
             let line = text::unindexed(roots.len(), &letters_fr(&letters), letters.len());
             return (line, None, Some(notice));
@@ -579,7 +604,15 @@ impl Core {
             .map(|h| self.search_row(&query, h))
             .collect();
         let total = hits.map_or(0, <[Hit]>::len);
-        let count_line = (total > 0).then(|| text::results(total, total >= MAX_HITS));
+        let count_line = if total > 0 {
+            Some(text::results(total, total >= MAX_HITS))
+        } else if hits.is_some() && !empty_text {
+            Some(text::NO_RESULT.to_string())
+        } else if empty_text && !s.history.is_empty() {
+            Some(text::RECENT.to_string())
+        } else {
+            None
+        };
         let empty_line = (hits.is_some() && total == 0).then(|| text::no_name_contains(&s.text));
         let history: Vec<PastSearch> = if empty_text {
             s.history
@@ -594,9 +627,9 @@ impl Core {
         };
         let choices = if empty_text { history.len() } else { total };
         let footer = if empty_text && !history.is_empty() {
-            Some(text::FOOTER_HISTORY.to_string())
+            Some(text::footer(text::FOOTER_HISTORY))
         } else if total > 0 {
-            Some(text::FOOTER.to_string())
+            Some(text::footer(text::FOOTER))
         } else {
             None
         };

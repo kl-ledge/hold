@@ -20,10 +20,11 @@ pub fn no_name_contains(text: &str) -> String {
 }
 
 /// The list's foot (PR 2: neither Maj Entrée nor Alt F7 yet).
-pub const FOOTER: &str = "Entrée ouvrir · Ctrl Entrée dans l'autre volet";
+pub const FOOTER: &[(&str, &str)] = &[("Entrée", "ouvrir"), ("Ctrl Entrée", "dans l'autre volet")];
 
 /// The foot of the past searches.
-pub const FOOTER_HISTORY: &str = "Entrée reprendre · Suppr retirer de la liste";
+pub const FOOTER_HISTORY: &[(&str, &str)] =
+    &[("Entrée", "reprendre"), ("Suppr", "retirer de la liste")];
 
 /// The gray line of the excluded folders.
 pub const EXCLUDED: &str = "AppData, node_modules et .git ne sont pas indexés";
@@ -86,4 +87,22 @@ pub fn given_up(letter: char) -> String {
 /// A failed drive: `D: non indexé : lecture refusée.`
 pub fn failed(letter: char) -> String {
     format!("{letter}: non indexé : lecture refusée.")
+}
+
+/// The footer's keys as the snapshot carries them.
+pub fn footer(keys: &[(&str, &str)]) -> Vec<(String, String)> {
+    keys.iter()
+        .map(|(k, t)| ((*k).to_string(), (*t).to_string()))
+        .collect()
+}
+
+/// The list's header when nothing is found.
+pub const NO_RESULT: &str = "Aucun résultat";
+
+/// The list's header over the past searches.
+pub const RECENT: &str = "Recherches récentes";
+
+/// The cross of the « Indexer » offer.
+pub fn dismiss_drive(letter: char) -> String {
+    format!("Ne plus proposer pour {letter}:")
 }
