@@ -1,9 +1,13 @@
 //! The name index's folders, read from Windows by `hold-win`: listed with their file ids, the
-//! walk's threads lowered, spinning disks told apart.
+//! walk's threads lowered, spinning disks told apart; and what the indexer reads besides
+//! ([`WindowsIndexSource`]): the volume, its change journal, a watcher, the idle time.
 
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use crate::index::{IndexDirs, Listed};
+use crate::indexer::{Changed, Gap, IndexSource, Journal, VolumeFacts};
 
 /// [`IndexDirs`] on Windows.
 pub struct WindowsIndexDirs;
@@ -33,6 +37,73 @@ impl IndexDirs for WindowsIndexDirs {
 
     fn lower_thread(&self, spinning: bool) {
         hold_win::idle::lower_this_thread(spinning);
+    }
+}
+
+/// [`IndexSource`] on Windows.
+pub struct WindowsIndexSource;
+
+impl IndexDirs for WindowsIndexSource {
+    fn list(&self, dir: &Path) -> Option<Vec<Listed>> {
+        WindowsIndexDirs.list(dir)
+    }
+
+    fn file_id(&self, path: &Path) -> Option<u64> {
+        WindowsIndexDirs.file_id(path)
+    }
+
+    fn spinning(&self, root: &Path) -> bool {
+        WindowsIndexDirs.spinning(root)
+    }
+
+    fn lower_thread(&self, spinning: bool) {
+        WindowsIndexDirs.lower_thread(spinning);
+    }
+}
+
+impl IndexSource for WindowsIndexSource {
+    fn volume(&self, root: &Path) -> Option<VolumeFacts> {
+        hold_win::idle::volume_facts(root).map(|f| VolumeFacts {
+            fs: f.fs,
+            external: f.external,
+            fixed: f.fixed,
+            journaled: f.journaled,
+            spinning: f.spinning,
+        })
+    }
+
+    fn journal(&self, root: &Path) -> Option<Journal> {
+        hold_win::usn::journal(root).map(|j| Journal {
+            id: j.id,
+            first: j.first,
+            next: j.next,
+        })
+    }
+
+    fn changed_folders(
+        &self,
+        root: &Path,
+        id: u64,
+        from: i64,
+        max: usize,
+    ) -> Result<(HashSet<u64>, i64), Gap> {
+        hold_win::usn::changed_folders(root, id, from, max).map_err(|g| match g {
+            hold_win::usn::Gap::Lost => Gap::Lost,
+            hold_win::usn::Gap::Unreadable => Gap::Unreadable,
+        })
+    }
+
+    fn watch(&self, root: &Path, changed: Changed) -> Option<Box<dyn Send>> {
+        let w = hold_win::watch::watch_tree(root, move |dir: Option<PathBuf>| changed(dir)).ok()?;
+        Some(Box::new(w))
+    }
+
+    fn idle_for(&self) -> Duration {
+        hold_win::idle::idle_for()
+    }
+
+    fn now(&self) -> Instant {
+        Instant::now()
     }
 }
 

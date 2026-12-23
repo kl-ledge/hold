@@ -2,7 +2,8 @@
 // From rustyfiles crates/rf-win/src/nameindex.rs at 00303a5, adapted for Hold.
 
 //! Building: a parallel walk of the root. Workers reserve id ranges from a counter and hand
-//! their listings over, laid out by id once the walk ends.
+//! their listings over, laid out by id once the walk ends; or, while it runs, into a snapshot
+//! of what was walked so far ([`Partial::snapshot`]), so that a first walk already answers.
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
@@ -17,6 +18,7 @@ use super::{
 
 /// One folder's listing from a walk worker: entries `base..base + ids.len()`, their names
 /// already in the shared name table.
+#[derive(Clone)]
 struct Chunk {
     base: u32,
     parent: u32,
@@ -24,6 +26,90 @@ struct Chunk {
     flags: Vec<u8>,
     /// (entry within the chunk, file id) of its folders
     frns: Vec<(u32, u64)>,
+}
+
+/// What a walk has found so far: filled by [`Index::build_into`], read whole by
+/// [`Partial::snapshot`] while the walk goes on.
+pub struct Partial {
+    next: AtomicU32,
+    chunks: Mutex<Vec<Chunk>>,
+    names: Mutex<Names>,
+    /// Folders found holding a `CACHEDIR.TAG`.
+    left_out: Mutex<Vec<u32>>,
+}
+
+impl Default for Partial {
+    fn default() -> Self {
+        let mut table = Names::new();
+        table.intern("");
+        Partial {
+            next: AtomicU32::new(1),
+            chunks: Mutex::new(Vec::new()),
+            names: Mutex::new(table),
+            left_out: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl Partial {
+    /// An index of what was walked so far under `root`: an entry whose folder was not handed
+    /// over yet is left out, as are its contents. Copies it all: for a search while a first
+    /// walk runs, every few seconds, not at each folder.
+    pub fn snapshot(&self, root: &Path) -> Index {
+        let total = self.next.load(Ordering::Relaxed) as usize;
+        let chunks = lock(&self.chunks).clone();
+        let names = {
+            let n = lock(&self.names);
+            Names::from_parts(n.pool.clone(), n.off.clone())
+        };
+        let left_out = lock(&self.left_out).clone();
+        assemble(root, total, chunks, names, left_out, None)
+    }
+}
+
+/// Lays chunks out by id into an index of `root` (`root_id`: the root's file id).
+fn assemble(
+    root: &Path,
+    total: usize,
+    mut chunks: Vec<Chunk>,
+    names: Names,
+    left_out: Vec<u32>,
+    root_id: Option<u64>,
+) -> Index {
+    chunks.sort_unstable_by_key(|c| c.base);
+    let mut ix = Index::empty(root.to_path_buf());
+    ix.names = names;
+    ix.parent.resize(total, NONE);
+    ix.name_id.resize(total, 0);
+    // ids reserved by a cancelled (or running) walk but never filled stay removed
+    ix.flags.resize(total, REMOVED);
+    for c in chunks {
+        // (a snapshot may hold a chunk past the total it read first)
+        if c.base as usize + c.ids.len() > total {
+            continue;
+        }
+        for (k, (&id, &f)) in c.ids.iter().zip(&c.flags).enumerate() {
+            let i = c.base as usize + k;
+            ix.parent[i] = c.parent;
+            ix.name_id[i] = id;
+            ix.flags[i] = f;
+        }
+        for (k, frn) in c.frns {
+            ix.frn.insert(frn, c.base + k);
+        }
+    }
+    for i in left_out {
+        if let Some(f) = ix.flags.get_mut(i as usize) {
+            *f |= LEFT_OUT;
+        }
+    }
+    if let Some(root_id) = root_id {
+        ix.frn.insert(root_id, 0);
+    }
+    ix.removed = ix.flags.iter().filter(|&&f| f & REMOVED != 0).count();
+    ix.index_dirs();
+    ix.shrink();
+    ix
 }
 
 struct Build<'a> {
@@ -138,14 +224,21 @@ impl Index {
         cancel: &AtomicBool,
         progress: &AtomicUsize,
     ) -> Index {
+        Self::build_into(root, dirs, excluded, cancel, progress, &Partial::default())
+    }
+
+    /// [`Self::build`], handing what it finds over to `partial` as it goes (searched meanwhile
+    /// through [`Partial::snapshot`]). `partial` must be new.
+    pub fn build_into(
+        root: &Path,
+        dirs: &dyn IndexDirs,
+        excluded: &Excluded,
+        cancel: &AtomicBool,
+        progress: &AtomicUsize,
+        partial: &Partial,
+    ) -> Index {
         progress.store(1, Ordering::Relaxed);
         let skip = Skip::new(excluded);
-        let next = AtomicU32::new(1);
-        let chunks = Mutex::new(Vec::new());
-        let mut table = Names::new();
-        table.intern("");
-        let names = Mutex::new(table);
-        let left_out = Mutex::new(Vec::new());
         let spinning = dirs.spinning(root);
         let _one_at_a_time = spinning.then(|| lock(&SPINNING_WALK));
         let pool = pool(spinning);
@@ -154,10 +247,10 @@ impl Index {
             skip: &skip,
             spinning,
             lower: pool.is_some(),
-            next: &next,
-            chunks: &chunks,
-            names: &names,
-            left_out: &left_out,
+            next: &partial.next,
+            chunks: &partial.chunks,
+            names: &partial.names,
+            left_out: &partial.left_out,
             cancel,
             progress,
         };
@@ -166,38 +259,10 @@ impl Index {
             // (no thread to be had: rayon's own, their priority left alone)
             None => rayon::scope(|sc| walk(sc, &b, root.to_path_buf(), 0)),
         }
-        let total = next.load(Ordering::Relaxed) as usize;
-        let mut chunks = chunks.into_inner().unwrap_or_else(PoisonError::into_inner);
-        chunks.sort_unstable_by_key(|c| c.base);
-        let mut ix = Index::empty(root.to_path_buf());
-        ix.names = names.into_inner().unwrap_or_else(PoisonError::into_inner);
-        ix.parent.resize(total, NONE);
-        ix.name_id.resize(total, 0);
-        // ids reserved by a cancelled walk but never filled stay removed
-        ix.flags.resize(total, REMOVED);
-        for c in chunks {
-            for (k, (&id, &f)) in c.ids.iter().zip(&c.flags).enumerate() {
-                let i = c.base as usize + k;
-                ix.parent[i] = c.parent;
-                ix.name_id[i] = id;
-                ix.flags[i] = f;
-            }
-            for (k, frn) in c.frns {
-                ix.frn.insert(frn, c.base + k);
-            }
-        }
-        for i in left_out
-            .into_inner()
-            .unwrap_or_else(PoisonError::into_inner)
-        {
-            ix.flags[i as usize] |= LEFT_OUT;
-        }
-        if let Some(root_id) = dirs.file_id(root) {
-            ix.frn.insert(root_id, 0);
-        }
-        ix.removed = ix.flags.iter().filter(|&&f| f & REMOVED != 0).count();
-        ix.index_dirs();
-        ix.shrink();
-        ix
+        let total = partial.next.load(Ordering::Relaxed) as usize;
+        let chunks = std::mem::take(&mut *lock(&partial.chunks));
+        let names = std::mem::replace(&mut *lock(&partial.names), Names::new());
+        let left_out = std::mem::take(&mut *lock(&partial.left_out));
+        assemble(root, total, chunks, names, left_out, dirs.file_id(root))
     }
 }

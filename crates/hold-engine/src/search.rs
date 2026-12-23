@@ -3,8 +3,8 @@
 //! ([`StartSearch`]), its roots' states coming back through an [`IndexSink`]; and the size and
 //! date of the rows shown, read through a [`FactSource`], each read bounded to [`FACT_LIMIT`].
 //!
-//! The index itself (`Indexer`, which keeps it up to date) implements [`SearchService`];
-//! until it does, [`NoSearch`] finds nothing.
+//! The index itself ([`crate::indexer::Indexer`], which keeps it up to date) implements
+//! [`SearchService`]; [`NoSearch`] finds nothing (the hub's tests, a platform without one).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -61,7 +61,7 @@ pub struct SearchStart {
 /// released. The drives known by then follow at once ([`SearchService::drives`]).
 pub type StartSearch = Box<dyn FnOnce(SearchStart) -> Arc<dyn SearchService> + Send>;
 
-/// A service that finds nothing and indexes nothing, until the `Indexer` takes its place.
+/// A service that finds nothing and indexes nothing.
 pub struct NoSearch;
 
 impl SearchService for NoSearch {
