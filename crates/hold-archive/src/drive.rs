@@ -11,6 +11,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
+use std::time::{Duration, SystemTime};
 
 use crate::error::{ArchiveError, At, Result};
 use crate::format::Kind;
@@ -20,7 +21,7 @@ use crate::list::{
 };
 use crate::sniff::is_tar_header;
 use crate::volume::{open_source, source_len};
-use crate::{Secret, iso, messages, own, sevenz};
+use crate::{Secret, iso, messages, own, sevenz, timeconv};
 
 /// Who the members are read for. Members are counted as in the [`Table`](crate::Table). An error
 /// from any of these stops the whole reading.
@@ -384,7 +385,9 @@ pub(crate) fn tar_end(path: &Path, go_on: &dyn Fn() -> Result<()>) -> Result<Opt
     });
     let len = source_len(path).at(path)?;
     let entries = ar.entries_with_seek()?;
-    tar_entries(entries, Some(len), &left, go_on, &mut |_, _, _| Ok(Then::GoOn))?;
+    tar_entries(entries, Some(len), &left, go_on, &mut |_, _, _| {
+        Ok(Then::GoOn)
+    })?;
     let mut rest = ar.into_inner().inner;
     if rest.ended {
         return Ok(Some(messages::END_MISSING));
@@ -413,6 +416,18 @@ impl Read for Ending {
             Err(e) if e.to_string() == "invalid gzip header" => Ok(0),
             r => r,
         }
+    }
+}
+
+/// `-1000000000.25`: seconds since 1970.
+fn pax_date(text: &str) -> Option<SystemTime> {
+    let (secs, rest) = text.split_once('.').unwrap_or((text, ""));
+    let digits: String = rest.chars().chain("000000000".chars()).take(9).collect();
+    let part = Duration::from_nanos(digits.parse::<u32>().ok()?.into());
+    let whole = timeconv::from_unix(secs.parse().ok()?)?;
+    match secs.starts_with('-') {
+        true => whole.checked_sub(part),
+        false => whole.checked_add(part),
     }
 }
 
@@ -452,6 +467,11 @@ fn tar_entries<R: Read>(
             return Err(ArchiveError::Damaged(Some(name)));
         }
         if let Some(what) = what {
+            // (a date before 1970, or with more than seconds, is in a header before the entry's)
+            let modified = entry.pax_extensions()?.and_then(|mut all| {
+                let date = all.find_map(|e| e.ok().filter(|e| e.key_bytes() == b"mtime"))?;
+                pax_date(date.value().ok()?)
+            });
             let found = Found {
                 size: match what {
                     What::File => entry.size(),
@@ -459,7 +479,7 @@ fn tar_entries<R: Read>(
                 },
                 what,
                 packed: 0,
-                modified: entry.header().mtime().ok().and_then(tar_mtime),
+                modified: modified.or_else(|| tar_mtime(entry.header().mtime().ok()?)),
                 encrypted: false,
                 // (that of a compressed one is its stream's: `scan` says)
                 checked: false,
