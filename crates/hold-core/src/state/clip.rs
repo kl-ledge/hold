@@ -270,8 +270,9 @@ impl Core {
         let refused = match &open.inside {
             // (the tab went elsewhere meanwhile)
             Some(dir) => {
+                // (inside an archive, or on results found in one)
                 let tab = self.tab(p, t);
-                !(tab.inside() && path::same(dir, tab.path()))
+                !((tab.inside() || tab.shows_results()) && path::same(dir, tab.path()))
             }
             // (a menu opened on the disk, answered from inside an archive)
             None => self.refused_inside(p, t),

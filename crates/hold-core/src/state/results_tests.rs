@@ -1357,3 +1357,34 @@ fn f5_on_results_of_two_folders_of_one_archive_is_refused_with_its_text() {
         Some("Copiez les résultats d'un dossier de l'archive à la fois.")
     );
 }
+
+#[test]
+fn the_menu_on_a_result_in_an_archive_acts_as_in_an_archive() {
+    use super::clip::MenuChoice;
+    use crate::ctxmenu::HoldAction;
+    let (mut core, _, _) = zipped();
+    on(&mut core, "facture.pdf");
+    let fx = act(&mut core, Action::ContextMenu);
+    assert_eq!(fx.menus.len(), 1, "one menu");
+    let menu = fx.menus[0].menu;
+    // « Voir »: the viewer, read from the archive
+    core.on_menu(menu, MenuChoice::Hold(HoldAction::View));
+    assert!(core.snapshot().viewer.is_some(), "the viewer");
+}
+
+#[test]
+fn while_alt_f7_s_window_is_open_the_pane_s_keys_do_nothing() {
+    let (mut core, _, _) = four();
+    on(&mut core, "b.pdf");
+    core.advanced_open(false);
+    // F8 under the veil: no deleting window over the pane
+    let fx = act(&mut core, Action::Delete);
+    assert!(fx.is_empty(), "{fx:?}");
+    let s = core.snapshot();
+    assert!(s.dialog.is_none());
+    assert!(s.advanced.is_some(), "the window stays");
+    // closed, the keys act again
+    core.advanced_cancel();
+    act(&mut core, Action::Delete);
+    assert!(core.snapshot().dialog.is_some());
+}
