@@ -165,7 +165,7 @@ Voir la partie suivante.
 
 - Terminal : la première liste propose « Terminal Windows » et « Console Windows », la seconde « PowerShell 7 », « Windows PowerShell », « Invite de commandes », puis une ligne par distribution WSL installée (« Ubuntu (WSL) »). Un programme absent du PC n'est pas proposé. Défaut : Terminal Windows et PowerShell 7 s'ils sont là, sinon la console et Windows PowerShell.
 - Un choix qui a disparu depuis (programme désinstallé, distribution supprimée) reste affiché dans sa liste, en italique gris, suivi de « (introuvable) ». `Ctrl Alt T` ouvre alors le défaut qui existe, et la ligne d'alerte de la fenêtre des fichiers le dit, une fois par session : « Terminal Windows est introuvable : PowerShell 7 s'ouvre dans la console Windows. Paramètres › Ligne de commande pour choisir. » (le nom de ce qui manque, puis ce qui s'ouvre). (Réponse à dev-back, PR 3, 2026-12-24.)
-  - Le même modèle pour les deux autres cas (**à faire valider par le propriétaire**) : seul le shell manque, « PowerShell 7 est introuvable : Windows PowerShell s'ouvre dans Terminal Windows. Paramètres › Ligne de commande pour choisir. » ; les deux manquent, « Terminal Windows et PowerShell 7 sont introuvables : Windows PowerShell s'ouvre dans la console Windows. Paramètres › Ligne de commande pour choisir. »
+  - Le même modèle pour les deux autres cas (validé par le propriétaire le 2026-12-24 à 10:25Z, qitem-human-answer-928efe5c7e60faad4e1e) : seul le shell manque, « PowerShell 7 est introuvable : Windows PowerShell s'ouvre dans Terminal Windows. Paramètres › Ligne de commande pour choisir. » ; les deux manquent, « Terminal Windows et PowerShell 7 sont introuvables : Windows PowerShell s'ouvre dans la console Windows. Paramètres › Ligne de commande pour choisir. »
   - Les noms sont ceux des listes : « Terminal Windows », « Console Windows », « PowerShell 7 », « Windows PowerShell », « Invite de commandes », « Ubuntu (WSL) ». L'hôte ouvert se dit « dans Terminal Windows » ou « dans la console Windows ».
 
 ### Archives (`Archives.dc.html`)
@@ -369,3 +369,28 @@ Validées entre 08:30Z et 08:32Z, « avec les recommandations », sauf la 6. Les
 14. **Copies : vitesse et vérification** (idem). Retenu : au lot 6.
 15. **Nombre d'actions** (idem). Retenu : 128 ; les actions annoncées mais pas codées apparaissent grisées, « Pas encore dans Hold ».
 16. **Touches des actions pas encore codées** (validé à 08:49Z, avec les écrans `Couleur`, `CouleurClair`, `CouleurAttribut` et `Grisees`). Retenu : réservées ; les donner à une autre action passe par le bandeau de conflit.
+
+## Compléments pour la PR 5 (questions de dev-front, 2026-12-24)
+
+### Ce qui découle de la maquette validée
+
+- **Ligne du bas après « settings.json relu »** : même aspect qu'un changement (✓ vert, 8 s), sans Annuler : Hold n'a rien à défaire.
+- **Choix « (introuvable) »** : en italique gris aussi quand la liste est fermée.
+- **Liste déroulante ouverte** : le style des menus de Hold (`.hold-menu` : carte, 4 px de marge, lignes de 30 px, survol `--raise`), avec une coche corail devant le choix actif (`Liste.dc.html`).
+- **Accent** : avec Berth et un thème autre que « Comme Berth », les pastilles sont actives et la phrase sous Thème disparaît. Sans Berth, ou sans « Comme Berth », un accent `null` vaut Corail : l'anneau est sur Corail et la note « Celui de Berth » n'est pas montrée. Pastilles grisées : opacité 0,5, comme les actions grisées.
+- **Engrenage de la fenêtre des fichiers** : celui de `docs/mockups/canvas/Main.dc.html` (32 × 28 px, rayon 8, icône 16 px en `--ink2`), survol comme les autres boutons de la barre de titre.
+- **Taille du texte** : seulement la fenêtre des fichiers ; la fenêtre Paramètres ne change pas.
+
+### À faire valider par le propriétaire
+
+- **settings.json ne se lit plus** (`Casse.dc.html`) : bandeau rouge (`--err`) en haut de la rubrique ouverte, « settings.json a été modifié hors de Hold et ne se lit plus. Hold ne l'écrase pas : réparez-le, et les réglages reviennent. », la raison du lecteur en Geist Mono dessous, en anglais, telle quelle ; bouton « Ouvrir settings.json ». Les contrôles sont grisés (opacité 0,45) et inactifs, « Rétablir cette rubrique » disparaît, la ligne du bas dit en rouge « settings.json ne se lit plus : rien n'est enregistré tant qu'il n'est pas réparé. »
+- **Fichier mis de côté au lancement** : bandeau ambre dans Général, « settings.json ne se lisait pas au lancement : Hold l'a mis de côté et a repris les réglages par défaut. », le nom `settings.json.bad-…` en Geist Mono dessous, bouton « Ouvrir le dossier ».
+- **Notes `general`** : titre du bandeau sur le modèle de celui des raccourcis, « 2 réglages de settings.json n'ont pas été compris ; ils restent dans le fichier. »
+- **Rétablir cette rubrique** (`Retablir.dc.html`) : dialogue « Rétablir la rubrique Copies ? », « 3 réglages reviennent à leur valeur par défaut. Les autres rubriques ne changent pas. », la liste des réglages « avant → après », boutons Annuler et Rétablir ; la ligne du bas propose ensuite Annuler. Rien à rétablir : le bouton est grisé (opacité 0,4) et inactif.
+- **Chercher un réglage** (`Chercher.dc.html`) : le champ prend un bord corail et une croix pour effacer ; seules les lignes trouvées restent, sur fond `--coralSoft` ; la rubrique dit « 2 réglages trouvés pour « corbeille ». » ; les rubriques sans résultat passent à 0,4 et les autres portent leur nombre. Aucun résultat : « Aucun réglage pour « … ». » à la place des lignes.
+- **Tri d'un nouvel onglet** (`Liste.dc.html`) : huit choix, « Nom, croissant » … « Taille, décroissant », la date se dit « Modifié » comme la colonne.
+- **Accents** : les cinq de Berth, avec ses deux teintes (clair · sombre) : Corail #d6543d · #f27a63, Ambre #b36109 · #f0a43a, Sauge #4f7d4a · #8cc084, Bleu #2f63c8 · #7aa2f7, Lavande #7350c4 · #b49cf2. Rose disparaît, comme dans Berth. Les pastilles montrent la teinte du thème en cours.
+- **Taille du texte** : Petite 12 px et lignes de 24 px, Normale 13 px et 28 px, Grande 15 px et 32 px ; elle vaut pour toute la fenêtre des fichiers (volets, onglets, ligne du chemin, ligne de commande, barre des touches), pas pour la barre de titre.
+- **Textes de la ligne du bas** : « <libellé> : <choix tel qu'écrit>. » ; interrupteurs : « Fichiers cachés et système : affichés. » / « masqués. », « Barre des touches de fonction : affichée. » / « masquée. », « Ligne de commande : affichée. » / « masquée. » ; cases : « Confirmer avant la corbeille : oui. » / « non. », « Retour à la ligne : oui. » / « non. » ; accent remis à Berth : « Accent : celui de Berth. » ; « Terminal : Terminal Windows, PowerShell 7. » ; « Éditeur : notepad++.exe. » (le nom du fichier) ; « Historique des commandes effacé. ». Après Annuler : « Annulé : Thème revient à Sombre. », sans bouton. Historique : « 50 dernières commandes » (le maximum), « 12 dernières commandes », « La dernière commande », « Aucune commande » avec Effacer grisé.
+- **Visionneuse, Éditeur sur « Celui de Windows pour ce type »** : le champ et Parcourir… sont masqués.
+
