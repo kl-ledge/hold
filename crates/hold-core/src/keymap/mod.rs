@@ -872,6 +872,10 @@ pub fn read_entries(overrides: &serde_json::Value) -> (Vec<(Action, Vec<String>)
                 None => keys.push(parsed),
             }
         }
+        if action == Action::Quit && !keys.iter().any(|k| k == edit::QUIT_KEEPS) {
+            skipped.push(skip(Skip::QuitKeepsAltF4, Some(action), None));
+            continue;
+        }
         match set.iter_mut().find(|(a, _)| *a == action) {
             Some((_, ks)) => *ks = keys,
             None => set.push((action, keys)),
@@ -1899,7 +1903,11 @@ mod tests {
             serde_json::json!([{ "action": "quit", "keys": [] }]),
         ] {
             let (table, notes) = effective(HOLD, &hand);
-            assert_eq!(keys_of(&table, Action::Quit), ["Alt+F4"], "{hand}");
+            assert!(
+                keys_of(&table, Action::Quit).iter().all(|k| *k == "Alt+F4"),
+                "{hand}"
+            );
+            assert_eq!(now(HOLD, &hand, Action::Quit), ["Alt+F4"], "{hand}");
             assert_eq!(read_entries(&hand).1[0].reason, Skip::QuitKeepsAltF4);
             assert!(
                 notes.iter().any(|n| n.starts_with("Alt+F4 stays Quit's")),

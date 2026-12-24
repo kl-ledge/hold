@@ -273,10 +273,11 @@ fn the_function_keys_come_from_the_key_table() {
             f(Action::Quit, "Alt F4", true),
         ]
     );
-    // a key changed in the settings shows; an action left without one shows its label alone
+    // a key changed in the settings shows (the first); an action left without one shows its
+    // label alone (Quitter keeps Alt F4, ADR 0004)
     let settings = Settings {
         keymap: serde_json::json!([
-            {"action": "quit", "keys": ["Ctrl+Q"]},
+            {"action": "quit", "keys": ["Ctrl+Q", "Alt+F4"]},
             {"action": "view", "keys": []},
         ]),
         ..Settings::default()
