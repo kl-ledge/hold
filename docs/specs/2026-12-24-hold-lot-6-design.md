@@ -426,7 +426,7 @@ Validées entre 08:30Z et 08:32Z, « avec les recommandations », sauf la 6. Les
 - **Date d'import** (« 22 favoris · importés le 24/12/2026 ») : gardée, sur le groupe créé par l'import ; elle vient de `tcImport.at`.
 - **Nombre d'un groupe** : il compte aussi les favoris des sous-groupes (comme « 22 favoris dans 4 sous-menus » de l'import) ; « 1 favori » au singulier.
 
-### Recherche et Favoris : textes à faire valider par le propriétaire (dev-front, 11:59Z)
+### Recherche et Favoris : textes validés par le propriétaire (2026-12-24 à 12:13Z ; demandés par dev-front à 11:59Z)
 
 - **Lecteurs** : « E: ajouté à l'index. », « E: retiré de l'index. », avec Annuler.
 - **Dossiers exclus** : « Exclusion ajoutée : D:\Projets\x. », « Exclusion retirée : node_modules. », « Liste des exclusions rétablie. », avec Annuler.
