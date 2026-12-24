@@ -148,7 +148,9 @@ export type Action =
   | "searchAllToPane"
   | "advancedSearch"
   | "advancedSearchContent"
-  | "searchStop";
+  | "searchStop"
+  | "settings"
+  | "openTerminal";
 
 /**
  * Where a key works: in the list (from the command line it gives the keyboard back to the list
@@ -441,6 +443,8 @@ export interface Snapshot {
   advanced: AdvancedWindow | null;
   /** The settings as the Settings window shows them (lot 6). */
   settings: SettingsView;
+  /** The theme, accent and text size both windows wear (lot 6). */
+  theme: ThemeView;
 }
 
 // ---- Lot 6: the Settings window ----
@@ -450,7 +454,96 @@ export type SettingChange =
   | { key: "showHidden"; value: boolean }
   | { key: "letters"; value: Letters }
   | { key: "functionBar"; value: boolean }
-  | { key: "editor"; value: string | null };
+  | { key: "editor"; value: string | null }
+  | { key: "theme"; value: ThemeChoice }
+  /** `null`: Berth's under « Comme Berth », else coral. */
+  | { key: "accent"; value: AccentName | null }
+  | { key: "startupTabs"; value: StartupTabs }
+  | { key: "startupPanes"; value: StartupPanes }
+  | { key: "textSize"; value: TextSize }
+  | { key: "newTabView"; value: View }
+  | { key: "newTabSort"; value: NewTabSort }
+  | { key: "newTabPath"; value: NewTabPath }
+  | { key: "newTabAt"; value: NewTabAt }
+  /** The command line shown under the panes. */
+  | { key: "commandLine"; value: boolean }
+  | { key: "terminal"; value: Terminal }
+  /** `[]` is « Effacer » (Annuler gives the history back). */
+  | { key: "commandHistory"; value: string[] };
+
+/** Thème: « Comme Berth », « Comme Windows », Clair, Sombre. */
+export type ThemeChoice = "berth" | "system" | "light" | "dark";
+/** Hold's six accents (`Parametres.dc.html`). */
+export type AccentName = "coral" | "amber" | "sage" | "blue" | "lavender" | "rose";
+/** À l'ouverture: the tabs of last time, or one tab on the personal folder. */
+export type StartupTabs = "restore" | "home";
+/** The panes at launch: one, two, or as they were. */
+export type StartupPanes = "one" | "two" | "last";
+/** Taille du texte. */
+export type TextSize = "small" | "normal" | "large";
+/** Tri d'un nouvel onglet: the column. */
+export type NewTabSortBy = "name" | "ext" | "modified" | "size";
+/** Tri d'un nouvel onglet: the column, and descending or not. */
+export interface NewTabSort {
+  by: NewTabSortBy;
+  desc: boolean;
+}
+/** Ctrl T: « Sur le même dossier » (a copy of the tab) or « Sur le dossier personnel ». */
+export type NewTabPath = "same" | "home";
+/** Where a new tab goes: after the active one, or at the end. */
+export type NewTabAt = "afterActive" | "end";
+/** « Terminal Windows » or « Console Windows ». */
+export type TerminalHost = "wt" | "console";
+/** PowerShell 7, Windows PowerShell, Invite de commandes, a WSL distribution. */
+export type Shell = "pwsh" | "powershell" | "cmd" | "wsl";
+/** The terminal Ctrl Alt T opens. */
+export interface Terminal {
+  host: TerminalHost;
+  shell: Shell;
+  /** With `shell: "wsl"`: the distribution; absent for the default one. */
+  distro?: string;
+}
+
+/** The lot 6 settings, as `settings.json` writes them. */
+export interface Prefs {
+  theme: ThemeChoice;
+  /** `null`: none chosen (Berth's under « Comme Berth », else coral). */
+  accent: AccentName | null;
+  startup: { tabs: StartupTabs; panes: StartupPanes };
+  display: { textSize: TextSize };
+  panes: { newTabView: View; newTabSort: NewTabSort; newTabPath: NewTabPath; newTabAt: NewTabAt };
+  commandLine: { visible: boolean; terminal: Terminal };
+}
+
+/** Berth's accent, when Berth is installed. */
+export type BerthAccent = "coral" | "amber" | "sage" | "blue" | "lavender" | "windows" | "custom";
+
+/** The terminals and shells this PC has (Console Windows, Windows PowerShell and the command prompt always are). */
+export interface Installed {
+  /** Windows Terminal. */
+  wt: boolean;
+  /** PowerShell 7. */
+  pwsh: boolean;
+  /** The WSL distributions, by name. */
+  distros: string[];
+}
+
+/** The accent both windows wear. */
+export type AccentWorn =
+  /** One of Hold's six. */
+  | { kind: "hold"; name: AccentName }
+  /** Berth's, followed: its colour for each theme as `#rrggbb`; `windows` when it is Windows' accent colour. */
+  | { kind: "berth"; light: string; dark: string; windows: boolean }
+  /** Berth's accent is Windows' colour and Hold could not read it: coral meanwhile. */
+  | { kind: "berthWindowsUnread" };
+
+/** `Snapshot.theme`: what both windows wear. */
+export interface ThemeView {
+  /** `auto` follows Windows' app theme. */
+  theme: "auto" | "light" | "dark";
+  accent: AccentWorn;
+  textSize: TextSize;
+}
 
 /** Where `settings.json` stands. */
 export type SettingsFile =
@@ -481,13 +574,15 @@ export interface LastChange {
   undoable: boolean;
 }
 
-/** The values the Settings window shows, one per setting. */
-export interface SettingsValues {
+/** The values the Settings window shows, one per setting (the lot 6 ones as `settings.json` writes them). */
+export interface SettingsValues extends Prefs {
   showHidden: boolean;
   letters: Letters;
   functionBar: boolean;
   /** The program F4 opens files in; `null` for Windows' own. */
   editor: string | null;
+  /** How many commands the history holds (« Effacer » is greyed at 0). */
+  commandHistory: number;
 }
 
 /** `Snapshot.settings`. */
@@ -496,6 +591,12 @@ export interface SettingsView {
   notes: SettingsNote[];
   last: LastChange | null;
   values: SettingsValues;
+  /** The Settings window is open. */
+  open: boolean;
+  /** Berth's accent when Berth is installed (« Comme Berth » is offered); `null`: not installed. */
+  berth: BerthAccent | null;
+  /** What this PC has, for Ligne de commande's lists (a choice not there shows « introuvable »); `null` until found. */
+  terminals: Installed | null;
 }
 
 /** A row of the list of « Rechercher partout ». */

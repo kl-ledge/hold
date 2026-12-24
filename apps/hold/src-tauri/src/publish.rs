@@ -1,19 +1,24 @@
-//! What the hub needs from the app: snapshots sent to the window, files opened by the
-//! shell or in the editor, the command line's folders and programs, quitting, and the log.
+//! What the hub needs from the app: snapshots sent to the windows, files opened by the
+//! shell or in the editor, the command line's folders and programs, the Settings window and
+//! the terminal (lot 6), quitting, and the log.
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use hold_core::look::Worn;
 use hold_core::messages::OpenFailure;
+use hold_core::settings::Terminal;
 use hold_core::snapshot::Snapshot;
 use hold_core::state::{AccountJob, ConnectError};
+use hold_core::terminal::Installed;
 use hold_engine::hub::Outside;
 use hold_win::open::{OpenError, open_document, open_with_default};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager, Theme};
 
-use crate::window::MAIN;
+use crate::settings_window::SETTINGS;
+use crate::window::{MAIN, follow_theme};
 
 /// Event carrying a [`Snapshot`], sent to the window after each change.
 pub const SNAPSHOT_EVENT: &str = "hold://snapshot";
@@ -23,6 +28,17 @@ pub struct TauriOut {
     app: AppHandle,
     /// `HOLD_TRACE=1`: the log also goes to this file (a release build has no console).
     log_file: Option<Mutex<File>>,
+    /// The theme the windows wear, as last published.
+    worn: Mutex<Option<Worn>>,
+}
+
+/// The window theme for `worn`: `None` follows Windows.
+fn theme_of(worn: Worn) -> Option<Theme> {
+    match worn {
+        Worn::Auto => None,
+        Worn::Light => Some(Theme::Light),
+        Worn::Dark => Some(Theme::Dark),
+    }
 }
 
 impl TauriOut {
@@ -39,15 +55,77 @@ impl TauriOut {
                 .ok()
                 .map(Mutex::new)
         });
-        Self { app, log_file }
+        Self {
+            app,
+            log_file,
+            worn: Mutex::new(None),
+        }
+    }
+
+    /// The theme the windows wear now (`None`: Windows').
+    fn theme(&self) -> Option<Theme> {
+        let worn = *self
+            .worn
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        worn.and_then(theme_of)
+    }
+
+    /// The theme Hold wears changed: the windows' frames and backgrounds follow it.
+    fn wear(&self, worn: Worn) {
+        {
+            let mut last = self
+                .worn
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if *last == Some(worn) {
+                return;
+            }
+            *last = Some(worn);
+        }
+        for label in [MAIN, SETTINGS] {
+            if let Some(window) = self.app.get_webview_window(label) {
+                let _ = window.set_theme(theme_of(worn));
+                let now = theme_of(worn)
+                    .or_else(|| window.theme().ok())
+                    .unwrap_or(Theme::Dark);
+                follow_theme(&window, now);
+            }
+        }
     }
 }
 
 impl Outside for TauriOut {
     fn publish(&self, snapshot: &Snapshot) {
+        self.wear(snapshot.theme.theme);
         if let Err(e) = self.app.emit(SNAPSHOT_EVENT, snapshot) {
             self.log(&format!("publish: {e}"));
         }
+    }
+
+    fn open_settings(&self) {
+        // (the window is made off the hub's thread, and never on the window's)
+        let app = self.app.clone();
+        let theme = self.theme();
+        let _ = std::thread::Builder::new()
+            .name("hold-settings-window".into())
+            .spawn(move || {
+                if let Err(e) = crate::settings_window::open(&app, theme) {
+                    eprintln!("settings window: {e}");
+                }
+            });
+    }
+
+    fn terminal(&self, terminal: &Terminal, dir: &Path) -> Result<(), String> {
+        hold_win::terminal::open(terminal, dir).map_err(|e| e.message)
+    }
+
+    fn terminals(&self) -> Installed {
+        hold_win::terminal::installed()
+    }
+
+    fn windows_accent(&self) -> Option<(String, String)> {
+        hold_win::terminal::windows_accent()
     }
 
     fn open(&self, path: &Path, from_archive: bool) -> Result<(), OpenFailure> {

@@ -853,20 +853,32 @@ fn a_session_folder_gone_opens_its_first_parent_silently() {
 }
 
 #[test]
-fn a_folder_passed_in_opens_in_a_new_tab_right_of_the_session() {
+fn a_folder_passed_in_opens_in_a_new_tab_where_position_says() {
     let mut core = Core::new(
         session_settings(),
         PathBuf::from(r"C:\Users\moi"),
         Env::plain(),
     );
+    let active = core.snapshot().panes[0].active_tab;
     let fx = core.open_request(OpenRequest::Folder(r"e:\photos\".into()));
     assert_eq!(fx.list[0].dir, PathBuf::from(r"E:\photos"));
     let fx = core.start();
     assert!(fx.list.is_empty(), "the tab shown is listed already");
     let s = core.snapshot();
     assert_eq!(s.panes[0].tabs.len(), 4);
-    assert_eq!(s.panes[0].active_tab, 3);
+    assert_eq!(
+        s.panes[0].active_tab,
+        active + 1,
+        "after the active tab, by default"
+    );
     assert_eq!(s.panes[0].tab.path, r"E:\photos");
+    // « À la fin »
+    let mut settings = session_settings();
+    settings.prefs.panes.new_tab_at = crate::settings::NewTabAt::End;
+    let mut core = Core::new(settings, PathBuf::from(r"C:\Users\moi"), Env::plain());
+    core.open_request(OpenRequest::Folder(r"e:\photos\".into()));
+    let s = core.snapshot();
+    assert_eq!(s.panes[0].active_tab, 3);
 }
 
 #[test]

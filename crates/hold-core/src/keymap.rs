@@ -311,6 +311,10 @@ pub enum Action {
     AdvancedSearchContent,
     /// Escape, in a results tab: the search stops. Nothing elsewhere.
     SearchStop,
+    /// Ctrl ,: the Settings window, or back to the front when it is open (lot 6).
+    Settings,
+    /// Ctrl Alt T: the terminal of Ligne de commande in the active pane's folder (lot 6).
+    OpenTerminal,
 }
 
 /// Where a key works: the rule of `docs/shortcuts.md` « Règles », a key of one context may
@@ -520,6 +524,8 @@ pub fn default_keymap() -> Vec<KeyBinding> {
         ("Ctrl+Shift+Enter", InsertPath),
         ("Ctrl+P", InsertPanePath),
         ("Ctrl+/", CommandLine),
+        ("Ctrl+,", Settings),
+        ("Ctrl+Alt+T", OpenTerminal),
         ("Ctrl+E", CommandHistory),
         ("Ctrl+ArrowDown", CommandHistory),
         ("Tab", Complete),
@@ -573,8 +579,9 @@ pub fn default_keymap() -> Vec<KeyBinding> {
 
 /// The modifiers' names, in the order a combination writes them.
 /// The letters whose `Ctrl Alt` another action of `docs/shortcuts.md` has, left out of the
-/// quick jump: Ctrl Alt C copies the names, Ctrl Alt P pauses the copies (lot 3).
-pub const TAKEN_FROM_QUICK_JUMP: [char; 2] = ['C', 'P'];
+/// quick jump: Ctrl Alt C copies the names, Ctrl Alt P pauses the copies (lot 3), Ctrl Alt T
+/// opens a terminal (lot 6).
+pub const TAKEN_FROM_QUICK_JUMP: [char; 3] = ['C', 'P', 'T'];
 
 const MODIFIERS: [&str; 3] = ["Ctrl", "Alt", "Shift"];
 
@@ -1020,6 +1027,8 @@ mod tests {
             Action::SearchAllToPane,
         ),
         ("Recherche avancée", Action::AdvancedSearch),
+        ("Paramètres", Action::Settings),
+        ("Ouvrir un terminal ici", Action::OpenTerminal),
         ("Rechercher dans le contenu", Action::AdvancedSearchContent),
         ("Arrêter la recherche", Action::SearchStop),
     ];

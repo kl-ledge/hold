@@ -22,6 +22,7 @@ pub mod icons;
 pub mod index;
 pub mod indexer;
 pub mod lister;
+pub mod look;
 pub mod menu;
 pub mod ops;
 pub mod passwords;

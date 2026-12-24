@@ -224,7 +224,7 @@ Les autres touches y gardent leur action, à leur façon : `Entrée` ouvre le r�
 - Les lettres tapées seules filtrent le volet, comme `Ctrl S` suivi de ces lettres ; sur un onglet déjà filtré, elles s’ajoutent au filtre. `Ctrl /` va à la ligne de commande. Le réglage `letters` envoie les lettres à la ligne de commande, comme dans Total Commander, ou au saut rapide par nom.
 - `Ctrl S` ouvre le badge du saut rapide en mode « Filtre » : la liste ne montre que les noms qui contiennent le texte tapé. Dans le badge, `Ctrl S` passe de « Filtre » à « Saut rapide » et retour, le texte gardé ; `Échap` enlève le filtre, `Entrée` ouvre l’entrée et l’enlève.
 - AltGr tape son caractère : une touche qui donne avec AltGr autre chose que sa simple lettre (`\` et `@` sur AZERTY, `€`) écrit ce caractère là où vont les lettres, sans raccourci (AltGr 8 n’est pas `Ctrl \`). Une lettre seule avec AltGr vaut `Ctrl Alt lettre` : le saut rapide, jamais `Ctrl A`.
-- `Ctrl Alt C` (copier les noms seuls) et `Ctrl Alt P` (mettre les copies en pause) ne font pas le saut rapide.
+- `Ctrl Alt C` (copier les noms seuls), `Ctrl Alt P` (mettre les copies en pause) et `Ctrl Alt T` (ouvrir un terminal ici) ne font pas le saut rapide.
 - `Menu` est la touche Menu du clavier (à droite de la barre d’espace).
 - Les touches du pavé numérique (`Num+`, `Num-`, `Num*`, `Num/`) ne servent qu’avec Verr Num ; `+` et `*` du clavier principal se tapent comme des lettres. `Ctrl /` vaut avec le `/` de l’un ou de l’autre.
 

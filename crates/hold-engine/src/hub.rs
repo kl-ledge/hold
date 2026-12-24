@@ -51,12 +51,14 @@ use hold_core::path;
 use hold_core::rows::RowsPage;
 use hold_core::search::{Hit, Query, RootState, is_system, rank};
 use hold_core::settings::Settings;
+use hold_core::settings::Terminal;
 use hold_core::snapshot::Snapshot;
 use hold_core::state::{
     AccountJob, CommandJob, CommandKind, Conflict, ConnectError, Content, Core, DestRefused,
     EditJob, Effects, FindJob, FindProgress, HereEnd, HereJob, ListJob, LookJob, PasswordJob,
-    Refusal, SearchJob, SettingsFile, SortJob, ViewToken, WatchJob,
+    Refusal, SearchJob, SettingsFile, SortJob, TerminalJob, ViewToken, WatchJob,
 };
+use hold_core::terminal::Installed;
 
 use crate::archives::{ArchiveFinder, InArchive};
 use crate::clip::{ClipSink, ClipSource, Clipboard};
@@ -129,6 +131,27 @@ pub trait Outside: Send + Sync + 'static {
     fn disconnect(&self);
     /// One line of the log: `HOLD_TRACE` timings, a settings file that could not be written.
     fn log(&self, line: &str);
+    /// Opens the Settings window, or brings it to the front (Ctrl ,, lot 6). Returns at once.
+    fn open_settings(&self) {}
+    /// Opens `terminal` in the folder `dir` (Ctrl Alt T, lot 6), without administrator
+    /// rights. Blocks: called on a worker thread.
+    ///
+    /// # Errors
+    ///
+    /// Windows' message, for the alert line.
+    fn terminal(&self, terminal: &Terminal, dir: &Path) -> Result<(), String> {
+        let _ = (terminal, dir);
+        Err("no terminal here".into())
+    }
+    /// The terminals and shells this PC has. Blocks: called on the `hold-look` thread.
+    fn terminals(&self) -> Installed {
+        Installed::default()
+    }
+    /// Windows' accent colour, `(light, dark)` as `#rrggbb`, as Berth takes it; `None` when
+    /// it cannot be read. Called on the `hold-look` thread.
+    fn windows_accent(&self) -> Option<(String, String)> {
+        None
+    }
 }
 
 /// How the hub is set up.
@@ -170,6 +193,10 @@ pub struct HubConfig {
     pub facts: Option<Arc<dyn FactSource>>,
     /// Runs Alt F7's searches (lot 5); `None` runs none (a results tab stays « Recherche… »).
     pub finder: Option<Arc<Finder>>,
+    /// Berth's settings file (`%APPDATA%\Berth\settings.json`), followed with Windows'
+    /// accent colour and the terminals by the `hold-look` thread (lot 6); `None` starts no
+    /// such thread.
+    pub berth: Option<PathBuf>,
 }
 
 /// How the name index is started.
@@ -225,6 +252,8 @@ struct Inner {
     clipboard: Option<Arc<Clipboard>>,
     /// The menus, when there is a source.
     menus: Option<Menus>,
+    /// The `hold-look` thread, when it runs.
+    look: Option<crate::look::LookWatch>,
     /// What the quick view and the viewer show, when there is a source.
     previews: Option<Previews>,
     /// The kept sizes' writer, and the table's revision last handed to it.
@@ -358,7 +387,20 @@ impl Hub {
                     }),
                 )
             });
+            let look = config.berth.map(|berth| {
+                let me = me.clone();
+                crate::look::LookWatch::start(
+                    berth,
+                    out.clone(),
+                    Box::new(move |event| {
+                        if let Some(inner) = me.upgrade() {
+                            inner.look_event(event);
+                        }
+                    }),
+                )
+            });
             Inner {
+                look,
                 core: Mutex::new(core),
                 lister: Lister::new(results.clone()),
                 results,
@@ -598,6 +640,19 @@ impl Inner {
         }
     }
 
+    /// Berth's settings, Windows' accent or the terminals, found by `hold-look`.
+    fn look_event(&self, event: crate::look::LookEvent) {
+        match event {
+            crate::look::LookEvent::Look {
+                berth,
+                windows_accent,
+            } => self.intent(move |core| core.set_look(berth, windows_accent)),
+            crate::look::LookEvent::Terminals(installed) => {
+                self.intent(move |core| core.set_terminals(installed));
+            }
+        }
+    }
+
     /// An intent, on the `hold-intents` thread.
     fn apply_intent(&self, f: impl FnOnce(&mut Core) -> Effects) {
         let asked = Instant::now();
@@ -744,6 +799,17 @@ impl Inner {
         }
         for job in fx.edit {
             self.edit(job);
+        }
+        if let Some(job) = fx.terminal {
+            self.terminal(job);
+        }
+        if fx.find_terminals
+            && let Some(look) = &self.look
+        {
+            look.find_terminals();
+        }
+        if fx.open_settings {
+            self.out.open_settings();
         }
         if let Some(clipboard) = &self.clipboard {
             for job in fx.clip {
@@ -1298,6 +1364,25 @@ impl Inner {
                     && let Some(inner) = me.upgrade()
                 {
                     let program = editor.unwrap_or(messages::NOTEPAD).to_string();
+                    inner.intent(move |core| {
+                        core.on_launch_failed(job.tab, &program, &message);
+                        Effects::default()
+                    });
+                }
+            });
+    }
+
+    /// Opens a terminal on a `hold-terminal` thread; a failure goes back to the state.
+    fn terminal(&self, job: TerminalJob) {
+        let me = self.me.clone();
+        let out = self.out.clone();
+        let _ = std::thread::Builder::new()
+            .name("hold-terminal".into())
+            .spawn(move || {
+                if let Err(message) = out.terminal(&job.terminal, &job.dir)
+                    && let Some(inner) = me.upgrade()
+                {
+                    let program = hold_core::terminal::program(&job.terminal).to_string();
                     inner.intent(move |core| {
                         core.on_launch_failed(job.tab, &program, &message);
                         Effects::default()

@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "settings",
+  "description": "Hold's Settings window (lot 6): its title bar drags, minimises and closes it (no maximize); it listens to Hold's events, reads the snapshot, changes and undoes settings, and brings the files window to the front (« Fichiers »).",
+  "windows": ["settings"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-start-dragging",
+    "core:window:allow-minimize",
+    "core:window:allow-close",
+    "allow-get-snapshot",
+    "allow-settings-apply",
+    "allow-settings-undo",
+    "allow-files-focus"
+  ]
+}

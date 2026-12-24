@@ -386,6 +386,7 @@ fn rig_on(
             menus: Some(fake_menus.clone()),
             previews: Some(Arc::new(preview::Reader)),
             kept_sizes,
+            berth: None,
         },
     );
     hub.intent(Core::start);
@@ -957,4 +958,14 @@ fn a_file_made_on_disk_shows_in_the_list_and_a_folder_left_is_no_longer_watched(
         watched = rig.disk.watched.lock().unwrap().keys().cloned().collect();
     }
     assert_eq!(watched, [PathBuf::from(r"D:\x\sous")]);
+}
+
+#[test]
+fn ctrl_alt_t_that_does_not_start_gives_the_alert() {
+    let r = rig(None);
+    r.ready();
+    r.hub.intent(|core| core.act(Action::OpenTerminal, 10, 1));
+    let s = r.until(|s| s.panes[0].tab.alert.is_some());
+    let text = s.panes[0].tab.alert.as_ref().unwrap().text();
+    assert!(text.contains("wt.exe"), "{text}");
 }

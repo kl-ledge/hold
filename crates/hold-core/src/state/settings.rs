@@ -7,7 +7,11 @@ use serde::{Deserialize, Serialize};
 use super::{Core, Effects};
 use crate::favorites;
 use crate::keymap::effective;
-use crate::settings::{Letters, Settings};
+use crate::settings::{
+    Accent, Letters, NewTabAt, NewTabPath, NewTabSort, Prefs, Settings, StartupPanes, StartupTabs,
+    Terminal, TextSize, ThemeChoice,
+};
+use crate::state::View;
 
 /// One setting changed from the Settings window (`settings_apply`). Each lot 6 PR that
 /// adds a setting adds a variant. Written `{ "key": "showHidden", "value": true }`.
@@ -22,6 +26,35 @@ pub enum SettingChange {
     FunctionBar(bool),
     /// The program F4 opens files in (`editor`); `None` for Windows' own.
     Editor(Option<String>),
+    /// Thème (`theme`).
+    Theme(ThemeChoice),
+    /// Accent (`accent`); `None`: Berth's under « Comme Berth », else coral.
+    Accent(Option<Accent>),
+    /// À l'ouverture (`startup.tabs`).
+    StartupTabs(StartupTabs),
+    /// Volets at launch (`startup.panes`).
+    StartupPanes(StartupPanes),
+    /// Taille du texte (`display.textSize`).
+    TextSize(TextSize),
+    /// Vue d'un nouvel onglet (`panes.newTabView`).
+    NewTabView(View),
+    /// Tri d'un nouvel onglet (`panes.newTabSort`).
+    NewTabSort(NewTabSort),
+    /// Nouvel onglet, Ctrl T (`panes.newTabPath`).
+    NewTabPath(NewTabPath),
+    /// Position of a new tab (`panes.newTabAt`).
+    NewTabAt(NewTabAt),
+    /// The command line shown under the panes (`commandLine.visible`).
+    CommandLine(bool),
+    /// The terminal Ctrl Alt T opens (`commandLine.terminal`).
+    Terminal(Terminal),
+    /// The command line's history (`commandHistory`): `[]` is « Effacer », and Annuler
+    /// gives it back.
+    CommandHistory(Vec<String>),
+}
+
+fn swap<T>(at: &mut T, value: T) -> T {
+    std::mem::replace(at, value)
 }
 
 /// Where the settings file stands, for the Settings window's banners and bottom line.
@@ -96,6 +129,12 @@ pub struct SettingsValues {
     pub function_bar: bool,
     /// `editor`.
     pub editor: Option<String>,
+    /// `commandHistory`: how many commands it holds (« Effacer » is greyed at 0).
+    pub command_history: usize,
+    /// The lot 6 settings, as `settings.json` writes them: `theme`, `accent`, `startup`,
+    /// `display`, `panes`, `commandLine`.
+    #[serde(flatten)]
+    pub prefs: Prefs,
 }
 
 /// The settings in the snapshot (`Snapshot.settings`).
@@ -110,6 +149,14 @@ pub struct SettingsView {
     pub last: Option<LastChange>,
     /// The values.
     pub values: SettingsValues,
+    /// The Settings window is open.
+    pub open: bool,
+    /// Berth's accent when Berth is installed (« Comme Berth » shows, and « Celui de
+    /// Berth » says which); `None`: Berth is not installed.
+    pub berth: Option<crate::look::BerthAccent>,
+    /// The terminals and shells this PC has, for Ligne de commande's lists (one not there
+    /// is shown « introuvable »); `None` until found.
+    pub terminals: Option<crate::terminal::Installed>,
 }
 
 /// The Settings window's part of the state.
@@ -134,6 +181,18 @@ impl SettingChange {
             Self::Letters(_) => "letters",
             Self::FunctionBar(_) => "functionBar",
             Self::Editor(_) => "editor",
+            Self::Theme(_) => "theme",
+            Self::Accent(_) => "accent",
+            Self::StartupTabs(_) => "startupTabs",
+            Self::StartupPanes(_) => "startupPanes",
+            Self::TextSize(_) => "textSize",
+            Self::NewTabView(_) => "newTabView",
+            Self::NewTabSort(_) => "newTabSort",
+            Self::NewTabPath(_) => "newTabPath",
+            Self::NewTabAt(_) => "newTabAt",
+            Self::CommandLine(_) => "commandLine",
+            Self::Terminal(_) => "terminal",
+            Self::CommandHistory(_) => "commandHistory",
         }
     }
 
@@ -141,6 +200,10 @@ impl SettingChange {
     fn kept(self) -> Self {
         match self {
             Self::Editor(e) => Self::Editor(e.filter(|p| !p.trim().is_empty())),
+            Self::CommandHistory(mut h) => {
+                h.truncate(crate::settings::COMMAND_HISTORY);
+                Self::CommandHistory(h)
+            }
             other => other,
         }
     }
@@ -203,6 +266,38 @@ impl Core {
             SettingChange::Editor(e) => {
                 SettingChange::Editor(std::mem::replace(&mut self.editor, e))
             }
+            SettingChange::CommandHistory(h) => {
+                SettingChange::CommandHistory(std::mem::replace(&mut self.command_history, h))
+            }
+            SettingChange::Theme(v) => SettingChange::Theme(swap(&mut self.prefs.theme, v)),
+            SettingChange::Accent(v) => SettingChange::Accent(swap(&mut self.prefs.accent, v)),
+            SettingChange::StartupTabs(v) => {
+                SettingChange::StartupTabs(swap(&mut self.prefs.startup.tabs, v))
+            }
+            SettingChange::StartupPanes(v) => {
+                SettingChange::StartupPanes(swap(&mut self.prefs.startup.panes, v))
+            }
+            SettingChange::TextSize(v) => {
+                SettingChange::TextSize(swap(&mut self.prefs.display.text_size, v))
+            }
+            SettingChange::NewTabView(v) => {
+                SettingChange::NewTabView(swap(&mut self.prefs.panes.new_tab_view, v))
+            }
+            SettingChange::NewTabSort(v) => {
+                SettingChange::NewTabSort(swap(&mut self.prefs.panes.new_tab_sort, v))
+            }
+            SettingChange::NewTabPath(v) => {
+                SettingChange::NewTabPath(swap(&mut self.prefs.panes.new_tab_path, v))
+            }
+            SettingChange::NewTabAt(v) => {
+                SettingChange::NewTabAt(swap(&mut self.prefs.panes.new_tab_at, v))
+            }
+            SettingChange::CommandLine(v) => {
+                SettingChange::CommandLine(swap(&mut self.prefs.command_line.visible, v))
+            }
+            SettingChange::Terminal(v) => {
+                SettingChange::Terminal(swap(&mut self.prefs.command_line.terminal, v))
+            }
         }
     }
 
@@ -249,6 +344,7 @@ impl Core {
             self.editor = read.editor.clone();
         }
         if changed!(command_history) {
+            touched.push("commandHistory");
             self.command_history = read.command_history.clone();
         }
         if changed!(favorites) {
@@ -257,6 +353,26 @@ impl Core {
         if changed!(advanced_names) {
             self.advanced_names = read.advanced_names.clone();
         }
+        // (the lot 6 settings, each by itself)
+        macro_rules! pref {
+            ($key:literal, $($field:ident).+) => {
+                if before.as_ref().is_none_or(|b| b.prefs.$($field).+ != read.prefs.$($field).+) {
+                    touched.push($key);
+                    self.prefs.$($field).+ = read.prefs.$($field).+.clone();
+                }
+            };
+        }
+        pref!("theme", theme);
+        pref!("accent", accent);
+        pref!("startupTabs", startup.tabs);
+        pref!("startupPanes", startup.panes);
+        pref!("textSize", display.text_size);
+        pref!("newTabView", panes.new_tab_view);
+        pref!("newTabSort", panes.new_tab_sort);
+        pref!("newTabPath", panes.new_tab_path);
+        pref!("newTabAt", panes.new_tab_at);
+        pref!("commandLine", command_line.visible);
+        pref!("terminal", command_line.terminal);
         let s = &mut self.settings_state;
         s.read_notes = read_notes;
         s.seq += 1;
@@ -269,6 +385,39 @@ impl Core {
             }
         }
         fx
+    }
+
+    /// Berth's settings read again (`None`: Berth's file is gone or unreadable), and Windows'
+    /// accent colour: what « Comme Berth » wears follows.
+    pub fn set_look(
+        &mut self,
+        berth: Option<crate::look::BerthLook>,
+        windows_accent: Option<(String, String)>,
+    ) -> Effects {
+        self.berth = berth;
+        self.windows_accent = windows_accent;
+        Effects::default()
+    }
+
+    /// The Settings window opened or closed: opened, the terminals are found again (one
+    /// may have been installed meanwhile).
+    pub fn settings_window_open(&mut self, open: bool) -> Effects {
+        self.settings_open = open;
+        Effects {
+            find_terminals: open,
+            ..Effects::default()
+        }
+    }
+
+    /// The terminals and shells this PC has, found.
+    pub fn set_terminals(&mut self, installed: crate::terminal::Installed) -> Effects {
+        self.terminals = Some(installed);
+        Effects::default()
+    }
+
+    /// Where the Settings window is, kept with the settings.
+    pub fn set_settings_window(&mut self, place: crate::settings::WindowPlace) {
+        self.settings_window = Some(place);
     }
 
     /// The settings file no longer reads (`Broken`), or reads again after it was (`Ok`).
@@ -312,7 +461,12 @@ impl Core {
                 letters: self.letters,
                 function_bar: self.function_bar,
                 editor: self.editor.clone(),
+                command_history: self.command_history.len(),
+                prefs: self.prefs.clone(),
             },
+            open: self.settings_open,
+            berth: self.berth.as_ref().map(|b| b.accent),
+            terminals: self.terminals.clone(),
         }
     }
 }
