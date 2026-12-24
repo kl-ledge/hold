@@ -12,7 +12,8 @@ use hold_core::listing::ListError;
 use hold_core::messages;
 use hold_core::ops::Member;
 use hold_core::preview::{
-    IMAGE_MAX_BYTES, Kind, MEMBER_QUICK_MAX, TEXT_MAX, decode, image_size, kind_of, truncated_line,
+    IMAGE_MAX_BYTES, Kind, MEMBER_QUICK_MAX, TEXT_MAX, decode_as, image_size, kind_of,
+    truncated_line,
 };
 use hold_core::state::{Content, PreviewJob};
 use hold_win::pdf::{self, Document, PdfError};
@@ -112,7 +113,7 @@ impl WinPreview {
                     head = read(TEXT_MAX)?;
                 }
                 Loaded {
-                    text: Some(decode(&head.bytes).text.into()),
+                    text: Some(decode_as(&head.bytes, job.encoding).text.into()),
                     ..Loaded::new(Content::Text {
                         note: truncated_line(head.bytes.len() as u64, head.size),
                     })
@@ -242,6 +243,7 @@ impl WinPreview {
             path: file.clone(),
             member: None,
             limit: u64::MAX,
+            encoding: job.encoding,
         };
         let mut loaded = self.read(&copied, cancelled).map_err(Stop::Because)?;
         // (a PDF reads its pages as they are asked for; all the rest is read)
@@ -270,7 +272,7 @@ impl WinPreview {
             Kind::Text => {
                 bytes.truncate(TEXT_MAX as usize);
                 Loaded {
-                    text: Some(decode(&bytes).text.into()),
+                    text: Some(decode_as(&bytes, job.encoding).text.into()),
                     ..Loaded::new(Content::Text {
                         note: truncated_line(bytes.len() as u64, len),
                     })
@@ -475,6 +477,7 @@ mod tests {
             entry,
             member: None,
             limit: u64::MAX,
+            encoding: None,
         }
     }
 
@@ -871,6 +874,7 @@ mod tests {
                 entry,
                 member: Some((self.archive.clone(), Member { path, is_dir, size })),
                 limit,
+                encoding: None,
             }
         }
 

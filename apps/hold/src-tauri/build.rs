@@ -62,6 +62,7 @@ fn main() {
             "advanced_stop",
             "settings_apply",
             "settings_undo",
+            "favorite_edit",
             "files_focus",
             "settings_open_file",
             "settings_show_backup",
