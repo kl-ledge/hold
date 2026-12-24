@@ -564,10 +564,15 @@
 .hold-set-dialog-foot {
   flex: none;
 }
-/* In a low window a dialog's other content scrolls too, between its head and its buttons (above, it would clip the
-   menus it opens, as Recherche avancée's lists in review-qa's C2). */
+/* A dialog's body other than a list (Couleurs's rule: its form and its preview): no box above 560 px of height; under
+   it, the one place that scrolls, between the head and the buttons (review-qa C8) */
+.hold-set-dialog-body {
+  display: contents;
+}
 @media (height < 560px) {
-  .hold-set-dialog > :not(.hold-set-dialog-head):not(.hold-set-dialog-foot) {
+  .hold-set-dialog-body {
+    display: block;
+    flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
   }
