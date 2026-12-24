@@ -13,12 +13,15 @@
 //!
 //! Blocking: call from a worker thread.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
-use super::fileops::{Tracker, lock};
+use windows::Win32::Foundation::ERROR_ACCESS_DENIED;
+use windows::core::HRESULT;
+
+use super::fileops::{NoErrorBox, Tracker, hresult, lock};
 use crate::disk::{DiskKind, disk_kind};
 use crate::trace::trace;
 
@@ -106,7 +109,8 @@ fn walk(root: &Path, out: &mut Walked) -> std::io::Result<()> {
 /// denied, a folder it cannot list) goes to the shell's engine, which says why in its own
 /// window and can ask for administrator rights. `Ok(false)` after a cancel. With no shell
 /// window, what is left is a [`PartlyDone`](super::engine_guard::PartlyDone) error. An item that
-/// is no longer the one meant ([`Tracker::still`]) stays, in [`Tracker::changed`].
+/// is no longer the one meant ([`Tracker::still`]) stays, in [`Tracker::changed`]. A quiet operation
+/// ([`Tracker::quiet`]) never goes to the shell: what is left is in [`Tracker::failures`].
 ///
 /// # Errors
 ///
@@ -116,7 +120,7 @@ pub fn delete_permanent(
     tracker: Arc<Tracker>,
     threads: usize,
 ) -> anyhow::Result<bool> {
-    let Some(mut left) = delete_own(paths, &tracker, threads) else {
+    let Some((mut left, refused)) = delete_own(paths, &tracker, threads) else {
         return Ok(false);
     };
     // (looked at again: the engine takes what is there)
@@ -124,8 +128,30 @@ pub fn delete_permanent(
     if left.is_empty() {
         return Ok(true);
     }
+    if tracker.quiet {
+        let why = reasons(&left, refused);
+        let denied = ERROR_ACCESS_DENIED.to_hresult();
+        let failed = left.into_iter().map(|p| {
+            let why = why.get(&p).copied().unwrap_or(denied);
+            (why, Some(p))
+        });
+        lock(&tracker.failures).extend(failed);
+        return Ok(true);
+    }
     trace!("fastdelete: {} item(s) left to the shell", left.len());
     super::fileops::delete_through_engine(&left, true, tracker)
+}
+
+/// Why each item of `left` stayed: the first of `refused` that is it, or in it.
+fn reasons(left: &[PathBuf], refused: Refused) -> HashMap<PathBuf, HRESULT> {
+    let tops: HashSet<&Path> = left.iter().map(PathBuf::as_path).collect();
+    let mut why = HashMap::new();
+    for (p, code) in refused {
+        if let Some(top) = p.ancestors().find(|up| tops.contains(up)) {
+            why.entry(top.to_path_buf()).or_insert(code);
+        }
+    }
+    why
 }
 
 /// Deletes `paths` for good with no shell window to hand anything to (`engine_guard`): what
@@ -133,12 +159,26 @@ pub fn delete_permanent(
 /// caller looks at the tracker to tell them apart). An item that is already gone counts as
 /// deleted.
 pub fn delete_without_shell(paths: &[PathBuf], tracker: &Tracker, threads: usize) -> bool {
-    delete_own(paths, tracker, threads).is_some_and(|left| left.is_empty())
+    delete_own(paths, tracker, threads).is_some_and(|(left, _)| left.is_empty())
 }
 
-/// Hold's own parallel delete: the items of `paths` that are still there afterwards (`None`
-/// after a cancel). An item that is already gone counts as deleted.
-fn delete_own(paths: &[PathBuf], tracker: &Tracker, threads: usize) -> Option<Vec<PathBuf>> {
+/// What Windows refused to remove, and its codes, in the order it was tried.
+type Refused = Vec<(PathBuf, HRESULT)>;
+
+/// Hold's own parallel delete: the items of `paths` that are still there afterwards, and, for a
+/// quiet operation, what was refused of them (`None` after a cancel). An item that is already gone
+/// counts as deleted.
+fn delete_own(
+    paths: &[PathBuf],
+    tracker: &Tracker,
+    threads: usize,
+) -> Option<(Vec<PathBuf>, Refused)> {
+    let refused = Mutex::new(Refused::new());
+    let note = |p: &Path, e: &std::io::Error| {
+        if tracker.quiet {
+            lock(&refused).push((p.to_path_buf(), hresult(e)));
+        }
+    };
     let mut w = Walked::default();
     let mut trees: Vec<(&PathBuf, Walked)> = Vec::new();
     let mut unlisted = Vec::new();
@@ -149,7 +189,8 @@ fn delete_own(paths: &[PathBuf], tracker: &Tracker, threads: usize) -> Option<Ve
                 tracker.no_longer(p);
                 continue;
             }
-            Err(_) => {
+            Err(e) => {
+                note(p, &e);
                 unlisted.push(p.clone());
                 continue;
             }
@@ -162,7 +203,8 @@ fn delete_own(paths: &[PathBuf], tracker: &Tracker, threads: usize) -> Option<Ve
             }
         } else if m.is_dir() {
             let mut one = Walked::default();
-            if walk(p, &mut one).is_err() {
+            if let Err(e) = walk(p, &mut one) {
+                note(p, &e);
                 // can't list it all (access denied somewhere): it stays whole
                 unlisted.push(p.clone());
                 continue;
@@ -196,6 +238,7 @@ fn delete_own(paths: &[PathBuf], tracker: &Tracker, threads: usize) -> Option<Ve
     std::thread::scope(|s| {
         for _ in 0..threads.clamp(1, w.files.len().max(1)) {
             s.spawn(|| {
+                let _no_box = NoErrorBox::when(tracker.quiet);
                 while !tracker.cancelled() {
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some(f) = w.files.get(i) else { return };
@@ -203,6 +246,7 @@ fn delete_own(paths: &[PathBuf], tracker: &Tracker, threads: usize) -> Option<Ve
                         && let Err(e) = remove_file(f)
                     {
                         trace!("fastdelete: {} ({e})", f.display());
+                        note(f, &e);
                     }
                     let n = done.fetch_add(1, Ordering::Relaxed);
                     if n.is_multiple_of(128) {
@@ -220,6 +264,7 @@ fn delete_own(paths: &[PathBuf], tracker: &Tracker, threads: usize) -> Option<Ve
             && let Err(e) = remove_link_or_dir(l)
         {
             trace!("fastdelete: link {} ({e})", l.display());
+            note(l, &e);
         }
         done.fetch_add(1, Ordering::Relaxed);
     }
@@ -227,6 +272,7 @@ fn delete_own(paths: &[PathBuf], tracker: &Tracker, threads: usize) -> Option<Ve
     for d in w.dirs.iter().rev() {
         if let Err(e) = remove_link_or_dir(d) {
             trace!("fastdelete: dir {} ({e})", d.display());
+            note(d, &e);
         }
         done.fetch_add(1, Ordering::Relaxed);
     }
@@ -238,7 +284,8 @@ fn delete_own(paths: &[PathBuf], tracker: &Tracker, threads: usize) -> Option<Ve
         .filter(|p| unlisted.contains(p) || std::fs::symlink_metadata(p).is_ok())
         .cloned()
         .collect();
-    Some(left)
+    let refused = std::mem::take(&mut *lock(&refused));
+    Some((left, refused))
 }
 
 /// Removes the source of a finished move: exactly the `files` that were verified at the

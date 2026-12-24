@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use hold_archive::{ArchiveError, CompressOptions, Format, LINKS_NAMED, Table, Watcher};
-use hold_core::messages::WRONG_PASSWORD;
+use hold_core::messages::{ARCHIVE_LOCKED, WRONG_PASSWORD};
 use hold_core::ops::{Done, Failure, OnConflict, Outcome, PackFormat, Progress, Source};
 use hold_core::path;
 use hold_core::settings::PackLevel;
@@ -141,7 +141,7 @@ impl Run<'_> {
         for archive in archives {
             let read = tables.table(archive, &|| ctl.cancelled());
             let read = read.map_err(Stop::from).and_then(|table| {
-                let known = tables.passwords().get(archive).is_some();
+                let known = self.password(archive).is_some();
                 match !known && needs_password(&table, &[], "") {
                     true => Err(Stop::Locked(false)),
                     false => Ok(table),
@@ -201,7 +201,7 @@ impl Run<'_> {
             return;
         };
         self.each(&opened, archives.len() > 1, |sub, archive, table| {
-            let password = sub.on.tables.passwords().get(archive);
+            let password = sub.password(archive);
             let tell = sub.tell(table.weight(""));
             let testing = Testing {
                 ctl: sub.ctl,
@@ -262,9 +262,11 @@ impl Run<'_> {
         }
         let mut fatal = out.fatal;
         if out.locked.is_some() {
-            // (it is asked for the next time)
-            self.on.tables.passwords().forget(archive);
-            fatal = Some(WRONG_PASSWORD.to_string());
+            self.forget_password(archive);
+            fatal = Some(match self.ctl.quiet() {
+                true => ARCHIVE_LOCKED.to_string(),
+                false => WRONG_PASSWORD.to_string(),
+            });
         }
         let name = name_of(archive);
         match fatal {

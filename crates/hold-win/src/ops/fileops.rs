@@ -14,18 +14,27 @@
 //! first asks `engine_guard::plan`, and an operation that only the shell can do is a true
 //! refusal ([`NoShellEngine`]). See `engine_guard.rs`.
 //!
+//! An agent's operation is quiet ([`Tracker::quiet`]): the shell's engine is then asked only for
+//! what it can do without a window ([`NO_WINDOW`]), and never for what Windows refused to Hold's own
+//! way, which it could only do again with the rights it would ask for.
+//!
 //! Left out of rustyfiles for Hold: the "in use" window (the shell's own stays), the speed
 //! limit, the items named like devices, the shell folders with no file system path.
 //!
 //! Blocking: call from a worker thread.
 
+use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use windows::Win32::Foundation::{E_ABORT, ERROR_CANCELLED};
+use windows::Win32::Foundation::{E_ABORT, E_FAIL, ERROR_ACCESS_DENIED, ERROR_CANCELLED};
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
+use windows::Win32::System::Diagnostics::Debug::{
+    GetThreadErrorMode, SEM_FAILCRITICALERRORS, SEM_NOOPENFILEERRORBOX, SetThreadErrorMode,
+    THREAD_ERROR_MODE,
+};
 use windows::Win32::UI::Shell::{
     FILEOPERATION_FLAGS, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOCONFIRMMKDIR, FOF_NOERRORUI,
     FOF_RENAMEONCOLLISION, FOF_SILENT, FOFX_ADDUNDORECORD, FOFX_RECYCLEONDELETE, FileOperation,
@@ -58,7 +67,14 @@ fn item(p: &Path) -> anyhow::Result<IShellItem> {
     Ok(unsafe { SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), None)? })
 }
 
-fn new_op(flags: u32) -> anyhow::Result<IFileOperation> {
+/// What an operation of the shell's engine is given to open no window: no progress, no question
+/// (each is answered « yes »: what must not be is stopped before the engine), no error, and so none
+/// for the rights either, which only `FOFX_SHOWELEVATIONPROMPT` would bring back.
+const NO_WINDOW: u32 = FOF_SILENT.0 | FOF_NOCONFIRMATION.0 | FOF_NOCONFIRMMKDIR.0 | FOF_NOERRORUI.0;
+
+/// The shell's engine, with `flags`; a `quiet` one opens no window ([`NO_WINDOW`]) and has none.
+fn new_op(flags: u32, quiet: bool) -> anyhow::Result<IFileOperation> {
+    let flags = if quiet { flags | NO_WINDOW } else { flags };
     // SAFETY: creates the shell's file operation object on this thread, which is in a COM
     // apartment (`engine`).
     // https://learn.microsoft.com/windows/win32/api/combaseapi/nf-combaseapi-cocreateinstance
@@ -67,7 +83,7 @@ fn new_op(flags: u32) -> anyhow::Result<IFileOperation> {
     // https://learn.microsoft.com/windows/win32/api/shobjidl_core/nf-shobjidl_core-ifileoperation-setoperationflags
     unsafe { op.SetOperationFlags(FILEOPERATION_FLAGS(flags))? };
     let owner = DIALOG_OWNER.load(Ordering::Relaxed);
-    if owner != 0 {
+    if owner != 0 && !quiet {
         let hwnd = windows::Win32::Foundation::HWND(owner as *mut _);
         // SAFETY: `IsWindow` takes any value and says whether it is a window; the engine is
         // given only one that is.
@@ -78,6 +94,44 @@ fn new_op(flags: u32) -> anyhow::Result<IFileOperation> {
         }
     }
     Ok(op)
+}
+
+/// While it lives, a call of this thread to a drive without its disk, or to a file that does not
+/// open, is an error and never one of Windows' own boxes. For the threads of a quiet operation.
+pub struct NoErrorBox {
+    before: THREAD_ERROR_MODE,
+    /// The mode is the thread's own.
+    _here: std::marker::PhantomData<*const ()>,
+}
+
+impl NoErrorBox {
+    /// From now on, on this thread.
+    pub fn enter() -> Self {
+        // SAFETY: no arguments; returns the calling thread's mode.
+        // https://learn.microsoft.com/windows/win32/api/errhandlingapi/nf-errhandlingapi-getthreaderrormode
+        let before = THREAD_ERROR_MODE(unsafe { GetThreadErrorMode() });
+        let mode = before | SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX;
+        // SAFETY: changes the calling thread's own mode, to documented values; the old one is not
+        // asked for.
+        // https://learn.microsoft.com/windows/win32/api/errhandlingapi/nf-errhandlingapi-setthreaderrormode
+        let _ = unsafe { SetThreadErrorMode(mode, None) };
+        Self {
+            before,
+            _here: std::marker::PhantomData,
+        }
+    }
+
+    /// [`enter`](Self::enter) when `quiet`.
+    pub(crate) fn when(quiet: bool) -> Option<Self> {
+        quiet.then(Self::enter)
+    }
+}
+
+impl Drop for NoErrorBox {
+    fn drop(&mut self) {
+        // SAFETY: as above, with the mode this thread had.
+        let _ = unsafe { SetThreadErrorMode(self.before, None) };
+    }
 }
 
 /// The window the shell engine's own windows ("Destination Folder Access Denied", its
@@ -111,6 +165,8 @@ fn engine<T: Send + 'static>(
     op: Op,
     job: impl FnOnce(Arc<Life>) -> anyhow::Result<T> + Send + 'static,
 ) -> anyhow::Result<T> {
+    #[cfg(test)]
+    anyhow::ensure!(!NO_ENGINE.get(), "the shell's engine was called");
     let life = Life::new();
     let seen = life.clone();
     guard::supervise(op, life, move || {
@@ -134,6 +190,9 @@ std::thread_local! {
     /// Flags for the transfers a test starts on its thread: `FOF_NOCONFIRMATION` stands for the
     /// person who says yes to the shell's window.
     pub(crate) static SAYS_YES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// Set by a test in which nothing may reach the shell's engine from its thread: a call is an
+    /// error, and no window opens.
+    pub(crate) static NO_ENGINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// The engine part of every transfer: `flags` as the caller wants them, `tracker` the one the
@@ -157,7 +216,8 @@ fn transfer_through_engine(
     let wide_name = |n: &Option<OsString>| n.as_ref().map(wide);
     let names: Vec<Option<Vec<u16>>> = names.iter().map(wide_name).collect();
     engine(op_kind, move |life| {
-        let op = new_op(flags)?;
+        let _no_box = NoErrorBox::when(tracker.quiet);
+        let op = new_op(flags, tracker.quiet)?;
         let dest = item(&dest_dir)?;
         for (i, s) in sources.iter().enumerate() {
             let it = item(s)?;
@@ -276,6 +336,25 @@ pub struct Tracker {
     pub verify: bool,
     /// Told how far the check of the copies is, 0 to 1000, while it runs.
     pub on_verify: Option<Box<dyn Fn(u32) + Send + Sync>>,
+    /// Windows opens no window for this operation, an agent's: neither a question, nor the one for
+    /// the rights, nor an error, nor its progress. What Windows refuses is in
+    /// [`Tracker::failures`], what is left for another reason in [`Tracker::left`], each by its
+    /// path, and the answer is then `Ok(true)`: all was done, or is told there.
+    pub quiet: bool,
+    /// The items a [`quiet`](Tracker::quiet) operation left where they are, and why.
+    pub left: Mutex<Vec<(PathBuf, Left)>>,
+}
+
+/// Why a quiet operation left an item ([`Tracker::left`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Left {
+    /// Only the shell's engine can copy or move it, and something has its name there: Windows
+    /// would have to ask.
+    Taken,
+    /// The Recycle Bin does not take it.
+    BinRefuses,
+    /// Only the shell's engine can do it, and no shell runs.
+    NoShell,
 }
 
 /// The answer to [`Tracker::no_room`].
@@ -320,6 +399,8 @@ impl Tracker {
             limit: Arc::default(),
             verify: false,
             on_verify: None,
+            quiet: false,
+            left: Mutex::default(),
         }
     }
 
@@ -359,6 +440,12 @@ impl Tracker {
         self
     }
 
+    /// Notes that the bin does not take `p`: its pass ends.
+    #[cfg(test)]
+    pub(crate) fn spares(&self, p: &Path) {
+        lock(&self.unrecyclable).push(p.to_path_buf());
+    }
+
     /// Whether the operation was cancelled.
     pub fn cancelled(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
@@ -396,7 +483,9 @@ struct Sink {
     /// folder it merges into, a file it replaces): not results of this operation. The engine
     /// names them as what it made, and the undo would then send the folder, with all it held
     /// before, to the bin.
-    there_before: Mutex<std::collections::HashSet<String>>,
+    there_before: Mutex<HashSet<String>>,
+    /// For a quiet operation, what the engine made, by its place ([`path_key`]), and of what.
+    made: Mutex<HashMap<String, PathBuf>>,
 }
 
 /// A path as Windows compares it, for [`Sink::there_before`].
@@ -406,10 +495,15 @@ fn path_key(p: &Path) -> String {
 
 impl Sink {
     /// Before a copy or move of `item` into `dest` (as `name`, or its own): notes the
-    /// destination when it exists already.
-    fn before(&self, item: Option<&IShellItem>, dest: Option<&IShellItem>, name: &PCWSTR) {
+    /// destination when it exists already. A quiet operation ends there ([`Sink::over`]).
+    fn before(
+        &self,
+        item: Option<&IShellItem>,
+        dest: Option<&IShellItem>,
+        name: &PCWSTR,
+    ) -> windows_core::Result<()> {
         let Some(dir) = dest.and_then(item_path) else {
-            return;
+            return Ok(());
         };
         // SAFETY: a non-null name the engine passes is NUL-terminated UTF-16 that lives for
         // the call.
@@ -424,11 +518,28 @@ impl Sink {
                 .and_then(item_path)
                 .and_then(|p| p.file_name().map(std::ffi::OsStr::to_os_string)),
         };
-        let Some(name) = name else { return };
+        let Some(name) = name else { return Ok(()) };
         let at = dir.join(name);
         if std::fs::symlink_metadata(&at).is_ok() {
+            if self.tracker.quiet {
+                return self.over(item.and_then(item_path), &at);
+            }
             lock(&self.there_before).insert(path_key(&at));
         }
+        Ok(())
+    }
+
+    /// For a quiet operation about to put `from` at `at`, where something is: the engine would
+    /// replace it, or merge a folder in it, for each question is answered « yes ». It may do so with
+    /// what it made itself of the same item (it tries one again after an error in it); else it is
+    /// ended, and the item left.
+    fn over(&self, from: Option<PathBuf>, at: &Path) -> windows_core::Result<()> {
+        let made = lock(&self.made).get(&path_key(at)).cloned();
+        if made.is_some() && made == from {
+            return Ok(());
+        }
+        lock(&self.tracker.left).extend(from.map(|p| (p, Left::Taken)));
+        Err(ERROR_CANCELLED.to_hresult().into())
     }
 
     fn check(&self) -> windows_core::Result<()> {
@@ -453,6 +564,10 @@ impl Sink {
         }
         if let (Some(a), Some(b)) = (fs_path(src), fs_path(created)) {
             if lock(&self.there_before).contains(&path_key(&b)) {
+                return;
+            }
+            if self.tracker.quiet && lock(&self.made).insert(path_key(&b), a.clone()).is_some() {
+                // (told the first time)
                 return;
             }
             lock(&self.tracker.results).push((a, b));
@@ -515,7 +630,7 @@ impl IFileOperationProgressSink_Impl for Sink_Impl {
         d: Ref<IShellItem>,
         n: &PCWSTR,
     ) -> windows_core::Result<()> {
-        self.before(item.as_ref(), d.as_ref(), n);
+        self.before(item.as_ref(), d.as_ref(), n)?;
         self.item(item);
         self.check()
     }
@@ -538,7 +653,7 @@ impl IFileOperationProgressSink_Impl for Sink_Impl {
         d: Ref<IShellItem>,
         n: &PCWSTR,
     ) -> windows_core::Result<()> {
-        self.before(item.as_ref(), d.as_ref(), n);
+        self.before(item.as_ref(), d.as_ref(), n)?;
         self.item(item);
         self.check()
     }
@@ -637,6 +752,7 @@ fn perform_tracked(
         last: Mutex::new((0, 0)),
         life,
         there_before: Mutex::default(),
+        made: Mutex::default(),
     }
     .into();
     // SAFETY: `op` and `sink` are live objects of this apartment; the sink is unadvised
@@ -846,10 +962,98 @@ fn transfer_named(
         return Ok(true);
     }
     let mut flags = FOF_ALLOWUNDO.0 | FOF_NOCONFIRMMKDIR.0 | FOFX_ADDUNDORECORD.0 | FOF_SILENT.0;
+    if tracker.quiet {
+        return transfer_quietly(kind, (sources, names), dest_dir, flags, &tracker);
+    }
     if same_dir {
         flags |= FOF_RENAMEONCOLLISION.0;
     }
     transfer_through_engine(kind, (sources, names), dest_dir, flags, tracker)
+}
+
+/// The engine's part of a quiet transfer. An item whose name is taken is left ([`Left::Taken`]):
+/// the engine would have to ask, and not only about it, but about each file of a folder. With its
+/// name free, nothing in it can have one that is taken; should one be taken since, `Sink::over`
+/// stops the engine. (Not `FOF_RENAMEONCOLLISION`: the engine tries a folder again after an error in
+/// it, and would then make a second copy of each of its files.)
+fn transfer_quietly(
+    kind: Transfer,
+    (sources, names): (&[PathBuf], &[Option<OsString>]),
+    dest_dir: &Path,
+    flags: u32,
+    tracker: &Arc<Tracker>,
+) -> anyhow::Result<bool> {
+    let shell = guard::shell_present();
+    let mut goes = (Vec::new(), Vec::new());
+    let mut places = HashSet::new();
+    for (i, src) in sources.iter().enumerate() {
+        if let Err(e) = std::fs::symlink_metadata(src) {
+            lock(&tracker.failures).push((hresult(&e), Some(src.clone())));
+            continue;
+        }
+        let mut new = names.get(i).cloned().flatten();
+        if new.is_none() && src.parent() == Some(dest_dir) {
+            // (in its own folder it is a copy beside itself)
+            new = beside(src).file_name().map(OsStr::to_os_string);
+        }
+        let place = new.as_deref().or(src.file_name()).map(|n| dest_dir.join(n));
+        let taken = place.is_some_and(|at| {
+            !places.insert(path_key(&at)) || std::fs::symlink_metadata(&at).is_ok()
+        });
+        match (taken, shell) {
+            (true, _) => lock(&tracker.left).push((src.clone(), Left::Taken)),
+            (_, false) => lock(&tracker.left).push((src.clone(), Left::NoShell)),
+            _ => {
+                goes.0.push(src.clone());
+                goes.1.push(new);
+            }
+        }
+    }
+    if goes.0.is_empty() {
+        return Ok(true);
+    }
+    let done = transfer_through_engine(kind, (&goes.0, &goes.1), dest_dir, flags, tracker.clone());
+    told_apart(done, &goes.0, tracker)
+}
+
+/// A free name beside `src`: `nom (2).ext`.
+fn beside(src: &Path) -> PathBuf {
+    let name = src.file_name().unwrap_or_default().to_string_lossy();
+    let (stem, ext) = match name.rfind('.') {
+        Some(at) if at > 0 && !src.is_dir() => name.split_at(at),
+        _ => (&*name, ""),
+    };
+    unique_name(src.parent().unwrap_or(src), stem, ext)
+}
+
+/// The answer of the shell's engine for a quiet operation, which may tell an error twice: when it left something without a word,
+/// those of `items` nothing was told of are refused.
+fn told_apart(
+    done: anyhow::Result<bool>,
+    items: &[PathBuf],
+    tracker: &Tracker,
+) -> anyhow::Result<bool> {
+    let mut once = HashSet::new();
+    lock(&tracker.failures).retain(|(hr, p)| once.insert((hr.0, p.clone())));
+    if done? || tracker.cancelled() {
+        return Ok(!tracker.cancelled());
+    }
+    // (what stopped it may be inside an item)
+    let mut told = HashSet::new();
+    let mut tell = |p: &Path| told.extend(p.ancestors().map(Path::to_path_buf));
+    lock(&tracker.results).iter().for_each(|(p, _)| tell(p));
+    lock(&tracker.left).iter().for_each(|(p, _)| tell(p));
+    let mut failures = lock(&tracker.failures);
+    (failures.iter().filter_map(|(_, p)| p.as_deref())).for_each(tell);
+    let silent: Vec<_> = (items.iter().filter(|p| !told.contains(*p)).cloned()).collect();
+    failures.extend((silent.into_iter()).map(|p| (ERROR_ACCESS_DENIED.to_hresult(), Some(p))));
+    Ok(true)
+}
+
+/// Windows' code for `e`.
+pub(crate) fn hresult(e: &std::io::Error) -> HRESULT {
+    e.raw_os_error()
+        .map_or(E_FAIL, |code| HRESULT::from_win32(code.cast_unsigned()))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1005,7 +1209,8 @@ fn engine_delete(
 ) -> anyhow::Result<bool> {
     let paths = paths.to_vec();
     engine(op_kind, move |life| {
-        let op = new_op(flags)?;
+        let _no_box = NoErrorBox::when(tracker.quiet);
+        let op = new_op(flags, tracker.quiet)?;
         for p in &paths {
             // SAFETY: `op` and the item are live shell objects of this apartment; no sink of
             // the item's own.
@@ -1020,7 +1225,8 @@ fn engine_delete(
 /// The shell engine's part of a delete: what Hold's own way left. To the Recycle Bin, what
 /// the bin does not take is asked about by Windows' own "delete permanently?" (as File
 /// Explorer does; "No" leaves it), never deleted for good on Hold's "yes". With no shell
-/// window: a [`PartlyDone`] when Hold's way did something already, else [`NoShellEngine`].
+/// window: a [`PartlyDone`] when Hold's way did something already, else [`NoShellEngine`]. A quiet
+/// operation has no such question: [`recycle_left_quietly`].
 pub(crate) fn delete_through_engine(
     paths: &[PathBuf],
     permanent: bool,
@@ -1031,6 +1237,13 @@ pub(crate) fn delete_through_engine(
     } else {
         Op::RecycleDelete
     };
+    if tracker.quiet {
+        // (Hold's own way has said why: `delete_permanent`)
+        anyhow::ensure!(!permanent, "a quiet delete never calls the shell");
+        let run =
+            |items: &[PathBuf]| engine_delete(op_kind, items, recycle_flags(), tracker.clone());
+        return recycle_left_quietly(paths, &tracker, &super::fastrecycle::not_for_bin, &run);
+    }
     if guard::plan(op_kind, guard::shell_present()) != Plan::Shell {
         // (for good, Hold's own delete has run before; to the bin, its renames may have)
         let did_some = permanent || !lock(&tracker.results).is_empty();
@@ -1065,6 +1278,39 @@ pub(crate) fn delete_through_engine(
     run(&spared, true)
 }
 
+/// The engine's part of a quiet recycle: what the bin does not take stays where it is
+/// ([`Left::BinRefuses`]), as does all of it without a shell. What is `known` not to go in the bin is
+/// never given to the engine, whose « yes » to every question would delete it for good; `run` is a
+/// pass of the engine, which stops at any other the bin does not take ([`recycle_sparing`]).
+pub(crate) fn recycle_left_quietly(
+    paths: &[PathBuf],
+    tracker: &Arc<Tracker>,
+    known: &dyn Fn(&[PathBuf]) -> Vec<PathBuf>,
+    run: &dyn Fn(&[PathBuf]) -> anyhow::Result<bool>,
+) -> anyhow::Result<bool> {
+    let leave = |items: Vec<PathBuf>, why: Left| {
+        lock(&tracker.left).extend(items.into_iter().map(|p| (p, why)));
+    };
+    let without = |all: &[PathBuf], some: &[PathBuf]| -> Vec<PathBuf> {
+        let some: HashSet<&PathBuf> = some.iter().collect();
+        (all.iter().filter(|p| !some.contains(p)).cloned()).collect()
+    };
+    let refused = known(paths);
+    let goes = without(paths, &refused);
+    leave(refused, Left::BinRefuses);
+    if !guard::shell_present() {
+        leave(goes, Left::NoShell);
+        return Ok(true);
+    }
+    if goes.is_empty() {
+        return Ok(true);
+    }
+    let (done, spared) = recycle_sparing(&goes, tracker, &|items, _| run(items));
+    let goes = without(&goes, &spared);
+    leave(spared, Left::BinRefuses);
+    told_apart(done, &goes, tracker)
+}
+
 /// Deletes `paths` to the Recycle Bin (`permanent = false`) or for good, with progress in
 /// Hold (no shell progress window). Hold asks its own question first, so Windows' "Are you
 /// sure?" is answered here. To the bin: one rename per item on a fixed NTFS drive
@@ -1085,7 +1331,11 @@ pub fn delete_tracked(
         let threads = super::fastdelete::threads_for(paths);
         return super::fastdelete::delete_permanent(paths, tracker, threads);
     }
-    let mut rest = super::fastrecycle::recycle(paths, &tracker);
+    let mut rest = Vec::new();
+    // (that way is for one drive at a time: a quiet operation asks it for each, and the shell for less)
+    for some in super::fastrecycle::by_drive(paths, tracker.quiet) {
+        rest.extend(super::fastrecycle::recycle(&some, &tracker));
+    }
     if tracker.cancelled() {
         return Ok(false);
     }
@@ -1154,9 +1404,7 @@ pub fn recycle_replaced(old: &Path) -> Option<PathBuf> {
 /// Windows' refusal (a taken name, a name it does not take, an item in use…), as an
 /// [`std::io::Error`] whose text is Windows' own.
 pub fn rename(path: &Path, new_name: &str) -> anyhow::Result<bool> {
-    let to = path.with_file_name(new_name);
-    refuse_misread_name(&to, new_name)?;
-    match rename_no_replace(path, &to) {
+    match rename_quietly(path, new_name) {
         Ok(()) => Ok(true),
         Err(e)
             if e.kind() == std::io::ErrorKind::PermissionDenied
@@ -1168,7 +1416,7 @@ pub fn rename(path: &Path, new_name: &str) -> anyhow::Result<bool> {
             );
             let (path, new_name) = (path.to_path_buf(), new_name.to_string());
             engine(Op::Rename, move |life| {
-                let op = new_op(FOF_SILENT.0)?;
+                let op = new_op(FOF_SILENT.0, false)?;
                 let w = wide(&new_name);
                 // SAFETY: `op` and the item are live shell objects of this apartment; `w` is
                 // NUL-terminated and outlives the call.
@@ -1179,6 +1427,17 @@ pub fn rename(path: &Path, new_name: &str) -> anyhow::Result<bool> {
         }
         Err(e) => Err(e.into()),
     }
+}
+
+/// [`rename`] without the shell: what Windows refuses is the error.
+///
+/// # Errors
+///
+/// As [`rename`], and Windows' refusal for want of rights.
+pub fn rename_quietly(path: &Path, new_name: &str) -> std::io::Result<()> {
+    let to = path.with_file_name(new_name);
+    refuse_misread_name(&to, new_name)?;
+    rename_no_replace(path, &to)
 }
 
 /// Whether Windows reads the full path `p` as a device instead of the file of that name:
@@ -1263,6 +1522,10 @@ pub struct NewFolder {
 /// `AlreadyExists` when the last folder is there already (never another name: Hold's window
 /// says so before), or Windows' refusal (a name it does not take).
 pub fn new_folder(dir: &Path, name: &str) -> anyhow::Result<NewFolder> {
+    make_folder(dir, name, false)
+}
+
+fn make_folder(dir: &Path, name: &str, quiet: bool) -> anyhow::Result<NewFolder> {
     let parts: Vec<&str> = name.split(['\\', '/']).filter(|p| !p.is_empty()).collect();
     anyhow::ensure!(!parts.is_empty(), "no folder name");
     let mut cur = dir.to_path_buf();
@@ -1275,7 +1538,7 @@ pub fn new_folder(dir: &Path, name: &str) -> anyhow::Result<NewFolder> {
             continue;
         }
         match std::fs::create_dir(&cur) {
-            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && !quiet => {
                 new_item_by_shell(&cur, true)?;
             }
             r => r?,
@@ -1288,6 +1551,15 @@ pub fn new_folder(dir: &Path, name: &str) -> anyhow::Result<NewFolder> {
     })
 }
 
+/// [`new_folder`] without the shell: what Windows refuses is the error.
+///
+/// # Errors
+///
+/// As [`new_folder`], and Windows' refusal for want of rights.
+pub fn new_folder_quietly(dir: &Path, name: &str) -> anyhow::Result<NewFolder> {
+    make_folder(dir, name, true)
+}
+
 /// Makes the empty file `name` (its extension given) in `dir`, never over another one. A
 /// folder only administrators may write to goes through the shell's engine.
 ///
@@ -1295,18 +1567,28 @@ pub fn new_folder(dir: &Path, name: &str) -> anyhow::Result<NewFolder> {
 ///
 /// `AlreadyExists` when the name is taken, or Windows' refusal.
 pub fn new_text_file(dir: &Path, name: &str) -> anyhow::Result<PathBuf> {
+    match new_text_file_quietly(dir, name) {
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            let p = dir.join(name);
+            new_item_by_shell(&p, false)?;
+            Ok(p)
+        }
+        r => Ok(r?),
+    }
+}
+
+/// [`new_text_file`] without the shell: what Windows refuses is the error.
+///
+/// # Errors
+///
+/// As [`new_text_file`], and Windows' refusal for want of rights.
+pub fn new_text_file_quietly(dir: &Path, name: &str) -> std::io::Result<PathBuf> {
     let p = dir.join(name);
     refuse_misread_name(&p, name)?;
-    match std::fs::OpenOptions::new()
+    std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
-        .open(&p)
-    {
-        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-            new_item_by_shell(&p, false)?;
-        }
-        r => drop(r?),
-    }
+        .open(&p)?;
     Ok(p)
 }
 
@@ -1325,7 +1607,7 @@ fn new_item_by_shell(p: &Path, folder: bool) -> anyhow::Result<()> {
     let name = wide(p.file_name().unwrap_or_default());
     let target = p.to_path_buf();
     engine(Op::Copy, move |life| {
-        let op = new_op(FOF_NOCONFIRMMKDIR.0)?;
+        let op = new_op(FOF_NOCONFIRMMKDIR.0, false)?;
         let attrs = if folder {
             FILE_ATTRIBUTE_DIRECTORY
         } else {

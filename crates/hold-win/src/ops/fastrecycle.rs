@@ -28,19 +28,19 @@
 //!
 //! Blocking: call from a worker thread.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use windows::Win32::Foundation::{HLOCAL, LocalFree};
+use windows::Win32::Foundation::{ERROR_FILE_EXISTS, HLOCAL, LocalFree};
 use windows::Win32::Storage::FileSystem::{
     GetDiskFreeSpaceExW, GetDriveTypeW, GetVolumeInformationW, GetVolumeNameForVolumeMountPointW,
     MOVE_FILE_FLAGS, MoveFileExW,
 };
-use windows::core::{PCWSTR, PWSTR};
+use windows::core::{HRESULT, PCWSTR, PWSTR};
 
-use super::fileops::{Tracker, lock, plain_key};
+use super::fileops::{Tracker, hresult, lock, plain_key};
 use crate::read::is_online_only;
 use crate::trace::trace;
 use crate::wide::{from_wide, long_path, wide};
@@ -527,7 +527,7 @@ pub fn recycle(paths: &[PathBuf], tracker: &Arc<Tracker>) -> Vec<PathBuf> {
     let seed = deleted ^ u64::from(std::process::id()).rotate_left(32);
     let count = u32::try_from(paths.len()).unwrap_or(u32::MAX);
     let (next, over) = (AtomicUsize::new(0), AtomicU32::new(0));
-    let ends: Mutex<Vec<End>> = Mutex::new(paths.iter().map(|_| End::Left).collect());
+    let ends: Mutex<Vec<End>> = Mutex::new(paths.iter().map(|_| End::Untried).collect());
     // (the `try`th look at item `i`: its own names in the bin each time)
     let attempt = |i: usize, p: &Path, size: u64, try_: u64| {
         let original = p.to_string_lossy();
@@ -575,7 +575,7 @@ pub fn recycle(paths: &[PathBuf], tracker: &Arc<Tracker>) -> Vec<PathBuf> {
     // is the batch's, never a file's.
     for (round, wait) in (1..).zip(AGAIN_AFTER) {
         let again: Vec<usize> = (lock(&ends).iter().enumerate())
-            .filter(|(i, end)| matches!(end, End::Left) && sizes.get(*i).is_some_and(|s| !s.1))
+            .filter(|(i, end)| matches!(end, End::Left(_)) && sizes.get(*i).is_some_and(|s| !s.1))
             .map(|(i, _)| i)
             // (one gone is not held: no wait for it)
             .filter(|i| std::fs::symlink_metadata(&paths[*i]).is_ok())
@@ -600,7 +600,11 @@ pub fn recycle(paths: &[PathBuf], tracker: &Arc<Tracker>) -> Vec<PathBuf> {
                 lock(&tracker.results).push((p.clone(), path));
             }
             End::Changed => {}
-            End::Left => rest.push(p.clone()),
+            // (the engine could only do it with the rights it would ask for)
+            End::Left(why) if tracker.quiet => {
+                lock(&tracker.failures).push((why, Some(p.clone())));
+            }
+            End::Left(_) | End::Untried => rest.push(p.clone()),
         }
     }
     (tracker.on_progress)(
@@ -642,24 +646,76 @@ pub fn bin_refuses(settings: BinSettings, fixed: bool, size: u64) -> bool {
 /// Whether Windows will not recycle at least one of `paths` (see [`bin_refuses`]). Reads
 /// the bin's settings and the items' sizes: not for the window's thread.
 pub fn bin_refuses_any(paths: &[PathBuf]) -> bool {
-    let mut refuses = refusals();
-    paths.iter().any(|p| refuses(p))
+    let mut refuses = refusals(false);
+    paths.iter().any(|p| refuses(p).0)
 }
 
 /// Those of `paths` that Windows will not recycle ([`bin_refuses_any`]), in their order.
 pub fn bin_refused(paths: &[PathBuf]) -> Vec<PathBuf> {
-    let mut refuses = refusals();
-    paths.iter().filter(|p| refuses(p)).cloned().collect()
+    let mut refuses = refusals(false);
+    paths.iter().filter(|p| refuses(p).0).cloned().collect()
 }
 
-/// Whether Windows will not recycle a path, asked for several: the settings of a drive's bin are
-/// read once, for they take milliseconds.
-fn refusals() -> impl FnMut(&Path) -> bool {
+/// Those of `paths` the bin is not sure to take, in their order: for an agent, who is not to have
+/// one deleted for good instead. More than [`bin_refused`] says: an item over the size a bin has
+/// when none is set, and all those of a drive that do not fit in its bin together, where the last
+/// ones would push the first ones out.
+pub fn not_for_bin(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut refuses = refusals(true);
+    let looked: Vec<_> = (paths.iter())
+        .map(|p| {
+            let (refused, settings, size) = refuses(p);
+            let root = drive_root(p).filter(|_| !refused);
+            root.map(|root| (root, settings, size))
+        })
+        .collect();
+    let stays = do_not_fit(&looked);
+    (paths.iter().zip(stays))
+        .filter(|(_, stays)| *stays)
+        .map(|(p, _)| p.clone())
+        .collect()
+}
+
+/// Which items do not go to the bin, of those `looked` at: each with its drive, the settings of its
+/// bin and its size, or `None` for one that is refused by itself.
+fn do_not_fit(looked: &[Option<(String, BinSettings, u64)>]) -> Vec<bool> {
+    let mut drives: HashMap<&str, u64> = HashMap::new();
+    for (root, _, size) in looked.iter().flatten() {
+        let all = drives.entry(root).or_default();
+        *all = all.saturating_add(*size);
+    }
+    let stays = |item: &Option<(String, BinSettings, u64)>| match item {
+        Some((root, settings, _)) => !bin_accepts(*settings, drives[root.as_str()]),
+        None => true,
+    };
+    looked.iter().map(stays).collect()
+}
+
+/// `paths` as [`recycle`] is asked for them: at once, or, when `apart`, those of each drive.
+pub(crate) fn by_drive(paths: &[PathBuf], apart: bool) -> Vec<Vec<PathBuf>> {
+    if !apart {
+        return vec![paths.to_vec()];
+    }
+    let mut groups: Vec<(Option<String>, Vec<PathBuf>)> = Vec::new();
+    for p in paths {
+        let root = drive_root(p);
+        match groups.iter_mut().find(|(r, _)| *r == root) {
+            Some((_, some)) => some.push(p.clone()),
+            None => groups.push((root, vec![p.clone()])),
+        }
+    }
+    groups.into_iter().map(|(_, some)| some).collect()
+}
+
+/// Whether Windows will not recycle a path, with its bin's settings and its size (0 where it does
+/// not count), asked for several: the settings of a drive's bin are read once, for they take
+/// milliseconds. `strict`: nor one it is not sure to take ([`bin_accepts`]).
+fn refusals(strict: bool) -> impl FnMut(&Path) -> (bool, BinSettings, u64) {
     let mut drives: Vec<(String, bool, BinSettings)> = Vec::new();
     move |p| {
         // (a share: no bin)
         let Some(root) = drive_root(p) else {
-            return true;
+            return (true, BinSettings::default(), 0);
         };
         let at = drives.iter().position(|(r, ..)| *r == root);
         let at = at.unwrap_or_else(|| {
@@ -674,11 +730,14 @@ fn refusals() -> impl FnMut(&Path) -> bool {
         });
         let (_, fixed, settings) = drives[at];
         // (the size, only where it counts)
-        let size = match settings.max_bytes {
-            Some(_) if fixed && !settings.disabled => size_of(p).0,
-            _ => 0,
+        let counts = strict || settings.max_bytes.is_some();
+        let size = match counts && fixed && !settings.disabled {
+            true => size_of(p).0,
+            false => 0,
         };
-        bin_refuses(settings, fixed, size)
+        let refused =
+            bin_refuses(settings, fixed, size) || (strict && !bin_accepts(settings, size));
+        (refused, settings, size)
     }
 }
 
@@ -688,8 +747,10 @@ enum End {
     Binned { path: PathBuf, is_dir: bool },
     /// No longer what the asker saw: left where it is, not for the engine either.
     Changed,
-    /// Not renamed: the engine is to try.
-    Left,
+    /// Not renamed, with Windows' code: the engine is to try, but for a quiet operation.
+    Left(HRESULT),
+    /// Not for this way: the engine's.
+    Untried,
 }
 
 /// One item: its `$I` written first, then the item, if it is still the one meant
@@ -703,12 +764,10 @@ fn recycle_one(
     seed: &mut u64,
     tracker: &Tracker,
 ) -> End {
-    let Ok(is_dir) = std::fs::symlink_metadata(p).map(|m| m.is_dir()) else {
-        return if tracker.no_longer(p) {
-            End::Changed
-        } else {
-            End::Left
-        };
+    let is_dir = match std::fs::symlink_metadata(p) {
+        Ok(m) => m.is_dir(),
+        Err(_) if tracker.no_longer(p) => return End::Changed,
+        Err(e) => return End::Left(hresult(&e)),
     };
     for _ in 0..20 {
         *seed = seed
@@ -720,33 +779,35 @@ fn recycle_one(
             continue;
         }
         // (create_new: never over another item's record)
-        let Ok(mut f) = std::fs::OpenOptions::new()
+        let made = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(&i)
-        else {
-            return End::Left;
+            .open(&i);
+        let mut f = match made {
+            Ok(f) => f,
+            Err(e) => return End::Left(hresult(&e)),
         };
         let written = std::io::Write::write_all(&mut f, &info_bytes(size, deleted, original));
         drop(f);
         // (the last look: writing the record can wait on an antivirus)
-        let end = if written.is_err() {
-            End::Left
+        let end = if let Err(e) = written {
+            End::Left(hresult(&e))
         } else if tracker.no_longer(p) {
             End::Changed
-        } else if rename_into_bin(p, &r) {
-            return End::Binned { path: r, is_dir };
         } else {
-            End::Left
+            match rename_into_bin(p, &r) {
+                Ok(()) => return End::Binned { path: r, is_dir },
+                Err(e) => End::Left(e.code()),
+            }
         };
         let _ = std::fs::remove_file(&i);
         return end;
     }
-    End::Left
+    End::Left(ERROR_FILE_EXISTS.to_hresult())
 }
 
-/// Renames `p` to `r`; whether it went.
-fn rename_into_bin(p: &Path, r: &Path) -> bool {
+/// Renames `p` to `r`.
+fn rename_into_bin(p: &Path, r: &Path) -> windows::core::Result<()> {
     let (from, to) = (long_path(p), long_path(r));
     // SAFETY: both are NUL-terminated paths read during the call. No flags: a rename on
     // the same drive, never over something, never a copy.
@@ -758,7 +819,6 @@ fn rename_into_bin(p: &Path, r: &Path) -> bool {
             MOVE_FILE_FLAGS(0),
         )
     }
-    .is_ok()
 }
 
 /// `SHUpdateRecycleBinIcon`: Windows looks at the bins again and sets the bin's full / empty
@@ -958,6 +1018,27 @@ mod tests {
             size_of(&tree),
             (7 + (100 + 101 + 102 + 103 + 104) + 5 * 10, false)
         );
+    }
+
+    /// For an agent, the items of one request are also counted together, for each drive.
+    #[test]
+    fn items_too_large_together_do_not_go_to_the_bin() {
+        let bin = BinSettings {
+            disabled: false,
+            max_bytes: None,
+            drive_bytes: 1000,
+        };
+        let set = BinSettings {
+            max_bytes: Some(500),
+            ..bin
+        };
+        let of = |root: &str, settings, size| Some((root.to_string(), settings, size));
+        let looked = [of("C", bin, 60), of("D", set, 60), of("C", bin, 60), None];
+        assert_eq!(do_not_fit(&looked), [true, false, true, true]);
+        assert_eq!(do_not_fit(&looked[..2]), [false, false]);
+        // what is on a share has no bin
+        let share = PathBuf::from(r"\\nas\part\a.txt");
+        assert_eq!(not_for_bin(std::slice::from_ref(&share)), [share]);
     }
 
     /// The bin's refusals Hold says before it asks (spec, F8): a drive with no bin, a bin
