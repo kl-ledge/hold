@@ -13,9 +13,10 @@ use super::{Rig, rig_on, temp_settings};
 use crate::hub::FRAME;
 use crate::settings_file::SettingsStart;
 
-/// A file written by hand: its own key, its own order and indentation.
+/// A file written by hand: its own key, its own order and indentation. At the current
+/// version: an older one is written once at launch (`settings_file`'s tests).
 const BY_HAND: &str =
-    "{\n    \"mine\": { \"kept\": true },\n    \"showHidden\": false,\n    \"version\": 2\n}\n";
+    "{\n    \"mine\": { \"kept\": true },\n    \"showHidden\": false,\n    \"version\": 3\n}\n";
 
 /// A rig whose settings file holds `text`, read as at launch.
 fn started_from(text: &str) -> (PathBuf, Rig) {
