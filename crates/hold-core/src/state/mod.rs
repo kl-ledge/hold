@@ -111,7 +111,8 @@ pub use results::{
     ResultFactsJob, ResultsStore, ResultsTab,
 };
 pub use search::{
-    IndexNotice, MAX_HITS, PastSearch, SEARCH_ROWS, SearchJob, SearchRow, SearchView,
+    HereJob, IndexNotice, MAX_HITS, PastSearch, SEARCH_ROWS, ScopeView, SearchJob, SearchRow,
+    SearchView,
 };
 pub use tab::View;
 pub use watch::WatchJob;
@@ -347,6 +348,10 @@ pub struct Effects {
     pub quit: bool,
     /// The search to run in the index (Ctrl F), in place of the one before.
     pub search: Option<SearchJob>,
+    /// The search to run in the open folder (Ctrl F), in place of the one before.
+    pub here: Option<HereJob>,
+    /// The search in the open folder is of no use any more: stop it. Before [`here`](Self::here).
+    pub here_stop: bool,
     /// The entries of the search's rows shown whose size and date to read, 2 s each at most
     /// ([`Core::on_search_facts`]).
     pub search_facts: Vec<PathBuf>,
@@ -403,6 +408,10 @@ impl Effects {
         if other.search.is_some() {
             self.search = other.search;
         }
+        if other.here.is_some() {
+            self.here = other.here;
+        }
+        self.here_stop |= other.here_stop;
         self.search_facts.extend(other.search_facts);
         if other.index_roots.is_some() {
             self.index_roots = other.index_roots;
@@ -443,6 +452,8 @@ impl Effects {
             && self.edit.is_empty()
             && !self.quit
             && self.search.is_none()
+            && self.here.is_none()
+            && !self.here_stop
             && self.search_facts.is_empty()
             && self.index_roots.is_none()
             && self.index_retry.is_empty()

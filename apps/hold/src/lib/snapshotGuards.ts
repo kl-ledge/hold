@@ -163,6 +163,7 @@ const UNIT_ACTIONS: readonly string[] = [
   "searchOpenOther",
   "searchClose",
   "searchLeave",
+  "searchScope",
   "searchForget",
   "searchAllToPane",
   "advancedSearch",
@@ -607,7 +608,11 @@ function isSearch(value: unknown): value is SearchView {
     Array.isArray(value.history) &&
     typeof value.indexLine === "string" &&
     (value.footer === null || (Array.isArray(value.footer) && value.footer.every(isFooterKey))) &&
-    isNullableString(value.contentToo)
+    isNullableString(value.contentToo) &&
+    isRecord(value.scope) &&
+    typeof value.scope.everywhere === "boolean" &&
+    typeof value.scope.label === "string" &&
+    isNullableString(value.scope.path)
   );
 }
 

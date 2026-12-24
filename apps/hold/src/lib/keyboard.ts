@@ -283,7 +283,8 @@ function searchKey(
     field.select();
     return;
   }
-  if (webViewKeyInField(press)) event.preventDefault();
+  // (Maj Tab would take the cursor out of the field)
+  if (webViewKeyInField(press) || press.key === "Tab") event.preventDefault();
 }
 
 /** What an arrow scrolls the quick view by, in pixels. */

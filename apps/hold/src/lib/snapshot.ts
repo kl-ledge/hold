@@ -143,6 +143,7 @@ export type Action =
   | "searchOpenOther"
   | "searchClose"
   | "searchLeave"
+  | "searchScope"
   | "searchForget"
   | "searchAllToPane"
   | "advancedSearch"
@@ -482,6 +483,8 @@ export interface SearchView {
   footer: [key: string, text: string][] | null;
   /** « Chercher aussi dans le contenu » when no name is found (Alt Maj F7). */
   contentToo: string | null;
+  /** Where it searches: the open folder (its name, its path whole) or « Partout ». Tab changes it. */
+  scope: { everywhere: boolean; label: string; path: string | null };
 }
 
 /** What a preview shows; the text and the bytes are asked for with its token. */

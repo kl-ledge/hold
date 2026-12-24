@@ -131,12 +131,12 @@ Dans une archive, `Entrée` ouvre une copie temporaire du fichier, en lecture se
 
 | Action | Raccourci | Autre combinaison |
 |---|---|---|
-| Rechercher partout (index) | `Ctrl F` |  |
+| Rechercher dans le dossier ou partout | `Ctrl F` |  |
 | Recherche avancée | `Alt F7` |  |
 | Rechercher dans le contenu | `Alt Maj F7` |  |
 | Filtrer le volet | `Ctrl S` |  |
 
-Dans la liste de « Rechercher partout », tant que le champ a le curseur (aucune autre touche n’y agit) :
+Dans la liste de `Ctrl F`, tant que le champ a le curseur (aucune autre touche n’y agit) :
 
 | Action | Raccourci | Autre combinaison |
 |---|---|---|
@@ -147,11 +147,12 @@ Dans la liste de « Rechercher partout », tant que le champ a le curseur (aucun
 | Ouvrir le dossier du résultat | `Entrée` |  |
 | Ouvrir le dossier du résultat dans l’autre volet | `Ctrl Entrée` |  |
 | Vider le champ, puis rendre le clavier au volet | `Échap` |  |
-| Rendre le clavier au volet | `Tab` |  |
+| Passer du dossier à partout, et retour | `Tab` |  |
+| Rendre le clavier au volet |  |  |
 | Retirer une recherche de l’historique | `Suppr` |  |
 | Mettre tous les résultats dans un onglet | `Maj Entrée` |  |
 
-`Ctrl F` vaut dans les volets, la ligne de commande, l’aperçu rapide et la visionneuse ; une fenêtre modale garde ses touches. Le champ vide montre les dernières recherches ouvertes : `↑` `↓` les choisissent, `Entrée` en reprend une, `Suppr` la retire. `Maj Entrée` met tous les résultats, 10 000 au plus, dans un onglet de résultats du volet actif.
+`Ctrl F` cherche les noms dans le dossier ouvert et ses sous-dossiers ; `Tab` passe à « Partout », tous les lecteurs indexés, et revient. Il vaut dans les volets, la ligne de commande, l’aperçu rapide et la visionneuse ; une fenêtre modale garde ses touches. Le champ vide montre les dernières recherches ouvertes : `↑` `↓` les choisissent, `Entrée` en reprend une, `Suppr` la retire. `Maj Entrée` met tous les résultats, 10 000 au plus, dans un onglet de résultats du volet actif.
 
 Dans la fenêtre `Alt F7`, `Alt` et la lettre soulignée vont à chaque champ, cochent une case, ouvrent le choix d’un dossier (`Alt P`, « Parcourir… ») ou effacent tout (`Alt E`). Dans « Rechercher » et « Dans », `↓` ouvre la liste (derniers noms, lieux) et la parcourt avec `↑`, `Entrée` prend la ligne, `Échap` ferme la liste sans fermer la fenêtre. `Tab` et `Maj Tab` tournent dans la fenêtre, `Entrée` recherche, `Échap` annule.
 
@@ -227,7 +228,7 @@ Les autres touches y gardent leur action, à leur façon : `Entrée` ouvre le r�
 - `Menu` est la touche Menu du clavier (à droite de la barre d’espace).
 - Les touches du pavé numérique (`Num+`, `Num-`, `Num*`, `Num/`) ne servent qu’avec Verr Num ; `+` et `*` du clavier principal se tapent comme des lettres. `Ctrl /` vaut avec le `/` de l’un ou de l’autre.
 
-129 actions au total.
+130 actions au total.
 
 ## Changer les touches dans `settings.json`
 
