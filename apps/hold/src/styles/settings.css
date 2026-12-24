@@ -928,3 +928,65 @@
 .hold-settings .hold-set-dialog-button[data-primary]:disabled {
   opacity: 0.45;
 }
+
+/* ---- 0.8.1, narrow (spec « Paramètres »): widths in CSS px, so Taille de l'interface is counted ---- */
+/* Under 1040: stacked, the label above its setting (6 px between); a switch alone stays on its label's line. Lists take
+   the page's width. The bottom line wraps on two lines, then cuts (its title gives the whole text). */
+@media (width < 1040px) {
+  .hold-set-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .hold-set-row:has(> .hold-set-cell > .hold-set-controls:only-child > .hold-set-toggle:only-child) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 16px;
+  }
+  .hold-set-label {
+    padding-top: 0;
+  }
+  .hold-set-row:has(> .hold-set-cell > .hold-set-controls:only-child > .hold-set-toggle:only-child) .hold-set-label {
+    padding-top: 2px;
+  }
+  .hold-set-foot {
+    height: auto;
+    min-height: 52px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+  .hold-set-foot-text {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+}
+/* Under 840: tightened, the sections' column 184 px, the page's margins 20 px. */
+@media (width < 840px) {
+  .hold-set-nav {
+    width: 184px;
+  }
+  .hold-set-head {
+    padding-left: 20px;
+    padding-right: 20px;
+  }
+  .hold-set-form {
+    padding-left: 20px;
+    padding-right: 20px;
+  }
+  .hold-set-foot {
+    padding-left: 20px;
+    padding-right: 20px;
+  }
+}
+/* Under 720: a choice wider than its place goes in a column, its options one per line in the same frame (today only
+   « À l'ouverture »); the arrows still go from one to the next. */
+@media (width < 720px) {
+  .hold-set-seg {
+    flex-wrap: wrap;
+  }
+  .hold-settings .hold-set-seg-option {
+    flex: 1 1 auto;
+    text-align: left;
+  }
+}

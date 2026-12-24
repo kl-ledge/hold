@@ -1630,23 +1630,28 @@ input:focus-visible {
   color: var(--at-coral);
 }
 
-/* 0.8.1, narrow (spec « La barre des touches F »): under 1080 px a short label (only F7's changes, read from
-   data-short) with 4 px to its key; under 700 px the key alone. The tooltip and aria-label keep the whole label. */
+/* 0.8.1, narrow (spec « La barre des touches F »): under 1080 px a short label (only F7 has one) with 4 px to its
+   key; under 700 px the key alone. The tooltip and the aria-label keep the whole label. */
+.hold-fkey-short {
+  display: none;
+}
 @media (width < 1080px) {
   .hold-fkey {
-    gap: 0;
+    gap: 4px;
   }
-  .hold-fkey-label[data-short] {
-    font-size: 0;
+  .hold-fkey:has(.hold-fkey-short) .hold-fkey-label {
+    display: none;
   }
-  .hold-fkey-label[data-short]::after {
-    content: attr(data-short);
-    font-size: var(--text-base);
+  .hold-fkey-short {
+    display: inline;
   }
 }
-
 @media (width < 700px) {
-  .hold-fkey-label {
+  .hold-fkey-label,
+  .hold-fkey-short {
+    display: none;
+  }
+  .hold-fkey:has(.hold-fkey-short) .hold-fkey-label {
     display: none;
   }
 }

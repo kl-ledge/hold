@@ -355,6 +355,7 @@ export function SettingsWindow({
               data-toast={toast && !broken ? true : undefined}
               data-error={broken ? true : undefined}
               role="status"
+              title={typeof footText === "string" ? footText : undefined}
             >
               {footText}
             </span>

@@ -12,7 +12,7 @@ afterEach(cleanup);
 test("seven buttons, their keys read from the key table, then their labels", () => {
   render(<FunctionBar keys={keys} act={() => {}} />);
   const buttons = screen.getAllByRole("button");
-  expect(buttons.map((b) => b.textContent)).toEqual([
+  expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual([
     "F3 Voir",
     "F4 Modifier",
     "F5 Copier",
@@ -94,8 +94,8 @@ test("under 1080 px a label is short (F7 Dossier) and the tooltip gives it whole
     render(<FunctionBar keys={keys} act={() => {}} />);
     const f7 = screen.getByRole("button", { name: "F7 Nouveau dossier" });
     expect(f7.getAttribute("title")).toBe("F7 Nouveau dossier");
-    expect(f7.querySelector(".hold-fkey-label")?.getAttribute("data-short")).toBe("Dossier");
-    expect(screen.getByRole("button", { name: "F5 Copier" }).querySelector(".hold-fkey-label")?.hasAttribute("data-short")).toBe(false);
+    expect(f7.querySelector(".hold-fkey-short")?.textContent).toBe("Dossier");
+    expect(screen.getByRole("button", { name: "F5 Copier" }).querySelector(".hold-fkey-short")).toBeNull();
     cleanup();
     width(1280);
     render(<FunctionBar keys={keys} act={() => {}} />);
