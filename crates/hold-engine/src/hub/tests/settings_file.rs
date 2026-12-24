@@ -266,3 +266,72 @@ fn a_removed_file_is_written_again_at_the_next_change() {
     assert_eq!(json(&path)["showHidden"], true);
     cleanup(&path);
 }
+
+#[test]
+fn the_keys_are_exported_and_imported_off_the_window_s_thread() {
+    use hold_core::keymap::{KeyResolve, KeyTry};
+    use hold_core::state::{KeyDone, KeymapPreview};
+    let (path, r) = started_from(BY_HAND);
+    assert!(matches!(
+        r.hub.keymap_try(Action::Favorites, 0, "Alt+ArrowDown"),
+        KeyTry::Taken { .. }
+    ));
+    r.hub.intent_wait(|core| {
+        core.keymap_set(
+            Action::Favorites,
+            0,
+            Some("Ctrl+Shift+D".into()),
+            KeyResolve::Take,
+        )
+    });
+    let file = path.with_file_name("hold-raccourcis.json");
+    let to = file.clone();
+    r.hub.intent_wait(move |core| core.keymap_export(to));
+    let said = |r: &Rig| {
+        r.hub.intent_wait(|_| Effects::default());
+        r.hub.snapshot().settings.last.map(|l| l.change)
+    };
+    until(|| {
+        matches!(
+            said(&r),
+            Some(SettingChange::Key(KeyDone::Exported { changes: 1, .. }))
+        )
+    });
+    let written: serde_json::Value = json(&file);
+    assert_eq!(written["format"], "hold-keymap");
+    assert_eq!(written["keymap"][0]["keys"][0], "Ctrl+Shift+D");
+    // back to the defaults, then the file imported
+    r.hub.intent_wait(|core| core.keymap_reset(None));
+    r.hub.intent_wait(|core| core.settings_window_open(true));
+    let from = file.clone();
+    r.hub.intent_wait(move |core| core.keymap_preview(from));
+    until(|| {
+        r.hub.intent_wait(|_| Effects::default());
+        matches!(
+            r.hub.snapshot().settings.keys.and_then(|k| k.preview),
+            Some(KeymapPreview::Ready { new: 1, .. })
+        )
+    });
+    let from = file.clone();
+    r.hub.intent_wait(move |core| core.keymap_import(from));
+    until(|| {
+        matches!(
+            said(&r),
+            Some(SettingChange::Key(KeyDone::Imported { changes: 1, new: 1 }))
+        )
+    });
+    // a file that is not there: Windows' reason, nothing changed
+    let gone = path.with_file_name("nowhere.json");
+    r.hub.intent_wait(move |core| core.keymap_preview(gone));
+    until(|| {
+        r.hub.intent_wait(|_| Effects::default());
+        matches!(
+            r.hub.snapshot().settings.keys.and_then(|k| k.preview),
+            Some(KeymapPreview::Unreadable { .. })
+        )
+    });
+    r.hub.flush();
+    assert_eq!(json(&path)["keymap"][0]["action"], "favorites");
+    let _ = std::fs::remove_file(&file);
+    cleanup(&path);
+}

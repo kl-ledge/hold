@@ -609,6 +609,9 @@ pub struct Prefs {
     /// `viewer`.
     #[serde(deserialize_with = "or_default")]
     pub viewer: Viewer,
+    /// `keyScheme`: the base keys the user's changes (`keymap`) are laid over.
+    #[serde(deserialize_with = "or_default")]
+    pub key_scheme: crate::keymap::KeyScheme,
 }
 
 impl Default for Prefs {
@@ -626,6 +629,7 @@ impl Default for Prefs {
             index_skipped: Vec::new(),
             archives: Archives::default(),
             viewer: Viewer::default(),
+            key_scheme: crate::keymap::KeyScheme::default(),
         }
     }
 }
@@ -886,6 +890,7 @@ const LENIENT: &[(&str, Reads)] = &[
     ("viewer.wrap", Value::is_boolean),
     ("viewer.lineNumbers", Value::is_boolean),
     ("viewer.encoding", reads::<ViewerEncoding>),
+    ("keyScheme", reads::<crate::keymap::KeyScheme>),
     ("settingsWindow", |v| {
         v.is_null() || reads::<super::WindowPlace>(v)
     }),
@@ -996,7 +1001,8 @@ mod tests {
             "indexSkipped": [ "D" ],
             "archives": { "enterOpens": "program", "format": "sevenZ", "level": "strong",
                           "deleteAfter": true, "rememberPasswords": "never" },
-            "viewer": { "wrap": false, "lineNumbers": true, "encoding": "windows1252" }
+            "viewer": { "wrap": false, "lineNumbers": true, "encoding": "windows1252" },
+            "keyScheme": "explorer"
         });
         let p: Prefs = serde_json::from_value(v.clone()).unwrap();
         assert_eq!(p.delete.default, DeleteTo::Permanent);
@@ -1010,6 +1016,7 @@ mod tests {
         assert_eq!(p.archives.remember_passwords, RememberPasswords::Never);
         assert!(!p.viewer.wrap && p.viewer.line_numbers);
         assert_eq!(p.viewer.encoding, ViewerEncoding::Windows1252);
+        assert_eq!(p.key_scheme, crate::keymap::KeyScheme::Explorer);
         assert_eq!(p.theme, ThemeChoice::Dark);
         assert_eq!(p.accent, Some(Accent::Sage));
         assert_eq!(p.startup.panes, StartupPanes::Two);
