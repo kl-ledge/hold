@@ -38,7 +38,7 @@ C'est aussi le lot qui pose ce que les sept suivants réutilisent : l'état en R
 
 La disposition de `Main.dc.html`, réduite à ce que fait le lot 1 et dessinée dans [`docs/mockups/lot-1/`](../mockups/lot-1/), de haut en bas :
 
-1. **Barre de titre** (40 px, dessinée par Hold) : icône dossier corail, « Fichiers », chemin de l'onglet actif en texte secondaire ; à droite Réduire, Agrandir, Fermer. Un glisser déplace la fenêtre, un double clic l'agrandit.
+1. **Barre de titre** (40 px, dessinée par Hold) : icône dossier corail, « Fichiers », chemin de l'onglet actif en texte secondaire ; à droite Réduire, Agrandir, Fermer. Un glisser déplace la fenêtre, un double clic l'agrandit. *(Le chemin ne figure plus dans la barre de titre : retiré par décision du propriétaire du 2026-12-24 (qitem-20261224140221-245b869ac1a4d7ba) ; il reste dans la ligne du chemin du volet et dans l'en-tête des résultats de recherche.)*
 2. **Pas de barre latérale.** Les lecteurs sont une fenêtre du volet (voir « Les lecteurs » ci-dessous) ; l'établi prend toute la largeur.
 3. **Le volet** : barre d'onglets, ligne du chemin, en-têtes de colonnes, liste, résumé. La **ligne du chemin** (38 px) porte, de gauche à droite : Précédent, Suivant et Parent (boutons de 26 px, grisés quand ils ne mènent nulle part), le chemin aux segments cliquables (le lecteur en premier, dans une puce avec un chevron qui ouvre les lecteurs), l'espace libre, et le sélecteur de vue (icônes Liste et Grille, info-bulles Détails et Icônes). Chaque volet a ainsi sa navigation et sa vue : la vue en deux volets du lot 2 n'a besoin de rien de plus.
 
