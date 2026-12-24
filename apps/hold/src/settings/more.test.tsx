@@ -21,7 +21,7 @@ vi.mock("../lib/ipc", () => ({
 const { SettingsWindow } = await import("./SettingsWindow");
 const { driveState, driveText, keptText } = await import("./more");
 const { changeText, NO_DETAIL } = await import("./footer");
-const { moveOf, flatten } = await import("./favorites");
+const { moveOf, flatten, moveIsIdle, afterRemoval } = await import("./favorites");
 
 const base = fixture.settings as unknown as SettingsView;
 const theme = fixture.theme as unknown as ThemeView;
@@ -185,6 +185,17 @@ test("the bottom line after a change of Favoris", () => {
   expect(said({ kind: "renamed", name: "Travail", group: true })).toBe("Groupe renommé : Travail.");
   expect(said({ kind: "pathChanged" })).toBe("Dossier de Projets : D:\\Projets.");
   expect(said({ kind: "moved", into: "Travail" })).toBe("Favori déplacé dans Travail.");
+  const within = changeText(
+    {
+      change: { key: "favorite", value: { kind: "moved", name: "Projets", group: false, at: [1], into: null, count: 0 } },
+      seq: 1,
+      undoable: true,
+      undone: false,
+    },
+    ctx,
+    { ...NO_DETAIL, movedWithin: true },
+  );
+  expect(within).toBe("Favori déplacé : Projets.");
   expect(said({ kind: "moved", into: null, group: true })).toBe("Groupe déplacé hors des groupes.");
   expect(said({ kind: "removed", name: "Travail", group: true, count: 3 })).toBe("Groupe retiré : Travail, avec 3 favoris.");
   expect(said({ kind: "removed", name: "Vide", group: true })).toBe("Groupe retiré : Vide.");
@@ -280,4 +291,55 @@ test("Visionneuse: the editor's field and Parcourir… only for « Un programme 
   expect((screen.getByRole("textbox", { name: "Programme" }) as HTMLInputElement).value).toBe("C:\\Program Files\\Notepad++\\notepad++.exe");
   fireEvent.click(screen.getByRole("radio", { name: "Celui de Windows pour ce type" }));
   expect(applied.pop()).toEqual({ key: "editor", value: null });
+});
+
+test("Favoris: a drop where the row already is sends nothing; a row taken out gives way to the next, else the last, else its group", () => {
+  expect(moveIsIdle({ op: "move", at: [1, 0], to: [1], index: 0 })).toBe(true);
+  expect(moveIsIdle({ op: "move", at: [1, 0], to: [1], index: 1 })).toBe(true);
+  expect(moveIsIdle({ op: "move", at: [1, 0], to: [1], index: 2 })).toBe(false);
+  expect(moveIsIdle({ op: "move", at: [1, 0], to: [], index: 1 })).toBe(false);
+  expect(afterRemoval(FAVORITES, [1, 1])).toEqual([1, 1]);
+  const gone = [FAVORITES[0]!, { ...FAVORITES[1]!, items: [fav([1, 0], "Recette", "D:\\Recette\\2026")] }];
+  expect(afterRemoval(gone, [1, 1])).toEqual([1, 0]);
+  expect(afterRemoval([fav([0], "Vide", null, [])], [0, 0])).toEqual([0]);
+  expect(afterRemoval([], [0])).toBeNull();
+});
+
+test("Favoris: Alt ↓ remembers the row stays in its list; after « Retirer le groupe », the focus is back on the tree", () => {
+  const { rerender } = open("Favoris");
+  const tree = screen.getByRole("tree");
+  fireEvent.keyDown(tree, { key: "ArrowDown", altKey: true });
+  expect(edits.pop()).toEqual({ op: "move", at: [0], to: [], index: 2 });
+  const last: LastChange = {
+    change: { key: "favorite", value: { kind: "moved", name: "Projets", group: false, at: [1], into: null, count: 0 } },
+    seq: 5,
+    undoable: true,
+    undone: false,
+  };
+  rerender(<SettingsWindow settings={{ ...settings, last }} theme={theme} />);
+  expect(screen.getByRole("status").textContent).toBe("Favori déplacé : Projets.");
+  fireEvent.click(screen.getByRole("treeitem", { name: "Travail" }));
+  fireEvent.keyDown(tree, { key: "Delete" });
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Annuler" }));
+  expect(document.activeElement).toBe(screen.getByRole("tree"));
+});
+
+test("Rétablir Recherche counts a drive added and not plugged in", () => {
+  const away = { ...settings, values: { ...settings.values, indexDrives: ["G"] }, notDefault: { ...base.notDefault, search: 1 } };
+  open("Recherche et index", away);
+  fireEvent.click(screen.getByRole("button", { name: "Rétablir cette rubrique" }));
+  expect(screen.getByRole("dialog").textContent).toContain("LecteursC:, G: → C:");
+});
+
+test("Dossiers exclus: the same folder in another case is not added twice; ↑ ↓ choose an entry", async () => {
+  const added = { ...settings, values: { ...settings.values, indexExcluded: [...base.defaults.indexExcluded, "D:\\Projets\\x"] } };
+  open("Recherche et index", added);
+  picked = "d:\\projets\\X";
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Ajouter un dossier…" })));
+  expect(applied).toEqual([]);
+  const list = screen.getByRole("listbox", { name: "Exclus de l’index" });
+  fireEvent.keyDown(list, { key: "ArrowDown" });
+  expect(within(list).getAllByRole("option")[0]!.getAttribute("aria-selected")).toBe("true");
+  fireEvent.click(screen.getByRole("button", { name: "Retirer" }));
+  expect(applied.pop()).toEqual({ key: "indexExcluded", value: added.values.indexExcluded.slice(1) });
 });

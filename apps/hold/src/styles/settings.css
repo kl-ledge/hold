@@ -808,3 +808,11 @@
 .hold-set-input:focus {
   border-color: var(--at-coral);
 }
+
+/* (the window's buttons keep the title bar's grey: `.hold-settings button` would give them the ink) */
+.hold-settings .hold-winbtn {
+  color: var(--at-ink2);
+}
+.hold-settings .hold-winbtn:hover {
+  color: var(--at-ink);
+}
