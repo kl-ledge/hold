@@ -305,8 +305,9 @@ const SKIP_TEXTS: Record<KeySkip, string> = {
 const QUIT_NOTE = /^Alt\+F4 added to Quit/;
 
 /**
- * The note of an entry understood that took a default key from another action (`Ctrl+Q now does something else, not
- * QuickView`): not an entry « non comprise », « Retirer ces entrées » leaves it, so the banner does not count it.
+ * The note of an entry understood that took a default key from another action
+ * (`Ctrl+Q now does something else, not QuickView`): not an entry « non comprise », « Retirer ces entrées » leaves it,
+ * so the banner does not count it.
  */
 const TAKEN_NOTE = / now does something else, not \w+$/;
 
