@@ -261,7 +261,11 @@ impl Run<'_> {
         }
         let name = name_of(archive);
         match fatal {
-            Some(message) if several => self.out.failed.push(Failure { name, message }),
+            Some(message) if several => self.out.failed.push(Failure {
+                name,
+                message,
+                check: None,
+            }),
             Some(message) => self.out.fatal = Some(message),
             None => {
                 // (what is said of the archive itself has its name already)

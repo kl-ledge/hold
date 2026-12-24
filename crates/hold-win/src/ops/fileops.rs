@@ -249,6 +249,13 @@ pub struct Tracker {
     /// The items left because they are no longer what the asker saw ([`Tracker::still`]), or are
     /// gone.
     pub changed: Mutex<Vec<PathBuf>>,
+    /// The fastest Hold's engine may copy, in bytes per second; 0 without limit. Shared, so
+    /// that a change holds for the copies under way (`copies.speedLimit`).
+    pub limit: Arc<AtomicU64>,
+    /// Each copy is read back from the disk and compared with its source (`copies.verify`).
+    pub verify: bool,
+    /// Told how far the check of the copies is, 0 to 1000, while it runs.
+    pub on_verify: Option<Box<dyn Fn(u32) + Send + Sync>>,
 }
 
 /// The answer to [`Tracker::no_room`].
@@ -289,6 +296,9 @@ impl Tracker {
             unrecyclable: Mutex::default(),
             still: None,
             changed: Mutex::default(),
+            limit: Arc::default(),
+            verify: false,
+            on_verify: None,
         }
     }
 

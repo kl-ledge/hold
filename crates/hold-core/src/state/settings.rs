@@ -57,6 +57,11 @@ pub enum SettingChange {
     DeleteDefault(DeleteTo),
     /// The Delete window asks before the bin (`delete.confirmRecycle`).
     ConfirmRecycle(bool),
+    /// The fastest a copy may write, in MB/s (`copies.speedLimit`); `None` without limit. A
+    /// value out of 1 to 10 000 changes nothing.
+    SpeedLimit(Option<u32>),
+    /// Each file copied is read back and compared (`copies.verify`).
+    Verify(bool),
     /// The folders the index leaves out (`indexExcluded`): names and paths.
     IndexExcluded(Vec<String>),
     /// The drives indexed beside the defaults (`indexDrives`).
@@ -173,6 +178,8 @@ impl SettingsSection {
                 SettingChange::Terminal(p.command_line.terminal),
             ],
             Self::Copies => vec![
+                SettingChange::SpeedLimit(p.copies.speed_limit),
+                SettingChange::Verify(p.copies.verify),
                 SettingChange::DeleteDefault(p.delete.default),
                 SettingChange::ConfirmRecycle(p.delete.confirm_recycle),
             ],
@@ -451,6 +458,8 @@ impl SettingChange {
             Self::CommandHistory(_) => "commandHistory",
             Self::DeleteDefault(_) => "deleteDefault",
             Self::ConfirmRecycle(_) => "confirmRecycle",
+            Self::SpeedLimit(_) => "speedLimit",
+            Self::Verify(_) => "verify",
             Self::IndexExcluded(_) => "indexExcluded",
             Self::IndexDrives(_) => "indexDrives",
             Self::IndexSkipped(_) => "indexSkipped",
@@ -573,6 +582,8 @@ impl Core {
             SettingChange::ConfirmRecycle(_) => {
                 SettingChange::ConfirmRecycle(p.delete.confirm_recycle)
             }
+            SettingChange::SpeedLimit(_) => SettingChange::SpeedLimit(p.copies.speed_limit),
+            SettingChange::Verify(_) => SettingChange::Verify(p.copies.verify),
             SettingChange::IndexExcluded(_) => {
                 SettingChange::IndexExcluded(p.index_excluded.clone())
             }
@@ -684,6 +695,22 @@ impl Core {
             }
             SettingChange::ConfirmRecycle(v) => {
                 SettingChange::ConfirmRecycle(swap(&mut self.prefs.delete.confirm_recycle, v))
+            }
+            SettingChange::SpeedLimit(v) => {
+                let v = match v {
+                    Some(n) if !crate::settings::SPEED_LIMITS.contains(&n) => {
+                        self.prefs.copies.speed_limit
+                    }
+                    v => v,
+                };
+                let before = swap(&mut self.prefs.copies.speed_limit, v);
+                fx.copies = Some(self.prefs.copies);
+                SettingChange::SpeedLimit(before)
+            }
+            SettingChange::Verify(v) => {
+                let before = swap(&mut self.prefs.copies.verify, v);
+                fx.copies = Some(self.prefs.copies);
+                SettingChange::Verify(before)
             }
             SettingChange::IndexExcluded(v) => {
                 let v = excluded_kept(v);
@@ -851,6 +878,8 @@ impl Core {
         pref!("terminal", command_line.terminal);
         pref!("deleteDefault", delete.default);
         pref!("confirmRecycle", delete.confirm_recycle);
+        pref!("speedLimit", copies.speed_limit);
+        pref!("verify", copies.verify);
         pref!("indexExcluded", index_excluded);
         pref!("indexSkipped", index_skipped);
         pref!("enterOpens", archives.enter_opens);
@@ -865,6 +894,9 @@ impl Core {
             self.reread_preview(&mut fx);
         }
         // (what the engine follows)
+        if touched.contains(&"speedLimit") || touched.contains(&"verify") {
+            fx.copies = Some(self.prefs.copies);
+        }
         if touched.contains(&"indexExcluded") {
             fx.index_excluded = Some(self.prefs.index_excluded.clone());
         }

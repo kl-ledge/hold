@@ -479,6 +479,10 @@ export type SettingChange =
   | { key: "deleteDefault"; value: DeleteTo }
   /** Off: F8 sends to the bin without the window, which still opens when an item cannot go there. */
   | { key: "confirmRecycle"; value: boolean }
+  /** The fastest a copy may write, in MB/s (1 to 10 000; another value changes nothing); `null` without limit. It holds at once for the copies and moves under way. */
+  | { key: "speedLimit"; value: number | null }
+  /** Each copy is read back and compared with its original, from the next copy on. */
+  | { key: "verify"; value: boolean }
   /** The folders the index leaves out, the whole list: a name (`node_modules`, anywhere) or a path (`D:\Projets\x`, with `\`, `/` or `:`). */
   | { key: "indexExcluded"; value: string[] }
   /** The drives added to the defaults, the whole list (letters, upper case). */
@@ -575,6 +579,8 @@ export interface Prefs {
   /** `terminal`: `null` until one is chosen (the default there opens, without alert). */
   commandLine: { visible: boolean; terminal: Terminal | null };
   delete: { default: DeleteTo; confirmRecycle: boolean };
+  /** `speedLimit`: MB/s, `null` without limit. */
+  copies: { speedLimit: number | null; verify: boolean };
   /** By default rustyfiles' list (`defaults.indexExcluded`): an entry not in it is « ajouté ». */
   indexExcluded: string[];
   /** Letters. */
@@ -858,8 +864,10 @@ export type CardState = "running" | "paused" | "waiting" | "asking" | "done" | "
 export interface Failure {
   /** Its name. */
   name: string;
-  /** Windows' message. */
+  /** Windows' message, or the sentence of a check that failed. */
   message: string;
+  /** The copy failed its check (`copies.verify`): it stays where it is; a move keeps its original. */
+  check: "differs" | "unreadable" | null;
 }
 
 /** A card of the copies window. */

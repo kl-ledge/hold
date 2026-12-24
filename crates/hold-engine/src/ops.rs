@@ -12,7 +12,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use hold_core::listing::TabId;
 use hold_core::ops::queue::Lanes;
 use hold_core::ops::{OpId, Outcome, Progress, Resolve, Work};
+use hold_core::settings::Copies;
 use hold_core::state::{
     BinCheckJob, Conflict, DestCheckJob, DestRefused, OpAnswer, OpControl, OpJob, RenameCheckJob,
     RoomChoice,
@@ -96,6 +97,11 @@ struct Shared {
     watch: Mutex<Option<Watch>>,
     /// Told when the last operation ends.
     idle: Condvar,
+    /// The speed limit of copies and moves, bytes per second (0: none), shared with the
+    /// operations under way.
+    limit: Arc<AtomicU64>,
+    /// Copies are read back and compared, from the next operation on.
+    verify: AtomicBool,
 }
 
 /// An operation whose lanes to find, with its paths.
@@ -138,6 +144,7 @@ impl Operations {
             id: job.id,
             cancel: Arc::default(),
             paused: Arc::default(),
+            verify: self.shared.verify.load(Ordering::SeqCst),
             shared: self.shared.clone(),
             sink: self.sink.clone(),
             replies: Mutex::new(waiting),
@@ -180,6 +187,14 @@ impl Operations {
                 },
             );
         }
+    }
+
+    /// The copies' settings (`copies`): the speed limit holds at once for the operations under
+    /// way, the check for those that start. A megabyte is 1 048 576 bytes, as the cards count.
+    pub fn set_copies(&self, copies: Copies) {
+        let limit = copies.speed_limit.map_or(0, |n| u64::from(n) << 20);
+        self.shared.limit.store(limit, Ordering::SeqCst);
+        self.shared.verify.store(copies.verify, Ordering::SeqCst);
     }
 
     /// The queue lets operation `id` start.
@@ -412,6 +427,8 @@ struct CtlInner {
     id: OpId,
     cancel: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
+    /// `copies.verify` when it started.
+    verify: bool,
     shared: Arc<Shared>,
     sink: Arc<dyn OpSink>,
     replies: Mutex<Receiver<Reply>>,
@@ -436,6 +453,17 @@ impl OpCtl {
     /// Set while the operation is paused: the engine's own flag.
     pub fn pause_flag(&self) -> Arc<AtomicBool> {
         self.0.paused.clone()
+    }
+
+    /// The speed limit of copies and moves, bytes per second (0: none): the engine's own
+    /// counter, which a change of the setting moves at once.
+    pub fn limit_flag(&self) -> Arc<AtomicU64> {
+        self.0.shared.limit.clone()
+    }
+
+    /// Whether its copies are read back and compared (`copies.verify`, as it started).
+    pub fn verify(&self) -> bool {
+        self.0.verify
     }
 
     /// Whether it is cancelled.
@@ -539,6 +567,7 @@ impl OpCtl {
             id: OpId(1),
             cancel: Arc::default(),
             paused: Arc::default(),
+            verify: false,
             shared: Arc::default(),
             sink: Arc::new(Answers {
                 answer,
@@ -556,8 +585,6 @@ pub mod words {
     pub const NO_SHELL: &str = "Windows ne peut pas demander les droits sans l'Explorateur.";
     /// The shell's engine left items undone: the person said no to its window.
     pub const ACCESS_DENIED: &str = "Accès refusé.";
-    /// A move's copy that does not match its source: the source stays.
-    pub const NOT_VERIFIED: &str = "La copie ne correspond pas à l'original : il est gardé.";
     /// A folder into itself, refused by the engine too.
     pub const INTO_ITSELF: &str = "un dossier ne peut pas aller dans lui-même.";
     /// The shell's engine never started.
@@ -665,6 +692,60 @@ mod tests {
         assert_eq!(run(2, file.with_extension("neuf")).fatal, None);
         assert_eq!(lock(&disk.0).len(), 1);
         std::fs::remove_file(&file).unwrap();
+    }
+
+    /// The copies' settings reach the operations: the check as each starts, the speed limit
+    /// at once, those under way included.
+    #[test]
+    fn the_copies_settings_reach_the_operations() {
+        struct Seen(Mutex<Vec<(bool, Arc<AtomicU64>)>>);
+        impl OpSource for Seen {
+            fn lanes(&self, _: &[PathBuf]) -> Lanes {
+                Lanes::default()
+            }
+            fn run(&self, _: &Work, ctl: &OpCtl) -> Outcome {
+                lock(&self.0).push((ctl.verify(), ctl.limit_flag()));
+                Outcome::default()
+            }
+            fn bin_refused(&self, _: &[PathBuf]) -> Vec<PathBuf> {
+                Vec::new()
+            }
+            fn name_taken(&self, _: &Path) -> Option<String> {
+                None
+            }
+        }
+        let seen = Arc::new(Seen(Mutex::default()));
+        let (tx, ended) = mpsc::channel();
+        let ops = Operations::new(seen.clone(), Arc::new(Ends(Mutex::new(tx))));
+        let run = |id: u64| {
+            ops.start(OpJob {
+                id: OpId(id),
+                work: Work::NewFolder {
+                    path: std::env::temp_dir()
+                        .join(format!("hold-copies-{}-{id}", std::process::id())),
+                },
+                short: true,
+            });
+            ended.recv_timeout(Duration::from_secs(20)).unwrap();
+        };
+        run(1);
+        ops.set_copies(Copies {
+            speed_limit: Some(20),
+            verify: true,
+        });
+        run(2);
+        let seen = lock(&seen.0);
+        assert_eq!((seen[0].0, seen[1].0), (false, true));
+        // (one counter: a change holds for the operation started before it)
+        assert_eq!(seen[0].1.load(Ordering::SeqCst), 20 << 20);
+        drop(seen);
+        ops.set_copies(Copies::default());
+        assert_eq!(ops.shared.limit.load(Ordering::SeqCst), 0);
+        for id in [1, 2] {
+            let _ = std::fs::remove_dir(
+                std::env::temp_dir().join(format!("hold-copies-{}-{id}", std::process::id())),
+            );
+        }
     }
 
     /// A look at a destination that ends without an answer, or never starts, still gives one.

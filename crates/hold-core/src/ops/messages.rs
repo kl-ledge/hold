@@ -283,6 +283,30 @@ pub fn running_detail(speed: &str, eta: Option<&str>) -> String {
     }
 }
 
+/// A copy's speed under the limit (`copies.speedLimit`): `20 Mo/s, limitée`.
+pub fn limited(speed: &str) -> String {
+    format!("{speed}, limitée")
+}
+
+/// The copies read back and compared: `Vérification · 38 %`.
+pub fn verifying(percent: u8) -> String {
+    format!("Vérification · {}", self::percent(percent))
+}
+
+/// A copy that differs from its original (`copies.verify`): `La copie de rapport.pdf diffère
+/// de l'original.`
+pub fn copy_differs(name: &str) -> String {
+    format!("La copie de {name} diffère de l'original.")
+}
+
+/// A copy that could not be read back: `Impossible de relire la copie de rapport.pdf : Accès
+/// refusé.` (`why` ends with its full stop, as Windows writes it).
+pub fn copy_unreadable(name: &str, why: &str) -> String {
+    let why = why.trim_end();
+    let stop = if why.ends_with('.') { "" } else { "." };
+    format!("Impossible de relire la copie de {name} : {why}{stop}")
+}
+
 /// A deletion's detail: `1 204 sur 3 410 éléments`.
 pub fn items_detail(done: u64, total: u64) -> String {
     format!(
@@ -571,6 +595,27 @@ mod tests {
         assert_eq!(
             room_text(13_314_398_618, 3_328_599_654, "E:"),
             format!("Il faut 12,4{NBSP}Go sur E: ; 3,1{NBSP}Go sont libres.")
+        );
+    }
+
+    #[test]
+    fn the_check_after_the_copy_says() {
+        assert_eq!(
+            limited(&format!("20{NBSP}Mo/s")),
+            format!("20{NBSP}Mo/s, limitée")
+        );
+        assert_eq!(verifying(38), format!("Vérification · 38{NBSP}%"));
+        assert_eq!(
+            copy_differs("rapport.pdf"),
+            "La copie de rapport.pdf diffère de l'original."
+        );
+        assert_eq!(
+            copy_unreadable("rapport.pdf", "Accès refusé."),
+            "Impossible de relire la copie de rapport.pdf : Accès refusé."
+        );
+        assert_eq!(
+            copy_unreadable("rapport.pdf", "Le périphérique n'est pas prêt"),
+            "Impossible de relire la copie de rapport.pdf : Le périphérique n'est pas prêt."
         );
     }
 }
