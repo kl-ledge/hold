@@ -170,7 +170,7 @@ D'après `Main.dc.html` (fenêtre flottante) et `Apercu.dc.html` (liste des tâc
 - Le bouton de la maquette : 28 px de haut, rayon 8 px, fond `--at-card`, 12 px ; l'icône copie corail de 14 px, le pourcentage (chiffres tabulaires), une mini-barre de 64 × 4 px, le temps restant en encre secondaire, et « +2 » (fond `--at-raise`) quand des opérations attendent. Le pourcentage et le temps sont ceux de toutes les opérations en cours réunies.
 - `aria-label` : « Copies en cours : 62 %, 2 en attente » ; info-bulle identique. Un clic rouvre la fenêtre.
 - En pause, le temps est remplacé par « en pause ». Il disparaît quand la fenêtre se ferme.
-- La barre de titre garde sa hauteur ; le chemin du volet actif se coupe (…) pour lui faire place. Rien ne bouge dans les volets.
+- La barre de titre garde sa hauteur ; le chemin du volet actif se coupe (…) pour lui faire place. Rien ne bouge dans les volets. *(Le chemin ne figure plus dans la barre de titre : retiré par décision du propriétaire du 2026-12-24 (qitem-20261224140221-245b869ac1a4d7ba) ; il reste dans la ligne du chemin du volet et dans l'en-tête des résultats de recherche.)*
 
 ### Conflits de noms
 
