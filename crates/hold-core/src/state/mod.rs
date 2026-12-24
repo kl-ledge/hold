@@ -377,6 +377,9 @@ pub struct Effects {
     /// The folders the index leaves out changed (`indexExcluded`): the drives are walked
     /// again with them.
     pub index_excluded: Option<Vec<String>>,
+    /// The copies' settings changed (`copies`): the speed limit holds at once for the
+    /// operations under way, the check for those that start.
+    pub copies: Option<crate::settings::Copies>,
     /// The favourites' folders to look at for Paramètres (« introuvable »), in place of the
     /// check before.
     pub favorite_check: Option<FavoriteCheckJob>,
@@ -462,6 +465,9 @@ impl Effects {
         if other.index_excluded.is_some() {
             self.index_excluded = other.index_excluded;
         }
+        if other.copies.is_some() {
+            self.copies = other.copies;
+        }
         if other.favorite_check.is_some() {
             self.favorite_check = other.favorite_check;
         }
@@ -512,6 +518,7 @@ impl Effects {
             && self.search_facts.is_empty()
             && self.index_roots.is_none()
             && self.index_excluded.is_none()
+            && self.copies.is_none()
             && self.favorite_check.is_none()
             && self.index_retry.is_empty()
             && self.results.is_empty()

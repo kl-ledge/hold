@@ -272,7 +272,11 @@ fn move_other_volume_deletes_source_after_check() {
     let e = finish(Transfer::Move, std::slice::from_ref(&src), &dst2, &t, out)
         .expect_err("a copy did not match");
     assert_eq!(
-        e.downcast_ref::<NotVerified>().map(|n| n.sources.clone()),
+        e.downcast_ref::<NotVerified>().map(|n| n
+            .differs
+            .iter()
+            .map(|(s, _)| s.clone())
+            .collect::<Vec<_>>()),
         Some(vec![src.join("racine.txt")])
     );
     assert_eq!(std::fs::read(src.join("racine.txt")).unwrap(), b"bonjour");
@@ -1101,4 +1105,77 @@ fn a_replace_that_fails_keeps_the_old_file() {
         );
         assert!(lock(&t.results).is_empty(), "{kept:?}: nothing to undo");
     }
+}
+
+/// With the check (`copies.verify`), a copy whose bytes differ, size and time alike, is said
+/// and stays; the others pass; the source is never touched. Without it, nothing is read back.
+#[test]
+fn a_copy_checked_byte_by_byte() {
+    let b = Scratch::new("verify");
+    let (src, dst) = (b.0.join("source"), b.0.join("cible"));
+    tree(&src);
+    std::fs::create_dir_all(&dst).unwrap();
+    let mut t = tracker();
+    t.verify = true;
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let to = told.clone();
+    t.on_verify = Some(Box::new(move |p| lock(&to).push(p)));
+    let t = Arc::new(t);
+    let out = execute(std::slice::from_ref(&src), &dst, &t, 8, false);
+    assert!(finish(Transfer::Copy, std::slice::from_ref(&src), &dst, &t, out).unwrap());
+    assert_eq!(lock(&told).last(), Some(&1000), "the check went to its end");
+    // the same length, another byte, the same time
+    let copy = dst.join("source/racine.txt");
+    let when = std::fs::metadata(&copy).unwrap().modified().unwrap();
+    std::fs::write(&copy, b"bonjouR").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&copy)
+        .unwrap()
+        .set_modified(when)
+        .unwrap();
+    let pairs = vec![(src.join("racine.txt"), copy.clone())];
+    let n = check(&pairs, true, Transfer::Copy, &t);
+    assert_eq!(n.differs, pairs);
+    assert!(
+        check(&pairs, false, Transfer::Move, &t).is_empty(),
+        "size and time alike"
+    );
+    assert!(
+        check(&pairs, false, Transfer::Copy, &t).is_empty(),
+        "no check asked"
+    );
+    // gone: not read back
+    std::fs::remove_file(&copy).unwrap();
+    let n = check(&pairs, true, Transfer::Copy, &t);
+    assert_eq!(n.unreadable.len(), 1);
+    assert_eq!(std::fs::read(src.join("racine.txt")).unwrap(), b"bonjour");
+}
+
+/// The speed limit slows the bytes counted, and a change holds at once.
+#[test]
+fn the_speed_limit_slows_and_follows_its_setting() {
+    let t = tracker();
+    t.limit.store(4 << 20, Ordering::Relaxed);
+    let run = Run::new(&t, 8 << 20);
+    let from = Instant::now();
+    for _ in 0..16 {
+        run.add(128 << 10, None);
+    }
+    // 2 MB at 4 MB/s: about half a second
+    assert!(
+        from.elapsed() >= Duration::from_millis(400),
+        "{:?}",
+        from.elapsed()
+    );
+    t.limit.store(0, Ordering::Relaxed);
+    let from = Instant::now();
+    for _ in 0..16 {
+        run.add(128 << 10, None);
+    }
+    assert!(
+        from.elapsed() < Duration::from_millis(200),
+        "{:?}",
+        from.elapsed()
+    );
 }
