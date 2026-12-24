@@ -230,6 +230,23 @@ fn ctrl_alt_t_opens_the_default_there_when_the_choice_is_not() {
 }
 
 #[test]
+fn the_shell_alone_gone_is_named() {
+    let mut core = listed(r"D:\x", vec![]);
+    core.set_terminals(crate::terminal::Installed {
+        wt: true,
+        pwsh: false,
+        distros: vec![],
+    });
+    core.act(Action::OpenTerminal, 10, 1);
+    // (design-ux, spec 44ce2e9: waits for the owner's word with the one below)
+    assert_eq!(
+        tab_view(&core).alert.unwrap().text(),
+        "PowerShell 7 est introuvable : Windows PowerShell s'ouvre dans Terminal Windows. \
+         Paramètres › Ligne de commande pour choisir."
+    );
+}
+
+#[test]
 fn the_host_and_the_shell_both_gone_are_both_named() {
     let mut core = listed(r"D:\x", vec![]);
     core.set_terminals(crate::terminal::Installed::default());
