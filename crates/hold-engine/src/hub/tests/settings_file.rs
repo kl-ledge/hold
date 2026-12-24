@@ -164,11 +164,16 @@ fn a_broken_file_with_a_change_waiting_is_not_read_in_a_loop() {
         .intent_wait(|core| core.apply_setting(SettingChange::ShowHidden(true)));
     std::thread::sleep(Duration::from_millis(300));
     let before = disk(&r).reads();
+    let since = Instant::now();
     std::thread::sleep(Duration::from_secs(2));
     let reads = disk(&r).reads() - before;
+    // (bounded on the time that passed, which a loaded machine makes longer than 2 s; a
+    // loop reads thousands of times)
+    let rounds = since.elapsed().as_millis() / crate::settings_file::CHECK_EVERY.as_millis();
     assert!(
-        reads <= 4,
-        "the settings thread read the file {reads} times in 2 s"
+        reads as u128 <= rounds + 2,
+        "the settings thread read the file {reads} times in {:?}",
+        since.elapsed()
     );
     // repaired: the change made meanwhile is written, the repair kept
     std::fs::write(&path, "{ \"repaired\": 1, \"version\": 2 }").unwrap();
