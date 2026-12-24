@@ -75,12 +75,25 @@ export function SettingsWindow({ settings, theme }: { settings: SettingsView; th
   const [query, setQuery] = useState("");
   const [confirm, setConfirm] = useState<SettingsSection | null>(null);
   const resetCount = useRef(0);
+  const resetButton = useRef<HTMLButtonElement>(null);
+  const wasConfirming = useRef(false);
+  // once the dialog is gone, the focus comes back to « Rétablir cette rubrique »
+  useEffect(() => {
+    if (wasConfirming.current && !confirm) resetButton.current?.focus();
+    wasConfirming.current = confirm !== null;
+  }, [confirm]);
   const searchRef = useRef<HTMLInputElement>(null);
   const navRef = useRef<HTMLElement>(null);
   const mainRef = useRef<HTMLDivElement>(null);
-  const facts: FactContext = { berth: settings.berth !== null, terminals: settings.terminals };
+  const facts: FactContext = {
+    berth: settings.berth !== null,
+    followsBerth: settings.berth !== null && settings.values.theme === "berth",
+    terminals: settings.terminals,
+  };
   const toast = useToast(settings, facts, resetCount.current);
   const broken = settings.file.state === "broken" ? settings.file : null;
+  // settings.json breaking while the dialog is open closes it: nothing can be put back any more
+  if (confirm && broken) setConfirm(null);
 
   const ctx: SectionContext = {
     settings,
@@ -158,7 +171,7 @@ export function SettingsWindow({ settings, theme }: { settings: SettingsView; th
     <div className="hold-settings">
       <SettingsTitleBar />
       <div className="hold-set-body">
-        <nav ref={navRef} aria-label="Rubriques des paramètres" className="hold-set-nav" onKeyDown={onNavKey}>
+        <nav ref={navRef} aria-label="Rubriques des paramètres" className="hold-set-nav">
           <label className="hold-set-search" data-typed={searching || undefined}>
             <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24">
               <circle cx="11" cy="11" r="7" />
@@ -189,6 +202,7 @@ export function SettingsWindow({ settings, theme }: { settings: SettingsView; th
               tabIndex={s.id === section ? 0 : -1}
               className="hold-set-nav-item"
               onClick={() => go(s.id)}
+              onKeyDown={onNavKey}
             >
               <span className="hold-set-nav-name">{s.name}</span>
               {searching && found > 0 && <span className="hold-set-nav-badge">{found}</span>}
@@ -268,7 +282,7 @@ export function SettingsWindow({ settings, theme }: { settings: SettingsView; th
               </button>
             )}
             {!broken && (
-              <button type="button" className="hold-set-reset" disabled={toReset === 0} onClick={() => setConfirm(section)}>
+              <button ref={resetButton} type="button" className="hold-set-reset" disabled={toReset === 0} onClick={() => setConfirm(section)}>
                 Rétablir cette rubrique
               </button>
             )}
@@ -334,7 +348,29 @@ function ResetDialog({
   onReset: () => void;
 }) {
   const resetRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   useEffect(() => resetRef.current?.focus(), []);
+  // The dialog keeps the keyboard: Tab turns between its buttons, and a focus gone outside (a click on the veil)
+  // comes back to it.
+  useEffect(() => {
+    const back = (e: FocusEvent) => {
+      if (!dialogRef.current?.contains(e.target as Node)) resetRef.current?.focus();
+    };
+    document.addEventListener("focusin", back);
+    return () => document.removeEventListener("focusin", back);
+  }, []);
+  const onKeyDown = (e: ReactKeyboardEvent) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      onCancel();
+    } else if (e.key === "Tab") {
+      const buttons = [...(dialogRef.current?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
+      const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
+      const next = buttons[(i + (e.shiftKey ? -1 : 1) + buttons.length) % buttons.length];
+      e.preventDefault();
+      next?.focus();
+    }
+  };
   const list = resetList(section, settings.values, settings.defaults, facts);
   const count = settings.notDefault[section];
   const name = SECTION_NAMES[section];
@@ -344,13 +380,9 @@ function ResetDialog({
         role="dialog"
         aria-modal="true"
         aria-label={`Rétablir la rubrique ${name} ?`}
+        ref={dialogRef}
         className="hold-set-dialog"
-        onKeyDown={(e) => {
-          if (e.key === "Escape") {
-            e.preventDefault();
-            onCancel();
-          }
-        }}
+        onKeyDown={onKeyDown}
       >
         <div className="hold-set-dialog-head">
           <span className="hold-set-dialog-title">Rétablir la rubrique {name} ?</span>

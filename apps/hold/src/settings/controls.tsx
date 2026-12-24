@@ -172,6 +172,8 @@ export function Select<T extends string>({
 }) {
   const [open, setOpen] = useState(false);
   const [hot, setHot] = useState(0);
+  // a list open when the control is greyed (settings.json broken meanwhile) closes: nothing can be picked any more
+  if (open && disabled) setOpen(false);
   const boxRef = useRef<HTMLButtonElement>(null);
   const chosen = choices.find((c) => c.value === value);
   const close = () => {

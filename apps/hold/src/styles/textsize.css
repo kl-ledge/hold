@@ -28,3 +28,23 @@
 .hold-window .hold-row {
   height: var(--hold-row-height, 28px);
 }
+
+/* The command line, its history, the quick jump and the function keys write their size in px (12 and 11): they take
+   the tokens of the same value, which follow Taille du texte (spec: « ligne de commande, barre des touches »). */
+.hold-window .hold-cmdline,
+.hold-window .hold-cmd-history-item,
+.hold-window .hold-jump {
+  font-size: var(--text-sm);
+}
+.hold-window .hold-fkey-key {
+  font-size: var(--text-xs);
+}
+
+/* The list's Ext., Taille and Modifié columns are sized for 13 px: they grow and shrink with the text (×12/13, ×15/13),
+   so a date is never cut. */
+.hold-window[data-text-size="small"] :is(.hold-columns, .hold-row) {
+  grid-template-columns: minmax(0, 1fr) 59px 78px 118px;
+}
+.hold-window[data-text-size="large"] :is(.hold-columns, .hold-row) {
+  grid-template-columns: minmax(0, 1fr) 74px 97px 148px;
+}

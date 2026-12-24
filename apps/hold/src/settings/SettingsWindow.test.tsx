@@ -353,3 +353,56 @@ test("no terminal chosen: the lists show the default this PC has, and a pick sen
   fireEvent.click(screen.getByRole("option", { name: "Invite de commandes" }));
   expect(applied).toEqual([{ key: "terminal", value: { host: "wt", shell: "cmd", distro: null } }]);
 });
+
+test("Rétablir's dialog keeps the keyboard: Tab turns in it, Échap closes it, the focus comes back to the button", () => {
+  render(<SettingsWindow settings={withValues({ theme: "dark" }, { notDefault: { ...settings.notDefault, general: 1 } })} theme={theme} />);
+  const button = screen.getByRole("button", { name: "Rétablir cette rubrique" });
+  fireEvent.click(button);
+  const reset = screen.getByRole("button", { name: "Rétablir" });
+  expect(document.activeElement).toBe(reset);
+  fireEvent.keyDown(reset, { key: "Tab" });
+  expect(document.activeElement?.textContent).toBe("Annuler");
+  fireEvent.keyDown(document.activeElement as Element, { key: "Tab" });
+  expect(document.activeElement).toBe(reset);
+  // a focus gone behind the veil comes back
+  screen.getByRole("radio", { name: "Clair" }).focus();
+  expect(document.activeElement).toBe(reset);
+  fireEvent.keyDown(reset, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(button);
+  expect(calls).toEqual([]);
+});
+
+test("settings.json breaking closes Rétablir's dialog and an open list", () => {
+  const changed = withValues({ theme: "dark" }, { notDefault: { ...settings.notDefault, general: 1 } });
+  const { rerender } = render(<SettingsWindow settings={changed} theme={theme} />);
+  fireEvent.click(screen.getByRole("button", { name: "Rétablir cette rubrique" }));
+  rerender(<SettingsWindow settings={{ ...changed, file: { state: "broken", reason: "x" } }} theme={theme} />);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  rerender(<SettingsWindow settings={changed} theme={theme} />);
+  fireEvent.click(screen.getByRole("button", { name: "Volets et onglets" }));
+  fireEvent.click(screen.getByRole("button", { name: "Tri d’un nouvel onglet" }));
+  expect(screen.getByRole("listbox")).toBeTruthy();
+  rerender(<SettingsWindow settings={{ ...changed, file: { state: "broken", reason: "x" } }} theme={theme} />);
+  expect(screen.queryByRole("listbox")).toBeNull();
+});
+
+test("↑ ↓ in « Chercher un réglage » do not change the section", () => {
+  render(<SettingsWindow settings={settings} theme={theme} />);
+  fireEvent.keyDown(screen.getByRole("searchbox", { name: "Chercher un réglage" }), { key: "ArrowDown" });
+  expect(screen.getByRole("button", { name: "Général" }).getAttribute("aria-current")).toBe("page");
+});
+
+test("without Berth, « Comme Windows » over the default berth sends nothing: Rétablir stays still", () => {
+  render(<SettingsWindow settings={withValues({ theme: "berth" }, { berth: null })} theme={theme} />);
+  fireEvent.click(screen.getByRole("radio", { name: "Comme Windows" }));
+  expect(applied).toEqual([]);
+});
+
+test("WSL without a distribution shows the default one, the first listed", () => {
+  render(
+    <SettingsWindow settings={withValues({ commandLine: { visible: true, terminal: { host: "wt", shell: "wsl", distro: null } } })} theme={theme} />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Ligne de commande" }));
+  expect(screen.getByRole("button", { name: "Shell" }).textContent).toBe("Ubuntu (WSL)");
+});

@@ -1163,4 +1163,13 @@ STATES.push(
   })),
 );
 
+// Taille du texte in the files window (no mockup draws it: the spec gives 12/24, 13/28 and 15/32 px)
+LOT6["taille-petite"] = (s) => {
+  s.theme.textSize = "small";
+};
+LOT6["taille-grande"] = (s) => {
+  s.theme.textSize = "large";
+};
+STATES.push(...["taille-petite", "taille-grande"].map((scene) => ({ name: `fichiers-${scene}`, state: "normal", ops6: scene })));
+
 module.exports = { scenario, STATES, THUMBS, thumbOf, LOT3, LOT4, LOT5, LOT6 };
