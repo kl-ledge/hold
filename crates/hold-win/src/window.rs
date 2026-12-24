@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Özer Güzel (gelenmedya). MIT License: see vendor/rustyfiles/LICENSE.
 // From rustyfiles crates/rf-win/src/window.rs at 00303a5, adapted for Hold.
 
-//! The main window's frame: a dark or light frame, Windows 11's corners.
+//! The main window's frame: a dark or light frame, Windows 11's corners; and whether it is in
+//! front, or its taskbar button flashes instead.
 //!
 //! From rustyfiles: `set_dark_mode` and `set_round_corners`, here returning their errors.
 
@@ -9,6 +10,9 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Dwm::{
     DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
     DWMWINDOWATTRIBUTE, DwmGetWindowAttribute, DwmSetWindowAttribute,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    FLASHW_TIMERNOFG, FLASHW_TRAY, FLASHWINFO, FlashWindowEx, GetForegroundWindow,
 };
 
 /// Draws the window's frame dark or light, to follow the theme.
@@ -42,6 +46,28 @@ pub fn resize_edge(scale: f64) -> i32 {
     unsafe {
         GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi)
     }
+}
+
+/// Whether the window is the one in front, which has the keyboard.
+pub fn is_front(hwnd: isize) -> bool {
+    // SAFETY: no argument; the handle given, null at times, is only compared.
+    // https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-getforegroundwindow
+    hwnd != 0 && unsafe { GetForegroundWindow() }.0 as isize == hwnd
+}
+
+/// Flashes the window's taskbar button until the window comes to the front.
+pub fn flash(hwnd: isize) {
+    let how = FLASHWINFO {
+        cbSize: size_of::<FLASHWINFO>() as u32,
+        hwnd: HWND(hwnd as *mut _),
+        dwFlags: FLASHW_TRAY | FLASHW_TIMERNOFG,
+        uCount: 0,
+        dwTimeout: 0,
+    };
+    // SAFETY: `how` is a live FLASHWINFO of the size it says; an invalid `hwnd` flashes nothing.
+    // (what it returns is how the window was before, not an error)
+    // https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-flashwindowex
+    let _ = unsafe { FlashWindowEx(&how) };
 }
 
 fn set_attribute<T>(
@@ -139,6 +165,14 @@ mod tests {
     fn round_corners_are_accepted() {
         let window = TestWindow::new();
         set_round_corners(window.0).expect("round corners");
+    }
+
+    #[test]
+    fn a_hidden_window_is_not_in_front() {
+        let window = TestWindow::new();
+        flash(window.0);
+        assert!(!is_front(window.0));
+        assert!(!is_front(0), "whatever is in front, or nothing");
     }
 
     #[test]

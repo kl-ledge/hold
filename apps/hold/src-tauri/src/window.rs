@@ -7,7 +7,7 @@ use tauri::{
     WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
-use hold_win::window::{set_dark_frame, set_round_corners};
+use hold_win::window::{flash, is_front, set_dark_frame, set_round_corners};
 
 /// Label of the files window; `capabilities/main.json` grants it Hold's commands.
 pub const MAIN: &str = "main";
@@ -62,6 +62,27 @@ pub fn create_main(app: &AppHandle, place: Option<WindowPlace>) -> tauri::Result
         }
     });
     Ok(window)
+}
+
+/// Brings the files window to the front, restored if it was minimized; if Windows refuses, its
+/// taskbar button flashes. Returns at once: the window's thread does it. Not to be called inside
+/// a message of that thread, which would do it there and then.
+pub fn to_front(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(main) = handle.get_webview_window(MAIN) else {
+            return;
+        };
+        if main.is_minimized().unwrap_or(false) {
+            let _ = main.unminimize();
+        }
+        let _ = main.set_focus();
+        if let Ok(hwnd) = main.hwnd()
+            && !is_front(hwnd.0 as isize)
+        {
+            flash(hwnd.0 as isize);
+        }
+    });
 }
 
 /// A rectangle of the desktop, in physical pixels.

@@ -95,8 +95,9 @@ impl PipeServer {
     /// it wrote can be read.
     ///
     /// # Errors
-    /// Fails once [`close`](Self::close) is called. Also when Windows refuses what the session
-    /// or the next one needs: the client is then turned away, and `accept` may be called again.
+    /// `NotConnected` once [`close`](Self::close) is called, and only then: no client comes any
+    /// more. Any other kind when Windows refuses what the session or the next one needs: the
+    /// client is then turned away, and `accept` may be called again.
     pub fn accept(&self) -> io::Result<PipeStream> {
         let mut waiting = lock(&self.waiting);
         let pipe = handle(waiting.as_ref().ok_or_else(closed)?);
@@ -104,7 +105,7 @@ impl PipeServer {
         // SAFETY: `pipe` is an overlapped instance, kept open by `waiting`, locked here;
         // `overlapped` keeps the OVERLAPPED alive until the wait for a client has ended.
         // https://learn.microsoft.com/windows/win32/api/namedpipeapi/nf-namedpipeapi-connectnamedpipe
-        let connected = overlapped(pipe, &done, &self.stop, |ov| unsafe {
+        let connected = overlapped(pipe, &done, &self.stop, None, |ov| unsafe {
             ConnectNamedPipe(pipe, Some(ov))
         });
         match connected {
@@ -144,6 +145,8 @@ pub struct PipeStream {
     shared: Arc<Shared>,
     /// Set by Windows when this clone's input or output has ended.
     done: OwnedHandle,
+    /// Until when this clone's reads wait.
+    read_until: Option<Instant>,
 }
 
 /// What the clones of a stream share.
@@ -169,6 +172,7 @@ impl PipeStream {
                 stop,
             }),
             done,
+            read_until: None,
         }
     }
 
@@ -223,6 +227,12 @@ impl PipeStream {
         }
     }
 
+    /// Until when the reads of this handle wait, `None` for ever: one that has nothing to give
+    /// by then fails with `TimedOut`. Its clones are not concerned.
+    pub fn read_until(&mut self, until: Option<Instant>) {
+        self.read_until = until;
+    }
+
     /// Another handle on the same end, for another thread.
     ///
     /// # Errors
@@ -231,6 +241,7 @@ impl PipeStream {
         Ok(PipeStream {
             shared: self.shared.clone(),
             done: new_event()?,
+            read_until: None,
         })
     }
 
@@ -260,13 +271,21 @@ impl Read for PipeStream {
             // returns once the read has ended, so the OVERLAPPED and `buf`, borrowed by this
             // call and touched by nothing else, outlive it.
             // https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-readfile
-            let read = overlapped(pipe, &self.done, &self.shared.stop, |ov| unsafe {
-                ReadFile(pipe, Some(&mut buf[..most]), None, Some(ov))
-            });
+            let read = overlapped(
+                pipe,
+                &self.done,
+                &self.shared.stop,
+                self.read_until,
+                |ov| unsafe { ReadFile(pipe, Some(&mut buf[..most]), None, Some(ov)) },
+            );
             match read {
                 // the other end wrote nothing, literally: not the end
                 Ok(0) => {}
                 Ok(got) => return Ok(got),
+                // (cancelled, and not by `shutdown`: it waited long enough)
+                Err(e) if is(&e, &[ERROR_OPERATION_ABORTED]) && self.shared.pipe().is_some() => {
+                    return Err(io::ErrorKind::TimedOut.into());
+                }
                 Err(e) if ended(&e) => return Ok(0),
                 Err(e) => return Err(os_error(&e)),
             }
@@ -288,7 +307,7 @@ impl Write for PipeStream {
         // SAFETY: as for the read: the pipe, the OVERLAPPED and `buf` outlive the write, which
         // has ended when `overlapped` returns.
         // https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-writefile
-        overlapped(pipe, &self.done, &self.shared.stop, |ov| unsafe {
+        overlapped(pipe, &self.done, &self.shared.stop, None, |ov| unsafe {
             WriteFile(pipe, Some(&buf[..most]), None, Some(ov))
         })
         .map_err(|e| {
@@ -392,8 +411,8 @@ fn check_owner(pipe: &OwnedHandle, user: Option<&str>) -> io::Result<()> {
     ))
 }
 
-/// Starts an input or output on `pipe` and waits for its end, cancelling it when `stop` is set
-/// (`ERROR_OPERATION_ABORTED` then, unless it ended first). Gives the bytes moved.
+/// Starts an input or output on `pipe` and waits for its end, cancelling it when `stop` is set or
+/// `until` is past (`ERROR_OPERATION_ABORTED` then, unless it ended first). Gives the bytes moved.
 ///
 /// Whatever happens, nothing is under way any more when it returns: what `start` handed to
 /// Windows has to live until then, no longer.
@@ -401,6 +420,7 @@ fn overlapped(
     pipe: HANDLE,
     done: &OwnedHandle,
     stop: &OwnedHandle,
+    until: Option<Instant>,
     start: impl FnOnce(*mut OVERLAPPED) -> windows::core::Result<()>,
 ) -> windows::core::Result<usize> {
     let mut ov = OVERLAPPED {
@@ -413,9 +433,14 @@ fn overlapped(
         Err(e) if !is(&e, &[ERROR_IO_PENDING]) => return Err(e),
         _ => {}
     }
+    // (a ms more, so that it is past; `INFINITE` is `u32::MAX`)
+    let wait = until.map_or(INFINITE, |until| {
+        let left = until.saturating_duration_since(Instant::now()).as_millis();
+        (left + 1).min(u128::from(INFINITE - 1)) as u32
+    });
     // SAFETY: both are live events.
     // https://learn.microsoft.com/windows/win32/api/synchapi/nf-synchapi-waitformultipleobjects
-    let woke = unsafe { WaitForMultipleObjects(&[handle(done), handle(stop)], false, INFINITE) };
+    let woke = unsafe { WaitForMultipleObjects(&[handle(done), handle(stop)], false, wait) };
     if woke != WAIT_OBJECT_0 {
         // SAFETY: `ov` names what was started on `pipe`; it may have ended already.
         // https://learn.microsoft.com/windows/win32/fileio/cancelioex-func
@@ -620,6 +645,26 @@ mod tests {
     }
 
     #[test]
+    fn a_read_gives_up_at_its_time() {
+        let (_server, session, mut client) = pair("late");
+        let mut waiting = session.try_clone().expect("cloned");
+        waiting.read_until(Some(Instant::now() + SHORT));
+        let start = Instant::now();
+        let (late, mut waiting) = soon(move || (waiting.read(&mut [0; 16]), waiting));
+        assert_eq!(late.expect_err("too late").kind(), ErrorKind::TimedOut);
+        assert!(start.elapsed() >= SHORT);
+
+        // nothing is lost, and what is there already is given though the time is past
+        client.write_all(b"at last").expect("written");
+        let mut got = [0; 7];
+        waiting.read_until(None);
+        waiting.read_exact(&mut got[..3]).expect("read");
+        waiting.read_until(Some(start));
+        waiting.read_exact(&mut got[3..]).expect("read");
+        assert_eq!(&got, b"at last");
+    }
+
+    #[test]
     fn close_ends_accept() {
         let name = name("close");
         let server = Arc::new(PipeServer::bind(&name).expect("bound"));
@@ -632,10 +677,12 @@ mod tests {
         assert!(under_way.recv_timeout(SHORT).is_err(), "nobody connects");
         let closing = server.clone();
         soon(move || closing.close());
-        assert!(under_way.recv_timeout(LONG).expect("ends").is_err());
+        let ended = under_way.recv_timeout(LONG).expect("ends");
+        assert_eq!(ended.expect_err("closed").kind(), ErrorKind::NotConnected);
 
         let accepting = server.clone();
-        assert!(soon(move || accepting.accept().map(|_| ())).is_err());
+        let after = soon(move || accepting.accept().map(|_| ()));
+        assert_eq!(after.expect_err("closed").kind(), ErrorKind::NotConnected);
         assert!(
             PipeStream::connect(&name, Duration::ZERO).is_err(),
             "nobody can connect any more"

@@ -23,6 +23,11 @@ pub const GREETING: Duration = Duration::from_secs(5);
 /// another one to end first; a folder may be on a share that answers slowly.
 pub const ANSWER: Duration = Duration::from_secs(150);
 
+/// How long a Hold that runs without its pipe has to open it: one that starts opens it once its
+/// window is made.
+#[cfg(any(windows, test))]
+const STARTING: Duration = Duration::from_secs(2);
+
 const CUT: &str = "The connection to Hold was cut before it answered: whether it carried out the request is not known. The next call connects again.";
 const SILENT: &str = "Hold took the connection but does not answer. Try again in a moment.";
 
@@ -281,10 +286,37 @@ fn unreachable(error: &io::Error) -> String {
         ErrorKind::PermissionDenied => {
             "Hold runs under another Windows account, or refuses this one: run the agent under the account of the person who uses Hold.".into()
         }
+        ErrorKind::ConnectionRefused => {
+            "Hold does not accept agents: \"agents\" is false in its settings.json, or this Hold is too old.".into()
+        }
+        ErrorKind::ConnectionAborted => {
+            "Hold is closing. Start it again once it is closed, then try again.".into()
+        }
         ErrorKind::TimedOut => {
             "Hold is busy and took no new connection. Try again in a moment.".into()
         }
         _ => format!("Hold cannot be reached: {error}"),
+    }
+}
+
+/// Connects with `connect`. When there is no pipe, `why` says what the caller is told: the error
+/// is of its kind. `ConnectionRefused`, a Hold without its pipe, is believed after `limit` only.
+#[cfg(any(windows, test))]
+fn reach<T>(
+    connect: impl Fn() -> io::Result<T>,
+    why: impl Fn() -> ErrorKind,
+    limit: Duration,
+) -> io::Result<T> {
+    let start = Instant::now();
+    loop {
+        let missing = match connect() {
+            Err(e) if e.kind() == ErrorKind::NotFound => why(),
+            connected => return connected,
+        };
+        if missing != ErrorKind::ConnectionRefused || start.elapsed() >= limit {
+            return Err(missing.into());
+        }
+        thread::sleep(Duration::from_millis(100));
     }
 }
 
@@ -295,11 +327,18 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// The link to the Hold that runs under the application identifier `identifier`.
 #[cfg(windows)]
 pub fn to_hold(identifier: &str, client: ClientName) -> WireLink {
+    use hold_win::instance::{Presence, presence};
     use hold_win::pipe::{PipeStream, pipe_name};
 
     let name = pipe_name(identifier);
+    let identifier = identifier.to_owned();
+    let why = move || match presence(&identifier) {
+        Presence::Absent => ErrorKind::NotFound,
+        Presence::Running => ErrorKind::ConnectionRefused,
+        Presence::Closing => ErrorKind::ConnectionAborted,
+    };
     let connect = move || {
-        let reader = PipeStream::connect(&name, GREETING)?;
+        let reader = reach(|| PipeStream::connect(&name, GREETING), &why, STARTING)?;
         let (writer, whole) = (reader.try_clone()?, reader.try_clone()?);
         Ok(Wire {
             reader: Box::new(reader),

@@ -327,6 +327,8 @@ pub struct SettingsValues {
     pub letters: Letters,
     /// `functionBar`.
     pub function_bar: bool,
+    /// `agents`.
+    pub agents: bool,
     /// `editor`.
     pub editor: Option<String>,
     /// `commandHistory`: how many commands it holds (« Effacer » is greyed at 0).
@@ -831,6 +833,11 @@ impl Core {
             touched.push("functionBar");
             self.function_bar = read.function_bar;
         }
+        if changed!(agents) {
+            touched.push("agents");
+            self.agents_on = read.agents;
+            fx.agents = true;
+        }
         if changed!(editor) {
             touched.push("editor");
             self.editor = read.editor.clone();
@@ -1070,6 +1077,7 @@ impl Core {
                 show_hidden: self.show_hidden,
                 letters: self.letters,
                 function_bar: self.function_bar,
+                agents: self.agents_on,
                 editor: self.editor.clone(),
                 command_history: self.command_history.len(),
                 index_drives: self.search.index_drives.clone(),
@@ -1085,6 +1093,7 @@ impl Core {
                     show_hidden: d.show_hidden,
                     letters: d.letters,
                     function_bar: d.function_bar,
+                    agents: d.agents,
                     editor: d.editor,
                     command_history: 0,
                     index_drives: d.index_drives,

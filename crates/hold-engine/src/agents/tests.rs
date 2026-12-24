@@ -17,7 +17,7 @@ use hold_core::entry::{Entry, EntryKind, attrs};
 use hold_core::keymap::Action;
 use hold_core::listing::{FolderSize, ListError};
 use hold_core::messages::OpenFailure;
-use hold_core::search::{Advanced, ContentRule, Hit, Places, Query, Rank, RootState};
+use hold_core::search::{Advanced, ContentRule, DateRule, Hit, Places, Query, Rank, RootState};
 use hold_core::settings::Settings;
 use hold_core::snapshot::{ListingState, Snapshot};
 use hold_core::sort::{SortDir, SortKey, SortSpec};
@@ -165,7 +165,7 @@ impl FindIndex for Fake {
 }
 
 /// `D:\sans fin` holds `trouvé.txt` and a folder that lists once the gate opens; `D:\x` three
-/// files, one of them only online.
+/// files, one of them only online; `D:\daté` one file whose date is not known.
 impl FindSource for Fake {
     fn list(&self, dir_path: &Path) -> Result<Vec<Entry>, FindSkip> {
         let online = Entry::new("nuage.txt", EntryKind::File, 5, 1000, 0x40_0000);
@@ -176,6 +176,7 @@ impl FindSource for Fake {
         match dir_path.to_string_lossy().as_ref() {
             r"D:\sans fin" => Ok(vec![file("trouvé.txt", 3), dir("bloque")]),
             r"D:\x" => Ok(vec![file("a.txt", 1), file("b.txt", 2), online]),
+            r"D:\daté" => Ok(vec![Entry::new("a.txt", EntryKind::File, 1, 0, 0)]),
             _ => Err(FindSkip::Gone),
         }
     }
@@ -680,6 +681,31 @@ fn a_file_search_stops_at_its_time() {
     assert_eq!(found(&items), ["trouvé.txt"]);
     assert_eq!(items[0].size, Some(3));
     assert!(timed_out && !truncated);
+}
+
+/// What `hold-mcp` asks to have the disk walked rather than the index: `D:` is indexed, and the
+/// index knows nothing of this file.
+#[test]
+fn a_date_before_all_walks_and_finds_an_entry_without_a_date() {
+    let r = rig();
+    let mut agent = r.agent();
+    let rule = Advanced {
+        modified: Some(DateRule::Since { ms: i64::MIN }),
+        ..Advanced::named("a.txt", Places::Folders(vec![r"D:\daté".into()]))
+    };
+    let Reply::Files(walked) = agent.ask(Request::SearchFiles {
+        rule,
+        max: 10,
+        timeout_s: 60,
+    }) else {
+        panic!("no files");
+    };
+    assert_eq!(found(&walked.items), ["a.txt"]);
+    // (the size: read on the disk)
+    assert_eq!(
+        (walked.items[0].size, walked.items[0].modified_ms),
+        (Some(1), None)
+    );
 }
 
 #[test]

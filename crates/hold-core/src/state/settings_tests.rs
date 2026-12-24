@@ -164,6 +164,31 @@ fn changes_made_while_broken_survive_the_repair() {
     assert_eq!(s.editor.as_deref(), Some("ed.exe"), "the repair's");
 }
 
+/// `agents` turned off by hand is told to the service, kept, and shown; read again as it was, it
+/// tells nothing.
+#[test]
+fn agents_turned_off_in_the_file_are_told() {
+    let mut core = listed(r"D:\x", vec![]);
+    let on = core.settings();
+    assert!(on.agents && core.snapshot().settings.values.agents);
+    let off = Settings {
+        agents: false,
+        ..on.clone()
+    };
+    assert!(
+        core.reload_settings(Some(on.clone()), off.clone(), Vec::new())
+            .agents
+    );
+    assert!(!core.settings().agents && !core.snapshot().settings.values.agents);
+    let same = core.reload_settings(Some(off.clone()), off.clone(), Vec::new());
+    assert!(!same.agents);
+    assert!(
+        core.reload_settings(Some(off), on, Vec::new()).agents,
+        "back on"
+    );
+    assert!(core.settings().agents);
+}
+
 /// A file that appears (none before) is read whole.
 #[test]
 fn a_file_with_nothing_before_is_read_whole() {

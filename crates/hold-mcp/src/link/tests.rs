@@ -280,9 +280,42 @@ fn why_it_cannot_connect_is_said() {
         why(ErrorKind::NotFound),
         "Hold is not running. Start Hold, then try again."
     );
+    assert_eq!(
+        why(ErrorKind::ConnectionRefused),
+        "Hold does not accept agents: \"agents\" is false in its settings.json, or this Hold is too old."
+    );
+    assert!(why(ErrorKind::ConnectionAborted).contains("closing"));
     assert!(why(ErrorKind::PermissionDenied).contains("account"));
     assert!(why(ErrorKind::TimedOut).contains("busy"));
     assert!(why(ErrorKind::Other).contains("cannot be reached"));
+}
+
+#[test]
+fn a_hold_that_starts_is_given_time_to_open_its_pipe() {
+    let missing = || Err::<(), _>(ErrorKind::NotFound.into());
+    // none runs, or it closes: said at once
+    for kind in [ErrorKind::NotFound, ErrorKind::ConnectionAborted] {
+        let start = Instant::now();
+        assert_eq!(reach(missing, || kind, LONG).unwrap_err().kind(), kind);
+        assert!(start.elapsed() < LONG / 2);
+    }
+    let running = || ErrorKind::ConnectionRefused;
+    let limit = Duration::from_millis(150);
+    let start = Instant::now();
+    let refused = reach(missing, running, limit).unwrap_err();
+    assert_eq!(refused.kind(), ErrorKind::ConnectionRefused);
+    assert!(start.elapsed() >= limit);
+
+    let tries = AtomicUsize::new(0);
+    let third = || match tries.fetch_add(1, Ordering::SeqCst) {
+        2 => Ok(()),
+        _ => missing(),
+    };
+    assert!(reach(third, running, LONG).is_ok());
+    // another error is not about the pipe's absence
+    let busy = || Err::<(), _>(ErrorKind::TimedOut.into());
+    let error = reach(busy, running, LONG).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::TimedOut);
 }
 
 /// Over the real pipe: a Hold that is not there, then one that answers, then one that left.

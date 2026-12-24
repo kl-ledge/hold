@@ -158,6 +158,10 @@ impl Outside for TauriOut {
             });
     }
 
+    fn agents_changed(&self) {
+        crate::agents::changed(&self.app);
+    }
+
     fn terminal(&self, terminal: &Terminal, dir: &Path) -> Result<(), String> {
         hold_win::terminal::open(terminal, dir).map_err(|e| e.message)
     }
