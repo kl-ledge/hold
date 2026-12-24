@@ -33,6 +33,9 @@ function withValues(values: Partial<SettingsView["values"]>, more: Partial<Setti
   return { ...settings, ...more, values: { ...settings.values, ...values } };
 }
 
+/** PowerShell 7 chosen, and gone from this PC since (the fixture has no pwsh). */
+const pwshGone = withValues({ commandLine: { visible: true, terminal: { host: "wt", shell: "pwsh" } } });
+
 beforeEach(() => {
   calls.length = 0;
   applied.length = 0;
@@ -119,7 +122,7 @@ test("Volets et onglets: a new tab's view, place and the function key bar", () =
 });
 
 test("Ligne de commande: a shell no longer on this PC says « (introuvable) », Effacer is greyed at 0", () => {
-  const { rerender } = render(<SettingsWindow settings={settings} theme={theme} />);
+  const { rerender } = render(<SettingsWindow settings={pwshGone} theme={theme} />);
   fireEvent.click(screen.getByRole("button", { name: "Ligne de commande" }));
   expect(screen.getByRole("button", { name: "Hôte du terminal" }).textContent).toBe("Terminal Windows");
   expect(screen.getByRole("button", { name: "Shell" }).textContent).toBe("PowerShell 7 (introuvable)");
@@ -200,7 +203,7 @@ test("while settings.json does not read, nothing can be changed", () => {
 });
 
 test("Terminal's lists open as Hold's menus: a gone choice stays « (introuvable) », Échap closes only the list", () => {
-  render(<SettingsWindow settings={settings} theme={theme} />);
+  render(<SettingsWindow settings={pwshGone} theme={theme} />);
   fireEvent.click(screen.getByRole("button", { name: "Ligne de commande" }));
   fireEvent.click(screen.getByRole("button", { name: "Shell" }));
   const options = screen.getAllByRole("option");
@@ -218,4 +221,16 @@ test("Terminal's lists open as Hold's menus: a gone choice stays « (introuvable
     { key: "terminal", value: { host: "wt", shell: "wsl", distro: "Ubuntu" } },
     { key: "terminal", value: { host: "console", shell: "pwsh" } },
   ]);
+});
+
+test("no terminal chosen: the lists show the default this PC has, and a pick sends both parts", () => {
+  render(<SettingsWindow settings={settings} theme={theme} />);
+  fireEvent.click(screen.getByRole("button", { name: "Ligne de commande" }));
+  // the fixture has Windows Terminal and no PowerShell 7
+  expect(screen.getByRole("button", { name: "Hôte du terminal" }).textContent).toBe("Terminal Windows");
+  expect(screen.getByRole("button", { name: "Shell" }).textContent).toBe("Windows PowerShell");
+  fireEvent.click(screen.getByRole("button", { name: "Shell" }));
+  expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Windows PowerShell", "Invite de commandes", "Ubuntu (WSL)"]);
+  fireEvent.click(screen.getByRole("option", { name: "Invite de commandes" }));
+  expect(applied).toEqual([{ key: "terminal", value: { host: "wt", shell: "cmd" } }]);
 });
