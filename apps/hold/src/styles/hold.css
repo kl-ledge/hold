@@ -943,17 +943,13 @@ input:focus-visible {
 }
 
 /* Column headers and rows share their columns. */
+/* (their tracks follow `display.columns`, set on the pane by `tracksOf`; a search's results put « Dossier » after the
+   name, as the mockup's columns) */
 .hold-columns,
 .hold-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 64px 84px 128px;
+  grid-template-columns: var(--hold-tracks, minmax(0, 1fr) 64px 84px 128px);
   gap: 8px;
-}
-
-/* A search's results: « Dossier » after the name (the mockup's columns). */
-.hold-pane.is-results .hold-columns,
-.hold-pane.is-results .hold-row {
-  grid-template-columns: minmax(0, 1fr) 168px 32px 64px 116px;
 }
 
 .hold-row-folder {
@@ -974,8 +970,30 @@ input:focus-visible {
 }
 
 .hold-column {
+  position: relative;
   min-width: 0;
   white-space: nowrap;
+}
+
+/* The edge between two headers, pulled to change a width: 8 px over the gap. */
+.hold-column-edge {
+  position: absolute;
+  top: -6px;
+  bottom: -6px;
+  right: -8px;
+  width: 8px;
+  cursor: col-resize;
+  z-index: 1;
+  touch-action: none;
+}
+
+/* Attr.: the row's letters, as Ext. */
+.hold-row-attr {
+  white-space: nowrap;
+  overflow: hidden;
+  color: var(--at-ink2);
+  font-family: var(--hold-mono);
+  font-size: var(--text-sm);
 }
 
 .hold-column:hover,
@@ -1040,6 +1058,7 @@ input:focus-visible {
    cursor it keeps the cursor's wash and edge. */
 .hold-row.is-marked,
 .hold-row.is-marked .hold-row-ext,
+.hold-row.is-marked .hold-row-attr,
 .hold-row.is-marked .hold-row-date,
 .hold-tile.is-marked {
   color: var(--at-coral);
@@ -2136,14 +2155,7 @@ input:focus-visible {
   z-index: 2;
 }
 
-.hold-row-name.is-renaming {
-  grid-column: 1 / span 2;
-}
-
-/* (in a search's results, over Dossier too) */
-.hold-pane.is-results .hold-row-name.is-renaming {
-  grid-column: 1 / span 3;
-}
+/* (the rename field's cells: see `renameSpan`, set on the cell) */
 
 .hold-rename-place {
   position: relative;

@@ -289,7 +289,7 @@ const GRIP_DOTS = [4.5, 13.5].flatMap((x) => [0, 3.5, 7].map((y) => [x, y] as co
  * The drag grip of a favourites row, in an 8 px box its right column overflows, as the mockup's.
  * @returns The grip.
  */
-function GripDots() {
+export function GripDots() {
   return (
     <svg aria-hidden="true" className="hold-set-handle" width="8" height="8" viewBox="0 0 8 8">
       {GRIP_DOTS.map(([x, y]) => (

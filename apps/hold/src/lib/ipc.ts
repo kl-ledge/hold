@@ -10,6 +10,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   Action,
   Advanced,
+  ColumnId,
   FavoriteEdit,
   JumpFrom,
   MenuAt,
@@ -359,6 +360,9 @@ export const settingsUndo = () => invoke<void>("settings_undo");
  * @returns The command's pending result.
  */
 export const favoriteEdit = (edit: FavoriteEdit) => invoke<void>("favorite_edit", { edit });
+
+/** A column's width, pulled by its header in the pane: kept and saved, said nowhere. */
+export const columnWidth = (id: ColumnId, width: number) => invoke<void>("column_width", { id, width });
 
 /**
  * « Fichiers » in the Settings window's title bar: the files window to the front. (The gear button and Ctrl , open

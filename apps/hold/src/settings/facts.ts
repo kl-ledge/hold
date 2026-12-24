@@ -1,5 +1,5 @@
 import { ACCENT_TINTS } from "../lib/accent";
-import type { DriveRow, Installed, SettingChange, SettingsSection, SettingsValues, Terminal, UiScale } from "../lib/snapshot";
+import type { ColumnId, DriveRow, Installed, SettingChange, SettingsSection, SettingsValues, Terminal, UiScale } from "../lib/snapshot";
 
 /** What a setting's text depends on beyond its value. */
 export interface FactContext {
@@ -17,7 +17,7 @@ export type SettingKey = Exclude<SettingChange["key"], "reset">;
 /** The settings « Rétablir cette rubrique » puts back, by section (dev-back's contract, 38dd9af). */
 export const SECTION_KEYS: Record<SettingsSection, readonly SettingKey[]> = {
   general: ["theme", "accent", "startupTabs", "startupPanes"],
-  display: ["uiScale", "showHidden"],
+  display: ["uiScale", "showHidden", "columns"],
   panes: ["newTabView", "newTabSort", "newTabPath", "newTabAt", "functionBar", "letters"],
   commandLine: ["commandLine", "terminal"],
   copies: ["speedLimit", "verify", "deleteDefault", "confirmRecycle"],
@@ -51,6 +51,15 @@ export function scaleText(scale: UiScale): string {
   return `${scale}\u00a0%`;
 }
 
+/** Each column's name, as Affichage › Colonnes and the Details view's headers write it (mockup `affichage.png`, spec « Affichage »). */
+export const COLUMN_NAMES: Record<ColumnId, string> = {
+  name: "Nom",
+  ext: "Ext.",
+  size: "Taille",
+  modified: "Modifié",
+  attributes: "Attributs",
+};
+
 /** Each setting's label, as its row writes it. */
 export const LABELS: Record<SettingKey, string> = {
   theme: "Thème",
@@ -59,6 +68,7 @@ export const LABELS: Record<SettingKey, string> = {
   startupPanes: "Volets",
   uiScale: "Taille de l’interface",
   showHidden: "Fichiers cachés et système",
+  columns: "Colonnes",
   newTabView: "Vue d’un nouvel onglet",
   newTabSort: "Tri d’un nouvel onglet",
   newTabPath: "Nouvel onglet (Ctrl\u00a0T)",
@@ -179,6 +189,8 @@ export function changeOf(key: SettingKey, v: SettingsValues): SettingChange {
       return { key, value: v.display.uiScale };
     case "showHidden":
       return { key, value: v.showHidden };
+    case "columns":
+      return { key, value: v.display.columns };
     case "newTabView":
       return { key, value: v.panes.newTabView };
     case "newTabSort":
@@ -271,6 +283,9 @@ export function valueText(change: SettingChange, ctx: FactContext): string {
     }
     case "uiScale":
       return scaleText(change.value);
+    case "columns":
+      // (the list of « Rétablir »: the columns shown, in their order; the bottom line has its own, see `changeText`)
+      return change.value.map((c) => COLUMN_NAMES[c.id]).join(", ");
     case "showHidden":
       return change.value ? "affichés" : "masqués";
     case "functionBar":
