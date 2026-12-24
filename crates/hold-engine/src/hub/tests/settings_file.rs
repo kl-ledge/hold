@@ -163,18 +163,26 @@ fn a_broken_file_with_a_change_waiting_is_not_read_in_a_loop() {
     r.hub
         .intent_wait(|core| core.apply_setting(SettingChange::ShowHidden(true)));
     std::thread::sleep(Duration::from_millis(300));
-    let before = disk(&r).reads();
+    let (reads_before, (waits_before, early_before)) = (disk(&r).reads(), disk(&r).waits());
     let since = Instant::now();
     std::thread::sleep(Duration::from_secs(2));
-    let reads = disk(&r).reads() - before;
-    // (bounded on the time that passed, which a loaded machine makes longer than 2 s; a
-    // loop reads thousands of times)
-    let rounds = since.elapsed().as_millis() / crate::settings_file::CHECK_EVERY.as_millis();
-    assert!(
-        reads as u128 <= rounds + 2,
-        "the settings thread read the file {reads} times in {:?}",
+    let reads = disk(&r).reads() - reads_before;
+    let (waits, early) = disk(&r).waits();
+    let (waits, early) = (waits - waits_before, early - early_before);
+    let said = format!(
+        "the settings thread read the file {reads} times in {:?}, after {waits} waits, \
+         {early} of them woken early",
         since.elapsed()
     );
+    // each look at the file follows a wait (one begun before counted at most): a loop looks
+    // without waiting, thousands of times
+    assert!(reads <= waits + 1, "{said}");
+    // the waits are the time's, a second each, on a loaded machine too; one ends early when
+    // a change is offered, or when Windows wakes the thread without one (spurious wakeups
+    // are allowed), which a CI run saw: 5 reads in 2.0 s (#48). Never over and over.
+    let rounds = since.elapsed().as_millis() / crate::settings_file::CHECK_EVERY.as_millis();
+    assert!((waits - early) as u128 <= rounds + 1, "{said}");
+    assert!(early as u128 <= rounds + 2, "{said}");
     // repaired: the change made meanwhile is written, the repair kept
     std::fs::write(&path, "{ \"repaired\": 1, \"version\": 2 }").unwrap();
     until(|| json(&path).get("showHidden") == Some(&serde_json::json!(true)));
@@ -256,5 +264,74 @@ fn a_removed_file_is_written_again_at_the_next_change() {
         .intent_wait(|core| core.apply_setting(SettingChange::ShowHidden(true)));
     r.hub.flush();
     assert_eq!(json(&path)["showHidden"], true);
+    cleanup(&path);
+}
+
+#[test]
+fn the_keys_are_exported_and_imported_off_the_window_s_thread() {
+    use hold_core::keymap::{KeyResolve, KeyTry};
+    use hold_core::state::{KeyDone, KeymapPreview};
+    let (path, r) = started_from(BY_HAND);
+    assert!(matches!(
+        r.hub.keymap_try(Action::Favorites, 0, "Alt+ArrowDown"),
+        KeyTry::Taken { .. }
+    ));
+    r.hub.intent_wait(|core| {
+        core.keymap_set(
+            Action::Favorites,
+            0,
+            Some("Ctrl+Shift+D".into()),
+            KeyResolve::Take,
+        )
+    });
+    let file = path.with_file_name("hold-raccourcis.json");
+    let to = file.clone();
+    r.hub.intent_wait(move |core| core.keymap_export(to));
+    let said = |r: &Rig| {
+        r.hub.intent_wait(|_| Effects::default());
+        r.hub.snapshot().settings.last.map(|l| l.change)
+    };
+    until(|| {
+        matches!(
+            said(&r),
+            Some(SettingChange::Key(KeyDone::Exported { changes: 1, .. }))
+        )
+    });
+    let written: serde_json::Value = json(&file);
+    assert_eq!(written["format"], "hold-keymap");
+    assert_eq!(written["keymap"][0]["keys"][0], "Ctrl+Shift+D");
+    // back to the defaults, then the file imported
+    r.hub.intent_wait(|core| core.keymap_reset(None));
+    r.hub.intent_wait(|core| core.settings_window_open(true));
+    let from = file.clone();
+    r.hub.intent_wait(move |core| core.keymap_preview(from));
+    until(|| {
+        r.hub.intent_wait(|_| Effects::default());
+        matches!(
+            r.hub.snapshot().settings.keys.and_then(|k| k.preview),
+            Some(KeymapPreview::Ready { new: 1, .. })
+        )
+    });
+    let from = file.clone();
+    r.hub.intent_wait(move |core| core.keymap_import(from));
+    until(|| {
+        matches!(
+            said(&r),
+            Some(SettingChange::Key(KeyDone::Imported { changes: 1, new: 1 }))
+        )
+    });
+    // a file that is not there: Windows' reason, nothing changed
+    let gone = path.with_file_name("nowhere.json");
+    r.hub.intent_wait(move |core| core.keymap_preview(gone));
+    until(|| {
+        r.hub.intent_wait(|_| Effects::default());
+        matches!(
+            r.hub.snapshot().settings.keys.and_then(|k| k.preview),
+            Some(KeymapPreview::Unreadable { .. })
+        )
+    });
+    r.hub.flush();
+    assert_eq!(json(&path)["keymap"][0]["action"], "favorites");
+    let _ = std::fs::remove_file(&file);
     cleanup(&path);
 }
