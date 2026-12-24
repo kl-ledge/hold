@@ -153,6 +153,15 @@ fn recover(path: &Path) -> Result<LoadOutcome, SettingsError> {
 ///
 /// When the copy fails.
 pub fn keep_copy(path: &Path, from: u32) -> io::Result<PathBuf> {
+    keep_copy_with(path, from, |from, to| fs::copy(from, to))
+}
+
+/// [`keep_copy`] with `copy` doing the copying (the tests: a copy that fails half way).
+fn keep_copy_with(
+    path: &Path,
+    from: u32,
+    copy_file: impl FnOnce(&Path, &Path) -> io::Result<u64>,
+) -> io::Result<PathBuf> {
     let base = sibling(path, &format!(".v{from}"));
     let mut copy = base.clone();
     let mut n = 1;
@@ -160,7 +169,11 @@ pub fn keep_copy(path: &Path, from: u32) -> io::Result<PathBuf> {
         copy = sibling(&base, &format!("-{n}"));
         n += 1;
     }
-    fs::copy(path, &copy)?;
+    if let Err(e) = copy_file(path, &copy) {
+        // (a copy left half done would push the next one to `-1`, `-2`… one a second)
+        let _ = fs::remove_file(&copy);
+        return Err(e);
+    }
     Ok(copy)
 }
 
@@ -319,6 +332,24 @@ mod tests {
             "kept as it was"
         );
         assert_eq!(fs::read(&second).unwrap(), b"{\"version\":1}");
+    }
+
+    /// A copy that fails half way (the disk full) leaves nothing beside: tried again, the
+    /// copy keeps its name, not `.v2-1`, `.v2-2`… one a second (m1 of the review).
+    #[test]
+    fn a_copy_that_fails_half_way_leaves_nothing_and_keeps_the_name() {
+        let (d, path) = file();
+        fs::write(&path, b"{\"version\":2}").unwrap();
+        let failed = keep_copy_with(&path, 2, |_, to| {
+            fs::write(to, b"{\"ver").unwrap();
+            Err(io::Error::other("disk full"))
+        });
+        assert!(failed.is_err());
+        assert!(
+            !d.0.join("settings.json.v2").exists(),
+            "nothing left beside"
+        );
+        assert_eq!(keep_copy(&path, 2).unwrap(), d.0.join("settings.json.v2"));
     }
 
     #[test]
