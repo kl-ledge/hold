@@ -138,8 +138,8 @@ pub use search::{
 };
 pub use settings::{
     DriveChoice, DriveRow, FavoriteCheckJob, HistoryCount, LastChange, NotDefault, NoteKind,
-    NoteTopic, SearchHistory, SettingChange, SettingsFile, SettingsNote, SettingsSection,
-    SettingsValues, SettingsView, UiScaleStep,
+    NoteTopic, SaveFailKind, SaveFailure, SearchHistory, SettingChange, SettingsFile, SettingsNote,
+    SettingsSection, SettingsValues, SettingsView, UiScaleStep,
 };
 pub use tab::View;
 pub use watch::WatchJob;
