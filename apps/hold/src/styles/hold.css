@@ -114,16 +114,8 @@ input:focus-visible {
   font-weight: 600;
 }
 
-.hold-titlebar-path {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  color: var(--at-ink2);
-}
-
 /* « Rechercher partout » (Ctrl F, lot 5, docs/mockups/lot-5/Recherche.dc.html): between
-   « Fichiers » and the path, 280 px, 480 with the cursor; 28 px high, radius 8; the list falls
+   « Fichiers » and the bar's buttons, 280 px, 480 with the cursor; 28 px high, radius 8; the list falls
    under it, over the panes and the viewer's veil. It takes the press the grip's children let through. */
 .hold-titlebar-grip > .hold-search,
 .hold-titlebar-grip > .hold-search-magnifier {
