@@ -894,7 +894,14 @@ fn progress_never_more_than_10_a_second() {
     assert!(run.progress.windows(2).all(|w| w[0].0.read <= w[1].0.read));
     assert_eq!(run.end.read, 240);
     assert_eq!(run.found.len(), 120);
-    assert!(run.progress.iter().all(|(p, _)| p.at.starts_with("/d")));
+    // (on a busy machine, the first word may come before the walk has begun: nowhere, nothing read)
+    assert!(
+        run.progress
+            .iter()
+            .all(|(p, _)| p.at.starts_with("/d") || (p.at.as_os_str().is_empty() && p.read == 0)),
+        "{:?}",
+        run.progress
+    );
 }
 
 #[test]
