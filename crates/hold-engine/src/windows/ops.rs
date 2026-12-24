@@ -1620,7 +1620,8 @@ mod tests {
 
         /// `a.txt` of each folder of `from`, holding that folder's name, copied or moved together to
         /// `dest`, which has one. `answers`: those of each question, in the order asked; `meanwhile`
-        /// runs while each waits, given how many came before. With the operation as a redo has it,
+        /// runs while each waits, given how many came before; a question past them is cancelled. With
+        /// the operation as a redo has it,
         /// the files then in `dest`, and how many each question showed.
         fn of_one_name_while(
             (mode, rule): (Mode, OnConflict),
@@ -1652,11 +1653,22 @@ mod tests {
             let asked = Arc::new(Mutex::new(Vec::new()));
             let (told, again) = (asked.clone(), Arc::new(Mutex::new(work.clone())));
             let kept = again.clone();
+            let stop = Arc::new(std::sync::OnceLock::<Arc<std::sync::atomic::AtomicBool>>::new());
+            let cancel = stop.clone();
             let ctl = OpCtl::answering(move |list| {
                 let mut told = lock(&told);
                 let n = told.len();
                 meanwhile(n);
                 told.push(list.len());
+                // (the answers are kept as the state does)
+                let about: Vec<_> = (list.iter())
+                    .map(|c| (c.source.clone(), path::join(&c.folder, &c.name)))
+                    .collect();
+                lock(&kept).asking(&about);
+                if n == answers.len() {
+                    cancel.get().unwrap().store(true, Ordering::SeqCst);
+                    return Vec::new();
+                }
                 let (sources, given): (Vec<_>, Vec<_>) = (list.iter().zip(&answers[n]))
                     .map(|(c, r)| {
                         (
@@ -1665,10 +1677,10 @@ mod tests {
                         )
                     })
                     .unzip();
-                // (as the state does)
                 lock(&kept).answered(&given, sources);
                 given
             });
+            stop.set(ctl.cancel_flag()).unwrap();
             let out = engine().run(&work, &ctl);
             out_of_bin(&out);
             work.clone_from(&lock(&again));
@@ -2028,6 +2040,52 @@ mod tests {
                     assert_eq!(there, there_is("cible"), "{what}, redone: {out:?}");
                 }
             }
+        }
+
+        /// A move from two volumes: « Remplacer » for the second's file, which is asked about again
+        /// because the one there changed, and cancelled. A redo asks about it, and only about it.
+        #[test]
+        fn a_redo_asks_about_a_file_whose_second_question_was_cancelled() {
+            use Resolve::{KeepBoth, Replace, Skip};
+            let b = Scratch::new("cancelled-again");
+            let Some(far) = by_share(&b.0) else {
+                eprintln!("NOT RUN: a_redo_asks_about_a_file_whose..., no administrative share");
+                return;
+            };
+            let from = [b.0.join("un"), far.join("deux")];
+            let to = b.0.join("cible");
+            let at = to.join("a.txt");
+            let (work, out, there, asked) = of_one_name_while(
+                (Mode::Move, OnConflict::Ask),
+                &from,
+                &to,
+                &[],
+                vec![vec![KeepBoth], vec![Replace]],
+                move |n| {
+                    if n == 1 {
+                        std::fs::write(&at, "un autre").unwrap();
+                    }
+                },
+            );
+            assert_eq!(asked, [1, 1, 1]);
+            assert!(out.cancelled, "{out:?}");
+            assert!(is(&there, &[("a (2).txt", "un"), ("a.txt", "un autre")]));
+            // Ctrl Z, by hand (the file there stays as it changed), then Ctrl Y
+            std::fs::rename(to.join("a (2).txt"), from[0].join("a.txt")).unwrap();
+            let asked = Arc::new(Mutex::new(Vec::new()));
+            let told = asked.clone();
+            let ctl = OpCtl::answering(move |list| {
+                lock(&told).extend(list.iter().map(|c| c.source.clone()));
+                (list.iter())
+                    .map(|c| (path::join(&c.folder, &c.name), Skip))
+                    .collect()
+            });
+            let out = engine().run(&work, &ctl);
+            out_of_bin(&out);
+            assert_eq!(*lock(&asked), [from[1].join("a.txt")]);
+            let text = |n: &str| std::fs::read_to_string(to.join(n)).unwrap();
+            assert_eq!([text("a.txt"), text("a (2).txt")], ["un autre", "un"]);
+            assert!(from[1].join("a.txt").exists());
         }
 
         /// A redo asks again for the files that had no answer, and for them only: a file that came
