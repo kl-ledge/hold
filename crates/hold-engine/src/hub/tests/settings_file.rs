@@ -153,6 +153,56 @@ fn a_repaired_file_resumes_writing() {
     cleanup(&path);
 }
 
+/// A change waiting while the file does not read is kept, and the thread looks at the file
+/// once a second, not in a loop (review of PR 2, point 1).
+#[test]
+fn a_broken_file_with_a_change_waiting_is_not_read_in_a_loop() {
+    let (path, r) = started_from(BY_HAND);
+    std::fs::write(&path, "{ \"version\": 2, broken").unwrap();
+    disk(&r).check_now();
+    r.hub
+        .intent_wait(|core| core.apply_setting(SettingChange::ShowHidden(true)));
+    std::thread::sleep(Duration::from_millis(300));
+    let before = disk(&r).reads();
+    std::thread::sleep(Duration::from_secs(2));
+    let reads = disk(&r).reads() - before;
+    assert!(
+        reads <= 4,
+        "the settings thread read the file {reads} times in 2 s"
+    );
+    // repaired: the change made meanwhile is written, the repair kept
+    std::fs::write(&path, "{ \"repaired\": 1, \"version\": 2 }").unwrap();
+    until(|| json(&path).get("showHidden") == Some(&serde_json::json!(true)));
+    assert_eq!(json(&path)["repaired"], 1);
+    cleanup(&path);
+}
+
+/// A file Hold cannot read now (held by an editor under Windows) is not written over
+/// unseen; the change waits and is written once it reads (review of PR 2, point 3).
+#[cfg(unix)]
+#[test]
+fn a_file_that_cannot_be_read_now_is_not_written_over() {
+    use std::os::unix::fs::PermissionsExt;
+    let (path, r) = started_from(BY_HAND);
+    let by_hand = "{ \"mine\": 3, \"version\": 2 }";
+    std::fs::write(&path, by_hand).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read(&path).is_ok() {
+        // (run as root: every file reads)
+        cleanup(&path);
+        return;
+    }
+    r.hub
+        .intent_wait(|core| core.apply_setting(SettingChange::FunctionBar(false)));
+    r.hub.flush();
+    std::thread::sleep(Duration::from_millis(300));
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(text(&path), by_hand, "not written over unseen");
+    until(|| json(&path).get("functionBar") == Some(&serde_json::json!(false)));
+    assert_eq!(json(&path)["mine"], 3);
+    cleanup(&path);
+}
+
 /// An edit made by hand just before Hold writes (or quits) is read, not written over.
 #[test]
 fn a_hand_edit_is_never_written_over() {
@@ -168,8 +218,11 @@ fn a_hand_edit_is_never_written_over() {
     r.hub.flush();
     assert_eq!(json(&path)["mine"], 2);
     assert_eq!(json(&path)["letters"], "quickJump");
-    // the file read again is in the state; Hold's next write keeps it
+    // the file read again is in the state, with the window's change of another key; Hold
+    // writes both (plan, point 3)
     until(|| r.hub.snapshot().letters == Letters::QuickJump);
+    assert!(!r.hub.snapshot().function_bar, "the window's change stays");
+    until(|| json(&path).get("functionBar") == Some(&serde_json::json!(false)));
     r.hub
         .intent_wait(|core| core.apply_setting(SettingChange::Editor(Some("ed.exe".into()))));
     r.hub.flush();
@@ -177,6 +230,7 @@ fn a_hand_edit_is_never_written_over() {
     assert_eq!(v["mine"], 2);
     assert_eq!(v["letters"], "quickJump");
     assert_eq!(v["editor"], "ed.exe");
+    assert_eq!(v["functionBar"], false);
     cleanup(&path);
 }
 

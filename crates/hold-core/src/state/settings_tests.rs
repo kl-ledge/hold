@@ -34,6 +34,12 @@ fn an_empty_editor_is_windows_own() {
     let mut core = listed(r"D:\x", vec![]);
     core.apply_setting(SettingChange::Editor(Some("  ".into())));
     assert_eq!(core.settings().editor, None);
+    let last = core.snapshot().settings.last.unwrap();
+    assert_eq!(
+        last.change,
+        SettingChange::Editor(None),
+        "the bottom line says it as kept"
+    );
 }
 
 #[test]
@@ -69,19 +75,25 @@ fn a_file_read_again_applies_but_keeps_the_tabs() {
     let mut core = listed(r"D:\x", vec![file("a.txt", 1)]);
     core.act(Action::TabNew, 10, 1);
     let tabs = core.settings().session;
+    let before = core.settings();
     let mut read = Settings {
         letters: Letters::QuickJump,
         keymap: json!([{ "action": "tabNew", "keys": ["Ctrl+N"] }, { "action": "nope", "keys": [] }]),
         editor: Some(r"C:\ed.exe".into()),
+        function_bar: false,
         ..Settings::default()
     };
     read.session.split = true;
-    core.apply_setting(SettingChange::FunctionBar(false));
-    core.reload_settings(read, vec!["functionBar: not a boolean".into()]);
+    core.apply_setting(SettingChange::FunctionBar(true));
+    core.reload_settings(
+        Some(before),
+        read,
+        vec!["functionBar: not a boolean".into()],
+    );
     let s = core.settings();
     assert_eq!(s.letters, Letters::QuickJump);
     assert_eq!(s.editor.as_deref(), Some(r"C:\ed.exe"));
-    assert!(s.function_bar, "the file's value");
+    assert!(!s.function_bar, "the file changed it too: the file's value");
     assert_eq!(s.session, tabs, "the tabs of the window open prevail");
     assert!(
         core.keymap
@@ -91,9 +103,89 @@ fn a_file_read_again_applies_but_keeps_the_tabs() {
     );
     let view = core.snapshot().settings;
     assert!(matches!(view.file, SettingsFile::Reloaded { .. }));
-    assert!(!view.last.unwrap().undoable, "nothing left to undo");
+    assert!(
+        !view.last.unwrap().undoable,
+        "the file replaced the last change: nothing left to undo"
+    );
     assert!(view.notes.iter().any(|n| n.topic == NoteTopic::Keymap));
     assert!(view.notes.iter().any(|n| n.topic == NoteTopic::General));
+}
+
+/// Plan, point 3: the file prevails for the keys it changed, and only for them.
+#[test]
+fn a_reload_keeps_window_changes_on_keys_the_file_did_not_change() {
+    let mut core = listed(r"D:\x", vec![]);
+    let before = core.settings();
+    // the window's change, not yet written
+    core.apply_setting(SettingChange::FunctionBar(false));
+    // the hand edit, of another key
+    let read = Settings {
+        letters: Letters::QuickJump,
+        ..before.clone()
+    };
+    core.reload_settings(Some(before), read, Vec::new());
+    let s = core.settings();
+    assert_eq!(s.letters, Letters::QuickJump, "the file's change");
+    assert!(!s.function_bar, "the window's change stays");
+    let last = core.snapshot().settings.last.unwrap();
+    assert!(
+        last.undoable,
+        "the file did not touch it: Annuler still undoes it"
+    );
+    core.undo_setting();
+    assert!(core.settings().function_bar);
+}
+
+/// Changes made while the file did not read stay when it is repaired, but for the keys the
+/// repair changed.
+#[test]
+fn changes_made_while_broken_survive_the_repair() {
+    let mut core = listed(r"D:\x", vec![]);
+    let good = core.settings();
+    core.settings_file_changed(SettingsFile::Broken {
+        reason: "expected value".into(),
+    });
+    core.apply_setting(SettingChange::FunctionBar(false));
+    core.apply_setting(SettingChange::Letters(Letters::QuickJump));
+    // the repair writes `letters` as it was before, and an editor
+    let repaired = Settings {
+        letters: Letters::QuickFilter,
+        editor: Some("ed.exe".into()),
+        ..good.clone()
+    };
+    core.reload_settings(Some(good), repaired, Vec::new());
+    let s = core.settings();
+    assert!(!s.function_bar, "kept");
+    assert_eq!(
+        s.letters,
+        Letters::QuickJump,
+        "the repair did not change it: kept"
+    );
+    assert_eq!(s.editor.as_deref(), Some("ed.exe"), "the repair's");
+}
+
+/// A file that appears (none before) is read whole.
+#[test]
+fn a_file_with_nothing_before_is_read_whole() {
+    let mut core = listed(r"D:\x", vec![]);
+    core.apply_setting(SettingChange::FunctionBar(false));
+    core.reload_settings(None, Settings::default(), Vec::new());
+    assert!(core.settings().function_bar);
+}
+
+#[test]
+fn a_reload_keeps_the_lists_to_their_length() {
+    let mut core = listed(r"D:\x", vec![]);
+    let before = core.settings();
+    let read = Settings {
+        command_history: (0..80).map(|i| format!("cmd {i}")).collect(),
+        advanced_names: (0..30).map(|i| format!("n{i}")).collect(),
+        ..before.clone()
+    };
+    core.reload_settings(Some(before), read, Vec::new());
+    let s = core.settings();
+    assert_eq!(s.command_history.len(), crate::settings::COMMAND_HISTORY);
+    assert_eq!(s.advanced_names.len(), crate::settings::ADVANCED_NAMES);
 }
 
 #[test]
