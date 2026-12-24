@@ -9,7 +9,7 @@ use std::io::{self, BufRead, Read, Write};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::ops::{Failure, OpId};
+use crate::ops::{Failure, LeftOut, OpId};
 use crate::search::Advanced;
 use crate::sort::SortSpec;
 use crate::state::AgentOpState;
@@ -304,6 +304,8 @@ pub struct OperationReply {
     pub results: Vec<String>,
     /// How many items it made.
     pub results_total: u32,
+    /// What it left out without an error, once it is over.
+    pub left_out: LeftOut,
 }
 
 /// The drives and what the window shows.
@@ -575,6 +577,11 @@ mod tests {
                 errors_total: 1,
                 results: vec![r"D:\x\b.txt".into()],
                 results_total: 1,
+                left_out: LeftOut {
+                    links: 1,
+                    links_named: vec!["lien".into()],
+                    skipped: 2,
+                },
             }),
             Reply::Done,
             Reply::Failed {

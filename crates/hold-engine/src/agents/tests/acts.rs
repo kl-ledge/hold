@@ -2,6 +2,7 @@
 //! followed.
 
 use super::*;
+use hold_core::path;
 
 const COPY: OnClash = OnClash::Ask;
 
@@ -57,6 +58,15 @@ fn recycle(paths: &[&str]) -> Request {
 
 fn delete(paths: &[&str]) -> Request {
     Request::DeletePermanently { paths: all(paths) }
+}
+
+fn sources_of(work: &Work) -> &[Source] {
+    match work {
+        Work::Transfer { sources, .. }
+        | Work::Recycle { sources }
+        | Work::Compress { sources, .. } => sources,
+        other => panic!("no sources: {other:?}"),
+    }
 }
 
 fn file_at(dir: &str, name: &str) -> Source {
@@ -279,12 +289,30 @@ fn a_root_is_never_acted_on() {
         r"\\nas",
         r"\\wsl.localhost\Ubuntu",
         r"\\wsl.localhost\Ubuntu\mnt\c",
+        r"\\wsl.localhost\Ubuntu\mnt",
+        r"\\wsl$\Ubuntu\mnt",
+        r"\\wsl$\Ubuntu\home\..\Mnt",
+        r"\\?\UNC\wsl$\Ubuntu\mnt\d",
     ] {
         for body in [
             copy(&[root], r"E:\y"),
             move_to(&[root], r"E:\y"),
             rename(root, "z"),
             create(root),
+            compress(&[root], r"E:\y\a.zip"),
+            recycle(&[root]),
+            delete(&[root]),
+        ] {
+            let why = agent.refused(body);
+            assert!(why.contains("est la racine"), "{root}: {why}");
+        }
+    }
+    // by a drive that leads to it
+    for root in [r"U:\mnt", r"U:\mnt\c"] {
+        for body in [
+            copy(&[root], r"E:\y"),
+            move_to(&[root], r"E:\y"),
+            rename(root, "z"),
             compress(&[root], r"E:\y\a.zip"),
             recycle(&[root]),
             delete(&[root]),
@@ -398,6 +426,100 @@ fn an_item_twice_or_in_another_refuses_the_whole() {
     });
     assert_eq!(why, "Ces éléments sont déjà dans ce dossier.");
     assert!(r.fake.works().is_empty());
+}
+
+/// Whatever the way to it: a junction, a `subst` drive, the other name of WSL's server, and a share
+/// of this PC, that only its number tells.
+#[test]
+fn the_same_place_by_another_way_is_the_same() {
+    let r = rig();
+    let mut agent = r.agent();
+    for x in [r"D:\vers", r"S:\", r"\\pc\d$\x"] {
+        let why = agent.refused(move_to(&[r"D:\x\a.txt"], x));
+        assert_eq!(why, "Ces éléments sont déjà dans ce dossier.", "{x}");
+        let a = path::join(Path::new(x), "a.txt");
+        let why = agent.refused(move_to(&[&a.to_string_lossy()], r"D:\x"));
+        assert_eq!(why, "Ces éléments sont déjà dans ce dossier.", "{x}");
+        let why = agent.refused(copy(&[r"D:\x\a.txt", r"E:\y\neuf.txt"], x));
+        assert!(why.contains("est déjà dans ce dossier"), "{x}: {why}");
+        // (a copy goes beside, as in the folder by its own name)
+        let (work, _) = agent.done(&r, copy(&[r"D:\x\a.txt"], x));
+        assert!(matches!(work, Work::Duplicate { .. }), "{x}: {work:?}");
+    }
+    let begun = r.fake.works().len();
+    for x in [r"D:\vers", r"S:\"] {
+        let at = |name: &str| {
+            path::join(Path::new(x), name)
+                .to_string_lossy()
+                .into_owned()
+        };
+        let why = agent.refused(copy(&[r"D:\x\sous"], &at(r"sous\fond")));
+        assert_eq!(why, "Impossible de copier « sous » dans lui-même.", "{x}");
+        let why = agent.refused(recycle(&[r"D:\x\a.txt", &at("a.txt")]));
+        assert!(why.contains("sont le même élément"), "{x}: {why}");
+        let why = agent.refused(delete(&[&at(r"sous\c.txt"), r"D:\x\sous"]));
+        assert!(why.contains("donné aussi"), "{x}: {why}");
+    }
+    // (a share of this PC: the number of a folder above the destination tells)
+    for (from, to) in [
+        (r"D:\x\sous", r"\\pc\d$\x\sous\fond"),
+        (r"\\pc\d$\x\sous", r"D:\x\sous"),
+    ] {
+        let why = agent.refused(move_to(&[from], to));
+        assert_eq!(why, "Impossible de déplacer « sous » dans lui-même.");
+    }
+    let (one, other) = (r"\\wsl.localhost\Ubuntu\h", r"\\wsl$\Ubuntu\h");
+    let why = agent.refused(move_to(&[&format!(r"{one}\a")], other));
+    assert_eq!(why, "Ces éléments sont déjà dans ce dossier.");
+    let why = agent.refused(recycle(&[&format!(r"{one}\a"), &format!(r"{other}\a")]));
+    assert!(why.contains("sont le même élément"), "{why}");
+    let short = r"D:\x\RAPPOR~1.TXT";
+    let why = agent.refused(recycle(&[short, r"D:\x\rapport long.txt"]));
+    assert!(why.contains("donné deux fois"), "{why}");
+    assert_eq!(r.fake.works().len(), begun);
+}
+
+/// An item goes under the name the disk has for it; a link is itself, not what it leads to.
+#[test]
+fn an_item_has_the_disk_s_name() {
+    let r = rig();
+    let mut agent = r.agent();
+    let short = r"D:\x\RAPPOR~1.TXT";
+    let long = file_at(r"D:\x", "Rapport long.txt");
+    for body in [
+        copy(&[short], r"E:\y"),
+        move_to(&[short], r"E:\y"),
+        recycle(&[short]),
+        compress(&[short], r"E:\y\a.zip"),
+    ] {
+        let (work, _) = agent.done(&r, body);
+        assert_eq!(sources_of(&work), std::slice::from_ref(&long), "{work:?}");
+    }
+    let (work, _) = agent.done(&r, rename(short, "z.txt"));
+    assert!(matches!(work, Work::Rename { from, .. } if from == long.path));
+
+    // the link D:\x\lien leads to D:\grand: both are two items, and it goes beside what it leads to
+    let (work, _) = agent.done(&r, recycle(&[r"D:\x\lien", r"D:\grand"]));
+    assert_eq!(sources_of(&work)[0].path, Path::new(r"D:\x\lien"));
+    let (work, _) = agent.done(&r, move_to(&[r"D:\x\lien"], r"D:\grand"));
+    assert!(matches!(work, Work::Transfer { .. }), "{work:?}");
+}
+
+#[test]
+fn what_was_left_out_is_told() {
+    let r = rig();
+    r.fake.behave(|_, _| Outcome {
+        links: 2,
+        links_named: vec![r"sous\lien".into(), "rond".into()],
+        skipped: 3,
+        ..Outcome::default()
+    });
+    let mut agent = r.agent();
+    let (_, op) = agent.done(&r, compress(&[r"D:\x\sous"], r"E:\y\a.zip"));
+    assert_eq!(op.state, AgentOpState::Done);
+    let left = op.left_out;
+    assert_eq!((left.links, left.skipped), (2, 3));
+    assert_eq!(left.links_named, [r"sous\lien", "rond"]);
 }
 
 #[test]

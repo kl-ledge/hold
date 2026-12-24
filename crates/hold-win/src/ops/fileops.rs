@@ -720,6 +720,47 @@ fn resolved(p: &Path) -> PathBuf {
     }
 }
 
+/// Where the item `p` is, by the file system: the folders above it with every link, `subst` drive
+/// and short name settled, and its own long name. A link given is itself: it is not followed.
+/// `None` when it cannot be opened, or its file system does not say.
+pub fn real_path(p: &Path) -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{
+        GETFINALPATHNAMEBYHANDLE_FLAGS, GetFinalPathNameByHandleW,
+    };
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    let f = std::fs::OpenOptions::new()
+        .access_mode(0)
+        .share_mode(7)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(p)
+        .ok()?;
+    let mut buf = vec![0u16; 1024];
+    loop {
+        // SAFETY: the handle is open and outlives the call; the slice tells it how much it may
+        // write. Flags 0: the normalized name, with the drive's letter.
+        // https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-getfinalpathnamebyhandlew
+        let n = unsafe {
+            GetFinalPathNameByHandleW(
+                HANDLE(f.as_raw_handle()),
+                &mut buf,
+                GETFINALPATHNAMEBYHANDLE_FLAGS(0),
+            )
+        } as usize;
+        if n == 0 {
+            return None;
+        }
+        if n < buf.len() {
+            return Some(OsString::from_wide(&buf[..n]).into());
+        }
+        buf.resize(n + 1, 0);
+    }
+}
+
 /// Whether `dest_dir` is `src` or inside it, by its name as given and by the real folders
 /// both name.
 pub fn lands_inside(dest_dir: &Path, src: &Path) -> bool {

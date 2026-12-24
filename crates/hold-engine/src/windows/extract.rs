@@ -622,7 +622,11 @@ impl Run<'_> {
             [] => table.weight(base),
             some => some.iter().map(|m| table.weight(&m.path)).sum(),
         };
-        let target = target_at(dest, members.len() == 1);
+        // (all of an archive goes in a folder that `unpack` looked for, or made up)
+        let target = match members {
+            [] => target_at(dest, false),
+            some => self.target(dest, some.len() == 1).map_err(Stop::Because)?,
+        };
         let mut only: Vec<String> = members.iter().map(|m| m.path.clone()).collect();
         let mut strip = base.to_string();
         let mut into = target.folder;
@@ -667,6 +671,7 @@ impl Run<'_> {
                 let asked = ask(ctl, rule, answers, &list, Arriving::InArchive);
                 let asked = asked.ok_or(Stop::Cancelled)?;
                 self.not_answered(&asked.unanswered);
+                self.out.skipped += asked.skipped;
                 asked.answers
             };
             for (clash, answer) in clashes.into_iter().zip(given) {
@@ -735,6 +740,7 @@ impl Run<'_> {
         let given = ask(self.ctl, rule, answers, &[asked], Arriving::InArchive);
         let given = given.ok_or(Stop::Cancelled)?;
         self.not_answered(&given.unanswered);
+        self.out.skipped += given.skipped;
         Ok(match given.answers.into_iter().next() {
             None | Some(fastcopy::Resolve::Skip) => None,
             Some(fastcopy::Resolve::Replace) if !mismatched => Some((to, Over::Any)),
@@ -831,7 +837,7 @@ impl Run<'_> {
     ) {
         match ended {
             Ok(stats) => {
-                self.out.links = stats.skipped_links;
+                self.left_out(stats.skipped_links, stats.links_named);
                 self.note_failed(stats.failed, partly);
             }
             Err(e) => {
@@ -896,7 +902,7 @@ impl Run<'_> {
                 Ok(())
             }
             (Ok(stats), _) => {
-                self.out.links = stats.skipped_links;
+                self.left_out(stats.skipped_links, stats.links_named);
                 self.note_failed(stats.failed, false);
                 Ok(())
             }

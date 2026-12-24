@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use hold_core::listing::ListError;
+use hold_core::ops::check::quoted;
 use hold_core::ops::dest::{self, Found};
 use hold_core::ops::messages;
 use hold_core::ops::queue::Lanes;
@@ -28,7 +29,7 @@ use hold_win::ops::{fastrecycle, recycle};
 use hold_win::wide::verbatim;
 
 use crate::archives::{Tables, io_error};
-use crate::ops::{OpCtl, OpSource, words};
+use crate::ops::{Looked, OpCtl, OpSource, words};
 use crate::temp::TempDir;
 
 /// The disk, through `hold-win`, and the archives on it.
@@ -69,6 +70,14 @@ impl OpSource for WinOps {
             planning: true,
             ..Progress::default()
         });
+        // (it may have waited long for its turn)
+        if ctl.quiet()
+            && let Some(dest) = destination(work)
+            && let Err(gone) = folder_there(&dest)
+        {
+            run.out.fatal = Some(gone);
+            return run.out;
+        }
         match work {
             Work::Transfer {
                 mode,
@@ -119,6 +128,7 @@ impl OpSource for WinOps {
         run.stamp();
         let unanswered = std::mem::take(&mut *lock(&run.unanswered));
         run.not_answered(&unanswered);
+        run.out.skipped += run.skipped.load(Ordering::SeqCst);
         run.out.cancelled |= ctl.cancelled();
         run.out
     }
@@ -132,11 +142,19 @@ impl OpSource for WinOps {
         stamp_of(path).filter(|s| !s.dir || s.id.is_some())
     }
 
-    fn look(&self, path: &Path) -> Result<bool, ListError> {
+    fn look(&self, path: &Path) -> Result<Looked, ListError> {
         let at = verbatim(path);
         let meta = std::fs::symlink_metadata(&at).map_err(io_error)?;
         let to_folder = || std::fs::metadata(&at).is_ok_and(|m| m.is_dir());
-        Ok(meta.is_dir() || (meta.is_symlink() && to_folder()))
+        Ok(Looked {
+            is_dir: meta.is_dir() || (meta.is_symlink() && to_folder()),
+            real: real_of(path),
+        })
+    }
+
+    fn settled(&self, path: &Path) -> Option<PathBuf> {
+        let real = std::fs::canonicalize(verbatim(path)).ok()?;
+        path::clean(real.to_str()?)
     }
 
     /// NTFS finds a name without case: anything there is taken. Its name is given as typed.
@@ -147,6 +165,45 @@ impl OpSource for WinOps {
                 .map_or_else(|| path.to_string_lossy().into_owned(), |n| n.to_string()),
         )
     }
+}
+
+/// The folder an agent gave `work` to put things in, which was there when it asked.
+fn destination(work: &Work) -> Option<PathBuf> {
+    match work {
+        Work::Transfer { dest, .. } | Work::Extract { dest, .. } | Work::Unpack { dest, .. } => {
+            Some(dest.clone())
+        }
+        Work::Compress { dest, .. } => path::parent(dest),
+        _ => None,
+    }
+}
+
+/// Refuses a folder that is no longer there.
+pub(super) fn folder_there(folder: &Path) -> Result<(), String> {
+    match folder.is_dir() {
+        true => Ok(()),
+        false => Err(format!("Le dossier {} n'existe plus.", quoted(folder))),
+    }
+}
+
+/// Where the item at `p` is, under the name the disk has for it, a link being itself; `p` when the
+/// disk does not say.
+fn real_of(p: &Path) -> PathBuf {
+    let real = fileops::real_path(&verbatim(p)).and_then(|real| path::clean(real.to_str()?));
+    let Some(name) = path::file_name(p) else {
+        return real.unwrap_or_else(|| p.to_path_buf());
+    };
+    // (only a short name is another than the one given: a file with several hard links may be told
+    // by another of its names)
+    let its = |real: &PathBuf| {
+        let told = path::file_name(real).map(str::to_lowercase);
+        told.is_some_and(|told| told == name.to_lowercase() || name.contains('~'))
+    };
+    real.filter(its).unwrap_or_else(|| {
+        let up = path::parent(p).and_then(|up| std::fs::canonicalize(verbatim(&up)).ok());
+        let up = up.and_then(|up| path::clean(up.to_str()?));
+        up.map_or_else(|| p.to_path_buf(), |up| path::join(&up, name))
+    })
 }
 
 /// `p`, or the nearest folder above it that exists (a destination not made yet).
@@ -451,6 +508,8 @@ pub(super) struct Run<'a> {
     pub(super) kept: Vec<PathBuf>,
     /// What a question of the copies' engine got no answer for.
     unanswered: Arc<Mutex<Vec<PathBuf>>>,
+    /// How many items its answers left out.
+    skipped: Arc<AtomicU64>,
 }
 
 impl<'a> Run<'a> {
@@ -463,6 +522,7 @@ impl<'a> Run<'a> {
             part: None,
             kept: Vec::new(),
             unanswered: Arc::default(),
+            skipped: Arc::default(),
         }
     }
 
@@ -496,6 +556,26 @@ impl<'a> Run<'a> {
         for p in left {
             self.fail(name_of(p), words::NOT_ANSWERED);
         }
+    }
+
+    /// [`target_at`], but for an agent's operation: it gave a folder that was there, and nothing is
+    /// made in its place, nor under its name, once it is gone. The error says so.
+    pub(super) fn target(&self, dest: &Path, single: bool) -> Result<dest::Target, String> {
+        if !self.ctl.quiet() {
+            return Ok(target_at(dest, single));
+        }
+        folder_there(dest)?;
+        Ok(dest::Target {
+            folder: dest.to_path_buf(),
+            name: None,
+            create: false,
+        })
+    }
+
+    /// Notes the links an archive's making, or its extraction, left out.
+    pub(super) fn left_out(&mut self, links: u64, named: Vec<String>) {
+        self.out.links = links;
+        self.out.links_named = named.into_iter().map(|n| n.replace('/', "\\")).collect();
     }
 
     pub(super) fn fail(&mut self, name: impl Into<String>, message: impl Into<String>) {
@@ -559,10 +639,11 @@ impl<'a> Run<'a> {
             return Arc::new(t);
         };
         let (ctl, answers) = (self.ctl.clone(), answers.to_vec());
-        let unanswered = self.unanswered.clone();
+        let (unanswered, skipped) = (self.unanswered.clone(), self.skipped.clone());
         t.ask = Some(Box::new(move |list| {
             let asked = ask(&ctl, rule, &answers, list, Arriving::OnDisk)?;
             lock(&unanswered).extend(asked.unanswered);
+            skipped.fetch_add(asked.skipped, Ordering::SeqCst);
             Some(asked.answers)
         }));
         let ctl = self.ctl.clone();
@@ -674,7 +755,13 @@ impl<'a> Run<'a> {
         dest: &Path,
         how: (OnConflict, &[Given]),
     ) {
-        let target = target_at(dest, sources.len() == 1);
+        let target = match self.target(dest, sources.len() == 1) {
+            Ok(target) => target,
+            Err(gone) => {
+                self.out.fatal = Some(gone);
+                return;
+            }
+        };
         if target.create {
             match make_dirs(&target.folder) {
                 Ok(Some(made)) => self.out.done.push(folder_made(made, &target.folder)),
@@ -1285,7 +1372,9 @@ pub(super) fn ask(
             }
         }
     }
+    let ignored = |a: &&Option<fastcopy::Resolve>| **a == Some(fastcopy::Resolve::Skip);
     Some(Asked {
+        skipped: answers.iter().filter(ignored).count() as u64,
         // (without an answer it stays, and is told)
         answers: (answers.into_iter())
             .map(|a| a.unwrap_or(fastcopy::Resolve::Skip))
@@ -1301,6 +1390,8 @@ pub(super) struct Asked {
     /// The places of those nobody answered for: they are left, and are to be told
     /// ([`Run::not_answered`]).
     pub(super) unanswered: Vec<PathBuf>,
+    /// How many are left by « Ignorer », or by the rule.
+    pub(super) skipped: u64,
 }
 
 /// The answers for each place, by [`path::key`], in the order they were given.
