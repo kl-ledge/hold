@@ -12,7 +12,7 @@ use hold_win::instance::{PreviousExit, announce_exit, wait_for_exit};
 use tauri::{AppHandle, Manager};
 
 use crate::update::log;
-use crate::window::MAIN;
+use crate::window::to_front;
 
 /// How long a Hold that starts waits for one that is closing: more than the closing one gives
 /// its operations to stop (`app::OPS_STOP` and `app::OPS_STOP_MORE`).
@@ -55,14 +55,7 @@ pub fn on_second_launch(app: &AppHandle, args: Vec<String>, cwd: &str) {
         None => eprintln!("second launch: Hold is not ready, nothing opened"),
     }
     let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        if let Some(main) = app.get_webview_window(MAIN) {
-            if main.is_minimized().unwrap_or(false) {
-                let _ = main.unminimize();
-            }
-            let _ = main.set_focus();
-        }
-    });
+    tauri::async_runtime::spawn(async move { to_front(&app) });
 }
 
 #[cfg(test)]

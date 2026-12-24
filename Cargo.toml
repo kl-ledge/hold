@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/hold-archive", "crates/hold-core", "crates/hold-engine", "crates/hold-win", "apps/hold/src-tauri"]
+members = ["crates/hold-archive", "crates/hold-core", "crates/hold-engine", "crates/hold-mcp", "crates/hold-win", "apps/hold/src-tauri"]
 
 [workspace.package]
 version = "0.8.1"
@@ -16,6 +16,11 @@ hold-archive = { path = "crates/hold-archive" }
 hold-core = { path = "crates/hold-core" }
 hold-engine = { path = "crates/hold-engine" }
 hold-win = { path = "crates/hold-win" }
+# (hold-mcp: the dates agents give and read; rmcp has it already)
+jiff = { version = "1", default-features = false, features = ["std"] }
+# (hold-mcp: the MCP server, on stdin and stdout, and the runtime it needs)
+rmcp = { version = "3", default-features = false, features = ["base64", "macros", "server", "transport-io"] }
+tokio = { version = "1", default-features = false }
 windows = "0.62"
 # (`#[implement]` of the shell engine's progress sink names `windows_core` itself)
 windows-core = "0.62"

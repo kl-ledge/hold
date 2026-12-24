@@ -1,16 +1,16 @@
 //! Assembly of the application: the settings, the state and its hub, the drives, the
-//! updater, the window. Every command queues its intent on the [`Hub`], whose `hold-intents` thread
-//! applies intents in order: lock, intent, unlock, then the work it asks for on the workers,
-//! and a snapshot at the next frame.
+//! updater, the window, the agents' service. Every command queues its intent on the [`Hub`],
+//! whose `hold-intents` thread applies intents in order: lock, intent, unlock, then the work it
+//! asks for on the workers, and a snapshot at the next frame.
 //!
 //! Lock rule (see `hold_engine::hub`): no listing, sort, file opening, folder watch,
 //! operation or settings write runs under the state's lock, and commands are `async` so
 //! that none runs on the window's thread.
 //!
 //! Closing goes through the state, as Alt F4 does: with operations under way it asks first
-//! (« Des copies sont en cours »); once Hold is to quit, the operations are cancelled and
-//! their threads waited for (a little) before the settings are written, the temporary copies
-//! removed, and Hold exits.
+//! (« Des copies sont en cours »); once Hold is to quit, the agents' pipe closes, then the
+//! operations are cancelled and their threads waited for (a little) before the settings are
+//! written, the temporary copies removed, and Hold exits.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use hold_core::keymap::Action;
 use hold_core::settings::{self, LoadOutcome, Settings, Unreadable};
 use hold_core::state::{Core, Effects, Env, SettingsFile};
+use hold_engine::agents::AgentSources;
 use hold_engine::archives::{ArchiveDirs, ArchiveSizes, Tables};
 use hold_engine::drives::{DrivesRefresher, REFRESH_EVERY};
 use hold_engine::finder::{FindIndex, Finder, LateIndex, NoIndex};
@@ -32,6 +33,7 @@ use hold_engine::windows::{
 };
 use tauri::{App, Manager, WindowEvent};
 
+use crate::agents;
 use crate::instance;
 use crate::publish::TauriOut;
 use crate::window;
@@ -107,19 +109,21 @@ struct Loaded {
     notes: Vec<String>,
     file: SettingsFile,
     start: Option<SettingsStart>,
+    /// A file is there, or was, and nothing of it could be used: what it said is not known.
+    unusable: bool,
 }
 
-fn load_settings(out: &TauriOut, path: Option<PathBuf>) -> Loaded {
-    use hold_engine::hub::Outside;
-    let not_kept = |settings| Loaded {
-        settings,
+fn load_settings(log: &dyn Fn(&str), path: Option<PathBuf>) -> Loaded {
+    let not_kept = |unusable| Loaded {
+        settings: Settings::default(),
         notes: Vec::new(),
         file: SettingsFile::NotKept,
         start: None,
+        unusable,
     };
     let Some(path) = path else {
-        out.log("settings: no %APPDATA%, settings not kept");
-        return not_kept(Settings::default());
+        log("settings: no %APPDATA%, settings not kept");
+        return not_kept(false);
     };
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
@@ -129,17 +133,18 @@ fn load_settings(out: &TauriOut, path: Option<PathBuf>) -> Loaded {
                 notes: Vec::new(),
                 file: SettingsFile::Ok,
                 start: Some(SettingsStart { path, read: None }),
+                unusable: false,
             };
         }
         Err(e) => {
-            out.log(&format!("settings: {e}; left as it is"));
-            return not_kept(Settings::default());
+            log(&format!("settings: {e}; left as it is"));
+            return not_kept(true);
         }
     };
     match settings::read(&bytes) {
         Ok(r) => {
             for note in &r.notes {
-                out.log(&format!("settings: {note}"));
+                log(&format!("settings: {note}"));
             }
             Loaded {
                 settings: r.settings,
@@ -149,22 +154,23 @@ fn load_settings(out: &TauriOut, path: Option<PathBuf>) -> Loaded {
                     path,
                     read: Some((r.document, bytes)),
                 }),
+                unusable: false,
             }
         }
         Err(Unreadable::Newer { found }) => {
-            out.log(&format!(
+            log(&format!(
                 "settings: version {found} is a newer Hold's, left as it is"
             ));
-            not_kept(Settings::default())
+            not_kept(true)
         }
         Err(Unreadable::Io(e)) => {
-            out.log(&format!("settings: {e}; left as it is"));
-            not_kept(Settings::default())
+            log(&format!("settings: {e}; left as it is"));
+            not_kept(true)
         }
         // (moved aside, as before lot 6: `load` renames it)
         Err(Unreadable::Content(_)) => match settings::load(&path) {
             Ok(LoadOutcome::Recovered { backup }) => {
-                out.log(&format!(
+                log(&format!(
                     "settings: unreadable, moved to {}",
                     backup.display()
                 ));
@@ -175,11 +181,12 @@ fn load_settings(out: &TauriOut, path: Option<PathBuf>) -> Loaded {
                         backup: backup.to_string_lossy().into_owned(),
                     },
                     start: Some(SettingsStart { path, read: None }),
+                    unusable: true,
                 }
             }
             other => {
-                out.log(&format!("settings: {other:?}; left as it is"));
-                not_kept(Settings::default())
+                log(&format!("settings: {other:?}; left as it is"));
+                not_kept(true)
             }
         },
     }
@@ -199,7 +206,10 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
         dir.as_ref().filter(|_| trace).map(|d| d.join("trace.log")),
     );
     // (read before the window exists: there is no window to keep responsive yet)
-    let loaded = load_settings(&out, dir.map(|d| d.join("settings.json")));
+    let loaded = load_settings(
+        &|line| hold_engine::hub::Outside::log(&out, line),
+        dir.map(|d| d.join("settings.json")),
+    );
     let settings = loaded.settings;
     let place = settings.window;
     for note in hold_core::keymap::effective(settings.prefs.key_scheme, &settings.keymap).1 {
@@ -218,6 +228,9 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
     };
     let mut core = Core::new(settings, home(), env);
     core.set_settings_file(loaded.file, loaded.notes);
+    if loaded.unusable {
+        core.hold_agents();
+    }
     // (no disk here: the folder is made by the first thumbnail written, on a worker)
     hold_win::thumb_disk::configure(thumbs_dir(), true, hold_win::thumb_disk::DEFAULT_LIMIT_MB);
     let icons = Arc::new(Icons::new(Arc::new(ShellPainter::new())));
@@ -248,10 +261,11 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
     } else {
         Arc::new(NoIndex)
     };
-    let finder = Arc::new(Finder::new(Arc::new(WinFind), find_index));
+    let finder = Arc::new(Finder::new(Arc::new(WinFind), find_index.clone()));
+    let dirs = Arc::new(ArchiveDirs::new(Arc::new(WinDirs), tables.clone()));
     let hub = Hub::new(
         core,
-        Arc::new(ArchiveDirs::new(Arc::new(WinDirs), tables.clone())),
+        dirs.clone(),
         out,
         HubConfig {
             settings: loaded.start,
@@ -284,6 +298,7 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
         fx.merge(core.start());
         fx
     });
+    let hub_handle = hub.handle();
     let drives = DrivesRefresher::start(Arc::new(WinDrives), hub.drives_sink(), REFRESH_EVERY);
     app.manage(hub);
     app.manage(drives);
@@ -295,6 +310,17 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
         hold_win::ops::fileops::set_dialog_owner(hwnd.0 as isize);
     }
     let handle = app.handle().clone();
+    let front = {
+        let handle = handle.clone();
+        Arc::new(move || window::to_front(&handle))
+    };
+    let sources = AgentSources {
+        dirs,
+        index: find_index,
+        find: Arc::new(WinFind),
+        front,
+    };
+    agents::start(app.handle(), hub_handle, sources);
     let follower = main.clone();
     let closing = Arc::new(AtomicBool::new(false));
     main.on_window_event(move |event| match event {
@@ -326,6 +352,7 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
                 .name("hold-close".into())
                 .spawn(move || {
                     let hub = app.state::<Hub>();
+                    agents::stop(&app);
                     stop_ops(|limit| hub.close_ops(limit));
                     if let Some(place) = place {
                         hub.intent(move |core| {
@@ -372,6 +399,36 @@ mod tests {
         };
         assert_eq!(close(true), (true, vec![OPS_STOP]));
         assert_eq!(close(false), (true, vec![OPS_STOP, OPS_STOP_MORE]));
+    }
+
+    /// What the file said of the agents is not known only when there was one.
+    #[test]
+    fn a_settings_file_that_cannot_be_used_is_told_from_none() {
+        let dir = std::env::temp_dir().join(format!("hold-app-settings-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let load = || load_settings(&|_| {}, Some(path.clone()));
+        let with = |text: &str| {
+            std::fs::write(&path, text).unwrap();
+            load()
+        };
+
+        assert!(!load_settings(&|_| {}, None).unusable, "no %APPDATA%");
+        let first = load();
+        assert!(!first.unusable && first.settings.agents, "a first run");
+        let off = with(r#"{ "version": 3, "agents": false }"#);
+        assert!(!off.unusable && !off.settings.agents);
+
+        let newer = with(r#"{ "version": 9999, "agents": false }"#);
+        assert!(newer.unusable && newer.start.is_none(), "a newer Hold's");
+        let invalid = with(r#"{ "agents": false, "#);
+        assert!(invalid.unusable && matches!(invalid.file, SettingsFile::SetAside { .. }));
+        // (it was moved aside; a folder in its place cannot be read)
+        std::fs::create_dir(&path).unwrap();
+        let unreadable = load();
+        assert!(unreadable.unusable && unreadable.file == SettingsFile::NotKept);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

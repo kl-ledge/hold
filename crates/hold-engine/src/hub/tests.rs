@@ -192,6 +192,8 @@ struct App {
     published: AtomicUsize,
     opened: Mutex<Vec<PathBuf>>,
     quit: AtomicBool,
+    /// How many times `agents` was said to have changed.
+    agents: AtomicUsize,
     logs: Mutex<Vec<String>>,
     /// The programs launched.
     launched: Mutex<Vec<Launched>>,
@@ -222,6 +224,10 @@ impl Outside for App {
 
     fn quit(&self) {
         self.quit.store(true, Ordering::SeqCst);
+    }
+
+    fn agents_changed(&self) {
+        self.agents.fetch_add(1, Ordering::SeqCst);
     }
 
     /// The server `nas` knows « bon ».
@@ -343,6 +349,7 @@ fn rig_on(
         published: AtomicUsize::new(0),
         opened: Mutex::new(Vec::new()),
         quit: AtomicBool::new(false),
+        agents: AtomicUsize::new(0),
         logs: Mutex::new(Vec::new()),
         launched: Mutex::new(Vec::new()),
         edited: Mutex::new(Vec::new()),
