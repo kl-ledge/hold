@@ -697,6 +697,19 @@ test("F4 and Ctrl Q held down act once, wherever the keyboard is; the cursor's k
   expect(keydownIn({}, { key: "ArrowDown", code: "ArrowDown", repeat: true }).ran).toEqual(["down"]);
 });
 
+test("Ctrl Alt T and Ctrl , held down act once: one terminal, one Paramètres", () => {
+  const held = [
+    { key: "t", code: "KeyT", ctrlKey: true, altKey: true },
+    { key: ",", code: "Comma", ctrlKey: true },
+  ];
+  for (const init of held) {
+    expect(keydownIn({}, init).ran, init.code).toHaveLength(1);
+    const { ran, event } = keydownIn({}, { ...init, repeat: true });
+    expect(ran, init.code).toEqual([]);
+    expect(event.defaultPrevented, init.code).toBe(true);
+  }
+});
+
 test("a key held as the viewer closes does nothing in the list until it is let go", () => {
   const ran: unknown[] = [];
   let viewer: ViewKeys["viewer"] = "open";
