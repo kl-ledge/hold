@@ -121,7 +121,16 @@ export function SearchField({ view, tip, ref }: { view: SearchView | null; tip: 
   }
   return (
     <div className={`hold-search${wide ? " is-open" : ""}`}>
-      <label className="hold-search-field" title={tip || undefined}>
+      <div
+        className="hold-search-field"
+        title={tip || undefined}
+        // (a press beside the text keeps the cursor in the field, or puts it there)
+        onMouseDown={(event) => {
+          if (event.target === input.current) return;
+          event.preventDefault();
+          if (document.activeElement !== input.current) input.current?.focus();
+        }}
+      >
         <Magnifier />
         {view && open && (
           <button
@@ -130,8 +139,6 @@ export function SearchField({ view, tip, ref }: { view: SearchView | null; tip: 
             className="hold-search-scope"
             aria-label={`Portée : ${view.scope.label}`}
             title={view.scope.path ?? (tip || undefined)}
-            // (the field keeps the cursor)
-            onMouseDown={(event) => event.preventDefault()}
             onClick={() => send("act", intents.act("searchScope", 1, 1))}
           >
             {middle(view.scope.label, SCOPE_CHARS)}
@@ -151,7 +158,7 @@ export function SearchField({ view, tip, ref }: { view: SearchView | null; tip: 
           onBlur={onBlur}
         />
         <span className="hold-search-kbd">Ctrl F</span>
-      </label>
+      </div>
       {view && open && (view.text.trim() !== "" || view.history.length > 0) && (
         <SearchResults
           view={view}

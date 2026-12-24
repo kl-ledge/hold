@@ -28,6 +28,9 @@ pub fn no_name_contains(text: &str, here: bool) -> String {
     format!("Aucun nom ne contient « {} »{place}.", text.trim())
 }
 
+/// The line of a search in a folder that could not be read.
+pub const UNREAD: &str = "Ce dossier n'a pas pu être lu.";
+
 /// The header's right part while the open folder is searched.
 pub const SEARCHING: &str = "Recherche en cours…";
 

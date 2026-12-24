@@ -111,8 +111,8 @@ pub use results::{
     ResultFactsJob, ResultsStore, ResultsTab,
 };
 pub use search::{
-    HereJob, IndexNotice, MAX_HITS, PastSearch, SEARCH_ROWS, ScopeView, SearchJob, SearchRow,
-    SearchView,
+    HereEnd, HereJob, IndexNotice, MAX_HITS, PastSearch, SEARCH_ROWS, ScopeView, SearchJob,
+    SearchRow, SearchView,
 };
 pub use tab::View;
 pub use watch::WatchJob;

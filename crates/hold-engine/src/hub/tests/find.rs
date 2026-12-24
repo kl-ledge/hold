@@ -5,6 +5,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use hold_core::entry::{Entry, EntryKind, attrs};
 use hold_core::keymap::Action;
 use hold_core::ops::Work;
 use hold_core::search::{Advanced, Hit, Places, Query, Rank};
@@ -15,7 +16,7 @@ use super::{Rig, rig};
 use crate::finder::{FindIndex, FindSkip, FindSource, Member};
 
 /// An index that finds `D:\x\rapport.xyz` and `D:\x\sous` for `rapport`, and does not hold
-/// the folder where `ailleurs` is searched; any other name's
+/// the folder where `ailleurs` or `introuvable` is searched; any other name's
 /// search waits until it is cancelled, and notes it (the hub's other tests hand their results
 /// by hand to a search that runs).
 #[derive(Default)]
@@ -34,7 +35,10 @@ impl FindIndex for FakeFindIndex {
         _max: usize,
         cancel: &AtomicBool,
     ) -> Option<Vec<Hit>> {
-        if *query == Query::parse("ailleurs") {
+        if ["ailleurs", "introuvable"]
+            .map(Query::parse)
+            .contains(query)
+        {
             return None;
         }
         if *query != Query::parse("rapport") {
@@ -57,12 +61,27 @@ impl FindIndex for FakeFindIndex {
     }
 }
 
-/// A disk where nothing is.
-pub(in crate::hub) struct NoDisk;
+/// A disk where a folder holds `ailleurs 1.txt` and the folder `lent`, that one
+/// `ailleurs 2.txt` and the folder `bloque`, which takes 2 s to list and is empty.
+pub(in crate::hub) struct SlowDisk;
 
-impl FindSource for NoDisk {
-    fn list(&self, _dir: &Path) -> Result<Vec<hold_core::entry::Entry>, FindSkip> {
-        Err(FindSkip::Gone)
+impl FindSource for SlowDisk {
+    fn list(&self, dir: &Path) -> Result<Vec<Entry>, FindSkip> {
+        let entries = |file: &str, sub: &str| {
+            vec![
+                Entry::new(file, EntryKind::File, 1, 1000, 0),
+                Entry::new(sub, EntryKind::Dir, 0, 1000, attrs::DIRECTORY),
+            ]
+        };
+        if dir.ends_with("bloque") {
+            std::thread::sleep(Duration::from_secs(2));
+            return Ok(Vec::new());
+        }
+        Ok(if dir.ends_with("lent") {
+            entries("ailleurs 2.txt", "bloque")
+        } else {
+            entries("ailleurs 1.txt", "lent")
+        })
     }
 
     fn open_read(&self, _file: &Path) -> Result<Box<dyn std::io::Read + Send>, FindSkip> {
@@ -452,12 +471,21 @@ fn a_field_search_leaves_a_tab_s_alt_f7_running() {
 fn a_folder_not_indexed_is_walked_then_says_nothing_was_found() {
     let r = rig(None);
     r.ready();
-    typed(&r, "ailleurs");
+    typed(&r, "introuvable");
     let s = r.until(|s| s.search.as_ref().is_some_and(|v| v.empty_line.is_some()));
     let v = s.search.unwrap();
     assert_eq!(
         v.empty_line.as_deref(),
-        Some("Aucun nom ne contient « ailleurs » dans ce dossier.")
+        Some("Aucun nom ne contient « introuvable » dans ce dossier.")
     );
     assert_eq!(v.excluded_line, None, "walked, not asked of the index");
+}
+
+#[test]
+fn what_was_found_shows_while_the_walk_waits_on_a_slow_folder() {
+    let r = rig(None);
+    r.ready();
+    typed(&r, "ailleurs");
+    let s = r.until(|s| s.search.as_ref().is_some_and(|v| v.total == 2));
+    assert_eq!(s.search.unwrap().index_line, "Recherche en cours…");
 }

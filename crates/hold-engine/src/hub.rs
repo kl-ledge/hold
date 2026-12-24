@@ -54,8 +54,8 @@ use hold_core::settings::{self, Settings};
 use hold_core::snapshot::Snapshot;
 use hold_core::state::{
     AccountJob, CommandJob, CommandKind, Conflict, ConnectError, Content, Core, DestRefused,
-    EditJob, Effects, FindJob, FindProgress, HereJob, ListJob, LookJob, PasswordJob, Refusal,
-    SearchJob, SortJob, ViewToken, WatchJob,
+    EditJob, Effects, FindJob, FindProgress, HereEnd, HereJob, ListJob, LookJob, PasswordJob,
+    Refusal, SearchJob, SortJob, ViewToken, WatchJob,
 };
 
 use crate::archives::{ArchiveFinder, InArchive};
@@ -816,7 +816,7 @@ impl Inner {
             let sink: Arc<dyn FindSink> = Arc::new(HereTo {
                 me: self.me.clone(),
                 query: job.rule.name.clone(),
-                pending: Mutex::new((Vec::new(), Instant::now())),
+                pending: Mutex::default(),
             });
             finder.start(FIELD_TAB, job.token, job.rule, job.tz, sink);
         }
@@ -1379,16 +1379,13 @@ impl Inner {
 /// The tab under which the finder runs Ctrl F's search in the open folder: none has this id.
 const FIELD_TAB: TabId = TabId(u64::MAX);
 
-/// How often the results of the folder's search go to the state while it runs: an answer of
-/// the index comes whole, a walk's in parts.
-const HERE_EVERY: Duration = Duration::from_millis(100);
-
 /// Ctrl F's search in the open folder, into the state, through the queue: one sink a search.
 struct HereTo {
     me: Weak<Inner>,
     query: Query,
-    /// The results not sent yet, and when some last were.
-    pending: Mutex<(Vec<Hit>, Instant)>,
+    /// The results not sent yet: an answer of the index goes whole at its end, a walk's at
+    /// each tick.
+    pending: Mutex<Vec<Hit>>,
 }
 
 /// The result `found` of `query`, ranked as the index ranks its own.
@@ -1405,39 +1402,35 @@ fn here_hit(query: &Query, found: Found) -> Hit {
 
 impl HereTo {
     fn send(&self, token: u64) {
-        let batch = {
-            let mut pending = lock(&self.pending);
-            pending.1 = Instant::now();
-            std::mem::take(&mut pending.0)
-        };
+        let batch = std::mem::take(&mut *lock(&self.pending));
         if let Some(inner) = self.me.upgrade().filter(|_| !batch.is_empty()) {
             inner.intent(move |core| core.on_here_found(token, batch));
-        }
-    }
-
-    fn send_if_due(&self, token: u64) {
-        if lock(&self.pending).1.elapsed() >= HERE_EVERY {
-            self.send(token);
         }
     }
 }
 
 impl FindSink for HereTo {
-    fn found(&self, _tab: TabId, token: u64, batch: Vec<Found>) {
+    fn found(&self, _tab: TabId, _token: u64, batch: Vec<Found>) {
         let hits = batch.into_iter().map(|f| here_hit(&self.query, f));
-        lock(&self.pending).0.extend(hits);
-        self.send_if_due(token);
+        lock(&self.pending).extend(hits);
     }
 
-    fn progress(&self, _tab: TabId, token: u64, _: finder::Progress) {
-        self.send_if_due(token);
+    fn progress(&self, _tab: TabId, _token: u64, _: finder::Progress) {}
+
+    fn tick(&self, _tab: TabId, token: u64) {
+        self.send(token);
     }
 
     fn ended(&self, _tab: TabId, token: u64, end: finder::FindEnd) {
         self.send(token);
         if let Some(inner) = self.me.upgrade() {
+            let end = HereEnd {
+                by_index: end.by_index,
+                truncated: end.truncated,
+                unread: end.unread || end.stopped,
+            };
             inner.intent(move |core| {
-                core.on_here_done(token, end.by_index, end.truncated);
+                core.on_here_done(token, end);
                 Effects::default()
             });
         }

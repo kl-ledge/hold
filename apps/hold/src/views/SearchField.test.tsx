@@ -240,3 +240,17 @@ test("a long folder name is cut by the middle in the scope", () => {
   expect([...pill].length).toBe(18);
   expect(pill).toContain("…");
 });
+
+test("a press on the magnifier or « Ctrl F » keeps the cursor in the field, or puts it there", () => {
+  render(<SearchField view={view()} tip="" />);
+  for (const part of [".hold-search-glass", ".hold-search-kbd"]) {
+    act(() => box().blur());
+    expect(fireEvent.mouseDown(document.querySelector(part)!), part).toBe(false);
+    expect(document.activeElement, part).toBe(box());
+  }
+  calls.length = 0;
+  fireEvent.click(document.querySelector(".hold-search-glass")!);
+  expect(calls).toEqual([]);
+  // (in the text, the press places the caret)
+  expect(fireEvent.mouseDown(box())).toBe(true);
+});
