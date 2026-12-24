@@ -40,6 +40,19 @@ async function act(page, name) {
     await page.keyboard.press("Control+/");
     await page.keyboard.type("notepad AGENTS.md");
   }
+  // 0.8.1, review-qa C4: a command typed in a low window, longer and longer, cuts the status line, then hides it
+  const typed = {
+    court: "dir",
+    moyen: "notepad AGENTS.md",
+    long: "git log --oneline --graph --all -20",
+    tres: "robocopy D:\\Projets\\berth E:\\Sauvegardes\\berth /MIR",
+    cache: "robocopy D:\\Projets\\berth E:\\Sauvegardes\\berth /MIR /R:1 /W:1 /LOG:E:\\journal.txt",
+  };
+  const saisie = /^bas-saisie-(\w+)-/.exec(name);
+  if (saisie && typed[saisie[1]]) {
+    await page.keyboard.press("Control+/");
+    await page.keyboard.type(typed[saisie[1]]);
+  }
   if (name === "masque") await page.keyboard.press("NumpadAdd");
   if (name === "saut") await page.keyboard.press("Control+Alt+KeyC");
   if (name === "historique") await page.keyboard.press("Alt+ArrowDown");
@@ -67,7 +80,7 @@ async function act(page, name) {
     await page.keyboard.press("End");
   }
   // Alt F7: « Dans » and its list open (Alt D, ↓ ↓), its notes in gray
-  if (name === "recherche-avanceeliste") {
+  if (name === "recherche-avanceeliste" || name.startsWith("bas-avanceeliste-")) {
     await page.keyboard.press("Alt+KeyD");
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("ArrowDown");
