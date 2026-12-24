@@ -304,18 +304,28 @@ const SKIP_TEXTS: Record<KeySkip, string> = {
 /** The note `quitGetsAltF4`, as the back writes it in English (`Skipped::note`). */
 const QUIT_NOTE = /^Alt\+F4 added to Quit/;
 
+/**
+ * The note of an entry understood that took a default key from another action (`Ctrl+Q now does something else, not
+ * QuickView`): not an entry « non comprise », « Retirer ces entrées » leaves it, so the banner does not count it.
+ */
+const TAKEN_NOTE = / now does something else, not \w+$/;
+
 /** The amber banner's sentence for a `quit` entry without Alt F4 (pilot-lead's proposal, row 4221f2ae; not in the spec). */
 export const QUIT_GETS_ALT_F4 = "Alt F4 ajouté à Quitter : Windows ferme toujours la fenêtre avec cette touche.";
 
 /**
  * Raccourcis clavier's amber banner (spec l. 65, mockup `Notes.dc.html`): the notes of `keymap`, each once (Ctrl+Q's
- * note comes once per context it lost), Alt F4's given to Quitter apart.
+ * note comes once per context it lost), Alt F4's given to Quitter apart; a default key taken by an entry understood is
+ * not one of them (row 51e4d4b9: the back leaves it, and it says nothing to fix).
  * @param notes - `settings.notes`.
  * @returns The entries not understood, and whether Quitter received Alt F4.
  */
 export function keymapNotes(notes: readonly SettingsNote[]): { others: string[]; quit: boolean } {
   const texts = [...new Set(notes.filter((n) => n.topic === "keymap").map((n) => n.text))];
-  return { others: texts.filter((t) => !QUIT_NOTE.test(t)), quit: texts.some((t) => QUIT_NOTE.test(t)) };
+  return {
+    others: texts.filter((t) => !QUIT_NOTE.test(t) && !TAKEN_NOTE.test(t)),
+    quit: texts.some((t) => QUIT_NOTE.test(t)),
+  };
 }
 
 // ---- the section ----
