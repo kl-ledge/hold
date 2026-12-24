@@ -114,8 +114,10 @@ struct End {
     state: AgentOpState,
     percent: u8,
     errors: Vec<Failure>,
-    /// What it did and that is not undone.
+    /// What it did and that an undo can still bring back.
     record: Record,
+    /// A part of it cannot be brought back any more: it will never be wholly undone.
+    lost: bool,
 }
 
 /// The end of an agent's operation, as the queue's side gives it.
@@ -292,6 +294,9 @@ impl Core {
         let Some(end) = &op.end else {
             return refused(messages::AGENT_OP_UNDER_WAY);
         };
+        if end.record.done.is_empty() && end.lost {
+            return refused(messages::AGENT_OP_REST_LOST);
+        }
         if end.record.done.is_empty() {
             return refused(messages::AGENT_OP_NOTHING);
         }
@@ -330,8 +335,10 @@ impl Core {
         if let Some(undone) = undoes.and_then(|id| self.agents.op_mut(id)) {
             undone.undoing = None;
             if let Some(end) = &mut undone.end {
-                end.record.done = left_to_undo(&end.record.done, &outcome.done);
-                undone.undone = end.record.done.is_empty();
+                let left = left_to_undo(&end.record.done, &end.record.seen, &outcome);
+                end.lost |= left.lost;
+                undone.undone = left.done.is_empty() && !end.lost;
+                (end.record.done, end.record.seen) = (left.done, left.seen);
             }
         }
         let errors = errors_of(&work, &outcome);
@@ -352,6 +359,7 @@ impl Core {
                 seen: outcome.seen,
                 order: 0,
             },
+            lost: false,
         });
     }
 
