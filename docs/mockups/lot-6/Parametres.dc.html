@@ -445,7 +445,7 @@ class Component extends DCLogic {
           this.row('Position', [this.seg(['Après l’onglet actif', 'À la fin'], 0)]),
           this.row('Barre des touches de fonction', [this.toggle(true)], { sub: 'F3 Voir … F8 Supprimer, sous les volets' }) ] },
         { name: 'Lettres tapées dans un volet', rows: [
-          this.row('Une lettre seule', [this.seg(['Va dans la ligne de commande', 'Saute au nom'], 0)], { hint: 'Comme Total Commander : la lettre va dans la ligne de commande, Ctrl Alt lettre saute au nom.' }) ] } ],
+          this.row('Une lettre seule', [this.seg(['Filtre le volet', 'Va dans la ligne de commande', 'Saute au nom'], 0)], { hint: 'La lettre ouvre le badge Filtre. Comme Total Commander, elle peut aller dans la ligne de commande ; Ctrl Alt lettre saute au nom.' }) ] } ],
       footText: 'Les changements sont enregistrés aussitôt.', resetLabel: 'Rétablir cette rubrique' };
 
     const fav = (a, b, depth, x) => this.item(a, b, { indent: (10 + depth * 22) + 'px', grip: true, w1: (280 - depth * 22) + 'px', cls2: 'mono', ...(x || {}) });
