@@ -413,3 +413,10 @@ Validées entre 08:30Z et 08:32Z, « avec les recommandations », sauf la 6. Les
 - **Favoris et la ligne du bas** : chaque modification est enregistrée aussitôt et la ligne du bas propose Annuler, comme pour les réglages : « Favori ajouté : Projets. », « Favori renommé : Projets. », « Favori déplacé dans Travail. », « Favori retiré : Projets. », « Groupe créé : Nouveau groupe. » (le nom affiché dans l'arbre). Un dossier déjà favori n'est pas ajouté : sa ligne est sélectionnée et la ligne du bas dit « Projets est déjà dans les favoris. », sans Annuler.
 - **Nouveau groupe** : la ligne apparaît sous la sélection, son nom en champ de saisie comme un F2, « Nouveau groupe » écrit et sélectionné ; Entrée garde ce qui est tapé, Échap garde « Nouveau groupe ».
 
+### Favoris : textes à faire valider par le propriétaire (dev-front et dev-back, 11:55Z)
+
+- **Dossier changé** : « Dossier de Projets : D:\Travail\Projets. », avec Annuler.
+- **Favori sorti de son groupe** : « Favori déplacé hors des groupes. »
+- **Un groupe** : « Groupe renommé : Travail. », « Groupe déplacé dans Personnel. », « Groupe déplacé hors des groupes. », « Groupe retiré : Travail. » (un groupe vide) ou « Groupe retiré : Travail, avec 3 favoris. », tous avec Annuler.
+- **Retirer un groupe non vide** (`Groupe.dc.html`) : dialogue « Retirer le groupe « Travail » ? », « Ses 3 favoris sont retirés avec lui. », pied « La ligne du bas proposera Annuler. », boutons Annuler et Retirer (Entrée). Un seul favori : « Son favori est retiré avec lui. »
+
