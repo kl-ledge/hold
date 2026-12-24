@@ -1179,3 +1179,228 @@ fn the_speed_limit_slows_and_follows_its_setting() {
         from.elapsed()
     );
 }
+
+/// The limit holds whatever the size of a chunk: a chunk that takes longer than half a second
+/// at the limit is waited for whole (review M1).
+#[test]
+fn the_speed_limit_holds_for_big_chunks() {
+    let t = tracker();
+    t.limit.store(2 << 20, Ordering::Relaxed);
+    let run = Run::new(&t, 6 << 20);
+    let from = Instant::now();
+    for _ in 0..3 {
+        run.add(2 << 20, None);
+    }
+    // 6 MB at 2 MB/s: three seconds
+    assert!(
+        from.elapsed() >= Duration::from_millis(2700),
+        "{:?}",
+        from.elapsed()
+    );
+}
+
+/// A wait for the limit lets go at once on Annuler.
+#[test]
+fn a_wait_for_the_speed_limit_lets_go_on_cancel() {
+    let t = tracker();
+    t.limit.store(1 << 20, Ordering::Relaxed);
+    let run = Run::new(&t, 8 << 20);
+    let from = Instant::now();
+    std::thread::scope(|s| {
+        s.spawn(|| run.add(8 << 20, None));
+        std::thread::sleep(Duration::from_millis(100));
+        t.cancel.store(true, Ordering::Relaxed);
+    });
+    assert!(
+        from.elapsed() < Duration::from_millis(500),
+        "{:?}",
+        from.elapsed()
+    );
+}
+
+/// After a pause that several threads waited out, the limit's clock is not ahead of now:
+/// the copy goes on at the limit at once (review M2).
+#[test]
+fn a_pause_on_several_threads_does_not_push_the_clock_ahead() {
+    let t = tracker();
+    t.limit.store(4 << 20, Ordering::Relaxed);
+    let run = Run::new(&t, 8 << 20);
+    t.paused.store(true, Ordering::Relaxed);
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| run.wait_if_paused());
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        t.paused.store(false, Ordering::Relaxed);
+    });
+    assert!(lock(&run.clock).0 <= Instant::now(), "the clock is ahead");
+    let from = Instant::now();
+    run.add(1 << 20, None);
+    // 1 MB at 4 MB/s: a quarter of a second
+    assert!(
+        from.elapsed() < Duration::from_millis(400),
+        "{:?}",
+        from.elapsed()
+    );
+}
+
+/// A limit changed counts from the change: the bytes before it, at the old limit, are not
+/// counted at the new one (review M2).
+#[test]
+fn a_changed_limit_counts_from_the_change() {
+    let t = tracker();
+    t.limit.store(16 << 20, Ordering::Relaxed);
+    let run = Run::new(&t, 8 << 20);
+    run.add(4 << 20, None);
+    t.limit.store(2 << 20, Ordering::Relaxed);
+    let from = Instant::now();
+    run.add(2 << 20, None);
+    // 2 MB at 2 MB/s: a second, not the 4 MB before counted too
+    let took = from.elapsed();
+    assert!(
+        took >= Duration::from_millis(800) && took < Duration::from_millis(1600),
+        "{took:?}"
+    );
+}
+
+/// A move on one volume is a rename: no limit (spec l. 447), and its progress still counts
+/// (review M3).
+#[test]
+fn a_rename_is_not_slowed_by_the_limit() {
+    let b = Scratch::new("rename-limit");
+    let t = tracker();
+    t.limit.store(1 << 20, Ordering::Relaxed);
+    let jobs: Vec<Job> = (0..200)
+        .map(|i| {
+            let src = b.0.join(format!("{i}.txt"));
+            std::fs::write(&src, b"x").unwrap();
+            Job {
+                src,
+                dst: b.0.join(format!("{i}.moved")),
+                size: RENAME_WEIGHT,
+                op: Op::Rename,
+                replace: false,
+            }
+        })
+        .collect();
+    let run = Run::new(&t, 200 * RENAME_WEIGHT);
+    let from = Instant::now();
+    for j in &jobs {
+        run_job(j, &run).unwrap();
+    }
+    assert!(
+        from.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        from.elapsed()
+    );
+    assert_eq!(run.done.load(Ordering::Relaxed), 200 * RENAME_WEIGHT);
+    assert!(b.0.join("199.moved").exists());
+}
+
+/// With the check, a source that cannot be read is still checked for size and time, as a
+/// move without the check would be: a copy of another size is not let through (review M4).
+#[test]
+fn a_source_not_readable_is_still_checked_for_size_and_time() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let b = Scratch::new("verify-locked");
+    let (src, copy) = (b.0.join("source.txt"), b.0.join("copie.txt"));
+    std::fs::write(&src, b"bonjour").unwrap();
+    std::fs::write(&copy, b"bonjour, plus long").unwrap();
+    // shared with no one: the check cannot open it to read
+    let _locked = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&src)
+        .unwrap();
+    let pairs = vec![(src, copy)];
+    let t = tracker();
+    assert_eq!(check(&pairs, true, Transfer::Move, &t).differs, pairs);
+    assert_eq!(check(&pairs, true, Transfer::Copy, &t).differs, pairs);
+}
+
+/// A copy that does not check out, in an operation whose leftovers the shell could not take:
+/// what was left is said with the copies (review M5).
+#[test]
+fn a_copy_not_verified_carries_what_the_shell_left() {
+    let b = Scratch::new("verify-left");
+    let (src, dst) = (b.0.join("source"), b.0.join("cible"));
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::create_dir_all(&dst).unwrap();
+    let (a, copy) = (src.join("a.txt"), dst.join("a.txt"));
+    std::fs::write(&a, b"bonjour").unwrap();
+    std::fs::write(&copy, b"bonjouR").unwrap();
+    let when = std::fs::metadata(&a).unwrap().modified().unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&copy)
+        .unwrap()
+        .set_modified(when)
+        .unwrap();
+    let mut t = tracker();
+    t.verify = true;
+    let t = Arc::new(t);
+    let out = Outcome {
+        failed: vec![(src.join("refusé.txt"), dst.clone())],
+        copied: vec![(a.clone(), copy.clone())],
+        ..Outcome::default()
+    };
+    let r =
+        guard::with_no_shell(|| finish(Transfer::Copy, std::slice::from_ref(&src), &dst, &t, out));
+    let e = r.expect_err("a copy differs");
+    let n = e.downcast_ref::<NotVerified>().expect("not verified");
+    assert_eq!(n.differs, vec![(a, copy)]);
+    assert_eq!(n.left, 1, "the item the shell left");
+}
+
+/// The check of a big file tells its progress as it reads, never going back, and lets go
+/// on Annuler in the middle of the file (review M6).
+#[test]
+fn the_check_of_a_big_file_tells_its_progress_and_stops_inside_it() {
+    let b = Scratch::new("verify-big");
+    let (src, copy) = (b.0.join("gros.bin"), b.0.join("copie.bin"));
+    let bytes: Vec<u8> = (0..64u32 << 20).map(|i| (i % 251) as u8).collect();
+    std::fs::write(&src, &bytes).unwrap();
+    std::fs::copy(&src, &copy).unwrap();
+    let pairs = vec![(src, copy)];
+    // to its end
+    let mut t = tracker();
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let to = told.clone();
+    t.on_verify = Some(Box::new(move |p| lock(&to).push(p)));
+    assert!(check(&pairs, true, Transfer::Copy, &t).is_empty());
+    let told = lock(&told).clone();
+    assert!(
+        told.iter().any(|&p| p > 0 && p < 1000),
+        "told inside the file: {told:?}"
+    );
+    assert!(
+        told.windows(2).all(|w| w[0] <= w[1]),
+        "never back: {told:?}"
+    );
+    assert_eq!(told.last(), Some(&1000));
+    // Annuler at the first step inside the file
+    let mut t = tracker();
+    let cancel = t.cancel.clone();
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let to = told.clone();
+    t.on_verify = Some(Box::new(move |p| {
+        lock(&to).push(p);
+        if p > 0 {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    }));
+    let _ = check(&pairs, true, Transfer::Copy, &t);
+    let told = lock(&told).clone();
+    assert!(
+        told.last().is_some_and(|&p| p < 1000),
+        "stopped inside the file: {told:?}"
+    );
+}
+
+/// A read error without Windows' code is said as « cannot read from the device », never as
+/// code 0, « the operation succeeded » (review F2).
+#[test]
+fn a_read_error_without_a_code_is_a_read_fault() {
+    assert_eq!(read_error(&std::io::Error::other("x")), 30);
+    assert_eq!(read_error(&std::io::Error::from_raw_os_error(5)), 5);
+}

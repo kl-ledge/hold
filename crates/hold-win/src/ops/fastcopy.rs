@@ -1285,6 +1285,8 @@ pub struct NotVerified {
     pub differs: Vec<(PathBuf, PathBuf)>,
     /// (source, copy, Windows' error) of copies that could not be read back.
     pub unreadable: Vec<(PathBuf, PathBuf, i32)>,
+    /// Items the shell's engine left in the same operation, as [`PartlyDone`] counts them.
+    pub left: usize,
 }
 
 impl NotVerified {
@@ -1406,7 +1408,7 @@ fn same_bytes(a: &Path, b: &Path) -> Result<bool, Unread> {
     const CHUNK: usize = 1 << 20;
     const FILE_FLAG_NO_BUFFERING: u32 = 0x2000_0000;
     const FILE_FLAG_SEQUENTIAL_SCAN: u32 = 0x0800_0000;
-    let code = |e: std::io::Error| e.raw_os_error().unwrap_or(0);
+    let code = |e: std::io::Error| read_error(&e);
     let mut fa = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(FILE_FLAG_SEQUENTIAL_SCAN)
@@ -1438,6 +1440,11 @@ fn same_bytes(a: &Path, b: &Path) -> Result<bool, Unread> {
             return Ok(false);
         }
     }
+}
+
+/// Windows' code for a read that failed.
+fn read_error(e: &std::io::Error) -> i32 {
+    e.raw_os_error().unwrap_or(0)
 }
 
 /// A buffer aligned on 4096 bytes, for unbuffered reads.

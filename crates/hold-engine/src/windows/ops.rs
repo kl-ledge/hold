@@ -1313,6 +1313,37 @@ mod tests {
             names
         }
 
+        /// Copies that did not check out, in an operation that also left items to a shell
+        /// that is not there: both are said, the copies and the count of items left.
+        #[test]
+        fn a_copy_not_verified_still_says_what_the_shell_left() {
+            let ops = engine();
+            let ctl = OpCtl::answering(|_| Vec::new());
+            let mut run = Run::new(&ops, &ctl);
+            let (src, copy) = (PathBuf::from(r"C:\a\x.txt"), PathBuf::from(r"D:\b\x.txt"));
+            let e = anyhow::Error::from(NotVerified {
+                differs: vec![(src, copy)],
+                unreadable: Vec::new(),
+                left: 2,
+            });
+            run.error(&e, &[]);
+            let said: Vec<(&str, &str)> = run
+                .out
+                .failed
+                .iter()
+                .map(|f| (f.name.as_str(), f.message.as_str()))
+                .collect();
+            assert!(
+                said.iter().any(|(n, _)| *n == "x.txt"),
+                "the copy: {said:?}"
+            );
+            let left = words::left(2);
+            assert!(
+                said.contains(&(left.as_str(), words::NO_SHELL)),
+                "the items left: {said:?}"
+            );
+        }
+
         /// `p` opened for reading and writing but not deleting: a rename of it fails.
         fn held_open(p: &Path) -> std::fs::File {
             use std::os::windows::fs::OpenOptionsExt;
