@@ -131,6 +131,9 @@ pub enum Work {
     Delete {
         /// The entries.
         sources: Vec<Source>,
+        /// What each was when an agent asked for it: another item under its name since is left.
+        /// Empty when the person deletes: what is there goes.
+        seen: Vec<(PathBuf, Stamp)>,
     },
     /// A new name in the same folder.
     Rename {
@@ -276,7 +279,7 @@ impl Work {
             Work::Compress { dest, .. } => path::parent(dest),
             Work::Duplicate { sources, .. }
             | Work::Recycle { sources }
-            | Work::Delete { sources } => of(sources),
+            | Work::Delete { sources, .. } => of(sources),
             Work::Rename { to, .. } => path::parent(to),
             Work::NewFolder { path } | Work::NewFile { path } => path::parent(path),
             Work::OpenMember { archive, .. } => path::parent(archive),
@@ -300,7 +303,7 @@ impl Work {
             }
             Work::Duplicate { sources, .. }
             | Work::Recycle { sources }
-            | Work::Delete { sources } => of(sources),
+            | Work::Delete { sources, .. } => of(sources),
             // (the members are no paths of the disk)
             Work::Extract { archive, dest, .. } => vec![archive.clone(), dest.clone()],
             Work::OpenMember { archive, .. } => vec![archive.clone()],

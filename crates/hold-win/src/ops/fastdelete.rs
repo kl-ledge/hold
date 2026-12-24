@@ -13,11 +13,12 @@
 //!
 //! Blocking: call from a worker thread.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use super::fileops::Tracker;
+use super::fileops::{Tracker, lock};
 use crate::disk::{DiskKind, disk_kind};
 use crate::trace::trace;
 
@@ -104,7 +105,8 @@ fn walk(root: &Path, out: &mut Walked) -> std::io::Result<()> {
 /// Deletes `paths` for good, Hold's way first; what that cannot remove (locked, access
 /// denied, a folder it cannot list) goes to the shell's engine, which says why in its own
 /// window and can ask for administrator rights. `Ok(false)` after a cancel. With no shell
-/// window, what is left is a [`PartlyDone`](super::engine_guard::PartlyDone) error.
+/// window, what is left is a [`PartlyDone`](super::engine_guard::PartlyDone) error. An item that
+/// is no longer the one meant ([`Tracker::still`]) stays, in [`Tracker::changed`].
 ///
 /// # Errors
 ///
@@ -114,9 +116,11 @@ pub fn delete_permanent(
     tracker: Arc<Tracker>,
     threads: usize,
 ) -> anyhow::Result<bool> {
-    let Some(left) = delete_own(paths, &tracker, threads) else {
+    let Some(mut left) = delete_own(paths, &tracker, threads) else {
         return Ok(false);
     };
+    // (looked at again: the engine takes what is there)
+    left.retain(|p| !tracker.no_longer(p));
     if left.is_empty() {
         return Ok(true);
     }
@@ -136,11 +140,15 @@ pub fn delete_without_shell(paths: &[PathBuf], tracker: &Tracker, threads: usize
 /// after a cancel). An item that is already gone counts as deleted.
 fn delete_own(paths: &[PathBuf], tracker: &Tracker, threads: usize) -> Option<Vec<PathBuf>> {
     let mut w = Walked::default();
+    let mut trees: Vec<(&PathBuf, Walked)> = Vec::new();
     let mut unlisted = Vec::new();
     for p in paths {
         let m = match std::fs::symlink_metadata(p) {
             Ok(m) => m,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                tracker.no_longer(p);
+                continue;
+            }
             Err(_) => {
                 unlisted.push(p.clone());
                 continue;
@@ -159,13 +167,25 @@ fn delete_own(paths: &[PathBuf], tracker: &Tracker, threads: usize) -> Option<Ve
                 unlisted.push(p.clone());
                 continue;
             }
-            w.files.extend(one.files);
-            w.links.extend(one.links);
-            w.dirs.extend(one.dirs);
+            trees.push((p, one));
         } else {
             w.files.push(p.clone());
         }
     }
+    // the items asked for, when each is to be looked at before it goes (Hold): the folders now that
+    // all is listed, the files and the links at their turn
+    let asked: HashSet<&Path> = match tracker.still {
+        Some(_) => paths.iter().map(PathBuf::as_path).collect(),
+        None => HashSet::new(),
+    };
+    for (top, one) in trees {
+        if !tracker.no_longer(top) {
+            w.files.extend(one.files);
+            w.links.extend(one.links);
+            w.dirs.extend(one.dirs);
+        }
+    }
+    let stays = |p: &Path| asked.contains(p) && tracker.no_longer(p);
     let total = (w.files.len() + w.links.len() + w.dirs.len()).max(1);
     let done = AtomicUsize::new(0);
     let next = AtomicUsize::new(0);
@@ -179,7 +199,9 @@ fn delete_own(paths: &[PathBuf], tracker: &Tracker, threads: usize) -> Option<Ve
                 while !tracker.cancelled() {
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some(f) = w.files.get(i) else { return };
-                    if let Err(e) = remove_file(f) {
+                    if !stays(f)
+                        && let Err(e) = remove_file(f)
+                    {
                         trace!("fastdelete: {} ({e})", f.display());
                     }
                     let n = done.fetch_add(1, Ordering::Relaxed);
@@ -194,7 +216,9 @@ fn delete_own(paths: &[PathBuf], tracker: &Tracker, threads: usize) -> Option<Ve
         return None;
     }
     for l in &w.links {
-        if let Err(e) = remove_link_or_dir(l) {
+        if !stays(l)
+            && let Err(e) = remove_link_or_dir(l)
+        {
             trace!("fastdelete: link {} ({e})", l.display());
         }
         done.fetch_add(1, Ordering::Relaxed);
@@ -207,8 +231,10 @@ fn delete_own(paths: &[PathBuf], tracker: &Tracker, threads: usize) -> Option<Ve
         done.fetch_add(1, Ordering::Relaxed);
     }
     report(None);
+    let changed: HashSet<PathBuf> = lock(&tracker.changed).iter().cloned().collect();
     let left = paths
         .iter()
+        .filter(|p| !changed.contains(*p))
         .filter(|p| unlisted.contains(p) || std::fs::symlink_metadata(p).is_ok())
         .cloned()
         .collect();
@@ -366,6 +392,38 @@ mod tests {
     }
 
     /// A cancel before the start leaves everything and answers `false`.
+    /// An item is looked at just before it goes: one that is not what the asker saw stays, whole,
+    /// and is not left to the shell's engine either; what is in a folder is not asked about.
+    #[test]
+    fn delete_permanent_leaves_what_changed() {
+        let base = std::env::temp_dir().join(format!("hold-permdel-still-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let paths = ["a.txt", "b.txt", "dossier", "autre", "absent"].map(|n| base.join(n));
+        for dir in &paths[2..4] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join("dedans.txt"), b"x").unwrap();
+        }
+        for file in &paths[..2] {
+            std::fs::write(file, b"x").unwrap();
+        }
+        let mut t = Tracker::new(Box::new(|_, _, _| {}), Arc::default());
+        let (top, stay) = (paths.clone(), [paths[1].clone(), paths[3].clone()]);
+        t.still = Some(Box::new(move |p, _| {
+            assert!(top.iter().any(|t| t == p), "asked about {}", p.display());
+            !stay.iter().any(|s| s == p)
+        }));
+        let t = Arc::new(t);
+        assert!(delete_permanent(&paths, t.clone(), 4).unwrap());
+        assert!(!paths[0].exists() && !paths[2].exists());
+        assert!(paths[1].exists() && paths[3].join("dedans.txt").exists());
+        let mut changed = lock(&t.changed).clone();
+        changed.sort();
+        let mut want = [1, 3, 4].map(|i| paths[i].clone());
+        want.sort();
+        assert_eq!(changed, want);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn delete_permanent_cancelled_touches_nothing() {
         let base = std::env::temp_dir().join(format!("hold-permdel-c-{}", std::process::id()));

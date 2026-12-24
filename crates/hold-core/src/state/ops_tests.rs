@@ -57,7 +57,7 @@ fn sources_of(work: &Work) -> Vec<String> {
         Work::Transfer { sources, .. }
         | Work::Duplicate { sources, .. }
         | Work::Recycle { sources }
-        | Work::Delete { sources } => sources.iter().map(|s| s.name.clone()).collect(),
+        | Work::Delete { sources, .. } => sources.iter().map(|s| s.name.clone()).collect(),
         other => panic!("no sources: {other:?}"),
     }
 }
@@ -400,7 +400,7 @@ fn delete_windows_and_what_the_bin_refuses() {
     let fx = core.dialog_submit("", OnConflict::Ask, false, core.dialog_shown());
     assert_eq!(fx.ops.len(), 2);
     assert!(matches!(&fx.ops[0].work, Work::Recycle { sources } if sources.len() == 3));
-    assert!(matches!(&fx.ops[1].work, Work::Delete { sources } if sources[0].name == "docs"));
+    assert!(matches!(&fx.ops[1].work, Work::Delete { sources, .. } if sources[0].name == "docs"));
     // a late check is dropped
     act(&mut core, Action::Last);
     act(&mut core, Action::Delete);
@@ -444,7 +444,7 @@ fn a_permanent_deletion_the_view_never_showed_is_not_done() {
     assert_ne!(now.shown, seen.shown);
     assert_eq!(now.names, ["docs"]);
     let fx = core.dialog_submit("", OnConflict::Ask, false, now.shown);
-    assert!(matches!(&fx.ops[1].work, Work::Delete { sources } if sources[0].name == "docs"));
+    assert!(matches!(&fx.ops[1].work, Work::Delete { sources, .. } if sources[0].name == "docs"));
     // a bin that refuses nothing changes nothing the window says
     act(&mut core, Action::MarkAll);
     let check = act(&mut core, Action::Delete).bin_checks[0].check;

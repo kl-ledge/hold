@@ -243,11 +243,12 @@ pub struct Tracker {
     /// (`recycle_sparing`), and the items it stopped at.
     spare_unrecyclable: AtomicBool,
     unrecyclable: Mutex<Vec<PathBuf>>,
-    /// Asked of each item just before it goes to the Recycle Bin, with what is there: `false`
-    /// leaves it where it is, in [`Tracker::changed`].
+    /// Asked of each item to delete just before it goes, to the Recycle Bin or for good, with what
+    /// is there: `false` leaves it where it is, in [`Tracker::changed`]. What is in a folder is not
+    /// asked about.
     pub still: Option<Box<Still>>,
     /// The items left because they are no longer what the asker saw ([`Tracker::still`]), or are
-    /// gone.
+    /// gone; and those a "Replace" left ([`super::fastcopy::Resolve::ReplaceOnly`]).
     pub changed: Mutex<Vec<PathBuf>>,
     /// The fastest Hold's engine may copy, in bytes per second; 0 without limit. Shared, so
     /// that a change holds for the copies under way (`copies.speedLimit`).

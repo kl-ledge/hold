@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use hold_core::listing::TabId;
 use hold_core::ops::queue::Lanes;
-use hold_core::ops::{OpId, Outcome, Progress, Resolve, Work};
+use hold_core::ops::{OpId, Outcome, Progress, Resolve, Stamp, Work};
 use hold_core::settings::Copies;
 use hold_core::state::{
     BinCheckJob, Conflict, DestCheckJob, DestRefused, OpAnswer, OpControl, OpJob, RenameCheckJob,
@@ -37,6 +37,14 @@ pub trait OpSource: Send + Sync + 'static {
     /// What the recycle bin refuses of `paths` (a network drive, a USB key, an item larger
     /// than the bin, the bin switched off). Blocks: called on a worker.
     fn bin_refused(&self, paths: &[PathBuf]) -> Vec<PathBuf>;
+    /// What tells the item at `path` from another that takes its name later, for a deletion an agent
+    /// asks ([`agent_ask_delete`](hold_core::state::Core::agent_ask_delete)); `None` when it is not
+    /// there or nothing tells it (a folder on a disk that numbers none): nobody can then be sure of
+    /// what would be deleted. Blocks: called on a worker.
+    fn identity(&self, path: &Path) -> Option<Stamp> {
+        let _ = path;
+        None
+    }
     /// A name for the file or folder at `path`, when one is there (names compared without
     /// case, as Windows does): the name as typed, which may differ in case from the disk's.
     /// Blocks: called on a worker, left behind past [`RENAME_CHECK_LIMIT`].
@@ -591,6 +599,12 @@ pub mod words {
     pub const STALLED: &str = "Windows ne répond pas.";
     /// An undo would delete for good what the recycle bin does not take: left as it is.
     pub const BIN_REFUSES: &str = "La corbeille ne prend pas cet élément : il est laissé.";
+    /// A « Remplacer » found another file than the one its question showed.
+    pub const NOT_REPLACED: &str =
+        "Ce fichier a changé depuis la question : il n'a pas été remplacé.";
+    /// A deletion allowed found another item than the one shown, or none.
+    pub const NOT_DELETED: &str =
+        "Cet élément a changé ou n'est plus là depuis la demande : il n'a pas été supprimé.";
     /// No thread could be started for the operation.
     pub const NO_THREAD: &str = "Hold n'a pas pu lancer l'opération.";
 
