@@ -27,6 +27,7 @@ input::placeholder{color:#8f887f}
 <div style="display: flex; align-items: center; gap: 12px; height: 40px; flex: none; padding-left: 14px; background: #1e1b17; border-bottom: 1px solid #f3eee617">
 <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#f27a63" stroke-width="2" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
 <span style="font-weight: 600">Fichiers</span>
+<!-- 2026-12-24 : le chemin ne figure plus dans la barre de titre de Hold, retiré par décision du propriétaire (qitem-20261224140221-245b869ac1a4d7ba) ; il reste dans la ligne du chemin du volet et dans l'en-tête des résultats de recherche. Ce titlePath n'est plus implémenté. -->
 <span style="color: #a09a93; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{titlePath}}</span>
 <div style="flex: 1"></div>
 <sc-if value="{{chipShow}}" hint-placeholder-val="{{false}}">
