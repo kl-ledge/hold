@@ -122,9 +122,9 @@ Dans une archive, `Entrée` ouvre une copie temporaire du fichier, en lecture se
 | Afficher les fichiers cachés | `Ctrl H` |  |
 | Vue à plat, sous-dossiers compris | `Ctrl B` |  |
 | Actualiser | `Ctrl R` |  |
-| Agrandir le texte | `Ctrl =` |  |
-| Réduire le texte | `Ctrl -` |  |
-| Taille normale | `Ctrl 0` |  |
+| Agrandir l’interface | `Ctrl =` |  |
+| Réduire l’interface | `Ctrl -` |  |
+| Interface à 100 % | `Ctrl 0` |  |
 | Plein écran | `F11` |  |
 
 ## Recherche
