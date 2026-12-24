@@ -679,6 +679,7 @@ mod tests {
                 id: OpId(id),
                 work: Work::NewFolder { path },
                 short: true,
+                quiet: false,
             });
             ended.recv_timeout(Duration::from_secs(20)).unwrap()
         };
@@ -725,6 +726,7 @@ mod tests {
                         .join(format!("hold-copies-{}-{id}", std::process::id())),
                 },
                 short: true,
+                quiet: false,
             });
             ended.recv_timeout(Duration::from_secs(20)).unwrap();
         };
