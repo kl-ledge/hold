@@ -62,7 +62,7 @@ test("a refusal shows in a bubble under the field, which stays with its text", (
 
 /** A cache that answers every page at once. */
 function instant() {
-  const row = (n: number): Row => [`fichier-${n}`, "dat", "0 o", "21/12/2026 10:12", "file", null, 0, null];
+  const row = (n: number): Row => [`fichier-${n}`, "dat", "0 o", "21/12/2026 10:12", "file", null, 0, null, null];
   return new RowCache(
     async (_tab, generation, start, count) => ({ generation, start, rows: Array.from({ length: count }, (_, n) => row(start + n)) }),
     () => {},

@@ -119,6 +119,8 @@ test("the operations' intents (lot 3) name the Core method in snake_case, with i
     [() => ipc.advancedStop(), "advanced_stop", undefined],
     [() => ipc.settingsApply({ key: "letters", value: "quickJump" }), "settings_apply", { change: { key: "letters", value: "quickJump" } }],
     [() => ipc.settingsUndo(), "settings_undo", undefined],
+    [() => ipc.uiScaleStep("up"), "ui_scale_step", { step: "up" }],
+    [() => ipc.keymapDropUnread(), "keymap_drop_unread", undefined],
     [() => ipc.settingsApply({ key: "newTabAt", value: "end" }), "settings_apply", { change: { key: "newTabAt", value: "end" } }],
     [() => ipc.filesFocus(), "files_focus", undefined],
   ];

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Core, Effects};
 use crate::favorites;
-use crate::keymap::effective;
+use crate::keymap::{KeyNote, Skip, effective_noted};
 use crate::ops::pack::PackFormat;
 use crate::settings::{
     Accent, DeleteTo, EnterOpens, Letters, NewTabAt, NewTabPath, NewTabSort, PackLevel, Prefs,
@@ -41,6 +41,9 @@ pub enum SettingChange {
     /// The Details view's columns shown, in their order (`display.columns`); kept as
     /// [`crate::settings::columns_kept`] says.
     Columns(Vec<crate::settings::Column>),
+    /// Couleurs des fichiers (`display.colorRules`), the switch and the whole list; kept as
+    /// [`crate::settings::color_rules_kept`] says.
+    ColorRules(crate::settings::ColorRules),
     /// Vue d'un nouvel onglet (`panes.newTabView`).
     NewTabView(View),
     /// Tri d'un nouvel onglet (`panes.newTabSort`).
@@ -108,6 +111,29 @@ pub enum SettingChange {
     /// Kept by the state only.
     #[serde(skip)]
     Favorites(serde_json::Value),
+    /// What a change of Paramètres › Raccourcis clavier did (`keymap_set`, `keymap_reset`,
+    /// `keymap_scheme`, the import and the export), for the bottom line: given by the state,
+    /// never sent by a view. Written `{ "key": "keys", "value": { "kind": … } }`.
+    #[serde(rename = "keys", skip_deserializing)]
+    Key(super::keys::KeyDone),
+    /// The scheme and the changes as they were: what Annuler puts back after a change of
+    /// keys. Kept by the state only.
+    #[serde(skip)]
+    Keymap(super::keys::KeymapState),
+}
+
+/// One step of « Taille de l'interface » (`display.uiScale`): `Ctrl =`, `Ctrl -` and
+/// `Ctrl 0`, in the files window (`act`) as in the Settings window (`ui_scale_step`).
+/// Written `"up"`, `"down"` or `"reset"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UiScaleStep {
+    /// One step bigger (`Ctrl =`).
+    Up,
+    /// One step smaller (`Ctrl -`).
+    Down,
+    /// Back to 100 % (`Ctrl 0`).
+    Reset,
 }
 
 /// A drive of Recherche et index, checked (`on`) or not.
@@ -168,6 +194,7 @@ impl SettingsSection {
                 SettingChange::UiScale(p.display.ui_scale),
                 SettingChange::ShowHidden(d.show_hidden),
                 SettingChange::Columns(p.display.columns.clone()),
+                SettingChange::ColorRules(p.display.color_rules.clone()),
             ],
             Self::Panes => vec![
                 SettingChange::NewTabView(p.panes.new_tab_view),
@@ -230,6 +257,8 @@ pub struct NotDefault {
     pub archives: usize,
     /// Visionneuse.
     pub viewer: usize,
+    /// Raccourcis clavier: the lines changed (« 2 modifiés »).
+    pub keys: usize,
 }
 
 /// `indexExcluded` as kept: trimmed, empty entries and repeats (case ignored) left out.
@@ -299,11 +328,66 @@ pub enum NoteTopic {
     General,
 }
 
+/// What a [`SettingsNote`] says, for the window to sort the notes without reading their
+/// English text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NoteKind {
+    /// `keymap` is not a list.
+    NotAList,
+    /// An entry of `keymap` that is not an object, or whose action is not one of this Hold.
+    UnknownAction,
+    /// An entry of `keymap` without a list of keys.
+    NoKeys,
+    /// A key of an entry Hold cannot match.
+    InvalidKey,
+    /// A key of an entry Hold refuses (Windows keeps it, Alt F4 is Quitter's, a key alone that
+    /// types a character).
+    Refused,
+    /// A key of an entry an earlier entry took.
+    AlreadyBound,
+    /// A third key of an entry: two at most.
+    ThirdKey,
+    /// An export file's scheme that is not one of this Hold's (never in `settings.json`).
+    UnknownScheme,
+    /// A Quitter entry without Alt F4: understood, the user's key kept, Alt F4 added.
+    QuitGetsAltF4,
+    /// A default key an entry took: its action no longer has it (understood).
+    Displaced,
+    /// A favourite, or another setting, written by hand that Hold could not read (Favoris,
+    /// Général).
+    Unread,
+}
+
+impl From<Skip> for NoteKind {
+    fn from(skip: Skip) -> Self {
+        match skip {
+            Skip::NotAList => Self::NotAList,
+            Skip::UnknownAction => Self::UnknownAction,
+            Skip::NoKeys => Self::NoKeys,
+            Skip::InvalidKey => Self::InvalidKey,
+            Skip::Refused => Self::Refused,
+            Skip::AlreadyBound => Self::AlreadyBound,
+            Skip::ThirdKey => Self::ThirdKey,
+            Skip::UnknownScheme => Self::UnknownScheme,
+            Skip::QuitGetsAltF4 => Self::QuitGetsAltF4,
+        }
+    }
+}
+
+impl From<&KeyNote> for NoteKind {
+    fn from(note: &KeyNote) -> Self {
+        note.reason.map_or(Self::Displaced, Self::from)
+    }
+}
+
 /// A setting written by hand that Hold could not read as written; it stays in the file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SettingsNote {
     /// Where it shows.
     pub topic: NoteTopic,
+    /// What it says.
+    pub kind: NoteKind,
     /// What was not understood (English, for the log and a detail line).
     pub text: String,
 }
@@ -378,6 +462,8 @@ pub struct SettingsView {
     pub favorites: Vec<crate::favorites::FavoriteRow>,
     /// Recherche et index's drives, while the window is open (empty otherwise).
     pub drives: Vec<DriveRow>,
+    /// Raccourcis clavier, while the window is open (`None` otherwise).
+    pub keys: Option<super::keys::KeysView>,
 }
 
 /// Looks at the favourites' folders, off the window's thread and the state's lock; the
@@ -432,14 +518,17 @@ pub(crate) struct SettingsState {
     /// Notes on settings that took their default when the file was read last.
     pub(crate) read_notes: Vec<String>,
     /// Notes on `keymap`, kept from the last time it was read.
-    pub(crate) keymap_notes: Vec<String>,
+    pub(crate) keymap_notes: Vec<KeyNote>,
     pub(crate) last: Option<LastChange>,
     /// The change that puts back what the last change replaced.
-    undo: Option<SettingChange>,
-    seq: u64,
+    pub(crate) undo: Option<SettingChange>,
+    pub(crate) seq: u64,
     /// The last check of the favourites' folders asked, and what it found not there.
     favorite_check: u64,
     favorites_missing: Vec<String>,
+    /// The last keys file read asked (« Importer… »), and its preview.
+    pub(crate) keymap_read: u64,
+    pub(crate) keymap_preview: Option<super::keys::KeymapPreview>,
 }
 
 impl SettingChange {
@@ -456,6 +545,7 @@ impl SettingChange {
             Self::StartupPanes(_) => "startupPanes",
             Self::UiScale(_) => "uiScale",
             Self::Columns(_) => "columns",
+            Self::ColorRules(_) => "colorRules",
             Self::NewTabView(_) => "newTabView",
             Self::NewTabSort(_) => "newTabSort",
             Self::NewTabPath(_) => "newTabPath",
@@ -483,6 +573,7 @@ impl SettingChange {
             Self::Reset(_) => "reset",
             Self::Several(_) => "several",
             Self::Favorite(_) | Self::Favorites(_) => "favorites",
+            Self::Key(_) | Self::Keymap(_) => "keymap",
         }
     }
 
@@ -491,6 +582,7 @@ impl SettingChange {
         match self {
             Self::Reset(section) => section.defaults().iter().map(Self::key).collect(),
             Self::IndexDrive(_) => vec!["indexDrives", "indexSkipped"],
+            Self::Key(_) | Self::Keymap(_) => vec!["keymap", "keyScheme"],
             Self::Several(all) => all.iter().flat_map(Self::keys).collect(),
             one => vec![one.key()],
         }
@@ -510,6 +602,22 @@ impl SettingChange {
 }
 
 impl Core {
+    /// Steps « Taille de l'interface » from the state's own value, so that two quick steps
+    /// give two. At a bound, or at 100 % already for `Reset`, nothing changes and Annuler
+    /// stays as it was; else the step is a change like any, which Annuler puts back.
+    pub fn ui_scale_step(&mut self, step: UiScaleStep) -> Effects {
+        let now = self.prefs.display.ui_scale;
+        let to = match step {
+            UiScaleStep::Up => now.up(),
+            UiScaleStep::Down => now.down(),
+            UiScaleStep::Reset => UiScale::default(),
+        };
+        if to == now {
+            return Effects::default();
+        }
+        self.apply_setting(SettingChange::UiScale(to))
+    }
+
     /// A column's width, pulled by its header in the pane (`display.columns`): kept, saved,
     /// said nowhere and not undone. A column not shown, or a width the same, changes nothing.
     pub fn column_width(&mut self, id: crate::settings::ColumnId, width: u32) -> Effects {
@@ -572,7 +680,13 @@ impl Core {
         let reset = (self.settings_state.last.as_ref())
             .map(|l| l.change.clone())
             .filter(|c| {
-                several || matches!(c, SettingChange::Reset(_) | SettingChange::Favorite(_))
+                several
+                    || matches!(
+                        c,
+                        SettingChange::Reset(_)
+                            | SettingChange::Favorite(_)
+                            | SettingChange::Key(_)
+                    )
             });
         self.set_setting(undo, &mut fx);
         let s = &mut self.settings_state;
@@ -605,6 +719,9 @@ impl Core {
             SettingChange::StartupPanes(_) => SettingChange::StartupPanes(p.startup.panes),
             SettingChange::UiScale(_) => SettingChange::UiScale(p.display.ui_scale),
             SettingChange::Columns(_) => SettingChange::Columns(p.display.columns.clone()),
+            SettingChange::ColorRules(_) => {
+                SettingChange::ColorRules(p.display.color_rules.clone())
+            }
             SettingChange::NewTabView(_) => SettingChange::NewTabView(p.panes.new_tab_view),
             SettingChange::NewTabSort(_) => SettingChange::NewTabSort(p.panes.new_tab_sort),
             SettingChange::NewTabPath(_) => SettingChange::NewTabPath(p.panes.new_tab_path),
@@ -639,10 +756,12 @@ impl Core {
                 names: self.advanced_names.clone(),
             }),
             SettingChange::Favorites(_) => SettingChange::Favorites(self.favorites.clone()),
+            SettingChange::Keymap(_) => SettingChange::Keymap(self.keymap_state()),
             other @ (SettingChange::Reset(_)
             | SettingChange::Several(_)
             | SettingChange::IndexDrive(_)
-            | SettingChange::Favorite(_)) => other.clone(),
+            | SettingChange::Favorite(_)
+            | SettingChange::Key(_)) => other.clone(),
         }
     }
 
@@ -659,6 +778,28 @@ impl Core {
     fn columns_changed(&mut self, before: &[crate::settings::Column]) {
         let ids = |c: &[crate::settings::Column]| c.iter().map(|c| c.id).collect::<Vec<_>>();
         if ids(before) == ids(&self.prefs.display.columns) {
+            return;
+        }
+        for p in 0..self.panes.len() {
+            for t in 0..self.panes[p].tabs.len() {
+                self.rows_changed(p, t);
+            }
+        }
+    }
+
+    /// The colour rules were `before`: when the switch, or the masks and attributes of the
+    /// rules (their count and order too), changed while on, every tab's rows do (a rule's
+    /// index), so they get a new generation. A colour or a name alone changes no row: the
+    /// colours are the snapshot's (`file_colors`).
+    fn color_rules_changed(&mut self, before: &crate::settings::ColorRules) {
+        let matching = |c: &crate::settings::ColorRules| {
+            c.enabled.then(|| {
+                (c.rules.iter())
+                    .map(|r| (r.masks.clone(), r.attribute))
+                    .collect::<Vec<_>>()
+            })
+        };
+        if matching(before) == matching(&self.prefs.display.color_rules) {
             return;
         }
         for p in 0..self.panes.len() {
@@ -701,6 +842,8 @@ impl Core {
                 SettingChange::Several(back)
             }
             SettingChange::Favorite(done) => SettingChange::Favorite(done),
+            SettingChange::Key(done) => SettingChange::Key(done),
+            SettingChange::Keymap(state) => SettingChange::Keymap(self.set_keymap_state(state)),
             SettingChange::Favorites(v) => {
                 let before = swap(&mut self.favorites, v);
                 self.check_favorites(fx);
@@ -722,6 +865,12 @@ impl Core {
                 let before = swap(&mut self.prefs.display.columns, v);
                 self.columns_changed(&before);
                 SettingChange::Columns(before)
+            }
+            SettingChange::ColorRules(v) => {
+                let v = crate::settings::color_rules_kept(v);
+                let before = swap(&mut self.prefs.display.color_rules, v);
+                self.color_rules_changed(&before);
+                SettingChange::ColorRules(before)
             }
             SettingChange::UiScale(v) => {
                 SettingChange::UiScale(swap(&mut self.prefs.display.ui_scale, v))
@@ -874,7 +1023,14 @@ impl Core {
                 self.toggle_hidden(&mut fx);
             }
         }
-        if changed!(keymap) {
+        let keys_changed = changed!(keymap)
+            || before
+                .as_ref()
+                .is_none_or(|b| b.prefs.key_scheme != read.prefs.key_scheme);
+        if keys_changed {
+            touched.push("keymap");
+            touched.push("keyScheme");
+            self.prefs.key_scheme = read.prefs.key_scheme;
             self.set_keymap(read.keymap.clone());
         }
         if changed!(letters) {
@@ -934,6 +1090,9 @@ impl Core {
         let columns = self.prefs.display.columns.clone();
         pref!("columns", display.columns);
         self.columns_changed(&columns);
+        let color_rules = self.prefs.display.color_rules.clone();
+        pref!("colorRules", display.color_rules);
+        self.color_rules_changed(&color_rules);
         pref!("newTabView", panes.new_tab_view);
         pref!("newTabSort", panes.new_tab_sort);
         pref!("newTabPath", panes.new_tab_path);
@@ -997,6 +1156,9 @@ impl Core {
     /// may have been installed meanwhile), and the favourites' folders looked at.
     pub fn settings_window_open(&mut self, open: bool) -> Effects {
         self.settings_open = open;
+        if !open {
+            self.settings_state.keymap_preview = None;
+        }
         let mut fx = Effects {
             find_terminals: open,
             ..Effects::default()
@@ -1101,7 +1263,7 @@ impl Core {
 
     /// The keys changed from the defaults, as written; the table follows at once.
     pub(crate) fn set_keymap(&mut self, overrides: serde_json::Value) {
-        let (table, notes) = effective(&overrides);
+        let (table, notes) = effective_noted(self.prefs.key_scheme, &overrides);
         self.keymap = table;
         self.keymap_overrides = overrides;
         self.settings_state.keymap_notes = notes;
@@ -1111,20 +1273,21 @@ impl Core {
     pub(crate) fn settings_view(&self) -> SettingsView {
         let s = &self.settings_state;
         let mut notes: Vec<SettingsNote> = Vec::new();
-        let mut note = |topic, text: &String| {
+        let mut note = |topic, kind, text: &String| {
             notes.push(SettingsNote {
                 topic,
+                kind,
                 text: text.clone(),
             });
         };
         for n in &s.keymap_notes {
-            note(NoteTopic::Keymap, n);
+            note(NoteTopic::Keymap, NoteKind::from(n), &n.text);
         }
         for n in &favorites::read(&self.favorites).1 {
-            note(NoteTopic::Favorites, n);
+            note(NoteTopic::Favorites, NoteKind::Unread, n);
         }
         for n in &s.read_notes {
-            note(NoteTopic::General, n);
+            note(NoteTopic::General, NoteKind::Unread, n);
         }
         SettingsView {
             file: s.file.clone(),
@@ -1170,6 +1333,7 @@ impl Core {
                 search: self.not_default(SettingsSection::Search),
                 archives: self.not_default(SettingsSection::Archives),
                 viewer: self.not_default(SettingsSection::Viewer),
+                keys: self.keys_not_default(),
             },
             favorites: if self.settings_open {
                 self.favorite_rows()
@@ -1181,6 +1345,7 @@ impl Core {
             } else {
                 Vec::new()
             },
+            keys: self.settings_open.then(|| self.keys_view()),
         }
     }
 

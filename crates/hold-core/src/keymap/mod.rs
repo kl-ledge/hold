@@ -45,6 +45,23 @@
 
 use serde::{Deserialize, Serialize};
 
+mod catalog;
+mod edit;
+mod file;
+mod scheme;
+
+pub use catalog::{CATALOG, CatalogLine, KeyCategory, Parametric};
+pub(crate) use edit::block_shown;
+pub use edit::{
+    KeyHolder, KeyResolve, KeySet, KeyTry, Refusal, all_actions, changed_lines, drop_changes,
+    keys_by_action, refused, refused_raw, reset_line, scheme_switch, set_key, try_key,
+};
+pub use file::{
+    EXPORT_FORMAT, EXPORT_VERSION, ImportChange, ImportIgnored, ImportPreview, ImportTaken,
+    export_text, preview_import,
+};
+pub use scheme::{KeyScheme, all_defaults, default_keymap, scheme_diff};
+
 /// What a key, a button or a menu does to the active pane. One per line of
 /// `docs/shortcuts.md` (Page précédente / suivante is two, Alt 1…9 one with its number,
 /// Ctrl Alt lettre one with its letter), plus the cursor's arrows.
@@ -322,6 +339,32 @@ pub enum Action {
     UiScaleDown,
     /// Ctrl 0: back to 100 %.
     UiScaleReset,
+    // The actions `docs/shortcuts.md` announces and Hold does not do yet (decision 15): in the
+    // catalogue, greyed, their keys reserved (decision 16), never in the table the views match.
+    /// Renommage multiple (Ctrl M), not yet.
+    MultiRename,
+    /// Créer un lien (Ctrl Maj F5), not yet.
+    CreateLink,
+    /// Comparer deux fichiers par contenu (no key), not yet.
+    CompareFiles,
+    /// Arborescence (Ctrl F8), not yet.
+    TreeView,
+    /// Vue à plat, sous-dossiers compris (Ctrl B), not yet.
+    FlatView,
+    /// Plein écran (F11), not yet.
+    FullScreen,
+    /// Palette de commandes (Ctrl K, Ctrl Maj P), not yet.
+    CommandPalette,
+    /// Nouvelle fenêtre (Ctrl N), not yet.
+    NewWindow,
+    /// Comparer les dossiers (Maj F2), not yet.
+    CompareFolders,
+    /// Synchroniser les dossiers (Ctrl Maj S), not yet.
+    SyncFolders,
+    /// Menu principal (F10), not yet.
+    MainMenu,
+    /// Aide (F1), not yet.
+    Help,
 }
 
 /// Where a key works: the rule of `docs/shortcuts.md` « Règles », a key of one context may
@@ -400,13 +443,33 @@ impl Action {
         }
     }
 
+    /// Whether Hold does the action. The others are announced by `docs/shortcuts.md`: their
+    /// keys are reserved, and they are never in the table the views match.
+    pub fn is_coded(self) -> bool {
+        !matches!(
+            self,
+            Action::MultiRename
+                | Action::CreateLink
+                | Action::CompareFiles
+                | Action::TreeView
+                | Action::FlatView
+                | Action::FullScreen
+                | Action::CommandPalette
+                | Action::NewWindow
+                | Action::CompareFolders
+                | Action::SyncFolders
+                | Action::MainMenu
+                | Action::Help
+        )
+    }
+
     /// Whether one key for this action and for `other` would be one key for two actions.
-    fn shares_a_place(self, other: Action) -> bool {
+    pub(crate) fn shares_a_place(self, other: Action) -> bool {
         self.contexts().iter().any(|&c| other.works_in(c))
     }
 
     /// Whether the action's keys work somewhere `context`'s do.
-    fn works_in(self, context: KeyContext) -> bool {
+    pub(crate) fn works_in(self, context: KeyContext) -> bool {
         self.contexts().iter().any(|c| c.overlaps(context))
     }
 }
@@ -435,8 +498,9 @@ impl KeyBinding {
     }
 }
 
-/// Hold's default keys, Total Commander's, for the actions done so far.
-pub fn default_keymap() -> Vec<KeyBinding> {
+/// Hold's default keys, Total Commander's, for the actions done so far: the « Hold » scheme
+/// ([`scheme::default_keymap`] makes the bindings).
+pub(crate) fn hold_pairs() -> Vec<(String, Action)> {
     use Action::*;
     let mut table: Vec<(String, Action)> = [
         ("Enter", Open),
@@ -582,9 +646,6 @@ pub fn default_keymap() -> Vec<KeyBinding> {
             .map(|c| (format!("Ctrl+Alt+{c}"), QuickJump(c))),
     );
     table
-        .iter()
-        .flat_map(|(keys, action)| KeyBinding::each(keys, *action))
-        .collect()
 }
 
 /// The modifiers' names, in the order a combination writes them.
@@ -686,66 +747,250 @@ pub fn parse_keys(keys: &str) -> Option<String> {
     Some(out)
 }
 
-/// The key table: the defaults, with the settings' `keymap` laid over them. An entry
-/// replaces every default key of its action; `"keys": []` leaves the action without a key.
-/// A key an entry takes is taken from the default action that had it where both work
-/// ([`KeyContext::overlaps`]: Tab given to `clearLine`, of the command line, leaves Tab to
-/// `otherPane` in the list). An entry this Hold cannot use (not an object, an unknown
-/// action, `keys` not a list) is skipped, and so is a key that is not a combination
-/// ([`parse_keys`]) or that an earlier entry already took where both work.
-/// # Returns
-/// The table, and one line for each thing skipped, for the log.
-pub fn effective(overrides: &serde_json::Value) -> (Vec<KeyBinding>, Vec<String>) {
-    let mut notes = Vec::new();
+/// Why an entry of the settings' `keymap`, or one of its keys, is left out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Skip {
+    /// `keymap` is not a list.
+    NotAList,
+    /// The entry is not an object, or its action is not one of this Hold.
+    UnknownAction,
+    /// The entry has no list of keys.
+    NoKeys,
+    /// A key is not a combination Hold can match ([`parse_keys`]).
+    InvalidKey,
+    /// A key Hold refuses ([`refused`]): Windows keeps it, Alt F4 is Quitter's, a key alone
+    /// that types a character.
+    Refused,
+    /// A key an earlier entry took where both work.
+    AlreadyBound,
+    /// A third key for the action: two at most.
+    ThirdKey,
+    /// An export file's `scheme` that is not one of this Hold's (read as Hold's).
+    UnknownScheme,
+    /// An entry for Quitter without Alt F4, which stays Quitter's (ADR 0004): it is added,
+    /// the user's key kept.
+    QuitGetsAltF4,
+}
+
+/// An entry of the settings' `keymap`, or one of its keys, that Hold leaves out; the entry
+/// stays in the file as written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Skipped {
+    /// Why.
+    pub reason: Skip,
+    /// The entry as written (JSON), or `keymap` itself when it is not a list.
+    pub entry: String,
+    /// The entry's action, when it reads.
+    pub action: Option<Action>,
+    /// The key left out, for a key (as written when it does not read).
+    pub keys: Option<String>,
+}
+
+impl Skipped {
+    /// The note for the log and the Settings window's banner (English).
+    pub fn note(&self) -> String {
+        let (entry, keys) = (&self.entry, self.keys.as_deref().unwrap_or_default());
+        let action = self.action.map(|a| format!("{a:?}")).unwrap_or_default();
+        match self.reason {
+            Skip::NotAList => format!("keymap is not a list, left out: {entry}"),
+            Skip::UnknownAction => format!("unknown action, entry skipped: {entry}"),
+            Skip::NoKeys => format!("no list of keys, entry skipped: {entry}"),
+            Skip::InvalidKey => format!("invalid key {keys:?}, skipped for {action}"),
+            Skip::Refused => format!("{keys} cannot be given, skipped for {action}"),
+            Skip::AlreadyBound => format!("{keys} already bound, skipped for {action}"),
+            Skip::ThirdKey => format!("{keys} is a third key, skipped for {action}"),
+            Skip::UnknownScheme => format!("unknown scheme, Hold's used: {entry}"),
+            Skip::QuitGetsAltF4 => format!("Alt+F4 added to Quit: {entry}"),
+        }
+    }
+}
+
+/// A note on the settings' `keymap`, for the log and the Settings window's banner.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyNote {
+    /// Why an entry or a key is left out, or completed ([`Skip::QuitGetsAltF4`]); `None`: a
+    /// default key an entry took, its action no longer has it (« Ctrl+Q now does something
+    /// else, not QuickView »).
+    pub reason: Option<Skip>,
+    /// What it says (English).
+    pub text: String,
+}
+
+/// The entries of the settings' `keymap` this Hold reads: each action once, with its keys
+/// (two at most, each a combination [`parse_keys`] reads, not [`refused`], not taken by an
+/// earlier entry where both work), in the order written; a second entry for an action adds
+/// to the first. What it cannot use, it skips and says.
+pub fn read_entries(overrides: &serde_json::Value) -> (Vec<(Action, Vec<String>)>, Vec<Skipped>) {
+    let (set, skipped) = read_entries_at(overrides);
+    (set, skipped.into_iter().map(|(s, _)| s).collect())
+}
+
+/// Where a [`Skipped`] is in `keymap`: the entry's index, and the key's index in its `keys`
+/// for a key; `None` for `keymap` itself when it is not a list.
+type SkipAt = Option<(usize, Option<usize>)>;
+
+/// The entries read: each action once, with its keys.
+type ReadEntries = Vec<(Action, Vec<String>)>;
+
+/// [`read_entries`], each thing skipped with its place in `keymap`.
+fn read_entries_at(overrides: &serde_json::Value) -> (ReadEntries, Vec<(Skipped, SkipAt)>) {
+    let mut skipped = Vec::new();
     let overrides: &[serde_json::Value] = match overrides {
         serde_json::Value::Null => &[],
         serde_json::Value::Array(list) => list,
         other => {
-            notes.push(format!("keymap is not a list, left out: {other}"));
+            skipped.push((
+                Skipped {
+                    reason: Skip::NotAList,
+                    entry: other.to_string(),
+                    action: None,
+                    keys: None,
+                },
+                None,
+            ));
             &[]
         }
     };
     let mut set: Vec<(Action, Vec<String>)> = Vec::new();
-    for entry in overrides {
+    for (at, entry) in overrides.iter().enumerate() {
+        let skip = |reason, action, keys: Option<String>, key: Option<usize>| {
+            (
+                Skipped {
+                    reason,
+                    entry: entry.to_string(),
+                    action,
+                    keys,
+                },
+                Some((at, key)),
+            )
+        };
         let action = entry
             .get("action")
             .and_then(|a| serde_json::from_value::<Action>(a.clone()).ok());
         let Some(action) = action else {
-            notes.push(format!("unknown action, entry skipped: {entry}"));
+            skipped.push(skip(Skip::UnknownAction, None, None, None));
             continue;
         };
         let Some(list) = entry.get("keys").and_then(|k| k.as_array()) else {
-            notes.push(format!("no list of keys, entry skipped: {entry}"));
+            skipped.push(skip(Skip::NoKeys, Some(action), None, None));
             continue;
         };
-        let mut keys = Vec::new();
-        for k in list {
-            match k.as_str().and_then(parse_keys) {
-                Some(k)
-                    if !keys.contains(&k)
-                        && !set
-                            .iter()
-                            .any(|(a, ks)| action.shares_a_place(*a) && ks.contains(&k)) =>
-                {
-                    keys.push(k)
-                }
-                Some(k) => notes.push(format!("{k} already bound, skipped for {action:?}")),
-                None => notes.push(format!("invalid key {k}, skipped for {action:?}")),
+        let mut keys: Vec<String> = set
+            .iter()
+            .find(|(a, _)| *a == action)
+            .map(|(_, ks)| ks.clone())
+            .unwrap_or_default();
+        for (i, k) in list.iter().enumerate() {
+            let Some(parsed) = k.as_str().and_then(parse_keys) else {
+                let written = k.as_str().map_or_else(|| k.to_string(), str::to_string);
+                skipped.push(skip(Skip::InvalidKey, Some(action), Some(written), Some(i)));
+                continue;
+            };
+            let reason = if refused(action, &parsed).is_some() {
+                Some(Skip::Refused)
+            } else if keys.contains(&parsed)
+                || set.iter().any(|(a, ks)| {
+                    *a != action && action.shares_a_place(*a) && ks.contains(&parsed)
+                })
+            {
+                Some(Skip::AlreadyBound)
+            } else if keys.len() >= 2
+                || (action == Action::Quit
+                    && parsed != edit::QUIT_KEEPS
+                    && !keys.iter().any(|k| k == edit::QUIT_KEEPS)
+                    && !keys.is_empty())
+            {
+                Some(Skip::ThirdKey)
+            } else {
+                None
+            };
+            match reason {
+                Some(reason) => skipped.push(skip(reason, Some(action), Some(parsed), Some(i))),
+                None => keys.push(parsed),
             }
         }
+        // Quitter keeps Alt F4 (ADR 0004): an entry without it (as 0.8.0 took it) keeps the
+        // user's key and gets Alt F4 too
+        if action == Action::Quit && !keys.iter().any(|k| k == edit::QUIT_KEEPS) {
+            skipped.push(skip(Skip::QuitGetsAltF4, Some(action), None, None));
+            keys.push(edit::QUIT_KEEPS.to_string());
+        }
         match set.iter_mut().find(|(a, _)| *a == action) {
-            // a second entry for an action adds to the first
-            Some((_, ks)) => ks.extend(keys),
+            Some((_, ks)) => *ks = keys,
             None => set.push((action, keys)),
         }
     }
+    (set, skipped)
+}
+
+/// `keymap` without what this Hold did not understand in it (Paramètres › Raccourcis clavier,
+/// « Retirer ces entrées »): the entries [`read_entries`] skips (`UnknownAction`, `NoKeys`), the
+/// keys it skips in an entry it reads (`InvalidKey`, `Refused`, `AlreadyBound`, `ThirdKey`),
+/// and all of `keymap` when it is not a list (`NotAList`: an empty list). Everything else stays
+/// as written, in its order; a Quitter entry Alt F4 was added to (`QuitGetsAltF4`) was
+/// understood, and stays. The table it gives is the same: what is dropped was never used.
+pub fn drop_unread(overrides: &serde_json::Value) -> serde_json::Value {
+    let (_, skipped) = read_entries_at(overrides);
+    let mut entries: Vec<usize> = Vec::new();
+    let mut keys: Vec<(usize, usize)> = Vec::new();
+    for (s, at) in &skipped {
+        match (s.reason, at) {
+            (Skip::QuitGetsAltF4 | Skip::UnknownScheme, _) => {}
+            (_, None) => return serde_json::Value::Array(Vec::new()),
+            (_, Some((entry, None))) => entries.push(*entry),
+            (_, Some((entry, Some(key)))) => keys.push((*entry, *key)),
+        }
+    }
+    let serde_json::Value::Array(list) = overrides else {
+        return overrides.clone();
+    };
+    let kept = list
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| !entries.contains(at))
+        .map(|(at, entry)| {
+            let mut entry = entry.clone();
+            if let Some(list) = entry.get_mut("keys").and_then(|k| k.as_array_mut()) {
+                let mut i = 0;
+                list.retain(|_| {
+                    i += 1;
+                    !keys.contains(&(at, i - 1))
+                });
+            }
+            entry
+        })
+        .collect();
+    serde_json::Value::Array(kept)
+}
+
+/// The key table of `scheme` with the settings' `keymap` laid over it, the actions not done
+/// yet included (their keys are reserved). An entry replaces every default key of its
+/// action; `"keys": []` leaves the action without a key. A key an entry takes is taken from
+/// the default action that had it where both work ([`KeyContext::overlaps`]: Tab given to
+/// `clearLine`, of the command line, leaves Tab to `otherPane` in the list). What it cannot
+/// use, [`read_entries`] skips.
+/// # Returns
+/// The table, and a note for each thing skipped and each default key taken.
+pub fn effective_all(
+    scheme: KeyScheme,
+    overrides: &serde_json::Value,
+) -> (Vec<KeyBinding>, Vec<KeyNote>) {
+    let (set, skipped) = read_entries(overrides);
+    let mut notes: Vec<KeyNote> = skipped
+        .iter()
+        .map(|s| KeyNote {
+            reason: Some(s.reason),
+            text: s.note(),
+        })
+        .collect();
     let taken = |b: &KeyBinding| {
         set.iter()
             .any(|(a, ks)| a.works_in(b.context) && ks.contains(&b.keys))
     };
     let mut table: Vec<KeyBinding> = Vec::new();
     let mut placed: Vec<Action> = Vec::new();
-    for b in default_keymap() {
+    for b in scheme::all_defaults(scheme) {
         match set.iter().find(|(a, _)| *a == b.action) {
             Some((action, keys)) => {
                 if !placed.contains(action) {
@@ -753,10 +998,12 @@ pub fn effective(overrides: &serde_json::Value) -> (Vec<KeyBinding>, Vec<String>
                     table.extend(keys.iter().flat_map(|k| KeyBinding::each(k, *action)));
                 }
             }
-            None if taken(&b) => notes.push(format!(
-                "{} now does something else, not {:?}",
-                b.keys, b.action
-            )),
+            // (the keys of an action not done yet are reserved: one taken is no news)
+            None if taken(&b) && !b.action.is_coded() => {}
+            None if taken(&b) => notes.push(KeyNote {
+                reason: None,
+                text: format!("{} now does something else, not {:?}", b.keys, b.action),
+            }),
             None => table.push(b),
         }
     }
@@ -766,6 +1013,25 @@ pub fn effective(overrides: &serde_json::Value) -> (Vec<KeyBinding>, Vec<String>
             table.extend(keys.iter().flat_map(|k| KeyBinding::each(k, *action)));
         }
     }
+    (table, notes)
+}
+
+/// The table the views match keys with: [`effective_all`] without the actions not done yet.
+pub fn effective(
+    scheme: KeyScheme,
+    overrides: &serde_json::Value,
+) -> (Vec<KeyBinding>, Vec<String>) {
+    let (table, notes) = effective_noted(scheme, overrides);
+    (table, notes.into_iter().map(|n| n.text).collect())
+}
+
+/// [`effective`], each note with its reason.
+pub fn effective_noted(
+    scheme: KeyScheme,
+    overrides: &serde_json::Value,
+) -> (Vec<KeyBinding>, Vec<KeyNote>) {
+    let (mut table, notes) = effective_all(scheme, overrides);
+    table.retain(|b| b.action.is_coded());
     (table, notes)
 }
 
@@ -1077,21 +1343,29 @@ mod tests {
                         "Num*" => "NumpadMultiply",
                         "Num/" => "NumpadDivide",
                         "Menu" => "ContextMenu",
-                        "0" => "Digit0",
+                        d if d.len() == 1 && d.as_bytes()[0].is_ascii_digit() => {
+                            return mods_then(&mods, &format!("Digit{d}"));
+                        }
                         k => k,
                     }
                     .to_string()
                 }
             }
         }
+        mods_then(&mods, &key)
+    }
+
+    /// Modifiers in the table's order, then the key.
+    fn mods_then(mods: &[&str], key: &str) -> String {
+        let mut mods = mods.to_vec();
         let order = |m: &&str| ["Ctrl", "Alt", "Shift"].iter().position(|x| x == m);
         mods.sort_by_key(order);
-        mods.iter().map(|m| format!("{m}+")).collect::<String>() + &key
+        mods.iter().map(|m| format!("{m}+")).collect::<String>() + key
     }
 
     /// The label and the keys of every line of the tables of `docs/shortcuts.md`.
     fn shortcuts_md() -> BTreeMap<String, Vec<String>> {
-        let text = include_str!("../../../docs/shortcuts.md");
+        let text = include_str!("../../../../docs/shortcuts.md");
         let mut lines = BTreeMap::new();
         for line in text.lines() {
             let cells: Vec<&str> = line.split('|').map(str::trim).collect();
@@ -1110,14 +1384,14 @@ mod tests {
 
     #[test]
     fn shortcuts_md_counts_its_actions() {
-        let text = include_str!("../../../docs/shortcuts.md");
+        let text = include_str!("../../../../docs/shortcuts.md");
         assert!(text.contains("130 actions au total."));
         assert_eq!(shortcuts_md().len(), 130, "one line per action");
         for label in ["Annuler", "Rétablir", "Menu contextuel"] {
             assert!(shortcuts_md().contains_key(label), "{label}");
         }
         let keys = |a: Action| -> Vec<String> {
-            default_keymap()
+            default_keymap(KeyScheme::Hold)
                 .into_iter()
                 .filter(|b| b.action == a)
                 .map(|b| b.keys)
@@ -1133,7 +1407,7 @@ mod tests {
 
     #[test]
     fn f2_renames_in_the_list_and_queues_in_the_copy_window() {
-        let table = default_keymap();
+        let table = default_keymap(KeyScheme::Hold);
         let f2: Vec<(Action, KeyContext)> = table
             .iter()
             .filter(|b| b.keys == "F2")
@@ -1182,7 +1456,7 @@ mod tests {
     #[test]
     fn keymap_matches_shortcuts_md() {
         let md = shortcuts_md();
-        let table = default_keymap();
+        let table = default_keymap(KeyScheme::Hold);
         let keys_of = |a: Action| -> BTreeSet<String> {
             table
                 .iter()
@@ -1248,6 +1522,889 @@ mod tests {
                 "{b:?} has no line in docs/shortcuts.md"
             );
         }
+        // the catalogue is the document's lines, in its order and its categories
+        let lines = shortcuts_md_lines();
+        assert_eq!(CATALOG.len(), lines.len(), "one catalogue line per line");
+        for (line, (category, label)) in CATALOG.iter().zip(&lines) {
+            assert_eq!(line.label, label);
+            assert_eq!(line.category.label(), category, "« {label} »");
+        }
+        for &(label, action) in DONE {
+            assert_eq!(CatalogLine::of(action).map(|l| l.label), Some(label));
+            assert!(action.is_coded(), "{action:?}");
+        }
+        // the lines not done yet: greyed, their keys those of the document, reserved
+        let all = all_defaults(KeyScheme::Hold);
+        let not_yet: Vec<&CatalogLine> = CATALOG.iter().filter(|l| l.not_yet()).collect();
+        assert_eq!(not_yet.len(), lines.len() - DONE.len());
+        for line in not_yet {
+            let want: BTreeSet<String> = md[line.label].iter().map(|k| from_md(k)).collect();
+            let got: BTreeSet<String> = all
+                .iter()
+                .filter(|b| b.action == line.action)
+                .map(|b| b.keys.clone())
+                .collect();
+            assert_eq!(got, want, "« {} »", line.label);
+            assert!(!table.iter().any(|b| b.action == line.action));
+        }
+    }
+
+    /// The keys of a cell of `docs/shortcuts.md`: what is between backquotes.
+    fn md_keys(cell: &str) -> Vec<String> {
+        cell.split('`')
+            .skip(1)
+            .step_by(2)
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// The category and the label of every line of the tables of `docs/shortcuts.md`, in
+    /// its order.
+    fn shortcuts_md_lines() -> Vec<(String, String)> {
+        let text = include_str!("../../../../docs/shortcuts.md");
+        let mut category = String::new();
+        let mut out = Vec::new();
+        for line in text.lines() {
+            if let Some(title) = line.strip_prefix("## ") {
+                category = title.trim().to_string();
+            }
+            let cells: Vec<&str> = line.split('|').map(str::trim).collect();
+            if cells.len() < 5 || cells[1] == "Action" || cells[1].starts_with("---") {
+                continue;
+            }
+            out.push((category.clone(), cells[1].to_string()));
+        }
+        out
+    }
+
+    /// The « Explorateur » column of `docs/shortcuts.md`, by label: `None` when empty (as
+    /// Hold), the keys else (`—`: none).
+    fn shortcuts_md_explorer() -> BTreeMap<String, Option<Vec<String>>> {
+        let text = include_str!("../../../../docs/shortcuts.md");
+        let mut lines = BTreeMap::new();
+        for line in text.lines() {
+            let cells: Vec<&str> = line.split('|').map(str::trim).collect();
+            if cells.len() < 5 || cells[1] == "Action" || cells[1].starts_with("---") {
+                continue;
+            }
+            let cell = cells.get(4).copied().unwrap_or_default();
+            let keys = match cell {
+                "" => None,
+                "—" => Some(Vec::new()),
+                c => Some(md_keys(c)),
+            };
+            lines.insert(cells[1].to_string(), keys);
+        }
+        lines
+    }
+
+    #[test]
+    fn explorer_keymap_matches_shortcuts_md() {
+        let md = shortcuts_md();
+        let explorer = shortcuts_md_explorer();
+        assert_eq!(explorer.len(), md.len(), "every line has the column");
+        let table = default_keymap(KeyScheme::Explorer);
+        let keys_of = |a: Action| -> Vec<String> {
+            let mut out: Vec<String> = Vec::new();
+            for b in table.iter().filter(|b| b.action == a) {
+                if !out.contains(&b.keys) {
+                    out.push(b.keys.clone());
+                }
+            }
+            out
+        };
+        for line in CATALOG.iter().filter(|l| !l.not_yet()) {
+            if line.parametric().is_some() {
+                // (Alt 1…9 and Ctrl Alt lettre: Hold's in both)
+                assert_eq!(explorer[line.label], None, "« {} »", line.label);
+                continue;
+            }
+            let want: Vec<String> = explorer[line.label]
+                .clone()
+                .unwrap_or_else(|| md[line.label].clone())
+                .iter()
+                .map(|k| from_md(k))
+                .collect();
+            let mut got = keys_of(line.action);
+            if let Some(second) = line.second {
+                got.extend(keys_of(second));
+            }
+            assert_eq!(got, want, "« {} »", line.label);
+            assert!(got.len() <= 2, "two keys at most: « {} »", line.label);
+        }
+        // decision 6: four lines differ, F5 copies in both
+        assert_eq!(scheme_diff().len(), 4);
+        assert_eq!(keys_of(Action::CopyToOther), ["F5"]);
+        assert_eq!(keys_of(Action::Parent), ["Backspace", "Alt+ArrowUp"]);
+        assert_eq!(
+            default_keymap(KeyScheme::Hold)
+                .iter()
+                .filter(|b| b.action == Action::TabGo(3))
+                .count(),
+            table
+                .iter()
+                .filter(|b| b.action == Action::TabGo(3))
+                .count()
+        );
+    }
+
+    /// The keys of `action` in `scheme` with `overrides`, those not done yet included.
+    fn now(scheme: KeyScheme, overrides: &serde_json::Value, action: Action) -> Vec<String> {
+        keys_by_action(scheme, overrides)
+            .into_iter()
+            .find(|(a, _)| *a == action)
+            .map(|(_, k)| k)
+            .unwrap_or_default()
+    }
+
+    const HOLD: KeyScheme = KeyScheme::Hold;
+
+    #[test]
+    fn two_keys_at_most() {
+        let (table, notes) = effective(
+            HOLD,
+            &serde_json::json!([{ "action": "tabNew", "keys": ["Ctrl+N", "Ctrl+Shift+F12", "F12"] }]),
+        );
+        assert_eq!(
+            keys_of(&table, Action::TabNew),
+            ["Ctrl+N", "Ctrl+Shift+F12"]
+        );
+        assert!(notes.iter().any(|n| n.contains("third key")), "{notes:?}");
+        // a second entry adds to the first, up to two
+        let (set, skipped) = read_entries(&serde_json::json!([
+            { "action": "refresh", "keys": ["F9"] },
+            { "action": "refresh", "keys": ["Shift+F9", "Ctrl+F9"] },
+        ]));
+        assert_eq!(
+            set,
+            [(Action::Refresh, vec!["F9".into(), "Shift+F9".into()])]
+        );
+        assert_eq!(skipped[0].reason, Skip::ThirdKey);
+        // there are two cells: a third is none
+        let v = serde_json::Value::Null;
+        assert!(matches!(
+            try_key(HOLD, &v, Action::Refresh, 2, "F9"),
+            KeyTry::Refused {
+                reason: Refusal::Slot,
+                ..
+            }
+        ));
+        // the second cell of an action with one key adds a second
+        let set = set_key(HOLD, &v, Action::Refresh, 1, Some("F9"), KeyResolve::Take).unwrap();
+        assert_eq!(now(HOLD, &set.overrides, Action::Refresh), ["Ctrl+R", "F9"]);
+        let set = set_key(
+            HOLD,
+            &set.overrides,
+            Action::Refresh,
+            0,
+            Some("Shift+F9"),
+            KeyResolve::Take,
+        )
+        .unwrap();
+        assert_eq!(
+            now(HOLD, &set.overrides, Action::Refresh),
+            ["Shift+F9", "F9"]
+        );
+        // Retour arrière takes one away
+        let set = set_key(
+            HOLD,
+            &set.overrides,
+            Action::Refresh,
+            0,
+            None,
+            KeyResolve::Take,
+        )
+        .unwrap();
+        assert_eq!(now(HOLD, &set.overrides, Action::Refresh), ["F9"]);
+    }
+
+    #[test]
+    fn refused_keys() {
+        let v = serde_json::Value::Null;
+        let reason = |action, keys: &str| match try_key(HOLD, &v, action, 0, keys) {
+            KeyTry::Refused { reason, shown } => Some((reason, shown)),
+            _ => None,
+        };
+        assert_eq!(
+            reason(Action::TabNew, "Meta+E"),
+            Some((Refusal::Windows, "Win E".to_string()))
+        );
+        for keys in [
+            "Alt+Tab",
+            "Ctrl+Escape",
+            "Alt+Escape",
+            "Ctrl+Shift+Escape",
+            "Ctrl+Alt+Delete",
+            "PrintScreen",
+        ] {
+            assert_eq!(
+                reason(Action::TabNew, keys).map(|r| r.0),
+                Some(Refusal::Windows),
+                "{keys}"
+            );
+        }
+        assert_eq!(
+            reason(Action::TabNew, "Alt+F4").map(|r| r.0),
+            Some(Refusal::Quit)
+        );
+        assert_eq!(reason(Action::Quit, "Alt+F4"), None, "Quitter's own");
+        for keys in ["A", "Shift+A", "Digit1", "\\", "Shift+Digit2"] {
+            assert_eq!(
+                reason(Action::TabNew, keys).map(|r| r.0),
+                Some(Refusal::Character),
+                "{keys}"
+            );
+        }
+        // a key alone that types nothing, or where nothing is typed (the viewer), may be given
+        assert_eq!(reason(Action::TabNew, "F9"), None);
+        assert_eq!(reason(Action::ZoomReset, "Z"), None);
+        assert_eq!(
+            reason(Action::TabNew, "Ctrl+Teleport").map(|r| r.0),
+            Some(Refusal::Invalid)
+        );
+        assert_eq!(
+            reason(Action::Help, "F9").map(|r| r.0),
+            Some(Refusal::NotYet)
+        );
+        // nothing changes on a refusal
+        assert!(
+            set_key(
+                HOLD,
+                &v,
+                Action::TabNew,
+                0,
+                Some("Alt+Tab"),
+                KeyResolve::Take
+            )
+            .is_err()
+        );
+        // written by hand: left out and said
+        let (table, notes) = effective(
+            HOLD,
+            &serde_json::json!([{ "action": "tabNew", "keys": ["Alt+Tab", "X", "Ctrl+N"] }]),
+        );
+        assert_eq!(keys_of(&table, Action::TabNew), ["Ctrl+N"]);
+        assert_eq!(
+            notes
+                .iter()
+                .filter(|n| n.contains("cannot be given"))
+                .count(),
+            2,
+            "{notes:?}"
+        );
+    }
+
+    #[test]
+    fn take_and_swap() {
+        let v = serde_json::Value::Null;
+        let KeyTry::Taken {
+            by, swap, shown, ..
+        } = try_key(HOLD, &v, Action::Favorites, 0, "Alt+ArrowDown")
+        else {
+            panic!("Alt ↓ is History's");
+        };
+        assert_eq!(shown, "Alt ↓");
+        assert_eq!(by.len(), 1);
+        assert_eq!(by[0].action, Action::History);
+        assert_eq!(by[0].label, "Historique des dossiers");
+        assert!(swap, "Favoris had Ctrl D");
+        // Prendre la touche
+        let set = set_key(
+            HOLD,
+            &v,
+            Action::Favorites,
+            0,
+            Some("Alt+ArrowDown"),
+            KeyResolve::Take,
+        )
+        .unwrap();
+        assert_eq!(
+            now(HOLD, &set.overrides, Action::Favorites),
+            ["Alt+ArrowDown"]
+        );
+        assert!(now(HOLD, &set.overrides, Action::History).is_empty());
+        assert_eq!(set.taken, [(Action::History, vec![])]);
+        let (table, _) = effective(HOLD, &set.overrides);
+        assert_eq!(keys_of(&table, Action::History), Vec::<&str>::new());
+        // Échanger
+        let set = set_key(
+            HOLD,
+            &v,
+            Action::Favorites,
+            0,
+            Some("Alt+ArrowDown"),
+            KeyResolve::Swap,
+        )
+        .unwrap();
+        assert_eq!(
+            now(HOLD, &set.overrides, Action::Favorites),
+            ["Alt+ArrowDown"]
+        );
+        assert_eq!(now(HOLD, &set.overrides, Action::History), ["Ctrl+D"]);
+        assert_eq!(set.swapped, Some(Action::History));
+        // no Échanger for an action without a key there
+        let KeyTry::Taken { swap, .. } = try_key(HOLD, &v, Action::TabLock, 0, "Ctrl+D") else {
+            panic!("Ctrl D is Favoris'");
+        };
+        assert!(!swap);
+        assert!(
+            set_key(
+                HOLD,
+                &v,
+                Action::TabLock,
+                0,
+                Some("Ctrl+D"),
+                KeyResolve::Swap
+            )
+            .is_err()
+        );
+        // the file keeps the shape it had: entries of the actions changed, all their keys
+        assert_eq!(
+            set.overrides,
+            serde_json::json!([
+                { "action": "history", "keys": ["Ctrl+D"] },
+                { "action": "favorites", "keys": ["Alt+ArrowDown"] },
+            ])
+        );
+        // an entry the change does not touch stays as written
+        let kept = serde_json::json!([{ "action": "teleport", "keys": 3 }]);
+        let set = set_key(
+            HOLD,
+            &kept,
+            Action::Refresh,
+            1,
+            Some("F9"),
+            KeyResolve::Take,
+        )
+        .unwrap();
+        assert_eq!(set.overrides[0], kept[0]);
+        // and an action back to its keys has no entry left
+        let set = set_key(
+            HOLD,
+            &set.overrides,
+            Action::Refresh,
+            1,
+            None,
+            KeyResolve::Take,
+        )
+        .unwrap();
+        assert_eq!(set.overrides, kept);
+    }
+
+    #[test]
+    fn same_key_in_separate_contexts_is_no_conflict() {
+        let v = serde_json::Value::Null;
+        // F5 copies in the list; the viewer is apart
+        assert!(matches!(
+            try_key(HOLD, &v, Action::ViewerOpen, 1, "F5"),
+            KeyTry::Free { .. }
+        ));
+        // F2 renames in the list; the command line is apart, not « both »
+        assert!(matches!(
+            try_key(HOLD, &v, Action::Complete, 1, "F2"),
+            KeyTry::Free { .. }
+        ));
+        let KeyTry::Taken { by, .. } = try_key(HOLD, &v, Action::InsertName, 1, "F2") else {
+            panic!("the list and the line: F2 is Renommer's there");
+        };
+        assert_eq!(by[0].action, Action::RenameInPlace);
+        // Tab, given to an action of both, is taken from the list's and the line's
+        let KeyTry::Taken { by, swap, .. } = try_key(HOLD, &v, Action::InsertName, 0, "Tab") else {
+            panic!("Tab is taken");
+        };
+        let mut by: Vec<Action> = by.iter().map(|h| h.action).collect();
+        by.sort_by_key(|a| format!("{a:?}"));
+        assert_eq!(by, [Action::Complete, Action::OtherPane]);
+        assert!(!swap, "two others: no Échanger");
+    }
+
+    /// Review C1: an action not yet in Hold is never changed by « Échanger »; only
+    /// « Prendre la touche » is offered (decision 16).
+    #[test]
+    fn no_swap_with_an_action_not_yet_in_hold() {
+        let v = serde_json::Value::Null;
+        let KeyTry::Taken { by, swap, .. } = try_key(HOLD, &v, Action::TabNew, 0, "F1") else {
+            panic!("F1 is Aide's, reserved");
+        };
+        let by: Vec<Action> = by.iter().map(|b| b.action).collect();
+        assert_eq!(by, [Action::Help]);
+        assert!(!swap, "only « Prendre la touche »");
+        assert!(
+            set_key(HOLD, &v, Action::TabNew, 0, Some("F1"), KeyResolve::Swap).is_err(),
+            "a forced swap is refused"
+        );
+    }
+
+    /// Review C2: Quitter's cell holding Alt F4 is fixed (ADR 0004); its other cell is free.
+    #[test]
+    fn quit_keeps_alt_f4() {
+        let v = serde_json::Value::Null;
+        let quit = |r: &KeyTry| {
+            matches!(
+                r,
+                KeyTry::Refused {
+                    reason: Refusal::Quit,
+                    ..
+                }
+            )
+        };
+        let cell = now(HOLD, &v, Action::Quit)
+            .iter()
+            .position(|k| k == "Alt+F4")
+            .expect("Alt F4 is Quitter's");
+        let other = 1 - cell;
+        // Retour arrière
+        let err = set_key(HOLD, &v, Action::Quit, cell, None, KeyResolve::Take).unwrap_err();
+        assert!(quit(&err), "{err:?}");
+        // another key in its place
+        let tried = try_key(HOLD, &v, Action::Quit, cell, "Ctrl+Shift+Q");
+        assert!(quit(&tried), "{tried:?}");
+        let err = set_key(
+            HOLD,
+            &v,
+            Action::Quit,
+            cell,
+            Some("Ctrl+Shift+Q"),
+            KeyResolve::Take,
+        )
+        .unwrap_err();
+        assert!(quit(&err), "{err:?}");
+        // the other cell stays free
+        let set = set_key(
+            HOLD,
+            &v,
+            Action::Quit,
+            other,
+            Some("Ctrl+Shift+Q"),
+            KeyResolve::Take,
+        )
+        .unwrap();
+        let keys = now(HOLD, &set.overrides, Action::Quit);
+        assert!(keys.contains(&"Alt+F4".to_string()), "{keys:?}");
+        assert!(keys.contains(&"Ctrl+Shift+Q".to_string()), "{keys:?}");
+        let set = set_key(
+            HOLD,
+            &set.overrides,
+            Action::Quit,
+            other,
+            None,
+            KeyResolve::Take,
+        )
+        .unwrap();
+        assert_eq!(now(HOLD, &set.overrides, Action::Quit), ["Alt+F4"]);
+        // review C5: an entry without Alt F4 (as 0.8.0 took it) keeps the user's key and gets
+        // Alt F4, with a note; a key too many is a third key
+        for (hand, keys, skips) in [
+            (
+                serde_json::json!([{ "action": "quit", "keys": ["Ctrl+Q"] }]),
+                vec!["Ctrl+Q", "Alt+F4"],
+                vec![Skip::QuitGetsAltF4],
+            ),
+            (
+                serde_json::json!([{ "action": "quit", "keys": ["Ctrl+Q", "Ctrl+W"] }]),
+                vec!["Ctrl+Q", "Alt+F4"],
+                vec![Skip::ThirdKey, Skip::QuitGetsAltF4],
+            ),
+            (
+                serde_json::json!([{ "action": "quit", "keys": ["Ctrl+Q", "Ctrl+W", "Alt+F4"] }]),
+                vec!["Ctrl+Q", "Alt+F4"],
+                vec![Skip::ThirdKey],
+            ),
+            (
+                serde_json::json!([{ "action": "quit", "keys": [] }]),
+                vec!["Alt+F4"],
+                vec![Skip::QuitGetsAltF4],
+            ),
+        ] {
+            assert_eq!(now(HOLD, &hand, Action::Quit), keys, "{hand}");
+            let skipped = read_entries(&hand).1;
+            let reasons: Vec<Skip> = skipped.iter().map(|s| s.reason).collect();
+            assert_eq!(reasons, skips, "{hand}");
+            if skips.len() == 2 {
+                assert_eq!(skipped[0].keys.as_deref(), Some("Ctrl+W"));
+            }
+            let (_, notes) = effective(HOLD, &hand);
+            assert_eq!(
+                notes.iter().any(|n| n.starts_with("Alt+F4 added to Quit")),
+                skips.contains(&Skip::QuitGetsAltF4),
+                "{notes:?}"
+            );
+        }
+        // with Alt F4, it reads as written
+        let hand = serde_json::json!([{ "action": "quit", "keys": ["Ctrl+Shift+Q", "Alt+F4"] }]);
+        assert_eq!(now(HOLD, &hand, Action::Quit), ["Ctrl+Shift+Q", "Alt+F4"]);
+        assert!(read_entries(&hand).1.is_empty());
+        // and by the import of a 0.8.0 file: the user's key is a change, Alt F4 an information
+        let text = br#"{ "format": "hold-keymap", "version": 1, "exportedBy": "0.8.0",
+            "keymap": [ { "action": "quit", "keys": ["Ctrl+Q"] } ] }"#;
+        let ImportPreview::Ready {
+            ignored,
+            changes,
+            taken,
+            ..
+        } = preview_import("k.json", text, HOLD, &v)
+        else {
+            panic!("a keys file");
+        };
+        let reasons: Vec<Skip> = ignored.iter().map(|i| i.reason).collect();
+        assert_eq!(reasons, [Skip::QuitGetsAltF4]);
+        let quit = changes.iter().find(|c| c.action == Action::Quit);
+        assert_eq!(
+            quit.map(|c| c.keys.clone()),
+            Some(vec!["Ctrl Q".into(), "Alt F4".into()])
+        );
+        // (Ctrl Q was Aperçu rapide's: it loses it, in amber)
+        let from: Vec<Action> = taken.iter().map(|t| t.from).collect();
+        assert_eq!(from, [Action::QuickView], "{taken:?}");
+    }
+
+    /// Review C3: the import's preview says, in amber, a key it takes from an action not yet
+    /// in Hold (its keys are reserved).
+    #[test]
+    fn the_import_says_a_reserved_key_it_takes() {
+        let text = br#"{ "format": "hold-keymap", "version": 1,
+            "keymap": [ { "action": "tabNew", "keys": ["Ctrl+N"] } ] }"#;
+        let ImportPreview::Ready { taken, .. } =
+            preview_import("k.json", text, HOLD, &serde_json::Value::Null)
+        else {
+            panic!("a keys file");
+        };
+        assert!(
+            taken
+                .iter()
+                .any(|t| t.from == Action::NewWindow && t.from_label == "Nouvelle fenêtre"),
+            "{taken:?}"
+        );
+    }
+
+    /// Review C4: a file written by hand without `version` is version 1, not « plus récent »;
+    /// one that does not read still is.
+    #[test]
+    fn a_file_without_version_is_version_one() {
+        let newer =
+            |text: &[u8]| match preview_import("k.json", text, HOLD, &serde_json::Value::Null) {
+                ImportPreview::Ready { newer, .. } => newer,
+                other => panic!("{other:?}"),
+            };
+        assert!(!newer(br#"{"format":"hold-keymap","keymap":[]}"#));
+        assert!(newer(
+            br#"{"format":"hold-keymap","version":"x","keymap":[]}"#
+        ));
+    }
+
+    #[test]
+    fn the_keys_of_actions_not_yet_in_hold_are_reserved() {
+        let v = serde_json::Value::Null;
+        let KeyTry::Taken { by, .. } = try_key(HOLD, &v, Action::TabNew, 0, "F1") else {
+            panic!("F1 is Aide's, reserved");
+        };
+        assert_eq!(by[0].action, Action::Help);
+        assert_eq!(by[0].label, "Aide");
+        let set = set_key(HOLD, &v, Action::TabNew, 0, Some("F1"), KeyResolve::Take).unwrap();
+        assert!(now(HOLD, &set.overrides, Action::Help).is_empty());
+        let (table, _) = effective(HOLD, &set.overrides);
+        assert_eq!(keys_of(&table, Action::TabNew), ["F1"]);
+        assert!(
+            table.iter().all(|b| b.action.is_coded()),
+            "never in the views' table"
+        );
+        // their own keys are not changed from the window
+        assert!(set_key(HOLD, &v, Action::Help, 0, None, KeyResolve::Take).is_err());
+    }
+
+    #[test]
+    fn parametric_keys_change_as_a_block() {
+        let v = serde_json::Value::Null;
+        assert_eq!(
+            try_key(HOLD, &v, Action::TabGo(1), 0, "Ctrl+Digit3"),
+            KeyTry::Free {
+                keys: "Ctrl+Digit3".into(),
+                shown: "Ctrl 1…9".into()
+            }
+        );
+        let set = set_key(
+            HOLD,
+            &v,
+            Action::TabGo(4),
+            0,
+            Some("Ctrl+Digit3"),
+            KeyResolve::Take,
+        )
+        .unwrap();
+        assert!(set.block);
+        for n in 1..=9 {
+            assert_eq!(
+                now(HOLD, &set.overrides, Action::TabGo(n)),
+                [format!("Ctrl+Digit{n}")]
+            );
+        }
+        assert!(matches!(
+            try_key(HOLD, &v, Action::TabGo(1), 0, "Ctrl+F3"),
+            KeyTry::Refused {
+                reason: Refusal::Parametric,
+                ..
+            }
+        ));
+        assert!(matches!(
+            try_key(HOLD, &v, Action::TabGo(1), 1, "Ctrl+Digit3"),
+            KeyTry::Refused {
+                reason: Refusal::Slot,
+                ..
+            }
+        ));
+        assert!(matches!(
+            try_key(HOLD, &v, Action::TabGo(1), 0, "Digit3"),
+            KeyTry::Refused {
+                reason: Refusal::Character,
+                ..
+            }
+        ));
+        // a block over keys taken: each said, no Échanger
+        let KeyTry::Taken {
+            by, swap, shown, ..
+        } = try_key(HOLD, &v, Action::QuickJump('A'), 0, "Ctrl+Shift+A")
+        else {
+            panic!("Ctrl Maj A is Tout désélectionner's");
+        };
+        assert_eq!(shown, "Ctrl Maj lettre");
+        assert!(!swap);
+        let by: Vec<Action> = by.iter().map(|h| h.action).collect();
+        assert!(
+            by.contains(&Action::UnmarkAll) && by.contains(&Action::TabCloseOthers),
+            "{by:?}"
+        );
+        let set = set_key(
+            HOLD,
+            &v,
+            Action::QuickJump('A'),
+            0,
+            Some("Ctrl+Shift+A"),
+            KeyResolve::Take,
+        )
+        .unwrap();
+        assert_eq!(
+            now(HOLD, &set.overrides, Action::QuickJump('W')),
+            ["Ctrl+Shift+W"]
+        );
+        assert_eq!(
+            now(HOLD, &set.overrides, Action::UnmarkAll),
+            ["Ctrl+NumpadSubtract"]
+        );
+        // Retour arrière empties the block
+        let set = set_key(
+            HOLD,
+            &set.overrides,
+            Action::QuickJump('A'),
+            0,
+            None,
+            KeyResolve::Take,
+        )
+        .unwrap();
+        assert!(now(HOLD, &set.overrides, Action::QuickJump('B')).is_empty());
+    }
+
+    #[test]
+    fn kept_changes_win_over_the_scheme() {
+        let v = serde_json::Value::Null;
+        let set = set_key(
+            HOLD,
+            &v,
+            Action::History,
+            0,
+            Some("Alt+ArrowUp"),
+            KeyResolve::Take,
+        )
+        .unwrap();
+        let ex = KeyScheme::Explorer;
+        let (kept, displaced) = scheme_switch(ex, &set.overrides, true);
+        assert_eq!(displaced, 1, "Explorer's Alt ↑ for Dossier parent");
+        assert_eq!(now(ex, &kept, Action::History), ["Alt+ArrowUp"]);
+        assert_eq!(now(ex, &kept, Action::Parent), ["Backspace"]);
+        assert_eq!(
+            changed_lines(ex, &kept).len(),
+            2,
+            "History, and Parent displaced"
+        );
+        // given up: the scheme's keys
+        let (dropped, displaced) = scheme_switch(ex, &set.overrides, false);
+        assert_eq!((dropped.clone(), displaced), (serde_json::json!([]), 0));
+        assert_eq!(
+            now(ex, &dropped, Action::Parent),
+            ["Backspace", "Alt+ArrowUp"]
+        );
+        assert_eq!(now(ex, &dropped, Action::History), ["Alt+ArrowDown"]);
+    }
+
+    #[test]
+    fn a_line_and_all_lines_go_back_to_the_scheme() {
+        let v = serde_json::Value::Null;
+        let set = set_key(
+            HOLD,
+            &v,
+            Action::Favorites,
+            0,
+            Some("Alt+ArrowDown"),
+            KeyResolve::Take,
+        )
+        .unwrap();
+        let set = set_key(
+            HOLD,
+            &set.overrides,
+            Action::PageDown,
+            0,
+            Some("F9"),
+            KeyResolve::Take,
+        )
+        .unwrap();
+        assert_eq!(changed_lines(HOLD, &set.overrides).len(), 3);
+        // a line of two keys is one line
+        let (o, taken) = reset_line(HOLD, &set.overrides, Action::PageUp);
+        assert!(taken.is_empty());
+        assert_eq!(now(HOLD, &o, Action::PageDown), ["PageDown"]);
+        // History back: Favoris loses Alt ↓ it took
+        let (o, taken) = reset_line(HOLD, &o, Action::History);
+        assert_eq!(now(HOLD, &o, Action::History), ["Alt+ArrowDown"]);
+        assert_eq!(taken, [(Action::Favorites, vec![])]);
+        let all = drop_changes(&serde_json::json!([
+            { "action": "teleport", "keys": [] },
+            { "action": "refresh", "keys": ["F9"] },
+        ]));
+        assert_eq!(
+            all,
+            serde_json::json!([{ "action": "teleport", "keys": [] }])
+        );
+    }
+
+    #[test]
+    fn export_reads_back_identical() {
+        let keymap = serde_json::json!([
+            { "action": "favorites", "keys": ["Ctrl+Shift+D"] },
+            { "action": "history", "keys": [] },
+        ]);
+        let text = export_text(KeyScheme::Explorer, &keymap, "0.6.0");
+        let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(doc["format"], "hold-keymap");
+        assert_eq!(doc["version"], 1);
+        assert_eq!(doc["exportedBy"], "0.6.0");
+        assert_eq!(doc["scheme"], "explorer");
+        assert_eq!(doc["keymap"], keymap);
+        let ImportPreview::Ready {
+            scheme,
+            keymap: read,
+            newer,
+            changes,
+            ignored,
+            ..
+        } = preview_import(
+            "hold-raccourcis.json",
+            text.as_bytes(),
+            HOLD,
+            &serde_json::Value::Null,
+        )
+        else {
+            panic!("a keys file");
+        };
+        assert_eq!(
+            (scheme, read, newer),
+            (KeyScheme::Explorer, keymap.clone(), false)
+        );
+        assert!(ignored.is_empty());
+        assert_eq!(changes.len(), 2);
+        assert!(changes.iter().all(|c| c.new));
+        // the same changes now: nothing new
+        let ImportPreview::Ready { changes, .. } =
+            preview_import("x.json", text.as_bytes(), KeyScheme::Explorer, &keymap)
+        else {
+            panic!("a keys file");
+        };
+        assert!(changes.iter().all(|c| !c.new));
+        // the keys it takes are said
+        let ImportPreview::Ready { taken, .. } = preview_import(
+            "x.json",
+            export_text(
+                HOLD,
+                &serde_json::json!([{ "action": "favorites", "keys": ["Alt+ArrowDown"] }]),
+                "0.6.0",
+            )
+            .as_bytes(),
+            HOLD,
+            &serde_json::Value::Null,
+        ) else {
+            panic!("a keys file");
+        };
+        assert_eq!(taken.len(), 1);
+        assert_eq!(
+            (taken[0].keys.as_str(), taken[0].from),
+            ("Alt ↓", Action::History)
+        );
+    }
+
+    #[test]
+    fn unknown_action_in_import_is_ignored_and_said() {
+        let text = r#"{ "format": "hold-keymap", "version": 2, "exportedBy": "0.9.0", "scheme": "hold",
+            "keymap": [ { "action": "teleport", "keys": ["F9"] },
+                        { "action": "refresh", "keys": ["Ctrl+Teleport", "F9"] } ] }"#;
+        let ImportPreview::Ready {
+            newer,
+            ignored,
+            changes,
+            ..
+        } = preview_import("k.json", text.as_bytes(), HOLD, &serde_json::Value::Null)
+        else {
+            panic!("a keys file");
+        };
+        assert!(
+            newer,
+            "« Ce fichier vient d'une version plus récente de Hold »"
+        );
+        let reasons: Vec<Skip> = ignored.iter().map(|i| i.reason).collect();
+        assert_eq!(reasons, [Skip::UnknownAction, Skip::InvalidKey]);
+        assert!(ignored[0].entry.contains("teleport"));
+        assert_eq!(ignored[1].keys.as_deref(), Some("Ctrl+Teleport"));
+        assert_eq!(changes.len(), 1, "Actualiser: F9");
+        assert_eq!(
+            preview_import(
+                "k.json",
+                b"{ \"keymap\": [] }",
+                HOLD,
+                &serde_json::Value::Null
+            ),
+            ImportPreview::NotKeymap
+        );
+        assert_eq!(
+            preview_import(
+                "k.json",
+                b"\xff\xfenot json",
+                HOLD,
+                &serde_json::Value::Null
+            ),
+            ImportPreview::NotKeymap
+        );
+    }
+
+    #[test]
+    fn a_wincmd_ini_is_recognised_not_read() {
+        let v = serde_json::Value::Null;
+        assert_eq!(
+            preview_import("WINCMD.INI", b"", HOLD, &v),
+            ImportPreview::TotalCommander
+        );
+        let utf16: Vec<u8> = "\u{feff}[Configuration]\r\nShowHiddenSystem=1\r\n"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        assert_eq!(
+            preview_import("tc.ini", &utf16, HOLD, &v),
+            ImportPreview::TotalCommander
+        );
+        assert_eq!(
+            preview_import("tc.ini", b"[Shortcuts]\r\nCS+N=cm_MkDir\r\n", HOLD, &v),
+            ImportPreview::TotalCommander
+        );
+        assert_eq!(
+            preview_import("notes.txt", b"[x]\n", HOLD, &v),
+            ImportPreview::NotKeymap
+        );
     }
 
     /// A key press: `key` and `code` as `KeyboardEvent` gives them, then Ctrl, Alt, Shift,
@@ -1261,7 +2418,7 @@ mod tests {
         alt_graph: bool,
     ) -> Option<Action> {
         match_key(
-            &default_keymap(),
+            &default_keymap(KeyScheme::Hold),
             &KeyPress {
                 key: key.into(),
                 code: code.into(),
@@ -1416,7 +2573,7 @@ mod tests {
 
     #[test]
     fn ctrl_s_is_the_quick_filter_and_can_be_moved() {
-        let table = default_keymap();
+        let table = default_keymap(KeyScheme::Hold);
         let b = table
             .iter()
             .find(|b| b.keys == "Ctrl+S")
@@ -1426,9 +2583,12 @@ mod tests {
             serde_json::to_value(Action::QuickFilter).unwrap(),
             serde_json::json!("quickFilter")
         );
-        let (moved, notes) = effective(&serde_json::json!([
-            { "action": "quickFilter", "keys": ["Ctrl+Shift+F"] }
-        ]));
+        let (moved, notes) = effective(
+            KeyScheme::Hold,
+            &serde_json::json!([
+                { "action": "quickFilter", "keys": ["Ctrl+Shift+F"] }
+            ]),
+        );
         assert!(notes.is_empty(), "{notes:?}");
         let keys: Vec<&str> = moved
             .iter()
@@ -1612,7 +2772,7 @@ mod tests {
 
     #[test]
     fn no_combination_is_bound_twice_where_it_works() {
-        let table = default_keymap();
+        let table = default_keymap(KeyScheme::Hold);
         for (i, a) in table.iter().enumerate() {
             for b in &table[i + 1..] {
                 assert!(
@@ -1626,7 +2786,7 @@ mod tests {
     /// A press without modifiers, in `context`.
     fn plain_in(key: &str, context: KeyContext) -> Option<Action> {
         match_key_in(
-            &default_keymap(),
+            &default_keymap(KeyScheme::Hold),
             &KeyPress {
                 key: key.into(),
                 code: key.into(),
@@ -1661,7 +2821,7 @@ mod tests {
         };
         for context in [KeyContext::List, KeyContext::Line] {
             assert_eq!(
-                match_key_in(&default_keymap(), &ctrl_enter, context),
+                match_key_in(&default_keymap(KeyScheme::Hold), &ctrl_enter, context),
                 Some(Action::InsertName)
             );
         }
@@ -1674,17 +2834,23 @@ mod tests {
 
     #[test]
     fn a_key_of_the_line_taken_leaves_the_list_s_key_alone() {
-        let (table, notes) = effective(&serde_json::json!([
-            {"action": "complete", "keys": ["Ctrl+Space"]},
-            {"action": "clearLine", "keys": ["Tab"]},
-        ]));
+        let (table, notes) = effective(
+            KeyScheme::Hold,
+            &serde_json::json!([
+                {"action": "complete", "keys": ["Ctrl+Space"]},
+                {"action": "clearLine", "keys": ["Tab"]},
+            ]),
+        );
         assert_eq!(keys_of(&table, Action::OtherPane), ["Tab"]);
         assert_eq!(keys_of(&table, Action::ClearLine), ["Tab"]);
         assert!(notes.is_empty(), "{notes:?}");
         // a key of both contexts is taken from the list's action
-        let (table, notes) = effective(&serde_json::json!([
-            {"action": "insertName", "keys": ["Ctrl+T"]},
-        ]));
+        let (table, notes) = effective(
+            KeyScheme::Hold,
+            &serde_json::json!([
+                {"action": "insertName", "keys": ["Ctrl+T"]},
+            ]),
+        );
         assert!(keys_of(&table, Action::TabNew).is_empty());
         assert_eq!(notes, ["Ctrl+T now does something else, not TabNew"]);
     }
@@ -1703,7 +2869,7 @@ mod tests {
         }
         let with = |key: &str, code: &str, shift, ctrl| {
             match_key_in(
-                &default_keymap(),
+                &default_keymap(KeyScheme::Hold),
                 &KeyPress {
                     key: key.into(),
                     code: code.into(),
@@ -1736,10 +2902,13 @@ mod tests {
 
     #[test]
     fn a_changed_key_follows_its_action_in_the_viewer() {
-        let (table, notes) = effective(&serde_json::json!([
-            {"action": "edit", "keys": ["F9"]},
-            {"action": "viewerNext", "keys": ["Ctrl+Q"]},
-        ]));
+        let (table, notes) = effective(
+            KeyScheme::Hold,
+            &serde_json::json!([
+                {"action": "edit", "keys": ["F9"]},
+                {"action": "viewerNext", "keys": ["Ctrl+Q"]},
+            ]),
+        );
         let of = |action, context| -> Vec<&str> {
             table
                 .iter()
@@ -1810,11 +2979,14 @@ mod tests {
 
     #[test]
     fn an_override_replaces_the_action_s_keys_and_takes_them_from_others() {
-        let (table, notes) = effective(&serde_json::json!([
-            {"action": "tabNew", "keys": ["Ctrl+N", "ctrl+r"]},
-            {"action": "editPath", "keys": []},
-            {"action": "tabLock", "keys": ["Ctrl+K"]},
-        ]));
+        let (table, notes) = effective(
+            KeyScheme::Hold,
+            &serde_json::json!([
+                {"action": "tabNew", "keys": ["Ctrl+N", "ctrl+r"]},
+                {"action": "editPath", "keys": []},
+                {"action": "tabLock", "keys": ["Ctrl+K"]},
+            ]),
+        );
         assert_eq!(keys_of(&table, Action::TabNew), ["Ctrl+N", "Ctrl+R"]);
         assert!(keys_of(&table, Action::EditPath).is_empty());
         assert_eq!(keys_of(&table, Action::TabLock), ["Ctrl+K"]);
@@ -1839,9 +3011,12 @@ mod tests {
 
     #[test]
     fn a_user_keymap_can_give_f2_back_to_refresh() {
-        let (table, notes) = effective(&serde_json::json!([
-            {"action": "refresh", "keys": ["Ctrl+R", "F2"]},
-        ]));
+        let (table, notes) = effective(
+            KeyScheme::Hold,
+            &serde_json::json!([
+                {"action": "refresh", "keys": ["Ctrl+R", "F2"]},
+            ]),
+        );
         assert_eq!(keys_of(&table, Action::Refresh), ["Ctrl+R", "F2"]);
         // taken from Rename, which keeps Shift F6
         assert_eq!(keys_of(&table, Action::RenameInPlace), ["Shift+F6"]);
@@ -1861,13 +3036,16 @@ mod tests {
 
     #[test]
     fn what_cannot_be_used_is_skipped_and_said() {
-        let (table, notes) = effective(&serde_json::json!([
-            {"action": "teleport", "keys": ["Ctrl+G"]},
-            "tabNew",
-            {"action": "tabNew", "keys": "Ctrl+N"},
-            {"action": "tabClose", "keys": ["Hyper+W", 7, "Ctrl+G"]},
-            {"action": {"tabGo": 1}, "keys": ["Ctrl+G"]},
-        ]));
+        let (table, notes) = effective(
+            KeyScheme::Hold,
+            &serde_json::json!([
+                {"action": "teleport", "keys": ["Ctrl+G"]},
+                "tabNew",
+                {"action": "tabNew", "keys": "Ctrl+N"},
+                {"action": "tabClose", "keys": ["Hyper+W", 7, "Ctrl+G"]},
+                {"action": {"tabGo": 1}, "keys": ["Ctrl+G"]},
+            ]),
+        );
         assert_eq!(keys_of(&table, Action::TabNew), ["Ctrl+T"]);
         assert_eq!(keys_of(&table, Action::TabClose), ["Ctrl+G"]);
         assert_eq!(keys_of(&table, Action::TabGo(1)), Vec::<&str>::new());
@@ -1876,9 +3054,12 @@ mod tests {
         assert!(notes[0].starts_with("unknown action"));
         assert!(notes[3].starts_with("invalid key \"Hyper+W\""));
         assert!(notes[5].starts_with("Ctrl+G already bound"));
-        assert_eq!(effective(&serde_json::Value::Null).0, default_keymap());
-        let (table, notes) = effective(&serde_json::json!({"tabNew": "Ctrl+N"}));
-        assert_eq!(table, default_keymap());
+        assert_eq!(
+            effective(KeyScheme::Hold, &serde_json::Value::Null).0,
+            default_keymap(KeyScheme::Hold)
+        );
+        let (table, notes) = effective(KeyScheme::Hold, &serde_json::json!({"tabNew": "Ctrl+N"}));
+        assert_eq!(table, default_keymap(KeyScheme::Hold));
         assert!(notes[0].starts_with("keymap is not a list"));
     }
 

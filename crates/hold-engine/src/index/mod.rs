@@ -49,17 +49,27 @@ use names::Names;
 
 /// "No node": the root's parent.
 const NONE: u32 = u32::MAX;
-const DIR: u8 = 1;
-const HIDDEN: u8 = 2;
-const REPARSE: u8 = 4;
+/// A node's flags: what it is, and the Windows attributes a colour rule asks for.
+type Flags = u16;
+const DIR: Flags = 1;
+const HIDDEN: Flags = 2;
+const REPARSE: Flags = 4;
 /// A cloud sync folder (OneDrive…): a reparse point the walk enters.
-const CLOUD: u8 = 8;
+const CLOUD: Flags = 8;
 /// A folder whose contents the walk left out ([`Excluded`], `CACHEDIR.TAG`).
-const LEFT_OUT: u8 = 16;
-const REMOVED: u8 = 128;
+const LEFT_OUT: Flags = 16;
+const SYSTEM: Flags = 32;
+const READONLY: Flags = 64;
+const REMOVED: Flags = 128;
+const COMPRESSED: Flags = 256;
+const ENCRYPTED: Flags = 512;
 
 /// Windows' file attributes the index reads.
+const ATTR_READONLY: u32 = 0x1;
 const ATTR_HIDDEN: u32 = 0x2;
+const ATTR_SYSTEM: u32 = 0x4;
+const ATTR_COMPRESSED: u32 = 0x800;
+const ATTR_ENCRYPTED: u32 = 0x4000;
 const ATTR_DIRECTORY: u32 = 0x10;
 const ATTR_REPARSE_POINT: u32 = 0x400;
 
@@ -147,6 +157,9 @@ pub struct Hit {
     pub is_dir: bool,
     /// Its place among the hits.
     pub rank: Rank,
+    /// Its Windows attributes the index keeps (`FILE_ATTRIBUTE_*`): hidden, system,
+    /// read-only, compressed, encrypted, and the folder's bit.
+    pub attrs: u32,
 }
 
 /// The folders whose contents the index leaves out; the folder itself stays listed.
@@ -289,11 +302,11 @@ impl Skip {
 
 /// Whether the walk goes into a folder with these flags: any folder but a reparse point, and a
 /// reparse point only when it is a cloud folder. Junctions and symbolic links stay listed.
-fn enters(f: u8) -> bool {
+fn enters(f: Flags) -> bool {
     f & DIR != 0 && (f & REPARSE == 0 || f & CLOUD != 0)
 }
 
-fn flags_of(attrs: u32, tag: u32) -> u8 {
+fn flags_of(attrs: u32, tag: u32) -> Flags {
     let mut f = 0;
     if attrs & ATTR_DIRECTORY != 0 {
         f |= DIR;
@@ -308,7 +321,38 @@ fn flags_of(attrs: u32, tag: u32) -> u8 {
             f |= CLOUD;
         }
     }
+    for (attr, flag) in KEPT {
+        if attrs & attr != 0 {
+            f |= flag;
+        }
+    }
     f
+}
+
+/// The Windows attributes kept as flags for the colour rules, besides hidden.
+const KEPT: [(u32, Flags); 4] = [
+    (ATTR_SYSTEM, SYSTEM),
+    (ATTR_READONLY, READONLY),
+    (ATTR_COMPRESSED, COMPRESSED),
+    (ATTR_ENCRYPTED, ENCRYPTED),
+];
+
+/// The Windows attributes of a node with these flags, as far as the index keeps them: the
+/// folder's bit, hidden, and [`KEPT`].
+fn attrs_of(f: Flags) -> u32 {
+    let mut a = 0;
+    if f & DIR != 0 {
+        a |= ATTR_DIRECTORY;
+    }
+    if f & HIDDEN != 0 {
+        a |= ATTR_HIDDEN;
+    }
+    for (attr, flag) in KEPT {
+        if f & flag != 0 {
+            a |= attr;
+        }
+    }
+    a
 }
 
 /// A name's key in the folder table: hashed case-insensitively.
@@ -327,7 +371,7 @@ pub struct Index {
     parent: Vec<u32>,
     /// Each entry's name, an id into `names`.
     name_id: Vec<u32>,
-    flags: Vec<u8>,
+    flags: Vec<Flags>,
     names: Names,
     /// Folders by (parent, folded name): finding a folder from a path when it changes.
     dirs: IdTable,
@@ -519,13 +563,13 @@ impl Index {
         false
     }
 
-    fn push(&mut self, parent: u32, name: &str, f: u8) -> u32 {
+    fn push(&mut self, parent: u32, name: &str, f: Flags) -> u32 {
         let k = self.names.intern(name);
         self.push_id(parent, k, f)
     }
 
     /// [`Self::push`] with a name already in this index's table.
-    fn push_id(&mut self, parent: u32, k: u32, f: u8) -> u32 {
+    fn push_id(&mut self, parent: u32, k: u32, f: Flags) -> u32 {
         let id = self.parent.len() as u32;
         self.parent.push(parent);
         self.name_id.push(k);

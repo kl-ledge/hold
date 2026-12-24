@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-keymap-preview"
+description = "Enables the keymap_preview command without any pre-configured scope."
+commands.allow = ["keymap_preview"]
+
+[[permission]]
+identifier = "deny-keymap-preview"
+description = "Denies the keymap_preview command without any pre-configured scope."
+commands.deny = ["keymap_preview"]

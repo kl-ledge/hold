@@ -286,6 +286,67 @@ fn hidden_only_under_an_open_hidden_folder() {
 }
 
 #[test]
+fn hits_carry_the_attributes_the_index_read() {
+    const READONLY: u32 = 0x1;
+    const SYSTEM: u32 = 0x4;
+    const ARCHIVE: u32 = 0x20;
+    const COMPRESSED: u32 = 0x800;
+    const ENCRYPTED: u32 = 0x4000;
+    let f = sample();
+    f.add("caché.txt", HIDDEN_ATTR, 0);
+    f.add("système.txt", SYSTEM | HIDDEN_ATTR, 0);
+    f.add("lecture.txt", READONLY | ARCHIVE, 0);
+    f.add("tassé.txt", COMPRESSED, 0);
+    f.add("chiffré.txt", ENCRYPTED, 0);
+    f.add("txt-dossier", DIRECTORY | READONLY, 0);
+    let attrs_of = |ix: &Index| -> Vec<(String, u32)> {
+        let hits = ix
+            .search(
+                &Pattern::new("txt"),
+                None,
+                true,
+                1000,
+                &AtomicBool::new(false),
+            )
+            .unwrap();
+        let mut v: Vec<(String, u32)> = hits
+            .iter()
+            .map(|h| {
+                let name = h.path.file_name().unwrap().to_string_lossy().into_owned();
+                (name, h.attrs)
+            })
+            .collect();
+        v.sort();
+        v
+    };
+    // (the archive bit is not kept: no rule asks for it)
+    let want = |lecture: u32| {
+        vec![
+            ("caché.txt".to_string(), HIDDEN_ATTR),
+            ("chiffré.txt".to_string(), ENCRYPTED),
+            ("lecture.txt".to_string(), lecture),
+            ("notes.txt".to_string(), 0),
+            ("système.txt".to_string(), SYSTEM | HIDDEN_ATTR),
+            ("tassé.txt".to_string(), COMPRESSED),
+            ("txt-dossier".to_string(), DIRECTORY | READONLY),
+        ]
+    };
+    let mut ix = build(&f);
+    assert_eq!(attrs_of(&ix), want(READONLY));
+    // kept in the saved index
+    let dir = temp("attrs");
+    let file = dir.join("r.idx");
+    ix.save(&file).unwrap();
+    let back = Index::load(&file, &root()).unwrap();
+    assert_eq!(attrs_of(&back), want(READONLY));
+    std::fs::remove_dir_all(&dir).unwrap();
+    // an attribute changed on the disk: read again with its folder
+    f.add("lecture.txt", 0, 0);
+    refresh(&mut ix, &f, &[""]);
+    assert_eq!(attrs_of(&ix), want(0));
+}
+
+#[test]
 fn junction_listed_not_entered_cloud_folder_entered() {
     let f = sample();
     f.add("Lien", DIRECTORY | REPARSE, JUNCTION_TAG);
