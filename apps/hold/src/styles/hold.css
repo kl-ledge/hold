@@ -924,18 +924,23 @@ input:focus-visible {
   stroke-linecap: round;
 }
 
-/* Column headers and rows share their columns. */
+/* Column headers and rows share their columns. Their widths are for 13 px text: --hold-col-scale (textsize.css)
+   grows or shrinks them with Taille du texte. */
 .hold-columns,
 .hold-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 64px 84px 128px;
+  grid-template-columns:
+    minmax(0, 1fr) calc(64px * var(--hold-col-scale, 1)) calc(84px * var(--hold-col-scale, 1))
+    calc(128px * var(--hold-col-scale, 1));
   gap: 8px;
 }
 
 /* A search's results: « Dossier » after the name (the mockup's columns). */
 .hold-pane.is-results .hold-columns,
 .hold-pane.is-results .hold-row {
-  grid-template-columns: minmax(0, 1fr) 168px 32px 64px 116px;
+  grid-template-columns:
+    minmax(0, 1fr) calc(168px * var(--hold-col-scale, 1)) calc(32px * var(--hold-col-scale, 1))
+    calc(64px * var(--hold-col-scale, 1)) calc(116px * var(--hold-col-scale, 1));
 }
 
 .hold-row-folder {

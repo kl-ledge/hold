@@ -1170,6 +1170,17 @@ LOT6["taille-petite"] = (s) => {
 LOT6["taille-grande"] = (s) => {
   s.theme.textSize = "large";
 };
-STATES.push(...["taille-petite", "taille-grande"].map((scene) => ({ name: `fichiers-${scene}`, state: "normal", ops6: scene })));
+STATES.push(
+  ...["taille-petite", "taille-grande"].map((scene) => ({ name: `fichiers-${scene}`, state: "normal", ops6: scene })),
+  // a search's results tab, whose grid has its Dossier column
+  ...["taille-petite", "taille-grande"].map((scene) => ({
+    name: `resultats-${scene}`,
+    state: "normal",
+    ops6: scene,
+    ops5: "fin",
+    split: true,
+    whole: true,
+  })),
+);
 
 module.exports = { scenario, STATES, THUMBS, thumbOf, LOT3, LOT4, LOT5, LOT6 };
