@@ -38,8 +38,7 @@ type Seen = (Option<Vec<u8>>, Option<(String, String)>);
 /// The running thread; it stops when this is dropped.
 pub struct LookWatch {
     find: Sender<()>,
-    /// How many of the thread's waits an ask ([`LookWatch::find_terminals`]) ended (the
-    /// tests: « at once » without a timer).
+    /// How many asks ([`LookWatch::find_terminals`]) reached the thread (the tests).
     #[cfg(test)]
     asked: Arc<std::sync::atomic::AtomicUsize>,
 }
@@ -50,6 +49,17 @@ impl LookWatch {
         berth: PathBuf,
         out: Arc<dyn Outside>,
         sink: Box<dyn Fn(LookEvent) -> bool + Send>,
+    ) -> Self {
+        Self::start_every(berth, out, sink, LOOK_EVERY)
+    }
+
+    /// [`LookWatch::start`], a turn each `every` (the tests: a turn longer than any wait
+    /// they allow shows what comes without waiting for it).
+    fn start_every(
+        berth: PathBuf,
+        out: Arc<dyn Outside>,
+        sink: Box<dyn Fn(LookEvent) -> bool + Send>,
+        every: Duration,
     ) -> Self {
         let (find, asked) = mpsc::channel::<()>();
         #[cfg(test)]
@@ -78,7 +88,7 @@ impl LookWatch {
                     {
                         last = Some(now);
                     }
-                    match asked.recv_timeout(LOOK_EVERY) {
+                    match asked.recv_timeout(every) {
                         Ok(()) => {
                             #[cfg(test)]
                             counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -214,8 +224,8 @@ mod tests {
         assert_eq!(windows_accent.0, "#005a9e");
         // nothing changed: nothing sent
         assert!(rx.recv_timeout(LOOK_EVERY + LOOK_EVERY / 2).is_err());
-        // the Settings window opened: the terminals are found again, at once: the ask ends
-        // the thread's wait, rather than the turn's time (none sends the terminals)
+        // the Settings window opened: the terminals are found again (no turn sends them: this
+        // one comes from the ask; how soon, the next test)
         watch.find_terminals();
         assert!(matches!(
             next_for(&rx, "the terminals asked"),
@@ -224,9 +234,44 @@ mod tests {
         assert_eq!(
             watch.asked.load(std::sync::atomic::Ordering::Relaxed),
             1,
-            "the ask woke the thread"
+            "the ask reached the thread"
         );
         assert_eq!(*pc.found.lock().unwrap(), 2);
+        drop(watch);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The terminals asked come at once, not at the next turn: with a turn far longer than the
+    /// wait allowed, an ask that only the turn's end noticed would never come in time.
+    #[test]
+    fn the_terminals_asked_come_without_waiting_for_the_turn() {
+        let dir = std::env::temp_dir().join(format!("hold-look-asked-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let turn = LOOK_EVERY * 60;
+        let watch = LookWatch::start_every(
+            dir.join("settings.json"),
+            Arc::new(Pc::default()),
+            Box::new(move |e| tx.lock().unwrap().send(e).is_ok()),
+            turn,
+        );
+        // the first turn: the terminals, then the look; the thread then waits `turn`
+        assert!(matches!(
+            next_for(&rx, "the terminals at launch"),
+            LookEvent::Terminals(_)
+        ));
+        assert!(matches!(
+            next_for(&rx, "the first look"),
+            LookEvent::Look { .. }
+        ));
+        let asked = Instant::now();
+        watch.find_terminals();
+        assert!(matches!(
+            next_for(&rx, "the terminals asked, before the turn's end"),
+            LookEvent::Terminals(_)
+        ));
+        assert!(asked.elapsed() < turn / 4, "came in {:?}", asked.elapsed());
         drop(watch);
         let _ = std::fs::remove_dir_all(&dir);
     }
