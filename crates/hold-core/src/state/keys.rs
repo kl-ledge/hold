@@ -486,7 +486,11 @@ impl Core {
         let notes = self.settings_state.keymap_notes.clone();
         self.set_keymap(overrides);
         let now = &self.settings_state.keymap_notes;
-        let mut gone: Vec<&String> = notes.iter().filter(|n| !now.contains(n)).collect();
+        let mut gone: Vec<&String> = notes
+            .iter()
+            .filter(|n| !now.contains(n))
+            .map(|n| &n.text)
+            .collect();
         gone.sort();
         gone.dedup();
         let count = gone.len();
