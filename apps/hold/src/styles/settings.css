@@ -526,7 +526,8 @@
 }
 .hold-set-dialog {
   width: 560px;
-  max-height: 700px;
+  /* never more than the room under the title bar less 32 px (spec 0.8.1, « Les dialogues »): the list scrolls */
+  max-height: min(700px, calc(100% - 32px));
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -556,7 +557,20 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  overflow: hidden;
+  min-height: 0;
+  overflow-y: auto;
+}
+.hold-set-dialog-head,
+.hold-set-dialog-foot {
+  flex: none;
+}
+/* In a low window a dialog's other content scrolls too, between its head and its buttons (above, it would clip the
+   menus it opens, as Recherche avancée's lists in review-qa's C2). */
+@media (height < 560px) {
+  .hold-set-dialog > :not(.hold-set-dialog-head):not(.hold-set-dialog-foot) {
+    min-height: 0;
+    overflow-y: auto;
+  }
 }
 .hold-set-dialog-item {
   display: flex;
@@ -982,15 +996,13 @@
   }
 }
 /* Under 720: a choice wider than its place goes in a column, its options one per line in the same frame (today only
-   « À l'ouverture »); the arrows still go from one to the next. */
-@media (width < 720px) {
-  .hold-set-seg {
-    flex-wrap: wrap;
-  }
-  .hold-settings .hold-set-seg-option {
-    flex: 1 1 auto;
-    text-align: left;
-  }
+   « À l'ouverture »; the others stay in a row, controls.tsx measures them); the arrows still go from one to the next. */
+.hold-set-seg[data-column] {
+  flex: 1 1 100%;
+  flex-direction: column;
+}
+.hold-settings .hold-set-seg[data-column] .hold-set-seg-option {
+  text-align: left;
 }
 
 /* ---- 0.8.1, low (spec « Paramètres », la hauteur): under 560 px the section's head scrolls with its page; only the

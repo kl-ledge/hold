@@ -1,6 +1,7 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { matchKey, pressOf } from "../lib/keyboard";
+import { useMedia } from "../lib/useNarrow";
 import { favoriteEdit, filesFocus, keymapReset, settingsApply, settingsOpenFile, settingsShowBackup, settingsUndo, uiScaleStep } from "../lib/ipc";
 import type { FavoriteAddress, FavoriteRow, KeyBinding, SettingChange, SettingsSection, SettingsView, ThemeView } from "../lib/snapshot";
 import { resetCountOf, resetList, SECTION_NAMES, type FactContext } from "./facts";
@@ -66,6 +67,8 @@ function foundText(count: number, query: string): string {
 
 /** Under 560 px of height, Raccourcis clavier opens scrolled to its search, this many px under the top (mockup `Raccourcis683x384`). */
 const KEYS_SEARCH_GAP = 8;
+/** Where the page scrolls with its head (settings.css, spec 0.8.1). */
+const LOW = "(height < 560px)";
 
 /** The step `ui_scale_step` takes for each key of Taille de l'interface. */
 const SCALE_STEPS = { uiScaleUp: "up", uiScaleDown: "down", uiScaleReset: "reset" } as const;
@@ -138,13 +141,18 @@ export function SettingsWindow({
   const mainRef = useRef<HTMLDivElement>(null);
   // under 560 px of height the page scrolls with its head: a section opens at its top, Raccourcis clavier at its
   // search, its title, lead and buttons just above (spec 0.8.1). Above 560 px the box has none (display: contents).
+  // Raccourcis's search also when its lines arrive after the section opened, or when the window goes under 560 px with
+  // it open (review-qa C7); neither moves another section's page, nor Raccourcis again once its lines are there
   const scrollRef = useRef<HTMLDivElement>(null);
+  const low = useMedia(LOW);
+  const keysReady = current === "keys" && Boolean(settings.keys);
+  const keysLow = current === "keys" && low;
   useEffect(() => {
     const box = scrollRef.current;
     if (!box) return;
     const bar = current === "keys" ? box.querySelector<HTMLElement>(".hold-keys-bar") : null;
     box.scrollTop = bar ? bar.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - KEYS_SEARCH_GAP : 0;
-  }, [current]);
+  }, [current, keysReady, keysLow]);
   const facts: FactContext = {
     berth: settings.berth !== null,
     followsBerth: settings.berth !== null && settings.values.theme === "berth",

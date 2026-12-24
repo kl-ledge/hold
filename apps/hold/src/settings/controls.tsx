@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 
 /**
  * Buttons for one choice among two to four (mockup `Parametres.dc.html`, `seg`): the chosen one raised.
@@ -19,8 +19,10 @@ export function Segmented<T extends string | number>({
   onPick: (value: T) => void;
   disabled?: boolean;
 }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const column = useColumnWhenTooWide(ref);
   return (
-    <span role="radiogroup" aria-label={label} className="hold-set-seg">
+    <span ref={ref} role="radiogroup" aria-label={label} className="hold-set-seg" data-column={column || undefined}>
       {options.map(([v, text]) => (
         <button
           key={v}
@@ -36,6 +38,33 @@ export function Segmented<T extends string | number>({
       ))}
     </span>
   );
+}
+
+/**
+ * Whether a choice is wider than its place, its options side by side (spec 0.8.1, « Le choix en colonne »): then they
+ * go one under the other, in the same frame. Only such a choice does, not the others (review-qa C6); its width is the
+ * one measured last in a row, the place's is followed as it is resized (the window, Taille de l'interface).
+ * @param ref - The choice's frame.
+ * @returns `true` while it does not fit (and where nothing is laid out, as in tests, `false`).
+ */
+function useColumnWhenTooWide(ref: RefObject<HTMLElement | null>): boolean {
+  const [column, setColumn] = useState(false);
+  const rowWidth = useRef(0);
+  useLayoutEffect(() => {
+    const seg = ref.current;
+    const place = seg?.parentElement;
+    if (!seg || !place || typeof ResizeObserver !== "function") return;
+    const read = () => {
+      if (!seg.hasAttribute("data-column")) rowWidth.current = seg.scrollWidth;
+      const room = place.clientWidth;
+      if (room > 0) setColumn(rowWidth.current > room);
+    };
+    read();
+    const observer = new ResizeObserver(read);
+    observer.observe(place);
+    return () => observer.disconnect();
+  }, [ref]);
+  return column;
 }
 
 /**

@@ -68,24 +68,27 @@ export function CommandLine({
   history: readonly string[] | null;
   onPick: (command: string) => void;
   onHistoryClose: () => void;
-  /** The active pane's status line, under 480 px of height (spec 0.8.1); gone while the line holds text. */
+  /** The active pane's status line, under 480 px of height (spec 0.8.1): what is typed cuts it, then hides it. */
   status?: ReactNode;
 }) {
   return (
     <div className="hold-cmdline-place">
-      <label className={`hold-cmdline${value ? " has-text" : ""}`}>
-        <span className="hold-cmdline-prompt">{prompt}</span>
-        <input
-          ref={fieldRef}
-          aria-label="Ligne de commande"
-          value={value}
-          spellCheck={false}
-          autoComplete="off"
-          onChange={(event) => onChange(event.target.value)}
-        />
-        {/* (what is typed comes first: the status line gives way while the line holds text) */}
-        {!value && status}
-      </label>
+      <div className={`hold-cmdline${value ? " has-text" : ""}`}>
+        <label className="hold-cmdline-field">
+          <span className="hold-cmdline-prompt">{prompt}</span>
+          <input
+            ref={fieldRef}
+            aria-label="Ligne de commande"
+            value={value}
+            spellCheck={false}
+            autoComplete="off"
+            onChange={(event) => onChange(event.target.value)}
+          />
+        </label>
+        {/* (out of the field's label, which a screen reader would read again at each change; what is typed comes
+            first: it cuts the status line by its end, then sends it out of view, hold.css) */}
+        {status}
+      </div>
       {history && <CommandHistory commands={history} onPick={onPick} onClose={onHistoryClose} />}
     </div>
   );
