@@ -392,10 +392,14 @@ impl Hub {
                 crate::look::LookWatch::start(
                     berth,
                     out.clone(),
-                    Box::new(move |event| {
-                        if let Some(inner) = me.upgrade() {
+                    // (heard only once the hub is built: before, `false`, and it is sent
+                    // again; taken as seen, the first look would be lost to the session)
+                    Box::new(move |event| match me.upgrade() {
+                        Some(inner) => {
                             inner.look_event(event);
+                            true
                         }
+                        None => false,
                     }),
                 )
             });

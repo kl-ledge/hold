@@ -45,7 +45,7 @@ impl LookWatch {
     pub fn start(
         berth: PathBuf,
         out: Arc<dyn Outside>,
-        sink: Box<dyn Fn(LookEvent) + Send>,
+        sink: Box<dyn Fn(LookEvent) -> bool + Send>,
     ) -> Self {
         let (find, asked) = mpsc::channel::<()>();
         let _ = std::thread::Builder::new()
@@ -54,17 +54,20 @@ impl LookWatch {
                 let mut last: Option<Seen> = None;
                 let mut terminals = true;
                 loop {
-                    if std::mem::take(&mut terminals) {
-                        sink(LookEvent::Terminals(out.terminals()));
+                    // (`sink` gives `false` when nothing heard it, the hub not built yet: sent
+                    // again at the next turn, not taken as seen)
+                    if terminals {
+                        terminals = !sink(LookEvent::Terminals(out.terminals()));
                     }
                     let bytes = std::fs::read(&berth).ok();
                     let accent = out.windows_accent();
                     let now = (bytes, accent);
-                    if last.as_ref() != Some(&now) {
-                        sink(LookEvent::Look {
+                    if last.as_ref() != Some(&now)
+                        && sink(LookEvent::Look {
                             berth: now.0.as_deref().and_then(berth_look),
                             windows_accent: now.1.clone(),
-                        });
+                        })
+                    {
                         last = Some(now);
                     }
                     match asked.recv_timeout(LOOK_EVERY) {
@@ -151,9 +154,7 @@ mod tests {
         let watch = LookWatch::start(
             file.clone(),
             pc.clone(),
-            Box::new(move |e| {
-                let _ = tx.lock().unwrap().send(e);
-            }),
+            Box::new(move |e| tx.lock().unwrap().send(e).is_ok()),
         );
         assert!(matches!(next(&rx), LookEvent::Terminals(i) if i.wt));
         assert_eq!(
@@ -193,6 +194,41 @@ mod tests {
         assert!(asked.elapsed() < LOOK_EVERY);
         assert_eq!(*pc.found.lock().unwrap(), 2);
         drop(watch);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The hub not built yet hears nothing: the first look and the terminals are sent again,
+    /// not taken as seen (the review of PR 3, point 1).
+    #[test]
+    fn a_look_nobody_heard_is_sent_again() {
+        let dir = std::env::temp_dir().join(format!("hold-look-again-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.json");
+        std::fs::write(&file, br#"{"theme": "dark", "accent": "sage"}"#).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let deaf = std::sync::atomic::AtomicBool::new(true);
+        let _watch = LookWatch::start(
+            file.clone(),
+            Arc::new(Pc::default()),
+            Box::new(move |e| {
+                // (the first turn: the hub is not built)
+                if deaf.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                    return false;
+                }
+                tx.lock().unwrap().send(e).is_ok()
+            }),
+        );
+        let mut seen = (false, false);
+        while !(seen.0 && seen.1) {
+            match next(&rx) {
+                LookEvent::Terminals(_) => seen.0 = true,
+                LookEvent::Look { berth, .. } => {
+                    assert!(berth.is_some(), "Berth's look");
+                    seen.1 = true;
+                }
+            }
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
