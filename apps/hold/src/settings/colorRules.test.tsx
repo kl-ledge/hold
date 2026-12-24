@@ -66,7 +66,8 @@ test("the switch sends the whole list, and the bottom line says it", () => {
   fireEvent.click(screen.getByRole("switch", { name: "Couleurs des fichiers" }));
   expect(applied.pop()).toEqual({ key: "colorRules", value: { enabled: false, rules: three.rules } });
   const off = { change: { key: "colorRules" as const, value: { ...three, enabled: false } }, seq: 1, undoable: true, undone: false };
-  expect(changeText(off, ctx, NO_DETAIL)).toBe("Couleurs des fichiers désactivées.");
+  expect(changeText(off, ctx, NO_DETAIL)).toBe("Couleurs des fichiers : désactivées.");
+  expect(changeText({ ...off, change: { key: "colorRules", value: three } }, ctx, NO_DETAIL)).toBe("Couleurs des fichiers : activées.");
   expect(changeText({ ...off, undone: true }, ctx, NO_DETAIL)).toBe("Annulé : les couleurs des fichiers reviennent comme avant.");
 });
 
@@ -129,23 +130,35 @@ test("Échap closes the dialog with nothing sent, and not the window", () => {
 });
 
 test("Supprimer la règle asks nothing; the bottom line says it, with Annuler", () => {
-  open(withRules(three));
+  const { rerender } = open(withRules(three));
   fireEvent.click(screen.getAllByRole("option")[2]!);
   fireEvent.click(screen.getByRole("button", { name: "Modifier…" }));
   fireEvent.click(screen.getByRole("button", { name: "Supprimer la règle" }));
   expect(applied.pop()).toEqual({ key: "colorRules", value: { enabled: true, rules: [programs, archives] } });
-  const last = { change: { key: "colorRules" as const, value: three }, seq: 2, undoable: true, undone: false };
-  expect(changeText(last, ctx, { ...NO_DETAIL, rule: { kind: "removed", name: "Fichiers cachés" } })).toBe("Règle « Fichiers cachés » supprimée.");
+  const left = { enabled: true, rules: [programs, archives] };
+  rerender(
+    <SettingsWindow
+      settings={withRules(left, { change: { key: "colorRules", value: left }, seq: 2, undoable: true, undone: false })}
+      theme={theme}
+    />,
+  );
+  expect(screen.getByRole("status").textContent).toContain("Règle supprimée : Fichiers cachés.");
 });
 
-test("Alt ↓ moves a rule; the order is sent, and said", () => {
-  open(withRules(three));
+test("Alt ↓ moves a rule; the order is sent, and the bottom line names the rule moved", () => {
+  const { rerender } = open(withRules(three));
   fireEvent.keyDown(screen.getAllByRole("option")[0]!, { key: "ArrowDown", altKey: true });
   expect(applied.pop()).toEqual({ key: "colorRules", value: { enabled: true, rules: [archives, programs, hidden] } });
   expect(moveRule(three.rules, 2, 0, false)).toEqual([hidden, programs, archives]);
   expect(moveRule(three.rules, 0, 0, false)).toBeNull();
-  const last = { change: { key: "colorRules" as const, value: three }, seq: 3, undoable: true, undone: false };
-  expect(changeText(last, ctx, { ...NO_DETAIL, rule: { kind: "order" } })).toBe("Couleurs des fichiers : ordre changé.");
+  const moved = { enabled: true, rules: [archives, programs, hidden] };
+  rerender(
+    <SettingsWindow
+      settings={withRules(moved, { change: { key: "colorRules", value: moved }, seq: 3, undoable: true, undone: false })}
+      theme={theme}
+    />,
+  );
+  expect(screen.getByRole("status").textContent).toContain("Règle déplacée : Programmes.");
 });
 
 test("Rétablir Affichage puts the colours back too", () => {
@@ -156,4 +169,36 @@ test("Rétablir Affichage puts the colours back too", () => {
     before: "3 règles, activées",
     after: "Aucune règle, désactivées",
   });
+});
+
+test("an empty list says « Aucune règle pour l’instant. » above Ajouter une règle; adding and changing are said by name", () => {
+  const none = { enabled: false, rules: [] };
+  const { rerender } = open(withRules(none));
+  expect(screen.queryByRole("listbox", { name: "Règles de couleur" })).toBeNull();
+  const empty = screen.getByText("Aucune règle pour l’instant.");
+  const add = screen.getByRole("button", { name: "Ajouter une règle" });
+  expect(empty.compareDocumentPosition(add) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.click(add);
+  fireEvent.change(screen.getByRole("textbox", { name: "Masques" }), { target: { value: "*.zip *.7z" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Nom" }), { target: { value: "Archives" } });
+  fireEvent.click(screen.getByRole("button", { name: "Ajouter" }));
+  const one = { enabled: false, rules: [{ name: "Archives", masks: "*.zip *.7z", color: "#e07a5f" }] };
+  expect(applied.pop()).toEqual({ key: "colorRules", value: one });
+  rerender(
+    <SettingsWindow settings={withRules(one, { change: { key: "colorRules", value: one }, seq: 4, undoable: true, undone: false })} theme={theme} />,
+  );
+  expect(screen.getByRole("status").textContent).toContain("Règle ajoutée : Archives.");
+  expect(screen.queryByText("Aucune règle pour l’instant.")).toBeNull();
+  fireEvent.doubleClick(screen.getAllByRole("option")[0]!);
+  fireEvent.click(screen.getByRole("radio", { name: "Sauge" }));
+  fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+  const green = { enabled: false, rules: [{ ...one.rules[0]!, color: "#7fae6e" }] };
+  expect(applied.pop()).toEqual({ key: "colorRules", value: green });
+  rerender(
+    <SettingsWindow
+      settings={withRules(green, { change: { key: "colorRules", value: green }, seq: 5, undoable: true, undone: false })}
+      theme={theme}
+    />,
+  );
+  expect(screen.getByRole("status").textContent).toContain("Règle modifiée : Archives.");
 });

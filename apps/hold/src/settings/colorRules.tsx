@@ -65,7 +65,7 @@ export function ColorRulesList({ ctx }: { ctx: SectionContext }) {
     const next = moveRule(rules, from, to, after);
     if (!next) return;
     setPicked(next.indexOf(rules[from]!));
-    send({ ...value, rules: next }, { kind: "order" });
+    send({ ...value, rules: next }, { kind: "moved", name: rules[from]!.name || proposedName(rules[from]!) });
   };
   const onKeyDown = (e: KeyboardEvent, i: number) => {
     if (e.key === "Enter") {
@@ -79,6 +79,7 @@ export function ColorRulesList({ ctx }: { ctx: SectionContext }) {
   };
   return (
     <>
+      {rules.length === 0 && <p className="hold-set-empty">Aucune règle pour l’instant.</p>}
       {rules.length > 0 && (
         <div className="hold-set-list hold-set-colors" role="listbox" aria-label="Règles de couleur">
           {rules.map((rule, i) => (
@@ -145,7 +146,7 @@ export function ColorRulesList({ ctx }: { ctx: SectionContext }) {
             const at = editing.at;
             setEditing(null);
             if (at === null) return;
-            send({ ...value, rules: rules.filter((_, i) => i !== at) }, { kind: "removed", name: rules[at]!.name });
+            send({ ...value, rules: rules.filter((_, i) => i !== at) }, { kind: "removed", name: rules[at]!.name || proposedName(rules[at]!) });
           }}
         />
       )}
