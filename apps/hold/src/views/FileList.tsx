@@ -1,3 +1,4 @@
+import { tintOf } from "./IconGrid";
 import { useEffect, useRef, type ReactNode } from "react";
 import { cellsOf, DEFAULT_COLUMNS, type Cell } from "../lib/columns";
 import { useFollowCursor, useKeptPlace, type Steer } from "../lib/followCursor";
@@ -35,12 +36,15 @@ const FOLDER_CHARS = 24;
 export function FileList({
   tab,
   cells = cellsOf(DEFAULT_COLUMNS, tab.results !== null),
+  colors = [],
   cache,
   onLayout,
   steer,
 }: {
   tab: TabView;
   cells?: readonly Cell[];
+  /** Each colour rule's colour as drawn, at the index a row's 9th cell gives. */
+  colors?: readonly string[];
   cache: RowCache;
   onLayout: (pageRows: number, columns: number) => void;
   steer: Steer;
@@ -108,6 +112,7 @@ export function FileList({
               nameAt,
               span,
               hidden,
+              tint: marked ? undefined : tintOf(drawn.row, colors),
               generation,
               scale,
               src: pictureOf(drawn.row[5], i),
@@ -147,6 +152,8 @@ interface Drawn {
   span: number;
   /** The row is hidden (its picture is dimmed). */
   hidden: boolean;
+  /** A colour rule's colour on the name; none on a marked row, which keeps the accent. */
+  tint: { color: string } | undefined;
   generation: number;
   scale: number;
   /** The row's picture, once asked for. */
@@ -182,7 +189,13 @@ function cellOf(cell: Cell, at: number, d: Drawn): ReactNode {
           style={renaming ? { gridColumn: `${at + 1} / span ${d.span}` } : undefined}
         >
           <RowIcon kind={row[4]} size={16} dim={d.hidden} generation={d.generation} scale={d.scale} src={d.src} />
-          {renaming ? <RenameField tab={d.tab} rename={renaming} /> : <span className="hold-ellipsis">{row[0]}</span>}
+          {renaming ? (
+            <RenameField tab={d.tab} rename={renaming} />
+          ) : (
+            <span className="hold-ellipsis" style={d.tint}>
+              {row[0]}
+            </span>
+          )}
         </span>
       );
     case "folder":

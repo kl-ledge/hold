@@ -25,6 +25,17 @@ const ART = { width: 96, height: 80 };
 const label = (row: Row) => (row[1] ? `${row[0]}.${row[1]}` : row[0]);
 
 /**
+ * The style of a name a colour rule takes: its colour, on the name only (spec); none when no rule does.
+ * @param row - The row.
+ * @param colors - The rules' colours as drawn.
+ * @returns The style, or `undefined`.
+ */
+export function tintOf(row: Row, colors: readonly string[]): { color: string } | undefined {
+  const color = row[8] === null ? undefined : colors[row[8]];
+  return color ? { color } : undefined;
+}
+
+/**
  * The Icons view, virtualised like the list: a grid of fixed tiles, only the rows of tiles in
  * view and a page on either side in the DOM. A tile shows the shell's thumbnail or icon,
  * and the mockup's folder or page until it comes.
@@ -34,11 +45,13 @@ const label = (row: Row) => (row[1] ? `${row[0]}.${row[1]}` : row[0]);
  */
 export function IconGrid({
   tab,
+  colors = [],
   cache,
   onLayout,
   steer,
 }: {
   tab: TabView;
+  colors?: readonly string[];
   cache: RowCache;
   onLayout: (pageRows: number, columns: number) => void;
   steer: Steer;
@@ -111,7 +124,13 @@ export function IconGrid({
                 src={pictureOf(drawn.row[5], i)}
               />
             </span>
-            {renaming ? <RenameField tab={tab.id} rename={renaming} /> : <span className="hold-tile-label">{label(drawn.row)}</span>}
+            {renaming ? (
+              <RenameField tab={tab.id} rename={renaming} />
+            ) : (
+              <span className="hold-tile-label" style={marked ? undefined : tintOf(drawn.row, colors)}>
+                {label(drawn.row)}
+              </span>
+            )}
           </>
         )}
       </div>,
