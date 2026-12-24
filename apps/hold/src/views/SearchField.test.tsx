@@ -23,7 +23,7 @@ vi.mock("../lib/ipc", () => ({
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({}) }));
 
 const { SearchField } = await import("./SearchField");
-const { TitleBar, pathBesideSearch } = await import("./TitleBar");
+const { TitleBar } = await import("./TitleBar");
 
 const view = (more: Partial<SearchView> = {}): SearchView => ({
   open: true,
@@ -56,7 +56,6 @@ afterEach(() => {
 
 const box = () => screen.getByRole("searchbox", { name: "Rechercher" }) as HTMLInputElement;
 const idle = { state: "idle" } as const;
-const LONG = "C:\\Users\\jdupont\\Documents\\Comptabilité\\2025\\Relevés bancaires\\Banque postale\\Trimestre 4";
 
 test("the field: its placeholder, Ctrl F in gray, the index's state in its tooltip", () => {
   render(<SearchField view={null} tip="Index à jour · 3 lecteurs" />);
@@ -67,30 +66,14 @@ test("the field: its placeholder, Ctrl F in gray, the index's state in its toolt
   expect(screen.queryByRole("listbox")).toBeNull();
 });
 
-test("field_grows_to_480_and_path_shortens: open, it is wide and the path is cut by the middle", () => {
+test("field_grows_to_480: open, it is wide, and no path stands beside it, open or closed", () => {
   window.innerWidth = 1280;
-  const { rerender } = render(<TitleBar path={LONG} update={idle} split={false} onSplit={() => {}} search={null} />);
+  const { rerender } = render(<TitleBar update={idle} split={false} onSplit={() => {}} search={null} />);
   expect(document.querySelector(".hold-search")!.classList.contains("is-open")).toBe(false);
-  expect(document.querySelector(".hold-titlebar-path")!.textContent).toBe(LONG);
-  rerender(<TitleBar path={LONG} update={idle} split={false} onSplit={() => {}} search={view({ text: "facture" })} />);
+  expect(document.querySelector(".hold-titlebar-path")).toBeNull();
+  rerender(<TitleBar update={idle} split={false} onSplit={() => {}} search={view({ text: "facture" })} />);
   expect(document.querySelector(".hold-search")!.classList.contains("is-open")).toBe(true);
-  const path = document.querySelector(".hold-titlebar-path")!.textContent!;
-  expect([...path].length).toBe(56);
-  expect(path.startsWith("C:\\Users\\")).toBe(true);
-  expect(path.endsWith("\\Trimestre 4")).toBe(true);
-  expect(path).toContain("…");
-});
-
-test("beside the open field the path is as long as the window lets it: shorter under 1280 px, never under 12", () => {
-  expect(pathBesideSearch(1280)).toBe(56);
-  expect(pathBesideSearch(1100)).toBe(30);
-  expect(pathBesideSearch(960)).toBe(12);
-  expect(pathBesideSearch(1600)).toBe(101);
-  window.innerWidth = 1100;
-  render(<TitleBar path={LONG} update={idle} split={false} onSplit={() => {}} search={view({ text: "facture" })} />);
-  const path = document.querySelector(".hold-titlebar-path")!.textContent!;
-  expect([...path].length).toBe(30);
-  expect(path.endsWith("\\Trimestre 4")).toBe(true);
+  expect(document.querySelector(".hold-titlebar-path")).toBeNull();
 });
 
 test("below_960_px_it_is_a_magnifier, which opens the field with the cursor in it", () => {
