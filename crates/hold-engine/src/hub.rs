@@ -134,6 +134,9 @@ pub trait Outside: Send + Sync + 'static {
     fn log(&self, line: &str);
     /// Opens the Settings window, or brings it to the front (Ctrl ,, lot 6). Returns at once.
     fn open_settings(&self) {}
+    /// Whether agents may connect changed (`Settings::agents`): the app opens or closes their
+    /// pipe. Called on the `hold-intents` thread; returns at once.
+    fn agents_changed(&self) {}
     /// Opens `terminal` in the folder `dir` (Ctrl Alt T, lot 6), without administrator
     /// rights. Blocks: called on a worker thread.
     ///
@@ -883,6 +886,9 @@ impl Inner {
         }
         if fx.open_settings {
             self.out.open_settings();
+        }
+        if fx.agents {
+            self.out.agents_changed();
         }
         if let Some(job) = fx.favorite_check {
             self.check_favorites(job);

@@ -409,6 +409,8 @@ pub struct Effects {
     pub terminal: Option<TerminalJob>,
     /// Which terminals and shells this PC has, to find for the Settings window (lot 6).
     pub find_terminals: bool,
+    /// Whether agents may connect changed (`Settings::agents`).
+    pub agents: bool,
 }
 
 /// A terminal to open (Ctrl Alt T): the one of Ligne de commande, in a folder.
@@ -487,6 +489,7 @@ impl Effects {
             self.terminal = other.terminal;
         }
         self.find_terminals |= other.find_terminals;
+        self.agents |= other.agents;
     }
 
     /// Whether there is nothing to do.
@@ -533,6 +536,7 @@ impl Effects {
             && !self.open_settings
             && self.terminal.is_none()
             && !self.find_terminals
+            && !self.agents
     }
 }
 
@@ -636,6 +640,8 @@ pub struct Core {
     pub(crate) accounts: accounts::Accounts,
     /// The agents connected.
     pub(crate) agents: agents::Agents,
+    /// Agents may connect (`agents`).
+    pub(crate) agents_on: bool,
     /// The quick view and the viewer.
     pub(crate) preview: preview::Previews,
     /// The clock the operations' times are read on.
@@ -708,6 +714,7 @@ impl Core {
             asks: passwords::Asks::default(),
             accounts: accounts::Accounts::default(),
             agents: agents::Agents::default(),
+            agents_on: settings.agents,
             preview: preview::Previews::default(),
             clock: ops::Clock(Arc::new(std::time::Instant::now)),
             kept: crate::sizes_cache::KeptSizes::default(),
@@ -812,6 +819,7 @@ impl Core {
             keymap: self.keymap_overrides.clone(),
             letters: self.letters,
             function_bar: self.function_bar,
+            agents: self.agents_on,
             editor: self.editor.clone(),
             command_history: self.command_history.clone(),
             favorites: self.favorites.clone(),

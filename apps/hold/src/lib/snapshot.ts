@@ -662,6 +662,8 @@ export interface SettingsValues extends Prefs {
   showHidden: boolean;
   letters: Letters;
   functionBar: boolean;
+  /** Agents may connect to this Hold. */
+  agents: boolean;
   /** The program F4 opens files in; `null` for Windows' own. */
   editor: string | null;
   /** How many commands the history holds (« Effacer » is greyed at 0). */

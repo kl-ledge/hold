@@ -171,6 +171,10 @@ fn five_tools_are_listed_with_their_words() {
         ".git",
         "settings",
         "search_files",
+        "network",
+        "removable",
+        "WSL",
+        "hidden",
     ] {
         assert!(names.contains(word), "{word}");
     }

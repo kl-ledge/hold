@@ -219,7 +219,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Finds files and folders by name at once, through Hold's index of the drives. It misses what the index leaves out: folders such as AppData, node_modules, .git and those excluded in Hold's settings, and the drives given in not_indexed. search_files walks them. Gives neither sizes nor dates.",
+        description = "Finds files and folders by name at once, through Hold's index of the drives. It misses what the index leaves out: folders such as AppData, node_modules, .git and those excluded in Hold's settings, and the drives given in not_indexed. Without path, only the fixed drives of the PC are searched: not network or removable drives, nor the files of WSL. Use search_files for all of these: it walks what the index leaves out, with hidden for AppData and .git. Gives neither sizes nor dates.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn search_names(

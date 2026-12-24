@@ -1,16 +1,16 @@
 //! Assembly of the application: the settings, the state and its hub, the drives, the
-//! updater, the window. Every command queues its intent on the [`Hub`], whose `hold-intents` thread
-//! applies intents in order: lock, intent, unlock, then the work it asks for on the workers,
-//! and a snapshot at the next frame.
+//! updater, the window, the agents' service. Every command queues its intent on the [`Hub`],
+//! whose `hold-intents` thread applies intents in order: lock, intent, unlock, then the work it
+//! asks for on the workers, and a snapshot at the next frame.
 //!
 //! Lock rule (see `hold_engine::hub`): no listing, sort, file opening, folder watch,
 //! operation or settings write runs under the state's lock, and commands are `async` so
 //! that none runs on the window's thread.
 //!
 //! Closing goes through the state, as Alt F4 does: with operations under way it asks first
-//! (« Des copies sont en cours »); once Hold is to quit, the operations are cancelled and
-//! their threads waited for (a little) before the settings are written, the temporary copies
-//! removed, and Hold exits.
+//! (« Des copies sont en cours »); once Hold is to quit, the agents' pipe closes, then the
+//! operations are cancelled and their threads waited for (a little) before the settings are
+//! written, the temporary copies removed, and Hold exits.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use hold_core::keymap::Action;
 use hold_core::settings::{self, LoadOutcome, Settings, Unreadable};
 use hold_core::state::{Core, Effects, Env, SettingsFile};
+use hold_engine::agents::AgentSources;
 use hold_engine::archives::{ArchiveDirs, ArchiveSizes, Tables};
 use hold_engine::drives::{DrivesRefresher, REFRESH_EVERY};
 use hold_engine::finder::{FindIndex, Finder, LateIndex, NoIndex};
@@ -32,6 +33,7 @@ use hold_engine::windows::{
 };
 use tauri::{App, Manager, WindowEvent};
 
+use crate::agents;
 use crate::instance;
 use crate::publish::TauriOut;
 use crate::window;
@@ -248,10 +250,11 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
     } else {
         Arc::new(NoIndex)
     };
-    let finder = Arc::new(Finder::new(Arc::new(WinFind), find_index));
+    let finder = Arc::new(Finder::new(Arc::new(WinFind), find_index.clone()));
+    let dirs = Arc::new(ArchiveDirs::new(Arc::new(WinDirs), tables.clone()));
     let hub = Hub::new(
         core,
-        Arc::new(ArchiveDirs::new(Arc::new(WinDirs), tables.clone())),
+        dirs.clone(),
         out,
         HubConfig {
             settings: loaded.start,
@@ -284,6 +287,7 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
         fx.merge(core.start());
         fx
     });
+    let hub_handle = hub.handle();
     let drives = DrivesRefresher::start(Arc::new(WinDrives), hub.drives_sink(), REFRESH_EVERY);
     app.manage(hub);
     app.manage(drives);
@@ -295,6 +299,17 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
         hold_win::ops::fileops::set_dialog_owner(hwnd.0 as isize);
     }
     let handle = app.handle().clone();
+    let front = {
+        let handle = handle.clone();
+        Arc::new(move || window::to_front(&handle))
+    };
+    let sources = AgentSources {
+        dirs,
+        index: find_index,
+        find: Arc::new(WinFind),
+        front,
+    };
+    agents::start(app.handle(), hub_handle, sources);
     let follower = main.clone();
     let closing = Arc::new(AtomicBool::new(false));
     main.on_window_event(move |event| match event {
@@ -326,6 +341,7 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
                 .name("hold-close".into())
                 .spawn(move || {
                     let hub = app.state::<Hub>();
+                    agents::stop(&app);
                     stop_ops(|limit| hub.close_ops(limit));
                     if let Some(place) = place {
                         hub.intent(move |core| {

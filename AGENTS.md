@@ -24,7 +24,7 @@ crates/hold-engine   worker threads (listing, drives, icons, operations, preview
 crates/hold-archive  reading, extracting, checking and making archives, taken from rustyfiles' rf-archive; tested on Linux, its Win32 calls are hold-win's
 crates/hold-mcp      hold-mcp.exe, the MCP server agents launch: passes their calls to the Hold that runs over its named pipe, translates the paths of WSL; tested on Linux, but for the pipe
 crates/hold-win      Win32, all the unsafe; empty off Windows
-apps/hold/src-tauri  the Tauri app (window, thin commands)
+apps/hold/src-tauri  the Tauri app (window, thin commands, the agents' pipe opened or closed as `agents` says)
 apps/hold/src        React views (Vite, port 1421: Berth's dev server keeps 1420)
 ```
 
@@ -35,6 +35,7 @@ apps/hold/src        React views (Vite, port 1421: Berth's dev server keeps 1420
 | `cargo clippy --workspace`, `cargo test --workspace` (hold-win, the app) | Windows only: `tools/win/hold-build cargo …` or `.github/workflows/ci-windows.yml`. On a PC whose Windows has no linker, build from WSL: `CARGO_TARGET_DIR=target/xwin cargo xwin clippy --target x86_64-pc-windows-msvc --workspace`, the same with `cargo xwin test --no-run`, then run the test `.exe` files it names from WSL |
 | `CARGO_TARGET_DIR=target/xwin cargo xwin check --target x86_64-pc-windows-msvc` | WSL with the msvc rust-std, as a quick check without linking. Plain `cargo check` cannot do it: `zstd` (hold-archive) compiles C and finds no `lib.exe` |
 | The window | `tools/win/hold-build tauri dev` (Windows) |
+| An agent on the development Hold | `tools/win/hold-build cargo build -p hold-mcp`, then `hold-mcp.exe --dev` (from cargo's target, under `debug`) as a stdio MCP server; `--distro <name>` when it is not launched from a folder of the WSL distribution. Without `--dev` it speaks to the installed Hold |
 | The built app, installed and driven by key presses, with pictures | `tools/smoke/smoke.ps1`, on a CI runner only: job `smoke` of `.github/workflows/build-windows.yml`, by a push on `build/**`. It takes the keyboard and the screen: never on a PC in use |
 | The views against the mockup | `pnpm --filter @hold/app build`, then `node tools/render/{mockup,window,compare}.cjs docs/recette/captures/lot-4 dark` (one folder per lot, lot 3's is `lot-3`; PNGs, not committed; the `hold-icon` pictures are painted as the mockup draws its rows, `tools/render/fixtures.cjs`; the states are in `tools/render/states.cjs`, those of lots 2 to 4 against `lot-1/Window.dc.html` or, dark only, the canvas mockups) |
 
