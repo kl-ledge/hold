@@ -472,3 +472,16 @@ Relevé d'avance par design-ux (annuler, vide, en cours, erreur), complété par
 - Fiche du dessous : un groupe choisi, « Groupe choisi » avec le Nom seul ; à l'ouverture, la première ligne est choisie ; liste vide : « Aucun favori : l'étoile ou Ctrl D en ajoutent. » à la place de l'arbre.
 - Sans texte, découlant de la maquette : glisser montre un trait accent de 2 px entre deux lignes, ou le groupe visé sur `--coralSoft` ; F2 et Nouveau groupe utilisent le champ du F2 de la liste des fichiers.
 
+## Compléments pour les PR 6 à 8 (dev-front, 12:28Z)
+
+### Ce qui découle de la maquette validée
+
+- **Vitesse** : sur « Sans limite », le champ Mo/s est inactif. « Limitée » lui donne le focus, prérempli avec la dernière limite de la session, sinon 20.
+- **Nom proposé d'une règle** : d'après l'attribut, son nom (« Lecture seule ») ; d'après les masques, les masques tels qu'écrits sans « *. » (`*.zip *.7z *.rar` → « zip 7z rar »), tant que le nom n'a pas été touché. C'est la saisie de l'utilisateur, pas un texte de Hold.
+- **Règle choisie dans la liste** : fond `--raise`, comme dans Favoris.
+- **Aperçu du dialogue** : des fichiers du volet actif, deux visés par la règle et deux autres quand il y en a, avec leur taille, comme dans la maquette.
+
+### À faire valider par le propriétaire
+
+- **Aperçu quand le volet n'a aucun fichier visé, ou aucun fichier** : Hold complète avec des noms tirés des masques, « exemple.zip », « exemple.7z » (sans taille), et pour un attribut « exemple.txt » ; les fichiers non visés manquants restent absents.
+
