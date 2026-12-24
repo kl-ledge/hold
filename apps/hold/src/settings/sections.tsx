@@ -198,7 +198,7 @@ const display: Section = {
         {
           id: "uiScale",
           label: "Taille de l’interface",
-          sub: "Ctrl\u00a0= et Ctrl\u00a0- la changent aussi",
+          sub: "Ctrl\u00a0= et Ctrl\u00a0- la changent aussi, Ctrl\u00a00 revient à 100\u00a0%",
           controls: (
             <Segmented
               label="Taille de l’interface"
