@@ -1144,6 +1144,7 @@ input:focus-visible {
 
 /* Scroll bars: a 6 px thumb in the line colour, 3 px from the edge (the mockup's reading state). */
 .hold-list::-webkit-scrollbar,
+.hold-set-form::-webkit-scrollbar,
 .hold-copies::-webkit-scrollbar,
 .hold-copy-errors::-webkit-scrollbar,
 .hold-modal-names::-webkit-scrollbar,
@@ -1152,6 +1153,7 @@ input:focus-visible {
 }
 
 .hold-list::-webkit-scrollbar-thumb,
+.hold-set-form::-webkit-scrollbar-thumb,
 .hold-copies::-webkit-scrollbar-thumb,
 .hold-copy-errors::-webkit-scrollbar-thumb,
 .hold-modal-names::-webkit-scrollbar-thumb,
@@ -1163,6 +1165,7 @@ input:focus-visible {
 }
 
 .hold-list::-webkit-scrollbar-track,
+.hold-set-form::-webkit-scrollbar-track,
 .hold-copies::-webkit-scrollbar-track,
 .hold-copy-errors::-webkit-scrollbar-track,
 .hold-modal-names::-webkit-scrollbar-track,

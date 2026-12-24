@@ -1183,6 +1183,7 @@ const LOT6 = {
   archives: () => {},
   visionneuse: (s) => {
     s.settings.values.editor = "C:\\Program Files\\Notepad++\\notepad++.exe";
+    s.settings.notDefault.viewer = 1;
   },
   groupe: (s) => LOT6.favoris(s),
 };
