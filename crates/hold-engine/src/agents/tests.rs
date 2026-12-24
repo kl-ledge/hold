@@ -21,7 +21,7 @@ use hold_core::search::{Advanced, ContentRule, Hit, Places, Query, Rank, RootSta
 use hold_core::settings::Settings;
 use hold_core::snapshot::{ListingState, Snapshot};
 use hold_core::sort::{SortDir, SortKey, SortSpec};
-use hold_core::state::{AccountJob, ConnectError, Core, Effects, Env, SearchJob};
+use hold_core::state::{AccountJob, ConnectError, Core, Effects, Env, IndexRoots, SearchJob};
 
 use super::{AgentSources, Agents, Wire, session};
 use crate::finder::{FindIndex, FindSkip, FindSource, LateIndex, Member};
@@ -212,7 +212,9 @@ impl SearchService for CtrlF {
         let _ = self.0.lock().unwrap().send((job, reply));
     }
 
-    fn set_roots(&self, _: Vec<char>) {}
+    fn set_roots(&self, _: IndexRoots) {}
+
+    fn set_excluded(&self, _: Vec<String>) {}
 
     fn drives(&self, _: Vec<Drive>) {}
 
@@ -308,7 +310,7 @@ fn rig_starting(index: impl FnOnce(Arc<Fake>) -> Arc<dyn FindIndex>) -> Rig {
         fake.clone(),
         Arc::new(App),
         HubConfig {
-            settings_path: None,
+            settings: None,
             trace: false,
             started: Instant::now(),
             frame: FRAME,
@@ -324,6 +326,7 @@ fn rig_starting(index: impl FnOnce(Arc<Fake>) -> Arc<dyn FindIndex>) -> Rig {
             search: Some(search),
             facts: None,
             finder: None,
+            berth: None,
         },
     );
     hub.intent(Core::start);
