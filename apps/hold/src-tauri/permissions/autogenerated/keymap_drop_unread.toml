@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-keymap-drop-unread"
+description = "Enables the keymap_drop_unread command without any pre-configured scope."
+commands.allow = ["keymap_drop_unread"]
+
+[[permission]]
+identifier = "deny-keymap-drop-unread"
+description = "Denies the keymap_drop_unread command without any pre-configured scope."
+commands.deny = ["keymap_drop_unread"]
