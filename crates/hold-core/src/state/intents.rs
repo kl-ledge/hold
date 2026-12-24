@@ -392,6 +392,19 @@ impl Core {
             | Action::SearchAllToPane => {}
             // the results tab's (`state/results.rs`), taken before
             Action::AdvancedSearch | Action::AdvancedSearchContent | Action::SearchStop => {}
+            // announced, not done yet: never in the table the views match (lot 6, decision 15)
+            Action::MultiRename
+            | Action::CreateLink
+            | Action::CompareFiles
+            | Action::TreeView
+            | Action::FlatView
+            | Action::FullScreen
+            | Action::CommandPalette
+            | Action::NewWindow
+            | Action::CompareFolders
+            | Action::SyncFolders
+            | Action::MainMenu
+            | Action::Help => {}
             // lot 3's operations (`state/ops.rs`)
             Action::CopyToOther
             | Action::Compress
