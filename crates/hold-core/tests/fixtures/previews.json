@@ -1,6 +1,9 @@
 {
   "previews": [
     {
+      "token": 1,
+      "name": "Cargo.toml",
+      "folder": "D:\\Projets\\berth",
       "content": {
         "kind": "reading"
       },
@@ -22,12 +25,12 @@
           "20/12/2025 15:33"
         ]
       ],
-      "folder": "D:\\Projets\\berth",
-      "icon": "t:toml:72",
-      "name": "Cargo.toml",
-      "token": 1
+      "icon": "t:toml:72"
     },
     {
+      "token": 1,
+      "name": "Cargo.toml",
+      "folder": "D:\\Projets\\berth",
       "content": {
         "kind": "text",
         "note": null
@@ -50,12 +53,12 @@
           "20/12/2025 15:33"
         ]
       ],
-      "folder": "D:\\Projets\\berth",
-      "icon": "t:toml:72",
-      "name": "Cargo.toml",
-      "token": 1
+      "icon": "t:toml:72"
     },
     {
+      "token": 1,
+      "name": "Cargo.toml",
+      "folder": "D:\\Projets\\berth",
       "content": {
         "kind": "text",
         "note": "Début du fichier : 2 Mo sur 480 Mo"
@@ -78,16 +81,16 @@
           "20/12/2025 15:33"
         ]
       ],
-      "folder": "D:\\Projets\\berth",
-      "icon": "t:toml:72",
-      "name": "Cargo.toml",
-      "token": 1
+      "icon": "t:toml:72"
     },
     {
+      "token": 1,
+      "name": "Cargo.toml",
+      "folder": "D:\\Projets\\berth",
       "content": {
-        "height": 4572,
         "kind": "image",
-        "width": 8192
+        "width": 8192,
+        "height": 4572
       },
       "facts": [
         [
@@ -107,16 +110,16 @@
           "20/12/2025 15:33"
         ]
       ],
-      "folder": "D:\\Projets\\berth",
-      "icon": "t:toml:72",
-      "name": "Cargo.toml",
-      "token": 1
+      "icon": "t:toml:72"
     },
     {
+      "token": 1,
+      "name": "Cargo.toml",
+      "folder": "D:\\Projets\\berth",
       "content": {
-        "height": null,
         "kind": "image",
-        "width": null
+        "width": null,
+        "height": null
       },
       "facts": [
         [
@@ -136,12 +139,12 @@
           "20/12/2025 15:33"
         ]
       ],
-      "folder": "D:\\Projets\\berth",
-      "icon": "t:toml:72",
-      "name": "Cargo.toml",
-      "token": 1
+      "icon": "t:toml:72"
     },
     {
+      "token": 1,
+      "name": "Cargo.toml",
+      "folder": "D:\\Projets\\berth",
       "content": {
         "kind": "pdf",
         "pages": [
@@ -173,12 +176,12 @@
           "20/12/2025 15:33"
         ]
       ],
-      "folder": "D:\\Projets\\berth",
-      "icon": "t:toml:72",
-      "name": "Cargo.toml",
-      "token": 1
+      "icon": "t:toml:72"
     },
     {
+      "token": 1,
+      "name": "Cargo.toml",
+      "folder": "D:\\Projets\\berth",
       "content": {
         "kind": "info",
         "line": null
@@ -201,12 +204,12 @@
           "20/12/2025 15:33"
         ]
       ],
-      "folder": "D:\\Projets\\berth",
-      "icon": "t:toml:72",
-      "name": "Cargo.toml",
-      "token": 1
+      "icon": "t:toml:72"
     },
     {
+      "token": 1,
+      "name": "Cargo.toml",
+      "folder": "D:\\Projets\\berth",
       "content": {
         "kind": "info",
         "line": "Ce fichier est en ligne seulement."
@@ -229,12 +232,12 @@
           "20/12/2025 15:33"
         ]
       ],
-      "folder": "D:\\Projets\\berth",
-      "icon": "t:toml:72",
-      "name": "Cargo.toml",
-      "token": 1
+      "icon": "t:toml:72"
     },
     {
+      "token": 1,
+      "name": "Cargo.toml",
+      "folder": "D:\\Projets\\berth",
       "content": {
         "kind": "failed",
         "message": "Impossible de lire ce fichier : Accès refusé."
@@ -257,18 +260,14 @@
           "20/12/2025 15:33"
         ]
       ],
-      "folder": "D:\\Projets\\berth",
-      "icon": "t:toml:72",
-      "name": "Cargo.toml",
-      "token": 1
+      "icon": "t:toml:72"
     }
   ],
   "viewer": {
-    "canNext": true,
-    "canPrevious": false,
-    "openLabel": "Ouvrir",
-    "position": "1 / 2",
     "preview": {
+      "token": 1,
+      "name": "Cargo.toml",
+      "folder": "D:\\Projets\\berth",
       "content": {
         "kind": "failed",
         "message": "Impossible de lire ce fichier : Accès refusé."
@@ -291,10 +290,11 @@
           "20/12/2025 15:33"
         ]
       ],
-      "folder": "D:\\Projets\\berth",
-      "icon": "t:toml:72",
-      "name": "Cargo.toml",
-      "token": 1
-    }
+      "icon": "t:toml:72"
+    },
+    "position": "1 / 2",
+    "canPrevious": false,
+    "canNext": true,
+    "openLabel": "Ouvrir"
   }
 }
