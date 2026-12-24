@@ -29,6 +29,20 @@ test("the settings are checked (lot 6)", () => {
   expect(isSnapshot(missing)).toBe(false);
 });
 
+test("the theme worn and the lot 6 settings are checked", () => {
+  expect(fixture.theme.theme).toBe("dark");
+  expect(fixture.theme.accent.kind).toBe("berth");
+  expect(fixture.settings.values.panes.newTabAt).toBe("afterActive");
+  expect(fixture.settings.terminals?.distros).toEqual(["Ubuntu"]);
+  const noTheme = structuredClone(fixture) as Partial<typeof fixture>;
+  delete noTheme.theme;
+  expect(isSnapshot(noTheme)).toBe(false);
+  expect(isSnapshot({ ...fixture, theme: { ...fixture.theme, theme: "sepia" } })).toBe(false);
+  expect(isSnapshot({ ...fixture, settings: { ...fixture.settings, open: "oui" } })).toBe(false);
+  expect(isSnapshot({ ...fixture, settings: { ...fixture.settings, berth: null, terminals: null } })).toBe(true);
+  expect(isAction("settings") && isAction("openTerminal")).toBe(true);
+});
+
 test("a tab's fields are checked", () => {
   const snap = structuredClone(fixture);
   snap.panes[0]!.tab.generation = -1;
@@ -167,19 +181,22 @@ test("the favourites' tree and the folder's star are checked", () => {
   expect(isSnapshot({ ...fixture, favorites: [{ ...nested, tip: undefined }] })).toBe(false);
 });
 
-test("the key table has Alt ↓ and Ctrl Alt A to Z but C and P; a tab carries its history", () => {
+test("the key table has Alt ↓ and Ctrl Alt A to Z but C, P and T; a tab carries its history", () => {
   expect(isAction("history")).toBe(true);
   expect(isAction({ quickJump: "A" })).toBe(true);
   expect(isAction({ quickJump: "" })).toBe(false);
   expect(isAction({ quickJump: "AB" })).toBe(false);
   expect(isAction({ quickJump: 1 })).toBe(false);
   const jumps = fixture.keymap.filter((b) => typeof b.action === "object" && "quickJump" in b.action).map((b) => b.keys);
-  // Ctrl Alt C copies the names, Ctrl Alt P pauses the copies (lot 3)
-  expect(jumps).toHaveLength(24);
+  // Ctrl Alt C copies the names, Ctrl Alt P pauses the copies (lot 3), Ctrl Alt T opens a terminal (lot 6)
+  expect(jumps).toHaveLength(23);
   expect(jumps).not.toContain("Ctrl+Alt+C");
   expect(jumps).not.toContain("Ctrl+Alt+P");
+  expect(jumps).not.toContain("Ctrl+Alt+T");
+  expect(fixture.keymap.find((b) => b.keys === "Ctrl+Alt+T")?.action).toBe("openTerminal");
+  expect(fixture.keymap.find((b) => b.keys === "Ctrl+,")?.action).toBe("settings");
   expect(jumps[0]).toBe("Ctrl+Alt+A");
-  expect(jumps[23]).toBe("Ctrl+Alt+Z");
+  expect(jumps[22]).toBe("Ctrl+Alt+Z");
   expect(fixture.keymap.find((b) => b.action === "history")?.keys).toBe("Alt+ArrowDown");
   expect(fixture.panes[0]!.tab.history).toEqual([{ name: "berth", path: "D:\\Projets\\berth", step: 0 }]);
   const noHistory = structuredClone(fixture);

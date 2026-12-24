@@ -10,11 +10,16 @@
 
 mod document;
 mod migrate;
+mod prefs;
 mod schema;
 mod store;
 
 pub use document::merged;
 pub use migrate::migrate;
+pub use prefs::{
+    Accent, CommandLine, Display, NewTabAt, NewTabPath, NewTabSort, NewTabSortBy, Panes, Prefs,
+    Shell, Startup, StartupPanes, StartupTabs, Terminal, TerminalHost, ThemeChoice, UiScale,
+};
 pub use schema::{
     ADVANCED_NAMES, COMMAND_HISTORY, KeptSearch, Letters, PaneSession, SEARCH_HISTORY,
     SETTINGS_VERSION, Session, Settings, SettingsError, TabSession, WindowPlace, lenient_notes,
