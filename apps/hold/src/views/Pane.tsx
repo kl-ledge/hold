@@ -1,9 +1,10 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { cellsOf, DEFAULT_COLUMNS, tracksOf, withPulled } from "../lib/columns";
 import { intents } from "../lib/ipc";
 import { send } from "../lib/send";
 import type { Steer } from "../lib/followCursor";
 import { RowCache, listKeyOf } from "../lib/rowCache";
-import type { Action, DriveView, FavoriteView, PaneView, TabView } from "../lib/snapshot";
+import type { Action, Column, ColumnId, DriveView, FavoriteView, PaneView, TabView } from "../lib/snapshot";
 import { AlertLine } from "./AlertLine";
 import { ColumnHeaders } from "./ColumnHeaders";
 import { DrivesMenu } from "./DrivesMenu";
@@ -43,7 +44,7 @@ function useRowCache(tab: TabView): RowCache {
  * it), `closesFavorites` (the key that closes the menu), `foldersOpen` (the history popup is open
  * on this pane), `onFolders` (opens or closes it), `closesFolders` (the key that closes it),
  * `quietAlert` (the viewer, open over the active pane, says its alert),
- * `jump` (the badge's text and mode, while it shows on this pane), `act` (runs an action on the active
+ * `jump` (the badge's text and mode, while it shows on this pane), `columns` (`display.columns`), `act` (runs an action on the active
  * pane), `onLayout` (how many rows a
  * page of the list holds, and tiles a line of the grid), `steer` (the keys and clicks sent).
  * @returns The pane.
@@ -67,6 +68,7 @@ export function Pane({
   closesFolders,
   quietAlert = false,
   jump = null,
+  columns = DEFAULT_COLUMNS,
   act,
   onLayout,
   steer,
@@ -89,6 +91,7 @@ export function Pane({
   closesFolders?: (event: KeyboardEvent) => boolean;
   quietAlert?: boolean;
   jump?: { text: string; mode: JumpMode } | null;
+  columns?: readonly Column[];
   act: (action: Action) => void;
   onLayout: (pageRows: number, columns: number) => void;
   steer: Steer;
@@ -111,11 +114,16 @@ export function Pane({
   const close = useCallback(() => onDrives(false), [onDrives]);
   const closeFavorites = useCallback(() => onFavorites(false), [onFavorites]);
   const closeFolders = useCallback(() => onFolders(false), [onFolders]);
+  // a width being pulled in the headers, drawn until the settings bring the columns back (then theirs counts)
+  const [pulled, setPulled] = useState<{ id: ColumnId; width: number; on: readonly Column[] } | null>(null);
+  const cells = cellsOf(withPulled(columns, pulled?.on === columns ? pulled : null), tab.results !== null);
+  const onPull = useCallback((p: { id: ColumnId; width: number } | null) => setPulled(p && { ...p, on: columns }), [columns]);
   return (
     <section
       ref={section}
       aria-label={name}
       className={`hold-pane${split ? (active ? " is-active" : " is-inactive") : ""}${tab.results ? " is-results" : ""}`}
+      style={{ "--hold-tracks": tracksOf(cells) } as CSSProperties}
       onMouseDown={() => {
         if (!active) send("tab_select", intents.tabSelect(tab.id));
       }}
@@ -158,8 +166,8 @@ export function Pane({
       {tab.results?.excludedLine && <div className="hold-results-note">{tab.results.excludedLine}</div>}
       {tab.view === "details" ? (
         <>
-          <ColumnHeaders tab={tab} />
-          <FileList tab={tab} cache={cache} onLayout={onLayout} steer={steer} />
+          <ColumnHeaders tab={tab} cells={cells} onPull={onPull} />
+          <FileList tab={tab} cells={cells} cache={cache} onLayout={onLayout} steer={steer} />
         </>
       ) : (
         <IconGrid tab={tab} cache={cache} onLayout={onLayout} steer={steer} />

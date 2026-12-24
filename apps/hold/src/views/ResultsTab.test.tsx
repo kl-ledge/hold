@@ -40,7 +40,7 @@ function results(more: Partial<ResultsTab> = {}): PaneView {
   };
 }
 
-const row = (name: string): Row => [name, "pdf", "212 Ko", "28/03/2024 17:02", "file", null, 0];
+const row = (name: string): Row => [name, "pdf", "212 Ko", "28/03/2024 17:02", "file", null, 0, null];
 
 beforeEach(() => {
   invoke.mockReset();

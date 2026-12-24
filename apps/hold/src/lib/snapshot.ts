@@ -465,6 +465,8 @@ export type SettingChange =
   | { key: "startupTabs"; value: StartupTabs }
   | { key: "startupPanes"; value: StartupPanes }
   | { key: "uiScale"; value: UiScale }
+  /** The Details view's columns shown, in their order, the whole list. Hold keeps Nom (first when it is missing), each column once, widths within 24 to 2000. */
+  | { key: "columns"; value: Column[] }
   | { key: "newTabView"; value: View }
   | { key: "newTabSort"; value: NewTabSort }
   | { key: "newTabPath"; value: NewTabPath }
@@ -524,6 +526,16 @@ export type StartupTabs = "restore" | "home";
 export type StartupPanes = "one" | "two" | "last";
 /** Taille de l'interface, in percent: the whole of both windows, on top of Windows' own scale. */
 export type UiScale = 100 | 125 | 150 | 175 | 200;
+
+/** A column of the Details view. */
+export type ColumnId = "name" | "ext" | "size" | "modified" | "attributes";
+
+/** A column shown (`display.columns`). */
+export interface Column {
+  id: ColumnId;
+  /** Pulled in the pane, in pixels; `null`: the view's own. */
+  width: number | null;
+}
 /** Tri d'un nouvel onglet: the column. */
 export type NewTabSortBy = "name" | "ext" | "modified" | "size";
 /** Tri d'un nouvel onglet: the column, and descending or not. */
@@ -574,7 +586,7 @@ export interface Prefs {
   /** `null`: none chosen (Berth's under « Comme Berth », else coral). */
   accent: AccentName | null;
   startup: { tabs: StartupTabs; panes: StartupPanes };
-  display: { uiScale: UiScale };
+  display: { uiScale: UiScale; columns: Column[] };
   panes: { newTabView: View; newTabSort: NewTabSort; newTabPath: NewTabPath; newTabAt: NewTabAt };
   /** `terminal`: `null` until one is chosen (the default there opens, without alert). */
   commandLine: { visible: boolean; terminal: Terminal | null };
@@ -1027,7 +1039,17 @@ export const ROW_LINK = 2;
 export const ROW_MARKED = 4;
 
 /** One row: name, ext., size, modified, kind, icon key (`null` until icons come), flags. */
-export type Row = [name: string, ext: string, size: string, modified: string, kind: RowKind, icon: string | null, flags: number];
+/** `attributes`: while the Attr. column is shown, `L` read-only, `C` hidden, `S` system, `A` archive (empty without any, and for `..`); `null` otherwise. With Ext. not shown, `name` keeps its extension and `ext` is empty. When the columns shown or their order change, every tab's rows get a new generation (the rows kept are dropped); a width alone changes no row. */
+export type Row = [
+  name: string,
+  ext: string,
+  size: string,
+  modified: string,
+  kind: RowKind,
+  icon: string | null,
+  flags: number,
+  attributes: string | null,
+];
 
 /** A page of rows. */
 export interface RowsPage {
