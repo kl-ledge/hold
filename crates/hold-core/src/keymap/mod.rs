@@ -806,6 +806,17 @@ impl Skipped {
     }
 }
 
+/// A note on the settings' `keymap`, for the log and the Settings window's banner.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyNote {
+    /// Why an entry or a key is left out, or completed ([`Skip::QuitGetsAltF4`]); `None`: a
+    /// default key an entry took, its action no longer has it (« Ctrl+Q now does something
+    /// else, not QuickView »).
+    pub reason: Option<Skip>,
+    /// What it says (English).
+    pub text: String,
+}
+
 /// The entries of the settings' `keymap` this Hold reads: each action once, with its keys
 /// (two at most, each a combination [`parse_keys`] reads, not [`refused`], not taken by an
 /// earlier entry where both work), in the order written; a second entry for an action adds
@@ -960,13 +971,19 @@ pub fn drop_unread(overrides: &serde_json::Value) -> serde_json::Value {
 /// `clearLine`, of the command line, leaves Tab to `otherPane` in the list). What it cannot
 /// use, [`read_entries`] skips.
 /// # Returns
-/// The table, and one line for each thing skipped, for the log.
+/// The table, and a note for each thing skipped and each default key taken.
 pub fn effective_all(
     scheme: KeyScheme,
     overrides: &serde_json::Value,
-) -> (Vec<KeyBinding>, Vec<String>) {
+) -> (Vec<KeyBinding>, Vec<KeyNote>) {
     let (set, skipped) = read_entries(overrides);
-    let mut notes: Vec<String> = skipped.iter().map(Skipped::note).collect();
+    let mut notes: Vec<KeyNote> = skipped
+        .iter()
+        .map(|s| KeyNote {
+            reason: Some(s.reason),
+            text: s.note(),
+        })
+        .collect();
     let taken = |b: &KeyBinding| {
         set.iter()
             .any(|(a, ks)| a.works_in(b.context) && ks.contains(&b.keys))
@@ -983,10 +1000,10 @@ pub fn effective_all(
             }
             // (the keys of an action not done yet are reserved: one taken is no news)
             None if taken(&b) && !b.action.is_coded() => {}
-            None if taken(&b) => notes.push(format!(
-                "{} now does something else, not {:?}",
-                b.keys, b.action
-            )),
+            None if taken(&b) => notes.push(KeyNote {
+                reason: None,
+                text: format!("{} now does something else, not {:?}", b.keys, b.action),
+            }),
             None => table.push(b),
         }
     }
@@ -1004,6 +1021,15 @@ pub fn effective(
     scheme: KeyScheme,
     overrides: &serde_json::Value,
 ) -> (Vec<KeyBinding>, Vec<String>) {
+    let (table, notes) = effective_noted(scheme, overrides);
+    (table, notes.into_iter().map(|n| n.text).collect())
+}
+
+/// [`effective`], each note with its reason.
+pub fn effective_noted(
+    scheme: KeyScheme,
+    overrides: &serde_json::Value,
+) -> (Vec<KeyBinding>, Vec<KeyNote>) {
     let (mut table, notes) = effective_all(scheme, overrides);
     table.retain(|b| b.action.is_coded());
     (table, notes)
