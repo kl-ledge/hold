@@ -1329,3 +1329,36 @@ STATES.push(
 );
 
 module.exports = { scenario, STATES, THUMBS, thumbOf, LOT3, LOT4, LOT5, LOT6 };
+
+// Raccourcis clavier (PR 10): the real lines Rust sends with the window open (apps/hold/src/settings/keys.fixture.json:
+// 130 lines, 4 changes), each scene as its mockup draws it
+const KEYS = require("../../apps/hold/src/settings/keys.fixture.json");
+const keysScene = (more) => (s) => {
+  s.settings.keys = structuredClone(KEYS.keys);
+  s.settings.notDefault.keys = KEYS.keys.changes;
+  s.settings.notes = [];
+  if (more) more(s);
+};
+const SWAP_CELL = '.hold-keys-row[data-action="swapPanes"] .hold-keys-cell >> nth=0';
+const KEY_SCENES = {
+  raccourcis: [keysScene(), undefined],
+  saisie: [keysScene(), { click: SWAP_CELL }],
+  conflit: [keysScene((s) => (s.keyTry = KEYS.tryTaken)), { click: SWAP_CELL, press: ["Alt+ArrowDown"] }],
+  reservee: [keysScene((s) => (s.keyTry = KEYS.tryWin)), { click: SWAP_CELL, press: ["Meta+KeyE"] }],
+  notes: [keysScene((s) => (s.settings.notes = structuredClone(KEYS.notes))), undefined],
+  grisees: [keysScene(), { click: '.hold-keys-pill >> text="Fenêtre et outils"' }],
+  schema: [keysScene(), { click: '[role="radio"] >> text="Explorateur"' }],
+  vide: [keysScene(), { fill: [".hold-keys-search input", "ctrl alt y"] }],
+  filtre: [keysScene(), { click: ".hold-keys-bykey", press: ["F5"] }],
+};
+for (const [scene, [ops, act]] of Object.entries(KEY_SCENES)) {
+  LOT6[`keys-${scene}`] = ops;
+  STATES.push({
+    name: `parametres-${scene}`,
+    state: "normal",
+    ops6: `keys-${scene}`,
+    settingsSection: "Raccourcis clavier",
+    settingsAct: act,
+    mockup: { file: "lot-6/Parametres.dc.html", props: { scene }, themes: true },
+  });
+}
