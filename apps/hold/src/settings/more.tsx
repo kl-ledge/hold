@@ -162,14 +162,30 @@ function Excluded({ ctx }: { ctx: SectionContext }) {
   const add = () =>
     openFolder({ directory: true }).then(
       (picked) => {
-        if (typeof picked === "string" && !list.includes(picked)) send([...list, picked], { kind: "added", entry: picked });
+        // (Windows' paths do not care for case: an entry already there is not added twice)
+        if (typeof picked === "string" && !list.some((e) => e.toLowerCase() === picked.toLowerCase()))
+          send([...list, picked], { kind: "added", entry: picked });
       },
       (error: unknown) => console.error("Ajouter un dossier…", error),
     );
   const atDefault = JSON.stringify(list) === JSON.stringify(defaults);
   return (
     <>
-      <div className="hold-set-list" role="listbox" aria-label="Exclus de l’index">
+      <div
+        className="hold-set-list"
+        role="listbox"
+        aria-label="Exclus de l’index"
+        tabIndex={0}
+        aria-activedescendant={chosen !== null ? `excl-${list.indexOf(chosen)}` : undefined}
+        onKeyDown={(e) => {
+          // ↑ ↓ choose, as in Favoris; Retirer is the next Tab
+          if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+          e.preventDefault();
+          const i = chosen === null ? -1 : list.indexOf(chosen);
+          const next = list[Math.min(list.length - 1, Math.max(0, i + (e.key === "ArrowDown" ? 1 : -1)))];
+          if (next !== undefined) setChosen(next);
+        }}
+      >
         {list.map((entry) => (
           <div key={entry} role="option" aria-selected={entry === chosen} className="hold-set-item" onClick={() => setChosen(entry)}>
             <span className="hold-set-item-a" data-mono style={{ flexBasis: 260 }}>

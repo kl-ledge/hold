@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent }
 import { favoriteEdit, filesFocus, settingsApply, settingsOpenFile, settingsShowBackup, settingsUndo } from "../lib/ipc";
 import type { FavoriteAddress, FavoriteRow, SettingChange, SettingsSection, SettingsView, ThemeView } from "../lib/snapshot";
 import { resetCountOf, resetList, SECTION_NAMES, type FactContext } from "./facts";
-import { favoriteCount } from "./favorites";
+import { afterRemoval, favoriteCount } from "./favorites";
 import { AT_REST, BROKEN, changeText, NO_DETAIL, RELOADED, TOAST_MS, type ChangeDetail } from "./footer";
 import { GEAR } from "./gear";
 import { rowMatches, SECTIONS, type Row, type SectionContext, type SectionId } from "./sections";
@@ -89,9 +89,15 @@ export function SettingsWindow({ settings, theme, pane = null }: { settings: Set
     if (lastSeq <= seenSeq.current) return;
     seenSeq.current = lastSeq;
     const change = settings.last?.change;
-    if (change?.key !== "favorite" || settings.last?.undone) return;
-    if (change.value.kind !== "removed") setSelected(change.value.at);
-    if (change.value.kind === "groupCreated") setEditing(change.value.at);
+    if (change?.key !== "favorite") return;
+    const { kind, at } = change.value;
+    if (settings.last?.undone) {
+      // a row taken out comes back where it was; after another change undone, the first row is chosen
+      setSelected(kind === "removed" ? at : null);
+      return;
+    }
+    setSelected(kind === "removed" ? afterRemoval(settings.favorites, at) : at);
+    if (kind === "groupCreated") setEditing(at);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lastSeq]);
   const resetButton = useRef<HTMLButtonElement>(null);
@@ -101,6 +107,12 @@ export function SettingsWindow({ settings, theme, pane = null }: { settings: Set
     if (wasConfirming.current && !confirm) resetButton.current?.focus();
     wasConfirming.current = confirm !== null;
   }, [confirm]);
+  // and once « Retirer le groupe » is gone, to the tree
+  const wasRemoving = useRef(false);
+  useEffect(() => {
+    if (wasRemoving.current && !removing) document.querySelector<HTMLElement>(".hold-set-tree")?.focus();
+    wasRemoving.current = removing !== null;
+  }, [removing]);
   const searchRef = useRef<HTMLInputElement>(null);
   const navRef = useRef<HTMLElement>(null);
   const mainRef = useRef<HTMLDivElement>(null);
@@ -114,7 +126,11 @@ export function SettingsWindow({ settings, theme, pane = null }: { settings: Set
   // settings.json breaking while the dialog is open closes it: nothing can be put back any more
   if (confirm && broken) setConfirm(null);
   if (removing && broken) setRemoving(null);
-  const edit = (change: Parameters<typeof favoriteEdit>[0]) => send("favorite_edit", favoriteEdit(change));
+  const edit = (change: Parameters<typeof favoriteEdit>[0]) => {
+    // a move says whether the row stayed in its list (« Favori déplacé : … ») or changed of list
+    if (change.op === "move") detail.current = { ...detail.current, movedWithin: change.at.slice(0, -1).join("/") === change.to.join("/") };
+    send("favorite_edit", favoriteEdit(change));
+  };
 
   const ctx: SectionContext = {
     settings,

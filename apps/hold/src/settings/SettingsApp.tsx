@@ -13,6 +13,8 @@ export function SettingsApp() {
   useRootTheme(snapshot?.theme.theme);
   useRootAccent(snapshot?.theme.accent);
   if (!snapshot) return null;
-  const pane = snapshot.panes[snapshot.activePane]?.tab.path ?? null;
+  // (a folder inside an archive cannot be a favourite: « Ajouter le dossier du volet » is greyed there)
+  const tab = snapshot.panes[snapshot.activePane]?.tab;
+  const pane = tab && tab.archive === null ? tab.path : null;
   return <SettingsWindow settings={snapshot.settings} theme={snapshot.theme} pane={pane} />;
 }

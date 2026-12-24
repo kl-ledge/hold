@@ -57,6 +57,9 @@ pub fn open(app: &AppHandle, theme: Option<Theme>) -> tauri::Result<()> {
     // (as the files window: WebView2's own keys and zoom never act)
     .browser_accelerator_keys(false)
     .zoom_hotkeys_enabled(false)
+    // Favoris' rows are dragged with HTML5's drag and drop, which WebView2 only gives once Tauri's own handler is off
+    // (this window takes no files dropped from Explorer)
+    .disable_drag_drop_handler()
     .build()?;
     // (« Taille de l'interface » before it shows, as the files window)
     let zoom = crate::publish::zoom_of(hub.snapshot().theme.ui_scale);

@@ -289,9 +289,9 @@ export function resetList(
 ): { key: SettingKey; label: string; before: string; after: string }[] {
   return SECTION_KEYS[section].flatMap((key): { key: SettingKey; label: string; before: string; after: string }[] => {
     if (key === "indexDrives") {
-      // the drives indexed now, then those the index takes by default
-      const now = drivesText(drives.filter((d) => d.indexed));
-      const then = drivesText(drives.filter((d) => d.byDefault));
+      // the drives indexed now, then those the index takes by default; a drive added and not plugged in counts too
+      const now = drivesText([...drives.filter((d) => d.indexed).map((d) => d.letter), ...values.indexDrives]);
+      const then = drivesText([...drives.filter((d) => d.byDefault).map((d) => d.letter), ...defaults.indexDrives]);
       return now === then ? [] : [{ key, label: LABELS[key], before: now, after: then }];
     }
     const now = changeOf(key, values);
@@ -304,12 +304,17 @@ export function resetList(
 }
 
 /**
- * Drives by their letters: « C:, D: ».
- * @param drives - The drives.
+ * Drives by their letters, each once and in order: « C:, D: ».
+ * @param letters - The drives' letters.
  * @returns The text, « — » for none.
  */
-function drivesText(drives: readonly DriveRow[]): string {
-  return drives.map((d) => `${d.letter}:`).join(", ") || "—";
+function drivesText(letters: readonly string[]): string {
+  return (
+    [...new Set(letters.map((l) => l.toUpperCase()))]
+      .sort()
+      .map((l) => `${l}:`)
+      .join(", ") || "—"
+  );
 }
 
 /**

@@ -99,6 +99,32 @@ export function dropOf(dragged: FavoriteAddress, target: FavoriteRow, zone: Zone
 type Zone = "before" | "after" | "into";
 
 /**
+ * Whether a move leaves the row where it is: into its own list, just before or just after itself.
+ * @param edit - The move.
+ * @returns It changes nothing.
+ */
+export function moveIsIdle(edit: FavoriteEdit): boolean {
+  if (edit.op !== "move" || edit.at.slice(0, -1).join("/") !== edit.to.join("/")) return false;
+  const here = last(edit.at);
+  return edit.index === here || edit.index === here + 1;
+}
+
+/**
+ * The row chosen once one is taken out: the one now in its place, else the last of its list, else its group.
+ * @param rows - The tree now.
+ * @param at - Where the row was.
+ * @returns The address to choose, or `null` for none.
+ */
+export function afterRemoval(rows: readonly FavoriteRow[], at: FavoriteAddress): FavoriteAddress | null {
+  if (rowAt(rows, at)) return at;
+  const parent = at.slice(0, -1);
+  const list = parent.length ? rowAt(rows, parent)?.items : rows;
+  const end = list?.[list.length - 1];
+  if (end) return end.at;
+  return parent.length ? parent : null;
+}
+
+/**
  * The tree of Favoris (mockup `Favoris.dc.html`): favourites (yellow folder, name, path in Geist Mono, « introuvable »
  * when it is gone) and groups (chevron, name, how many favourites), 22 px deeper by level. ↑ ↓ choose, F2 renames,
  * Suppr takes out, Alt and an arrow moves the row; a row is dragged to its place or into a group. Its three buttons
@@ -212,7 +238,9 @@ export function FavoritesTree({ ctx }: { ctx: SectionContext }) {
                 e.preventDefault();
                 if (drag && drag.over) {
                   const target = rowAt(ctx.settings.favorites, drag.over);
-                  if (target && !same(drag.at, target.at)) f.edit(dropOf(drag.at, target, drag.zone));
+                  const move = target && !same(drag.at, target.at) ? dropOf(drag.at, target, drag.zone) : null;
+                  // (a drop where the row already is sends nothing)
+                  if (move && !moveIsIdle(move)) f.edit(move);
                 }
                 setDrag(null);
               }}

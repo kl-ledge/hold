@@ -20,10 +20,12 @@ export interface ChangeDetail {
   resetCount: number;
   /** The last change of Dossiers exclus: an entry added or taken out, or the list put back. */
   exclusion: { kind: "added" | "removed"; entry: string } | { kind: "restored" } | null;
+  /** The last move of Favoris kept its row in the same list (Alt ↑ ↓, a drop between rows of the same level). */
+  movedWithin: boolean;
 }
 
 /** No detail yet. */
-export const NO_DETAIL: ChangeDetail = { resetCount: 0, exclusion: null };
+export const NO_DETAIL: ChangeDetail = { resetCount: 0, exclusion: null, movedWithin: false };
 
 /**
  * What the bottom line says after a change (spec, « Textes » and « Compléments pour la PR 5 », validated by the owner
@@ -53,7 +55,7 @@ export function changeText(last: LastChange, ctx: FactContext, detail: ChangeDet
     case "indexExcluded":
       return undone ? "Annulé : les dossiers exclus reviennent comme avant." : exclusionText(detail.exclusion);
     case "favorite":
-      return undone ? "Annulé : les favoris reviennent comme avant." : favoriteText(change.value, favorites);
+      return undone ? "Annulé : les favoris reviennent comme avant." : favoriteText(change.value, favorites, detail.movedWithin);
     default: {
       const label = LABELS[change.key];
       const value = valueText(change, ctx);
@@ -86,9 +88,10 @@ export function favoritesText(count: number): string {
  * The line after a change of Favoris.
  * @param done - What it did.
  * @param favorites - The tree now.
+ * @param within - A move kept the row in its list.
  * @returns The line.
  */
-function favoriteText(done: FavoriteDone, favorites: readonly FavoriteRow[]): string {
+function favoriteText(done: FavoriteDone, favorites: readonly FavoriteRow[], within: boolean): string {
   const what = done.group ? "Groupe" : "Favori";
   switch (done.kind) {
     case "added":
@@ -98,6 +101,8 @@ function favoriteText(done: FavoriteDone, favorites: readonly FavoriteRow[]): st
     case "pathChanged":
       return `Dossier de ${done.name} : ${rowAt(favorites, done.at)?.path ?? ""}.`;
     case "moved":
+      // (a row moved in its own list: validated by the owner at 12:39Z)
+      if (within) return `${what} déplacé : ${done.name}.`;
       return done.into === null ? `${what} déplacé hors des groupes.` : `${what} déplacé dans ${done.into}.`;
     case "removed":
       if (done.group && done.count > 0) return `Groupe retiré : ${done.name}, avec ${favoritesText(done.count)}.`;
