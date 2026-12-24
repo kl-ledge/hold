@@ -403,6 +403,13 @@ export const keymapSet = (action: Action, slot: number, keys: string | null, res
 export const keymapReset = (action: Action | null) => invoke<void>("keymap_reset", { action });
 
 /**
+ * « Retirer ces entrées » (Raccourcis clavier's amber banner): the entries of `keymap` Hold did not understand
+ * taken out of settings.json, the rest kept as written; the snapshot's `last` says it (`{ kind: "dropped" }`).
+ * @returns The command's pending result.
+ */
+export const keymapDropUnread = () => invoke<void>("keymap_drop_unread");
+
+/**
  * The scheme chosen: with changes, after the dialog, `keep` « Les garder » (they win over the scheme) or « Les abandonner ».
  * @param scheme - `hold` or `explorer`.
  * @param keep - Keep the changes.
