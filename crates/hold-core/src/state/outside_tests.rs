@@ -285,3 +285,77 @@ fn a_request_closes_the_search_list() {
     assert!(core.snapshot().search.is_none());
     assert_eq!(tab_view(&core).path, r"E:\photos");
 }
+
+#[test]
+fn select_in_a_filtered_folder_still_read_starts_one_listing() {
+    let (mut core, _) = super::tests::at(r"D:\Projets");
+    let tab = tab_view(&core).id;
+    core.quick_filter(tab, "berth");
+    let fx = select(&mut core, r"D:\Projets\a.txt");
+    // (a listing sorted again would start one of its own, which gives this one up)
+    assert!(fx.resort.is_empty() && fx.sort.is_empty());
+    assert_eq!(fx.list.len(), 1);
+    Feed::of(&fx).batch(&mut core, vec![dir("berth"), file("a.txt", 1)], true);
+    assert_eq!(under_cursor(&core), "a.txt");
+}
+
+#[test]
+fn a_folder_that_failed_is_read_again_when_asked() {
+    let (mut core, feed) = super::tests::at(r"E:\photos");
+    feed.fail(&mut core, ListError::NotReady);
+    assert!(alert(&core).is_some());
+    let fx = folder(&mut core, r"E:\photos");
+    assert_eq!(fx.list.len(), 1);
+    assert_eq!(tabs(&core).len(), 1);
+}
+
+#[test]
+fn a_folder_of_the_session_gone_is_said_when_asked_at_the_start() {
+    for ask in [
+        OpenRequest::Folder(r"E:\photos".into()),
+        OpenRequest::Select(r"E:\photos\f.txt".into()),
+    ] {
+        let mut core = Core::new(
+            Settings::default(),
+            PathBuf::from(r"E:\photos"),
+            Env::plain(),
+        );
+        core.open_request(ask);
+        let fx = core.start();
+        let mut up = Feed::of(&Feed::of(&fx).fail(&mut core, ListError::NotFound));
+        up.batch(&mut core, vec![dir("a")], true);
+        assert_eq!(
+            alert(&core).as_deref(),
+            Some(r"Ce dossier n'existe plus : E:\photos")
+        );
+    }
+}
+
+#[test]
+fn a_file_only_filtered_out_is_not_said_hidden() {
+    let mut core = open();
+    let mut feed = Feed::of(&select(&mut core, r"D:\a\f.txt"));
+    let tab = tab_view(&core).id;
+    let fx = core.quick_filter(tab, "zz");
+    feed.resort(&fx);
+    feed.batch(&mut core, vec![file("f.txt", 1), file("zz", 1)], true);
+    assert_eq!(alert(&core), None);
+}
+
+#[test]
+fn a_folder_in_both_panes_stays_in_the_active_one() {
+    let mut core = open();
+    core.act(Action::TwoPanes, 10, 1);
+    let first = core.active_pane;
+    folder(&mut core, r"E:\photos");
+    core.act(Action::OtherPane, 10, 1);
+    let other = core.active_pane;
+    assert_ne!(first, other);
+    let tab = tab_view(&core).id;
+    core.navigate(tab, r"E:\photos");
+    folder(&mut core, r"E:\photos");
+    assert_eq!(core.active_pane, other);
+    core.act(Action::OtherPane, 10, 1);
+    folder(&mut core, r"E:\photos");
+    assert_eq!(core.active_pane, first);
+}
