@@ -450,9 +450,12 @@ fn every_answer_for_a_name_is_kept() {
     };
     core.on_op_done(undo.id, did(vec![gone]));
     let redo = act(&mut core, Action::Redo).ops.remove(0);
-    let Work::Transfer { answers, .. } = redo.work else {
+    let Work::Transfer { answers, asked, .. } = redo.work else {
         panic!("{redo:?}");
     };
+    let mut sources = ["a.txt", "b.txt"].map(|n| conflict(n).source).to_vec();
+    sources.push(p(r"D:\autre\A.TXT"));
+    assert_eq!(asked, sources);
     let want = [
         (p(r"E:\S\a.txt"), Resolve::Replace),
         (p(r"E:\S\b.txt"), Resolve::Replace),

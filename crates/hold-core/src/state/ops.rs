@@ -1437,6 +1437,12 @@ impl Core {
         if list.is_empty() {
             return Effects::default();
         }
+        if let Some(op) = self.op_mut(id) {
+            let about: Vec<(PathBuf, PathBuf)> = (list.iter())
+                .map(|c| (c.source.clone(), path::join(&c.folder, &c.name)))
+                .collect();
+            op.work.asking(&about);
+        }
         let answers = vec![None; list.len()];
         self.ops.questions.push_back(Question::Conflicts {
             op: id,
