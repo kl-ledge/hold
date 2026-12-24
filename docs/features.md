@@ -125,7 +125,7 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 
 | Fonctionnalité | Source | Lot | Maquette |
 |---|---|---|---|
-| Raccourcis clavier : 117 actions en 11 catégories, deux combinaisons chacune, saisie au clic, conflits signalés | Hold, TC | 6 | écran |
+| Raccourcis clavier : 130 actions en 11 catégories, deux combinaisons chacune, saisie au clic, conflits signalés | Hold, TC | 6 | écran |
 | Schémas Hold (Total Commander), Explorateur ; import et export | Hold | 6 | écran |
 | Import des réglages de Total Commander depuis `wincmd.ini` : raccourcis, favoris et leurs sous-menus, onglets, colonnes, couleurs | Hold | 6 | écran |
 | Pages Général, Affichage, Volets et onglets, Copies, Recherche et index, Ligne de commande, Archives, Visionneuse | Hold | 6 | écran |
