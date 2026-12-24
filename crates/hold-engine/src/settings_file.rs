@@ -64,6 +64,10 @@ struct SettingsShared {
     /// How many times the file was read (the tests).
     #[cfg(test)]
     reads: std::sync::atomic::AtomicUsize,
+    /// How many times the thread waited, and how many of those waits ended before
+    /// [`CHECK_EVERY`]: woken by a change, or by Windows without one (the tests).
+    #[cfg(test)]
+    waits: [std::sync::atomic::AtomicUsize; 2],
 }
 
 /// What looking at the file found.
@@ -238,6 +242,8 @@ impl SettingsDisk {
             }),
             #[cfg(test)]
             reads: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(test)]
+            waits: Default::default(),
         });
         let weak = Arc::downgrade(&shared);
         let _ = std::thread::Builder::new()
@@ -286,6 +292,15 @@ impl SettingsDisk {
         self.shared.reads.load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    /// How many times the thread waited, and how many of those waits ended early (the tests).
+    #[cfg(test)]
+    pub fn waits(&self) -> (usize, usize) {
+        let [waits, early] = &self.shared.waits;
+        let load =
+            |n: &std::sync::atomic::AtomicUsize| n.load(std::sync::atomic::Ordering::Relaxed);
+        (load(waits), load(early))
+    }
+
     /// Looks at the file now, on this thread (the tests).
     #[cfg(test)]
     pub fn check_now(&self) -> bool {
@@ -303,12 +318,21 @@ fn run(weak: &Weak<SettingsShared>) {
         {
             let pending = lock(&shared.pending);
             if pending.is_none() || waits {
-                drop(
-                    shared
-                        .wake
-                        .wait_timeout(pending, CHECK_EVERY)
-                        .unwrap_or_else(PoisonError::into_inner),
-                );
+                let (pending, waited) = shared
+                    .wake
+                    .wait_timeout(pending, CHECK_EVERY)
+                    .unwrap_or_else(PoisonError::into_inner);
+                drop(pending);
+                #[cfg(test)]
+                {
+                    use std::sync::atomic::Ordering::Relaxed;
+                    shared.waits[0].fetch_add(1, Relaxed);
+                    if !waited.timed_out() {
+                        shared.waits[1].fetch_add(1, Relaxed);
+                    }
+                }
+                #[cfg(not(test))]
+                let _ = waited;
             }
         }
         // (`write_pending` looks at the file first: an edit made by hand is never written
