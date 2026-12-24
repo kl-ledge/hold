@@ -27,6 +27,7 @@ mod passwords;
 mod preview;
 mod results;
 mod search;
+mod settings;
 mod tab;
 mod watch;
 
@@ -75,6 +76,8 @@ mod search_tests;
 #[cfg(test)]
 mod server_tests;
 #[cfg(test)]
+mod settings_tests;
+#[cfg(test)]
 mod size_tests;
 #[cfg(test)]
 mod tab_tests;
@@ -94,7 +97,7 @@ use serde::{Deserialize, Serialize};
 use crate::drive::Drive;
 use crate::entry::{Entry, Filter};
 use crate::format::{FixedOffset, LocalOffset};
-use crate::keymap::{KeyBinding, effective};
+use crate::keymap::KeyBinding;
 use crate::listing::TabId;
 use crate::open_request::OpenRequest;
 use crate::settings::{Letters, PaneSession, Session, Settings, TabSession, WindowPlace};
@@ -117,6 +120,9 @@ pub use results::{
 pub use search::{
     HereEnd, HereJob, IndexNotice, MAX_HITS, PastSearch, SEARCH_ROWS, ScopeView, SearchJob,
     SearchRow, SearchView,
+};
+pub use settings::{
+    LastChange, NoteTopic, SettingChange, SettingsFile, SettingsNote, SettingsValues, SettingsView,
 };
 pub use tab::View;
 pub use watch::WatchJob;
@@ -586,6 +592,8 @@ pub struct Core {
     pub(crate) started: bool,
     /// What launches of `hold.exe` asked while a window waited for an answer, in order.
     pub(crate) waiting_requests: VecDeque<OpenRequest>,
+    /// The Settings window's part: the file's state, the notes, the last change (lot 6).
+    pub(crate) settings_state: settings::SettingsState,
     /// The last tab id and the last generation given out.
     next_tab: u64,
     next_generation: u64,
@@ -602,8 +610,8 @@ impl Core {
             drives: Vec::new(),
             show_hidden: settings.show_hidden,
             window: settings.window,
-            keymap: effective(&settings.keymap).0,
-            keymap_overrides: settings.keymap.clone(),
+            keymap: Vec::new(),
+            keymap_overrides: serde_json::Value::Null,
             env,
             update: UpdateView::default(),
             mark_run: None,
@@ -635,9 +643,11 @@ impl Core {
                 .collect(),
             started: false,
             waiting_requests: VecDeque::new(),
+            settings_state: settings::SettingsState::default(),
             next_tab: 0,
             next_generation: 0,
         };
+        core.set_keymap(settings.keymap.clone());
         let session = settings.clamped_session();
         for pane in session.panes {
             let tabs = pane

@@ -439,6 +439,63 @@ export interface Snapshot {
   indexTip: string;
   /** Alt F7's window, while it is open (lot 5). */
   advanced: AdvancedWindow | null;
+  /** The settings as the Settings window shows them (lot 6). */
+  settings: SettingsView;
+}
+
+// ---- Lot 6: the Settings window ----
+
+/** One setting changed from the Settings window: `settings_apply`'s argument. A variant per setting. */
+export type SettingChange =
+  | { key: "showHidden"; value: boolean }
+  | { key: "letters"; value: Letters }
+  | { key: "functionBar"; value: boolean }
+  | { key: "editor"; value: string | null };
+
+/** Where `settings.json` stands. */
+export type SettingsFile =
+  /** Read and written as usual. */
+  | { state: "ok" }
+  /** Changed outside Hold and read again: « settings.json a été modifié hors de Hold : réglages relus. » `seq` grows at each reading. */
+  | { state: "reloaded"; seq: number }
+  /** Changed outside Hold into something unreadable: nothing is written until it reads again (the red banner). */
+  | { state: "broken"; reason: string }
+  /** Unreadable at launch, moved aside to `backup` (Général's banner, « Ouvrir le dossier »). */
+  | { state: "setAside"; backup: string }
+  /** Not kept: no %APPDATA%, a newer Hold's file. */
+  | { state: "notKept" };
+
+/** An entry written by hand that Hold could not read; it stays in the file. `topic` is the section that shows it. */
+export interface SettingsNote {
+  topic: "keymap" | "favorites" | "general";
+  /** What was not understood (English, a detail line). */
+  text: string;
+}
+
+/** The last change, for the bottom line and its « Annuler ». */
+export interface LastChange {
+  change: SettingChange;
+  /** Grows at each change: a new one shows the line again for 8 s. */
+  seq: number;
+  /** « Annuler » still has something to undo. */
+  undoable: boolean;
+}
+
+/** The values the Settings window shows, one per setting. */
+export interface SettingsValues {
+  showHidden: boolean;
+  letters: Letters;
+  functionBar: boolean;
+  /** The program F4 opens files in; `null` for Windows' own. */
+  editor: string | null;
+}
+
+/** `Snapshot.settings`. */
+export interface SettingsView {
+  file: SettingsFile;
+  notes: SettingsNote[];
+  last: LastChange | null;
+  values: SettingsValues;
 }
 
 /** A row of the list of « Rechercher partout ». */

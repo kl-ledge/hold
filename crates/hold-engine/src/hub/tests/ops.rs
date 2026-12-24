@@ -726,7 +726,7 @@ mod on_disk {
                 Arc::new(WinDirs),
                 app,
                 HubConfig {
-                    settings_path: None,
+                    settings: None,
                     trace: false,
                     started: Instant::now(),
                     frame: FRAME,
