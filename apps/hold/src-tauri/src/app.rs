@@ -31,6 +31,7 @@ use hold_engine::windows::{
 };
 use tauri::{App, Manager, WindowEvent};
 
+use crate::instance;
 use crate::publish::TauriOut;
 use crate::window;
 
@@ -73,11 +74,11 @@ fn index_dir() -> Option<PathBuf> {
 }
 
 /// How long Hold waits, as it exits, for its operations to stop between two chunks.
-const OPS_STOP: Duration = Duration::from_secs(3);
+pub(crate) const OPS_STOP: Duration = Duration::from_secs(3);
 /// How much longer it waits, its window hidden, for an operation that has not stopped by
 /// then (a slow share, the shell's engine): a copy stopped by the exit itself would leave a
 /// part-written file under its final name, which a copy that stops on its own removes.
-const OPS_STOP_MORE: Duration = Duration::from_secs(60);
+pub(crate) const OPS_STOP_MORE: Duration = Duration::from_secs(60);
 
 /// Cancels the operations and waits for them to stop through `close` ([`Hub::close_ops`]):
 /// [`OPS_STOP`], then [`OPS_STOP_MORE`] if they have not. Whether they all stopped.
@@ -88,24 +89,6 @@ fn stop_ops(close: impl Fn(Duration) -> bool) -> bool {
 /// The personal folder, opened at the first launch.
 fn home() -> PathBuf {
     std::env::var_os("USERPROFILE").map_or_else(|| PathBuf::from(r"C:\"), PathBuf::from)
-}
-
-/// `hold.exe "<dossier>"`: the first argument that is not an option, made absolute.
-fn folder_argument() -> Option<String> {
-    folder_argument_from(std::env::args().skip(1))
-}
-
-/// The first of `args` that is not an option, made absolute. A trailing `"` is the end of
-/// `"D:\"` or `"D:\Projets\"`, whose `\"` Windows reads as a quote: the backslash is put
-/// back, so that `D:"` is the root `D:\`, not the current folder of D:.
-fn folder_argument_from(mut args: impl Iterator<Item = String>) -> Option<String> {
-    let arg = args.find(|a| !a.starts_with('-'))?;
-    let arg = match arg.strip_suffix('"') {
-        Some(rest) => format!("{rest}\\"),
-        None => arg,
-    };
-    let absolute = std::path::absolute(&arg).unwrap_or_else(|_| PathBuf::from(&arg));
-    Some(absolute.to_string_lossy().into_owned())
 }
 
 /// The settings to run with, and where to write them: nowhere when the file is a newer
@@ -233,9 +216,9 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
             finder: Some(finder),
         },
     );
-    let arg = folder_argument();
+    let asked = instance::asked();
     hub.intent(move |core| {
-        let mut fx = arg.as_deref().map(|a| core.open_arg(a)).unwrap_or_default();
+        let mut fx = core.open_request(asked);
         fx.merge(core.start());
         fx
     });
@@ -269,6 +252,7 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
             if closing.swap(true, Ordering::SeqCst) {
                 return;
             }
+            instance::announce(&handle);
             let place = window::place_of(&follower, handle.state::<Hub>().settings().window);
             let _ = follower.hide();
             let app = handle.clone();
@@ -319,10 +303,6 @@ mod tests {
         assert_eq!(close(false), (true, vec![OPS_STOP, OPS_STOP_MORE]));
     }
 
-    fn arg(args: &[&str]) -> Option<String> {
-        folder_argument_from(args.iter().map(|a| (*a).to_string()))
-    }
-
     #[test]
     fn the_thumbnails_are_kept_out_of_the_installer_s_folder() {
         let local = PathBuf::from(r"C:\Users\moi\AppData\Local");
@@ -345,19 +325,5 @@ mod tests {
             .parent()
             .map(|d| d.join("index"));
         assert_eq!(index, Some(local.join("dev.hold.app").join("index")));
-    }
-
-    #[test]
-    fn a_quoted_root_keeps_its_backslash() {
-        // `hold.exe "D:\"`: Windows reads `\"` as a quote, the argument comes as `D:"`
-        assert_eq!(arg(&[r#"D:""#]).as_deref(), Some(r"D:\"));
-        assert_eq!(arg(&[r#"D:\Projets\""#]).as_deref(), Some(r"D:\Projets\"));
-    }
-
-    #[test]
-    fn the_first_argument_that_is_not_an_option() {
-        assert_eq!(arg(&["--x", r"E:\photos"]).as_deref(), Some(r"E:\photos"));
-        assert_eq!(arg(&["--x"]), None);
-        assert_eq!(arg(&[]), None);
     }
 }
