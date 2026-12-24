@@ -274,6 +274,38 @@ fn undo_bins_what_was_extracted_and_restores_what_was_replaced() {
     out_of_bin(&again);
 }
 
+/// Two archives of one folder, extracted together, ask one after the other about the same file: a
+/// redo does not give the second the answer of the first, it asks.
+#[test]
+fn a_redo_of_two_archives_asks_about_the_same_file() {
+    let own = Own::new("two-redo");
+    let zips = ["un", "deux"].map(|n| own.zip(&format!("{n}.zip"), &[("x/a.txt", n.as_bytes())]));
+    let at = own.out().join("x").join("a.txt");
+    for given in [false, true] {
+        let _ = fs::remove_dir_all(own.out());
+        fs::create_dir_all(own.out().join("x")).unwrap();
+        fs::write(&at, "ancien").unwrap();
+        let answers = [Resolve::Skip, Resolve::Replace];
+        let again = answers.iter().map(|r| (at.clone(), r.clone()));
+        let work = Work::Unpack {
+            archives: zips.to_vec(),
+            dest: own.out(),
+            on_conflict: OnConflict::Ask,
+            answers: again.filter(|_| given).collect(),
+        };
+        let left = std::sync::Mutex::new(answers.clone().into_iter());
+        let ctl = OpCtl::answering(move |list| {
+            let mut left = left.lock().unwrap();
+            (list.iter().zip(&mut *left))
+                .map(|(c, r)| (path::join(&c.folder, &c.name), r))
+                .collect()
+        });
+        let out = own.ops.run(&work, &ctl);
+        out_of_bin(&out);
+        assert_eq!(fs::read_to_string(&at).unwrap(), "deux", "{given}: {out:?}");
+    }
+}
+
 /// Every answer of the conflict window, on a file that is there.
 #[test]
 fn each_answer_to_a_conflict() {
