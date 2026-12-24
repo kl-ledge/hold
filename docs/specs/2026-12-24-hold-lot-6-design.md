@@ -1,6 +1,6 @@
 # Hold, lot 6 : les paramètres
 
-Date : 2026-12-24 · État : **à valider par le propriétaire** (maquettes et questions ouvertes en fin de document) ; les choix marqués **(R)** se revoient à la recette · Spec générale : [`2026-12-21-hold-design.md`](2026-12-21-hold-design.md) (§ Paramètres) · Feuille de route : [`2026-12-21-hold-roadmap.md`](../plans/2026-12-21-hold-roadmap.md) (« Lot 6 ») · Étude technique : [`2026-12-24-hold-lot-6-etude.md`](../plans/2026-12-24-hold-lot-6-etude.md) (dev-back) · Maquettes : [`docs/mockups/lot-6/`](../mockups/lot-6/)
+Date : 2026-12-24 · État : **validée par le propriétaire le 2026-12-24** (maquettes, et décisions en fin de document : les recommandations, sauf la 6) ; les choix marqués **(R)** se revoient à la recette · Spec générale : [`2026-12-21-hold-design.md`](2026-12-21-hold-design.md) (§ Paramètres) · Feuille de route : [`2026-12-21-hold-roadmap.md`](../plans/2026-12-21-hold-roadmap.md) (« Lot 6 ») · Étude technique : [`2026-12-24-hold-lot-6-etude.md`](../plans/2026-12-24-hold-lot-6-etude.md) (dev-back) · Maquettes : [`docs/mockups/lot-6/`](../mockups/lot-6/)
 
 ## Intention
 
@@ -33,11 +33,11 @@ Régler Hold sans ouvrir `settings.json` à la main. Les lots 1 à 5 ont repouss
 
 ## Approches
 
-**Enregistrer.** A **(R)** : chaque changement est enregistré aussitôt, comme le reste de l'état l'est déjà (le hub écrit `settings.json` en arrière-plan après chaque changement d'état) ; la ligne du bas dit le dernier changement et l'annule. B : des boutons Annuler et Appliquer, comme dans la maquette générale (`canvas/Raccourcis.dc.html`) ; il faut alors garder une copie de travail des réglages pendant que la fenêtre est ouverte, et dire quoi faire des changements quand on la ferme. A suit Windows 11 et Berth, et ne demande pas au cœur de tenir un brouillon. L'étude technique propose B (un brouillon tenu par `Core`, appliqué à chaud) ; les deux se font, la différence est ce que l'utilisateur voit : question 1. La rubrique Connexions garde ses boutons Tester, Annuler et Créer : ils portent sur la fiche d'une connexion, pas sur la fenêtre.
+**Enregistrer.** Retenu (décision 1) : A. chaque changement est enregistré aussitôt, comme le reste de l'état l'est déjà (le hub écrit `settings.json` en arrière-plan après chaque changement d'état) ; la ligne du bas dit le dernier changement et l'annule. B : des boutons Annuler et Appliquer, comme dans la maquette générale (`canvas/Raccourcis.dc.html`) ; il faut alors garder une copie de travail des réglages pendant que la fenêtre est ouverte, et dire quoi faire des changements quand on la ferme. A suit Windows 11 et Berth, et ne demande pas au cœur de tenir un brouillon. L'étude technique propose B (un brouillon tenu par `Core`, appliqué à chaud) ; les deux se font, la différence est ce que l'utilisateur voit : décision 1. La rubrique Connexions garde ses boutons Tester, Annuler et Créer : ils portent sur la fiche d'une connexion, pas sur la fenêtre.
 
-**La fenêtre.** A **(R)** : une fenêtre Windows à part (une deuxième fenêtre Tauri), une seule à la fois, comme le dit la spec générale ; la fenêtre des fichiers reste utilisable à côté, et un changement s'y voit tout de suite. B : un panneau par-dessus la fenêtre des fichiers ; plus simple, mais il cache ce qu'on règle (le thème, les colonnes, les touches de la barre).
+**La fenêtre.** Retenu (décision 2) : A. une fenêtre Windows à part (une deuxième fenêtre Tauri), une seule à la fois, comme le dit la spec générale ; la fenêtre des fichiers reste utilisable à côté, et un changement s'y voit tout de suite. B : un panneau par-dessus la fenêtre des fichiers ; plus simple, mais il cache ce qu'on règle (le thème, les colonnes, les touches de la barre).
 
-**Les schémas de raccourcis.** A **(R)** : un schéma est une table de base (Hold, Explorateur) ; les changements de l'utilisateur se posent dessus et se gardent à part. Changer de schéma demande quoi faire de ses changements. B : un schéma est une copie complète que l'on modifie ; plus simple à écrire, mais revenir au schéma d'origine perd tout. A garde le `keymap` d'aujourd'hui tel quel : c'est déjà une liste de changements sur une table de base.
+**Les schémas de raccourcis.** Retenu (décisions 4 et 5) : A. un schéma est une table de base (Hold, Explorateur) ; les changements de l'utilisateur se posent dessus et se gardent à part. Changer de schéma demande quoi faire de ses changements. B : un schéma est une copie complète que l'on modifie ; plus simple à écrire, mais revenir au schéma d'origine perd tout. A garde le `keymap` d'aujourd'hui tel quel : c'est déjà une liste de changements sur une table de base.
 
 ## La fenêtre
 
@@ -114,7 +114,7 @@ Le lot 2 a renvoyé ici « Modifier les favoris… » : aujourd'hui les groupes 
 - Sous l'arbre : « Ajouter un dossier… » (sélecteur de dossier de Windows), « Nouveau groupe », « Ajouter le dossier du volet » (celui du volet actif de la fenêtre des fichiers).
 - Sous la liste, la fiche du favori choisi : Nom, Dossier (champ et Parcourir…). Un chemin qui n'existe plus est écrit en gris italique avec « introuvable » ; il reste dans la liste.
 - La lettre soulignée du menu reste choisie par Hold (la première lettre libre du nom ; `a` et `r` réservées au premier niveau), comme au lot 2 : pas de touche à saisir.
-- Pas de séparateurs : `favorites.rs` n'en a pas. Ceux de Total Commander sont ignorés à l'import (question 11).
+- Pas de séparateurs : `favorites.rs` n'en a pas. Ceux de Total Commander sont ignorés à l'import (décision 11).
 - Clé : `favorites`, inchangée.
 
 ### Raccourcis clavier
@@ -176,8 +176,8 @@ Maquettes : `Raccourcis`, `RaccourcisClair`, `Saisie`, `Conflit`, `Reservee`, `F
 ### La liste
 
 - Les 128 actions de `docs/shortcuts.md` (nombre vérifié par le test `shortcuts_md_counts_its_actions`), rangées dans ses 11 catégories : Navigation 20, Onglets 9, Sélection 9, Fichiers 24, Archives 4, Affichage 17, Recherche 15, Ligne de commande 7, Copies 4, Aperçu 11, Fenêtre et outils 8. La spec générale (106) et `docs/features.md` (117) sont corrigés. Le libellé, la catégorie et l'ordre viennent d'un catalogue sorti du test vers `hold-core` (étude, § 2), envoyé aux vues : pas de copie à la main côté TypeScript.
-- Les touches fixes des vues (Échap et Entrée des dialogues, flèches des menus, touches d'édition de la ligne de commande) ne sont ni montrées ni modifiables (question 9).
-- Une action annoncée par `docs/shortcuts.md` mais pas encore codée (palette de commandes, nouvelle fenêtre, aide, menu principal) apparaît avec ses touches, son libellé en gris secondaire (`--ink2`), ses cellules non cliquables, et « Pas encore dans Hold » au survol **(R)** ; non dessiné dans la toile. L'action `Paramètres` (`Ctrl ,`) est codée au lot 6.
+- Les touches fixes des vues (Échap et Entrée des dialogues, flèches des menus, touches d'édition de la ligne de commande) ne sont ni montrées ni modifiables (décision 9).
+- Une action annoncée par `docs/shortcuts.md` mais pas encore codée (palette de commandes, nouvelle fenêtre, aide, menu principal) apparaît avec ses touches, son libellé en gris secondaire (`--ink2`), ses cellules non cliquables, et « Pas encore dans Hold » au survol (décision 15) ; non dessiné dans la toile. L'action `Paramètres` (`Ctrl ,`) est codée au lot 6.
 - Colonnes : Action, Raccourci, Autre combinaison, et le bouton Rétablir de la ligne (grisé quand la ligne n'est pas modifiée). Une action modifiée porte un point corail après son nom.
 - Au-dessus : « Rechercher une action ou une touche », le schéma, « + 2 changements », le nombre d'actions, puis les catégories en pastilles (Tout, puis chacune avec son nombre).
 - Rechercher : par mot de l'action (« onglet », « copier »), ou par touche avec le bouton « Par touche » du champ, puis la combinaison pressée (`Filtre.dc.html` : F5 trouve aussi Maj F5, Ctrl Maj F5 et Alt F5). Rien trouvé : « Aucune action ne correspond à « … ». » et une phrase d'aide (`Vide.dc.html`).
@@ -194,18 +194,16 @@ Maquettes : `Raccourcis`, `RaccourcisClair`, `Saisie`, `Conflit`, `Reservee`, `F
 ### Les schémas (`Schema.dc.html`)
 
 - **Hold** : la table de Total Commander d'aujourd'hui, celle de `docs/shortcuts.md`. C'est le défaut.
-- **Explorateur** : la table Hold, avec les touches de l'Explorateur de Windows là où elles diffèrent :
+- **Explorateur** (décision 6) : la table Hold, plus les touches de l'Explorateur de Windows qui ne prennent la place d'aucune touche de Hold. Une touche de l'Explorateur déjà prise dans Hold n'est pas reprise :
 
   | Action | Hold | Explorateur |
   |---|---|---|
-  | Actualiser | `Ctrl R` | `F5`, `Ctrl R` |
-  | Copier vers l'autre volet | `F5` | non attribuée (Ctrl C, Ctrl V et la barre restent) |
-  | Précédent dans l'historique | `Alt ←` | `Alt ←`, `Retour arrière` |
-  | Dossier parent | `Retour arrière`, `Ctrl PgPréc` | `Alt ↑`, `Ctrl PgPréc` |
-  | Nouveau dossier | `F7` | `Ctrl Maj N`, `F7` |
-  | Modifier le chemin | `Ctrl L` | `Ctrl L`, `Alt D` |
+  | Dossier parent | `Retour arrière`, `Ctrl PgPréc` | `Retour arrière`, `Alt ↑` **(R)** |
+  | Nouveau dossier | `F7` | `F7`, `Ctrl Maj N` |
+  | Vue détails | `Ctrl F2` | `Ctrl F2`, `Ctrl Maj 6` |
+  | Vue icônes | `Ctrl F1` | `Ctrl F1`, `Ctrl Maj 2` |
 
-  F2 renomme déjà dans les deux (lot 5, décision 14). La barre des touches de fonction suit le schéma : en Explorateur, son F5 dit « Actualiser ». Cette table devient une troisième colonne « Explorateur » dans les tableaux de `docs/shortcuts.md` (vide = comme Hold, `—` = sans touche), vérifiée par un test comme la colonne Hold (étude, § 2). Elle se vérifie action par action contre l'Explorateur de Windows 11 au moment de l'écrire.
+  Gardées telles quelles parce qu'elles servent déjà dans Hold : `F5` copie (Actualiser reste `Ctrl R`), `Retour arrière` remonte au parent (Précédent reste `Alt ←`), `Ctrl E` reste l'historique des commandes. Déjà comme dans l'Explorateur : `F2` renomme (lot 5, décision 14), `Alt D` et `Ctrl L` vont au chemin, `Ctrl C` `Ctrl X` `Ctrl V`, `Suppr`, `Alt Entrée`, `Alt ←` `Alt →`. Une action n'a que deux combinaisons : `Alt ↑` prend la place de `Ctrl PgPréc` pour le dossier parent (l'onglet de résultats garde `Retour arrière`, la même action). La barre des touches de fonction est la même dans les deux schémas. Cette table devient une troisième colonne « Explorateur » dans les tableaux de `docs/shortcuts.md` (vide = comme Hold, `—` = sans touche), vérifiée par un test comme la colonne Hold (étude, § 2). Elle se vérifie action par action contre l'Explorateur de Windows 11 au moment de l'écrire.
 - Choisir Explorateur ne change pas `letters` : une lettre seule va toujours où la rubrique Volets et onglets le dit **(R)**.
 - **L'import de Total Commander n'est pas un schéma** : le schéma Hold a déjà les touches de Total Commander, l'import y pose des changements (étude, § 2). L'ADR 0004, qui parle d'un schéma « import », et la maquette générale, qui en montre trois, sont corrigées.
 - Les changements de l'utilisateur se gardent à part et se posent sur le schéma choisi. Changer de schéma avec des changements ouvre un dialogue : « Passer au schéma Explorateur ? », ce que le schéma change, « Vos 2 changements » et leur liste, puis Annuler, Les abandonner, **Les garder**. Un changement gardé qui entre en conflit avec le nouveau schéma l'emporte, et la ligne du bas dit combien de touches du schéma il a déplacées.
@@ -246,7 +244,7 @@ Un dialogue par-dessus la fenêtre Paramètres : le fichier trouvé (et « Autre
 
 Jamais repris, et nommés une fois dans le rapport : boutons et barres de boutons, menu Démarrer (`[user]`), greffons, associations, commandes utilisateur, fichiers `.tab` (des jeux d'onglets enregistrés, pas les onglets ouverts), connexions FTP.
 
-Une touche de Total Commander dont la commande n'a pas d'équivalent laisse la touche à l'action de Hold qui l'a (question 13).
+Une touche de Total Commander dont la commande n'a pas d'équivalent laisse la touche à l'action de Hold qui l'a (décision 13).
 
 « Détails » ouvre la ligne : la combinaison ou l'entrée de Total Commander, sa commande, et ce que Hold en fait (« Nouveau dossier · Ctrl Maj N, en plus de F7 », « Prend Alt ↓ à « Historique des dossiers » » en ambre, « Ignoré : commande utilisateur » en gris).
 
@@ -332,22 +330,22 @@ Tous en français. Les textes des maquettes font foi ; en voici les principaux.
 
 Chaque ligne des rubriques répond à l'un de ces renvois : spec générale § Paramètres et § Avec Berth (thème, accent) ; lot 1 (thème, vue et tri par volet, `keymap` venu de Rust) ; lot 2 (`functionBar`, `letters`, « Modifier les favoris… ») ; lot 3 (vitesse, vérification, confirmation de la corbeille) ; lot 4 (Archives, Visionneuse, `editor`) ; lot 5 (lecteurs indexés, dossiers exclus) ; roadmap (raccourcis modifiables, schémas, import et export, `wincmd.ini`). Les lignes **nouveau** des tableaux sont celles qui ajoutent un comportement.
 
-## Questions ouvertes
+## Décisions du propriétaire (2026-12-24)
 
-Les miennes et les 11 points de l'étude technique (§ « Points à faire trancher par jde »), fusionnés. Chacune a une recommandation ; « étude n » renvoie au point de dev-back.
+Validées entre 08:30Z et 08:32Z, « avec les recommandations », sauf la 6. Les réponses sont sur la queue (références entre parenthèses). Le texte de chaque question reste dans l'historique de ce fichier (commit 4de5e0c).
 
-1. **Enregistrer** (étude 4). Recommandé (design) : chaque changement enregistré aussitôt, Annuler dans la ligne du bas, comme Windows 11 et Berth. L'étude recommande les boutons Annuler et Appliquer de la maquette générale, avec un brouillon tenu par `Core`. La maquette est dessinée pour la première ; la seconde remet un pied Annuler / Appliquer et demande quoi faire des changements quand on ferme.
-2. **Fenêtre à part.** Recommandé : une deuxième fenêtre Windows, la fenêtre des fichiers restant visible. Ou un panneau par-dessus la fenêtre des fichiers.
-3. **`settings.json` modifié à la main pendant que Hold tourne** (étude 3). Recommandé : relu et appliqué ; un fichier devenu invalide n'est pas écrasé et un bandeau le dit. Ou garder la règle d'aujourd'hui : on ne le modifie que Hold fermé.
-4. **Schémas** (étude 1). Recommandé : deux, Hold et Explorateur ; l'import de Total Commander pose des changements sur Hold, ce n'est pas un schéma. Ou trois, comme la maquette générale (« Berth, Total Commander, Explorateur »).
-5. **Changer de schéma** (étude 2). Recommandé : demander, avec « Les garder » par défaut ; la table Explorateur écrite dans cette spec puis en colonne de `docs/shortcuts.md` ; Explorateur ne change pas où vont les lettres seules. Ou les changements se perdent à chaque changement de schéma.
-6. **Explorateur et F5.** Recommandé : F5 actualise, « Copier vers l'autre volet » n'a plus de touche (Ctrl C, Ctrl V et la barre restent). Ou F5 garde la copie, et le schéma ne change que les touches sans conflit.
-7. **Colonnes et couleurs** (étude 5). Hold n'a pas ces réglages ; l'import ne peut les reprendre que s'ils sont créés. Recommandé : les créer au lot 6 (Affichage : colonnes réglables avec Attributs pour seule colonne nouvelle, règles de couleur par masque), l'import des couleurs décoché par défaut ; deux PR de plus. Ou les laisser hors du lot, et l'import le dit (« Colonnes et couleurs : pas encore dans Hold »).
-8. **« N'agir que dans un contexte »** (étude 6), le troisième choix d'un conflit dans la maquette générale. Recommandé : le retirer, le contexte est fixé par l'action ; la maquette du lot 6 ne l'a plus. Ou ajouter un champ `context` aux changements.
-9. **Touches fixes** (étude 7) : Échap, Entrée des dialogues, flèches des menus, édition de la ligne de commande. Recommandé : ni montrées ni modifiables. Ou les montrer en lecture seule.
-10. **Favoris importés** (étude 8). Recommandé : dans un groupe « Total Commander ». Ou à la place des favoris de Hold.
-11. **Séparateurs des favoris.** Recommandé : ignorés à l'import, Hold n'en a pas. Ou ajouter des séparateurs aux favoris.
-12. **Onglets importés** (étude 10). Recommandé : ajoutés après les onglets ouverts, et deux volets si Total Commander en avait deux. Ou ils remplacent les onglets ouverts.
-13. **Touche de Total Commander sans équivalent** (étude 9). Recommandé : laissée à l'action de Hold qui l'a. Ou libérée.
-14. **Copies : vitesse et vérification.** Recommandé : au lot 6, comme le lot 3 l'avait dit. Ou hors du lot (elles ajoutent un comportement à la copie), en gardant les choix de suppression.
-15. **Nombre d'actions** (étude 11). Recommandé : 128, celui de `docs/shortcuts.md` vérifié par test, reporté dans la spec générale et `docs/features.md`. Rien à trancher sinon que les actions annoncées mais pas codées apparaissent grisées.
+1. **Enregistrer** (qitem-human-answer-39ede263961b822b2951). Retenu : chaque changement enregistré aussitôt, Annuler dans la ligne du bas. Pas de boutons Annuler et Appliquer ; pas de brouillon dans `Core`.
+2. **Fenêtre à part** (idem). Retenu : une deuxième fenêtre Windows.
+3. **`settings.json` modifié à la main pendant que Hold tourne** (qitem-human-answer-b571a5d7677d6f6e3dc7). Retenu : relu et appliqué ; un fichier devenu invalide n'est pas écrasé, et un bandeau le dit.
+4. **Schémas** (idem). Retenu : deux, Hold et Explorateur ; l'import de Total Commander pose des changements sur Hold, ce n'est pas un schéma.
+5. **Changer de schéma** (idem). Retenu : demander, « Les garder » par défaut ; Explorateur ne change pas où vont les lettres seules.
+6. **Explorateur et F5** (idem), **contre la recommandation**. Retenu : F5 garde la copie ; le schéma Explorateur ne prend que les touches de l'Explorateur sans conflit avec Hold (voir « Les schémas »).
+7. **Colonnes et couleurs** (qitem-human-answer-39ede263961b822b2951). Retenu : créées au lot 6 (Affichage), l'import des couleurs décoché par défaut.
+8. **« N'agir que dans un contexte »** (qitem-human-answer-194a499b796e0d9d64d4). Retenu : retiré.
+9. **Touches fixes** (idem). Retenu : ni montrées ni modifiables.
+10. **Favoris importés** (idem). Retenu : dans un groupe « Total Commander ».
+11. **Séparateurs des favoris** (idem). Retenu : ignorés à l'import.
+12. **Onglets importés** (qitem-human-answer-5e6141aadd52fd5ae5cb). Retenu : ajoutés après les onglets ouverts, deux volets si Total Commander en avait deux.
+13. **Touche de Total Commander sans équivalent** (idem). Retenu : laissée à l'action de Hold qui l'a.
+14. **Copies : vitesse et vérification** (idem). Retenu : au lot 6.
+15. **Nombre d'actions** (idem). Retenu : 128 ; les actions annoncées mais pas codées apparaissent grisées, « Pas encore dans Hold ».
