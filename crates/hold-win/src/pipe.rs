@@ -103,11 +103,14 @@ impl PipeServer {
         let pipe = handle(waiting.as_ref().ok_or_else(closed)?);
         let (done, stop) = (new_event()?, new_event()?);
         // SAFETY: `pipe` is an overlapped instance, kept open by `waiting`, locked here;
-        // `overlapped` keeps the OVERLAPPED alive until the wait for a client has ended.
+        // `overlapped` keeps the OVERLAPPED alive until the wait for a client has ended, and
+        // nothing else is handed to Windows.
         // https://learn.microsoft.com/windows/win32/api/namedpipeapi/nf-namedpipeapi-connectnamedpipe
-        let connected = overlapped(pipe, &done, &self.stop, None, |ov| unsafe {
-            ConnectNamedPipe(pipe, Some(ov))
-        });
+        let connected = unsafe {
+            overlapped(pipe, &done, &self.stop, None, |ov| {
+                ConnectNamedPipe(pipe, Some(ov))
+            })
+        };
         match connected {
             Ok(_) => {}
             // it connected before this call, and may have left since
@@ -184,6 +187,12 @@ impl PipeStream {
     /// `NotFound` at once when no server has that pipe; `TimedOut` when its server took no new
     /// client within `limit`; `PermissionDenied` when the pipe is another account's.
     pub fn connect(name: &str, limit: Duration) -> io::Result<Self> {
+        Self::connect_as(name, limit, current_sid().as_deref())
+    }
+
+    /// [`connect`](Self::connect) to the pipe of the account whose SID is `user`; `None`, not
+    /// known, refuses every pipe.
+    fn connect_as(name: &str, limit: Duration, user: Option<&str>) -> io::Result<Self> {
         let name = HSTRING::from(name);
         let start = Instant::now();
         loop {
@@ -203,9 +212,10 @@ impl PipeStream {
             };
             match opened {
                 Ok(pipe) => {
-                    let pipe = owned(pipe);
+                    // SAFETY: just opened above, and held nowhere else.
+                    let pipe = unsafe { owned(pipe) };
                     // another account may have made a pipe of this name while no Hold ran
-                    check_owner(&pipe, current_sid().as_deref())?;
+                    check_owner(&pipe, user)?;
                     return Ok(Self::new(pipe, new_event()?, new_event()?));
                 }
                 Err(e) if is(&e, &[ERROR_PIPE_BUSY]) => {}
@@ -271,13 +281,11 @@ impl Read for PipeStream {
             // returns once the read has ended, so the OVERLAPPED and `buf`, borrowed by this
             // call and touched by nothing else, outlive it.
             // https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-readfile
-            let read = overlapped(
-                pipe,
-                &self.done,
-                &self.shared.stop,
-                self.read_until,
-                |ov| unsafe { ReadFile(pipe, Some(&mut buf[..most]), None, Some(ov)) },
-            );
+            let read = unsafe {
+                overlapped(pipe, &self.done, &self.shared.stop, self.read_until, |ov| {
+                    ReadFile(pipe, Some(&mut buf[..most]), None, Some(ov))
+                })
+            };
             match read {
                 // the other end wrote nothing, literally: not the end
                 Ok(0) => {}
@@ -307,10 +315,12 @@ impl Write for PipeStream {
         // SAFETY: as for the read: the pipe, the OVERLAPPED and `buf` outlive the write, which
         // has ended when `overlapped` returns.
         // https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-writefile
-        overlapped(pipe, &self.done, &self.shared.stop, None, |ov| unsafe {
-            WriteFile(pipe, Some(&buf[..most]), None, Some(ov))
-        })
-        .map_err(|e| {
+        let written = unsafe {
+            overlapped(pipe, &self.done, &self.shared.stop, None, |ov| {
+                WriteFile(pipe, Some(&buf[..most]), None, Some(ov))
+            })
+        };
+        written.map_err(|e| {
             if ended(&e) {
                 io::ErrorKind::BrokenPipe.into()
             } else {
@@ -373,7 +383,8 @@ fn instance(name: &HSTRING, access: &HSTRING, first: bool) -> io::Result<OwnedHa
     if pipe.is_invalid() {
         return Err(error);
     }
-    Ok(owned(pipe))
+    // SAFETY: just made above, valid, and held nowhere else.
+    Ok(unsafe { owned(pipe) })
 }
 
 /// Refuses (`PermissionDenied`) a pipe whose owner is not `user`, or cannot be told.
@@ -416,7 +427,12 @@ fn check_owner(pipe: &OwnedHandle, user: Option<&str>) -> io::Result<()> {
 ///
 /// Whatever happens, nothing is under way any more when it returns: what `start` handed to
 /// Windows has to live until then, no longer.
-fn overlapped(
+///
+/// # Safety
+/// `pipe` is open for overlapped input and output, and stays open for the length of the call.
+/// `start` starts at most one input or output, on `pipe` and with the OVERLAPPED it is given, and
+/// the buffer it hands to Windows is touched by nothing else and outlives the call.
+unsafe fn overlapped(
     pipe: HANDLE,
     done: &OwnedHandle,
     stop: &OwnedHandle,
@@ -485,8 +501,10 @@ fn closed() -> io::Error {
 fn new_event() -> io::Result<OwnedHandle> {
     // SAFETY: no security attributes, no name.
     // https://learn.microsoft.com/windows/win32/api/synchapi/nf-synchapi-createeventw
-    unsafe { CreateEventW(None, true, false, PCWSTR::null()) }
-        .map(owned)
+    let event = unsafe { CreateEventW(None, true, false, PCWSTR::null()) };
+    // SAFETY: just made above, valid, and held nowhere else.
+    event
+        .map(|event| unsafe { owned(event) })
         .map_err(|e| os_error(&e))
 }
 
@@ -496,9 +514,12 @@ fn set(event: &OwnedHandle) {
     let _ = unsafe { SetEvent(handle(event)) };
 }
 
-/// Takes charge of `new`, a handle this module just opened and holds nowhere else.
-fn owned(new: HANDLE) -> OwnedHandle {
-    // SAFETY: open, valid, and closed by nobody else (see above).
+/// Takes charge of `new`, to close it.
+///
+/// # Safety
+/// `new` is an open handle that nothing else closes.
+unsafe fn owned(new: HANDLE) -> OwnedHandle {
+    // SAFETY: open, and closed by nobody else (the caller's promise).
     unsafe { OwnedHandle::from_raw_handle(new.0) }
 }
 
@@ -858,6 +879,21 @@ mod tests {
             let refused = check_owner(&pipe, other).expect_err("not theirs");
             assert_eq!(refused.kind(), ErrorKind::PermissionDenied);
         }
+    }
+
+    /// The whole way, without elevation: the pipe is the user's, and another's is expected.
+    #[test]
+    fn connect_refuses_a_pipe_of_another_account() {
+        let name = name("another");
+        let _server = PipeServer::bind(&name).expect("bound");
+        let system = soon(move || {
+            let refused = PipeStream::connect_as(&name, LONG, Some("S-1-5-18"));
+            refused.map(|_| ())
+        });
+        assert_eq!(
+            system.expect_err("not the system's").kind(),
+            ErrorKind::PermissionDenied
+        );
     }
 
     /// The whole way, where the token may name another owner: an elevated one, as on the CI
