@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 
 /**
  * The command history « COMMANDES », over the command line: the commands run, the most recent
@@ -47,7 +47,8 @@ function CommandHistory({ commands, onPick, onClose }: { commands: readonly stri
  * in the view until Entrée, Tab or a command of the history; the keyboard rules are
  * `handleKey`'s (`lib/keyboard.ts`). `history` opens « COMMANDES » over it.
  * @param props - `prompt`; `value` and `onChange`, the line's text; `fieldRef`, its field;
- * `history`, the commands to show or `null`; `onPick`, a command chosen there; `onHistoryClose`.
+ * `history`, the commands to show or `null`; `onPick`, a command chosen there; `onHistoryClose`; `status`, the active
+ * pane's status line drawn at its right when the window is low.
  * @returns The line.
  */
 export function CommandLine({
@@ -58,6 +59,7 @@ export function CommandLine({
   history,
   onPick,
   onHistoryClose,
+  status,
 }: {
   prompt: string;
   value: string;
@@ -66,6 +68,8 @@ export function CommandLine({
   history: readonly string[] | null;
   onPick: (command: string) => void;
   onHistoryClose: () => void;
+  /** The active pane's status line, under 480 px of height (spec 0.8.1); gone while the line holds text. */
+  status?: ReactNode;
 }) {
   return (
     <div className="hold-cmdline-place">
@@ -79,6 +83,8 @@ export function CommandLine({
           autoComplete="off"
           onChange={(event) => onChange(event.target.value)}
         />
+        {/* (what is typed comes first: the status line gives way while the line holds text) */}
+        {!value && status}
       </label>
       {history && <CommandHistory commands={history} onPick={onPick} onClose={onHistoryClose} />}
     </div>
