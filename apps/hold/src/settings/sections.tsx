@@ -6,7 +6,7 @@ import { Columns } from "./columns";
 import { KEYS_LEAD } from "./keys";
 import { archives, copies, favorites, search, viewer } from "./more";
 import { ACCENT_TINTS } from "../lib/accent";
-import { effectiveTerminal, HOSTS, scaleText, shellName, sortText, UI_SCALES } from "./facts";
+import { effectiveTerminal, HOSTS, sameDistro, scaleText, shellName, sortText, UI_SCALES } from "./facts";
 import type { NewTabSortBy, AccentName, Installed, SettingChange, SettingsView, Terminal, ThemeView } from "../lib/snapshot";
 import { RowButton, Segmented, Select, Swatches, Toggle, type Choice, type Swatch } from "./controls";
 
@@ -87,9 +87,10 @@ export function berthAccentNote(theme: ThemeView): string {
 export function terminalMissing(terminal: Terminal, installed: Installed | null): { host: boolean; shell: boolean } {
   if (!installed) return { host: false, shell: false };
   const host = terminal.host === "wt" && !installed.wt;
+  // (WSL: its distribution, its case aside, or any when it names none; as Rust's `has_shell`, which Ctrl Alt T follows)
   const shell =
     (terminal.shell === "pwsh" && !installed.pwsh) ||
-    (terminal.shell === "wsl" && terminal.distro !== null && !installed.distros.includes(terminal.distro));
+    (terminal.shell === "wsl" && (terminal.distro === null ? installed.distros.length === 0 : !sameDistro(terminal.distro, installed)));
   return { host, shell };
 }
 
@@ -454,7 +455,7 @@ export function shellChoices(terminal: Terminal, installed: Installed | null): C
   if (installed?.pwsh === true || chosen === "pwsh") list.push(entry({ host: "wt", shell: "pwsh", distro: null }));
   list.push(entry({ host: "wt", shell: "powershell", distro: null }), entry({ host: "wt", shell: "cmd", distro: null }));
   const distros = [...(installed?.distros ?? [])];
-  if (terminal.shell === "wsl" && terminal.distro !== null && !distros.includes(terminal.distro)) distros.push(terminal.distro);
+  if (terminal.shell === "wsl" && terminal.distro !== null && !sameDistro(terminal.distro, installed)) distros.push(terminal.distro);
   for (const distro of distros) list.push(entry({ host: "wt", shell: "wsl", distro }));
   if (chosen === "wsl") list.push(entry(terminal));
   return list;

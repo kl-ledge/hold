@@ -103,3 +103,27 @@ test("the gear opens Paramètres", () => {
   fireEvent.click(screen.getByRole("button", { name: "Paramètres" }));
   expect(opened).toBe(1);
 });
+
+test("a right click on the bar's background opens its menu: « Paramètres » opens the window; Escape closes it", () => {
+  let opened = 0;
+  const { container } = render(<TitleBar update={idle} split={false} onSplit={() => {}} onSettings={() => (opened += 1)} />);
+  const grip = container.querySelector(".hold-titlebar-grip")!;
+  fireEvent.contextMenu(grip, { clientX: 300 });
+  const menu = screen.getByRole("menu", { name: "Barre de titre" });
+  expect((menu as HTMLElement).style.left).toBe("300px");
+  fireEvent.click(screen.getByRole("menuitem", { name: "Paramètres" }));
+  expect(opened).toBe(1);
+  expect(screen.queryByRole("menu")).toBeNull();
+  fireEvent.contextMenu(grip, { clientX: 300 });
+  fireEvent.keyDown(screen.getByRole("menuitem", { name: "Paramètres" }), { key: "Escape" });
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(opened).toBe(1);
+});
+
+test("a right click on a button of the bar does not open the bar's menu", () => {
+  render(<TitleBar update={idle} split={false} onSplit={() => {}} />);
+  for (const name of ["Deux volets", "Paramètres", "Réduire", "Fermer"]) {
+    fireEvent.contextMenu(screen.getByRole("button", { name }));
+    expect(screen.queryByRole("menu")).toBeNull();
+  }
+});
