@@ -33,6 +33,9 @@ pub struct Hit {
     pub path: PathBuf,
     /// A folder.
     pub is_dir: bool,
+    /// Its Windows attributes (`FILE_ATTRIBUTE_*`) as the index read them: hidden, system,
+    /// read-only, compressed, encrypted (0 when not known).
+    pub attrs: u32,
 }
 
 /// The rank of the entry `name` (a folder when `is_dir`) whose whole path is `path_len`
