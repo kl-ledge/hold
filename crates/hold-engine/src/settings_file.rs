@@ -381,6 +381,82 @@ mod tests {
         fn log(&self, _: &str) {}
     }
 
+    /// What the thread logs (the tests).
+    #[derive(Default)]
+    struct Logged(Mutex<Vec<String>>);
+
+    impl Outside for Logged {
+        fn publish(&self, _: &Snapshot) {}
+        fn open(&self, _: &Path, _: bool) -> Result<(), OpenFailure> {
+            Ok(())
+        }
+        fn quit(&self) {}
+        fn is_dir(&self, _: &Path) -> bool {
+            false
+        }
+        fn launch(&self, _: &str, _: &str, _: &Path) -> Result<(), String> {
+            Ok(())
+        }
+        fn edit(&self, _: Option<&str>, _: &Path) -> Result<(), String> {
+            Ok(())
+        }
+        fn connect(&self, _: &AccountJob) -> Result<bool, ConnectError> {
+            Ok(false)
+        }
+        fn disconnect(&self) {}
+        fn log(&self, line: &str) {
+            self.0.lock().unwrap().push(line.to_string());
+        }
+    }
+
+    /// A save that fails (under Windows, another program holding the file a moment) loses
+    /// nothing: the change still waits, the thread tries again a moment later and not at
+    /// once, and the setting reaches the disk once the save works.
+    #[test]
+    fn a_save_that_fails_is_tried_again_and_loses_nothing() {
+        let dir = std::env::temp_dir().join(format!("hold-settings-retry-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let start = Settings::default();
+        let (document, bytes) = settings::save_merged(&path, &Value::Null, &start).unwrap();
+        let logged = Arc::new(Logged::default());
+        let disk = SettingsDisk::start(
+            SettingsStart {
+                path: path.clone(),
+                read: Some((document, bytes)),
+            },
+            start.clone(),
+            logged.clone(),
+            Box::new(|_| {}),
+        );
+        // the save's temporary file cannot be made: a folder holds its name
+        let tmp = dir.join("settings.json.tmp");
+        fs::create_dir_all(&tmp).unwrap();
+        let mut changed = start.clone();
+        changed.letters = Letters::QuickJump;
+        disk.offer(changed.clone());
+        disk.flush();
+        assert_eq!(letters_on_disk(&path), start.letters, "not saved yet");
+        assert!(
+            logged.0.lock().unwrap().iter().any(|l| l.contains("save failed")),
+            "said: {:?}",
+            logged.0.lock().unwrap()
+        );
+        // still failing: tried again about once a second, not in a loop
+        let reads = disk.reads();
+        std::thread::sleep(CHECK_EVERY * 2 + CHECK_EVERY / 2);
+        let more = disk.reads() - reads;
+        assert!(more <= 6, "read the file {more} times in 2.5 s while the save failed");
+        assert_eq!(letters_on_disk(&path), start.letters, "still not saved");
+        // the save works again: the change, kept, reaches the disk
+        fs::remove_dir(&tmp).unwrap();
+        disk.flush();
+        assert_eq!(letters_on_disk(&path), Letters::QuickJump, "saved once it works");
+        drop(disk);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     fn letters_on_disk(path: &Path) -> Letters {
         settings::read(&fs::read(path).unwrap())
             .unwrap()
