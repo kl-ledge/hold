@@ -222,27 +222,43 @@ pub enum Work {
     Steps(Vec<Step>),
 }
 
+/// Answers to conflicts, each with the path of the file that existed.
+type Answers = Vec<(PathBuf, Resolve)>;
+
 impl Work {
-    /// Keeps the answers of one question, for a redo: `sources` are the files they were `given`
-    /// for, in the same order. A file asked about again, because it changed, has its last answers.
-    pub fn answered(&mut self, given: &[(PathBuf, Resolve)], sources: Vec<PathBuf>) {
-        let (Work::Transfer { answers, asked, .. }
-        | Work::Extract { answers, asked, .. }
-        | Work::Unpack { answers, asked, .. }) = self
-        else {
+    /// The answers kept for a redo, with the file each was given for; `None` for a work that has none.
+    fn kept(&mut self) -> Option<(&mut Vec<PathBuf>, &mut Answers)> {
+        match self {
+            Work::Transfer { answers, asked, .. }
+            | Work::Extract { answers, asked, .. }
+            | Work::Unpack { answers, asked, .. } => Some((asked, answers)),
+            _ => None,
+        }
+    }
+
+    /// These (file, place) are asked about: the answers they had, if the files changed since, count
+    /// no more, whatever becomes of the question (cancelled, a redo asks it).
+    pub fn asking(&mut self, about: &[(PathBuf, PathBuf)]) {
+        let Some((asked, answers)) = self.kept() else {
             return;
         };
-        let new: HashSet<(String, String)> = (sources.iter().zip(given))
-            .map(|(src, (dst, _))| (path::key(src), path::key(dst)))
-            .collect();
+        let pair = |src: &Path, dst: &Path| (path::key(src), path::key(dst));
+        let about: HashSet<(String, String)> = about.iter().map(|(s, d)| pair(s, d)).collect();
         let before = std::mem::take(asked)
             .into_iter()
             .zip(std::mem::take(answers));
-        let kept =
-            before.filter(|(src, (dst, _))| !new.contains(&(path::key(src), path::key(dst))));
-        (*asked, *answers) = kept
-            .chain(sources.into_iter().zip(given.iter().cloned()))
+        (*asked, *answers) = before
+            .filter(|(src, (dst, _))| !about.contains(&pair(src, dst)))
             .unzip();
+    }
+
+    /// Keeps the answers of one question ([`Work::asking`]), for a redo: `sources` are the files
+    /// they were `given` for, in the same order.
+    pub fn answered(&mut self, given: &[(PathBuf, Resolve)], sources: Vec<PathBuf>) {
+        if let Some((asked, answers)) = self.kept() {
+            asked.extend(sources);
+            answers.extend(given.iter().cloned());
+        }
     }
 
     /// Whether it starts at once on a worker, outside the queue: a rename, a creation, a move
