@@ -170,7 +170,7 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     split: !!more.split,
     activePane: active,
     prompt: `${folders[active]}>`,
-    letters: "commandLine",
+    letters: "quickFilter",
     functionBar: true,
     functionKeys: fixture.functionKeys,
     favorites: favorites(folders),
