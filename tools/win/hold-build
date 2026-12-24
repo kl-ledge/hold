@@ -65,6 +65,13 @@ stop_command() {
   printf '%s' "Get-Process hold -ErrorAction SilentlyContinue | Where-Object { \$_.Path -and \$_.Path.StartsWith($prefix, 'OrdinalIgnoreCase') } | ForEach-Object { Stop-Process -Id \$_.Id -Force; 'stopped ' + \$_.Id + ' ' + \$_.Path }"
 }
 
+# The PowerShell that stops with code 127 when `program` is not installed on the Windows
+# side. Without it, PowerShell only writes « not recognized »: that is not a native command,
+# $LASTEXITCODE stays empty, and `exit $LASTEXITCODE` said 0, a false green.
+need() {
+  printf '%s' "if (-not (Get-Command $1 -ErrorAction SilentlyContinue)) { [Console]::Error.WriteLine('hold-build: $1 is not installed on the Windows side'); exit 127 }; "
+}
+
 ps_run() {
   local cmd="$1" rc
   # PowerShell cannot start in a WSL path: start it from a Windows drive.
@@ -93,9 +100,9 @@ sub="${1:-}"
 [ $# -gt 0 ] && shift
 case "$sub" in
   sync) sync_tree ;;
-  cargo) if sync_tree && ps_run "cargo$(join_args "$@")"; then rc=0; else rc=$?; fi; with_lock "$rc" ;;
-  pnpm) sync_tree && ps_run "pnpm$(join_args "$@")" ;;
-  tauri) if sync_tree && ps_run "Set-Location apps\\hold; pnpm exec tauri$(join_args "$@")"; then rc=0; else rc=$?; fi; with_lock "$rc" ;;
+  cargo) if sync_tree && ps_run "$(need cargo)cargo$(join_args "$@")"; then rc=0; else rc=$?; fi; with_lock "$rc" ;;
+  pnpm) sync_tree && ps_run "$(need pnpm)pnpm$(join_args "$@")" ;;
+  tauri) if sync_tree && ps_run "$(need pnpm)Set-Location apps\\hold; pnpm exec tauri$(join_args "$@")"; then rc=0; else rc=$?; fi; with_lock "$rc" ;;
   run)
     sync_tree
     exe="$TARGET\\debug\\hold.exe"
