@@ -975,6 +975,12 @@ input:focus-visible {
   white-space: nowrap;
 }
 
+/* « ⋯ n »: the columns stepped aside for lack of room (spec 0.8.1); its tooltip says which. */
+.hold-column-more {
+  text-align: right;
+  cursor: default;
+}
+
 /* The edge between two headers, pulled to change a width: 8 px over the gap. */
 .hold-column-edge {
   position: absolute;

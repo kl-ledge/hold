@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import fixture from "../../../../crates/hold-core/tests/fixtures/snapshot.json";
-import { cellsOf, edgeOf, tracksOf } from "../lib/columns";
+import { cellsOf, edgeOf, fitCells, tracksOf } from "../lib/columns";
 import { RowCache } from "../lib/rowCache";
 import type { Column, Row, TabView } from "../lib/snapshot";
 
@@ -129,4 +129,29 @@ test("a pointer lost or Échap during the gesture puts the width back and keeps 
   fireEvent.pointerCancel(edge, { pointerId: 1 });
   expect(pulled).toEqual([null]);
   expect(invoke).not.toHaveBeenCalled();
+});
+
+test("columns stepped aside for lack of room: « ⋯ n » ends the headers, and the name carries its extension again", async () => {
+  const rows: Row[] = [
+    ["rapport", "pdf", "1 Ko", "21/12/2026 10:12", "file", null, 0, "", null],
+    ["Factures", "", "<DIR>", "21/12/2026 10:13", "dir", null, 0, "", null],
+  ];
+  const tab: TabView = { ...base, rowCount: 2, cursor: 0, generation: 3, results: null, rename: null, sort: { key: "modified", dir: "asc" } };
+  const cache = new RowCache(
+    async (_t, generation, start) => ({ generation, start, rows }),
+    () => {},
+  );
+  cache.setList(`${tab.id}:${tab.path}`, tab.id, tab.generation, tab.rowCount);
+  cache.ensure(0, 1);
+  await act(async () => {});
+  const { cells, aside } = fitCells(cellsOf([five[0]!, five[3]!, five[2]!, five[4]!], false), 332);
+  const headers = render(<ColumnHeaders tab={tab} cells={cells} aside={aside} onPull={() => {}} />).container;
+  const more = headers.querySelector(".hold-column-more")!;
+  expect(more.textContent).toBe("⋯ 2");
+  expect(more.getAttribute("title")).toContain("Masqué faute de place\u00a0: Ext., Modifié.");
+  expect(more.getAttribute("title")).toContain("Trié par Modifié.");
+  const list = render(<FileList tab={tab} cells={cells} extAside cache={cache} onLayout={() => {}} steer={{ current: 0 }} />).container;
+  const names = [...list.querySelectorAll(".hold-row-name .hold-ellipsis")].map((n) => n.textContent);
+  expect(names).toEqual(["rapport.pdf", "Factures"]);
+  expect(list.querySelector(".hold-row-ext")).toBeNull();
 });

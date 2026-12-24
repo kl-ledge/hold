@@ -1345,4 +1345,6 @@ STATES.push(
     })),
   ),
   ...[683, 720, 1080].map((w) => ({ name: `etroit-fichiers-${w}`, state: "normal", size: [w, 560] })),
+  ...[683, 930, 929, 845].map((w) => ({ name: `etroit-volets-${w}`, state: "normal", split: true, size: [w, 560] })),
+  ...[683, 1154, 885].map((w) => ({ name: `etroit-resultats-${w}`, state: "normal", split: true, ops5: "fin", size: [w, 560] })),
 );
