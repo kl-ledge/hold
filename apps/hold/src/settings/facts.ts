@@ -212,8 +212,16 @@ export function resetList(
   defaults: SettingsValues,
   ctx: FactContext,
 ): { key: SettingKey; label: string; before: string; after: string }[] {
-  return SECTION_KEYS[section]
-    .map((key) => ({ key, now: changeOf(key, values), then: changeOf(key, defaults) }))
-    .filter(({ now, then }) => JSON.stringify(now.value) !== JSON.stringify(then.value))
-    .map(({ key, now, then }) => ({ key, label: LABELS[key], before: controlText(now, ctx), after: controlText(then, ctx) }));
+  return (
+    SECTION_KEYS[section]
+      .map((key) => ({ key, now: changeOf(key, values), then: changeOf(key, defaults) }))
+      .filter(({ now, then }) => JSON.stringify(now.value) !== JSON.stringify(then.value))
+      // (the value after is told as it will be: an accent left to Berth when the section puts the theme back to Berth)
+      .map(({ key, now, then }) => ({
+        key,
+        label: LABELS[key],
+        before: controlText(now, ctx),
+        after: controlText(then, SECTION_KEYS[section].includes("theme") ? { ...ctx, followsBerth: ctx.berth && defaults.theme === "berth" } : ctx),
+      }))
+  );
 }

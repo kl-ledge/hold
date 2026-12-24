@@ -27,3 +27,22 @@ test("the history's note", () => {
   expect(historyText(1)).toBe("La dernière commande");
   expect(historyText(0)).toBe("Aucune commande");
 });
+
+test("Rétablir Général tells the accent after with the theme after: left to Berth when the theme goes back to it", async () => {
+  const { resetList } = await import("./facts");
+  const fixture = (await import("../../../../crates/hold-core/tests/fixtures/snapshot.json")).default as unknown as {
+    settings: { values: import("../lib/snapshot").SettingsValues; defaults: import("../lib/snapshot").SettingsValues };
+  };
+  const { values, defaults } = fixture.settings;
+  const list = resetList(
+    "general",
+    { ...values, theme: "dark", accent: "amber" },
+    { ...defaults, theme: "berth", accent: null },
+    {
+      berth: true,
+      followsBerth: false,
+      terminals: null,
+    },
+  );
+  expect(list.find((i) => i.key === "accent")).toMatchObject({ before: "Ambre", after: "Celui de Berth" });
+});

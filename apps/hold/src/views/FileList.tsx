@@ -1,4 +1,4 @@
-import { useRowHeight } from "../lib/textSize";
+import { useFolderChars, useRowHeight } from "../lib/textSize";
 import { useEffect, useRef } from "react";
 import { useFollowCursor, useKeptPlace, type Steer } from "../lib/followCursor";
 import { iconUrl, isTypeKey } from "../lib/icons";
@@ -19,8 +19,6 @@ import { RowIcon } from "./RowIcon";
 export const ROW_HEIGHT = 28;
 /** The list's padding around its rows. */
 const PAD = 4;
-/** The characters of the « Dossier » column, 168 px of Geist Mono 12 px, cut by the middle. */
-export const FOLDER_CHARS = 24;
 
 /**
  * The list in Détails, virtualised: a box as tall as all its rows, with only the rows in view
@@ -46,6 +44,7 @@ export function FileList({
   const ref = useRef<HTMLDivElement>(null);
   const [view, scrolled] = useViewport(ref);
   const rowHeight = useRowHeight();
+  const folderChars = useFolderChars();
   const page = Math.max(1, Math.floor((view.height - 2 * PAD) / rowHeight));
   const first = Math.max(0, Math.floor((view.top - PAD) / rowHeight));
   const last = Math.min(tab.rowCount - 1, first + page);
@@ -102,7 +101,7 @@ export function FileList({
             </span>
             {tab.results && !renaming && (
               <span className="hold-row-folder" title={drawn.folder?.[1]}>
-                {middle(drawn.folder?.[0] ?? "", FOLDER_CHARS)}
+                {middle(drawn.folder?.[0] ?? "", folderChars)}
               </span>
             )}
             {!renaming && <span className="hold-row-ext">{drawn.row[1]}</span>}
