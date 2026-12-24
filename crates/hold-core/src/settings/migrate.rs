@@ -20,6 +20,9 @@ pub fn migrate(mut value: serde_json::Value, from: u32) -> Result<Settings, Sett
     if from < 2 {
         value = v1_to_v2(value);
     }
+    if from < 3 {
+        value = v2_to_v3(value);
+    }
     let mut settings = serde_json::from_value::<Settings>(value)?.clamped();
     settings.version = SETTINGS_VERSION;
     Ok(settings)
@@ -31,8 +34,20 @@ fn v1_to_v2(value: serde_json::Value) -> serde_json::Value {
     value
 }
 
+/// Version 3 sends the letters typed in a pane to the quick filter by default. Hold wrote
+/// `letters` in every file: `commandLine`, the default until then, is no choice and goes.
+fn v2_to_v3(mut value: serde_json::Value) -> serde_json::Value {
+    if let Some(document) = value.as_object_mut()
+        && document.get("letters") == Some(&serde_json::json!("commandLine"))
+    {
+        document.remove("letters");
+    }
+    value
+}
+
 #[cfg(test)]
 mod tests {
+    use super::super::Letters;
     use super::*;
 
     #[test]
@@ -49,10 +64,33 @@ mod tests {
         assert_eq!(s.window, None);
         assert_eq!(s.version, SETTINGS_VERSION);
         // the command line's settings, added without a new version
-        assert_eq!(s.letters, super::super::Letters::CommandLine);
+        assert_eq!(s.letters, super::super::Letters::QuickFilter);
         assert!(s.function_bar);
         assert!(s.command_history.is_empty());
         assert_eq!(s.favorites, serde_json::json!([]));
+    }
+
+    /// The `letters` read from a document of version `from` that holds `letters`.
+    fn letters(from: u32, letters: &str) -> Letters {
+        migrate(
+            serde_json::json!({"version": from, "letters": letters}),
+            from,
+        )
+        .unwrap()
+        .letters
+    }
+
+    #[test]
+    fn command_line_letters_become_the_quick_filter_before_version_3() {
+        // (Hold always wrote the default: it says nothing of a choice)
+        assert_eq!(letters(1, "commandLine"), Letters::QuickFilter);
+        assert_eq!(letters(2, "commandLine"), Letters::QuickFilter);
+        assert_eq!(letters(2, "quickJump"), Letters::QuickJump);
+    }
+
+    #[test]
+    fn command_line_letters_stay_from_version_3() {
+        assert_eq!(letters(3, "commandLine"), Letters::CommandLine);
     }
 
     #[test]
@@ -67,7 +105,7 @@ mod tests {
     }
 
     #[test]
-    fn a_v1_document_migrates_to_v2_with_one_pane_shown() {
+    fn a_v1_document_migrates_with_one_pane_shown() {
         let v1 = serde_json::json!({
             "version": 1,
             "showHidden": true,
@@ -76,7 +114,7 @@ mod tests {
             "keymap": [{"action": "tabNew", "keys": ["Ctrl+N"]}],
         });
         let s = migrate(v1, 1).unwrap();
-        assert_eq!(s.version, 2);
+        assert_eq!(s.version, SETTINGS_VERSION);
         assert!(s.show_hidden);
         assert!(!s.session.split);
         assert_eq!(s.session.panes.len(), 1);
@@ -84,9 +122,9 @@ mod tests {
         assert!(s.session.panes[0].tabs[0].locked);
         assert_eq!(s.window.unwrap().width, 900);
         assert_eq!(s.keymap[0]["keys"][0], "Ctrl+N");
-        let v2 = serde_json::to_value(&s).unwrap();
-        assert_eq!(v2["version"], 2);
-        assert_eq!(v2["session"]["split"], false);
+        let written = serde_json::to_value(&s).unwrap();
+        assert_eq!(written["version"], SETTINGS_VERSION);
+        assert_eq!(written["session"]["split"], false);
     }
 
     #[test]

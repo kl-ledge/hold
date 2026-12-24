@@ -126,24 +126,29 @@ test("letting Shift go tells Rust the run of Shift ↑ ↓ is over", async () =>
   expect(invoke).toHaveBeenCalledWith("end_mark_run", undefined);
 });
 
-test("a letter typed in the list goes to the command line; Entrée runs it, empties it and gives the keyboard back", async () => {
-  const { getByRole } = render(<App />);
-  await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
-  const field = getByRole("textbox", { name: "Ligne de commande" }) as HTMLInputElement;
-  expect(document.querySelector(".hold-cmdline-prompt")?.textContent).toBe("D:\\Projets\\berth>");
-  invoke.mockClear();
-  act(() => {
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "n", code: "KeyN", cancelable: true }));
-  });
-  expect(field.value).toBe("n");
-  expect(document.activeElement).toBe(field);
-  expect(invoke).not.toHaveBeenCalledWith("act", expect.anything());
-  act(() => {
-    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
-  });
-  expect(invoke).toHaveBeenCalledWith("run_command", { text: "n" });
-  expect(field.value).toBe("");
-  expect(document.activeElement).not.toBe(field);
+test("with letters: commandLine, a letter typed in the list goes to the command line; Entrée runs it, empties it and gives the keyboard back", async () => {
+  answers.get_snapshot = { ...fixture, letters: "commandLine" };
+  try {
+    const { getByRole } = render(<App />);
+    await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+    const field = getByRole("textbox", { name: "Ligne de commande" }) as HTMLInputElement;
+    expect(document.querySelector(".hold-cmdline-prompt")?.textContent).toBe("D:\\Projets\\berth>");
+    invoke.mockClear();
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "n", code: "KeyN", cancelable: true }));
+    });
+    expect(field.value).toBe("n");
+    expect(document.activeElement).toBe(field);
+    expect(invoke).not.toHaveBeenCalledWith("act", expect.anything());
+    act(() => {
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
+    });
+    expect(invoke).toHaveBeenCalledWith("run_command", { text: "n" });
+    expect(field.value).toBe("");
+    expect(document.activeElement).not.toBe(field);
+  } finally {
+    answers.get_snapshot = fixture;
+  }
 });
 
 test("Ctrl Entrée from the list inserts the name under the cursor; Échap empties the line", async () => {
@@ -173,19 +178,24 @@ test("Ctrl Entrée from the list inserts the name under the cursor; Échap empti
 });
 
 test("↓ in the line gives the keyboard back to the list and moves the cursor", async () => {
-  const { getByRole } = render(<App />);
-  await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
-  const field = getByRole("textbox", { name: "Ligne de commande" }) as HTMLInputElement;
-  act(() => {
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "x", code: "KeyX", cancelable: true }));
-  });
-  invoke.mockClear();
-  act(() => {
-    field.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", bubbles: true, cancelable: true }));
-  });
-  expect(document.activeElement).not.toBe(field);
-  expect(field.value).toBe("x");
-  expect(invoke).toHaveBeenCalledWith("act", { action: "down", pageRows: expect.any(Number), columns: 1 });
+  answers.get_snapshot = { ...fixture, letters: "commandLine" };
+  try {
+    const { getByRole } = render(<App />);
+    await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+    const field = getByRole("textbox", { name: "Ligne de commande" }) as HTMLInputElement;
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "x", code: "KeyX", cancelable: true }));
+    });
+    invoke.mockClear();
+    act(() => {
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", bubbles: true, cancelable: true }));
+    });
+    expect(document.activeElement).not.toBe(field);
+    expect(field.value).toBe("x");
+    expect(invoke).toHaveBeenCalledWith("act", { action: "down", pageRows: expect.any(Number), columns: 1 });
+  } finally {
+    answers.get_snapshot = fixture;
+  }
 });
 
 test("Tab completes from Rust's names, Tab again gives the next one", async () => {
@@ -404,6 +414,73 @@ test("Ctrl S reopens the tab's filter; another key closes the badge and keeps it
     await waitFor(() => expect(lastOf("quick_filter")).toEqual({ tab: 2, text: "" }));
     const order = invoke.mock.calls.map(([c]) => c).filter((c) => c === "act" || c === "quick_filter");
     expect(order).toEqual(["act", "quick_filter"]);
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
+/** `panes` with the active tab's filter `filter`. */
+function withFilter<P extends { tab: { filter: string | null } }>(panes: readonly P[], filter: string): P[] {
+  return panes.map((p, n) => (n === 0 ? { ...p, tab: { ...p.tab, filter } } : p));
+}
+
+test("a letter typed in a pane filters it; Ctrl / closes the badge, keeps the filter and goes to the command line", async () => {
+  const { getByRole, queryByRole } = render(<App />);
+  await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+  invoke.mockClear();
+  down({ key: "r", code: "KeyR" });
+  expect(queryByRole("status", { name: "Filtre" })).not.toBeNull();
+  expect(lastOf("quick_filter")).toEqual({ tab: 2, text: "r" });
+  down({ key: "a", code: "KeyA" });
+  expect(jumpText()).toBe("ra");
+  expect(lastOf("quick_filter")).toEqual({ tab: 2, text: "ra" });
+  down({ key: "ArrowRight", code: "ArrowRight" });
+  expect(lastOf("act")).toMatchObject({ action: "right" });
+  down({ key: "b", code: "KeyB" });
+  invoke.mockClear();
+  down({ key: "/", code: "Slash", ctrlKey: true });
+  expect(queryByRole("status", { name: "Filtre" })).toBeNull();
+  expect(document.activeElement).toBe(document.querySelector(".hold-cmdline input"));
+  expect(lastOf("quick_filter")).toBeUndefined();
+});
+
+test("a letter typed on a filtered tab adds to its filter", async () => {
+  const filtered = structuredClone(fixture) as unknown as { panes: { tab: { filter: string | null } }[] };
+  filtered.panes[0]!.tab.filter = "ra";
+  answers.get_snapshot = filtered;
+  try {
+    const { getByRole } = render(<App />);
+    await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+    invoke.mockClear();
+    down({ key: "p", code: "KeyP" });
+    // (no snapshot in between)
+    down({ key: "p", code: "KeyP" });
+    expect(invoke.mock.calls.filter(([c]) => c === "quick_filter").map(([, a]) => a)).toEqual([
+      { tab: 2, text: "rap" },
+      { tab: 2, text: "rapp" },
+    ]);
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
+test("Échap, then a letter before Rust answers: the filter starts again with that letter", async () => {
+  const filtered = structuredClone(fixture) as unknown as { panes: { tab: { filter: string | null } }[] };
+  filtered.panes[0]!.tab.filter = "ra";
+  answers.get_snapshot = filtered;
+  try {
+    const { getByRole } = render(<App />);
+    await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+    down({ key: "s", code: "KeyS", ctrlKey: true });
+    down({ key: "Escape", code: "Escape" });
+    down({ key: "b", code: "KeyB" });
+    expect(lastOf("quick_filter")).toEqual({ tab: 2, text: "b" });
+    // once Rust has answered, its filter counts again
+    act(() => listeners["hold://snapshot"]!({ payload: { ...structuredClone(filtered), panes: withFilter(filtered.panes, "b") } }));
+    act(() => listeners["hold://snapshot"]!({ payload: { ...structuredClone(filtered), panes: withFilter(filtered.panes, "xy") } }));
+    down({ key: "End", code: "End" });
+    down({ key: "z", code: "KeyZ" });
+    expect(lastOf("quick_filter")).toEqual({ tab: 2, text: "xyz" });
   } finally {
     answers.get_snapshot = fixture;
   }

@@ -344,6 +344,7 @@ impl Core {
             | Action::InsertName
             | Action::InsertPath
             | Action::InsertPanePath
+            | Action::CommandLine
             | Action::CommandHistory
             | Action::Complete
             | Action::ClearLine
