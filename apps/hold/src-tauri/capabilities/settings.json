@@ -17,6 +17,8 @@
     "allow-files-focus",
     "allow-settings-open-file",
     "allow-settings-show-backup",
+    "allow-settings-save-now",
+    "allow-settings-show-file",
     "allow-keymap-try",
     "allow-keymap-set",
     "allow-keymap-reset",

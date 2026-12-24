@@ -109,6 +109,8 @@ fn main() {
             commands::settings::files_focus,
             commands::settings::settings_open_file,
             commands::settings::settings_show_backup,
+            commands::settings::settings_save_now,
+            commands::settings::settings_show_file,
         ])
         .setup(move |app| {
             app::setup(app, started)?;
