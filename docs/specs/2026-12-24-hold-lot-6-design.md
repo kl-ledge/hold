@@ -165,6 +165,8 @@ Voir la partie suivante.
 
 - Terminal : la première liste propose « Terminal Windows » et « Console Windows », la seconde « PowerShell 7 », « Windows PowerShell », « Invite de commandes », puis une ligne par distribution WSL installée (« Ubuntu (WSL) »). Un programme absent du PC n'est pas proposé. Défaut : Terminal Windows et PowerShell 7 s'ils sont là, sinon la console et Windows PowerShell.
 - Un choix qui a disparu depuis (programme désinstallé, distribution supprimée) reste affiché dans sa liste, en italique gris, suivi de « (introuvable) ». `Ctrl Alt T` ouvre alors le défaut qui existe, et la ligne d'alerte de la fenêtre des fichiers le dit, une fois par session : « Terminal Windows est introuvable : PowerShell 7 s'ouvre dans la console Windows. Paramètres › Ligne de commande pour choisir. » (le nom de ce qui manque, puis ce qui s'ouvre). (Réponse à dev-back, PR 3, 2026-12-24.)
+  - Le même modèle pour les deux autres cas (**à faire valider par le propriétaire**) : seul le shell manque, « PowerShell 7 est introuvable : Windows PowerShell s'ouvre dans Terminal Windows. Paramètres › Ligne de commande pour choisir. » ; les deux manquent, « Terminal Windows et PowerShell 7 sont introuvables : Windows PowerShell s'ouvre dans la console Windows. Paramètres › Ligne de commande pour choisir. »
+  - Les noms sont ceux des listes : « Terminal Windows », « Console Windows », « PowerShell 7 », « Windows PowerShell », « Invite de commandes », « Ubuntu (WSL) ». L'hôte ouvert se dit « dans Terminal Windows » ou « dans la console Windows ».
 
 ### Archives (`Archives.dc.html`)
 
