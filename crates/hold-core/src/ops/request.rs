@@ -261,6 +261,33 @@ impl Work {
         }
     }
 
+    /// The folder it is about: its destination, else the one it acts in.
+    pub fn place(&self) -> Option<PathBuf> {
+        let of = |sources: &[Source]| path::parent(&sources.first()?.path);
+        match self {
+            // (without `folder`, it may be the copy's own path)
+            Work::Transfer { dest, folder, .. } | Work::Extract { dest, folder, .. } => {
+                match folder {
+                    true => Some(dest.clone()),
+                    false => path::parent(dest),
+                }
+            }
+            Work::Unpack { dest, .. } => Some(dest.clone()),
+            Work::Compress { dest, .. } => path::parent(dest),
+            Work::Duplicate { sources, .. }
+            | Work::Recycle { sources }
+            | Work::Delete { sources } => of(sources),
+            Work::Rename { to, .. } => path::parent(to),
+            Work::NewFolder { path } | Work::NewFile { path } => path::parent(path),
+            Work::OpenMember { archive, .. } => path::parent(archive),
+            Work::Check { archives } => path::parent(archives.first()?),
+            Work::Steps(steps) => path::parent(match steps.first()? {
+                Step::Recycle(path, _) | Step::RecycleMade { path, .. } => path,
+                Step::Restore { to, .. } | Step::Move { to, .. } | Step::Rename { to, .. } => to,
+            }),
+        }
+    }
+
     /// The paths an operation reads or writes, for the queue's lanes: the sources, then the
     /// destination.
     pub fn paths(&self) -> Vec<PathBuf> {
