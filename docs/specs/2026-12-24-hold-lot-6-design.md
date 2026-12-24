@@ -152,7 +152,7 @@ Voir la partie suivante.
 | Dossiers exclus | la liste de rustyfiles, plus les dossiers ajoutés ; Ajouter, Retirer, Rétablir la liste | `indexExcluded` | lot 5, décision 3 |
 | Dernières recherches | Effacer | `searchHistory`, `advancedNames` (existent) | lot 5 |
 
-- Cocher un lecteur lance sa construction tout de suite (l'état se voit dans Ctrl F, comme au lot 5) ; décocher le retire de l'index et libère sa mémoire.
+- Cocher un lecteur lance sa construction tout de suite (l'état se voit dans Ctrl F, portée « Partout », comme au lot 5) ; décocher le retire de l'index et libère sa mémoire.
 - Une exclusion se donne par nom (`node_modules`, partout) ou par chemin (`D:\Projets\archives-2019`, ce dossier) ; le dossier exclu reste trouvable, comme au lot 5.
 
 ### Ligne de commande (`Commande.dc.html`)
@@ -194,7 +194,7 @@ Maquettes : `Raccourcis`, `RaccourcisClair`, `Saisie`, `Conflit`, `Reservee`, `F
 
 ### La liste
 
-- Les 128 actions de `docs/shortcuts.md` (nombre vérifié par le test `shortcuts_md_counts_its_actions`), rangées dans ses 11 catégories : Navigation 20, Onglets 9, Sélection 9, Fichiers 24, Archives 4, Affichage 17, Recherche 15, Ligne de commande 7, Copies 4, Aperçu 11, Fenêtre et outils 8. La spec générale (106) et `docs/features.md` (117) sont corrigés. Le libellé, la catégorie et l'ordre viennent d'un catalogue sorti du test vers `hold-core` (étude, § 2), envoyé aux vues : pas de copie à la main côté TypeScript.
+- Les 130 actions de `docs/shortcuts.md` (nombre vérifié par le test `shortcuts_md_counts_its_actions`), rangées dans ses 11 catégories : Navigation 20, Onglets 9, Sélection 9, Fichiers 24, Archives 4, Affichage 17, Recherche 16, Ligne de commande 8, Copies 4, Aperçu 11, Fenêtre et outils 8. La spec générale (106) et `docs/features.md` (117) sont corrigés (130). Le libellé, la catégorie et l'ordre viennent d'un catalogue sorti du test vers `hold-core` (étude, § 2), envoyé aux vues : pas de copie à la main côté TypeScript.
 - Les touches fixes des vues (Échap et Entrée des dialogues, flèches des menus, touches d'édition de la ligne de commande) ne sont ni montrées ni modifiables (décision 9).
 - Une action annoncée par `docs/shortcuts.md` mais pas encore codée apparaît grisée (décision 15, `Grisees.dc.html`, la catégorie Fenêtre et outils : palette de commandes, nouvelle fenêtre, comparer et synchroniser les dossiers, menu principal, aide) : libellé en gris secondaire (`--ink2`) suivi d'une étiquette « Pas encore dans Hold » à bord pointillé, touches à demi-opacité, cellules non cliquables, pas de bouton Rétablir. Au survol, une bulle : « Cette action viendra dans un prochain lot. Ses touches restent réservées : les prendre pour une autre action demande confirmation. » Prendre une de ces touches passe par le bandeau de conflit, comme pour une action codée. La ligne du bas, dans cette catégorie : « 6 actions de cette catégorie ne sont pas encore dans Hold : leurs touches sont montrées, pas modifiables. » L'action `Paramètres` (`Ctrl ,`) est codée au lot 6.
 - Colonnes : Action, Raccourci, Autre combinaison, et le bouton Rétablir de la ligne (grisé quand la ligne n'est pas modifiée). Une action modifiée porte un point corail après son nom.
@@ -224,7 +224,7 @@ Maquettes : `Raccourcis`, `RaccourcisClair`, `Saisie`, `Conflit`, `Reservee`, `F
 
   Gardées telles quelles parce qu'elles servent déjà dans Hold : `F5` copie (Actualiser reste `Ctrl R`), `Retour arrière` remonte au parent (Précédent reste `Alt ←`), `Ctrl E` reste l'historique des commandes. Déjà comme dans l'Explorateur : `F2` renomme (lot 5, décision 14), `Alt D` et `Ctrl L` vont au chemin, `Ctrl C` `Ctrl X` `Ctrl V`, `Suppr`, `Alt Entrée`, `Alt ←` `Alt →`. Une action n'a que deux combinaisons : `Alt ↑` prend la place de `Ctrl PgPréc` pour le dossier parent (l'onglet de résultats garde `Retour arrière`, la même action). La barre des touches de fonction est la même dans les deux schémas. Cette table devient une troisième colonne « Explorateur » dans les tableaux de `docs/shortcuts.md` (vide = comme Hold, `—` = sans touche), vérifiée par un test comme la colonne Hold (étude, § 2). Elle se vérifie action par action contre l'Explorateur de Windows 11 au moment de l'écrire.
 - Choisir Explorateur ne change pas `letters` : une lettre seule va toujours où la rubrique Volets et onglets le dit **(R)**.
-- **L'import de Total Commander n'est pas un schéma** : le schéma Hold a déjà les touches de Total Commander, l'import y pose des changements (étude, § 2). L'ADR 0004, qui parle d'un schéma « import », et la maquette générale, qui en montre trois, sont corrigées.
+- **L'import de Total Commander n'est pas un schéma** : le schéma Hold a déjà les touches de Total Commander, l'import y pose des changements (étude, § 2). L'ADR 0004, qui parle d'un schéma « import », la maquette générale, qui en montre trois, et `docs/shortcuts.md:5`, qui l'annonce comme un schéma, sont corrigés.
 - Les changements de l'utilisateur se gardent à part et se posent sur le schéma choisi. Changer de schéma avec des changements ouvre un dialogue : « Passer au schéma Explorateur ? », ce que le schéma change, « Vos 2 changements » et leur liste, puis Annuler, Les abandonner, **Les garder**. Un changement gardé qui entre en conflit avec le nouveau schéma l'emporte, et la ligne du bas dit combien de touches du schéma il a déplacées.
 - « Tout rétablir » efface les changements et garde le schéma.
 
@@ -282,7 +282,7 @@ Avant d'importer, Hold garde une copie des parties de `settings.json` qu'il va c
 
 ## `settings.json`
 
-Les clés existantes ne changent pas (`showHidden`, `session`, `window`, `keymap`, `letters`, `functionBar`, `editor`, `commandHistory`, `favorites`, `searchHistory`, `indexDrives`, `advancedNames`). Les nouvelles ont toutes une valeur par défaut : un fichier du 0.5.0 se lit tel quel, et la version reste 3 tant qu'aucune clé ne change de sens (règle de `schema.rs`).
+Les clés existantes ne changent pas (`showHidden`, `session`, `window`, `keymap`, `letters`, `functionBar`, `editor`, `commandHistory`, `favorites`, `searchHistory`, `indexDrives`, `advancedNames`). Les nouvelles ont toutes une valeur par défaut : un fichier du 0.5.0 se lit, et sa migration en version 3 (celle de main : `letters` à `"commandLine"` passe au filtre) est écrite une fois, au lancement ; la version reste 3 tant qu'aucune clé ne change de sens (règle de `schema.rs`).
 
 ```json
 {
@@ -367,7 +367,7 @@ Validées entre 08:30Z et 08:32Z, « avec les recommandations », sauf la 6. Les
 12. **Onglets importés** (qitem-human-answer-5e6141aadd52fd5ae5cb). Retenu : ajoutés après les onglets ouverts, deux volets si Total Commander en avait deux.
 13. **Touche de Total Commander sans équivalent** (idem). Retenu : laissée à l'action de Hold qui l'a.
 14. **Copies : vitesse et vérification** (idem). Retenu : au lot 6.
-15. **Nombre d'actions** (idem). Retenu : 128 ; les actions annoncées mais pas codées apparaissent grisées, « Pas encore dans Hold ».
+15. **Nombre d'actions** (idem). Retenu : 128 ; devenu 130 avec la 0.7.0, qui ajoute « Aller à la ligne de commande » et « Passer du dossier à partout, et retour » (recalage de pilot-lead, 2026-12-24) ; les actions annoncées mais pas codées apparaissent grisées, « Pas encore dans Hold ».
 16. **Touches des actions pas encore codées** (validé à 08:49Z, avec les écrans `Couleur`, `CouleurClair`, `CouleurAttribut` et `Grisees`). Retenu : réservées ; les donner à une autre action passe par le bandeau de conflit.
 
 ## Compléments pour la PR 5 (questions de dev-front, 2026-12-24)
