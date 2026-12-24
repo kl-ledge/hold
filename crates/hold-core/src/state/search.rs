@@ -69,6 +69,17 @@ impl std::fmt::Debug for HereJob {
     }
 }
 
+/// How the search of a [`HereJob`] ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HereEnd {
+    /// The index answered; else the folder was walked.
+    pub by_index: bool,
+    /// Cut at [`MAX_HITS`] results.
+    pub truncated: bool,
+    /// The folder could not be read (a share cut, access refused), nor its search started.
+    pub unread: bool,
+}
+
 /// Where the field searches.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Scope {
@@ -197,6 +208,10 @@ pub(crate) struct Searches {
     done: bool,
     /// The index answered the folder's search: what it leaves out was not looked at.
     by_index: bool,
+    /// The folder could not be read.
+    unread: bool,
+    /// ↑ ↓ chose a result: it stays the one chosen as others come.
+    moved: bool,
     /// The last token given out.
     token: u64,
     /// The token whose answer `hits` holds.
@@ -233,6 +248,8 @@ impl Searches {
             scope: Scope::Everywhere,
             done: false,
             by_index: false,
+            unread: false,
+            moved: false,
             token: 0,
             answered: None,
             hits: Vec::new(),
@@ -281,6 +298,8 @@ impl Searches {
         self.token += 1;
         self.done = false;
         self.by_index = false;
+        self.unread = false;
+        self.moved = false;
         self.answered = None;
         self.hits.clear();
         self.more = false;
@@ -440,8 +459,12 @@ impl Core {
         hits.sort();
         s.more = hits.len() > MAX_HITS;
         hits.truncate(MAX_HITS);
+        // (a walk finds in any order: the best stays chosen until ↑ ↓ choose another)
+        let stays = s.moved || s.scope == Scope::Everywhere;
         let kept = match s.hits.get(s.chosen) {
-            Some(was) if s.answered == Some(token) => hits.iter().position(|h| h.path == was.path),
+            Some(was) if s.answered == Some(token) && stays => {
+                hits.iter().position(|h| h.path == was.path)
+            }
             _ => None,
         };
         match kept {
@@ -463,7 +486,8 @@ impl Core {
     /// More results of the folder's search of `token`, in any order; dropped when late.
     pub fn on_here_found(&mut self, token: u64, batch: Vec<Hit>) -> Effects {
         let s = &self.search;
-        if token != s.token {
+        // (closed: asked again when it opens)
+        if token != s.token || !s.open {
             return Effects::default();
         }
         let mut hits = s.current().map(<[Hit]>::to_vec).unwrap_or_default();
@@ -471,18 +495,18 @@ impl Core {
         self.on_search(token, hits)
     }
 
-    /// The folder's search of `token` ended: answered by the index (`by_index`) or walked,
-    /// cut at [`MAX_HITS`] results when `truncated`.
-    pub fn on_here_done(&mut self, token: u64, by_index: bool, truncated: bool) {
+    /// The folder's search of `token` ended.
+    pub fn on_here_done(&mut self, token: u64, end: HereEnd) {
         let s = &mut self.search;
         if token != s.token {
             return;
         }
         s.answered = Some(token);
         s.done = true;
-        s.by_index = by_index;
-        s.more |= truncated;
-        if by_index && s.excluded == Excluded::NotYet {
+        s.by_index = end.by_index;
+        s.unread = end.unread && s.hits.is_empty();
+        s.more |= end.truncated;
+        if end.by_index && s.excluded == Excluded::NotYet {
             s.excluded = Excluded::Showing;
         }
     }
@@ -515,6 +539,7 @@ impl Core {
         if n == 0 {
             return Effects::default();
         }
+        s.moved = true;
         s.chosen = s.chosen.saturating_add_signed(delta as isize).min(n - 1);
         s.settle();
         self.search_facts()
@@ -547,6 +572,9 @@ impl Core {
                 }
                 None => Effects::default(),
             };
+        }
+        if self.search.unread {
+            return Effects::default();
         }
         if self.search.current().is_some_and(<[Hit]>::is_empty) {
             // « Entrée chercher dans le contenu »
@@ -887,6 +915,8 @@ impl Core {
                 building()
             };
             Some(text::results(total, s.more, partial))
+        } else if s.unread {
+            None
         } else if hits.is_some() && !empty_text {
             Some(text::NO_RESULT.to_string())
         } else if empty_text && !s.history.is_empty() {
@@ -894,8 +924,13 @@ impl Core {
         } else {
             None
         };
-        let empty_line =
-            (hits.is_some() && total == 0).then(|| text::no_name_contains(&s.text, here.is_some()));
+        let empty_line = (hits.is_some() && total == 0).then(|| {
+            if s.unread {
+                text::UNREAD.to_string()
+            } else {
+                text::no_name_contains(&s.text, here.is_some())
+            }
+        });
         let history: Vec<PastSearch> = if empty_text {
             s.history
                 .iter()
@@ -912,6 +947,8 @@ impl Core {
             Some(text::footer(text::FOOTER_HISTORY, here.is_some()))
         } else if total > 0 {
             Some(text::footer(text::FOOTER, here.is_some()))
+        } else if s.unread {
+            Some(text::footer(&[], here.is_some()))
         } else if empty_line.is_some() {
             Some(text::footer(text::FOOTER_NOTHING, here.is_some()))
         } else {
@@ -932,7 +969,10 @@ impl Core {
                 && hits.is_some()
                 && (here.is_none() || s.by_index))
                 .then(|| text::EXCLUDED.to_string()),
-            content_too: empty_line.as_ref().map(|_| text::CONTENT_TOO.to_string()),
+            content_too: empty_line
+                .as_ref()
+                .filter(|_| !s.unread)
+                .map(|_| text::CONTENT_TOO.to_string()),
             empty_line,
             history,
             footer,

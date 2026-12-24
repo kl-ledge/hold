@@ -753,6 +753,20 @@ fn here(core: &mut Core, text: &str) -> HereJob {
     fx.here.expect("a search in the folder")
 }
 
+const WALKED: HereEnd = HereEnd {
+    by_index: false,
+    truncated: false,
+    unread: false,
+};
+const INDEXED: HereEnd = HereEnd {
+    by_index: true,
+    ..WALKED
+};
+const CUT: HereEnd = HereEnd {
+    truncated: true,
+    ..WALKED
+};
+
 fn folders(paths: &[&str]) -> Places {
     Places::Folders(paths.iter().map(PathBuf::from).collect())
 }
@@ -811,7 +825,7 @@ fn tab_switches_the_scope_and_searches_again() {
         first,
         vec![hit("facture", r"D:\Projets\facture.pdf", false)],
     );
-    core.on_here_done(first, true, false);
+    core.on_here_done(first, INDEXED);
     let v = view(&core);
     assert!(v.rows.is_empty() && v.empty_line.is_none());
     // and back
@@ -836,9 +850,9 @@ fn results_in_a_folder_come_in_parts_ranked() {
     let v = view(&core);
     let names: Vec<_> = v.rows.iter().map(|r| r.name.as_str()).collect();
     assert_eq!(names, ["note", "a note.txt"]);
-    assert_eq!(v.chosen, Some(1), "the row chosen stays on its result");
+    assert_eq!(v.chosen, Some(0), "the best one, until ↑ ↓ choose");
     assert_eq!(v.count_line.as_deref(), Some("2 résultats pour l'instant"));
-    core.on_here_done(job.token, false, false);
+    core.on_here_done(job.token, WALKED);
     let v = view(&core);
     assert_eq!(v.count_line.as_deref(), Some("2 résultats"));
     assert_eq!(v.index_line, r"D:\Projets");
@@ -855,7 +869,7 @@ fn nothing_found_waits_for_the_end_in_a_folder() {
     let v = view(&core);
     assert_eq!((v.empty_line, v.count_line), (None, None));
     assert!(core.search_open(false).is_empty(), "Enter waits too");
-    core.on_here_done(job.token, true, false);
+    core.on_here_done(job.token, INDEXED);
     let v = view(&core);
     assert_eq!(
         v.empty_line.as_deref(),
@@ -872,7 +886,7 @@ fn ten_thousand_results_in_a_folder_say_more() {
     let mut core = home();
     let job = here(&mut core, "n");
     core.on_here_found(job.token, vec![hit("n", r"D:\Projets\n.txt", false)]);
-    core.on_here_done(job.token, false, true);
+    core.on_here_done(job.token, CUT);
     assert!(view(&core).count_line.unwrap().starts_with("Plus de "));
 }
 
@@ -908,7 +922,7 @@ fn the_index_state_shows_everywhere_only() {
     core.on_here_found(job.token, vec![hit("x", r"D:\Projets\x", false)]);
     let building = vec![(PathBuf::from(r"D:\"), RootState::Building { percent: None })];
     assert!(core.on_index_state(building).is_empty());
-    core.on_here_done(job.token, false, false);
+    core.on_here_done(job.token, WALKED);
     assert_eq!(view(&core).count_line.as_deref(), Some("1 résultat"));
 }
 
@@ -917,10 +931,10 @@ fn the_gray_line_is_for_a_folder_the_index_answered() {
     let mut core = home();
     let job = here(&mut core, "x");
     core.on_here_found(job.token, vec![hit("x", r"D:\Projets\x", false)]);
-    core.on_here_done(job.token, false, false);
+    core.on_here_done(job.token, WALKED);
     assert_eq!(view(&core).excluded_line, None, "walked: nothing left out");
     let job = here(&mut core, "xy");
-    core.on_here_done(job.token, true, false);
+    core.on_here_done(job.token, INDEXED);
     assert!(view(&core).excluded_line.is_some());
 }
 
@@ -980,6 +994,69 @@ fn shift_enter_in_a_folder_starts_a_results_tab() {
     // nothing found: no tab
     let mut core = home();
     let job = here(&mut core, "rien");
-    core.on_here_done(job.token, true, false);
+    core.on_here_done(job.token, INDEXED);
     assert!(core.search_all().is_empty());
+}
+
+#[test]
+fn the_best_result_stays_chosen_and_in_sight_until_the_arrows_choose() {
+    let mut core = home();
+    let job = here(&mut core, "note");
+    core.on_here_found(
+        job.token,
+        vec![hit("note", r"D:\Projets\zz\vieille note.txt", false)],
+    );
+    let better = |from: usize| -> Vec<Hit> {
+        (from..from + 15)
+            .map(|n| hit("note", &format!(r"D:\Projets\note{n}.txt"), false))
+            .collect()
+    };
+    core.on_here_found(job.token, better(10));
+    core.on_here_found(job.token, better(30));
+    let v = view(&core);
+    assert_eq!((v.first, v.chosen), (0, Some(0)));
+    assert_eq!(v.rows[0].name, "note10.txt");
+    // ↓: that result stays the one chosen, whatever comes before it
+    core.search_step(1);
+    core.on_here_found(job.token, vec![hit("note", r"D:\Projets\note", false)]);
+    let v = view(&core);
+    assert_eq!(v.chosen, Some(2));
+    assert_eq!(v.rows[2].name, "note11.txt");
+}
+
+#[test]
+fn a_folder_that_cannot_be_read_is_not_said_empty() {
+    let mut core = home();
+    let job = here(&mut core, "facture");
+    core.on_here_done(
+        job.token,
+        HereEnd {
+            unread: true,
+            ..WALKED
+        },
+    );
+    let v = view(&core);
+    assert_eq!(
+        v.empty_line.as_deref(),
+        Some("Ce dossier n'a pas pu être lu.")
+    );
+    assert_eq!((v.count_line, v.content_too), (None, None));
+    assert_eq!(
+        v.footer,
+        Some(vec![("Tab".to_string(), "partout".to_string())])
+    );
+    assert!(core.search_open(false).is_empty());
+}
+
+#[test]
+fn results_come_after_the_field_was_left_are_asked_for_again() {
+    let mut core = home();
+    let job = here(&mut core, "note");
+    core.search_leave();
+    let late = vec![hit("note", r"D:\Projets\note.txt", false)];
+    assert!(core.on_here_found(job.token, late.clone()).is_empty());
+    core.on_here_done(job.token, WALKED);
+    let again = core.act(Action::SearchEverywhere, 10, 1).here.unwrap();
+    let fx = core.on_here_found(again.token, late);
+    assert_eq!(fx.search_facts.len(), 1, "its size and date are read");
 }
