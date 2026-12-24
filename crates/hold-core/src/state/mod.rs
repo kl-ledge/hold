@@ -39,6 +39,8 @@ mod advanced_tests;
 #[cfg(test)]
 mod agent_ops_tests;
 #[cfg(test)]
+mod agent_questions_tests;
+#[cfg(test)]
 mod agents_tests;
 #[cfg(test)]
 mod archive_tests;
