@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Hold 0.8.1 : deux volets dans une fenêtre étroite</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0}
+.hd{--bench:#12100c;--pane:#221f1b;--side:#1e1b17;--card:#2c2924;--raise:#35312d;--ink:#f3eee6;--ink2:#a09a93;--line:#f3eee617;--line2:#f3eee62b;--coral:#f27a63;--cur:#f27a6338;--folder:#d7a35a}
+.hl{--bench:#e7e2da;--pane:#fbf7f1;--side:#f3efe9;--card:#fffefb;--raise:#e9e5df;--ink:#251e14;--ink2:#70685c;--line:#251e141c;--line2:#251e1433;--coral:#d6543d;--cur:#d6543d2e;--folder:#c48a35}
+.mono{font-family:'Geist Mono',monospace}
+</style>
+</helmet>
+<!-- The two panes of the files window, in Détails: the header of the columns and the first rows -->
+<div class="{{themeClass}}" style="width: {{winW}}; display: flex; gap: 6px; padding: 6px; box-sizing: border-box; background: var(--bench); color: var(--ink); font-family: 'Geist', system-ui, sans-serif; font-size: 13px; line-height: 20px">
+<sc-for list="{{panes}}" as="p" hint-placeholder-count="2">
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; border-radius: 12px; background: var(--pane); box-shadow: 0 0 0 1px {{p.edge}}; overflow: hidden">
+<div style="display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border-bottom: 1px solid var(--line); color: var(--ink2); font-size: 12px"><span class="mono" style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{p.path}}</span></div>
+<div style="display: grid; grid-template-columns: {{tracks}}; gap: 8px; align-items: center; height: 30px; padding: 0 24px 0 12px; font-size: 12px; color: var(--ink2); border-bottom: 1px solid var(--line)">
+<sc-for list="{{heads}}" as="h" hint-placeholder-count="4"><span title="{{h.title}}" style="min-width: 0; overflow: hidden; white-space: nowrap; text-align: {{h.align}}; color: {{h.color}}">{{h.t}}</span></sc-for>
+</div>
+<sc-for list="{{p.rows}}" as="r" hint-placeholder-count="6">
+<div style="display: grid; grid-template-columns: {{tracks}}; gap: 8px; align-items: center; height: 28px; margin: 0 6px; padding: 0 18px 0 6px; border-radius: 6px; background: {{r.bg}}">
+<sc-for list="{{r.cells}}" as="c" hint-placeholder-count="4"><span class="{{c.cls}}" style="min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: {{c.align}}; color: {{c.color}}; font-size: {{c.size}}">{{c.t}}</span></sc-for>
+</div>
+</sc-for>
+</div>
+</sc-for>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["sombre","clair"],"default":"sombre"},"largeur":{"editor":"number","default":683},"regle":{"editor":"enum","options":["etroite","aujourdhui"],"default":"etroite"},"$preview":{"width":683,"height":260}}'>
+class Component extends DCLogic {
+  renderVals() {
+    // The window's width in CSS px; each pane takes half, less the gaps.
+    const W = +this.props.largeur || 683;
+    const pane = (W - 18) / 2;
+    const NAME_MIN = 120; // Nom never narrower than this
+    const own = { ext: 64, size: 84, modified: 128 };
+    // Columns step aside in this order when Nom would go under NAME_MIN; they stay checked in Affichage › Colonnes.
+    const order = ['ext', 'modified', 'size'];
+    let shown = ['ext', 'size', 'modified'];
+    const room = (cols) => pane - 36 - cols.reduce((n, c) => n + own[c] + 8, 0);
+    if (this.props.regle !== 'aujourdhui') for (const c of order) { if (room(shown) >= NAME_MIN) break; shown = shown.filter((x) => x !== c); }
+    const hidden = ['ext', 'size', 'modified'].filter((c) => !shown.includes(c));
+    const names = { ext: 'Ext.', size: 'Taille', modified: 'Modifié' };
+    const more = hidden.length ? `⋯ ${hidden.length}` : '';
+    const tracks = ['minmax(0, 1fr)', ...shown.map((c) => own[c] + 'px'), ...(more ? ['auto'] : [])].join(' ');
+    const heads = [{ t: 'Nom ↑', align: 'left', color: 'var(--ink)', title: '' }, ...shown.map((c) => ({ t: names[c], align: c === 'size' ? 'right' : 'left', color: 'var(--ink2)', title: '' })),
+      ...(more ? [{ t: more, align: 'right', color: 'var(--ink2)', title: `Masqué faute de place : ${hidden.map((c) => names[c]).join(', ')}. Élargir la fenêtre ou passer à un volet (Ctrl F11) les rend.` }] : [])];
+    const files = (list, cur) => list.map(([n, e, s, d], i) => {
+      const dir = s === '<DIR>';
+      const name = shown.includes('ext') || !e ? n : `${n}.${e}`;
+      const v = { ext: dir ? '' : e, size: s, modified: d };
+      return { bg: i === cur ? 'var(--cur)' : 'transparent', cells: [
+        { t: (dir ? '▸ ' : '') + name, align: 'left', color: dir ? 'var(--ink)' : 'var(--ink)', cls: '', size: '13px' },
+        ...shown.map((c) => ({ t: v[c], align: c === 'size' ? 'right' : 'left', color: 'var(--ink2)', cls: c === 'modified' || c === 'size' ? 'mono' : '', size: '12px' })),
+        ...(more ? [{ t: '', align: 'right', color: '', cls: '', size: '12px' }] : [])] };
+    });
+    const left = [['..', '', '<DIR>', '24/12/2026 09:12'], ['apps', '', '<DIR>', '24/12/2026 17:40'], ['docs', '', '<DIR>', '24/12/2026 16:58'], ['Cargo', 'toml', '2,1 Ko', '23/12/2026 11:02'], ['README', 'md', '6,4 Ko', '24/12/2026 10:15'], ['berth-installeur', 'msi', '48,2 Mo', '22/12/2026 18:30']];
+    const right = [['..', '', '<DIR>', '01/12/2026 08:00'], ['Factures', '', '<DIR>', '20/12/2026 14:22'], ['rapport-annuel', 'pdf', '1,8 Mo', '19/12/2026 09:41'], ['photos-noel', 'zip', '47,6 Mo', '24/12/2026 12:05'], ['notes', 'txt', '3,2 Ko', '24/12/2026 15:30'], ['budget-2027', 'xlsx', '88,0 Ko', '23/12/2026 17:12']];
+    return { themeClass: this.props.theme === 'clair' ? 'hl' : 'hd', winW: W + 'px', tracks, heads,
+      panes: [{ path: 'D:\\Projets\\berth\\*.*', edge: 'var(--coral)', rows: files(left, 4) }, { path: 'E:\\Sauvegarde\\2026-12\\*.*', edge: 'var(--line)', rows: files(right, -1) }] };
+  }
+}
+</script>
+</body>
+</html>
