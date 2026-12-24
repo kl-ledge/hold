@@ -20,7 +20,7 @@ export const SECTION_KEYS: Record<SettingsSection, readonly SettingKey[]> = {
   display: ["uiScale", "showHidden"],
   panes: ["newTabView", "newTabSort", "newTabPath", "newTabAt", "functionBar", "letters"],
   commandLine: ["commandLine", "terminal"],
-  copies: ["deleteDefault", "confirmRecycle"],
+  copies: ["speedLimit", "verify", "deleteDefault", "confirmRecycle"],
   // (the drives, both lists as one row: the drives indexed now, then those indexed by default; see `resetList`)
   search: ["indexDrives", "indexExcluded"],
   archives: ["enterOpens", "archiveFormat", "archiveLevel", "deleteAfter", "rememberPasswords"],
