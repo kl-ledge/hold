@@ -14,6 +14,8 @@
 //!   cancelled copy never costs the file that was there. Just before the swap the old file
 //!   is offered to [`Tracker::on_replaced`], which keeps it in the Recycle Bin
 //!   ([`Tracker::keeping_replaced_in_bin`]).
+//! * A "Replace" that was answered about one file ([`Resolve::ReplaceOnly`]) replaces no other
+//!   (added for Hold): the file is looked at again just before the swap.
 //! * A copy into the items' own folder names each copy `name (2).ext` (rustyfiles left this
 //!   to the shell's "name - Copy").
 //! * Small files are spread over folders: threads writing into the same folder wait on its
@@ -92,6 +94,66 @@ impl Conflict {
     pub fn mismatched(&self) -> bool {
         self.src_dir != self.dst_dir
     }
+
+    /// What it says of the arriving item.
+    pub fn arriving(&self) -> Seen {
+        Seen {
+            dir: self.src_dir,
+            size: self.src_size,
+            time: self.src_time,
+        }
+    }
+
+    /// What it says of the item there.
+    pub fn there(&self) -> Seen {
+        Seen {
+            dir: self.dst_dir,
+            size: self.dst_size,
+            time: self.dst_time,
+        }
+    }
+}
+
+/// What a conflict shows of an item: enough to see that another one took its name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Seen {
+    /// A folder.
+    pub dir: bool,
+    /// Its size; of no meaning for a folder.
+    pub size: u64,
+    /// Its modification time.
+    pub time: Option<SystemTime>,
+}
+
+impl Seen {
+    /// What is at `p` now; `None` when nothing is.
+    ///
+    /// # Errors
+    ///
+    /// It cannot be looked at.
+    pub fn now(p: &Path) -> std::io::Result<Option<Self>> {
+        match std::fs::symlink_metadata(crate::wide::verbatim(p)) {
+            Ok(m) => Ok(Some(Self {
+                dir: m.is_dir(),
+                size: if m.is_dir() { 0 } else { m.len() },
+                time: m.modified().ok(),
+            })),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Whether both are one item, as far as a conflict tells: times to the millisecond, which is
+    /// what a listing and a look at the file agree on everywhere.
+    pub fn same(&self, other: &Self) -> bool {
+        let ms = |t: Option<SystemTime>| {
+            t.and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis())
+        };
+        self.dir == other.dir
+            && (self.dir || self.size == other.size)
+            && ms(self.time) == ms(other.time)
+    }
 }
 
 /// The answer to one conflict.
@@ -99,6 +161,9 @@ impl Conflict {
 pub enum Resolve {
     /// The arriving file takes the name; the one there goes ([`Tracker::on_replaced`]).
     Replace,
+    /// The same, for this file and no other: one that is no longer it when its turn comes stays,
+    /// and is in [`Tracker::changed`].
+    ReplaceOnly(Seen),
     /// The arriving item is left where it is.
     Skip,
     /// The arriving item is kept beside under the first free `name (n).ext`.
@@ -130,6 +195,8 @@ struct Job {
     op: Op,
     /// The destination exists and is to be replaced.
     replace: bool,
+    /// Only if it is still this one.
+    only: Option<Seen>,
 }
 
 /// What a transfer will do, worked out before anything is written.
@@ -355,6 +422,7 @@ impl Plan {
                     size: RENAME_WEIGHT,
                     op: Op::Rename,
                     replace: false,
+                    only: None,
                 });
                 self.undo.push((src.into(), dst.into()));
             }
@@ -370,6 +438,7 @@ impl Plan {
                     size: meta.len(),
                     op: Op::Copy,
                     replace: false,
+                    only: None,
                 });
                 self.undo.push((src.into(), dst.into()));
             }
@@ -403,6 +472,7 @@ impl Plan {
                         size,
                         op,
                         replace: false,
+                        only: None,
                     },
                 ));
             }
@@ -480,6 +550,7 @@ impl Plan {
                         size: m.len(),
                         op: Op::Copy,
                         replace: false,
+                        only: None,
                     });
                 }
             }
@@ -491,7 +562,10 @@ impl Plan {
     fn resolve(&mut self, answers: &[Resolve]) {
         let conflicts = std::mem::take(&mut self.conflicts);
         for ((c, mut job), r) in conflicts.into_iter().zip(answers.iter().cloned()) {
-            let mut r = if r == Resolve::Replace && c.mismatched() {
+            let replaces = |r: &Resolve| matches!(r, Resolve::Replace | Resolve::ReplaceOnly(_));
+            // (a file where a folder was, or the other way, since)
+            let other_kind = matches!(&r, Resolve::ReplaceOnly(seen) if seen.dir != c.src_dir);
+            let mut r = if replaces(&r) && (c.mismatched() || other_kind) {
                 Resolve::KeepBoth
             } else {
                 r
@@ -499,13 +573,17 @@ impl Plan {
             // Two sources of one name into one destination (rustyfiles issue 2190): the first
             // "replace" takes the name; a second would write over it, and a move would then
             // delete both sources leaving one file. It is kept beside it, as "keep both" does.
-            if r == Resolve::Replace && self.taken.contains(&key(&job.dst)) {
+            if replaces(&r) && self.taken.contains(&key(&job.dst)) {
                 r = Resolve::KeepBoth;
             }
             match r {
                 Resolve::Skip => {}
-                Resolve::Replace => {
+                Resolve::Replace | Resolve::ReplaceOnly(_) => {
                     job.replace = true;
+                    job.only = match r {
+                        Resolve::ReplaceOnly(seen) => Some(seen),
+                        _ => None,
+                    };
                     self.replaced += c.dst_size;
                     self.taken.insert(key(&job.dst));
                     self.undo.push((job.src.clone(), job.dst.clone()));
@@ -844,19 +922,69 @@ fn move_into_place(from: &Path, to: &Path, replace: bool) -> windows::core::Resu
 /// # Errors
 ///
 /// Windows' error for the move; `to` is then still there (unless the bin took it and would
-/// not give it back: its place there stays in [`Tracker::binned`], for the undo).
-pub fn replace_with(from: &Path, to: &Path, tracker: &Tracker) -> std::io::Result<()> {
-    replace_into(from, to, tracker)
-        .map_err(|e| std::io::Error::from_raw_os_error(e.code().0 & 0xFFFF))
+/// not give it back: its place there stays in [`Tracker::binned`], for the undo). With `only`,
+/// also when `to` is no longer that file: it is then in [`Tracker::changed`].
+pub fn replace_with(
+    from: &Path,
+    to: &Path,
+    only: Option<Seen>,
+    tracker: &Tracker,
+) -> std::io::Result<()> {
+    replace_into(from, to, only, tracker).map_err(|e| match e {
+        NotReplaced::Changed => std::io::Error::other("another file is there"),
+        NotReplaced::Refused(e) => std::io::Error::from_raw_os_error(e.code().0 & 0xFFFF),
+    })
 }
 
-fn replace_into(from: &Path, to: &Path, tracker: &Tracker) -> windows::core::Result<()> {
+/// Whether something is at `to` to be replaced; `None` when it is not `only`, the one that may be:
+/// it is then in [`Tracker::changed`]. Without `only`, whatever is there may be.
+fn may_replace(to: &Path, only: Option<Seen>, tracker: &Tracker) -> Option<bool> {
+    let Some(only) = only else {
+        return Some(true);
+    };
+    match Seen::now(to) {
+        Ok(None) => Some(false),
+        Ok(Some(now)) if now.same(&only) => Some(true),
+        _ => {
+            lock(&tracker.changed).push(to.to_path_buf());
+            None
+        }
+    }
+}
+
+/// Why an item did not get its place.
+#[derive(Debug)]
+enum NotReplaced {
+    /// The file there is not the one that may be replaced; it is in [`Tracker::changed`].
+    Changed,
+    /// Windows' error.
+    Refused(windows::core::Error),
+}
+
+impl From<windows::core::Error> for NotReplaced {
+    fn from(e: windows::core::Error) -> Self {
+        NotReplaced::Refused(e)
+    }
+}
+
+fn replace_into(
+    from: &Path,
+    to: &Path,
+    only: Option<Seen>,
+    tracker: &Tracker,
+) -> Result<(), NotReplaced> {
+    let there = || may_replace(to, only, tracker).ok_or(NotReplaced::Changed);
+    if !there()? {
+        return Ok(move_into_place(from, to, false)?);
+    }
     let kept = tracker.replaced(to);
-    let r = move_into_place(from, to, kept == fileops::Kept::No);
+    // (the bin that would not take it may have been long to say so)
+    let over = kept == fileops::Kept::No && there()?;
+    let r = move_into_place(from, to, over);
     if r.is_err() && kept == fileops::Kept::Elsewhere {
         put_back(to, tracker);
     }
-    r
+    Ok(r?)
 }
 
 /// The old item at `to`, which the bin took for a replace that failed, back in its place.
@@ -886,14 +1014,14 @@ fn part_name(dst: &Path, tag: &str) -> PathBuf {
     dst.with_file_name(format!(".{name}.{tag}.holdpart"))
 }
 
-/// One job; `Err` = leave it to the shell.
-fn run_job(j: &Job, run: &Run) -> windows::core::Result<()> {
+/// One job; refused by Windows = leave it to the shell.
+fn run_job(j: &Job, run: &Run) -> Result<(), NotReplaced> {
     match j.op {
         Op::Rename => {
             let r = if j.replace {
-                replace_into(&j.src, &j.dst, run.tracker)
+                replace_into(&j.src, &j.dst, j.only, run.tracker)
             } else {
-                move_into_place(&j.src, &j.dst, false)
+                move_into_place(&j.src, &j.dst, false).map_err(NotReplaced::from)
             };
             run.count(j.size, Some(&j.src));
             r
@@ -903,12 +1031,20 @@ fn run_job(j: &Job, run: &Run) -> windows::core::Result<()> {
             let _ = std::fs::remove_file(&tmp);
             copy_file(&j.src, &tmp, j.size, run)?;
             // the new content is whole beside it: only now is the old one let go
-            replace_into(&tmp, &j.dst, run.tracker).inspect_err(|_| {
+            replace_into(&tmp, &j.dst, j.only, run.tracker).inspect_err(|_| {
                 let _ = std::fs::remove_file(&tmp);
             })
         }
-        Op::Copy => copy_file(&j.src, &j.dst, j.size, run),
+        Op::Copy => Ok(copy_file(&j.src, &j.dst, j.size, run)?),
     }
+}
+
+/// A single file that failed here.
+struct Failed {
+    src: PathBuf,
+    dst: PathBuf,
+    /// The only file it may replace.
+    only: Option<Seen>,
 }
 
 /// What a transfer did here: undo pairs, files copied (source, copy), and what is left for
@@ -916,8 +1052,8 @@ fn run_job(j: &Job, run: &Run) -> windows::core::Result<()> {
 #[derive(Default)]
 struct Outcome {
     undo: Vec<(PathBuf, PathBuf)>,
-    /// Single files that failed here: (source, destination folder).
-    failed: Vec<(PathBuf, PathBuf)>,
+    /// The single files that failed here.
+    failed: Vec<Failed>,
     /// Top-level sources the shell should transfer whole.
     whole: Vec<PathBuf>,
     copied: Vec<(PathBuf, PathBuf)>,
@@ -1046,7 +1182,11 @@ fn run_jobs(mut p: Plan, tracker: &Tracker, threads: usize) -> Outcome {
                     let Some(j) = jobs.get(i) else { return };
                     match run_job(j, &run) {
                         Ok(()) => lock(&done).push(i),
-                        Err(e) => {
+                        // (never the shell's: it stays, its source too)
+                        Err(NotReplaced::Changed) => {
+                            trace!("fastcopy: {} is another file", j.dst.display());
+                        }
+                        Err(NotReplaced::Refused(e)) => {
                             if !run.cancelled() {
                                 trace!("fastcopy: {} → shell ({e})", j.src.display());
                                 lock(&failed).push(i);
@@ -1074,15 +1214,14 @@ fn run_jobs(mut p: Plan, tracker: &Tracker, threads: usize) -> Outcome {
             }
         }
     }
-    let failed: Vec<(PathBuf, PathBuf)> = failed
+    let failed: Vec<Failed> = failed
         .into_inner()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .into_iter()
-        .filter_map(|i| {
-            jobs[i]
-                .dst
-                .parent()
-                .map(|d| (jobs[i].src.clone(), d.to_path_buf()))
+        .map(|i| Failed {
+            src: jobs[i].src.clone(),
+            dst: jobs[i].dst.clone(),
+            only: jobs[i].only,
         })
         .collect();
     let done_indices = done
@@ -1207,10 +1346,15 @@ fn finish(
     }
     // failed single files: one shell call per destination folder
     let mut by_dir: Vec<(PathBuf, Vec<PathBuf>)> = Vec::new();
-    for (f, d) in &out.failed {
+    for f in &out.failed {
+        // (the shell's engine would replace what is there: looked at again)
+        let Some(d) = f.dst.parent() else { continue };
+        if may_replace(&f.dst, f.only, tracker).is_none() {
+            continue;
+        }
         match by_dir.iter_mut().find(|(x, _)| x == d) {
-            Some((_, v)) => v.push(f.clone()),
-            None => by_dir.push((d.clone(), vec![f.clone()])),
+            Some((_, v)) => v.push(f.src.clone()),
+            None => by_dir.push((d.to_path_buf(), vec![f.src.clone()])),
         }
     }
     for (d, fs) in by_dir {

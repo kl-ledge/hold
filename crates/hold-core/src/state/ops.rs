@@ -6,7 +6,7 @@
 //! [`Core::on_op_room`] and [`Core::on_op_done`]. Its results reach the lists through the
 //! watch (task 3): nothing is listed again here.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
@@ -203,6 +203,16 @@ enum OpState {
     Running,
     Paused,
     Ended(pace::Outcome),
+}
+
+/// An operation to add to the list.
+struct NewOp {
+    id: OpId,
+    work: Work,
+    title: String,
+    asker: Asker,
+    origin: Origin,
+    queued: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -1171,12 +1181,16 @@ impl Core {
                     works.push(Work::Recycle { sources: bin });
                 }
                 if !gone.is_empty() {
-                    works.push(Work::Delete { sources: gone });
+                    works.push(Work::Delete {
+                        sources: gone,
+                        seen: Vec::new(),
+                    });
                 }
                 works
             }
             DialogKind::Delete => vec![Work::Delete {
                 sources: d.sources.clone(),
+                seen: Vec::new(),
             }],
             // (their own commands: `password_submit`, `account_submit`)
             DialogKind::Password | DialogKind::Account => return fx,
@@ -1267,7 +1281,15 @@ impl Core {
             self.ops.history.new_op();
         }
         let id = self.next_op();
-        self.add_op(id, work, title, Asker::Person(tab), origin, queued, fx);
+        let new = NewOp {
+            id,
+            work,
+            title,
+            asker: Asker::Person(tab),
+            origin,
+            queued,
+        };
+        self.add_op(new, fx);
         id
     }
 
@@ -1288,21 +1310,26 @@ impl Core {
         undoes: Option<OpId>,
         fx: &mut Effects,
     ) {
-        let origin = Origin::Agent { undoes };
-        self.add_op(id, work, title, Asker::Agent(agent), origin, false, fx);
+        let new = NewOp {
+            id,
+            work,
+            title,
+            asker: Asker::Agent(agent),
+            origin: Origin::Agent { undoes },
+            queued: false,
+        };
+        self.add_op(new, fx);
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn add_op(
-        &mut self,
-        id: OpId,
-        work: Work,
-        title: String,
-        asker: Asker,
-        origin: Origin,
-        queued: bool,
-        fx: &mut Effects,
-    ) {
+    fn add_op(&mut self, new: NewOp, fx: &mut Effects) {
+        let NewOp {
+            id,
+            work,
+            title,
+            asker,
+            origin,
+            queued,
+        } = new;
         let short = work.is_short();
         let quiet = match asker {
             Asker::Person(_) => false,
@@ -1589,6 +1616,9 @@ impl Core {
                 ..
             }) = self.op_mut(op)
             {
+                // (asked again about a file that changed, only the last answer is right)
+                let again: HashSet<String> = given.iter().map(|(p, _)| path::key(p)).collect();
+                answers.retain(|(p, _)| !again.contains(&path::key(p)));
                 answers.extend(given.iter().cloned());
             }
             self.give_answer(op, OpAnswer::Conflicts(given), &mut fx);
@@ -1976,7 +2006,7 @@ impl Core {
                 Done::Created { path } | Done::Unpacked { path, .. } => vec![path.clone()],
             })
             .collect();
-        if let Work::Delete { sources } = work {
+        if let Work::Delete { sources, .. } = work {
             touched.extend(sources.iter().map(|s| s.path.clone()));
         }
         for x in &touched {

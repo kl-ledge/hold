@@ -304,6 +304,81 @@ fn each_answer_to_a_conflict() {
     }
 }
 
+/// « Remplacer » is for the file shown, in an extraction too, under its name or another: one
+/// changed while the question waited is asked about again, one changed after the answer stays.
+#[test]
+fn a_file_changed_since_the_question_is_not_replaced() {
+    let own = Own::new("changed");
+    let zip = own.zip("a.zip", &[("a.txt", b"neuf"), ("b.txt", b"neuf")]);
+    let all = [member("a.txt", false), member("b.txt", false)];
+    let into = extract(&zip, &all, "", &own.out());
+    let named = extract(&zip, &all[..1], "", &own.out().join("b.txt"));
+    for (work, during, after) in [
+        (&into, true, false),
+        (&named, true, false),
+        (&into, false, false),
+        (&named, false, false),
+        (&into, false, true),
+        (&named, false, true),
+    ] {
+        let _ = fs::remove_dir_all(own.out());
+        fs::create_dir(own.out()).unwrap();
+        for name in ["a.txt", "b.txt"] {
+            fs::write(own.out().join(name), "ancien").unwrap();
+        }
+        let b = own.out().join("b.txt");
+        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (told, at) = (asked.clone(), b.clone());
+        let ctl = OpCtl::answering(move |list| {
+            let mut told = told.lock().unwrap();
+            if told.is_empty() && during {
+                fs::write(&at, "un autre").unwrap();
+            }
+            told.push(list.len());
+            let replace = |c: &hold_core::state::Conflict| path::join(&c.folder, &c.name);
+            list.iter()
+                .map(|c| (replace(c), Resolve::Replace))
+                .collect()
+        });
+        // (once one file is extracted, the other changes: whichever comes first)
+        let late = Arc::new(std::sync::Mutex::new(None));
+        if after {
+            let (late, dir) = (late.clone(), own.out());
+            TOLD_OF.set(Some(Box::new(move |at: &Path| {
+                let mut late = late.lock().unwrap();
+                if late.is_none() {
+                    let other = if at.ends_with("a.txt") {
+                        "b.txt"
+                    } else {
+                        "a.txt"
+                    };
+                    fs::write(dir.join(other), "un autre").unwrap();
+                    *late = Some(other);
+                }
+            })));
+        }
+        let out = own.ops.run(work, &ctl);
+        TOLD_OF.set(None);
+        out_of_bin(&out);
+        let first = asked.lock().unwrap()[0];
+        let want = if during { vec![first, 1] } else { vec![first] };
+        assert_eq!(*asked.lock().unwrap(), want, "{work:?}");
+        let late = *late.lock().unwrap();
+        assert_eq!(late.is_some(), after);
+        let there = fs::read_to_string(own.out().join(late.unwrap_or("b.txt"))).unwrap();
+        assert_eq!(there, if after { "un autre" } else { "neuf" }, "{work:?}");
+        let failed: Vec<_> = (out.failed.iter())
+            .map(|f| (f.name.as_str(), f.message.as_str()))
+            .collect();
+        let want: Vec<_> = (late.iter())
+            .map(|name| (*name, crate::ops::words::NOT_REPLACED))
+            .collect();
+        assert_eq!(failed, want, "{work:?}");
+        let names = tree(&own.out()).len();
+        assert_eq!(names, 2, "nothing left aside");
+    }
+}
+
 /// Extracted where it is, an archive that holds a file of its own name is not replaced by it.
 #[test]
 fn f5_never_replaces_the_archive_it_reads() {
@@ -1012,6 +1087,7 @@ fn an_old_file_set_aside_goes_last_or_comes_back() {
     };
     let mut r = Replaced {
         aside: vec![set_aside("a.txt"), set_aside("b.txt"), set_aside("c.txt")],
+        ..super::Replaced::default()
     };
     // a: replaced. b: the new one took another name. c: someone took the place meanwhile
     fs::write(own.out().join("a.txt"), "neuf").unwrap();
