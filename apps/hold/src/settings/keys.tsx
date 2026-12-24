@@ -1,7 +1,7 @@
 import { documentDir } from "@tauri-apps/api/path";
 import { open as openFile, save as saveFile } from "@tauri-apps/plugin-dialog";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { keymapExport, keymapImport, keymapPreview, keymapReset, keymapScheme, keymapSet, keymapTry } from "../lib/ipc";
+import { keymapDropUnread, keymapExport, keymapImport, keymapPreview, keymapReset, keymapScheme, keymapSet, keymapTry } from "../lib/ipc";
 import type {
   Action,
   KeyCategory,
@@ -211,9 +211,9 @@ export function keysDoneText(done: KeyDone, undone: boolean): string {
     }
     case "resetAll":
       return `Raccourcis rétablis : ${changesText(done.changes)} ${done.changes > 1 ? "effacés" : "effacé"}.`;
-    // (provisional sentence, not in the spec: the front's to word)
+    // not in the spec: pilot-lead's sentence, the owner's (2026-12-24 19:47Z)
     case "dropped":
-      return done.count > 1 ? `${done.count} entrées non comprises retirées de settings.json.` : "1 entrée non comprise retirée de settings.json.";
+      return `Entrées retirées de settings.json : ${done.count}.`;
     case "scheme": {
       const base = `Schéma : ${SCHEME_NAMES[done.scheme]}.`;
       if (done.displaced === 0) return base;
@@ -574,6 +574,17 @@ export function KeysSection({ ctx }: { ctx: KeysContext }) {
           <button type="button" className="hold-set-banner-button" onClick={ctx.openFile}>
             Ouvrir settings.json
           </button>
+          {notes.others.length > 0 && (
+            <button
+              type="button"
+              className="hold-set-banner-button"
+              data-quiet
+              disabled={locked}
+              onClick={() => send("keymap_drop_unread", keymapDropUnread())}
+            >
+              Retirer ces entrées
+            </button>
+          )}
         </div>
       )}
       <div className="hold-keys-cols" aria-hidden="true">
