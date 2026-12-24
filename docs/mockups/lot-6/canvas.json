@@ -282,6 +282,14 @@
       "title": "30 · Retirer un groupe non vide (à valider)",
       "is_interactive": false
     },
+    "Parametre.dc.html": {
+      "x": 5440,
+      "y": 5520,
+      "w": 1280,
+      "h": 800,
+      "title": "31 · Touche à paramètre : Alt 1…9 (à valider)",
+      "is_interactive": false
+    },
     "Liste.dc.html": {
       "x": 2720,
       "y": 5520,
@@ -326,6 +334,7 @@
     "Retablir.dc.html",
     "Chercher.dc.html",
     "Groupe.dc.html",
+    "Parametre.dc.html",
     "Liste.dc.html"
   ],
   "notes": {

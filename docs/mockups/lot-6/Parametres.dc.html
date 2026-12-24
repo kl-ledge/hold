@@ -288,7 +288,7 @@ kbd.alt{background:var(--card);color:var(--ink3);box-shadow:0 0 0 1px var(--line
 </sc-if>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["sombre","clair"],"default":"sombre"},"scene":{"editor":"enum","options":["general","casse","retablir","groupe","chercher","liste","notes","grisees","couleur","couleur-attribut","general-sans-tc","affichage","volets","favoris","raccourcis","saisie","conflit","reservee","filtre","vide","schema","exporte","importer","copies","recherche","commande","archives","visionneuse","tc","tc-resultat"],"default":"general"},"$preview":{"width":1280,"height":800}}'>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["sombre","clair"],"default":"sombre"},"scene":{"editor":"enum","options":["general","parametre","casse","retablir","groupe","chercher","liste","notes","grisees","couleur","couleur-attribut","general-sans-tc","affichage","volets","favoris","raccourcis","saisie","conflit","reservee","filtre","vide","schema","exporte","importer","copies","recherche","commande","archives","visionneuse","tc","tc-resultat"],"default":"general"},"$preview":{"width":1280,"height":800}}'>
 class Component extends DCLogic {
   // ---- controls of a form row ----
   seg(opts, on) { return { seg: opts.map((t, i) => ({ t, on: String(i === on), bg: i === on ? 'var(--raise)' : 'transparent', color: i === on ? 'var(--ink)' : 'var(--ink2)', weight: i === on ? '500' : '400' })) }; }
@@ -333,19 +333,21 @@ class Component extends DCLogic {
     if (sc === 'vide') G = [];
     if (sc === 'grisees') G = [{ name: 'Fenêtre et outils', rows: [['Palette de commandes', 'Ctrl K', 'Ctrl Maj P'], ['Paramètres', 'Ctrl ,', ''], ['Nouvelle fenêtre', 'Ctrl N', ''], ['Comparer les dossiers', 'Maj F2', ''], ['Synchroniser les dossiers', 'Ctrl Maj S', ''], ['Menu principal', 'F10', ''], ['Aide', 'F1', ''], ['Quitter', 'Alt F4', '']] }];
     const notYet = sc === 'grisees' ? { 'Palette de commandes': 1, 'Nouvelle fenêtre': 1, 'Comparer les dossiers': 1, 'Synchroniser les dossiers': 1, 'Menu principal': 1, 'Aide': 1 } : {};
+    if (sc === 'parametre') G = [{ name: 'Onglets', rows: [...G[1].rows.slice(0, 6), ['Aller à l’onglet 1 à 9', 'Alt 1…9', '']] }];
     if (sc === 'saisie' || sc === 'conflit' || sc === 'reservee') G = [{ name: 'Navigation', rows: G[0].rows.slice(5) }, G[1]];
     if (sc === 'schema') G = this.keyGroups().map(g => ({ name: g.name, rows: g.rows.map(r => r) }));
-    const edited = { saisie: 'Échanger les volets', conflit: 'Échanger les volets', reservee: 'Échanger les volets' }[sc];
+    const edited = { parametre: 'Aller à l’onglet 1 à 9', saisie: 'Échanger les volets', conflit: 'Échanger les volets', reservee: 'Échanger les volets' }[sc];
     return G.map(g => ({ name: g.name, rows: g.rows.map(([action, key, alt]) => {
       const ed = action === edited;
       let keys = kk(key), editText = '', conflict = null;
       if (ed && sc === 'saisie') { keys = []; editText = 'Appuyez sur la combinaison…'; }
+      if (ed && sc === 'parametre') { keys = []; editText = 'Modificateur et un chiffre…'; }
       if (ed && sc === 'conflit') { keys = kk('Alt ↓', '0 0 0 1px var(--coral)'); conflict = { title: 'Alt ↓ est déjà pris par « Historique des dossiers ».', text: 'Prendre la touche laisse « Historique des dossiers » sans raccourci. Échanger lui donne Ctrl U.', buttons: [this.btn('Prendre la touche', 'primary'), this.btn('Échanger'), this.btn('Annuler', 'quiet')] }; }
       if (ed && sc === 'reservee') { keys = kk('Win E', '0 0 0 1px var(--coral)'); conflict = { title: 'Windows garde Win E pour lui.', text: 'Les combinaisons avec la touche Windows, Ctrl Alt Suppr et Alt Tab ne parviennent pas à Hold. Choisissez-en une autre.', buttons: [this.btn('Réessayer', 'primary'), this.btn('Annuler', 'quiet')] }; }
       if (sc === 'conflit' && action === 'Historique des dossiers') keys = kk(key, '0 0 0 1px var(--warn)');
       const isChanged = !!changed[action] && sc !== 'schema';
       const greyed = !!notYet[action];
-      return { action, keys, alt: kk(alt), noAlt: !alt, none: !ed && !key, editing: ed && sc === 'saisie', editText, conflict,
+      return { action, keys, alt: kk(alt), noAlt: !alt, none: !ed && !key, editing: ed && (sc === 'saisie' || sc === 'parametre'), editText, conflict,
         greyed, labelColor: greyed ? 'var(--ink2)' : 'var(--ink)', keyOpacity: greyed ? '0.5' : '1', resetVis: greyed ? 'hidden' : 'visible',
         tip: greyed && action === 'Nouvelle fenêtre' ? 'Cette action viendra dans un prochain lot. Ses touches restent réservées : les prendre pour une autre action demande confirmation.' : '',
         changed: isChanged, resetOpacity: isChanged ? '1' : '0.35',
@@ -390,7 +392,7 @@ class Component extends DCLogic {
   renderVals() {
     const sc = this.props.scene || 'general';
     const theme = this.props.theme === 'clair' ? 'clair' : 'sombre';
-    const keysScenes = ['notes', 'grisees', 'raccourcis', 'saisie', 'conflit', 'reservee', 'filtre', 'vide', 'schema', 'exporte', 'importer'];
+    const keysScenes = ['parametre', 'notes', 'grisees', 'raccourcis', 'saisie', 'conflit', 'reservee', 'filtre', 'vide', 'schema', 'exporte', 'importer'];
     const isKeys = keysScenes.includes(sc);
     const sectionOf = { general: 'Général', 'general-sans-tc': 'Général', tc: 'Général', 'tc-resultat': 'Général', affichage: 'Affichage', casse: 'Général', retablir: 'Copies', groupe: 'Favoris', chercher: 'Copies', liste: 'Volets et onglets', couleur: 'Affichage', 'couleur-attribut': 'Affichage', volets: 'Volets et onglets', favoris: 'Favoris', copies: 'Copies', recherche: 'Recherche et index', commande: 'Ligne de commande', archives: 'Archives', visionneuse: 'Visionneuse' };
     const current = isKeys ? 'Raccourcis clavier' : sectionOf[sc];
@@ -526,6 +528,7 @@ class Component extends DCLogic {
     const schemeOn = sc === 'schema' ? 1 : 0;
     let dialog = null, toast = false, toastUndo = false, toastColor = 'var(--ink2)';
     if (sc === 'grisees') K.footText = '6 actions de cette catégorie ne sont pas encore dans Hold : leurs touches sont montrées, pas modifiables.';
+    if (sc === 'parametre') K.footText = 'Les neuf touches changent ensemble : Ctrl 3 donne Ctrl 1…9. Échap annule.';
     if (sc === 'conflit' || sc === 'saisie' || sc === 'reservee') K.footText = 'Échap annule la saisie, Retour arrière retire la combinaison. Une touche de l’aperçu ou de la recherche ne gêne pas celles des volets.';
     if (sc === 'schema') dialog = { w: '560px', title: 'Passer au schéma Explorateur ?', text: 'Le schéma Explorateur ajoute les touches de l’Explorateur de Windows qui ne prennent la place d’aucune autre : Alt ↑ remonte au parent, Ctrl Maj N crée un dossier, Ctrl Maj 6 et Ctrl Maj 2 changent la vue. F5 copie toujours, Retour arrière remonte toujours.',
       items: [{ bg: 'var(--card)', mark: '!', markColor: 'var(--warn)', name: 'Vos 2 changements', sum: 'Dossiers favoris (Ctrl Maj D), Vue icônes (Ctrl 1)', more: '' }],

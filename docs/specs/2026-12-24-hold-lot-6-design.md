@@ -435,3 +435,40 @@ Validées entre 08:30Z et 08:32Z, « avec les recommandations », sauf la 6. Les
 - **Lecteur coché dont l'index se construit** : « en construction · 62 % » à la place du nombre de noms (sur le modèle du lot 5, « Index en construction : D: 62 % »).
 - **Groupe vide** : « Aucun favori ».
 
+## Compléments pour les PR 6 à 12, et restes des PR 4 et 5 (à faire valider par le propriétaire, 2026-12-24)
+
+Relevé d'avance par design-ux (annuler, vide, en cours, erreur), complété par dev-back et dev-front.
+
+### Copies (PR 6)
+
+- Ligne du bas : « Vitesse : limitée à 20 Mo/s. », « Vitesse : sans limite. », « Vérifier après la copie : oui. » / « non. ».
+- Champ Mo/s : chiffres seuls, de 1 à 10 000 ; vide ou 0 met le champ en rouge et n'enregistre rien, sans message.
+- La phrase « Se change aussi dans la fenêtre des copies » (jamais dessinée) devient « Vaut pour toutes les copies en cours. » ; la fenêtre des copies dit seulement la limite : « 62 % · 20 Mo/s, limitée · encore 3:10 ».
+- La limite vaut pour les copies et les déplacements, pas pour l'extraction ni la compression ; un déplacement sur le même volume est un renommage, sans limite ni vérification.
+- Vérification : la ligne de la copie dit « Vérification · 38 % ». Une copie qui diffère reste en place : « La copie de rapport.pdf diffère de l'original. » ; une relecture impossible : « Impossible de relire la copie de rapport.pdf : <raison de Windows>. » ; les deux avec les boutons des erreurs du lot 3 (Réessayer, Ignorer). Un déplacement vers un autre volume vérifie avant de supprimer l'original, et garde l'original si la copie diffère.
+
+### Affichage (PR 7 et 8)
+
+- Colonne Attributs : en-tête « Attr. », info-bulle « Attributs : L lecture seule, C caché, S système, A archive » ; une cellule sans attribut reste vide.
+- Ligne du bas : « Colonne Attributs affichée. » / « masquée. », « Colonnes : ordre changé. » ; une largeur tirée dans le volet ne dit rien.
+- Couleurs, ligne du bas : « Règle ajoutée : Archives. », « Règle modifiée : Archives. », « Règle supprimée : Archives. », « Règle déplacée : Archives. », « Couleurs des fichiers : activées. » / « désactivées. ». Liste vide : « Aucune règle pour l'instant. » au-dessus de « Ajouter une règle ».
+
+### Raccourcis (PR 9 et 10)
+
+- Ligne du bas : « Copier : Ctrl Maj C. » ; « Copier : non attribué. » ; Prendre la touche : « Alt ↓ va à Favoris ; Historique des dossiers n'a plus de touche. » ; Échanger : « Favoris et Historique des dossiers ont échangé leurs touches. » ; Rétablir une ligne : « Copier : touches par défaut. » ; Tout rétablir, sans dialogue : « Raccourcis rétablis : 2 changements effacés. » ; « Schéma : Explorateur. » ; import : « Importé : 5 changements, dont 2 nouveaux. ».
+- Import : « Ce fichier n'est pas un fichier de raccourcis de Hold. » ; « Ce fichier vient d'une version plus récente de Hold : 2 entrées ignorées. ». Export : « Impossible d'enregistrer dans D:\…\hold-raccourcis.json : <raison de Windows>. ».
+- Touches à paramètre (`Parametre.dc.html`) : la ligne montre « Alt 1…9 » ; en saisie, « Modificateur et un chiffre… », et la ligne du bas « Les neuf touches changent ensemble : Ctrl 3 donne Ctrl 1…9. Échap annule. ». Même chose pour « Ctrl Alt lettre ».
+
+### Total Commander (PR 11 et 12)
+
+- Carte de Général pendant la recherche : « Recherche de Total Commander… », bouton grisé. (Rien trouvé : `TcAbsent`, déjà validé.)
+- Fichier qui n'est pas un wincmd.ini : « Ce fichier ne ressemble pas à un wincmd.ini : aucune section de Total Commander. » ; fichier illisible : « Impossible de lire wincmd.ini : <raison de Windows>. ».
+- Annuler l'import : un dialogue seulement si des réglages repris ont changé depuis, « Annuler l'import ? Les raccourcis et les favoris reviennent à leur état du 24/12/2026 ; vos changements faits depuis dans ces catégories sont perdus. », Annuler et « Annuler l'import » ; puis la ligne du bas, « Import annulé : les réglages d'avant sont revenus. ».
+- L'import en cours grise « Importer 4 catégories », sans autre texte.
+
+### Favoris et Recherche (restes des PR 4 et 5)
+
+- Historique des recherches : « Aucune recherche gardée » quand les deux sont vides (Effacer grisé) ; sinon « 1 dans Ctrl F, 1 nom dans Alt F7 », au singulier quand il le faut.
+- Fiche du dessous : un groupe choisi, « Groupe choisi » avec le Nom seul ; à l'ouverture, la première ligne est choisie ; liste vide : « Aucun favori : l'étoile ou Ctrl D en ajoutent. » à la place de l'arbre.
+- Sans texte, découlant de la maquette : glisser montre un trait accent de 2 px entre deux lignes, ou le groupe visé sur `--coralSoft` ; F2 et Nouveau groupe utilisent le champ du F2 de la liste des fichiers.
+
