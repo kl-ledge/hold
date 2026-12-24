@@ -394,7 +394,7 @@ Validées entre 08:30Z et 08:32Z, « avec les recommandations », sauf la 6. Les
 - **Textes de la ligne du bas** : « <libellé> : <choix tel qu'écrit>. » ; interrupteurs : « Fichiers cachés et système : affichés. » / « masqués. », « Barre des touches de fonction : affichée. » / « masquée. », « Ligne de commande : affichée. » / « masquée. » ; cases : « Confirmer avant la corbeille : oui. » / « non. », « Retour à la ligne : oui. » / « non. » ; accent remis à Berth : « Accent : celui de Berth. » ; « Terminal : Terminal Windows, PowerShell 7. » ; « Éditeur : notepad++.exe. » (le nom du fichier) ; « Historique des commandes effacé. ». Après Annuler : « Annulé : Thème revient à Sombre. », sans bouton. Historique : « 50 dernières commandes » (le maximum), « 12 dernières commandes », « La dernière commande », « Aucune commande » avec Effacer grisé.
 - **Visionneuse, Éditeur sur « Celui de Windows pour ce type »** : le champ et Parcourir… sont masqués.
 
-### À faire valider par le propriétaire
+### Validé par le propriétaire (2026-12-24 à 10:57Z)
 
 - **Ligne du bas après Rétablir** : « Rubrique Copies rétablie : 3 réglages. », avec Annuler. Après Annuler : « Annulé : la rubrique Copies revient comme avant. », sans bouton.
 
