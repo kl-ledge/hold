@@ -48,6 +48,12 @@ pub trait OpSource: Send + Sync + 'static {
     /// What the recycle bin refuses of `paths` (a network drive, a USB key, an item larger
     /// than the bin, the bin switched off). Blocks: called on a worker.
     fn bin_refused(&self, paths: &[PathBuf]) -> Vec<PathBuf>;
+    /// Those of `paths` the recycle bin is not sure to take, for an agent: more than
+    /// [`bin_refused`](Self::bin_refused) says (an item larger than what a bin takes by default, all
+    /// those that do not fit in it together). Blocks: called on a request's thread.
+    fn not_for_bin(&self, paths: &[PathBuf]) -> Vec<PathBuf> {
+        self.bin_refused(paths)
+    }
     /// What tells the item at `path` from another that takes its name later, for a deletion an agent
     /// asks ([`agent_ask_delete`](hold_core::state::Core::agent_ask_delete)); `None` when it is not
     /// there or nothing tells it (a folder on a disk that numbers none): nobody can then be sure of
@@ -487,7 +493,9 @@ impl OpCtl {
         self.0.cancel.clone()
     }
 
-    /// Whether an agent asked for it.
+    /// Whether an agent asked for it: Windows then opens no window, whatever it refuses
+    /// (`hold-win`'s `Tracker::quiet`), and no password the
+    /// person gave is used.
     pub fn quiet(&self) -> bool {
         self.0.quiet
     }
@@ -642,6 +650,11 @@ pub mod words {
     pub const STALLED: &str = "Windows ne répond pas.";
     /// An undo would delete for good what the recycle bin does not take: left as it is.
     pub const BIN_REFUSES: &str = "La corbeille ne prend pas cet élément : il est laissé.";
+    /// Only the shell's engine can do it, and it would have to ask about a name taken.
+    pub const TAKEN: &str = "Un élément porte déjà ce nom dans le dossier de destination, et celui-ci contient un lien ou n'est pas lisible en entier : il est laissé tel quel.";
+    /// An agent's item that only the shell's engine can do, when there is no shell.
+    pub const NEEDS_EXPLORER: &str =
+        "Hold ne peut pas traiter cet élément sans l'Explorateur : il est laissé tel quel.";
     /// A « Remplacer » found another file than the one its question showed.
     pub const NOT_REPLACED: &str =
         "Ce fichier a changé depuis la question : il n'a pas été remplacé.";

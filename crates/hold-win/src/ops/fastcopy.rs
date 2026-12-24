@@ -27,7 +27,8 @@
 //! Left to the shell engine, so behaviour stays Explorer's where it matters: items containing
 //! links or junctions, paths that are not plain file system paths, and files that fail here
 //! (access denied, in use, …), retried through the shell at the end, which can ask for
-//! elevation.
+//! elevation. A quiet operation (an agent's, [`Tracker::quiet`]) leaves it only the first two, and
+//! only what it can do without a window: what fails here is told with Windows' reason.
 //!
 //! Left out of rustyfiles' engine for Hold: the crash journal and its resume (lot 8), the
 //! disk kinds chosen by hand and the WSL download marks. Without [`Tracker::verify`], a move
@@ -44,6 +45,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicI32, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
+use windows::Win32::Foundation::E_FAIL;
 use windows::Win32::Storage::FileSystem::{
     COPY_FILE_FAIL_IF_EXISTS, COPYFILE_FLAGS, COPYFILE2_CALLBACK_CHUNK_FINISHED,
     COPYFILE2_EXTENDED_PARAMETERS, COPYFILE2_MESSAGE, COPYFILE2_MESSAGE_ACTION,
@@ -52,7 +54,7 @@ use windows::Win32::Storage::FileSystem::{
     GetFileAttributesW, MOVE_FILE_FLAGS, MOVEFILE_REPLACE_EXISTING, MoveFileExW,
     SetFileAttributesW,
 };
-use windows::core::PCWSTR;
+use windows::core::{HRESULT, PCWSTR};
 
 use super::engine_guard::{self as guard, NoShellEngine, PartlyDone};
 use super::fileops::{self, NoRoom, Tracker, Transfer, lock};
@@ -1067,6 +1069,10 @@ struct Outcome {
     copied: Vec<(PathBuf, PathBuf)>,
     src_dirs: Vec<PathBuf>,
     cancelled: bool,
+    /// Windows' code for each of `failed`, by its place.
+    codes: HashMap<PathBuf, HRESULT>,
+    /// The folders that could not be made: (source, place, Windows' code), those above first.
+    unmade: Vec<(PathBuf, PathBuf, HRESULT)>,
 }
 
 /// Plans, asks about conflicts and room, and runs a transfer with Hold's engine (`rename`
@@ -1169,13 +1175,22 @@ fn file_system(root: &str) -> String {
 
 /// Creates the plan's folders and runs its jobs (already ordered) on `threads` threads.
 fn run_jobs(mut p: Plan, tracker: &Tracker, threads: usize) -> Outcome {
+    let mut unmade = Vec::new();
     for d in &p.dirs {
         if let Err(e) = std::fs::create_dir(d)
             && e.kind() != std::io::ErrorKind::AlreadyExists
         {
             trace!("fastcopy: mkdir {}: {e}", d.display());
+            unmade.push((d.clone(), fileops::hresult(&e)));
         }
     }
+    let from: HashMap<&PathBuf, &PathBuf> = match unmade.is_empty() {
+        true => HashMap::new(),
+        false => p.new_dirs.iter().map(|(src, to)| (to, src)).collect(),
+    };
+    let unmade = (unmade.into_iter())
+        .filter_map(|(to, code)| Some(((*from.get(&to)?).clone(), to, code)))
+        .collect();
     let jobs = std::mem::take(&mut p.jobs);
     let run = Run::new(tracker, jobs.iter().map(|j| j.size.max(1)).sum::<u64>());
     let next = AtomicUsize::new(0);
@@ -1184,6 +1199,7 @@ fn run_jobs(mut p: Plan, tracker: &Tracker, threads: usize) -> Outcome {
     std::thread::scope(|s| {
         for _ in 0..threads.clamp(1, jobs.len().max(1)) {
             s.spawn(|| {
+                let _no_box = fileops::NoErrorBox::when(tracker.quiet);
                 loop {
                     run.wait_if_paused();
                     if run.cancelled() {
@@ -1200,7 +1216,7 @@ fn run_jobs(mut p: Plan, tracker: &Tracker, threads: usize) -> Outcome {
                         Err(NotReplaced::Refused(e)) => {
                             if !run.cancelled() {
                                 trace!("fastcopy: {} → shell ({e})", j.src.display());
-                                lock(&failed).push(i);
+                                lock(&failed).push((i, e.code()));
                             }
                         }
                     }
@@ -1225,11 +1241,13 @@ fn run_jobs(mut p: Plan, tracker: &Tracker, threads: usize) -> Outcome {
             }
         }
     }
-    let failed: Vec<Failed> = failed
+    let failed = failed
         .into_inner()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let codes = (failed.iter().map(|&(i, code)| (jobs[i].dst.clone(), code))).collect();
+    let failed: Vec<Failed> = failed
         .into_iter()
-        .map(|i| Failed {
+        .map(|(i, _)| Failed {
             src: jobs[i].src.clone(),
             dst: jobs[i].dst.clone(),
             only: jobs[i].only,
@@ -1269,6 +1287,8 @@ fn run_jobs(mut p: Plan, tracker: &Tracker, threads: usize) -> Outcome {
         copied,
         src_dirs: p.src_dirs,
         cancelled,
+        codes,
+        unmade,
     }
 }
 
@@ -1313,6 +1333,17 @@ pub fn transfer(
         .cloned()
         .partition(|s| kind == Transfer::Move && same_volume(s, dest_dir));
     in_parts(kind, &here, &there, dest_dir, &tracker)
+}
+
+/// [`transfer`] as from another volume: copies, then, for a move, the sources that go.
+#[cfg(test)]
+pub(super) fn across(
+    kind: Transfer,
+    sources: &[PathBuf],
+    dest_dir: &Path,
+    tracker: &Arc<Tracker>,
+) -> anyhow::Result<bool> {
+    in_parts(kind, &[], sources, dest_dir, tracker)
 }
 
 /// [`transfer`] of the sources moved on one volume (`here`), then of the others. What the first
@@ -1386,8 +1417,11 @@ fn finish(
     sources: &[PathBuf],
     dest_dir: &Path,
     tracker: &Arc<Tracker>,
-    out: Outcome,
+    mut out: Outcome,
 ) -> anyhow::Result<bool> {
+    if tracker.quiet {
+        refuse(&mut out, tracker);
+    }
     lock(&tracker.results).extend(out.undo.iter().cloned());
     if out.cancelled || tracker.cancelled() {
         return Ok(false);
@@ -1450,6 +1484,12 @@ fn finish(
                 walk_dirs(s, &mut dirs);
             }
         }
+        // (a quiet operation asks nobody to copy an empty folder that could not be made: it stays)
+        let unmade: HashSet<&Path> = (out.unmade.iter())
+            .filter(|_| tracker.quiet)
+            .map(|(src, ..)| src.as_path())
+            .collect();
+        dirs.retain(|d| !d.ancestors().any(|up| unmade.contains(up)));
         dirs.sort_by_key(|d| d.components().count());
         dirs.dedup();
         if !super::fastdelete::remove_verified(&files, &dirs) {
@@ -1475,6 +1515,26 @@ fn finish(
     Ok(ok)
 }
 
+/// For a quiet operation, tells what Windows refused, which the shell's engine is not asked for: each
+/// folder that could not be made, once for all it holds, then each file. Neither counts as a result.
+fn refuse(out: &mut Outcome, tracker: &Tracker) {
+    let unmade: HashSet<PathBuf> = out.unmade.iter().map(|(_, to, _)| to.clone()).collect();
+    let under = |to: &Path| to.ancestors().any(|up| unmade.contains(up));
+    let mut failures = lock(&tracker.failures);
+    for (src, to, code) in &out.unmade {
+        if !to.parent().is_some_and(under) {
+            failures.push((*code, Some(src.clone())));
+        }
+    }
+    for f in std::mem::take(&mut out.failed) {
+        if !under(&f.dst) && may_replace(&f.dst, f.only, tracker).is_some() {
+            let code = out.codes.get(&f.dst).copied().unwrap_or(E_FAIL);
+            failures.push((code, Some(f.src)));
+        }
+    }
+    out.undo.retain(|(_, to)| !under(to));
+}
+
 /// The tracker for the single files Hold's engine could not write, handed to the shell's
 /// engine. Its results stay its own (those files' undo is covered by their folder), but its
 /// progress goes to the operation's card and the card's Pause and Stop hold it.
@@ -1485,6 +1545,7 @@ fn leftover_tracker(main: &Arc<Tracker>) -> Arc<Tracker> {
         main.cancel.clone(),
     );
     t.paused = main.paused.clone();
+    t.quiet = main.quiet;
     Arc::new(t)
 }
 
