@@ -45,6 +45,8 @@ Une case vide veut dire « pas de touche par défaut » : l’action existe, à 
 | Aller à l’onglet 1 à 9 | `Alt 1…9` |  |
 | Verrouiller l’onglet |  |  |
 
+À deux volets, fermer le seul onglet d’un volet ferme ce volet ; l’autre reste seul et prend le clavier. `Ctrl F11` le rouvre à droite, avec son onglet. Un onglet verrouillé ne se ferme pas.
+
 ## Sélection
 
 | Action | Raccourci | Autre combinaison |
@@ -165,6 +167,7 @@ Les autres touches y gardent leur action, à leur façon : `Entrée` ouvre le r�
 
 | Action | Raccourci | Autre combinaison |
 |---|---|---|
+| Aller à la ligne de commande | `Ctrl /` |  |
 | Insérer le nom sous le curseur | `Ctrl Entrée` |  |
 | Insérer le chemin complet | `Ctrl Maj Entrée` |  |
 | Insérer le chemin du volet | `Ctrl P` |  |
@@ -217,14 +220,14 @@ Les autres touches y gardent leur action, à leur façon : `Entrée` ouvre le r�
 
 - Une combinaison déjà prise est signalée à la saisie : la garder ailleurs, l’échanger, ou annuler.
 - Les touches propres à un contexte (aperçu, ligne de commande, fenêtre de copie) peuvent reprendre une combinaison des volets : elles ne s’appliquent que là.
-- Les lettres tapées seules vont dans la ligne de commande, comme dans Total Commander. Un réglage les envoie au saut rapide par nom à la place.
+- Les lettres tapées seules filtrent le volet, comme `Ctrl S` suivi de ces lettres ; sur un onglet déjà filtré, elles s’ajoutent au filtre. `Ctrl /` va à la ligne de commande. Le réglage `letters` envoie les lettres à la ligne de commande, comme dans Total Commander, ou au saut rapide par nom.
 - `Ctrl S` ouvre le badge du saut rapide en mode « Filtre » : la liste ne montre que les noms qui contiennent le texte tapé. Dans le badge, `Ctrl S` passe de « Filtre » à « Saut rapide » et retour, le texte gardé ; `Échap` enlève le filtre, `Entrée` ouvre l’entrée et l’enlève.
-- AltGr tape son caractère : une touche qui donne avec AltGr autre chose que sa simple lettre (`\` et `@` sur AZERTY, `€`) écrit ce caractère dans la ligne de commande, sans raccourci (AltGr 8 n’est pas `Ctrl \`). Une lettre seule avec AltGr vaut `Ctrl Alt lettre` : le saut rapide, jamais `Ctrl A`.
+- AltGr tape son caractère : une touche qui donne avec AltGr autre chose que sa simple lettre (`\` et `@` sur AZERTY, `€`) écrit ce caractère là où vont les lettres, sans raccourci (AltGr 8 n’est pas `Ctrl \`). Une lettre seule avec AltGr vaut `Ctrl Alt lettre` : le saut rapide, jamais `Ctrl A`.
 - `Ctrl Alt C` (copier les noms seuls) et `Ctrl Alt P` (mettre les copies en pause) ne font pas le saut rapide.
 - `Menu` est la touche Menu du clavier (à droite de la barre d’espace).
-- Les touches du pavé numérique (`Num+`, `Num-`, `Num*`, `Num/`) ne servent qu’avec Verr Num ; `+` et `*` du clavier principal tapent dans la ligne de commande.
+- Les touches du pavé numérique (`Num+`, `Num-`, `Num*`, `Num/`) ne servent qu’avec Verr Num ; `+` et `*` du clavier principal se tapent comme des lettres. `Ctrl /` vaut avec le `/` de l’un ou de l’autre.
 
-128 actions au total.
+129 actions au total.
 
 ## Changer les touches dans `settings.json`
 
@@ -232,7 +235,7 @@ En attendant l’écran Paramètres (lot 6), les touches se changent à la main 
 
 ```json
 {
-  "version": 2,
+  "version": 3,
   "keymap": [
     { "action": "tabNew", "keys": ["Ctrl+N"] },
     { "action": "editPath", "keys": [] },
@@ -245,12 +248,12 @@ En attendant l’écran Paramètres (lot 6), les touches se changent à la main 
 - Une touche prise par une entrée est retirée de l’action qui l’avait par défaut : avec `F2` donné à `tabNew`, Renommer sur place garde seulement `Maj F6`.
 - L’écriture d’une combinaison : les modificateurs `Ctrl`, `Alt`, `Shift` joints par `+`, puis la touche. La touche est une lettre ou un caractère (`Ctrl+\`), un chiffre par sa place sur le clavier (`Alt+Digit1`), `F1` à `F24`, ou l’un des noms `Enter`, `Backspace`, `Tab`, `Escape`, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight`, `Space`, `ContextMenu` (la touche Menu). Les touches `+`, `-`, `*` et `/` du pavé numérique s’écrivent `NumpadAdd`, `NumpadSubtract`, `NumpadMultiply` et `NumpadDivide` : ce ne sont pas celles du clavier principal. L’ordre des modificateurs et la casse ne comptent pas. `Maj` tenu pour taper un signe ne s’écrit pas : `+` est aussi `Maj =`.
 - Les actions du lot 1 : `open`, `parent`, `back`, `forward`, `driveRoot`, `drivesLeft`, `drivesRight`, `editPath`, `refresh`, `first`, `last`, `pageUp`, `pageDown`, `up`, `down`, `left`, `right`, `tabNew`, `tabOpenUnderCursor`, `tabClose`, `tabCloseOthers`, `tabReopen`, `tabNext`, `tabPrev`, `{ "tabGo": 1 }` à `{ "tabGo": 9 }`, `tabLock`, `viewDetails`, `viewIcons`, `sortName`, `sortExt`, `sortDate`, `sortSize`, `sortNone`, `sortReverse`, `toggleHidden`, `quit`.
-- Les actions du lot 2 : `otherPane`, `twoPanes`, `swapPanes`, `openLeft`, `openRight`, `mark`, `markNoSize`, `markUp`, `markDown`, `markAll`, `unmarkAll`, `markMask`, `unmarkMask`, `invertMarks`, `markSameExt`, `restoreMarks`, `folderSizes`, `favorites`, `history`, `{ "quickJump": "A" }` à `{ "quickJump": "Z" }`, `quickFilter` ; pour la ligne de commande, `insertName`, `insertPath`, `insertPanePath`, `commandHistory`, `complete`, `clearLine` ; et les touches de la barre : `view`, `edit` (qui agissent depuis le lot 4), `copyToOther`, `moveToOther`, `newFolder`, `delete`.
+- Les actions du lot 2 : `otherPane`, `twoPanes`, `swapPanes`, `openLeft`, `openRight`, `mark`, `markNoSize`, `markUp`, `markDown`, `markAll`, `unmarkAll`, `markMask`, `unmarkMask`, `invertMarks`, `markSameExt`, `restoreMarks`, `folderSizes`, `favorites`, `history`, `{ "quickJump": "A" }` à `{ "quickJump": "Z" }`, `quickFilter` ; pour la ligne de commande, `commandLine`, `insertName`, `insertPath`, `insertPanePath`, `commandHistory`, `complete`, `clearLine` ; et les touches de la barre : `view`, `edit` (qui agissent depuis le lot 4), `copyToOther`, `moveToOther`, `newFolder`, `delete`.
 - Les actions du lot 3 : `newFile`, `duplicate`, `renameInPlace`, `deletePermanent`, `clipCopy`, `clipCut`, `clipPaste`, `copyPath`, `copyNames`, `properties`, `contextMenu`, `undo`, `redo`, `showQueue`, `pauseAll`, `cancelCurrent` (sans touche) ; et `queue`, qui n’agit que dans les fenêtres Copier et Déplacer (sa touche `F2` y reste libre de celle de Renommer sur place).
 - Les actions du lot 4 : `quickView`, `enterArchive`, `compress`, `unpack`, `checkArchive` ; pour l’aperçu rapide, `focusPreview` ; pour la visionneuse, `viewerPrevious`, `viewerNext`, `viewerOpen`, `viewerClose`, `zoomIn`, `zoomOut`, `zoomReset` ; pour les deux, `scrollPageUp`, `scrollPageDown`, `scrollTop`, `scrollBottom`.
-- Où une touche agit dépend de son action, pas du fichier : `complete` et `clearLine` n’agissent que dans la ligne de commande ; `insertName`, `insertPath`, `insertPanePath` et `commandHistory` dans la liste comme dans la ligne ; `queue` et les actions du lot 4 où il est dit plus haut ; `quickView`, `edit` et `quit` dans la liste et dans la visionneuse ; toutes les autres dans la liste (tapées dans la ligne, elles rendent le clavier à la liste et y agissent). Une même combinaison peut donc servir une fois dans la liste et une fois dans la ligne : `Tab` passe à l’autre volet dans la liste et complète dans la ligne. Deux actions qui agissent au même endroit ne partagent pas une touche.
+- Où une touche agit dépend de son action, pas du fichier : `complete` et `clearLine` n’agissent que dans la ligne de commande ; `insertName`, `insertPath`, `insertPanePath`, `commandLine` et `commandHistory` dans la liste comme dans la ligne ; `queue` et les actions du lot 4 où il est dit plus haut ; `quickView`, `edit` et `quit` dans la liste et dans la visionneuse ; toutes les autres dans la liste (tapées dans la ligne, elles rendent le clavier à la liste et y agissent). Une même combinaison peut donc servir une fois dans la liste et une fois dans la ligne : `Tab` passe à l’autre volet dans la liste et complète dans la ligne. Deux actions qui agissent au même endroit ne partagent pas une touche.
 - Une action inconnue, une combinaison mal écrite ou une touche déjà prise par une entrée précédente sont ignorées et notées dans le journal (`trace.log` avec `HOLD_TRACE=1`). Hold démarre quand même, et l’entrée reste dans le fichier telle qu’elle est écrite.
-- Deux autres clés touchent au clavier, sans attendre Paramètres : `"letters"` dit où vont les lettres tapées dans un volet, `"commandLine"` (la ligne de commande, par défaut) ou `"quickJump"` (le saut rapide par nom, lot 2) ; `"functionBar"` montre (`true`, par défaut) ou cache (`false`) la barre des touches de fonction.
+- Deux autres clés touchent au clavier, sans attendre Paramètres : `"letters"` dit où vont les lettres tapées dans un volet, `"quickFilter"` (le filtre du volet, par défaut), `"commandLine"` (la ligne de commande) ou `"quickJump"` (le saut rapide par nom, lot 2) ; un fichier d’avant la version 3 qui dit `"commandLine"` passe une fois au filtre ; `"functionBar"` montre (`true`, par défaut) ou cache (`false`) la barre des touches de fonction.
 - La clé `"editor"` donne le programme de `F4` et de `Maj F4` : son chemin, par exemple `"C:\\Program Files\\Notepad++\\notepad++.exe"`. Sans elle, le Bloc-notes.
 - Aucune touche n’est écrite dans l’interface (info-bulles, menus) : seules la barre des touches de fonction (lot 2), qui montre les touches en vigueur, et Paramètres › Raccourcis (lot 6) en affichent.
 
@@ -260,7 +263,7 @@ Le menu des favoris (`Ctrl D`, l’étoile de la ligne du chemin) ajoute et reti
 
 ```json
 {
-  "version": 2,
+  "version": 3,
   "favorites": [
     {
       "name": "Projets",

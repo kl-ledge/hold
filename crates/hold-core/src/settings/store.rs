@@ -331,7 +331,7 @@ mod tests {
             LoadOutcome::Loaded(s, notes) => {
                 assert!(s.show_hidden);
                 assert_eq!(s.session.panes[0].tabs[0].path, r"D:\Projets");
-                assert_eq!(s.letters, super::super::Letters::CommandLine);
+                assert_eq!(s.letters, super::super::Letters::QuickFilter);
                 assert!(s.function_bar);
                 assert_eq!(s.command_history, ["dir", "notepad"]);
                 assert_eq!(notes.len(), 3, "{notes:?}");

@@ -19,3 +19,5 @@ Le propriétaire utilise Total Commander tous les jours. rustyfiles suit plutôt
 - Les touches réservées par Windows (Alt F4, Win+…) ne sont pas proposées à l'attribution.
 
 **Mise à jour du 2026-12-23 (lot 5).** F2 renomme, comme Maj F6, à la demande du propriétaire ; Actualiser garde Ctrl R seul. La décision ci-dessus n'est pas réécrite ; la liste à jour est dans [`docs/shortcuts.md`](../shortcuts.md).
+
+**Mise à jour du 2026-12-24.** À la demande du propriétaire, les lettres tapées seules filtrent le volet (Ctrl S) et Ctrl / va à la ligne de commande ; `letters` garde les deux autres choix. Spec : [`2026-12-24-hold-clavier-recherche-volets-design.md`](../specs/2026-12-24-hold-clavier-recherche-volets-design.md).

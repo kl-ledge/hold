@@ -16,7 +16,7 @@ use crate::state::View;
 /// The settings file's schema version. Bump it, and add a step to `migrate`, whenever a
 /// field changes meaning or goes; a field added with a default needs no bump. Version 2
 /// (lot 2) adds the second pane shown (`session.split`).
-pub const SETTINGS_VERSION: u32 = 2;
+pub const SETTINGS_VERSION: u32 = 3;
 
 /// Errors raised while reading, writing or migrating settings.
 #[derive(Debug)]
@@ -116,8 +116,10 @@ pub struct WindowPlace {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Letters {
-    /// Into the command line, which takes the keyboard (Total Commander's way).
+    /// To the quick filter (Ctrl S).
     #[default]
+    QuickFilter,
+    /// Into the command line, which takes the keyboard (Total Commander's way).
     CommandLine,
     /// To the quick jump by name.
     QuickJump,
@@ -144,7 +146,8 @@ pub struct Settings {
     /// `null` (absent) when no key is changed.
     #[serde(skip_serializing_if = "serde_json::Value::is_null")]
     pub keymap: serde_json::Value,
-    /// Where letters typed in a pane go: the command line (the default) or the quick jump.
+    /// Where letters typed in a pane go: the quick filter (the default), the command
+    /// line or the quick jump.
     /// A value this Hold does not know reads as the default ([`lenient_notes`] says so).
     #[serde(deserialize_with = "letters_or_default")]
     pub letters: Letters,
@@ -212,7 +215,7 @@ impl Default for Settings {
             session: Session::default(),
             window: None,
             keymap: serde_json::Value::Null,
-            letters: Letters::CommandLine,
+            letters: Letters::QuickFilter,
             function_bar: true,
             editor: None,
             command_history: Vec::new(),
@@ -338,11 +341,11 @@ mod tests {
     #[test]
     fn the_command_line_s_settings_have_defaults() {
         let s = Settings::default();
-        assert_eq!(s.letters, Letters::CommandLine);
+        assert_eq!(s.letters, Letters::QuickFilter);
         assert!(s.function_bar);
         assert!(s.command_history.is_empty());
         let json = serde_json::to_value(&s).unwrap();
-        assert_eq!(json["letters"], "commandLine");
+        assert_eq!(json["letters"], "quickFilter");
         assert_eq!(json["functionBar"], true);
         assert_eq!(json["commandHistory"], serde_json::json!([]));
         let read: Settings = serde_json::from_value(serde_json::json!({
