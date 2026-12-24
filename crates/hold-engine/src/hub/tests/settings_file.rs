@@ -197,12 +197,20 @@ fn a_file_that_cannot_be_read_now_is_not_written_over() {
         cleanup(&path);
         return;
     }
+    // (looked at while it still cannot be read: once readable, the settings thread may read
+    // it and then rightly write, before the test looks; a write replaces the file)
+    let seen = |path: &std::path::Path| {
+        use std::os::unix::fs::MetadataExt;
+        let m = std::fs::metadata(path).unwrap();
+        (m.ino(), m.len(), m.mtime_nsec(), m.mtime())
+    };
+    let before = seen(&path);
     r.hub
         .intent_wait(|core| core.apply_setting(SettingChange::FunctionBar(false)));
     r.hub.flush();
     std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(seen(&path), before, "not written over unseen");
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
-    assert_eq!(text(&path), by_hand, "not written over unseen");
     until(|| json(&path).get("functionBar") == Some(&serde_json::json!(false)));
     assert_eq!(json(&path)["mine"], 3);
     cleanup(&path);
