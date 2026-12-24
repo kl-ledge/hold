@@ -333,7 +333,6 @@ impl Core {
         }
     }
 
-    /// Ctrl R: a preview that failed is read again; any other is what the disk holds.
     /// The viewer's encoding changed: what it shows is read again.
     pub(super) fn reread_preview(&mut self, fx: &mut Effects) {
         if self.preview.asked.take().is_some() {
@@ -341,6 +340,7 @@ impl Core {
         }
     }
 
+    /// Ctrl R: a preview that failed is read again; any other is what the disk holds.
     pub(super) fn retry_preview(&mut self) {
         if self
             .preview

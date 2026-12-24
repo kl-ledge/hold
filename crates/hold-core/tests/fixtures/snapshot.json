@@ -1149,7 +1149,10 @@
       "editor": null,
       "commandHistory": 0,
       "indexDrives": [],
-      "searchHistory": 0,
+      "searchHistory": {
+        "searches": 0,
+        "names": 0
+      },
       "theme": "berth",
       "accent": null,
       "startup": {
@@ -1209,7 +1212,10 @@
       "editor": null,
       "commandHistory": 0,
       "indexDrives": [],
-      "searchHistory": 0,
+      "searchHistory": {
+        "searches": 0,
+        "names": 0
+      },
       "theme": "berth",
       "accent": null,
       "startup": {

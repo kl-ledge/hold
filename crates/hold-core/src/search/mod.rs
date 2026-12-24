@@ -19,6 +19,6 @@ mod tests;
 pub use advanced::{Advanced, ContentRule, DateRule, Places, SizeRule, Unit, size_in_bytes};
 pub use content::{ContentError, ContentMatcher};
 pub use fold::fold;
-pub use index::{DriveIndex, Indexing, RootState, indexing, root_letter};
+pub use index::{DriveIndex, Indexing, Media, RootState, indexing, root_letter};
 pub use query::{Query, Word, utf16_ranges};
 pub use rank::{Hit, Rank, is_system, rank};

@@ -39,7 +39,7 @@ use std::time::{Duration, Instant};
 
 use hold_core::drive::{Drive, DriveKind};
 use hold_core::search::{
-    self as core_search, DriveIndex, Hit, Query, Rank, RootState, fold, is_system,
+    self as core_search, DriveIndex, Hit, Media, Query, Rank, RootState, fold, is_system,
 };
 use hold_core::state::{IndexRoots, SearchJob};
 
@@ -574,6 +574,21 @@ struct Dirty {
     lost: bool,
 }
 
+/// What drive `kind` with `facts` is on: USB when Windows calls it removable or external, else
+/// by its seek penalty; `None` for a share, a disc, a RAM disk, or a disk that did not say.
+fn media(kind: DriveKind, facts: Option<&VolumeFacts>) -> Option<Media> {
+    if kind == DriveKind::Removable || facts.is_some_and(|f| f.external) {
+        return Some(Media::Usb);
+    }
+    if kind != DriveKind::Fixed {
+        return None;
+    }
+    match facts?.spinning? {
+        true => Some(Media::Hdd),
+        false => Some(Media::Ssd),
+    }
+}
+
 /// Where what the walk of the index kept in `file` left out is written (`d.excluded` by
 /// `d.idx`).
 fn excluded_file(file: &Path) -> PathBuf {
@@ -811,7 +826,7 @@ impl Controller {
             r.state = RootState::Redo;
             r.wanted = Some(true);
         }
-        if found && r.wanted.is_none() && !built.same(&self.excluded) {
+        if found && r.wanted.is_none() && built.touches(&self.excluded, &r.slot.root) {
             // (the folders left out changed while Hold was closed)
             r.wanted = Some(r.spinning);
         }
@@ -1101,7 +1116,14 @@ impl Controller {
         self.save(r, Save::Whole);
         r.last_save = now;
         if !r.changed {
-            let _ = std::fs::write(excluded_file(&r.file), w.excluded.written());
+            // (through a file of its own: one cut short would say another list)
+            let (file, part) = (
+                excluded_file(&r.file),
+                excluded_file(&r.file).with_extension("excluded-part"),
+            );
+            if std::fs::write(&part, w.excluded.written()).is_ok() {
+                let _ = std::fs::rename(&part, &file);
+            }
         }
     }
 
@@ -1351,6 +1373,7 @@ impl Controller {
                         && facts.as_ref().is_some_and(indexed_by_default),
                     removable: d.kind == DriveKind::Removable
                         || facts.as_ref().is_some_and(|f| f.external),
+                    media: media(d.kind, facts.as_ref()),
                     names: root.and_then(|r| r.known).map(|n| n as u64),
                 }
             })

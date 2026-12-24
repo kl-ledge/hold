@@ -125,6 +125,35 @@ fn compress_takes_the_settings_then_deletes() {
 }
 
 #[test]
+fn an_archive_made_inside_what_it_packs_keeps_its_sources() {
+    let mut core = disk();
+    on(&mut core, "docs");
+    set(&mut core, SettingChange::DeleteAfter(true));
+    act(&mut core, Action::Compress);
+    let fx = submit(&mut core, r"E:\arch\docs\docs.zip");
+    let fx = looked(&mut core, fx);
+    let Work::Compress { delete_after, .. } = fx.ops[0].work else {
+        panic!("{:?}", fx.ops[0].work);
+    };
+    assert!(
+        !delete_after,
+        "the bin would take the archive with its folder"
+    );
+}
+
+#[test]
+fn a_window_waiting_for_the_bin_holds_back_no_other() {
+    let mut core = sample();
+    act(&mut core, Action::Last);
+    set(&mut core, SettingChange::ConfirmRecycle(false));
+    let check = act(&mut core, Action::Delete).bin_checks[0].check;
+    assert_eq!(core.dialog_shown(), 0, "nothing shown");
+    core.dialog_cancel(0);
+    let fx = core.on_bin_check(check, Vec::new());
+    assert!(matches!(&fx.ops[..], [op] if matches!(op.work, Work::Recycle { .. })));
+}
+
+#[test]
 fn compress_with_a_failure_deletes_nothing() {
     let mut core = disk();
     on(&mut core, "z.txt");
@@ -181,6 +210,7 @@ fn facts(letter: char, by_default: bool) -> DriveIndex {
         fs: "NTFS".into(),
         by_default,
         removable: !by_default,
+        media: None,
         names: None,
     }
 }
@@ -207,10 +237,19 @@ fn a_drive_checked_or_unchecked_is_added_or_skipped() {
     );
     let roots = fx.index_roots.unwrap();
     assert_eq!((roots.added, roots.skipped), (vec!['E'], vec!['C']));
-    // one step for Annuler
+    // one step for Annuler; the line says the box, and the view is still sent
     let fx = core.undo_setting();
     let roots = fx.index_roots.unwrap();
     assert_eq!((roots.added, roots.skipped), (vec![], vec!['C']));
+    let last = core.settings_view().last.unwrap();
+    assert!(matches!(
+        last.change,
+        SettingChange::IndexDrive(DriveChoice {
+            letter: 'E',
+            on: true
+        })
+    ));
+    serde_json::to_value(core.settings_view()).expect("the view serializes");
     // checked again: the default needs nothing written
     set(
         &mut core,
@@ -315,6 +354,23 @@ fn favourites_are_edited_saved_and_undone_whole() {
 }
 
 #[test]
+fn a_favourite_added_from_the_files_window_is_not_undone_by_settings() {
+    let mut core = favorites(json!([{"name": "a", "path": "D:\\a"}]));
+    core.favorite_edit(FavoriteEdit::Rename {
+        at: vec![0],
+        name: "b".into(),
+    });
+    let tab = tab_view(&core).id;
+    let fx = core.favorite_add(tab);
+    assert!(fx.favorite_check.is_some());
+    assert!(!core.settings_view().last.unwrap().undoable);
+    core.undo_setting();
+    let saved = core.settings().favorites;
+    assert_eq!(saved.as_array().unwrap().len(), 2, "{saved}");
+    assert_eq!(saved[0]["name"], "b");
+}
+
+#[test]
 fn a_folder_already_a_favourite_is_not_added_and_not_undoable() {
     let mut core = favorites(json!([{"name": "hold", "path": "D:\\Projets\\hold"}]));
     core.favorite_edit(FavoriteEdit::Rename {
@@ -385,6 +441,7 @@ fn the_drives_of_the_settings_window() {
         fs: "NTFS".into(),
         by_default: true,
         removable: false,
+        media: Some(crate::search::Media::Ssd),
         names: Some(1200),
     }]);
     core.on_index_state(vec![(
@@ -398,6 +455,15 @@ fn the_drives_of_the_settings_window() {
         (e.letter, e.fs.as_str(), e.indexed, e.names, e.by_default),
         ('E', "NTFS", true, Some(1200), true)
     );
+    assert_eq!(
+        (e.media, e.building),
+        (Some(crate::search::Media::Ssd), None)
+    );
+    core.on_index_state(vec![(
+        PathBuf::from(r"E:\"),
+        crate::search::RootState::Building { percent: Some(62) },
+    )]);
+    assert_eq!(core.settings_view().drives[0].building, Some(62));
     core.settings_window_open(false);
     assert!(core.settings_view().drives.is_empty());
     let _ = tab_view(&core);

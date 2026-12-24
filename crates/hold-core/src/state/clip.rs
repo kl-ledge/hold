@@ -334,7 +334,7 @@ impl Core {
             }
             HoldAction::AddFavorite | HoldAction::RemoveFavorite => {
                 if let Some(folder) = folder {
-                    self.favorite_dir(&folder, action == HoldAction::AddFavorite);
+                    self.favorite_dir(&folder, action == HoldAction::AddFavorite, &mut fx);
                 }
             }
             HoldAction::ViewDetails => self.tab_mut(p, t).view = View::Details,

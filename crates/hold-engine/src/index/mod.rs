@@ -174,12 +174,28 @@ impl Default for Excluded {
 
 impl Excluded {
     /// From the settings (`indexExcluded`): an entry with `\`, `/` or `:` is a folder
-    /// (`D:\Projets\archives-2019`), any other a name found anywhere (`node_modules`).
+    /// (`D:\Projets\archives-2019`, `/` read as `\`), kept only when it is a full path (a drive
+    /// or a share: `C:foo` or `Projets\x` would never match); any other is a name found
+    /// anywhere (`node_modules`).
     pub fn from_list(list: &[String]) -> Excluded {
         let (mut names, mut dirs) = (Vec::new(), Vec::new());
         for e in list.iter().map(|e| e.trim()).filter(|e| !e.is_empty()) {
             if e.contains(['\\', '/', ':']) {
-                dirs.push(PathBuf::from(e));
+                // (`/` is `\` only on Windows: the tests' drives are made of Linux paths)
+                let e = match cfg!(windows) {
+                    true => e.replace('/', "\\"),
+                    false => e.to_string(),
+                };
+                let b = e.as_bytes();
+                let full = (b.len() >= 3
+                    && b[0].is_ascii_alphabetic()
+                    && b[1] == b':'
+                    && matches!(b[2], b'\\' | b'/'))
+                    || (b.len() > 2 && matches!(&b[..2], b"\\\\" | b"//"))
+                    || (!cfg!(windows) && e.starts_with('/'));
+                if full {
+                    dirs.push(PathBuf::from(e));
+                }
             } else {
                 names.push(e.to_string());
             }

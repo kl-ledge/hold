@@ -757,7 +757,13 @@ impl Core {
 
     /// What the window open says ([`DialogView::shown`]); 0 without one.
     pub fn dialog_shown(&self) -> u64 {
-        let dialog = self.ops.dialog.as_ref().map(|d| d.shown);
+        // (a quiet one, waiting for the bin, is not shown: the password window may be)
+        let dialog = self
+            .ops
+            .dialog
+            .as_ref()
+            .filter(|d| !d.quiet)
+            .map(|d| d.shown);
         dialog
             .or_else(|| self.password_shown())
             .or_else(|| self.account_shown())
@@ -769,7 +775,7 @@ impl Core {
     /// ([`DialogView::shown`]); meant for a window replaced since, it does nothing, but one that
     /// only says something else since is closed.
     pub fn dialog_cancel(&mut self, shown: u64) -> Effects {
-        if let Some(d) = &self.ops.dialog {
+        if let Some(d) = self.ops.dialog.as_ref().filter(|d| !d.quiet) {
             if (d.check..=d.shown).contains(&shown) {
                 self.ops.dialog = None;
             }
@@ -940,12 +946,18 @@ impl Core {
                     return fx;
                 };
                 let known = self.known_folder(&folder);
+                // (an archive made inside a folder it packs would go to the bin with it: the
+                // sources are kept then)
+                let inside = d
+                    .sources
+                    .iter()
+                    .any(|s| path::below(&s.path, &dest).is_some());
                 let work = Work::Compress {
                     sources: d.sources.clone(),
                     dest,
                     format,
                     level: self.prefs.archives.level,
-                    delete_after: self.prefs.archives.delete_after,
+                    delete_after: self.prefs.archives.delete_after && !inside,
                 };
                 if !known {
                     self.look_first(work, queued, &mut fx);
@@ -1147,12 +1159,12 @@ impl Core {
         id
     }
 
-    /// Starts `work`, unless the same is under way already.
     /// No operation runs, waits in the queue or waits for a password.
     pub(super) fn ops_idle(&self) -> bool {
         self.ops.held.is_empty() && self.ops.list.iter().all(|o| o.ended())
     }
 
+    /// Starts `work`, unless the same is under way already.
     pub(super) fn start_once(&mut self, work: Work, tab: TabId, fx: &mut Effects) {
         if !self.ops.list.iter().any(|o| !o.ended() && o.work == work) {
             self.start_op(work, tab, Origin::New, false, fx);

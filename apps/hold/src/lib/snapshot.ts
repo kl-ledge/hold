@@ -662,8 +662,8 @@ export interface SettingsValues extends Prefs {
   commandHistory: number;
   /** The drives added to the defaults (letters). */
   indexDrives: string[];
-  /** How many searches and names Recherche et index keeps (« Effacer » is greyed at 0). */
-  searchHistory: number;
+  /** How many searches (Ctrl F) and names (Alt F7) Recherche et index keeps (« Effacer » is greyed when both are 0). */
+  searchHistory: { searches: number; names: number };
 }
 
 /** `Snapshot.settings`. */
@@ -729,6 +729,8 @@ export interface FavoriteDone {
   at: FavoriteAddress;
   /** `moved`: the group it went into; `null` on the first level. */
   into: string | null;
+  /** A group's favourites, at every level (« Groupe retiré : Travail, avec 3 favoris. »); 0 for a favourite. */
+  count: number;
 }
 
 /** A drive of Recherche et index (WSL's row and an empty card reader are not). */
@@ -746,6 +748,10 @@ export interface DriveRow {
   byDefault: boolean;
   /** A USB stick, a USB disk, a card: « amovible » while not indexed. */
   removable: boolean;
+  /** What it is on; `null` for a share, a disc, or a disk that did not say. `card` is not given yet: a card in a reader comes as `usb` (Windows calls both removable). */
+  media: "ssd" | "hdd" | "usb" | "card" | null;
+  /** Its first walk is under way: 0 to 100 (0 until known), for « en construction · 62 % »; `null` otherwise. */
+  building: number | null;
 }
 
 /** A row of the list of « Rechercher partout ». */
