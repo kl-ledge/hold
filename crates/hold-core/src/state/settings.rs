@@ -662,6 +662,28 @@ impl Core {
         }
     }
 
+    /// The colour rules were `before`: when the switch, or the masks and attributes of the
+    /// rules (their count and order too), changed while on, every tab's rows do (a rule's
+    /// index), so they get a new generation. A colour or a name alone changes no row: the
+    /// colours are the snapshot's (`file_colors`).
+    fn color_rules_changed(&mut self, before: &crate::settings::ColorRules) {
+        let matching = |c: &crate::settings::ColorRules| {
+            c.enabled.then(|| {
+                (c.rules.iter())
+                    .map(|r| (r.masks.clone(), r.attribute))
+                    .collect::<Vec<_>>()
+            })
+        };
+        if matching(before) == matching(&self.prefs.display.color_rules) {
+            return;
+        }
+        for p in 0..self.panes.len() {
+            for t in 0..self.panes[p].tabs.len() {
+                self.rows_changed(p, t);
+            }
+        }
+    }
+
     /// Sets one setting; gives the change that puts the old value back.
     fn set_setting(&mut self, change: SettingChange, fx: &mut Effects) -> SettingChange {
         match change {
@@ -718,7 +740,10 @@ impl Core {
                 SettingChange::Columns(before)
             }
             SettingChange::ColorRules(v) => {
-                SettingChange::ColorRules(swap(&mut self.prefs.display.color_rules, v))
+                let v = crate::settings::color_rules_kept(v);
+                let before = swap(&mut self.prefs.display.color_rules, v);
+                self.color_rules_changed(&before);
+                SettingChange::ColorRules(before)
             }
             SettingChange::UiScale(v) => {
                 SettingChange::UiScale(swap(&mut self.prefs.display.ui_scale, v))
@@ -924,7 +949,9 @@ impl Core {
         let columns = self.prefs.display.columns.clone();
         pref!("columns", display.columns);
         self.columns_changed(&columns);
+        let color_rules = self.prefs.display.color_rules.clone();
         pref!("colorRules", display.color_rules);
+        self.color_rules_changed(&color_rules);
         pref!("newTabView", panes.new_tab_view);
         pref!("newTabSort", panes.new_tab_sort);
         pref!("newTabPath", panes.new_tab_path);

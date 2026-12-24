@@ -12,7 +12,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(
 const { IconGrid, TILE } = await import("./IconGrid");
 
 const base = { ...(fixture.panes[0]!.tab as TabView), view: "icons" } as TabView;
-const row = (n: number): Row => [`IMG_${n}`, "jpg", "0 o", "21/12/2026 10:12", "file", null, 0, null];
+const row = (n: number): Row => [`IMG_${n}`, "jpg", "0 o", "21/12/2026 10:12", "file", null, 0, null, null];
 const pitchX = TILE.width + TILE.gap;
 const pitchY = TILE.height + TILE.gap;
 // the box before layout (useViewport's stand-in): 900 × 600, so 7 tiles a line, 4 lines a page
@@ -78,7 +78,17 @@ test("Ctrl click marks a tile, Shift click the tiles from the cursor's; a marked
     async (_tab, generation, start, count) => ({
       generation,
       start,
-      rows: Array.from({ length: count }, (_, n): Row => [`f${start + n}`, "txt", "1 Ko", "", "file", null, start + n === 1 ? ROW_MARKED : 0, null]),
+      rows: Array.from({ length: count }, (_, n): Row => [
+        `f${start + n}`,
+        "txt",
+        "1 Ko",
+        "",
+        "file",
+        null,
+        start + n === 1 ? ROW_MARKED : 0,
+        null,
+        null,
+      ]),
     }),
     () => {},
   );
@@ -135,9 +145,9 @@ test("a tile shows its thumbnail in the art box once the grid stands still", asy
       generation,
       start,
       rows: [
-        ["Noël", "", "<DOSSIER>", "", "dir", "t:.folder:72", 0, null],
-        ["IMG_4102", "jpg", "4,1 Mo", "", "file", "m:0000000000000abc:96x80", 0, null],
-        ["liste", "txt", "1 Ko", "", "file", "t:txt:72", 0, null],
+        ["Noël", "", "<DOSSIER>", "", "dir", "t:.folder:72", 0, null, null],
+        ["IMG_4102", "jpg", "4,1 Mo", "", "file", "m:0000000000000abc:96x80", 0, null, null],
+        ["liste", "txt", "1 Ko", "", "file", "t:txt:72", 0, null, null],
       ] satisfies Row[],
     }),
     () => {},
