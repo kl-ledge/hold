@@ -431,7 +431,7 @@ class Component extends DCLogic {
         { name: 'Liste', rows: [
           this.row('Fichiers cachés et système', [this.toggle(false)], { sub: 'Ctrl H' }),
           this.row('Colonnes', [], { sub: 'Cochées : affichées. Glisser pour l’ordre.',
-            list: this.firstEdge([['Nom', 'toujours affiché', true, 'fixe'], ['Ext.', 'l’extension à part, comme Total Commander', true, ''], ['Taille', '', true, ''], ['Modifié', 'date et heure', true, ''], ['Attributs', 'L, C, S, A ; ou Créé, au choix', false, '']].map(([a, b, on, tag]) => this.item(a, b, { ...this.boxed(on, { boxOpacity: tag ? '0.5' : '1' }), grip: true, w1: '120px', tag }))) }) ] },
+            list: this.firstEdge([['Nom', 'toujours affiché', true, 'fixe'], ['Ext.', 'l’extension à part, comme Total Commander', true, ''], ['Taille', '', true, ''], ['Modifié', 'date et heure', true, ''], ['Attributs', 'L, C, S, A', false, '']].map(([a, b, on, tag]) => this.item(a, b, { ...this.boxed(on, { boxOpacity: tag ? '0.5' : '1' }), grip: true, w1: '120px', tag }))) }) ] },
         { name: 'Couleurs des fichiers', rows: [
           this.row('Règles', [this.toggle(true)], { sub: 'La première règle qui s’applique colore le nom',
             list: this.firstEdge([['*.exe *.msi *.bat *.cmd *.ps1', 'Programmes', '#e07a5f'], ['*.zip *.7z *.rar *.tar *.gz', 'Archives', '#c9a24a'], ['Fichiers cachés', 'Attribut H', '#8a847c']].map(([a, b, dot]) => this.item(a, b, { dot, grip: true, cls1: 'mono', w1: '260px', c2: 'var(--ink2)' }))),
