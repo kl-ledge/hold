@@ -6,7 +6,7 @@ use super::tests::{Feed, dir, file, listed, under_cursor};
 use super::*;
 use crate::drive::{Drive, DriveKind};
 use crate::keymap::{Action, KeyContext, default_keymap};
-use crate::search::{Hit, Query, RootState, is_system, rank};
+use crate::search::{Hit, Places, Query, RootState, is_system, rank};
 
 fn hit(query: &str, path: &str, is_dir: bool) -> Hit {
     let p = Path::new(path);
@@ -171,7 +171,7 @@ fn escape_empties_then_gives_back_the_pane() {
         core.snapshot().search.is_none(),
         "the second gives the pane back"
     );
-    // Tab gives the pane back, the text kept
+    // a click elsewhere gives the pane back, the text kept
     core.search_text("facture".into());
     core.act(Action::SearchLeave, 10, 1);
     let v = view(&core);
@@ -185,7 +185,7 @@ fn ctrl_f_searches_the_text_again() {
     searched(&mut core, "facture", &[r"D:\facture.pdf"]);
     core.search_leave();
     let fx = core.act(Action::SearchEverywhere, 10, 1);
-    assert_eq!(fx.search.unwrap().query, Query::parse("facture"));
+    assert_eq!(fx.here.unwrap().rule.name, Query::parse("facture"));
 }
 
 #[test]
@@ -253,7 +253,8 @@ fn no_results_offer_the_content() {
         v.footer,
         Some(vec![
             ("Entrée".into(), "chercher dans le contenu".into()),
-            ("Alt F7".into(), "recherche avancée".into())
+            ("Alt F7".into(), "recherche avancée".into()),
+            ("Tab".into(), "ce dossier".into())
         ])
     );
     // Enter there opens Alt F7, the text in « Contenu », in the active pane's folder
@@ -277,9 +278,10 @@ fn footer_lists_pr3_keys() {
         v.footer,
         Some(vec![
             ("Entrée".into(), "ouvrir".into()),
-            ("Ctrl Entrée".into(), "dans l'autre volet".into()),
-            ("Maj Entrée".into(), "tout dans un volet".into()),
-            ("Alt F7".into(), "recherche avancée".into())
+            ("Ctrl Entrée".into(), "autre volet".into()),
+            ("Maj Entrée".into(), "dans un onglet".into()),
+            ("Alt F7".into(), "recherche avancée".into()),
+            ("Tab".into(), "ce dossier".into())
         ])
     );
     assert_eq!(v.count_line.as_deref(), Some("1 résultat"));
@@ -393,7 +395,8 @@ fn history_keeps_8_opened_and_delete_removes() {
         v.footer,
         Some(vec![
             ("Entrée".into(), "reprendre".into()),
-            ("Suppr".into(), "retirer de la liste".into())
+            ("Suppr".into(), "retirer de la liste".into()),
+            ("Tab".into(), "ce dossier".into())
         ])
     );
     assert_eq!(v.count_line.as_deref(), Some("Recherches récentes"));
@@ -446,6 +449,7 @@ fn indexed_core(drives: Vec<Drive>, roots: Vec<(PathBuf, RootState)>) -> Core {
     core.set_drives(drives);
     core.on_index_state(roots);
     core.search_focus();
+    core.act(Action::SearchScope, 10, 1);
     core
 }
 
@@ -575,6 +579,7 @@ fn index_line_removed_drive_says_nothing() {
     // before the index says anything: nothing
     let mut core = home();
     core.search_focus();
+    core.act(Action::SearchScope, 10, 1);
     assert_eq!(line(&core).0, "");
 }
 
@@ -669,10 +674,12 @@ fn search_view_json_for_the_views() {
         "history": [],
         "footer": [
             ["Entrée", "ouvrir"],
-            ["Ctrl Entrée", "dans l'autre volet"],
-            ["Maj Entrée", "tout dans un volet"],
-            ["Alt F7", "recherche avancée"]
-        ]
+            ["Ctrl Entrée", "autre volet"],
+            ["Maj Entrée", "dans un onglet"],
+            ["Alt F7", "recherche avancée"],
+            ["Tab", "ce dossier"]
+        ],
+        "scope": { "everywhere": true, "label": "Partout", "path": null }
     });
     assert_eq!(got, want, "{}", serde_json::to_string_pretty(&got).unwrap());
 }
@@ -734,4 +741,245 @@ fn a_first_walk_growing_searches_again() {
     core.search_leave();
     let building = vec![(PathBuf::from(r"C:\"), RootState::Building { percent: None })];
     assert!(core.on_index_state(building).search.is_none());
+}
+
+// ---- the scope: the open folder, or everywhere ----
+
+/// Ctrl F on `D:\Projets`, `text` typed: the search asked for in the folder.
+fn here(core: &mut Core, text: &str) -> HereJob {
+    core.act(Action::SearchEverywhere, 10, 1);
+    let fx = core.search_text(text.into());
+    assert!(fx.search.is_none(), "the index alone is not asked");
+    fx.here.expect("a search in the folder")
+}
+
+fn folders(paths: &[&str]) -> Places {
+    Places::Folders(paths.iter().map(PathBuf::from).collect())
+}
+
+#[test]
+fn ctrl_f_opens_on_the_active_folder() {
+    let mut core = home();
+    let job = here(&mut core, "facture");
+    assert_eq!(job.rule.places, folders(&[r"D:\Projets"]));
+    assert_eq!(job.rule.name, Query::parse("facture"));
+    assert!(job.rule.subfolders && job.rule.folders && !job.rule.hidden);
+    let scope = view(&core).scope;
+    assert_eq!(scope.label, "Projets");
+    assert_eq!(scope.path.as_deref(), Some(r"D:\Projets"));
+    assert!(!scope.everywhere);
+    // after « Partout », it opens on the folder again
+    core.act(Action::SearchScope, 10, 1);
+    core.search_leave();
+    let fx = core.act(Action::SearchEverywhere, 10, 1);
+    assert_eq!(fx.here.unwrap().rule.places, folders(&[r"D:\Projets"]));
+    // hidden files as the panes show them
+    let mut core = home();
+    core.act(Action::ToggleHidden, 10, 1);
+    assert!(here(&mut core, "x").rule.hidden);
+    // a drive's root is named by its letter
+    let mut core = listed(r"D:\", vec![]);
+    core.act(Action::SearchEverywhere, 10, 1);
+    assert_eq!(view(&core).scope.label, "D:");
+}
+
+#[test]
+fn ctrl_f_while_open_keeps_the_scope() {
+    let mut core = home();
+    here(&mut core, "facture");
+    core.act(Action::SearchScope, 10, 1);
+    let fx = core.act(Action::SearchEverywhere, 10, 1);
+    assert!(fx.search.is_some() && fx.here.is_none());
+}
+
+#[test]
+fn tab_switches_the_scope_and_searches_again() {
+    let mut core = home();
+    let first = here(&mut core, "facture").token;
+    let fx = core.act(Action::SearchScope, 10, 1);
+    let job = fx.search.expect("the index is asked");
+    assert!(fx.here_stop && fx.here.is_none());
+    assert!(job.token > first);
+    let v = view(&core);
+    assert!(v.open && v.scope.everywhere);
+    assert_eq!(
+        (v.text.as_str(), v.scope.label.as_str()),
+        ("facture", "Partout")
+    );
+    // an answer of the other scope is dropped
+    core.on_here_found(
+        first,
+        vec![hit("facture", r"D:\Projets\facture.pdf", false)],
+    );
+    core.on_here_done(first, true, false);
+    let v = view(&core);
+    assert!(v.rows.is_empty() && v.empty_line.is_none());
+    // and back
+    let back = core.act(Action::SearchScope, 10, 1);
+    assert_eq!(back.here.unwrap().rule.places, folders(&[r"D:\Projets"]));
+    assert!(!view(&core).scope.everywhere);
+    core.on_search(job.token, vec![hit("facture", r"C:\facture.pdf", false)]);
+    assert!(view(&core).rows.is_empty());
+}
+
+#[test]
+fn results_in_a_folder_come_in_parts_ranked() {
+    let mut core = home();
+    let job = here(&mut core, "note");
+    assert_eq!(view(&core).index_line, "Recherche en cours…");
+    let fx = core.on_here_found(
+        job.token,
+        vec![hit("note", r"D:\Projets\a note.txt", false)],
+    );
+    assert_eq!(fx.search_facts.len(), 1);
+    core.on_here_found(job.token, vec![hit("note", r"D:\Projets\note", false)]);
+    let v = view(&core);
+    let names: Vec<_> = v.rows.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(names, ["note", "a note.txt"]);
+    assert_eq!(v.chosen, Some(1), "the row chosen stays on its result");
+    assert_eq!(v.count_line.as_deref(), Some("2 résultats pour l'instant"));
+    core.on_here_done(job.token, false, false);
+    let v = view(&core);
+    assert_eq!(v.count_line.as_deref(), Some("2 résultats"));
+    assert_eq!(v.index_line, r"D:\Projets");
+    assert_eq!(
+        v.footer.unwrap().last().unwrap(),
+        &("Tab".to_string(), "partout".to_string())
+    );
+}
+
+#[test]
+fn nothing_found_waits_for_the_end_in_a_folder() {
+    let mut core = home();
+    let job = here(&mut core, "facture");
+    let v = view(&core);
+    assert_eq!((v.empty_line, v.count_line), (None, None));
+    assert!(core.search_open(false).is_empty(), "Enter waits too");
+    core.on_here_done(job.token, true, false);
+    let v = view(&core);
+    assert_eq!(
+        v.empty_line.as_deref(),
+        Some("Aucun nom ne contient « facture » dans ce dossier.")
+    );
+    assert_eq!(
+        v.footer.unwrap().last().unwrap(),
+        &("Tab".to_string(), "partout".to_string())
+    );
+}
+
+#[test]
+fn ten_thousand_results_in_a_folder_say_more() {
+    let mut core = home();
+    let job = here(&mut core, "n");
+    core.on_here_found(job.token, vec![hit("n", r"D:\Projets\n.txt", false)]);
+    core.on_here_done(job.token, false, true);
+    assert!(view(&core).count_line.unwrap().starts_with("Plus de "));
+}
+
+#[test]
+fn the_folder_of_an_archive_is_the_one_that_holds_it() {
+    use super::archive_tests::{answer, disk, on};
+    let mut core = disk();
+    on(&mut core, "a.zip");
+    let fx = core.act(Action::Open, 10, 1);
+    answer(&mut core, &fx, "", vec![file("dedans.txt", 1)]);
+    let fx = core.act(Action::SearchEverywhere, 10, 1);
+    assert!(fx.is_empty() || fx.here_stop);
+    let job = core.search_text("x".into()).here.unwrap();
+    assert_eq!(job.rule.places, folders(&[r"E:\arch"]));
+}
+
+#[test]
+fn the_index_state_shows_everywhere_only() {
+    let mut core = home();
+    core.set_drives(vec![
+        drive('C', DriveKind::Fixed),
+        drive('E', DriveKind::Removable),
+    ]);
+    core.on_index_state(ready("C"));
+    here(&mut core, "x");
+    let v = view(&core);
+    assert!(v.notice.is_none() && v.building.is_none());
+    core.act(Action::SearchScope, 10, 1);
+    assert!(view(&core).notice.is_some());
+    // a first walk growing asks nothing again in the folder
+    let mut core = home();
+    let job = here(&mut core, "x");
+    core.on_here_found(job.token, vec![hit("x", r"D:\Projets\x", false)]);
+    let building = vec![(PathBuf::from(r"D:\"), RootState::Building { percent: None })];
+    assert!(core.on_index_state(building).is_empty());
+    core.on_here_done(job.token, false, false);
+    assert_eq!(view(&core).count_line.as_deref(), Some("1 résultat"));
+}
+
+#[test]
+fn the_gray_line_is_for_a_folder_the_index_answered() {
+    let mut core = home();
+    let job = here(&mut core, "x");
+    core.on_here_found(job.token, vec![hit("x", r"D:\Projets\x", false)]);
+    core.on_here_done(job.token, false, false);
+    assert_eq!(view(&core).excluded_line, None, "walked: nothing left out");
+    let job = here(&mut core, "xy");
+    core.on_here_done(job.token, true, false);
+    assert!(view(&core).excluded_line.is_some());
+}
+
+#[test]
+fn closing_the_field_stops_the_search() {
+    for close in [
+        (|c| c.search_close()) as fn(&mut Core) -> Effects,
+        |c| c.search_leave(),
+        |c| c.search_text(String::new()),
+        |c| c.search_advanced(false),
+    ] {
+        let mut core = home();
+        here(&mut core, "facture");
+        let fx = close(&mut core);
+        assert!(fx.here_stop && fx.here.is_none());
+    }
+    let mut core = home();
+    let job = here(&mut core, "facture");
+    core.on_here_found(job.token, vec![hit("facture", r"D:\x\facture", false)]);
+    assert!(core.search_open(false).here_stop);
+}
+
+#[test]
+fn alt_f7_keeps_the_scope() {
+    let mut core = home();
+    here(&mut core, "facture");
+    core.act(Action::AdvancedSearch, 10, 1);
+    let rule = core.snapshot().advanced.unwrap().rule;
+    assert_eq!(rule.places, folders(&[r"D:\Projets"]));
+    assert_eq!(rule.text, "facture");
+    let mut core = home();
+    here(&mut core, "facture");
+    core.act(Action::SearchScope, 10, 1);
+    core.act(Action::AdvancedSearch, 10, 1);
+    assert_eq!(
+        core.snapshot().advanced.unwrap().rule.places,
+        Places::Indexed
+    );
+}
+
+#[test]
+fn shift_enter_in_a_folder_starts_a_results_tab() {
+    let mut core = home();
+    here(&mut core, "facture");
+    // before the end already: the tab goes on with the whole search
+    let fx = core.act(Action::SearchAllToPane, 10, 1);
+    assert_eq!(fx.find.len(), 1);
+    assert_eq!(fx.find[0].rule.places, folders(&[r"D:\Projets"]));
+    assert_eq!(fx.find[0].rule.text, "facture");
+    assert!(fx.here_stop);
+    let s = core.snapshot();
+    assert!(s.search.is_none() && s.advanced.is_none());
+    assert_eq!(s.panes[0].tabs.len(), 2);
+    // Ctrl F from the results: the folder they were asked from
+    core.act(Action::SearchEverywhere, 10, 1);
+    assert_eq!(view(&core).scope.path.as_deref(), Some(r"D:\Projets"));
+    // nothing found: no tab
+    let mut core = home();
+    let job = here(&mut core, "rien");
+    core.on_here_done(job.token, true, false);
+    assert!(core.search_all().is_empty());
 }

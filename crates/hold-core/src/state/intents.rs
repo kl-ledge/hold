@@ -378,6 +378,7 @@ impl Core {
             | Action::SearchOpenOther
             | Action::SearchClose
             | Action::SearchLeave
+            | Action::SearchScope
             | Action::SearchForget
             | Action::SearchAllToPane => {}
             // the results tab's (`state/results.rs`), taken before
