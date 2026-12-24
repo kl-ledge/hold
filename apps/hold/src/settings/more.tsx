@@ -45,7 +45,7 @@ export const copies: Section = {
         {
           id: "speedLimit",
           label: "Vitesse",
-          hint: "Vaut pour toutes les copies en cours.",
+          hint: "Utile sur un réseau partagé. Vaut pour toutes les copies en cours.",
           controls: <Speed ctx={ctx} />,
         },
         {
