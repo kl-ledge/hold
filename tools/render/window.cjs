@@ -151,6 +151,7 @@ async function render(browser, base, shot) {
     await page.click(`.hold-set-nav-item >> text="${shot.settingsSection}"`);
     if (shot.settingsAct?.type) await page.fill(".hold-set-search input", shot.settingsAct.type);
     if (shot.settingsAct?.click) await page.click(shot.settingsAct.click);
+    if (shot.settingsAct?.key) await page.keyboard.press(shot.settingsAct.key);
     await page.mouse.move(width - 1, height - 1);
     const file = path.join(outDir, `app-${shot.name}-${theme}.png`);
     await page.screenshot({ path: file });

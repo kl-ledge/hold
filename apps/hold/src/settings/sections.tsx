@@ -1,4 +1,7 @@
 import type { ReactNode } from "react";
+import type { FavoritesContext } from "./favorites";
+import type { ChangeDetail } from "./footer";
+import { archives, copies, favorites, search, viewer } from "./more";
 import { ACCENT_TINTS } from "../lib/accent";
 import { effectiveTerminal, HOSTS, shellName, sortText } from "./facts";
 import type { NewTabSortBy, AccentName, Installed, SettingChange, SettingsView, Terminal, ThemeView } from "../lib/snapshot";
@@ -12,6 +15,12 @@ export interface SectionContext {
   apply: (change: SettingChange) => void;
   /** Nothing is saved while `settings.json` does not read (`broken`). */
   locked: boolean;
+  /** Tells the bottom line what the next change is, beyond `last` (an exclusion added or taken out). */
+  note: (detail: Partial<ChangeDetail>) => void;
+  /** Favoris' choice and changes. */
+  favorites: FavoritesContext;
+  /** The folder of the files window's active pane (« Ajouter le dossier du volet »); `null` when unknown. */
+  pane: string | null;
 }
 
 /** One line of a form: its label at left (240 px), its controls at right, a grey sentence under them. */
@@ -23,6 +32,8 @@ export interface Row {
   /** The grey sentence under the controls, when the setting has a consequence that does not show. */
   hint?: string | undefined;
   controls: ReactNode;
+  /** A list under the controls (drives, folders, favourites), before the hint. */
+  below?: ReactNode;
 }
 
 /** A block titled in small capitals. */
@@ -38,9 +49,13 @@ export interface Section {
   /** The sentence under the title: what it sets. */
   lead: string;
   blocks: (ctx: SectionContext) => Block[];
+  /** « Rétablir cette rubrique » is offered (not in Favoris). */
+  reset: boolean;
+  /** The bottom line at rest, when the section has its own. */
+  rest?: string;
 }
 
-export type SectionId = "general" | "display" | "panes" | "commandLine";
+export type SectionId = "general" | "display" | "panes" | "favorites" | "copies" | "search" | "commandLine" | "archives" | "viewer";
 
 /** Hold's accents, Berth's five; each swatch shows the tint of the theme in front (`accent.css`). */
 export const ACCENTS: readonly Swatch<AccentName>[] = (Object.keys(ACCENT_TINTS) as (keyof typeof ACCENT_TINTS)[]).map((value) => ({
@@ -78,6 +93,7 @@ export function terminalMissing(terminal: Terminal, installed: Installed | null)
 const general: Section = {
   id: "general",
   name: "Général",
+  reset: true,
   lead: "Le thème, l’import depuis Total Commander et ce que Hold ouvre au démarrage.",
   blocks: ({ settings, theme, apply, locked }) => {
     const v = settings.values;
@@ -173,6 +189,7 @@ const general: Section = {
 const display: Section = {
   id: "display",
   name: "Affichage",
+  reset: true,
   lead: "Les colonnes des volets en vue Détails, la taille du texte et les couleurs des fichiers.",
   blocks: ({ settings, apply, locked }) => [
     {
@@ -217,6 +234,7 @@ const display: Section = {
 const panes: Section = {
   id: "panes",
   name: "Volets et onglets",
+  reset: true,
   lead: "Comment s’ouvrent les volets, les onglets et les dossiers.",
   blocks: ({ settings, apply, locked }) => {
     const p = settings.values.panes;
@@ -414,6 +432,7 @@ export function historyText(count: number): string {
 const commandLine: Section = {
   id: "commandLine",
   name: "Ligne de commande",
+  reset: true,
   lead: "La ligne sous les volets, et le terminal ouvert dans le dossier.",
   blocks: ({ settings, apply, locked }) => {
     const c = settings.values.commandLine;
@@ -472,8 +491,8 @@ const commandLine: Section = {
   },
 };
 
-/** The sections this window has so far, in the order of the list (spec, « La fenêtre »). */
-export const SECTIONS: readonly Section[] = [general, display, panes, commandLine];
+/** The sections this window has so far, in the order of the list (mockup; Raccourcis clavier comes with its PR). */
+export const SECTIONS: readonly Section[] = [general, display, panes, favorites, copies, search, commandLine, archives, viewer];
 
 /**
  * Whether a row answers « Chercher un réglage »: its label or sub-text holds the words, case and accents ignored.

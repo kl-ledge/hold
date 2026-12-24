@@ -1134,6 +1134,57 @@ const LOT6 = {
     s.settings.notDefault.general = 3;
   },
   chercher: () => {},
+  // PR 4's sections, the values as the mockup draws them
+  favoris: (s) => {
+    const fav = (at, name, path, items = null) => ({ at, name, path, missing: false, items });
+    s.settings.favorites = [
+      fav([0], "Projets", "D:\\Projets"),
+      fav([1], "Téléchargements", "C:\\Users\\moi\\Downloads"),
+      fav([2], "Travail", null, [
+        fav([2, 0], "Dépôt pdvipw01", "\\\\pdvipw01.dev.speos.lan\\depot"),
+        fav([2, 1], "Recette", "D:\\Recette\\2026"),
+        fav([2, 2], "Livraisons", "E:\\Livraisons"),
+      ]),
+      fav([3], "Total Commander", null, [
+        fav([3, 0], "Outils", "C:\\Outils"),
+        fav(
+          [3, 1],
+          "Clients",
+          null,
+          [0, 1, 2, 3, 4, 5].map((i) => fav([3, 1, i], `Client ${i + 1}`, `D:\\Clients\\${i + 1}`)),
+        ),
+      ]),
+    ];
+  },
+  copies: () => {},
+  recherche: (s) => {
+    const drive = (letter, label, media, fs, indexed, names, removable = false) => ({
+      letter,
+      label,
+      fs,
+      indexed,
+      names,
+      byDefault: indexed,
+      removable,
+      media,
+      building: null,
+    });
+    s.settings.drives = [
+      drive("C", "Windows", "ssd", "NTFS", true, 1214380),
+      drive("D", "Données", "ssd", "NTFS", true, 402115),
+      drive("E", "Sauvegardes", "hdd", "NTFS", false, null),
+      drive("F", "", "usb", "exFAT", false, null, true),
+    ];
+    s.settings.values.indexExcluded = ["node_modules", ".git", "AppData", "$Recycle.Bin", "D:\\Projets\\archives-2019"];
+    s.settings.defaults.indexExcluded = ["node_modules", ".git", "AppData", "$Recycle.Bin"];
+    s.settings.values.searchHistory = { searches: 8, names: 20 };
+    s.settings.notDefault.search = 1;
+  },
+  archives: () => {},
+  visionneuse: (s) => {
+    s.settings.values.editor = "C:\\Program Files\\Notepad++\\notepad++.exe";
+  },
+  groupe: (s) => LOT6.favoris(s),
 };
 const SECTION_OF = {
   general: "Général",
@@ -1144,12 +1195,20 @@ const SECTION_OF = {
   liste: "Volets et onglets",
   retablir: "Général",
   chercher: "Affichage",
+  favoris: "Favoris",
+  copies: "Copies",
+  recherche: "Recherche et index",
+  archives: "Archives",
+  visionneuse: "Visionneuse",
+  groupe: "Favoris",
 };
 // what is done in the window before the shot
 const SETTINGS_ACT = {
   liste: { click: '[aria-label="Tri d’un nouvel onglet"]' },
   retablir: { click: ".hold-set-reset" },
   chercher: { type: "cachés" },
+  favoris: { click: '[role="treeitem"][aria-label="Dépôt pdvipw01"]' },
+  groupe: { click: '[role="treeitem"][aria-label="Travail"]', key: "Delete" },
 };
 
 STATES.push(

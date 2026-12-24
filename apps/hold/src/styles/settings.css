@@ -653,3 +653,158 @@
   stroke-width: 2.4;
   stroke-linejoin: round;
 }
+
+/* ---- lists in a row: drives, folders left out, favourites (mockup, `r.list`) ---- */
+.hold-set-list {
+  display: flex;
+  flex-direction: column;
+  max-width: 680px;
+  border-radius: 10px;
+  border: 1px solid var(--at-line2);
+  overflow: hidden;
+  outline: none;
+}
+.hold-set-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  padding: 0 10px;
+  border-top: 1px solid var(--at-line);
+  cursor: default;
+}
+.hold-set-item:first-child {
+  border-top-color: transparent;
+}
+.hold-set-item[aria-selected="true"] {
+  background: var(--at-raise);
+}
+.hold-set-item-a {
+  flex: 0 0 200px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hold-set-item[data-group] .hold-set-item-a {
+  font-weight: 500;
+}
+.hold-set-item-b {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--at-ink2);
+}
+.hold-set-item-c {
+  flex: none;
+  color: var(--at-ink2);
+  font-size: 12px;
+  white-space: nowrap;
+}
+/* (the list's Geist Mono keeps its 13 px, as the mockup's `mono`) */
+.hold-set-item-a[data-mono],
+.hold-set-item-b[data-mono] {
+  font-family: "Geist Mono", ui-monospace, monospace;
+}
+/* a folder gone: grey italic, « introuvable » after it (spec, « Favoris ») */
+.hold-set-item-b[data-missing] {
+  color: var(--at-ink2);
+  font-style: italic;
+}
+.hold-set-tag {
+  flex: none;
+  font-size: 11px;
+  line-height: 18px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--at-raise);
+  color: var(--at-ink2);
+}
+.hold-set-handle {
+  flex: none;
+  width: 8px;
+  color: var(--at-ink2);
+  font-size: 10px;
+  letter-spacing: -1px;
+  line-height: 6px;
+  opacity: 0.55;
+}
+.hold-set-chevron {
+  flex: none;
+  fill: none;
+  stroke: var(--at-ink2);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.hold-set-folder {
+  flex: none;
+  fill: var(--hold-folder);
+}
+.hold-settings .hold-set-item-box {
+  min-height: 0;
+  flex: none;
+}
+.hold-set-list-buttons {
+  display: flex;
+  gap: 8px;
+}
+.hold-settings .hold-set-list-buttons .hold-set-button {
+  height: 30px;
+}
+.hold-set-empty {
+  margin: 0;
+  max-width: 680px;
+  color: var(--at-ink2);
+}
+/* dragging a favourite: a 2 px accent line where it falls, a group it falls into on the accent's wash */
+.hold-set-tree .hold-set-item {
+  position: relative;
+}
+.hold-set-item[data-drop="before"]::before,
+.hold-set-item[data-drop="after"]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--at-coral);
+}
+.hold-set-item[data-drop="before"]::before {
+  top: -1px;
+}
+.hold-set-item[data-drop="after"]::after {
+  bottom: -1px;
+}
+.hold-set-item[data-drop="into"] {
+  background: var(--set-coral-soft);
+}
+.hold-set-rename {
+  height: 26px;
+  width: 100%;
+}
+
+/* a text field of a row (mockup `input`, `text`) */
+.hold-set-input {
+  flex: 0 1 420px;
+  min-width: 0;
+  height: 32px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--at-line2);
+  background: var(--at-field, var(--at-well));
+  color: var(--at-ink);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+.hold-set-input[data-mono] {
+  font-family: "Geist Mono", ui-monospace, monospace;
+  font-size: 12px;
+}
+.hold-set-input:focus {
+  border-color: var(--at-coral);
+}
