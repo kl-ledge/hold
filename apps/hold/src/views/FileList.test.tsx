@@ -12,7 +12,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(
 const { FileList, ROW_HEIGHT } = await import("./FileList");
 
 const base = fixture.panes[0]!.tab as TabView;
-const row = (n: number): Row => [`fichier-${n}`, "dat", "0 o", "21/12/2026 10:12", "file", null, 0];
+const row = (n: number): Row => [`fichier-${n}`, "dat", "0 o", "21/12/2026 10:12", "file", null, 0, null];
 
 beforeEach(() => {
   invoke.mockReset();
@@ -77,7 +77,7 @@ test("the cursor's row is the current one; aria-selected follows the marks", asy
     async (_tab, generation, start, count) => ({
       generation,
       start,
-      rows: Array.from({ length: count }, (_, n): Row => [`fichier-${start + n}`, "dat", "0 o", "", "file", null, start + n === 2 ? ROW_MARKED : 0]),
+      rows: Array.from({ length: count }, (_, n): Row => [`fichier-${start + n}`, "dat", "0 o", "", "file", null, start + n === 2 ? ROW_MARKED : 0, null]),
     }),
     () => {},
   );
@@ -233,7 +233,7 @@ test("another folder starts at the top", () => {
 test("only the rows in view ask for their picture; a file's own waits for the list to stop", async () => {
   vi.useFakeTimers();
   // even rows are of a type, odd ones have their own picture
-  const keyed = (n: number): Row => [`f${n}`, "dat", "0 o", "", "file", n % 2 ? `f:${n.toString(16).padStart(16, "0")}:16` : "t:dat:16", 0];
+  const keyed = (n: number): Row => [`f${n}`, "dat", "0 o", "", "file", n % 2 ? `f:${n.toString(16).padStart(16, "0")}:16` : "t:dat:16", 0, null];
   const cache = new RowCache(
     async (_tab, generation, start, count) => ({ generation, start, rows: Array.from({ length: count }, (_, n) => keyed(start + n)) }),
     () => {},

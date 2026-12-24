@@ -38,6 +38,9 @@ pub enum SettingChange {
     StartupPanes(StartupPanes),
     /// Taille de l'interface (`display.uiScale`): `Ctrl =`, `Ctrl -` and `Ctrl 0` too.
     UiScale(UiScale),
+    /// The Details view's columns shown, in their order (`display.columns`); kept as
+    /// [`crate::settings::columns_kept`] says.
+    Columns(Vec<crate::settings::Column>),
     /// Vue d'un nouvel onglet (`panes.newTabView`).
     NewTabView(View),
     /// Tri d'un nouvel onglet (`panes.newTabSort`).
@@ -164,6 +167,7 @@ impl SettingsSection {
             Self::Display => vec![
                 SettingChange::UiScale(p.display.ui_scale),
                 SettingChange::ShowHidden(d.show_hidden),
+                SettingChange::Columns(p.display.columns.clone()),
             ],
             Self::Panes => vec![
                 SettingChange::NewTabView(p.panes.new_tab_view),
@@ -449,6 +453,7 @@ impl SettingChange {
             Self::StartupTabs(_) => "startupTabs",
             Self::StartupPanes(_) => "startupPanes",
             Self::UiScale(_) => "uiScale",
+            Self::Columns(_) => "columns",
             Self::NewTabView(_) => "newTabView",
             Self::NewTabSort(_) => "newTabSort",
             Self::NewTabPath(_) => "newTabPath",
@@ -503,6 +508,19 @@ impl SettingChange {
 }
 
 impl Core {
+    /// A column's width, pulled by its header in the pane (`display.columns`): kept, saved,
+    /// said nowhere and not undone. A column not shown, or a width the same, changes nothing.
+    pub fn column_width(&mut self, id: crate::settings::ColumnId, width: u32) -> Effects {
+        let width = width.clamp(
+            *crate::settings::COLUMN_WIDTHS.start(),
+            *crate::settings::COLUMN_WIDTHS.end(),
+        );
+        if let Some(c) = self.prefs.display.columns.iter_mut().find(|c| c.id == id) {
+            c.width = Some(width);
+        }
+        Effects::default()
+    }
+
     /// Says where the settings file stands and the notes of its reading, at launch.
     pub fn set_settings_file(&mut self, file: SettingsFile, read_notes: Vec<String>) {
         self.settings_state.file = file;
@@ -572,6 +590,7 @@ impl Core {
             SettingChange::StartupTabs(_) => SettingChange::StartupTabs(p.startup.tabs),
             SettingChange::StartupPanes(_) => SettingChange::StartupPanes(p.startup.panes),
             SettingChange::UiScale(_) => SettingChange::UiScale(p.display.ui_scale),
+            SettingChange::Columns(_) => SettingChange::Columns(p.display.columns.clone()),
             SettingChange::NewTabView(_) => SettingChange::NewTabView(p.panes.new_tab_view),
             SettingChange::NewTabSort(_) => SettingChange::NewTabSort(p.panes.new_tab_sort),
             SettingChange::NewTabPath(_) => SettingChange::NewTabPath(p.panes.new_tab_path),
@@ -668,6 +687,10 @@ impl Core {
             }
             SettingChange::StartupPanes(v) => {
                 SettingChange::StartupPanes(swap(&mut self.prefs.startup.panes, v))
+            }
+            SettingChange::Columns(v) => {
+                let v = crate::settings::columns_kept(v);
+                SettingChange::Columns(swap(&mut self.prefs.display.columns, v))
             }
             SettingChange::UiScale(v) => {
                 SettingChange::UiScale(swap(&mut self.prefs.display.ui_scale, v))
@@ -870,6 +893,7 @@ impl Core {
         pref!("startupTabs", startup.tabs);
         pref!("startupPanes", startup.panes);
         pref!("uiScale", display.ui_scale);
+        pref!("columns", display.columns);
         pref!("newTabView", panes.new_tab_view);
         pref!("newTabSort", panes.new_tab_sort);
         pref!("newTabPath", panes.new_tab_path);

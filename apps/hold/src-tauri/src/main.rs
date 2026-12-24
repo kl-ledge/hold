@@ -95,6 +95,7 @@ fn main() {
             commands::settings::settings_apply,
             commands::settings::settings_undo,
             commands::settings::favorite_edit,
+            commands::settings::column_width,
             commands::settings::files_focus,
             commands::settings::settings_open_file,
             commands::settings::settings_show_backup,
