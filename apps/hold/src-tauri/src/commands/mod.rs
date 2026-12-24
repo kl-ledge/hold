@@ -16,6 +16,7 @@ pub mod ops;
 pub mod preview;
 pub mod rows;
 pub mod search;
+pub mod settings;
 pub mod tabs;
 pub mod update;
 

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-settings-undo"
+description = "Enables the settings_undo command without any pre-configured scope."
+commands.allow = ["settings_undo"]
+
+[[permission]]
+identifier = "deny-settings-undo"
+description = "Denies the settings_undo command without any pre-configured scope."
+commands.deny = ["settings_undo"]

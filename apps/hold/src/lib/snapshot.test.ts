@@ -20,6 +20,15 @@ test("a snapshot without panes or with a bad active index is refused", () => {
   expect(isSnapshot(null)).toBe(false);
 });
 
+test("the settings are checked (lot 6)", () => {
+  expect(fixture.settings.file.state).toBe("ok");
+  const broken: unknown = { ...fixture, settings: { ...fixture.settings, file: { state: "broken", reason: "expected value at line 3" } } };
+  expect(isSnapshot(broken)).toBe(true);
+  const missing = structuredClone(fixture) as Partial<typeof fixture>;
+  delete missing.settings;
+  expect(isSnapshot(missing)).toBe(false);
+});
+
 test("a tab's fields are checked", () => {
   const snap = structuredClone(fixture);
   snap.panes[0]!.tab.generation = -1;

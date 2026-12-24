@@ -1902,6 +1902,7 @@ dependencies = [
  "hold-core",
  "hold-win",
  "rayon",
+ "serde_json",
 ]
 
 [[package]]
