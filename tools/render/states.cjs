@@ -1240,4 +1240,11 @@ STATES.push(
   ...["echelle-100", "echelle-150"].map((scene) => ({ name: `parametres-${scene}`, state: "normal", ops6: scene, settingsSection: "Affichage" })),
 );
 
+// Favoris with one favourite, as a first use leaves it (review-qa's P1: the dark palette of this window, against
+// favoris.png)
+LOT6["favoris-un"] = (s) => {
+  s.settings.favorites = [{ at: [0], name: "Projets", path: "D:\\Projets", missing: false, items: null }];
+};
+STATES.push({ name: "parametres-favoris-un", state: "normal", ops6: "favoris-un", settingsSection: "Favoris" });
+
 module.exports = { scenario, STATES, THUMBS, thumbOf, LOT3, LOT4, LOT5, LOT6 };
