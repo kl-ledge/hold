@@ -19,13 +19,13 @@ fn soon<T: Send + 'static>(what: &str, f: impl FnOnce() -> T + Send + 'static) -
 }
 
 /// As `soon` for what runs in steps: `f` names each before it starts it. A step has a minute, so
-/// that a slow machine does not fail a short one, and all of them together two: threads that are
-/// starved, but not for ever, end each step in time and the whole many times later.
-fn step_by_step(what: &str, f: impl FnOnce(&dyn Fn(String)) + Send + 'static) {
+/// that a slow machine does not fail a short one, and all of them together `total`: threads that
+/// are starved, but not for ever, end each step in time and the whole many times later.
+fn step_by_step(what: &str, total: Duration, f: impl FnOnce(&dyn Fn(String)) + Send + 'static) {
     let (tx, rx) = channel();
     let thread = std::thread::spawn(move || f(&|step| tx.send(step).unwrap()));
     let mut step = String::from("the start");
-    let end = Instant::now() + Duration::from_secs(120);
+    let end = Instant::now() + total;
     loop {
         let left = end.saturating_duration_since(Instant::now());
         match rx.recv_timeout(left.min(Duration::from_secs(60))) {
@@ -474,28 +474,37 @@ fn a_busy_machine_only_slows_the_reading() {
     let data = noise(1, 300_000);
     let items: [Item; 3] = [("a", &data), ("d/b", &data[1..]), ("c", b"c")];
     let good = ["x.7z", "x.rar", "x.zip"].map(|name| archive(&out.join(name), &items));
-    let busy = Busy::new();
-    let o = out.clone();
-    step_by_step("a hostile archive, then honest ones", move |step| {
-        let w = Hooked::new(&o, NOTHING);
-        for i in 0..2 {
-            step(format!("round {i}, the hostile one"));
-            let e = check(&bad, None, &w).err();
-            assert!(matches!(e, Some(ArchiveError::Damaged(_))), "{e:?}");
-            for arch in &good {
-                let name = |what| format!("round {i}, {what} of {arch:?}");
-                step(name("the check"));
-                let c = check(arch, None, &w).unwrap();
-                assert_eq!((c.files, c.damaged.len()), (3, 0), "{arch:?}");
-                step(name("the extraction"));
-                let st = run(arch, &o.join(format!("d{i}")), &[], None, &w).unwrap();
-                assert_eq!((st.files, st.failed.len()), (3, 0), "{arch:?}");
-                step(name("the reading of a file"));
-                let got = read_member(arch, "d/b", 1 << 20, None, &|| false);
-                assert!(got.unwrap() == data[1..], "{arch:?}");
+    // the same rounds on a calm machine first: what the machine is busy with besides (the other
+    // tests, in parallel) slows both, and only the busy rounds' share of the processors may differ
+    let rounds = |dest: &'static str| {
+        let (o, bad, good, data) = (out.join(dest), bad.clone(), good.clone(), data.clone());
+        move |step: &dyn Fn(String)| {
+            let w = Hooked::new(&o, NOTHING);
+            for i in 0..2 {
+                step(format!("{dest}, round {i}, the hostile one"));
+                let e = check(&bad, None, &w).err();
+                assert!(matches!(e, Some(ArchiveError::Damaged(_))), "{e:?}");
+                for arch in &good {
+                    let name = |what| format!("{dest}, round {i}, {what} of {arch:?}");
+                    step(name("the check"));
+                    let c = check(arch, None, &w).unwrap();
+                    assert_eq!((c.files, c.damaged.len()), (3, 0), "{arch:?}");
+                    step(name("the extraction"));
+                    let st = run(arch, &o.join(format!("d{i}")), &[], None, &w).unwrap();
+                    assert_eq!((st.files, st.failed.len()), (3, 0), "{arch:?}");
+                    step(name("the reading of a file"));
+                    let got = read_member(arch, "d/b", 1 << 20, None, &|| false);
+                    assert!(got.unwrap() == data[1..], "{arch:?}");
+                }
             }
         }
-    });
+    };
+    let begun = Instant::now();
+    step_by_step("calm", Duration::from_secs(120), rounds("calm"));
+    let calm = begun.elapsed();
+    let busy = Busy::new();
+    let total = (10 * calm).max(Duration::from_secs(120));
+    step_by_step("busy", total, rounds("busy"));
     drop(busy);
     let _ = fs::remove_dir_all(&out);
 }
