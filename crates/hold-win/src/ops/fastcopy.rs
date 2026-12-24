@@ -1211,7 +1211,7 @@ fn moved_since(left: &[(PathBuf, PathBuf)]) -> impl Iterator<Item = String> {
 }
 
 /// The files (and links, not followed) of the source `src`, itself or under it, each with its place
-/// in `dest_dir`.
+/// in `dest_dir`; a folder that does not read stands for what it holds.
 fn files_under(src: &Path, dest_dir: &Path, out: &mut Vec<(PathBuf, PathBuf)>) {
     let Some(name) = src.file_name() else { return };
     let mut stack = vec![(src.to_path_buf(), dest_dir.join(name))];
@@ -1221,6 +1221,9 @@ fn files_under(src: &Path, dest_dir: &Path, out: &mut Vec<(PathBuf, PathBuf)>) {
             out.push((at, place));
         } else if let Ok(rd) = std::fs::read_dir(&at) {
             stack.extend((rd.flatten()).map(|e| (e.path(), place.join(e.file_name()))));
+        } else {
+            // (the shell may have the rights to move it: then its place is taken as a whole)
+            out.push((at, place));
         }
     }
 }
