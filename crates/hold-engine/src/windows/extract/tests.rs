@@ -379,6 +379,78 @@ fn a_file_changed_since_the_question_is_not_replaced() {
     }
 }
 
+/// Two files of one name, in one archive or in two: each gets its own answer, and one without an
+/// answer is named.
+#[test]
+fn members_of_one_name_each_get_their_answer() {
+    let own = Own::new("one-name");
+    let one = own.zip("un.zip", &[("x/a.txt", b"un"), ("x/A.txt", b"UN")]);
+    let two = own.zip("deux.zip", &[("x/a.txt", b"deux")]);
+    let inside = extract(&one, &[member("x", true)], "", &own.out());
+    let both = Work::Unpack {
+        archives: vec![one.clone(), two],
+        dest: own.out(),
+        on_conflict: OnConflict::Ask,
+        answers: Vec::new(),
+    };
+    let (skip, replace) = (Some(Resolve::Skip), Some(Resolve::Replace));
+    for (work, answers, want, failed) in [
+        (
+            &inside,
+            vec![skip.clone(), replace.clone()],
+            ["ancien", "UN"],
+            0,
+        ),
+        (
+            &inside,
+            vec![replace.clone(), skip.clone()],
+            ["un", "ancien"],
+            0,
+        ),
+        (&inside, vec![None, replace.clone()], ["ancien", "UN"], 1),
+        (
+            &both,
+            vec![replace.clone(), skip.clone(), skip.clone()],
+            ["un", "ancien"],
+            0,
+        ),
+        (
+            &both,
+            vec![skip.clone(), skip.clone(), replace.clone()],
+            ["deux", "ancien"],
+            0,
+        ),
+    ] {
+        let _ = fs::remove_dir_all(own.out());
+        fs::create_dir_all(own.out().join("x")).unwrap();
+        for name in ["a.txt", "A (2).txt"] {
+            fs::write(own.out().join("x").join(name), "ancien").unwrap();
+        }
+        let left = std::sync::Mutex::new(answers.clone().into_iter());
+        let ctl = OpCtl::answering(move |list| {
+            let mut left = left.lock().unwrap();
+            (list.iter().zip(&mut *left))
+                .filter_map(|(c, r)| Some((path::join(&c.folder, &c.name), r?)))
+                .collect()
+        });
+        let out = own.ops.run(work, &ctl);
+        out_of_bin(&out);
+        let text = |n: &str| fs::read_to_string(own.out().join("x").join(n)).unwrap();
+        assert_eq!([text("a.txt"), text("A (2).txt")], want, "{answers:?}");
+        assert_eq!(out.failed.len(), failed, "{answers:?}: {out:?}");
+    }
+    // (one member under another name)
+    fs::write(own.out().join("b.txt"), "ancien").unwrap();
+    let work = extract(
+        &one,
+        &[member("x/a.txt", false)],
+        "x",
+        &own.out().join("b.txt"),
+    );
+    let out = own.ops.run(&work, &OpCtl::answering(|_| Vec::new()));
+    assert_eq!(out.failed.len(), 1, "{out:?}");
+}
+
 /// Extracted where it is, an archive that holds a file of its own name is not replaced by it.
 #[test]
 fn f5_never_replaces_the_archive_it_reads() {
