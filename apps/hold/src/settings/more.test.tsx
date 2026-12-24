@@ -363,3 +363,53 @@ test("Dossiers exclus: the same folder in another case is not added twice; ↑ �
   fireEvent.click(screen.getByRole("button", { name: "Retirer" }));
   expect(applied.pop()).toEqual({ key: "indexExcluded", value: added.values.indexExcluded.slice(1) });
 });
+
+test("Copies › Vitesse: « Limitée » sends 20 then the last limit of the session; the field refuses 0 and empty without a message", () => {
+  const { rerender } = open("Copies");
+  // the mockup's first sentence, then the spec's second (lot 6 spec, l. 451)
+  expect(document.body.textContent).toContain("Utile sur un réseau partagé. Vaut pour toutes les copies en cours.");
+  const field = screen.getByRole("textbox", { name: "Mo/s" }) as HTMLInputElement;
+  expect(field.disabled).toBe(true);
+  expect(field.value).toBe("");
+  fireEvent.click(screen.getByRole("radio", { name: "Limitée" }));
+  expect(applied.pop()).toEqual({ key: "speedLimit", value: 20 });
+  const at = (speedLimit: number | null) => ({ ...settings, values: { ...settings.values, copies: { speedLimit, verify: false } } });
+  rerender(<SettingsWindow settings={at(20)} theme={theme} />);
+  const live = screen.getByRole("textbox", { name: "Mo/s" }) as HTMLInputElement;
+  expect(live.disabled).toBe(false);
+  expect(live.value).toBe("20");
+  fireEvent.change(live, { target: { value: "0" } });
+  fireEvent.keyDown(live, { key: "Enter" });
+  expect(live.getAttribute("aria-invalid")).toBe("true");
+  expect(applied).toEqual([]);
+  fireEvent.change(live, { target: { value: "35a" } });
+  expect(live.value).toBe("35");
+  fireEvent.blur(live);
+  expect(applied.pop()).toEqual({ key: "speedLimit", value: 35 });
+  rerender(<SettingsWindow settings={at(35)} theme={theme} />);
+  fireEvent.click(screen.getByRole("radio", { name: "Sans limite" }));
+  expect(applied.pop()).toEqual({ key: "speedLimit", value: null });
+  rerender(<SettingsWindow settings={at(null)} theme={theme} />);
+  fireEvent.click(screen.getByRole("radio", { name: "Limitée" }));
+  expect(applied.pop()).toEqual({ key: "speedLimit", value: 35 });
+  fireEvent.click(screen.getByRole("switch", { name: "Vérifier après la copie" }));
+  expect(applied.pop()).toEqual({ key: "verify", value: true });
+});
+
+test("Copies: the bottom line and Rétablir say Vitesse and Vérifier as the spec writes them", () => {
+  const ctx = { berth: false, followsBerth: false, terminals: null };
+  const said = (change: SettingChange, undone = false) => changeText({ change, seq: 1, undoable: true, undone }, ctx);
+  expect(said({ key: "speedLimit", value: 20 })).toBe("Vitesse : limitée à 20\u00a0Mo/s.");
+  expect(said({ key: "speedLimit", value: null })).toBe("Vitesse : sans limite.");
+  expect(said({ key: "verify", value: true })).toBe("Vérifier après la copie : oui.");
+  const changed = {
+    ...settings,
+    values: { ...settings.values, copies: { speedLimit: 20, verify: true } },
+    notDefault: { ...settings.notDefault, copies: 2 },
+  };
+  open("Copies", changed);
+  fireEvent.click(screen.getByRole("button", { name: "Rétablir cette rubrique" }));
+  const dialog = screen.getByRole("dialog", { name: "Rétablir la rubrique Copies ?" });
+  expect(dialog.textContent).toContain("VitesseLimitée à 20\u00a0Mo/s → Sans limite");
+  expect(dialog.textContent).toContain("Vérifier après la copieOui → Non");
+});

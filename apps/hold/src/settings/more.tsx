@@ -3,8 +3,9 @@ import { useState } from "react";
 import type { DeleteTo, DriveRow, EnterOpens, PackFormat, PackLevel, RememberPasswords, ViewerEncoding } from "../lib/snapshot";
 import type { ChangeDetail } from "./footer";
 import { CHOICES } from "./facts";
+import { Speed } from "./speed";
 import { cardRows, chosenIsGroup, FavoritesTree } from "./favorites";
-import { Check, RowButton, Segmented, Select } from "./controls";
+import { Check, RowButton, Segmented, Select, Toggle } from "./controls";
 import type { Section, SectionContext } from "./sections";
 
 /** The pairs of a segmented row, from `CHOICES`. */
@@ -37,8 +38,31 @@ export const copies: Section = {
   name: "Copies",
   lead: "La copie, le déplacement et la suppression de fichiers.",
   reset: true,
-  // (Vitesse and Vérifier après la copie come with PR 6)
-  blocks: ({ settings, apply, locked }) => [
+  blocks: (ctx) => [
+    {
+      name: "Copier et déplacer",
+      rows: [
+        {
+          id: "speedLimit",
+          label: "Vitesse",
+          hint: "Utile sur un réseau partagé. Vaut pour toutes les copies en cours.",
+          controls: <Speed ctx={ctx} />,
+        },
+        {
+          id: "verify",
+          label: "Vérifier après la copie",
+          sub: "Relit chaque fichier copié ; plus lent",
+          controls: (
+            <Toggle
+              label="Vérifier après la copie"
+              on={ctx.settings.values.copies.verify}
+              disabled={ctx.locked}
+              onFlip={(value) => ctx.apply({ key: "verify", value })}
+            />
+          ),
+        },
+      ],
+    },
     {
       name: "Supprimer",
       rows: [
@@ -50,9 +74,9 @@ export const copies: Section = {
             <Segmented
               label="F8 et Suppr"
               options={options<DeleteTo>("deleteDefault")}
-              value={settings.values.delete.default}
-              disabled={locked}
-              onPick={(value) => apply({ key: "deleteDefault", value })}
+              value={ctx.settings.values.delete.default}
+              disabled={ctx.locked}
+              onPick={(value) => ctx.apply({ key: "deleteDefault", value })}
             />
           ),
         },
@@ -63,9 +87,9 @@ export const copies: Section = {
           controls: (
             <Check
               text="Avant de mettre à la corbeille"
-              on={settings.values.delete.confirmRecycle}
-              disabled={locked}
-              onFlip={(value) => apply({ key: "confirmRecycle", value })}
+              on={ctx.settings.values.delete.confirmRecycle}
+              disabled={ctx.locked}
+              onFlip={(value) => ctx.apply({ key: "confirmRecycle", value })}
             />
           ),
         },
