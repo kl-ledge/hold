@@ -137,7 +137,9 @@ test("a note of keymap shows once, Alt F4 given to Quitter has its own sentence,
   expect(quit).toBe(true);
   openKeys({ ...settings, notes: twice });
   const banner = screen.getByText(/entrées de keymap/).closest<HTMLElement>(".hold-set-banner");
-  expect(banner?.textContent).toContain(`${others.length} entrées de keymap dans settings.json n’ont pas été comprises ; elles restent dans le fichier.`);
+  expect(banner?.textContent).toContain(
+    `${others.length} entrées de keymap dans settings.json n’ont pas été comprises ; elles restent dans le fichier.`,
+  );
   expect(banner?.textContent).not.toContain("now does something else");
   expect(banner?.textContent).toContain(QUIT_GETS_ALT_F4);
   fireEvent.click(screen.getByRole("button", { name: "Retirer ces entrées" }));
