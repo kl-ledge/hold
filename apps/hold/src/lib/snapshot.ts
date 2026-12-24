@@ -169,7 +169,7 @@ export type KeyContext = "list" | "line" | "both" | "copyDialog" | "preview" | "
 export interface KeyBinding {
   /**
    * Modifiers in the order `Ctrl+Alt+Shift+`, then a key token. `DigitN` matches `KeyboardEvent.code`
-   * `DigitN`, or `NumpadN` when `key` is the digit; `NumpadAdd`, `NumpadSubtract`, `NumpadMultiply` and
+   * `DigitN`, or `NumpadN` when `key` is the digit and Ctrl is not held; `NumpadAdd`, `NumpadSubtract`, `NumpadMultiply` and
    * `NumpadDivide` match `code` (the keypad's, not the main keyboard's characters); `Space` is the `" "`
    * key; any other token matches `KeyboardEvent.key`, a single character compared in upper case. With `getModifierState("AltGraph")`, a one-character `key` other than a
    * plain letter is typed text, no key (AltGr 8 on AZERTY types `\\`), and a plain letter is Ctrl Alt and the letter. The rules and their cases: `match_key` in
