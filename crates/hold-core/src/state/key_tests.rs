@@ -479,7 +479,11 @@ fn retirer_ces_entrees_drops_what_was_not_understood_and_keeps_the_rest_as_writt
         ["Alt+F4 added to Quit: {\"action\":\"quit\",\"keys\":[\"Ctrl+Shift+Q\"]}"],
         "only Alt F4's note stays"
     );
-    assert_eq!(core.snapshot().keymap, table, "what was dropped was never used");
+    assert_eq!(
+        core.snapshot().keymap,
+        table,
+        "what was dropped was never used"
+    );
     let l = last(&core);
     assert!(l.undoable);
     assert_eq!(l.change, SettingChange::Key(KeyDone::Dropped { count: 7 }));
@@ -510,7 +514,12 @@ fn retirer_ces_entrees_empties_a_keymap_that_is_not_a_list() {
 #[test]
 fn retirer_ces_entrees_with_nothing_to_drop_changes_nothing() {
     let mut core = listed(r"D:\x", vec![]);
-    core.keymap_set(Action::Favorites, 0, Some("Ctrl+Shift+D".into()), KeyResolve::Take);
+    core.keymap_set(
+        Action::Favorites,
+        0,
+        Some("Ctrl+Shift+D".into()),
+        KeyResolve::Take,
+    );
     let seq = last(&core).seq;
     let quit = json!([{ "action": "quit", "keys": ["Ctrl+Q"] }]);
     core.set_keymap(quit.clone());
