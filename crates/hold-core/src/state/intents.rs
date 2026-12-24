@@ -1203,7 +1203,10 @@ impl Core {
         } else if tab.inside() {
             let entry = entry.clone();
             self.open_member(p, t, &entry, fx);
-        } else if opens_on_enter(&entry.name) {
+        } else if opens_on_enter(&entry.name)
+            && self.prefs.archives.enter_opens == crate::settings::EnterOpens::Folder
+        {
+            // (« L'ouvre avec son programme »: as any file; Ctrl PgSuiv still enters it)
             self.go(p, t, Step::Into(to), fx);
         } else {
             fx.open.push(OpenJob {

@@ -17,8 +17,10 @@ mod store;
 pub use document::merged;
 pub use migrate::migrate;
 pub use prefs::{
-    Accent, CommandLine, Display, NewTabAt, NewTabPath, NewTabSort, NewTabSortBy, Panes, Prefs,
+    Accent, Archives, CommandLine, DEFAULT_EXCLUDED, Delete, DeleteTo, Display, EnterOpens,
+    NewTabAt, NewTabPath, NewTabSort, NewTabSortBy, PackLevel, Panes, Prefs, RememberPasswords,
     Shell, Startup, StartupPanes, StartupTabs, Terminal, TerminalHost, ThemeChoice, UiScale,
+    Viewer, ViewerEncoding,
 };
 pub use schema::{
     ADVANCED_NAMES, COMMAND_HISTORY, KeptSearch, Letters, PaneSession, SEARCH_HISTORY,

@@ -7,6 +7,23 @@ use serde::{Deserialize, Serialize};
 
 use crate::drive::{Drive, DriveKind};
 
+/// What the index knows of a drive Windows has, for Paramètres › Recherche et index.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DriveIndex {
+    /// `D`.
+    pub letter: char,
+    /// Its file system (`NTFS`, `exFAT`…); empty when it did not say.
+    pub fs: String,
+    /// Indexed without being asked for: an internal fixed NTFS or ReFS disk that is not a
+    /// hard drive.
+    pub by_default: bool,
+    /// A USB stick, a disk in a USB enclosure, a card.
+    pub removable: bool,
+    /// The names its index holds; `None` while it has none.
+    pub names: Option<u64>,
+}
+
 /// Where the index of one root (a drive, `D:\`) stands: a row of the spec's table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]

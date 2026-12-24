@@ -316,7 +316,11 @@ impl Core {
                     self.rename_begin(p, t);
                 }
             }
-            HoldAction::Delete => self.open_delete_of(p, t, sources.clone(), false, &mut fx),
+            HoldAction::Delete => {
+                // (as F8: where `delete.default` says)
+                let permanent = self.prefs.delete.default == crate::settings::DeleteTo::Permanent;
+                self.open_delete_of(p, t, sources.clone(), permanent, &mut fx);
+            }
             HoldAction::OpenInNewTab => {
                 if let Some(folder) = folder {
                     self.open_dir_in_new_tab(p, t, folder, &mut fx);

@@ -43,6 +43,8 @@ pub struct PreviewJob {
     pub member: Option<(PathBuf, Member)>,
     /// The most bytes a member may have to be decoded.
     pub limit: u64,
+    /// A text is read in this encoding (`viewer.encoding`); `None`: as it is found.
+    pub encoding: Option<crate::preview::Encoding>,
 }
 
 /// Opens a file in the editor, without administrator rights (F4, Shift F4). A failure comes
@@ -332,6 +334,13 @@ impl Core {
     }
 
     /// Ctrl R: a preview that failed is read again; any other is what the disk holds.
+    /// The viewer's encoding changed: what it shows is read again.
+    pub(super) fn reread_preview(&mut self, fx: &mut Effects) {
+        if self.preview.asked.take().is_some() {
+            self.follow_preview(fx);
+        }
+    }
+
     pub(super) fn retry_preview(&mut self) {
         if self
             .preview
@@ -431,6 +440,7 @@ impl Core {
                     entry: subject.entry.clone(),
                     member: subject.member.clone(),
                     limit,
+                    encoding: crate::preview::forced(self.prefs.viewer.encoding),
                 }));
                 if self.preview.shown.is_none() {
                     // nothing to keep meanwhile: the entry's own details
