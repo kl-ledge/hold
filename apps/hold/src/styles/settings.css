@@ -438,6 +438,10 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+/* the settings are not saved yet: the tick turns amber (spec `2026-12-24-hold-reglages-non-enregistres-design.md`) */
+.hold-set-foot-ok[data-warn] {
+  stroke: var(--set-warn);
+}
 .hold-set-foot-text {
   flex: 1;
   min-width: 0;
@@ -500,6 +504,8 @@
   font-size: 11px;
   line-height: 18px;
   color: var(--at-ink2);
+  /* a path has no space: it breaks where it must rather than run out of the banner */
+  overflow-wrap: anywhere;
 }
 .hold-settings .hold-set-banner-button {
   flex: none;
