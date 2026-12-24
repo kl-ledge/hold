@@ -459,6 +459,12 @@ export const settingsOpenFile = () => invoke<void>("settings_open_file");
  */
 export const settingsShowBackup = () => invoke<void>("settings_show_backup");
 
+/** Réessayer, on the banner of the settings not saved: saves now. `true` when saved (the banner goes with the next snapshot); `false` when it failed again (the banner stays, with the new reason). Grey the button until it answers. */
+export const settingsSaveNow = () => invoke<boolean>("settings_save_now");
+
+/** « Ouvrir le dossier », on the banner of the settings not saved: Explorer on settings.json, selected (its folder, or %APPDATA%, when gone). */
+export const settingsShowFile = () => invoke<void>("settings_show_file");
+
 // ---- Lot 5: Alt F7, the advanced search ----
 // Alt F7 and Échap (stopping a search) go through `intents.act`; these are the window's buttons.
 
