@@ -2,11 +2,34 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
-## Unreleased
+## 0.8.0 - 2026-12-24
 
-### Changes
+Lot 6, part one: the Paramètres window, the size of the interface, and the copies' speed and check. Tested on Linux and Windows; the interface's size tried on a real Windows at 100 to 200 %; not yet tried by the owner. The columns, the files' colours, the keyboard shortcuts and the import from Total Commander come with the next releases.
 
+### Features
+
+- a Paramètres window, opened by the gear of the title bar or Ctrl ,: Général, Affichage, Volets et onglets, Favoris, Copies, Recherche et index, Ligne de commande, Archives and Visionneuse. Each change is saved at once and applies without restarting Hold; the bottom line says the last one and undoes it, and « Rétablir cette rubrique » puts a section back to its defaults. « Chercher un réglage » filters the sections and their rows
+- Général: the theme (Comme Berth when Berth is installed, Comme Windows, Clair, Sombre) and the accent; what opens at start (the last tabs or one tab on the home folder) and one or two panes
+- « Taille de l'interface » from 100 to 200 % in steps of 25 % replaces « Taille du texte »: it scales the whole files window, its title bar included, and Paramètres; Ctrl =, Ctrl - and Ctrl 0 change it in the files window, and the windows' least size grows with it. An existing `textSize` is taken over (Petite and Normale 100 %, Grande 125 %)
+- Volets et onglets: the view, sort and place of a new tab, the function-key bar, and what a letter typed alone does
+- Favoris: groups and favourites in a tree, moved by dragging or with Alt and the arrows, renamed and removed, a folder added from Windows' picker or from the active pane
+- Copies: a speed limit in MB/s (of 1,048,576 bytes), which a copy under way follows at once; « Vérifier après la copie » reads each copied file again and compares it, and a file that differs is listed with the copy's other failures
+- Recherche et index: the indexed drives (a removable one too) and the folders left out of the index
+- Ligne de commande: the command line shown or not, and the terminal of Ctrl Alt T (Windows Terminal or the console; PowerShell 7, Windows PowerShell, the Command Prompt or a WSL distribution). One gone since opens the default, and Hold says so once a session
+- Archives and Visionneuse: what Entrée does on an archive, Alt F5's format and level, the archives' passwords, F3's wrap, line numbers and encoding, and F4's editor
+- `settings.json` edited by hand while Hold runs is read again and applied; Hold writes over the file as it was read, its unknown keys, order and layout kept, and writes nothing until it has read it. A file that no longer reads is never overwritten
 - the title bar no longer repeats the active folder's path, which the pane's path line shows; the search field is in the middle of the window
+
+### Fixes
+
+- with Ctrl, a digit is the main keys' one only: Ctrl and the keypad's 0 leave the interface's size alone
+- Ctrl Alt T and Ctrl , held down act once
+- a `;` in a path given to Windows Terminal is escaped
+
+### Known limits
+
+- on a narrow screen with the interface at 175 or 200 %, some rows of Paramètres (Taille de l'interface, Affichage) overflow and scroll sideways, and at the window's least width the F7 key of the function-key bar is cut; a narrow layout comes in 0.8.1
+- Ctrl =, Ctrl - and Ctrl 0 work in the files window only, not yet in Paramètres (0.8.1)
 
 ## 0.7.0 - 2026-12-24
 
