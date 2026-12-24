@@ -3,17 +3,20 @@
 
 //! The typed, versioned settings file (`%APPDATA%\Hold\settings.json`).
 //!
-//! `schema` defines the data and its defaults, `migrate` upgrades old documents, and
-//! `store` reads and writes the file on disk. Nothing here decides what to do with a
+//! `schema` defines the data and its defaults, `migrate` upgrades old documents,
+//! `document` lays them over the document read, and `store` reads and writes the file on
+//! disk. Nothing here decides what to do with a
 //! recovered or newer file: the caller does.
 
+mod document;
 mod migrate;
 mod schema;
 mod store;
 
+pub use document::merged;
 pub use migrate::migrate;
 pub use schema::{
     ADVANCED_NAMES, COMMAND_HISTORY, KeptSearch, Letters, PaneSession, SEARCH_HISTORY,
     SETTINGS_VERSION, Session, Settings, SettingsError, TabSession, WindowPlace, lenient_notes,
 };
-pub use store::{LoadOutcome, load, save, write_atomic};
+pub use store::{LoadOutcome, Read, Unreadable, load, read, save, save_merged, write_atomic};

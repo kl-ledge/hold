@@ -232,7 +232,7 @@ Les autres touches y gardent leur action, à leur façon : `Entrée` ouvre le r�
 
 ## Changer les touches dans `settings.json`
 
-En attendant l’écran Paramètres (lot 6), les touches se changent à la main dans `%APPDATA%\Hold\settings.json` (`%APPDATA%\Hold-dev` pour une version de développement), Hold fermé. La clé `keymap` est une liste d’entrées `{ "action": …, "keys": [...] }` :
+En attendant l’écran Paramètres (lot 6), les touches se changent à la main dans `%APPDATA%\Hold\settings.json` (`%APPDATA%\Hold-dev` pour une version de développement). Hold relit le fichier dans la seconde où il change, et ce qu’il ne connaît pas (clés, ordre) reste dans le fichier quand il l’enregistre ; un fichier qui ne se lit plus n’est pas écrasé, Hold n’y écrit plus rien tant qu’il n’est pas réparé. La clé `keymap` est une liste d’entrées `{ "action": …, "keys": [...] }` :
 
 ```json
 {
@@ -253,14 +253,14 @@ En attendant l’écran Paramètres (lot 6), les touches se changent à la main 
 - Les actions du lot 3 : `newFile`, `duplicate`, `renameInPlace`, `deletePermanent`, `clipCopy`, `clipCut`, `clipPaste`, `copyPath`, `copyNames`, `properties`, `contextMenu`, `undo`, `redo`, `showQueue`, `pauseAll`, `cancelCurrent` (sans touche) ; et `queue`, qui n’agit que dans les fenêtres Copier et Déplacer (sa touche `F2` y reste libre de celle de Renommer sur place).
 - Les actions du lot 4 : `quickView`, `enterArchive`, `compress`, `unpack`, `checkArchive` ; pour l’aperçu rapide, `focusPreview` ; pour la visionneuse, `viewerPrevious`, `viewerNext`, `viewerOpen`, `viewerClose`, `zoomIn`, `zoomOut`, `zoomReset` ; pour les deux, `scrollPageUp`, `scrollPageDown`, `scrollTop`, `scrollBottom`.
 - Où une touche agit dépend de son action, pas du fichier : `complete` et `clearLine` n’agissent que dans la ligne de commande ; `insertName`, `insertPath`, `insertPanePath`, `commandLine` et `commandHistory` dans la liste comme dans la ligne ; `queue` et les actions du lot 4 où il est dit plus haut ; `quickView`, `edit` et `quit` dans la liste et dans la visionneuse ; toutes les autres dans la liste (tapées dans la ligne, elles rendent le clavier à la liste et y agissent). Une même combinaison peut donc servir une fois dans la liste et une fois dans la ligne : `Tab` passe à l’autre volet dans la liste et complète dans la ligne. Deux actions qui agissent au même endroit ne partagent pas une touche.
-- Une action inconnue, une combinaison mal écrite ou une touche déjà prise par une entrée précédente sont ignorées et notées dans le journal (`trace.log` avec `HOLD_TRACE=1`). Hold démarre quand même, et l’entrée reste dans le fichier telle qu’elle est écrite.
+- Une action inconnue, une combinaison mal écrite ou une touche déjà prise par une entrée précédente sont ignorées et notées dans le journal (`trace.log` avec `HOLD_TRACE=1`) et dans l’instantané (`settings.notes`, que Paramètres montrera). Hold démarre quand même, et l’entrée reste dans le fichier telle qu’elle est écrite.
 - Deux autres clés touchent au clavier, sans attendre Paramètres : `"letters"` dit où vont les lettres tapées dans un volet, `"quickFilter"` (le filtre du volet, par défaut), `"commandLine"` (la ligne de commande) ou `"quickJump"` (le saut rapide par nom, lot 2) ; un fichier d’avant la version 3 qui dit `"commandLine"` passe une fois au filtre ; `"functionBar"` montre (`true`, par défaut) ou cache (`false`) la barre des touches de fonction.
 - La clé `"editor"` donne le programme de `F4` et de `Maj F4` : son chemin, par exemple `"C:\\Program Files\\Notepad++\\notepad++.exe"`. Sans elle, le Bloc-notes.
 - Aucune touche n’est écrite dans l’interface (info-bulles, menus) : seules la barre des touches de fonction (lot 2), qui montre les touches en vigueur, et Paramètres › Raccourcis (lot 6) en affichent.
 
 ## Écrire ses favoris dans `settings.json`
 
-Le menu des favoris (`Ctrl D`, l’étoile de la ligne du chemin) ajoute et retire le dossier ouvert ; les groupes s’écrivent à la main en attendant Paramètres (lot 6), dans le même fichier et de la même façon que `keymap`, Hold fermé. La clé `favorites` est une liste d’articles `{ "name", "path"?, "items"? }` : un favori a un chemin, un groupe a des articles (un sous-menu), une ligne peut avoir les deux ; les groupes s’emboîtent sur autant de niveaux qu’on veut.
+Le menu des favoris (`Ctrl D`, l’étoile de la ligne du chemin) ajoute et retire le dossier ouvert ; les groupes s’écrivent à la main en attendant Paramètres (lot 6), dans le même fichier et de la même façon que `keymap`. La clé `favorites` est une liste d’articles `{ "name", "path"?, "items"? }` : un favori a un chemin, un groupe a des articles (un sous-menu), une ligne peut avoir les deux ; les groupes s’emboîtent sur autant de niveaux qu’on veut.
 
 ```json
 {

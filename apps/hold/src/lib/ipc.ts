@@ -7,7 +7,21 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
-import type { Action, Advanced, JumpFrom, MenuAt, OnConflict, OpsWindow, PackFormat, Refusal, RowsPage, Snapshot, SortKey, TabId } from "./snapshot";
+import type {
+  Action,
+  Advanced,
+  JumpFrom,
+  MenuAt,
+  OnConflict,
+  OpsWindow,
+  PackFormat,
+  Refusal,
+  RowsPage,
+  SettingChange,
+  Snapshot,
+  SortKey,
+  TabId,
+} from "./snapshot";
 import { isRowsPage } from "./snapshotGuards";
 
 const REFUSALS: readonly unknown[] = ["stale", "unknownTab"] satisfies Refusal[];
@@ -322,6 +336,21 @@ export const indexAddDrive = (letter: string) => invoke<void>("index_add_drive",
  * @returns The command's pending result.
  */
 export const indexRetry = (letter: string) => invoke<void>("index_retry", { letter });
+
+// ---- Lot 6: the Settings window ----
+
+/**
+ * A setting changed in the Settings window: applied and saved at once.
+ * @param change - The setting and its new value, `{ key, value }`.
+ * @returns The command's pending result.
+ */
+export const settingsApply = (change: SettingChange) => invoke<void>("settings_apply", { change });
+
+/**
+ * « Annuler » in the bottom line: the last change undone.
+ * @returns The command's pending result.
+ */
+export const settingsUndo = () => invoke<void>("settings_undo");
 
 // ---- Lot 5: Alt F7, the advanced search ----
 // Alt F7 and Échap (stopping a search) go through `intents.act`; these are the window's buttons.

@@ -1439,7 +1439,7 @@ impl Core {
         }
     }
 
-    fn toggle_hidden(&mut self, fx: &mut Effects) {
+    pub(super) fn toggle_hidden(&mut self, fx: &mut Effects) {
         self.show_hidden = !self.show_hidden;
         for p in 0..self.panes.len() {
             for t in 0..self.panes[p].tabs.len() {
