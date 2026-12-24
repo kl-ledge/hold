@@ -93,6 +93,26 @@ test("Favoris: the tree, groups with their count, a folder gone « introuvable �
   expect((screen.getByRole("textbox", { name: "Dossier" }) as HTMLInputElement).value).toBe("D:\\Projets");
 });
 
+test("Favoris: each row's grip is drawn as two columns of three dots, not typed (review-qa F2)", () => {
+  open("Favoris");
+  const grip = screen.getByRole("treeitem", { name: "Projets" }).querySelector(".hold-set-handle")!;
+  expect(grip.tagName.toLowerCase()).toBe("svg");
+  expect(grip.textContent).toBe("");
+  const dots = [...grip.querySelectorAll("rect")].map((r) => [r.getAttribute("x"), r.getAttribute("y")]);
+  expect(new Set(dots.map(([x]) => x)).size).toBe(2);
+  expect(new Set(dots.map(([, y]) => y)).size).toBe(3);
+  expect(dots).toHaveLength(6);
+});
+
+test("every section names its keys with a no-break space, so « Alt F7 » never breaks over two lines (review-qa F3)", () => {
+  const sections = ["Général", "Affichage", "Volets et onglets", "Favoris", "Recherche et index", "Ligne de commande", "Archives", "Visionneuse"];
+  for (const name of sections) {
+    const { container, unmount } = open(name);
+    expect(container.textContent).not.toMatch(/\b(Ctrl|Alt|Maj) (Alt|Maj|[A-Z0-9=↓↑+-](?![a-zà-ÿ])|F\d|Pg|Suppr|lettre)/);
+    unmount();
+  }
+});
+
 test("Favoris: ↑ ↓ choose, Alt and an arrow move, F2 renames, Échap keeps the name", () => {
   open("Favoris");
   const tree = screen.getByRole("tree");
@@ -231,7 +251,7 @@ test("Recherche et index: a box per drive, its state, and the section's own line
   expect(driveState({ ...DRIVES[2]!, indexed: true, building: 62 })).toBe("en construction · 62 %");
   expect(driveText({ ...DRIVES[0]!, media: "ssd" })).toBe("Windows · SSD NTFS");
   expect(driveText({ ...DRIVES[2]!, media: "usb" })).toBe("Clé USB · exFAT");
-  expect(keptText({ searches: 8, names: 20 })).toBe("8 dans Ctrl F, 20 noms dans Alt F7");
+  expect(keptText({ searches: 8, names: 20 })).toBe("8 dans Ctrl\u00a0F, 20 noms dans Alt\u00a0F7");
   expect(keptText({ searches: 0, names: 0 })).toBe("Aucune recherche gardée");
 });
 
