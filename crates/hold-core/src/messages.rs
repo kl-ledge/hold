@@ -189,6 +189,26 @@ pub const PROGRAM_IN_ARCHIVE: &str = "ce programme est dans une archive.";
 pub const PROGRAM_NOT_RUN: &str =
     "Ce programme est dans une archive : extrayez-le d'abord pour le lancer.";
 
+/// An agent's operation on an archive whose password is not known: nobody is asked for it.
+pub const ARCHIVE_LOCKED: &str = "Archive protégée par un mot de passe";
+
+/// Stopping or undoing an agent's operation that is none of its own, or no longer kept.
+pub const AGENT_OP_UNKNOWN: &str = "Opération inconnue.";
+/// Stopping one that is over.
+pub const AGENT_OP_OVER: &str = "Cette opération est terminée.";
+/// An agent stopping the undo the person asked for.
+pub const AGENT_OP_NOT_ITS: &str = "Cette annulation a été demandée dans Hold.";
+/// Undoing one that is not over.
+pub const AGENT_OP_UNDER_WAY: &str = "Cette opération n'est pas terminée.";
+/// Undoing one a second time.
+pub const AGENT_OP_UNDONE: &str = "Cette opération est déjà annulée.";
+/// Undoing one whose undo is not over.
+pub const AGENT_OP_UNDOING: &str = "Cette opération est en cours d'annulation.";
+/// Undoing one that has no undo.
+pub const AGENT_OP_FINAL: &str = "Cette opération ne peut pas être annulée.";
+/// Undoing one that did nothing.
+pub const AGENT_OP_NOTHING: &str = "Cette opération n'a rien fait : il n'y a rien à annuler.";
+
 /// What the quick view says of a file it cannot read without a password.
 pub const MEMBER_LOCKED: &str = "Protégé par un mot de passe.";
 

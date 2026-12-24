@@ -11,7 +11,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{Core, Effects, ListState, ViewToken};
+use super::{Asker, Core, Effects, ListState, ViewToken};
 use crate::archive::{ArchiveFault, Password};
 use crate::listing::{ListError, TabId};
 use crate::messages;
@@ -134,8 +134,10 @@ impl Core {
                 fx.merge(self.take_failure(tab, generation, error));
             }
             Waiting::Op(id) => {
-                let Some(tab) = self.drop_held(id) else {
-                    return;
+                let tab = match self.drop_held(id) {
+                    Some(Asker::Person(tab)) => tab,
+                    // (an agent's never waits for a password)
+                    Some(Asker::Agent(_)) | None => return,
                 };
                 let alert = messages::archive_unread(error, archive, &*self.env.os_message);
                 let (p, t) = self.locate(tab).unwrap_or_else(|| self.active());

@@ -344,7 +344,8 @@ fn new_folder_and_new_file_windows() {
             work: Work::NewFolder {
                 path: PathBuf::from(r"D:\x\docs\b\c")
             },
-            short: true
+            short: true,
+            quiet: false
         },
         "made at once, outside the queue"
     );

@@ -1,16 +1,26 @@
-//! The agents connected to Hold, and what `status` tells them of the drives and the panes.
+//! The agents connected to Hold, what `status` tells them of the drives and the panes, and the
+//! operations they ask for: those share the queue of the person's (`ops.rs`), and are kept here,
+//! out of the person's windows and history.
 
 use std::path::{Path, PathBuf};
 
 use super::{Core, Effects, Env};
 use crate::agents::protocol::{DriveInfo, PaneInfo, StatusReply};
 use crate::drive::DriveKind;
+use crate::messages;
+use crate::ops::messages as words;
+use crate::ops::pace;
+use crate::ops::undo::{Record, inverse, left_to_undo};
+use crate::ops::{Done, Failure, OpId, Outcome, Work};
 use crate::path;
 use crate::search::{RootState, root_letter};
 
 /// The most marked entries [`Core::agent_status`] names in a pane: a reply has a longest size, and
 /// their paths are written under the state's lock.
 const MARKED: usize = 1000;
+
+/// How many operations of agents are kept, those not over always.
+const KEPT: usize = 100;
 
 /// One connection of an agent; never given again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -24,6 +34,101 @@ pub(crate) struct Agent {
     pub name: String,
 }
 
+/// Where an agent's operation stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentOpState {
+    /// Nothing is started before the person allows it.
+    Approval,
+    /// In the queue.
+    Waiting,
+    /// Under way.
+    Running,
+    /// Stopped on a question (a conflict, the room).
+    Asking,
+    /// Done.
+    Done,
+    /// Stopped: what it did before stays, and can be undone ([`AgentOp::undoable`]). Not
+    /// [`AgentOp::undone`].
+    Cancelled,
+    /// Ended with items not done, or nothing done; an undo that left items changed since, too.
+    Failed,
+}
+
+impl From<pace::Outcome> for AgentOpState {
+    fn from(how: pace::Outcome) -> Self {
+        match how {
+            pace::Outcome::Done => AgentOpState::Done,
+            pace::Outcome::Cancelled => AgentOpState::Cancelled,
+            pace::Outcome::Failed => AgentOpState::Failed,
+        }
+    }
+}
+
+/// An agent's operation, as it is now.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AgentOp {
+    /// Its number.
+    pub id: OpId,
+    /// Whose it is; for an undo, whose operation it undoes, whoever asked.
+    pub agent: AgentId,
+    /// As a card's: `rapport.pdf → E:\Sauvegarde`, `Annuler : …`.
+    pub title: String,
+    /// Where it stands.
+    pub state: AgentOpState,
+    /// 0 to 100.
+    pub percent: u8,
+    /// It can be undone: before its end, will be; after it, there is something left to undo and
+    /// no undo of it is under way.
+    pub undoable: bool,
+    /// All it did was undone.
+    pub undone: bool,
+    /// The items not done; what is about the whole operation has no name.
+    pub errors: Vec<Failure>,
+    /// Once over, what it made, where it is; less what was undone since.
+    pub results: Vec<PathBuf>,
+    /// The folder it is about.
+    pub place: Option<PathBuf>,
+}
+
+/// An agent's operation, kept.
+#[derive(Debug)]
+struct Kept {
+    id: OpId,
+    agent: AgentId,
+    /// An undo the person asked for: the agent does not stop it.
+    by_person: bool,
+    title: String,
+    place: Option<PathBuf>,
+    /// Said by who started it: its undo is possible where it works.
+    undoable: bool,
+    /// Its undo, not over.
+    undoing: Option<OpId>,
+    undone: bool,
+    /// `None` while the queue has it.
+    end: Option<End>,
+}
+
+/// How a [`Kept`] operation ended.
+#[derive(Debug)]
+struct End {
+    state: AgentOpState,
+    percent: u8,
+    errors: Vec<Failure>,
+    /// What it did and that is not undone.
+    record: Record,
+}
+
+/// The end of an agent's operation, as the queue's side gives it.
+pub(super) struct AgentEnd {
+    pub state: AgentOpState,
+    pub percent: u8,
+    pub title: String,
+    pub work: Work,
+    /// The operation it undoes.
+    pub undoes: Option<OpId>,
+    pub outcome: Outcome,
+}
+
 /// The agents.
 #[derive(Debug, Default)]
 pub(crate) struct Agents {
@@ -31,6 +136,38 @@ pub(crate) struct Agents {
     pub joined: Vec<Agent>,
     /// The last number given out.
     last: u64,
+    /// Their operations, the oldest first.
+    ops: Vec<Kept>,
+}
+
+impl Agents {
+    fn op(&self, id: OpId) -> Option<&Kept> {
+        self.ops.iter().find(|o| o.id == id)
+    }
+
+    fn op_mut(&mut self, id: OpId) -> Option<&mut Kept> {
+        self.ops.iter_mut().find(|o| o.id == id)
+    }
+
+    /// Operation `id` if `by` may act on it: the person (`None`) on any, an agent on its own.
+    fn of(&self, by: Option<AgentId>, id: OpId) -> Result<&Kept, String> {
+        self.op(id)
+            .filter(|o| by.is_none_or(|agent| o.agent == agent))
+            .ok_or_else(|| messages::AGENT_OP_UNKNOWN.to_string())
+    }
+
+    /// Keeps `op`, just started: the oldest that are over go when there are too many, but for one
+    /// being undone, which the end of its undo looks for.
+    fn keep(&mut self, op: Kept) {
+        self.ops.push(op);
+        while self.ops.len() > KEPT {
+            let over = |o: &Kept| o.end.is_some() && o.undoing.is_none();
+            let Some(oldest) = self.ops.iter().position(over) else {
+                return;
+            };
+            self.ops.remove(oldest);
+        }
+    }
 }
 
 impl Core {
@@ -54,6 +191,168 @@ impl Core {
     pub fn agent_left(&mut self, agent: AgentId) -> Effects {
         self.agents.joined.retain(|a| a.id != agent);
         Effects::default()
+    }
+
+    /// Starts `work` for `agent`, in the person's queue: neither the panes, the copies window nor
+    /// Ctrl Z know of it. `undoable`: its undo is possible where it works (its places have a recycle
+    /// bin, when that takes one). The caller has checked `work`, which replaces nothing without the
+    /// person's answer, nor deletes for good.
+    pub fn agent_start(&mut self, agent: AgentId, work: Work, undoable: bool) -> (OpId, Effects) {
+        let mut fx = Effects::default();
+        let leaves_something = match &work {
+            Work::Transfer { .. }
+            | Work::Duplicate { .. }
+            | Work::Recycle { .. }
+            | Work::Rename { .. }
+            | Work::NewFolder { .. }
+            | Work::NewFile { .. }
+            | Work::Extract { .. }
+            | Work::Compress { .. }
+            | Work::Unpack { .. } => true,
+            Work::Delete { .. } | Work::OpenMember { .. } | Work::Check { .. } | Work::Steps(_) => {
+                false
+            }
+        };
+        let (title, place) = (words::title(&work), work.place());
+        let id = self.start_agent_op(work, title.clone(), agent, None, &mut fx);
+        self.agents.keep(Kept {
+            id,
+            agent,
+            by_person: false,
+            title,
+            place,
+            undoable: undoable && leaves_something,
+            undoing: None,
+            undone: false,
+            end: None,
+        });
+        (id, fx)
+    }
+
+    /// The agents' operation `id`, as it is now; `None` for one of the person's, or no longer kept.
+    pub fn agent_op(&self, id: OpId) -> Option<AgentOp> {
+        let op = self.agents.op(id)?;
+        let mut now = AgentOp {
+            id,
+            agent: op.agent,
+            title: op.title.clone(),
+            state: AgentOpState::Waiting,
+            percent: 0,
+            undoable: op.undoable,
+            undone: op.undone,
+            errors: Vec::new(),
+            results: Vec::new(),
+            place: op.place.clone(),
+        };
+        match &op.end {
+            Some(end) => {
+                let left = &end.record.done;
+                (now.state, now.percent) = (end.state, end.percent);
+                now.undoable &= op.undoing.is_none() && !left.is_empty();
+                now.errors = end.errors.clone();
+                now.results = (left.iter())
+                    .filter_map(|d| result_of(&end.record.work, d))
+                    .collect();
+            }
+            None => (now.state, now.percent) = self.agent_op_now(id)?,
+        }
+        Some(now)
+    }
+
+    /// Stops operation `id`, for the agent `by`, or the person (`None`): what it did stays. The
+    /// error is for who asked.
+    pub fn agent_cancel(&mut self, by: Option<AgentId>, id: OpId) -> Result<Effects, String> {
+        let op = self.agents.of(by, id)?;
+        if op.end.is_some() {
+            return Err(messages::AGENT_OP_OVER.to_string());
+        }
+        if op.by_person && by.is_some() {
+            return Err(messages::AGENT_OP_NOT_ITS.to_string());
+        }
+        let mut fx = Effects::default();
+        self.stop_agent_op(id, &mut fx);
+        Ok(fx)
+    }
+
+    /// Undoes operation `id`, for the agent `by`, or the person (`None`), as an operation of the
+    /// same agent, whose number is given. Undone in part only, it can be asked again, for the rest.
+    /// The error is for who asked.
+    pub fn agent_undo(&mut self, by: Option<AgentId>, id: OpId) -> Result<(OpId, Effects), String> {
+        let op = self.agents.of(by, id)?;
+        let refused = |why: &str| Err(why.to_string());
+        if op.undone {
+            return refused(messages::AGENT_OP_UNDONE);
+        }
+        if op.undoing.is_some() {
+            return refused(messages::AGENT_OP_UNDOING);
+        }
+        if !op.undoable {
+            return refused(messages::AGENT_OP_FINAL);
+        }
+        let Some(end) = &op.end else {
+            return refused(messages::AGENT_OP_UNDER_WAY);
+        };
+        if end.record.done.is_empty() {
+            return refused(messages::AGENT_OP_NOTHING);
+        }
+        let work = Work::Steps(inverse(&end.record.done, &end.record.seen));
+        let (agent, title) = (op.agent, words::undo_title(&op.title));
+        let place = op.place.clone();
+        let mut fx = Effects::default();
+        let undo = self.start_agent_op(work, title.clone(), agent, Some(id), &mut fx);
+        if let Some(op) = self.agents.op_mut(id) {
+            op.undoing = Some(undo);
+        }
+        self.agents.keep(Kept {
+            id: undo,
+            agent,
+            by_person: by.is_none(),
+            title,
+            place,
+            undoable: false,
+            undoing: None,
+            undone: false,
+            end: None,
+        });
+        Ok((undo, fx))
+    }
+
+    /// Operation `id` is over. For an undo, what it brought back is no longer to undo.
+    pub(super) fn agent_op_ended(&mut self, id: OpId, end: AgentEnd) {
+        let AgentEnd {
+            mut state,
+            percent,
+            title,
+            work,
+            undoes,
+            outcome,
+        } = end;
+        if let Some(undone) = undoes.and_then(|id| self.agents.op_mut(id)) {
+            undone.undoing = None;
+            if let Some(end) = &mut undone.end {
+                end.record.done = left_to_undo(&end.record.done, &outcome.done);
+                undone.undone = end.record.done.is_empty();
+            }
+        }
+        let errors = errors_of(&work, &outcome);
+        if !errors.is_empty() {
+            state = AgentOpState::Failed;
+        }
+        let Some(op) = self.agents.op_mut(id) else {
+            return;
+        };
+        op.end = Some(End {
+            state,
+            percent,
+            errors,
+            record: Record {
+                work,
+                title,
+                done: outcome.done,
+                seen: outcome.seen,
+                order: 0,
+            },
+        });
     }
 
     /// The drives and the panes shown, as agents ask for them: of each pane, the entries marked
@@ -123,4 +422,50 @@ impl Core {
 
 fn text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
+}
+
+/// What an operation could not do, for its agent.
+fn errors_of(work: &Work, outcome: &Outcome) -> Vec<Failure> {
+    let whole = |name: &str, message: &str| Failure {
+        name: name.to_string(),
+        message: message.to_string(),
+        check: None,
+    };
+    let mut errors = outcome.failed.clone();
+    errors.extend(outcome.fatal.as_deref().map(|why| whole("", why)));
+    // (what the person is asked, or told in the alert line)
+    let archive = outcome.archive.as_deref().or(work.archive());
+    let archive = archive.and_then(path::file_name).unwrap_or_default();
+    if outcome.locked.is_some() && !outcome.cancelled {
+        errors.push(whole(archive, messages::ARCHIVE_LOCKED));
+    }
+    if outcome.program {
+        errors.push(whole(archive, messages::PROGRAM_NOT_RUN));
+    }
+    if outcome.changed > 0 {
+        let why = messages::undo_incomplete(outcome.changed);
+        errors.push(whole("", &why.text()));
+    }
+    errors
+}
+
+/// What `done`, of the operation `work`, left that can be shown.
+fn result_of(work: &Work, done: &Done) -> Option<PathBuf> {
+    match done {
+        Done::Copied { to, .. }
+        | Done::Moved { to, .. }
+        | Done::Renamed { to, .. }
+        | Done::Restored { to, .. } => Some(to.clone()),
+        Done::Created { path } => Some(path.clone()),
+        Done::Binned { .. } => None,
+        // (the highest folder made: what was asked for is in it)
+        Done::Unpacked { path, made } => Some(match work {
+            Work::NewFolder { path: asked } => asked.clone(),
+            Work::Compress { .. } => match made.last() {
+                Some((archive, _)) => path::join(path, &archive.to_string_lossy()),
+                None => path.clone(),
+            },
+            _ => path.clone(),
+        }),
+    }
 }

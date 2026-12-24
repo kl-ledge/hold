@@ -9,10 +9,13 @@ use std::time::{Duration, Instant};
 
 use hold_core::keymap::Action;
 use hold_core::ops::queue::Lanes;
-use hold_core::ops::view::{CardState, DialogKind, QuestionView};
-use hold_core::ops::{Done, OnConflict, OpId, Outcome, Progress, Resolve, Step, Work};
+use hold_core::ops::view::{CardState, DialogKind, OpsWindow, QuestionView};
+use hold_core::ops::{
+    Done, Mode, OnConflict, OpId, Outcome, Progress, Resolve, Source, Step, Work,
+};
+use hold_core::settings::Copies;
 use hold_core::snapshot::{ListingState, Snapshot};
-use hold_core::state::{Conflict, ConflictChoice, Effects, Facts, OpJob};
+use hold_core::state::{AgentOpState, Conflict, ConflictChoice, Effects, Facts, OpJob};
 
 use super::{Rig, rig};
 use crate::ops::{OpCtl, OpSource};
@@ -269,6 +272,70 @@ fn runs_by_lanes_from_core_rule() {
         .extend([PathBuf::from(r"E:\deux"), PathBuf::from(r"F:\trois")]);
     until("all done", || r.ops.running.lock().unwrap().is_empty());
     let _ = (e1, f);
+}
+
+/// An agent's copy goes through the service as the person's: its progress and its end come back,
+/// the check and the speed limit of the settings hold for it, and the copies window stays closed.
+#[test]
+fn an_agent_s_copy_runs_out_of_sight() {
+    let r = rig(None);
+    r.ready();
+    let seen = Arc::new(Mutex::new(None));
+    let (told, fake) = (seen.clone(), Arc::downgrade(&r.ops));
+    r.ops.behave(move |work, ctl| {
+        *told.lock().unwrap() = Some((ctl.verify(), ctl.limit_flag().load(Ordering::SeqCst)));
+        ctl.progress(Progress {
+            bytes: 40,
+            total_bytes: 100,
+            ..Progress::default()
+        });
+        let to = dest(work);
+        while (fake.upgrade()).is_some_and(|f| !f.released.lock().unwrap().contains(&to)) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Outcome {
+            done: vec![Done::Copied {
+                from: PathBuf::from(r"D:\y\a.txt"),
+                to: to.join("a.txt"),
+            }],
+            ..Outcome::default()
+        }
+    });
+    r.start(|_| Effects {
+        copies: Some(Copies {
+            speed_limit: Some(20),
+            verify: true,
+        }),
+        ..Effects::default()
+    });
+    let ids = r.start(|core| {
+        let agent = core.agent_joined("claude-code");
+        let work = Work::Transfer {
+            mode: Mode::Copy,
+            sources: vec![Source::new(Path::new(r"D:\y"), "a.txt", false)],
+            dest: PathBuf::from(r"E:\un"),
+            folder: true,
+            on_conflict: OnConflict::Ask,
+            answers: Vec::new(),
+        };
+        core.agent_start(agent, work, true).1
+    });
+    let hub = r.hub.handle();
+    let now = || hub.read(|core| core.agent_op(ids[0])).flatten().unwrap();
+    until("its progress", || now().percent == 40);
+    assert_eq!(*seen.lock().unwrap(), Some((true, 20 << 20)));
+    // (past the time a card takes to show)
+    std::thread::sleep(Duration::from_millis(800));
+    let shown = r.snap().ops;
+    assert_eq!(shown.window, OpsWindow::Closed);
+    assert!(shown.cards.is_empty());
+    r.ops
+        .released
+        .lock()
+        .unwrap()
+        .insert(PathBuf::from(r"E:\un"));
+    until("its end", || now().state == AgentOpState::Done);
+    assert!(now().undoable && !r.snap().ops.can_undo);
 }
 
 #[test]

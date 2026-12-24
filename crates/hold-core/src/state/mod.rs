@@ -37,6 +37,8 @@ mod account_tests;
 #[cfg(test)]
 mod advanced_tests;
 #[cfg(test)]
+mod agent_ops_tests;
+#[cfg(test)]
 mod agents_tests;
 #[cfg(test)]
 mod archive_tests;
@@ -112,11 +114,11 @@ use crate::sort::SortSpec;
 use crate::update::UpdateView;
 
 pub use accounts::{AccountJob, ConnectError};
-pub use agents::AgentId;
+pub use agents::{AgentId, AgentOp, AgentOpState};
 pub use clip::{ClipJob, MenuAt, MenuChoice, MenuJob, MenuTarget, PropertiesJob};
 pub use ops::{
-    BinCheckJob, Conflict, ConflictChoice, DestCheckJob, DestRefused, Facts, OpAnswer, OpControl,
-    OpJob, RenameCheckJob, RoomChoice,
+    Asker, BinCheckJob, Conflict, ConflictChoice, DestCheckJob, DestRefused, Facts, OpAnswer,
+    OpControl, OpJob, RenameCheckJob, RoomChoice,
 };
 pub use pane::MAX_CLOSED;
 pub use passwords::PasswordJob;

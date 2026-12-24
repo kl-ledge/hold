@@ -6,7 +6,7 @@
 //! Hold writes this itself: rustyfiles' undo lives in its app, not copied (spec, « Ce que le
 //! lot reprend de rustyfiles »).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use super::request::{Done, Stamp, Step, Work};
@@ -63,6 +63,35 @@ pub fn inverse(done: &[Done], seen: &[(PathBuf, Stamp)]) -> Vec<Step> {
             },
         })
         .collect()
+}
+
+/// What is left to undo of `done` once its undo did `undo`: what that did not bring back (an item
+/// changed since, or refused; all that follows a stop). Empty: it is wholly undone.
+pub fn left_to_undo(done: &[Done], undo: &[Done]) -> Vec<Done> {
+    let (mut binned, mut moved, mut renamed, mut restored) = (
+        HashSet::<&Path>::new(),
+        HashSet::<&Path>::new(),
+        HashSet::<&Path>::new(),
+        HashSet::<&Path>::new(),
+    );
+    for d in undo {
+        match d {
+            Done::Binned { from, .. } => binned.insert(from),
+            Done::Moved { from, .. } => moved.insert(from),
+            Done::Renamed { from, .. } => renamed.insert(from),
+            Done::Restored { bin, .. } => restored.insert(bin),
+            // (no step of an undo copies or creates)
+            Done::Copied { .. } | Done::Created { .. } | Done::Unpacked { .. } => false,
+        };
+    }
+    let is_left = |d: &&Done| match d {
+        Done::Copied { to, .. } | Done::Restored { to, .. } => !binned.contains(to.as_path()),
+        Done::Created { path } | Done::Unpacked { path, .. } => !binned.contains(path.as_path()),
+        Done::Moved { to, .. } => !moved.contains(to.as_path()),
+        Done::Renamed { to, .. } => !renamed.contains(to.as_path()),
+        Done::Binned { bin, .. } => !restored.contains(bin.as_path()),
+    };
+    done.iter().filter(is_left).cloned().collect()
 }
 
 /// What the operations of the session can undo and redo.
@@ -302,6 +331,57 @@ mod tests {
                 "{step:?}"
             );
         }
+    }
+
+    #[test]
+    fn what_an_undo_did_not_bring_back_is_left() {
+        let bin = |from: &str, bin: &str| Done::Binned {
+            from: p(from),
+            bin: p(bin),
+        };
+        let copied = Done::Copied {
+            from: p("a"),
+            to: p("b"),
+        };
+        let moved = |from: &str, to: &str| Done::Moved {
+            from: p(from),
+            to: p(to),
+        };
+        let renamed = |from: &str, to: &str| Done::Renamed {
+            from: p(from),
+            to: p(to),
+        };
+        let unpacked = Done::Unpacked {
+            path: p("u"),
+            made: [].into(),
+        };
+        let restored = Done::Restored {
+            bin: p("$1"),
+            to: p("b"),
+        };
+        // a copy that replaced a file, a move, a rename, a folder made
+        let done = [
+            bin("b", "$1"),
+            copied.clone(),
+            moved("m", "n"),
+            renamed("r", "s"),
+            unpacked.clone(),
+        ];
+        assert_eq!(left_to_undo(&done, &[]), done);
+        // the copy gone, the file it replaced not back; a file of the folder gone, not the folder
+        let some = [bin("b", "$2"), moved("n", "m"), bin("u/x", "$3")];
+        assert_eq!(
+            left_to_undo(&done, &some),
+            [bin("b", "$1"), renamed("r", "s"), unpacked]
+        );
+        let all = [
+            bin("u", "$4"),
+            renamed("s", "r"),
+            moved("n", "m"),
+            bin("b", "$2"),
+            restored,
+        ];
+        assert_eq!(left_to_undo(&done, &all), []);
     }
 
     #[test]
