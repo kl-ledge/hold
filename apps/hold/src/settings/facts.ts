@@ -43,19 +43,6 @@ export const SECTION_NAMES: Record<SettingsSection, string> = {
 export const UI_SCALES: readonly UiScale[] = [100, 125, 150, 175, 200];
 
 /**
- * Taille de l'interface after Ctrl =, Ctrl - or Ctrl 0, as Rust steps it (`UiScale::up`, `down`, the default): a
- * bound stays where it is.
- * @param now - The size now.
- * @param action - The key's action.
- * @returns The size after it.
- */
-export function scaleAfter(now: UiScale, action: "uiScaleUp" | "uiScaleDown" | "uiScaleReset"): UiScale {
-  if (action === "uiScaleReset") return 100;
-  const i = UI_SCALES.indexOf(now) + (action === "uiScaleUp" ? 1 : -1);
-  return UI_SCALES[Math.min(UI_SCALES.length - 1, Math.max(0, i))] ?? now;
-}
-
-/**
  * A step of Taille de l'interface as its button and the footer write it: « 125 % », a no-break space before the sign.
  * @param scale - The step.
  * @returns Its text.
