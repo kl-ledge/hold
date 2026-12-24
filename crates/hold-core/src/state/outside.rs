@@ -99,39 +99,41 @@ impl Core {
         }
     }
 
-    /// The tab shown on `dir`.
+    /// The tab shown on `dir`: the active one first, then one of the active pane, then any.
     fn tab_on(&self, dir: &Path) -> Option<(usize, usize)> {
-        let panes = self.panes[..self.shown()].iter().enumerate();
-        panes
-            .flat_map(|(p, pane)| {
-                pane.tabs
-                    .iter()
-                    .enumerate()
-                    .map(move |(t, tab)| (p, t, tab))
-            })
-            .find(|(_, _, tab)| path::same(tab.path(), dir))
-            .map(|(p, t, _)| (p, t))
+        let on = |(p, t): (usize, usize)| path::same(self.tab(p, t).path(), dir);
+        let active = self.active();
+        let of = |p: usize| (0..self.panes[p].tabs.len()).map(move |t| (p, t));
+        std::iter::once(active)
+            .chain(of(active.0))
+            .chain((0..self.shown()).flat_map(of))
+            .find(|&at| on(at))
     }
 
-    /// Tab `t` of pane `p`, already on `dir`, becomes the active one; read again when `again`
-    /// (an entry just made may not be in its list), its quick filter dropped.
+    /// Tab `t` of pane `p`, already on `dir`, becomes the active one; read again, its quick
+    /// filter dropped, when `again` (an entry just made may not be in its list) or when its
+    /// listing failed.
     fn take_tab(&mut self, p: usize, t: usize, dir: &Path, again: bool, fx: &mut Effects) {
+        let gone = Missing::Climb {
+            alert: Some(dir.to_path_buf()),
+        };
         if !self.started {
             self.active_pane = p;
             self.panes[p].active = t;
+            self.tab_mut(p, t).missing = gone;
             return;
         }
-        let unread = self.tab(p, t).list.state == ListState::Idle;
+        let state = self.tab(p, t).list.state;
         self.focus(p, t, fx);
-        if unread {
-            self.tab_mut(p, t).missing = Missing::Climb {
-                alert: Some(dir.to_path_buf()),
-            };
-        } else if again {
-            if self.tab(p, t).filter.is_some() {
-                let id = self.tab(p, t).id;
-                fx.merge(self.quick_filter(id, ""));
-            }
+        if state == ListState::Idle {
+            self.tab_mut(p, t).missing = gone;
+        } else if again || state == ListState::Failed {
+            // (not `quick_filter`: it would sort the listing under way again, or start its own,
+            // beside the one asked here)
+            let tab = self.tab_mut(p, t);
+            tab.filter = None;
+            tab.filter_first = false;
+            tab.unfiltered = None;
             self.refresh(p, t, fx);
         }
     }
@@ -140,7 +142,7 @@ impl Core {
 impl Tab {
     /// The folder is read: the cursor goes on the entry a launch asked for, whatever its case,
     /// unless it was moved meanwhile; an entry gone, or not shown, is said.
-    pub(super) fn look_for_asked(&mut self) {
+    pub(super) fn look_for_asked(&mut self, show_hidden: bool) {
         let Some((dir, name)) = self.asked.take() else {
             return;
         };
@@ -160,7 +162,10 @@ impl Tab {
         };
         let name_there = entries[i].name.clone();
         if !self.list.order.contains(&(i as u32)) {
-            self.alert = Some(messages::file_hidden(&name_there));
+            // (or a quick filter typed meanwhile leaves it out: nothing to say)
+            if !show_hidden && entries[i].is_hidden() {
+                self.alert = Some(messages::file_hidden(&name_there));
+            }
         } else if self.cursor.target == Target::Entry(name) {
             self.cursor.target = Target::Entry(name_there);
         }
