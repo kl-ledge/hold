@@ -69,6 +69,7 @@ export const LABELS: Record<SettingKey, string> = {
   uiScale: "Taille de l’interface",
   showHidden: "Fichiers cachés et système",
   columns: "Colonnes",
+  colorRules: "Couleurs des fichiers",
   newTabView: "Vue d’un nouvel onglet",
   newTabSort: "Tri d’un nouvel onglet",
   newTabPath: "Nouvel onglet (Ctrl\u00a0T)",
@@ -191,6 +192,8 @@ export function changeOf(key: SettingKey, v: SettingsValues): SettingChange {
       return { key, value: v.showHidden };
     case "columns":
       return { key, value: v.display.columns };
+    case "colorRules":
+      return { key, value: v.display.colorRules };
     case "newTabView":
       return { key, value: v.panes.newTabView };
     case "newTabSort":
