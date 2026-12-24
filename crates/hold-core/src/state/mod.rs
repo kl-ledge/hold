@@ -21,6 +21,7 @@ mod intents;
 mod jumps;
 mod kept;
 mod ops;
+mod outside;
 mod pane;
 mod passwords;
 mod preview;
@@ -56,6 +57,8 @@ mod mark_tests;
 #[cfg(test)]
 mod ops_tests;
 #[cfg(test)]
+mod outside_tests;
+#[cfg(test)]
 mod pack_tests;
 #[cfg(test)]
 mod pane_tests;
@@ -82,7 +85,7 @@ mod undo_tests;
 #[cfg(test)]
 mod watch_tests;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -93,6 +96,7 @@ use crate::entry::{Entry, Filter};
 use crate::format::{FixedOffset, LocalOffset};
 use crate::keymap::{KeyBinding, effective};
 use crate::listing::TabId;
+use crate::open_request::OpenRequest;
 use crate::settings::{Letters, PaneSession, Session, Settings, TabSession, WindowPlace};
 use crate::sort::SortSpec;
 use crate::update::UpdateView;
@@ -578,6 +582,10 @@ pub struct Core {
     pub(crate) advanced: Option<results::AdvancedWin>,
     /// The names Alt F7 searched for, the most recent first (« Rechercher »'s list).
     pub(crate) advanced_names: Vec<String>,
+    /// The session's tabs have been listed ([`start`](Self::start)).
+    pub(crate) started: bool,
+    /// What launches of `hold.exe` asked while a window waited for an answer, in order.
+    pub(crate) waiting_requests: VecDeque<OpenRequest>,
     /// The last tab id and the last generation given out.
     next_tab: u64,
     next_generation: u64,
@@ -625,6 +633,8 @@ impl Core {
                 .take(crate::settings::ADVANCED_NAMES)
                 .cloned()
                 .collect(),
+            started: false,
+            waiting_requests: VecDeque::new(),
             next_tab: 0,
             next_generation: 0,
         };

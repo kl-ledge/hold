@@ -42,7 +42,7 @@ struct Ready {
     bytes: Vec<u8>,
 }
 
-fn log(app: &AppHandle, line: &str) {
+pub(crate) fn log(app: &AppHandle, line: &str) {
     app.state::<std::sync::Arc<TauriOut>>().log(line);
 }
 
