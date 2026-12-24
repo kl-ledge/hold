@@ -515,6 +515,7 @@ export function App() {
                 name={i === 0 ? "Volet gauche" : "Volet droit"}
                 active={i === snapshot.activePane}
                 split={snapshot.split || quick !== null}
+                twoPanes={snapshot.split && quick === null}
                 drives={snapshot.drives}
                 index={i}
                 drivesOpen={drivesOn === i}
