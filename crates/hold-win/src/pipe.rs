@@ -669,11 +669,12 @@ mod tests {
     fn a_read_gives_up_at_its_time() {
         let (_server, session, mut client) = pair("late");
         let mut waiting = session.try_clone().expect("cloned");
-        waiting.read_until(Some(Instant::now() + SHORT));
         let start = Instant::now();
+        waiting.read_until(Some(start + SHORT));
         let (late, mut waiting) = soon(move || (waiting.read(&mut [0; 16]), waiting));
         assert_eq!(late.expect_err("too late").kind(), ErrorKind::TimedOut);
-        assert!(start.elapsed() >= SHORT);
+        // (it waited; Windows may end a wait up to a clock tick early)
+        assert!(start.elapsed() >= SHORT / 2);
 
         // nothing is lost, and what is there already is given though the time is past
         client.write_all(b"at last").expect("written");
