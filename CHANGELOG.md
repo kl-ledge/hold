@@ -2,11 +2,16 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
-## Unreleased
+## 0.7.1 - 2026-12-24
+
+The search in the middle of the title bar, and `settings.json` followed while Hold runs. Tested on Linux and Windows by CI; not yet tried in the window on Windows.
 
 ### Changes
 
-- the title bar no longer repeats the active folder's path, which the pane's path line shows; the search field is in the middle of the window
+- the title bar no longer repeats the active folder's path, which the pane's path line shows; the search field is in the middle of the window, and moves left when the update's pill and the copies' indicator need the room
+- a change made to `settings.json` while Hold runs is read and applied, without closing Hold
+- Hold writes its settings over the file as it was read: the keys it does not know, and their order, are kept
+- while `settings.json` cannot be read after a change made outside Hold, Hold writes nothing over it
 
 ## 0.7.0 - 2026-12-24
 
