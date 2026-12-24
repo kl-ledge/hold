@@ -111,6 +111,15 @@ pub enum SettingChange {
     /// Kept by the state only.
     #[serde(skip)]
     Favorites(serde_json::Value),
+    /// What a change of Paramètres › Raccourcis clavier did (`keymap_set`, `keymap_reset`,
+    /// `keymap_scheme`, the import and the export), for the bottom line: given by the state,
+    /// never sent by a view. Written `{ "key": "keys", "value": { "kind": … } }`.
+    #[serde(rename = "keys", skip_deserializing)]
+    Key(super::keys::KeyDone),
+    /// The scheme and the changes as they were: what Annuler puts back after a change of
+    /// keys. Kept by the state only.
+    #[serde(skip)]
+    Keymap(super::keys::KeymapState),
 }
 
 /// A drive of Recherche et index, checked (`on`) or not.
@@ -234,6 +243,8 @@ pub struct NotDefault {
     pub archives: usize,
     /// Visionneuse.
     pub viewer: usize,
+    /// Raccourcis clavier: the lines changed (« 2 modifiés »).
+    pub keys: usize,
 }
 
 /// `indexExcluded` as kept: trimmed, empty entries and repeats (case ignored) left out.
@@ -380,6 +391,8 @@ pub struct SettingsView {
     pub favorites: Vec<crate::favorites::FavoriteRow>,
     /// Recherche et index's drives, while the window is open (empty otherwise).
     pub drives: Vec<DriveRow>,
+    /// Raccourcis clavier, while the window is open (`None` otherwise).
+    pub keys: Option<super::keys::KeysView>,
 }
 
 /// Looks at the favourites' folders, off the window's thread and the state's lock; the
@@ -437,11 +450,14 @@ pub(crate) struct SettingsState {
     pub(crate) keymap_notes: Vec<String>,
     pub(crate) last: Option<LastChange>,
     /// The change that puts back what the last change replaced.
-    undo: Option<SettingChange>,
-    seq: u64,
+    pub(crate) undo: Option<SettingChange>,
+    pub(crate) seq: u64,
     /// The last check of the favourites' folders asked, and what it found not there.
     favorite_check: u64,
     favorites_missing: Vec<String>,
+    /// The last keys file read asked (« Importer… »), and its preview.
+    pub(crate) keymap_read: u64,
+    pub(crate) keymap_preview: Option<super::keys::KeymapPreview>,
 }
 
 impl SettingChange {
@@ -486,6 +502,7 @@ impl SettingChange {
             Self::Reset(_) => "reset",
             Self::Several(_) => "several",
             Self::Favorite(_) | Self::Favorites(_) => "favorites",
+            Self::Key(_) | Self::Keymap(_) => "keymap",
         }
     }
 
@@ -494,6 +511,7 @@ impl SettingChange {
         match self {
             Self::Reset(section) => section.defaults().iter().map(Self::key).collect(),
             Self::IndexDrive(_) => vec!["indexDrives", "indexSkipped"],
+            Self::Key(_) | Self::Keymap(_) => vec!["keymap", "keyScheme"],
             Self::Several(all) => all.iter().flat_map(Self::keys).collect(),
             one => vec![one.key()],
         }
@@ -563,7 +581,13 @@ impl Core {
         let reset = (self.settings_state.last.as_ref())
             .map(|l| l.change.clone())
             .filter(|c| {
-                several || matches!(c, SettingChange::Reset(_) | SettingChange::Favorite(_))
+                several
+                    || matches!(
+                        c,
+                        SettingChange::Reset(_)
+                            | SettingChange::Favorite(_)
+                            | SettingChange::Key(_)
+                    )
             });
         self.set_setting(undo, &mut fx);
         let s = &mut self.settings_state;
@@ -633,10 +657,12 @@ impl Core {
                 names: self.advanced_names.clone(),
             }),
             SettingChange::Favorites(_) => SettingChange::Favorites(self.favorites.clone()),
+            SettingChange::Keymap(_) => SettingChange::Keymap(self.keymap_state()),
             other @ (SettingChange::Reset(_)
             | SettingChange::Several(_)
             | SettingChange::IndexDrive(_)
-            | SettingChange::Favorite(_)) => other.clone(),
+            | SettingChange::Favorite(_)
+            | SettingChange::Key(_)) => other.clone(),
         }
     }
 
@@ -717,6 +743,8 @@ impl Core {
                 SettingChange::Several(back)
             }
             SettingChange::Favorite(done) => SettingChange::Favorite(done),
+            SettingChange::Key(done) => SettingChange::Key(done),
+            SettingChange::Keymap(state) => SettingChange::Keymap(self.set_keymap_state(state)),
             SettingChange::Favorites(v) => {
                 let before = swap(&mut self.favorites, v);
                 self.check_favorites(fx);
@@ -896,7 +924,14 @@ impl Core {
                 self.toggle_hidden(&mut fx);
             }
         }
-        if changed!(keymap) {
+        let keys_changed = changed!(keymap)
+            || before
+                .as_ref()
+                .is_none_or(|b| b.prefs.key_scheme != read.prefs.key_scheme);
+        if keys_changed {
+            touched.push("keymap");
+            touched.push("keyScheme");
+            self.prefs.key_scheme = read.prefs.key_scheme;
             self.set_keymap(read.keymap.clone());
         }
         if changed!(letters) {
@@ -1015,6 +1050,9 @@ impl Core {
     /// may have been installed meanwhile), and the favourites' folders looked at.
     pub fn settings_window_open(&mut self, open: bool) -> Effects {
         self.settings_open = open;
+        if !open {
+            self.settings_state.keymap_preview = None;
+        }
         let mut fx = Effects {
             find_terminals: open,
             ..Effects::default()
@@ -1119,7 +1157,7 @@ impl Core {
 
     /// The keys changed from the defaults, as written; the table follows at once.
     pub(crate) fn set_keymap(&mut self, overrides: serde_json::Value) {
-        let (table, notes) = effective(&overrides);
+        let (table, notes) = effective(self.prefs.key_scheme, &overrides);
         self.keymap = table;
         self.keymap_overrides = overrides;
         self.settings_state.keymap_notes = notes;
@@ -1186,6 +1224,7 @@ impl Core {
                 search: self.not_default(SettingsSection::Search),
                 archives: self.not_default(SettingsSection::Archives),
                 viewer: self.not_default(SettingsSection::Viewer),
+                keys: self.keys_not_default(),
             },
             favorites: if self.settings_open {
                 self.favorite_rows()
@@ -1197,6 +1236,7 @@ impl Core {
             } else {
                 Vec::new()
             },
+            keys: self.settings_open.then(|| self.keys_view()),
         }
     }
 
