@@ -35,7 +35,7 @@ apps/hold/src        React views (Vite, port 1421: Berth's dev server keeps 1420
 | The built app, installed and driven by key presses, with pictures | `tools/smoke/smoke.ps1`, on a CI runner only: job `smoke` of `.github/workflows/build-windows.yml`, by a push on `build/**`. It takes the keyboard and the screen: never on a PC in use |
 | The views against the mockup | `pnpm --filter @hold/app build`, then `node tools/render/{mockup,window,compare}.cjs docs/recette/captures/lot-4 dark` (one folder per lot, lot 3's is `lot-3`; PNGs, not committed; the `hold-icon` pictures are painted as the mockup draws its rows, `tools/render/fixtures.cjs`; the states are in `tools/render/states.cjs`, those of lots 2 to 4 against `lot-1/Window.dc.html` or, dark only, the canvas mockups) |
 
-`tools/win/hold-build` mirrors the tree to `%USERPROFILE%\Workspace\hold` and runs there, with cargo's target in `%TEMP%\hold-target`; overrides go in an untracked `.hold-build.env`. `tools/check.sh` runs the whole gate. Never install GTK in WSL to build the app on Linux.
+`tools/win/hold-build` mirrors the tree to `%USERPROFILE%\Workspace\hold` and runs there, with cargo's target in `%TEMP%\hold-target`; overrides go in an untracked `.hold-build.env`. `tools/check.sh` runs the whole gate. On a PC without Rust on the Windows side, `hold-build cargo` stops with code 127 (« cargo is not installed on the Windows side »), and so does `check.sh`; `HOLD_SKIP_WINDOWS=1 tools/check.sh` runs the rest and ends by saying the Windows lines were not run. Never install GTK in WSL to build the app on Linux.
 
 Git hooks are opt-in: `git config core.hooksPath .githooks` (lefthook, Berth's setup).
 
