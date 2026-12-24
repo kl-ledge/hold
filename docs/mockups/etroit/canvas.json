@@ -1,0 +1,131 @@
+{
+  "v": 3,
+  "createdOnFiles": {
+    "v": 1,
+    "at": "2026-12-24T17:00:00Z"
+  },
+  "title": "Hold 0.8.1 : la fenêtre étroite",
+  "launch": {
+    "view": "canvas"
+  },
+  "pages": [],
+  "boards": {
+    "Parametres.dc.html": {
+      "x": 0,
+      "y": -920,
+      "w": 1280,
+      "h": 800,
+      "title": "Composant : Paramètres, avec largeur et hauteur (Tweaks)",
+      "is_interactive": false
+    },
+    "Barre.dc.html": {
+      "x": 1360,
+      "y": -920,
+      "w": 720,
+      "h": 140,
+      "title": "Composant : le bas de la fenêtre des fichiers, avec largeur (Tweaks)",
+      "is_interactive": false
+    },
+    "Affichage760.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 760,
+      "h": 760,
+      "title": "1 · Affichage à 760 px : libellés au-dessus, rubriques resserrées",
+      "is_interactive": false
+    },
+    "Affichage760Clair.dc.html": {
+      "x": 0,
+      "y": 880,
+      "w": 760,
+      "h": 760,
+      "title": "1 · Thème clair",
+      "is_interactive": false
+    },
+    "Copies760.dc.html": {
+      "x": 840,
+      "y": 0,
+      "w": 760,
+      "h": 760,
+      "title": "2 · Copies à 760 px : un interrupteur seul reste à droite",
+      "is_interactive": false
+    },
+    "Copies760Clair.dc.html": {
+      "x": 840,
+      "y": 880,
+      "w": 760,
+      "h": 760,
+      "title": "2 · Thème clair",
+      "is_interactive": false
+    },
+    "General760.dc.html": {
+      "x": 1680,
+      "y": 0,
+      "w": 760,
+      "h": 520,
+      "title": "3 · Général à 760 px : « À l’ouverture », le réglage le plus large",
+      "is_interactive": false
+    },
+    "Barre720.dc.html": {
+      "x": 0,
+      "y": 1760,
+      "w": 720,
+      "h": 140,
+      "title": "4 · Barre F à 720 px : libellés courts (F7 Dossier)",
+      "is_interactive": false
+    },
+    "Barre720Clair.dc.html": {
+      "x": 0,
+      "y": 1960,
+      "w": 720,
+      "h": 140,
+      "title": "4 · Thème clair",
+      "is_interactive": false
+    },
+    "Barre1080.dc.html": {
+      "x": 840,
+      "y": 1760,
+      "w": 1080,
+      "h": 140,
+      "title": "5 · Barre F à 1080 px : libellés complets",
+      "is_interactive": false
+    },
+    "Barre640.dc.html": {
+      "x": 840,
+      "y": 1960,
+      "w": 640,
+      "h": 140,
+      "title": "6 · Barre F sous 700 px : touches seules, libellé en infobulle",
+      "is_interactive": false
+    }
+  },
+  "order": [
+    "Parametres.dc.html",
+    "Barre.dc.html",
+    "Affichage760.dc.html",
+    "Affichage760Clair.dc.html",
+    "Copies760.dc.html",
+    "Copies760Clair.dc.html",
+    "General760.dc.html",
+    "Barre720.dc.html",
+    "Barre720Clair.dc.html",
+    "Barre1080.dc.html",
+    "Barre640.dc.html"
+  ],
+  "notes": {
+    "t1": {
+      "x": 0,
+      "y": -1200,
+      "text": "Hold 0.8.1 : la fenêtre étroite. Spec : docs/specs/2026-12-24-hold-0.8.1-etroit-design.md",
+      "kind": "title1",
+      "maxW": 2500
+    },
+    "n1": {
+      "x": 2160,
+      "y": -920,
+      "w": 460,
+      "text": "Proposition, à valider par le propriétaire. Largeurs en px CSS (px de la fenêtre ÷ taille de l’interface).\n\nParamètres : libellé au-dessus du réglage sous 1040 ; sous 840, rubriques 184 px et marges 20 px. Un interrupteur seul reste à droite de son libellé.\n\nBarre F : libellés complets dès 1080 ; de 700 à 1079, F7 dit « Dossier » ; sous 700, touches seules, libellé entier en infobulle et pour le lecteur d’écran."
+    }
+  },
+  "designSystems": []
+}
