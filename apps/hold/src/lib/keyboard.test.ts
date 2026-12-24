@@ -2,7 +2,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import fixture from "../../../../crates/hold-core/tests/fixtures/snapshot.json";
 import { handleKey, installKeyboard, matchKey, type CommandLineKeys, type KeyPress, type ViewKeys } from "./keyboard";
-import type { Action, KeyBinding } from "./snapshot";
+import type { Action, KeyBinding, Letters } from "./snapshot";
 
 const keymap = fixture.keymap as KeyBinding[];
 
@@ -230,13 +230,14 @@ test("the window swallows the native context menu and the middle button's scroll
 });
 
 /** The command line's side of the keyboard, every call noted. */
-function lineKeys(letters: "commandLine" | "quickJump" = "commandLine") {
+function lineKeys(letters: Letters = "commandLine") {
   const field = document.createElement("input");
   const line = {
     field,
     letters,
     type: vi.fn(),
     quickJump: vi.fn(),
+    quickFilter: vi.fn(),
     jumping: false,
     jump: vi.fn(),
     submit: vi.fn(),
@@ -255,7 +256,7 @@ function keydownWith(line: CommandLineKeys, init: KeyboardEventInit, target: Eve
   return { event, ran };
 }
 
-test("a letter typed in a pane goes to the command line, which takes the keyboard", () => {
+test("with letters: commandLine, a letter typed in a pane goes to the command line, which takes the keyboard", () => {
   const line = lineKeys();
   for (const [key, code] of [
     ["n", "KeyN"],
@@ -359,6 +360,43 @@ test("with letters: quickJump, a letter goes to the quick jump instead", () => {
   expect(event.defaultPrevented).toBe(true);
   expect(line.quickJump).toHaveBeenCalledWith("b");
   expect(line.type).not.toHaveBeenCalled();
+});
+
+test("with letters: quickFilter, a character typed in a pane filters it", () => {
+  const line = lineKeys("quickFilter");
+  for (const [key, code] of [
+    ["b", "KeyB"],
+    ["é", "Digit2"],
+    ["*", "Backslash"],
+  ] as const) {
+    const { event, ran } = keydownWith(line, { key, code });
+    expect(ran, key).toEqual([]);
+    expect(event.defaultPrevented, key).toBe(true);
+    expect(line.quickFilter).toHaveBeenLastCalledWith(key);
+  }
+  // Space still marks
+  expect(keydownWith(line, { key: " ", code: "Space" }).ran).toEqual(["mark"]);
+  expect(line.quickFilter).toHaveBeenCalledTimes(3);
+  expect(line.type).not.toHaveBeenCalled();
+  expect(line.quickJump).not.toHaveBeenCalled();
+});
+
+test("Ctrl / goes to the command line, from the list, the badge and the line", () => {
+  for (const [code, shiftKey] of [
+    ["Slash", false],
+    ["Period", true],
+    ["NumpadDivide", false],
+  ] as const) {
+    expect(keydownWith(lineKeys(), { key: "/", code, ctrlKey: true, shiftKey }).ran, code).toEqual(["commandLine"]);
+  }
+  expect(keydownWith(lineKeys(), { key: "/", code: "NumpadDivide" }).ran).toEqual(["restoreMarks"]);
+  const jumping = { ...lineKeys(), jumping: true };
+  expect(keydownWith(jumping, { key: "/", code: "Slash", ctrlKey: true }).ran).toEqual(["commandLine"]);
+  expect(jumping.jump).toHaveBeenCalledWith("close");
+  // in the line, it stays there
+  const line = lineKeys();
+  expect(keydownWith(line, { key: "/", code: "Slash", ctrlKey: true }, line.field).ran).toEqual(["commandLine"]);
+  expect(line.leave).not.toHaveBeenCalled();
 });
 
 test("in the line, ↑ ↓ PgPréc PgSuiv, the function keys and Ctrl or Alt keys go back to the list and act there", () => {

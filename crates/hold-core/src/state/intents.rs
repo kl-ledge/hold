@@ -344,6 +344,7 @@ impl Core {
             | Action::InsertName
             | Action::InsertPath
             | Action::InsertPanePath
+            | Action::CommandLine
             | Action::CommandHistory
             | Action::Complete
             | Action::ClearLine
@@ -1578,11 +1579,27 @@ impl Core {
         );
     }
 
-    /// Ctrl W: closes the tab, unless it is the last one or locked.
+    /// Ctrl W: closes the tab, unless it is locked. The only tab of a pane closes the pane when
+    /// two are shown, and stays when one is.
     fn close(&mut self, p: usize, t: usize, fx: &mut Effects) {
-        if self.panes[p].tabs.len() > 1 && !self.tab(p, t).locked {
-            self.remove(p, t, true, fx);
+        if self.tab(p, t).locked {
+            return;
         }
+        if self.panes[p].tabs.len() > 1 {
+            self.remove(p, t, true, fx);
+        } else if self.shown() == 2 && !self.preview.quick {
+            self.close_pane(p, fx);
+        }
+    }
+
+    /// Two panes shown, the only tab of pane `p` closes: the other pane stays, alone, with
+    /// the keyboard. Pane `p` hides with its tab, as Ctrl F11 hides the right one, and comes
+    /// back on the right.
+    fn close_pane(&mut self, p: usize, fx: &mut Effects) {
+        if p == 0 {
+            self.panes.swap(0, 1);
+        }
+        self.hide_right(fx);
     }
 
     /// Ctrl Shift W: closes every tab but the active one and the locked ones.

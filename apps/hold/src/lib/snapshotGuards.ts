@@ -137,6 +137,7 @@ const UNIT_ACTIONS: readonly string[] = [
   "insertName",
   "insertPath",
   "insertPanePath",
+  "commandLine",
   "commandHistory",
   "complete",
   "clearLine",
@@ -557,7 +558,7 @@ export function isSnapshot(value: unknown): value is Snapshot {
     value.keymap.every(isBinding) &&
     isUpdate(value.update) &&
     typeof value.prompt === "string" &&
-    (value.letters === "commandLine" || value.letters === "quickJump") &&
+    (value.letters === "quickFilter" || value.letters === "commandLine" || value.letters === "quickJump") &&
     typeof value.functionBar === "boolean" &&
     Array.isArray(value.functionKeys) &&
     value.functionKeys.every(isFunctionKey) &&
