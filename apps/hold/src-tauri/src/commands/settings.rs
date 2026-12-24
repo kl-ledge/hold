@@ -1,7 +1,8 @@
 //! The Settings window (lot 6): a setting changed is applied and saved at once, and the
-//! bottom line's « Annuler » puts back the value it replaced.
+//! bottom line's « Annuler » puts back the value it replaced. `Ctrl ,` and the files
+//! window's gear button open it through `act` (`Action::Settings`).
 
-use hold_core::state::SettingChange;
+use hold_core::state::{SettingChange, SettingsFile};
 use tauri::AppHandle;
 
 use super::hub;
@@ -16,4 +17,42 @@ pub async fn settings_apply(app: AppHandle, change: SettingChange) {
 #[tauri::command]
 pub async fn settings_undo(app: AppHandle) {
     hub(&app).intent(|core| core.undo_setting());
+}
+
+/// « Fichiers » in the Settings window's title bar: the files window to the front.
+#[tauri::command]
+pub async fn files_focus(app: AppHandle) {
+    crate::settings_window::focus_files(&app);
+}
+
+/// « Ouvrir settings.json »: the file opens in F4's editor (`editor`), Notepad when none is
+/// set. A failure is logged, nothing more: the banner stays as it is.
+#[tauri::command]
+pub async fn settings_open_file(app: AppHandle) {
+    let Some(file) = crate::app::settings_dir().map(|d| d.join("settings.json")) else {
+        return;
+    };
+    let editor = hub(&app).settings().editor;
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        if let Err(e) = hold_win::launch::edit(editor.as_deref(), &file) {
+            eprintln!("settings: settings.json not opened: {}", e.message);
+        }
+    })
+    .await;
+}
+
+/// « Ouvrir le dossier »: Explorer opens on the folder of the file set aside, the file
+/// selected. The path is the state's (`SettingsFile::SetAside`), never the view's; nothing
+/// happens when the file is no longer set aside.
+#[tauri::command]
+pub async fn settings_show_backup(app: AppHandle) {
+    let SettingsFile::SetAside { backup } = hub(&app).snapshot().settings.file else {
+        return;
+    };
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        if let Err(e) = hold_win::open::show_in_folder(std::path::Path::new(&backup)) {
+            eprintln!("settings: the file set aside not shown: {e}");
+        }
+    })
+    .await;
 }
