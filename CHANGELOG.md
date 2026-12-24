@@ -2,6 +2,12 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
+## Unreleased
+
+### Fixes
+
+- a `settings.json` of an older version is now written once at launch at the current version, as the lot 6 spec says: until then it stayed at its version, and a `"letters": "commandLine"` put back by hand, as 0.6.0 told whoever wanted it, was taken away again at each launch. Only `version` and what the migration changes differ; the file as it was is kept beside it as `settings.json.v2` (or `.v1`)
+
 ## 0.8.2 - 2026-12-24
 
 Two subjects: the narrow layout that 0.8.1 announced and did not have, and agents that read through Hold, the first of three parts. The narrow layout: Hold in a narrow or low window, as on a small screen with the interface at 175 or 200 %, down to the window's least size (720 × 420 at 100 %). Tested on Linux, its renders at the spec's widths and heights included, and tried in a Windows window (WebView2) before its last two fixes to the dialogs (docs/specs/2026-12-24-hold-0.8.1-etroit-design.md). The agents: tested on Windows before the last merge of main, and driven over MCP from WSL on a debug build before the last fixes; not tried with Claude Code itself as the client (docs/specs/2026-12-24-hold-agents-design.md). Neither is tried by the owner yet.

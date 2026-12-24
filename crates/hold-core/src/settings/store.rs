@@ -146,6 +146,24 @@ fn recover(path: &Path) -> Result<LoadOutcome, SettingsError> {
     Ok(LoadOutcome::Recovered { backup })
 }
 
+/// Copies the file at `path` to `<name>.v<from>` beside it (`-1`, `-2`… when taken), before
+/// Hold writes it at the current version: what it held stays at hand. Gives the copy.
+///
+/// # Errors
+///
+/// When the copy fails.
+pub fn keep_copy(path: &Path, from: u32) -> io::Result<PathBuf> {
+    let base = sibling(path, &format!(".v{from}"));
+    let mut copy = base.clone();
+    let mut n = 1;
+    while copy.exists() {
+        copy = sibling(&base, &format!("-{n}"));
+        n += 1;
+    }
+    fs::copy(path, &copy)?;
+    Ok(copy)
+}
+
 /// Writes `settings` to `path` atomically (see [`write_atomic`]).
 ///
 /// # Errors
@@ -283,6 +301,24 @@ mod tests {
             },
             ..Settings::default()
         }
+    }
+
+    #[test]
+    fn a_copy_kept_beside_holds_the_bytes_and_never_replaces_one() {
+        let (d, path) = file();
+        fs::write(&path, b"{\"version\":2}").unwrap();
+        let first = keep_copy(&path, 2).unwrap();
+        assert_eq!(first, d.0.join("settings.json.v2"));
+        assert_eq!(fs::read(&first).unwrap(), b"{\"version\":2}");
+        fs::write(&path, b"{\"version\":1}").unwrap();
+        let second = keep_copy(&path, 2).unwrap();
+        assert_eq!(second, d.0.join("settings.json.v2-1"));
+        assert_eq!(
+            fs::read(&first).unwrap(),
+            b"{\"version\":2}",
+            "kept as it was"
+        );
+        assert_eq!(fs::read(&second).unwrap(), b"{\"version\":1}");
     }
 
     #[test]

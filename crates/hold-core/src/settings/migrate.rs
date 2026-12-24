@@ -17,12 +17,7 @@ pub fn migrate(mut value: serde_json::Value, from: u32) -> Result<Settings, Sett
     if !(1..=SETTINGS_VERSION).contains(&from) {
         return Err(SettingsError::UnsupportedVersion(from));
     }
-    if from < 2 {
-        value = v1_to_v2(value);
-    }
-    if from < 3 {
-        value = v2_to_v3(value);
-    }
+    value = steps(value, from);
     let mut settings = serde_json::from_value::<Settings>(value)?.clamped();
     settings.version = SETTINGS_VERSION;
     Ok(settings)
@@ -41,6 +36,34 @@ fn v2_to_v3(mut value: serde_json::Value) -> serde_json::Value {
         && document.get("letters") == Some(&serde_json::json!("commandLine"))
     {
         document.remove("letters");
+    }
+    value
+}
+
+/// The document of an older version, as Hold writes it once at launch so that it reads at
+/// the current version from then on: `version` and the keys the migration changes differ,
+/// nothing else (unknown keys, values and their order stay). `None` when the document is at
+/// the current version already, has no `version` (read as the current one) or is not an
+/// object. Gives the version it was at.
+#[must_use]
+pub fn upgraded(document: &serde_json::Value) -> Option<(u32, serde_json::Value)> {
+    let from = document.get("version")?.as_u64()?;
+    let from = u32::try_from(from)
+        .ok()
+        .filter(|v| (1..SETTINGS_VERSION).contains(v))?;
+    let mut up = steps(document.clone(), from);
+    up.as_object_mut()?
+        .insert("version".into(), SETTINGS_VERSION.into());
+    Some((from, up))
+}
+
+/// The steps from version `from` to the current one, on the document.
+fn steps(mut value: serde_json::Value, from: u32) -> serde_json::Value {
+    if from < 2 {
+        value = v1_to_v2(value);
+    }
+    if from < 3 {
+        value = v2_to_v3(value);
     }
     value
 }
@@ -86,6 +109,39 @@ mod tests {
         assert_eq!(letters(1, "commandLine"), Letters::QuickFilter);
         assert_eq!(letters(2, "commandLine"), Letters::QuickFilter);
         assert_eq!(letters(2, "quickJump"), Letters::QuickJump);
+    }
+
+    #[test]
+    fn an_older_document_is_upgraded_with_nothing_else_changed() {
+        let v2 = serde_json::json!({
+            "version": 2, "showHidden": "oui", "letters": "commandLine", "future": {"x": 1}
+        });
+        let (from, up) = upgraded(&v2).expect("upgraded");
+        assert_eq!(from, 2);
+        assert_eq!(
+            serde_json::to_string(&up).unwrap(),
+            r#"{"version":3,"showHidden":"oui","future":{"x":1}}"#
+        );
+        let (from, up) =
+            upgraded(&serde_json::json!({"version": 1, "letters": "quickJump"})).expect("upgraded");
+        assert_eq!(
+            (from, up),
+            (1, serde_json::json!({"version": 3, "letters": "quickJump"}))
+        );
+    }
+
+    #[test]
+    fn a_current_document_is_not_upgraded() {
+        assert_eq!(
+            upgraded(&serde_json::json!({"version": 3, "letters": "commandLine"})),
+            None
+        );
+        assert_eq!(
+            upgraded(&serde_json::json!({"letters": "commandLine"})),
+            None
+        );
+        assert_eq!(upgraded(&serde_json::json!({"version": "2"})), None);
+        assert_eq!(upgraded(&serde_json::json!([2])), None);
     }
 
     #[test]
