@@ -86,6 +86,8 @@ struct Disk {
     bytes: Option<Vec<u8>>,
     /// The file no longer reads: nothing is written.
     broken: bool,
+    /// Why it could not be read last, said once in the log and not every second.
+    said: Option<String>,
 }
 
 impl SettingsShared {
@@ -146,10 +148,15 @@ impl SettingsShared {
             Err(e) => {
                 // (under Windows, an editor that holds it while saving: looked at again
                 // later, never written over unseen)
-                self.out.log(&format!("settings: not read now: {e}"));
+                let why = e.to_string();
+                if disk.said.as_deref() != Some(&why) {
+                    self.out.log(&format!("settings: not read now: {why}"));
+                    disk.said = Some(why);
+                }
                 return Look::Unreadable;
             }
         };
+        disk.said = None;
         if disk.bytes.as_deref() == Some(&bytes[..]) {
             return if disk.broken {
                 Look::Unreadable
@@ -219,6 +226,7 @@ impl SettingsDisk {
                 document,
                 bytes,
                 broken: false,
+                said: None,
             }),
             #[cfg(test)]
             reads: std::sync::atomic::AtomicUsize::new(0),
