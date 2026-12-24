@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use hold_core::favorites::FavoriteEdit;
 use hold_core::keymap::{Action, KeyResolve, KeyScheme, KeyTry};
 use hold_core::settings::ColumnId;
-use hold_core::state::{SettingChange, SettingsFile};
+use hold_core::state::{SettingChange, SettingsFile, UiScaleStep};
 use tauri::AppHandle;
 
 use super::hub;
@@ -29,6 +29,13 @@ pub async fn favorite_edit(app: AppHandle, edit: FavoriteEdit) {
 #[tauri::command]
 pub async fn settings_undo(app: AppHandle) {
     hub(&app).intent(|core| core.undo_setting());
+}
+
+/// `Ctrl =`, `Ctrl -` and `Ctrl 0` in the Settings window: « Taille de l'interface » one
+/// step from the state's own value, as the files window's `act` does; Annuler undoes it.
+#[tauri::command]
+pub async fn ui_scale_step(app: AppHandle, step: UiScaleStep) {
+    hub(&app).intent(move |core| core.ui_scale_step(step));
 }
 
 /// « Fichiers » in the Settings window's title bar: the files window to the front.
