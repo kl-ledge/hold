@@ -3,5 +3,8 @@
 dist/
 src-tauri/gen/
 
+# Written by crates/hold-core/tests/keys_fixture.rs (HOLD_BLESS=1), which compares it byte for byte.
+src/settings/keys.fixture.json
+
 # Copied from Berth (apps/berth/src/styles/tokens.css): keep its layout so the copy diffs cleanly.
 src/styles/tokens.css
