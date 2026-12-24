@@ -2,6 +2,12 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
+## Unreleased
+
+### Changes
+
+- the title bar no longer repeats the active folder's path, which the pane's path line shows; the search field is in the middle of the window
+
 ## 0.7.0 - 2026-12-24
 
 One Hold window, that Berth and any other program can open on a folder or a file. Tested on Linux and Windows, and in the built app driven by a script on a CI runner; not yet tried by the owner (docs/recette/2026-12-24-lot-7.md).
