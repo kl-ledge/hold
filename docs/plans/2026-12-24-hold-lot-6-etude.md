@@ -1,6 +1,6 @@
 # Hold, lot 6 : étude technique (Paramètres, raccourcis, import de Total Commander)
 
-Étude sans code de production, pour la spec de `design-ux` et le plan du lot 6. Lue sur `origin/main` (v0.5.0, `7229ac5`). Les chemins sont relatifs au dépôt ; « lu » veut dire vérifié dans le code ou la source, « déduit » un raisonnement non exécuté.
+Étude sans code de production, pour la spec de `design-ux` et le plan du lot 6. Lue sur `origin/main` (v0.5.0, `7229ac5`). **Relue à `f8fe40d` (v0.7.0)** : le schéma est en version 3, `letters` vaut `quickFilter` par défaut, `Action` a 119 variantes, `docs/shortcuts.md` compte 130 actions, et les renvois `fichier:ligne` pointent la 0.7.0 ; le reste décrit la 0.5.0. Les chemins sont relatifs au dépôt ; « lu » veut dire vérifié dans le code ou la source, « déduit » un raisonnement non exécuté.
 
 Périmètre (roadmap, `docs/plans/2026-12-21-hold-roadmap.md`) : la fenêtre Paramètres et ses rubriques ; les raccourcis modifiables (schémas Hold et Explorateur, import et export) ; l'import de `wincmd.ini` (raccourcis, favoris et sous-menus, onglets, colonnes, couleurs).
 
@@ -63,7 +63,7 @@ Quand enregistrer : la maquette `docs/mockups/canvas/Raccourcis.dc.html` a **Ann
 
 ### Le modèle actuel (lu)
 
-- `Action` (`keymap.rs:50-314`) : 117 variantes, dont `TabGo(u8)` et `QuickJump(char)` ; JSON en camelCase (`"sortReverse"`, `{"tabGo": 3}`).
+- `Action` (`keymap.rs:50-314`) : 119 variantes (117 à la 0.5.0 ; la 0.7.0 ajoute `CommandLine` et `SearchScope`), dont `TabGo(u8)` et `QuickJump(char)` ; JSON en camelCase (`"sortReverse"`, `{"tabGo": 3}`).
 - `KeyContext` (`:318-337`) : `List`, `Line`, `Both`, `CopyDialog`, `Preview`, `Viewer`, `Search`. Deux contextes se chevauchent s'ils sont égaux ou si l'un est `Both` et l'autre `List` ou `Line` (`:341-344`). **Le contexte d'une action est fixé dans le code** (`Action::contexts()`, `:349-390`), pas par la touche.
 - Une liaison = une combinaison (pas de séquence). Écriture : modificateurs `Ctrl+Alt+Shift+` puis une touche (`parse_keys`, `:620-670`, format décrit dans `docs/shortcuts.md:237-251`). Affichage en français seulement (`shown()`, `:807-842`).
 - Une seule table, `default_keymap()` (`:428-572`), celle de Total Commander.
@@ -74,14 +74,14 @@ Quand enregistrer : la maquette `docs/mockups/canvas/Raccourcis.dc.html` a **Ann
 
 ### Ce que le test `keymap_matches_shortcuts_md` impose (lu)
 
-`shortcuts_md()` (`keymap.rs:1069-1085`) lit chaque ligne de tableau de `docs/shortcuts.md` qui a au moins cinq cellules, prend le libellé (`cells[1]`) et les deux colonnes de touches (`cells[2..4]`), dans une `BTreeMap` par libellé : **une ligne plus loin avec le même libellé écrase la précédente**. Le test (`:1159-1227`) vérifie que les touches par défaut de chaque action de la liste `DONE` (libellé → action, `:881-1025`) sont exactement celles du document, et que chaque action de `default_keymap()` y a une ligne. `shortcuts_md_counts_its_actions` (`:1088-1108`) exige « 128 actions au total. » et 128 libellés.
+`shortcuts_md()` (`keymap.rs:1069-1085`) lit chaque ligne de tableau de `docs/shortcuts.md` qui a au moins cinq cellules, prend le libellé (`cells[1]`) et les deux colonnes de touches (`cells[2..4]`), dans une `BTreeMap` par libellé : **une ligne plus loin avec le même libellé écrase la précédente**. Le test (`:1159-1227`) vérifie que les touches par défaut de chaque action de la liste `DONE` (libellé → action, `:881-1025`) sont exactement celles du document, et que chaque action de `default_keymap()` y a une ligne. `shortcuts_md_counts_its_actions` (`:1088-1108`) exige « 130 actions au total. » et 130 libellés.
 
 Conséquences :
 
 - Rendre les touches modifiables ne casse rien : le test ne regarde que `default_keymap()`.
 - **Un schéma Explorateur doit avoir sa table documentée.** Proposition : une troisième colonne « Explorateur » dans les tableaux existants de `docs/shortcuts.md` (vide = comme Hold, `—` = sans touche), lue par le même analyseur (`cells[4]` quand elle existe), et un second test `explorer_keymap_matches_shortcuts_md`. **Pas un tableau à part avec les mêmes libellés** : il écraserait les lignes de Hold dans la `BTreeMap` et le test comparerait Hold aux touches de l'Explorateur.
 - La liste `DONE` du test est le seul endroit où un libellé français est relié à une action. **L'écran Raccourcis a besoin de ce catalogue** (catégorie, libellé, ordre). Proposition : le sortir du test dans `hold-core` (`keymap/catalog.rs` : `Action::label()`, `Action::category()`, l'ordre des 11 catégories), le test continuant à le comparer à `docs/shortcuts.md`, et l'envoyer aux vues avec l'instantané de Paramètres. Ainsi pas de troisième copie à la main côté TypeScript.
-- Les nombres ne concordent pas : la spec générale dit 106 actions (`docs/specs/2026-12-21-hold-design.md:112`), `docs/features.md:128` en dit 117, `docs/shortcuts.md:231` (vérifié par le test) 128. La spec du lot 6 doit dire 128, ou le nombre de lignes modifiables si les touches fixes en sont retirées.
+- Les nombres ne concordent pas : la spec générale dit 106 actions (`docs/specs/2026-12-21-hold-design.md:112`), `docs/features.md:128` en dit 117, `docs/shortcuts.md:231` (vérifié par le test) 130. La spec du lot 6 doit dire 130, ou le nombre de lignes modifiables si les touches fixes en sont retirées.
 
 ### Modèle proposé
 
@@ -242,4 +242,4 @@ Les PR 2 à 3 et 4 à 5 peuvent avancer en parallèle (back et front) une fois c
 8. **Favoris importés** : ajoutés dans un groupe « Total Commander » (proposé) ou à la place de ceux de Hold ?
 9. **Touche de Total Commander sans équivalent** : laissée à l'action de Hold (proposé) ou libérée ?
 10. **Deux volets** après un import (question ouverte 1 de la spec) : proposé, comme Total Commander les avait.
-11. **Nombre d'actions** : 128 (`docs/shortcuts.md`), à reporter dans la spec et `docs/features.md`.
+11. **Nombre d'actions** : 130 (`docs/shortcuts.md`), à reporter dans la spec et `docs/features.md`.
