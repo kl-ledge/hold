@@ -430,3 +430,123 @@ fn a_scheme_written_by_hand_is_read_again() {
         "a wrong value takes the default"
     );
 }
+
+/// The notes of Raccourcis clavier's amber banner, as the snapshot has them.
+fn keymap_notes(core: &Core) -> Vec<String> {
+    core.snapshot()
+        .settings
+        .notes
+        .into_iter()
+        .filter(|n| n.topic == NoteTopic::Keymap)
+        .map(|n| n.text)
+        .collect()
+}
+
+#[test]
+fn retirer_ces_entrees_drops_what_was_not_understood_and_keeps_the_rest_as_written() {
+    let mut core = listed(r"D:\x", vec![]);
+    let written: serde_json::Value = serde_json::from_str(
+        r#"[
+            { "keys": ["Ctrl+Shift+D"], "action": "favorites", "mine": 1 },
+            { "action": "teleport", "keys": ["F1"] },
+            { "action": "refresh", "keys": ["Ctrl+Shift+7", "nonsense+++", "Alt+Tab"] },
+            "x",
+            { "action": "tabNew" },
+            { "action": "history", "keys": ["Ctrl+Shift+D", "Ctrl+Shift+H"] },
+            { "action": "copyToOther", "keys": ["Ctrl+Shift+1", "Ctrl+Shift+2", "Ctrl+Shift+3"] },
+            { "action": "quit", "keys": ["Ctrl+Shift+Q"] }
+        ]"#,
+    )
+    .unwrap();
+    core.set_keymap(written.clone());
+    let table = core.snapshot().keymap;
+    let before = keymap_notes(&core);
+    assert_eq!(before.len(), 8, "{before:#?}");
+    core.keymap_drop_unread();
+    assert_eq!(
+        serde_json::to_string(&core.settings().keymap).unwrap(),
+        concat!(
+            r#"[{"keys":["Ctrl+Shift+D"],"action":"favorites","mine":1},"#,
+            r#"{"action":"refresh","keys":["Ctrl+Shift+7"]},"#,
+            r#"{"action":"history","keys":["Ctrl+Shift+H"]},"#,
+            r#"{"action":"copyToOther","keys":["Ctrl+Shift+1","Ctrl+Shift+2"]},"#,
+            r#"{"action":"quit","keys":["Ctrl+Shift+Q"]}]"#,
+        ),
+        "the rest as written, in its order; Quitter's entry understood, kept"
+    );
+    assert_eq!(
+        keymap_notes(&core),
+        ["Alt+F4 added to Quit: {\"action\":\"quit\",\"keys\":[\"Ctrl+Shift+Q\"]}"],
+        "only Alt F4's note stays"
+    );
+    assert_eq!(
+        core.snapshot().keymap,
+        table,
+        "what was dropped was never used"
+    );
+    let l = last(&core);
+    assert!(l.undoable);
+    assert_eq!(l.change, SettingChange::Key(KeyDone::Dropped { count: 7 }));
+    // Annuler puts them back
+    core.undo_setting();
+    assert_eq!(
+        serde_json::to_string(&core.settings().keymap).unwrap(),
+        serde_json::to_string(&written).unwrap()
+    );
+    assert_eq!(keymap_notes(&core), before);
+    assert!(last(&core).undone);
+}
+
+#[test]
+fn retirer_ces_entrees_empties_a_keymap_that_is_not_a_list() {
+    let mut core = listed(r"D:\x", vec![]);
+    core.set_keymap(json!({ "a": 1 }));
+    assert_eq!(keymap_notes(&core).len(), 1);
+    core.keymap_drop_unread();
+    assert_eq!(core.settings().keymap, json!([]));
+    assert!(keymap_notes(&core).is_empty());
+    assert_eq!(
+        last(&core).change,
+        SettingChange::Key(KeyDone::Dropped { count: 1 })
+    );
+}
+
+#[test]
+fn retirer_ces_entrees_with_nothing_to_drop_changes_nothing() {
+    let mut core = listed(r"D:\x", vec![]);
+    core.keymap_set(
+        Action::Favorites,
+        0,
+        Some("Ctrl+Shift+D".into()),
+        KeyResolve::Take,
+    );
+    let seq = last(&core).seq;
+    let quit = json!([{ "action": "quit", "keys": ["Ctrl+Q"] }]);
+    core.set_keymap(quit.clone());
+    core.keymap_drop_unread();
+    assert_eq!(core.settings().keymap, quit);
+    assert_eq!(last(&core).seq, seq, "nothing said");
+    core.set_keymap(serde_json::Value::Null);
+    core.keymap_drop_unread();
+    assert_eq!(core.settings().keymap, serde_json::Value::Null);
+    assert_eq!(last(&core).seq, seq);
+}
+
+#[test]
+fn retirer_ces_entrees_leaves_a_broken_or_newer_file_alone() {
+    let unread = json!([{ "action": "teleport", "keys": ["F1"] }]);
+    for file in [
+        SettingsFile::Broken {
+            reason: "expected value at line 1".into(),
+        },
+        SettingsFile::NotKept,
+    ] {
+        let mut core = listed(r"D:\x", vec![]);
+        core.set_keymap(unread.clone());
+        core.set_settings_file(file.clone(), Vec::new());
+        core.keymap_drop_unread();
+        assert_eq!(core.settings().keymap, unread, "{file:?}");
+        assert_eq!(keymap_notes(&core).len(), 1);
+        assert!(core.snapshot().settings.last.is_none());
+    }
+}

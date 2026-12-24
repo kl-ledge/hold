@@ -107,6 +107,13 @@ pub async fn keymap_reset(app: AppHandle, action: Option<Action>) {
     hub(&app).intent(move |core| core.keymap_reset(action));
 }
 
+/// « Retirer ces entrées »: the entries of `keymap` this Hold did not understand taken out of
+/// `settings.json`, the rest kept as written.
+#[tauri::command]
+pub async fn keymap_drop_unread(app: AppHandle) {
+    hub(&app).intent(move |core| core.keymap_drop_unread());
+}
+
 /// The scheme chosen, the changes kept or given up.
 #[tauri::command]
 pub async fn keymap_scheme(app: AppHandle, scheme: KeyScheme, keep: bool) {

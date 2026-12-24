@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::settings::{LastChange, SettingChange};
+use super::settings::{LastChange, SettingChange, SettingsFile};
 use super::{Core, Effects};
 use crate::keymap::{
     self, Action, CATALOG, CatalogLine, ImportPreview, KeyCategory, KeyResolve, KeyScheme, KeyTry,
@@ -102,6 +102,12 @@ pub enum KeyDone {
         kept: usize,
         /// How many keys of the scheme the changes kept took.
         displaced: usize,
+    },
+    /// « Retirer ces entrées » (the amber banner): what `keymap` held that this Hold did not
+    /// understand, gone from `settings.json`.
+    Dropped {
+        /// The banner's notes gone with them.
+        count: usize,
     },
     /// « Importé : 5 changements, dont 2 nouveaux. »
     Imported {
@@ -457,6 +463,34 @@ impl Core {
         }
         self.set_keymap(overrides);
         self.key_done(done, Some(before));
+        Effects::default()
+    }
+
+    /// « Retirer ces entrées » (spec l. 65): the entries of `keymap`, and the keys of an entry,
+    /// this Hold did not understand ([`keymap::drop_unread`]) taken out of `settings.json`,
+    /// the rest kept as written; the banner's notes go with them, Annuler puts them back. A
+    /// file that no longer reads, or that Hold does not keep (a newer Hold's), and nothing to
+    /// take out, change nothing.
+    pub fn keymap_drop_unread(&mut self) -> Effects {
+        if matches!(
+            self.settings_state.file,
+            SettingsFile::Broken { .. } | SettingsFile::NotKept
+        ) {
+            return Effects::default();
+        }
+        let before = self.keymap_state();
+        let overrides = keymap::drop_unread(&before.keymap);
+        if overrides == before.keymap {
+            return Effects::default();
+        }
+        let notes = self.settings_state.keymap_notes.clone();
+        self.set_keymap(overrides);
+        let now = &self.settings_state.keymap_notes;
+        let mut gone: Vec<&String> = notes.iter().filter(|n| !now.contains(n)).collect();
+        gone.sort();
+        gone.dedup();
+        let count = gone.len();
+        self.key_done(KeyDone::Dropped { count }, Some(before));
         Effects::default()
     }
 

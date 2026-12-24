@@ -68,6 +68,7 @@ fn main() {
             "keymap_try",
             "keymap_set",
             "keymap_reset",
+            "keymap_drop_unread",
             "keymap_scheme",
             "keymap_export",
             "keymap_preview",

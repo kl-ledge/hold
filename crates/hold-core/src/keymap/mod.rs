@@ -811,37 +811,58 @@ impl Skipped {
 /// earlier entry where both work), in the order written; a second entry for an action adds
 /// to the first. What it cannot use, it skips and says.
 pub fn read_entries(overrides: &serde_json::Value) -> (Vec<(Action, Vec<String>)>, Vec<Skipped>) {
+    let (set, skipped) = read_entries_at(overrides);
+    (set, skipped.into_iter().map(|(s, _)| s).collect())
+}
+
+/// Where a [`Skipped`] is in `keymap`: the entry's index, and the key's index in its `keys`
+/// for a key; `None` for `keymap` itself when it is not a list.
+type SkipAt = Option<(usize, Option<usize>)>;
+
+/// The entries read: each action once, with its keys.
+type ReadEntries = Vec<(Action, Vec<String>)>;
+
+/// [`read_entries`], each thing skipped with its place in `keymap`.
+fn read_entries_at(overrides: &serde_json::Value) -> (ReadEntries, Vec<(Skipped, SkipAt)>) {
     let mut skipped = Vec::new();
     let overrides: &[serde_json::Value] = match overrides {
         serde_json::Value::Null => &[],
         serde_json::Value::Array(list) => list,
         other => {
-            skipped.push(Skipped {
-                reason: Skip::NotAList,
-                entry: other.to_string(),
-                action: None,
-                keys: None,
-            });
+            skipped.push((
+                Skipped {
+                    reason: Skip::NotAList,
+                    entry: other.to_string(),
+                    action: None,
+                    keys: None,
+                },
+                None,
+            ));
             &[]
         }
     };
     let mut set: Vec<(Action, Vec<String>)> = Vec::new();
-    for entry in overrides {
-        let skip = |reason, action, keys: Option<String>| Skipped {
-            reason,
-            entry: entry.to_string(),
-            action,
-            keys,
+    for (at, entry) in overrides.iter().enumerate() {
+        let skip = |reason, action, keys: Option<String>, key: Option<usize>| {
+            (
+                Skipped {
+                    reason,
+                    entry: entry.to_string(),
+                    action,
+                    keys,
+                },
+                Some((at, key)),
+            )
         };
         let action = entry
             .get("action")
             .and_then(|a| serde_json::from_value::<Action>(a.clone()).ok());
         let Some(action) = action else {
-            skipped.push(skip(Skip::UnknownAction, None, None));
+            skipped.push(skip(Skip::UnknownAction, None, None, None));
             continue;
         };
         let Some(list) = entry.get("keys").and_then(|k| k.as_array()) else {
-            skipped.push(skip(Skip::NoKeys, Some(action), None));
+            skipped.push(skip(Skip::NoKeys, Some(action), None, None));
             continue;
         };
         let mut keys: Vec<String> = set
@@ -849,10 +870,10 @@ pub fn read_entries(overrides: &serde_json::Value) -> (Vec<(Action, Vec<String>)
             .find(|(a, _)| *a == action)
             .map(|(_, ks)| ks.clone())
             .unwrap_or_default();
-        for k in list {
+        for (i, k) in list.iter().enumerate() {
             let Some(parsed) = k.as_str().and_then(parse_keys) else {
                 let written = k.as_str().map_or_else(|| k.to_string(), str::to_string);
-                skipped.push(skip(Skip::InvalidKey, Some(action), Some(written)));
+                skipped.push(skip(Skip::InvalidKey, Some(action), Some(written), Some(i)));
                 continue;
             };
             let reason = if refused(action, &parsed).is_some() {
@@ -874,14 +895,14 @@ pub fn read_entries(overrides: &serde_json::Value) -> (Vec<(Action, Vec<String>)
                 None
             };
             match reason {
-                Some(reason) => skipped.push(skip(reason, Some(action), Some(parsed))),
+                Some(reason) => skipped.push(skip(reason, Some(action), Some(parsed), Some(i))),
                 None => keys.push(parsed),
             }
         }
         // Quitter keeps Alt F4 (ADR 0004): an entry without it (as 0.8.0 took it) keeps the
         // user's key and gets Alt F4 too
         if action == Action::Quit && !keys.iter().any(|k| k == edit::QUIT_KEEPS) {
-            skipped.push(skip(Skip::QuitGetsAltF4, Some(action), None));
+            skipped.push(skip(Skip::QuitGetsAltF4, Some(action), None, None));
             keys.push(edit::QUIT_KEEPS.to_string());
         }
         match set.iter_mut().find(|(a, _)| *a == action) {
@@ -890,6 +911,46 @@ pub fn read_entries(overrides: &serde_json::Value) -> (Vec<(Action, Vec<String>)
         }
     }
     (set, skipped)
+}
+
+/// `keymap` without what this Hold did not understand in it (Paramètres › Raccourcis clavier,
+/// « Retirer ces entrées »): the entries [`read_entries`] skips (`UnknownAction`, `NoKeys`), the
+/// keys it skips in an entry it reads (`InvalidKey`, `Refused`, `AlreadyBound`, `ThirdKey`),
+/// and all of `keymap` when it is not a list (`NotAList`: an empty list). Everything else stays
+/// as written, in its order; a Quitter entry Alt F4 was added to (`QuitGetsAltF4`) was
+/// understood, and stays. The table it gives is the same: what is dropped was never used.
+pub fn drop_unread(overrides: &serde_json::Value) -> serde_json::Value {
+    let (_, skipped) = read_entries_at(overrides);
+    let mut entries: Vec<usize> = Vec::new();
+    let mut keys: Vec<(usize, usize)> = Vec::new();
+    for (s, at) in &skipped {
+        match (s.reason, at) {
+            (Skip::QuitGetsAltF4 | Skip::UnknownScheme, _) => {}
+            (_, None) => return serde_json::Value::Array(Vec::new()),
+            (_, Some((entry, None))) => entries.push(*entry),
+            (_, Some((entry, Some(key)))) => keys.push((*entry, *key)),
+        }
+    }
+    let serde_json::Value::Array(list) = overrides else {
+        return overrides.clone();
+    };
+    let kept = list
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| !entries.contains(at))
+        .map(|(at, entry)| {
+            let mut entry = entry.clone();
+            if let Some(list) = entry.get_mut("keys").and_then(|k| k.as_array_mut()) {
+                let mut i = 0;
+                list.retain(|_| {
+                    i += 1;
+                    !keys.contains(&(at, i - 1))
+                });
+            }
+            entry
+        })
+        .collect();
+    serde_json::Value::Array(kept)
 }
 
 /// The key table of `scheme` with the settings' `keymap` laid over it, the actions not done
