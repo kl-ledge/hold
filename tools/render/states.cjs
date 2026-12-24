@@ -1290,4 +1290,42 @@ STATES.push(
   { name: "parametres-colonnes-ordre", state: "normal", ops6: "colonnes-ordre", settingsSection: "Affichage" },
 );
 
+// Couleurs des fichiers (PR 8): four rules on, rows coloured as Hold gives them (the 9th cell, the first rule that
+// takes the entry; masks take files, the attribute files and folders), `fileColors` in the snapshot
+const COLOR_RULES = [
+  { name: "Documents", masks: "*.md *.pdf *.txt", color: "#5f9ec9" },
+  { name: "Images et vidéos", masks: "*.jpg *.png *.mp4", color: "#d0779f" },
+  { name: "Données", masks: "*.json *.yaml *.toml *.sql", color: "#c9a24a" },
+  { name: "Fichiers cachés", attribute: "hidden", color: "#8a847c" },
+];
+const ruleOf = (row) => {
+  if (row[4] === "up") return null;
+  const at = COLOR_RULES.findIndex((r) =>
+    r.attribute ? (row[6] & 1) !== 0 : row[1] !== "" && r.masks.split(" ").some((m) => m.slice(2).toLowerCase() === row[1].toLowerCase()),
+  );
+  return at < 0 ? null : at;
+};
+LOT6.couleurs = (s) => {
+  s.settings.values.display.colorRules = { enabled: true, rules: COLOR_RULES };
+  s.fileColors = COLOR_RULES.map((r) => r.color);
+  return { row: (row) => [...row.slice(0, 8), ruleOf(row)] };
+};
+STATES.push(
+  { name: "fichiers-couleurs", state: "normal", ops6: "couleurs", marked: ["README.md"] },
+  {
+    name: "parametres-couleurs",
+    state: "normal",
+    ops6: "couleurs",
+    settingsSection: "Affichage",
+    settingsAct: { click: '[role="option"] >> nth=0' },
+  },
+  {
+    name: "parametres-couleur-dialogue",
+    state: "normal",
+    ops6: "couleurs",
+    settingsSection: "Affichage",
+    settingsAct: { click: '[role="option"] >> nth=1', key: "Enter" },
+  },
+);
+
 module.exports = { scenario, STATES, THUMBS, thumbOf, LOT3, LOT4, LOT5, LOT6 };
