@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { FavoritesContext } from "./favorites";
 import type { ChangeDetail } from "./footer";
+import { Columns } from "./columns";
 import { archives, copies, favorites, search, viewer } from "./more";
 import { ACCENT_TINTS } from "../lib/accent";
 import { effectiveTerminal, HOSTS, scaleText, shellName, sortText, UI_SCALES } from "./facts";
@@ -190,46 +191,56 @@ const display: Section = {
   id: "display",
   name: "Affichage",
   reset: true,
-  lead: "Les colonnes des volets en vue Détails, la taille de l’interface et les couleurs des fichiers.",
-  blocks: ({ settings, apply, locked }) => [
-    {
-      name: "Interface",
-      rows: [
-        {
-          id: "uiScale",
-          label: "Taille de l’interface",
-          sub: "Ctrl\u00a0= et Ctrl\u00a0- la changent aussi, Ctrl\u00a00 revient à 100\u00a0%",
-          controls: (
-            <Segmented
-              label="Taille de l’interface"
-              options={UI_SCALES.map((scale) => [scale, scaleText(scale)] as const)}
-              value={settings.values.display.uiScale}
-              disabled={locked}
-              onPick={(value) => apply({ key: "uiScale", value })}
-            />
-          ),
-        },
-      ],
-    },
-    {
-      name: "Liste",
-      rows: [
-        {
-          id: "showHidden",
-          label: "Fichiers cachés et système",
-          sub: "Ctrl\u00a0H",
-          controls: (
-            <Toggle
-              label="Fichiers cachés et système"
-              on={settings.values.showHidden}
-              disabled={locked}
-              onFlip={(value) => apply({ key: "showHidden", value })}
-            />
-          ),
-        },
-      ],
-    },
-  ],
+  lead: "La taille de l’interface, les colonnes des volets en vue Détails et les couleurs des fichiers.",
+  blocks: (ctx) => {
+    const { settings, apply, locked } = ctx;
+    return [
+      {
+        name: "Interface",
+        rows: [
+          {
+            id: "uiScale",
+            label: "Taille de l’interface",
+            sub: "Ctrl\u00a0= et Ctrl\u00a0- la changent aussi, Ctrl\u00a00 revient à 100\u00a0%",
+            controls: (
+              <Segmented
+                label="Taille de l’interface"
+                options={UI_SCALES.map((scale) => [scale, scaleText(scale)] as const)}
+                value={settings.values.display.uiScale}
+                disabled={locked}
+                onPick={(value) => apply({ key: "uiScale", value })}
+              />
+            ),
+          },
+        ],
+      },
+      {
+        name: "Liste",
+        rows: [
+          {
+            id: "showHidden",
+            label: "Fichiers cachés et système",
+            sub: "Ctrl\u00a0H",
+            controls: (
+              <Toggle
+                label="Fichiers cachés et système"
+                on={settings.values.showHidden}
+                disabled={locked}
+                onFlip={(value) => apply({ key: "showHidden", value })}
+              />
+            ),
+          },
+          {
+            id: "columns",
+            label: "Colonnes",
+            sub: "Cochées\u00a0: affichées. Glisser pour l’ordre.",
+            controls: null,
+            below: <Columns ctx={ctx} />,
+          },
+        ],
+      },
+    ];
+  },
 };
 
 const panes: Section = {

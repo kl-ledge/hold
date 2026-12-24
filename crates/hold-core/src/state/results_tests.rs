@@ -272,6 +272,23 @@ fn sort_by_every_column_folder_included() {
 }
 
 #[test]
+fn the_results_tab_keeps_its_folder_column_whatever_the_columns() {
+    use crate::settings::{Column, ColumnId};
+    let (mut core, _, _) = four();
+    let before = folders(&core);
+    core.apply_setting(SettingChange::Columns(vec![Column {
+        id: ColumnId::Name,
+        width: None,
+    }]));
+    assert_eq!(core.prefs().display.columns.len(), 1);
+    assert_eq!(folders(&core), before);
+    let tab = tab_view(&core).id;
+    let fx = core.sort_by(tab, SortKey::Folder);
+    run_sorts(&mut core, &fx);
+    assert_eq!(names(&core), ["pdf", "a.pdf", "c.pdf", "b.pdf"]);
+}
+
+#[test]
 fn a_search_in_several_folders_shows_whole_folders() {
     let mut core = listed(r"D:\Projets", vec![]);
     let mut served = Served::default();
