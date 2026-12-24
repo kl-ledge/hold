@@ -851,7 +851,7 @@ pub fn read_entries(overrides: &serde_json::Value) -> (Vec<(Action, Vec<String>)
                 skipped.push(skip(Skip::InvalidKey, Some(action), Some(written)));
                 continue;
             };
-            let reason = if false && refused(action, &parsed).is_some() {
+            let reason = if refused(action, &parsed).is_some() {
                 Some(Skip::Refused)
             } else if keys.contains(&parsed)
                 || set.iter().any(|(a, ks)| {
@@ -859,7 +859,7 @@ pub fn read_entries(overrides: &serde_json::Value) -> (Vec<(Action, Vec<String>)
                 })
             {
                 Some(Skip::AlreadyBound)
-            } else if false && keys.len() >= 2 {
+            } else if keys.len() >= 2 {
                 Some(Skip::ThirdKey)
             } else {
                 None

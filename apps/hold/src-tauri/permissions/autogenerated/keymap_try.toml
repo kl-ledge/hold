@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-keymap-try"
+description = "Enables the keymap_try command without any pre-configured scope."
+commands.allow = ["keymap_try"]
+
+[[permission]]
+identifier = "deny-keymap-try"
+description = "Denies the keymap_try command without any pre-configured scope."
+commands.deny = ["keymap_try"]

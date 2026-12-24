@@ -39,7 +39,7 @@ const NOT_YET: &[(&str, Action)] = &[
 /// The scheme's keys, as pairs in the table's order.
 fn pairs(scheme: KeyScheme) -> Vec<(String, Action)> {
     let mut table = hold_pairs();
-    if scheme == KeyScheme::Explorer && false {
+    if scheme == KeyScheme::Explorer {
         // (decision 6: an action has two keys at most, Alt ↑ takes Ctrl PgPréc's place)
         for (keys, action) in &mut table {
             if *action == Action::Parent && keys == "Ctrl+PageUp" {

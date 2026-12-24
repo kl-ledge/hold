@@ -162,8 +162,18 @@ fn keys_mut(table: &mut [(Action, Vec<String>)], action: Action) -> Option<&mut 
 /// The catalogue's lines whose keys are not their scheme's: the user's changes (« + 2
 /// changements », « 2 modifiés »).
 pub fn changed_lines(scheme: KeyScheme, overrides: &Value) -> Vec<&'static CatalogLine> {
-    let _ = (scheme, overrides);
-    Vec::new()
+    let (now, defaults) = (
+        keys_by_action(scheme, overrides),
+        defaults_by_action(scheme),
+    );
+    CATALOG
+        .iter()
+        .filter(|line| {
+            now.iter()
+                .filter(|(a, _)| line.has(*a))
+                .any(|(a, k)| k.as_slice() != keys_of(&defaults, *a))
+        })
+        .collect()
 }
 
 /// The Windows key's names a view may send (`KeyboardEvent.key` « Meta », « OS »…).
@@ -375,8 +385,19 @@ pub fn try_key(
     slot: usize,
     keys: &str,
 ) -> KeyTry {
-    let _ = (scheme, overrides, action, slot);
-    KeyTry::Free { keys: keys.to_string(), shown: String::new() }
+    match wanted(scheme, overrides, action, slot, keys) {
+        Err(refused) => refused,
+        Ok(w) if w.by.is_empty() => KeyTry::Free {
+            keys: w.keys,
+            shown: w.shown,
+        },
+        Ok(w) => KeyTry::Taken {
+            keys: w.keys,
+            shown: w.shown,
+            by: w.by,
+            swap: w.swap,
+        },
+    }
 }
 
 /// Gives `keys` to `action`'s combination `slot`, or takes it away (`None`, Retour arrière):
@@ -393,8 +414,78 @@ pub fn set_key(
     keys: Option<&str>,
     resolve: KeyResolve,
 ) -> Result<KeySet, KeyTry> {
-    let _ = (scheme, overrides, action, slot, keys, resolve, wanted);
-    Err(KeyTry::Refused { shown: String::new(), reason: Refusal::Invalid })
+    let before = keys_by_action(scheme, overrides);
+    let mut after = before.clone();
+    let param = CatalogLine::of(action).and_then(CatalogLine::parametric);
+    let Some(raw) = keys else {
+        if !action.is_coded() {
+            return Err(KeyTry::Refused {
+                shown: String::new(),
+                reason: Refusal::NotYet,
+            });
+        }
+        let line = CatalogLine::of(action);
+        for (a, ks) in &mut after {
+            if param.is_some() && line.is_some_and(|l| l.has(*a)) {
+                ks.clear();
+            } else if *a == action && slot < ks.len() {
+                ks.remove(slot);
+            }
+        }
+        return Ok(KeySet {
+            overrides: rewrite(scheme, overrides, &before, &after),
+            keys: None,
+            block: param.is_some(),
+            taken: Vec::new(),
+            swapped: None,
+        });
+    };
+    let w = match wanted(scheme, overrides, action, slot, raw) {
+        Ok(w) if resolve == KeyResolve::Swap && !w.swap => {
+            return Err(try_key(scheme, overrides, action, slot, raw));
+        }
+        Ok(w) => w,
+        Err(e) => return Err(e),
+    };
+    let old = keys_of(&before, action).get(slot).cloned();
+    for (a, k) in &w.cells {
+        let Some(list) = keys_mut(&mut after, *a) else {
+            continue;
+        };
+        if w.param.is_some() {
+            *list = vec![k.clone()];
+        } else {
+            list.retain(|x| x != k);
+            if slot < list.len() {
+                list[slot] = k.clone();
+            } else {
+                list.push(k.clone());
+            }
+        }
+    }
+    let mut taken: Vec<(Action, Vec<String>)> = Vec::new();
+    for h in &w.by {
+        if let Some(list) = keys_mut(&mut after, h.action) {
+            let at = list.iter().position(|x| *x == h.keys);
+            match (resolve, &old, at) {
+                (KeyResolve::Swap, Some(old), Some(i)) => list[i] = old.clone(),
+                _ => list.retain(|x| *x != h.keys),
+            }
+            let left = list.clone();
+            match taken.iter_mut().find(|(a, _)| *a == h.action) {
+                Some((_, l)) => *l = left,
+                None => taken.push((h.action, left)),
+            }
+        }
+    }
+    let swapped = (resolve == KeyResolve::Swap).then(|| w.by[0].action);
+    Ok(KeySet {
+        overrides: rewrite(scheme, overrides, &before, &after),
+        keys: Some(w.keys),
+        block: w.param.is_some(),
+        taken: if swapped.is_some() { Vec::new() } else { taken },
+        swapped,
+    })
 }
 
 /// `action`'s line (both actions of a line of two keys, a whole block) back to its scheme's
@@ -406,8 +497,37 @@ pub fn reset_line(
     overrides: &Value,
     action: Action,
 ) -> (Value, Vec<(Action, Vec<String>)>) {
-    let _ = (scheme, action, rewrite);
-    (overrides.clone(), Vec::new())
+    let before = keys_by_action(scheme, overrides);
+    let defaults = defaults_by_action(scheme);
+    let mut after = before.clone();
+    let Some(line) = CatalogLine::of(action) else {
+        return (overrides.clone(), Vec::new());
+    };
+    let mine: Vec<(Action, Vec<String>)> = defaults
+        .iter()
+        .filter(|(a, _)| line.has(*a))
+        .cloned()
+        .collect();
+    let mut taken: Vec<(Action, Vec<String>)> = Vec::new();
+    for (a, ks) in &mut after {
+        if let Some((_, d)) = mine.iter().find(|(m, _)| m == a) {
+            *ks = d.clone();
+            continue;
+        }
+        let lost: Vec<String> = ks
+            .iter()
+            .filter(|k| {
+                mine.iter()
+                    .any(|(m, d)| m.shares_a_place(*a) && d.contains(k))
+            })
+            .cloned()
+            .collect();
+        if !lost.is_empty() {
+            ks.retain(|k| !lost.contains(k));
+            taken.push((*a, ks.clone()));
+        }
+    }
+    (rewrite(scheme, overrides, &before, &after), taken)
 }
 
 /// The entries of `overrides` this Hold reads as an action's, by index.
@@ -420,7 +540,16 @@ fn entry_action(entry: &Value) -> Option<Action> {
 /// `overrides` without the entries this Hold reads (« Tout rétablir », « Les abandonner »):
 /// those it does not read stay as written.
 pub fn drop_changes(overrides: &Value) -> Value {
-    overrides.clone()
+    match overrides {
+        Value::Array(list) => Value::Array(
+            list.iter()
+                .filter(|e| entry_action(e).is_none())
+                .cloned()
+                .collect(),
+        ),
+        Value::Null => Value::Array(Vec::new()),
+        other => other.clone(),
+    }
 }
 
 /// The scheme changed from `from` to `to`: with `keep`, the changes stay and win over the new
@@ -428,8 +557,20 @@ pub fn drop_changes(overrides: &Value) -> Value {
 /// # Returns
 /// The new `keymap`, and how many keys of the new scheme the changes kept took.
 pub fn scheme_switch(to: KeyScheme, overrides: &Value, keep: bool) -> (Value, usize) {
-    let _ = (to, keep);
-    (overrides.clone(), 0)
+    if !keep {
+        return (drop_changes(overrides), 0);
+    }
+    let entries: Vec<Action> = match overrides {
+        Value::Array(list) => list.iter().filter_map(entry_action).collect(),
+        _ => Vec::new(),
+    };
+    let now = keys_by_action(to, overrides);
+    let displaced = defaults_by_action(to)
+        .iter()
+        .filter(|(a, _)| !entries.contains(a))
+        .map(|(a, d)| d.iter().filter(|k| !keys_of(&now, *a).contains(k)).count())
+        .sum();
+    (overrides.clone(), displaced)
 }
 
 /// `overrides` written again so that its table is `after`: an entry with all its keys for
