@@ -69,6 +69,8 @@ export const LABELS: Record<SettingKey, string> = {
   terminal: "Terminal",
   editor: "Éditeur",
   commandHistory: "Historique",
+  speedLimit: "Vitesse",
+  verify: "Vérifier après la copie",
   deleteDefault: "F8 et Suppr",
   confirmRecycle: "Confirmer avant la corbeille",
   indexExcluded: "Exclus de l’index",
@@ -197,6 +199,10 @@ export function changeOf(key: SettingKey, v: SettingsValues): SettingChange {
       return { key, value: v.editor };
     case "commandHistory":
       return { key, value: [] };
+    case "speedLimit":
+      return { key, value: v.copies.speedLimit };
+    case "verify":
+      return { key, value: v.copies.verify };
     case "deleteDefault":
       return { key, value: v.delete.default };
     case "confirmRecycle":
@@ -270,6 +276,9 @@ export function valueText(change: SettingChange, ctx: FactContext): string {
     case "functionBar":
     case "commandLine":
       return change.value ? "affichée" : "masquée";
+    case "speedLimit":
+      return change.value === null ? "sans limite" : `limitée à ${change.value}\u00a0Mo/s`;
+    case "verify":
     case "confirmRecycle":
     case "deleteAfter":
     case "viewerWrap":
