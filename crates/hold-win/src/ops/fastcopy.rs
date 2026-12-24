@@ -573,9 +573,13 @@ fn check_tree(dir: &Path) -> Result<(), HasLink> {
     Ok(())
 }
 
-/// Plans `sources` into `dest_dir`: what goes where, and what clashes.
-fn plan(sources: &[PathBuf], dest_dir: &Path, rename: bool) -> Plan {
-    let mut p = Plan::default();
+/// Plans `sources` into `dest_dir`: what goes where, and what clashes. `taken`: the places other
+/// sources of this transfer have already ([`key`]), for which nothing is asked.
+fn plan(sources: &[PathBuf], dest_dir: &Path, rename: bool, taken: HashSet<String>) -> Plan {
+    let mut p = Plan {
+        taken,
+        ..Plan::default()
+    };
     for s in sources {
         p.top(s, dest_dir, rename);
     }
@@ -916,7 +920,7 @@ fn run_job(j: &Job, run: &Run) -> windows::core::Result<()> {
 #[derive(Default)]
 struct Outcome {
     undo: Vec<(PathBuf, PathBuf)>,
-    /// Single files that failed here: (source, destination folder).
+    /// Single files that failed here: (source, its place, whose name can be another).
     failed: Vec<(PathBuf, PathBuf)>,
     /// Top-level sources the shell should transfer whole.
     whole: Vec<PathBuf>,
@@ -926,15 +930,17 @@ struct Outcome {
 }
 
 /// Plans, asks about conflicts and room, and runs a transfer with Hold's engine (`rename`
-/// = a move on one volume). Everything it can't do is in the returned leftovers.
+/// = a move on one volume; `taken`: see [`plan`]). Everything it can't do is in the returned
+/// leftovers.
 fn execute(
     sources: &[PathBuf],
     dest_dir: &Path,
     tracker: &Tracker,
     threads: usize,
     rename: bool,
+    taken: HashSet<String>,
 ) -> Outcome {
-    let mut p = plan(sources, dest_dir, rename);
+    let mut p = plan(sources, dest_dir, rename, taken);
     if !p.conflicts.is_empty() {
         let list: Vec<Conflict> = p.conflicts.iter().map(|c| c.0.clone()).collect();
         let answers = match &tracker.ask {
@@ -1078,12 +1084,7 @@ fn run_jobs(mut p: Plan, tracker: &Tracker, threads: usize) -> Outcome {
         .into_inner()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .into_iter()
-        .filter_map(|i| {
-            jobs[i]
-                .dst
-                .parent()
-                .map(|d| (jobs[i].src.clone(), d.to_path_buf()))
-        })
+        .map(|i| (jobs[i].src.clone(), jobs[i].dst.clone()))
         .collect();
     let done_indices = done
         .into_inner()
@@ -1162,19 +1163,69 @@ pub fn transfer(
         .iter()
         .cloned()
         .partition(|s| kind == Transfer::Move && same_volume(s, dest_dir));
+    in_parts(kind, &here, &there, dest_dir, &tracker)
+}
+
+/// [`transfer`] of the sources moved on one volume (`here`), then of the others. What the first
+/// became is not there to be replaced: a source of the same name goes beside it, as when both are
+/// in one plan. It would be lost otherwise, its own source being gone.
+fn in_parts(
+    kind: Transfer,
+    here: &[PathBuf],
+    there: &[PathBuf],
+    dest_dir: &Path,
+    tracker: &Arc<Tracker>,
+) -> anyhow::Result<bool> {
     let mut ok = true;
+    let mut taken = HashSet::new();
     if !here.is_empty() {
         // one thread: renames into one folder from several threads at once wait on each
         // other in NTFS (rustyfiles measured 42.7 s on 4 threads, 0.59 s on 1)
-        let out = execute(&here, dest_dir, &tracker, 1, true);
-        ok &= finish(Transfer::Move, &here, dest_dir, &tracker, out)?;
+        let out = execute(here, dest_dir, tracker, 1, true, HashSet::new());
+        let mut left = out.failed.clone();
+        if !there.is_empty() {
+            for s in &out.whole {
+                files_under(s, dest_dir, &mut left);
+            }
+        }
+        ok &= finish(Transfer::Move, here, dest_dir, tracker, out)?;
+        taken.extend(lock(&tracker.results).iter().map(|(_, to)| key(to)));
+        taken.extend(moved_since(&left));
     }
     if !there.is_empty() && !tracker.cancelled() {
-        let threads = threads_for(&there, dest_dir);
-        let out = execute(&there, dest_dir, &tracker, threads, false);
-        ok &= finish(kind, &there, dest_dir, &tracker, out)?;
+        let threads = threads_for(there, dest_dir);
+        let out = execute(there, dest_dir, tracker, threads, false, taken);
+        ok &= finish(kind, there, dest_dir, tracker, out)?;
     }
     Ok(ok && !tracker.cancelled())
+}
+
+/// The places of the files of a move left to the shell's engine, of `left` (source, place), that it
+/// did move. The operation's results do not tell: they are without the single files
+/// ([`leftover_tracker`]) and without what replaced a file that was there.
+fn moved_since(left: &[(PathBuf, PathBuf)]) -> impl Iterator<Item = String> {
+    let gone = |src: &Path| {
+        std::fs::symlink_metadata(src).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    };
+    (left.iter().filter(move |(src, _)| gone(src))).map(|(_, place)| key(place))
+}
+
+/// The files (and links, not followed) of the source `src`, itself or under it, each with its place
+/// in `dest_dir`; a folder that does not read stands for what it holds.
+fn files_under(src: &Path, dest_dir: &Path, out: &mut Vec<(PathBuf, PathBuf)>) {
+    let Some(name) = src.file_name() else { return };
+    let mut stack = vec![(src.to_path_buf(), dest_dir.join(name))];
+    while let Some((at, place)) = stack.pop() {
+        let folder = std::fs::symlink_metadata(&at).is_ok_and(|m| m.is_dir() && !is_reparse(&m));
+        if !folder {
+            out.push((at, place));
+        } else if let Ok(rd) = std::fs::read_dir(&at) {
+            stack.extend((rd.flatten()).map(|e| (e.path(), place.join(e.file_name()))));
+        } else {
+            // (the shell may have the rights to move it: then its place is taken as a whole)
+            out.push((at, place));
+        }
+    }
 }
 
 /// After Hold's engine: the shell for the leftovers, and for moves the check and the removal
@@ -1206,17 +1257,18 @@ fn finish(
         )?;
     }
     // failed single files: one shell call per destination folder
-    let mut by_dir: Vec<(PathBuf, Vec<PathBuf>)> = Vec::new();
-    for (f, d) in &out.failed {
-        match by_dir.iter_mut().find(|(x, _)| x == d) {
-            Some((_, v)) => v.push(f.clone()),
-            None => by_dir.push((d.clone(), vec![f.clone()])),
+    let mut by_dir: Vec<(&Path, Vec<(PathBuf, PathBuf)>)> = Vec::new();
+    for one in &out.failed {
+        let Some(d) = one.1.parent() else { continue };
+        match by_dir.iter_mut().find(|(x, _)| *x == d) {
+            Some((_, v)) => v.push(one.clone()),
+            None => by_dir.push((d, vec![one.clone()])),
         }
     }
     for (d, fs) in by_dir {
         let t = leftover_tracker(tracker);
         ok &= absorb_no_shell(
-            fileops::transfer_tracked(kind, &fs, &d, t),
+            fileops::transfer_to_places(kind, &fs, d, t),
             fs.len(),
             &mut left,
         )?;

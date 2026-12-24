@@ -10,13 +10,13 @@ use std::sync::Arc;
 
 use hold_archive::{ArchiveError, CompressOptions, Format, Table, Watcher};
 use hold_core::messages::WRONG_PASSWORD;
-use hold_core::ops::{Done, Failure, OnConflict, Outcome, PackFormat, Progress, Resolve, Source};
+use hold_core::ops::{Done, Failure, OnConflict, Outcome, PackFormat, Progress, Source};
 use hold_core::path;
 use hold_core::settings::PackLevel;
 use hold_win::wide::verbatim;
 
 use super::extract::{PAUSED_TICK, Stop, needs_password};
-use super::ops::{Run, free_path, name_of, stamp_of};
+use super::ops::{Given, Run, free_path, name_of, stamp_of};
 use crate::ops::OpCtl;
 
 /// How hard a new archive is compressed, from 0 to 9 (`archives.level`): « Normale » is what
@@ -166,7 +166,7 @@ impl Run<'_> {
         &mut self,
         archives: &[PathBuf],
         dest: &Path,
-        how: (OnConflict, &[(PathBuf, Resolve)]),
+        how: (OnConflict, &[Given]),
     ) {
         let Some(opened) = self.open_all(archives) else {
             return;

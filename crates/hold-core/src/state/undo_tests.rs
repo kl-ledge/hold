@@ -46,6 +46,7 @@ fn undo_redo_each_kind() {
     core.on_op_conflicts(
         job.id,
         vec![Conflict {
+            source: p(r"D:\c.txt"),
             name: "c.txt".into(),
             folder: p(r"E:\S"),
             new: Facts {
@@ -111,11 +112,14 @@ fn undo_redo_each_kind() {
             dest,
             on_conflict,
             answers,
+            asked,
             ..
         } => {
             assert_eq!(dest, &p(r"E:\S"));
             assert_eq!(*on_conflict, OnConflict::Ask);
             assert_eq!(answers, &[(p(r"E:\S\c.txt"), Resolve::Replace)]);
+            // with the file it was given for
+            assert_eq!(asked, &[p(r"D:\c.txt")]);
         }
         other => panic!("{other:?}"),
     }

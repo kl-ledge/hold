@@ -980,6 +980,7 @@ fn progress_does_not_bump_generation() {
 
 fn conflict(name: &str, mismatched: bool) -> Conflict {
     Conflict {
+        source: PathBuf::from(r"C:\Projets").join(name),
         name: name.into(),
         folder: PathBuf::from(r"E:\Sauvegarde"),
         new: Facts {

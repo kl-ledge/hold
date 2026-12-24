@@ -2,6 +2,13 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
+## Unreleased
+
+### Fixes
+
+- files of one name from several folders, copied or moved together (from search results, for example) onto a file of that name, each keep their own answer: the first one's answer served them all, so that « Ignorer » then « Remplacer » left the second file out without a word. The same with Ctrl Y, also for a move from two drives and for several archives extracted together: an answer serves the file it was given for and no other, and a file that had none is asked about again, or follows the rule chosen
+- a move that takes two files of one name from two drives, onto a drive one of them is on, no longer replaces the file it has just moved with the other: the second goes beside it, as « nom (2) », without a question (for a folder that holds a link, Windows may still ask its own). The first one ended in the recycle bin, or was lost where there is none (a network share, a USB key)
+
 ## 0.8.0 - 2026-12-24
 
 Lot 6, part one: the Paramètres window, the size of the interface, and the copies' speed and check. Tested on Linux and Windows; the interface's size tried on a real Windows at 100 to 200 %; not yet tried by the owner. The columns, the files' colours, the keyboard shortcuts and the import from Total Commander come with the next releases.

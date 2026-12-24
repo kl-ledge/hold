@@ -19,6 +19,7 @@
 //!
 //! Blocking: call from a worker thread.
 
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -128,11 +129,18 @@ fn needs_shell(op: Op) -> anyhow::Result<()> {
     }
 }
 
+#[cfg(test)]
+std::thread_local! {
+    /// Flags for the transfers a test starts on its thread: `FOF_NOCONFIRMATION` stands for the
+    /// person who says yes to the shell's window.
+    pub(crate) static SAYS_YES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 /// The engine part of every transfer: `flags` as the caller wants them, `tracker` the one the
 /// sink reports to.
 fn transfer_through_engine(
     kind: Transfer,
-    sources: &[PathBuf],
+    (sources, names): (&[PathBuf], &[Option<OsString>]),
     dest_dir: &Path,
     flags: u32,
     tracker: Arc<Tracker>,
@@ -143,21 +151,28 @@ fn transfer_through_engine(
         Op::Move
     };
     needs_shell(op_kind)?;
+    #[cfg(test)]
+    let flags = flags | SAYS_YES.get();
     let (sources, dest_dir) = (sources.to_vec(), dest_dir.to_path_buf());
+    let wide_name = |n: &Option<OsString>| n.as_ref().map(wide);
+    let names: Vec<Option<Vec<u16>>> = names.iter().map(wide_name).collect();
     engine(op_kind, move |life| {
         let op = new_op(flags)?;
         let dest = item(&dest_dir)?;
-        for s in &sources {
+        for (i, s) in sources.iter().enumerate() {
             let it = item(s)?;
             life.beat();
-            // SAFETY: `op`, `it` and `dest` are live shell objects of this apartment; no new
-            // name, no sink of the item's own.
+            let name = names.get(i).and_then(Option::as_ref);
+            let name = name.map_or(PCWSTR::null(), |n| PCWSTR(n.as_ptr()));
+            // SAFETY: `op`, `it` and `dest` are live shell objects of this apartment; `name` is
+            // null or NUL-terminated UTF-16 of `names`, which outlives the operation; no sink
+            // of the item's own.
             // https://learn.microsoft.com/windows/win32/api/shobjidl_core/nf-shobjidl_core-ifileoperation-copyitem
             // https://learn.microsoft.com/windows/win32/api/shobjidl_core/nf-shobjidl_core-ifileoperation-moveitem
             unsafe {
                 match kind {
-                    Transfer::Copy => op.CopyItem(&it, &dest, PCWSTR::null(), None)?,
-                    Transfer::Move => op.MoveItem(&it, &dest, PCWSTR::null(), None)?,
+                    Transfer::Copy => op.CopyItem(&it, &dest, name, None)?,
+                    Transfer::Move => op.MoveItem(&it, &dest, name, None)?,
                 }
             }
         }
@@ -749,6 +764,35 @@ pub fn transfer_tracked(
     dest_dir: &Path,
     tracker: Arc<Tracker>,
 ) -> anyhow::Result<bool> {
+    transfer_named(kind, sources, &[], dest_dir, tracker)
+}
+
+/// [`transfer_tracked`] of single files, each (source, place): the places are in `dest_dir`, and
+/// one whose name is not its source's gets that name.
+pub(crate) fn transfer_to_places(
+    kind: Transfer,
+    files: &[(PathBuf, PathBuf)],
+    dest_dir: &Path,
+    tracker: Arc<Tracker>,
+) -> anyhow::Result<bool> {
+    let sources: Vec<PathBuf> = files.iter().map(|(src, _)| src.clone()).collect();
+    let names: Vec<Option<OsString>> = (files.iter())
+        .map(|(src, to)| {
+            let new = to.file_name().filter(|n| Some(*n) != src.file_name());
+            new.map(OsStr::to_os_string)
+        })
+        .collect();
+    transfer_named(kind, &sources, &names, dest_dir, tracker)
+}
+
+/// `names`: the new name of each source, if it gets one (none given: they all keep theirs).
+fn transfer_named(
+    kind: Transfer,
+    sources: &[PathBuf],
+    names: &[Option<OsString>],
+    dest_dir: &Path,
+    tracker: Arc<Tracker>,
+) -> anyhow::Result<bool> {
     refuse_into_own_folder(sources, dest_dir)?;
     let same_dir = sources.iter().all(|s| s.parent() == Some(dest_dir));
     if kind == Transfer::Move && same_dir {
@@ -758,7 +802,7 @@ pub fn transfer_tracked(
     if same_dir {
         flags |= FOF_RENAMEONCOLLISION.0;
     }
-    transfer_through_engine(kind, sources, dest_dir, flags, tracker)
+    transfer_through_engine(kind, (sources, names), dest_dir, flags, tracker)
 }
 
 // ---------------------------------------------------------------------------------------------
