@@ -88,6 +88,10 @@ struct Disk {
     broken: bool,
     /// Why it could not be read last, said once in the log and not every second.
     said: Option<String>,
+    /// Readings of the file the state has not applied yet ([`SettingsDisk::reload_applied`]):
+    /// nothing is written meanwhile. The settings offered until then were made without the
+    /// file's change, and would write over it.
+    unapplied: u32,
 }
 
 impl SettingsShared {
@@ -98,16 +102,13 @@ impl SettingsShared {
     /// waits for the file: the thread then looks at it again a moment later, not at once.
     fn write_pending(&self) -> bool {
         match self.check() {
-            Look::Reloaded => {
-                lock(&self.pending).take();
-                lock(&self.offered).take();
-                return false;
-            }
+            // (what waited was dropped with the reading, under the lock)
+            Look::Reloaded => return false,
             Look::Unreadable => return lock(&self.pending).is_some(),
             Look::Same => {}
         }
         let mut disk = lock(&self.disk);
-        if disk.broken {
+        if disk.broken || disk.unapplied > 0 {
             return lock(&self.pending).is_some();
         }
         let Some(settings) = lock(&self.pending).take() else {
@@ -173,6 +174,12 @@ impl SettingsShared {
                 // (what it held before, as Hold last wrote or read it: kept while it was
                 // broken)
                 let before = disk.settings.replace(r.settings.clone()).map(Box::new);
+                // (before the state hears of it, and under the lock: what waits was made
+                // without the file's change, and so is anything offered until the state has
+                // applied it; the state offers its settings again then)
+                disk.unapplied += 1;
+                lock(&self.pending).take();
+                lock(&self.offered).take();
                 drop(disk);
                 self.out
                     .log("settings: settings.json changed outside Hold, read again");
@@ -227,6 +234,7 @@ impl SettingsDisk {
                 bytes,
                 broken: false,
                 said: None,
+                unapplied: 0,
             }),
             #[cfg(test)]
             reads: std::sync::atomic::AtomicUsize::new(0),
@@ -251,6 +259,16 @@ impl SettingsDisk {
         self.shared.wake.notify_one();
     }
 
+    /// The state has applied a reading of the file ([`FileEvent::Reloaded`]) and offered
+    /// its settings since: they may be written again.
+    pub fn reload_applied(&self) {
+        {
+            let mut disk = lock(&self.shared.disk);
+            disk.unapplied = disk.unapplied.saturating_sub(1);
+        }
+        self.shared.wake.notify_one();
+    }
+
     /// Writes what waits now, on this thread, and waits for a write in progress. A change
     /// that waits for an unreadable file is not written (Hold quitting: it is lost, and
     /// logged).
@@ -258,7 +276,7 @@ impl SettingsDisk {
         if self.shared.write_pending() {
             self.shared
                 .out
-                .log("settings: settings.json unreadable, the last change not written");
+                .log("settings: the last change not written (settings.json unreadable, or read again just now)");
         }
     }
 
@@ -301,4 +319,115 @@ fn run(weak: &Weak<SettingsShared>) {
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::sync::mpsc;
+
+    use hold_core::messages::OpenFailure;
+    use hold_core::settings::Letters;
+    use hold_core::snapshot::Snapshot;
+    use hold_core::state::{AccountJob, ConnectError};
+
+    use super::*;
+
+    struct Quiet;
+
+    impl Outside for Quiet {
+        fn publish(&self, _: &Snapshot) {}
+        fn open(&self, _: &Path, _: bool) -> Result<(), OpenFailure> {
+            Ok(())
+        }
+        fn quit(&self) {}
+        fn is_dir(&self, _: &Path) -> bool {
+            false
+        }
+        fn launch(&self, _: &str, _: &str, _: &Path) -> Result<(), String> {
+            Ok(())
+        }
+        fn edit(&self, _: Option<&str>, _: &Path) -> Result<(), String> {
+            Ok(())
+        }
+        fn connect(&self, _: &AccountJob) -> Result<bool, ConnectError> {
+            Ok(false)
+        }
+        fn disconnect(&self) {}
+        fn log(&self, _: &str) {}
+    }
+
+    fn letters_on_disk(path: &Path) -> Letters {
+        settings::read(&fs::read(path).unwrap())
+            .unwrap()
+            .settings
+            .letters
+    }
+
+    /// The review's interleaving, forced: the file is read again; before the state applies
+    /// it, settings made without it are offered and Hold flushes (it quits). The hand edit
+    /// is never written over; the change made meanwhile is written once the state has
+    /// applied the reading and offered its settings with it.
+    #[test]
+    fn nothing_offered_before_a_reading_is_applied_is_written_over_it() {
+        let dir = std::env::temp_dir().join(format!("hold-settings-race-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let start = Settings::default();
+        let (document, bytes) = settings::save_merged(&path, &Value::Null, &start).unwrap();
+        let (told, heard) = mpsc::channel();
+        let (go, wait) = mpsc::channel::<()>();
+        let wait = Mutex::new(wait);
+        let told = Mutex::new(told);
+        let disk = SettingsDisk::start(
+            SettingsStart {
+                path: path.clone(),
+                read: Some((document, bytes)),
+            },
+            start.clone(),
+            Arc::new(Quiet),
+            Box::new(move |event| {
+                if let FileEvent::Reloaded { read, .. } = event {
+                    let _ = told.lock().unwrap().send(read.settings);
+                    // (the state has not applied it yet)
+                    let _ = wait.lock().unwrap().recv();
+                }
+            }),
+        );
+        // by hand: a letter alone jumps to the name
+        let mut by_hand = start.clone();
+        by_hand.letters = Letters::QuickJump;
+        settings::save_merged(&path, &Value::Null, &by_hand).unwrap();
+        // a change in the window, made without it: the thread looks, and reads the file
+        let mut stale = start.clone();
+        stale.function_bar = false;
+        disk.offer(stale.clone());
+        let read = heard
+            .recv_timeout(Duration::from_secs(10))
+            .expect("read again");
+        assert_eq!(read.letters, Letters::QuickJump);
+        // meanwhile another change made without it, and Hold quits
+        stale.show_hidden = true;
+        disk.offer(stale.clone());
+        disk.flush();
+        assert_eq!(
+            letters_on_disk(&path),
+            Letters::QuickJump,
+            "not written over"
+        );
+        // the state applies the reading and offers its settings with it
+        go.send(()).unwrap();
+        let mut merged = stale.clone();
+        merged.letters = Letters::QuickJump;
+        disk.offer(merged.clone());
+        disk.reload_applied();
+        disk.flush();
+        let now = settings::read(&fs::read(&path).unwrap()).unwrap().settings;
+        assert_eq!(
+            (now.letters, now.function_bar, now.show_hidden),
+            (Letters::QuickJump, false, true)
+        );
+        drop(disk);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
