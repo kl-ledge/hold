@@ -229,7 +229,7 @@ export function RuleDialog({
             Le nom des fichiers visés prend cette couleur ; le fond, le curseur et les fichiers marqués gardent l’accent.
           </span>
         </div>
-        {/* (one body: under 560 px of height it alone scrolls, between the head and the buttons; settings.css) */}
+        {/* (one body: it alone scrolls, between the head and the buttons; settings.css) */}
         <div className="hold-set-dialog-body">
           <div className="hold-set-rule-form">
             <span className="hold-set-rule-label">Nom</span>
