@@ -4,10 +4,12 @@
 use std::path::PathBuf;
 
 use super::settings::{NotDefault, SettingsSection};
+use super::tab::Tab;
 use super::tests::{dir, file, listed, tab_view};
 use super::*;
 use crate::keymap::Action;
 use crate::look::{AccentWorn, BerthAccent, BerthLook, BerthTheme, Worn};
+use crate::open_request::OpenRequest;
 use crate::settings::{
     Accent, NewTabAt, NewTabPath, NewTabSort, NewTabSortBy, Shell, StartupPanes, StartupTabs,
     Terminal, TerminalHost, TextSize, ThemeChoice,
@@ -176,6 +178,59 @@ fn ctrl_up_opens_with_the_view_and_sort_of_a_new_tab() {
     let new = &core.panes[0].tabs[1];
     assert_eq!(new.path(), PathBuf::from(r"D:\x\src"));
     assert_eq!(new.view, View::Icons);
+}
+
+/// The new tab a launch of `hold.exe` opened: where it is among the tabs, its view and sort.
+/// The tabs of [`two_tabs`] are in Icons by size decreasing, a new tab in Details by
+/// extension: what it wears is the new tab's, not copied from the active tab.
+fn launched_with(request: impl Fn() -> OpenRequest, at: NewTabAt) -> (Vec<String>, usize, Tab) {
+    let mut core = two_tabs();
+    core.apply_setting(SettingChange::NewTabView(View::Details));
+    core.apply_setting(SettingChange::NewTabSort(NewTabSort {
+        by: NewTabSortBy::Ext,
+        desc: false,
+    }));
+    core.apply_setting(SettingChange::NewTabAt(at));
+    let fx = core.open_request(request());
+    assert_eq!(fx.list[0].dir, PathBuf::from(r"E:\photos"));
+    let active = core.panes[0].active;
+    (tabs(&core), active, core.panes[0].tabs[active].clone())
+}
+
+fn wears_a_new_tabs_look(tab: &Tab) {
+    assert_eq!(tab.view, View::Details);
+    assert_eq!(tab.sort.key, SortKey::Ext);
+    assert_eq!(tab.sort.dir, SortDir::Asc);
+}
+
+/// Spec lot 6, l. 119-120: « Position » and the view and sort of a new tab apply to
+/// `hold.exe dossier`.
+#[test]
+fn hold_exe_folder_opens_where_position_says_as_a_new_tab() {
+    let folder = || OpenRequest::Folder(r"e:\photos\".into());
+    let (tabs, active, tab) = launched_with(folder, NewTabAt::AfterActive);
+    assert_eq!(tabs, [r"D:\a", r"E:\photos", r"D:\b"]);
+    assert_eq!(active, 1);
+    wears_a_new_tabs_look(&tab);
+    let (tabs, active, tab) = launched_with(folder, NewTabAt::End);
+    assert_eq!(tabs, [r"D:\a", r"D:\b", r"E:\photos"]);
+    assert_eq!(active, 2);
+    wears_a_new_tabs_look(&tab);
+}
+
+/// The same for `hold.exe /select,chemin` (the lead's decision, 2026-12-24: « Position »
+/// applies to /select too).
+#[test]
+fn hold_exe_select_opens_where_position_says_as_a_new_tab() {
+    let select = || OpenRequest::Select(r"e:\photos\été.jpg".into());
+    let (tabs, active, tab) = launched_with(select, NewTabAt::AfterActive);
+    assert_eq!(tabs, [r"D:\a", r"E:\photos", r"D:\b"]);
+    assert_eq!(active, 1);
+    wears_a_new_tabs_look(&tab);
+    let (tabs, active, tab) = launched_with(select, NewTabAt::End);
+    assert_eq!(tabs, [r"D:\a", r"D:\b", r"E:\photos"]);
+    assert_eq!(active, 2);
+    wears_a_new_tabs_look(&tab);
 }
 
 #[test]
