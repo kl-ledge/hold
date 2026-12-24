@@ -550,3 +550,56 @@ fn retirer_ces_entrees_leaves_a_broken_or_newer_file_alone() {
         assert!(core.snapshot().settings.last.is_none());
     }
 }
+
+/// Each note says what it is (`kind`), for the window to sort them without reading their
+/// English text: Raccourcis clavier's banner counts the entries not understood, and says
+/// apart Alt F4 given to Quitter and a default key an entry took.
+#[test]
+fn each_note_says_its_kind() {
+    let settings = Settings {
+        keymap: json!([
+            { "action": "teleport", "keys": ["F1"] },
+            { "action": "tabNew" },
+            { "action": "refresh", "keys": ["nonsense+++", "Alt+Tab", "Ctrl+Shift+7"] },
+            { "action": "favorites", "keys": ["Ctrl+Shift+7"] },
+            { "action": "copyToOther", "keys": ["Ctrl+Shift+1", "Ctrl+Shift+2", "Ctrl+Shift+3"] },
+            { "action": "quit", "keys": ["Ctrl+Shift+Q"] },
+            { "action": "copyPath", "keys": ["Ctrl+Q"] }
+        ]),
+        favorites: json!([{ "path": r"C:\x" }]),
+        ..Settings::default()
+    };
+    let mut core = Core::new(settings, PathBuf::from(r"C:\Users\moi"), Env::plain());
+    core.start();
+    core.set_settings_file(
+        SettingsFile::Ok,
+        vec!["letters: \"jump\" is not a value, default taken".into()],
+    );
+    let kinds: Vec<(NoteTopic, NoteKind)> = core
+        .snapshot()
+        .settings
+        .notes
+        .iter()
+        .map(|n| (n.topic, n.kind))
+        .collect();
+    use NoteKind as K;
+    use NoteTopic as T;
+    assert_eq!(
+        kinds,
+        [
+            (T::Keymap, K::UnknownAction),
+            (T::Keymap, K::NoKeys),
+            (T::Keymap, K::InvalidKey),
+            (T::Keymap, K::Refused),
+            (T::Keymap, K::AlreadyBound),
+            (T::Keymap, K::ThirdKey),
+            (T::Keymap, K::QuitGetsAltF4),
+            (T::Keymap, K::Displaced),
+            (T::Favorites, K::Unread),
+            (T::General, K::Unread),
+        ]
+    );
+    // as the window reads it
+    let json = serde_json::to_value(&core.snapshot().settings.notes[0]).unwrap();
+    assert_eq!(json["kind"], "unknownAction");
+}
