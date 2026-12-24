@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use super::tests::{dir, file, listed};
+use super::tests::{dir, file, listed, tab_view};
 use super::*;
 use crate::keymap::Action;
 use crate::look::{AccentWorn, BerthAccent, BerthLook, BerthTheme, Worn};
@@ -217,7 +217,28 @@ fn ctrl_alt_t_opens_the_default_there_when_the_choice_is_not() {
     assert_eq!(job.terminal.host, TerminalHost::Console);
     assert_eq!(job.terminal.shell, Shell::Pwsh);
     assert!(job.fell_back);
-    assert!(core.terminal_fell_back);
+    assert_eq!(
+        tab_view(&core).alert.unwrap().text(),
+        "Terminal Windows est introuvable : PowerShell 7 s'ouvre dans la console Windows. \
+         Paramètres › Ligne de commande pour choisir."
+    );
+    // once a session
+    core.act(Action::Down, 10, 1);
+    let again = core.act(Action::OpenTerminal, 10, 1).terminal.unwrap();
+    assert!(again.fell_back);
+    assert_eq!(tab_view(&core).alert, None);
+}
+
+#[test]
+fn the_host_and_the_shell_both_gone_are_both_named() {
+    let mut core = listed(r"D:\x", vec![]);
+    core.set_terminals(crate::terminal::Installed::default());
+    core.act(Action::OpenTerminal, 10, 1);
+    assert_eq!(
+        tab_view(&core).alert.unwrap().text(),
+        "Terminal Windows et PowerShell 7 sont introuvables : Windows PowerShell s'ouvre dans \
+         la console Windows. Paramètres › Ligne de commande pour choisir."
+    );
 }
 
 #[test]
