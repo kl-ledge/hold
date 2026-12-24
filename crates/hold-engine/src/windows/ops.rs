@@ -611,6 +611,9 @@ impl<'a> Run<'a> {
                 let message = messages::copy_unreadable(&name, &why);
                 self.failed(&name, message, CheckFailed::Unreadable);
             }
+            if n.left > 0 {
+                self.fail(words::left(n.left), words::NO_SHELL);
+            }
         } else if e.downcast_ref::<EngineStalled>().is_some() {
             self.out.fatal = Some(words::STALLED.into());
         } else {

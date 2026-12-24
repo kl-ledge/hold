@@ -416,9 +416,9 @@ pub const SPEED_LIMITS: std::ops::RangeInclusive<u32> = 1..=10_000;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Copies {
-    /// `copies.speedLimit`: MB/s (of 1 000 000 bytes), `None` without limit. It holds for the
-    /// copies and moves of Hold's engine, those under way included; a value out of
-    /// [`SPEED_LIMITS`] reads as none.
+    /// `copies.speedLimit`: MB/s (of 1 048 576 bytes, as the cards count), `None` without
+    /// limit. It holds for the copies and moves of Hold's engine, those under way included; a
+    /// value out of [`SPEED_LIMITS`] reads as none.
     #[serde(deserialize_with = "speed_or_none")]
     pub speed_limit: Option<u32>,
     /// `copies.verify`: each file copied is read back from the disk and compared with its
