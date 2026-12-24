@@ -359,3 +359,4 @@ Validées entre 08:30Z et 08:32Z, « avec les recommandations », sauf la 6. Les
 13. **Touche de Total Commander sans équivalent** (idem). Retenu : laissée à l'action de Hold qui l'a.
 14. **Copies : vitesse et vérification** (idem). Retenu : au lot 6.
 15. **Nombre d'actions** (idem). Retenu : 128 ; les actions annoncées mais pas codées apparaissent grisées, « Pas encore dans Hold ».
+16. **Touches des actions pas encore codées** (validé à 08:49Z, avec les écrans `Couleur`, `CouleurClair`, `CouleurAttribut` et `Grisees`). Retenu : réservées ; les donner à une autre action passe par le bandeau de conflit.
