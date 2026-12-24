@@ -2932,26 +2932,47 @@
       {
         "action": "parent",
         "label": "Dossier parent",
-        "hold": ["Retour arrière", "Ctrl PgPréc"],
-        "explorer": ["Retour arrière", "Alt ↑"]
+        "hold": [
+          "Retour arrière",
+          "Ctrl PgPréc"
+        ],
+        "explorer": [
+          "Retour arrière",
+          "Alt ↑"
+        ]
       },
       {
         "action": "viewDetails",
         "label": "Vue détails",
-        "hold": ["Ctrl F2"],
-        "explorer": ["Ctrl F2", "Ctrl Maj 6"]
+        "hold": [
+          "Ctrl F2"
+        ],
+        "explorer": [
+          "Ctrl F2",
+          "Ctrl Maj 6"
+        ]
       },
       {
         "action": "viewIcons",
         "label": "Vue icônes",
-        "hold": ["Ctrl F1"],
-        "explorer": ["Ctrl F1", "Ctrl Maj 2"]
+        "hold": [
+          "Ctrl F1"
+        ],
+        "explorer": [
+          "Ctrl F1",
+          "Ctrl Maj 2"
+        ]
       },
       {
         "action": "newFolder",
         "label": "Nouveau dossier",
-        "hold": ["F7"],
-        "explorer": ["F7", "Ctrl Maj N"]
+        "hold": [
+          "F7"
+        ],
+        "explorer": [
+          "F7",
+          "Ctrl Maj N"
+        ]
       }
     ],
     "preview": null
