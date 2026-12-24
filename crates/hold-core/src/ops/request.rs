@@ -583,12 +583,38 @@ pub struct Outcome {
     pub unverified: bool,
     /// One of the archives tested does not say where it ends: files may be missing after the last.
     pub open_ended: bool,
-    /// Links of the archive left out.
+    /// Links of the archive left out, or that a new archive has not.
     pub links: u64,
+    /// The names of the first of them.
+    pub links_named: Vec<String>,
+    /// Items left where they were, their name being taken: « Ignorer », or the rule.
+    pub skipped: u64,
     /// The temporary copy to open ([`Work::OpenMember`]).
     pub copy: Option<PathBuf>,
     /// Refused: what it would open is a program, by Windows' own word.
     pub program: bool,
+}
+
+/// What an operation left out without an error, for who would take it for whole.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LeftOut {
+    /// Links that are not in the archive made, or that did not come out of one.
+    pub links: u64,
+    /// The names of the first of them.
+    pub links_named: Vec<String>,
+    /// Items skipped, their name being taken.
+    pub skipped: u64,
+}
+
+impl From<&Outcome> for LeftOut {
+    fn from(outcome: &Outcome) -> Self {
+        Self {
+            links: outcome.links,
+            links_named: outcome.links_named.clone(),
+            skipped: outcome.skipped,
+        }
+    }
 }
 
 /// Where an operation stands, as the engine reports it while it runs.

@@ -2,7 +2,7 @@
 //! agent. Texts and paths only: what is on the disk is the engine's to look at. A refusal is the
 //! sentence the person reads under the window's field, or the agent in its answer.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use super::dest::{self, Dest};
@@ -14,23 +14,32 @@ use crate::path;
 use crate::settings::PackLevel;
 
 /// Refuses sources given twice, or inside one another: what is done to one would be done to the
-/// other. The windows do not ask it: their sources are entries of a list, each once, and results of
-/// a search may well be one in the other.
-pub fn sources_ok(sources: &[Source]) -> Result<(), String> {
-    let mut given = HashSet::with_capacity(sources.len());
-    for s in sources {
-        if !given.insert(path::key(&s.path)) {
-            return Err(format!("{} est donné deux fois.", quoted(&s.path)));
-        }
+/// other. `real` is where each really is, whatever the way it was given by. The windows do not ask
+/// it: their sources are entries of a list, each once, and results of a search may well be one in
+/// the other.
+pub fn sources_ok(sources: &[Source], real: &[PathBuf]) -> Result<(), String> {
+    let mut given: HashMap<String, &Source> = HashMap::with_capacity(sources.len());
+    for (s, real) in sources.iter().zip(real) {
+        let Some(other) = given.insert(path::key(real), s) else {
+            continue;
+        };
+        return Err(match path::same(&other.path, &s.path) {
+            true => format!("{} est donné deux fois.", quoted(&s.path)),
+            false => format!(
+                "{} et {} sont le même élément.",
+                quoted(&other.path),
+                quoted(&s.path)
+            ),
+        });
     }
-    for s in sources {
-        let mut above = path::parent(&s.path);
+    for (s, real) in sources.iter().zip(real) {
+        let mut above = path::parent(real);
         while let Some(at) = above {
-            if given.contains(&path::key(&at)) {
+            if let Some(other) = given.get(&path::key(&at)) {
                 return Err(format!(
                     "{} est dans {}, donné aussi : donnez l'un ou l'autre.",
                     quoted(&s.path),
-                    quoted(&at)
+                    quoted(&other.path)
                 ));
             }
             above = path::parent(&at);
@@ -155,14 +164,36 @@ mod tests {
         transfer(sources(all), dest.into(), mode, OnConflict::Skip)
     }
 
+    /// [`sources_ok`] of sources that are where they say.
+    fn ok(sources: &[Source]) -> Result<(), String> {
+        let real: Vec<PathBuf> = sources.iter().map(|s| s.path.clone()).collect();
+        sources_ok(sources, &real)
+    }
+
     #[test]
     fn a_source_given_twice_is_refused() {
         let twice = [(r"D:\x\a", true), (r"D:\y\b", false), (r"d:\X\A", true)];
         assert_eq!(
-            sources_ok(&sources(&twice)).unwrap_err(),
+            ok(&sources(&twice)).unwrap_err(),
             r"« D:\X\A » est donné deux fois."
         );
-        assert_eq!(sources_ok(&sources(&twice[..2])), Ok(()));
+        assert_eq!(ok(&sources(&twice[..2])), Ok(()));
+    }
+
+    /// By where they are, and named as they were given.
+    #[test]
+    fn two_ways_to_one_source_are_refused() {
+        let real = |all: &[&str]| all.iter().map(PathBuf::from).collect::<Vec<_>>();
+        let two = sources(&[(r"D:\x\a", true), (r"S:\a", true)]);
+        assert_eq!(
+            sources_ok(&two, &real(&[r"D:\x\a", r"D:\X\a"])).unwrap_err(),
+            r"« D:\x\a » et « S:\a » sont le même élément."
+        );
+        assert_eq!(
+            sources_ok(&two, &real(&[r"D:\x\a", r"D:\x\A\b"])).unwrap_err(),
+            r"« S:\a » est dans « D:\x\a », donné aussi : donnez l'un ou l'autre."
+        );
+        assert_eq!(sources_ok(&two, &real(&[r"D:\x\a", r"D:\y\a"])), Ok(()));
     }
 
     #[test]
@@ -171,13 +202,13 @@ mod tests {
             let both = [(r"D:\x\a\sous\b.txt", false), (r"D:\X\a", true)];
             let both = order.map(|i| both[i]);
             assert_eq!(
-                sources_ok(&sources(&both)).unwrap_err(),
-                r"« D:\x\a\sous\b.txt » est dans « D:\x\a », donné aussi : donnez l'un ou l'autre."
+                ok(&sources(&both)).unwrap_err(),
+                r"« D:\x\a\sous\b.txt » est dans « D:\X\a », donné aussi : donnez l'un ou l'autre."
             );
         }
         // (a name that begins like another is another)
         let beside = [(r"D:\x\a", true), (r"D:\x\ab", true)];
-        assert_eq!(sources_ok(&sources(&beside)), Ok(()));
+        assert_eq!(ok(&sources(&beside)), Ok(()));
     }
 
     #[test]

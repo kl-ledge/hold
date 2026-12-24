@@ -562,7 +562,10 @@ fn skipped_links_are_counted_and_a_dangerous_name_stops_all() {
     let zip = own.zip("a.zip", &[("d/a.txt", b"a"), ("d/lien->", b"C:\\Windows")]);
     let all = |zip: &Path| extract(zip, &[member("d", true)], "", &own.out());
     let out = own.run(&all(&zip));
-    assert_eq!(out.links, 1);
+    assert_eq!(
+        (out.links, &out.links_named[..]),
+        (1, &[r"d\lien".to_string()][..])
+    );
     has(&own.out(), &[(r"d\", ""), (r"d\a.txt", "a")]);
     fs::remove_dir_all(own.out().join("d")).unwrap();
     let zip = own.zip("b.zip", &[("d/a.txt", b"a"), ("d/../../x.txt", b"x")]);
@@ -573,6 +576,98 @@ fn skipped_links_are_counted_and_a_dangerous_name_stops_all() {
     );
     has(&own.out(), &[]);
     assert!(out.done.is_empty() && !own.dir.join("x.txt").exists());
+}
+
+/// What « Ignorer », or the rule, left out is counted: without an error, it would seem done.
+#[test]
+fn files_ignored_are_counted() {
+    let own = Own::new("ignored");
+    let zip = own.zip(
+        "a.zip",
+        &[("a.txt", b"neuf"), ("b.txt", b"b"), ("c.txt", b"c")],
+    );
+    for name in ["a.txt", "b.txt"] {
+        fs::write(own.out().join(name), "ancien").unwrap();
+    }
+    let all = ["a.txt", "b.txt", "c.txt"].map(|n| member(n, false));
+    let out = own.answering(&extract(&zip, &all, "", &own.out()), Resolve::Skip);
+    assert_eq!((out.skipped, out.failed.len()), (2, 0));
+    let whole = Work::Unpack {
+        archives: vec![zip.clone()],
+        dest: own.dir.join("autre"),
+        on_conflict: OnConflict::Skip,
+        answers: Vec::new(),
+        asked: Vec::new(),
+    };
+    fs::create_dir_all(own.dir.join("autre")).unwrap();
+    assert_eq!(own.run(&whole).skipped, 0);
+    // copied from the disk
+    let one = own.dir.join("a.txt");
+    fs::write(&one, "neuf").unwrap();
+    for (rule, answer) in [
+        (OnConflict::Ask, Resolve::Skip),
+        (OnConflict::Skip, Resolve::Replace),
+    ] {
+        let copy = Work::Transfer {
+            mode: Mode::Copy,
+            sources: vec![Source::new(&own.dir, "a.txt", false)],
+            dest: own.out(),
+            folder: true,
+            on_conflict: rule,
+            answers: Vec::new(),
+            asked: Vec::new(),
+        };
+        assert_eq!(own.answering(&copy, answer).skipped, 1);
+    }
+}
+
+/// An agent's destination that is gone is no new name, and no folder to make; what the person typed
+/// is.
+#[test]
+fn a_folder_gone_is_no_name_for_an_agent() {
+    let own = Own::new("gone");
+    let zip = own.zip("a.zip", &[("a.txt", b"neuf")]);
+    let gone = own.dir.join("Factures");
+    let moved = own.dir.join("a.txt");
+    fs::write(&moved, "x").unwrap();
+    let transfer = |mode| Work::Transfer {
+        mode,
+        sources: vec![Source::new(&own.dir, "a.txt", false)],
+        dest: gone.clone(),
+        folder: true,
+        on_conflict: OnConflict::Ask,
+        answers: Vec::new(),
+        asked: Vec::new(),
+    };
+    let unpack = Work::Unpack {
+        archives: vec![zip.clone()],
+        dest: gone.clone(),
+        on_conflict: OnConflict::Ask,
+        answers: Vec::new(),
+        asked: Vec::new(),
+    };
+    let one = extract(&zip, &[member("a.txt", false)], "", &gone);
+    let pack = Work::Compress {
+        sources: vec![Source::new(&own.dir, "a.txt", false)],
+        dest: gone.join("b.zip"),
+        format: hold_core::ops::PackFormat::Zip,
+        level: Default::default(),
+        delete_after: false,
+    };
+    let (copy, move_) = (transfer(Mode::Copy), transfer(Mode::Move));
+    for work in [copy, move_, one.clone(), unpack, pack] {
+        let out = own
+            .ops
+            .run(&work, &OpCtl::answering_as(true, |_| Vec::new()));
+        let why = out.fatal.as_deref().unwrap_or_default();
+        assert!(why.contains("n'existe plus"), "{work:?}: {out:?}");
+        assert!(!gone.exists() && moved.exists() && out.done.is_empty());
+    }
+    own.run(&one);
+    assert_eq!(fs::read_to_string(&gone).unwrap(), "neuf");
+    fs::remove_file(&gone).unwrap();
+    own.run(&transfer(Mode::Move));
+    assert_eq!(fs::read_to_string(&gone).unwrap(), "x");
 }
 
 /// Both know the same sentence.

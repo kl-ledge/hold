@@ -8,6 +8,11 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 
 - agents (Claude Code and other MCP clients, on Windows or in WSL) read through the open Hold with `hold-mcp.exe`: the drives and the panes, folders and archives, searches by name and in files; nothing moves on screen, but when the agent shows a folder or a file. They also copy (out of an archive too), move, rename, make folders, pack, extract and put in the recycle bin, in the same queue as the person's operations, then follow, stop and undo what they started; nothing is ever replaced, nor deleted for good, without the person's answer in Hold. `"agents": false` in `settings.json` turns it off at once, and ends the connections under way. The installer does not bring `hold-mcp.exe` yet
 
+### Fixes
+
+- two archives of one name from two folders, extracted together (from search results, for example), are both extracted: the second was dropped without a word
+- from a results tab, copying files into the folder they are in makes copies beside them, and moving them there is refused with « Ces éléments sont déjà dans ce dossier. »: the move did nothing, without a word
+
 ## 0.8.1 - 2026-12-24
 
 A fix for files of one name moved or copied together, one of which could be lost, and lot 6, part two: the columns, the files' colours and the keyboard shortcuts. Tested on Linux and Windows; not yet tried by the owner.
