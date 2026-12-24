@@ -863,7 +863,12 @@ pub fn read_entries(overrides: &serde_json::Value) -> (Vec<(Action, Vec<String>)
                 })
             {
                 Some(Skip::AlreadyBound)
-            } else if keys.len() >= 2 {
+            } else if keys.len() >= 2
+                || (action == Action::Quit
+                    && parsed != edit::QUIT_KEEPS
+                    && !keys.iter().any(|k| k == edit::QUIT_KEEPS)
+                    && !keys.is_empty())
+            {
                 Some(Skip::ThirdKey)
             } else {
                 None
@@ -873,9 +878,11 @@ pub fn read_entries(overrides: &serde_json::Value) -> (Vec<(Action, Vec<String>)
                 None => keys.push(parsed),
             }
         }
+        // Quitter keeps Alt F4 (ADR 0004): an entry without it (as 0.8.0 took it) keeps the
+        // user's key and gets Alt F4 too
         if action == Action::Quit && !keys.iter().any(|k| k == edit::QUIT_KEEPS) {
             skipped.push(skip(Skip::QuitGetsAltF4, Some(action), None));
-            continue;
+            keys.push(edit::QUIT_KEEPS.to_string());
         }
         match set.iter_mut().find(|(a, _)| *a == action) {
             Some((_, ks)) => *ks = keys,
@@ -1912,6 +1919,11 @@ mod tests {
                 vec![Skip::ThirdKey, Skip::QuitGetsAltF4],
             ),
             (
+                serde_json::json!([{ "action": "quit", "keys": ["Ctrl+Q", "Ctrl+W", "Alt+F4"] }]),
+                vec!["Ctrl+Q", "Alt+F4"],
+                vec![Skip::ThirdKey],
+            ),
+            (
                 serde_json::json!([{ "action": "quit", "keys": [] }]),
                 vec!["Alt+F4"],
                 vec![Skip::QuitGetsAltF4],
@@ -1925,8 +1937,9 @@ mod tests {
                 assert_eq!(skipped[0].keys.as_deref(), Some("Ctrl+W"));
             }
             let (_, notes) = effective(HOLD, &hand);
-            assert!(
+            assert_eq!(
                 notes.iter().any(|n| n.starts_with("Alt+F4 added to Quit")),
+                skips.contains(&Skip::QuitGetsAltF4),
                 "{notes:?}"
             );
         }
@@ -1938,16 +1951,24 @@ mod tests {
         let text = br#"{ "format": "hold-keymap", "version": 1, "exportedBy": "0.8.0",
             "keymap": [ { "action": "quit", "keys": ["Ctrl+Q"] } ] }"#;
         let ImportPreview::Ready {
-            ignored, changes, ..
+            ignored,
+            changes,
+            taken,
+            ..
         } = preview_import("k.json", text, HOLD, &v)
         else {
             panic!("a keys file");
         };
         let reasons: Vec<Skip> = ignored.iter().map(|i| i.reason).collect();
         assert_eq!(reasons, [Skip::QuitGetsAltF4]);
-        assert_eq!(changes.len(), 1, "{changes:?}");
-        assert_eq!(changes[0].action, Action::Quit);
-        assert_eq!(changes[0].keys, ["Ctrl Q", "Alt F4"]);
+        let quit = changes.iter().find(|c| c.action == Action::Quit);
+        assert_eq!(
+            quit.map(|c| c.keys.clone()),
+            Some(vec!["Ctrl Q".into(), "Alt F4".into()])
+        );
+        // (Ctrl Q was Aperçu rapide's: it loses it, in amber)
+        let from: Vec<Action> = taken.iter().map(|t| t.from).collect();
+        assert_eq!(from, [Action::QuickView], "{taken:?}");
     }
 
     /// Review C3: the import's preview says, in amber, a key it takes from an action not yet
