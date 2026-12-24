@@ -523,7 +523,7 @@ class Component extends DCLogic {
     const total = this.keyGroups().reduce((n, g) => n + g.rows.length, 0);
     const groups = isKeys ? this.keyTable(sc) : [];
     const cats = ['Tout', 'Navigation', 'Onglets', 'Sélection', 'Fichiers', 'Archives', 'Affichage', 'Recherche', 'Ligne de commande', 'Copies', 'Aperçu', 'Fenêtre et outils'].map((name, i) => {
-      const on = sc === 'grisees' ? i === 11 : i === 0; const n = [128, 20, 9, 9, 24, 4, 17, 15, 7, 4, 11, 8][i];
+      const on = sc === 'grisees' ? i === 11 : i === 0; const n = [130, 20, 9, 9, 24, 4, 17, 16, 8, 4, 11, 8][i];
       return { name, count: String(n), on: String(on), bg: on ? 'var(--raise)' : 'transparent', color: on ? 'var(--ink)' : 'var(--ink3)', ring: on ? '0 0 0 1px var(--coral)' : '0 0 0 1px var(--line2)' }; });
     const schemeOn = sc === 'schema' ? 1 : 0;
     let dialog = null, toast = false, toastUndo = false, toastColor = 'var(--ink2)';
@@ -591,7 +591,7 @@ class Component extends DCLogic {
       themeClass: theme === 'clair' ? 'hl' : 'hd', sections,
       title: M.title, lead: M.lead, headButtons: M.headButtons, footText: M.footText, resetLabel: M.resetLabel,
       isKeys, isForm: !isKeys, blocks: isKeys ? [] : M.blocks,
-      groups, keysEmpty: sc === 'vide', total: total > 0 ? '128 actions' : '',
+      groups, keysEmpty: sc === 'vide', total: total > 0 ? '130 actions' : '',
       searchText, searchColor: (sc === 'filtre' || sc === 'vide') ? 'var(--ink)' : 'var(--ink2)', searchEdge: (sc === 'filtre' || sc === 'vide') ? 'var(--coral)' : 'var(--line2)', byKeyBg: sc === 'filtre' ? 'var(--coral)' : 'var(--raise)', byKeyColor: sc === 'filtre' ? 'var(--coralInk)' : 'var(--ink2)',
       schemes: ['Hold', 'Explorateur'].map((t, i) => ({ t, on: String(i === schemeOn), bg: i === schemeOn ? 'var(--raise)' : 'transparent', color: i === schemeOn ? 'var(--ink)' : 'var(--ink2)', weight: i === schemeOn ? '500' : '400' })),
       schemeNote: sc === 'schema' ? '' : '+ 2 changements', cats,
