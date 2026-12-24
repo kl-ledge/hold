@@ -8,6 +8,11 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 
 - letters typed in a pane filter it, as Ctrl S then these letters; Ctrl / goes to the command line. `letters` in `settings.json` still sends them to the command line (`"commandLine"`) or the quick jump. The change applies once to existing settings too: whoever chose `"commandLine"` on purpose writes it again
 - with two panes, closing the only tab of a pane closes the pane; Ctrl F11 brings it back on the right with its tab
+- Ctrl F searches the open folder and its subfolders first; Tab goes to every indexed drive and back, the text kept. A folder the index does not hold (a share, a USB key, `node_modules`) is walked, its results coming as they are found
+
+### Fixes
+
+- Alt F7 on a folder of a drive whose index is still being built walks the folder instead of answering from the part already indexed
 
 ## 0.5.0 - 2026-12-23
 
