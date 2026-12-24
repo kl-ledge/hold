@@ -1,0 +1,30 @@
+/* Taille du texte (lot 6, spec « Compléments pour la PR 5 »): the list at 12, 13 or 15 px and rows of 24, 28 or 32 px,
+   for the whole files window but its title bar. The other sizes follow the list's by the same step. */
+.hold-window[data-text-size="small"] {
+  --text-xs: 10px;
+  --text-sm: 11px;
+  --text-base: 12px;
+  --text-md: 13px;
+  --hold-row-height: 24px;
+}
+.hold-window[data-text-size="large"] {
+  --text-xs: 13px;
+  --text-sm: 14px;
+  --text-base: 15px;
+  --text-md: 16px;
+  --hold-row-height: 32px;
+}
+/* The body's size was computed from :root's tokens: the window takes it again from its own. */
+.hold-window,
+.hold-window .hold-titlebar {
+  font-size: var(--text-base);
+}
+.hold-window .hold-titlebar {
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-base: 13px;
+  --text-md: 14px;
+}
+.hold-window .hold-row {
+  height: var(--hold-row-height, 28px);
+}

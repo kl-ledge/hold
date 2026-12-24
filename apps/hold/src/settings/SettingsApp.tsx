@@ -1,3 +1,4 @@
+import { useRootAccent } from "../lib/accent";
 import { useRootTheme } from "../lib/theme";
 import { useSnapshot } from "../lib/useSnapshot";
 import { SettingsWindow } from "./SettingsWindow";
@@ -10,6 +11,7 @@ import { SettingsWindow } from "./SettingsWindow";
 export function SettingsApp() {
   const snapshot = useSnapshot();
   useRootTheme(snapshot?.theme.theme);
+  useRootAccent(snapshot?.theme.accent);
   if (!snapshot) return null;
   return <SettingsWindow settings={snapshot.settings} theme={snapshot.theme} />;
 }

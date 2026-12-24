@@ -273,27 +273,3 @@ export function Select<T extends string>({
 function choiceText(choice: Choice<string>): string {
   return choice.missing ? `${choice.text} (introuvable)` : choice.text;
 }
-
-/**
- * A drop-down list, closed (mockup `select`): its value and a chevron.
- * @param props - `label`, the row's label; `text`, what is chosen; `width`, the mockup's; `missing`, the choice is no
- * longer on this PC (« (introuvable) », in grey italics).
- * @returns The closed list.
- */
-export function SelectBox({ label, text, width, missing = false }: { label: string; text: string; width: number; missing?: boolean }) {
-  return (
-    <button
-      type="button"
-      aria-haspopup="listbox"
-      aria-label={label}
-      className="hold-set-select"
-      data-missing={missing || undefined}
-      style={{ flexBasis: `${width}px` }}
-    >
-      <span className="hold-set-select-text">{missing ? `${text} (introuvable)` : text}</span>
-      <svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10">
-        <path d="M2 3.5l3 3 3-3" />
-      </svg>
-    </button>
-  );
-}

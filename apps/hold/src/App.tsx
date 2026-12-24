@@ -6,6 +6,8 @@ import { menuKey } from "./lib/contextMenu";
 import { send } from "./lib/send";
 import type { Action, Letters, TabId, TabView } from "./lib/snapshot";
 import { useSnapshot } from "./lib/useSnapshot";
+import { useRootAccent } from "./lib/accent";
+import { TextSizeContext } from "./lib/textSize";
 import { useRootTheme } from "./lib/theme";
 import { CommandLine } from "./views/CommandLine";
 import { AdvancedSearch } from "./views/AdvancedSearch";
@@ -67,6 +69,8 @@ interface Jump {
 export function App() {
   const snapshot = useSnapshot();
   useRootTheme(snapshot?.theme.theme);
+  useRootAccent(snapshot?.theme.accent);
+  const textSize = snapshot?.theme.textSize ?? "normal";
   // the active list's page and the grid's line, for PgUp, PgDn, ↑ and ↓
   const layout = useRef({ pageRows: 1, columns: 1 });
   // every key or click sent: the list scrolls to the cursor after one (useFollowCursor)
@@ -492,7 +496,7 @@ export function App() {
   // (one key: the same view when it changes side)
   const quick = snapshot?.preview ? <PreviewPane key="preview" ref={quickView} preview={snapshot.preview} paused={snapshot.viewer !== null} /> : null;
   return (
-    <div className="hold-window">
+    <div className="hold-window" data-text-size={textSize}>
       <TitleBar
         path={active ? titlePath(active.tab) : ""}
         update={snapshot?.update ?? { state: "idle" }}
@@ -504,52 +508,54 @@ export function App() {
         indexTip={snapshot?.indexTip ?? ""}
         searchRef={searchField}
       />
-      <div className="hold-body">
-        <main className="hold-bench">
-          {snapshot?.panes.map((pane, i) =>
-            quick && i !== snapshot.activePane ? (
-              quick
-            ) : (
-              <Pane
-                key={i}
-                pane={pane}
-                name={i === 0 ? "Volet gauche" : "Volet droit"}
-                active={i === snapshot.activePane}
-                split={snapshot.split || quick !== null}
-                twoPanes={snapshot.split && quick === null}
-                drives={snapshot.drives}
-                index={i}
-                drivesOpen={drivesOn === i}
-                onDrives={(open) => showDrives(open ? i : null)}
-                favorites={snapshot.favorites}
-                favoritesOpen={favoritesOn === i}
-                onFavorites={(open) => showFavorites(open ? i : null)}
-                closesFavorites={closesFavorites}
-                foldersOpen={foldersOn === i}
-                onFolders={(open) => showFolders(open ? i : null)}
-                closesFolders={closesFolders}
-                quietAlert={snapshot.viewer !== null && i === snapshot.activePane}
-                jump={jump?.pane === i ? { text: jump.text, mode: jump.mode } : null}
-                act={act}
-                onLayout={onLayout}
-                steer={steer}
-              />
-            ),
+      <TextSizeContext.Provider value={textSize}>
+        <div className="hold-body">
+          <main className="hold-bench">
+            {snapshot?.panes.map((pane, i) =>
+              quick && i !== snapshot.activePane ? (
+                quick
+              ) : (
+                <Pane
+                  key={i}
+                  pane={pane}
+                  name={i === 0 ? "Volet gauche" : "Volet droit"}
+                  active={i === snapshot.activePane}
+                  split={snapshot.split || quick !== null}
+                  twoPanes={snapshot.split && quick === null}
+                  drives={snapshot.drives}
+                  index={i}
+                  drivesOpen={drivesOn === i}
+                  onDrives={(open) => showDrives(open ? i : null)}
+                  favorites={snapshot.favorites}
+                  favoritesOpen={favoritesOn === i}
+                  onFavorites={(open) => showFavorites(open ? i : null)}
+                  closesFavorites={closesFavorites}
+                  foldersOpen={foldersOn === i}
+                  onFolders={(open) => showFolders(open ? i : null)}
+                  closesFolders={closesFolders}
+                  quietAlert={snapshot.viewer !== null && i === snapshot.activePane}
+                  jump={jump?.pane === i ? { text: jump.text, mode: jump.mode } : null}
+                  act={act}
+                  onLayout={onLayout}
+                  steer={steer}
+                />
+              ),
+            )}
+            {snapshot?.panes.length === 1 && quick}
+          </main>
+          {snapshot && (
+            <CommandLine
+              prompt={snapshot.prompt}
+              value={line}
+              onChange={onLine}
+              fieldRef={field}
+              history={history}
+              onPick={pick}
+              onHistoryClose={closeHistory}
+            />
           )}
-          {snapshot?.panes.length === 1 && quick}
-        </main>
-        {snapshot && (
-          <CommandLine
-            prompt={snapshot.prompt}
-            value={line}
-            onChange={onLine}
-            fieldRef={field}
-            history={history}
-            onPick={pick}
-            onHistoryClose={closeHistory}
-          />
-        )}
-      </div>
+        </div>
+      </TextSizeContext.Provider>
       {snapshot?.functionBar && <FunctionBar keys={snapshot.functionKeys} act={act} />}
       {maskOn && <MaskDialog key={`${maskOn.mark}`} tab={maskOn.tab} mark={maskOn.mark} onClose={closeMask} />}
       {snapshot && <CopiesWindow ops={snapshot.ops} />}

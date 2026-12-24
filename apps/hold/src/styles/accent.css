@@ -1,0 +1,31 @@
+/* The accent both windows wear (lot 6): useRootAccent puts its two tints on the root, and the theme in front takes its
+   own. Without data-accent the tokens keep their coral. */
+:root[data-accent][data-theme="light"] {
+  --at-coral: var(--hold-accent-light);
+  --primary: var(--hold-accent-light);
+  --sidebar-primary: var(--hold-accent-light);
+  --ide-tab-front: var(--hold-accent-light);
+}
+:root[data-accent][data-theme="dark"] {
+  --at-coral: var(--hold-accent-dark);
+  --primary: var(--hold-accent-dark);
+  --sidebar-primary: var(--hold-accent-dark);
+  --ide-tab-front: var(--hold-accent-dark);
+}
+
+/* Général's swatches show the tint of the theme in front. */
+:root,
+:root[data-theme="light"] {
+  --hold-swatch-coral: #d6543d;
+  --hold-swatch-amber: #b36109;
+  --hold-swatch-sage: #4f7d4a;
+  --hold-swatch-blue: #2f63c8;
+  --hold-swatch-lavender: #7350c4;
+}
+:root[data-theme="dark"] {
+  --hold-swatch-coral: #f27a63;
+  --hold-swatch-amber: #f0a43a;
+  --hold-swatch-sage: #8cc084;
+  --hold-swatch-blue: #7aa2f7;
+  --hold-swatch-lavender: #b49cf2;
+}

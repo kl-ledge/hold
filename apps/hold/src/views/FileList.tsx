@@ -1,3 +1,4 @@
+import { useRowHeight } from "../lib/textSize";
 import { useEffect, useRef } from "react";
 import { useFollowCursor, useKeptPlace, type Steer } from "../lib/followCursor";
 import { iconUrl, isTypeKey } from "../lib/icons";
@@ -14,6 +15,7 @@ import { RenameField } from "./RenameField";
 import { RowIcon } from "./RowIcon";
 
 /** A row's height in Détails, fixed: the list knows which rows to ask for without having them. */
+/** The row height at the normal text size (Taille du texte changes it: `useRowHeight`). */
 export const ROW_HEIGHT = 28;
 /** The list's padding around its rows. */
 const PAD = 4;
@@ -43,8 +45,9 @@ export function FileList({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [view, scrolled] = useViewport(ref);
-  const page = Math.max(1, Math.floor((view.height - 2 * PAD) / ROW_HEIGHT));
-  const first = Math.max(0, Math.floor((view.top - PAD) / ROW_HEIGHT));
+  const rowHeight = useRowHeight();
+  const page = Math.max(1, Math.floor((view.height - 2 * PAD) / rowHeight));
+  const first = Math.max(0, Math.floor((view.top - PAD) / rowHeight));
   const last = Math.min(tab.rowCount - 1, first + page);
   const from = Math.max(0, first - page);
   const to = Math.min(tab.rowCount - 1, last + page);
@@ -54,7 +57,7 @@ export function FileList({
 
   useEffect(() => onLayout(page, 1), [page, onLayout]);
   useEffect(() => cache.ensure(first, last), [cache, first, last, tab.generation, tab.rowCount]);
-  const put = useFollowCursor(ref, listKey, PAD + tab.cursor * ROW_HEIGHT, ROW_HEIGHT, view.height, steer, scrolled);
+  const put = useFollowCursor(ref, listKey, PAD + tab.cursor * rowHeight, rowHeight, view.height, steer, scrolled);
   useKeptPlace(ref, view.measured, steer, tab.id, { list: `details:${tab.path}:${tab.generation}`, cursor: tab.cursor }, put);
 
   // only the rows in view ask for a picture: a type's at once, a file's own once the list
@@ -76,7 +79,7 @@ export function FileList({
         aria-selected={marked}
         aria-current={cursor ? "true" : undefined}
         className={`hold-row${cursor ? " is-cursor" : ""}${hidden ? " is-hidden" : ""}${marked ? " is-marked" : ""}${renaming ? " is-renaming" : ""}`}
-        style={{ top: `${i * ROW_HEIGHT}px` }}
+        style={{ top: `${i * rowHeight}px` }}
         onMouseDown={(e) => {
           if (e.button !== 0) return;
           steer.current++;
@@ -120,7 +123,7 @@ export function FileList({
       className="hold-list"
       onContextMenu={(e) => rightClick(e, tab.id, tab.generation, "background")}
     >
-      <div className="hold-list-body" style={{ height: `${tab.rowCount * ROW_HEIGHT}px` }}>
+      <div className="hold-list-body" style={{ height: `${tab.rowCount * rowHeight}px` }}>
         {rows}
       </div>
       {tab.empty && <div className="hold-empty">Ce dossier est vide.</div>}

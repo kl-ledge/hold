@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import fixture from "../../../../crates/hold-core/tests/fixtures/snapshot.json";
 import type { Steer } from "../lib/followCursor";
 import { RowCache } from "../lib/rowCache";
+import { TextSizeContext } from "../lib/textSize";
 import { ROW_MARKED, type Row, type TabView } from "../lib/snapshot";
 
 const invoke = vi.fn();
@@ -278,4 +279,24 @@ test("a right-click opens Windows' menu for the row, or under the rows for the f
   invoke.mockClear();
   fireEvent.mouseDown(third, { button: 2 });
   expect(invoke).not.toHaveBeenCalled();
+});
+
+test("Taille du texte sets the rows' height: 24, 28 or 32 px", async () => {
+  const tab: TabView = { ...base, rowCount: 10, cursor: 0, generation: 9 };
+  const cache = instant();
+  cache.setList(`${tab.id}:${tab.path}`, tab.id, tab.generation, tab.rowCount);
+  for (const [size, height] of [
+    ["small", 24],
+    ["normal", 28],
+    ["large", 32],
+  ] as const) {
+    const { container, unmount } = render(
+      <TextSizeContext.Provider value={size}>
+        <FileList tab={tab} cache={cache} onLayout={() => {}} steer={{ current: 0 }} />
+      </TextSizeContext.Provider>,
+    );
+    await act(async () => {});
+    expect((container.querySelector(".hold-list-body") as HTMLElement).style.height).toBe(`${10 * height}px`);
+    unmount();
+  }
 });

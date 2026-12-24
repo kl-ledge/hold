@@ -1118,8 +1118,39 @@ const LOT6 = {
     s.settings.values.commandHistory = 50;
     s.settings.terminals = { wt: true, pwsh: true, distros: ["Ubuntu"] };
   },
+  // settings.json changed outside Hold and no longer read
+  casse: (s) => {
+    LOT6.general(s);
+    s.settings.file = { state: "broken", reason: "expected `,` or `}` at line 14 column 3" };
+  },
+  // Tri d'un nouvel onglet open
+  liste: () => {},
+  // Rétablir's dialog and Chercher are drawn on Copies (PR 4): the app shows them on Général and Affichage
+  retablir: (s) => {
+    LOT6.general(s);
+    s.settings.values.theme = "dark";
+    s.settings.values.startup.panes = s.settings.defaults.startup.panes === "two" ? "one" : "two";
+    s.settings.values.startup.tabs = s.settings.defaults.startup.tabs === "restore" ? "home" : "restore";
+    s.settings.notDefault.general = 3;
+  },
+  chercher: () => {},
 };
-const SECTION_OF = { general: "Général", affichage: "Affichage", volets: "Volets et onglets", commande: "Ligne de commande" };
+const SECTION_OF = {
+  general: "Général",
+  affichage: "Affichage",
+  volets: "Volets et onglets",
+  commande: "Ligne de commande",
+  casse: "Général",
+  liste: "Volets et onglets",
+  retablir: "Général",
+  chercher: "Affichage",
+};
+// what is done in the window before the shot
+const SETTINGS_ACT = {
+  liste: { click: '[aria-label="Tri d’un nouvel onglet"]' },
+  retablir: { click: ".hold-set-reset" },
+  chercher: { type: "cachés" },
+};
 
 STATES.push(
   ...Object.keys(LOT6).map((scene) => ({
@@ -1127,6 +1158,7 @@ STATES.push(
     state: "normal",
     ops6: scene,
     settingsSection: SECTION_OF[scene],
+    settingsAct: SETTINGS_ACT[scene],
     mockup: { file: "lot-6/Parametres.dc.html", props: { scene }, themes: true },
   })),
 );
