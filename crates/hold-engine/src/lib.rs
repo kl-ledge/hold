@@ -28,6 +28,7 @@ pub mod passwords;
 pub mod preview;
 pub mod results;
 pub mod search;
+pub mod settings_file;
 pub mod sizes;
 pub mod temp;
 pub mod watcher;

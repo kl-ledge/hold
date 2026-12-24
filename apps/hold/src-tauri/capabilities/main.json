@@ -69,6 +69,8 @@
     "allow-index-retry",
     "allow-advanced-start",
     "allow-advanced-stop",
+    "allow-settings-apply",
+    "allow-settings-undo",
     "dialog:allow-open"
   ]
 }
