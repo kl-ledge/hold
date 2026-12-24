@@ -96,6 +96,21 @@ struct Disk {
     /// nothing is written meanwhile. The settings offered until then were made without the
     /// file's change, and would write over it.
     unapplied: u32,
+    /// The file read at launch was of an older version: written once at the current one
+    /// (0a1f9ece), so that what is put back by hand holds. Dropped when the file changes
+    /// outside Hold first.
+    upgrade: Option<Upgrade>,
+}
+
+/// The document of an older version, upgraded ([`settings::upgraded`]), waiting to be written.
+struct Upgrade {
+    /// The version the file was at.
+    from: u32,
+    /// The document at the current version.
+    document: Value,
+    /// The file as it was is kept beside it already (a save that failed is tried again
+    /// without a second copy).
+    copied: bool,
 }
 
 impl SettingsShared {
@@ -115,6 +130,20 @@ impl SettingsShared {
         let mut disk = lock(&self.disk);
         if disk.broken || disk.unapplied > 0 {
             return lock(&self.pending).is_some();
+        }
+        if let Some(mut upgrade) = disk.upgrade.take() {
+            match self.write_upgrade(&mut upgrade) {
+                Ok(bytes) => {
+                    disk.document = upgrade.document;
+                    disk.bytes = Some(bytes);
+                }
+                Err(e) => {
+                    // (as a save that failed: tried again a moment later)
+                    self.out.log(&format!("settings: save failed: {e}"));
+                    disk.upgrade = Some(upgrade);
+                    return true;
+                }
+            }
         }
         let Some(settings) = lock(&self.pending).take() else {
             return false;
@@ -140,6 +169,19 @@ impl SettingsShared {
         }
     }
 
+    /// Writes the upgraded document, the file as it was kept beside it first
+    /// ([`settings::keep_copy`]); nothing is written when the copy fails.
+    fn write_upgrade(&self, upgrade: &mut Upgrade) -> std::io::Result<Vec<u8>> {
+        if !upgrade.copied {
+            settings::keep_copy(&self.path, upgrade.from)?;
+            upgrade.copied = true;
+        }
+        let mut bytes = serde_json::to_vec_pretty(&upgrade.document)?;
+        bytes.push(b'\n');
+        settings::write_atomic(&self.path, &bytes)?;
+        Ok(bytes)
+    }
+
     /// Reads the file if it changed outside Hold, and says so.
     fn check(&self) -> Look {
         let mut disk = lock(&self.disk);
@@ -149,6 +191,7 @@ impl SettingsShared {
         let bytes = match fs::read(&self.path) {
             Ok(b) => b,
             Err(e) if e.kind() == ErrorKind::NotFound => {
+                disk.upgrade = None;
                 if disk.bytes.take().is_some() {
                     // (removed: written again from what Hold has, at the next change)
                     disk.document = Value::Null;
@@ -178,6 +221,8 @@ impl SettingsShared {
             };
         }
         disk.bytes = Some(bytes);
+        // (changed outside Hold: what the person wrote is not written over)
+        disk.upgrade = None;
         let read = settings::read(disk.bytes.as_deref().unwrap_or_default());
         match read {
             Ok(r) => {
@@ -233,6 +278,11 @@ impl SettingsDisk {
             Some((document, bytes)) => (document, Some(bytes), Some(current)),
             None => (Value::Null, None, None),
         };
+        let upgrade = settings::upgraded(&document).map(|(from, document)| Upgrade {
+            from,
+            document,
+            copied: false,
+        });
         let shared = Arc::new(SettingsShared {
             path: start.path,
             out,
@@ -247,6 +297,7 @@ impl SettingsDisk {
                 broken: false,
                 said: None,
                 unapplied: 0,
+                upgrade,
             }),
             #[cfg(test)]
             reads: std::sync::atomic::AtomicUsize::new(0),
@@ -474,6 +525,145 @@ mod tests {
             "saved once it works"
         );
         drop(disk);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A file of an older version, read at launch: written once at the current version,
+    /// with nothing else changed, the file as it was kept beside it. A `commandLine` put back
+    /// by hand then holds at the next launch (0a1f9ece).
+    #[test]
+    fn a_file_migrated_at_launch_is_written_once_at_the_current_version() {
+        let dir =
+            std::env::temp_dir().join(format!("hold-settings-upgrade-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let before = "{\n  \"version\": 2,\n  \"showHidden\": true,\n  \"letters\": \"commandLine\",\n  \"future\": {\"x\": 1}\n}\n";
+        fs::write(&path, before).unwrap();
+        let read = settings::read(before.as_bytes()).unwrap();
+        assert_eq!(read.settings.letters, Letters::QuickFilter);
+        let disk = SettingsDisk::start(
+            SettingsStart {
+                path: path.clone(),
+                read: Some((read.document, before.as_bytes().to_vec())),
+            },
+            read.settings,
+            Arc::new(Quiet),
+            Box::new(|_| {}),
+        );
+        disk.flush();
+        let now: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(
+            serde_json::to_string(&now).unwrap(),
+            r#"{"version":3,"showHidden":true,"future":{"x":1}}"#
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("settings.json.v2")).unwrap(),
+            before
+        );
+        drop(disk);
+        // by hand, Hold closed: the command line again; it holds at the next launch
+        let again = fs::read_to_string(&path).unwrap().replacen(
+            "\"version\": 3,",
+            "\"version\": 3,\n  \"letters\": \"commandLine\",",
+            1,
+        );
+        assert!(again.contains("commandLine"), "{again}");
+        assert_eq!(
+            settings::read(again.as_bytes()).unwrap().settings.letters,
+            Letters::CommandLine
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The upgrade at launch, refused then allowed: tried again like a save, the file as it
+    /// was copied once; and dropped when the person changes the file first.
+    #[test]
+    fn the_upgrade_at_launch_waits_like_a_save_and_gives_way_to_a_hand_edit() {
+        let dir =
+            std::env::temp_dir().join(format!("hold-settings-upgrade2-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let start = |before: &str, out: Arc<dyn Outside>| {
+            fs::write(&path, before).unwrap();
+            let read = settings::read(before.as_bytes()).unwrap();
+            SettingsDisk::start(
+                SettingsStart {
+                    path: path.clone(),
+                    read: Some((read.document, before.as_bytes().to_vec())),
+                },
+                read.settings,
+                out,
+                Box::new(|_| {}),
+            )
+        };
+        let before = "{\"version\": 2, \"letters\": \"commandLine\"}";
+        let logged = Arc::new(Logged::default());
+        let tmp = dir.join("settings.json.tmp");
+        fs::create_dir_all(&tmp).unwrap();
+        let disk = start(before, logged.clone());
+        disk.flush();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            before,
+            "not written yet"
+        );
+        assert!(
+            logged
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|l| l.contains("save failed"))
+        );
+        fs::remove_dir(&tmp).unwrap();
+        disk.flush();
+        let now: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(now, serde_json::json!({"version": 3}));
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2, "one copy beside");
+        drop(disk);
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        // changed by hand before the upgrade is written: not written over
+        let disk = start(before, Arc::new(Quiet));
+        let by_hand = "{\"version\": 2, \"letters\": \"quickJump\"}";
+        fs::write(&path, by_hand).unwrap();
+        disk.flush();
+        assert_eq!(fs::read_to_string(&path).unwrap(), by_hand);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "no copy beside");
+        drop(disk);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A file at the current version is not written at launch, and no copy is made.
+    #[test]
+    fn a_file_of_the_current_version_is_not_written_at_launch() {
+        let dir =
+            std::env::temp_dir().join(format!("hold-settings-current-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        for before in [
+            "{\"version\": 3, \"letters\": \"commandLine\", \"future\": 1}",
+            "{\"letters\": \"commandLine\"}",
+        ] {
+            fs::write(&path, before).unwrap();
+            let read = settings::read(before.as_bytes()).unwrap();
+            let disk = SettingsDisk::start(
+                SettingsStart {
+                    path: path.clone(),
+                    read: Some((read.document, before.as_bytes().to_vec())),
+                },
+                read.settings,
+                Arc::new(Quiet),
+                Box::new(|_| {}),
+            );
+            disk.flush();
+            drop(disk);
+            assert_eq!(fs::read_to_string(&path).unwrap(), before);
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "no copy beside");
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 
