@@ -4,6 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+
 use super::{Core, Effects, Env};
 use crate::agents::protocol::{DriveInfo, PaneInfo, StatusReply};
 use crate::drive::DriveKind;
@@ -35,7 +37,8 @@ pub(crate) struct Agent {
 }
 
 /// Where an agent's operation stands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum AgentOpState {
     /// A permanent deletion: nothing is started before the person allows it.
     Approval,

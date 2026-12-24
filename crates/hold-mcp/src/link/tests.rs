@@ -293,16 +293,23 @@ fn a_request_too_long_fails_alone() {
 
 #[test]
 fn a_refusal_gives_its_message() {
-    let r = rig("a", |_| {});
-    let call = r.call(Request::Status);
-    let mut hold = r.hold();
-    let refused = Welcome::Refused {
-        protocol: 2,
-        message: "Mettez Hold à jour".into(),
-    };
-    write_frame(&mut hold.writer, &refused).unwrap();
-    let error = answer(&call).unwrap_err();
-    assert_eq!(error, "Hold refused the connection: Mettez Hold à jour");
+    for (protocol, update) in [
+        (PROTOCOL - 1, "update Hold."),
+        (PROTOCOL, "Pas maintenant"),
+        (PROTOCOL + 1, "update hold-mcp."),
+    ] {
+        let r = rig("a", |_| {});
+        let call = r.call(Request::Status);
+        let mut hold = r.hold();
+        let refused = Welcome::Refused {
+            protocol,
+            message: "Pas maintenant".into(),
+        };
+        write_frame(&mut hold.writer, &refused).unwrap();
+        let error = answer(&call).unwrap_err();
+        assert!(error.starts_with("Hold refused the connection: Pas maintenant"));
+        assert!(error.trim_end_matches(')').ends_with(update), "{error}");
+    }
 }
 
 #[test]

@@ -9,20 +9,31 @@ use std::io::{self, BufRead, ErrorKind, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use hold_core::agents::protocol::{
     Frame, Hello, PROTOCOL, Reply, Request, Welcome, read_frame, write_frame,
 };
 use hold_core::listing::TabId;
+use hold_core::ops::OpId;
 use hold_core::state::AgentId;
 
-use super::{Agents, Wire, read};
+use super::{Agents, Wire, ops, read};
 
 /// How many requests of a session are carried out at once; more wait their turn.
 pub(super) const RUNNING: usize = 8;
 
 /// How many requests of a session may wait; past it, no more are read.
 const WAITING: usize = 64;
+
+/// How many waits for an operation a session has at once; one more is answered at once.
+pub(super) const FOLLOWED: usize = 64;
+
+/// The longest wait for an operation, in seconds.
+const LONGEST: u32 = 60;
+
+/// How often the operations waited for are looked at.
+const LOOK: Duration = Duration::from_millis(100);
 
 /// The longest name of a client, in characters.
 const NAME: usize = 64;
@@ -37,6 +48,8 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// What a session's threads share.
 pub(super) struct Session {
     pub agents: Arc<Agents>,
+    /// Who it is for the state; `None` when the hub was gone.
+    pub agent: Option<AgentId>,
     /// The session ended: nothing is started or written any more, and what runs gives up.
     pub over: AtomicBool,
     /// Held while a whole frame is written; `None` once closed.
@@ -46,6 +59,27 @@ pub(super) struct Session {
     room: Condvar,
     /// The searches under way in [`Agents::finder`].
     searches: Mutex<Vec<TabId>>,
+    followed: Mutex<Followed>,
+    /// Told at the end.
+    ended: Condvar,
+}
+
+/// The requests that wait for an operation: one thread looks at them all, so that they take none of
+/// the [`RUNNING`] places from the others.
+#[derive(Default)]
+struct Followed {
+    waits: Vec<Wait>,
+    /// The thread runs.
+    watched: bool,
+}
+
+/// A request that waits for the end of an operation, or for a question to the person.
+#[derive(Clone, Copy)]
+struct Wait {
+    /// The request's number.
+    frame: u64,
+    op: OpId,
+    until: Instant,
 }
 
 #[derive(Default)]
@@ -107,17 +141,20 @@ pub(super) fn run(agents: &Arc<Agents>, wire: Box<dyn Wire>) {
         let _ = write_frame(&mut writer, &refused);
         return;
     }
-    let _connected = Connected::new(agents, client_name(&hello.client));
+    let connected = Connected::new(agents, client_name(&hello.client));
     if write_frame(&mut writer, &Welcome::Ready { protocol: PROTOCOL }).is_err() {
         return;
     }
     let session = Arc::new(Session {
         agents: agents.clone(),
+        agent: connected.id,
         over: AtomicBool::new(false),
         writer: Mutex::new(Some(writer)),
         work: Mutex::default(),
         room: Condvar::new(),
         searches: Mutex::default(),
+        followed: Mutex::default(),
+        ended: Condvar::new(),
     });
     let _ending = Ending(session.clone());
     session.read(reader);
@@ -135,8 +172,13 @@ fn client_name(given: &str) -> String {
 }
 
 fn other_protocol(theirs: u32) -> String {
+    let older = if theirs < PROTOCOL {
+        "hold-mcp"
+    } else {
+        "Hold"
+    };
     format!(
-        "Ce programme et Hold ne sont pas de la même version (protocole {theirs}, {PROTOCOL} attendu) : mettez Hold à jour, puis relancez l'agent."
+        "hold-mcp et Hold ne sont pas de la même version (protocole {theirs} pour hold-mcp, {PROTOCOL} pour Hold) : mettez {older} à jour, puis relancez l'agent."
     )
 }
 
@@ -185,12 +227,79 @@ impl Session {
     }
 
     /// Answers `frame`, then those that wait, until none does.
-    fn carry_out(&self, frame: Frame<Request>) {
+    fn carry_out(self: &Arc<Self>, frame: Frame<Request>) {
         let mut next = Some(frame);
         while let Some(Frame { id, body }) = next {
-            let answer = catch_unwind(AssertUnwindSafe(|| read::answer(self, body)));
-            self.reply(id, answer.unwrap_or_else(|_| failed(BROKEN)));
+            if let Request::Operation { id: op, wait_s } = body {
+                self.follow(id, op, wait_s);
+            } else {
+                let answer = catch_unwind(AssertUnwindSafe(|| read::answer(self, body)));
+                self.reply(id, answer.unwrap_or_else(|_| failed(BROKEN)));
+            }
             next = self.next();
+        }
+    }
+
+    /// Answers request `frame` with operation `op`: now, or when it ends or asks something of the
+    /// person, `wait_s` seconds at most.
+    fn follow(self: &Arc<Self>, frame: u64, op: OpId, wait_s: u32) {
+        let now = ops::operation(self, op);
+        let wait = Wait {
+            frame,
+            op,
+            until: Instant::now() + Duration::from_secs(wait_s.min(LONGEST).into()),
+        };
+        if wait_s == 0 || !ops::goes_on(&now) || !self.wait(wait) {
+            self.reply(frame, now.map_or_else(failed, Reply::Operation));
+        }
+    }
+
+    /// Leaves `wait` to the thread that looks at them; false when there are too many, or no thread.
+    fn wait(self: &Arc<Self>, wait: Wait) -> bool {
+        let mut followed = lock(&self.followed);
+        if followed.waits.len() >= FOLLOWED {
+            return false;
+        }
+        if !followed.watched {
+            let me = self.clone();
+            let started = std::thread::Builder::new()
+                .name("hold-agent-wait".into())
+                .spawn(move || me.watch());
+            if started.is_err() {
+                return false;
+            }
+            followed.watched = true;
+        }
+        followed.waits.push(wait);
+        true
+    }
+
+    /// Looks at the operations waited for until none is, or the session ends.
+    fn watch(&self) {
+        loop {
+            let followed = lock(&self.followed);
+            let going = |_: &mut Followed| !self.is_over();
+            let waited = self.ended.wait_timeout_while(followed, LOOK, going);
+            let (mut followed, _) = waited.unwrap_or_else(PoisonError::into_inner);
+            if self.is_over() {
+                followed.waits.clear();
+            }
+            if followed.waits.is_empty() {
+                followed.watched = false;
+                return;
+            }
+            let waits = followed.waits.clone();
+            drop(followed);
+            for wait in waits {
+                let now = ops::operation(self, wait.op);
+                if ops::goes_on(&now) && Instant::now() < wait.until {
+                    continue;
+                }
+                lock(&self.followed)
+                    .waits
+                    .retain(|w| w.frame != wait.frame || w.until != wait.until);
+                self.reply(wait.frame, now.map_or_else(failed, Reply::Operation));
+            }
         }
     }
 
@@ -262,6 +371,9 @@ impl Session {
             std::mem::take(&mut work.waiting)
         };
         self.room.notify_all();
+        // (the lock: the thread that looks is not between its test and its wait)
+        drop(lock(&self.followed));
+        self.ended.notify_all();
         drop(dropped);
         for &search in lock(&self.searches).iter() {
             self.agents.finder.stop(search);

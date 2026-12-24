@@ -103,11 +103,22 @@ fn it_speaks_mcp_on_stdio() {
     assert_eq!(
         tools,
         [
+            "cancel",
+            "compress",
+            "copy",
+            "create_folder",
+            "delete_permanently",
+            "extract",
             "list_folder",
+            "move",
+            "operation",
+            "recycle",
+            "rename",
             "search_files",
             "search_names",
             "show",
-            "status"
+            "status",
+            "undo"
         ]
     );
 
