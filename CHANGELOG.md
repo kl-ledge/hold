@@ -4,7 +4,7 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 
 ## 0.8.2 - 2026-12-24
 
-The narrow layout that 0.8.1 announced and did not have: Hold in a narrow or low window, as on a small screen with the interface at 175 or 200 %, down to the window's least size (720 × 420 at 100 %). Tested on Linux, its renders at the spec's widths and heights included; not yet tried by the owner (docs/specs/2026-12-24-hold-0.8.1-etroit-design.md).
+The narrow layout that 0.8.1 announced and did not have: Hold in a narrow or low window, as on a small screen with the interface at 175 or 200 %, down to the window's least size (720 × 420 at 100 %). Tested on Linux, its renders at the spec's widths and heights included, and tried in a Windows window (WebView2) before its last two fixes to the dialogs; not yet tried by the owner (docs/specs/2026-12-24-hold-0.8.1-etroit-design.md).
 
 ### Features
 
@@ -39,6 +39,7 @@ A fix for files of one name moved or copied together, one of which could be lost
 
 ### Known limits
 
+- the narrow layout announced for 0.8.1 is not in it: on a narrow screen with the interface at 175 or 200 %, some rows of Paramètres still scroll sideways, and at the window's least width the F7 key of the function-key bar is cut. It comes in 0.8.2
 - a move from two drives, when the second folder holds a junction: Windows moves it and may ask its own question about a file just moved. « Remplacer » there can lose that file
 
 ## 0.8.0 - 2026-12-24
