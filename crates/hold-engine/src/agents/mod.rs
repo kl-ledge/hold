@@ -1,0 +1,89 @@
+//! What agents ask of Hold, answered beside the window: each connection ([`Wire`]) is a session
+//! with threads of its own, and what it reads goes through none of the services the panes, Ctrl F
+//! and Alt F7 use, so that nothing the person started is stopped or replaced. Only
+//! [`Request::Show`](hold_core::agents::protocol::Request::Show) changes what the window shows.
+//!
+//! The state is reached through a [`HubHandle`], its lock held only to read memory; the disk is
+//! read on the requests' threads.
+
+mod read;
+mod session;
+#[cfg(test)]
+mod tests;
+
+use std::io::{self, BufRead, Write};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+use hold_core::listing::TabId;
+
+use crate::finder::{FindIndex, FindSource, Finder};
+use crate::hub::HubHandle;
+use crate::lister::DirSource;
+
+/// A client's connection.
+pub trait Wire: Send + 'static {
+    /// Its two directions, used by different threads. The session drops the reader as it ends:
+    /// the connection must then close both ways, so that a write the client does not read fails
+    /// instead of waiting for ever.
+    ///
+    /// # Errors
+    ///
+    /// The connection is dropped.
+    #[allow(clippy::type_complexity)]
+    fn split(self: Box<Self>) -> io::Result<(Box<dyn BufRead + Send>, Box<dyn Write + Send>)>;
+}
+
+/// Where the agents' answers come from.
+pub struct AgentSources {
+    /// The folders and the archives: the hub's own source.
+    pub dirs: Arc<dyn DirSource>,
+    /// The name index.
+    pub index: Arc<dyn FindIndex>,
+    /// Where the advanced searches read the disk.
+    pub find: Arc<dyn FindSource>,
+    /// Brings the window to the front. Called on a request's thread.
+    pub front: Arc<dyn Fn() + Send + Sync>,
+}
+
+/// The agents' service.
+pub struct Agents {
+    hub: HubHandle,
+    sources: AgentSources,
+    /// The agents' advanced searches, apart from the person's.
+    finder: Finder,
+    /// The next search's number in `finder`, where a search belongs to a tab.
+    next_search: AtomicU64,
+    count: AtomicUsize,
+}
+
+impl Agents {
+    /// A service over the state of `hub`, without a session yet.
+    pub fn new(hub: HubHandle, sources: AgentSources) -> Arc<Self> {
+        Arc::new(Self {
+            hub,
+            finder: Finder::new(sources.find.clone(), sources.index.clone()),
+            sources,
+            next_search: AtomicU64::new(u64::MAX / 2),
+            count: AtomicUsize::new(0),
+        })
+    }
+
+    /// Answers the client of `wire` on a thread of its own, until it leaves. Returns at once.
+    pub fn serve(self: &Arc<Self>, wire: Box<dyn Wire>) {
+        let agents = self.clone();
+        // (no thread: the connection goes with what it was given)
+        let _ = std::thread::Builder::new()
+            .name("hold-agent".into())
+            .spawn(move || session::run(&agents, wire));
+    }
+
+    /// How many agents are connected.
+    pub fn count(&self) -> usize {
+        self.count.load(Ordering::SeqCst)
+    }
+
+    fn new_search(&self) -> TabId {
+        TabId(self.next_search.fetch_add(1, Ordering::Relaxed))
+    }
+}

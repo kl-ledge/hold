@@ -135,9 +135,9 @@ pub struct Item {
     pub name: String,
     /// Whether it is a folder.
     pub is_dir: bool,
-    /// In bytes; `None` for a result of the index.
+    /// In bytes; `None` for a folder and for a result of the index.
     pub size: Option<u64>,
-    /// Last write, in Unix milliseconds; `None` for a result of the index.
+    /// Last write, in Unix milliseconds; `None` when not known, as for a result of the index.
     pub modified_ms: Option<i64>,
 }
 

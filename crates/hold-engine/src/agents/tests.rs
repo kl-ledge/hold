@@ -1,0 +1,847 @@
+//! The service over pipes in memory, with a real hub and fake sources. Every wait is bounded by
+//! [`LONG`], which no test reaches.
+
+use std::io::{self, BufRead, BufReader, PipeReader, PipeWriter, Read, Write, pipe};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+use hold_core::agents::protocol::{
+    FilesReply, FolderReply, Frame, Hello, Item, MAX_FRAME, NamesReply, PROTOCOL, Reply, Request,
+    Welcome, read_frame, write_frame,
+};
+use hold_core::drive::{Drive, DriveKind};
+use hold_core::entry::{Entry, EntryKind, attrs};
+use hold_core::keymap::Action;
+use hold_core::listing::{FolderSize, ListError};
+use hold_core::messages::OpenFailure;
+use hold_core::search::{Advanced, ContentRule, Hit, Places, Query, Rank, RootState};
+use hold_core::settings::Settings;
+use hold_core::snapshot::{ListingState, Snapshot};
+use hold_core::sort::{SortDir, SortKey, SortSpec};
+use hold_core::state::{AccountJob, ConnectError, Core, Effects, Env, SearchJob};
+
+use super::{AgentSources, Agents, Wire, session};
+use crate::finder::{FindIndex, FindSkip, FindSource, Member};
+use crate::hub::{FRAME, Hub, HubConfig, HubHandle, Outside, SearchConfig};
+use crate::lister::DirSource;
+use crate::search::{SearchService, SearchStart};
+use crate::sizes::SizeSource;
+
+const LONG: Duration = Duration::from_secs(20);
+
+#[track_caller]
+fn until(what: &str, ok: impl Fn() -> bool) {
+    let end = Instant::now() + LONG;
+    while !ok() {
+        assert!(Instant::now() < end, "never came: {what}");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// Holds the threads that pass until it opens; it opens as the test ends.
+#[derive(Default)]
+struct Gate {
+    open: Mutex<bool>,
+    opened: Condvar,
+    /// How many wait now, and the most there were.
+    waiting: AtomicUsize,
+    most: AtomicUsize,
+}
+
+impl Gate {
+    fn pass(&self) {
+        let now = self.waiting.fetch_add(1, Ordering::SeqCst) + 1;
+        self.most.fetch_max(now, Ordering::SeqCst);
+        let open = self.open.lock().unwrap();
+        drop(self.opened.wait_timeout_while(open, LONG, |open| !*open));
+        self.waiting.fetch_sub(1, Ordering::SeqCst);
+    }
+
+    fn open(&self) {
+        *self.open.lock().unwrap() = true;
+        self.opened.notify_all();
+    }
+
+    fn waiting(&self) -> usize {
+        self.waiting.load(Ordering::SeqCst)
+    }
+}
+
+/// The folders, the index and the disk the searches walk.
+#[derive(Default)]
+struct Fake {
+    gate: Gate,
+    /// How many searches of the index saw their session end.
+    cancelled: AtomicUsize,
+}
+
+fn file(name: &str, size: u64) -> Entry {
+    Entry::new(name, EntryKind::File, size, 1000, 0)
+}
+
+fn dir(name: &str) -> Entry {
+    Entry::new(name, EntryKind::Dir, 0, 1000, attrs::DIRECTORY)
+}
+
+/// `D:\x` has two files and `sous`; `D:\grand` 250 files; `D:\long` 1000 whose names make a
+/// reply no pipe holds, `D:\enorme` one no frame does; `D:\x\docs.zip\2024` is in an archive.
+impl DirSource for Fake {
+    fn list(
+        &self,
+        dir_path: &Path,
+        _batch: usize,
+        _cancelled: &dyn Fn() -> bool,
+        on_batch: &mut dyn FnMut(Vec<Entry>),
+    ) -> Result<usize, ListError> {
+        let entries = match dir_path.to_string_lossy().as_ref() {
+            r"D:\x" => vec![file("b.txt", 2), dir("sous"), file("a.txt", 1)],
+            r"D:\grand" => (0..250).map(|i| file(&format!("f{i:03}"), i)).collect(),
+            r"D:\long" => (0..1000)
+                .map(|i| file(&format!("{i}{}", "l".repeat(200)), 0))
+                .collect(),
+            r"D:\enorme" => vec![file(&"l".repeat(MAX_FRAME), 0)],
+            r"D:\x\docs.zip\2024" => vec![file("facture.pdf", 42)],
+            r"D:\panique" => panic!("on purpose"),
+            _ => return Err(ListError::NotFound),
+        };
+        let n = entries.len();
+        for some in entries.chunks(100) {
+            on_batch(some.to_vec());
+        }
+        Ok(n)
+    }
+}
+
+/// `rapport` finds five files and a folder on `D:`; `bloque` waits at the gate; `attend` waits
+/// for its session to end. Only `D:` is indexed, but for
+/// `D:\exclu` and `D:\sans fin`.
+impl FindIndex for Fake {
+    fn find(
+        &self,
+        query: &Query,
+        under: Option<&Path>,
+        _hidden: bool,
+        _folders: bool,
+        max: usize,
+        cancel: &AtomicBool,
+    ) -> Option<Vec<Hit>> {
+        if *query == Query::parse("bloque") {
+            self.gate.pass();
+        }
+        if *query == Query::parse("attend") {
+            self.gate.waiting.fetch_add(1, Ordering::SeqCst);
+            let end = Instant::now() + LONG;
+            while !cancel.load(Ordering::SeqCst) && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            self.gate.waiting.fetch_sub(1, Ordering::SeqCst);
+            if cancel.load(Ordering::SeqCst) {
+                self.cancelled.fetch_add(1, Ordering::SeqCst);
+            }
+            return None;
+        }
+        if under.is_some_and(|u| {
+            let u = u.to_string_lossy();
+            !u.starts_with("D:") || [r"D:\exclu", r"D:\sans fin"].contains(&&*u)
+        }) {
+            return None;
+        }
+        if *query != Query::parse("rapport") {
+            return Some(Vec::new());
+        }
+        let hit = |path: String, is_dir| Hit {
+            rank: Rank::default(),
+            path: PathBuf::from(path),
+            is_dir,
+        };
+        let mut hits = vec![hit(r"D:\x\rapport".into(), true)];
+        hits.extend((1..=5).map(|i| hit(format!(r"D:\x\rapport {i}.pdf"), false)));
+        hits.truncate(max);
+        Some(hits)
+    }
+}
+
+/// `D:\sans fin` holds `trouvé.txt` and a folder that lists once the gate opens; `D:\x` three
+/// files, one of them only online.
+impl FindSource for Fake {
+    fn list(&self, dir_path: &Path) -> Result<Vec<Entry>, FindSkip> {
+        let online = Entry::new("nuage.txt", EntryKind::File, 5, 1000, 0x40_0000);
+        if dir_path.ends_with("bloque") {
+            self.gate.pass();
+            return Ok(Vec::new());
+        }
+        match dir_path.to_string_lossy().as_ref() {
+            r"D:\sans fin" => Ok(vec![file("trouvé.txt", 3), dir("bloque")]),
+            r"D:\x" => Ok(vec![file("a.txt", 1), file("b.txt", 2), online]),
+            _ => Err(FindSkip::Gone),
+        }
+    }
+
+    fn open_read(&self, _file: &Path) -> Result<Box<dyn Read + Send>, FindSkip> {
+        Ok(Box::new(io::Cursor::new(b"facture".to_vec())))
+    }
+
+    fn members(
+        &self,
+        _file: &Path,
+        _cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<Vec<Member>>, FindSkip> {
+        Ok(None)
+    }
+}
+
+impl SizeSource for Fake {
+    fn size(&self, _dir: &Path, _cancelled: &dyn Fn() -> bool) -> FolderSize {
+        FolderSize {
+            bytes: 0,
+            partial: false,
+        }
+    }
+}
+
+type Answer = Box<dyn FnOnce(u64, Vec<Hit>) + Send>;
+
+/// The person's Ctrl F: its searches wait for the test to answer them.
+struct CtrlF(Mutex<Sender<(SearchJob, Answer)>>);
+
+impl SearchService for CtrlF {
+    fn search(&self, job: SearchJob, reply: Answer) {
+        let _ = self.0.lock().unwrap().send((job, reply));
+    }
+
+    fn set_roots(&self, _: Vec<char>) {}
+
+    fn drives(&self, _: Vec<Drive>) {}
+
+    fn retry(&self, _: char) {}
+
+    fn stop(&self) {}
+}
+
+/// The app: `D:\x` and `D:\grand` are folders.
+struct App;
+
+impl Outside for App {
+    fn publish(&self, _: &Snapshot) {}
+
+    fn open(&self, _: &Path, _: bool) -> Result<(), OpenFailure> {
+        Ok(())
+    }
+
+    fn quit(&self) {}
+
+    fn is_dir(&self, path: &Path) -> bool {
+        assert_eq!(std::thread::current().name(), Some("hold-agent-ask"));
+        [r"D:\x", r"D:\grand"].iter().any(|d| Path::new(d) == path)
+    }
+
+    fn launch(&self, _: &str, _: &str, _: &Path) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn edit(&self, _: Option<&str>, _: &Path) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn connect(&self, _: &AccountJob) -> Result<bool, ConnectError> {
+        Ok(false)
+    }
+
+    fn disconnect(&self) {}
+
+    fn log(&self, _: &str) {}
+}
+
+struct Rig {
+    hub: Option<Hub>,
+    agents: Arc<Agents>,
+    fake: Arc<Fake>,
+    /// The person's searches.
+    ctrl_f: Receiver<(SearchJob, Answer)>,
+    /// What the window showed, and on which thread, each time it was brought to the front.
+    fronts: Receiver<(String, Option<String>)>,
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        self.fake.gate.open();
+    }
+}
+
+fn shown(core: &Core) -> String {
+    let s = core.snapshot();
+    s.panes[s.active_pane].tab.path.clone()
+}
+
+/// A Hold on `D:\x`, listed; `C:` and `D:` are fixed drives, `D:` alone is indexed.
+fn rig() -> Rig {
+    let fake = Arc::new(Fake::default());
+    let (asked, ctrl_f) = mpsc::channel();
+    let core = Core::new(Settings::default(), PathBuf::from(r"D:\x"), Env::plain());
+    let search = SearchConfig {
+        start: Box::new(move |_: SearchStart| Arc::new(CtrlF(Mutex::new(asked)))),
+        dir: PathBuf::from(r"C:\index"),
+    };
+    let hub = Hub::new(
+        core,
+        fake.clone(),
+        Arc::new(App),
+        HubConfig {
+            settings_path: None,
+            trace: false,
+            started: Instant::now(),
+            frame: FRAME,
+            icons: None,
+            archives: None,
+            sizes: fake.clone(),
+            watch: None,
+            ops: None,
+            clipboard: None,
+            menus: None,
+            previews: None,
+            kept_sizes: None,
+            search: Some(search),
+            facts: None,
+            finder: None,
+        },
+    );
+    hub.intent(Core::start);
+    let fixed = |letter: char| Drive {
+        root: format!(r"{letter}:\").into(),
+        letter,
+        kind: DriveKind::Fixed,
+        total: 100,
+        free: 10,
+        ..Drive::wsl()
+    };
+    hub.drives_sink().drives(vec![fixed('C'), fixed('D')]);
+    hub.intent_wait(|core| core.on_index_state(vec![(PathBuf::from(r"D:\"), RootState::Ready)]));
+    until("the first listing", || {
+        hub.snapshot().panes[0].tab.listing == ListingState::Ready
+    });
+    let (to_front, fronts) = mpsc::channel();
+    let (to_front, handle) = (Mutex::new(to_front), hub.handle());
+    let sources = AgentSources {
+        dirs: fake.clone(),
+        index: fake.clone(),
+        find: fake.clone(),
+        front: Arc::new(move || {
+            let thread = std::thread::current().name().map(String::from);
+            let shown = handle.read(shown).unwrap();
+            let _ = to_front.lock().unwrap().send((shown, thread));
+        }),
+    };
+    Rig {
+        agents: Agents::new(hub.handle(), sources),
+        hub: Some(hub),
+        fake,
+        ctrl_f,
+        fronts,
+    }
+}
+
+/// Hold's end of two pipes.
+struct Pipes(PipeReader, PipeWriter);
+
+impl Wire for Pipes {
+    fn split(self: Box<Self>) -> io::Result<(Box<dyn BufRead + Send>, Box<dyn Write + Send>)> {
+        Ok((Box::new(BufReader::new(self.0)), Box::new(self.1)))
+    }
+}
+
+impl Rig {
+    fn hub(&self) -> &Hub {
+        self.hub.as_ref().unwrap()
+    }
+
+    /// The client's end of a new connection, the greeting sent in version `protocol`.
+    fn connect(&self, protocol: u32) -> (PipeReader, PipeWriter) {
+        let (theirs, mut asks) = pipe().unwrap();
+        let (replies, ours) = pipe().unwrap();
+        self.agents.serve(Box::new(Pipes(theirs, ours)));
+        let client = "claude-code".into();
+        write_frame(&mut asks, &Hello { protocol, client }).unwrap();
+        (replies, asks)
+    }
+
+    /// An agent connected.
+    fn agent(&self) -> Client {
+        let (replies, asks) = self.connect(PROTOCOL);
+        let client = Client::new(replies, asks);
+        let ready = Welcome::Ready { protocol: PROTOCOL };
+        assert_eq!(client.welcome(), Some(ready));
+        client
+    }
+
+    fn gone(&self) {
+        until("the sessions' end", || self.agents.count() == 0);
+    }
+
+    /// Whether the state has an agent, once the intents sent are applied.
+    fn known(&self) -> bool {
+        self.hub().intent_wait(|_| Effects::default());
+        let known = |core: &Core| format!("{core:?}").contains("claude-code");
+        self.hub().handle().read(known).unwrap()
+    }
+}
+
+/// A client: what it writes, and the lines a thread of its own reads.
+struct Client {
+    asks: PipeWriter,
+    lines: Receiver<Vec<u8>>,
+}
+
+impl Client {
+    fn new(replies: PipeReader, asks: PipeWriter) -> Self {
+        let (send, lines) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut replies = BufReader::new(replies);
+            let mut line = Vec::new();
+            while replies.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
+                if send.send(std::mem::take(&mut line)).is_err() {
+                    return;
+                }
+            }
+        });
+        Self { asks, lines }
+    }
+
+    /// The next line; an empty one once Hold closed the connection.
+    #[track_caller]
+    fn line(&self) -> Vec<u8> {
+        match self.lines.recv_timeout(LONG) {
+            Ok(line) => line,
+            Err(mpsc::RecvTimeoutError::Disconnected) => Vec::new(),
+            Err(mpsc::RecvTimeoutError::Timeout) => panic!("no message came"),
+        }
+    }
+
+    #[track_caller]
+    fn welcome(&self) -> Option<Welcome> {
+        read_frame(&mut self.line().as_slice()).unwrap()
+    }
+
+    #[track_caller]
+    fn reply(&self) -> Option<Frame<Reply>> {
+        read_frame(&mut self.line().as_slice()).unwrap()
+    }
+
+    fn send(&mut self, id: u64, body: Request) {
+        write_frame(&mut self.asks, &Frame { id, body }).unwrap();
+    }
+
+    #[track_caller]
+    fn ask(&mut self, body: Request) -> Reply {
+        self.send(7, body);
+        let frame = self.reply().expect("a reply");
+        assert_eq!(frame.id, 7);
+        frame.body
+    }
+
+    #[track_caller]
+    fn refused(&mut self, body: Request) -> String {
+        match self.ask(body) {
+            Reply::Failed { message } => message,
+            other => panic!("not refused: {other:?}"),
+        }
+    }
+}
+
+fn list(path: &str, offset: u32, limit: u32) -> Request {
+    Request::ListFolder {
+        path: path.into(),
+        offset,
+        limit,
+        sort: SortSpec {
+            key: SortKey::Name,
+            dir: SortDir::Asc,
+        },
+    }
+}
+
+fn names(text: &str, under: Option<&str>, max: u32) -> Request {
+    Request::SearchNames {
+        text: text.into(),
+        under: under.map(String::from),
+        hidden: false,
+        max,
+    }
+}
+
+fn files(text: &str, folder: &str) -> Request {
+    Request::SearchFiles {
+        rule: Advanced::named(text, Places::Folders(vec![PathBuf::from(folder)])),
+        max: 10,
+        timeout_s: 60,
+    }
+}
+
+fn found(items: &[Item]) -> Vec<&str> {
+    let mut names: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
+    names.sort_unstable();
+    names
+}
+
+#[test]
+fn another_protocol_is_refused_and_said() {
+    let r = rig();
+    let (replies, asks) = r.connect(PROTOCOL + 1);
+    let client = Client::new(replies, asks);
+    let Some(Welcome::Refused { protocol, message }) = client.welcome() else {
+        panic!("not refused");
+    };
+    assert_eq!(protocol, PROTOCOL);
+    assert!(message.contains("pas de la même version"), "{message}");
+    assert_eq!(client.welcome(), None, "the session is over");
+    assert_eq!(r.agents.count(), 0);
+}
+
+#[test]
+fn a_folder_comes_by_pages() {
+    let r = rig();
+    let mut agent = r.agent();
+    let Reply::Folder(FolderReply { items, total }) = agent.ask(list(r"D:\grand", 200, 100)) else {
+        panic!("no folder");
+    };
+    assert_eq!((items.len(), total), (50, 250));
+    assert_eq!(
+        items[0],
+        Item {
+            path: r"D:\grand\f200".into(),
+            name: "f200".into(),
+            is_dir: false,
+            size: Some(200),
+            modified_ms: Some(1000),
+        }
+    );
+    // the whole list is sorted, folders first; the path is tidied; the limits are brought in
+    let Reply::Folder(folder) = agent.ask(list("d:/x/", 0, 0)) else {
+        panic!("no folder");
+    };
+    assert_eq!((found(&folder.items), folder.total), (vec!["sous"], 3));
+    assert_eq!(folder.items[0].size, None);
+    let Reply::Folder(folder) = agent.ask(list(r"D:\x", 1, u32::MAX)) else {
+        panic!("no folder");
+    };
+    assert_eq!(found(&folder.items), ["a.txt", "b.txt"]);
+}
+
+#[test]
+fn an_archive_is_listed() {
+    let r = rig();
+    let reply = r.agent().ask(list(r"D:\x\docs.zip\2024", 0, 100));
+    let Reply::Folder(folder) = reply else {
+        panic!("no folder: {reply:?}");
+    };
+    assert_eq!(folder.items[0].path, r"D:\x\docs.zip\2024\facture.pdf");
+    assert_eq!(folder.items[0].size, Some(42));
+}
+
+#[test]
+fn a_folder_gone_says_why() {
+    let r = rig();
+    let mut agent = r.agent();
+    assert_eq!(
+        agent.refused(list(r"D:\parti", 0, 100)),
+        r"Ce dossier n'existe plus : D:\parti"
+    );
+    // and a path that is not absolute is not looked for
+    let refused = agent.refused(list("sous", 0, 100));
+    assert!(refused.contains("chemin complet"), "{refused}");
+}
+
+#[test]
+fn a_name_search_leaves_ctrl_f_alone() {
+    let r = rig();
+    let mut agent = r.agent();
+    r.hub().intent(|core| core.search_text("facture".into()));
+    let (job, answer) = r.ctrl_f.recv_timeout(LONG).expect("the person's search");
+    let Reply::Names(NamesReply {
+        items,
+        truncated,
+        not_indexed,
+    }) = agent.ask(names("rapport", None, 3))
+    else {
+        panic!("no names");
+    };
+    assert_eq!(found(&items), ["rapport", "rapport 1.pdf", "rapport 2.pdf"]);
+    assert_eq!(items[0].path, r"D:\x\rapport");
+    assert_eq!((items[1].size, items[1].modified_ms), (None, None));
+    assert!(truncated);
+    assert_eq!(not_indexed, [r"C:\"]);
+    // the person's search was neither replaced nor stopped: its answer still shows
+    let hit = Hit {
+        rank: Rank::default(),
+        path: PathBuf::from(r"D:\x\facture.pdf"),
+        is_dir: false,
+    };
+    answer(job.token, vec![hit]);
+    r.hub().intent_wait(|_| Effects::default());
+    let search = r.hub().snapshot().search.expect("Ctrl F still open");
+    assert_eq!((search.text.as_str(), search.total), ("facture", 1));
+    assert!(r.ctrl_f.try_recv().is_err(), "nothing else was asked of it");
+}
+
+#[test]
+fn a_name_search_under_a_folder_says_what_is_not_indexed() {
+    let r = rig();
+    let mut agent = r.agent();
+    let mut under = |folder: &str| match agent.ask(names("rapport", Some(folder), 100)) {
+        Reply::Names(n) => (n.items.len(), n.truncated, n.not_indexed),
+        other => panic!("no names: {other:?}"),
+    };
+    assert_eq!(under(r"D:\x"), (6, false, vec![]));
+    assert_eq!(under(r"C:\x"), (0, false, vec![r"C:\".to_string()]));
+    let refused = agent.refused(names("rapport", Some(r"D:\exclu"), 100));
+    assert!(refused.contains(r"D:\exclu"), "{refused}");
+}
+
+#[test]
+fn a_file_search_stops_at_its_time() {
+    let r = rig();
+    let mut agent = r.agent();
+    let Reply::Files(FilesReply {
+        items,
+        truncated,
+        timed_out,
+        ..
+    }) = agent.ask(Request::SearchFiles {
+        rule: Advanced::named("trouvé", Places::Folders(vec![r"D:\sans fin".into()])),
+        max: 100,
+        // (brought to 1)
+        timeout_s: 0,
+    })
+    else {
+        panic!("no files");
+    };
+    assert_eq!(found(&items), ["trouvé.txt"]);
+    assert_eq!(items[0].size, Some(3));
+    assert!(timed_out && !truncated);
+}
+
+#[test]
+fn a_file_search_says_what_it_left_out() {
+    let r = rig();
+    let mut agent = r.agent();
+    let mut rule = Advanced::named("", Places::Folders(vec![r"D:\x".into()]));
+    let mut ask = |rule: &Advanced, max| match agent.ask(Request::SearchFiles {
+        rule: rule.clone(),
+        max,
+        timeout_s: 60,
+    }) {
+        Reply::Files(f) => (f.items.len(), f.truncated, f.timed_out, f.unread),
+        other => panic!("no files: {other:?}"),
+    };
+    rule.subfolders = false;
+    assert_eq!(ask(&rule, 3), (3, false, false, false));
+    assert_eq!(ask(&rule, 2), (2, true, false, false));
+    // the file only online is not read
+    let content = |text: &str, regex| {
+        Some(ContentRule {
+            text: text.into(),
+            case: false,
+            whole_words: false,
+            regex,
+        })
+    };
+    rule.content = content("facture", false);
+    assert_eq!(ask(&rule, 10), (2, false, false, true));
+    let Reply::Files(by_index) = agent.ask(files("rapport", r"D:\x")) else {
+        panic!("no files");
+    };
+    assert_eq!(by_index.items.len(), 6);
+    assert!(by_index.items.iter().all(|i| i.size.is_none()));
+    let refusals = [
+        files("a", "sous"),
+        Request::SearchFiles {
+            rule: Advanced {
+                content: content("(", true),
+                ..rule
+            },
+            max: 10,
+            timeout_s: 60,
+        },
+    ];
+    let [relative, regex] = refusals.map(|ask| agent.refused(ask));
+    assert!(relative.contains("chemin complet"), "{relative}");
+    assert!(regex.contains("Expression régulière invalide"), "{regex}");
+}
+
+#[test]
+fn reading_changes_nothing_on_screen() {
+    let r = rig();
+    r.hub().intent_wait(|core| {
+        let mut fx = core.act(Action::Down, 10, 1);
+        fx.merge(core.act(Action::MarkAll, 10, 1));
+        fx
+    });
+    let before = r.hub().snapshot();
+    let mut agent = r.agent();
+    let Reply::Status(status) = agent.ask(Request::Status) else {
+        panic!("no status");
+    };
+    assert_eq!(status.panes[0].folder, r"D:\x");
+    assert!(!status.panes[0].marked.is_empty());
+    assert_eq!(status.drives.len(), 2);
+    for ask in [
+        list(r"D:\grand", 0, 10),
+        list(r"D:\parti", 0, 10),
+        names("rapport", None, 10),
+        files("a", r"D:\x"),
+    ] {
+        agent.ask(ask);
+    }
+    drop(agent);
+    r.gone();
+    r.hub().intent_wait(|_| Effects::default());
+    assert_eq!(r.hub().snapshot(), before);
+    assert!(r.fronts.try_recv().is_err());
+}
+
+#[test]
+fn show_opens_the_folder_and_comes_to_the_front() {
+    let r = rig();
+    let mut agent = r.agent();
+    let mut show = |path: &str| {
+        assert_eq!(agent.ask(Request::Show { path: path.into() }), Reply::Done);
+        r.fronts.try_recv().expect("brought to the front")
+    };
+    let thread = Some("hold-agent-ask".to_string());
+    // (already applied when the window comes)
+    assert_eq!(show("d:/grand/"), (r"D:\grand".into(), thread.clone()));
+    // a file: its folder, the cursor on it
+    assert_eq!(show(r"D:\x\b.txt"), (r"D:\x".into(), thread));
+    until("the cursor on the file", || {
+        let s = r.hub().snapshot();
+        s.panes[0].tab.cursor_name.as_deref() == Some("b.txt")
+    });
+}
+
+#[test]
+fn a_client_killed_midway_ends_its_session() {
+    let r = rig();
+    let mut agent = r.agent();
+    assert_eq!(r.agents.count(), 1);
+    assert!(r.known());
+    agent.send(1, names("attend", None, 10));
+    agent.send(2, files("x", r"D:\sans fin"));
+    // (the index's search and the walk are both under way)
+    until("the two searches", || r.fake.gate.waiting() == 2);
+    drop(agent);
+    r.gone();
+    until("the search's stop", || {
+        r.fake.cancelled.load(Ordering::SeqCst) == 1
+    });
+    assert!(!r.known(), "the state let it go");
+}
+
+#[test]
+fn a_line_that_is_no_request_ends_the_session() {
+    let r = rig();
+    let mut agent = r.agent();
+    agent.asks.write_all(b"{\"id\":1,\"body\":{}}\n").unwrap();
+    assert_eq!(agent.reply(), None);
+    r.gone();
+}
+
+#[test]
+fn a_panic_answers_and_the_session_goes_on() {
+    let r = rig();
+    let mut agent = r.agent();
+    assert_eq!(agent.refused(list(r"D:\panique", 0, 10)), session::BROKEN);
+    assert!(matches!(agent.ask(Request::Status), Reply::Status(_)));
+}
+
+#[test]
+fn a_reply_longer_than_a_frame_is_said() {
+    let r = rig();
+    let mut agent = r.agent();
+    let refused = agent.refused(list(r"D:\enorme", 0, 10));
+    assert!(refused.contains("trop longue"), "{refused}");
+    assert!(matches!(agent.ask(Request::Status), Reply::Status(_)));
+}
+
+#[test]
+fn eight_requests_at_once_and_the_ninth_waits() {
+    let r = rig();
+    let mut agent = r.agent();
+    let asked = session::RUNNING as u64 + 1;
+    for id in 0..asked {
+        agent.send(id, names("bloque", None, 10));
+    }
+    until("eight requests", || {
+        r.fake.gate.waiting() == session::RUNNING
+    });
+    // another session has its own
+    assert!(matches!(r.agent().ask(Request::Status), Reply::Status(_)));
+    r.fake.gate.open();
+    let mut ids: Vec<u64> = (0..asked)
+        .map(|_| agent.reply().expect("a reply").id)
+        .collect();
+    ids.sort_unstable();
+    assert_eq!(ids, (0..asked).collect::<Vec<_>>());
+    assert_eq!(
+        r.fake.gate.most.load(Ordering::SeqCst),
+        session::RUNNING,
+        "never more at once"
+    );
+}
+
+/// A client that takes no reply holds up neither the others nor the end of its own session.
+#[test]
+fn a_client_that_does_not_read_holds_nothing_up() {
+    let r = rig();
+    let (replies, mut asks) = r.connect(PROTOCOL);
+    for id in 0..20 {
+        let body = list(r"D:\long", 0, 1000);
+        write_frame(&mut asks, &Frame { id, body }).unwrap();
+    }
+    // the welcome and the first byte of a reply no pipe holds whole: Hold is writing it
+    let (send, begun) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut one = [0];
+        let mut replies = replies;
+        while replies.read_exact(&mut one).is_ok() && one != *b"\n" {}
+        let read = replies.read_exact(&mut one).is_ok();
+        let _ = send.send((read, replies));
+    });
+    let (read, replies) = begun.recv_timeout(LONG).expect("a reply begun");
+    assert!(read);
+    assert!(matches!(r.agent().ask(Request::Status), Reply::Status(_)));
+    drop(asks);
+    r.gone();
+    // (its threads were still writing)
+    drop(replies);
+    until("its threads' end", || Arc::strong_count(&r.agents) == 1);
+}
+
+#[test]
+fn a_hub_gone_fails_the_requests() {
+    let mut r = rig();
+    let mut agent = r.agent();
+    r.hub = None;
+    // (a thread of the hub may hold it a moment more)
+    let end = Instant::now() + LONG;
+    let refused = loop {
+        if let Reply::Failed { message } = agent.ask(Request::Status) {
+            break message;
+        }
+        assert!(Instant::now() < end, "still answered");
+    };
+    assert_eq!(refused, "Hold se ferme.");
+    for ask in [
+        list(r"D:\x", 0, 10),
+        Request::Show {
+            path: r"D:\x".into(),
+        },
+    ] {
+        assert_eq!(agent.refused(ask), "Hold se ferme.");
+    }
+    // a new agent is still greeted, and told the same
+    assert_eq!(r.agent().refused(Request::Status), "Hold se ferme.");
+    let gone: HubHandle = r.agents.hub.clone();
+    assert_eq!(gone.intent_wait(|_| ((), Effects::default())), None);
+}
