@@ -87,13 +87,16 @@ test("the WebView's own keys are swallowed and do nothing", () => {
   for (const init of [
     { key: "F9", code: "F9" },
     { key: "+", code: "Equal", ctrlKey: true, shiftKey: true },
-    { key: "-", code: "Minus", ctrlKey: true },
     { key: "F12", code: "F12" },
   ]) {
     const { event, ran } = keydown(init);
     expect(ran, init.key).toEqual([]);
     expect(event.defaultPrevented, init.key).toBe(true);
   }
+  // (Ctrl - is « Taille de l'interface » now, lot 6: Hold's, not the WebView's zoom)
+  const smaller = keydown({ key: "-", code: "Minus", ctrlKey: true });
+  expect(smaller.ran).toEqual(["uiScaleDown"]);
+  expect(smaller.event.defaultPrevented).toBe(true);
 });
 
 test("the arrows move the cursor; ← and → are the Icons view's, and still move a caret in the field", () => {
@@ -149,7 +152,7 @@ test("Space, Insert and Shift ↑ ↓ mark; the keypad's + - * / are told from t
   expect(matchKey(keymap, press("*", "Backslash"))).toBeNull();
   expect(matchKey(keymap, press("-", "Digit6"))).toBeNull();
   expect(matchKey(keymap, press("/", "Slash", { shift: true }))).toBeNull();
-  expect(matchKey(keymap, press("-", "Minus", { ctrl: true }))).toBeNull();
+  expect(matchKey(keymap, press("-", "Minus", { ctrl: true }))).toBe("uiScaleDown");
   const space = keydown({ key: " ", code: "Space" });
   expect(space.ran).toEqual(["mark"]);
   expect(space.event.defaultPrevented, "the list does not scroll").toBe(true);

@@ -315,6 +315,12 @@ pub enum Action {
     Settings,
     /// Ctrl Alt T: the terminal of Ligne de commande in the active pane's folder (lot 6).
     OpenTerminal,
+    /// Ctrl =: « Taille de l'interface » one step up (lot 6).
+    UiScaleUp,
+    /// Ctrl -: one step down.
+    UiScaleDown,
+    /// Ctrl 0: back to 100 %.
+    UiScaleReset,
 }
 
 /// Where a key works: the rule of `docs/shortcuts.md` « Règles », a key of one context may
@@ -526,6 +532,9 @@ pub fn default_keymap() -> Vec<KeyBinding> {
         ("Ctrl+/", CommandLine),
         ("Ctrl+,", Settings),
         ("Ctrl+Alt+T", OpenTerminal),
+        ("Ctrl+=", UiScaleUp),
+        ("Ctrl+-", UiScaleDown),
+        ("Ctrl+Digit0", UiScaleReset),
         ("Ctrl+E", CommandHistory),
         ("Ctrl+ArrowDown", CommandHistory),
         ("Tab", Complete),
@@ -1029,6 +1038,9 @@ mod tests {
         ("Recherche avancée", Action::AdvancedSearch),
         ("Paramètres", Action::Settings),
         ("Ouvrir un terminal ici", Action::OpenTerminal),
+        ("Agrandir l’interface", Action::UiScaleUp),
+        ("Réduire l’interface", Action::UiScaleDown),
+        ("Interface à 100 %", Action::UiScaleReset),
         ("Rechercher dans le contenu", Action::AdvancedSearchContent),
         ("Arrêter la recherche", Action::SearchStop),
     ];
@@ -1256,6 +1268,51 @@ mod tests {
                 alt_graph,
             },
         )
+    }
+
+    /// « Taille de l'interface »: `=` and `-` by the character typed (AZERTY's `-` is on the
+    /// 6 key, its `=` right of `)`), `0` by its place; the keypad's `-` and `+` keep Total
+    /// Commander's marks.
+    #[test]
+    fn the_interface_size_keys_match_on_azerty_and_qwerty() {
+        use Action::{UiScaleDown, UiScaleReset, UiScaleUp, UnmarkAll};
+        // QWERTY
+        assert_eq!(
+            press("=", "Equal", true, false, false, false),
+            Some(UiScaleUp)
+        );
+        assert_eq!(
+            press("-", "Minus", true, false, false, false),
+            Some(UiScaleDown)
+        );
+        assert_eq!(
+            press("0", "Digit0", true, false, false, false),
+            Some(UiScaleReset)
+        );
+        // AZERTY
+        assert_eq!(
+            press("=", "Equal", true, false, false, false),
+            Some(UiScaleUp)
+        );
+        assert_eq!(
+            press("-", "Digit6", true, false, false, false),
+            Some(UiScaleDown)
+        );
+        assert_eq!(
+            press("à", "Digit0", true, false, false, false),
+            Some(UiScaleReset)
+        );
+        // the keypad: its 0 with Num Lock on, but not its - (Ctrl Num- unmarks all)
+        assert_eq!(
+            press("0", "Numpad0", true, false, false, false),
+            Some(UiScaleReset)
+        );
+        assert_eq!(
+            press("-", "NumpadSubtract", true, false, false, false),
+            Some(UnmarkAll)
+        );
+        // without Ctrl, nothing of the sort
+        assert_eq!(press("=", "Equal", false, false, false, false), None);
     }
 
     #[test]
@@ -1500,8 +1557,11 @@ mod tests {
         assert_eq!(press("*", "Backslash", false, false, false, false), None);
         assert_eq!(press("-", "Digit6", false, false, false, false), None);
         assert_eq!(press("/", "Slash", false, false, true, false), None);
-        // Ctrl and the main - is the WebView's zoom, swallowed but not Ctrl Num-
-        assert_eq!(press("-", "Minus", true, false, false, false), None);
+        // Ctrl and the main - is « Taille de l'interface » (lot 6), not Ctrl Num-
+        assert_eq!(
+            press("-", "Minus", true, false, false, false),
+            Some(Action::UiScaleDown)
+        );
     }
 
     #[test]

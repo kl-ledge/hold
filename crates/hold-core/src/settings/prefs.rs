@@ -77,26 +77,110 @@ pub struct Startup {
     pub panes: StartupPanes,
 }
 
-/// The text's size in both windows (`display.textSize`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// « Taille de l'interface » (`display.uiScale`): the whole of both windows, title bar
+/// included, in percent, on top of Windows' own scale. One of [`UiScale::STEPS`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(transparent)]
+pub struct UiScale(u16);
+
+impl UiScale {
+    /// The steps the setting offers, and `Ctrl =` and `Ctrl -` go through.
+    pub const STEPS: [u16; 5] = [100, 125, 150, 175, 200];
+
+    /// The scale at `percent`, when it is a step.
+    pub fn new(percent: u16) -> Option<Self> {
+        Self::STEPS.contains(&percent).then_some(Self(percent))
+    }
+
+    /// In percent.
+    pub fn percent(self) -> u16 {
+        self.0
+    }
+
+    /// The next step up (`Ctrl =`); the same at 200 %.
+    #[must_use]
+    pub fn up(self) -> Self {
+        Self::STEPS
+            .into_iter()
+            .find(|&s| s > self.0)
+            .map_or(self, Self)
+    }
+
+    /// The next step down (`Ctrl -`); the same at 100 %.
+    #[must_use]
+    pub fn down(self) -> Self {
+        Self::STEPS
+            .into_iter()
+            .rev()
+            .find(|&s| s < self.0)
+            .map_or(self, Self)
+    }
+}
+
+impl Default for UiScale {
+    fn default() -> Self {
+        Self(100)
+    }
+}
+
+impl<'de> Deserialize<'de> for UiScale {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let percent = u16::deserialize(d)?;
+        Self::new(percent).ok_or_else(|| {
+            serde::de::Error::custom(format!("{percent} is not a step of the interface's size"))
+        })
+    }
+}
+
+/// « Taille du texte », the setting `display.uiScale` replaced (`display.textSize`): read
+/// from a file written before, as its scale, and no longer written.
+#[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum TextSize {
-    /// Petite.
+enum TextSize {
     Small,
-    /// Normale.
-    #[default]
     Normal,
-    /// Grande.
     Large,
+}
+
+impl TextSize {
+    /// The owner's choice (2026-12-24): Petite and Normale 100 %, Grande 125 %.
+    fn scale(self) -> UiScale {
+        match self {
+            Self::Small | Self::Normal => UiScale(100),
+            Self::Large => UiScale(125),
+        }
+    }
 }
 
 /// `display`. Colonnes and Couleurs come in later PRs of lot 6.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(rename_all = "camelCase", from = "DisplayRead")]
 pub struct Display {
-    /// `display.textSize`.
-    #[serde(deserialize_with = "or_default")]
-    pub text_size: TextSize,
+    /// `display.uiScale`.
+    pub ui_scale: UiScale,
+}
+
+/// `display` as a file holds it: `uiScale`, or `textSize` from before it.
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct DisplayRead {
+    ui_scale: Option<Value>,
+    text_size: Option<Value>,
+}
+
+impl From<DisplayRead> for Display {
+    fn from(read: DisplayRead) -> Self {
+        // (`uiScale` written wins, even not understood; `textSize` only stands in for it
+        // when it is not written)
+        let ui_scale = match (read.ui_scale, read.text_size) {
+            (Some(v), _) => UiScale::deserialize(v).unwrap_or_default(),
+            (None, Some(v)) => {
+                TextSize::deserialize(v).map_or_else(|_| UiScale::default(), TextSize::scale)
+            }
+            (None, None) => UiScale::default(),
+        };
+        Self { ui_scale }
+    }
 }
 
 /// The column a new tab sorts by (`panes.newTabSort.by`).
@@ -303,6 +387,7 @@ const LENIENT: &[(&str, Reads)] = &[
     ("startup.tabs", reads::<StartupTabs>),
     ("startup.panes", reads::<StartupPanes>),
     ("display", Value::is_object),
+    ("display.uiScale", reads::<UiScale>),
     ("display.textSize", reads::<TextSize>),
     ("panes", Value::is_object),
     ("panes.newTabView", reads::<View>),
@@ -358,7 +443,7 @@ mod tests {
         assert_eq!(p.accent, None);
         assert_eq!(p.startup.tabs, StartupTabs::Restore);
         assert_eq!(p.startup.panes, StartupPanes::Last);
-        assert_eq!(p.display.text_size, TextSize::Normal);
+        assert_eq!(p.display.ui_scale.percent(), 100);
         assert_eq!(p.panes.new_tab_view, View::Details);
         assert_eq!(p.panes.new_tab_sort.spec(), SortSpec::default());
         assert_eq!(p.panes.new_tab_path, NewTabPath::Same);
@@ -372,7 +457,7 @@ mod tests {
         let v = json!({
             "theme": "dark", "accent": "sage",
             "startup": { "tabs": "home", "panes": "two" },
-            "display": { "textSize": "large" },
+            "display": { "uiScale": 150 },
             "panes": { "newTabView": "icons", "newTabSort": { "by": "size", "desc": true },
                        "newTabPath": "home", "newTabAt": "end" },
             "commandLine": { "visible": false,
@@ -382,7 +467,7 @@ mod tests {
         assert_eq!(p.theme, ThemeChoice::Dark);
         assert_eq!(p.accent, Some(Accent::Sage));
         assert_eq!(p.startup.panes, StartupPanes::Two);
-        assert_eq!(p.display.text_size, TextSize::Large);
+        assert_eq!(p.display.ui_scale.percent(), 150);
         assert_eq!(
             p.panes.new_tab_sort.spec(),
             SortSpec {
@@ -414,7 +499,7 @@ mod tests {
         assert_eq!(p.accent, None);
         assert_eq!(p.startup.tabs, StartupTabs::Restore);
         assert_eq!(p.startup.panes, StartupPanes::Two, "its neighbour kept");
-        assert_eq!(p.display.text_size, TextSize::Normal);
+        assert_eq!(p.display.ui_scale, UiScale::default());
         assert_eq!(p.panes.new_tab_sort.by, NewTabSortBy::Name);
         assert!(p.command_line.visible);
         // (a terminal written, its shell not understood: that part takes its default)
@@ -435,5 +520,73 @@ mod tests {
             );
         }
         assert_eq!(notes.len(), 7, "{notes:?}");
+    }
+
+    fn scale_read(display: Value) -> (u16, Vec<String>) {
+        let v = json!({ "display": display });
+        let p: Prefs = serde_json::from_value(v.clone()).unwrap();
+        (p.display.ui_scale.percent(), notes(&v))
+    }
+
+    /// The owner's choice (2026-12-24): a `textSize` written before reads as its scale.
+    #[test]
+    fn a_text_size_written_before_reads_as_its_scale() {
+        assert_eq!(scale_read(json!({ "textSize": "small" })), (100, vec![]));
+        assert_eq!(scale_read(json!({ "textSize": "normal" })), (100, vec![]));
+        assert_eq!(scale_read(json!({ "textSize": "large" })), (125, vec![]));
+        let (scale, notes) = scale_read(json!({ "textSize": "huge" }));
+        assert_eq!(scale, 100);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].starts_with("display.textSize:"), "{notes:?}");
+    }
+
+    #[test]
+    fn a_written_scale_wins_over_a_text_size() {
+        let both = json!({ "uiScale": 175, "textSize": "large" });
+        assert_eq!(scale_read(both), (175, vec![]));
+        // (even not understood: what was written last is the scale)
+        let (scale, notes) = scale_read(json!({ "uiScale": 110, "textSize": "large" }));
+        assert_eq!(scale, 100);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].starts_with("display.uiScale:"), "{notes:?}");
+    }
+
+    #[test]
+    fn the_scale_reads_its_five_steps_only() {
+        for step in UiScale::STEPS {
+            assert_eq!(scale_read(json!({ "uiScale": step })), (step, vec![]));
+        }
+        for wrong in [
+            json!(0),
+            json!(90),
+            json!(130),
+            json!(250),
+            json!("125"),
+            json!(1.25),
+        ] {
+            let (scale, notes) = scale_read(json!({ "uiScale": wrong }));
+            assert_eq!((scale, notes.len()), (100, 1), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn the_scale_steps_up_and_down_within_its_bounds() {
+        let at = |p| UiScale::new(p).unwrap();
+        assert_eq!(at(100).up(), at(125));
+        assert_eq!(at(175).up(), at(200));
+        assert_eq!(at(200).up(), at(200));
+        assert_eq!(at(125).down(), at(100));
+        assert_eq!(at(100).down(), at(100));
+        assert_eq!(UiScale::new(110), None);
+    }
+
+    #[test]
+    fn the_scale_is_written_as_a_number_and_text_size_is_not() {
+        let p: Prefs =
+            serde_json::from_value(json!({ "display": { "textSize": "large" } })).unwrap();
+        assert_eq!(
+            serde_json::to_value(p).unwrap()["display"],
+            json!({ "uiScale": 125 })
+        );
     }
 }
