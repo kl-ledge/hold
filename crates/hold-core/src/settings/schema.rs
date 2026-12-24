@@ -154,6 +154,10 @@ pub struct Settings {
     /// The function key bar is shown (the default). Not a boolean: the default.
     #[serde(deserialize_with = "function_bar_or_default")]
     pub function_bar: bool,
+    /// Agents may connect to this Hold (the default): off, its pipe is closed. Not a boolean:
+    /// the default.
+    #[serde(deserialize_with = "agents_or_default")]
+    pub agents: bool,
     /// The program F4 opens files in: its path (`editor`). Absent by default: Notepad. Not a
     /// string, or a blank one: Notepad.
     #[serde(
@@ -225,6 +229,7 @@ impl Default for Settings {
             keymap: serde_json::Value::Null,
             letters: Letters::QuickFilter,
             function_bar: true,
+            agents: true,
             editor: None,
             command_history: Vec::new(),
             favorites: serde_json::Value::Array(Vec::new()),
@@ -245,6 +250,7 @@ type Reads = fn(&Value) -> bool;
 const LENIENT: &[(&str, Reads)] = &[
     ("letters", |v| Letters::deserialize(v).is_ok()),
     ("functionBar", Value::is_boolean),
+    ("agents", Value::is_boolean),
     ("editor", |v| v.is_null() || v.is_string()),
     ("commandHistory", |v| {
         v.as_array().is_some_and(|l| l.iter().all(Value::is_string))
@@ -252,8 +258,8 @@ const LENIENT: &[(&str, Reads)] = &[
 ];
 
 /// What a settings document holds that Hold reads leniently and cannot use as written: one
-/// note each, for the log. `letters`, `functionBar` and `editor` then take their default, and
-/// `commandHistory` keeps its strings.
+/// note each, for the log. `letters`, `functionBar`, `agents` and `editor` then take their
+/// default, and `commandHistory` keeps its strings.
 pub fn lenient_notes(document: &Value) -> Vec<String> {
     let mut notes: Vec<String> = LENIENT
         .iter()
@@ -271,6 +277,10 @@ fn letters_or_default<'de, D: Deserializer<'de>>(d: D) -> Result<Letters, D::Err
 }
 
 fn function_bar_or_default<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    Ok(Value::deserialize(d)?.as_bool().unwrap_or(true))
+}
+
+fn agents_or_default<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
     Ok(Value::deserialize(d)?.as_bool().unwrap_or(true))
 }
 
@@ -366,6 +376,28 @@ mod tests {
         .unwrap();
         assert_eq!(read.letters, Letters::QuickJump);
         assert!(!read.function_bar);
+    }
+
+    #[test]
+    fn agents_are_on_unless_said() {
+        let read = |doc: Value| {
+            let notes = lenient_notes(&doc).len();
+            let s: Settings = serde_json::from_value(doc).unwrap();
+            (s.agents, notes)
+        };
+        assert_eq!(read(serde_json::json!({})), (true, 0));
+        assert_eq!(read(serde_json::json!({"agents": true})), (true, 0));
+        assert_eq!(read(serde_json::json!({"agents": false})), (false, 0));
+        assert_eq!(read(serde_json::json!({"agents": "non"})), (true, 1));
+        for agents in [true, false] {
+            let kept = Settings {
+                agents,
+                ..Settings::default()
+            };
+            let written = serde_json::to_value(&kept).unwrap();
+            assert_eq!(written["agents"], agents);
+            assert_eq!(serde_json::from_value::<Settings>(written).unwrap(), kept);
+        }
     }
 
     #[test]

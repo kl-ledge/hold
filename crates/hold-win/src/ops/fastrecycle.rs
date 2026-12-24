@@ -340,7 +340,7 @@ fn owned_by_user_or_system(owner: Option<&str>, user: &str) -> bool {
 /// # Safety
 ///
 /// `sid` points to a valid SID for the length of the call.
-unsafe fn sid_string(sid: windows::Win32::Security::PSID) -> Option<String> {
+pub(crate) unsafe fn sid_string(sid: windows::Win32::Security::PSID) -> Option<String> {
     use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
     let mut text = PWSTR::null();
     // SAFETY: `sid` is valid (the caller's promise); the text Windows allocates is read, then
