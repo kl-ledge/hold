@@ -44,7 +44,8 @@ class Component extends DCLogic {
     // Columns step aside in this order when Nom would go under NAME_MIN; they stay checked in Affichage › Colonnes.
     const order = ['ext', 'modified', 'size'];
     let shown = ['ext', 'size', 'modified'];
-    const room = (cols) => pane - 36 - cols.reduce((n, c) => n + own[c] + 8, 0);
+    // Room left to Nom; the « ⋯ n » marker takes about 30 px (its text and its gap) once a column is hidden.
+    const room = (cols) => pane - 36 - cols.reduce((n, c) => n + own[c] + 8, 0) - (cols.length < 3 ? 30 : 0);
     if (this.props.regle !== 'aujourdhui') for (const c of order) { if (room(shown) >= NAME_MIN) break; shown = shown.filter((x) => x !== c); }
     const hidden = ['ext', 'size', 'modified'].filter((c) => !shown.includes(c));
     const names = { ext: 'Ext.', size: 'Taille', modified: 'Modifié' };
