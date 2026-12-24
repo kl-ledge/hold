@@ -492,3 +492,81 @@ fn the_copies_settings_go_to_the_engine_and_reset() {
     let fx = core.reload_settings(Some(core.settings()), s, Vec::new());
     assert_eq!(fx.copies.unwrap().speed_limit, Some(5));
 }
+
+fn columns(ids: &[crate::settings::ColumnId]) -> Vec<crate::settings::Column> {
+    ids.iter()
+        .map(|&id| crate::settings::Column { id, width: None })
+        .collect()
+}
+
+#[test]
+fn the_columns_are_kept_with_the_name_and_once_each() {
+    use crate::settings::ColumnId::{Attributes, Ext, Modified, Name, Size};
+    let mut core = sample();
+    set(
+        &mut core,
+        SettingChange::Columns(columns(&[Size, Attributes, Size])),
+    );
+    assert_eq!(
+        core.prefs().display.columns,
+        columns(&[Name, Size, Attributes])
+    );
+    assert_eq!(core.settings_view().not_default.display, 1);
+    // a width pulled in the pane: kept within bounds, not undoable, nothing said
+    let last = core.settings_view().last.clone();
+    core.column_width(Size, 5);
+    core.column_width(Ext, 80);
+    let shown = &core.prefs().display.columns;
+    assert_eq!(shown[1].width, Some(24));
+    assert!(
+        shown.iter().all(|c| c.id != Ext),
+        "a column not shown stays so"
+    );
+    assert_eq!(core.settings_view().last, last);
+    // reset: Hold's four
+    set(
+        &mut core,
+        SettingChange::Reset(crate::state::SettingsSection::Display),
+    );
+    assert_eq!(
+        core.prefs().display.columns,
+        columns(&[Name, Ext, Size, Modified])
+    );
+}
+
+#[test]
+fn the_rows_follow_the_columns() {
+    use crate::entry::{Entry, EntryKind, attrs};
+    use crate::settings::ColumnId::{Attributes, Name, Size};
+    let mut core = super::tests::listed(
+        r"D:\x",
+        vec![Entry::new(
+            "rapport.pdf",
+            EntryKind::File,
+            1,
+            0,
+            attrs::READONLY | attrs::ARCHIVE,
+        )],
+    );
+    let rows = |core: &Core| {
+        let v = tab_view(core);
+        core.rows(v.id, v.generation, 0, 10).unwrap().rows
+    };
+    let r = &rows(&core)[1];
+    assert_eq!(
+        (r.0.as_str(), r.1.as_str(), &r.7),
+        ("rapport", "pdf", &None)
+    );
+    set(
+        &mut core,
+        SettingChange::Columns(columns(&[Name, Size, Attributes])),
+    );
+    let all = rows(&core);
+    assert_eq!(all[0].7.as_deref(), Some(""), "..: no attribute");
+    let r = &all[1];
+    assert_eq!(
+        (r.0.as_str(), r.1.as_str(), r.7.as_deref()),
+        ("rapport.pdf", "", Some("LA"))
+    );
+    assert_eq!(crate::rows::attributes(0x27), "LCSA");
+}
