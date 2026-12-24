@@ -223,11 +223,9 @@ pub struct Terminal {
     /// `shell`.
     #[serde(deserialize_with = "or_default")]
     pub shell: Shell,
-    /// The WSL distribution, with `shell: "wsl"`; none: WSL's default one.
-    #[serde(
-        deserialize_with = "or_default",
-        skip_serializing_if = "Option::is_none"
-    )]
+    /// The WSL distribution, with `shell: "wsl"`; none: WSL's default one, written `null`
+    /// (left out, the merge would keep the one written before).
+    #[serde(deserialize_with = "or_default")]
     pub distro: Option<String>,
 }
 

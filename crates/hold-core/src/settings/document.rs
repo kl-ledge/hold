@@ -166,13 +166,59 @@ mod tests {
             },
             ..Settings::default()
         };
+        let mut full = full;
+        full.prefs.command_line.terminal = Some(crate::settings::Terminal {
+            distro: Some("Ubuntu".into()),
+            ..Default::default()
+        });
         let all = serde_json::to_value(&full).unwrap();
-        let by_default = serde_json::to_value(Settings::default()).unwrap();
+        // (a nested object present but each value at its default: none may be left out,
+        // the merge would keep what was written before)
+        let mut defaults = Settings::default();
+        defaults.prefs.command_line.terminal = Some(Default::default());
+        let by_default = serde_json::to_value(&defaults).unwrap();
         for key in keys(&all) {
             assert!(
                 by_default.get(key).is_some() || SKIPPED_WHEN_EMPTY.contains(&key),
                 "{key} is left out when empty: add it to SKIPPED_WHEN_EMPTY"
             );
         }
+        nested_keys_kept(&all, &by_default, "");
+    }
+
+    /// Every key of an object nested in `all` is in `by_default` too.
+    fn nested_keys_kept(all: &Value, by_default: &Value, at: &str) {
+        let (Value::Object(all), Value::Object(by_default)) = (all, by_default) else {
+            return;
+        };
+        for (key, value) in all {
+            let Some(default) = by_default.get(key) else {
+                assert!(at.is_empty(), "{at}.{key} is left out when empty: write it");
+                continue;
+            };
+            nested_keys_kept(value, default, &format!("{at}.{key}"));
+        }
+    }
+
+    /// The review's probe: « WSL : la distribution par défaut » after Ubuntu leaves no
+    /// `distro` in the file.
+    #[test]
+    fn a_cleared_distribution_leaves_the_file() {
+        use crate::settings::{Shell, Terminal};
+        let document = json!({ "version": 2, "commandLine": { "visible": true,
+            "terminal": { "host": "wt", "shell": "wsl", "distro": "Ubuntu" } } });
+        let mut s: Settings = serde_json::from_value(document.clone()).unwrap();
+        s.prefs.command_line.terminal = Some(Terminal {
+            shell: Shell::Wsl,
+            ..Terminal::default()
+        });
+        let out = merged(&document, &s);
+        let back: Settings = serde_json::from_value(out.clone()).unwrap();
+        assert_eq!(
+            back.prefs.command_line.terminal.unwrap().distro,
+            None,
+            "the file says {}",
+            out["commandLine"]
+        );
     }
 }
