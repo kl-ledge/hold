@@ -384,7 +384,7 @@ Validées entre 08:30Z et 08:32Z, « avec les recommandations », sauf la 6. Les
 - **Liste déroulante ouverte** : le style des menus de Hold (`.hold-menu` : carte, 4 px de marge, lignes de 30 px, survol `--raise`), avec une coche corail devant le choix actif (`Liste.dc.html`).
 - **Accent** : avec Berth et un thème autre que « Comme Berth », les pastilles sont actives et la phrase sous Thème disparaît. Sans Berth, ou sans « Comme Berth », un accent `null` vaut Corail : l'anneau est sur Corail et la note « Celui de Berth » n'est pas montrée. Pastilles grisées : opacité 0,5, comme les actions grisées.
 - **Engrenage de la fenêtre des fichiers** : celui de `docs/mockups/canvas/Main.dc.html` (32 × 28 px, rayon 8, icône 16 px en `--ink2`), survol comme les autres boutons de la barre de titre.
-- **Taille de l'interface** (remplace « Taille du texte », décision du propriétaire du 2026-12-24 à 14:00Z) : elle agrandit tout, la barre de titre, la fenêtre des fichiers et la fenêtre Paramètres, et s'ajoute à la mise à l'échelle de Windows.
+- **Taille de l'interface** (remplace « Taille du texte », décision du propriétaire du 2026-12-24 à 14:00Z) : elle agrandit tout, la barre de titre, la fenêtre des fichiers et la fenêtre Paramètres, et s'ajoute à la mise à l'échelle de Windows. La taille minimale de chaque fenêtre suit l'échelle (720 × 420 pour les fichiers, 960 × 640 pour Paramètres, multipliés par la taille de l'interface, plafonnés à la zone de travail de l'écran) : une fenêtre plus petite grandit en restant sur l'écran, une fenêtre agrandie ne bouge pas (décision de pilot-lead, 2026-12-24 14:15Z).
 
 ### Validé par le propriétaire (2026-12-24 à 10:50Z, qitem-human-answer-5f462d496c9e35463013)
 
