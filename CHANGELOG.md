@@ -2,6 +2,13 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
+## Unreleased
+
+### Features
+
+- letters typed in a pane filter it, as Ctrl S then these letters; Ctrl / goes to the command line. `letters` in `settings.json` still sends them to the command line (`"commandLine"`) or the quick jump. The change applies once to existing settings too: whoever chose `"commandLine"` on purpose writes it again
+- with two panes, closing the only tab of a pane closes the pane; Ctrl F11 brings it back on the right with its tab
+
 ## 0.5.0 - 2026-12-23
 
 Lot 5, PR 3: the advanced search and the results tab. Tested on Linux with fake drives, the search's Windows tests run on a real PC; not yet tried in the window nor measured on Windows (docs/recette/2026-12-23-lot-5.md).
