@@ -124,7 +124,8 @@ pub use search::{
     SearchRow, SearchView,
 };
 pub use settings::{
-    LastChange, NoteTopic, SettingChange, SettingsFile, SettingsNote, SettingsValues, SettingsView,
+    LastChange, NotDefault, NoteTopic, SettingChange, SettingsFile, SettingsNote, SettingsSection,
+    SettingsValues, SettingsView,
 };
 pub use tab::View;
 pub use watch::WatchJob;

@@ -46,11 +46,81 @@ pub enum SettingChange {
     NewTabAt(NewTabAt),
     /// The command line shown under the panes (`commandLine.visible`).
     CommandLine(bool),
-    /// The terminal Ctrl Alt T opens (`commandLine.terminal`).
-    Terminal(Terminal),
+    /// The terminal Ctrl Alt T opens (`commandLine.terminal`); `None`: the default.
+    Terminal(Option<Terminal>),
     /// The command line's history (`commandHistory`): `[]` is « Effacer », and Annuler
     /// gives it back.
     CommandHistory(Vec<String>),
+    /// « Rétablir cette rubrique »: every setting of the section back to its default, one
+    /// change for Annuler.
+    Reset(SettingsSection),
+    /// Several settings at once: what a reset replaced, that Annuler puts back. Kept by the
+    /// state only, never written nor sent by a view.
+    #[serde(skip)]
+    Several(Vec<SettingChange>),
+}
+
+/// A section of the Settings window that « Rétablir cette rubrique » resets (PR 4 adds
+/// Favoris and the others).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SettingsSection {
+    /// Général: theme, accent, startup tabs and panes.
+    General,
+    /// Affichage: text size, hidden files.
+    Display,
+    /// Volets et onglets: the new tab's view, sort, path and position, the function key bar,
+    /// a letter alone.
+    Panes,
+    /// Ligne de commande: shown, its terminal (not the history: « Effacer » is its own).
+    CommandLine,
+}
+
+impl SettingsSection {
+    /// The settings of the section, each at its default.
+    fn defaults(self) -> Vec<SettingChange> {
+        let d = Settings::default();
+        let p = d.prefs;
+        match self {
+            Self::General => vec![
+                SettingChange::Theme(p.theme),
+                SettingChange::Accent(p.accent),
+                SettingChange::StartupTabs(p.startup.tabs),
+                SettingChange::StartupPanes(p.startup.panes),
+            ],
+            Self::Display => vec![
+                SettingChange::TextSize(p.display.text_size),
+                SettingChange::ShowHidden(d.show_hidden),
+            ],
+            Self::Panes => vec![
+                SettingChange::NewTabView(p.panes.new_tab_view),
+                SettingChange::NewTabSort(p.panes.new_tab_sort),
+                SettingChange::NewTabPath(p.panes.new_tab_path),
+                SettingChange::NewTabAt(p.panes.new_tab_at),
+                SettingChange::FunctionBar(d.function_bar),
+                SettingChange::Letters(d.letters),
+            ],
+            Self::CommandLine => vec![
+                SettingChange::CommandLine(p.command_line.visible),
+                SettingChange::Terminal(p.command_line.terminal),
+            ],
+        }
+    }
+}
+
+/// How many settings of each section are not at their default: « Rétablir cette rubrique »
+/// says it, and is greyed at 0.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotDefault {
+    /// Général.
+    pub general: usize,
+    /// Affichage.
+    pub display: usize,
+    /// Volets et onglets.
+    pub panes: usize,
+    /// Ligne de commande.
+    pub command_line: usize,
 }
 
 fn swap<T>(at: &mut T, value: T) -> T {
@@ -157,6 +227,8 @@ pub struct SettingsView {
     /// The terminals and shells this PC has, for Ligne de commande's lists (one not there
     /// is shown « introuvable »); `None` until found.
     pub terminals: Option<crate::terminal::Installed>,
+    /// How many settings of each section are not at their default.
+    pub not_default: NotDefault,
 }
 
 /// The Settings window's part of the state.
@@ -193,6 +265,17 @@ impl SettingChange {
             Self::CommandLine(_) => "commandLine",
             Self::Terminal(_) => "terminal",
             Self::CommandHistory(_) => "commandHistory",
+            Self::Reset(_) => "reset",
+            Self::Several(_) => "several",
+        }
+    }
+
+    /// The settings the change touches, by their names: several for a reset.
+    fn keys(&self) -> Vec<&'static str> {
+        match self {
+            Self::Reset(section) => section.defaults().iter().map(Self::key).collect(),
+            Self::Several(all) => all.iter().flat_map(Self::keys).collect(),
+            one => vec![one.key()],
         }
     }
 
@@ -247,6 +330,39 @@ impl Core {
         fx
     }
 
+    /// The current value of the setting `like` changes, as a change.
+    fn current(&self, like: &SettingChange) -> SettingChange {
+        let p = &self.prefs;
+        match like {
+            SettingChange::ShowHidden(_) => SettingChange::ShowHidden(self.show_hidden),
+            SettingChange::Letters(_) => SettingChange::Letters(self.letters),
+            SettingChange::FunctionBar(_) => SettingChange::FunctionBar(self.function_bar),
+            SettingChange::Editor(_) => SettingChange::Editor(self.editor.clone()),
+            SettingChange::CommandHistory(_) => {
+                SettingChange::CommandHistory(self.command_history.clone())
+            }
+            SettingChange::Theme(_) => SettingChange::Theme(p.theme),
+            SettingChange::Accent(_) => SettingChange::Accent(p.accent),
+            SettingChange::StartupTabs(_) => SettingChange::StartupTabs(p.startup.tabs),
+            SettingChange::StartupPanes(_) => SettingChange::StartupPanes(p.startup.panes),
+            SettingChange::TextSize(_) => SettingChange::TextSize(p.display.text_size),
+            SettingChange::NewTabView(_) => SettingChange::NewTabView(p.panes.new_tab_view),
+            SettingChange::NewTabSort(_) => SettingChange::NewTabSort(p.panes.new_tab_sort),
+            SettingChange::NewTabPath(_) => SettingChange::NewTabPath(p.panes.new_tab_path),
+            SettingChange::NewTabAt(_) => SettingChange::NewTabAt(p.panes.new_tab_at),
+            SettingChange::CommandLine(_) => SettingChange::CommandLine(p.command_line.visible),
+            SettingChange::Terminal(_) => SettingChange::Terminal(p.command_line.terminal.clone()),
+            other @ (SettingChange::Reset(_) | SettingChange::Several(_)) => other.clone(),
+        }
+    }
+
+    /// How many settings of `section` are not at their default.
+    fn not_default(&self, section: SettingsSection) -> usize {
+        (section.defaults().iter())
+            .filter(|d| self.current(d) != **d)
+            .count()
+    }
+
     /// Sets one setting; gives the change that puts the old value back.
     fn set_setting(&mut self, change: SettingChange, fx: &mut Effects) -> SettingChange {
         match change {
@@ -268,6 +384,19 @@ impl Core {
             }
             SettingChange::CommandHistory(h) => {
                 SettingChange::CommandHistory(std::mem::replace(&mut self.command_history, h))
+            }
+            SettingChange::Reset(section) => {
+                let changed: Vec<SettingChange> = (section.defaults().into_iter())
+                    .filter(|d| self.current(d) != *d)
+                    .collect();
+                let back = changed
+                    .into_iter()
+                    .map(|d| self.set_setting(d, fx))
+                    .collect();
+                SettingChange::Several(back)
+            }
+            SettingChange::Several(all) => {
+                SettingChange::Several(all.into_iter().map(|c| self.set_setting(c, fx)).collect())
             }
             SettingChange::Theme(v) => SettingChange::Theme(swap(&mut self.prefs.theme, v)),
             SettingChange::Accent(v) => SettingChange::Accent(swap(&mut self.prefs.accent, v)),
@@ -378,7 +507,7 @@ impl Core {
         s.seq += 1;
         s.file = SettingsFile::Reloaded { seq: s.seq };
         // (what Annuler would put back is gone when the file changed the same setting)
-        if s.undo.as_ref().is_some_and(|u| touched.contains(&u.key())) {
+        if (s.undo.as_ref()).is_some_and(|u| u.keys().iter().any(|k| touched.contains(k))) {
             s.undo = None;
             if let Some(last) = &mut s.last {
                 last.undoable = false;
@@ -467,6 +596,12 @@ impl Core {
             open: self.settings_open,
             berth: self.berth.as_ref().map(|b| b.accent),
             terminals: self.terminals.clone(),
+            not_default: NotDefault {
+                general: self.not_default(SettingsSection::General),
+                display: self.not_default(SettingsSection::Display),
+                panes: self.not_default(SettingsSection::Panes),
+                command_line: self.not_default(SettingsSection::CommandLine),
+            },
         }
     }
 }

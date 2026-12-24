@@ -172,14 +172,16 @@ impl Core {
                 let (tab, results) = (at.id, at.results_disk_folder());
                 // (a terminal cannot start inside an archive: beside it; nor in results)
                 let dir = results.unwrap_or_else(|| self.disk_folder(p, t));
-                let chosen = &self.prefs.command_line.terminal;
-                // (not found yet: the one chosen, as it is)
-                let (terminal, fell_back, missing) = match &self.terminals {
-                    Some(pc) => {
+                let chosen = self.prefs.command_line.terminal.as_ref();
+                // (none chosen: the default that is there, without alert; not found yet:
+                // the one chosen as it is, or Windows Terminal and PowerShell 7)
+                let (terminal, fell_back, missing) = match (&self.terminals, chosen) {
+                    (Some(pc), Some(chosen)) => {
                         let (opened, fell_back) = pc.resolve(chosen);
                         (opened, fell_back, pc.missing(chosen))
                     }
-                    None => (chosen.clone(), false, Vec::new()),
+                    (Some(pc), None) => (pc.default_terminal(), false, Vec::new()),
+                    (None, chosen) => (chosen.cloned().unwrap_or_default(), false, Vec::new()),
                 };
                 // (the alert line says it once a session)
                 if fell_back && !self.terminal_fell_back {

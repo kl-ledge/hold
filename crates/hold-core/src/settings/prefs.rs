@@ -238,16 +238,18 @@ pub struct CommandLine {
     /// The command line shown under the panes (`commandLine.visible`).
     #[serde(deserialize_with = "true_or_default")]
     pub visible: bool,
-    /// `commandLine.terminal`.
+    /// `commandLine.terminal`; `None` (`null`) until one is chosen: the default that is
+    /// there then, Windows Terminal and PowerShell 7, else the console and Windows
+    /// PowerShell, without any alert.
     #[serde(deserialize_with = "or_default")]
-    pub terminal: Terminal,
+    pub terminal: Option<Terminal>,
 }
 
 impl Default for CommandLine {
     fn default() -> Self {
         Self {
             visible: true,
-            terminal: Terminal::default(),
+            terminal: None,
         }
     }
 }
@@ -315,7 +317,7 @@ const LENIENT: &[(&str, Reads)] = &[
     ("panes.newTabAt", reads::<NewTabAt>),
     ("commandLine", Value::is_object),
     ("commandLine.visible", Value::is_boolean),
-    ("commandLine.terminal", Value::is_object),
+    ("commandLine.terminal", |v| v.is_null() || v.is_object()),
     ("commandLine.terminal.host", reads::<TerminalHost>),
     ("commandLine.terminal.shell", reads::<Shell>),
     ("commandLine.terminal.distro", |v| {
@@ -356,8 +358,7 @@ mod tests {
         assert_eq!(p.panes.new_tab_path, NewTabPath::Same);
         assert_eq!(p.panes.new_tab_at, NewTabAt::AfterActive);
         assert!(p.command_line.visible);
-        assert_eq!(p.command_line.terminal.host, TerminalHost::Wt);
-        assert_eq!(p.command_line.terminal.shell, Shell::Pwsh);
+        assert_eq!(p.command_line.terminal, None, "the default that is there");
     }
 
     #[test]
@@ -385,7 +386,10 @@ mod tests {
         );
         assert_eq!(p.panes.new_tab_at, NewTabAt::End);
         assert!(!p.command_line.visible);
-        assert_eq!(p.command_line.terminal.distro.as_deref(), Some("Ubuntu"));
+        assert_eq!(
+            p.command_line.terminal.as_ref().unwrap().distro.as_deref(),
+            Some("Ubuntu")
+        );
         assert_eq!(serde_json::to_value(&p).unwrap(), v, "written back as read");
         assert!(notes(&v).is_empty());
     }
@@ -407,7 +411,8 @@ mod tests {
         assert_eq!(p.display.text_size, TextSize::Normal);
         assert_eq!(p.panes.new_tab_sort.by, NewTabSortBy::Name);
         assert!(p.command_line.visible);
-        assert_eq!(p.command_line.terminal.shell, Shell::Pwsh);
+        // (a terminal written, its shell not understood: that part takes its default)
+        assert_eq!(p.command_line.terminal, Some(Terminal::default()));
         let notes = notes(&v);
         for path in [
             "theme",

@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use super::settings::{NotDefault, SettingsSection};
 use super::tests::{dir, file, listed, tab_view};
 use super::*;
 use crate::keymap::Action;
@@ -65,11 +66,11 @@ fn every_new_setting_applies_and_undoes() {
         SettingChange::NewTabPath(NewTabPath::Home),
         SettingChange::NewTabAt(NewTabAt::End),
         SettingChange::CommandLine(false),
-        SettingChange::Terminal(Terminal {
+        SettingChange::Terminal(Some(Terminal {
             host: TerminalHost::Console,
             shell: Shell::Wsl,
             distro: Some("Ubuntu".into()),
-        }),
+        })),
     ];
     for change in changes {
         let mut core = listed(r"D:\x", vec![]);
@@ -191,11 +192,11 @@ fn ctrl_comma_opens_the_settings_window() {
 #[test]
 fn ctrl_alt_t_opens_the_terminal_in_the_pane_s_folder() {
     let mut core = listed(r"D:\x", vec![]);
-    core.apply_setting(SettingChange::Terminal(Terminal {
+    core.apply_setting(SettingChange::Terminal(Some(Terminal {
         host: TerminalHost::Console,
         shell: Shell::Cmd,
         distro: None,
-    }));
+    })));
     let fx = core.act(Action::OpenTerminal, 10, 1);
     let job = fx.terminal.unwrap();
     assert_eq!(job.dir, PathBuf::from(r"D:\x"));
@@ -204,9 +205,35 @@ fn ctrl_alt_t_opens_the_terminal_in_the_pane_s_folder() {
     assert!(!job.fell_back, "not found yet: as chosen");
 }
 
+/// Windows Terminal and PowerShell 7 chosen in Ligne de commande.
+fn choose_windows_terminal(core: &mut Core) {
+    core.apply_setting(SettingChange::Terminal(Some(Terminal {
+        host: TerminalHost::Wt,
+        shell: Shell::Pwsh,
+        distro: None,
+    })));
+}
+
+#[test]
+fn none_chosen_opens_the_default_there_without_alert() {
+    let mut core = listed(r"D:\x", vec![]);
+    core.set_terminals(crate::terminal::Installed {
+        wt: false,
+        pwsh: true,
+        distros: vec![],
+    });
+    let job = core.act(Action::OpenTerminal, 10, 1).terminal.unwrap();
+    assert_eq!(
+        (job.terminal.host, job.terminal.shell, job.fell_back),
+        (TerminalHost::Console, Shell::Pwsh, false)
+    );
+    assert_eq!(tab_view(&core).alert, None);
+}
+
 #[test]
 fn ctrl_alt_t_opens_the_default_there_when_the_choice_is_not() {
     let mut core = listed(r"D:\x", vec![]);
+    choose_windows_terminal(&mut core);
     core.set_terminals(crate::terminal::Installed {
         wt: false,
         pwsh: true,
@@ -232,6 +259,7 @@ fn ctrl_alt_t_opens_the_default_there_when_the_choice_is_not() {
 #[test]
 fn the_shell_alone_gone_is_named() {
     let mut core = listed(r"D:\x", vec![]);
+    choose_windows_terminal(&mut core);
     core.set_terminals(crate::terminal::Installed {
         wt: true,
         pwsh: false,
@@ -249,6 +277,7 @@ fn the_shell_alone_gone_is_named() {
 #[test]
 fn the_host_and_the_shell_both_gone_are_both_named() {
     let mut core = listed(r"D:\x", vec![]);
+    choose_windows_terminal(&mut core);
     core.set_terminals(crate::terminal::Installed::default());
     core.act(Action::OpenTerminal, 10, 1);
     assert_eq!(
@@ -348,4 +377,85 @@ fn a_typo_in_a_new_setting_is_a_note_not_a_lost_file() {
         read.notes
     );
     assert!(read.notes.iter().any(|n| n.starts_with("panes.newTabAt:")));
+}
+
+#[test]
+fn a_section_reset_is_one_change_annuler_undoes() {
+    let mut core = listed(r"D:\x", vec![]);
+    core.apply_setting(SettingChange::Theme(ThemeChoice::Dark));
+    core.apply_setting(SettingChange::Accent(Some(Accent::Sage)));
+    core.apply_setting(SettingChange::NewTabAt(NewTabAt::End));
+    let s = core.snapshot().settings;
+    assert_eq!(
+        (
+            s.not_default.general,
+            s.not_default.panes,
+            s.not_default.display
+        ),
+        (2, 1, 0)
+    );
+    core.apply_setting(SettingChange::Reset(SettingsSection::General));
+    assert_eq!(core.prefs.theme, ThemeChoice::Berth);
+    assert_eq!(core.prefs.accent, None);
+    assert_eq!(
+        core.prefs.panes.new_tab_at,
+        NewTabAt::End,
+        "another section's kept"
+    );
+    let s = core.snapshot().settings;
+    assert_eq!(s.not_default.general, 0);
+    let last = s.last.unwrap();
+    assert_eq!(
+        serde_json::to_value(&last.change).unwrap(),
+        serde_json::json!({ "key": "reset", "value": "general" })
+    );
+    core.undo_setting();
+    assert_eq!(core.prefs.theme, ThemeChoice::Dark);
+    assert_eq!(core.prefs.accent, Some(Accent::Sage));
+    assert_eq!(core.snapshot().settings.not_default.general, 2);
+}
+
+#[test]
+fn a_reset_s_annuler_goes_when_the_file_changes_one_of_its_settings() {
+    let mut core = listed(r"D:\x", vec![]);
+    core.apply_setting(SettingChange::Theme(ThemeChoice::Dark));
+    let before = core.settings();
+    core.apply_setting(SettingChange::Reset(SettingsSection::General));
+    let mut read = core.settings();
+    read.prefs.theme = ThemeChoice::Light;
+    core.reload_settings(Some(before), read, Vec::new());
+    assert!(!core.snapshot().settings.last.unwrap().undoable);
+    core.undo_setting();
+    assert_eq!(core.prefs.theme, ThemeChoice::Light, "the hand edit kept");
+}
+
+#[test]
+fn every_section_resets_to_settings_defaults() {
+    let mut core = listed(r"D:\x", vec![]);
+    core.apply_setting(SettingChange::ShowHidden(true));
+    core.apply_setting(SettingChange::TextSize(TextSize::Small));
+    core.apply_setting(SettingChange::FunctionBar(false));
+    core.apply_setting(SettingChange::Letters(crate::settings::Letters::QuickJump));
+    core.apply_setting(SettingChange::CommandLine(false));
+    choose_windows_terminal(&mut core);
+    for section in [
+        SettingsSection::General,
+        SettingsSection::Display,
+        SettingsSection::Panes,
+        SettingsSection::CommandLine,
+    ] {
+        core.apply_setting(SettingChange::Reset(section));
+    }
+    let d = Settings::default();
+    let now = core.settings();
+    assert_eq!(now.prefs, d.prefs);
+    assert_eq!(
+        (now.show_hidden, now.function_bar, now.letters),
+        (d.show_hidden, d.function_bar, d.letters)
+    );
+    assert_eq!(core.snapshot().settings.not_default, NotDefault::default());
+    // a reset with nothing to reset is one too: Annuler puts nothing back
+    core.apply_setting(SettingChange::Reset(SettingsSection::Panes));
+    core.undo_setting();
+    assert_eq!(core.settings(), now);
 }
