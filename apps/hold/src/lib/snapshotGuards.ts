@@ -171,6 +171,9 @@ const UNIT_ACTIONS: readonly string[] = [
   "searchStop",
   "settings",
   "openTerminal",
+  "uiScaleUp",
+  "uiScaleDown",
+  "uiScaleReset",
 ];
 
 const KEY_CONTEXTS: readonly unknown[] = ["list", "line", "both", "copyDialog", "preview", "viewer", "search"];
@@ -586,7 +589,7 @@ function isTheme(value: unknown): boolean {
     (value.theme === "auto" || value.theme === "light" || value.theme === "dark") &&
     isRecord(value.accent) &&
     typeof value.accent.kind === "string" &&
-    typeof value.textSize === "string"
+    [100, 125, 150, 175, 200].includes(value.uiScale as number)
   );
 }
 

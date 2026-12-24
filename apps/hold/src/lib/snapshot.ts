@@ -150,7 +150,11 @@ export type Action =
   | "advancedSearchContent"
   | "searchStop"
   | "settings"
-  | "openTerminal";
+  | "openTerminal"
+  /** Ctrl =, Ctrl - and Ctrl 0: « Taille de l'interface » a step up, down, back to 100 %. */
+  | "uiScaleUp"
+  | "uiScaleDown"
+  | "uiScaleReset";
 
 /**
  * Where a key works: in the list (from the command line it gives the keyboard back to the list
@@ -460,7 +464,7 @@ export type SettingChange =
   | { key: "accent"; value: AccentName | null }
   | { key: "startupTabs"; value: StartupTabs }
   | { key: "startupPanes"; value: StartupPanes }
-  | { key: "textSize"; value: TextSize }
+  | { key: "uiScale"; value: UiScale }
   | { key: "newTabView"; value: View }
   | { key: "newTabSort"; value: NewTabSort }
   | { key: "newTabPath"; value: NewTabPath }
@@ -487,8 +491,8 @@ export type AccentName = "coral" | "amber" | "sage" | "blue" | "lavender";
 export type StartupTabs = "restore" | "home";
 /** The panes at launch: one, two, or as they were. */
 export type StartupPanes = "one" | "two" | "last";
-/** Taille du texte. */
-export type TextSize = "small" | "normal" | "large";
+/** Taille de l'interface, in percent: the whole of both windows, on top of Windows' own scale. */
+export type UiScale = 100 | 125 | 150 | 175 | 200;
 /** Tri d'un nouvel onglet: the column. */
 export type NewTabSortBy = "name" | "ext" | "modified" | "size";
 /** Tri d'un nouvel onglet: the column, and descending or not. */
@@ -518,7 +522,7 @@ export interface Prefs {
   /** `null`: none chosen (Berth's under « Comme Berth », else coral). */
   accent: AccentName | null;
   startup: { tabs: StartupTabs; panes: StartupPanes };
-  display: { textSize: TextSize };
+  display: { uiScale: UiScale };
   panes: { newTabView: View; newTabSort: NewTabSort; newTabPath: NewTabPath; newTabAt: NewTabAt };
   /** `terminal`: `null` until one is chosen (the default there opens, without alert). */
   commandLine: { visible: boolean; terminal: Terminal | null };
@@ -551,7 +555,7 @@ export interface ThemeView {
   /** `auto` follows Windows' app theme. */
   theme: "auto" | "light" | "dark";
   accent: AccentWorn;
-  textSize: TextSize;
+  uiScale: UiScale;
 }
 
 /** Where `settings.json` stands. */

@@ -32,8 +32,8 @@ pub(crate) fn pane_colour(theme: Theme) -> Color {
 /// It wears the theme the state has now (a theme chosen in Paramètres); a later one comes with
 /// the snapshots (`publish.rs`, `wear`).
 pub fn create_main(app: &AppHandle, place: Option<WindowPlace>) -> tauri::Result<WebviewWindow> {
-    let theme =
-        crate::publish::theme_of(app.state::<hold_engine::hub::Hub>().snapshot().theme.theme);
+    let look = app.state::<hold_engine::hub::Hub>().snapshot().theme;
+    let theme = crate::publish::theme_of(look.theme);
     let window = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
         .title("Hold")
         .inner_size(1180.0, 760.0)
@@ -49,6 +49,8 @@ pub fn create_main(app: &AppHandle, place: Option<WindowPlace>) -> tauri::Result
         .browser_accelerator_keys(false)
         .zoom_hotkeys_enabled(false)
         .build()?;
+    // (« Taille de l'interface » before it shows; a later one comes with the snapshots)
+    let _ = window.set_zoom(crate::publish::zoom_of(look.ui_scale));
     dress(&window);
     put(&window, place, MIN_SIZE);
     window.show()?;

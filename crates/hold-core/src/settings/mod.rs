@@ -18,7 +18,7 @@ pub use document::merged;
 pub use migrate::migrate;
 pub use prefs::{
     Accent, CommandLine, Display, NewTabAt, NewTabPath, NewTabSort, NewTabSortBy, Panes, Prefs,
-    Shell, Startup, StartupPanes, StartupTabs, Terminal, TerminalHost, TextSize, ThemeChoice,
+    Shell, Startup, StartupPanes, StartupTabs, Terminal, TerminalHost, ThemeChoice, UiScale,
 };
 pub use schema::{
     ADVANCED_NAMES, COMMAND_HISTORY, KeptSearch, Letters, PaneSession, SEARCH_HISTORY,

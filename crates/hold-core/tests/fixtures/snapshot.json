@@ -580,6 +580,21 @@
       "context": "list"
     },
     {
+      "keys": "Ctrl+=",
+      "action": "uiScaleUp",
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+-",
+      "action": "uiScaleDown",
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Digit0",
+      "action": "uiScaleReset",
+      "context": "list"
+    },
+    {
       "keys": "Ctrl+E",
       "action": "commandHistory",
       "context": "both"
@@ -1140,7 +1155,7 @@
         "panes": "last"
       },
       "display": {
-        "textSize": "normal"
+        "uiScale": 100
       },
       "panes": {
         "newTabView": "details",
@@ -1169,7 +1184,7 @@
         "panes": "last"
       },
       "display": {
-        "textSize": "normal"
+        "uiScale": 100
       },
       "panes": {
         "newTabView": "details",
@@ -1209,6 +1224,6 @@
       "dark": "#99ebff",
       "windows": true
     },
-    "textSize": "normal"
+    "uiScale": 100
   }
 }

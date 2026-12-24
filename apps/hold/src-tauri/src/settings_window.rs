@@ -58,6 +58,8 @@ pub fn open(app: &AppHandle, theme: Option<Theme>) -> tauri::Result<()> {
     .browser_accelerator_keys(false)
     .zoom_hotkeys_enabled(false)
     .build()?;
+    // (« Taille de l'interface » before it shows, as the files window)
+    let _ = window.set_zoom(crate::publish::zoom_of(hub.snapshot().theme.ui_scale));
     dress(&window);
     match kept {
         // (it has no maximize button: a place kept maximized by hand opens as it was before)
