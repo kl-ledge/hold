@@ -366,6 +366,8 @@ test("Dossiers exclus: the same folder in another case is not added twice; ↑ �
 
 test("Copies › Vitesse: « Limitée » sends 20 then the last limit of the session; the field refuses 0 and empty without a message", () => {
   const { rerender } = open("Copies");
+  // the mockup's first sentence, then the spec's second (lot 6 spec, l. 451)
+  expect(document.body.textContent).toContain("Utile sur un réseau partagé. Vaut pour toutes les copies en cours.");
   const field = screen.getByRole("textbox", { name: "Mo/s" }) as HTMLInputElement;
   expect(field.disabled).toBe(true);
   expect(field.value).toBe("");
