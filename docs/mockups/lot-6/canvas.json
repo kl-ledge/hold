@@ -1,0 +1,356 @@
+{
+  "v": 3,
+  "createdOnFiles": {
+    "v": 1,
+    "at": "2026-12-24T09:00:00Z"
+  },
+  "title": "Hold : lot 6, les paramètres",
+  "launch": {
+    "view": "canvas"
+  },
+  "pages": [],
+  "boards": {
+    "Parametres.dc.html": {
+      "x": 0,
+      "y": -1100,
+      "w": 1280,
+      "h": 800,
+      "title": "Composant : la fenêtre et ses scènes (réglages dans Tweaks)",
+      "is_interactive": false
+    },
+    "General.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 1280,
+      "h": 800,
+      "title": "1 · La fenêtre Paramètres : rubriques, Général",
+      "is_interactive": false
+    },
+    "GeneralClair.dc.html": {
+      "x": 0,
+      "y": 920,
+      "w": 1280,
+      "h": 800,
+      "title": "1 · Thème clair",
+      "is_interactive": false
+    },
+    "Affichage.dc.html": {
+      "x": 1360,
+      "y": 0,
+      "w": 1280,
+      "h": 800,
+      "title": "2 · Affichage : colonnes, couleurs des fichiers",
+      "is_interactive": false
+    },
+    "Volets.dc.html": {
+      "x": 2720,
+      "y": 0,
+      "w": 1280,
+      "h": 800,
+      "title": "3 · Volets et onglets",
+      "is_interactive": false
+    },
+    "Favoris.dc.html": {
+      "x": 4080,
+      "y": 0,
+      "w": 1280,
+      "h": 800,
+      "title": "4 · Favoris : l’arbre et ses groupes",
+      "is_interactive": false
+    },
+    "Copies.dc.html": {
+      "x": 1360,
+      "y": 920,
+      "w": 1280,
+      "h": 800,
+      "title": "5 · Copies",
+      "is_interactive": false
+    },
+    "Recherche.dc.html": {
+      "x": 2720,
+      "y": 920,
+      "w": 1280,
+      "h": 800,
+      "title": "6 · Recherche et index",
+      "is_interactive": false
+    },
+    "Commande.dc.html": {
+      "x": 4080,
+      "y": 920,
+      "w": 1280,
+      "h": 800,
+      "title": "7 · Ligne de commande",
+      "is_interactive": false
+    },
+    "Archives.dc.html": {
+      "x": 5440,
+      "y": 0,
+      "w": 1280,
+      "h": 800,
+      "title": "8 · Archives",
+      "is_interactive": false
+    },
+    "Visionneuse.dc.html": {
+      "x": 5440,
+      "y": 920,
+      "w": 1280,
+      "h": 800,
+      "title": "9 · Visionneuse",
+      "is_interactive": false
+    },
+    "Raccourcis.dc.html": {
+      "x": 0,
+      "y": 1840,
+      "w": 1280,
+      "h": 800,
+      "title": "10 · Raccourcis clavier",
+      "is_interactive": false
+    },
+    "RaccourcisClair.dc.html": {
+      "x": 0,
+      "y": 2760,
+      "w": 1280,
+      "h": 800,
+      "title": "10 · Thème clair",
+      "is_interactive": false
+    },
+    "Saisie.dc.html": {
+      "x": 1360,
+      "y": 1840,
+      "w": 1280,
+      "h": 800,
+      "title": "11 · Saisie d’une combinaison",
+      "is_interactive": false
+    },
+    "Conflit.dc.html": {
+      "x": 2720,
+      "y": 1840,
+      "w": 1280,
+      "h": 800,
+      "title": "12 · Combinaison déjà prise",
+      "is_interactive": false
+    },
+    "Reservee.dc.html": {
+      "x": 4080,
+      "y": 1840,
+      "w": 1280,
+      "h": 800,
+      "title": "13 · Combinaison gardée par Windows",
+      "is_interactive": false
+    },
+    "Filtre.dc.html": {
+      "x": 5440,
+      "y": 1840,
+      "w": 1280,
+      "h": 800,
+      "title": "14 · Chercher par touche : F5",
+      "is_interactive": false
+    },
+    "Vide.dc.html": {
+      "x": 5440,
+      "y": 2760,
+      "w": 1280,
+      "h": 800,
+      "title": "15 · Aucune action trouvée",
+      "is_interactive": false
+    },
+    "Schema.dc.html": {
+      "x": 1360,
+      "y": 2760,
+      "w": 1280,
+      "h": 800,
+      "title": "16 · Changer de schéma avec des changements",
+      "is_interactive": false
+    },
+    "Exporte.dc.html": {
+      "x": 2720,
+      "y": 2760,
+      "w": 1280,
+      "h": 800,
+      "title": "17 · Exporter : la ligne du bas le confirme",
+      "is_interactive": false
+    },
+    "Importer.dc.html": {
+      "x": 4080,
+      "y": 2760,
+      "w": 1280,
+      "h": 800,
+      "title": "18 · Importer un fichier de raccourcis",
+      "is_interactive": false
+    },
+    "Tc.dc.html": {
+      "x": 0,
+      "y": 3680,
+      "w": 1280,
+      "h": 800,
+      "title": "19 · Import de wincmd.ini : ce qui sera repris",
+      "is_interactive": false
+    },
+    "TcClair.dc.html": {
+      "x": 0,
+      "y": 4600,
+      "w": 1280,
+      "h": 800,
+      "title": "19 · Thème clair",
+      "is_interactive": false
+    },
+    "TcResultat.dc.html": {
+      "x": 1360,
+      "y": 3680,
+      "w": 1280,
+      "h": 800,
+      "title": "20 · Import terminé : repris et ignoré",
+      "is_interactive": false
+    },
+    "TcAbsent.dc.html": {
+      "x": 2720,
+      "y": 3680,
+      "w": 1280,
+      "h": 800,
+      "title": "21 · Total Commander introuvable",
+      "is_interactive": false
+    },
+    "Couleur.dc.html": {
+      "x": 1360,
+      "y": 4600,
+      "w": 1280,
+      "h": 800,
+      "title": "23 · Modifier une règle de couleur (Affichage)",
+      "is_interactive": false
+    },
+    "CouleurClair.dc.html": {
+      "x": 1360,
+      "y": 5520,
+      "w": 1280,
+      "h": 800,
+      "title": "23 · Thème clair",
+      "is_interactive": false
+    },
+    "CouleurAttribut.dc.html": {
+      "x": 2720,
+      "y": 4600,
+      "w": 1280,
+      "h": 800,
+      "title": "24 · Nouvelle règle de couleur, par attribut",
+      "is_interactive": false
+    },
+    "Grisees.dc.html": {
+      "x": 4080,
+      "y": 4600,
+      "w": 1280,
+      "h": 800,
+      "title": "25 · Actions pas encore dans Hold",
+      "is_interactive": false
+    },
+    "Notes.dc.html": {
+      "x": 4080,
+      "y": 3680,
+      "w": 1280,
+      "h": 800,
+      "title": "22 · Des entrées de settings.json que Hold n’a pas comprises",
+      "is_interactive": false
+    },
+    "Casse.dc.html": {
+      "x": 5440,
+      "y": 3680,
+      "w": 1280,
+      "h": 800,
+      "title": "26 · settings.json ne se lit plus",
+      "is_interactive": false
+    },
+    "Retablir.dc.html": {
+      "x": 5440,
+      "y": 4600,
+      "w": 1280,
+      "h": 800,
+      "title": "27 · Rétablir une rubrique",
+      "is_interactive": false
+    },
+    "Chercher.dc.html": {
+      "x": 0,
+      "y": 5520,
+      "w": 1280,
+      "h": 800,
+      "title": "28 · Chercher un réglage",
+      "is_interactive": false
+    },
+    "Groupe.dc.html": {
+      "x": 4080,
+      "y": 5520,
+      "w": 1280,
+      "h": 800,
+      "title": "30 · Retirer un groupe non vide",
+      "is_interactive": false
+    },
+    "Parametre.dc.html": {
+      "x": 5440,
+      "y": 5520,
+      "w": 1280,
+      "h": 800,
+      "title": "31 · Touche à paramètre : Alt 1…9",
+      "is_interactive": false
+    },
+    "Liste.dc.html": {
+      "x": 2720,
+      "y": 5520,
+      "w": 1280,
+      "h": 800,
+      "title": "29 · Une liste ouverte : Tri d’un nouvel onglet",
+      "is_interactive": false
+    }
+  },
+  "order": [
+    "Parametres.dc.html",
+    "General.dc.html",
+    "GeneralClair.dc.html",
+    "Affichage.dc.html",
+    "Volets.dc.html",
+    "Favoris.dc.html",
+    "Copies.dc.html",
+    "Recherche.dc.html",
+    "Commande.dc.html",
+    "Archives.dc.html",
+    "Visionneuse.dc.html",
+    "Raccourcis.dc.html",
+    "RaccourcisClair.dc.html",
+    "Saisie.dc.html",
+    "Conflit.dc.html",
+    "Reservee.dc.html",
+    "Filtre.dc.html",
+    "Vide.dc.html",
+    "Schema.dc.html",
+    "Exporte.dc.html",
+    "Importer.dc.html",
+    "Tc.dc.html",
+    "TcClair.dc.html",
+    "TcResultat.dc.html",
+    "TcAbsent.dc.html",
+    "Couleur.dc.html",
+    "CouleurClair.dc.html",
+    "CouleurAttribut.dc.html",
+    "Grisees.dc.html",
+    "Notes.dc.html",
+    "Casse.dc.html",
+    "Retablir.dc.html",
+    "Chercher.dc.html",
+    "Groupe.dc.html",
+    "Parametre.dc.html",
+    "Liste.dc.html"
+  ],
+  "notes": {
+    "t1": {
+      "x": 0,
+      "y": -1400,
+      "text": "Hold : lot 6, les paramètres. Spec : docs/specs/2026-12-24-hold-lot-6-design.md",
+      "kind": "title1",
+      "maxW": 6700
+    },
+    "n1": {
+      "x": 1360,
+      "y": -1100,
+      "w": 460,
+      "text": "Une fenêtre Windows à part (engrenage de la barre de titre, Ctrl ,), ses rubriques à gauche. Chaque changement est enregistré aussitôt ; la ligne du bas dit le dernier et l’annule. Paramètres › Connexions (sources distantes) s’insère plus tard entre Favoris et Raccourcis clavier, telle que dessinée dans sources-distantes/Reglages.dc.html.\n\nRangées : 1-2 les rubriques ; 3-4 les raccourcis ; 5-6 l’import de Total Commander et les entrées non comprises. Les états clairs sont rangés sous leur version sombre."
+    }
+  },
+  "designSystems": []
+}

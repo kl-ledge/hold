@@ -42,6 +42,7 @@ pub mod shares;
 pub mod shell;
 pub mod sta;
 pub mod stat;
+pub mod terminal;
 pub mod thumb_disk;
 pub mod thumb_limit;
 pub mod thumbs;

@@ -613,8 +613,15 @@ fn excluded_line_once_per_session() {
 fn add_drive_is_kept_in_settings() {
     let mut core = home();
     let fx = core.index_add_drive('e');
-    assert_eq!(fx.index_roots, Some(vec!['E']));
-    assert_eq!(core.index_add_drive('E').index_roots, Some(vec!['E']));
+    let roots = |added: Vec<char>| IndexRoots {
+        added,
+        skipped: Vec::new(),
+    };
+    assert_eq!(fx.index_roots, Some(roots(vec!['E'])));
+    assert_eq!(
+        core.index_add_drive('E').index_roots,
+        Some(roots(vec!['E']))
+    );
     assert_eq!(core.settings().index_drives, vec!['E']);
     let again = Core::new(core.settings(), PathBuf::from(r"D:\"), Env::plain());
     assert_eq!(again.settings().index_drives, vec!['E']);

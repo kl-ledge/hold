@@ -1688,6 +1688,7 @@ fn a_deletion_partly_done_takes_away_only_the_results_the_disk_no_longer_has() {
         failed: vec![crate::ops::Failure {
             name: "README.md".into(),
             message: "Accès refusé.".into(),
+            check: None,
         }],
         ..Outcome::default()
     };
