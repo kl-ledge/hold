@@ -34,7 +34,7 @@ function withValues(values: Partial<SettingsView["values"]>, more: Partial<Setti
 }
 
 /** PowerShell 7 chosen, and gone from this PC since (the fixture has no pwsh). */
-const pwshGone = withValues({ commandLine: { visible: true, terminal: { host: "wt", shell: "pwsh" } } });
+const pwshGone = withValues({ commandLine: { visible: true, terminal: { host: "wt", shell: "pwsh", distro: null } } });
 
 beforeEach(() => {
   calls.length = 0;
@@ -219,7 +219,7 @@ test("Terminal's lists open as Hold's menus: a gone choice stays « (introuvable
   fireEvent.keyDown(screen.getByRole("button", { name: "Hôte du terminal" }), { key: "Enter" });
   expect(applied).toEqual([
     { key: "terminal", value: { host: "wt", shell: "wsl", distro: "Ubuntu" } },
-    { key: "terminal", value: { host: "console", shell: "pwsh" } },
+    { key: "terminal", value: { host: "console", shell: "pwsh", distro: null } },
   ]);
 });
 
@@ -232,5 +232,5 @@ test("no terminal chosen: the lists show the default this PC has, and a pick sen
   fireEvent.click(screen.getByRole("button", { name: "Shell" }));
   expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Windows PowerShell", "Invite de commandes", "Ubuntu (WSL)"]);
   fireEvent.click(screen.getByRole("option", { name: "Invite de commandes" }));
-  expect(applied).toEqual([{ key: "terminal", value: { host: "wt", shell: "cmd" } }]);
+  expect(applied).toEqual([{ key: "terminal", value: { host: "wt", shell: "cmd", distro: null } }]);
 });

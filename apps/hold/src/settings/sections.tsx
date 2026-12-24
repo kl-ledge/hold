@@ -91,7 +91,7 @@ export function shellName(terminal: Terminal): string {
  */
 export function effectiveTerminal(chosen: Terminal | null, installed: Installed | null): Terminal {
   if (chosen) return chosen;
-  return { host: installed?.wt ? "wt" : "console", shell: installed?.pwsh ? "pwsh" : "powershell" };
+  return { host: installed?.wt ? "wt" : "console", shell: installed?.pwsh ? "pwsh" : "powershell", distro: null };
 }
 
 /**
@@ -105,7 +105,7 @@ export function terminalMissing(terminal: Terminal, installed: Installed | null)
   const host = terminal.host === "wt" && !installed.wt;
   const shell =
     (terminal.shell === "pwsh" && !installed.pwsh) ||
-    (terminal.shell === "wsl" && terminal.distro !== undefined && !installed.distros.includes(terminal.distro));
+    (terminal.shell === "wsl" && terminal.distro !== null && !installed.distros.includes(terminal.distro));
   return { host, shell };
 }
 
@@ -382,7 +382,7 @@ export function hostChoices(terminal: Terminal, installed: Installed | null): Ch
   return [...(wt ? [{ value: "wt" as const, text: HOSTS.wt, missing: missing.host }] : []), { value: "console" as const, text: HOSTS.console }];
 }
 
-/** A shell as a list entry's value: `pwsh`, `powershell`, `cmd`, `wsl` (the default distribution) or `wsl:Ubuntu`. */
+/** A shell as a list entry's value: `pwsh`, `powershell`, `cmd`, `wsl` (the default distribution, `distro: null`) or `wsl:Ubuntu`. */
 type ShellKey = string;
 
 /**
@@ -391,7 +391,7 @@ type ShellKey = string;
  * @returns `wsl:Ubuntu`, `pwsh`…
  */
 export function shellKey(terminal: Terminal): ShellKey {
-  return terminal.shell === "wsl" && terminal.distro !== undefined ? `wsl:${terminal.distro}` : terminal.shell;
+  return terminal.shell === "wsl" && terminal.distro !== null ? `wsl:${terminal.distro}` : terminal.shell;
 }
 
 /**
@@ -401,7 +401,7 @@ export function shellKey(terminal: Terminal): ShellKey {
  */
 export function shellOf(key: ShellKey): Pick<Terminal, "shell" | "distro"> {
   if (key.startsWith("wsl:")) return { shell: "wsl", distro: key.slice(4) };
-  return { shell: key as Terminal["shell"] };
+  return { shell: key as Terminal["shell"], distro: null };
 }
 
 /**
@@ -419,10 +419,10 @@ export function shellChoices(terminal: Terminal, installed: Installed | null): C
     return { value: key, text: shellName(t), missing: key === chosen && missing };
   };
   const list: Choice<ShellKey>[] = [];
-  if (installed?.pwsh === true || chosen === "pwsh") list.push(entry({ host: "wt", shell: "pwsh" }));
-  list.push(entry({ host: "wt", shell: "powershell" }), entry({ host: "wt", shell: "cmd" }));
+  if (installed?.pwsh === true || chosen === "pwsh") list.push(entry({ host: "wt", shell: "pwsh", distro: null }));
+  list.push(entry({ host: "wt", shell: "powershell", distro: null }), entry({ host: "wt", shell: "cmd", distro: null }));
   const distros = [...(installed?.distros ?? [])];
-  if (terminal.shell === "wsl" && terminal.distro !== undefined && !distros.includes(terminal.distro)) distros.push(terminal.distro);
+  if (terminal.shell === "wsl" && terminal.distro !== null && !distros.includes(terminal.distro)) distros.push(terminal.distro);
   for (const distro of distros) list.push(entry({ host: "wt", shell: "wsl", distro }));
   if (chosen === "wsl") list.push(entry(terminal));
   return list;

@@ -37,7 +37,8 @@ export function changeText(change: SettingChange): string {
     case "newTabSort":
       return `Tri d’un nouvel onglet : ${sortText(change.value.by, change.value.desc)}.`;
     case "terminal":
-      return `Terminal : ${HOSTS[change.value.host]}, ${shellName(change.value)}.`;
+      // (`null`, no terminal chosen, comes only from « Rétablir », whose line waits for the owner)
+      return change.value ? `Terminal : ${HOSTS[change.value.host]}, ${shellName(change.value)}.` : AT_REST;
     case "showHidden":
       return `Fichiers cachés et système : ${change.value ? "affichés" : "masqués"}.`;
     case "functionBar":
