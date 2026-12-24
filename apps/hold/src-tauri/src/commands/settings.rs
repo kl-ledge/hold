@@ -45,7 +45,7 @@ pub async fn files_focus(app: AppHandle) {
 }
 
 /// « Ouvrir settings.json »: the file opens in F4's editor (`editor`), Notepad when none is
-/// set. A failure is logged, nothing more: the banner stays as it is.
+/// set. A failure goes to the log, nothing more: the banner stays as it is.
 #[tauri::command]
 pub async fn settings_open_file(app: AppHandle) {
     let Some(file) = crate::app::settings_dir().map(|d| d.join("settings.json")) else {
@@ -54,7 +54,8 @@ pub async fn settings_open_file(app: AppHandle) {
     let editor = hub(&app).settings().editor;
     let _ = tauri::async_runtime::spawn_blocking(move || {
         if let Err(e) = hold_win::launch::edit(editor.as_deref(), &file) {
-            eprintln!("settings: settings.json not opened: {}", e.message);
+            let line = format!("settings: settings.json not opened: {}", e.message);
+            crate::update::log(&app, &line);
         }
     })
     .await;
@@ -70,7 +71,45 @@ pub async fn settings_show_backup(app: AppHandle) {
     };
     let _ = tauri::async_runtime::spawn_blocking(move || {
         if let Err(e) = hold_win::open::show_in_folder(std::path::Path::new(&backup)) {
-            eprintln!("settings: the file set aside not shown: {e}");
+            let line = format!("settings: the file set aside not shown: {e}");
+            crate::update::log(&app, &line);
+        }
+    })
+    .await;
+}
+
+/// Réessayer (« Les réglages ne peuvent pas être enregistrés »): the settings saved now,
+/// without waiting for the settings thread's next second. `true` when saved (or nothing
+/// left to save): the banner goes with the next snapshot; `false`: it stays, with this
+/// failure's reason, and the thread goes on trying each second.
+#[tauri::command]
+pub async fn settings_save_now(app: AppHandle) -> bool {
+    tauri::async_runtime::spawn_blocking(move || hub(&app).settings_save_now())
+        .await
+        .unwrap_or(false)
+}
+
+/// « Ouvrir le dossier » of the banner of the settings not saved: Explorer opens on
+/// `settings.json`'s folder, the file selected; on the folder alone when the file is not
+/// there, and on the folder above (`%APPDATA%`) when the folder is gone. The path is the
+/// hub's, never the view's; a failure goes to the log only.
+#[tauri::command]
+pub async fn settings_show_file(app: AppHandle) {
+    let Some(file) = hub(&app).settings_path() else {
+        return;
+    };
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        let shown = if file.exists() {
+            hold_win::open::show_in_folder(&file)
+        } else {
+            let folder = file.parent().filter(|d| d.is_dir());
+            match folder.or_else(|| file.parent().and_then(std::path::Path::parent)) {
+                Some(dir) => hold_win::open::open_with_default(dir).map_err(|e| format!("{e:?}")),
+                None => Err("no folder".into()),
+            }
+        };
+        if let Err(e) = shown {
+            crate::update::log(&app, &format!("settings: settings.json not shown: {e}"));
         }
     })
     .await;
@@ -138,4 +177,20 @@ pub async fn keymap_preview(app: AppHandle, path: PathBuf) {
 #[tauri::command]
 pub async fn keymap_import(app: AppHandle, path: PathBuf) {
     hub(&app).intent(move |core| core.keymap_import(path));
+}
+
+#[cfg(test)]
+mod tests {
+    /// A failure of these commands goes to Hold's log (`update::log`): standard error goes
+    /// nowhere in the published build (`windows_subsystem = "windows"`).
+    #[test]
+    fn failures_go_to_the_log_not_to_standard_error() {
+        let source = include_str!("settings.rs");
+        let code = &source[..source.find("#[cfg(test)]").expect("tests module")];
+        assert!(
+            !code.contains(concat!("eprint", "ln!")),
+            "a command of settings.rs writes to standard error"
+        );
+        assert_eq!(code.matches("crate::update::log(").count(), 3);
+    }
 }
