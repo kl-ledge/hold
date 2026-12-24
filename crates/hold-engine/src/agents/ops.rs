@@ -1,0 +1,682 @@
+//! What agents have done: each request is checked whole on its thread, against the disk too, before
+//! anything starts; then the operation goes in the person's queue
+//! ([`Core::agent_start`](hold_core::state::Core::agent_start)). A refusal names what it is about,
+//! its path between « » ([`check::quoted`]). `hold-mcp` is not trusted: a path is read again here.
+
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use hold_core::agents::protocol::{OnClash, OperationReply, Reply, Request};
+use hold_core::archive::{ArchiveFault, ArchivePlace, Place, opens_on_enter};
+use hold_core::entry::Entry;
+use hold_core::listing::ListError;
+use hold_core::messages;
+use hold_core::open_request::OpenRequest;
+use hold_core::ops::check::{self, quoted};
+use hold_core::ops::dest::is_in;
+use hold_core::ops::names::{self, NameRefusal};
+use hold_core::ops::pack::PackFormat;
+use hold_core::ops::{Member, Mode, OnConflict, OpId, Source, Work};
+use hold_core::path;
+use hold_core::state::{AgentId, AgentOp, AgentOpState, Core, Effects, Env};
+
+use super::read::{Answer, CLOSING, STOPPED, absolute, open};
+use super::session::Session;
+use crate::lister::BATCH;
+
+/// The most items of a request.
+const MOST: usize = 10_000;
+
+/// The most items of a permanent deletion: the person is shown them all.
+const MOST_DELETED: usize = 1000;
+
+/// The most errors and results of a reply.
+const TOLD: usize = 1000;
+
+/// How many refused items a message names.
+const NAMED: usize = 10;
+
+/// Answers a request that acts, but for [`Request::Operation`], which may wait: the session's.
+pub(super) fn answer(session: &Session, env: &Env, request: Request) -> Answer {
+    // (an operation started now would hold up the end)
+    if session.agents.hub.quitting() {
+        return Err(CLOSING.into());
+    }
+    let asked = Asked::new(session, env);
+    match request {
+        Request::Copy {
+            sources,
+            folder,
+            on_conflict,
+        } => copy(asked, &sources, &folder, on_conflict),
+        Request::Move {
+            sources,
+            folder,
+            on_conflict,
+        } => move_(asked, &sources, &folder, on_conflict),
+        Request::Rename { path, name } => rename(asked, &path, &name),
+        Request::CreateFolder { path } => create_folder(asked, &path),
+        Request::Compress { sources, archive } => compress(asked, &sources, &archive),
+        Request::Extract {
+            archives,
+            folder,
+            on_conflict,
+        } => extract(asked, &archives, &folder, on_conflict),
+        Request::Recycle { paths } => recycle(asked, &paths),
+        Request::DeletePermanently { paths } => delete_permanently(asked, &paths),
+        Request::Cancel { id } => {
+            let agent = agent(session)?;
+            let cancel = move |core: &mut Core| match core.agent_cancel(Some(agent), id) {
+                Ok(fx) => (Ok(Reply::Done), fx),
+                Err(why) => (Err(why), Effects::default()),
+            };
+            session.agents.hub.intent_wait(cancel).ok_or(CLOSING)?
+        }
+        Request::Undo { id } => {
+            let agent = agent(session)?;
+            let undo = move |core: &mut Core| match core.agent_undo(Some(agent), id) {
+                Ok((id, fx)) => {
+                    let undoable = false;
+                    (Ok(Reply::Started { id, undoable }), fx)
+                }
+                Err(why) => (Err(why), Effects::default()),
+            };
+            session.agents.hub.intent_wait(undo).ok_or(CLOSING)?
+        }
+        Request::ShowOperation { id } => show(&asked, id),
+        Request::Operation { id, .. } => operation(session, id).map(Reply::Operation),
+        // (`read` answers them)
+        Request::Status
+        | Request::ListFolder { .. }
+        | Request::SearchNames { .. }
+        | Request::SearchFiles { .. }
+        | Request::Show { .. } => Err(super::session::BROKEN.into()),
+    }
+}
+
+fn agent(session: &Session) -> Result<AgentId, String> {
+    session.agent.ok_or_else(|| CLOSING.into())
+}
+
+/// Operation `id` of the session's agent; that of another agent is unknown, as one forgotten.
+fn its_op(session: &Session, id: OpId) -> Result<AgentOp, String> {
+    let agent = agent(session)?;
+    let read = |core: &Core| core.agent_op(id).filter(|op| op.agent == agent);
+    let op = session.agents.hub.read(read).ok_or(CLOSING)?;
+    op.ok_or_else(|| messages::AGENT_OP_UNKNOWN.into())
+}
+
+/// Where operation `id` of the session's agent stands.
+pub(super) fn operation(session: &Session, id: OpId) -> Result<OperationReply, String> {
+    if session.agents.hub.quitting() {
+        return Err(CLOSING.into());
+    }
+    let mut op = its_op(session, id)?;
+    let (errors_total, results_total) = (op.errors.len() as u32, op.results.len() as u32);
+    op.errors.truncate(TOLD);
+    let results = op.results.iter().take(TOLD);
+    Ok(OperationReply {
+        id,
+        state: op.state,
+        percent: op.percent,
+        undoable: op.undoable,
+        undone: op.undone,
+        results: results.map(|p| p.to_string_lossy().into_owned()).collect(),
+        results_total,
+        errors: op.errors,
+        errors_total,
+    })
+}
+
+/// Whether an operation goes on by itself: what a wait waits for has not come.
+pub(super) fn goes_on(now: &Result<OperationReply, String>) -> bool {
+    let state = now.as_ref().map(|op| op.state);
+    matches!(state, Ok(AgentOpState::Waiting | AgentOpState::Running))
+}
+
+/// Shows what operation `id` made, or the folder it is about.
+fn show(asked: &Asked, id: OpId) -> Answer {
+    let ops = &asked.session.agents.sources.ops;
+    let op = its_op(asked.session, id)?;
+    let made = op.results.into_iter().next();
+    let request = match made.filter(|p| ops.look(p).is_ok()) {
+        Some(path) => OpenRequest::Select(path.to_string_lossy().into_owned()),
+        None => {
+            let place = op.place.filter(|p| ops.look(p) == Ok(true));
+            let place = place.ok_or("Le dossier de cette opération n'existe plus.")?;
+            OpenRequest::Folder(place.to_string_lossy().into_owned())
+        }
+    };
+    open(asked.session, request)
+}
+
+fn rule(on_conflict: OnClash) -> OnConflict {
+    match on_conflict {
+        OnClash::Ask => OnConflict::Ask,
+        OnClash::Skip => OnConflict::Skip,
+        OnClash::KeepBoth => OnConflict::KeepBoth,
+    }
+}
+
+fn copy(mut asked: Asked, sources: &[String], folder: &str, on_conflict: OnClash) -> Answer {
+    let given = items(sources, MOST)?;
+    let folder = asked.folder(folder)?;
+    let found = asked.find_all(given)?;
+    let undoable = asked.bin_at(&folder);
+    let work = match all_members(&found) {
+        Some((place, members)) => {
+            let (archive, base) = (place.file.clone(), place.inner.clone());
+            check::extract(archive, members, base, folder, rule(on_conflict))?
+        }
+        None => {
+            let sources = on_disk(
+                found,
+                "Copiez en une fois soit des éléments du disque, soit des éléments d'un même dossier d'une même archive.",
+            )?;
+            let work = transfer(sources, folder, Mode::Copy, on_conflict)?;
+            // (« skip » beside itself: every name is taken)
+            if on_conflict == OnClash::Skip && matches!(work, Work::Duplicate { .. }) {
+                return Err(hold_core::ops::dest::DestRefusal::MoveInPlace.text());
+            }
+            work
+        }
+    };
+    asked.start(work, undoable)
+}
+
+fn move_(mut asked: Asked, sources: &[String], folder: &str, on_conflict: OnClash) -> Answer {
+    let given = items(sources, MOST)?;
+    let folder = asked.folder(folder)?;
+    let sources = asked.all_on_disk(given)?;
+    let work = transfer(sources, folder, Mode::Move, on_conflict)?;
+    asked.start(work, true)
+}
+
+/// [`check::transfer`], where a part of the sources only is in `folder` already: a question would
+/// be asked about each and itself.
+fn transfer(
+    sources: Vec<Source>,
+    folder: PathBuf,
+    mode: Mode,
+    on_conflict: OnClash,
+) -> Result<Work, String> {
+    let there = |s: &&Source| is_in(&s.path, &folder);
+    if let Some(s) = sources.iter().find(there)
+        && !sources.iter().all(|s| there(&s))
+    {
+        return Err(format!("{} est déjà dans ce dossier.", quoted(&s.path)));
+    }
+    check::transfer(sources, folder, mode, rule(on_conflict))
+}
+
+/// As Shift F6: a change of case alone is a new name, unless another item has it, as can be in
+/// WSL.
+fn rename(mut asked: Asked, given: &str, name: &str) -> Answer {
+    let from = item(given)?;
+    names::check(name, false).map_err(|e| e.text())?;
+    asked.all_on_disk(vec![from.clone()])?;
+    let folder = path::parent(&from).ok_or_else(|| a_root(&from))?;
+    let to = path::join(&folder, name);
+    let session = asked.session;
+    let taken = if from == to {
+        true
+    } else if path::same(&from, &to) {
+        let mut taken = false;
+        let mut look = |some: Vec<Entry>| taken |= some.iter().any(|e| &*e.name == name);
+        let dirs = &session.agents.sources.dirs;
+        let listed = dirs.list(&folder, BATCH, &|| session.is_over(), &mut look);
+        listed.map_err(|e| asked.unseen(&folder, e))?;
+        taken
+    } else {
+        session.agents.sources.ops.name_taken(&to).is_some()
+    };
+    if taken {
+        return Err(NameRefusal::Exists(name.into()).text());
+    }
+    asked.start(Work::Rename { from, to }, true)
+}
+
+/// As F7: the folders above that are missing are made too.
+fn create_folder(mut asked: Asked, given: &str) -> Answer {
+    let path = item(given)?;
+    if asked.find(&path)?.is_some() {
+        return Err(format!("{} existe déjà.", quoted(&path)));
+    }
+    let mut above = path::parent(&path);
+    loop {
+        let Some(at) = above else {
+            let root = path::root(&path).unwrap_or_default();
+            return Err(gone(&root));
+        };
+        match asked.find(&at)? {
+            Some(found) => break writable(found)?,
+            None => above = path::parent(&at),
+        }
+    }
+    let undoable = asked.bin_at(&path);
+    asked.start(Work::NewFolder { path }, undoable)
+}
+
+fn compress(mut asked: Asked, sources: &[String], archive: &str) -> Answer {
+    let given = items(sources, MOST)?;
+    let archive = item(archive)?;
+    let format = PackFormat::of(&archive.to_string_lossy()).ok_or_else(|| {
+        format!(
+            "Le nom d'une archive finit par .zip, .7z, .tar.gz ou .tar.zst : {} ne convient pas.",
+            quoted(&archive)
+        )
+    })?;
+    let folder = path::parent(&archive).ok_or_else(|| a_root(&archive))?;
+    asked.is_folder(&folder)?;
+    let sources = asked.all_on_disk(given)?;
+    let undoable = asked.bin_at(&folder);
+    let hub = &asked.session.agents.hub;
+    let level = hub.read(|core| core.settings().prefs.archives.level);
+    // (`archives.deleteAfter` is for the person's: an agent asks for each deletion)
+    let level = level.ok_or(CLOSING)?;
+    let work = check::compress(sources, archive, format, level, false)?;
+    asked.start(work, undoable)
+}
+
+fn extract(mut asked: Asked, archives: &[String], folder: &str, on_conflict: OnClash) -> Answer {
+    let given = items(archives, MOST)?;
+    let folder = asked.folder(folder)?;
+    let found = asked.find_all(given)?;
+    let archives = on_disk(
+        found,
+        "Une archive qui est dans une autre se copie d'abord sur le disque.",
+    )?;
+    if let Some(dir) = archives.iter().find(|a| a.is_dir) {
+        let dir = quoted(&dir.path);
+        return Err(format!("{dir} est un dossier, pas une archive."));
+    }
+    let undoable = asked.bin_at(&folder);
+    let work = check::unpack(&archives, folder, rule(on_conflict))?;
+    asked.start(work, undoable)
+}
+
+fn recycle(mut asked: Asked, paths: &[String]) -> Answer {
+    let given = items(paths, MOST)?;
+    let sources = asked.all_on_disk(given.clone())?;
+    let refused = asked.session.agents.sources.ops.bin_refused(&given);
+    if !refused.is_empty() {
+        return Err(format!(
+            "La corbeille ne prend pas {} : rien n'y a été mis. L'outil delete_permanently demande à la personne une suppression définitive.",
+            several(&refused)
+        ));
+    }
+    asked.start(Work::Recycle { sources }, true)
+}
+
+/// Asks the person: nothing starts. What each item is now is read here, so that no other that takes
+/// its name before the answer is deleted.
+fn delete_permanently(mut asked: Asked, paths: &[String]) -> Answer {
+    let given = items(paths, MOST_DELETED)?;
+    let sources = asked.all_on_disk(given)?;
+    let session = asked.session;
+    let mut items = Vec::with_capacity(sources.len());
+    let mut unknown = Vec::new();
+    for s in sources {
+        asked.goes_on()?;
+        match session.agents.sources.ops.identity(&s.path) {
+            Some(seen) => items.push((s, seen)),
+            None => unknown.push(s.path),
+        }
+    }
+    if !unknown.is_empty() {
+        return Err(format!(
+            "Rien ne permet de reconnaître {} à coup sûr au moment de l'accord : rien n'est demandé.",
+            several(&unknown)
+        ));
+    }
+    let agent = agent(session)?;
+    asked.started(false, move |core| {
+        (core.agent_ask_delete(agent, items), Effects::default())
+    })
+}
+
+/// Something at a path a request names.
+enum Found {
+    OnDisk(Source),
+    /// In an archive.
+    Inside(ArchivePlace, Member, PathBuf),
+}
+
+/// The entries of a folder of an archive, by their name without case.
+struct Inside {
+    place: ArchivePlace,
+    entries: HashMap<String, Vec<Entry>>,
+}
+
+/// A request being checked.
+struct Asked<'a> {
+    session: &'a Session,
+    env: &'a Env,
+    /// The folders already looked for in an archive: `None`, not in one.
+    inside: HashMap<PathBuf, Option<Inside>>,
+}
+
+impl<'a> Asked<'a> {
+    fn new(session: &'a Session, env: &'a Env) -> Self {
+        Self {
+            session,
+            env,
+            inside: HashMap::new(),
+        }
+    }
+
+    /// Fails once the session is over: nothing is looked at any more.
+    fn goes_on(&self) -> Result<(), String> {
+        match self.session.is_over() {
+            true => Err(STOPPED.into()),
+            false => Ok(()),
+        }
+    }
+
+    /// Why `path` could not be looked at.
+    fn unseen(&self, path: &Path, error: ListError) -> String {
+        let why = match error {
+            ListError::Cancelled => return STOPPED.into(),
+            ListError::Archive(ArchiveFault::PasswordNeeded | ArchiveFault::PasswordWrong) => {
+                messages::ARCHIVE_LOCKED.into()
+            }
+            error => messages::error_text(error, &*self.env.os_message),
+        };
+        format!("{} : {why}", quoted(path))
+    }
+
+    /// What is at `path`, on the disk or in an archive; `None` for nothing.
+    fn find(&mut self, path: &Path) -> Result<Option<Found>, String> {
+        self.goes_on()?;
+        let (Some(dir), Some(name)) = (path::parent(path), path::file_name(path)) else {
+            // (a root)
+            return match self.session.agents.sources.ops.look(path) {
+                Ok(is_dir) => Ok(Some(Found::OnDisk(Source {
+                    path: path.to_path_buf(),
+                    name: path.to_string_lossy().into_owned(),
+                    is_dir,
+                }))),
+                Err(ListError::NotFound) => Ok(None),
+                Err(e) => Err(self.unseen(path, e)),
+            };
+        };
+        match self.session.agents.sources.ops.look(path) {
+            Ok(is_dir) => return Ok(Some(Found::OnDisk(Source::new(&dir, name, is_dir)))),
+            Err(ListError::NotFound | ListError::NotADirectory | ListError::InvalidName) => {}
+            Err(e) => return Err(self.unseen(path, e)),
+        }
+        if !self.inside.contains_key(&dir) {
+            let inside = self.read_inside(&dir)?;
+            self.inside.insert(dir.clone(), inside);
+        }
+        let Some(Some(inside)) = self.inside.get(&dir) else {
+            return Ok(None);
+        };
+        let alike = inside.entries.get(&name.to_lowercase());
+        let entry = alike.and_then(|all| all.iter().find(|e| &*e.name == name).or(all.first()));
+        Ok(entry.map(|e| {
+            let member = Member {
+                path: match inside.place.inner.as_str() {
+                    "" => e.name.to_string(),
+                    inner => format!("{inner}/{}", e.name),
+                },
+                is_dir: e.is_dir(),
+                size: if e.is_dir() { 0 } else { e.size },
+            };
+            Found::Inside(inside.place.clone(), member, path.to_path_buf())
+        }))
+    }
+
+    /// The entries of the folder `dir` of an archive; `None` when it is in none. A folder of the
+    /// disk is not listed to its end.
+    fn read_inside(&self, dir: &Path) -> Result<Option<Inside>, String> {
+        // (`cancelled` and the two others are called in turn, and all see it)
+        let place: Cell<Option<ArchivePlace>> = Cell::new(None);
+        let (archive, disk) = (Cell::new(false), Cell::new(false));
+        let mut entries: HashMap<String, Vec<Entry>> = HashMap::new();
+        let cancelled = || disk.get() || self.session.is_over();
+        let listed = self.session.agents.sources.dirs.list_placed(
+            dir,
+            BATCH,
+            &cancelled,
+            &mut |told| {
+                if let Place::Archive(a) = told {
+                    archive.set(true);
+                    place.set(Some(a));
+                }
+            },
+            &mut |some| {
+                if !archive.get() {
+                    disk.set(true);
+                    return;
+                }
+                for e in some {
+                    entries.entry(e.name.to_lowercase()).or_default().push(e);
+                }
+            },
+        );
+        self.goes_on()?;
+        let place = place.into_inner();
+        match (listed, place) {
+            (Ok(_), Some(place)) => Ok(Some(Inside { place, entries })),
+            (Err(ListError::NotFound | ListError::NotADirectory), _) => Ok(None),
+            (Err(e @ ListError::Archive(_)), _) => Err(self.unseen(dir, e)),
+            // (a folder of the disk, whose item is not there)
+            _ => Ok(None),
+        }
+    }
+
+    /// What is at each of `paths`: refused for the first where nothing is.
+    fn find_all(&mut self, paths: Vec<PathBuf>) -> Result<Vec<Found>, String> {
+        let found = paths
+            .into_iter()
+            .map(|p| self.find(&p)?.ok_or_else(|| gone(&p)));
+        found.collect()
+    }
+
+    /// `paths` on the disk, to be changed there.
+    fn all_on_disk(&mut self, paths: Vec<PathBuf>) -> Result<Vec<Source>, String> {
+        let mut all = Vec::with_capacity(paths.len());
+        for p in paths {
+            match self.find(&p)?.ok_or_else(|| gone(&p))? {
+                Found::OnDisk(s) => all.push(s),
+                Found::Inside(..) => return Err(read_only(&p)),
+            }
+        }
+        Ok(all)
+    }
+
+    /// The folder `given`, which is there and can be written in.
+    fn folder(&mut self, given: &str) -> Result<PathBuf, String> {
+        let folder = whole(given)?;
+        self.is_folder(&folder)?;
+        Ok(folder)
+    }
+
+    fn is_folder(&mut self, folder: &Path) -> Result<(), String> {
+        if path::server(folder).is_some() {
+            // (the windows' sentence)
+            let refused = hold_core::ops::dest::not_a_server(folder);
+            return refused.map_err(|e| e.text());
+        }
+        writable(self.find(folder)?.ok_or_else(|| {
+            format!(
+                "Le dossier {} n'existe pas : créez-le d'abord.",
+                quoted(folder)
+            )
+        })?)
+    }
+
+    /// Whether the recycle bin takes what is made in `folder`, or at that path: an undo needs it.
+    fn bin_at(&self, folder: &Path) -> bool {
+        // (the bin of a drive may have a size, and the folder's own would be counted)
+        let made = path::join(folder, ".hold-undo");
+        let refused = self.session.agents.sources.ops.bin_refused(&[made]);
+        refused.is_empty()
+    }
+
+    /// Starts `work`, all checked.
+    fn start(&self, work: Work, undoable: bool) -> Answer {
+        // (the disk itself, whatever the texts said: no file is gone through as a folder)
+        if let Some(why) = crate::archives::refused(&work) {
+            return Err(match why.archive {
+                Some(archive) => read_only(&archive),
+                None => why.text,
+            });
+        }
+        let agent = agent(self.session)?;
+        self.started(undoable, move |core| {
+            core.agent_start(agent, work, undoable)
+        })
+    }
+
+    /// Applies `ask`, which gives an operation its number, and says how it began: one that is over
+    /// at once was refused by the state, or its agent left.
+    fn started(
+        &self,
+        undoable: bool,
+        ask: impl FnOnce(&mut Core) -> (OpId, Effects) + Send + 'static,
+    ) -> Answer {
+        self.goes_on()?;
+        let begun = move |core: &mut Core| {
+            let (id, fx) = ask(core);
+            ((id, core.agent_op(id)), fx)
+        };
+        let hub = &self.session.agents.hub;
+        let (id, op) = hub.intent_wait(begun).ok_or(CLOSING)?;
+        match op {
+            Some(op) if op.state == AgentOpState::Failed => {
+                let why = op.errors.into_iter().next().map(|e| e.message);
+                Err(why.unwrap_or_else(|| super::session::BROKEN.into()))
+            }
+            Some(op) if op.state == AgentOpState::Cancelled => Err(STOPPED.into()),
+            op => Ok(Reply::Started {
+                id,
+                undoable: op.map_or(undoable, |op| op.undoable),
+            }),
+        }
+    }
+}
+
+/// The path `given`, whole and tidied, each of its names one Windows can hold: neither a device's,
+/// nor a stream of a file, nor one whose end Windows would drop, which would be another file's.
+fn whole(given: &str) -> Result<PathBuf, String> {
+    let path = absolute(given)?;
+    let refused = |e: NameRefusal| format!("{} : {}", quoted(&path), e.text());
+    let mut at = path.clone();
+    while let (Some(up), Some(name)) = (path::parent(&at), path::file_name(&at)) {
+        names::check(name, false).map_err(refused)?;
+        at = up;
+    }
+    // (the server and the share; a drive's root has its own `:`)
+    if let Some(share) = at.to_string_lossy().strip_prefix(r"\\") {
+        let wrong = |c: char| c != '\\' && (names::FORBIDDEN.contains(&c) || c.is_control());
+        if share.contains(wrong) {
+            return Err(refused(NameRefusal::Forbidden));
+        }
+    }
+    Ok(path)
+}
+
+/// The path `given` of something to act on: no root.
+fn item(given: &str) -> Result<PathBuf, String> {
+    let path = whole(given)?;
+    // (a drive as WSL has it: `\\wsl.localhost\Ubuntu\mnt\c`)
+    let mounted = || {
+        let drive = path::file_name(&path)?;
+        let mnt = path::parent(&path)?;
+        let in_root = path::parent(&mnt).is_some_and(|up| path::parent(&up).is_none());
+        Some(drive.len() == 1 && path::file_name(&mnt)? == "mnt" && in_root)
+    };
+    if path::parent(&path).is_none() || (path::is_wsl(&path) && mounted() == Some(true)) {
+        return Err(a_root(&path));
+    }
+    Ok(path)
+}
+
+/// The paths `given`, `most` at most, each once and none in another.
+fn items(given: &[String], most: usize) -> Result<Vec<PathBuf>, String> {
+    if given.is_empty() {
+        return Err("Aucun élément n'est donné.".into());
+    }
+    if given.len() > most {
+        return Err(format!(
+            "{} éléments sont donnés, {most} au plus par demande : faites-en plusieurs.",
+            given.len()
+        ));
+    }
+    let paths: Result<Vec<_>, _> = given.iter().map(|p| item(p)).collect();
+    let paths = paths?;
+    let as_source = |path: &PathBuf| Source {
+        path: path.clone(),
+        name: String::new(),
+        is_dir: false,
+    };
+    check::sources_ok(&paths.iter().map(as_source).collect::<Vec<_>>())?;
+    Ok(paths)
+}
+
+/// The members of `found`, when all are in one folder of one archive.
+fn all_members(found: &[Found]) -> Option<(&ArchivePlace, Vec<Member>)> {
+    let Some(Found::Inside(first, ..)) = found.first() else {
+        return None;
+    };
+    let member = |f: &Found| match f {
+        Found::Inside(place, member, _)
+            if path::same(&place.file, &first.file) && place.inner == first.inner =>
+        {
+            Some(member.clone())
+        }
+        _ => None,
+    };
+    let members = found.iter().map(member).collect::<Option<Vec<_>>>()?;
+    Some((first, members))
+}
+
+/// `found`, all on the disk; else `why`, with what is not.
+fn on_disk(found: Vec<Found>, why: &str) -> Result<Vec<Source>, String> {
+    let source = |f| match f {
+        Found::OnDisk(s) => Ok(s),
+        Found::Inside(.., path) => Err(format!("{} est dans une archive. {why}", quoted(&path))),
+    };
+    found.into_iter().map(source).collect()
+}
+
+/// Whether something can be written in `found`: a folder of the disk.
+fn writable(found: Found) -> Result<(), String> {
+    match found {
+        Found::OnDisk(s) if s.is_dir => Ok(()),
+        Found::OnDisk(s) if opens_on_enter(&s.name) => Err(read_only(&s.path)),
+        Found::OnDisk(s) => Err(format!(
+            "{} est un fichier, pas un dossier.",
+            quoted(&s.path)
+        )),
+        Found::Inside(.., path) => Err(read_only(&path)),
+    }
+}
+
+fn read_only(path: &Path) -> String {
+    format!("{} : {}", quoted(path), messages::ARCHIVE_READ_ONLY)
+}
+
+fn gone(path: &Path) -> String {
+    format!("{} n'existe pas.", quoted(path))
+}
+
+fn a_root(path: &Path) -> String {
+    format!(
+        "{} est la racine d'un lecteur, d'un partage ou d'un serveur : Hold n'agit que sur ce qui est dedans.",
+        quoted(path)
+    )
+}
+
+/// `paths` named, the first [`NAMED`] and how many more.
+fn several(paths: &[PathBuf]) -> String {
+    let named: Vec<String> = paths.iter().take(NAMED).map(|p| quoted(p)).collect();
+    let named = named.join(", ");
+    match paths.len().saturating_sub(NAMED) {
+        0 => named,
+        more => format!("{named} et {more} de plus"),
+    }
+}

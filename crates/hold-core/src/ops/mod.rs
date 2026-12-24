@@ -1,9 +1,10 @@
 //! The operations' pure rules (lot 3): what an operation is asked to do and what it did
-//! ([`request`]), the destination typed in the Copy window ([`dest`]), the names Hold gives
+//! ([`request`]), what is checked before it is asked ([`check`]), the destination typed in the Copy window ([`dest`]), the names Hold gives
 //! ([`names`]), what is compressed, extracted whole and tested ([`pack`]), the queue's lanes ([`queue`]), the speed and time left ([`pace`]), undo and
 //! redo ([`undo`]), and their French words ([`messages`]). The state that holds them is in
 //! [`crate::state`]; the threads that carry them out are `hold-engine`'s.
 
+pub mod check;
 pub mod dest;
 pub mod messages;
 pub mod names;

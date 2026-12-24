@@ -9,11 +9,13 @@ use std::io::{self, BufRead, Read, Write};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::ops::{Failure, OpId};
 use crate::search::Advanced;
 use crate::sort::SortSpec;
+use crate::state::AgentOpState;
 
 /// The version of these messages.
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 
 /// The longest frame, in bytes: one JSON line, its `\n` included.
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -54,6 +56,20 @@ pub struct Frame<T> {
     pub id: u64,
     /// The message.
     pub body: T,
+}
+
+/// What becomes of a name that is taken where an agent copies, moves or extracts. An agent cannot
+/// ask for a replacement: only the person answers one, in Hold.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum OnClash {
+    /// The person is asked, in Hold.
+    #[default]
+    Ask,
+    /// The item is left where it is.
+    Skip,
+    /// It takes a free name: `rapport (2).pdf`.
+    KeepBoth,
 }
 
 /// What an agent asks.
@@ -102,6 +118,86 @@ pub enum Request {
         /// A folder or a file.
         path: String,
     },
+    /// Copy to a folder that is there: [`Reply::Started`]. The sources are on the disk, or in one
+    /// folder of one archive.
+    Copy {
+        /// The files and folders.
+        sources: Vec<String>,
+        /// Where they go.
+        folder: String,
+        /// The names taken there.
+        on_conflict: OnClash,
+    },
+    /// Move to a folder that is there: [`Reply::Started`].
+    Move {
+        /// The files and folders.
+        sources: Vec<String>,
+        /// Where they go.
+        folder: String,
+        /// The names taken there.
+        on_conflict: OnClash,
+    },
+    /// Give a file or a folder a name free in its folder: [`Reply::Started`].
+    Rename {
+        /// The file or the folder.
+        path: String,
+        /// Its new name.
+        name: String,
+    },
+    /// Make a folder, with those above it that are missing: [`Reply::Started`].
+    CreateFolder {
+        /// The folder.
+        path: String,
+    },
+    /// Make an archive, under a free name when its own is taken: [`Reply::Started`].
+    Compress {
+        /// The files and folders.
+        sources: Vec<String>,
+        /// The archive, whose extension says the format.
+        archive: String,
+    },
+    /// Extract whole archives to a folder that is there: [`Reply::Started`].
+    Extract {
+        /// The archives.
+        archives: Vec<String>,
+        /// Where what they hold goes.
+        folder: String,
+        /// The names taken there.
+        on_conflict: OnClash,
+    },
+    /// To the recycle bin, all or nothing: [`Reply::Started`].
+    Recycle {
+        /// The files and folders.
+        paths: Vec<String>,
+    },
+    /// Ask the person to let these be deleted for good: [`Reply::Started`].
+    DeletePermanently {
+        /// The files and folders.
+        paths: Vec<String>,
+    },
+    /// Where an operation of this agent stands: [`Reply::Operation`].
+    Operation {
+        /// Its number.
+        id: OpId,
+        /// How many seconds to wait for its end or for a question to the person, 60 at most.
+        wait_s: u32,
+    },
+    /// Stop an operation of this agent: [`Reply::Done`].
+    Cancel {
+        /// Its number.
+        id: OpId,
+    },
+    /// Undo an operation of this agent, by another: [`Reply::Started`].
+    Undo {
+        /// Its number.
+        id: OpId,
+    },
+    /// Show in Hold's window what an operation of this agent made, or its folder:
+    /// [`Reply::Done`].
+    ShowOperation {
+        /// Its number.
+        id: OpId,
+    },
 }
 
 /// What Hold answers to a [`Request`].
@@ -116,6 +212,15 @@ pub enum Reply {
     Names(NamesReply),
     /// To [`Request::SearchFiles`].
     Files(FilesReply),
+    /// An operation was started, or waits for the person ([`Request::DeletePermanently`]).
+    Started {
+        /// Its number.
+        id: OpId,
+        /// It will be possible to undo it.
+        undoable: bool,
+    },
+    /// To [`Request::Operation`].
+    Operation(OperationReply),
     /// To a request that returns nothing.
     Done,
     /// The request was not carried out.
@@ -175,6 +280,30 @@ pub struct FilesReply {
     pub timed_out: bool,
     /// Something could not be read: results may be missing.
     pub unread: bool,
+}
+
+/// An operation of an agent, as it is now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OperationReply {
+    /// Its number.
+    pub id: OpId,
+    /// Where it stands.
+    pub state: AgentOpState,
+    /// 0 to 100.
+    pub percent: u8,
+    /// It can be undone; before its end, will be.
+    pub undoable: bool,
+    /// All it did was undone.
+    pub undone: bool,
+    /// The first items not done, 1 000 at most; what is about the whole operation has no name.
+    pub errors: Vec<Failure>,
+    /// How many items were not done.
+    pub errors_total: u32,
+    /// The paths of the first items it made, 1 000 at most, once it is over.
+    pub results: Vec<String>,
+    /// How many items it made.
+    pub results_total: u32,
 }
 
 /// The drives and what the window shows.
@@ -362,6 +491,42 @@ mod tests {
                 path: r"C:\Docs\été.txt".into(),
             },
         ]);
+        let some = || vec![r"C:\a".to_string(), r"C:\b".to_string()];
+        let (folder, id) = (r"D:\x".to_string(), OpId(7));
+        survive(vec![
+            Request::Copy {
+                sources: some(),
+                folder: folder.clone(),
+                on_conflict: OnClash::KeepBoth,
+            },
+            Request::Move {
+                sources: some(),
+                folder: folder.clone(),
+                on_conflict: OnClash::Skip,
+            },
+            Request::Rename {
+                path: r"C:\a".into(),
+                name: "b".into(),
+            },
+            Request::CreateFolder {
+                path: folder.clone(),
+            },
+            Request::Compress {
+                sources: some(),
+                archive: r"D:\x.zip".into(),
+            },
+            Request::Extract {
+                archives: some(),
+                folder,
+                on_conflict: OnClash::Ask,
+            },
+            Request::Recycle { paths: some() },
+            Request::DeletePermanently { paths: some() },
+            Request::Operation { id, wait_s: 60 },
+            Request::Cancel { id },
+            Request::Undo { id },
+            Request::ShowOperation { id },
+        ]);
         survive(vec![
             Reply::Status(StatusReply {
                 drives: vec![DriveInfo {
@@ -391,6 +556,25 @@ mod tests {
                 truncated: false,
                 timed_out: true,
                 unread: true,
+            }),
+            Reply::Started {
+                id: OpId(7),
+                undoable: true,
+            },
+            Reply::Operation(OperationReply {
+                id: OpId(7),
+                state: AgentOpState::Failed,
+                percent: 50,
+                undoable: true,
+                undone: false,
+                errors: vec![Failure {
+                    name: "a.txt".into(),
+                    message: "Accès refusé.".into(),
+                    check: None,
+                }],
+                errors_total: 1,
+                results: vec![r"D:\x\b.txt".into()],
+                results_total: 1,
             }),
             Reply::Done,
             Reply::Failed {
@@ -425,6 +609,19 @@ mod tests {
         assert_eq!(json["timedOut"], true);
         assert_eq!(json["items"][0]["isDir"], false);
         assert_eq!(json["items"][0]["modifiedMs"], -1);
+    }
+
+    /// A word this side does not know is no request: nothing guesses that a replacement was meant.
+    #[test]
+    fn an_agent_has_no_word_to_replace() {
+        let ask = |rule: &str| {
+            let line = format!(
+                "{{\"kind\":\"copy\",\"sources\":[],\"folder\":\"\",\"onConflict\":\"{rule}\"}}\n"
+            );
+            read_frame::<Request>(&mut line.as_bytes())
+        };
+        assert!(ask("keepBoth").unwrap().is_some());
+        assert!(ask("replace").is_err());
     }
 
     #[test]
