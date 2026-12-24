@@ -1,0 +1,3007 @@
+{
+  "keys": {
+    "scheme": "hold",
+    "changes": 4,
+    "categories": [
+      {
+        "id": "navigation",
+        "label": "Navigation",
+        "count": 20,
+        "notYet": 0
+      },
+      {
+        "id": "tabs",
+        "label": "Onglets",
+        "count": 9,
+        "notYet": 0
+      },
+      {
+        "id": "selection",
+        "label": "Sélection",
+        "count": 9,
+        "notYet": 0
+      },
+      {
+        "id": "files",
+        "label": "Fichiers",
+        "count": 24,
+        "notYet": 3
+      },
+      {
+        "id": "archives",
+        "label": "Archives",
+        "count": 4,
+        "notYet": 0
+      },
+      {
+        "id": "display",
+        "label": "Affichage",
+        "count": 17,
+        "notYet": 3
+      },
+      {
+        "id": "search",
+        "label": "Recherche",
+        "count": 16,
+        "notYet": 0
+      },
+      {
+        "id": "commandLine",
+        "label": "Ligne de commande",
+        "count": 8,
+        "notYet": 0
+      },
+      {
+        "id": "copies",
+        "label": "Copies",
+        "count": 4,
+        "notYet": 0
+      },
+      {
+        "id": "preview",
+        "label": "Aperçu",
+        "count": 11,
+        "notYet": 0
+      },
+      {
+        "id": "windowTools",
+        "label": "Fenêtre et outils",
+        "count": 8,
+        "notYet": 6
+      }
+    ],
+    "rows": [
+      {
+        "action": "open",
+        "label": "Ouvrir le fichier ou entrer dans le dossier",
+        "category": "navigation",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "open",
+            "slot": 0,
+            "keys": "Enter",
+            "shown": "Entrée"
+          },
+          {
+            "action": "open",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "parent",
+        "label": "Dossier parent",
+        "category": "navigation",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "parent",
+            "slot": 0,
+            "keys": "Backspace",
+            "shown": "Retour arrière"
+          },
+          {
+            "action": "parent",
+            "slot": 1,
+            "keys": "Ctrl+PageUp",
+            "shown": "Ctrl PgPréc"
+          }
+        ]
+      },
+      {
+        "action": "back",
+        "label": "Précédent dans l’historique",
+        "category": "navigation",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "back",
+            "slot": 0,
+            "keys": "Alt+ArrowLeft",
+            "shown": "Alt ←"
+          },
+          {
+            "action": "back",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "forward",
+        "label": "Suivant dans l’historique",
+        "category": "navigation",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "forward",
+            "slot": 0,
+            "keys": "Alt+ArrowRight",
+            "shown": "Alt →"
+          },
+          {
+            "action": "forward",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "driveRoot",
+        "label": "Racine du lecteur",
+        "category": "navigation",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "driveRoot",
+            "slot": 0,
+            "keys": "Ctrl+\\",
+            "shown": "Ctrl \\"
+          },
+          {
+            "action": "driveRoot",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "otherPane",
+        "label": "Passer à l’autre volet",
+        "category": "navigation",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "otherPane",
+            "slot": 0,
+            "keys": "Tab",
+            "shown": "Tab"
+          },
+          {
+            "action": "otherPane",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "drivesLeft",
+        "label": "Choisir le lecteur, volet gauche",
+        "category": "navigation",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "drivesLeft",
+            "slot": 0,
+            "keys": "Alt+F1",
+            "shown": "Alt F1"
+          },
+          {
+            "action": "drivesLeft",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "drivesRight",
+        "label": "Choisir le lecteur, volet droit",
+        "category": "navigation",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "drivesRight",
+            "slot": 0,
+            "keys": "Alt+F2",
+            "shown": "Alt F2"
+          },
+          {
+            "action": "drivesRight",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "editPath",
+        "label": "Aller à la barre d’adresse",
+        "category": "navigation",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "editPath",
+            "slot": 0,
+            "keys": "Ctrl+L",
+            "shown": "Ctrl L"
+          },
+          {
+            "action": "editPath",
+            "slot": 1,
+            "keys": "Alt+D",
+            "shown": "Alt D"
+          }
+        ]
+      },
+      {
+        "action": "history",
+        "label": "Historique des dossiers",
+        "category": "navigation",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "history",
+            "slot": 0,
+            "keys": "Alt+ArrowDown",
+            "shown": "Alt ↓"
+          },
+          {
+            "action": "history",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "favorites",
+        "label": "Dossiers favoris",
+        "category": "navigation",
+        "notYet": false,
+        "changed": true,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "favorites",
+            "slot": 0,
+            "keys": "Ctrl+Shift+D",
+            "shown": "Ctrl Maj D"
+          },
+          {
+            "action": "favorites",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "openLeft",
+        "label": "Ouvrir le dossier sous le curseur dans le volet gauche",
+        "category": "navigation",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "openLeft",
+            "slot": 0,
+            "keys": "Ctrl+ArrowLeft",
+            "shown": "Ctrl ←"
+          },
+          {
+            "action": "openLeft",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "openRight",
+        "label": "Ouvrir le dossier sous le curseur dans le volet droit",
+        "category": "navigation",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "openRight",
+            "slot": 0,
+            "keys": "Ctrl+ArrowRight",
+            "shown": "Ctrl →"
+          },
+          {
+            "action": "openRight",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "swapPanes",
+        "label": "Échanger les volets",
+        "category": "navigation",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "swapPanes",
+            "slot": 0,
+            "keys": "Ctrl+U",
+            "shown": "Ctrl U"
+          },
+          {
+            "action": "swapPanes",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "first",
+        "label": "Première entrée",
+        "category": "navigation",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "first",
+            "slot": 0,
+            "keys": "Home",
+            "shown": "Début"
+          },
+          {
+            "action": "first",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "last",
+        "label": "Dernière entrée",
+        "category": "navigation",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "last",
+            "slot": 0,
+            "keys": "End",
+            "shown": "Fin"
+          },
+          {
+            "action": "last",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "pageUp",
+        "label": "Page précédente / suivante",
+        "category": "navigation",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "pageUp",
+            "slot": 0,
+            "keys": "PageUp",
+            "shown": "PgPréc"
+          },
+          {
+            "action": "pageDown",
+            "slot": 0,
+            "keys": "PageDown",
+            "shown": "PgSuiv"
+          }
+        ]
+      },
+      {
+        "action": "up",
+        "label": "Entrée au-dessus / en dessous",
+        "category": "navigation",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "up",
+            "slot": 0,
+            "keys": "ArrowUp",
+            "shown": "↑"
+          },
+          {
+            "action": "down",
+            "slot": 0,
+            "keys": "ArrowDown",
+            "shown": "↓"
+          }
+        ]
+      },
+      {
+        "action": "left",
+        "label": "Entrée à gauche / à droite (vue Icônes)",
+        "category": "navigation",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "left",
+            "slot": 0,
+            "keys": "ArrowLeft",
+            "shown": "←"
+          },
+          {
+            "action": "right",
+            "slot": 0,
+            "keys": "ArrowRight",
+            "shown": "→"
+          }
+        ]
+      },
+      {
+        "action": {
+          "quickJump": "A"
+        },
+        "label": "Saut rapide par nom",
+        "category": "navigation",
+        "notYet": false,
+        "changed": false,
+        "parametric": "quickJump",
+        "cells": [
+          {
+            "action": {
+              "quickJump": "A"
+            },
+            "slot": 0,
+            "keys": "Ctrl+Alt+A",
+            "shown": "Ctrl Alt lettre"
+          }
+        ]
+      },
+      {
+        "action": "tabNew",
+        "label": "Nouvel onglet",
+        "category": "tabs",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "tabNew",
+            "slot": 0,
+            "keys": "Ctrl+T",
+            "shown": "Ctrl T"
+          },
+          {
+            "action": "tabNew",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "tabOpenUnderCursor",
+        "label": "Ouvrir le dossier sous le curseur dans un onglet",
+        "category": "tabs",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "tabOpenUnderCursor",
+            "slot": 0,
+            "keys": "Ctrl+ArrowUp",
+            "shown": "Ctrl ↑"
+          },
+          {
+            "action": "tabOpenUnderCursor",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "tabClose",
+        "label": "Fermer l’onglet",
+        "category": "tabs",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "tabClose",
+            "slot": 0,
+            "keys": "Ctrl+W",
+            "shown": "Ctrl W"
+          },
+          {
+            "action": "tabClose",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "tabCloseOthers",
+        "label": "Fermer les autres onglets",
+        "category": "tabs",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "tabCloseOthers",
+            "slot": 0,
+            "keys": "Ctrl+Shift+W",
+            "shown": "Ctrl Maj W"
+          },
+          {
+            "action": "tabCloseOthers",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "tabReopen",
+        "label": "Rouvrir l’onglet fermé",
+        "category": "tabs",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "tabReopen",
+            "slot": 0,
+            "keys": "Ctrl+Shift+T",
+            "shown": "Ctrl Maj T"
+          },
+          {
+            "action": "tabReopen",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "tabNext",
+        "label": "Onglet suivant",
+        "category": "tabs",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "tabNext",
+            "slot": 0,
+            "keys": "Ctrl+Tab",
+            "shown": "Ctrl Tab"
+          },
+          {
+            "action": "tabNext",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "tabPrev",
+        "label": "Onglet précédent",
+        "category": "tabs",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "tabPrev",
+            "slot": 0,
+            "keys": "Ctrl+Shift+Tab",
+            "shown": "Ctrl Maj Tab"
+          },
+          {
+            "action": "tabPrev",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": {
+          "tabGo": 1
+        },
+        "label": "Aller à l’onglet 1 à 9",
+        "category": "tabs",
+        "notYet": false,
+        "changed": false,
+        "parametric": "tabGo",
+        "cells": [
+          {
+            "action": {
+              "tabGo": 1
+            },
+            "slot": 0,
+            "keys": "Alt+Digit1",
+            "shown": "Alt 1…9"
+          }
+        ]
+      },
+      {
+        "action": "tabLock",
+        "label": "Verrouiller l’onglet",
+        "category": "tabs",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "tabLock",
+            "slot": 0,
+            "keys": null,
+            "shown": null
+          },
+          {
+            "action": "tabLock",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "mark",
+        "label": "Marquer le fichier sous le curseur",
+        "category": "selection",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "mark",
+            "slot": 0,
+            "keys": "Space",
+            "shown": "Espace"
+          },
+          {
+            "action": "markNoSize",
+            "slot": 0,
+            "keys": "Insert",
+            "shown": "Inser"
+          }
+        ]
+      },
+      {
+        "action": "markUp",
+        "label": "Étendre la sélection",
+        "category": "selection",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "markUp",
+            "slot": 0,
+            "keys": "Shift+ArrowUp",
+            "shown": "Maj ↑"
+          },
+          {
+            "action": "markDown",
+            "slot": 0,
+            "keys": "Shift+ArrowDown",
+            "shown": "Maj ↓"
+          }
+        ]
+      },
+      {
+        "action": "markAll",
+        "label": "Tout sélectionner",
+        "category": "selection",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "markAll",
+            "slot": 0,
+            "keys": "Ctrl+A",
+            "shown": "Ctrl A"
+          },
+          {
+            "action": "markAll",
+            "slot": 1,
+            "keys": "Ctrl+NumpadAdd",
+            "shown": "Ctrl Num+"
+          }
+        ]
+      },
+      {
+        "action": "unmarkAll",
+        "label": "Tout désélectionner",
+        "category": "selection",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "unmarkAll",
+            "slot": 0,
+            "keys": "Ctrl+Shift+A",
+            "shown": "Ctrl Maj A"
+          },
+          {
+            "action": "unmarkAll",
+            "slot": 1,
+            "keys": "Ctrl+NumpadSubtract",
+            "shown": "Ctrl Num-"
+          }
+        ]
+      },
+      {
+        "action": "markMask",
+        "label": "Sélectionner par masque",
+        "category": "selection",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "markMask",
+            "slot": 0,
+            "keys": "NumpadAdd",
+            "shown": "Num+"
+          },
+          {
+            "action": "markMask",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "unmarkMask",
+        "label": "Désélectionner par masque",
+        "category": "selection",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "unmarkMask",
+            "slot": 0,
+            "keys": "NumpadSubtract",
+            "shown": "Num-"
+          },
+          {
+            "action": "unmarkMask",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "invertMarks",
+        "label": "Inverser la sélection",
+        "category": "selection",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "invertMarks",
+            "slot": 0,
+            "keys": "NumpadMultiply",
+            "shown": "Num*"
+          },
+          {
+            "action": "invertMarks",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "markSameExt",
+        "label": "Sélectionner la même extension",
+        "category": "selection",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "markSameExt",
+            "slot": 0,
+            "keys": "Alt+NumpadAdd",
+            "shown": "Alt Num+"
+          },
+          {
+            "action": "markSameExt",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "restoreMarks",
+        "label": "Restaurer la sélection précédente",
+        "category": "selection",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "restoreMarks",
+            "slot": 0,
+            "keys": "NumpadDivide",
+            "shown": "Num/"
+          },
+          {
+            "action": "restoreMarks",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "quickView",
+        "label": "Aperçu rapide",
+        "category": "files",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "quickView",
+            "slot": 0,
+            "keys": "Ctrl+Q",
+            "shown": "Ctrl Q"
+          },
+          {
+            "action": "quickView",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "view",
+        "label": "Voir",
+        "category": "files",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "view",
+            "slot": 0,
+            "keys": "F3",
+            "shown": "F3"
+          },
+          {
+            "action": "view",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "edit",
+        "label": "Modifier",
+        "category": "files",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "edit",
+            "slot": 0,
+            "keys": "F4",
+            "shown": "F4"
+          },
+          {
+            "action": "edit",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "newFile",
+        "label": "Nouveau fichier texte",
+        "category": "files",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "newFile",
+            "slot": 0,
+            "keys": "Shift+F4",
+            "shown": "Maj F4"
+          },
+          {
+            "action": "newFile",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "copyToOther",
+        "label": "Copier vers l’autre volet",
+        "category": "files",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "copyToOther",
+            "slot": 0,
+            "keys": "F5",
+            "shown": "F5"
+          },
+          {
+            "action": "copyToOther",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "duplicate",
+        "label": "Dupliquer sur place",
+        "category": "files",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "duplicate",
+            "slot": 0,
+            "keys": "Shift+F5",
+            "shown": "Maj F5"
+          },
+          {
+            "action": "duplicate",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "moveToOther",
+        "label": "Déplacer vers l’autre volet",
+        "category": "files",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "moveToOther",
+            "slot": 0,
+            "keys": "F6",
+            "shown": "F6"
+          },
+          {
+            "action": "moveToOther",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "renameInPlace",
+        "label": "Renommer sur place",
+        "category": "files",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "renameInPlace",
+            "slot": 0,
+            "keys": "Shift+F6",
+            "shown": "Maj F6"
+          },
+          {
+            "action": "renameInPlace",
+            "slot": 1,
+            "keys": "F2",
+            "shown": "F2"
+          }
+        ]
+      },
+      {
+        "action": "multiRename",
+        "label": "Renommage multiple",
+        "category": "files",
+        "notYet": true,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "multiRename",
+            "slot": 0,
+            "keys": "Ctrl+M",
+            "shown": "Ctrl M"
+          },
+          {
+            "action": "multiRename",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "newFolder",
+        "label": "Nouveau dossier",
+        "category": "files",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "newFolder",
+            "slot": 0,
+            "keys": "F7",
+            "shown": "F7"
+          },
+          {
+            "action": "newFolder",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "delete",
+        "label": "Supprimer (corbeille)",
+        "category": "files",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "delete",
+            "slot": 0,
+            "keys": "F8",
+            "shown": "F8"
+          },
+          {
+            "action": "delete",
+            "slot": 1,
+            "keys": "Delete",
+            "shown": "Suppr"
+          }
+        ]
+      },
+      {
+        "action": "deletePermanent",
+        "label": "Supprimer définitivement",
+        "category": "files",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "deletePermanent",
+            "slot": 0,
+            "keys": "Shift+Delete",
+            "shown": "Maj Suppr"
+          },
+          {
+            "action": "deletePermanent",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "clipCopy",
+        "label": "Copier dans le presse-papiers",
+        "category": "files",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "clipCopy",
+            "slot": 0,
+            "keys": "Ctrl+C",
+            "shown": "Ctrl C"
+          },
+          {
+            "action": "clipCopy",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "clipCut",
+        "label": "Couper",
+        "category": "files",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "clipCut",
+            "slot": 0,
+            "keys": "Ctrl+X",
+            "shown": "Ctrl X"
+          },
+          {
+            "action": "clipCut",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "clipPaste",
+        "label": "Coller",
+        "category": "files",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "clipPaste",
+            "slot": 0,
+            "keys": "Ctrl+V",
+            "shown": "Ctrl V"
+          },
+          {
+            "action": "clipPaste",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "copyPath",
+        "label": "Copier le chemin complet",
+        "category": "files",
+        "notYet": false,
+        "changed": true,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "copyPath",
+            "slot": 0,
+            "keys": "Ctrl+Q",
+            "shown": "Ctrl Q"
+          },
+          {
+            "action": "copyPath",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "copyNames",
+        "label": "Copier les noms seuls",
+        "category": "files",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "copyNames",
+            "slot": 0,
+            "keys": "Ctrl+Alt+C",
+            "shown": "Ctrl Alt C"
+          },
+          {
+            "action": "copyNames",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "createLink",
+        "label": "Créer un lien",
+        "category": "files",
+        "notYet": true,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "createLink",
+            "slot": 0,
+            "keys": "Ctrl+Shift+F5",
+            "shown": "Ctrl Maj F5"
+          },
+          {
+            "action": "createLink",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "undo",
+        "label": "Annuler",
+        "category": "files",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "undo",
+            "slot": 0,
+            "keys": "Ctrl+Z",
+            "shown": "Ctrl Z"
+          },
+          {
+            "action": "undo",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "redo",
+        "label": "Rétablir",
+        "category": "files",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "redo",
+            "slot": 0,
+            "keys": "Ctrl+Y",
+            "shown": "Ctrl Y"
+          },
+          {
+            "action": "redo",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "contextMenu",
+        "label": "Menu contextuel",
+        "category": "files",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "contextMenu",
+            "slot": 0,
+            "keys": "Shift+F10",
+            "shown": "Maj F10"
+          },
+          {
+            "action": "contextMenu",
+            "slot": 1,
+            "keys": "ContextMenu",
+            "shown": "Menu"
+          }
+        ]
+      },
+      {
+        "action": "properties",
+        "label": "Propriétés",
+        "category": "files",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "properties",
+            "slot": 0,
+            "keys": "Alt+Enter",
+            "shown": "Alt Entrée"
+          },
+          {
+            "action": "properties",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "folderSizes",
+        "label": "Calculer la taille des dossiers",
+        "category": "files",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "folderSizes",
+            "slot": 0,
+            "keys": "Alt+Shift+Enter",
+            "shown": "Alt Maj Entrée"
+          },
+          {
+            "action": "folderSizes",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "compareFiles",
+        "label": "Comparer deux fichiers par contenu",
+        "category": "files",
+        "notYet": true,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "compareFiles",
+            "slot": 0,
+            "keys": null,
+            "shown": null
+          },
+          {
+            "action": "compareFiles",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "compress",
+        "label": "Compresser la sélection",
+        "category": "archives",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "compress",
+            "slot": 0,
+            "keys": "Alt+F5",
+            "shown": "Alt F5"
+          },
+          {
+            "action": "compress",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "unpack",
+        "label": "Extraire",
+        "category": "archives",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "unpack",
+            "slot": 0,
+            "keys": "Alt+F9",
+            "shown": "Alt F9"
+          },
+          {
+            "action": "unpack",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "checkArchive",
+        "label": "Tester l’archive",
+        "category": "archives",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "checkArchive",
+            "slot": 0,
+            "keys": "Alt+Shift+F9",
+            "shown": "Alt Maj F9"
+          },
+          {
+            "action": "checkArchive",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "enterArchive",
+        "label": "Entrer dans l’archive ou le dossier",
+        "category": "archives",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "enterArchive",
+            "slot": 0,
+            "keys": "Ctrl+PageDown",
+            "shown": "Ctrl PgSuiv"
+          },
+          {
+            "action": "enterArchive",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "viewDetails",
+        "label": "Vue détails",
+        "category": "display",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "viewDetails",
+            "slot": 0,
+            "keys": "Ctrl+F2",
+            "shown": "Ctrl F2"
+          },
+          {
+            "action": "viewDetails",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "viewIcons",
+        "label": "Vue icônes",
+        "category": "display",
+        "notYet": false,
+        "changed": true,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "viewIcons",
+            "slot": 0,
+            "keys": "Ctrl+Digit1",
+            "shown": "Ctrl 1"
+          },
+          {
+            "action": "viewIcons",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "twoPanes",
+        "label": "Un volet / deux volets",
+        "category": "display",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "twoPanes",
+            "slot": 0,
+            "keys": "Ctrl+F11",
+            "shown": "Ctrl F11"
+          },
+          {
+            "action": "twoPanes",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "treeView",
+        "label": "Arborescence",
+        "category": "display",
+        "notYet": true,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "treeView",
+            "slot": 0,
+            "keys": "Ctrl+F8",
+            "shown": "Ctrl F8"
+          },
+          {
+            "action": "treeView",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "sortName",
+        "label": "Trier par nom",
+        "category": "display",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "sortName",
+            "slot": 0,
+            "keys": "Ctrl+F3",
+            "shown": "Ctrl F3"
+          },
+          {
+            "action": "sortName",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "sortExt",
+        "label": "Trier par extension",
+        "category": "display",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "sortExt",
+            "slot": 0,
+            "keys": "Ctrl+F4",
+            "shown": "Ctrl F4"
+          },
+          {
+            "action": "sortExt",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "sortDate",
+        "label": "Trier par date",
+        "category": "display",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "sortDate",
+            "slot": 0,
+            "keys": "Ctrl+F5",
+            "shown": "Ctrl F5"
+          },
+          {
+            "action": "sortDate",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "sortSize",
+        "label": "Trier par taille",
+        "category": "display",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "sortSize",
+            "slot": 0,
+            "keys": "Ctrl+F6",
+            "shown": "Ctrl F6"
+          },
+          {
+            "action": "sortSize",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "sortNone",
+        "label": "Sans tri",
+        "category": "display",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "sortNone",
+            "slot": 0,
+            "keys": "Ctrl+F7",
+            "shown": "Ctrl F7"
+          },
+          {
+            "action": "sortNone",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "sortReverse",
+        "label": "Inverser l’ordre du tri",
+        "category": "display",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "sortReverse",
+            "slot": 0,
+            "keys": "Ctrl+Shift+F3",
+            "shown": "Ctrl Maj F3"
+          },
+          {
+            "action": "sortReverse",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "toggleHidden",
+        "label": "Afficher les fichiers cachés",
+        "category": "display",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "toggleHidden",
+            "slot": 0,
+            "keys": "Ctrl+H",
+            "shown": "Ctrl H"
+          },
+          {
+            "action": "toggleHidden",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "flatView",
+        "label": "Vue à plat, sous-dossiers compris",
+        "category": "display",
+        "notYet": true,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "flatView",
+            "slot": 0,
+            "keys": "Ctrl+B",
+            "shown": "Ctrl B"
+          },
+          {
+            "action": "flatView",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "refresh",
+        "label": "Actualiser",
+        "category": "display",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "refresh",
+            "slot": 0,
+            "keys": "Ctrl+R",
+            "shown": "Ctrl R"
+          },
+          {
+            "action": "refresh",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "uiScaleUp",
+        "label": "Agrandir l’interface",
+        "category": "display",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "uiScaleUp",
+            "slot": 0,
+            "keys": "Ctrl+=",
+            "shown": "Ctrl ="
+          },
+          {
+            "action": "uiScaleUp",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "uiScaleDown",
+        "label": "Réduire l’interface",
+        "category": "display",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "uiScaleDown",
+            "slot": 0,
+            "keys": "Ctrl+-",
+            "shown": "Ctrl -"
+          },
+          {
+            "action": "uiScaleDown",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "uiScaleReset",
+        "label": "Interface à 100 %",
+        "category": "display",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "uiScaleReset",
+            "slot": 0,
+            "keys": "Ctrl+Digit0",
+            "shown": "Ctrl 0"
+          },
+          {
+            "action": "uiScaleReset",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "fullScreen",
+        "label": "Plein écran",
+        "category": "display",
+        "notYet": true,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "fullScreen",
+            "slot": 0,
+            "keys": "F11",
+            "shown": "F11"
+          },
+          {
+            "action": "fullScreen",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "searchEverywhere",
+        "label": "Rechercher dans le dossier ou partout",
+        "category": "search",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "searchEverywhere",
+            "slot": 0,
+            "keys": "Ctrl+F",
+            "shown": "Ctrl F"
+          },
+          {
+            "action": "searchEverywhere",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "advancedSearch",
+        "label": "Recherche avancée",
+        "category": "search",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "advancedSearch",
+            "slot": 0,
+            "keys": "Alt+F7",
+            "shown": "Alt F7"
+          },
+          {
+            "action": "advancedSearch",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "advancedSearchContent",
+        "label": "Rechercher dans le contenu",
+        "category": "search",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "advancedSearchContent",
+            "slot": 0,
+            "keys": "Alt+Shift+F7",
+            "shown": "Alt Maj F7"
+          },
+          {
+            "action": "advancedSearchContent",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "quickFilter",
+        "label": "Filtrer le volet",
+        "category": "search",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "quickFilter",
+            "slot": 0,
+            "keys": "Ctrl+S",
+            "shown": "Ctrl S"
+          },
+          {
+            "action": "quickFilter",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "searchUp",
+        "label": "Résultat précédent",
+        "category": "search",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "searchUp",
+            "slot": 0,
+            "keys": "ArrowUp",
+            "shown": "↑"
+          },
+          {
+            "action": "searchUp",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "searchDown",
+        "label": "Résultat suivant",
+        "category": "search",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "searchDown",
+            "slot": 0,
+            "keys": "ArrowDown",
+            "shown": "↓"
+          },
+          {
+            "action": "searchDown",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "searchPageUp",
+        "label": "Page de résultats précédente",
+        "category": "search",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "searchPageUp",
+            "slot": 0,
+            "keys": "PageUp",
+            "shown": "PgPréc"
+          },
+          {
+            "action": "searchPageUp",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "searchPageDown",
+        "label": "Page de résultats suivante",
+        "category": "search",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "searchPageDown",
+            "slot": 0,
+            "keys": "PageDown",
+            "shown": "PgSuiv"
+          },
+          {
+            "action": "searchPageDown",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "searchOpen",
+        "label": "Ouvrir le dossier du résultat",
+        "category": "search",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "searchOpen",
+            "slot": 0,
+            "keys": "Enter",
+            "shown": "Entrée"
+          },
+          {
+            "action": "searchOpen",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "searchOpenOther",
+        "label": "Ouvrir le dossier du résultat dans l’autre volet",
+        "category": "search",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "searchOpenOther",
+            "slot": 0,
+            "keys": "Ctrl+Enter",
+            "shown": "Ctrl Entrée"
+          },
+          {
+            "action": "searchOpenOther",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "searchClose",
+        "label": "Vider le champ, puis rendre le clavier au volet",
+        "category": "search",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "searchClose",
+            "slot": 0,
+            "keys": "Escape",
+            "shown": "Échap"
+          },
+          {
+            "action": "searchClose",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "searchScope",
+        "label": "Passer du dossier à partout, et retour",
+        "category": "search",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "searchScope",
+            "slot": 0,
+            "keys": "Tab",
+            "shown": "Tab"
+          },
+          {
+            "action": "searchScope",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "searchLeave",
+        "label": "Rendre le clavier au volet",
+        "category": "search",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "searchLeave",
+            "slot": 0,
+            "keys": null,
+            "shown": null
+          },
+          {
+            "action": "searchLeave",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "searchForget",
+        "label": "Retirer une recherche de l’historique",
+        "category": "search",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "searchForget",
+            "slot": 0,
+            "keys": "Delete",
+            "shown": "Suppr"
+          },
+          {
+            "action": "searchForget",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "searchAllToPane",
+        "label": "Mettre tous les résultats dans un onglet",
+        "category": "search",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "searchAllToPane",
+            "slot": 0,
+            "keys": "Shift+Enter",
+            "shown": "Maj Entrée"
+          },
+          {
+            "action": "searchAllToPane",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "searchStop",
+        "label": "Arrêter la recherche",
+        "category": "search",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "searchStop",
+            "slot": 0,
+            "keys": "Escape",
+            "shown": "Échap"
+          },
+          {
+            "action": "searchStop",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "commandLine",
+        "label": "Aller à la ligne de commande",
+        "category": "commandLine",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "commandLine",
+            "slot": 0,
+            "keys": "Ctrl+/",
+            "shown": "Ctrl /"
+          },
+          {
+            "action": "commandLine",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "insertName",
+        "label": "Insérer le nom sous le curseur",
+        "category": "commandLine",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "insertName",
+            "slot": 0,
+            "keys": "Ctrl+Enter",
+            "shown": "Ctrl Entrée"
+          },
+          {
+            "action": "insertName",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "insertPath",
+        "label": "Insérer le chemin complet",
+        "category": "commandLine",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "insertPath",
+            "slot": 0,
+            "keys": "Ctrl+Shift+Enter",
+            "shown": "Ctrl Maj Entrée"
+          },
+          {
+            "action": "insertPath",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "insertPanePath",
+        "label": "Insérer le chemin du volet",
+        "category": "commandLine",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "insertPanePath",
+            "slot": 0,
+            "keys": "Ctrl+P",
+            "shown": "Ctrl P"
+          },
+          {
+            "action": "insertPanePath",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "commandHistory",
+        "label": "Historique des commandes",
+        "category": "commandLine",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "commandHistory",
+            "slot": 0,
+            "keys": "Ctrl+E",
+            "shown": "Ctrl E"
+          },
+          {
+            "action": "commandHistory",
+            "slot": 1,
+            "keys": "Ctrl+ArrowDown",
+            "shown": "Ctrl ↓"
+          }
+        ]
+      },
+      {
+        "action": "complete",
+        "label": "Compléter (dans la ligne de commande)",
+        "category": "commandLine",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "complete",
+            "slot": 0,
+            "keys": "Tab",
+            "shown": "Tab"
+          },
+          {
+            "action": "complete",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "clearLine",
+        "label": "Vider la ligne",
+        "category": "commandLine",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "clearLine",
+            "slot": 0,
+            "keys": "Escape",
+            "shown": "Échap"
+          },
+          {
+            "action": "clearLine",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "openTerminal",
+        "label": "Ouvrir un terminal ici",
+        "category": "commandLine",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "openTerminal",
+            "slot": 0,
+            "keys": "Ctrl+Alt+T",
+            "shown": "Ctrl Alt T"
+          },
+          {
+            "action": "openTerminal",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "queue",
+        "label": "Mettre en file d’attente (fenêtre de copie)",
+        "category": "copies",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "queue",
+            "slot": 0,
+            "keys": "F2",
+            "shown": "F2"
+          },
+          {
+            "action": "queue",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "showQueue",
+        "label": "Afficher la file d’attente",
+        "category": "copies",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "showQueue",
+            "slot": 0,
+            "keys": "Ctrl+J",
+            "shown": "Ctrl J"
+          },
+          {
+            "action": "showQueue",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "pauseAll",
+        "label": "Mettre en pause ou reprendre",
+        "category": "copies",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "pauseAll",
+            "slot": 0,
+            "keys": "Ctrl+Alt+P",
+            "shown": "Ctrl Alt P"
+          },
+          {
+            "action": "pauseAll",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "cancelCurrent",
+        "label": "Annuler la copie en cours",
+        "category": "copies",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "cancelCurrent",
+            "slot": 0,
+            "keys": null,
+            "shown": null
+          },
+          {
+            "action": "cancelCurrent",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "focusPreview",
+        "label": "Donner le clavier à l’aperçu rapide, le rendre à la liste",
+        "category": "preview",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "focusPreview",
+            "slot": 0,
+            "keys": "Tab",
+            "shown": "Tab"
+          },
+          {
+            "action": "focusPreview",
+            "slot": 1,
+            "keys": "Escape",
+            "shown": "Échap"
+          }
+        ]
+      },
+      {
+        "action": "viewerClose",
+        "label": "Fermer la visionneuse",
+        "category": "preview",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "viewerClose",
+            "slot": 0,
+            "keys": "F3",
+            "shown": "F3"
+          },
+          {
+            "action": "viewerClose",
+            "slot": 1,
+            "keys": "Escape",
+            "shown": "Échap"
+          }
+        ]
+      },
+      {
+        "action": "viewerPrevious",
+        "label": "Fichier précédent",
+        "category": "preview",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "viewerPrevious",
+            "slot": 0,
+            "keys": "ArrowLeft",
+            "shown": "←"
+          },
+          {
+            "action": "viewerPrevious",
+            "slot": 1,
+            "keys": "ArrowUp",
+            "shown": "↑"
+          }
+        ]
+      },
+      {
+        "action": "viewerNext",
+        "label": "Fichier suivant",
+        "category": "preview",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "viewerNext",
+            "slot": 0,
+            "keys": "ArrowRight",
+            "shown": "→"
+          },
+          {
+            "action": "viewerNext",
+            "slot": 1,
+            "keys": "ArrowDown",
+            "shown": "↓"
+          }
+        ]
+      },
+      {
+        "action": "viewerOpen",
+        "label": "Ouvrir le fichier montré",
+        "category": "preview",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "viewerOpen",
+            "slot": 0,
+            "keys": "Enter",
+            "shown": "Entrée"
+          },
+          {
+            "action": "viewerOpen",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "zoomIn",
+        "label": "Zoom avant / arrière",
+        "category": "preview",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "zoomIn",
+            "slot": 0,
+            "keys": "+",
+            "shown": "+"
+          },
+          {
+            "action": "zoomOut",
+            "slot": 0,
+            "keys": "-",
+            "shown": "-"
+          }
+        ]
+      },
+      {
+        "action": "zoomReset",
+        "label": "Taille réelle",
+        "category": "preview",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "zoomReset",
+            "slot": 0,
+            "keys": "Digit0",
+            "shown": "0"
+          },
+          {
+            "action": "zoomReset",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "scrollPageUp",
+        "label": "Page du contenu précédente",
+        "category": "preview",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "scrollPageUp",
+            "slot": 0,
+            "keys": "PageUp",
+            "shown": "PgPréc"
+          },
+          {
+            "action": "scrollPageUp",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "scrollPageDown",
+        "label": "Page du contenu suivante",
+        "category": "preview",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "scrollPageDown",
+            "slot": 0,
+            "keys": "PageDown",
+            "shown": "PgSuiv"
+          },
+          {
+            "action": "scrollPageDown",
+            "slot": 1,
+            "keys": "Space",
+            "shown": "Espace"
+          }
+        ]
+      },
+      {
+        "action": "scrollTop",
+        "label": "Début du contenu",
+        "category": "preview",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "scrollTop",
+            "slot": 0,
+            "keys": "Home",
+            "shown": "Début"
+          },
+          {
+            "action": "scrollTop",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "scrollBottom",
+        "label": "Fin du contenu",
+        "category": "preview",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "scrollBottom",
+            "slot": 0,
+            "keys": "End",
+            "shown": "Fin"
+          },
+          {
+            "action": "scrollBottom",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "commandPalette",
+        "label": "Palette de commandes",
+        "category": "windowTools",
+        "notYet": true,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "commandPalette",
+            "slot": 0,
+            "keys": "Ctrl+K",
+            "shown": "Ctrl K"
+          },
+          {
+            "action": "commandPalette",
+            "slot": 1,
+            "keys": "Ctrl+Shift+P",
+            "shown": "Ctrl Maj P"
+          }
+        ]
+      },
+      {
+        "action": "settings",
+        "label": "Paramètres",
+        "category": "windowTools",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "settings",
+            "slot": 0,
+            "keys": "Ctrl+,",
+            "shown": "Ctrl ,"
+          },
+          {
+            "action": "settings",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "newWindow",
+        "label": "Nouvelle fenêtre",
+        "category": "windowTools",
+        "notYet": true,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "newWindow",
+            "slot": 0,
+            "keys": "Ctrl+N",
+            "shown": "Ctrl N"
+          },
+          {
+            "action": "newWindow",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "compareFolders",
+        "label": "Comparer les dossiers",
+        "category": "windowTools",
+        "notYet": true,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "compareFolders",
+            "slot": 0,
+            "keys": "Shift+F2",
+            "shown": "Maj F2"
+          },
+          {
+            "action": "compareFolders",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "syncFolders",
+        "label": "Synchroniser les dossiers",
+        "category": "windowTools",
+        "notYet": true,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "syncFolders",
+            "slot": 0,
+            "keys": "Ctrl+Shift+S",
+            "shown": "Ctrl Maj S"
+          },
+          {
+            "action": "syncFolders",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "mainMenu",
+        "label": "Menu principal",
+        "category": "windowTools",
+        "notYet": true,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "mainMenu",
+            "slot": 0,
+            "keys": "F10",
+            "shown": "F10"
+          },
+          {
+            "action": "mainMenu",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "help",
+        "label": "Aide",
+        "category": "windowTools",
+        "notYet": true,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "help",
+            "slot": 0,
+            "keys": "F1",
+            "shown": "F1"
+          },
+          {
+            "action": "help",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "quit",
+        "label": "Quitter",
+        "category": "windowTools",
+        "notYet": false,
+        "changed": true,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "quit",
+            "slot": 0,
+            "keys": "Ctrl+Shift+Q",
+            "shown": "Ctrl Maj Q"
+          },
+          {
+            "action": "quit",
+            "slot": 1,
+            "keys": "Alt+F4",
+            "shown": "Alt F4"
+          }
+        ]
+      }
+    ],
+    "schemeDiff": [
+      {
+        "action": "parent",
+        "label": "Dossier parent",
+        "hold": ["Retour arrière", "Ctrl PgPréc"],
+        "explorer": ["Retour arrière", "Alt ↑"]
+      },
+      {
+        "action": "viewDetails",
+        "label": "Vue détails",
+        "hold": ["Ctrl F2"],
+        "explorer": ["Ctrl F2", "Ctrl Maj 6"]
+      },
+      {
+        "action": "viewIcons",
+        "label": "Vue icônes",
+        "hold": ["Ctrl F1"],
+        "explorer": ["Ctrl F1", "Ctrl Maj 2"]
+      },
+      {
+        "action": "newFolder",
+        "label": "Nouveau dossier",
+        "hold": ["F7"],
+        "explorer": ["F7", "Ctrl Maj N"]
+      }
+    ],
+    "preview": null
+  },
+  "notes": [
+    {
+      "topic": "keymap",
+      "text": "Alt+F4 added to Quit: {\"action\":\"quit\",\"keys\":[\"Ctrl+Shift+Q\"]}"
+    },
+    {
+      "topic": "keymap",
+      "text": "unknown action, entry skipped: {\"action\":\"openPalette\",\"keys\":[\"Ctrl+K\"]}"
+    },
+    {
+      "topic": "keymap",
+      "text": "unknown action, entry skipped: {\"action\":\"newTab\",\"keys\":[\"Ctrl+Hyper+K\"]}"
+    },
+    {
+      "topic": "keymap",
+      "text": "Ctrl+Q now does something else, not QuickView"
+    }
+  ],
+  "notDefault": {
+    "general": 0,
+    "display": 0,
+    "panes": 0,
+    "commandLine": 0,
+    "copies": 0,
+    "search": 0,
+    "archives": 0,
+    "viewer": 0,
+    "keys": 4
+  },
+  "tryTaken": {
+    "kind": "taken",
+    "keys": "Alt+ArrowDown",
+    "shown": "Alt ↓",
+    "by": [
+      {
+        "action": "history",
+        "label": "Historique des dossiers",
+        "keys": "Alt+ArrowDown",
+        "shown": "Alt ↓"
+      }
+    ],
+    "swap": true
+  },
+  "tryWin": {
+    "kind": "refused",
+    "shown": "Win E",
+    "reason": "windows"
+  }
+}

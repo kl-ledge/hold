@@ -8,6 +8,7 @@
   --set-coral-soft: color-mix(in srgb, var(--at-coral) 12%, transparent);
   --set-veil: rgba(10, 8, 6, 0.55);
   --set-shadow: 0 24px 48px -12px rgba(0, 0, 0, 0.7);
+  --set-ink3: #c9c2b9;
 }
 :root,
 :root[data-theme="light"] {
@@ -17,6 +18,7 @@
   --set-coral-soft: color-mix(in srgb, var(--at-coral) 9%, transparent);
   --set-veil: rgba(37, 30, 20, 0.32);
   --set-shadow: 0 24px 48px -12px rgba(0, 0, 0, 0.25);
+  --set-ink3: #4a4237;
 }
 
 .hold-settings {
@@ -927,4 +929,404 @@
 }
 .hold-settings .hold-set-dialog-button[data-primary]:disabled {
   opacity: 0.45;
+}
+
+/* ---- Raccourcis clavier (Raccourcis.dc.html and its scenes) ---- */
+.hold-keys-head {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.hold-keys-top {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+}
+.hold-keys-title {
+  flex: 1;
+  min-width: 0;
+}
+.hold-settings .hold-keys-head-button {
+  flex: none;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  background: var(--at-raise);
+  white-space: nowrap;
+}
+.hold-settings .hold-keys-head-button:disabled {
+  color: var(--at-ink2);
+  opacity: 0.6;
+}
+.hold-keys-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.hold-keys-search {
+  flex: 0 1 360px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 10px;
+  box-sizing: border-box;
+  border-radius: 8px;
+  background: var(--at-well);
+  border: 1px solid var(--at-line2);
+  color: var(--at-ink2);
+}
+.hold-keys-search[data-typed],
+.hold-keys-search[data-listening],
+.hold-keys-search:focus-within {
+  border-color: var(--at-coral);
+}
+.hold-keys-search > svg {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.hold-keys-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--at-ink);
+  font: inherit;
+}
+.hold-keys-search input::placeholder {
+  color: var(--at-ink2);
+}
+.hold-keys-search input::-webkit-search-cancel-button {
+  display: none;
+}
+.hold-settings .hold-keys-search input:focus-visible {
+  outline: 0;
+}
+.hold-settings .hold-keys-bykey {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 6px;
+  margin-right: -4px;
+  border-radius: 5px;
+  font-size: 11px;
+  background: var(--at-raise);
+  color: var(--at-ink2);
+}
+.hold-settings .hold-keys-bykey[aria-pressed="true"] {
+  background: var(--set-coral-soft);
+  color: var(--at-coral);
+}
+.hold-keys-bykey svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.hold-keys-label {
+  color: var(--at-ink2);
+  white-space: nowrap;
+}
+.hold-settings .hold-keys-seg {
+  height: 26px;
+  padding: 0 10px;
+}
+.hold-keys-total {
+  margin-left: auto;
+  color: var(--at-ink2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.hold-keys-cats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.hold-settings .hold-keys-pill {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 12px;
+  font-size: 12px;
+  color: var(--set-ink3);
+  box-shadow: 0 0 0 1px var(--at-line2);
+  white-space: nowrap;
+}
+.hold-settings .hold-keys-pill[aria-pressed="true"] {
+  background: var(--at-raise);
+  color: var(--at-ink);
+  box-shadow: 0 0 0 1px var(--at-coral);
+}
+.hold-keys-pill-count {
+  color: var(--at-ink2);
+  font-variant-numeric: tabular-nums;
+}
+.hold-keys-banner {
+  flex: none;
+}
+.hold-keys-cols,
+.hold-keys-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 250px 210px 32px;
+  gap: 12px;
+  align-items: center;
+}
+.hold-keys-cols {
+  flex: none;
+  padding: 8px 44px;
+  font-size: 12px;
+  color: var(--at-ink2);
+  border-bottom: 1px solid var(--at-line);
+}
+.hold-keys-table {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 32px 16px;
+}
+.hold-keys-table[data-locked] {
+  opacity: 0.55;
+}
+.hold-keys-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 10px;
+}
+.hold-keys-cap {
+  margin: 0;
+  padding: 2px 12px;
+}
+.hold-keys-row {
+  position: relative;
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: 8px;
+}
+.hold-keys-row:hover {
+  background: var(--at-card);
+}
+.hold-keys-row[data-editing] {
+  background: var(--set-coral-soft);
+}
+.hold-keys-name {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.hold-keys-label-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hold-keys-row[data-not-yet] .hold-keys-label-text {
+  color: var(--at-ink2);
+}
+.hold-keys-notyet {
+  flex: none;
+  font-size: 11px;
+  line-height: 18px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px dashed var(--at-line2);
+  color: var(--at-ink2);
+}
+.hold-keys-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--at-coral);
+}
+.hold-keys-tip {
+  display: none;
+  position: absolute;
+  z-index: 5;
+  left: calc(100% - 520px);
+  top: 34px;
+  width: 330px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--at-raise);
+  box-shadow:
+    var(--set-shadow),
+    0 0 0 1px var(--at-line2);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--at-ink);
+}
+.hold-keys-row:hover .hold-keys-tip {
+  display: block;
+}
+.hold-settings .hold-keys-cell {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  justify-self: start;
+  padding: 0 6px;
+  border-radius: 6px;
+}
+.hold-settings .hold-keys-cell[data-first] {
+  box-shadow: 0 0 0 1px var(--at-line);
+}
+.hold-settings .hold-keys-cell[data-ring="coral"] {
+  box-shadow: 0 0 0 1px var(--at-coral);
+}
+.hold-settings .hold-keys-cell[data-ring="warn"] {
+  box-shadow: 0 0 0 1px var(--set-warn);
+}
+.hold-keys-row[data-not-yet] .hold-keys-kbd {
+  opacity: 0.5;
+}
+.hold-keys-kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 22px;
+  height: 22px;
+  box-sizing: border-box;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: var(--at-raise);
+  box-shadow:
+    inset 0 -1px 0 #00000040,
+    0 0 0 1px var(--at-line);
+  font-family: var(--hold-mono, "Geist Mono", ui-monospace, monospace);
+  font-size: 11px;
+  line-height: 22px;
+  color: var(--at-ink);
+  white-space: nowrap;
+}
+.hold-keys-kbd[data-alt] {
+  background: var(--at-card);
+  color: var(--set-ink3);
+  box-shadow: 0 0 0 1px var(--at-line);
+}
+.hold-keys-none {
+  font-size: 12px;
+  color: var(--at-ink2);
+}
+.hold-keys-capture {
+  font-size: 12px;
+  color: var(--at-coral);
+}
+.hold-keys-shown {
+  font-family: var(--hold-mono, "Geist Mono", ui-monospace, monospace);
+  font-size: 11px;
+}
+.hold-settings .hold-keys-reset {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--at-ink2);
+}
+.hold-settings .hold-keys-reset:disabled {
+  opacity: 0.35;
+}
+.hold-settings .hold-keys-reset[hidden] {
+  display: grid;
+  visibility: hidden;
+}
+.hold-keys-reset svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.hold-set-banner.hold-keys-answer {
+  margin: 2px 0 6px 12px;
+}
+.hold-set-banner[data-tone="coral"] {
+  --tone: var(--at-coral);
+}
+.hold-keys-answer-text {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--at-ink2);
+}
+.hold-settings .hold-set-banner-button[data-quiet] {
+  background: transparent;
+  color: var(--at-ink2);
+}
+.hold-keys-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 80px 0;
+  color: var(--at-ink2);
+}
+.hold-keys-empty-title {
+  font-size: 15px;
+  color: var(--at-ink);
+}
+.hold-settings .hold-set-dialog-button[data-raised] {
+  background: var(--at-raise);
+  color: var(--at-ink);
+}
+.hold-set-dialog-mark[data-tone="ok"] {
+  color: var(--set-ok);
+}
+.hold-set-dialog-mark[data-tone="warn"] {
+  color: var(--set-warn);
+}
+.hold-keys-file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.hold-keys-file-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--hold-mono, "Geist Mono", ui-monospace, monospace);
+  font-size: 12px;
+}
+.hold-keys-import-note {
+  margin: 0;
+  color: var(--set-warn);
+}
+.hold-set-dialog-item.hold-keys-import-item {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+}
+.hold-keys-import-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.hold-keys-details {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 0 10px 26px;
+}
+.hold-keys-detail {
+  display: flex;
+  gap: 10px;
+  font-size: 12px;
+  line-height: 18px;
+}
+.hold-keys-detail[data-tone="quiet"] {
+  color: var(--at-ink2);
+}
+.hold-keys-detail[data-tone="warn"] {
+  color: var(--set-warn);
+}
+.hold-keys-detail-a {
+  flex: 0 0 110px;
+  font-family: var(--hold-mono, "Geist Mono", ui-monospace, monospace);
 }
