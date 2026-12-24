@@ -3,6 +3,7 @@
 
 use super::*;
 use hold_core::path;
+use hold_core::state::AGENT_OPS;
 
 const COPY: OnClash = OnClash::Ask;
 
@@ -1019,4 +1020,79 @@ fn acting_changes_nothing_of_the_person_s() {
     assert_eq!(after.panes, before.panes);
     assert_eq!((after.dialog, after.ops), (before.dialog, before.ops));
     assert!(r.fronts.try_recv().is_err());
+}
+
+/// What the bin would take one by one, but not together, is refused whole too, before anything.
+#[test]
+fn recycling_too_much_at_once_is_refused_whole() {
+    let r = rig();
+    let mut agent = r.agent();
+    let why = agent.refused(recycle(&[r"D:\grand", r"D:\x\a.txt", r"E:\y"]));
+    for word in [r"D:\grand", r"E:\y", "ensemble", "rien n'y a été mis"] {
+        assert!(why.contains(word), "{why}");
+    }
+    assert!(!why.contains("a.txt"), "{why}");
+    assert!(r.fake.works().is_empty());
+    agent.started(recycle(&[r"D:\grand"]));
+}
+
+/// The operation past the last one an agent may have unfinished is refused, whatever it is, and
+/// starts nothing; another agent has its own, and one that ends gives its place back.
+#[test]
+fn unfinished_operations_are_counted() {
+    let r = rig();
+    r.fake.never_end();
+    let mut agent = r.agent();
+    let (first, _) = agent.started(copy(&[r"D:\x\a.txt"], r"E:\y"));
+    agent.started(delete(&[r"D:\x\b.txt"]));
+    for _ in 2..AGENT_OPS {
+        agent.started(copy(&[r"D:\x\a.txt"], r"E:\y"));
+    }
+    for body in [
+        copy(&[r"D:\x\a.txt"], r"E:\y"),
+        recycle(&[r"D:\x\a.txt"]),
+        delete(&[r"D:\x\b.txt"]),
+    ] {
+        let why = agent.refused(body);
+        assert!(why.contains(&AGENT_OPS.to_string()), "{why}");
+        assert!(why.contains("rien n'a été commencé"), "{why}");
+    }
+    r.agent().started(copy(&[r"D:\x\a.txt"], r"E:\y"));
+    agent.ask(Request::Cancel { id: first });
+    agent.operation(first, 60);
+    agent.started(copy(&[r"D:\x\a.txt"], r"E:\y"));
+    r.fake.gate.open();
+}
+
+/// A panic while an operation is looked at: at once, it is answered and its place is given back; in
+/// a wait, that one is answered, and the next ones are watched.
+#[test]
+fn a_panic_in_a_wait_answers_and_the_session_goes_on() {
+    let r = rig();
+    r.fake.never_end();
+    let mut agent = r.agent();
+    let (id, _) = agent.started(copy(&[r"D:\x\a.txt"], r"E:\y"));
+    let breaks = |on| r.agents.breaks.store(on, Ordering::SeqCst);
+    agent.send(1, Request::Operation { id, wait_s: 60 });
+    // (looked at a few times first)
+    std::thread::sleep(Duration::from_millis(300));
+    breaks(true);
+    let Some(Frame { id: 1, body }) = agent.reply() else {
+        panic!("no reply to the wait");
+    };
+    assert!(matches!(body, Reply::Failed { message } if message == session::BROKEN));
+    for wait_s in std::iter::repeat_n(60, session::RUNNING + 1) {
+        assert_eq!(
+            agent.refused(Request::Operation { id, wait_s }),
+            session::BROKEN
+        );
+    }
+    breaks(false);
+    agent.send(2, Request::Operation { id, wait_s: 60 });
+    std::thread::sleep(Duration::from_millis(300));
+    r.fake.gate.open();
+    let Some(Frame { id: 2, body }) = agent.reply() else {
+        panic!("no reply to the second wait");
+    };
+    assert!(matches!(body, Reply::Operation(op) if op.state == AgentOpState::Done));
 }
