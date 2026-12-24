@@ -22,6 +22,7 @@ Read before any work: the spec (`docs/specs/2026-12-21-hold-design.md`), the ADR
 crates/hold-core     model and state; neither Windows nor Tauri: tested on Linux
 crates/hold-engine   worker threads (listing, drives, icons, operations, previews, archive tables, passwords, temporary copies, the name index and its indexer, the advanced search (finder) and the results tab's listing); tested on Linux with fake sources
 crates/hold-archive  reading, extracting, checking and making archives, taken from rustyfiles' rf-archive; tested on Linux, its Win32 calls are hold-win's
+crates/hold-mcp      hold-mcp.exe, the MCP server agents launch: passes their calls to the Hold that runs over its named pipe, translates the paths of WSL; tested on Linux, but for the pipe
 crates/hold-win      Win32, all the unsafe; empty off Windows
 apps/hold/src-tauri  the Tauri app (window, thin commands)
 apps/hold/src        React views (Vite, port 1421: Berth's dev server keeps 1420)
@@ -29,7 +30,7 @@ apps/hold/src        React views (Vite, port 1421: Berth's dev server keeps 1420
 
 | What | Where it runs |
 |---|---|
-| `cargo test -p hold-core -p hold-engine -p hold-archive`, `cargo clippy` of the same | WSL or Linux, and `.github/workflows/ci.yml` |
+| `cargo test -p hold-core -p hold-engine -p hold-archive -p hold-mcp`, `cargo clippy` of the same | WSL or Linux, and `.github/workflows/ci.yml` |
 | `pnpm -r exec tsc --noEmit`, `pnpm exec eslint .`, `pnpm format:check`, `pnpm -r test` | WSL or Linux, and `ci.yml` |
 | `cargo clippy --workspace`, `cargo test --workspace` (hold-win, the app) | Windows only: `tools/win/hold-build cargo …` or `.github/workflows/ci-windows.yml`. On a PC whose Windows has no linker, build from WSL: `CARGO_TARGET_DIR=target/xwin cargo xwin clippy --target x86_64-pc-windows-msvc --workspace`, the same with `cargo xwin test --no-run`, then run the test `.exe` files it names from WSL |
 | `CARGO_TARGET_DIR=target/xwin cargo xwin check --target x86_64-pc-windows-msvc` | WSL with the msvc rust-std, as a quick check without linking. Plain `cargo check` cannot do it: `zstd` (hold-archive) compiles C and finds no `lib.exe` |
