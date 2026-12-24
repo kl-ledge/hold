@@ -1,8 +1,9 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { matchKey, pressOf } from "../lib/keyboard";
 import { favoriteEdit, filesFocus, settingsApply, settingsOpenFile, settingsShowBackup, settingsUndo } from "../lib/ipc";
-import type { FavoriteAddress, FavoriteRow, SettingChange, SettingsSection, SettingsView, ThemeView } from "../lib/snapshot";
-import { resetCountOf, resetList, SECTION_NAMES, type FactContext } from "./facts";
+import type { FavoriteAddress, FavoriteRow, KeyBinding, SettingChange, SettingsSection, SettingsView, ThemeView } from "../lib/snapshot";
+import { resetCountOf, resetList, scaleAfter, SECTION_NAMES, type FactContext } from "./facts";
 import { afterRemoval, favoriteCount } from "./favorites";
 import { AT_REST, BROKEN, changeText, NO_DETAIL, RELOADED, TOAST_MS, type ChangeDetail } from "./footer";
 import { GEAR } from "./gear";
@@ -68,10 +69,22 @@ function foundText(count: number, query: string): string {
  * section's banners and form, and the bottom line. Every change is sent at once (`settings_apply`); the bottom line says
  * the last one with « Annuler » (`settings_undo`) and offers « Rétablir cette rubrique ». While `settings.json` does not
  * read, the controls are greyed and the line says it in red.
- * @param props - `settings` and `theme`, from the snapshot.
+ * Ctrl =, Ctrl - and Ctrl 0 (or the keys they were changed to) change Taille de l'interface here too, as in the files
+ * window (decision of the owner, 2026-12-24); both windows follow, the bottom line says it.
+ * @param props - `settings`, `theme` and `keymap`, from the snapshot; `pane`, the active pane's folder.
  * @returns The window's content.
  */
-export function SettingsWindow({ settings, theme, pane = null }: { settings: SettingsView; theme: ThemeView; pane?: string | null }) {
+export function SettingsWindow({
+  settings,
+  theme,
+  keymap = [],
+  pane = null,
+}: {
+  settings: SettingsView;
+  theme: ThemeView;
+  keymap?: readonly KeyBinding[];
+  pane?: string | null;
+}) {
   const [current, setCurrent] = useState<SectionId>("general");
   const [query, setQuery] = useState("");
   const [confirm, setConfirm] = useState<SettingsSection | null>(null);
@@ -174,7 +187,14 @@ export function SettingsWindow({ settings, theme, pane = null }: { settings: Set
     const onKey = (e: KeyboardEvent) => {
       // a dialog keeps the keyboard: Échap closes it, not the window
       if (confirm || removing) return;
-      if (e.ctrlKey && !e.altKey && e.key === "Tab") {
+      const action = matchKey(keymap, pressOf(e));
+      if (action === "uiScaleUp" || action === "uiScaleDown" || action === "uiScaleReset") {
+        e.preventDefault();
+        const now = settings.values.display.uiScale;
+        const to = scaleAfter(now, action);
+        // (at a bound, or at 100 % already, nothing is sent: nothing for Annuler, as from the files window)
+        if (to !== now && broken === null) send("settings_apply", settingsApply({ key: "uiScale", value: to }));
+      } else if (e.ctrlKey && !e.altKey && e.key === "Tab") {
         e.preventDefault();
         step(e.shiftKey ? -1 : 1, document.activeElement?.closest("nav") != null);
       } else if (e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "f") {
