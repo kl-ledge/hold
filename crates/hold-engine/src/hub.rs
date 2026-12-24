@@ -574,14 +574,15 @@ impl Inner {
         self.enqueue(move |inner| inner.apply_intent(f));
     }
 
-    /// An intent, on the `hold-intents` thread.
     /// The settings file changed outside Hold: its settings go to the state as an intent,
     /// in order with the window's changes.
     fn settings_event(&self, event: FileEvent) {
         match event {
-            FileEvent::Reloaded(read) => {
+            FileEvent::Reloaded { before, read } => {
                 let read = *read;
-                self.intent(move |core| core.reload_settings(read.settings, read.notes));
+                self.intent(move |core| {
+                    core.reload_settings(before.map(|b| *b), read.settings, read.notes)
+                });
             }
             FileEvent::Broken(reason) => self.intent(move |core| {
                 core.settings_file_changed(SettingsFile::Broken { reason });
@@ -590,6 +591,7 @@ impl Inner {
         }
     }
 
+    /// An intent, on the `hold-intents` thread.
     fn apply_intent(&self, f: impl FnOnce(&mut Core) -> Effects) {
         let asked = Instant::now();
         let (fx, watches, in_archives) = self.change(f);
