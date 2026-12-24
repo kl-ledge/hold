@@ -469,7 +469,7 @@ class Component extends DCLogic {
  ] },
         { name: 'Supprimer', rows: [
           this.row('F8 et Suppr', [this.seg(['Corbeille', 'Définitivement'], 0)], { sub: 'Maj Suppr supprime toujours définitivement' }),
-          this.row('Confirmer', [this.check('Avant de mettre à la corbeille', true)], { hint: 'C’est la case « Ne plus demander » de la fenêtre de suppression, ici pour la remettre.' }) ] } ],
+          this.row('Confirmer', [this.check('Avant de mettre à la corbeille', true)], { hint: 'Décochée, F8 envoie à la corbeille sans demander. La fenêtre s’ouvre quand même si un élément ne peut pas y aller.' }) ] } ],
       footText: 'Les changements sont enregistrés aussitôt.', resetLabel: 'Rétablir cette rubrique' };
 
     S.recherche = { title: 'Recherche et index', lead: 'Les lecteurs que Ctrl F connaît par cœur, et les dossiers qu’il laisse de côté.', headButtons: [],
