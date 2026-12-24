@@ -29,6 +29,24 @@ test("the settings are checked (lot 6)", () => {
   expect(isSnapshot(missing)).toBe(false);
 });
 
+test("the settings not saved are checked", () => {
+  expect(fixture.settings.notSaved).toEqual({
+    kind: "diskFull",
+    code: 112,
+    message: "There is not enough space on the disk. (os error 112)",
+    path: "C:\\Users\\jde\\AppData\\Roaming\\Hold\\settings.json",
+  });
+  const saved: unknown = { ...fixture, settings: { ...fixture.settings, notSaved: null } };
+  expect(isSnapshot(saved)).toBe(true);
+  const noCode: unknown = { ...fixture, settings: { ...fixture.settings, notSaved: { ...fixture.settings.notSaved, code: null } } };
+  expect(isSnapshot(noCode)).toBe(true);
+  const bad: unknown = { ...fixture, settings: { ...fixture.settings, notSaved: { ...fixture.settings.notSaved, code: "112" } } };
+  expect(isSnapshot(bad)).toBe(false);
+  const missing = structuredClone(fixture) as { settings: Partial<typeof fixture.settings> };
+  delete missing.settings.notSaved;
+  expect(isSnapshot(missing)).toBe(false);
+});
+
 test("the theme worn and the lot 6 settings are checked", () => {
   expect(fixture.theme.theme).toBe("dark");
   expect(fixture.theme.accent.kind).toBe("berth");
