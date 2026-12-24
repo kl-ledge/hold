@@ -1330,3 +1330,7 @@
   flex: 0 0 110px;
   font-family: var(--hold-mono, "Geist Mono", ui-monospace, monospace);
 }
+/* Raccourcis clavier has no form: its own table takes the height */
+.hold-set-form[hidden] {
+  display: none;
+}
