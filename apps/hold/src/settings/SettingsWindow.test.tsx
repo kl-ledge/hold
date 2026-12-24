@@ -115,6 +115,8 @@ test("Affichage: Taille de l’interface in five steps, and the hidden files", (
     "200\u00a0%",
   ]);
   expect(screen.getByRole("radio", { name: "100\u00a0%" }).getAttribute("aria-checked")).toBe("true");
+  // the help as the mockup writes it (Parametres.dc.html), its keys and percent kept on one line
+  expect(document.body.textContent).toContain("Ctrl\u00a0= et Ctrl\u00a0- la changent aussi, Ctrl\u00a00 revient à 100\u00a0%");
   fireEvent.click(screen.getByRole("radio", { name: "150\u00a0%" }));
   fireEvent.click(screen.getByRole("switch", { name: "Fichiers cachés et système" }));
   expect(applied).toEqual([
