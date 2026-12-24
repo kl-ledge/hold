@@ -614,7 +614,7 @@ function isSettings(value: unknown): boolean {
     isRecord(value.file) &&
     typeof value.file.state === "string" &&
     Array.isArray(value.notes) &&
-    value.notes.every((n) => isRecord(n) && typeof n.topic === "string" && typeof n.text === "string") &&
+    value.notes.every((n) => isRecord(n) && typeof n.topic === "string" && typeof n.kind === "string" && typeof n.text === "string") &&
     (value.last === null ||
       (isRecord(value.last) && isRecord(value.last.change) && typeof value.last.seq === "number" && typeof value.last.undone === "boolean")) &&
     isRecord(value.values) &&

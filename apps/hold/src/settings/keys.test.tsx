@@ -127,9 +127,9 @@ test("the bottom line says each change of keys in the spec's words", () => {
 test("a note of keymap shows once, Alt F4 given to Quitter has its own sentence, a key taken by an entry understood none", () => {
   const twice: SettingsNote[] = [
     ...notes,
-    { topic: "keymap", text: "unknown action: nope" },
-    { topic: "keymap", text: "unknown action: nope" },
-    { topic: "keymap", text: "Ctrl+Q now does something else, not QuickView" },
+    { topic: "keymap", kind: "unknownAction", text: "unknown action: nope" },
+    { topic: "keymap", kind: "unknownAction", text: "unknown action: nope" },
+    { topic: "keymap", kind: "displaced", text: "Ctrl+Q now does something else, not QuickView" },
   ];
   const { others, quit } = keymapNotes(twice);
   expect(others.filter((t) => t === "unknown action: nope")).toHaveLength(1);
@@ -147,7 +147,7 @@ test("a note of keymap shows once, Alt F4 given to Quitter has its own sentence,
 });
 
 test("Retirer ces entrées shows only with entries not understood: Alt F4 given to Quitter alone has none", () => {
-  openKeys({ ...settings, notes: [{ topic: "keymap", text: "Alt+F4 added to Quit: {}" }] });
+  openKeys({ ...settings, notes: [{ topic: "keymap", kind: "quitGetsAltF4", text: "Alt+F4 added to Quit: {}" }] });
   expect(screen.getByText(QUIT_GETS_ALT_F4)).toBeTruthy();
   expect(screen.getByRole("button", { name: "Ouvrir settings.json" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Retirer ces entrées" })).toBeNull();
