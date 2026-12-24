@@ -76,7 +76,7 @@ pub(super) fn conflict(name: &str) -> Conflict {
         modified_ms: 0,
     };
     Conflict {
-        source: p(r"D:\").join(name),
+        source: path::join(Path::new(r"D:\"), name),
         name: name.into(),
         folder: p(r"E:\S"),
         new: facts,
