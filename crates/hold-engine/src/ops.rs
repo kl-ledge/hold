@@ -602,9 +602,11 @@ pub mod words {
     /// A « Remplacer » found another file than the one its question showed.
     pub const NOT_REPLACED: &str =
         "Ce fichier a changé depuis la question : il n'a pas été remplacé.";
-    /// A deletion allowed found another item than the one shown, or none.
-    pub const NOT_DELETED: &str =
-        "Cet élément a changé ou n'est plus là depuis la demande : il n'a pas été supprimé.";
+    /// A question got no answer for this item.
+    pub const NOT_ANSWERED: &str =
+        "La question sur cet élément est restée sans réponse : il a été laissé.";
+    /// A deletion allowed found another item than the one shown, none, or one it cannot look at.
+    pub const NOT_DELETED: &str = "Cet élément n'est plus celui de la demande, ou ne peut pas être vérifié : il n'a pas été supprimé.";
     /// No thread could be started for the operation.
     pub const NO_THREAD: &str = "Hold n'a pas pu lancer l'opération.";
 

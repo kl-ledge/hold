@@ -771,5 +771,13 @@ mod tests {
         let dir = stamp(true, 0, 10, Some(2));
         assert!(dir.same_item(&stamp(true, 0, 99, Some(2))));
         assert!(!dir.same_item(&stamp(true, 0, 10, Some(3))));
+        // for good, nothing in doubt
+        assert!(file.surely(&file) && dir.surely(&stamp(true, 0, 99, Some(2))));
+        assert!(!file.surely(&stamp(false, 4, 10, None)) && !dir.surely(&stamp(true, 0, 10, None)));
+        assert!(!dir.surely(&stamp(true, 0, 10, Some(3))));
+        assert!(!file.surely(&stamp(false, 5, 10, Some(1))));
+        let (file, dir) = (stamp(false, 4, 10, None), stamp(true, 0, 10, None));
+        assert!(file.surely(&file) && !dir.surely(&dir));
+        assert!(!dir.surely(&stamp(true, 0, 10, Some(2))));
     }
 }
