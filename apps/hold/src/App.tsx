@@ -20,7 +20,7 @@ import { Pane } from "./views/Pane";
 import { PreviewPane, type PreviewPaneHandle } from "./views/PreviewPane";
 import type { JumpMode } from "./views/QuickJump";
 import type { SearchFieldHandle } from "./views/SearchField";
-import { TitleBar, titlePath } from "./views/TitleBar";
+import { TitleBar } from "./views/TitleBar";
 import { Viewer, type ViewerHandle } from "./views/Viewer";
 
 /**
@@ -496,7 +496,6 @@ export function App() {
   return (
     <div className="hold-window">
       <TitleBar
-        path={active ? titlePath(active.tab) : ""}
         update={snapshot?.update ?? { state: "idle" }}
         split={snapshot?.split ?? false}
         onSplit={() => act("twoPanes")}
