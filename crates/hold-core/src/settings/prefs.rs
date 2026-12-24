@@ -24,7 +24,7 @@ pub enum ThemeChoice {
     Dark,
 }
 
-/// One of Hold's six accents (`accent`); `null` in the file is Berth's under « Comme
+/// One of Hold's five accents, Berth's (`accent`); `null` in the file is Berth's under « Comme
 /// Berth », else coral.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -39,8 +39,6 @@ pub enum Accent {
     Blue,
     /// Lavande.
     Lavender,
-    /// Rose.
-    Rose,
 }
 
 /// What a launch opens (`startup.tabs`).
@@ -341,6 +339,16 @@ pub(super) fn notes(document: &Value) -> Vec<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Rose is gone (jde, PR 5's additions): one written before takes the default, with a
+    /// note.
+    #[test]
+    fn a_rose_accent_written_before_takes_the_default_with_a_note() {
+        let v = json!({ "accent": "rose" });
+        let p: Prefs = serde_json::from_value(v.clone()).unwrap();
+        assert_eq!(p.accent, None);
+        assert_eq!(notes(&v), ["accent: \"rose\" not understood, default used"]);
+    }
 
     #[test]
     fn every_setting_has_its_default() {

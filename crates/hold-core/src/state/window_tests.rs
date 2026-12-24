@@ -459,3 +459,39 @@ fn every_section_resets_to_settings_defaults() {
     core.undo_setting();
     assert_eq!(core.settings(), now);
 }
+
+#[test]
+fn annuler_says_the_value_put_back_without_its_button() {
+    let mut core = listed(r"D:\x", vec![]);
+    core.apply_setting(SettingChange::Theme(ThemeChoice::Dark));
+    core.apply_setting(SettingChange::Theme(ThemeChoice::Light));
+    let seq = core.snapshot().settings.last.unwrap().seq;
+    core.undo_setting();
+    let last = core.snapshot().settings.last.unwrap();
+    assert_eq!(last.change, SettingChange::Theme(ThemeChoice::Dark));
+    assert_eq!(
+        (last.seq, last.undoable, last.undone),
+        (seq + 1, false, true)
+    );
+    // a reset undone says the section
+    core.apply_setting(SettingChange::Reset(SettingsSection::General));
+    core.undo_setting();
+    let last = core.snapshot().settings.last.unwrap();
+    assert_eq!(last.change, SettingChange::Reset(SettingsSection::General));
+    assert!(last.undone);
+    // a second Annuler changes nothing
+    core.undo_setting();
+    assert_eq!(core.snapshot().settings.last.unwrap(), last);
+}
+
+#[test]
+fn the_defaults_are_sent_as_the_values_are() {
+    let core = listed(r"D:\x", vec![]);
+    let s = core.snapshot().settings;
+    assert_eq!(s.defaults.prefs, Settings::default().prefs);
+    assert_eq!(
+        serde_json::to_value(&s.defaults).unwrap(),
+        serde_json::to_value(&s.values).unwrap(),
+        "a new state is at its defaults"
+    );
+}
