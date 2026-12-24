@@ -62,6 +62,7 @@ fn main() {
             "advanced_stop",
             "settings_apply",
             "settings_undo",
+            "ui_scale_step",
             "favorite_edit",
             "column_width",
             "files_focus",
