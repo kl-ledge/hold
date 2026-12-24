@@ -2,14 +2,21 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
-## Unreleased
+## 0.7.0 - 2026-12-24
 
-Lot 7, PR A: Berth can open Hold and show a file in it. Tested on Linux; not yet tried in the window (docs/recette/2026-12-24-lot-7.md).
+One Hold window, that Berth and any other program can open on a folder or a file. Tested on Linux and Windows, and in the built app driven by a script on a CI runner; not yet tried by the owner (docs/recette/2026-12-24-lot-7.md).
 
 ### Features
 
-- one Hold window: a second `hold.exe` hands what it asks to the Hold that is open, which comes to the front; started while Hold closes, it waits for its end
-- `hold.exe "<dossier>"` opens a tab, or takes the one already on that folder; `hold.exe --select "<chemin>"` puts the cursor on the file, and says so when it is gone or hidden
+- one Hold window: starting Hold again brings the open one to the front; started while Hold closes, it waits for its end, then opens (nothing shows meanwhile, a minute at most when a copy has to stop)
+- `hold.exe "<dossier>"` opens a tab in the active pane, or takes the one already on that folder
+- `hold.exe --select "<chemin>"` opens the folder with the cursor on the file, and says so when the file is gone or hidden
+- a folder or a file asked while a window waits for an answer (a copy, a password, Alt F7) opens once that window closes
+
+### Known limits
+
+- after an update, Hold starts again with its first command line: a folder or a file asked then is asked again
+- two Hold windows can no longer be open at once
 
 ## 0.6.0 - 2026-12-24
 
