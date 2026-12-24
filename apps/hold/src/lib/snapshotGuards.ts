@@ -608,7 +608,9 @@ function isSettings(value: unknown): boolean {
     isRecord(value.values.commandLine) &&
     typeof value.open === "boolean" &&
     (value.berth === null || typeof value.berth === "string") &&
-    (value.terminals === null || (isRecord(value.terminals) && Array.isArray(value.terminals.distros)))
+    (value.terminals === null || (isRecord(value.terminals) && Array.isArray(value.terminals.distros))) &&
+    isRecord(value.notDefault) &&
+    ["general", "display", "panes", "commandLine"].every((k) => typeof (value.notDefault as Record<string, unknown>)[k] === "number")
   );
 }
 
