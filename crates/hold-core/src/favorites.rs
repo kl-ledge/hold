@@ -319,6 +319,28 @@ pub struct FavoriteDone {
     pub at: Address,
     /// For a row moved: the name of the group it went into; `None` on the first level.
     pub into: Option<String>,
+    /// For a group: the favourites it holds, at every level (« Groupe retiré : Travail, avec
+    /// 3 favoris. »); 0 for a favourite.
+    pub count: usize,
+}
+
+/// The favourites (rows with a folder) of `row`'s items, at every level.
+fn favourites_in(row: &Map<String, Value>) -> usize {
+    rows(row.get("items").unwrap_or(&Value::Null))
+        .iter()
+        .map(|r| {
+            fn count(r: &FavoriteRow) -> usize {
+                usize::from(r.path.is_some())
+                    + r.items
+                        .as_deref()
+                        .unwrap_or_default()
+                        .iter()
+                        .map(count)
+                        .sum::<usize>()
+            }
+            count(r)
+        })
+        .sum()
 }
 
 /// What a [`FavoriteEdit`] did.
@@ -414,6 +436,7 @@ pub fn edit(
         group: is_group(row),
         at,
         into: None,
+        count: favourites_in(row),
     };
     match edit {
         FavoriteEdit::Rename { at, name } => {
@@ -919,5 +942,19 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn a_group_removed_says_how_many_favourites_went_with_it() {
+        let mut value = json!([{"name": "Travail", "items": [
+            {"name": "a", "path": "D:\\a"},
+            {"name": "g", "items": [{"name": "b", "path": "D:\\b"}, {"name": "c", "path": "D:\\c"}]},
+            "illisible"
+        ]}]);
+        let done = edit(&mut value, FavoriteEdit::Remove { at: vec![0] }, &resolve).unwrap();
+        assert_eq!((done.group, done.count), (true, 3));
+        let mut value = json!([{"name": "a", "path": "D:\\a"}]);
+        let done = edit(&mut value, FavoriteEdit::Remove { at: vec![0] }, &resolve).unwrap();
+        assert_eq!((done.group, done.count), (false, 0));
     }
 }

@@ -126,8 +126,9 @@ pub use search::{
     SearchJob, SearchRow, SearchView,
 };
 pub use settings::{
-    DriveChoice, DriveRow, FavoriteCheckJob, LastChange, NotDefault, NoteTopic, SearchHistory,
-    SettingChange, SettingsFile, SettingsNote, SettingsSection, SettingsValues, SettingsView,
+    DriveChoice, DriveRow, FavoriteCheckJob, HistoryCount, LastChange, NotDefault, NoteTopic,
+    SearchHistory, SettingChange, SettingsFile, SettingsNote, SettingsSection, SettingsValues,
+    SettingsView,
 };
 pub use tab::View;
 pub use watch::WatchJob;

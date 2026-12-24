@@ -20,8 +20,25 @@ pub struct DriveIndex {
     pub by_default: bool,
     /// A USB stick, a disk in a USB enclosure, a card.
     pub removable: bool,
+    /// What it is on, for « SSD NTFS », « Clé USB · exFAT »; `None` when Windows did not say.
+    pub media: Option<Media>,
     /// The names its index holds; `None` while it has none.
     pub names: Option<u64>,
+}
+
+/// What a drive is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Media {
+    /// An internal disk without seek penalty.
+    Ssd,
+    /// An internal spinning disk.
+    Hdd,
+    /// On USB: a stick, or a disk in an enclosure. A card in a reader is told as this too:
+    /// Windows calls both removable, and Hold does not tell them apart yet.
+    Usb,
+    /// A memory card. Not given yet (see [`Media::Usb`]).
+    Card,
 }
 
 /// Where the index of one root (a drive, `D:\`) stands: a row of the spec's table.

@@ -1214,9 +1214,6 @@ impl Inner {
         }
     }
 
-    /// Tries a password on its archive on a `hold-password` thread, and tells the state whether it
-    /// is the right one. An archive has one such thread: some tries cannot be stopped, and those
-    /// asked meanwhile wait for its end. Nothing here prints a password.
     /// Looks at the favourites' folders on a thread of its own (a share away may take its
     /// time): those that are not folders go to the state, « introuvable ».
     fn check_favorites(&self, job: FavoriteCheckJob) {
@@ -1239,6 +1236,9 @@ impl Inner {
             });
     }
 
+    /// Tries a password on its archive on a `hold-password` thread, and tells the state whether it
+    /// is the right one. An archive has one such thread: some tries cannot be stopped, and those
+    /// asked meanwhile wait for its end. Nothing here prints a password.
     fn unlock(&self, job: PasswordJob) {
         let Some(archives) = self.archives.clone() else {
             return;

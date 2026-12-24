@@ -981,6 +981,8 @@ fn excluded_from_the_settings_names_and_folders() {
         " node_modules ".into(),
         r"D:\Projets\archives-2019".into(),
         "C:/x".into(),
+        "C:foo".into(),
+        r"Projets\x".into(),
         String::new(),
     ]);
     assert_eq!(ex.names, ["node_modules"]);
@@ -988,7 +990,7 @@ fn excluded_from_the_settings_names_and_folders() {
         ex.dirs,
         [
             PathBuf::from(r"D:\Projets\archives-2019"),
-            PathBuf::from("C:/x")
+            PathBuf::from(if cfg!(windows) { r"C:\x" } else { "C:/x" })
         ]
     );
     assert!(Excluded::read(&ex.written()).same(&ex));
