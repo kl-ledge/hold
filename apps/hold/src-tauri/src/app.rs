@@ -47,6 +47,13 @@ fn settings_dir() -> Option<PathBuf> {
     Some(PathBuf::from(appdata).join(name))
 }
 
+/// Berth's settings file, `%APPDATA%\Berth\settings.json` (`berth_shell::settings_dir`),
+/// followed for « Comme Berth » (lot 6).
+fn berth_settings() -> Option<PathBuf> {
+    let appdata = std::env::var_os("APPDATA")?;
+    Some(PathBuf::from(appdata).join("Berth").join("settings.json"))
+}
+
 /// The folder of the thumbnails kept on disk: `%LOCALAPPDATA%\dev.hold.app\thumbs`, beside
 /// the WebView's data and out of the installer's folder (`%LOCALAPPDATA%\Hold`, which an
 /// uninstall or a reinstall empties); `%LOCALAPPDATA%\Hold-dev\thumbs` for a debug build.
@@ -267,6 +274,8 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
             }),
             facts: Some(Arc::new(WinFacts)),
             finder: Some(finder),
+            // (« Comme Berth »: Berth's file, whether Berth is there or not)
+            berth: berth_settings(),
         },
     );
     let asked = instance::asked();
@@ -306,7 +315,10 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
                 return;
             }
             instance::announce(&handle);
-            let place = window::place_of(&follower, handle.state::<Hub>().settings().window);
+            let kept = handle.state::<Hub>().settings();
+            let place = window::place_of(&follower, kept.window);
+            // (the Settings window, if open, closes with Hold: its place is kept too)
+            let settings_place = crate::settings_window::place_now(&handle, kept.settings_window);
             let _ = follower.hide();
             let app = handle.clone();
             let temp = temp.clone();
@@ -318,6 +330,12 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
                     if let Some(place) = place {
                         hub.intent(move |core| {
                             core.set_window(place);
+                            Effects::default()
+                        });
+                    }
+                    if let Some(place) = settings_place {
+                        hub.intent(move |core| {
+                            core.set_settings_window(place);
                             Effects::default()
                         });
                     }

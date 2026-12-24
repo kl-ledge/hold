@@ -1,0 +1,235 @@
+//! Ctrl Alt T's terminal (lot 6): which hosts and shells this PC has, and which one opens
+//! when the one chosen in Ligne de commande is not there.
+//!
+//! Windows' console, Windows PowerShell and the command prompt are always there; Windows
+//! Terminal, PowerShell 7 and the WSL distributions may not be.
+
+use std::ffi::OsString;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::settings::{Shell, Terminal, TerminalHost};
+
+/// What this PC has, found by `hold-win` (Windows Terminal and PowerShell 7 on the `PATH` or
+/// as apps, the WSL distributions in the registry).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Installed {
+    /// Windows Terminal (`wt.exe`).
+    pub wt: bool,
+    /// PowerShell 7 (`pwsh.exe`).
+    pub pwsh: bool,
+    /// The WSL distributions, by name, the default first.
+    pub distros: Vec<String>,
+}
+
+impl Installed {
+    /// Whether `host` is there.
+    pub fn has_host(&self, host: TerminalHost) -> bool {
+        match host {
+            TerminalHost::Wt => self.wt,
+            TerminalHost::Console => true,
+        }
+    }
+
+    /// Whether the shell of `terminal` is there (a WSL shell: its distribution, or any
+    /// when it names none).
+    pub fn has_shell(&self, terminal: &Terminal) -> bool {
+        match terminal.shell {
+            Shell::Pwsh => self.pwsh,
+            Shell::Powershell | Shell::Cmd => true,
+            Shell::Wsl => match &terminal.distro {
+                Some(d) => self.distros.iter().any(|x| x.eq_ignore_ascii_case(d)),
+                None => !self.distros.is_empty(),
+            },
+        }
+    }
+
+    /// The default: Windows Terminal and PowerShell 7 when they are there, else the console
+    /// and Windows PowerShell; each part by itself.
+    pub fn default_terminal(&self) -> Terminal {
+        Terminal {
+            host: if self.wt {
+                TerminalHost::Wt
+            } else {
+                TerminalHost::Console
+            },
+            shell: if self.pwsh {
+                Shell::Pwsh
+            } else {
+                Shell::Powershell
+            },
+            distro: None,
+        }
+    }
+
+    /// What Ctrl Alt T opens for `chosen`: itself when it is all there, else the default
+    /// for each part that is missing. The second is `true` when it is not the one chosen.
+    pub fn resolve(&self, chosen: &Terminal) -> (Terminal, bool) {
+        let default = self.default_terminal();
+        let host_ok = self.has_host(chosen.host);
+        let shell_ok = self.has_shell(chosen);
+        let opened = Terminal {
+            host: if host_ok { chosen.host } else { default.host },
+            shell: if shell_ok {
+                chosen.shell
+            } else {
+                default.shell
+            },
+            distro: if shell_ok {
+                chosen.distro.clone()
+            } else {
+                None
+            },
+        };
+        (opened, !(host_ok && shell_ok))
+    }
+}
+
+/// The program that starts first for `terminal`: what the alert names when it does not.
+pub fn program(terminal: &Terminal) -> &'static str {
+    match (terminal.host, terminal.shell) {
+        (TerminalHost::Wt, _) => "wt.exe",
+        (TerminalHost::Console, Shell::Pwsh) => "pwsh.exe",
+        (TerminalHost::Console, Shell::Powershell) => "powershell.exe",
+        (TerminalHost::Console, Shell::Cmd) => "cmd.exe",
+        (TerminalHost::Console, Shell::Wsl) => "wsl.exe",
+    }
+}
+
+/// What starts for a terminal: the program, and its arguments as they are (each to be
+/// quoted on the command line).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Command {
+    /// `wt.exe`, or `conhost.exe` (Windows' console, whatever the default terminal is).
+    pub program: &'static str,
+    /// The arguments.
+    pub args: Vec<OsString>,
+}
+
+/// The command that opens `terminal` in the folder `dir`. The program starts in `dir` too.
+pub fn command(terminal: &Terminal, dir: &Path) -> Command {
+    let mut shell: Vec<OsString> = vec![
+        match terminal.shell {
+            Shell::Pwsh => "pwsh.exe",
+            Shell::Powershell => "powershell.exe",
+            Shell::Cmd => "cmd.exe",
+            Shell::Wsl => "wsl.exe",
+        }
+        .into(),
+    ];
+    if terminal.shell == Shell::Wsl {
+        if let Some(distro) = &terminal.distro {
+            shell.extend(["-d".into(), distro.into()]);
+        }
+        shell.extend(["--cd".into(), dir.into()]);
+    }
+    match terminal.host {
+        TerminalHost::Wt => {
+            // (Windows Terminal reads a `;` as the start of another command: `\;` is one)
+            let mut folder = OsString::new();
+            for (i, part) in dir.to_string_lossy().split(';').enumerate() {
+                if i > 0 {
+                    folder.push("\\;");
+                }
+                folder.push(part);
+            }
+            let mut args = vec!["-d".into(), folder];
+            args.extend(shell);
+            Command {
+                program: "wt.exe",
+                args,
+            }
+        }
+        TerminalHost::Console => Command {
+            program: "conhost.exe",
+            args: shell,
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_terminal_has_its_command() {
+        let dir = Path::new(r"D:\Mes projets");
+        let c = command(&term(TerminalHost::Wt, Shell::Pwsh, None), dir);
+        assert_eq!(c.program, "wt.exe");
+        assert_eq!(c.args, ["-d", r"D:\Mes projets", "pwsh.exe"]);
+        let c = command(&term(TerminalHost::Console, Shell::Cmd, None), dir);
+        assert_eq!(c.program, "conhost.exe");
+        assert_eq!(c.args, ["cmd.exe"]);
+        let c = command(
+            &term(TerminalHost::Console, Shell::Wsl, Some("Ubuntu")),
+            dir,
+        );
+        assert_eq!(
+            c.args,
+            ["wsl.exe", "-d", "Ubuntu", "--cd", r"D:\Mes projets"]
+        );
+        let c = command(
+            &term(TerminalHost::Wt, Shell::Powershell, None),
+            Path::new(r"D:\a;b"),
+        );
+        assert_eq!(c.args, ["-d", r"D:\a\;b", "powershell.exe"]);
+    }
+
+    fn term(host: TerminalHost, shell: Shell, distro: Option<&str>) -> Terminal {
+        Terminal {
+            host,
+            shell,
+            distro: distro.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn the_default_is_windows_terminal_and_powershell_7_when_there() {
+        let all = Installed {
+            wt: true,
+            pwsh: true,
+            distros: vec![],
+        };
+        assert_eq!(
+            all.default_terminal(),
+            term(TerminalHost::Wt, Shell::Pwsh, None)
+        );
+        assert_eq!(
+            Installed::default().default_terminal(),
+            term(TerminalHost::Console, Shell::Powershell, None)
+        );
+    }
+
+    #[test]
+    fn the_terminal_chosen_opens_when_it_is_there() {
+        let pc = Installed {
+            wt: true,
+            pwsh: false,
+            distros: vec!["Ubuntu".into()],
+        };
+        let chosen = term(TerminalHost::Wt, Shell::Wsl, Some("ubuntu"));
+        assert_eq!(pc.resolve(&chosen), (chosen.clone(), false));
+        let cmd = term(TerminalHost::Console, Shell::Cmd, None);
+        assert_eq!(pc.resolve(&cmd), (cmd.clone(), false));
+    }
+
+    #[test]
+    fn a_missing_part_opens_the_default_that_is_there() {
+        let pc = Installed {
+            wt: false,
+            pwsh: true,
+            distros: vec![],
+        };
+        // (decision 3's example: no Windows Terminal, PowerShell 7 in the console)
+        assert_eq!(
+            pc.resolve(&term(TerminalHost::Wt, Shell::Pwsh, None)),
+            (term(TerminalHost::Console, Shell::Pwsh, None), true)
+        );
+        assert_eq!(
+            pc.resolve(&term(TerminalHost::Console, Shell::Wsl, Some("Debian"))),
+            (term(TerminalHost::Console, Shell::Pwsh, None), true)
+        );
+    }
+}

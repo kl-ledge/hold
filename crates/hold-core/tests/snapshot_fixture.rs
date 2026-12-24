@@ -119,6 +119,16 @@ fn state() -> Core {
     core.set_update(UpdateView::Ready {
         version: "0.2.0".into(),
     });
+    // (lot 6: Berth installed, its accent Windows'; the terminals found)
+    core.set_look(
+        hold_core::look::berth_look(br#"{"theme": "dark", "accent": "windows"}"#),
+        Some(("#005a9e".into(), "#99ebff".into())),
+    );
+    core.set_terminals(hold_core::terminal::Installed {
+        wt: true,
+        pwsh: false,
+        distros: vec!["Ubuntu".into()],
+    });
     core
 }
 

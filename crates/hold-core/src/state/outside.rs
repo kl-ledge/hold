@@ -79,9 +79,10 @@ impl Core {
                 (p, t)
             }
             None => {
+                // (« Position » and the view and sort of a new tab, lot 6)
                 let (p, t) = self.active();
-                let (sort, view) = (self.tab(p, t).sort, self.tab(p, t).view);
-                let at = self.panes[p].tabs.len();
+                let at = self.new_tab_at(p, t);
+                let (sort, view) = self.new_tab_look();
                 self.open_tab(p, at, dir.clone(), sort, view, Target::Top, None, fx);
                 // a folder that does not exist opens its first parent that exists, and says so
                 self.tab_mut(p, at).missing = Missing::Climb {

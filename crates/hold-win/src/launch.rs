@@ -33,7 +33,7 @@ pub fn launch(program: &str, args: &str, dir: &Path) -> Result<(), LaunchError> 
     launch_shown(program, args.as_ref(), dir, SW_SHOWNORMAL)
 }
 
-fn launch_shown(
+pub(crate) fn launch_shown(
     program: &str,
     args: &OsStr,
     dir: &Path,
@@ -166,7 +166,7 @@ fn percent_refused(file: &Path) -> Option<&'static str> {
 }
 
 /// Windows' own folder of programs (`C:\Windows\System32`).
-fn system_dir() -> PathBuf {
+pub(crate) fn system_dir() -> PathBuf {
     // (a folder's path fits in MAX_PATH here: Windows is not installed under a longer one)
     let mut buf = [0u16; 260];
     // SAFETY: the slice tells the call how much it may write.
@@ -178,7 +178,7 @@ fn system_dir() -> PathBuf {
 /// `text`, a path (so without quotes in it), as one argument of a command line: between
 /// quotes, its trailing backslashes doubled so that they do not escape the last one.
 /// https://learn.microsoft.com/windows/win32/api/shellapi/nf-shellapi-commandlinetoargvw
-fn argument(text: &OsStr) -> OsString {
+pub(crate) fn argument(text: &OsStr) -> OsString {
     let bytes = text.as_encoded_bytes();
     let trailing = bytes.iter().rev().take_while(|b| **b == b'\\').count();
     let mut quoted = OsString::from("\"");
