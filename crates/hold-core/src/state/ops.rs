@@ -107,6 +107,8 @@ pub struct Facts {
 /// A name a copy meets at its destination, as the engine plans it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Conflict {
+    /// The file copied; of an archive, its path there after the archive's.
+    pub source: PathBuf,
     /// The name.
     pub name: String,
     /// The folder where it exists.
@@ -895,6 +897,7 @@ impl Core {
                                 folder,
                                 on_conflict,
                                 answers: Vec::new(),
+                                asked: Vec::new(),
                             },
                             None => Work::Transfer {
                                 folder,
@@ -903,6 +906,7 @@ impl Core {
                                 dest,
                                 on_conflict,
                                 answers: Vec::new(),
+                                asked: Vec::new(),
                             },
                         };
                         if !known {
@@ -986,6 +990,7 @@ impl Core {
                     dest,
                     on_conflict,
                     answers: Vec::new(),
+                    asked: Vec::new(),
                 };
                 if !known {
                     self.look_first(work, queued, &mut fx);
@@ -1338,16 +1343,18 @@ impl Core {
                     )
                 })
                 .collect();
+            let sources: Vec<PathBuf> = list.iter().map(|c| c.source.clone()).collect();
             self.ops.questions.pop_front();
             if let Some(Op {
                 work:
-                    Work::Transfer { answers, .. }
-                    | Work::Extract { answers, .. }
-                    | Work::Unpack { answers, .. },
+                    Work::Transfer { answers, asked, .. }
+                    | Work::Extract { answers, asked, .. }
+                    | Work::Unpack { answers, asked, .. },
                 ..
             }) = self.op_mut(op)
             {
                 answers.extend(given.iter().cloned());
+                asked.extend(sources);
             }
             fx.op_answers.push((op, OpAnswer::Conflicts(given)));
         }
