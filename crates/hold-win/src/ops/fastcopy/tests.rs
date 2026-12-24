@@ -257,7 +257,14 @@ fn move_other_volume_deletes_source_after_check() {
     tree(&keep);
     std::fs::create_dir_all(&dst).unwrap();
     let t = Arc::new(tracker());
-    let out = execute(std::slice::from_ref(&src), &dst, &t, 8, false);
+    let out = execute(
+        std::slice::from_ref(&src),
+        &dst,
+        &t,
+        8,
+        false,
+        HashSet::new(),
+    );
     assert!(src.exists(), "nothing is removed before the check");
     assert!(finish(Transfer::Move, std::slice::from_ref(&src), &dst, &t, out).unwrap());
     assert!(!src.exists(), "the source and its emptied folders are gone");
@@ -267,7 +274,14 @@ fn move_other_volume_deletes_source_after_check() {
     tree(&src);
     let dst2 = b.0.join("cible 2");
     std::fs::create_dir_all(&dst2).unwrap();
-    let out = execute(std::slice::from_ref(&src), &dst2, &t, 8, false);
+    let out = execute(
+        std::slice::from_ref(&src),
+        &dst2,
+        &t,
+        8,
+        false,
+        HashSet::new(),
+    );
     std::fs::write(dst2.join("source/racine.txt"), b"autre longueur").unwrap();
     let e = finish(Transfer::Move, std::slice::from_ref(&src), &dst2, &t, out)
         .expect_err("a copy did not match");
@@ -314,6 +328,62 @@ fn move_to_a_real_second_volume() {
     );
     assert!(!src.exists());
     same_content(&keep, &there.0.join("source"));
+}
+
+/// A move from two volumes is made in two parts. What the first has just moved is not there to be
+/// replaced by the second: a file, or a folder, of the same name goes beside it, as on one volume.
+/// (Both parts are run here on one disk; `hold-engine` has the same with a share.)
+#[test]
+fn the_second_part_of_a_move_goes_beside_the_first() {
+    let b = Scratch::new("two-parts");
+    let [un, deux, dst] = ["un", "deux", "cible"].map(|n| b.0.join(n));
+    // the name taken before the move, or not
+    for there in [true, false] {
+        for dir in [&un, &deux, &dst] {
+            let _ = std::fs::remove_dir_all(dir);
+            std::fs::create_dir_all(dir.join("d")).unwrap();
+            for name in ["a.txt", "d/b.txt"] {
+                std::fs::write(dir.join(name), dir.file_name().unwrap().to_str().unwrap()).unwrap();
+            }
+        }
+        if !there {
+            std::fs::remove_dir_all(&dst).unwrap();
+            std::fs::create_dir(&dst).unwrap();
+        }
+        let both = |dir: &Path| ["a.txt", "d"].map(|n| dir.join(n));
+        let t = Arc::new(answering(Resolve::Replace));
+        assert!(in_parts(Transfer::Move, &both(&un), &both(&deux), &dst, &t).unwrap());
+        let text = |n: &str| std::fs::read_to_string(dst.join(n)).unwrap_or_default();
+        assert_eq!(
+            [text("a.txt"), text("a (2).txt")],
+            ["un", "deux"],
+            "{there}"
+        );
+        let beside = if there { "d/b (2).txt" } else { "d (2)/b.txt" };
+        assert_eq!([text("d/b.txt"), text(beside)], ["un", "deux"], "{there}");
+        assert!(both(&un).iter().chain(&both(&deux)).all(|p| !p.exists()));
+    }
+}
+
+/// What the shell's engine moved of the first part counts too, what it left does not.
+#[test]
+fn the_first_part_s_leftovers_have_their_places() {
+    let b = Scratch::new("leftovers");
+    let (moved, left) = (b.0.join("un.txt"), b.0.join("deux.txt"));
+    std::fs::write(&left, "x").unwrap();
+    let dst = b.0.join("cible");
+    let failed = [(moved, dst.clone()), (left, dst.clone())];
+    let taken: HashSet<String> = moved_since(&failed).collect();
+    assert_eq!(taken, HashSet::from([key(&dst.join("un.txt"))]));
+    // a source going there is put beside it, nothing asked
+    let new = b.0.join("autre").join("un.txt");
+    std::fs::create_dir_all(b.0.join("autre")).unwrap();
+    std::fs::write(&new, "x").unwrap();
+    std::fs::create_dir_all(&dst).unwrap();
+    std::fs::write(dst.join("un.txt"), "x").unwrap();
+    let p = plan(&[new], &dst, false, taken);
+    assert!(p.conflicts.is_empty());
+    assert_eq!(p.jobs[0].dst, dst.join("un (2).txt"));
 }
 
 #[test]
@@ -603,7 +673,14 @@ fn cancel_keeps_what_is_done() {
     ));
     let dst2 = b.0.join("cible 2");
     std::fs::create_dir_all(&dst2).unwrap();
-    let out = execute(std::slice::from_ref(&src), &dst2, &t, 4, false);
+    let out = execute(
+        std::slice::from_ref(&src),
+        &dst2,
+        &t,
+        4,
+        false,
+        HashSet::new(),
+    );
     assert!(!finish(Transfer::Move, std::slice::from_ref(&src), &dst2, &t, out).unwrap());
     assert_eq!(
         std::fs::read_dir(src.join("a/b/c")).unwrap().count(),
@@ -760,7 +837,14 @@ fn long_paths_over_260() {
     );
     same(&src, &moved.join("source"));
     let t = Arc::new(tracker());
-    let out = execute(std::slice::from_ref(&src), &moved, &t, 4, false);
+    let out = execute(
+        std::slice::from_ref(&src),
+        &moved,
+        &t,
+        4,
+        false,
+        HashSet::new(),
+    );
     assert!(finish(Transfer::Move, std::slice::from_ref(&src), &moved, &t, out).unwrap());
     assert!(!src.exists());
     assert_eq!(
@@ -1121,7 +1205,14 @@ fn a_copy_checked_byte_by_byte() {
     let to = told.clone();
     t.on_verify = Some(Box::new(move |p| lock(&to).push(p)));
     let t = Arc::new(t);
-    let out = execute(std::slice::from_ref(&src), &dst, &t, 8, false);
+    let out = execute(
+        std::slice::from_ref(&src),
+        &dst,
+        &t,
+        8,
+        false,
+        HashSet::new(),
+    );
     assert!(finish(Transfer::Copy, std::slice::from_ref(&src), &dst, &t, out).unwrap());
     assert_eq!(lock(&told).last(), Some(&1000), "the check went to its end");
     // the same length, another byte, the same time
