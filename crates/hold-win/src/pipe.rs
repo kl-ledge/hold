@@ -18,9 +18,12 @@ use windows::Win32::Foundation::{
     HANDLE, HLOCAL, LocalFree, WAIT_OBJECT_0, WIN32_ERROR,
 };
 use windows::Win32::Security::Authorization::{
-    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1,
+    SE_KERNEL_OBJECT,
 };
-use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
+use windows::Win32::Security::{
+    OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES,
+};
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, FILE_SHARE_NONE,
     OPEN_EXISTING, PIPE_ACCESS_DUPLEX, ReadFile, SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
@@ -35,7 +38,7 @@ use windows::Win32::System::Pipes::{
 use windows::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects};
 use windows::core::{HSTRING, PCWSTR};
 
-use crate::ops::fastrecycle::current_sid;
+use crate::ops::fastrecycle::{current_sid, sid_string};
 
 /// What a pipe holds each way before a write waits for the reader, and the most one read or
 /// write asks for.
@@ -77,7 +80,7 @@ impl PipeServer {
         let name = HSTRING::from(name);
         // the user owns it and has full access; protected (P): nothing is inherited. The owner
         // is named because an elevated process would give Administrators, and an owner may
-        // change the access list
+        // change the access list; and `connect` looks for this owner
         let access = HSTRING::from(format!("O:{sid}D:P(A;;FA;;;{sid})"));
         let first = instance(&name, &access, true)?;
         Ok(PipeServer {
@@ -169,11 +172,13 @@ impl PipeStream {
         }
     }
 
-    /// Connects to the pipe `name`. The server may learn who connects, not act in their name.
+    /// Connects to the pipe `name`, which must be the signed-in user's own: this is checked
+    /// before anything is read or written. The server may learn who connects, not act in their
+    /// name.
     ///
     /// # Errors
     /// `NotFound` at once when no server has that pipe; `TimedOut` when its server took no new
-    /// client within `limit`.
+    /// client within `limit`; `PermissionDenied` when the pipe is another account's.
     pub fn connect(name: &str, limit: Duration) -> io::Result<Self> {
         let name = HSTRING::from(name);
         let start = Instant::now();
@@ -193,7 +198,12 @@ impl PipeStream {
                 )
             };
             match opened {
-                Ok(pipe) => return Ok(Self::new(owned(pipe), new_event()?, new_event()?)),
+                Ok(pipe) => {
+                    let pipe = owned(pipe);
+                    // another account may have made a pipe of this name while no Hold ran
+                    check_owner(&pipe, current_sid().as_deref())?;
+                    return Ok(Self::new(pipe, new_event()?, new_event()?));
+                }
                 Err(e) if is(&e, &[ERROR_PIPE_BUSY]) => {}
                 Err(e) => return Err(os_error(&e)),
             }
@@ -347,6 +357,41 @@ fn instance(name: &HSTRING, access: &HSTRING, first: bool) -> io::Result<OwnedHa
     Ok(owned(pipe))
 }
 
+/// Refuses (`PermissionDenied`) a pipe whose owner is not `user`, or cannot be told.
+fn check_owner(pipe: &OwnedHandle, user: Option<&str>) -> io::Result<()> {
+    let mut owner = PSID::default();
+    let mut descriptor = PSECURITY_DESCRIPTOR::default();
+    // SAFETY: the handle is open; `owner` points into `descriptor`, which Windows allocates and
+    // which is freed once, after the owner's text is made.
+    // https://learn.microsoft.com/windows/win32/api/aclapi/nf-aclapi-getsecurityinfo
+    let owner = unsafe {
+        let read = GetSecurityInfo(
+            handle(pipe),
+            SE_KERNEL_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            Some(&mut owner),
+            None,
+            None,
+            None,
+            Some(&mut descriptor),
+        );
+        if read.is_err() {
+            None
+        } else {
+            let text = (!owner.is_invalid()).then(|| sid_string(owner)).flatten();
+            let _ = LocalFree(Some(HLOCAL(descriptor.0)));
+            text
+        }
+    };
+    if owner.is_some() && owner.as_deref() == user {
+        return Ok(());
+    }
+    Err(io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        "the pipe is not the user's own",
+    ))
+}
+
 /// Starts an input or output on `pipe` and waits for its end, cancelling it when `stop` is set
 /// (`ERROR_OPERATION_ABORTED` then, unless it ended first). Gives the bytes moved.
 ///
@@ -447,15 +492,13 @@ mod tests {
     use std::sync::{Arc, mpsc};
     use std::thread;
 
-    use windows::Win32::Foundation::{HLOCAL, LocalFree};
-    use windows::Win32::Security::Authorization::{GetSecurityInfo, SE_KERNEL_OBJECT};
+    use windows::Win32::Foundation::ERROR_INVALID_OWNER;
     use windows::Win32::Security::{
         ACCESS_ALLOWED_ACE, ACL, DACL_SECURITY_INFORMATION, GetAce, GetSecurityDescriptorControl,
-        OWNER_SECURITY_INFORMATION, PSID, SE_DACL_PROTECTED,
+        SE_DACL_PROTECTED,
     };
 
     use super::*;
-    use crate::ops::fastrecycle::sid_string;
 
     /// The longest a test waits for something that must come.
     const LONG: Duration = Duration::from_secs(10);
@@ -755,6 +798,40 @@ mod tests {
                 let _ = LocalFree(Some(HLOCAL(sd.0)));
             }
         }
+    }
+
+    #[test]
+    fn a_pipe_of_another_owner_is_refused() {
+        let user = current_sid().expect("the user's SID");
+        let (_server, _session, client) = pair("owner");
+        let pipe = client.shared.pipe().expect("open");
+        check_owner(&pipe, Some(&user)).expect("the user's own");
+        // (the system's SID, then a user's that could not be read)
+        for other in [Some("S-1-5-18"), None] {
+            let refused = check_owner(&pipe, other).expect_err("not theirs");
+            assert_eq!(refused.kind(), ErrorKind::PermissionDenied);
+        }
+    }
+
+    /// The whole way, where the token may name another owner: an elevated one, as on the CI
+    /// runner, may name Administrators. Elsewhere Windows refuses to make such a pipe.
+    #[test]
+    fn connect_refuses_a_pipe_of_the_administrators() {
+        let user = current_sid().expect("the user's SID");
+        let name = name("administrators");
+        let access = HSTRING::from(format!("O:BAD:P(A;;FA;;;{user})"));
+        let _pipe = match instance(&HSTRING::from(&name), &access, true) {
+            Ok(pipe) => pipe,
+            Err(e) => {
+                assert_eq!(e.raw_os_error(), Some(ERROR_INVALID_OWNER.0 as i32));
+                return;
+            }
+        };
+        let refused = soon(move || PipeStream::connect(&name, LONG).map(|_| ()));
+        assert_eq!(
+            refused.expect_err("not the user's").kind(),
+            ErrorKind::PermissionDenied
+        );
     }
 
     #[test]
