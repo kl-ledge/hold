@@ -819,10 +819,11 @@ pub fn read_entries(overrides: &serde_json::Value) -> (Vec<(Action, Vec<String>)
 /// for a key; `None` for `keymap` itself when it is not a list.
 type SkipAt = Option<(usize, Option<usize>)>;
 
+/// The entries read: each action once, with its keys.
+type ReadEntries = Vec<(Action, Vec<String>)>;
+
 /// [`read_entries`], each thing skipped with its place in `keymap`.
-fn read_entries_at(
-    overrides: &serde_json::Value,
-) -> (Vec<(Action, Vec<String>)>, Vec<(Skipped, SkipAt)>) {
+fn read_entries_at(overrides: &serde_json::Value) -> (ReadEntries, Vec<(Skipped, SkipAt)>) {
     let mut skipped = Vec::new();
     let overrides: &[serde_json::Value] = match overrides {
         serde_json::Value::Null => &[],
