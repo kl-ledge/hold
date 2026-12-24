@@ -20,6 +20,7 @@ mod filters;
 mod intents;
 mod jumps;
 mod kept;
+mod keys;
 mod ops;
 mod outside;
 mod pane;
@@ -51,6 +52,8 @@ mod filter_tests;
 mod jump_tests;
 #[cfg(test)]
 mod kept_tests;
+#[cfg(test)]
+mod key_tests;
 #[cfg(test)]
 mod list_tests;
 #[cfg(test)]
@@ -110,6 +113,10 @@ use crate::update::UpdateView;
 
 pub use accounts::{AccountJob, ConnectError};
 pub use clip::{ClipJob, MenuAt, MenuChoice, MenuJob, MenuTarget, PropertiesJob};
+pub use keys::{
+    FileFault, KEYMAP_FILE_MAX, KeyCategoryView, KeyCell, KeyDone, KeyLoser, KeyRow, KeymapFileJob,
+    KeymapPreview, KeymapState, KeysView, SchemeDiffRow,
+};
 pub use ops::{
     BinCheckJob, Conflict, ConflictChoice, DestCheckJob, DestRefused, Facts, OpAnswer, OpControl,
     OpJob, RenameCheckJob, RoomChoice,
@@ -126,9 +133,9 @@ pub use search::{
     SearchJob, SearchRow, SearchView,
 };
 pub use settings::{
-    DriveChoice, DriveRow, FavoriteCheckJob, HistoryCount, LastChange, NotDefault, NoteTopic,
-    SearchHistory, SettingChange, SettingsFile, SettingsNote, SettingsSection, SettingsValues,
-    SettingsView, UiScaleStep,
+    DriveChoice, DriveRow, FavoriteCheckJob, HistoryCount, LastChange, NotDefault, NoteKind,
+    NoteTopic, SearchHistory, SettingChange, SettingsFile, SettingsNote, SettingsSection,
+    SettingsValues, SettingsView, UiScaleStep,
 };
 pub use tab::View;
 pub use watch::WatchJob;
@@ -405,6 +412,9 @@ pub struct Effects {
     pub terminal: Option<TerminalJob>,
     /// Which terminals and shells this PC has, to find for the Settings window (lot 6).
     pub find_terminals: bool,
+    /// Keys files to write (« Exporter… ») or read (« Importer… »), off the window's thread
+    /// (lot 6).
+    pub keymap_files: Vec<KeymapFileJob>,
 }
 
 /// A terminal to open (Ctrl Alt T): the one of Ligne de commande, in a folder.
@@ -483,6 +493,7 @@ impl Effects {
             self.terminal = other.terminal;
         }
         self.find_terminals |= other.find_terminals;
+        self.keymap_files.extend(other.keymap_files);
     }
 
     /// Whether there is nothing to do.
@@ -529,6 +540,7 @@ impl Effects {
             && !self.open_settings
             && self.terminal.is_none()
             && !self.find_terminals
+            && self.keymap_files.is_empty()
     }
 }
 
@@ -607,7 +619,7 @@ pub struct Core {
     pub(crate) window: Option<WindowPlace>,
     pub(crate) keymap: Vec<KeyBinding>,
     /// The settings' `keymap`, as written, saved back as it is.
-    keymap_overrides: serde_json::Value,
+    pub(crate) keymap_overrides: serde_json::Value,
     pub(crate) env: Env,
     /// Where Hold's own update stands (ADR 0006).
     pub(crate) update: UpdateView,

@@ -6,6 +6,7 @@ apps/hold/src-tauri/gen/
 
 # Written by Rust tests (HOLD_BLESS=1): a reformat would be a diff the next bless undoes.
 crates/*/tests/fixtures/
+apps/hold/src/settings/keys.fixture.json
 
 # Copied from Berth (apps/berth/src/styles/tokens.css): keep its layout so the copy diffs cleanly.
 apps/hold/src/styles/tokens.css

@@ -146,13 +146,16 @@ export interface Choice<T extends string> {
   text: string;
   /** No longer on this PC: grey italics and « (introuvable) ». */
   missing?: boolean;
+  /** A count after the text, in secondary ink (Raccourcis' categories, « Tout 130 »). */
+  count?: number;
 }
 
 /**
  * A drop-down list (mockup `select`, open as `Liste.dc.html`): closed, its value and a chevron; open, Hold's menu
  * (`.hold-menu`) under it, a coral tick after the chosen entry. ↑ ↓ move, Entrée or a click picks, Échap closes it
  * without closing the window.
- * @param props - `label`, the row's label; `choices`; `value`; `width`, the mockup's; `onPick`; `disabled`.
+ * @param props - `label`, the row's label; `choices`; `value`; `width`, the mockup's, or none for the text's own;
+ * `onPick`; `disabled`; `className`, the box's place.
  * @returns The list.
  */
 export function Select<T extends string>({
@@ -162,13 +165,15 @@ export function Select<T extends string>({
   width,
   onPick,
   disabled = false,
+  className,
 }: {
   label: string;
   choices: readonly Choice<T>[];
   value: T;
-  width: number;
+  width?: number;
   onPick: (value: T) => void;
   disabled?: boolean;
+  className?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [hot, setHot] = useState(0);
@@ -211,7 +216,11 @@ export function Select<T extends string>({
     }
   };
   return (
-    <span className="hold-set-select-wrap" style={{ flexBasis: `${width}px` }} onKeyDown={onKey}>
+    <span
+      className={className ? `hold-set-select-wrap ${className}` : "hold-set-select-wrap"}
+      style={width === undefined ? undefined : { flexBasis: `${width}px` }}
+      onKeyDown={onKey}
+    >
       <button
         ref={boxRef}
         type="button"
@@ -235,6 +244,7 @@ export function Select<T extends string>({
         }}
       >
         <span className="hold-set-select-text">{chosen ? choiceText(chosen) : ""}</span>
+        {chosen?.count !== undefined && <span className="hold-set-count">{chosen.count}</span>}
         <svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10">
           <path d="M2 3.5l3 3 3-3" />
         </svg>
@@ -254,6 +264,7 @@ export function Select<T extends string>({
               onClick={() => pick(c)}
             >
               <span className="hold-set-option-text">{choiceText(c)}</span>
+              {c.count !== undefined && <span className="hold-set-count">{c.count}</span>}
               {c.value === value && (
                 <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24">
                   <path d="M5 12.5l4.5 4.5L19 7.5" />
