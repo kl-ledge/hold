@@ -21,8 +21,20 @@ pub const EXPORT_VERSION: u64 = 1;
 
 /// The export file's text: `scheme` and `overrides` as written, by Hold `version`.
 pub fn export_text(scheme: KeyScheme, overrides: &Value, version: &str) -> String {
-    let _ = (scheme, overrides, version);
-    String::new()
+    let keymap = match overrides {
+        Value::Null => Value::Array(Vec::new()),
+        v => v.clone(),
+    };
+    let doc = serde_json::json!({
+        "format": EXPORT_FORMAT,
+        "version": EXPORT_VERSION,
+        "exportedBy": version,
+        "scheme": scheme,
+        "keymap": keymap,
+    });
+    let mut text = serde_json::to_string_pretty(&doc).unwrap_or_default();
+    text.push('\n');
+    text
 }
 
 /// A change the file holds, for the preview.
@@ -117,6 +129,100 @@ pub fn preview_import(
     scheme: KeyScheme,
     overrides: &Value,
 ) -> ImportPreview {
-    let _ = (name, bytes, scheme, overrides, looks_like_wincmd);
-    ImportPreview::NotKeymap
+    let text = match bytes {
+        [0xff, 0xfe, rest @ ..] => String::from_utf16_lossy(
+            &rest
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u16::from_le_bytes(*c))
+                .collect::<Vec<u16>>(),
+        ),
+        _ => String::from_utf8_lossy(bytes).into_owned(),
+    };
+    let text = text.trim_start_matches('\u{feff}');
+    let doc: Option<Value> = serde_json::from_str(text).ok();
+    let Some(doc) = doc.filter(|d| d.get("format").and_then(Value::as_str) == Some(EXPORT_FORMAT))
+    else {
+        // (UTF-16 reads with a zero between letters: dropped to look for the sections)
+        return if looks_like_wincmd(name, &text.replace('\0', "")) {
+            ImportPreview::TotalCommander
+        } else {
+            ImportPreview::NotKeymap
+        };
+    };
+    let newer = doc
+        .get("version")
+        .and_then(Value::as_u64)
+        .is_none_or(|v| v > EXPORT_VERSION);
+    let mut ignored = Vec::new();
+    let file_scheme = match doc.get("scheme") {
+        None => KeyScheme::Hold,
+        Some(v) => serde_json::from_value::<KeyScheme>(v.clone()).unwrap_or_else(|_| {
+            ignored.push(ImportIgnored {
+                entry: format!("\"scheme\": {v}"),
+                reason: Skip::UnknownScheme,
+                keys: None,
+            });
+            KeyScheme::Hold
+        }),
+    };
+    let keymap = doc
+        .get("keymap")
+        .cloned()
+        .unwrap_or(Value::Array(Vec::new()));
+    ignored.extend(read_entries(&keymap).1.into_iter().map(|s| ImportIgnored {
+        entry: s.entry,
+        reason: s.reason,
+        keys: s.keys,
+    }));
+    let file_keys = keys_by_action(file_scheme, &keymap);
+    let now_keys = keys_by_action(scheme, overrides);
+    let defaults = default_keymap(file_scheme);
+    let line_keys = |table: &[(Action, Vec<String>)], line: &super::CatalogLine| -> Vec<String> {
+        table
+            .iter()
+            .filter(|(a, _)| line.has(*a))
+            .flat_map(|(_, k)| k.clone())
+            .collect()
+    };
+    let mut changes = Vec::new();
+    let mut taken = Vec::new();
+    for line in changed_lines(file_scheme, &keymap) {
+        let keys = line_keys(&file_keys, line);
+        changes.push(ImportChange {
+            action: line.action,
+            label: line.label.to_string(),
+            keys: keys.iter().map(|k| shown(k)).collect(),
+            new: keys != line_keys(&now_keys, line),
+        });
+        for (a, ks) in file_keys.iter().filter(|(a, _)| line.has(*a)) {
+            for k in ks {
+                for b in defaults.iter().filter(|b| {
+                    b.keys == *k && b.action != *a && !line.has(b.action) && a.works_in(b.context)
+                }) {
+                    if !taken
+                        .iter()
+                        .any(|t: &ImportTaken| t.keys == shown(k) && t.from == b.action)
+                    {
+                        taken.push(ImportTaken {
+                            keys: shown(k),
+                            action: *a,
+                            label: line.label.to_string(),
+                            from: b.action,
+                            from_label: b.action.label().to_string(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    ImportPreview::Ready {
+        scheme: file_scheme,
+        keymap,
+        newer,
+        changes,
+        taken,
+        ignored,
+    }
 }

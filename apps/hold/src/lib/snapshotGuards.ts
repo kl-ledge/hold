@@ -174,6 +174,18 @@ const UNIT_ACTIONS: readonly string[] = [
   "uiScaleUp",
   "uiScaleDown",
   "uiScaleReset",
+  "multiRename",
+  "createLink",
+  "compareFiles",
+  "treeView",
+  "flatView",
+  "fullScreen",
+  "commandPalette",
+  "newWindow",
+  "compareFolders",
+  "syncFolders",
+  "mainMenu",
+  "help",
 ];
 
 const KEY_CONTEXTS: readonly unknown[] = ["list", "line", "both", "copyDialog", "preview", "viewer", "search"];
@@ -618,13 +630,20 @@ function isSettings(value: unknown): boolean {
     (value.berth === null || typeof value.berth === "string") &&
     (value.terminals === null || (isRecord(value.terminals) && Array.isArray(value.terminals.distros))) &&
     isRecord(value.notDefault) &&
-    ["general", "display", "panes", "commandLine", "copies", "search", "archives", "viewer"].every(
+    ["general", "display", "panes", "commandLine", "copies", "search", "archives", "viewer", "keys"].every(
       (k) => typeof (value.notDefault as Record<string, unknown>)[k] === "number",
     ) &&
     Array.isArray(value.favorites) &&
     value.favorites.every(isFavoriteRow) &&
     Array.isArray(value.drives) &&
-    value.drives.every((d) => isRecord(d) && typeof d.letter === "string" && typeof d.indexed === "boolean")
+    value.drives.every((d) => isRecord(d) && typeof d.letter === "string" && typeof d.indexed === "boolean") &&
+    (value.keys === null ||
+      (isRecord(value.keys) &&
+        typeof value.keys.scheme === "string" &&
+        typeof value.keys.changes === "number" &&
+        Array.isArray(value.keys.rows) &&
+        value.keys.rows.every((r) => isRecord(r) && typeof r.label === "string" && Array.isArray(r.cells)) &&
+        Array.isArray(value.keys.categories)))
   );
 }
 
