@@ -36,7 +36,7 @@ docs/plans/          the plan, one lot after another (French)
 docs/adr/            decisions already taken
 docs/mockups/        the design canvas: four screens, one of them a working prototype
 docs/features.md     every feature, with its source and its lot
-docs/shortcuts.md    the 129 actions and their default keys
+docs/shortcuts.md    the 130 actions and their default keys
 crates/              Hold's Rust: core, engine, archives, Win32
 apps/hold/           the Tauri app and its React views
 vendor/rustyfiles/   rustyfiles' engine crates at commit 00303a5, unchanged, MIT

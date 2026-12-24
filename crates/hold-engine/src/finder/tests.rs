@@ -96,6 +96,7 @@ fn collect(rx: &Receiver<Told>) -> Run {
             slow: Vec::new(),
             rule_error: None,
             truncated: false,
+            unread: false,
         },
         batches: Vec::new(),
     };
@@ -1140,4 +1141,17 @@ fn an_unreadable_archive_is_counted_refused() {
     assert_eq!(run.end.refused, 1, "the damaged archive, not the text file");
     assert_eq!(run.found.len(), 2, "both still found by their names");
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_folder_asked_for_that_cannot_be_listed_is_said_unread() {
+    let run = |fake: Fake| {
+        let finder = Finder::new(Arc::new(Disk(Arc::new(fake))), Arc::new(NoIndex));
+        let rule = Advanced::named("x", Places::Folders(vec![PathBuf::from("/d")]));
+        search(&finder, rule).end
+    };
+    assert!(run(Fake::new()).unread, "the folder itself");
+    assert!(!run(Fake::new().dir("/d", vec![])).unread, "empty is read");
+    let below = Fake::new().dir("/d", vec![folder("refusé")]);
+    assert!(!run(below).unread, "one under it is left out, as before");
 }

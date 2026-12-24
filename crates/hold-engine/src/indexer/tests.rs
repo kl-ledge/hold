@@ -1096,3 +1096,37 @@ fn alt_f7_finds_every_name_under_a_folder_and_nothing_off_the_index() {
     );
     t.ix.stop();
 }
+
+#[test]
+fn a_folder_is_not_asked_of_an_index_partly_walked() {
+    use crate::finder::FindIndex;
+    let fake = Fake::new();
+    fake.volume(&d(), true);
+    let projets = fake.dir(&d(), "Projets");
+    fake.file(&d(), "Projets/facture.pdf");
+    let lent = fake.dir(&d(), "Lent");
+    fake.close_gate(&lent);
+    let dir = temp_dir();
+    let t = start(&fake, &dir, &[], FAST);
+    t.drives(&[(&d(), DriveKind::Fixed)]);
+    wait_until("walking D:", || fake.lists_of(&lent) == 1);
+    fake.advance(quota::PARTIAL_EVERY);
+    wait_until("partly searched", || !t.find("facture").is_empty());
+    let find = || {
+        let no = AtomicBool::new(false);
+        t.ix.find(
+            &Query::parse("facture"),
+            Some(&projets),
+            false,
+            true,
+            100,
+            &no,
+        )
+        .map(|hits| hits.len())
+    };
+    assert_eq!(find(), None, "a part may be missing: the folder is walked");
+    fake.open_gate();
+    wait_until("D: told ready", || t.state(&d()) == Some(RootState::Ready));
+    assert_eq!(find(), Some(1));
+    t.ix.stop();
+}

@@ -41,19 +41,13 @@ pub async fn search_open(app: AppHandle, other: bool) {
 /// Échap: empties the field, then gives the keyboard back to the pane.
 #[tauri::command]
 pub async fn search_close(app: AppHandle) {
-    hub(&app).intent(|core: &mut Core| {
-        core.search_close();
-        Effects::default()
-    });
+    hub(&app).intent(Core::search_close);
 }
 
-/// Tab, a click outside the field: the keyboard back to the pane, the text kept.
+/// A click outside the field: the keyboard back to the pane, the text kept.
 #[tauri::command]
 pub async fn search_leave(app: AppHandle) {
-    hub(&app).intent(|core: &mut Core| {
-        core.search_leave();
-        Effects::default()
-    });
+    hub(&app).intent(Core::search_leave);
 }
 
 /// The past search of row `index` taken off the list (the field empty).
