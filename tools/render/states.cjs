@@ -1238,7 +1238,13 @@ STATES.push(
   { name: "resultats-echelle-150", state: "normal", ops6: "echelle-150", ops5: "fin", split: true, whole: true },
   // the Settings window at the same scale, on its Affichage section
   ...["echelle-100", "echelle-150"].map((scene) => ({ name: `parametres-${scene}`, state: "normal", ops6: scene, settingsSection: "Affichage" })),
+  // 200 % on a 1536 px wide screen: 768 px CSS, under #36's 800 px, where « Paramètres » must stay (review-qa's F1)
+  { name: "parametres-echelle-200-etroite", state: "normal", ops6: "echelle-200", settingsSection: "Affichage", size: [1536, 1280] },
 );
+LOT6["echelle-200"] = (s) => {
+  s.theme.uiScale = 200;
+  s.settings.values.display.uiScale = 200;
+};
 
 // Favoris with one favourite, as a first use leaves it (review-qa's P1: the dark palette of this window, against
 // favoris.png)
