@@ -209,8 +209,10 @@ pub struct PaneInfo {
     pub folder: String,
     /// Whether the keyboard is in this pane.
     pub active: bool,
-    /// The paths of the marked entries.
+    /// The paths of the first marked entries, in the list's order, 1 000 at most.
     pub marked: Vec<String>,
+    /// How many entries are marked.
+    pub marked_total: u32,
 }
 
 /// Writes `f` as one line. A message longer than [`MAX_FRAME`] is `InvalidData`, and nothing
@@ -372,6 +374,7 @@ mod tests {
                     folder: r"C:\Docs".into(),
                     active: true,
                     marked: vec![r"C:\Docs\été.txt".into()],
+                    marked_total: 1,
                 }],
             }),
             Reply::Folder(FolderReply {
