@@ -8,9 +8,11 @@ import keysFixture from "./keys.fixture.json";
 const calls: unknown[][] = [];
 let answer: KeyTry = { kind: "free", keys: "Ctrl+U", shown: "Ctrl U" };
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ minimize: () => Promise.resolve(), close: () => Promise.resolve() }) }));
+let documents: () => Promise<string> = () => Promise.resolve("C:\\Users\\Ana\\Documents");
+vi.mock("@tauri-apps/api/path", () => ({ documentDir: () => documents() }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({
   open: () => Promise.resolve("D:\\Sauvegardes\\hold-raccourcis.json"),
-  save: () => Promise.resolve("D:\\Sauvegardes\\hold-raccourcis.json"),
+  save: (options: unknown) => (calls.push(["save", options]), Promise.resolve("D:\\Sauvegardes\\hold-raccourcis.json")),
 }));
 vi.mock("../lib/ipc", () => {
   const record =
@@ -35,7 +37,7 @@ vi.mock("../lib/ipc", () => {
 });
 
 const { SettingsWindow } = await import("./SettingsWindow");
-const { capsOf, keyMatches, keymapNotes, keysDoneText, pressedKeys, shownKeys, QUIT_GETS_ALT_F4 } = await import("./keys");
+const { capsOf, exportPath, keyMatches, keymapNotes, keysDoneText, pressedKeys, refusedText, shownKeys, QUIT_GETS_ALT_F4 } = await import("./keys");
 
 const keys = keysFixture.keys as unknown as KeysView;
 const notes = keysFixture.notes as unknown as SettingsNote[];
@@ -212,7 +214,28 @@ test("Tout rétablir asks nothing; a scheme with changes asks first; Exporter…
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "Exporter…" }));
   });
+  expect(calls.at(-2)).toEqual(["save", expect.objectContaining({ defaultPath: "C:\\Users\\Ana\\Documents\\hold-raccourcis.json" })]);
   expect(calls.at(-1)).toEqual(["keymapExport", "D:\\Sauvegardes\\hold-raccourcis.json"]);
+});
+
+test("Exporter… proposes hold-raccourcis.json in Documents, or the name alone when Documents does not resolve", async () => {
+  try {
+    documents = () => Promise.resolve("C:\\Users\\Ana\\OneDrive\\Documents\\");
+    expect(await exportPath()).toBe("C:\\Users\\Ana\\OneDrive\\Documents\\hold-raccourcis.json");
+    documents = () => Promise.reject(new Error("not allowed"));
+    expect(await exportPath()).toBe("hold-raccourcis.json");
+    documents = () => Promise.resolve("");
+    expect(await exportPath()).toBe("hold-raccourcis.json");
+  } finally {
+    documents = () => Promise.resolve("C:\\Users\\Ana\\Documents");
+  }
+});
+
+test("a key alone is refused with the pane's filter named first (spec l. 211)", () => {
+  expect(refusedText("character", "Y", null)).toEqual({
+    title: "Y seul écrit un caractère.",
+    text: "Une touche seule va au filtre du volet, à la ligne de commande ou au saut rapide. Ajoutez Ctrl ou Alt.",
+  });
 });
 
 test("the search finds an action by a word or by its key, and says when nothing does", () => {
