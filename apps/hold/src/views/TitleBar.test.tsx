@@ -54,14 +54,14 @@ test("the bar drags the window, its buttons do not", () => {
   }
 });
 
-test("« Deux volets » sits before Réduire, pressed with two panes, and toggles them", () => {
+test("« Deux volets » then the gear sit before Réduire; « Deux volets » is pressed with two panes, and toggles them", () => {
   const onSplit = vi.fn();
   const { rerender } = render(<TitleBar update={idle} split={false} onSplit={onSplit} />);
   const button = screen.getByRole("button", { name: "Deux volets" });
   expect(button.getAttribute("title")).toBe("Deux volets");
   expect(button.getAttribute("aria-pressed")).toBe("false");
   const names = screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"));
-  expect(names).toEqual(["Deux volets", "Réduire", "Agrandir", "Fermer"]);
+  expect(names).toEqual(["Deux volets", "Paramètres", "Réduire", "Agrandir", "Fermer"]);
   fireEvent.click(button);
   expect(onSplit).toHaveBeenCalledTimes(1);
   expect(calls).toEqual([]);
@@ -95,4 +95,11 @@ test("no pill otherwise", () => {
     expect(container.querySelector(".hold-update")).toBeNull();
     unmount();
   }
+});
+
+test("the gear opens Paramètres", () => {
+  let opened = 0;
+  render(<TitleBar update={idle} split={false} onSplit={() => {}} onSettings={() => (opened += 1)} />);
+  fireEvent.click(screen.getByRole("button", { name: "Paramètres" }));
+  expect(opened).toBe(1);
 });
