@@ -381,7 +381,7 @@ Validées entre 08:30Z et 08:32Z, « avec les recommandations », sauf la 6. Les
 - **Engrenage de la fenêtre des fichiers** : celui de `docs/mockups/canvas/Main.dc.html` (32 × 28 px, rayon 8, icône 16 px en `--ink2`), survol comme les autres boutons de la barre de titre.
 - **Taille du texte** : seulement la fenêtre des fichiers ; la fenêtre Paramètres ne change pas.
 
-### À faire valider par le propriétaire
+### Validé par le propriétaire (2026-12-24 à 10:50Z, qitem-human-answer-5f462d496c9e35463013)
 
 - **settings.json ne se lit plus** (`Casse.dc.html`) : bandeau rouge (`--err`) en haut de la rubrique ouverte, « settings.json a été modifié hors de Hold et ne se lit plus. Hold ne l'écrase pas : réparez-le, et les réglages reviennent. », la raison du lecteur en Geist Mono dessous, en anglais, telle quelle ; bouton « Ouvrir settings.json ». Les contrôles sont grisés (opacité 0,45) et inactifs, « Rétablir cette rubrique » disparaît, la ligne du bas dit en rouge « settings.json ne se lit plus : rien n'est enregistré tant qu'il n'est pas réparé. »
 - **Fichier mis de côté au lancement** : bandeau ambre dans Général, « settings.json ne se lisait pas au lancement : Hold l'a mis de côté et a repris les réglages par défaut. », le nom `settings.json.bad-…` en Geist Mono dessous, bouton « Ouvrir le dossier ».
