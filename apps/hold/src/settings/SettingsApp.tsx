@@ -5,7 +5,7 @@ import { SettingsWindow } from "./SettingsWindow";
 
 /**
  * The page of the Settings window (`index.html?window=settings`): the same snapshot as the files window, in the same
- * theme.
+ * theme. (Taille de l'interface is the webview's zoom, which Rust sets on each window.)
  * @returns The window, once the first snapshot is there.
  */
 export function SettingsApp() {

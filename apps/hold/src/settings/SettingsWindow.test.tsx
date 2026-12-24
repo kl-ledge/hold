@@ -103,13 +103,22 @@ test("without Berth, « Comme Berth » is not offered and Comme Windows stands f
   expect(applied).toEqual([{ key: "accent", value: "lavender" }]);
 });
 
-test("Affichage: the text size and the hidden files", () => {
+test("Affichage: Taille de l’interface in five steps, and the hidden files", () => {
   render(<SettingsWindow settings={settings} theme={theme} />);
   fireEvent.click(screen.getByRole("button", { name: "Affichage" }));
-  fireEvent.click(screen.getByRole("radio", { name: "Grande" }));
+  const steps = screen.getByRole("radiogroup", { name: "Taille de l’interface" });
+  expect([...steps.querySelectorAll('[role="radio"]')].map((r) => r.textContent)).toEqual([
+    "100\u00a0%",
+    "125\u00a0%",
+    "150\u00a0%",
+    "175\u00a0%",
+    "200\u00a0%",
+  ]);
+  expect(screen.getByRole("radio", { name: "100\u00a0%" }).getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(screen.getByRole("radio", { name: "150\u00a0%" }));
   fireEvent.click(screen.getByRole("switch", { name: "Fichiers cachés et système" }));
   expect(applied).toEqual([
-    { key: "textSize", value: "large" },
+    { key: "uiScale", value: 150 },
     { key: "showHidden", value: true },
   ]);
 });
@@ -164,7 +173,7 @@ test("« Chercher un réglage » greys the sections without a match; Entrée ope
   fireEvent.keyDown(field, { key: "Enter" });
   act(() => vi.runAllTimers());
   expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Affichage");
-  expect(screen.queryByRole("radio", { name: "Grande" })).toBeNull();
+  expect(screen.queryByRole("radio", { name: "150\u00a0%" })).toBeNull();
   expect(document.activeElement).toBe(screen.getByRole("switch", { name: "Fichiers cachés et système" }));
 });
 

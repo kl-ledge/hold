@@ -1,5 +1,5 @@
 import { ACCENT_TINTS } from "../lib/accent";
-import type { DriveRow, Installed, SettingChange, SettingsSection, SettingsValues, Terminal } from "../lib/snapshot";
+import type { DriveRow, Installed, SettingChange, SettingsSection, SettingsValues, Terminal, UiScale } from "../lib/snapshot";
 
 /** What a setting's text depends on beyond its value. */
 export interface FactContext {
@@ -17,7 +17,7 @@ export type SettingKey = Exclude<SettingChange["key"], "reset">;
 /** The settings « Rétablir cette rubrique » puts back, by section (dev-back's contract, 38dd9af). */
 export const SECTION_KEYS: Record<SettingsSection, readonly SettingKey[]> = {
   general: ["theme", "accent", "startupTabs", "startupPanes"],
-  display: ["textSize", "showHidden"],
+  display: ["uiScale", "showHidden"],
   panes: ["newTabView", "newTabSort", "newTabPath", "newTabAt", "functionBar", "letters"],
   commandLine: ["commandLine", "terminal"],
   copies: ["deleteDefault", "confirmRecycle"],
@@ -39,13 +39,25 @@ export const SECTION_NAMES: Record<SettingsSection, string> = {
   viewer: "Visionneuse",
 };
 
+/** Taille de l'interface's steps (decision of the owner, 2026-12-24); Rust zooms each window's webview to it. */
+export const UI_SCALES: readonly UiScale[] = [100, 125, 150, 175, 200];
+
+/**
+ * A step of Taille de l'interface as its button and the footer write it: « 125 % », a no-break space before the sign.
+ * @param scale - The step.
+ * @returns Its text.
+ */
+export function scaleText(scale: UiScale): string {
+  return `${scale}\u00a0%`;
+}
+
 /** Each setting's label, as its row writes it. */
 export const LABELS: Record<SettingKey, string> = {
   theme: "Thème",
   accent: "Accent",
   startupTabs: "À l’ouverture",
   startupPanes: "Volets",
-  textSize: "Taille du texte",
+  uiScale: "Taille de l’interface",
   showHidden: "Fichiers cachés et système",
   newTabView: "Vue d’un nouvel onglet",
   newTabSort: "Tri d’un nouvel onglet",
@@ -80,7 +92,6 @@ export const CHOICES: Partial<Record<SettingKey, Record<string, string>>> = {
   theme: { berth: "Comme Berth", system: "Comme Windows", light: "Clair", dark: "Sombre" },
   startupTabs: { restore: "Rouvrir les onglets de la dernière fois", home: "Un onglet sur le dossier personnel" },
   startupPanes: { one: "Un volet", two: "Deux volets", last: "Comme la dernière fois" },
-  textSize: { small: "Petite", normal: "Normale", large: "Grande" },
   newTabView: { details: "Détails", icons: "Icônes" },
   newTabPath: { same: "Sur le même dossier", home: "Sur le dossier personnel" },
   newTabAt: { afterActive: "Après l’onglet actif", end: "À la fin" },
@@ -162,8 +173,8 @@ export function changeOf(key: SettingKey, v: SettingsValues): SettingChange {
       return { key, value: v.startup.tabs };
     case "startupPanes":
       return { key, value: v.startup.panes };
-    case "textSize":
-      return { key, value: v.display.textSize };
+    case "uiScale":
+      return { key, value: v.display.uiScale };
     case "showHidden":
       return { key, value: v.showHidden };
     case "newTabView":
@@ -252,6 +263,8 @@ export function valueText(change: SettingChange, ctx: FactContext): string {
       const t = effectiveTerminal(change.value, ctx.terminals);
       return `${HOSTS[t.host]}, ${shellName(t)}`;
     }
+    case "uiScale":
+      return scaleText(change.value);
     case "showHidden":
       return change.value ? "affichés" : "masqués";
     case "functionBar":
