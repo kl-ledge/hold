@@ -153,6 +153,9 @@ test("Space, Insert and Shift ↑ ↓ mark; the keypad's + - * / are told from t
   expect(matchKey(keymap, press("-", "Digit6"))).toBeNull();
   expect(matchKey(keymap, press("/", "Slash", { shift: true }))).toBeNull();
   expect(matchKey(keymap, press("-", "Minus", { ctrl: true }))).toBe("uiScaleDown");
+  // Ctrl 0 by its place on the main keys only: the keypad does not serve (spec l. 398)
+  expect(matchKey(keymap, press("à", "Digit0", { ctrl: true }))).toBe("uiScaleReset");
+  expect(matchKey(keymap, press("0", "Numpad0", { ctrl: true }))).toBeNull();
   const space = keydown({ key: " ", code: "Space" });
   expect(space.ran).toEqual(["mark"]);
   expect(space.event.defaultPrevented, "the list does not scroll").toBe(true);

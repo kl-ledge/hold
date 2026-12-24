@@ -8,7 +8,8 @@
 //!
 //! - `Digit1` … `Digit9`, `Digit0`: a digit key, by its place on the keyboard, whatever the
 //!   layout types there. It matches `KeyboardEvent.code` `DigitN` (AZERTY's `&` key is
-//!   `Digit1`), or `NumpadN` when the keypad types the digit (Num Lock on).
+//!   `Digit1`), or `NumpadN` when the keypad types the digit (Num Lock on) and Ctrl is not
+//!   held (`Ctrl+Digit0` is the main keys' 0 only: the keypad does not serve there).
 //! - any other token matches `KeyboardEvent.key`: a key name (`Enter`, `ArrowLeft`, `F3`,
 //!   `PageUp`) or the character typed, letters compared in upper case (`Ctrl+W` is the key
 //!   that types W on the layout in use, `Ctrl+\` the key or chord that types `\`). Shift held to
@@ -875,7 +876,9 @@ fn matches(keys: &str, press: &KeyPress) -> bool {
     }
     match token.strip_prefix("Digit") {
         Some(d) if d.len() == 1 && d.chars().all(|c| c.is_ascii_digit()) => {
-            press.code == token || (press.code == format!("Numpad{d}") && press.key == d)
+            // (with Ctrl, the main keys only: the keypad does not serve there, spec l. 398)
+            press.code == token
+                || (!press.ctrl && press.code == format!("Numpad{d}") && press.key == d)
         }
         _ if KEYPAD_KEYS.contains(&token) => press.code == token,
         _ if token == "Space" => press.key == " ",
@@ -1271,8 +1274,8 @@ mod tests {
     }
 
     /// « Taille de l'interface »: `=` and `-` by the character typed (AZERTY's `-` is on the
-    /// 6 key, its `=` right of `)`), `0` by its place; the keypad's `-` and `+` keep Total
-    /// Commander's marks.
+    /// 6 key, its `=` right of `)`), `0` by its place on the main keys; the keypad does not
+    /// serve (spec l. 398), its `-` and `+` keep Total Commander's marks.
     #[test]
     fn the_interface_size_keys_match_on_azerty_and_qwerty() {
         use Action::{UiScaleDown, UiScaleReset, UiScaleUp, UnmarkAll};
@@ -1302,11 +1305,8 @@ mod tests {
             press("à", "Digit0", true, false, false, false),
             Some(UiScaleReset)
         );
-        // the keypad: its 0 with Num Lock on, but not its - (Ctrl Num- unmarks all)
-        assert_eq!(
-            press("0", "Numpad0", true, false, false, false),
-            Some(UiScaleReset)
-        );
+        // not the keypad (spec l. 398): Ctrl Num0 does nothing, Ctrl Num- unmarks all
+        assert_eq!(press("0", "Numpad0", true, false, false, false), None);
         assert_eq!(
             press("-", "NumpadSubtract", true, false, false, false),
             Some(UnmarkAll)

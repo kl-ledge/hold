@@ -100,7 +100,10 @@ function matches(keys: string, press: KeyPress): boolean {
   const shift = has("Shift") === press.shift || (sign && press.shift);
   if (has("Ctrl") !== press.ctrl || has("Alt") !== press.alt || !shift) return false;
   const digit = /^Digit([0-9])$/.exec(token);
-  if (digit) return press.code === token || (press.code === `Numpad${digit[1]}` && press.key === digit[1]);
+  // (with Ctrl, the main keys only: the keypad does not serve there, spec l. 398)
+  if (digit) {
+    return press.code === token || (!press.ctrl && press.code === `Numpad${digit[1]}` && press.key === digit[1]);
+  }
   if (KEYPAD_KEYS.includes(token)) return press.code === token;
   if (token === "Space") return press.key === " ";
   if (charCount(token) === 1) return press.key.toUpperCase() === token.toUpperCase();
