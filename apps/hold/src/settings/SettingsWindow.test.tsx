@@ -158,6 +158,23 @@ test("Volets et onglets: Une lettre seule has three choices, « Filtre le volet 
   expect(applied).toEqual([{ key: "letters", value: "commandLine" }]);
 });
 
+test("Une lettre seule: « Va dans la ligne de commande » with the line hidden says where letters go (owner's decision A)", () => {
+  const note = "La ligne de commande est masquée : les lettres filtrent le volet.";
+  const view = (letters: string, visible: boolean) => {
+    const s = structuredClone(settings);
+    (s.values as { letters: string }).letters = letters;
+    s.values.commandLine.visible = visible;
+    return s;
+  };
+  const { rerender } = render(<SettingsWindow settings={view("commandLine", false)} theme={theme} />);
+  fireEvent.click(screen.getByRole("button", { name: "Volets et onglets" }));
+  expect(document.body.textContent).toContain(`saute au nom. ${note}`);
+  rerender(<SettingsWindow settings={view("commandLine", true)} theme={theme} />);
+  expect(document.body.textContent).not.toContain(note);
+  rerender(<SettingsWindow settings={view("quickFilter", false)} theme={theme} />);
+  expect(document.body.textContent).not.toContain(note);
+});
+
 test("Ligne de commande: a shell no longer on this PC says « (introuvable) », Effacer is greyed at 0", () => {
   const { rerender } = render(<SettingsWindow settings={pwshGone} theme={theme} />);
   fireEvent.click(screen.getByRole("button", { name: "Ligne de commande" }));

@@ -1504,8 +1504,8 @@
   .hold-keys-or {
     display: inline;
   }
-  /* no other combination: nothing after the first (the empty place still takes a click) */
-  .hold-keys-row > :nth-child(3) > .hold-keys-none,
+  /* no other combination: « ou — » in secondary ink, 12 px, where to click to add one (owner's decision A, 2026-12-24);
+     an action that cannot have another shows nothing */
   .hold-keys-row > span.hold-keys-none:nth-child(3) {
     display: none;
   }
