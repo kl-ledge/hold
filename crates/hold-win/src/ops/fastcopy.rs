@@ -573,9 +573,13 @@ fn check_tree(dir: &Path) -> Result<(), HasLink> {
     Ok(())
 }
 
-/// Plans `sources` into `dest_dir`: what goes where, and what clashes.
-fn plan(sources: &[PathBuf], dest_dir: &Path, rename: bool) -> Plan {
-    let mut p = Plan::default();
+/// Plans `sources` into `dest_dir`: what goes where, and what clashes. `taken`: the places other
+/// sources of this transfer have already ([`key`]), for which nothing is asked.
+fn plan(sources: &[PathBuf], dest_dir: &Path, rename: bool, taken: HashSet<String>) -> Plan {
+    let mut p = Plan {
+        taken,
+        ..Plan::default()
+    };
     for s in sources {
         p.top(s, dest_dir, rename);
     }
@@ -926,15 +930,17 @@ struct Outcome {
 }
 
 /// Plans, asks about conflicts and room, and runs a transfer with Hold's engine (`rename`
-/// = a move on one volume). Everything it can't do is in the returned leftovers.
+/// = a move on one volume; `taken`: see [`plan`]). Everything it can't do is in the returned
+/// leftovers.
 fn execute(
     sources: &[PathBuf],
     dest_dir: &Path,
     tracker: &Tracker,
     threads: usize,
     rename: bool,
+    taken: HashSet<String>,
 ) -> Outcome {
-    let mut p = plan(sources, dest_dir, rename);
+    let mut p = plan(sources, dest_dir, rename, taken);
     if !p.conflicts.is_empty() {
         let list: Vec<Conflict> = p.conflicts.iter().map(|c| c.0.clone()).collect();
         let answers = match &tracker.ask {
@@ -1162,19 +1168,47 @@ pub fn transfer(
         .iter()
         .cloned()
         .partition(|s| kind == Transfer::Move && same_volume(s, dest_dir));
+    in_parts(kind, &here, &there, dest_dir, &tracker)
+}
+
+/// [`transfer`] of the sources moved on one volume (`here`), then of the others. What the first
+/// became is not there to be replaced: a source of the same name goes beside it, as when both are
+/// in one plan. It would be lost otherwise, its own source being gone.
+fn in_parts(
+    kind: Transfer,
+    here: &[PathBuf],
+    there: &[PathBuf],
+    dest_dir: &Path,
+    tracker: &Arc<Tracker>,
+) -> anyhow::Result<bool> {
     let mut ok = true;
+    let mut taken = HashSet::new();
     if !here.is_empty() {
         // one thread: renames into one folder from several threads at once wait on each
         // other in NTFS (rustyfiles measured 42.7 s on 4 threads, 0.59 s on 1)
-        let out = execute(&here, dest_dir, &tracker, 1, true);
-        ok &= finish(Transfer::Move, &here, dest_dir, &tracker, out)?;
+        let out = execute(here, dest_dir, tracker, 1, true, HashSet::new());
+        let failed = out.failed.clone();
+        ok &= finish(Transfer::Move, here, dest_dir, tracker, out)?;
+        taken.extend(lock(&tracker.results).iter().map(|(_, to)| key(to)));
+        taken.extend(moved_since(&failed));
     }
     if !there.is_empty() && !tracker.cancelled() {
-        let threads = threads_for(&there, dest_dir);
-        let out = execute(&there, dest_dir, &tracker, threads, false);
-        ok &= finish(kind, &there, dest_dir, &tracker, out)?;
+        let threads = threads_for(there, dest_dir);
+        let out = execute(there, dest_dir, tracker, threads, false, taken);
+        ok &= finish(kind, there, dest_dir, tracker, out)?;
     }
     Ok(ok && !tracker.cancelled())
+}
+
+/// The places of the single files of a move left to the shell's engine that it did move: its
+/// results for them are not in the operation's ([`leftover_tracker`]). It keeps their names.
+fn moved_since(failed: &[(PathBuf, PathBuf)]) -> impl Iterator<Item = String> {
+    failed
+        .iter()
+        .filter(|(src, _)| {
+            std::fs::symlink_metadata(src).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        })
+        .filter_map(|(src, dir)| Some(key(&dir.join(src.file_name()?))))
 }
 
 /// After Hold's engine: the shell for the leftovers, and for moves the check and the removal
