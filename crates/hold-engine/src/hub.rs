@@ -134,6 +134,9 @@ pub trait Outside: Send + Sync + 'static {
     fn log(&self, line: &str);
     /// Opens the Settings window, or brings it to the front (Ctrl ,, lot 6). Returns at once.
     fn open_settings(&self) {}
+    /// Whether agents may connect changed ([`Hub::agents_may_connect`]): the app opens or closes their
+    /// pipe. Called on the `hold-intents` thread; returns at once.
+    fn agents_changed(&self) {}
     /// Opens `terminal` in the folder `dir` (Ctrl Alt T, lot 6), without administrator
     /// rights. Blocks: called on a worker thread.
     ///
@@ -500,6 +503,11 @@ impl Hub {
         let _ = applied.recv();
     }
 
+    /// The hub for a service that may outlive it ([`crate::agents::Agents`]).
+    pub fn handle(&self) -> HubHandle {
+        HubHandle(self.inner.me.clone())
+    }
+
     /// How many sorts ran since the hub started.
     pub fn sorts_run(&self) -> usize {
         self.inner.sorts_run.load(Ordering::SeqCst)
@@ -519,6 +527,11 @@ impl Hub {
     /// The settings as they are now (the window's place among them).
     pub fn settings(&self) -> Settings {
         lock(&self.inner.core).settings()
+    }
+
+    /// Whether agents may connect now ([`Core::agents_may_connect`]).
+    pub fn agents_may_connect(&self) -> bool {
+        lock(&self.inner.core).agents_may_connect()
     }
 
     /// A page of rows (see [`Core::rows`]); the files of its icon keys go to the icon
@@ -623,6 +636,55 @@ impl Drop for Hub {
         }
         self.inner.pacer.stop();
         lock(&self.inner.queue).take();
+    }
+}
+
+/// The hub, held without keeping it alive: once it is gone, every call does nothing and gives
+/// `None`.
+#[derive(Clone)]
+pub struct HubHandle(Weak<Inner>);
+
+impl HubHandle {
+    /// Reads the state under its lock: `f` must be short, and touch neither disk nor network.
+    pub(crate) fn read<T>(&self, f: impl FnOnce(&Core) -> T) -> Option<T> {
+        let inner = self.0.upgrade()?;
+        let core = lock(&inner.core);
+        Some(f(&core))
+    }
+
+    /// Queues an intent, as [`Hub::intent`].
+    pub(crate) fn intent(&self, f: impl FnOnce(&mut Core) -> Effects + Send + 'static) {
+        if let Some(inner) = self.0.upgrade() {
+            inner.intent(f);
+        }
+    }
+
+    /// Queues an intent and waits until it is applied, as [`Hub::intent_wait`]; gives what `f`
+    /// gives beside its effects.
+    pub(crate) fn intent_wait<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut Core) -> (T, Effects) + Send + 'static,
+    ) -> Option<T> {
+        let (done, applied) = mpsc::channel();
+        // (the hub is let go before the wait: if it goes, `done` goes with the queue)
+        self.0.upgrade()?.enqueue(move |inner| {
+            let mut given = None;
+            inner.apply_intent(|core| {
+                let (value, fx) = f(core);
+                given = Some(value);
+                fx
+            });
+            if let Some(value) = given {
+                let _ = done.send(value);
+            }
+        });
+        applied.recv().ok()
+    }
+
+    /// Whether `path` is a folder ([`Outside::is_dir`]). Blocks on the disk.
+    pub(crate) fn is_dir(&self, path: &Path) -> Option<bool> {
+        let out = self.0.upgrade()?.out.clone();
+        Some(out.is_dir(path))
     }
 }
 
@@ -840,6 +902,9 @@ impl Inner {
         }
         if fx.open_settings {
             self.out.open_settings();
+        }
+        if fx.agents {
+            self.out.agents_changed();
         }
         if let Some(job) = fx.favorite_check {
             self.check_favorites(job);

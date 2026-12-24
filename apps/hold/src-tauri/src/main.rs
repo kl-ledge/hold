@@ -7,6 +7,7 @@
 #![warn(missing_docs)]
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod agents;
 mod app;
 mod commands;
 mod icons;

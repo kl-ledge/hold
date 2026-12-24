@@ -10,7 +10,8 @@
 //! when the process ends, and a Hold that starts waits for that event to go before taking the
 //! lock.
 //!
-//! It does not take, release or read the single-instance lock itself.
+//! The lock itself is never taken nor released here, only looked at ([`presence`]), for
+//! `hold-mcp` to say why no Hold answers.
 
 use std::io;
 use std::sync::OnceLock;
@@ -18,7 +19,9 @@ use std::thread;
 use std::time::Duration;
 
 use windows::Win32::Foundation::{CloseHandle, E_ACCESSDENIED, HANDLE};
-use windows::Win32::System::Threading::{CreateEventW, OpenEventW, SYNCHRONIZATION_SYNCHRONIZE};
+use windows::Win32::System::Threading::{
+    CreateEventW, OpenEventW, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE,
+};
 use windows::core::{HRESULT, HSTRING};
 
 /// How often a starting Hold looks whether the quitting one is gone.
@@ -56,16 +59,36 @@ impl Drop for ExitMark {
 fn marked(name: &str) -> bool {
     // SAFETY: the name is a valid, NUL-terminated HSTRING; the handle is closed at once, so
     // that this process does not keep the event alive.
-    let opened = unsafe { OpenEventW(SYNCHRONIZATION_SYNCHRONIZE, false, &HSTRING::from(name)) }
-        .map(|handle| {
-            // SAFETY: the handle was just opened and is closed once.
-            let _ = unsafe { CloseHandle(handle) };
-        })
-        .map_err(|e| e.code());
-    exists_after(opened)
+    let opened = unsafe { OpenEventW(SYNCHRONIZATION_SYNCHRONIZE, false, &HSTRING::from(name)) };
+    exists_after(closed(opened))
 }
 
-/// Whether the event exists, given what opening it gave: access denied means it does,
+/// The name of the mutex the Hold running under `identifier` holds in this session, as
+/// `tauri-plugin-single-instance` 2.5 makes it (`platform_impl/windows.rs`).
+fn lock_name(identifier: &str) -> String {
+    format!("{identifier}-sim")
+}
+
+/// Whether a process has the mutex `name`.
+fn locked(name: &str) -> bool {
+    // SAFETY: the name is a valid, NUL-terminated HSTRING; the mutex is not waited for, so not
+    // taken, and its handle is closed at once: a Hold that starts meanwhile would else find it.
+    // https://learn.microsoft.com/windows/win32/api/synchapi/nf-synchapi-openmutexw
+    let opened = unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &HSTRING::from(name)) };
+    exists_after(closed(opened))
+}
+
+/// Closes a handle opened only to know that its object exists.
+fn closed(opened: windows::core::Result<HANDLE>) -> Result<(), HRESULT> {
+    opened
+        .map(|handle| {
+            // SAFETY: the handle was just opened by the caller, and is closed once.
+            let _ = unsafe { CloseHandle(handle) };
+        })
+        .map_err(|e| e.code())
+}
+
+/// Whether the object exists, given what opening it gave: access denied means it does,
 /// held by an elevated Hold.
 fn exists_after(opened: Result<(), HRESULT>) -> bool {
     opened.is_ok() || opened == Err(E_ACCESSDENIED)
@@ -83,6 +106,28 @@ pub fn announce_exit(identifier: &str) -> io::Result<()> {
         let _ = MARK.set(ExitMark::create(&event_name(identifier))?);
     }
     Ok(())
+}
+
+/// A Hold, as another program sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Presence {
+    /// None runs.
+    Absent,
+    /// One runs, or starts.
+    Running,
+    /// One runs, and announced its exit.
+    Closing,
+}
+
+/// Whether a Hold runs under `identifier` in this session.
+pub fn presence(identifier: &str) -> Presence {
+    if marked(&event_name(identifier)) {
+        Presence::Closing
+    } else if locked(&lock_name(identifier)) {
+        Presence::Running
+    } else {
+        Presence::Absent
+    }
 }
 
 /// What [`wait_for_exit`] found.
@@ -172,6 +217,25 @@ mod tests {
             wait_for_exit(&identifier, Duration::ZERO),
             PreviousExit::StillRunning
         );
+    }
+
+    #[test]
+    fn a_hold_is_seen_from_its_lock_to_its_end() {
+        use windows::Win32::System::Threading::CreateMutexW;
+        let identifier = format!("hold-test-presence-{}", std::process::id());
+        assert_eq!(presence(&identifier), Presence::Absent);
+        let name = HSTRING::from(format!("{identifier}-sim"));
+        // SAFETY: no security attributes; the name is a valid, NUL-terminated HSTRING.
+        let lock = unsafe { CreateMutexW(None, true, &name) }.expect("the lock");
+        assert_eq!(presence(&identifier), Presence::Running);
+        // (looking at it does not keep it)
+        assert_eq!(presence(&identifier), Presence::Running);
+        let mark = ExitMark::create(&event_name(&identifier)).expect("announced");
+        assert_eq!(presence(&identifier), Presence::Closing);
+        drop(mark);
+        // SAFETY: opened above, closed once.
+        unsafe { CloseHandle(lock) }.expect("closed");
+        assert_eq!(presence(&identifier), Presence::Absent);
     }
 
     #[test]

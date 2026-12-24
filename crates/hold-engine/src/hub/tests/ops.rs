@@ -716,6 +716,7 @@ mod on_disk {
                 published: std::sync::atomic::AtomicUsize::new(0),
                 opened: Mutex::new(Vec::new()),
                 quit: std::sync::atomic::AtomicBool::new(false),
+                agents: std::sync::atomic::AtomicUsize::new(0),
                 logs: Mutex::new(Vec::new()),
                 launched: Mutex::new(Vec::new()),
                 edited: Mutex::new(Vec::new()),

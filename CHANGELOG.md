@@ -4,7 +4,7 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 
 ## 0.8.2 - 2026-12-24
 
-The narrow layout that 0.8.1 announced and did not have: Hold in a narrow or low window, as on a small screen with the interface at 175 or 200 %, down to the window's least size (720 × 420 at 100 %). Tested on Linux, its renders at the spec's widths and heights included, and tried in a Windows window (WebView2) before its last two fixes to the dialogs; not yet tried by the owner (docs/specs/2026-12-24-hold-0.8.1-etroit-design.md).
+Two subjects: the narrow layout that 0.8.1 announced and did not have, and agents that read through Hold, the first of three parts. The narrow layout: Hold in a narrow or low window, as on a small screen with the interface at 175 or 200 %, down to the window's least size (720 × 420 at 100 %). Tested on Linux, its renders at the spec's widths and heights included, and tried in a Windows window (WebView2) before its last two fixes to the dialogs (docs/specs/2026-12-24-hold-0.8.1-etroit-design.md). The agents: tested on Windows before the last merge of main, and driven over MCP from WSL on a debug build before the last fixes; not tried with Claude Code itself as the client (docs/specs/2026-12-24-hold-agents-design.md). Neither is tried by the owner yet.
 
 ### Features
 
@@ -15,9 +15,15 @@ The narrow layout that 0.8.1 announced and did not have: Hold in a narrow or low
 - a low window: under 560 px of height the function-key bar folds (its keys still work) and the copies card follows the bottom; under 480 px the panes' status lines fold, and the active pane's shows at the right of the command line, giving way to what is typed
 - Paramètres under 560 px of height: the section's head scrolls with its page, the sections' column scrolls, and Raccourcis clavier opens scrolled to its search
 - dialogs are never taller than the window less 32 px (in Paramètres at every height, in the files window under 560 px): their content scrolls and their buttons stay in view. Couleurs des fichiers' rule dialog scrolls one body at every height, so its preview no longer loses its rows
+- agents (Claude Code and other MCP clients, on Windows or in WSL) read through the open Hold with `hold-mcp.exe` and its five tools: `status`, `list_folder`, `search_names`, `search_files` and `show`. They talk to Hold over a pipe kept to the Windows account; nothing moves on screen, but when an agent shows a folder or a file. `"agents": false` in `settings.json` turns it off at once, and ends the connections under way
 
 ### Known limits
 
+- the agents' access is on by default, and Paramètres has no switch for it yet (it comes with the agents' second part). While Hold is open, any program run under the same Windows account, in WSL too, can connect through `hold-mcp.exe` and read the names, sizes and dates of the files and folders that account can read, archives' content included, which files hold a given text, the drives, the folder of each pane and the entries marked, and bring Hold's window to the front; the content of a file is never given. No other account can connect. To turn it off, write `"agents": false` in `%APPDATA%\Hold\settings.json`: it takes effect at once, and ends the connections under way
+- the installer does not bring `hold-mcp.exe` yet
+- from a `/mnt/c` folder in WSL, `hold-mcp.exe` needs `--distro <name>`
+- `search_files` cannot take a least and a greatest size together, nor « modified before »: Alt F7's rules do not carry them
+- when `settings.json` cannot be used at launch, the agents stay off for that run
 - a move from two drives, when the second folder holds a junction: Windows moves it and may ask its own question about a file just moved. « Remplacer » there can lose that file
 
 ## 0.8.1 - 2026-12-24
@@ -39,7 +45,7 @@ A fix for files of one name moved or copied together, one of which could be lost
 
 ### Known limits
 
-- the narrow layout announced for 0.8.1 is not in it: on a narrow screen with the interface at 175 or 200 %, some rows of Paramètres still scroll sideways, and at the window's least width the F7 key of the function-key bar is cut. It comes in 0.8.2
+- the narrow layout announced for 0.8.1 is not in it: on a narrow screen with the interface at 175 or 200 %, some rows of Paramètres still scroll sideways, and at the window's least width the F7 key of the function-key bar is cut
 - a move from two drives, when the second folder holds a junction: Windows moves it and may ask its own question about a file just moved. « Remplacer » there can lose that file
 
 ## 0.8.0 - 2026-12-24
