@@ -216,7 +216,7 @@ fn texts_of_the_header() {
         "Plus de 10\u{a0}000 résultats"
     );
     assert_eq!(
-        messages::no_name_contains("facture 2025"),
+        messages::no_name_contains("facture 2025", false),
         "Aucun nom ne contient « facture 2025 »."
     );
 }

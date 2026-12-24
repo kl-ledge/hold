@@ -74,7 +74,7 @@ export function App() {
   const keymap = useRef(snapshot?.keymap ?? []);
   const paneCount = useRef(1);
   const activePane = useRef(0);
-  const letters = useRef<Letters>("commandLine");
+  const letters = useRef<Letters>("quickFilter");
   // the active pane's tab, for the mask dialog and the command line's insertions
   const activeView = useRef<TabView | null>(null);
   // the quick view and the viewer; an operation's window may be over the viewer
@@ -90,7 +90,7 @@ export function App() {
     keymap.current = snapshot?.keymap ?? [];
     paneCount.current = snapshot?.panes.length ?? 1;
     activePane.current = snapshot?.activePane ?? 0;
-    letters.current = snapshot?.letters ?? "commandLine";
+    letters.current = snapshot?.letters ?? "quickFilter";
     activeView.current = snapshot ? (snapshot.panes[snapshot.activePane]?.tab ?? null) : null;
     viewing.current = !snapshot?.viewer ? null : covered ? "covered" : "open";
   }, [snapshot, covered]);
@@ -146,15 +146,21 @@ export function App() {
     jumpNow.current = next;
     setJumpShown(next);
   }, []);
+  // the filter sent that no snapshot shows yet: the next letter goes after it, not after an older one
+  const filterSent = useRef<{ tab: number; path: string; text: string } | null>(null);
+  const filterTo = useCallback((on: Jump, text: string) => {
+    filterSent.current = { tab: on.tab, path: on.path, text };
+    return intents.quickFilter(on.tab, text);
+  }, []);
   // the text of the badge in its mode: the cursor to the first name that starts with it, or the list filtered
   const sendText = useCallback(
     (now: Jump, text: string) => {
       if (now.mode === "filter") {
         steer.current++;
-        send("quick_filter", intents.quickFilter(now.tab, text));
+        send("quick_filter", filterTo(now, text));
       } else if (text) send("quick_jump", intents.quickJump(now.tab, text, "first"));
     },
-    [steer],
+    [filterTo, steer],
   );
   // a letter: it opens on the active pane's tab with it (the quick jump), or adds it
   const typeJump = useCallback(
@@ -171,7 +177,10 @@ export function App() {
   // Ctrl S from the list: the badge in the quick filter's mode, on the tab's filter if it has one
   const openFilter = useCallback(() => {
     const tab = activeView.current;
-    if (tab) setJump({ pane: activePane.current, tab: tab.id, path: tab.path, text: tab.filter ?? "", mode: "filter" });
+    if (!tab) return;
+    const sent = filterSent.current;
+    const text = sent?.tab === tab.id && sent.path === tab.path ? sent.text : (tab.filter ?? "");
+    setJump({ pane: activePane.current, tab: tab.id, path: tab.path, text, mode: "filter" });
   }, [setJump]);
   const jumpKey = useCallback(
     (key: JumpKey) => {
@@ -195,7 +204,7 @@ export function App() {
           return;
         case "escape":
           setJump(null);
-          if (filtering) send("quick_filter", intents.quickFilter(now.tab, ""));
+          if (filtering) send("quick_filter", filterTo(now, ""));
           return;
         case "close":
           setJump(null);
@@ -205,7 +214,7 @@ export function App() {
           steer.current++;
           const open = intents.act("open", layout.current.pageRows, layout.current.columns);
           // (the filter goes once the entry is opened: the intents keep their order)
-          send("act", filtering ? open.then(() => intents.quickFilter(now.tab, "")) : open);
+          send("act", filtering ? open.then(() => filterTo(now, "")) : open);
           return;
         }
         case "mode": {
@@ -213,15 +222,22 @@ export function App() {
           setJump(next);
           steer.current++;
           if (filtering) {
-            const cleared = intents.quickFilter(now.tab, "");
+            const cleared = filterTo(now, "");
             send("quick_filter", now.text ? cleared.then(() => intents.quickJump(now.tab, now.text, "first")) : cleared);
-          } else if (now.text) send("quick_filter", intents.quickFilter(now.tab, now.text));
+          } else if (now.text) send("quick_filter", filterTo(now, now.text));
           return;
         }
       }
     },
-    [sendText, setJump, steer],
+    [filterTo, sendText, setJump, steer],
   );
+  // (Rust shows the filter sent, or the tab is elsewhere)
+  useEffect(() => {
+    const sent = filterSent.current;
+    if (!sent) return;
+    const tab = snapshot?.panes.map((pane) => pane.tab).find((t) => t.id === sent.tab);
+    if (!tab || tab.path !== sent.path || (tab.filter ?? "") === sent.text) filterSent.current = null;
+  }, [snapshot]);
   // another folder, tab or pane closes it
   useEffect(() => {
     const now = jumpNow.current;
@@ -300,9 +316,10 @@ export function App() {
   }, [leave, setText]);
   const lineKeys = useRef<CommandLineKeys>({
     field: null,
-    letters: "commandLine",
+    letters: "quickFilter",
     type: () => {},
     quickJump: () => {},
+    quickFilter: () => {},
     jumping: false,
     jump: () => {},
     submit: () => {},
@@ -317,6 +334,10 @@ export function App() {
         setText(lineText.current + text);
       },
       quickJump: typeJump,
+      quickFilter: (letter) => {
+        openFilter();
+        typeJump(letter);
+      },
       // (read when the key comes, not when the line was drawn)
       get jumping() {
         return jumpNow.current !== null;
@@ -360,6 +381,10 @@ export function App() {
       }
       if (typeof action === "object" && "quickJump" in action) {
         typeJump(action.quickJump.toLowerCase());
+        return;
+      }
+      if (action === "commandLine") {
+        takeKeyboard();
         return;
       }
       if (action === "quickFilter") {
@@ -419,7 +444,7 @@ export function App() {
       steer.current++;
       send("act", intents.act(action, layout.current.pageRows, layout.current.columns));
     },
-    [complete, insert, leave, openFilter, setText, showDrives, showFavorites, showFolders, steer, typeJump],
+    [complete, insert, leave, openFilter, setText, showDrives, showFavorites, showFolders, steer, takeKeyboard, typeJump],
   );
   const onLayout = useCallback((pageRows: number, columns: number) => {
     layout.current = { pageRows, columns };
@@ -490,6 +515,7 @@ export function App() {
                 name={i === 0 ? "Volet gauche" : "Volet droit"}
                 active={i === snapshot.activePane}
                 split={snapshot.split || quick !== null}
+                twoPanes={snapshot.split && quick === null}
                 drives={snapshot.drives}
                 index={i}
                 drivesOpen={drivesOn === i}

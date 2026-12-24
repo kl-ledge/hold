@@ -78,6 +78,19 @@ test("the only tab left greys « Fermer l'onglet », with no tooltip", () => {
   expect(invoke).not.toHaveBeenCalledWith("tab_close", expect.anything());
 });
 
+test("with two panes, the only tab of a pane closes, unless it is locked", () => {
+  const berth = pane.tabs.find((t) => t.title === "berth")!;
+  const { rerender } = render(<TabBar pane={{ ...pane, tabs: [{ ...berth, locked: false }] }} twoPanes act={() => {}} />);
+  fireEvent.click(tab("berth").querySelector('[aria-label="Fermer l\'onglet"]')!);
+  expect(invoke).toHaveBeenCalledWith("tab_close", { tab: 2 });
+  invoke.mockClear();
+  fireEvent.contextMenu(tab("berth"));
+  fireEvent.click(screen.getByRole("menuitem", { name: /Fermer l'onglet/ }));
+  expect(invoke).toHaveBeenCalledWith("tab_close", { tab: 2 });
+  rerender(<TabBar pane={{ ...pane, tabs: [{ ...berth, locked: true }] }} twoPanes act={() => {}} />);
+  expect(tab("berth").querySelector('[aria-label="Fermer l\'onglet"]')).toBeNull();
+});
+
 test("Escape or a click elsewhere closes the menu", () => {
   render(<TabBar pane={pane} act={() => {}} />);
   fireEvent.contextMenu(tab("berth"));

@@ -96,6 +96,8 @@ Ctrl F place le curseur dans le champ de recherche. L'index des noms (repris de 
 
 ### Ligne de commande
 
+> **Modifié le 2026-12-24** par [`2026-12-24-hold-clavier-recherche-volets-design.md`](2026-12-24-hold-clavier-recherche-volets-design.md) : les lettres tapées filtrent le volet, `Ctrl /` va à la ligne de commande.
+
 Les lettres tapées dans un volet vont dans la ligne de commande, comme dans Total Commander. Elle comprend `cd`, `md`, une lettre de lecteur et un chemin ; un autre mot est lancé comme programme dans le dossier ouvert, sans droits administrateur, comme la boîte Exécuter. Échap la vide et rend le clavier à la liste.
 
 ### Favoris
