@@ -64,6 +64,19 @@ impl Installed {
         }
     }
 
+    /// The names of the parts of `chosen` this PC does not have, as Ligne de commande's
+    /// lists show them: the host, then the shell.
+    pub fn missing(&self, chosen: &Terminal) -> Vec<String> {
+        let mut names = Vec::new();
+        if !self.has_host(chosen.host) {
+            names.push(host_name(chosen.host).to_string());
+        }
+        if !self.has_shell(chosen) {
+            names.push(shell_name(chosen));
+        }
+        names
+    }
+
     /// What Ctrl Alt T opens for `chosen`: itself when it is all there, else the default
     /// for each part that is missing. The second is `true` when it is not the one chosen.
     pub fn resolve(&self, chosen: &Terminal) -> (Terminal, bool) {
@@ -84,6 +97,27 @@ impl Installed {
             },
         };
         (opened, !(host_ok && shell_ok))
+    }
+}
+
+/// A host as Ligne de commande's first list names it.
+pub fn host_name(host: TerminalHost) -> &'static str {
+    match host {
+        TerminalHost::Wt => "Terminal Windows",
+        TerminalHost::Console => "Console Windows",
+    }
+}
+
+/// A shell as Ligne de commande's second list names it (« Ubuntu (WSL) »).
+pub fn shell_name(terminal: &Terminal) -> String {
+    match terminal.shell {
+        Shell::Pwsh => "PowerShell 7".into(),
+        Shell::Powershell => "Windows PowerShell".into(),
+        Shell::Cmd => "Invite de commandes".into(),
+        Shell::Wsl => match &terminal.distro {
+            Some(d) => format!("{d} (WSL)"),
+            None => "WSL".into(),
+        },
     }
 }
 
@@ -213,6 +247,27 @@ mod tests {
         assert_eq!(pc.resolve(&chosen), (chosen.clone(), false));
         let cmd = term(TerminalHost::Console, Shell::Cmd, None);
         assert_eq!(pc.resolve(&cmd), (cmd.clone(), false));
+    }
+
+    #[test]
+    fn what_is_missing_is_named_as_the_lists_name_it() {
+        let pc = Installed {
+            wt: false,
+            pwsh: false,
+            distros: vec![],
+        };
+        assert_eq!(
+            pc.missing(&term(TerminalHost::Wt, Shell::Pwsh, None)),
+            ["Terminal Windows", "PowerShell 7"]
+        );
+        assert_eq!(
+            pc.missing(&term(TerminalHost::Console, Shell::Wsl, Some("Debian"))),
+            ["Debian (WSL)"]
+        );
+        assert!(
+            pc.missing(&term(TerminalHost::Console, Shell::Cmd, None))
+                .is_empty()
+        );
     }
 
     #[test]

@@ -174,12 +174,19 @@ impl Core {
                 let dir = results.unwrap_or_else(|| self.disk_folder(p, t));
                 let chosen = &self.prefs.command_line.terminal;
                 // (not found yet: the one chosen, as it is)
-                let (terminal, fell_back) = match &self.terminals {
-                    Some(pc) => pc.resolve(chosen),
-                    None => (chosen.clone(), false),
+                let (terminal, fell_back, missing) = match &self.terminals {
+                    Some(pc) => {
+                        let (opened, fell_back) = pc.resolve(chosen);
+                        (opened, fell_back, pc.missing(chosen))
+                    }
+                    None => (chosen.clone(), false, Vec::new()),
                 };
-                // (the alert line says it once a session: its text waits for jde's word)
-                self.terminal_fell_back |= fell_back;
+                // (the alert line says it once a session)
+                if fell_back && !self.terminal_fell_back {
+                    self.terminal_fell_back = true;
+                    self.tab_mut(p, t).alert =
+                        Some(crate::messages::terminal_fell_back(&missing, &terminal));
+                }
                 fx.terminal = Some(TerminalJob {
                     tab,
                     dir,
