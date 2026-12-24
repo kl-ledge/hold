@@ -77,7 +77,16 @@ test("the cursor's row is the current one; aria-selected follows the marks", asy
     async (_tab, generation, start, count) => ({
       generation,
       start,
-      rows: Array.from({ length: count }, (_, n): Row => [`fichier-${start + n}`, "dat", "0 o", "", "file", null, start + n === 2 ? ROW_MARKED : 0, null]),
+      rows: Array.from({ length: count }, (_, n): Row => [
+        `fichier-${start + n}`,
+        "dat",
+        "0 o",
+        "",
+        "file",
+        null,
+        start + n === 2 ? ROW_MARKED : 0,
+        null,
+      ]),
     }),
     () => {},
   );
