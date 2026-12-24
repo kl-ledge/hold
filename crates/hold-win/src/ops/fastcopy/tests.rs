@@ -1404,3 +1404,35 @@ fn a_read_error_without_a_code_is_a_read_fault() {
     assert_eq!(read_error(&std::io::Error::other("x")), 30);
     assert_eq!(read_error(&std::io::Error::from_raw_os_error(5)), 5);
 }
+
+/// Several threads checking many files: the progress told never goes back, however long the
+/// one told takes to hear it (review F3).
+#[test]
+fn the_check_s_progress_never_goes_back_on_several_threads() {
+    let b = Scratch::new("verify-many");
+    let pairs: Vec<(PathBuf, PathBuf)> = (0..64)
+        .map(|i| {
+            let (src, copy) = (b.0.join(format!("{i}.bin")), b.0.join(format!("{i}.copie")));
+            std::fs::write(&src, vec![i as u8; 256 << 10]).unwrap();
+            std::fs::copy(&src, &copy).unwrap();
+            (src, copy)
+        })
+        .collect();
+    let mut t = tracker();
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let to = told.clone();
+    t.on_verify = Some(Box::new(move |p| {
+        // (a hearer slower on some values than on others: told out of order, it shows)
+        if p % 2 == 0 {
+            std::thread::sleep(Duration::from_millis(3));
+        }
+        lock(&to).push(p);
+    }));
+    assert!(check(&pairs, true, Transfer::Copy, &t).is_empty());
+    let told = lock(&told).clone();
+    assert!(
+        told.windows(2).all(|w| w[0] <= w[1]),
+        "never back: {told:?}"
+    );
+    assert_eq!(told.last(), Some(&1000));
+}
