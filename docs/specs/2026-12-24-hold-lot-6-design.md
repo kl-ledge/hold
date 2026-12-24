@@ -87,7 +87,7 @@ Le tableau dit d'où vient chaque réglage : un renvoi d'un lot précédent, la 
 
 | Réglage | Choix | Clé | D'où |
 |---|---|---|---|
-| Taille du texte | Petite · Normale · Grande | `display.textSize` | les touches `Ctrl =`, `Ctrl -`, `Ctrl 0` de `docs/shortcuts.md` |
+| Taille de l'interface | 100 % · 125 % · 150 % · 175 % · 200 % | `display.uiScale` | les touches `Ctrl =`, `Ctrl -`, `Ctrl 0` de `docs/shortcuts.md` ; décision du propriétaire du 2026-12-24 à 14:00Z (qitem-20261224135902-0a24eceffbbd6961), qui remplace « Taille du texte » (`display.textSize`) |
 | Fichiers cachés et système | interrupteur | `showHidden` (existe) | lot 1 (`Ctrl H`) |
 | Colonnes | Nom (fixe), Ext., Taille, Modifié, Attributs ; cochées, dans l'ordre | `display.columns` | import des colonnes de Total Commander ; **nouveau** : Attributs et l'ordre |
 | Couleurs des fichiers | règles masque → couleur, la première qui s'applique ; interrupteur | `display.colorRules` | import des couleurs de Total Commander ; **nouveau** |
@@ -292,7 +292,7 @@ Les clés existantes ne changent pas (`showHidden`, `session`, `window`, `keymap
   "startup": { "tabs": "restore", "panes": "last" },
   "settingsWindow": { "x": 320, "y": 140, "width": 1280, "height": 800 },
   "display": {
-    "textSize": "normal",
+    "uiScale": 100,
     "columns": [ { "id": "name" }, { "id": "ext", "width": 56 }, { "id": "size", "width": 96 }, { "id": "modified", "width": 140 } ],
     "colorRules": { "enabled": true, "rules": [ { "name": "Programmes", "masks": "*.exe *.msi", "color": "#e07a5f" } ] }
   },
@@ -379,7 +379,7 @@ Validées entre 08:30Z et 08:32Z, « avec les recommandations », sauf la 6. Les
 - **Liste déroulante ouverte** : le style des menus de Hold (`.hold-menu` : carte, 4 px de marge, lignes de 30 px, survol `--raise`), avec une coche corail devant le choix actif (`Liste.dc.html`).
 - **Accent** : avec Berth et un thème autre que « Comme Berth », les pastilles sont actives et la phrase sous Thème disparaît. Sans Berth, ou sans « Comme Berth », un accent `null` vaut Corail : l'anneau est sur Corail et la note « Celui de Berth » n'est pas montrée. Pastilles grisées : opacité 0,5, comme les actions grisées.
 - **Engrenage de la fenêtre des fichiers** : celui de `docs/mockups/canvas/Main.dc.html` (32 × 28 px, rayon 8, icône 16 px en `--ink2`), survol comme les autres boutons de la barre de titre.
-- **Taille du texte** : seulement la fenêtre des fichiers ; la fenêtre Paramètres ne change pas.
+- **Taille de l'interface** (remplace « Taille du texte », décision du propriétaire du 2026-12-24 à 14:00Z) : elle agrandit tout, la barre de titre, la fenêtre des fichiers et la fenêtre Paramètres, et s'ajoute à la mise à l'échelle de Windows.
 
 ### Validé par le propriétaire (2026-12-24 à 10:50Z, qitem-human-answer-5f462d496c9e35463013)
 
@@ -390,8 +390,8 @@ Validées entre 08:30Z et 08:32Z, « avec les recommandations », sauf la 6. Les
 - **Chercher un réglage** (`Chercher.dc.html`) : le champ prend un bord corail et une croix pour effacer ; seules les lignes trouvées restent, sur fond `--coralSoft` ; la rubrique dit « 2 réglages trouvés pour « corbeille ». » ; les rubriques sans résultat passent à 0,4 et les autres portent leur nombre. Aucun résultat : « Aucun réglage pour « … ». » à la place des lignes.
 - **Tri d'un nouvel onglet** (`Liste.dc.html`) : huit choix, « Nom, croissant » … « Taille, décroissant », la date se dit « Modifié » comme la colonne.
 - **Accents** : les cinq de Berth, avec ses deux teintes (clair · sombre) : Corail #d6543d · #f27a63, Ambre #b36109 · #f0a43a, Sauge #4f7d4a · #8cc084, Bleu #2f63c8 · #7aa2f7, Lavande #7350c4 · #b49cf2. Rose disparaît, comme dans Berth. Les pastilles montrent la teinte du thème en cours.
-- **Taille du texte** : Petite 12 px et lignes de 24 px, Normale 13 px et 28 px, Grande 15 px et 32 px ; elle vaut pour toute la fenêtre des fichiers (volets, onglets, ligne du chemin, ligne de commande, barre des touches), pas pour la barre de titre.
-- **Textes de la ligne du bas** : « <libellé> : <choix tel qu'écrit>. » ; interrupteurs : « Fichiers cachés et système : affichés. » / « masqués. », « Barre des touches de fonction : affichée. » / « masquée. », « Ligne de commande : affichée. » / « masquée. » ; cases : « Confirmer avant la corbeille : oui. » / « non. », « Retour à la ligne : oui. » / « non. » ; accent remis à Berth : « Accent : celui de Berth. » ; « Terminal : Terminal Windows, PowerShell 7. » ; « Éditeur : notepad++.exe. » (le nom du fichier) ; « Historique des commandes effacé. ». Après Annuler : « Annulé : Thème revient à Sombre. », sans bouton. Historique : « 50 dernières commandes » (le maximum), « 12 dernières commandes », « La dernière commande », « Aucune commande » avec Effacer grisé.
+- **Taille de l'interface** (remplace les tailles en px de « Taille du texte », décision du propriétaire du 2026-12-24 à 14:00Z) : 100 %, 125 %, 150 %, 175 % et 200 %, sans cran plus fin, 100 % par défaut. `Ctrl =` et `Ctrl -` passent d'un cran à l'autre, `Ctrl 0` revient à 100 %. Un `settings.json` qui dit encore `textSize` se reprend : Petite et Normale donnent 100 %, Grande 125 %.
+- **Textes de la ligne du bas** : « <libellé> : <choix tel qu'écrit>. », par exemple « Taille de l'interface : 125 %. » ; interrupteurs : « Fichiers cachés et système : affichés. » / « masqués. », « Barre des touches de fonction : affichée. » / « masquée. », « Ligne de commande : affichée. » / « masquée. » ; cases : « Confirmer avant la corbeille : oui. » / « non. », « Retour à la ligne : oui. » / « non. » ; accent remis à Berth : « Accent : celui de Berth. » ; « Terminal : Terminal Windows, PowerShell 7. » ; « Éditeur : notepad++.exe. » (le nom du fichier) ; « Historique des commandes effacé. ». Après Annuler : « Annulé : Thème revient à Sombre. », sans bouton. Historique : « 50 dernières commandes » (le maximum), « 12 dernières commandes », « La dernière commande », « Aucune commande » avec Effacer grisé.
 - **Visionneuse, Éditeur sur « Celui de Windows pour ce type »** : le champ et Parcourir… sont masqués.
 
 ### Validé par le propriétaire (2026-12-24 à 10:57Z)
