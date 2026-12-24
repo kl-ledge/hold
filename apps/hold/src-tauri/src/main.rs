@@ -10,6 +10,7 @@
 mod app;
 mod commands;
 mod icons;
+mod instance;
 mod publish;
 mod startup;
 mod update;
@@ -20,8 +21,13 @@ fn main() {
     let started = std::time::Instant::now();
     let mut context = tauri::generate_context!();
     let identifier = startup::identifier(&context.config().identifier, cfg!(debug_assertions));
+    instance::wait_for_previous_exit(&identifier);
     context.config_mut().identifier = identifier;
     tauri::Builder::default()
+        // (first, so that a second launch ends before anything else starts)
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            instance::on_second_launch(app, args, &cwd);
+        }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .register_asynchronous_uri_scheme_protocol(icons::SCHEME, icons::handle)
