@@ -657,10 +657,10 @@ impl Core {
             fx.here_stop = true;
             return fx;
         }
-        let hits: Vec<(PathBuf, bool)> = match self.search.current() {
-            Some(hits) if !hits.is_empty() => {
-                hits.iter().map(|h| (h.path.clone(), h.is_dir)).collect()
-            }
+        let hits: Vec<(PathBuf, bool, u32)> = match self.search.current() {
+            Some(hits) if !hits.is_empty() => (hits.iter())
+                .map(|h| (h.path.clone(), h.is_dir, h.attrs))
+                .collect(),
             _ => return Effects::default(),
         };
         let (text, capped) = (self.search.text.trim().to_string(), self.search.more);

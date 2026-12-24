@@ -431,7 +431,7 @@ fn index_results_keep_their_attributes() {
         hits: vec![
             with("/idx/caché.txt", false, attrs::HIDDEN | attrs::SYSTEM),
             with("/idx/cachés", true, attrs::DIRECTORY | attrs::HIDDEN),
-            with("/idx/tassé.txt", false, attrs::COMPRESSED),
+            with("/idx/cassé.txt", false, attrs::COMPRESSED),
         ],
         ..FakeIndex::default()
     });
@@ -448,7 +448,7 @@ fn index_results_keep_their_attributes() {
     };
     assert_eq!(attrs_of("caché.txt"), attrs::HIDDEN | attrs::SYSTEM);
     assert_eq!(attrs_of("cachés"), attrs::DIRECTORY | attrs::HIDDEN);
-    assert_eq!(attrs_of("tassé.txt"), attrs::COMPRESSED);
+    assert_eq!(attrs_of("cassé.txt"), attrs::COMPRESSED);
 }
 
 #[test]
