@@ -123,6 +123,33 @@ fn agents_turned_off_by_hand_reach_the_app() {
     cleanup(&path);
 }
 
+/// As after a launch that moved an unreadable file aside.
+#[test]
+fn agents_held_at_launch_come_back_with_a_file_repaired() {
+    let path = temp_settings();
+    let r = super::rig(Some(path.clone()));
+    r.hub.intent_wait(|core| {
+        core.hold_agents();
+        core.apply_setting(SettingChange::FunctionBar(false))
+    });
+    r.hub.flush();
+    assert_eq!(json(&path)["agents"], true, "the hold is not written");
+    // (Hold's own file is no file read)
+    assert!(!disk(&r).check_now());
+    assert!(!r.hub.agents_may_connect());
+    assert_eq!(r.app.agents.load(Ordering::SeqCst), 0);
+
+    // broken again: still held; then repaired, `agents` left as it was
+    std::fs::write(&path, "{ broken").unwrap();
+    disk(&r).check_now();
+    assert!(matches!(file_state(&r), SettingsFile::Broken { .. }));
+    assert!(!r.hub.agents_may_connect());
+    std::fs::write(&path, r#"{ "version": 2 }"#).unwrap();
+    until(|| r.app.agents.load(Ordering::SeqCst) == 1);
+    assert!(r.hub.agents_may_connect());
+    cleanup(&path);
+}
+
 #[test]
 fn own_writes_are_not_reloaded() {
     let (path, r) = started_from(BY_HAND);

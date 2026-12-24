@@ -1,6 +1,7 @@
 //! Hold's main window, created by code with Hold's own frame.
 
 use hold_core::settings::WindowPlace;
+use hold_engine::hub::Hub;
 use tauri::window::Color;
 use tauri::{
     AppHandle, LogicalSize, Manager, PhysicalPosition, PhysicalSize, Theme, WebviewUrl,
@@ -32,7 +33,7 @@ pub(crate) fn pane_colour(theme: Theme) -> Color {
 /// It wears the theme the state has now (a theme chosen in Paramètres); a later one comes with
 /// the snapshots (`publish.rs`, `wear`).
 pub fn create_main(app: &AppHandle, place: Option<WindowPlace>) -> tauri::Result<WebviewWindow> {
-    let look = app.state::<hold_engine::hub::Hub>().snapshot().theme;
+    let look = app.state::<Hub>().snapshot().theme;
     let theme = crate::publish::theme_of(look.theme);
     let window = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
         .title("Hold")
@@ -65,11 +66,16 @@ pub fn create_main(app: &AppHandle, place: Option<WindowPlace>) -> tauri::Result
 }
 
 /// Brings the files window to the front, restored if it was minimized; if Windows refuses, its
-/// taskbar button flashes. Returns at once: the window's thread does it. Not to be called inside
-/// a message of that thread, which would do it there and then.
+/// taskbar button flashes. Nothing once Hold is quitting: its window is hidden, or about to be.
+/// Returns at once: the window's thread does it. Not to be called inside a message of that
+/// thread, which would do it there and then.
 pub fn to_front(app: &AppHandle) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
+        // (asked here: the window is hidden on this thread too)
+        if (handle.try_state::<Hub>()).is_some_and(|hub| hub.quitting()) {
+            return;
+        }
         let Some(main) = handle.get_webview_window(MAIN) else {
             return;
         };
