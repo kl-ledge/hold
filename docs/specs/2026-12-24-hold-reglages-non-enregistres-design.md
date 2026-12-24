@@ -38,14 +38,18 @@ La raison est un groupe nominal en minuscule, sans point final, placé dans le t
 | Erreur | Raison écrite |
 |---|---|
 | Disque plein : `StorageFull`, codes 112, 39 | le disque est plein |
-| Lecture seule : `ReadOnlyFilesystem`, code 19 (support protégé en écriture), fichier ou dossier marqué lecture seule | le dossier est en lecture seule |
-| Accès refusé : `PermissionDenied`, code 5 | Windows refuse l'accès au dossier |
+| Support protégé : `ReadOnlyFilesystem`, code 19 | le support est protégé en écriture |
+| Accès refusé : `PermissionDenied`, code 5 | Windows refuse l'écriture du fichier |
 | Fichier pris par un autre programme : code 32 ou 33 | un autre programme utilise le fichier |
 | Dossier disparu : `NotFound`, code 3 | le dossier des réglages est introuvable |
 | Autre, avec un code | erreur de Windows <code>, par exemple « erreur de Windows 1392 » |
 | Autre, sans code | erreur inconnue |
 
 Le message de Windows reste toujours dans la ligne de détail. La raison écrite ne fait que le résumer.
+
+Pourquoi l'erreur 5 ne nomme pas le dossier : un `settings.json` marqué lecture seule fait échouer le remplacement du fichier avec l'erreur 5, et non 19. C'est alors le fichier qui est en cause. Et sous Windows, l'attribut lecture seule d'un dossier n'empêche pas d'y écrire. « Windows refuse l'écriture du fichier » reste juste dans les deux cas.
+
+**Option pour le développement, hors maquette :** dev-rust peut distinguer le cas d'un `settings.json` qui porte l'attribut lecture seule (en le lisant après une erreur 5) et écrire alors « le fichier est en lecture seule ». Ce n'est pas exigé : sans cette distinction, la raison de l'erreur 5 suffit.
 
 ### Ce que font les boutons
 
@@ -66,9 +70,11 @@ Tant que le bandeau est là, la ligne du bas ne peut plus dire « Les changement
 - **Après un changement**, son message habituel garde la forme du lot 6 et ajoute « Pas encore enregistré. ». Par exemple : « Fichiers cachés et système : masqués. Pas encore enregistré. »
   - La coche passe en ambre.
   - Annuler marche comme d'habitude, en mémoire.
+- **Après Annuler**, le texte « Annulé : … » du lot 6 reçoit aussi « Pas encore enregistré. », sans bouton, et la coche reste ambre. Par exemple : « Annulé : Thème revient à Sombre. Pas encore enregistré. » La ligne du bas ne dit ainsi jamais le contraire de la réalité.
 - **Sans changement récent :** « Les changements valent jusqu'à la fermeture de Hold. »
+- **Les 5 premières secondes :** avant que le bandeau apparaisse, la ligne du bas garde son texte habituel, par exemple « Fichiers cachés et système : masqués. » avec la coche verte, même si les premiers essais ont déjà échoué. C'est voulu : le délai de 5 échecs, validé, évite d'alarmer pour un fichier pris un instant par un antivirus ou une synchronisation. Le texte ne change qu'au moment où le bandeau s'affiche ; un changement déjà affiché reçoit alors « Pas encore enregistré. ».
 
-Ces deux textes sont nouveaux : le propriétaire ne les a pas encore vus.
+Ces trois textes sont nouveaux : le propriétaire ne les a pas encore vus.
 
 ## Ce que montrent les maquettes
 
@@ -96,3 +102,4 @@ Ces deux textes sont nouveaux : le propriétaire ne les a pas encore vus.
 - **Une commande `settings_save_now`** pour Réessayer.
 - **« Ouvrir le dossier »** reprend `settings_show_backup` avec le chemin de `settings.json`.
 - **Côté vue, `SettingsWindow.tsx` :** un `Banner tone="warn"` de plus, placé avant les autres. La ligne du bas lit le même état.
+- **Dans la ligne de détail**, une espace insécable (U+00A0) sépare « error » de son code, pour que « (os error 112) » ne se coupe jamais en fin de ligne.
