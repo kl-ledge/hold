@@ -838,3 +838,93 @@
 .hold-settings .hold-set-input:disabled {
   color: var(--at-ink2);
 }
+
+/* ---- Couleurs des fichiers (Affichage.dc.html, Couleur.dc.html, CouleurAttribut.dc.html) ---- */
+.hold-set-rule-dot {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+}
+.hold-set-colors .hold-set-item[aria-selected="true"] {
+  background: var(--at-raise);
+}
+.hold-set-colors .hold-set-item {
+  outline: none;
+}
+.hold-set-colors .hold-set-item:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--at-coral);
+}
+.hold-set-rule-form {
+  padding: 8px 24px 4px;
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 12px 14px;
+  align-items: start;
+}
+.hold-set-rule-label {
+  padding-top: 6px;
+  color: var(--at-ink2);
+}
+.hold-set-rule-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.hold-set-rule-cell > .hold-set-input {
+  flex: none;
+  max-width: 100%;
+}
+.hold-set-hint[data-warn] {
+  color: var(--set-warn, #e0a43a);
+}
+.hold-set-preview {
+  margin: 10px 24px 4px;
+  border-radius: 10px;
+  border: 1px solid var(--at-line2);
+  overflow: hidden;
+}
+.hold-set-preview-cap {
+  padding: 6px 12px;
+  background: var(--at-side);
+  border-bottom: 1px solid var(--at-line);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--at-ink2);
+}
+.hold-set-preview-row {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) 60px 90px;
+  gap: 10px;
+  align-items: center;
+  height: 28px;
+  padding: 0 12px;
+}
+.hold-set-preview-row svg {
+  fill: none;
+  stroke: var(--at-ink2);
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+}
+.hold-set-preview-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hold-set-preview-ext,
+.hold-set-preview-size {
+  color: var(--at-ink2);
+}
+.hold-set-preview-size {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.hold-set-rule-gap {
+  flex: 1;
+}
+.hold-settings .hold-set-dialog-button[data-primary]:disabled {
+  opacity: 0.45;
+}
