@@ -55,7 +55,12 @@ test("the window opens on Général, with the sections at left and the bottom li
     "Général",
     "Affichage",
     "Volets et onglets",
+    "Favoris",
+    "Copies",
+    "Recherche et index",
     "Ligne de commande",
+    "Archives",
+    "Visionneuse",
   ]);
   expect(screen.getByRole("status").textContent).toBe("Les changements sont enregistrés aussitôt.");
 });
@@ -146,7 +151,16 @@ test("« Chercher un réglage » greys the sections without a match; Entrée ope
   const field = screen.getByRole("searchbox", { name: "Chercher un réglage" });
   fireEvent.change(field, { target: { value: "caches" } });
   const nav = screen.getByRole("navigation");
-  expect([...nav.querySelectorAll("[data-unfound]")].map((b) => b.textContent)).toEqual(["Général", "Volets et onglets", "Ligne de commande"]);
+  expect([...nav.querySelectorAll("[data-unfound]")].map((b) => b.textContent)).toEqual([
+    "Général",
+    "Volets et onglets",
+    "Favoris",
+    "Copies",
+    "Recherche et index",
+    "Ligne de commande",
+    "Archives",
+    "Visionneuse",
+  ]);
   fireEvent.keyDown(field, { key: "Enter" });
   act(() => vi.runAllTimers());
   expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Affichage");
@@ -160,8 +174,8 @@ test("Ctrl Tab and Ctrl Maj Tab change section, ↑ ↓ too in the list; Ctrl F 
   expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Affichage");
   fireEvent.keyDown(window, { key: "Tab", ctrlKey: true, shiftKey: true });
   fireEvent.keyDown(window, { key: "Tab", ctrlKey: true, shiftKey: true });
-  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Ligne de commande");
-  fireEvent.keyDown(screen.getByRole("button", { name: "Ligne de commande" }), { key: "ArrowDown" });
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Visionneuse");
+  fireEvent.keyDown(screen.getByRole("button", { name: "Visionneuse" }), { key: "ArrowDown" });
   expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Général");
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "Général" }));
   fireEvent.keyDown(window, { key: "f", ctrlKey: true });
