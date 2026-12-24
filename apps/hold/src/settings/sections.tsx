@@ -83,6 +83,18 @@ export function shellName(terminal: Terminal): string {
 }
 
 /**
+ * The terminal Ctrl Alt T opens when none is chosen (`null`): Terminal Windows and PowerShell 7 when they are on this
+ * PC, else the console and Windows PowerShell, which always are (spec, « Ligne de commande »).
+ * @param chosen - The setting, `null` for none chosen.
+ * @param installed - What this PC has, `null` until found.
+ * @returns The terminal the lists show.
+ */
+export function effectiveTerminal(chosen: Terminal | null, installed: Installed | null): Terminal {
+  if (chosen) return chosen;
+  return { host: installed?.wt ? "wt" : "console", shell: installed?.pwsh ? "pwsh" : "powershell" };
+}
+
+/**
  * Whether the chosen host and shell are still on this PC; unknown (`null` terminals) is taken as there.
  * @param terminal - The chosen terminal.
  * @param installed - What this PC has.
@@ -422,6 +434,7 @@ const commandLine: Section = {
   lead: "La ligne sous les volets, et le terminal ouvert dans le dossier.",
   blocks: ({ settings, apply, locked }) => {
     const c = settings.values.commandLine;
+    const terminal = effectiveTerminal(c.terminal, settings.terminals);
     return [
       {
         name: "",
@@ -440,19 +453,19 @@ const commandLine: Section = {
               <>
                 <Select
                   label="Hôte du terminal"
-                  choices={hostChoices(c.terminal, settings.terminals)}
-                  value={c.terminal.host}
+                  choices={hostChoices(terminal, settings.terminals)}
+                  value={terminal.host}
                   width={240}
                   disabled={locked}
-                  onPick={(host) => apply({ key: "terminal", value: { ...c.terminal, host } })}
+                  onPick={(host) => apply({ key: "terminal", value: { ...terminal, host } })}
                 />
                 <Select
                   label="Shell"
-                  choices={shellChoices(c.terminal, settings.terminals)}
-                  value={shellKey(c.terminal)}
+                  choices={shellChoices(terminal, settings.terminals)}
+                  value={shellKey(terminal)}
                   width={200}
                   disabled={locked}
-                  onPick={(key) => apply({ key: "terminal", value: { host: c.terminal.host, ...shellOf(key) } })}
+                  onPick={(key) => apply({ key: "terminal", value: { host: terminal.host, ...shellOf(key) } })}
                 />
               </>
             ),
