@@ -54,6 +54,10 @@
   justify-content: flex-start;
   gap: 12px;
 }
+/* #36 hides the files window's name under 800 px to make room for its search; Paramètres has none. */
+.hold-set-titlebar .hold-titlebar-name {
+  display: revert;
+}
 .hold-set-grip {
   flex: none;
 }
