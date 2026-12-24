@@ -3,7 +3,7 @@
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::AtomicUsize;
 
 use hold_core::agents::protocol::{
     Frame, Hello, PROTOCOL, Reply, Request, Welcome, read_frame, write_frame,
@@ -130,7 +130,11 @@ fn quiet() -> Log {
 
 impl Rig {
     fn open(&self, greeting: Duration) -> Listening {
-        Listening::open(&self.name, &self.agents, greeting, &quiet()).expect("open")
+        self.try_open(greeting, &Arc::default()).expect("open")
+    }
+
+    fn try_open(&self, greeting: Duration, stopped: &Arc<AtomicBool>) -> io::Result<Listening> {
+        Listening::open(&self.name, &self.agents, greeting, stopped, &quiet())
     }
 
     fn client(&self) -> PipeStream {
@@ -307,10 +311,11 @@ fn the_pipe_follows_the_setting_until_the_exit() {
     let (opened, wanted) = (kept.clone(), on.clone());
     let following = thread::spawn(move || {
         let wanted = || wanted.load(Ordering::SeqCst) == 1;
-        follow(&orders, wanted, || {
+        let open = || {
             opened.fetch_add(1, Ordering::SeqCst);
-            Some(Kept(opened.clone()))
-        });
+            Ok(Kept(opened.clone()))
+        };
+        follow(&orders, wanted, open, LONG, &quiet());
     });
     for (setting, open) in [(1, 1), (1, 1), (0, 0), (0, 0), (1, 1)] {
         on.store(setting, Ordering::SeqCst);
@@ -325,4 +330,54 @@ fn the_pipe_follows_the_setting_until_the_exit() {
     assert_eq!(kept.load(Ordering::SeqCst), 0, "closed before it is said");
     following.join().unwrap();
     assert!(tell.send(Order::Look).is_err(), "never open again");
+}
+
+#[test]
+fn a_pipe_that_does_not_open_is_tried_again_and_said_once() {
+    let (said, tries) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let count = said.clone();
+    let log: Log = Arc::new(move |_| {
+        count.fetch_add(1, Ordering::SeqCst);
+    });
+    let (tell, orders) = mpsc::channel();
+    tell.send(Order::Look).unwrap();
+    let tried = tries.clone();
+    let following = thread::spawn(move || {
+        // (the third time, it opens)
+        let open = || match tried.fetch_add(1, Ordering::SeqCst) {
+            2 => Ok(()),
+            _ => Err(io::Error::other("taken")),
+        };
+        follow(&orders, || true, open, Duration::from_millis(20), &log);
+    });
+    until("the third try", || tries.load(Ordering::SeqCst) == 3);
+    thread::sleep(SHORT);
+    assert_eq!(tries.load(Ordering::SeqCst), 3, "open: not tried again");
+    assert_eq!(said.load(Ordering::SeqCst), 1);
+    drop(tell);
+    soon(move || following.join()).unwrap();
+}
+
+#[test]
+fn once_stopped_the_pipe_never_opens() {
+    let r = rig("stopped");
+    let stopped = Arc::<AtomicBool>::default();
+    // another server has the name for now: the opening waits for it to go
+    let taken = PipeServer::bind(&r.name).expect("bound");
+    thread::scope(|s| {
+        let opening = s.spawn(|| r.try_open(GREETING, &stopped).map(|_| ()));
+        thread::sleep(SHORT);
+        assert!(!opening.is_finished(), "still trying");
+        stopped.store(true, Ordering::SeqCst);
+        drop(taken);
+        let refused = opening.join().unwrap().expect_err("stopped");
+        assert_eq!(refused.to_string(), "Hold is closing");
+    });
+
+    // stopped once open, before it is closed: nobody is served
+    stopped.store(false, Ordering::SeqCst);
+    let _open = r.try_open(GREETING, &stopped).expect("open");
+    stopped.store(true, Ordering::SeqCst);
+    assert_eq!(to_the_end(r.client()), 0);
+    assert_eq!(r.agents.count(), 0);
 }

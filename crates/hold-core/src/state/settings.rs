@@ -511,6 +511,18 @@ impl Core {
         self.settings_state.read_notes = read_notes;
     }
 
+    /// The settings file there at launch could not be used: the person may have turned `agents`
+    /// off in it, so none connects until a file is read ([`reload_settings`](Self::reload_settings)).
+    /// The setting itself, which is written, does not change.
+    pub fn hold_agents(&mut self) {
+        self.agents_held = true;
+    }
+
+    /// Whether agents may connect now.
+    pub fn agents_may_connect(&self) -> bool {
+        self.agents_on && !self.agents_held
+    }
+
     /// Applies one setting changed in the Settings window; the hub then saves the settings
     /// as after any change. Annuler puts back the value it replaced.
     pub fn apply_setting(&mut self, change: SettingChange) -> Effects {
@@ -838,6 +850,8 @@ impl Core {
             self.agents_on = read.agents;
             fx.agents = true;
         }
+        // (a file is read at last: what it says holds)
+        fx.agents |= std::mem::take(&mut self.agents_held);
         if changed!(editor) {
             touched.push("editor");
             self.editor = read.editor.clone();

@@ -134,7 +134,7 @@ pub trait Outside: Send + Sync + 'static {
     fn log(&self, line: &str);
     /// Opens the Settings window, or brings it to the front (Ctrl ,, lot 6). Returns at once.
     fn open_settings(&self) {}
-    /// Whether agents may connect changed (`Settings::agents`): the app opens or closes their
+    /// Whether agents may connect changed ([`Hub::agents_may_connect`]): the app opens or closes their
     /// pipe. Called on the `hold-intents` thread; returns at once.
     fn agents_changed(&self) {}
     /// Opens `terminal` in the folder `dir` (Ctrl Alt T, lot 6), without administrator
@@ -527,6 +527,11 @@ impl Hub {
     /// The settings as they are now (the window's place among them).
     pub fn settings(&self) -> Settings {
         lock(&self.inner.core).settings()
+    }
+
+    /// Whether agents may connect now ([`Core::agents_may_connect`]).
+    pub fn agents_may_connect(&self) -> bool {
+        lock(&self.inner.core).agents_may_connect()
     }
 
     /// A page of rows (see [`Core::rows`]); the files of its icon keys go to the icon

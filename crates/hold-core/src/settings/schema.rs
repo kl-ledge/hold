@@ -258,8 +258,8 @@ const LENIENT: &[(&str, Reads)] = &[
 ];
 
 /// What a settings document holds that Hold reads leniently and cannot use as written: one
-/// note each, for the log. `letters`, `functionBar`, `agents` and `editor` then take their default, and
-/// `commandHistory` keeps its strings.
+/// note each, for the log. `letters`, `functionBar`, `agents` and `editor` then take their
+/// default, and `commandHistory` keeps its strings.
 pub fn lenient_notes(document: &Value) -> Vec<String> {
     let mut notes: Vec<String> = LENIENT
         .iter()

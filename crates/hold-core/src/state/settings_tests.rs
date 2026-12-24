@@ -189,6 +189,30 @@ fn agents_turned_off_in_the_file_are_told() {
     assert!(core.settings().agents);
 }
 
+/// Held, `agents` stays as it is for the file and for the window; any file read lets go.
+#[test]
+fn agents_held_at_launch_wait_for_a_file() {
+    for said in [true, false] {
+        let mut core = listed(r"D:\x", vec![]);
+        assert!(core.agents_may_connect());
+        core.hold_agents();
+        assert!(!core.agents_may_connect());
+        assert!(core.settings().agents, "nothing else is written");
+        core.apply_setting(SettingChange::FunctionBar(false));
+        assert!(!core.agents_may_connect());
+
+        let written = core.settings();
+        let read = Settings {
+            agents: said,
+            ..written.clone()
+        };
+        let fx = core.reload_settings(Some(written), read, Vec::new());
+        assert!(fx.agents, "told, though the setting may be the same");
+        assert_eq!(core.agents_may_connect(), said);
+        assert_eq!(core.settings().agents, said);
+    }
+}
+
 /// A file that appears (none before) is read whole.
 #[test]
 fn a_file_with_nothing_before_is_read_whole() {
