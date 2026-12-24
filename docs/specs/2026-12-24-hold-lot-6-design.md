@@ -445,7 +445,7 @@ Relevé d'avance par design-ux (annuler, vide, en cours, erreur), complété par
 - Champ Mo/s : chiffres seuls, de 1 à 10 000 ; vide ou 0 met le champ en rouge et n'enregistre rien, sans message.
 - La phrase « Se change aussi dans la fenêtre des copies » (jamais dessinée) devient « Vaut pour toutes les copies en cours. » ; la fenêtre des copies dit seulement la limite : « 62 % · 20 Mo/s, limitée · encore 3:10 ».
 - La limite vaut pour les copies et les déplacements, pas pour l'extraction ni la compression ; un déplacement sur le même volume est un renommage, sans limite ni vérification.
-- Vérification : la ligne de la copie dit « Vérification · 38 % ». Une copie qui diffère reste en place : « La copie de rapport.pdf diffère de l'original. » ; une relecture impossible : « Impossible de relire la copie de rapport.pdf : <raison de Windows>. » ; les deux avec les boutons des erreurs du lot 3 (Réessayer, Ignorer). Un déplacement vers un autre volume vérifie avant de supprimer l'original, et garde l'original si la copie diffère.
+- Vérification : la ligne de la copie dit « Vérification · 38 % ». Une copie qui diffère reste en place : « La copie de rapport.pdf diffère de l'original. » ; une relecture impossible : « Impossible de relire la copie de rapport.pdf : <raison de Windows>. » ; les deux comme les autres échecs du lot 3 : la carte de l'opération finit en erreurs et le fichier est listé dans Détails, avec Fermer (pas de Réessayer). Un déplacement vers un autre volume vérifie avant de supprimer l'original, et garde l'original si la copie diffère.
 
 ### Affichage (PR 7 et 8)
 
