@@ -1161,7 +1161,25 @@
         "panes": "last"
       },
       "display": {
-        "uiScale": 100
+        "uiScale": 100,
+        "columns": [
+          {
+            "id": "name",
+            "width": null
+          },
+          {
+            "id": "ext",
+            "width": null
+          },
+          {
+            "id": "size",
+            "width": null
+          },
+          {
+            "id": "modified",
+            "width": null
+          }
+        ]
       },
       "panes": {
         "newTabView": "details",
@@ -1229,7 +1247,25 @@
         "panes": "last"
       },
       "display": {
-        "uiScale": 100
+        "uiScale": 100,
+        "columns": [
+          {
+            "id": "name",
+            "width": null
+          },
+          {
+            "id": "ext",
+            "width": null
+          },
+          {
+            "id": "size",
+            "width": null
+          },
+          {
+            "id": "modified",
+            "width": null
+          }
+        ]
       },
       "panes": {
         "newTabView": "details",

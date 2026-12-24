@@ -141,7 +141,13 @@ mod tests {
         let document = json!({ "version": 3, "display": { "textSize": "large", "zzz": 1 } });
         let s: Settings = serde_json::from_value(document.clone()).unwrap();
         let out = merged(&document, &s);
-        assert_eq!(out["display"], json!({ "zzz": 1, "uiScale": 125 }));
+        assert_eq!(out["display"]["uiScale"], json!(125));
+        assert_eq!(out["display"]["zzz"], json!(1));
+        assert!(
+            out["display"].get("textSize").is_none(),
+            "{}",
+            out["display"]
+        );
     }
 
     #[test]

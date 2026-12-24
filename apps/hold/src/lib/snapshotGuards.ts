@@ -684,12 +684,13 @@ const ROW_KINDS: readonly string[] = ["up", "dir", "file"];
 function isRow(value: unknown): value is Row {
   return (
     Array.isArray(value) &&
-    value.length === 7 &&
+    value.length === 8 &&
     value.slice(0, 4).every((cell) => typeof cell === "string") &&
     typeof value[4] === "string" &&
     ROW_KINDS.includes(value[4]) &&
     isNullableString(value[5]) &&
-    isCount(value[6])
+    isCount(value[6]) &&
+    isNullableString(value[7])
   );
 }
 
