@@ -134,6 +134,7 @@ fn extract(archive: &Path, members: &[Member], base: &str, dest: &Path) -> Work 
         folder: false,
         on_conflict: OnConflict::Ask,
         answers: Vec::new(),
+        asked: Vec::new(),
     }
 }
 
@@ -275,33 +276,39 @@ fn undo_bins_what_was_extracted_and_restores_what_was_replaced() {
 }
 
 /// Two archives of one folder, extracted together, ask one after the other about the same file: a
-/// redo does not give the second the answer of the first, it asks.
+/// redo gives each its own answer, and asks for the one that had none.
 #[test]
-fn a_redo_of_two_archives_asks_about_the_same_file() {
+fn a_redo_of_two_archives_gives_each_its_answer() {
     let own = Own::new("two-redo");
     let zips = ["un", "deux"].map(|n| own.zip(&format!("{n}.zip"), &[("x/a.txt", n.as_bytes())]));
     let at = own.out().join("x").join("a.txt");
-    for given in [false, true] {
+    let answers = [Resolve::Skip, Resolve::Replace];
+    for given in 0..=2 {
         let _ = fs::remove_dir_all(own.out());
         fs::create_dir_all(own.out().join("x")).unwrap();
         fs::write(&at, "ancien").unwrap();
-        let answers = [Resolve::Skip, Resolve::Replace];
         let again = answers.iter().map(|r| (at.clone(), r.clone()));
         let work = Work::Unpack {
             archives: zips.to_vec(),
             dest: own.out(),
             on_conflict: OnConflict::Ask,
-            answers: again.filter(|_| given).collect(),
+            answers: again.take(given).collect(),
+            asked: zips[..given].iter().map(|z| z.join("x/a.txt")).collect(),
         };
-        let left = std::sync::Mutex::new(answers.clone().into_iter());
+        let left = Arc::new(std::sync::Mutex::new(answers[given..].to_vec()));
+        let to_ask = left.clone();
         let ctl = OpCtl::answering(move |list| {
-            let mut left = left.lock().unwrap();
-            (list.iter().zip(&mut *left))
-                .map(|(c, r)| (path::join(&c.folder, &c.name), r))
+            let r = to_ask.lock().unwrap().remove(0);
+            (list.iter())
+                .map(|c| (path::join(&c.folder, &c.name), r.clone()))
                 .collect()
         });
         let out = own.ops.run(&work, &ctl);
         out_of_bin(&out);
+        assert!(
+            left.lock().unwrap().is_empty(),
+            "{given} given: a question less"
+        );
         assert_eq!(fs::read_to_string(&at).unwrap(), "deux", "{given}: {out:?}");
     }
 }
@@ -1164,6 +1171,7 @@ fn a_new_folder_with_something_in_it_since_stays() {
         folder: false,
         on_conflict: OnConflict::Ask,
         answers: Vec::new(),
+        asked: Vec::new(),
     };
     let back = undo(&own.run(&copy));
     out_of_bin(&back);
