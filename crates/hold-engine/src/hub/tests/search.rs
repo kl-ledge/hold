@@ -51,6 +51,7 @@ impl SearchService for FakeSearch {
             rank: Rank::default(),
             path: PathBuf::from(r"D:\x\rapport.xyz"),
             is_dir: false,
+            attrs: 0,
         };
         reply(job.token, vec![hit]);
     }
