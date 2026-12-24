@@ -413,7 +413,7 @@ Validées entre 08:30Z et 08:32Z, « avec les recommandations », sauf la 6. Les
 - **Favoris et la ligne du bas** : chaque modification est enregistrée aussitôt et la ligne du bas propose Annuler, comme pour les réglages : « Favori ajouté : Projets. », « Favori renommé : Projets. », « Favori déplacé dans Travail. », « Favori retiré : Projets. », « Groupe créé : Nouveau groupe. » (le nom affiché dans l'arbre). Un dossier déjà favori n'est pas ajouté : sa ligne est sélectionnée et la ligne du bas dit « Projets est déjà dans les favoris. », sans Annuler.
 - **Nouveau groupe** : la ligne apparaît sous la sélection, son nom en champ de saisie comme un F2, « Nouveau groupe » écrit et sélectionné ; Entrée garde ce qui est tapé, Échap garde « Nouveau groupe ».
 
-### Favoris : textes à faire valider par le propriétaire (dev-front et dev-back, 11:55Z)
+### Favoris : textes validés par le propriétaire (2026-12-24 à 12:13Z ; demandés par dev-front et dev-back à 11:55Z)
 
 - **Dossier changé** : « Dossier de Projets : D:\Travail\Projets. », avec Annuler.
 - **Favori sorti de son groupe** : « Favori déplacé hors des groupes. »
