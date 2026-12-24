@@ -349,7 +349,7 @@ fn rig_full(settings_path: Option<PathBuf>, frame: Duration, kept_sizes: Option<
     let fake_facts = Arc::new(search::FakeFacts::default());
     let find_index = Arc::new(find::FakeFindIndex::default());
     // (the finder walks through a source that finds nothing: the tests ask the index)
-    let finder = crate::finder::Finder::new(Arc::new(find::NoDisk), find_index.clone());
+    let finder = crate::finder::Finder::new(Arc::new(find::SlowDisk), find_index.clone());
     let hub = Hub::new(
         core,
         disk.clone(),

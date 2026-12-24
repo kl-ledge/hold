@@ -450,9 +450,6 @@ impl crate::finder::FindIndex for Indexer {
         let mut covered = under.is_none();
         let until = Instant::now() + FIND_WAIT;
         for slot in slots {
-            if under.is_some() && !slot.whole.load(Ordering::Acquire) {
-                continue;
-            }
             // (a root held by a writer past the wait is left out: it is not covered)
             let guard = loop {
                 match slot.index.try_read() {
@@ -472,6 +469,10 @@ impl crate::finder::FindIndex for Indexer {
             let Some(ix) = guard.as_ref().and_then(|g| g.as_ref()) else {
                 continue;
             };
+            // (read under the index's lock: said before a part is put)
+            if under.is_some() && !slot.whole.load(Ordering::Acquire) {
+                continue;
+            }
             match ix.search(&m, under, hidden, max, cancel) {
                 Some(hits) => {
                     covered = true;

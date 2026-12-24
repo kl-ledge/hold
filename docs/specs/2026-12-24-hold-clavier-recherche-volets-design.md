@@ -27,7 +27,8 @@ On cherche d'abord dans le dossier ouvert, le plus souvent en tapant ; la ligne 
 - Une pastille à gauche du texte dit la portée **(R)** : « Projets » (chemin entier dans l'info-bulle) ou « Partout ». Un clic fait comme `Tab`. Le texte d'attente dit « Rechercher dans ce dossier » ou « Rechercher partout », et le pied ajoute « Tab partout » ou « Tab ce dossier » (les autres libellés se raccourcissent pour tenir : « Ctrl Entrée autre volet », « Maj Entrée dans un onglet »).
 - Dossier indexé : l'index répond. Sinon (réseau, clé USB, `node_modules`…) : le parcours d'Alt F7, résultats au fur et à mesure, arrêté à chaque lettre, au changement de portée et à la fermeture.
 - En tête, à droite : « Recherche en cours… » pendant la recherche, puis le chemin du dossier. L'état de l'index et ses boutons ne se montrent que pour « Partout ».
-- Rien trouvé : « Aucun nom ne contient « x » dans ce dossier. », seulement une fois la recherche finie.
+- Rien trouvé : « Aucun nom ne contient « x » dans ce dossier. », seulement une fois la recherche finie. Un dossier illisible (partage coupé, accès refusé) dit « Ce dossier n'a pas pu être lu. »
+- Pendant un parcours, le meilleur résultat reste choisi ; une fois `↑` ou `↓` utilisé, la ligne choisie ne change plus.
 - `Maj Entrée` et `Alt F7` gardent la portée : dans le dossier, `Maj Entrée` lance la recherche complète dans un onglet de résultats.
 - Limite : un sous-dossier exclu de l'index (`node_modules`) n'est pas fouillé depuis un dossier indexé ; il l'est quand on l'ouvre.
 
