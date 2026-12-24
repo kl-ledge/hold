@@ -481,12 +481,12 @@ Relevé d'avance par design-ux (annuler, vide, en cours, erreur), complété par
 - **Règle choisie dans la liste** : fond `--raise`, comme dans Favoris.
 - **Aperçu du dialogue** : des fichiers du volet actif, deux visés par la règle et deux autres quand il y en a, avec leur taille, comme dans la maquette.
 
-### À faire valider par le propriétaire
+### Validé par le propriétaire
 
 - **Favori ou groupe déplacé au même niveau** (`Alt ↑` `Alt ↓`, glisser entre deux lignes ; validé par le propriétaire à 12:39Z) : « Favori déplacé : Projets. », « Groupe déplacé : Travail. », avec Annuler (sur le modèle de « Règle déplacée : Archives. »). Un groupe sans aucun favori, même avec des sous-groupes vides, se retire sans confirmation (la confirmation est pour un groupe non vide) : « Groupe retiré : Travail. », avec Annuler.
 - **Aperçu quand le volet n'a aucun fichier visé, ou aucun fichier** (validé par le propriétaire à 12:32Z) : Hold complète avec des noms tirés des masques, « exemple.zip », « exemple.7z » (sans taille), et pour un attribut « exemple.txt » ; les fichiers non visés manquants restent absents.
 
-## Dernier passage sur les PR 6 à 12 (design-ux, 12:40Z ; à faire valider par le propriétaire)
+## Dernier passage sur les PR 6 à 12 (design-ux ; validé par le propriétaire le 2026-12-24 à 12:39Z)
 
 Revue complète des écrans des raccourcis et de l'import, cas par cas. Rien d'autre n'a été trouvé que ces trois points.
 
