@@ -2,7 +2,7 @@
 //! drives, watching folders, carrying out file operations, reading previews, the clipboard
 //! and the right-click menu on worker threads, never on the window's thread nor under the
 //! state lock; and the hub that owns the state, hands its effects to them and publishes its
-//! snapshots.
+//! snapshots; and, beside the window, the answers to the agents ([`agents`]).
 //!
 //! The services reach the disk through traits ([`lister::DirSource`],
 //! [`sizes::SizeSource`], [`drives::DriveSource`], [`watcher::WatchSource`],
@@ -13,6 +13,7 @@
 
 #![warn(missing_docs)]
 
+pub mod agents;
 pub mod archives;
 pub mod clip;
 pub mod drives;

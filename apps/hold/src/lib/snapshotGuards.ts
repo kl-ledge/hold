@@ -620,6 +620,7 @@ function isSettings(value: unknown): boolean {
     isRecord(value.values) &&
     typeof value.values.showHidden === "boolean" &&
     typeof value.values.functionBar === "boolean" &&
+    typeof value.values.agents === "boolean" &&
     typeof value.values.commandHistory === "number" &&
     typeof value.values.theme === "string" &&
     isRecord(value.values.panes) &&

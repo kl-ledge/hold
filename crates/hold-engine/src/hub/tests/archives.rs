@@ -550,6 +550,7 @@ fn real_hub_in(core: Core, temp: PathBuf) -> (Hub, Receiver<Snapshot>, Arc<App>)
         published: AtomicUsize::new(0),
         opened: Mutex::new(Vec::new()),
         quit: AtomicBool::new(false),
+        agents: AtomicUsize::new(0),
         logs: Mutex::new(Vec::new()),
         launched: Mutex::new(Vec::new()),
         edited: Mutex::new(Vec::new()),

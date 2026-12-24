@@ -12,6 +12,7 @@
 //! [`Core::on_password`].
 
 mod accounts;
+mod agents;
 mod archives;
 mod clip;
 mod command;
@@ -36,6 +37,8 @@ mod watch;
 mod account_tests;
 #[cfg(test)]
 mod advanced_tests;
+#[cfg(test)]
+mod agents_tests;
 #[cfg(test)]
 mod archive_tests;
 #[cfg(test)]
@@ -112,6 +115,7 @@ use crate::sort::SortSpec;
 use crate::update::UpdateView;
 
 pub use accounts::{AccountJob, ConnectError};
+pub use agents::AgentId;
 pub use clip::{ClipJob, MenuAt, MenuChoice, MenuJob, MenuTarget, PropertiesJob};
 pub use keys::{
     FileFault, KEYMAP_FILE_MAX, KeyCategoryView, KeyCell, KeyDone, KeyLoser, KeyRow, KeymapFileJob,
@@ -412,6 +416,8 @@ pub struct Effects {
     pub terminal: Option<TerminalJob>,
     /// Which terminals and shells this PC has, to find for the Settings window (lot 6).
     pub find_terminals: bool,
+    /// Whether agents may connect changed (`Settings::agents`).
+    pub agents: bool,
     /// Keys files to write (« Exporter… ») or read (« Importer… »), off the window's thread
     /// (lot 6).
     pub keymap_files: Vec<KeymapFileJob>,
@@ -493,6 +499,7 @@ impl Effects {
             self.terminal = other.terminal;
         }
         self.find_terminals |= other.find_terminals;
+        self.agents |= other.agents;
         self.keymap_files.extend(other.keymap_files);
     }
 
@@ -540,6 +547,7 @@ impl Effects {
             && !self.open_settings
             && self.terminal.is_none()
             && !self.find_terminals
+            && !self.agents
             && self.keymap_files.is_empty()
     }
 }
@@ -642,6 +650,12 @@ pub struct Core {
     pub(crate) asks: passwords::Asks,
     /// The servers' accounts asked for.
     pub(crate) accounts: accounts::Accounts,
+    /// The agents connected.
+    pub(crate) agents: agents::Agents,
+    /// Agents may connect (`agents`).
+    pub(crate) agents_on: bool,
+    /// They may not for now, whatever `agents_on` says ([`Core::hold_agents`]).
+    pub(crate) agents_held: bool,
     /// The quick view and the viewer.
     pub(crate) preview: preview::Previews,
     /// The clock the operations' times are read on.
@@ -713,6 +727,9 @@ impl Core {
             ops: ops::Ops::default(),
             asks: passwords::Asks::default(),
             accounts: accounts::Accounts::default(),
+            agents: agents::Agents::default(),
+            agents_on: settings.agents,
+            agents_held: false,
             preview: preview::Previews::default(),
             clock: ops::Clock(Arc::new(std::time::Instant::now)),
             kept: crate::sizes_cache::KeptSizes::default(),
@@ -817,6 +834,7 @@ impl Core {
             keymap: self.keymap_overrides.clone(),
             letters: self.letters,
             function_bar: self.function_bar,
+            agents: self.agents_on,
             editor: self.editor.clone(),
             command_history: self.command_history.clone(),
             favorites: self.favorites.clone(),
