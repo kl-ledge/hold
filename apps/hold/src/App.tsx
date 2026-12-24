@@ -52,6 +52,27 @@ interface Jump {
 
 /** The window's height under which the panes' status lines fold into the command line (spec 0.8.1). */
 const LOW = "(height < 480px)";
+/** The actions of the command line: none while it is hidden. */
+const LINE_ACTIONS: readonly unknown[] = [
+  "commandLine",
+  "insertName",
+  "insertPath",
+  "insertPanePath",
+  "commandHistory",
+  "complete",
+  "clearLine",
+] satisfies Action[];
+
+/**
+ * Where the letters typed in a pane go. Sent to the command line while it is hidden, they go to the quick filter, as
+ * by default (owner's decision A, 2026-12-24); they go to the line again as it comes back.
+ * @param letters - The setting.
+ * @param lineShown - Whether the command line is shown.
+ * @returns The letters' place.
+ */
+export function lettersFor(letters: Letters, lineShown: boolean): Letters {
+  return letters === "commandLine" && !lineShown ? "quickFilter" : letters;
+}
 
 /**
  * Root view of Hold's window: the title bar; the bench with its one or two panes, side by side
@@ -95,6 +116,9 @@ export function App() {
   const viewing = useRef<ViewKeys["viewer"]>(null);
   // « Rechercher partout » (Ctrl F)
   const searchField = useRef<SearchFieldHandle>(null);
+  // Paramètres › Ligne de commande: hidden, the line is neither drawn nor reached by its keys
+  const lineShown = snapshot?.settings.values.commandLine.visible ?? true;
+  const lineOn = useRef(true);
   const covered = snapshot !== null && (snapshot.dialog !== null || snapshot.ops.question !== null || snapshot.advanced !== null);
   // (at the commit, before the browser hands over a key: a key pressed as the first snapshot
   // shows is read with its table)
@@ -102,10 +126,11 @@ export function App() {
     keymap.current = snapshot?.keymap ?? [];
     paneCount.current = snapshot?.panes.length ?? 1;
     activePane.current = snapshot?.activePane ?? 0;
-    letters.current = snapshot?.letters ?? "quickFilter";
+    letters.current = lettersFor(snapshot?.letters ?? "quickFilter", lineShown);
+    lineOn.current = lineShown;
     activeView.current = snapshot ? (snapshot.panes[snapshot.activePane]?.tab ?? null) : null;
     viewing.current = !snapshot?.viewer ? null : covered ? "covered" : "open";
-  }, [snapshot, covered]);
+  }, [snapshot, covered, lineShown]);
   // (a window over everything, a question of the copies, keeps its keys: the field lets go)
   useLayoutEffect(() => {
     if (covered) searchField.current?.leave();
@@ -274,6 +299,12 @@ export function App() {
   const caret = useRef<number | null>(null);
   // « COMMANDES », open with its commands
   const [history, setHistory] = useState<string[] | null>(null);
+  // a hidden line closes « COMMANDES »: it does not come back open with the line (review-qa C1)
+  const [historyLine, setHistoryLine] = useState(lineShown);
+  if (historyLine !== lineShown) {
+    setHistoryLine(lineShown);
+    if (!lineShown) setHistory(null);
+  }
   // Tab's lines, and the one shown
   const cycle = useRef<{ lines: string[]; at: number } | null>(null);
   const setText = useCallback((text: string, at: number | null = text.length) => {
@@ -362,6 +393,7 @@ export function App() {
 
   const act = useCallback(
     (action: Action) => {
+      if (!lineOn.current && LINE_ACTIONS.includes(action)) return;
       if (action === "drivesLeft" || action === "drivesRight") {
         // with one pane, both open on it
         showDrives(action === "drivesRight" && paneCount.current > 1 ? 1 : 0);
@@ -420,7 +452,8 @@ export function App() {
           intents
             .commandHistory()
             .then((commands) => {
-              if (commands.length > 0) setHistory(commands);
+              // (an answer that comes while the line is hidden opens nothing)
+              if (commands.length > 0 && lineOn.current) setHistory(commands);
             })
             .catch((error: unknown) => console.error("command_history failed", error));
           return;
@@ -506,7 +539,7 @@ export function App() {
   // (one key: the same view when it changes side)
   const quick = snapshot?.preview ? <PreviewPane key="preview" ref={quickView} preview={snapshot.preview} paused={snapshot.viewer !== null} /> : null;
   return (
-    <div className="hold-window">
+    <div className={lineShown ? "hold-window" : "hold-window no-cmdline"}>
       <TitleBar
         update={snapshot?.update ?? { state: "idle" }}
         split={snapshot?.split ?? false}
@@ -553,7 +586,7 @@ export function App() {
           )}
           {snapshot?.panes.length === 1 && quick}
         </main>
-        {snapshot && (
+        {snapshot && lineShown && (
           <CommandLine
             prompt={snapshot.prompt}
             value={line}
