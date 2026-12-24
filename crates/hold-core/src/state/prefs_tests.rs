@@ -557,10 +557,13 @@ fn the_rows_follow_the_columns() {
         (r.0.as_str(), r.1.as_str(), &r.7),
         ("rapport", "pdf", &None)
     );
+    let before = tab_view(&core).generation;
     set(
         &mut core,
         SettingChange::Columns(columns(&[Name, Size, Attributes])),
     );
+    // (the rows changed: a new generation, so that the view drops the rows it kept)
+    assert!(tab_view(&core).generation > before);
     let all = rows(&core);
     assert_eq!(all[0].7.as_deref(), Some(""), "..: no attribute");
     let r = &all[1];
@@ -569,4 +572,29 @@ fn the_rows_follow_the_columns() {
         ("rapport.pdf", "", Some("LA"))
     );
     assert_eq!(crate::rows::attributes(0x27), "LCSA");
+}
+
+#[test]
+fn a_width_alone_leaves_the_rows_as_they_were() {
+    use crate::settings::ColumnId::{Ext, Modified, Name, Size};
+    let mut core = super::tests::listed(r"D:\x", vec![super::tests::file("a.txt", 1)]);
+    let before = tab_view(&core).generation;
+    core.column_width(Size, 120);
+    assert_eq!(tab_view(&core).generation, before, "a width changes no row");
+    // the same columns, set again or with other widths: no row changes either
+    let mut same = columns(&[Name, Ext, Size, Modified]);
+    same[0].width = Some(300);
+    set(&mut core, SettingChange::Columns(same));
+    assert_eq!(tab_view(&core).generation, before);
+    // the order changes the rows; so does a file edited by hand that changes the columns
+    set(
+        &mut core,
+        SettingChange::Columns(columns(&[Name, Size, Ext, Modified])),
+    );
+    let moved = tab_view(&core).generation;
+    assert!(moved > before);
+    let mut s = core.settings();
+    s.prefs.display.columns = columns(&[Name, Size]);
+    core.reload_settings(Some(core.settings()), s, Vec::new());
+    assert!(tab_view(&core).generation > moved);
 }
