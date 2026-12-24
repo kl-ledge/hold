@@ -98,7 +98,7 @@ impl SpeedMeter {
         let (t0, d0) = self.stretch?;
         let secs = self.run_secs + (now - t0).max(0.0);
         let done = self.run_done + self.last_done.saturating_sub(d0);
-        (secs >= 2.0).then(|| done as f64 / secs)
+        (secs >= 2.0).then_some(done as f64 / secs)
     }
 
     /// Whether it is paused.
