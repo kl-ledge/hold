@@ -6,7 +6,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
 use hold_core::agents::protocol::{DriveInfo, PaneInfo};
-use hold_core::ops::Failure;
+use hold_core::ops::{Failure, LeftOut};
 use rmcp::ServiceExt;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -760,6 +760,7 @@ fn operation(state: AgentOpState) -> OperationReply {
         errors_total: 0,
         results: Vec::new(),
         results_total: 0,
+        left_out: LeftOut::default(),
     }
 }
 
@@ -839,6 +840,53 @@ fn an_operation_says_where_it_stands() {
         json["missing"],
         json!(["Only the first 200 of 1500 errors are given."])
     );
+}
+
+/// An agent that packs, then recycles the original, must see what is not in the archive.
+#[test]
+fn what_was_left_out_is_said() {
+    let told = |state, links: u64, named: &[&str], skipped| {
+        let op = OperationReply {
+            left_out: LeftOut {
+                links,
+                links_named: named.iter().map(|n| n.to_string()).collect(),
+                skipped,
+            },
+            ..operation(state)
+        };
+        called("operation", json!({"operation": 7}), Reply::Operation(op)).json()
+    };
+    let json = told(AgentOpState::Done, 2, &[r"d\lien", "rond"], 0);
+    assert_eq!(json["state"], "done_with_items_left_out");
+    let meaning = json["meaning"].as_str().unwrap();
+    assert!(!meaning.contains("without error"), "{meaning}");
+    assert!(
+        meaning.contains("left_out") && meaning.contains("results"),
+        "{meaning}"
+    );
+    let left = json["left_out"].as_array().unwrap();
+    assert_eq!(left.len(), 1);
+    let links = left[0].as_str().unwrap();
+    assert!(
+        links.starts_with("2 links") && links.ends_with(": d/lien, rond."),
+        "{links}"
+    );
+
+    let json = told(AgentOpState::Done, 30, &["un"], 1);
+    let left = json["left_out"].as_array().unwrap();
+    assert!(left[0].as_str().unwrap().contains("30 links"));
+    assert!(left[0].as_str().unwrap().contains("the first: un"));
+    assert!(left[1].as_str().unwrap().starts_with("1 item was skipped"));
+
+    // said beside the errors too, and not when there is nothing to say
+    let json = told(AgentOpState::Failed, 0, &[], 4);
+    assert!(
+        json["left_out"][0]
+            .as_str()
+            .unwrap()
+            .starts_with("4 items were skipped")
+    );
+    assert_eq!(told(AgentOpState::Done, 0, &[], 0)["left_out"], Value::Null);
 }
 
 /// Hold tidies the paths, and may name several, or a folder above.

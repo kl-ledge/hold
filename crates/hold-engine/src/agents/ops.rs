@@ -14,7 +14,7 @@ use hold_core::listing::ListError;
 use hold_core::messages;
 use hold_core::open_request::OpenRequest;
 use hold_core::ops::check::{self, quoted};
-use hold_core::ops::dest::is_in;
+use hold_core::ops::dest::{self, DestRefusal};
 use hold_core::ops::names::{self, NameRefusal};
 use hold_core::ops::pack::PackFormat;
 use hold_core::ops::{Member, Mode, OnConflict, OpId, Source, Work};
@@ -126,6 +126,7 @@ pub(super) fn operation(session: &Session, id: OpId) -> Result<OperationReply, S
         results_total,
         errors: op.errors,
         errors_total,
+        left_out: op.left_out,
     })
 }
 
@@ -143,7 +144,7 @@ fn show(asked: &Asked, id: OpId) -> Answer {
     let request = match made.filter(|p| ops.look(p).is_ok()) {
         Some(path) => OpenRequest::Select(path.to_string_lossy().into_owned()),
         None => {
-            let place = op.place.filter(|p| ops.look(p) == Ok(true));
+            let place = op.place.filter(|p| ops.look(p).is_ok_and(|l| l.is_dir));
             let place = place.ok_or("Le dossier de cette opération n'existe plus.")?;
             OpenRequest::Folder(place.to_string_lossy().into_owned())
         }
@@ -174,12 +175,7 @@ fn copy(mut asked: Asked, sources: &[String], folder: &str, on_conflict: OnClash
                 found,
                 "Copiez en une fois soit des éléments du disque, soit des éléments d'un même dossier d'une même archive.",
             )?;
-            let work = transfer(sources, folder, Mode::Copy, on_conflict)?;
-            // (« skip » beside itself: every name is taken)
-            if on_conflict == OnClash::Skip && matches!(work, Work::Duplicate { .. }) {
-                return Err(hold_core::ops::dest::DestRefusal::MoveInPlace.text());
-            }
-            work
+            asked.transfer(sources, folder, Mode::Copy, on_conflict)?
         }
     };
     asked.start(work, undoable)
@@ -189,25 +185,8 @@ fn move_(mut asked: Asked, sources: &[String], folder: &str, on_conflict: OnClas
     let given = items(sources, MOST)?;
     let folder = asked.folder(folder)?;
     let sources = asked.all_on_disk(given)?;
-    let work = transfer(sources, folder, Mode::Move, on_conflict)?;
+    let work = asked.transfer(sources, folder, Mode::Move, on_conflict)?;
     asked.start(work, true)
-}
-
-/// [`check::transfer`], where a part of the sources only is in `folder` already: a question would
-/// be asked about each and itself.
-fn transfer(
-    sources: Vec<Source>,
-    folder: PathBuf,
-    mode: Mode,
-    on_conflict: OnClash,
-) -> Result<Work, String> {
-    let there = |s: &&Source| is_in(&s.path, &folder);
-    if let Some(s) = sources.iter().find(there)
-        && !sources.iter().all(|s| there(&s))
-    {
-        return Err(format!("{} est déjà dans ce dossier.", quoted(&s.path)));
-    }
-    check::transfer(sources, folder, mode, rule(on_conflict))
 }
 
 /// As Shift F6: a change of case alone is a new name, unless another item has it, as can be in
@@ -215,7 +194,7 @@ fn transfer(
 fn rename(mut asked: Asked, given: &str, name: &str) -> Answer {
     let from = item(given)?;
     names::check(name, false).map_err(|e| e.text())?;
-    asked.all_on_disk(vec![from.clone()])?;
+    let from = sources_of(asked.all_on_disk(vec![from])?).remove(0).path;
     let folder = path::parent(&from).ok_or_else(|| a_root(&from))?;
     let to = path::join(&folder, name);
     let session = asked.session;
@@ -269,7 +248,7 @@ fn compress(mut asked: Asked, sources: &[String], archive: &str) -> Answer {
     })?;
     let folder = path::parent(&archive).ok_or_else(|| a_root(&archive))?;
     asked.is_folder(&folder)?;
-    let sources = asked.all_on_disk(given)?;
+    let sources = sources_of(asked.all_on_disk(given)?);
     let undoable = asked.bin_at(&folder);
     let hub = &asked.session.agents.hub;
     let level = hub.read(|core| core.settings().prefs.archives.level);
@@ -283,10 +262,10 @@ fn extract(mut asked: Asked, archives: &[String], folder: &str, on_conflict: OnC
     let given = items(archives, MOST)?;
     let folder = asked.folder(folder)?;
     let found = asked.find_all(given)?;
-    let archives = on_disk(
+    let archives = sources_of(on_disk(
         found,
         "Une archive qui est dans une autre se copie d'abord sur le disque.",
-    )?;
+    )?);
     if let Some(dir) = archives.iter().find(|a| a.is_dir) {
         let dir = quoted(&dir.path);
         return Err(format!("{dir} est un dossier, pas une archive."));
@@ -298,8 +277,9 @@ fn extract(mut asked: Asked, archives: &[String], folder: &str, on_conflict: OnC
 
 fn recycle(mut asked: Asked, paths: &[String]) -> Answer {
     let given = items(paths, MOST)?;
-    let sources = asked.all_on_disk(given.clone())?;
-    let refused = asked.session.agents.sources.ops.bin_refused(&given);
+    let sources = sources_of(asked.all_on_disk(given)?);
+    let paths: Vec<PathBuf> = sources.iter().map(|s| s.path.clone()).collect();
+    let refused = asked.session.agents.sources.ops.bin_refused(&paths);
     if !refused.is_empty() {
         return Err(format!(
             "La corbeille ne prend pas {} : rien n'y a été mis. L'outil delete_permanently demande à la personne une suppression définitive.",
@@ -313,7 +293,7 @@ fn recycle(mut asked: Asked, paths: &[String]) -> Answer {
 /// its name before the answer is deleted.
 fn delete_permanently(mut asked: Asked, paths: &[String]) -> Answer {
     let given = items(paths, MOST_DELETED)?;
-    let sources = asked.all_on_disk(given)?;
+    let sources = sources_of(asked.all_on_disk(given)?);
     let session = asked.session;
     let mut items = Vec::with_capacity(sources.len());
     let mut unknown = Vec::new();
@@ -338,9 +318,18 @@ fn delete_permanently(mut asked: Asked, paths: &[String]) -> Answer {
 
 /// Something at a path a request names.
 enum Found {
-    OnDisk(Source),
+    OnDisk(Here),
     /// In an archive.
     Inside(ArchivePlace, Member, PathBuf),
+}
+
+/// An item of the disk.
+struct Here {
+    /// By the way it was given, under the name the disk has for it.
+    source: Source,
+    /// Where it really is ([`Looked::real`](crate::ops::Looked::real)): two ways to one item are
+    /// told by it.
+    real: PathBuf,
 }
 
 /// The entries of a folder of an archive, by their name without case.
@@ -392,17 +381,25 @@ impl<'a> Asked<'a> {
         let (Some(dir), Some(name)) = (path::parent(path), path::file_name(path)) else {
             // (a root)
             return match self.session.agents.sources.ops.look(path) {
-                Ok(is_dir) => Ok(Some(Found::OnDisk(Source {
-                    path: path.to_path_buf(),
-                    name: path.to_string_lossy().into_owned(),
-                    is_dir,
+                Ok(there) => Ok(Some(Found::OnDisk(Here {
+                    source: Source {
+                        path: path.to_path_buf(),
+                        name: path.to_string_lossy().into_owned(),
+                        is_dir: there.is_dir,
+                    },
+                    real: path::one_wsl(there.real),
                 }))),
                 Err(ListError::NotFound) => Ok(None),
                 Err(e) => Err(self.unseen(path, e)),
             };
         };
         match self.session.agents.sources.ops.look(path) {
-            Ok(is_dir) => return Ok(Some(Found::OnDisk(Source::new(&dir, name, is_dir)))),
+            Ok(there) => {
+                let real = path::one_wsl(there.real);
+                let name = path::file_name(&real).unwrap_or(name);
+                let source = Source::new(&dir, name, there.is_dir);
+                return Ok(Some(Found::OnDisk(Here { source, real })));
+            }
             Err(ListError::NotFound | ListError::NotADirectory | ListError::InvalidName) => {}
             Err(e) => return Err(self.unseen(path, e)),
         }
@@ -476,7 +473,7 @@ impl<'a> Asked<'a> {
     }
 
     /// `paths` on the disk, to be changed there.
-    fn all_on_disk(&mut self, paths: Vec<PathBuf>) -> Result<Vec<Source>, String> {
+    fn all_on_disk(&mut self, paths: Vec<PathBuf>) -> Result<Vec<Here>, String> {
         let mut all = Vec::with_capacity(paths.len());
         for p in paths {
             match self.find(&p)?.ok_or_else(|| gone(&p))? {
@@ -484,7 +481,82 @@ impl<'a> Asked<'a> {
                 Found::Inside(..) => return Err(read_only(&p)),
             }
         }
-        Ok(all)
+        apart(all)
+    }
+
+    /// Where the folder `path` really is; as it is given when the disk does not say.
+    fn settled(&self, path: &Path) -> PathBuf {
+        let real = self.session.agents.sources.ops.settled(path);
+        path::one_wsl(real.unwrap_or_else(|| path.to_path_buf()))
+    }
+
+    /// The number of the folder `real`, where it tells it from another: those of WSL's server are
+    /// each distribution's own.
+    fn number(&self, real: &Path) -> Option<u128> {
+        if path::is_wsl(real) {
+            return None;
+        }
+        self.session.agents.sources.ops.identity(real)?.id
+    }
+
+    /// The copy or the move of `all` to `folder`, whatever the ways they are given by: in their own
+    /// folder a copy goes beside, and a move is refused; so is a folder into itself. When a part of
+    /// them only is there already, a question would be asked about each and itself.
+    fn transfer(
+        &self,
+        all: Vec<Here>,
+        folder: PathBuf,
+        mode: Mode,
+        on_conflict: OnClash,
+    ) -> Result<Work, String> {
+        let real = self.settled(&folder);
+        let number = self.number(&real);
+        // (whether each folder of the items is that one)
+        let mut known: HashMap<PathBuf, bool> = HashMap::new();
+        let mut there = Vec::with_capacity(all.len());
+        for h in &all {
+            self.goes_on()?;
+            let Some(up) = path::parent(&h.real) else {
+                there.push(false);
+                continue;
+            };
+            let same = *known.entry(up).or_insert_with_key(|up| {
+                path::same(up, &real) || (number.is_some() && self.number(up) == number)
+            });
+            there.push(same);
+        }
+        if there.iter().all(|&t| t) {
+            // (« skip » beside itself: every name is taken)
+            return match mode {
+                Mode::Copy if on_conflict != OnClash::Skip => Ok(Work::Duplicate {
+                    sources: sources_of(all),
+                    name: None,
+                }),
+                _ => Err(DestRefusal::MoveInPlace.text()),
+            };
+        }
+        if let Some(at) = there.iter().position(|&t| t) {
+            let path = quoted(&all[at].source.path);
+            return Err(format!("{path} est déjà dans ce dossier."));
+        }
+        // (the numbers of the folders the destination is in, for a source by another name of the disk)
+        let mut above = Vec::new();
+        let mut at = number.is_some().then(|| real.clone());
+        while let Some(folder) = at {
+            above.extend(self.number(&folder));
+            at = path::parent(&folder);
+        }
+        let root = path::root(&real);
+        let elsewhere = |h: &Here| path::root(&h.real) != root;
+        let holds = |h: &Here| self.number(&h.real).is_some_and(|n| above.contains(&n));
+        let into = |h: &&Here| {
+            h.source.is_dir && (dest::inside(&real, &h.real) || (elsewhere(h) && holds(h)))
+        };
+        if let Some(h) = all.iter().find(into) {
+            let name = h.source.name.clone();
+            return Err(DestRefusal::IntoItself { name, mode }.text());
+        }
+        check::transfer(sources_of(all), folder, mode, rule(on_conflict))
     }
 
     /// The folder `given`, which is there and can be written in.
@@ -497,7 +569,7 @@ impl<'a> Asked<'a> {
     fn is_folder(&mut self, folder: &Path) -> Result<(), String> {
         if path::server(folder).is_some() {
             // (the windows' sentence)
-            let refused = hold_core::ops::dest::not_a_server(folder);
+            let refused = dest::not_a_server(folder);
             return refused.map_err(|e| e.text());
         }
         writable(self.find(folder)?.ok_or_else(|| {
@@ -582,17 +654,40 @@ fn whole(given: &str) -> Result<PathBuf, String> {
 /// The path `given` of something to act on: no root.
 fn item(given: &str) -> Result<PathBuf, String> {
     let path = whole(given)?;
-    // (a drive as WSL has it: `\\wsl.localhost\Ubuntu\mnt\c`)
-    let mounted = || {
-        let drive = path::file_name(&path)?;
-        let mnt = path::parent(&path)?;
-        let in_root = path::parent(&mnt).is_some_and(|up| path::parent(&up).is_none());
-        Some(drive.len() == 1 && path::file_name(&mnt)? == "mnt" && in_root)
-    };
-    if path::parent(&path).is_none() || (path::is_wsl(&path) && mounted() == Some(true)) {
-        return Err(a_root(&path));
+    match is_root(&path) {
+        true => Err(a_root(&path)),
+        false => Ok(path),
     }
-    Ok(path)
+}
+
+/// Whether `path` is the root of a drive, a share or a server, or as much: the folder where a
+/// distribution of WSL has the drives of Windows, `\\wsl.localhost\Ubuntu\mnt`, or one of them.
+fn is_root(path: &Path) -> bool {
+    let mnt = |path: &Path| {
+        let up = path::parent(path);
+        path::file_name(path).is_some_and(|n| n.eq_ignore_ascii_case("mnt"))
+            && up.is_some_and(|up| path::parent(&up).is_none())
+    };
+    let Some(up) = path::parent(path) else {
+        return true;
+    };
+    let drive = path::file_name(path).is_some_and(|n| n.len() == 1);
+    path::is_wsl(path) && (mnt(path) || (drive && mnt(&up)))
+}
+
+/// `all`, if none is a root by where it really is, nor given twice, nor in another.
+fn apart(all: Vec<Here>) -> Result<Vec<Here>, String> {
+    if let Some(h) = all.iter().find(|h| is_root(&h.real)) {
+        return Err(a_root(&h.source.path));
+    }
+    let (sources, real): (Vec<_>, Vec<_>) = all.into_iter().map(|h| (h.source, h.real)).unzip();
+    check::sources_ok(&sources, &real)?;
+    let both = sources.into_iter().zip(real);
+    Ok(both.map(|(source, real)| Here { source, real }).collect())
+}
+
+fn sources_of(all: Vec<Here>) -> Vec<Source> {
+    all.into_iter().map(|h| h.source).collect()
 }
 
 /// The paths `given`, `most` at most, each once and none in another.
@@ -613,7 +708,7 @@ fn items(given: &[String], most: usize) -> Result<Vec<PathBuf>, String> {
         name: String::new(),
         is_dir: false,
     };
-    check::sources_ok(&paths.iter().map(as_source).collect::<Vec<_>>())?;
+    check::sources_ok(&paths.iter().map(as_source).collect::<Vec<_>>(), &paths)?;
     Ok(paths)
 }
 
@@ -635,22 +730,22 @@ fn all_members(found: &[Found]) -> Option<(&ArchivePlace, Vec<Member>)> {
 }
 
 /// `found`, all on the disk; else `why`, with what is not.
-fn on_disk(found: Vec<Found>, why: &str) -> Result<Vec<Source>, String> {
-    let source = |f| match f {
-        Found::OnDisk(s) => Ok(s),
+fn on_disk(found: Vec<Found>, why: &str) -> Result<Vec<Here>, String> {
+    let here = |f| match f {
+        Found::OnDisk(h) => Ok(h),
         Found::Inside(.., path) => Err(format!("{} est dans une archive. {why}", quoted(&path))),
     };
-    found.into_iter().map(source).collect()
+    apart(found.into_iter().map(here).collect::<Result<_, _>>()?)
 }
 
 /// Whether something can be written in `found`: a folder of the disk.
 fn writable(found: Found) -> Result<(), String> {
     match found {
-        Found::OnDisk(s) if s.is_dir => Ok(()),
-        Found::OnDisk(s) if opens_on_enter(&s.name) => Err(read_only(&s.path)),
-        Found::OnDisk(s) => Err(format!(
+        Found::OnDisk(h) if h.source.is_dir => Ok(()),
+        Found::OnDisk(h) if opens_on_enter(&h.source.name) => Err(read_only(&h.source.path)),
+        Found::OnDisk(h) => Err(format!(
             "{} est un fichier, pas un dossier.",
-            quoted(&s.path)
+            quoted(&h.source.path)
         )),
         Found::Inside(.., path) => Err(read_only(&path)),
     }

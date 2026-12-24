@@ -13,7 +13,7 @@ use crate::messages;
 use crate::ops::messages as words;
 use crate::ops::pace;
 use crate::ops::undo::{Record, inverse, left_to_undo};
-use crate::ops::{Done, Failure, OnConflict, OpId, Outcome, Resolve, Source, Stamp, Work};
+use crate::ops::{Done, Failure, LeftOut, OnConflict, OpId, Outcome, Resolve, Source, Stamp, Work};
 use crate::path;
 use crate::search::{RootState, root_letter};
 
@@ -91,6 +91,8 @@ pub struct AgentOp {
     pub errors: Vec<Failure>,
     /// Once over, what it made, where it is; less what was undone since.
     pub results: Vec<PathBuf>,
+    /// What it left out without an error, once over.
+    pub left_out: LeftOut,
     /// The folder it is about.
     pub place: Option<PathBuf>,
 }
@@ -121,6 +123,7 @@ struct End {
     state: AgentOpState,
     percent: u8,
     errors: Vec<Failure>,
+    left_out: LeftOut,
     /// What it did and that an undo can still bring back.
     record: Record,
     /// A part of it cannot be brought back any more: it will never be wholly undone.
@@ -350,6 +353,7 @@ impl Core {
             undone: op.undone,
             errors: Vec::new(),
             results: Vec::new(),
+            left_out: LeftOut::default(),
             place: op.place.clone(),
         };
         match &op.end {
@@ -358,6 +362,7 @@ impl Core {
                 (now.state, now.percent) = (end.state, end.percent);
                 now.undoable &= op.undoing.is_none() && !left.is_empty();
                 now.errors = end.errors.clone();
+                now.left_out = end.left_out.clone();
                 now.results = (left.iter())
                     .filter_map(|d| result_of(&end.record.work, d))
                     .collect();
@@ -460,6 +465,7 @@ impl Core {
             state,
             percent,
             errors,
+            left_out: LeftOut::from(&outcome),
             record: Record {
                 work,
                 title,

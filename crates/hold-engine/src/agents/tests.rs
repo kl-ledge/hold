@@ -35,7 +35,7 @@ use super::{AgentSources, Agents, Wire, session};
 use crate::finder::{FindIndex, FindSkip, FindSource, LateIndex, Member};
 use crate::hub::{FRAME, Hub, HubConfig, HubHandle, Outside, SearchConfig};
 use crate::lister::DirSource;
-use crate::ops::{OpCtl, OpSource};
+use crate::ops::{Looked, OpCtl, OpSource};
 use crate::search::{SearchService, SearchStart};
 use crate::sizes::SizeSource;
 
@@ -98,7 +98,7 @@ struct Fake {
 }
 
 /// What is on the disk for the operations, by its path in lower case; true for a folder.
-const DISK: [(&str, bool); 22] = [
+const DISK: &[(&str, bool)] = &[
     (r"d:\", true),
     (r"d:\x", true),
     (r"d:\x\a.txt", false),
@@ -109,6 +109,9 @@ const DISK: [(&str, bool); 22] = [
     (r"d:\x\sans-numero", true),
     (r"d:\x\docs.zip", false),
     (r"d:\x\secret.zip", false),
+    (r"d:\x\sous\fond", true),
+    (r"d:\x\rapport long.txt", false),
+    (r"d:\x\lien", true),
     (r"d:\grand", true),
     (r"e:\", true),
     (r"e:\y", true),
@@ -120,8 +123,37 @@ const DISK: [(&str, bool); 22] = [
     (r"\\wsl.localhost\ubuntu\h", true),
     (r"\\wsl.localhost\ubuntu\h\a", false),
     (r"\\wsl.localhost\ubuntu\h\b", false),
+    (r"\\wsl.localhost\ubuntu\mnt", true),
     (r"\\wsl.localhost\ubuntu\mnt\c", true),
+    (r"\\wsl.localhost\ubuntu\mnt\c\f.txt", false),
 ];
+
+/// Other ways to the same folders: `subst S: D:\X`, the junction `D:\Vers` to it and
+/// `D:\x\lien` to `D:\grand`, a drive on a distribution, a share of this PC, a short name.
+const WAYS: &[(&str, &str)] = &[
+    (r"s:\", r"D:\X\"),
+    (r"d:\vers\", r"D:\X\"),
+    (r"d:\x\lien\", r"D:\grand\"),
+    (r"u:\", r"\\wsl$\Ubuntu\"),
+    (r"\\wsl$\ubuntu\", r"\\wsl$\Ubuntu\"),
+    (r"\\pc\d$\", r"D:\"),
+    (r"d:\x\rappor~1.txt\", r"D:\x\Rapport long.txt\"),
+];
+
+/// `path` once gone through [`WAYS`].
+fn by_way(path: &str) -> String {
+    let mut at = format!("{}\\", path.trim_end_matches('\\'));
+    for (way, to) in WAYS {
+        let lower = at.to_lowercase();
+        if lower.starts_with(way) {
+            at = format!("{to}{}", &at[way.len()..]);
+        }
+    }
+    match at.len() {
+        3 => at,
+        n => at[..n - 1].to_string(),
+    }
+}
 
 /// The recycle bin takes neither what is on the network nor `gros.bin`; nothing tells
 /// `sans-numero` from another folder; `D:\x\interdit` cannot be looked at.
@@ -145,24 +177,45 @@ impl OpSource for Fake {
     }
 
     fn identity(&self, path: &Path) -> Option<Stamp> {
-        let dir = self.look(path).ok()?;
-        (!path.to_string_lossy().ends_with("sans-numero")).then_some(Stamp {
+        let dir = self.look(path).ok()?.is_dir;
+        let real = by_way(&path.to_string_lossy()).to_lowercase();
+        let number = real
+            .bytes()
+            .fold(7, |n, b| (n * 31 + u128::from(b)) & 0xFFFF_FFFF);
+        (!real.ends_with("sans-numero")).then_some(Stamp {
             dir,
             size: 1,
             modified_ms: 1,
-            id: Some(7),
+            id: Some(number),
         })
     }
 
-    fn look(&self, path: &Path) -> Result<bool, ListError> {
+    fn settled(&self, path: &Path) -> Option<PathBuf> {
+        let real = by_way(&path.to_string_lossy());
+        // (the disk does not say it for a share: only its number tells)
+        let share = path.starts_with(r"\\pc") || path.to_string_lossy().starts_with(r"\\pc");
+        (!share).then(|| real.into())
+    }
+
+    fn look(&self, path: &Path) -> Result<Looked, ListError> {
         // (neither the window's thread nor the state's)
         assert_eq!(std::thread::current().name(), Some("hold-agent-ask"));
-        let path = path.to_string_lossy().to_lowercase();
-        if path == r"d:\x\interdit" {
+        if path == Path::new(r"D:\x\interdit") {
             return Err(ListError::AccessDenied);
         }
-        let there = DISK.iter().find(|(p, _)| *p == path);
-        there.map(|(_, dir)| *dir).ok_or(ListError::NotFound)
+        let real = by_way(&path.to_string_lossy());
+        let known = real.to_lowercase().replace("wsl$", "wsl.localhost");
+        let there = DISK.iter().find(|(p, _)| *p == known);
+        let (_, is_dir) = *there.ok_or(ListError::NotFound)?;
+        // (the link itself, by the way that leads to it)
+        let up = hold_core::path::parent(path).and_then(|up| self.settled(&up));
+        let name = hold_core::path::file_name(path).unwrap_or_default();
+        let real = match up {
+            None => path.to_path_buf(),
+            Some(_) if name.contains('~') => real.into(),
+            Some(up) => hold_core::path::join(&up, name),
+        };
+        Ok(Looked { is_dir, real })
     }
 
     fn name_taken(&self, path: &Path) -> Option<String> {

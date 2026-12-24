@@ -1,6 +1,8 @@
 //! The requests through the real engine, in a folder of the test's own in the temp folder. Nothing
 //! here goes to the recycle bin.
 
+use hold_core::path;
+
 use super::*;
 use crate::archives::{ArchiveDirs, Tables};
 use crate::temp::TempDir;
@@ -14,134 +16,317 @@ impl Drop for Scratch {
     }
 }
 
-#[test]
-fn copied_renamed_moved_then_undone() {
-    let root = std::env::temp_dir().join(format!("hold-agents-real-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    let root = Scratch(root);
-    let at = |inner: &str| root.0.join(inner);
-    let text = |inner: &str| at(inner).to_string_lossy().into_owned();
-    for dir in ["de/sous", "vers", "loin"] {
-        std::fs::create_dir_all(at(dir)).unwrap();
+/// The file `at` by its short name; `None`, said, where the volume gives none.
+fn short_name(at: &Path) -> Option<PathBuf> {
+    let short = hold_win::open::short_path(at)?;
+    let name = path::file_name(&short)?;
+    if !name.contains('~') {
+        eprintln!(
+            "SKIPPED: this volume gives no short names ({})",
+            at.display()
+        );
+        return None;
     }
-    std::fs::write(at(r"de\a.txt"), "un").unwrap();
-    std::fs::write(at(r"de\sous\b.txt"), "deux").unwrap();
+    Some(path::join(&path::parent(at)?, name))
+}
 
-    let tables = Tables::new();
-    let ops = Arc::new(WinOps::new(tables.clone(), TempDir::new(at("temp"), 0, 0)));
-    let fake = Arc::new(Fake::default());
-    let dirs = Arc::new(ArchiveDirs::new(Arc::new(WinDirs), tables));
-    let hub = Hub::new(
-        Core::new(Settings::default(), root.0.clone(), Env::plain()),
-        dirs.clone(),
-        Arc::new(App),
-        HubConfig {
-            settings: None,
-            trace: false,
-            started: Instant::now(),
-            frame: FRAME,
-            icons: None,
-            archives: None,
-            sizes: fake.clone(),
-            watch: None,
-            ops: Some(ops.clone()),
-            clipboard: None,
-            menus: None,
-            previews: None,
-            kept_sizes: None,
-            search: None,
-            facts: None,
-            finder: None,
-            berth: None,
-        },
-    );
-    let sources = AgentSources {
-        dirs,
-        index: fake.clone(),
-        find: fake,
-        ops,
-        front: Arc::new(|| {}),
-    };
-    let agents = Agents::new(hub.handle(), sources);
-    let (replies, mut asks) = wire_to(&agents);
-    let hello = Hello {
-        protocol: PROTOCOL,
-        client: "claude-code".into(),
-    };
-    write_frame(&mut asks, &hello).unwrap();
-    let mut agent = Client::new(replies, asks);
-    assert!(matches!(agent.welcome(), Some(Welcome::Ready { .. })));
-    let mut done = |body: Request| {
-        let (id, _) = agent.started(body);
-        let op = agent.operation(id, 60);
+/// Hold and an agent of its, over the real disk.
+struct Real {
+    agent: Client,
+    _hub: Hub,
+    _agents: Arc<Agents>,
+    root: Scratch,
+}
+
+impl Real {
+    fn new(name: &str) -> Self {
+        let name = format!("hold-agents-{name}-{}", std::process::id());
+        let root = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let root = Scratch(root);
+        let tables = Tables::new();
+        let temp = TempDir::new(root.0.join("temp"), 0, 0);
+        let ops = Arc::new(WinOps::new(tables.clone(), temp));
+        let fake = Arc::new(Fake::default());
+        let dirs = Arc::new(ArchiveDirs::new(Arc::new(WinDirs), tables));
+        let hub = Hub::new(
+            Core::new(Settings::default(), root.0.clone(), Env::plain()),
+            dirs.clone(),
+            Arc::new(App),
+            HubConfig {
+                settings: None,
+                trace: false,
+                started: Instant::now(),
+                frame: FRAME,
+                icons: None,
+                archives: None,
+                sizes: fake.clone(),
+                watch: None,
+                ops: Some(ops.clone()),
+                clipboard: None,
+                menus: None,
+                previews: None,
+                kept_sizes: None,
+                search: None,
+                facts: None,
+                finder: None,
+                berth: None,
+            },
+        );
+        let sources = AgentSources {
+            dirs,
+            index: fake.clone(),
+            find: fake,
+            ops,
+            front: Arc::new(|| {}),
+        };
+        let agents = Agents::new(hub.handle(), sources);
+        let (replies, mut asks) = wire_to(&agents);
+        let hello = Hello {
+            protocol: PROTOCOL,
+            client: "claude-code".into(),
+        };
+        write_frame(&mut asks, &hello).unwrap();
+        let agent = Client::new(replies, asks);
+        assert!(matches!(agent.welcome(), Some(Welcome::Ready { .. })));
+        Self {
+            agent,
+            _hub: hub,
+            _agents: agents,
+            root,
+        }
+    }
+
+    fn at(&self, inner: &str) -> PathBuf {
+        self.root.0.join(inner)
+    }
+
+    fn text(&self, inner: &str) -> String {
+        self.at(inner).to_string_lossy().into_owned()
+    }
+
+    fn read(&self, inner: &str) -> Option<String> {
+        std::fs::read_to_string(self.at(inner)).ok()
+    }
+
+    /// The names in the folder `inner`, as the disk has them.
+    fn names(&self, inner: &str) -> Vec<String> {
+        let all = std::fs::read_dir(self.at(inner)).unwrap();
+        let mut all: Vec<_> = all
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        all.sort_unstable();
+        all
+    }
+
+    /// `body` done without error: its number and its results.
+    #[track_caller]
+    fn done(&mut self, body: Request) -> (OpId, Vec<String>) {
+        let (id, _) = self.agent.started(body);
+        let op = self.agent.operation(id, 60);
         assert_eq!(op.state, AgentOpState::Done, "{op:?}");
         (id, op.results)
-    };
-    let read = |inner: &str| std::fs::read_to_string(at(inner)).ok();
+    }
+}
 
-    let (sources, folder) = (vec![text(r"de\a.txt"), text(r"de\sous")], text("vers"));
+/// A short name is another way to the item, not its name: it keeps its own when it is copied, moved,
+/// put in the bin, and brought back.
+#[test]
+fn a_short_name_is_not_the_item_s() {
+    let mut r = Real::new("short");
+    let long = "Rapport annuel 2026.txt";
+    for dir in ["de", "vers", "loin"] {
+        std::fs::create_dir(r.at(dir)).unwrap();
+    }
+    std::fs::write(r.at("de").join(long), "un").unwrap();
+    let Some(short) = short_name(&r.at("de").join(long)) else {
+        return;
+    };
+    let short = short.to_string_lossy().into_owned();
     let on_conflict = OnClash::Ask;
-    let (_, made) = done(Request::Copy {
+    r.done(Request::Copy {
+        sources: vec![short.clone()],
+        folder: r.text("vers"),
+        on_conflict,
+    });
+    assert_eq!(r.names("vers"), [long]);
+    let (moved, _) = r.done(Request::Move {
+        sources: vec![short.clone()],
+        folder: r.text("loin"),
+        on_conflict,
+    });
+    assert_eq!(
+        (r.names("loin"), r.names("de").len()),
+        (vec![long.to_string()], 0)
+    );
+    r.done(Request::Undo { id: moved });
+    assert_eq!(r.names("de"), [long]);
+    let paths = vec![
+        short_name(&r.at("de").join(long))
+            .unwrap()
+            .to_string_lossy()
+            .into_owned(),
+    ];
+    let (binned, _) = r.done(Request::Recycle { paths });
+    assert!(r.names("de").is_empty());
+    r.done(Request::Undo { id: binned });
+    assert_eq!(r.names("de"), [long]);
+
+    let again = short_name(&r.at("de").join(long))
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let paths = vec![again, r.at("de").join(long).to_string_lossy().into_owned()];
+    let why = r.agent.refused(Request::Recycle { paths });
+    assert!(why.contains("donné deux fois"), "{why}");
+}
+
+/// A junction to the folder of the sources is that folder; given as the item, it is itself.
+#[test]
+fn a_junction_is_the_folder_it_leads_to() {
+    let mut r = Real::new("junction");
+    for dir in ["de/sous", "vers"] {
+        std::fs::create_dir_all(r.at(dir)).unwrap();
+    }
+    std::fs::write(r.at(r"de\a.txt"), "un").unwrap();
+    let mut mklink = std::process::Command::new("cmd");
+    let mklink = mklink
+        .args(["/c", "mklink", "/J"])
+        .arg(r.at("lien"))
+        .arg(r.at("de"));
+    assert!(mklink.output().unwrap().status.success());
+    let on_conflict = OnClash::Ask;
+    for (from, to) in [(r"de\a.txt", "lien"), (r"lien\a.txt", "de")] {
+        let why = r.agent.refused(Request::Move {
+            sources: vec![r.text(from)],
+            folder: r.text(to),
+            on_conflict,
+        });
+        assert_eq!(why, "Ces éléments sont déjà dans ce dossier.");
+    }
+    let why = r.agent.refused(Request::Copy {
+        sources: vec![r.text("de")],
+        folder: r.text(r"lien\sous"),
+        on_conflict,
+    });
+    assert_eq!(why, "Impossible de copier « de » dans lui-même.");
+    let why = r.agent.refused(Request::Recycle {
+        paths: vec![r.text(r"de\a.txt"), r.text(r"lien\a.txt")],
+    });
+    assert!(why.contains("le même élément"), "{why}");
+
+    // the link goes, and what it leads to stays
+    r.done(Request::Move {
+        sources: vec![r.text("lien")],
+        folder: r.text("vers"),
+        on_conflict,
+    });
+    assert_eq!(r.names("vers"), ["lien"]);
+    assert_eq!(r.read(r"de\a.txt").as_deref(), Some("un"));
+    let moved = std::fs::symlink_metadata(r.at(r"vers\lien")).unwrap();
+    assert!(moved.is_symlink(), "still a link");
+}
+
+/// What packing leaves out is told, by name.
+#[test]
+fn a_link_not_packed_is_told() {
+    let mut r = Real::new("packed");
+    std::fs::create_dir_all(r.at("de")).unwrap();
+    std::fs::create_dir_all(r.at("vers")).unwrap();
+    std::fs::write(r.at(r"de\a.txt"), "un").unwrap();
+    let mut mklink = std::process::Command::new("cmd");
+    let mklink = mklink
+        .args(["/c", "mklink", "/J"])
+        .arg(r.at(r"de\lien"))
+        .arg(r.at("vers"));
+    assert!(mklink.output().unwrap().status.success());
+    let (id, _) = r.agent.started(Request::Compress {
+        sources: vec![r.text("de")],
+        archive: r.text("de.zip"),
+    });
+    let left = r.agent.operation(id, 60).left_out;
+    assert_eq!(
+        (left.links, left.links_named),
+        (1, vec![r"de\lien".to_string()])
+    );
+}
+
+#[test]
+fn copied_renamed_moved_then_undone() {
+    let mut r = Real::new("real");
+    for dir in ["de/sous", "vers", "loin"] {
+        std::fs::create_dir_all(r.at(dir)).unwrap();
+    }
+    std::fs::write(r.at(r"de\a.txt"), "un").unwrap();
+    std::fs::write(r.at(r"de\sous\b.txt"), "deux").unwrap();
+
+    let (sources, folder) = (
+        vec![r.text(r"de\a.txt"), r.text(r"de\sous")],
+        r.text("vers"),
+    );
+    let on_conflict = OnClash::Ask;
+    let (_, made) = r.done(Request::Copy {
         sources,
         folder,
         on_conflict,
     });
     assert_eq!(made.len(), 2, "{made:?}");
-    assert_eq!(read(r"vers\a.txt").as_deref(), Some("un"));
-    assert_eq!(read(r"vers\sous\b.txt").as_deref(), Some("deux"));
+    assert_eq!(r.read(r"vers\a.txt").as_deref(), Some("un"));
+    assert_eq!(r.read(r"vers\sous\b.txt").as_deref(), Some("deux"));
 
-    let (_, made) = done(Request::Rename {
-        path: text(r"vers\a.txt"),
+    let (_, made) = r.done(Request::Rename {
+        path: r.text(r"vers\a.txt"),
         name: "A.txt".into(),
     });
-    assert_eq!(made, [text(r"vers\A.txt")]);
-    let (path, name) = (text(r"vers\A.txt"), "c.txt".into());
-    done(Request::Rename { path, name });
-    assert_eq!(read(r"vers\c.txt").as_deref(), Some("un"));
+    assert_eq!(made, [r.text(r"vers\A.txt")]);
+    let (path, name) = (r.text(r"vers\A.txt"), "c.txt".into());
+    r.done(Request::Rename { path, name });
+    assert_eq!(r.read(r"vers\c.txt").as_deref(), Some("un"));
 
-    let (moved, made) = done(Request::Move {
-        sources: vec![text(r"vers\c.txt"), text(r"vers\sous")],
-        folder: text("loin"),
+    let (moved, made) = r.done(Request::Move {
+        sources: vec![r.text(r"vers\c.txt"), r.text(r"vers\sous")],
+        folder: r.text("loin"),
         on_conflict,
     });
     assert_eq!(made.len(), 2, "{made:?}");
-    assert_eq!(read(r"loin\sous\b.txt").as_deref(), Some("deux"));
-    assert!(!at(r"vers\c.txt").exists() && !at(r"vers\sous").exists());
+    assert_eq!(r.read(r"loin\sous\b.txt").as_deref(), Some("deux"));
+    assert!(!r.at(r"vers\c.txt").exists() && !r.at(r"vers\sous").exists());
 
-    done(Request::Undo { id: moved });
-    assert_eq!(read(r"vers\c.txt").as_deref(), Some("un"));
-    assert_eq!(read(r"vers\sous\b.txt").as_deref(), Some("deux"));
-    assert!(!at(r"loin\c.txt").exists() && !at(r"loin\sous").exists());
+    r.done(Request::Undo { id: moved });
+    assert_eq!(r.read(r"vers\c.txt").as_deref(), Some("un"));
+    assert_eq!(r.read(r"vers\sous\b.txt").as_deref(), Some("deux"));
+    assert!(!r.at(r"loin\c.txt").exists() && !r.at(r"loin\sous").exists());
 
     // packed, then one file taken out of the archive
-    let archive = text(r"loin\tout.zip");
-    done(Request::Compress {
-        sources: vec![text(r"vers\sous")],
+    let archive = r.text(r"loin\tout.zip");
+    r.done(Request::Compress {
+        sources: vec![r.text(r"vers\sous")],
         archive: archive.clone(),
     });
-    done(Request::Copy {
+    r.done(Request::Copy {
         sources: vec![format!(r"{archive}\sous\b.txt")],
-        folder: text("loin"),
+        folder: r.text("loin"),
         on_conflict,
     });
-    assert_eq!(read(r"loin\b.txt").as_deref(), Some("deux"));
+    assert_eq!(r.read(r"loin\b.txt").as_deref(), Some("deux"));
 
     // what is not there, a name taken, a file or an archive as a folder: nothing starts
     for body in [
         Request::Recycle {
-            paths: vec![text(r"de\parti.txt")],
+            paths: vec![r.text(r"de\parti.txt")],
         },
         Request::Rename {
-            path: text(r"vers\c.txt"),
+            path: r.text(r"vers\c.txt"),
             name: "SOUS".into(),
         },
         Request::CreateFolder {
             path: format!(r"{archive}\neuf"),
         },
         Request::CreateFolder {
-            path: text(r"vers\c.txt\neuf"),
+            path: r.text(r"vers\c.txt\neuf"),
         },
     ] {
-        agent.refused(body);
+        r.agent.refused(body);
     }
 }

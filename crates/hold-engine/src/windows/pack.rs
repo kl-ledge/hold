@@ -8,7 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use hold_archive::{ArchiveError, CompressOptions, Format, Table, Watcher};
+use hold_archive::{ArchiveError, CompressOptions, Format, LINKS_NAMED, Table, Watcher};
 use hold_core::messages::WRONG_PASSWORD;
 use hold_core::ops::{Done, Failure, OnConflict, Outcome, PackFormat, Progress, Source};
 use hold_core::path;
@@ -16,7 +16,7 @@ use hold_core::settings::PackLevel;
 use hold_win::wide::verbatim;
 
 use super::extract::{PAUSED_TICK, Stop, needs_password};
-use super::ops::{Given, Run, free_path, name_of, stamp_of};
+use super::ops::{Given, Run, folder_there, free_path, name_of, stamp_of};
 use crate::ops::OpCtl;
 
 /// How hard a new archive is compressed, from 0 to 9 (`archives.level`): « Normale » is what
@@ -113,7 +113,7 @@ impl Run<'_> {
         );
         let failed = match made {
             Ok(stats) => {
-                self.out.links = stats.skipped_links;
+                self.left_out(stats.skipped_links, stats.links_named);
                 self.out.done.push(archive_made(stats.path, &stats.folders));
                 stats.failed
             }
@@ -175,6 +175,13 @@ impl Run<'_> {
         let kept: Vec<PathBuf> = archives.iter().flat_map(parts).collect();
         let mut used = Vec::new();
         self.each(&opened, archives.len() > 1, |sub, archive, table| {
+            // (gone since the last archive)
+            if sub.ctl.quiet()
+                && let Err(gone) = folder_there(dest)
+            {
+                sub.out.fatal = Some(gone);
+                return;
+            }
             let into = match table.single_root() {
                 Some(_) => dest.to_path_buf(),
                 None => {
@@ -280,6 +287,13 @@ impl Run<'_> {
             }
         }
         self.out.links += out.links;
+        let named = out.links_named.into_iter().map(|link| match several {
+            true => format!("{}\\{link}", name_of(archive)),
+            false => link,
+        });
+        self.out.links_named.extend(named);
+        self.out.links_named.truncate(LINKS_NAMED);
+        self.out.skipped += out.skipped;
         self.out.files += out.files;
         self.out.unverified |= out.unverified;
         self.out.open_ended |= out.open_ended;

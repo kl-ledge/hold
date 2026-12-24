@@ -26,6 +26,17 @@ use hold_core::state::{
     RoomChoice,
 };
 
+/// What [`OpSource::look`] finds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Looked {
+    /// A folder; a link to one is one, as in the lists.
+    pub is_dir: bool,
+    /// Where it really is, under the name the disk has for it: the folders above are gone through
+    /// as [`OpSource::settled`] does, and a link is itself, not what it leads to. The path looked at
+    /// when the disk does not say.
+    pub real: PathBuf,
+}
+
 /// Where operations are carried out: the disk (`hold-win`), or a test's fake.
 pub trait OpSource: Send + Sync + 'static {
     /// The lanes the paths of an operation hold (their physical disks, the network). Blocks:
@@ -45,15 +56,20 @@ pub trait OpSource: Send + Sync + 'static {
         let _ = path;
         None
     }
-    /// Whether what is at `path` on the disk is a folder; a link to a folder is one, as in the
-    /// lists. Blocks: called on a request's thread.
+    /// What is at `path` on the disk. Blocks: called on a request's thread.
     ///
     /// # Errors
     ///
     /// [`ListError::NotFound`] for nothing there, else why it cannot be looked at.
-    fn look(&self, path: &Path) -> Result<bool, ListError> {
+    fn look(&self, path: &Path) -> Result<Looked, ListError> {
         let _ = path;
         Err(ListError::NotFound)
+    }
+    /// Where the folder `path` really is: through every link, `subst` drive and short name; `None`
+    /// when the disk does not say. Blocks: called on a request's thread.
+    fn settled(&self, path: &Path) -> Option<PathBuf> {
+        let _ = path;
+        None
     }
     /// A name for the file or folder at `path`, when one is there (names compared without
     /// case, as Windows does): the name as typed, which may differ in case from the disk's.
@@ -163,6 +179,7 @@ impl Operations {
             cancel: Arc::default(),
             paused: Arc::default(),
             verify: self.shared.verify.load(Ordering::SeqCst),
+            quiet: job.quiet,
             shared: self.shared.clone(),
             sink: self.sink.clone(),
             replies: Mutex::new(waiting),
@@ -447,6 +464,8 @@ struct CtlInner {
     paused: Arc<AtomicBool>,
     /// `copies.verify` when it started.
     verify: bool,
+    /// An agent's ([`OpJob::quiet`]).
+    quiet: bool,
     shared: Arc<Shared>,
     sink: Arc<dyn OpSink>,
     replies: Mutex<Receiver<Reply>>,
@@ -466,6 +485,11 @@ impl OpCtl {
     /// Set when the operation is cancelled: the engine's own flag.
     pub fn cancel_flag(&self) -> Arc<AtomicBool> {
         self.0.cancel.clone()
+    }
+
+    /// Whether an agent asked for it.
+    pub fn quiet(&self) -> bool {
+        self.0.quiet
     }
 
     /// Set while the operation is paused: the engine's own flag.
@@ -562,6 +586,14 @@ impl OpCtl {
     pub(crate) fn answering(
         answer: impl Fn(&[Conflict]) -> Vec<(PathBuf, Resolve)> + Send + Sync + 'static,
     ) -> Self {
+        Self::answering_as(false, answer)
+    }
+
+    /// [`answering`](Self::answering), for an agent's operation when `quiet`.
+    pub(crate) fn answering_as(
+        quiet: bool,
+        answer: impl Fn(&[Conflict]) -> Vec<(PathBuf, Resolve)> + Send + Sync + 'static,
+    ) -> Self {
         struct Answers<F> {
             answer: F,
             replies: Mutex<Sender<Reply>>,
@@ -586,6 +618,7 @@ impl OpCtl {
             cancel: Arc::default(),
             paused: Arc::default(),
             verify: false,
+            quiet,
             shared: Arc::default(),
             sink: Arc::new(Answers {
                 answer,

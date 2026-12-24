@@ -7,7 +7,7 @@ use std::sync::Arc;
 use hold_core::agents::protocol::{
     FilesReply, FolderReply, Item, NamesReply, OnClash, OperationReply, Reply, Request, StatusReply,
 };
-use hold_core::ops::{CheckFailed, OpId};
+use hold_core::ops::{CheckFailed, LeftOut, OpId};
 use hold_core::search::{Advanced, ContentRule, DateRule, Places, SizeRule};
 use hold_core::sort::{SortDir, SortKey, SortSpec};
 use hold_core::state::AgentOpState;
@@ -781,6 +781,14 @@ impl Server {
             AgentOpState::Done if op.undone => ("done", "It is over, and was undone since."),
             AgentOpState::Done => ("done", "It is over, without error."),
         };
+        let left_out = self.left_out(&op.left_out);
+        let (state, meaning) = match op.state {
+            AgentOpState::Done if !op.undone && !left_out.is_empty() => (
+                "done_with_items_left_out",
+                "It is over, but not everything is in it: left_out says what is missing, and results lists what was made. Tell the person before removing any original.",
+            ),
+            _ => (state, meaning),
+        };
         let errors = op.errors.into_iter().take(MOST as usize).map(|e| NotDone {
             item: (!e.name.is_empty()).then(|| item_name(&e.name, &self.caller)),
             why: match e.check {
@@ -814,9 +822,37 @@ impl Server {
             percent: op.percent,
             undoable: op.undoable,
             missing,
+            left_out,
             errors,
             results,
         })
+    }
+
+    /// What an operation left out without an error, in sentences.
+    fn left_out(&self, left: &LeftOut) -> Vec<String> {
+        let mut said = Vec::new();
+        if left.links > 0 {
+            let named = left.links_named.iter().map(|n| item_name(n, &self.caller));
+            let named = named.collect::<Vec<_>>().join(", ");
+            let (links, were) = match left.links {
+                1 => ("link", "was"),
+                _ => ("links", "were"),
+            };
+            let first = match (left.links_named.len() as u64) < left.links {
+                true => ", the first",
+                false => "",
+            };
+            said.push(format!(
+                "{} {links} (symbolic links or junctions) {were} left out, with what they lead to{first}: {named}.",
+                left.links
+            ));
+        }
+        match left.skipped {
+            0 => {}
+            1 => said.push("1 item was skipped, its name being taken.".into()),
+            n => said.push(format!("{n} items were skipped, their names being taken.")),
+        }
+        said
     }
 
     fn status_text(&self, status: StatusReply) -> String {
@@ -915,6 +951,9 @@ struct Operation {
     undoable: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     missing: Vec<String>,
+    /// What it did not do, without an error.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    left_out: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     errors: Vec<NotDone>,
     /// The paths of what it made.
