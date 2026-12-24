@@ -416,7 +416,7 @@ class Component extends DCLogic {
           this.row('Colonnes', [], { sub: 'Cochées : affichées. Glisser pour l’ordre.',
             list: this.firstEdge([['Nom', 'toujours affiché', true, 'fixe'], ['Ext.', 'l’extension à part, comme Total Commander', true, ''], ['Taille', '', true, ''], ['Modifié', 'date et heure', true, ''], ['Attributs', 'L, C, S, A ; ou Créé, au choix', false, '']].map(([a, b, on, tag]) => this.item(a, b, { ...this.boxed(on, { boxOpacity: tag ? '0.5' : '1' }), grip: true, w1: '120px', tag }))) }) ] },
         { name: 'Couleurs des fichiers', rows: [
-          this.row('Règles', [this.toggle(true)], { sub: 'La première règle qui va colore le nom',
+          this.row('Règles', [this.toggle(true)], { sub: 'La première règle qui s’applique colore le nom',
             list: this.firstEdge([['*.exe *.msi *.bat *.cmd *.ps1', 'Programmes', '#e07a5f'], ['*.zip *.7z *.rar *.tar *.gz', 'Archives', '#c9a24a'], ['Fichiers cachés', 'Attribut H', '#8a847c']].map(([a, b, dot]) => this.item(a, b, { dot, grip: true, cls1: 'mono', w1: '260px', c2: 'var(--ink2)' }))),
             listButtons: ['Ajouter une règle', 'Modifier…'] }) ] } ],
       footText: 'Les changements sont enregistrés aussitôt.', resetLabel: 'Rétablir cette rubrique' };
@@ -542,7 +542,7 @@ class Component extends DCLogic {
     // the light theme darkens a rule's colour until it reads on the pane (contrast 4.5:1)
     const forTheme = (c) => theme === 'clair' ? ({ '#e07a5f': '#b4472e', '#c9a24a': '#8a6a12', '#5f9ec9': '#2f6f9e', '#8a847c': '#6b655d' }[c] || c) : c;
     const file = (name, ext, size, color, bg) => ({ name, ext, size, color: color ? forTheme(color) : 'var(--ink)', bg: bg || 'transparent' });
-    if (sc === 'couleur') dialog = { w: '600px', title: 'Modifier la règle « Archives »', text: 'Le nom des fichiers qui vont prend cette couleur ; le fond, le curseur et les fichiers marqués gardent l’accent.',
+    if (sc === 'couleur') dialog = { w: '600px', title: 'Modifier la règle « Archives »', text: 'Le nom des fichiers visés prend cette couleur ; le fond, le curseur et les fichiers marqués gardent l’accent.',
       rows: [
         { label: 'Nom', cells: [inp('Archives', '260px', { cls: '', size: '13px' })], hint: '' },
         { label: 'Fichiers', cells: [{ seg: seg(['Par masque', 'Par attribut'], 0) }], hint: '' },
@@ -550,7 +550,7 @@ class Component extends DCLogic {
         { label: 'Couleur', cells: [{ swatches: swatch('#c9a24a') }, inp('#C9A24A', '96px')], hint: 'Ajustée au thème clair pour rester lisible.', hintColor: 'var(--ink2)' } ],
       preview: [file('sauvegarde-2026', 'zip', '1,4 Go', '#c9a24a'), file('photos-noel', '7z', '812 Mo', '#c9a24a'), file('notes', 'txt', '4 Ko'), file('setup', 'exe', '96 Mo', '#e07a5f')],
       items: [], left: 'Supprimer la règle', foot: '', buttons: [this.btn('Annuler', 'quiet'), this.btn('Enregistrer', 'primary')] };
-    if (sc === 'couleur-attribut') dialog = { w: '600px', title: 'Nouvelle règle de couleur', text: 'Le nom des fichiers qui vont prend cette couleur ; le fond, le curseur et les fichiers marqués gardent l’accent.',
+    if (sc === 'couleur-attribut') dialog = { w: '600px', title: 'Nouvelle règle de couleur', text: 'Le nom des fichiers visés prend cette couleur ; le fond, le curseur et les fichiers marqués gardent l’accent.',
       rows: [
         { label: 'Nom', cells: [inp('Lecture seule', '260px', { cls: '', size: '13px' })], hint: 'Proposé d’après l’attribut ; modifiable.', hintColor: 'var(--ink2)' },
         { label: 'Fichiers', cells: [{ seg: seg(['Par masque', 'Par attribut'], 1) }], hint: '' },
