@@ -113,6 +113,9 @@ pub enum Work {
         /// The conflicts answered, by the path of the file that existed: given again when
         /// the operation is redone (Ctrl Y), « avec les mêmes choix de conflit ».
         answers: Vec<(PathBuf, Resolve)>,
+        /// The file copied that each of `answers` was given for, in their order: several can go to
+        /// one place, and an answer serves no other file.
+        asked: Vec<PathBuf>,
     },
     /// Copies of `sources` in their own folder, each under its free name (`nom (2).ext`), or
     /// `name` for a single one (Shift F5's window).
@@ -166,6 +169,8 @@ pub enum Work {
         on_conflict: OnConflict,
         /// The conflicts answered, by the path of the file that existed.
         answers: Vec<(PathBuf, Resolve)>,
+        /// The file each of `answers` was given for: its path in its archive, after the archive's.
+        asked: Vec<PathBuf>,
     },
     /// Extracts a file of an archive to a read-only temporary copy, which is then opened with its
     /// default program ([`Outcome::copy`]). Not undone: it leaves nothing of the person's.
@@ -200,6 +205,8 @@ pub enum Work {
         on_conflict: OnConflict,
         /// The conflicts answered, by the path of the file that existed.
         answers: Vec<(PathBuf, Resolve)>,
+        /// The file each of `answers` was given for: its path in its archive, after the archive's.
+        asked: Vec<PathBuf>,
     },
     /// Reads all of `archives` and compares it with what was packed, writing nothing (Alt Shift F9).
     /// Not undone: there is nothing to undo.

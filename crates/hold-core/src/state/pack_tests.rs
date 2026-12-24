@@ -322,6 +322,7 @@ fn alt_f9_opens_its_window() {
             dest: r"E:\sortie".into(),
             on_conflict: OnConflict::Skip,
             answers: Vec::new(),
+            asked: Vec::new(),
         }
     );
     // from inside: the archive's folder, and a relative path is still none of the archive's
@@ -355,6 +356,7 @@ fn work(kind: &str, n: usize) -> Work {
             dest: r"D:\Images".into(),
             on_conflict: OnConflict::Ask,
             answers: Vec::new(),
+            asked: Vec::new(),
         },
         _ => Work::Check { archives },
     }
@@ -651,6 +653,7 @@ fn a_conflict_s_answer_is_kept_for_a_redo() {
         modified_ms: 0,
     };
     let conflict = Conflict {
+        source: r"D:\un.zip\a.txt".into(),
         name: "a.txt".into(),
         folder: r"D:\Images".into(),
         new: there,
@@ -669,5 +672,8 @@ fn a_conflict_s_answer_is_kept_for_a_redo() {
     core.on_op_done(undo.id, done("x"));
     let redo = act(&mut core, Action::Redo).ops.remove(0);
     let given = vec![(PathBuf::from(r"D:\Images\a.txt"), Resolve::Replace)];
-    assert!(matches!(redo.work, Work::Unpack { answers, .. } if answers == given));
+    assert!(matches!(&redo.work, Work::Unpack { answers, .. } if *answers == given));
+    // with the file it was given for
+    let source = [PathBuf::from(r"D:\un.zip\a.txt")];
+    assert!(matches!(&redo.work, Work::Unpack { asked, .. } if *asked == source));
 }
