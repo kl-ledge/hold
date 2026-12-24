@@ -1,0 +1,214 @@
+import { ACCENT_TINTS } from "../lib/accent";
+import type { Installed, SettingChange, SettingsSection, SettingsValues, Terminal } from "../lib/snapshot";
+
+/** What a setting's text depends on beyond its value. */
+export interface FactContext {
+  /** Berth is installed (« Comme Berth » is offered). */
+  berth: boolean;
+  /** What this PC has, for the terminal chosen by default. */
+  terminals: Installed | null;
+}
+
+/** A simple setting: a variant of `SettingChange` but « Rétablir ». */
+export type SettingKey = Exclude<SettingChange["key"], "reset">;
+
+/** The settings « Rétablir cette rubrique » puts back, by section (dev-back's contract, 38dd9af). */
+export const SECTION_KEYS: Record<SettingsSection, readonly SettingKey[]> = {
+  general: ["theme", "accent", "startupTabs", "startupPanes"],
+  display: ["textSize", "showHidden"],
+  panes: ["newTabView", "newTabSort", "newTabPath", "newTabAt", "functionBar", "letters"],
+  commandLine: ["commandLine", "terminal"],
+};
+
+/** Each section's name, as the list writes it. */
+export const SECTION_NAMES: Record<SettingsSection, string> = {
+  general: "Général",
+  display: "Affichage",
+  panes: "Volets et onglets",
+  commandLine: "Ligne de commande",
+};
+
+/** Each setting's label, as its row writes it. */
+export const LABELS: Record<SettingKey, string> = {
+  theme: "Thème",
+  accent: "Accent",
+  startupTabs: "À l’ouverture",
+  startupPanes: "Volets",
+  textSize: "Taille du texte",
+  showHidden: "Fichiers cachés et système",
+  newTabView: "Vue d’un nouvel onglet",
+  newTabSort: "Tri d’un nouvel onglet",
+  newTabPath: "Nouvel onglet (Ctrl T)",
+  newTabAt: "Position",
+  functionBar: "Barre des touches de fonction",
+  letters: "Une lettre seule",
+  commandLine: "Ligne de commande",
+  terminal: "Terminal",
+  editor: "Éditeur",
+  commandHistory: "Historique",
+};
+
+/** The choices of the segmented rows, as their buttons write them. */
+export const CHOICES: Partial<Record<SettingKey, Record<string, string>>> = {
+  theme: { berth: "Comme Berth", system: "Comme Windows", light: "Clair", dark: "Sombre" },
+  startupTabs: { restore: "Rouvrir les onglets de la dernière fois", home: "Un onglet sur le dossier personnel" },
+  startupPanes: { one: "Un volet", two: "Deux volets", last: "Comme la dernière fois" },
+  textSize: { small: "Petite", normal: "Normale", large: "Grande" },
+  newTabView: { details: "Détails", icons: "Icônes" },
+  newTabPath: { same: "Sur le même dossier", home: "Sur le dossier personnel" },
+  newTabAt: { afterActive: "Après l’onglet actif", end: "À la fin" },
+  letters: { commandLine: "Va dans la ligne de commande", quickJump: "Saute au nom" },
+};
+
+/** « Terminal Windows » or « Console Windows ». */
+export const HOSTS = { wt: "Terminal Windows", console: "Console Windows" } as const;
+
+/**
+ * The shell's name in its list (« Ubuntu (WSL) » for a distribution).
+ * @param terminal - The terminal.
+ * @returns Its name.
+ */
+export function shellName(terminal: Terminal): string {
+  switch (terminal.shell) {
+    case "pwsh":
+      return "PowerShell 7";
+    case "powershell":
+      return "Windows PowerShell";
+    case "cmd":
+      return "Invite de commandes";
+    case "wsl":
+      return `${terminal.distro ?? "WSL"} (WSL)`;
+  }
+}
+
+/**
+ * The terminal Ctrl Alt T opens when none is chosen (`null`): Terminal Windows and PowerShell 7 when they are on this
+ * PC, else the console and Windows PowerShell, which always are (spec, « Ligne de commande »).
+ * @param chosen - The setting, `null` for none chosen.
+ * @param installed - What this PC has, `null` until found.
+ * @returns The terminal the lists show.
+ */
+export function effectiveTerminal(chosen: Terminal | null, installed: Installed | null): Terminal {
+  if (chosen) return chosen;
+  return { host: installed?.wt ? "wt" : "console", shell: installed?.pwsh ? "pwsh" : "powershell", distro: null };
+}
+
+/**
+ * A sort entry's text: « Nom, croissant » … « Taille, décroissant »; the date is « Modifié », as its column.
+ * @param by - The column.
+ * @param desc - Descending.
+ * @returns The text.
+ */
+export function sortText(by: string, desc: boolean): string {
+  const column = { name: "Nom", ext: "Ext.", modified: "Modifié", size: "Taille" }[by] ?? by;
+  return `${column}, ${desc ? "décroissant" : "croissant"}`;
+}
+
+/**
+ * A setting's value in the settings, as `settings_apply` would send it.
+ * @param key - The setting.
+ * @param v - The values (or the defaults).
+ * @returns The change that sets it to that value.
+ */
+export function changeOf(key: SettingKey, v: SettingsValues): SettingChange {
+  switch (key) {
+    case "theme":
+      return { key, value: v.theme };
+    case "accent":
+      return { key, value: v.accent };
+    case "startupTabs":
+      return { key, value: v.startup.tabs };
+    case "startupPanes":
+      return { key, value: v.startup.panes };
+    case "textSize":
+      return { key, value: v.display.textSize };
+    case "showHidden":
+      return { key, value: v.showHidden };
+    case "newTabView":
+      return { key, value: v.panes.newTabView };
+    case "newTabSort":
+      return { key, value: v.panes.newTabSort };
+    case "newTabPath":
+      return { key, value: v.panes.newTabPath };
+    case "newTabAt":
+      return { key, value: v.panes.newTabAt };
+    case "functionBar":
+      return { key, value: v.functionBar };
+    case "letters":
+      return { key, value: v.letters };
+    case "commandLine":
+      return { key, value: v.commandLine.visible };
+    case "terminal":
+      return { key, value: v.commandLine.terminal };
+    case "editor":
+      return { key, value: v.editor };
+    case "commandHistory":
+      return { key, value: [] };
+  }
+}
+
+/**
+ * A value as its control writes it, for the list of « Rétablir » (« Oui → Non »): a switch says Oui or Non.
+ * @param change - The setting and its value.
+ * @param ctx - Berth and the terminals.
+ * @returns The text.
+ */
+export function controlText(change: SettingChange, ctx: FactContext): string {
+  if (change.key === "reset") return SECTION_NAMES[change.value];
+  if (typeof change.value === "boolean") return change.value ? "Oui" : "Non";
+  const text = valueText(change, ctx);
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/**
+ * A value as the bottom line says it: a switch says « affichés » or « masqués » (spec, « Compléments pour la PR 5 »).
+ * @param change - The setting and its value.
+ * @param ctx - Berth and the terminals.
+ * @returns The text.
+ */
+export function valueText(change: SettingChange, ctx: FactContext): string {
+  const choices = CHOICES[change.key as SettingKey];
+  if (change.key === "theme" && change.value === "berth" && !ctx.berth) return "Comme Windows";
+  if (choices && typeof change.value === "string") return choices[change.value] ?? change.value;
+  switch (change.key) {
+    case "accent":
+      if (change.value === null) return ctx.berth ? "celui de Berth" : ACCENT_TINTS.coral.name;
+      return ACCENT_TINTS[change.value].name;
+    case "newTabSort":
+      return sortText(change.value.by, change.value.desc);
+    case "terminal": {
+      const t = effectiveTerminal(change.value, ctx.terminals);
+      return `${HOSTS[t.host]}, ${shellName(t)}`;
+    }
+    case "showHidden":
+      return change.value ? "affichés" : "masqués";
+    case "functionBar":
+    case "commandLine":
+      return change.value ? "affichée" : "masquée";
+    case "editor":
+      // the program by its file's name: « Éditeur : notepad++.exe. »
+      return change.value === null ? "Celui de Windows pour ce type" : (change.value.split(/[\\/]/).pop() ?? change.value);
+    default:
+      return "";
+  }
+}
+
+/**
+ * The settings of a section not at their default, with their value and their default, for the list of « Rétablir ».
+ * @param section - The section.
+ * @param values - The values.
+ * @param defaults - The defaults.
+ * @param ctx - Berth and the terminals.
+ * @returns Each setting's label, « avant » and « après ».
+ */
+export function resetList(
+  section: SettingsSection,
+  values: SettingsValues,
+  defaults: SettingsValues,
+  ctx: FactContext,
+): { key: SettingKey; label: string; before: string; after: string }[] {
+  return SECTION_KEYS[section]
+    .map((key) => ({ key, now: changeOf(key, values), then: changeOf(key, defaults) }))
+    .filter(({ now, then }) => JSON.stringify(now.value) !== JSON.stringify(then.value))
+    .map(({ key, now, then }) => ({ key, label: LABELS[key], before: controlText(now, ctx), after: controlText(then, ctx) }));
+}
