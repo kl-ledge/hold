@@ -76,7 +76,8 @@ impl OpSource for WinOps {
                 folder: _,
                 on_conflict,
                 answers,
-            } => run.transfer(*mode, sources, dest, *on_conflict, answers),
+                asked,
+            } => run.transfer(*mode, sources, dest, (*on_conflict, &given(asked, answers))),
             Work::Duplicate { sources, name } => run.duplicate(sources, name.as_deref()),
             Work::Recycle { sources } => run.recycle(sources),
             Work::Delete { sources } => run.delete(sources),
@@ -91,7 +92,11 @@ impl OpSource for WinOps {
                 folder: _,
                 on_conflict,
                 answers,
-            } => run.extract(archive, members, base, dest, (*on_conflict, answers)),
+                asked,
+            } => {
+                let how = (*on_conflict, &*given(asked, answers));
+                run.extract(archive, members, base, dest, how);
+            }
             Work::OpenMember { archive, member } => run.open_member(archive, member),
             Work::Compress {
                 sources,
@@ -105,7 +110,8 @@ impl OpSource for WinOps {
                 dest,
                 on_conflict,
                 answers,
-            } => run.unpack(archives, dest, (*on_conflict, answers)),
+                asked,
+            } => run.unpack(archives, dest, (*on_conflict, &given(asked, answers))),
             Work::Check { archives } => run.check(archives),
             Work::Steps(steps) => run.steps(steps),
         }
@@ -486,7 +492,7 @@ impl<'a> Run<'a> {
 
     /// A tracker for the engine: the operation's flags, its progress, and (for a copy) its
     /// questions, every file a « Replace » writes over kept in the recycle bin.
-    fn tracker(&self, questions: Option<(OnConflict, &[(PathBuf, Resolve)])>) -> Arc<Tracker> {
+    fn tracker(&self, questions: Option<(OnConflict, &[Given])>) -> Arc<Tracker> {
         let mut t = Tracker::new(Box::new(|_, _, _| {}), self.ctl.cancel_flag());
         t.paused = self.ctl.pause_flag();
         t.limit = self.ctl.limit_flag();
@@ -626,8 +632,7 @@ impl<'a> Run<'a> {
         mode: Mode,
         sources: &[Source],
         dest: &Path,
-        rule: OnConflict,
-        answers: &[(PathBuf, Resolve)],
+        how: (OnConflict, &[Given]),
     ) {
         let target = target_at(dest, sources.len() == 1);
         if target.create {
@@ -640,7 +645,7 @@ impl<'a> Run<'a> {
                 }
             }
         }
-        let t = self.tracker(Some((rule, answers)));
+        let t = self.tracker(Some(how));
         let kind = match mode {
             Mode::Copy => Transfer::Copy,
             Mode::Move => Transfer::Move,
@@ -1114,22 +1119,38 @@ impl<'a> Run<'a> {
     }
 }
 
+/// An answer of the operation done again: the file it was given for, the place it had, the answer.
+pub(super) type Given = (PathBuf, PathBuf, Resolve);
+
+/// The answers of an operation, each with the file it was given for.
+fn given(asked: &[PathBuf], answers: &[(PathBuf, Resolve)]) -> Vec<Given> {
+    let both = asked.iter().zip(answers);
+    both.map(|(src, (dst, r))| (src.clone(), dst.clone(), r.clone()))
+        .collect()
+}
+
 /// The engine's conflicts answered: those given before (a redo's), those the rule « Si un
 /// fichier existe » settles, then the rest asked of the view; `None` cancels the copy.
 ///
 /// Several sources can go to one place (the results of a search): the view answers in the order it
-/// is asked, and each source has the answer given for it.
+/// is asked, and each source has the answer given for it. An answer given before serves its own
+/// source only, whatever the questions (a move from two volumes asks one for each, and each
+/// archive has its own): a source that has none follows the rule.
 pub(super) fn ask(
     ctl: &OpCtl,
     rule: OnConflict,
-    given: &[(PathBuf, Resolve)],
+    given: &[Given],
     list: &[fastcopy::Conflict],
 ) -> Option<Vec<fastcopy::Resolve>> {
-    let mut before = given_before(given, list);
+    let mut before: HashMap<(String, String), VecDeque<Resolve>> = HashMap::new();
+    for (src, dst, r) in given {
+        let its = before.entry((path::key(src), path::key(dst))).or_default();
+        its.push_back(r.clone());
+    }
     let preset = |c: &fastcopy::Conflict| -> Option<Resolve> {
-        if let Some(given) = before.get_mut(&path::key(&c.dst)) {
-            // (none: they do not tell whose they were)
-            return given.pop_front();
+        let its = before.get_mut(&(path::key(&c.src), path::key(&c.dst)));
+        if let Some(given) = its.and_then(VecDeque::pop_front) {
+            return Some(given);
         }
         match rule {
             OnConflict::Ask => None,
@@ -1177,38 +1198,13 @@ fn by_place(answers: &[(PathBuf, Resolve)]) -> HashMap<String, VecDeque<Resolve>
     by
 }
 
-/// The answers of the operation done again, for the conflicts of `list`. A place that several
-/// answers were given for has them only when they fit: one for each conflict, or all the same and
-/// enough of them. Otherwise it has none, and is asked about again: they came from two
-/// questions, and one source would get the answer of another.
-fn given_before(
-    given: &[(PathBuf, Resolve)],
-    list: &[fastcopy::Conflict],
-) -> HashMap<String, VecDeque<Resolve>> {
-    if given.is_empty() {
-        return HashMap::new();
-    }
-    let mut conflicts: HashMap<String, usize> = HashMap::new();
-    for c in list {
-        *conflicts.entry(path::key(&c.dst)).or_default() += 1;
-    }
-    let mut by = by_place(given);
-    for (place, answers) in &mut by {
-        let n = conflicts.get(place).copied().unwrap_or(0);
-        let same = answers.iter().all(|r| *r == answers[0]);
-        if answers.len() != n && !(same && answers.len() > n) {
-            answers.clear();
-        }
-    }
-    by
-}
-
 /// The engine's conflict, as the state shows it.
 fn conflict_of(c: &fastcopy::Conflict) -> Conflict {
     let folder = path::parent(&c.dst).unwrap_or_default();
     let name = name_of(&c.dst);
     let free = free_path(&folder, &name, c.dst_dir);
     Conflict {
+        source: c.src.clone(),
         free_name: name_of(&free),
         name,
         folder,
@@ -1261,6 +1257,8 @@ mod tests {
 
     /// The real engine on folders of the test's own; the bin keeps nothing of them.
     mod on_disk {
+        use hold_core::ops::undo::inverse;
+
         use super::*;
         use crate::ops::OpCtl;
 
@@ -1339,6 +1337,7 @@ mod tests {
                 folder: false,
                 on_conflict: OnConflict::Ask,
                 answers: Vec::new(),
+                asked: Vec::new(),
             };
             let out = engine().run(&work, &ctl);
             out_of_bin(&out);
@@ -1353,7 +1352,7 @@ mod tests {
             from: &[PathBuf],
             dest: &Path,
             rule: OnConflict,
-            given: &[Resolve],
+            given: &[Option<Resolve>],
             answers: Vec<Vec<Resolve>>,
         ) -> (Outcome, Vec<(String, String)>, Vec<usize>) {
             for dir in from.iter().map(PathBuf::as_path).chain([dest]) {
@@ -1378,8 +1377,12 @@ mod tests {
                 dest: dest.to_path_buf(),
                 folder: true,
                 on_conflict: rule,
-                answers: (given.iter().cloned())
-                    .map(|r| (dest.join("a.txt"), r))
+                answers: (given.iter().flatten())
+                    .map(|r| (dest.join("a.txt"), r.clone()))
+                    .collect(),
+                asked: (from.iter().zip(given))
+                    .filter(|(_, r)| r.is_some())
+                    .map(|(d, _)| d.join("a.txt"))
                     .collect(),
             };
             let out = engine().run(&work, &ctl);
@@ -1425,15 +1428,15 @@ mod tests {
                 for (answers, want) in cases {
                     let from = &from[..answers.len()];
                     let (given, questions) = match redo {
-                        true => (*answers, vec![]),
-                        false => (&[][..], vec![answers.to_vec()]),
+                        true => (answers.iter().cloned().map(Some).collect(), vec![]),
+                        false => (vec![], vec![answers.to_vec()]),
                     };
                     let (out, there, asked) = of_one_name(
                         mode,
                         from,
                         &b.0.join("cible"),
                         OnConflict::Ask,
-                        given,
+                        &given,
                         questions,
                     );
                     let moved = |a: &Resolve| mode == Mode::Move && *a != Skip;
@@ -1458,31 +1461,110 @@ mod tests {
             each_its_answer(true);
         }
 
-        /// A redo's answers for one name that came from two questions do not say whose they were:
-        /// asked again, never one file's answer for another.
+        /// A redo asks again for the files that had no answer, and for them only: a file that came
+        /// since is not given another's.
         #[test]
-        fn a_redo_in_doubt_asks_again() {
+        fn a_redo_asks_for_the_files_nobody_answered() {
             use Resolve::{Replace, Skip};
             let b = Scratch::new("redo-doubt");
             let from = ["un", "deux"].map(|n| b.0.join(n));
-            for (files, given, questions) in [
-                (1, &[Replace, Skip][..], 1),
-                (1, &[Skip, Skip], 0),
-                (2, &[Skip], 1),
-                (2, &[Skip, Replace, Skip], 1),
+            for (given, answers, want) in [
+                ([None, Some(Replace)], vec![vec![Skip]], "deux"),
+                ([Some(Replace), None], vec![vec![Skip]], "un"),
+                ([None, None], vec![vec![Skip, Replace]], "deux"),
+                ([Some(Skip), Some(Skip)], vec![], "cible"),
             ] {
-                let answers = vec![vec![Skip; files]];
-                let to = b.0.join("cible");
-                let (_, there, asked) = of_one_name(
-                    Mode::Copy,
-                    &from[..files],
-                    &to,
+                let (to, questions) = (b.0.join("cible"), answers.len());
+                let (_, there, asked) =
+                    of_one_name(Mode::Copy, &from, &to, OnConflict::Ask, &given, answers);
+                assert_eq!(asked.len(), questions, "{given:?}");
+                assert!(is(&there, &[("a.txt", want)]), "{given:?}: {there:?}");
+            }
+        }
+
+        /// The answer recorded for one file serves that file only: the other part of the move is asked
+        /// about its own, or follows the rule.
+        #[test]
+        fn a_redo_of_a_move_from_two_volumes_asks_for_the_other_file() {
+            let b = Scratch::new("two-volumes-redo");
+            let Some(far) = by_share(&b.0) else {
+                eprintln!("NOT RUN: a_redo_of_a_move_from_two_volumes..., no administrative share");
+                return;
+            };
+            let from = [b.0.join("un"), far.join("deux")];
+            let to = b.0.join("cible");
+            let mut wrong = Vec::new();
+            for (rule, given, questions, want) in [
+                (
                     OnConflict::Ask,
-                    given,
-                    answers,
-                );
-                assert_eq!(asked.len(), questions, "{files} {given:?}");
-                assert!(is(&there, &[("a.txt", "cible")]), "{given:?}: {there:?}");
+                    [Some(Resolve::Skip), None],
+                    1,
+                    [("a.txt", "deux")].as_slice(),
+                ),
+                (
+                    OnConflict::Ask,
+                    [Some(Resolve::KeepBoth), None],
+                    1,
+                    &[("a (2).txt", "un"), ("a.txt", "deux")],
+                ),
+                (
+                    OnConflict::Replace,
+                    [Some(Resolve::Skip), None],
+                    0,
+                    &[("a.txt", "deux")],
+                ),
+                (
+                    OnConflict::Replace,
+                    [None, Some(Resolve::Skip)],
+                    0,
+                    &[("a (2).txt", "deux"), ("a.txt", "un")],
+                ),
+            ] {
+                let answers = vec![vec![Resolve::Replace]];
+                let (out, there, asked) =
+                    of_one_name(Mode::Move, &from, &to, rule, &given, answers);
+                if asked.len() != questions || !is(&there, want) || !out.failed.is_empty() {
+                    wrong.push(format!("{rule:?} {given:?}: asked {asked:?}, {there:?}"));
+                }
+            }
+            assert!(wrong.is_empty(), "{wrong:#?}");
+        }
+
+        /// Ctrl Z after a move in two parts: each file is back, and the one replaced too.
+        #[test]
+        fn a_move_from_two_volumes_is_undone() {
+            let b = Scratch::new("two-volumes-undo");
+            let Some(far) = by_share(&b.0) else {
+                eprintln!("NOT RUN: a_move_from_two_volumes_is_undone, no administrative share");
+                return;
+            };
+            let at = |n: &str| b.0.join(n).join("a.txt");
+            for n in ["un", "deux", "cible"] {
+                std::fs::create_dir_all(b.0.join(n)).unwrap();
+                std::fs::write(at(n), n).unwrap();
+            }
+            let work = Work::Transfer {
+                mode: Mode::Move,
+                sources: vec![source(&at("un")), source(&far.join("deux").join("a.txt"))],
+                dest: b.0.join("cible"),
+                folder: true,
+                on_conflict: OnConflict::Replace,
+                answers: Vec::new(),
+                asked: Vec::new(),
+            };
+            let ctl = OpCtl::answering(|_| Vec::new());
+            let out = engine().run(&work, &ctl);
+            assert_eq!(names(&b.0.join("cible")), ["a (2).txt", "a.txt"]);
+            let binned = |d: &&Done| matches!(d, Done::Binned { .. });
+            if out.done.iter().filter(binned).count() != 1 {
+                eprintln!("NOT RUN: no recycle bin for {}", b.0.display());
+                return;
+            }
+            let back = engine().run(&Work::Steps(inverse(&out.done, &out.seen)), &ctl);
+            assert_eq!((back.changed, back.failed.len()), (0, 0), "{back:?}");
+            for n in ["un", "deux", "cible"] {
+                assert_eq!(names(&b.0.join(n)), ["a.txt"]);
+                assert_eq!(std::fs::read_to_string(at(n)).unwrap(), n);
             }
         }
 
