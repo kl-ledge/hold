@@ -1572,8 +1572,9 @@ fn a_rename_is_not_slowed_by_the_limit() {
     for j in &jobs {
         run_job(j, &run).unwrap();
     }
+    // (at the limit it would take 12 s; a slow machine has been seen to need one for the renames)
     assert!(
-        from.elapsed() < Duration::from_secs(1),
+        from.elapsed() < Duration::from_secs(5),
         "{:?}",
         from.elapsed()
     );
