@@ -148,6 +148,7 @@ impl Index {
                     path: self.path(i),
                     is_dir: self.flags[i as usize] & DIR != 0,
                     rank: unkey(k),
+                    attrs: super::attrs_of(self.flags[i as usize]),
                 })
                 .collect(),
         )

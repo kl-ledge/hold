@@ -76,6 +76,9 @@ pub struct Snapshot {
     pub settings: SettingsView,
     /// The theme, accent and text size both windows wear (lot 6).
     pub theme: crate::look::ThemeView,
+    /// Couleurs des fichiers: the rules' colours, in their order, as a row's colour index
+    /// reads them (`#C9A24A`); empty while the switch is off.
+    pub file_colors: Vec<String>,
 }
 
 /// What the quick view or the viewer shows of an entry.
@@ -410,6 +413,12 @@ impl Core {
                 self.berth.as_ref(),
                 self.windows_accent.as_ref(),
             ),
+            file_colors: match self.prefs.display.color_rules.enabled {
+                true => (self.prefs.display.color_rules.rules.iter())
+                    .map(|r| r.color.clone())
+                    .collect(),
+                false => Vec::new(),
+            },
         }
     }
 

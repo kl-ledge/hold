@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::{DIR, Excluded, Index, IndexDirs, LEFT_OUT, REMOVED, Skip, enters, flags_of};
+use super::{DIR, Excluded, Flags, Index, IndexDirs, LEFT_OUT, REMOVED, Skip, enters, flags_of};
 
 /// A refresh worked out from a read of the index ([`Index::plan_refresh`]).
 pub struct RefreshPlan {
@@ -34,7 +34,7 @@ struct PlanDir {
 struct Kid {
     id: u32,
     name: String,
-    flags: u8,
+    flags: Flags,
     /// The folder's file id (0: a file, or not known).
     frn: u64,
 }
@@ -48,18 +48,18 @@ pub struct Refresh {
 struct DirDiff {
     node: u32,
     removed: Vec<u32>,
-    flags: Vec<(u32, u8)>,
+    flags: Vec<(u32, Flags)>,
     added: Vec<Added>,
     /// Folders of the index found here under a new name or parent: (node, name, flags).
-    moved: Vec<(u32, String, u8)>,
+    moved: Vec<(u32, String, Flags)>,
 }
 
 /// A name found in a folder and not in the index: name, flags, file id.
-type NewEntry = (String, u8, u64);
+type NewEntry = (String, Flags, u64);
 
 struct Added {
     name: String,
-    flags: u8,
+    flags: Flags,
     frn: u64,
     /// A new folder's contents, walked.
     sub: Option<Index>,
@@ -86,7 +86,7 @@ pub fn read_refresh(
     // (path, the new entries: name, flags, file id) of each folder, as `out.dirs`
     let mut news: Vec<(PathBuf, Vec<NewEntry>)> = Vec::new();
     // folders gone from where the index has them, by file id: (node, flags, old path)
-    let mut gone: HashMap<u64, (u32, u8, PathBuf)> = HashMap::new();
+    let mut gone: HashMap<u64, (u32, Flags, PathBuf)> = HashMap::new();
     let mut unreadable: Vec<PlanDir> = Vec::new();
     for d in plan.dirs {
         if cancel.load(Ordering::Relaxed) {
@@ -183,9 +183,9 @@ fn diff_dir(
     path: &std::path::Path,
     kids: Vec<Kid>,
     listed: Vec<super::Listed>,
-    gone: &mut HashMap<u64, (u32, u8, PathBuf)>,
+    gone: &mut HashMap<u64, (u32, Flags, PathBuf)>,
 ) -> (DirDiff, Vec<NewEntry>) {
-    let mut now: HashMap<String, (u8, u64)> = listed
+    let mut now: HashMap<String, (Flags, u64)> = listed
         .into_iter()
         .filter(|e| e.name != "." && e.name != ".." && !e.name.is_empty())
         .map(|e| (e.name, (flags_of(e.attrs, e.reparse_tag), e.file_id)))

@@ -82,8 +82,8 @@ test("pulling an edge redraws at once and keeps the width on release, said nowhe
 
 test("the rows' cells follow the columns; Attr. writes the letters, nothing without any", async () => {
   const rows: Row[] = [
-    ["rapport", "pdf", "1 Ko", "21/12/2026 10:12", "file", null, 0, "LA"],
-    ["notes", "txt", "2 Ko", "21/12/2026 10:13", "file", null, 0, ""],
+    ["rapport", "pdf", "1 Ko", "21/12/2026 10:12", "file", null, 0, "LA", null],
+    ["notes", "txt", "2 Ko", "21/12/2026 10:13", "file", null, 0, "", null],
   ];
   const tab: TabView = { ...base, rowCount: 2, cursor: 0, generation: 3, results: null, rename: null };
   const cache = new RowCache(

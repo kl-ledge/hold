@@ -152,7 +152,7 @@ impl TextSize {
     }
 }
 
-/// `display`. Couleurs come in PR 8 of lot 6.
+/// `display`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", from = "DisplayRead")]
 pub struct Display {
@@ -161,6 +161,8 @@ pub struct Display {
     /// `display.columns`: the Details view's columns shown, in their order, with the width
     /// pulled in the pane. Always [`columns_kept`].
     pub columns: Vec<Column>,
+    /// `display.colorRules`: Couleurs des fichiers. Always [`color_rules_kept`].
+    pub color_rules: ColorRules,
 }
 
 impl Default for Display {
@@ -168,17 +170,20 @@ impl Default for Display {
         Self {
             ui_scale: UiScale::default(),
             columns: default_columns(),
+            color_rules: ColorRules::default(),
         }
     }
 }
 
-/// `display` as a file holds it: `uiScale`, or `textSize` from before it; `columns`.
+/// `display` as a file holds it: `uiScale`, or `textSize` from before it; `columns`;
+/// `colorRules`.
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct DisplayRead {
     ui_scale: Option<Value>,
     text_size: Option<Value>,
     columns: Option<Value>,
+    color_rules: Option<Value>,
 }
 
 impl From<DisplayRead> for Display {
@@ -196,8 +201,138 @@ impl From<DisplayRead> for Display {
             .columns
             .as_ref()
             .map_or_else(default_columns, columns_read);
-        Self { ui_scale, columns }
+        let color_rules = read
+            .color_rules
+            .as_ref()
+            .map_or_else(ColorRules::default, color_rules_read);
+        Self {
+            ui_scale,
+            columns,
+            color_rules,
+        }
     }
+}
+
+/// Couleurs des fichiers (`display.colorRules`): the rules, the first that applies to an
+/// entry giving its name a colour, while `enabled`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ColorRules {
+    /// The switch; off, no name has a colour.
+    pub enabled: bool,
+    /// In their order: the first that applies wins.
+    pub rules: Vec<ColorRule>,
+}
+
+/// A rule of Couleurs des fichiers: by masks or by attribute, never both.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ColorRule {
+    /// Its name, as typed (« Archives »); may be empty.
+    #[serde(default)]
+    pub name: String,
+    /// The masks, split by spaces (`*.exe *.msi`), as [`crate::mask::Mask`] reads them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub masks: Option<String>,
+    /// The attribute the entries have.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attribute: Option<ColorAttribute>,
+    /// `#` and six hex digits (`#C9A24A`), as written.
+    pub color: String,
+}
+
+/// The attribute of a rule of Couleurs des fichiers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ColorAttribute {
+    /// Caché.
+    Hidden,
+    /// Système.
+    System,
+    /// Lecture seule.
+    Readonly,
+    /// Compressé.
+    Compressed,
+    /// Chiffré.
+    Encrypted,
+}
+
+impl ColorAttribute {
+    /// Its bit among an entry's Windows attributes.
+    pub fn bit(self) -> u32 {
+        use crate::entry::attrs;
+        match self {
+            Self::Hidden => attrs::HIDDEN,
+            Self::System => attrs::SYSTEM,
+            Self::Readonly => attrs::READONLY,
+            Self::Compressed => attrs::COMPRESSED,
+            Self::Encrypted => attrs::ENCRYPTED,
+        }
+    }
+}
+
+/// `rules` as Hold keeps them: a rule by masks (not blank) or by attribute, not both, with a
+/// colour `#` and six hex digits; the others are left out. Blank masks count as none.
+pub fn color_rules_kept(mut rules: ColorRules) -> ColorRules {
+    rules.rules.retain_mut(|r| rule_kept(r).is_ok());
+    rules
+}
+
+/// Whether Hold keeps the rule `r` (its blank masks made none), or why not (English, for the
+/// notes).
+fn rule_kept(r: &mut ColorRule) -> Result<(), String> {
+    if r.masks.as_deref().is_some_and(|m| m.trim().is_empty()) {
+        r.masks = None;
+    }
+    let hex = r
+        .color
+        .strip_prefix('#')
+        .is_some_and(|h| h.len() == 6 && h.chars().all(|c| c.is_ascii_hexdigit()));
+    match (r.masks.is_some(), r.attribute.is_some()) {
+        (true, true) => Err("masks and an attribute: one of them only".into()),
+        (false, false) => Err("neither masks nor an attribute".into()),
+        _ if !hex => Err(format!("colour {:?} is not #RRGGBB", r.color)),
+        _ => Ok(()),
+    }
+}
+
+/// The notes on the rules of `display.colorRules` Hold leaves out, one a rule, counted
+/// from 1.
+fn color_rules_notes(document: &Value) -> Vec<String> {
+    let rules = document
+        .pointer("/display/colorRules/rules")
+        .and_then(Value::as_array);
+    (rules.into_iter().flatten().enumerate())
+        .filter_map(|(i, v)| {
+            let why = match ColorRule::deserialize(v) {
+                Ok(mut r) => rule_kept(&mut r).err()?,
+                Err(_) => "not understood".to_string(),
+            };
+            Some(format!(
+                "display.colorRules: rule {} ignored ({why})",
+                i + 1
+            ))
+        })
+        .collect()
+}
+
+/// `display.colorRules` as written: a rule Hold cannot read is left out; a value that is not
+/// an object, the default.
+fn color_rules_read(v: &Value) -> ColorRules {
+    let Some(o) = v.as_object() else {
+        return ColorRules::default();
+    };
+    let rules = (o
+        .get("rules")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten())
+    .filter_map(|r| ColorRule::deserialize(r).ok())
+    .collect();
+    color_rules_kept(ColorRules {
+        enabled: o.get("enabled").and_then(Value::as_bool).unwrap_or(false),
+        rules,
+    })
 }
 
 /// A column of the Details view.
@@ -709,6 +844,10 @@ const LENIENT: &[(&str, Reads)] = &[
     ("display.uiScale", reads::<UiScale>),
     ("display.textSize", reads::<TextSize>),
     ("display.columns", reads::<Vec<Column>>),
+    // (each rule is looked into by `color_rules_notes`, as `color_rules_read` keeps them)
+    ("display.colorRules", Value::is_object),
+    ("display.colorRules.enabled", Value::is_boolean),
+    ("display.colorRules.rules", Value::is_array),
     ("panes", Value::is_object),
     ("panes.newTabView", reads::<View>),
     ("panes.newTabSort", Value::is_object),
@@ -760,6 +899,7 @@ pub(super) fn notes(document: &Value) -> Vec<String> {
             let v = path.split('.').try_fold(document, |v, key| v.get(key))?;
             (!reads(v)).then(|| format!("{path}: {v} not understood, default used"))
         })
+        .chain(color_rules_notes(document))
         .collect()
 }
 
@@ -776,6 +916,38 @@ mod tests {
         let p: Prefs = serde_json::from_value(v.clone()).unwrap();
         assert_eq!(p.accent, None);
         assert_eq!(notes(&v), ["accent: \"rose\" not understood, default used"]);
+    }
+
+    /// A rule of Couleurs des fichiers Hold leaves out of a file written by hand: a note says
+    /// which, and why; the other rules are kept.
+    #[test]
+    fn a_colour_rule_left_out_says_which() {
+        let v = json!({ "display": { "colorRules": { "enabled": true, "rules": [
+            { "name": "ok", "masks": "*.zip", "color": "#C9A24A" },
+            { "name": "both", "masks": "*.x", "attribute": "system", "color": "#000000" },
+            { "name": "neither", "masks": "  ", "color": "#000000" },
+            { "name": "red", "masks": "*.z", "color": "red" },
+            { "name": "odd", "attribute": "archive", "color": "#000000" } ] } } });
+        let p: Prefs = serde_json::from_value(v.clone()).unwrap();
+        assert_eq!(p.display.color_rules.rules.len(), 1);
+        assert_eq!(
+            notes(&v),
+            [
+                "display.colorRules: rule 2 ignored (masks and an attribute: one of them only)",
+                "display.colorRules: rule 3 ignored (neither masks nor an attribute)",
+                "display.colorRules: rule 4 ignored (colour \"red\" is not #RRGGBB)",
+                "display.colorRules: rule 5 ignored (not understood)",
+            ]
+        );
+        // every rule kept: no note; a value that is not an object: the default, said so
+        let good = json!({ "display": { "colorRules": { "enabled": true, "rules": [
+            { "name": "ok", "masks": "*.zip", "color": "#C9A24A" } ] } } });
+        assert!(notes(&good).is_empty());
+        let bad = json!({ "display": { "colorRules": 3 } });
+        assert_eq!(
+            notes(&bad),
+            ["display.colorRules: 3 not understood, default used"]
+        );
     }
 
     #[test]
@@ -810,7 +982,10 @@ mod tests {
             "theme": "dark", "accent": "sage",
             "startup": { "tabs": "home", "panes": "two" },
             "display": { "uiScale": 150,
-                         "columns": [ { "id": "name", "width": 300 }, { "id": "attributes", "width": null }, { "id": "size", "width": 96 } ] },
+                         "columns": [ { "id": "name", "width": 300 }, { "id": "attributes", "width": null }, { "id": "size", "width": 96 } ],
+                         "colorRules": { "enabled": true, "rules": [
+                             { "name": "Archives", "masks": "*.zip *.7z", "color": "#C9A24A" },
+                             { "name": "", "attribute": "compressed", "color": "#5b8def" } ] } },
             "panes": { "newTabView": "icons", "newTabSort": { "by": "size", "desc": true },
                        "newTabPath": "home", "newTabAt": "end" },
             "commandLine": { "visible": false,

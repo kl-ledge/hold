@@ -578,7 +578,9 @@ export function isSnapshot(value: unknown): value is Snapshot {
     typeof value.indexTip === "string" &&
     (value.advanced === null || isAdvancedWindow(value.advanced)) &&
     isSettings(value.settings) &&
-    isTheme(value.theme)
+    isTheme(value.theme) &&
+    Array.isArray(value.fileColors) &&
+    value.fileColors.every((c) => typeof c === "string")
   );
 }
 
@@ -683,13 +685,14 @@ const ROW_KINDS: readonly string[] = ["up", "dir", "file"];
 function isRow(value: unknown): value is Row {
   return (
     Array.isArray(value) &&
-    value.length === 8 &&
+    value.length === 9 &&
     value.slice(0, 4).every((cell) => typeof cell === "string") &&
     typeof value[4] === "string" &&
     ROW_KINDS.includes(value[4]) &&
     isNullableString(value[5]) &&
     isCount(value[6]) &&
-    isNullableString(value[7])
+    isNullableString(value[7]) &&
+    (value[8] === null || isCount(value[8]))
   );
 }
 

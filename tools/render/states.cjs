@@ -14,9 +14,9 @@ const NBSP = "\u00a0";
 /** Sizes as Rust writes them: a no-break space before the unit. */
 const sz = (text) => text.replace(/ (o|Ko|Mo|Go|To)$/, `${NBSP}$1`);
 const HIDDEN = 1;
-const up = ["..", "", "<HAUT>", "", "up", null, 0];
-const D = (name, date, hidden) => [name, "", "<DOSSIER>", date, "dir", null, hidden ? HIDDEN : 0];
-const F = (name, ext, size, date, hidden) => [name, ext, sz(size), date, "file", null, hidden ? HIDDEN : 0];
+const up = ["..", "", "<HAUT>", "", "up", null, 0, null, null];
+const D = (name, date, hidden) => [name, "", "<DOSSIER>", date, "dir", null, hidden ? HIDDEN : 0, null, null];
+const F = (name, ext, size, date, hidden) => [name, ext, sz(size), date, "file", null, hidden ? HIDDEN : 0, null, null];
 
 // the drives of the mockup's popup (`drivesData()`): root, name, free, total, use, icon
 const drives = [
@@ -131,7 +131,7 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
   }
   const marked = new Set(more.marked ?? []);
   const plain = typeof list === "function" ? list : (i) => list[i];
-  const markOf = (row) => (marked.has(row[1] ? `${row[0]}.${row[1]}` : row[0]) ? [...row.slice(0, 6), row[6] | MARKED] : row);
+  const markOf = (row) => (marked.has(row[1] ? `${row[0]}.${row[1]}` : row[0]) ? [...row.slice(0, 6), row[6] | MARKED, ...row.slice(7)] : row);
   rowCount ??= list.length;
   if (marked.size > 0) summary = MARKED_SUMMARY;
   const atRoot = p.endsWith("\\");
@@ -185,6 +185,8 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
       current: r.startsWith(drive),
     })),
     showHidden: hidden,
+    // lot 6 PR 8: no colour rule
+    fileColors: [],
     keymap: fixture.keymap,
     update: UPDATES[update],
     // lot 3: no operation, no window (the lot 3 states put theirs with `ops3`)
@@ -376,7 +378,7 @@ function withKey(row, view) {
       : view === "icons" && row[0] in THUMBS
         ? thumbKey(row[0])
         : `t:${row[1].toLowerCase()}:${size}`;
-  return [...row.slice(0, 5), key, row[6]];
+  return [...row.slice(0, 5), key, ...row.slice(6)];
 }
 
 /** The thumbnail of a key, if it is one of THUMBS'. */
@@ -1286,6 +1288,44 @@ STATES.push(
   // Affichage › Colonnes as the mockup draws it (Attributs not shown, the default), then with the order changed
   { name: "parametres-colonnes", state: "normal", ops6: "echelle-100", settingsSection: "Affichage" },
   { name: "parametres-colonnes-ordre", state: "normal", ops6: "colonnes-ordre", settingsSection: "Affichage" },
+);
+
+// Couleurs des fichiers (PR 8): four rules on, rows coloured as Hold gives them (the 9th cell, the first rule that
+// takes the entry; masks take files, the attribute files and folders), `fileColors` in the snapshot
+const COLOR_RULES = [
+  { name: "Documents", masks: "*.md *.pdf *.txt", color: "#5f9ec9" },
+  { name: "Images et vidéos", masks: "*.jpg *.png *.mp4", color: "#d0779f" },
+  { name: "Données", masks: "*.json *.yaml *.toml *.sql", color: "#c9a24a" },
+  { name: "Fichiers cachés", attribute: "hidden", color: "#8a847c" },
+];
+const ruleOf = (row) => {
+  if (row[4] === "up") return null;
+  const at = COLOR_RULES.findIndex((r) =>
+    r.attribute ? (row[6] & 1) !== 0 : row[1] !== "" && r.masks.split(" ").some((m) => m.slice(2).toLowerCase() === row[1].toLowerCase()),
+  );
+  return at < 0 ? null : at;
+};
+LOT6.couleurs = (s) => {
+  s.settings.values.display.colorRules = { enabled: true, rules: COLOR_RULES };
+  s.fileColors = COLOR_RULES.map((r) => r.color);
+  return { row: (row) => [...row.slice(0, 8), ruleOf(row)] };
+};
+STATES.push(
+  { name: "fichiers-couleurs", state: "normal", ops6: "couleurs", marked: ["README.md"] },
+  {
+    name: "parametres-couleurs",
+    state: "normal",
+    ops6: "couleurs",
+    settingsSection: "Affichage",
+    settingsAct: { click: '[role="option"] >> nth=0' },
+  },
+  {
+    name: "parametres-couleur-dialogue",
+    state: "normal",
+    ops6: "couleurs",
+    settingsSection: "Affichage",
+    settingsAct: { click: '[role="option"] >> nth=1', key: "Enter" },
+  },
 );
 
 module.exports = { scenario, STATES, THUMBS, thumbOf, LOT3, LOT4, LOT5, LOT6 };

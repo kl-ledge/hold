@@ -314,6 +314,7 @@ fn hit(path: &str, is_dir: bool) -> Hit {
         },
         path: PathBuf::from(path),
         is_dir,
+        attrs: 0,
     }
 }
 
@@ -418,6 +419,37 @@ fn real() -> Finder {
 }
 
 // ------------------------------------------------------------------ the tests
+
+#[test]
+fn index_results_keep_their_attributes() {
+    use hold_core::entry::attrs;
+    let with = |path: &str, is_dir: bool, a: u32| Hit {
+        attrs: a,
+        ..hit(path, is_dir)
+    };
+    let index = Arc::new(FakeIndex {
+        hits: vec![
+            with("/idx/caché.txt", false, attrs::HIDDEN | attrs::SYSTEM),
+            with("/idx/cachés", true, attrs::DIRECTORY | attrs::HIDDEN),
+            with("/idx/cassé.txt", false, attrs::COMPRESSED),
+        ],
+        ..FakeIndex::default()
+    });
+    let (finder, _) = finder_with(Fake::new(), index);
+    let run = search(&finder, Advanced::named("c", Places::Indexed));
+    assert!(run.end.by_index);
+    let attrs_of = |name: &str| {
+        run.found
+            .iter()
+            .find(|f| f.path.ends_with(name))
+            .unwrap_or_else(|| panic!("{name} found"))
+            .entry
+            .attrs
+    };
+    assert_eq!(attrs_of("caché.txt"), attrs::HIDDEN | attrs::SYSTEM);
+    assert_eq!(attrs_of("cachés"), attrs::DIRECTORY | attrs::HIDDEN);
+    assert_eq!(attrs_of("cassé.txt"), attrs::COMPRESSED);
+}
 
 #[test]
 fn name_alone_on_indexed_drives_uses_the_index() {

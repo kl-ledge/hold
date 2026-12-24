@@ -1178,7 +1178,11 @@
             "id": "modified",
             "width": null
           }
-        ]
+        ],
+        "colorRules": {
+          "enabled": false,
+          "rules": []
+        }
       },
       "panes": {
         "newTabView": "details",
@@ -1263,7 +1267,11 @@
             "id": "modified",
             "width": null
           }
-        ]
+        ],
+        "colorRules": {
+          "enabled": false,
+          "rules": []
+        }
       },
       "panes": {
         "newTabView": "details",
@@ -1343,5 +1351,6 @@
       "windows": true
     },
     "uiScale": 100
-  }
+  },
+  "fileColors": []
 }
