@@ -94,6 +94,7 @@ fn main() {
             commands::search::advanced_stop,
             commands::settings::settings_apply,
             commands::settings::settings_undo,
+            commands::settings::ui_scale_step,
             commands::settings::favorite_edit,
             commands::settings::column_width,
             commands::settings::keymap_try,
