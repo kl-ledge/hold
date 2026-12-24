@@ -1,0 +1,260 @@
+//! The settings file (lot 6): written over the document read, never rewritten unchanged,
+//! read again when it changes outside Hold, never written over when it no longer reads.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use hold_core::keymap::Action;
+use hold_core::settings::{self, Letters};
+use hold_core::state::{Effects, SettingChange, SettingsFile};
+
+use super::{Rig, rig_on, temp_settings};
+use crate::hub::FRAME;
+use crate::settings_file::SettingsStart;
+
+/// A file written by hand: its own key, its own order and indentation.
+const BY_HAND: &str =
+    "{\n    \"mine\": { \"kept\": true },\n    \"showHidden\": false,\n    \"version\": 2\n}\n";
+
+/// A rig whose settings file holds `text`, read as at launch.
+fn started_from(text: &str) -> (PathBuf, Rig) {
+    let path = temp_settings();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, text).unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    let read = settings::read(&bytes).unwrap();
+    let start = SettingsStart {
+        path: path.clone(),
+        read: Some((read.document, bytes)),
+    };
+    let r = rig_on(read.settings, Some(start), FRAME, None);
+    r.ready();
+    (path, r)
+}
+
+fn text(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap()
+}
+
+fn json(path: &Path) -> serde_json::Value {
+    serde_json::from_str(&text(path)).unwrap()
+}
+
+/// Waits until `ok` holds, for at most 10 s.
+#[track_caller]
+fn until(ok: impl Fn() -> bool) {
+    let end = Instant::now() + Duration::from_secs(10);
+    while !ok() {
+        assert!(Instant::now() < end, "not in time");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn file_state(r: &Rig) -> SettingsFile {
+    r.hub.intent_wait(|_| Effects::default());
+    r.hub.snapshot().settings.file
+}
+
+fn disk(r: &Rig) -> &crate::settings_file::SettingsDisk {
+    r.hub.inner.saver.as_ref().expect("a settings file")
+}
+
+fn cleanup(path: &Path) {
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+#[test]
+fn an_unchanged_file_is_not_rewritten() {
+    let (path, r) = started_from(BY_HAND);
+    r.hub.intent(|core| core.act(Action::Down, 10, 1));
+    r.hub.intent_wait(|core| core.act(Action::Up, 10, 1));
+    r.hub.flush();
+    // (and the thread's own round, a second later)
+    std::thread::sleep(Duration::from_millis(1300));
+    assert_eq!(text(&path), BY_HAND);
+    cleanup(&path);
+}
+
+#[test]
+fn a_change_keeps_what_was_written_by_hand() {
+    let (path, r) = started_from(BY_HAND);
+    r.hub
+        .intent_wait(|core| core.apply_setting(SettingChange::ShowHidden(true)));
+    r.hub.flush();
+    let v = json(&path);
+    assert_eq!(v["showHidden"], true);
+    assert_eq!(v["mine"]["kept"], true);
+    let keys: Vec<&String> = v.as_object().unwrap().keys().collect();
+    assert_eq!(keys[..3], ["mine", "showHidden", "version"]);
+    cleanup(&path);
+}
+
+#[test]
+fn a_hand_edit_is_reloaded() {
+    let (path, r) = started_from(BY_HAND);
+    std::fs::write(
+        &path,
+        r#"{ "version": 2, "letters": "quickJump", "keymap": [{ "action": "tabNew", "keys": ["Ctrl+N"] }] }"#,
+    )
+    .unwrap();
+    // (the thread looks at the file each second)
+    let s = r.until(|s| matches!(s.settings.file, SettingsFile::Reloaded { .. }));
+    assert_eq!(s.letters, Letters::QuickJump);
+    assert!(
+        s.keymap
+            .iter()
+            .any(|b| b.action == Action::TabNew && b.keys == "Ctrl+N")
+    );
+    cleanup(&path);
+}
+
+#[test]
+fn own_writes_are_not_reloaded() {
+    let (path, r) = started_from(BY_HAND);
+    r.hub
+        .intent_wait(|core| core.apply_setting(SettingChange::FunctionBar(false)));
+    r.hub.flush();
+    assert!(!disk(&r).check_now(), "Hold's own write is not read again");
+    assert_eq!(file_state(&r), SettingsFile::Ok);
+    cleanup(&path);
+}
+
+#[test]
+fn a_broken_file_is_not_overwritten() {
+    let (path, r) = started_from(BY_HAND);
+    std::fs::write(&path, "{ \"version\": 2, broken").unwrap();
+    disk(&r).check_now();
+    assert!(matches!(file_state(&r), SettingsFile::Broken { .. }));
+    r.hub
+        .intent_wait(|core| core.apply_setting(SettingChange::ShowHidden(true)));
+    r.hub.flush();
+    std::thread::sleep(Duration::from_millis(1300));
+    assert_eq!(text(&path), "{ \"version\": 2, broken");
+    // the change holds in memory
+    assert!(r.hub.snapshot().show_hidden);
+    cleanup(&path);
+}
+
+#[test]
+fn a_repaired_file_resumes_writing() {
+    let (path, r) = started_from(BY_HAND);
+    std::fs::write(&path, "{ broken").unwrap();
+    disk(&r).check_now();
+    assert!(matches!(file_state(&r), SettingsFile::Broken { .. }));
+    std::fs::write(&path, "{ \"repaired\": 1, \"version\": 2 }").unwrap();
+    assert!(disk(&r).check_now());
+    assert!(matches!(file_state(&r), SettingsFile::Reloaded { .. }));
+    r.hub
+        .intent_wait(|core| core.apply_setting(SettingChange::FunctionBar(false)));
+    r.hub.flush();
+    let v = json(&path);
+    assert_eq!(v["repaired"], 1);
+    assert_eq!(v["functionBar"], false);
+    cleanup(&path);
+}
+
+/// A change waiting while the file does not read is kept, and the thread looks at the file
+/// once a second, not in a loop (review of PR 2, point 1).
+#[test]
+fn a_broken_file_with_a_change_waiting_is_not_read_in_a_loop() {
+    let (path, r) = started_from(BY_HAND);
+    std::fs::write(&path, "{ \"version\": 2, broken").unwrap();
+    disk(&r).check_now();
+    r.hub
+        .intent_wait(|core| core.apply_setting(SettingChange::ShowHidden(true)));
+    std::thread::sleep(Duration::from_millis(300));
+    let before = disk(&r).reads();
+    let since = Instant::now();
+    std::thread::sleep(Duration::from_secs(2));
+    let reads = disk(&r).reads() - before;
+    // (bounded on the time that passed, which a loaded machine makes longer than 2 s; a
+    // loop reads thousands of times)
+    let rounds = since.elapsed().as_millis() / crate::settings_file::CHECK_EVERY.as_millis();
+    assert!(
+        reads as u128 <= rounds + 2,
+        "the settings thread read the file {reads} times in {:?}",
+        since.elapsed()
+    );
+    // repaired: the change made meanwhile is written, the repair kept
+    std::fs::write(&path, "{ \"repaired\": 1, \"version\": 2 }").unwrap();
+    until(|| json(&path).get("showHidden") == Some(&serde_json::json!(true)));
+    assert_eq!(json(&path)["repaired"], 1);
+    cleanup(&path);
+}
+
+/// A file Hold cannot read now (held by an editor under Windows) is not written over
+/// unseen; the change waits and is written once it reads (review of PR 2, point 3).
+#[cfg(unix)]
+#[test]
+fn a_file_that_cannot_be_read_now_is_not_written_over() {
+    use std::os::unix::fs::PermissionsExt;
+    let (path, r) = started_from(BY_HAND);
+    let by_hand = "{ \"mine\": 3, \"version\": 2 }";
+    std::fs::write(&path, by_hand).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read(&path).is_ok() {
+        // (run as root: every file reads)
+        cleanup(&path);
+        return;
+    }
+    // (looked at while it still cannot be read: once readable, the settings thread may read
+    // it and then rightly write, before the test looks; a write replaces the file)
+    let seen = |path: &std::path::Path| {
+        use std::os::unix::fs::MetadataExt;
+        let m = std::fs::metadata(path).unwrap();
+        (m.ino(), m.len(), m.mtime_nsec(), m.mtime())
+    };
+    let before = seen(&path);
+    r.hub
+        .intent_wait(|core| core.apply_setting(SettingChange::FunctionBar(false)));
+    r.hub.flush();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(seen(&path), before, "not written over unseen");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    until(|| json(&path).get("functionBar") == Some(&serde_json::json!(false)));
+    assert_eq!(json(&path)["mine"], 3);
+    cleanup(&path);
+}
+
+/// An edit made by hand just before Hold writes (or quits) is read, not written over.
+#[test]
+fn a_hand_edit_is_never_written_over() {
+    let (path, r) = started_from(BY_HAND);
+    std::fs::write(
+        &path,
+        "{ \"mine\": 2, \"version\": 2, \"letters\": \"quickJump\" }",
+    )
+    .unwrap();
+    // a change made in the window before Hold has looked at the file
+    r.hub
+        .intent_wait(|core| core.apply_setting(SettingChange::FunctionBar(false)));
+    r.hub.flush();
+    assert_eq!(json(&path)["mine"], 2);
+    assert_eq!(json(&path)["letters"], "quickJump");
+    // the file read again is in the state, with the window's change of another key; Hold
+    // writes both (plan, point 3)
+    until(|| r.hub.snapshot().letters == Letters::QuickJump);
+    assert!(!r.hub.snapshot().function_bar, "the window's change stays");
+    until(|| json(&path).get("functionBar") == Some(&serde_json::json!(false)));
+    r.hub
+        .intent_wait(|core| core.apply_setting(SettingChange::Editor(Some("ed.exe".into()))));
+    r.hub.flush();
+    let v = json(&path);
+    assert_eq!(v["mine"], 2);
+    assert_eq!(v["letters"], "quickJump");
+    assert_eq!(v["editor"], "ed.exe");
+    assert_eq!(v["functionBar"], false);
+    cleanup(&path);
+}
+
+#[test]
+fn a_removed_file_is_written_again_at_the_next_change() {
+    let (path, r) = started_from(BY_HAND);
+    std::fs::remove_file(&path).unwrap();
+    assert!(!disk(&r).check_now());
+    r.hub
+        .intent_wait(|core| core.apply_setting(SettingChange::ShowHidden(true)));
+    r.hub.flush();
+    assert_eq!(json(&path)["showHidden"], true);
+    cleanup(&path);
+}

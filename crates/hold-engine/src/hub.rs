@@ -50,12 +50,12 @@ use hold_core::ops::{OpId, Outcome};
 use hold_core::path;
 use hold_core::rows::RowsPage;
 use hold_core::search::{Hit, Query, RootState, is_system, rank};
-use hold_core::settings::{self, Settings};
+use hold_core::settings::Settings;
 use hold_core::snapshot::Snapshot;
 use hold_core::state::{
     AccountJob, CommandJob, CommandKind, Conflict, ConnectError, Content, Core, DestRefused,
     EditJob, Effects, FindJob, FindProgress, HereEnd, HereJob, ListJob, LookJob, PasswordJob,
-    Refusal, SearchJob, SortJob, ViewToken, WatchJob,
+    Refusal, SearchJob, SettingsFile, SortJob, ViewToken, WatchJob,
 };
 
 use crate::archives::{ArchiveFinder, InArchive};
@@ -72,6 +72,7 @@ use crate::search::{
     FACT_LIMIT, FactSource, IndexSink, SearchService, SearchStart, StartSearch, read_facts,
     read_gone,
 };
+use crate::settings_file::{FileEvent, SettingsDisk, SettingsStart};
 use crate::sizes::{KeptWriter, SizeSink, SizeSource, Sizer};
 use crate::watcher::{WatchSink, WatchSource, Watcher};
 
@@ -132,8 +133,9 @@ pub trait Outside: Send + Sync + 'static {
 
 /// How the hub is set up.
 pub struct HubConfig {
-    /// Where the settings are written; `None` never writes them (a newer Hold's file).
-    pub settings_path: Option<PathBuf>,
+    /// The settings file, read at launch: written over, and read again when it changes;
+    /// `None` never writes it (a newer Hold's file, no `%APPDATA%`).
+    pub settings: Option<SettingsStart>,
     /// Log the timings (`HOLD_TRACE=1`): start to the first rows, each listing's first rows
     /// and end, each intent to its snapshot.
     pub trace: bool,
@@ -233,7 +235,7 @@ struct Inner {
     quitting: AtomicBool,
     out: Arc<dyn Outside>,
     pacer: Arc<Pacer>,
-    saver: Option<Saver>,
+    saver: Option<SettingsDisk>,
     trace: Option<Trace>,
     icons: Option<Arc<Icons>>,
     /// The folder each tab listed last: listing it again (a refresh, a sort) keeps the
@@ -324,9 +326,7 @@ impl Hub {
             state: Mutex::default(),
             wake: Condvar::new(),
         });
-        let saver = config
-            .settings_path
-            .map(|path| Saver::start(path, out.clone()));
+        let current = config.settings.is_some().then(|| core.settings());
         let (send, tasks) = mpsc::channel::<Task>();
         let kept_path = config.kept_sizes.clone();
         let kept = config.kept_sizes.map(|path| {
@@ -344,6 +344,19 @@ impl Hub {
             let menus = config.menus.map(|source| {
                 let sink: Arc<dyn MenuSink> = Arc::new(MenusTo(me.clone()));
                 Menus::new(source, sink, clipboard.clone())
+            });
+            let saver = config.settings.zip(current).map(|(start, current)| {
+                let me = me.clone();
+                SettingsDisk::start(
+                    start,
+                    current,
+                    out.clone(),
+                    Box::new(move |event| {
+                        if let Some(inner) = me.upgrade() {
+                            inner.settings_event(event);
+                        }
+                    }),
+                )
             });
             Inner {
                 core: Mutex::new(core),
@@ -559,6 +572,30 @@ impl Inner {
 
     fn intent(&self, f: impl FnOnce(&mut Core) -> Effects + Send + 'static) {
         self.enqueue(move |inner| inner.apply_intent(f));
+    }
+
+    /// The settings file changed outside Hold: its settings go to the state as an intent,
+    /// in order with the window's changes.
+    fn settings_event(&self, event: FileEvent) {
+        match event {
+            FileEvent::Reloaded { before, read } => {
+                let read = *read;
+                // (the writer waits until the state has applied it and offered its settings
+                // with it: those offered before were made without the file's change)
+                self.enqueue(move |inner| {
+                    inner.apply_intent(move |core| {
+                        core.reload_settings(before.map(|b| *b), read.settings, read.notes)
+                    });
+                    if let Some(saver) = &inner.saver {
+                        saver.reload_applied();
+                    }
+                });
+            }
+            FileEvent::Broken(reason) => self.intent(move |core| {
+                core.settings_file_changed(SettingsFile::Broken { reason });
+                Effects::default()
+            }),
+        }
     }
 
     /// An intent, on the `hold-intents` thread.
@@ -1777,97 +1814,6 @@ fn publish_loop(pacer: &Pacer, inner: &Weak<Inner>) {
         if let (Some(trace), Some(since)) = (&inner.trace, since) {
             trace.published(&*inner.out, since);
         }
-    }
-}
-
-// ---- writing the settings ------------------------------------------------------------
-
-/// Writes the settings on a thread of its own, the latest only, and only when they changed.
-struct Saver {
-    shared: Arc<SaverShared>,
-}
-
-struct SaverShared {
-    path: PathBuf,
-    out: Arc<dyn Outside>,
-    /// The settings waiting to be written.
-    pending: Mutex<Option<Settings>>,
-    wake: Condvar,
-    /// The settings last offered: equal ones are not offered again.
-    offered: Mutex<Option<Settings>>,
-    /// The settings on disk; held while writing.
-    written: Mutex<Option<Settings>>,
-}
-
-impl SaverShared {
-    /// Writes what waits, if it differs from what is on disk.
-    fn write_pending(&self) {
-        let mut written = lock(&self.written);
-        let Some(settings) = lock(&self.pending).take() else {
-            return;
-        };
-        if written.as_ref() == Some(&settings) {
-            return;
-        }
-        match settings::save(&self.path, &settings) {
-            Ok(()) => *written = Some(settings),
-            Err(e) => self.out.log(&format!("settings: save failed: {e}")),
-        }
-    }
-}
-
-impl Saver {
-    fn start(path: PathBuf, out: Arc<dyn Outside>) -> Self {
-        let shared = Arc::new(SaverShared {
-            path,
-            out,
-            pending: Mutex::new(None),
-            wake: Condvar::new(),
-            offered: Mutex::new(None),
-            written: Mutex::new(None),
-        });
-        let weak = Arc::downgrade(&shared);
-        let _ = std::thread::Builder::new()
-            .name("hold-settings".into())
-            .spawn(move || {
-                loop {
-                    let Some(shared) = weak.upgrade() else {
-                        return;
-                    };
-                    {
-                        let pending = lock(&shared.pending);
-                        if pending.is_none() {
-                            // (wakes up now and then to notice the hub has gone)
-                            drop(
-                                shared
-                                    .wake
-                                    .wait_timeout(pending, Duration::from_secs(1))
-                                    .unwrap_or_else(PoisonError::into_inner),
-                            );
-                        }
-                    }
-                    shared.write_pending();
-                }
-            });
-        Self { shared }
-    }
-
-    /// Hands `settings` to the writer, unless they are the ones offered last.
-    fn offer(&self, settings: Settings) {
-        {
-            let mut offered = lock(&self.shared.offered);
-            if offered.as_ref() == Some(&settings) {
-                return;
-            }
-            *offered = Some(settings.clone());
-        }
-        *lock(&self.shared.pending) = Some(settings);
-        self.shared.wake.notify_one();
-    }
-
-    /// Writes what waits now, on this thread, and waits for a write in progress.
-    fn flush(&self) {
-        self.shared.write_pending();
     }
 }
 

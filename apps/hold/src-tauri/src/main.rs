@@ -91,6 +91,8 @@ fn main() {
             commands::search::index_retry,
             commands::search::advanced_start,
             commands::search::advanced_stop,
+            commands::settings::settings_apply,
+            commands::settings::settings_undo,
         ])
         .setup(move |app| {
             app::setup(app, started)?;
