@@ -274,6 +274,14 @@
       "title": "28 · Chercher un réglage",
       "is_interactive": false
     },
+    "Groupe.dc.html": {
+      "x": 4080,
+      "y": 5520,
+      "w": 1280,
+      "h": 800,
+      "title": "30 · Retirer un groupe non vide (à valider)",
+      "is_interactive": false
+    },
     "Liste.dc.html": {
       "x": 2720,
       "y": 5520,
@@ -317,6 +325,7 @@
     "Casse.dc.html",
     "Retablir.dc.html",
     "Chercher.dc.html",
+    "Groupe.dc.html",
     "Liste.dc.html"
   ],
   "notes": {

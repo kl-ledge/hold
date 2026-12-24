@@ -288,7 +288,7 @@ kbd.alt{background:var(--card);color:var(--ink3);box-shadow:0 0 0 1px var(--line
 </sc-if>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["sombre","clair"],"default":"sombre"},"scene":{"editor":"enum","options":["general","casse","retablir","chercher","liste","notes","grisees","couleur","couleur-attribut","general-sans-tc","affichage","volets","favoris","raccourcis","saisie","conflit","reservee","filtre","vide","schema","exporte","importer","copies","recherche","commande","archives","visionneuse","tc","tc-resultat"],"default":"general"},"$preview":{"width":1280,"height":800}}'>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["sombre","clair"],"default":"sombre"},"scene":{"editor":"enum","options":["general","casse","retablir","groupe","chercher","liste","notes","grisees","couleur","couleur-attribut","general-sans-tc","affichage","volets","favoris","raccourcis","saisie","conflit","reservee","filtre","vide","schema","exporte","importer","copies","recherche","commande","archives","visionneuse","tc","tc-resultat"],"default":"general"},"$preview":{"width":1280,"height":800}}'>
 class Component extends DCLogic {
   // ---- controls of a form row ----
   seg(opts, on) { return { seg: opts.map((t, i) => ({ t, on: String(i === on), bg: i === on ? 'var(--raise)' : 'transparent', color: i === on ? 'var(--ink)' : 'var(--ink2)', weight: i === on ? '500' : '400' })) }; }
@@ -392,7 +392,7 @@ class Component extends DCLogic {
     const theme = this.props.theme === 'clair' ? 'clair' : 'sombre';
     const keysScenes = ['notes', 'grisees', 'raccourcis', 'saisie', 'conflit', 'reservee', 'filtre', 'vide', 'schema', 'exporte', 'importer'];
     const isKeys = keysScenes.includes(sc);
-    const sectionOf = { general: 'Général', 'general-sans-tc': 'Général', tc: 'Général', 'tc-resultat': 'Général', affichage: 'Affichage', casse: 'Général', retablir: 'Copies', chercher: 'Copies', liste: 'Volets et onglets', couleur: 'Affichage', 'couleur-attribut': 'Affichage', volets: 'Volets et onglets', favoris: 'Favoris', copies: 'Copies', recherche: 'Recherche et index', commande: 'Ligne de commande', archives: 'Archives', visionneuse: 'Visionneuse' };
+    const sectionOf = { general: 'Général', 'general-sans-tc': 'Général', tc: 'Général', 'tc-resultat': 'Général', affichage: 'Affichage', casse: 'Général', retablir: 'Copies', groupe: 'Favoris', chercher: 'Copies', liste: 'Volets et onglets', couleur: 'Affichage', 'couleur-attribut': 'Affichage', volets: 'Volets et onglets', favoris: 'Favoris', copies: 'Copies', recherche: 'Recherche et index', commande: 'Ligne de commande', archives: 'Archives', visionneuse: 'Visionneuse' };
     const current = isKeys ? 'Raccourcis clavier' : sectionOf[sc];
     const names = ['Général', 'Affichage', 'Volets et onglets', 'Favoris', 'Raccourcis clavier', 'Copies', 'Recherche et index', 'Ligne de commande', 'Archives', 'Visionneuse'];
     const sections = names.map(name => { const on = name === current; const found = { Copies: '2' }[name];
@@ -574,6 +574,8 @@ class Component extends DCLogic {
     if (sc === 'retablir') { S.retablir = S.copies; dialog = { w: '560px', title: 'Rétablir la rubrique Copies ?', text: '3 réglages reviennent à leur valeur par défaut. Les autres rubriques ne changent pas.',
       items: [{ bg: 'var(--card)', mark: '↺', markColor: 'var(--ink2)', name: 'Vitesse', sum: 'Limitée à 20 Mo/s → Sans limite', more: '' }, { bg: 'var(--card)', mark: '↺', markColor: 'var(--ink2)', name: 'Vérifier après la copie', sum: 'Oui → Non', more: '' }, { bg: 'var(--card)', mark: '↺', markColor: 'var(--ink2)', name: 'Confirmer', sum: 'Non → Avant de mettre à la corbeille', more: '' }],
       foot: 'La ligne du bas proposera Annuler.', buttons: [this.btn('Annuler', 'quiet'), this.btn('Rétablir', 'primary')] }; }
+    if (sc === 'groupe') { S.groupe = S.favoris; dialog = { w: '520px', title: 'Retirer le groupe « Travail » ?', text: 'Ses 3 favoris sont retirés avec lui.',
+      items: [], foot: 'La ligne du bas proposera Annuler.', buttons: [this.btn('Annuler', 'quiet'), this.btn('Retirer', 'primary')] }; }
     if (sc === 'chercher') { const c = S.copies; S.chercher = { ...c, lead: '2 réglages trouvés pour « corbeille ».',
       blocks: [{ name: 'Supprimer', rows: c.blocks[1].rows.map(r => ({ ...r, hl: 'var(--coralSoft)' })) }] }; }
     if (sc === 'liste') { S.liste = S.volets; menu = { x: '512px', y: '278px', w: '220px', items: ['Nom, croissant', 'Nom, décroissant', 'Ext., croissant', 'Ext., décroissant', 'Modifié, croissant', 'Modifié, décroissant', 'Taille, croissant', 'Taille, décroissant'].map((t, i) => ({ t, on: String(i === 0), check: i === 0, bg: i === 2 ? 'var(--raise)' : 'transparent', color: 'var(--ink)', style: 'normal' })) }; }
