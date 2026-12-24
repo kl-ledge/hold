@@ -206,6 +206,8 @@ pub const AGENT_OP_UNDONE: &str = "Cette opération est déjà annulée.";
 pub const AGENT_OP_UNDOING: &str = "Cette opération est en cours d'annulation.";
 /// Undoing one that has no undo.
 pub const AGENT_OP_FINAL: &str = "Cette opération ne peut pas être annulée.";
+/// Undoing again one undone in part, when nothing more can be brought back without risk.
+pub const AGENT_OP_REST_LOST: &str = "Ce qui reste de cette opération ne peut plus être annulé.";
 /// Undoing one that did nothing.
 pub const AGENT_OP_NOTHING: &str = "Cette opération n'a rien fait : il n'y a rien à annuler.";
 

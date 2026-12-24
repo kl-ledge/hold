@@ -217,11 +217,19 @@ pub fn title(path: &Path) -> String {
 
 /// Whether two paths name the same folder, without case, as Windows compares them.
 pub fn same(a: &Path, b: &Path) -> bool {
-    let key = |p: &Path| parts(p).map(|p| p.render(p.names.len()).to_string_lossy().to_lowercase());
-    match (key(a), key(b)) {
+    match (folded(a), folded(b)) {
         (Some(a), Some(b)) => a == b,
         _ => a == b,
     }
+}
+
+fn folded(path: &Path) -> Option<String> {
+    parts(path).map(|p| p.render(p.names.len()).to_string_lossy().to_lowercase())
+}
+
+/// What two paths have in common when they are the [`same`]: to look one up among many.
+pub fn key(path: &Path) -> String {
+    folded(path).unwrap_or_else(|| path.to_string_lossy().into_owned())
 }
 
 /// Where `path` is under `top`, its names joined with `/`: `""` for `top` itself. `None` when it

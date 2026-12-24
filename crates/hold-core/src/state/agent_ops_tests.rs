@@ -577,6 +577,151 @@ fn a_part_undone_leaves_the_rest_to_undo() {
     assert!(op(&core, id).undoable);
 }
 
+fn stamp(id: u128) -> Stamp {
+    Stamp {
+        dir: false,
+        size: 1,
+        modified_ms: 2,
+        id: Some(id),
+    }
+}
+
+fn binned(from: &str, bin: &str) -> Done {
+    Done::Binned {
+        from: p(from),
+        bin: p(bin),
+    }
+}
+
+fn restored(bin: &str, to: &str) -> Done {
+    Done::Restored {
+        bin: p(bin),
+        to: p(to),
+    }
+}
+
+fn moved(from: &str, to: &str) -> Done {
+    Done::Moved {
+        from: p(from),
+        to: p(to),
+    }
+}
+
+/// An agent's operation that did `first`, then its undo, which ended as `undo` says.
+fn undone_as(first: Outcome, undo: Outcome) -> (Core, OpId) {
+    let mut core = sample();
+    let agent = core.agent_joined("claude-code");
+    let (id, _) = core.agent_start(agent, copy("a.txt", r"E:\S"), true);
+    core.on_op_lanes(id, disk(1));
+    core.on_op_done(id, first);
+    let (back, _) = core.agent_undo(None, id).unwrap();
+    core.on_op_done(back, undo);
+    (core, id)
+}
+
+/// The steps of the next undo of `id`.
+fn next_steps(core: &mut Core, id: OpId) -> Vec<Step> {
+    match core.agent_undo(None, id).unwrap().1.ops.remove(0).work {
+        Work::Steps(steps) => steps,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A move back that could neither land nor return is in the staging folder: it is not undone, and
+/// the next undo takes it from there.
+#[test]
+fn an_undo_stuck_on_its_way_is_not_undone() {
+    let staged = r"D:\y\.a.txt.1-1.holdstage\a.txt";
+    let first = Outcome {
+        seen: vec![(p(r"E:\S\a.txt"), stamp(1))],
+        ..did(vec![moved(r"D:\y\a.txt", r"E:\S\a.txt")])
+    };
+    let stuck = |seen| Outcome {
+        failed: vec![Failure {
+            name: "a.txt".into(),
+            message: "…".into(),
+            check: None,
+        }],
+        seen,
+        ..did(vec![moved(r"E:\S\a.txt", staged)])
+    };
+    let (mut core, id) = undone_as(first.clone(), stuck(vec![(p(staged), stamp(2))]));
+    let now = op(&core, id);
+    assert!(!now.undone && now.undoable);
+    assert_eq!(now.results, [p(staged)], "where it really is");
+    assert_eq!(
+        next_steps(&mut core, id),
+        [Step::Move {
+            from: p(staged),
+            to: p(r"D:\y\a.txt"),
+            seen: Some(stamp(2)),
+        }]
+    );
+    // nothing to know it by there: refused, never the place it left
+    let (mut core, id) = undone_as(first, stuck(Vec::new()));
+    let now = op(&core, id);
+    assert!(!now.undone && !now.undoable);
+    assert_eq!(
+        core.agent_undo(None, id).unwrap_err(),
+        "Ce qui reste de cette opération ne peut plus être annulé."
+    );
+}
+
+/// What an undo brought back is never taken away by the next one, whether the operation knew what
+/// it had left there or not.
+#[test]
+fn what_an_undo_brought_back_is_not_touched_again() {
+    let b = r"E:\S\b.txt";
+    let results = [
+        copied("b.txt", r"E:\S"),
+        moved(r"D:\y\b.txt", b),
+        Done::Created { path: p(b) },
+    ];
+    for result in results {
+        for seen in [Vec::new(), vec![(p(b), stamp(1))]] {
+            let first = Outcome {
+                seen,
+                ..did(vec![binned(b, r"E:\$R1"), result.clone()])
+            };
+            // the new one gone, the old one back; Windows may give its name in another case
+            let undo = Outcome {
+                changed: 1,
+                ..did(vec![restored(r"E:\$R1", r"E:\s\B.txt")])
+            };
+            let (mut core, id) = undone_as(first, undo);
+            let now = op(&core, id);
+            assert!(!now.undone && !now.undoable, "{result:?}");
+            assert!(core.agent_undo(None, id).is_err());
+        }
+    }
+}
+
+/// The part given up is not forgotten: the rest undone does not make the whole undone.
+#[test]
+fn the_rest_undone_is_not_the_whole() {
+    let (b, c) = (r"E:\S\b.txt", r"E:\S\c.txt");
+    let first = Outcome {
+        seen: vec![(p(c), stamp(3))],
+        ..did(vec![
+            binned(b, r"E:\$R1"),
+            copied("b.txt", r"E:\S"),
+            copied("c.txt", r"E:\S"),
+        ])
+    };
+    let undo = Outcome {
+        changed: 2,
+        ..did(vec![restored(r"E:\$R1", b)])
+    };
+    let (mut core, id) = undone_as(first, undo);
+    assert!(op(&core, id).undoable);
+    let (undo, fx) = core.agent_undo(None, id).unwrap();
+    let only_c = Work::Steps(vec![Step::Recycle(p(c), Some(stamp(3)))]);
+    assert_eq!(fx.ops[0].work, only_c);
+    core.on_op_done(undo, did(vec![binned(c, r"E:\$R2")]));
+    let now = op(&core, id);
+    assert!(!now.undone && !now.undoable);
+}
+
 // ---- stopping ---------------------------------------------------------------------------------
 
 /// Stopped midway is not undone: what was done stays, and can be.

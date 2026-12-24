@@ -1223,6 +1223,8 @@ mod tests {
 
     /// The real engine on folders of the test's own; the bin keeps nothing of them.
     mod on_disk {
+        use hold_core::ops::undo::{inverse, left_to_undo};
+
         use super::*;
         use crate::ops::OpCtl;
 
@@ -1564,6 +1566,72 @@ mod tests {
                 );
                 std::fs::remove_file(dst.join("a.txt")).unwrap();
                 let _ = std::fs::remove_file(src.join("a.txt"));
+            }
+        }
+
+        /// An undo in part, then another for the rest: what the first brought back stays, though
+        /// nothing says what the operation had left there.
+        #[test]
+        fn a_second_undo_leaves_what_the_first_brought_back() {
+            let b = Scratch::new("rest");
+            let (src, dst) = (b.0.join("source"), b.0.join("cible"));
+            let text = |p: &Path| std::fs::read_to_string(p).unwrap_or_default();
+            for mode in [Mode::Copy, Mode::Move] {
+                std::fs::create_dir_all(&src).unwrap();
+                std::fs::create_dir_all(&dst).unwrap();
+                for name in ["a.txt", "b.txt", "c.txt"] {
+                    std::fs::write(src.join(name), "neuf").unwrap();
+                }
+                for name in ["a.txt", "b.txt"] {
+                    std::fs::write(dst.join(name), "ancien").unwrap();
+                }
+                let work = Work::Transfer {
+                    mode,
+                    sources: ["a.txt", "b.txt", "c.txt"]
+                        .map(|n| source(&src.join(n)))
+                        .into(),
+                    dest: dst.clone(),
+                    folder: true,
+                    on_conflict: OnConflict::Replace,
+                    answers: Vec::new(),
+                };
+                let run = |work: &Work| engine().run(work, &OpCtl::answering(|_| Vec::new()));
+                let out = run(&work);
+                let replaced = |d: &&Done| matches!(d, Done::Binned { .. });
+                if out.done.iter().filter(replaced).count() != 2 {
+                    out_of_bin(&out);
+                    eprintln!("NOT RUN: no recycle bin for {}", dst.display());
+                    return;
+                }
+                // the new a.txt gone before the end: no stamp; c.txt put aside for a while
+                let a = dst.join("a.txt");
+                std::fs::remove_file(&a).unwrap();
+                let mut seen = out.seen.clone();
+                seen.retain(|(p, _)| !path::same(p, &a));
+                std::fs::rename(dst.join("c.txt"), b.0.join("aside")).unwrap();
+                let first = run(&Work::Steps(inverse(&out.done, &seen)));
+                assert_eq!(first.changed, 2, "{mode:?}: {first:?}");
+                assert_eq!(text(&a), "ancien", "{mode:?}: {first:?}");
+                std::fs::rename(b.0.join("aside"), dst.join("c.txt")).unwrap();
+
+                let left = left_to_undo(&out.done, &seen, &first);
+                assert!(left.lost && left.done.len() == 1, "{mode:?}: {left:?}");
+                let second = run(&Work::Steps(inverse(&left.done, &left.seen)));
+                for out in [&out, &first, &second] {
+                    out_of_bin(out);
+                }
+                assert_eq!(
+                    (second.changed, second.done.len()),
+                    (0, 1),
+                    "{mode:?}: {second:?}"
+                );
+                assert_eq!(names(&dst), ["a.txt", "b.txt"], "{mode:?}");
+                for name in ["a.txt", "b.txt"] {
+                    assert_eq!(text(&dst.join(name)), "ancien", "{mode:?} {name}");
+                }
+                assert_eq!(text(&src.join("c.txt")), "neuf", "{mode:?}");
+                std::fs::remove_dir_all(&src).unwrap();
+                std::fs::remove_dir_all(&dst).unwrap();
             }
         }
     }
