@@ -37,17 +37,17 @@ kbd.alt{background:var(--card);color:var(--ink3);box-shadow:0 0 0 1px var(--line
 <div style="flex: 1; display: flex; min-height: 0">
 
 <!-- Sections: ↑ ↓ move, Ctrl Tab too; the filter finds a setting by its name -->
-<nav aria-label="Rubriques des paramètres" style="width: {{navW}}; flex: none; box-sizing: border-box; padding: 12px 8px; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px">
+<nav aria-label="Rubriques des paramètres" style="width: {{navW}}; flex: none; box-sizing: border-box; padding: 12px 8px; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; overflow: hidden">
 <label style="display: flex; align-items: center; gap: 6px; height: 32px; margin: 0 0 8px; padding: 0 10px; box-sizing: border-box; border-radius: 8px; background: var(--well); border: 1px solid {{navEdge}}; color: var(--ink2)"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><span style="flex: 1; min-width: 0; color: {{navColor}}">{{navText}}</span><sc-if value="{{navTyped}}" hint-placeholder-val="{{false}}"><span aria-label="Effacer" style="color: var(--ink2)">×</span></sc-if></label>
 <sc-for list="{{sections}}" as="s" hint-placeholder-count="11">
 <button style="display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; border-radius: 8px; text-align: left; background: {{s.bg}}; color: {{s.color}}; font-weight: {{s.weight}}; opacity: {{s.opacity}}"><span style="flex: 1">{{s.name}}</span><sc-if value="{{s.badge}}" hint-placeholder-val="{{false}}"><span style="font-size: 11px; color: var(--ink2); font-variant-numeric: tabular-nums">{{s.badge}}</span></sc-if></button>
 </sc-for>
 </nav>
 
-<main style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+<main style="flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden">
 
 <!-- Section header -->
-<div style="padding: 22px {{padX}} 14px; display: flex; flex-direction: column; gap: 14px; border-bottom: 1px solid var(--line)">
+<div style="flex: none; margin-top: {{scrollY}}; padding: 22px {{padX}} 14px; display: flex; flex-direction: column; gap: 14px; border-bottom: 1px solid var(--line)">
 <div style="display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px">
 <div style="flex: 1 1 {{headBasis}}; min-width: 0">
 <h1 style="margin: 0; font-size: 22px; line-height: 30px; font-weight: 600">{{title}}</h1>
@@ -292,7 +292,7 @@ kbd.alt{background:var(--card);color:var(--ink3);box-shadow:0 0 0 1px var(--line
 </sc-if>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["sombre","clair"],"default":"sombre"},"scene":{"editor":"enum","options":["general","parametre","casse","retablir","groupe","chercher","liste","notes","grisees","couleur","couleur-attribut","general-sans-tc","affichage","volets","favoris","raccourcis","saisie","conflit","reservee","filtre","vide","schema","exporte","importer","copies","recherche","commande","archives","visionneuse","tc","tc-resultat"],"default":"general"},"largeur":{"editor":"number","default":1280},"hauteur":{"editor":"number","default":800},"$preview":{"width":1280,"height":800}}'>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["sombre","clair"],"default":"sombre"},"scene":{"editor":"enum","options":["general","parametre","casse","retablir","groupe","chercher","liste","notes","grisees","couleur","couleur-attribut","general-sans-tc","affichage","volets","favoris","raccourcis","saisie","conflit","reservee","filtre","vide","schema","exporte","importer","copies","recherche","commande","archives","visionneuse","tc","tc-resultat"],"default":"general"},"largeur":{"editor":"number","default":1280},"hauteur":{"editor":"number","default":800},"defile":{"editor":"number","default":0},"$preview":{"width":1280,"height":800}}'>
 class Component extends DCLogic {
   // ---- controls of a form row ----
   seg(opts, on) { return { seg: opts.map((t, i) => ({ t, on: String(i === on), bg: i === on ? 'var(--raise)' : 'transparent', color: i === on ? 'var(--ink)' : 'var(--ink2)', weight: i === on ? '500' : '400' })) }; }
@@ -614,7 +614,7 @@ class Component extends DCLogic {
     const searchText = { filtre: 'F5', vide: 'ctrl alt y' }[sc] || 'Rechercher une action ou une touche';
     return {
       themeClass: theme === 'clair' ? 'hl' : 'hd', sections,
-      winW: W + 'px', winH: H + 'px', navW: compact ? '184px' : '224px', padX: compact ? '20px' : '32px',
+      winW: W + 'px', winH: H + 'px', scrollY: (H < 560 ? -(+this.props.defile || 0) : 0) + 'px', navW: compact ? '184px' : '224px', padX: compact ? '20px' : '32px',
       footPadY: stacked ? '8px' : '0', footWrap: stacked ? 'normal' : 'nowrap', headBasis: stacked ? '100%' : 'auto', conflictBasis: stacked ? 'calc(100% - 28px)' : 'auto',
       searchFlex: stacked ? '1 1 100%' : '0 1 360px', catSelect: stacked ? { name: catOn.name, count: catOn.count } : null, showChips: !stacked, showTotal: !stacked,
       kHead: stacked ? 'none' : 'grid', kCols: stacked ? 'auto minmax(0, 1fr) 32px' : 'minmax(0, 1fr) 250px 210px 32px',
