@@ -1,0 +1,198 @@
+//! The `hold-look` thread (lot 6): Berth's settings and Windows' accent colour, read every
+//! [`LOOK_EVERY`] and sent on when they change, for « Comme Berth »; and the terminals this
+//! PC has, found at launch and each time the Settings window opens.
+//!
+//! Nothing here runs on the window thread or under the state's lock.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::time::Duration;
+
+use hold_core::look::{BerthLook, berth_look};
+use hold_core::terminal::Installed;
+
+use crate::hub::Outside;
+
+/// How often Berth's settings and Windows' accent are read again.
+pub const LOOK_EVERY: Duration = Duration::from_secs(2);
+
+/// What the thread found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LookEvent {
+    /// Berth's theme and accent (`None`: no file, or not one Berth would read) and Windows'
+    /// accent colour, changed.
+    Look {
+        /// Berth's.
+        berth: Option<BerthLook>,
+        /// Windows', `(light, dark)`.
+        windows_accent: Option<(String, String)>,
+    },
+    /// The terminals and shells, found.
+    Terminals(Installed),
+}
+
+/// What was read last: Berth's file's bytes, Windows' accent.
+type Seen = (Option<Vec<u8>>, Option<(String, String)>);
+
+/// The running thread; it stops when this is dropped.
+pub struct LookWatch {
+    find: Sender<()>,
+}
+
+impl LookWatch {
+    /// Starts the thread on Berth's settings file `berth`.
+    pub fn start(
+        berth: PathBuf,
+        out: Arc<dyn Outside>,
+        sink: Box<dyn Fn(LookEvent) + Send>,
+    ) -> Self {
+        let (find, asked) = mpsc::channel::<()>();
+        let _ = std::thread::Builder::new()
+            .name("hold-look".into())
+            .spawn(move || {
+                let mut last: Option<Seen> = None;
+                let mut terminals = true;
+                loop {
+                    if std::mem::take(&mut terminals) {
+                        sink(LookEvent::Terminals(out.terminals()));
+                    }
+                    let bytes = std::fs::read(&berth).ok();
+                    let accent = out.windows_accent();
+                    let now = (bytes, accent);
+                    if last.as_ref() != Some(&now) {
+                        sink(LookEvent::Look {
+                            berth: now.0.as_deref().and_then(berth_look),
+                            windows_accent: now.1.clone(),
+                        });
+                        last = Some(now);
+                    }
+                    match asked.recv_timeout(LOOK_EVERY) {
+                        Ok(()) => terminals = true,
+                        Err(RecvTimeoutError::Timeout) => {}
+                        Err(RecvTimeoutError::Disconnected) => return,
+                    }
+                }
+            });
+        Self { find }
+    }
+
+    /// Finds the terminals again (the Settings window opened).
+    pub fn find_terminals(&self) {
+        let _ = self.find.send(());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::sync::Mutex;
+    use std::time::Instant;
+
+    use hold_core::look::{BerthAccent, BerthTheme};
+    use hold_core::messages::OpenFailure;
+    use hold_core::snapshot::Snapshot;
+    use hold_core::state::{AccountJob, ConnectError};
+
+    use super::*;
+
+    /// Windows' accent and the terminals, as a test sets them.
+    #[derive(Default)]
+    struct Pc {
+        accent: Mutex<Option<(String, String)>>,
+        found: Mutex<usize>,
+    }
+
+    impl Outside for Pc {
+        fn publish(&self, _: &Snapshot) {}
+        fn open(&self, _: &Path, _: bool) -> Result<(), OpenFailure> {
+            Ok(())
+        }
+        fn quit(&self) {}
+        fn is_dir(&self, _: &Path) -> bool {
+            false
+        }
+        fn launch(&self, _: &str, _: &str, _: &Path) -> Result<(), String> {
+            Ok(())
+        }
+        fn edit(&self, _: Option<&str>, _: &Path) -> Result<(), String> {
+            Ok(())
+        }
+        fn connect(&self, _: &AccountJob) -> Result<bool, ConnectError> {
+            Ok(false)
+        }
+        fn disconnect(&self) {}
+        fn log(&self, _: &str) {}
+        fn terminals(&self) -> Installed {
+            *self.found.lock().unwrap() += 1;
+            Installed {
+                wt: true,
+                ..Installed::default()
+            }
+        }
+        fn windows_accent(&self) -> Option<(String, String)> {
+            self.accent.lock().unwrap().clone()
+        }
+    }
+
+    fn next(rx: &mpsc::Receiver<LookEvent>) -> LookEvent {
+        rx.recv_timeout(LOOK_EVERY * 3).expect("an event")
+    }
+
+    #[test]
+    fn berth_s_file_and_windows_accent_are_followed() {
+        let dir = std::env::temp_dir().join(format!("hold-look-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.json");
+        let _ = std::fs::remove_file(&file);
+        let pc = Arc::new(Pc::default());
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let watch = LookWatch::start(
+            file.clone(),
+            pc.clone(),
+            Box::new(move |e| {
+                let _ = tx.lock().unwrap().send(e);
+            }),
+        );
+        assert!(matches!(next(&rx), LookEvent::Terminals(i) if i.wt));
+        assert_eq!(
+            next(&rx),
+            LookEvent::Look {
+                berth: None,
+                windows_accent: None
+            },
+            "no Berth"
+        );
+        std::fs::write(&file, br#"{"theme": "light", "accent": "windows"}"#).unwrap();
+        *pc.accent.lock().unwrap() = Some(("#005a9e".into(), "#99ebff".into()));
+        // (the thread may read one before the other is set: two events then)
+        let (berth, windows_accent) = loop {
+            let LookEvent::Look {
+                berth,
+                windows_accent,
+            } = next(&rx)
+            else {
+                panic!("the look")
+            };
+            if let (Some(b), Some(a)) = (berth, windows_accent) {
+                break (b, a);
+            }
+        };
+        assert_eq!(
+            (berth.theme, berth.accent),
+            (BerthTheme::Light, BerthAccent::Windows)
+        );
+        assert_eq!(windows_accent.0, "#005a9e");
+        // nothing changed: nothing sent
+        assert!(rx.recv_timeout(LOOK_EVERY + LOOK_EVERY / 2).is_err());
+        // the Settings window opened: the terminals are found again, at once
+        let asked = Instant::now();
+        watch.find_terminals();
+        assert!(matches!(next(&rx), LookEvent::Terminals(_)));
+        assert!(asked.elapsed() < LOOK_EVERY);
+        assert_eq!(*pc.found.lock().unwrap(), 2);
+        drop(watch);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

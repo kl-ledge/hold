@@ -352,6 +352,13 @@ export const settingsApply = (change: SettingChange) => invoke<void>("settings_a
  */
 export const settingsUndo = () => invoke<void>("settings_undo");
 
+/**
+ * « Fichiers » in the Settings window's title bar: the files window to the front. (The gear button and Ctrl , open
+ * the Settings window through `act("settings")`.)
+ * @returns The command's pending result.
+ */
+export const filesFocus = () => invoke<void>("files_focus");
+
 // ---- Lot 5: Alt F7, the advanced search ----
 // Alt F7 and Échap (stopping a search) go through `intents.act`; these are the window's buttons.
 

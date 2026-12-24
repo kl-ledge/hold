@@ -9,15 +9,15 @@ use tauri::{
 
 use hold_win::window::{set_dark_frame, set_round_corners};
 
-/// Label of Hold's only window; `capabilities/main.json` grants it Hold's commands.
+/// Label of the files window; `capabilities/main.json` grants it Hold's commands.
 pub const MAIN: &str = "main";
 
-/// The least the window's inside is, at 100 %.
+/// The least the files window's inside is, at 100 %.
 const MIN_SIZE: (f64, f64) = (720.0, 420.0);
 
 /// The page's background before the page paints, as the theme's `--at-pane`
 /// (`styles/tokens.css`): no white flash at start, nor when the theme changes.
-fn pane_colour(theme: Theme) -> Color {
+pub(crate) fn pane_colour(theme: Theme) -> Color {
     match theme {
         Theme::Light => Color(0xfb, 0xf7, 0xf1, 0xff),
         _ => Color(0x22, 0x1f, 0x1b, 0xff),
@@ -44,7 +44,7 @@ pub fn create_main(app: &AppHandle, place: Option<WindowPlace>) -> tauri::Result
         .zoom_hotkeys_enabled(false)
         .build()?;
     dress(&window);
-    put(&window, place);
+    put(&window, place, MIN_SIZE);
     window.show()?;
     let follower = window.clone();
     window.on_window_event(move |event| {
@@ -94,8 +94,9 @@ fn main_screen<'a>(of: &Rect, screens: &'a [Screen], home: usize) -> Option<&'a 
 
 /// Where the window's inside goes when `wanted` is asked: there if the screens show all of it, on
 /// one or across several; else in the screen that shows most of it (`home`'s when none does), moved
-/// and made smaller as far as needed. Never under [`MIN_SIZE`], but on a screen smaller than that.
-fn fitted(wanted: Rect, screens: &[Screen], home: usize) -> Rect {
+/// and made smaller as far as needed. Never under `min` (at 100 %), but on a screen smaller than
+/// that.
+fn fitted(wanted: Rect, screens: &[Screen], home: usize, min: (f64, f64)) -> Rect {
     let shown = |s: &Screen| wanted.within(&s.area);
     let all = u64::from(wanted.width) * u64::from(wanted.height);
     if screens.iter().map(shown).sum::<u64>() >= all {
@@ -105,8 +106,8 @@ fn fitted(wanted: Rect, screens: &[Screen], home: usize) -> Rect {
         return wanted;
     };
     let side = |long: u32, min: f64, room: u32| long.max((min * scale).round() as u32).min(room);
-    let width = side(wanted.width, MIN_SIZE.0, area.width);
-    let height = side(wanted.height, MIN_SIZE.1, area.height);
+    let width = side(wanted.width, min.0, area.width);
+    let height = side(wanted.height, min.1, area.height);
     let start = |at: i32, long: u32, from: i32, room: u32| {
         at.clamp(from, from.saturating_add_unsigned(room - long))
     };
@@ -134,6 +135,7 @@ fn opening(
     place: Rect,
     screens: &[Screen],
     home: usize,
+    min: (f64, f64),
     edge: impl Fn(f64) -> (i32, i32),
 ) -> Option<Opening> {
     let inside = |edge: (i32, i32)| Rect {
@@ -144,7 +146,7 @@ fn opening(
     let on = main_screen(&inside(edge(1.0)), screens, home)?;
     let edge = edge(on.scale);
     let wanted = inside(edge);
-    let at = fitted(wanted, screens, home);
+    let at = fitted(wanted, screens, home, min);
     Some(Opening {
         corner: (at.x - edge.0, at.y - edge.1),
         size: (at.width, at.height),
@@ -152,9 +154,9 @@ fn opening(
     })
 }
 
-/// Puts the hidden window where it was closed, maximized if it was, or leaves it where Windows
-/// puts a first one; whole on a screen either way.
-fn put(window: &WebviewWindow, place: Option<WindowPlace>) {
+/// Puts the hidden window where it was closed, maximized if it was, or leaves it where it is
+/// (where Windows puts a first one); whole on a screen either way, never under `min`.
+pub(crate) fn put(window: &WebviewWindow, place: Option<WindowPlace>, min: (f64, f64)) {
     let screens = window.available_monitors().unwrap_or_default();
     let here = window.current_monitor().ok().flatten();
     let home = here.and_then(|h| screens.iter().position(|m| m.position() == h.position()));
@@ -192,13 +194,13 @@ fn put(window: &WebviewWindow, place: Option<WindowPlace>) {
         let above = if top { scale.round() as i32 } else { 0 };
         (hold_win::window::resize_edge(scale), above)
     };
-    if let Some(to) = opening(wanted, &screens, home.unwrap_or(0), edge)
+    if let Some(to) = opening(wanted, &screens, home.unwrap_or(0), min, edge)
         && (place.is_some() || to.corner != (corner.x, corner.y) || to.size != size.into())
     {
         let (x, y) = to.corner;
         let least = |min: f64| (min * to.scale).floor() as u32;
         let _ = window.set_position(PhysicalPosition::new(x, y));
-        if to.size.0 < least(MIN_SIZE.0) || to.size.1 < least(MIN_SIZE.1) {
+        if to.size.0 < least(min.0) || to.size.1 < least(min.1) {
             let _ = window.set_min_size(Some(PhysicalSize::new(to.size.0, to.size.1)));
         }
         let _ = window.set_size(PhysicalSize::new(to.size.0, to.size.1));
@@ -246,7 +248,7 @@ pub fn place_of(window: &WebviewWindow, previous: Option<WindowPlace>) -> Option
 
 /// Puts the corners and the frame's theme on the window. A failure is logged and leaves the
 /// window as Windows draws it.
-fn dress(window: &WebviewWindow) {
+pub(crate) fn dress(window: &WebviewWindow) {
     let Ok(hwnd) = window.hwnd() else {
         eprintln!("window: no HWND, frame left as is");
         return;
@@ -259,7 +261,7 @@ fn dress(window: &WebviewWindow) {
 
 /// Draws the frame dark or light, and the page's background, as Windows' app theme is; the
 /// right-click menus opened from then on follow it too.
-fn follow_theme(window: &WebviewWindow, theme: Theme) {
+pub(crate) fn follow_theme(window: &WebviewWindow, theme: Theme) {
     hold_win::menu_theme::set_wanted(Some(theme == Theme::Dark));
     let _ = window.set_background_color(Some(pane_colour(theme)));
     let Ok(hwnd) = window.hwnd() else { return };
@@ -419,7 +421,11 @@ mod tests {
             ),
         ];
         for (what, wanted, screens, home, want) in cases {
-            assert_eq!(fitted(rect(wanted), screens, home), rect(want), "{what}");
+            assert_eq!(
+                fitted(rect(wanted), screens, home, MIN_SIZE),
+                rect(want),
+                "{what}"
+            );
         }
     }
 
@@ -445,7 +451,7 @@ mod tests {
         ];
         // (Windows 11's, measured)
         let edge = |scale: f64| if scale > 1.2 { (11, 2) } else { (8, 1) };
-        let open = |place| opening(place, &screens, 0, edge).unwrap();
+        let open = |place| opening(place, &screens, 0, MIN_SIZE, edge).unwrap();
         for (place, scale) in [
             (rect(100, 100, 1180, 760), 1.0),
             (rect(2500, 300, 1770, 1140), 1.5),
@@ -462,6 +468,6 @@ mod tests {
         assert_eq!(at.corner, (4800 - 1770 - 11, 300));
         let again = open(rect(at.corner.0, at.corner.1, at.size.0, at.size.1));
         assert_eq!(again, at);
-        assert_eq!(opening(rect(5, 5, 1180, 760), &[], 0, edge), None);
+        assert_eq!(opening(rect(5, 5, 1180, 760), &[], 0, MIN_SIZE, edge), None);
     }
 }
