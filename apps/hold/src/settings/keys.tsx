@@ -210,6 +210,11 @@ export function keysDoneText(done: KeyDone, undone: boolean): string {
     }
     case "resetAll":
       return `Raccourcis rétablis : ${changesText(done.changes)} ${done.changes > 1 ? "effacés" : "effacé"}.`;
+    // (provisional sentence, not in the spec: the front's to word)
+    case "dropped":
+      return done.count > 1
+        ? `${done.count} entrées non comprises retirées de settings.json.`
+        : "1 entrée non comprise retirée de settings.json.";
     case "scheme": {
       const base = `Schéma : ${SCHEME_NAMES[done.scheme]}.`;
       if (done.displaced === 0) return base;
