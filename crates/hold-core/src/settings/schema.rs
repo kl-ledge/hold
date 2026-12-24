@@ -154,8 +154,8 @@ pub struct Settings {
     /// The function key bar is shown (the default). Not a boolean: the default.
     #[serde(deserialize_with = "function_bar_or_default")]
     pub function_bar: bool,
-    /// Agents may connect to this Hold (the default): off, its pipe is closed. Not a boolean:
-    /// the default.
+    /// Agents may connect to this Hold (the default, when absent): off, its pipe is closed.
+    /// Written, anything but `true` turns them off.
     #[serde(deserialize_with = "agents_or_default")]
     pub agents: bool,
     /// The program F4 opens files in: its path (`editor`). Absent by default: Notepad. Not a
@@ -258,14 +258,19 @@ const LENIENT: &[(&str, Reads)] = &[
 ];
 
 /// What a settings document holds that Hold reads leniently and cannot use as written: one
-/// note each, for the log. `letters`, `functionBar`, `agents` and `editor` then take their
-/// default, and `commandHistory` keeps its strings.
+/// note each, for the log. `letters`, `functionBar` and `editor` then take their default,
+/// `agents` is off, and `commandHistory` keeps its strings.
 pub fn lenient_notes(document: &Value) -> Vec<String> {
     let mut notes: Vec<String> = LENIENT
         .iter()
         .filter_map(|(name, reads)| {
             let v = document.get(*name)?;
-            (!reads(v)).then(|| format!("{name}: {v} not understood, default used"))
+            let used = if *name == "agents" {
+                "agents turned off"
+            } else {
+                "default used"
+            };
+            (!reads(v)).then(|| format!("{name}: {v} not understood, {used}"))
         })
         .collect();
     notes.extend(super::prefs::notes(document));
@@ -280,8 +285,11 @@ fn function_bar_or_default<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::E
     Ok(Value::deserialize(d)?.as_bool().unwrap_or(true))
 }
 
+/// Closed by default once written: only `true` turns the agents on, any other value written
+/// (`"false"`, `0`, `"off"`, `null`) turns them off, as the person meant. Absent, the field
+/// takes its default (`true`) without coming here.
 fn agents_or_default<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
-    Ok(Value::deserialize(d)?.as_bool().unwrap_or(true))
+    Ok(Value::deserialize(d)? == Value::Bool(true))
 }
 
 fn editor_or_none<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
@@ -378,6 +386,9 @@ mod tests {
         assert!(!read.function_bar);
     }
 
+    /// On when the key is absent (the default said); when it is there, only `true` turns
+    /// them on: a person who wrote `"false"`, `0` or `"off"` meant to turn them off, and
+    /// the pipe must not stay open behind their back. Each value not a boolean is noted.
     #[test]
     fn agents_are_on_unless_said() {
         let read = |doc: Value| {
@@ -388,7 +399,31 @@ mod tests {
         assert_eq!(read(serde_json::json!({})), (true, 0));
         assert_eq!(read(serde_json::json!({"agents": true})), (true, 0));
         assert_eq!(read(serde_json::json!({"agents": false})), (false, 0));
-        assert_eq!(read(serde_json::json!({"agents": "non"})), (true, 1));
+        for written in [
+            serde_json::json!("false"),
+            serde_json::json!(0),
+            serde_json::json!("off"),
+            serde_json::json!("non"),
+            serde_json::json!("true"),
+            serde_json::json!(1),
+            Value::Null,
+        ] {
+            assert_eq!(
+                read(serde_json::json!({ "agents": written.clone() })),
+                (false, 1),
+                "{written}"
+            );
+        }
+        assert_eq!(
+            lenient_notes(&serde_json::json!({"agents": "off"})),
+            [r#"agents: "off" not understood, agents turned off"#]
+        );
+        // the file read while Hold runs (`reload_settings`, then the pipe closed) reads the
+        // same way
+        let file = serde_json::json!({"version": SETTINGS_VERSION, "agents": "false"});
+        let read = crate::settings::read(&serde_json::to_vec(&file).unwrap()).unwrap();
+        assert!(!read.settings.agents);
+        assert_eq!(read.notes.len(), 1, "{:?}", read.notes);
         for agents in [true, false] {
             let kept = Settings {
                 agents,
