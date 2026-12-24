@@ -813,3 +813,11 @@
 .hold-settings .hold-winbtn:hover {
   color: var(--at-ink);
 }
+
+/* a value refused (Vitesse empty, at 0 or above 10 000): the field in red, nothing saved */
+.hold-set-input[data-wrong] {
+  border-color: var(--set-err);
+}
+.hold-settings .hold-set-input:disabled {
+  color: var(--at-ink2);
+}

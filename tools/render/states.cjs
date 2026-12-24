@@ -1223,6 +1223,13 @@ STATES.push(
   })),
 );
 
+// Copies with a limit and the check on (no mockup draws it: the field takes the limit, Rétablir is active)
+LOT6["copies-limitee"] = (s) => {
+  s.settings.values.copies = { speedLimit: 20, verify: true };
+  s.settings.notDefault.copies = 2;
+};
+STATES.push({ name: "parametres-copies-limitee", state: "normal", ops6: "copies-limitee", settingsSection: "Copies" });
+
 // Taille de l'interface (decision of the owner, 2026-12-24: 100 to 200 %, the whole window and Settings): the render
 // zooms as the webview does (window.cjs); no mockup draws it
 LOT6["echelle-100"] = (s) => {
