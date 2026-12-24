@@ -598,7 +598,8 @@ function isSettings(value: unknown): boolean {
     typeof value.file.state === "string" &&
     Array.isArray(value.notes) &&
     value.notes.every((n) => isRecord(n) && typeof n.topic === "string" && typeof n.text === "string") &&
-    (value.last === null || (isRecord(value.last) && isRecord(value.last.change) && typeof value.last.seq === "number")) &&
+    (value.last === null ||
+      (isRecord(value.last) && isRecord(value.last.change) && typeof value.last.seq === "number" && typeof value.last.undone === "boolean")) &&
     isRecord(value.values) &&
     typeof value.values.showHidden === "boolean" &&
     typeof value.values.functionBar === "boolean" &&
@@ -606,6 +607,8 @@ function isSettings(value: unknown): boolean {
     typeof value.values.theme === "string" &&
     isRecord(value.values.panes) &&
     isRecord(value.values.commandLine) &&
+    isRecord(value.defaults) &&
+    isRecord(value.defaults.commandLine) &&
     typeof value.open === "boolean" &&
     (value.berth === null || typeof value.berth === "string") &&
     (value.terminals === null || (isRecord(value.terminals) && Array.isArray(value.terminals.distros))) &&

@@ -179,12 +179,14 @@ pub struct SettingsNote {
 /// The last change made from the Settings window: the bottom line says it, with Annuler.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LastChange {
-    /// The change made.
+    /// The change made; once undone (`undone`), the value put back, or the reset undone.
     pub change: SettingChange,
-    /// Grows at each change: the window shows the line again for a new one.
+    /// Grows at each change, and at Annuler: the window shows the line again for a new one.
     pub seq: u64,
     /// Whether Annuler still has something to undo.
     pub undoable: bool,
+    /// Annuler undid it: the line says « Annulé : … », without the button.
+    pub undone: bool,
 }
 
 /// The values the Settings window shows, one per setting.
@@ -219,6 +221,9 @@ pub struct SettingsView {
     pub last: Option<LastChange>,
     /// The values.
     pub values: SettingsValues,
+    /// Each setting's default, as `values` writes it: « Rétablir cette rubrique » lists
+    /// « before → after ».
+    pub defaults: SettingsValues,
     /// The Settings window is open.
     pub open: bool,
     /// Berth's accent when Berth is installed (« Comme Berth » shows, and « Celui de
@@ -312,6 +317,7 @@ impl Core {
             change,
             seq: s.seq,
             undoable: true,
+            undone: false,
         });
         fx
     }
@@ -323,10 +329,20 @@ impl Core {
         let Some(undo) = self.settings_state.undo.take() else {
             return fx;
         };
+        let reset = (self.settings_state.last.as_ref())
+            .map(|l| l.change.clone())
+            .filter(|c| matches!(c, SettingChange::Reset(_)));
+        let put_back = undo.clone();
         self.set_setting(undo, &mut fx);
-        if let Some(last) = &mut self.settings_state.last {
-            last.undoable = false;
-        }
+        let s = &mut self.settings_state;
+        s.seq += 1;
+        s.last = Some(LastChange {
+            // (a reset undone says the section; another change, the value put back)
+            change: reset.unwrap_or(put_back),
+            seq: s.seq,
+            undoable: false,
+            undone: true,
+        });
         fx
     }
 
@@ -592,6 +608,17 @@ impl Core {
                 editor: self.editor.clone(),
                 command_history: self.command_history.len(),
                 prefs: self.prefs.clone(),
+            },
+            defaults: {
+                let d = Settings::default();
+                SettingsValues {
+                    show_hidden: d.show_hidden,
+                    letters: d.letters,
+                    function_bar: d.function_bar,
+                    editor: d.editor,
+                    command_history: 0,
+                    prefs: d.prefs,
+                }
             },
             open: self.settings_open,
             berth: self.berth.as_ref().map(|b| b.accent),

@@ -1156,6 +1156,35 @@
         "terminal": null
       }
     },
+    "defaults": {
+      "showHidden": false,
+      "letters": "quickFilter",
+      "functionBar": true,
+      "editor": null,
+      "commandHistory": 0,
+      "theme": "berth",
+      "accent": null,
+      "startup": {
+        "tabs": "restore",
+        "panes": "last"
+      },
+      "display": {
+        "textSize": "normal"
+      },
+      "panes": {
+        "newTabView": "details",
+        "newTabSort": {
+          "by": "name",
+          "desc": false
+        },
+        "newTabPath": "same",
+        "newTabAt": "afterActive"
+      },
+      "commandLine": {
+        "visible": true,
+        "terminal": null
+      }
+    },
     "open": false,
     "berth": "windows",
     "terminals": {

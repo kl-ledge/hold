@@ -106,7 +106,7 @@ pub enum Worn {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum AccentWorn {
-    /// One of Hold's six (`accent`, coral when none is chosen and Berth is not followed).
+    /// One of Hold's five (`accent`, coral when none is chosen and Berth is not followed).
     Hold {
         /// Which.
         name: Accent,
@@ -225,13 +225,18 @@ mod tests {
     fn hold_s_own_choice_wins() {
         let mut p = Prefs {
             theme: ThemeChoice::Light,
-            accent: Some(Accent::Rose),
+            accent: Some(Accent::Lavender),
             ..Prefs::default()
         };
         let b = berth(BerthTheme::Dark, BerthAccent::Blue);
         let v = worn(&p, Some(&b), None);
         assert_eq!(v.theme, Worn::Light);
-        assert_eq!(v.accent, AccentWorn::Hold { name: Accent::Rose });
+        assert_eq!(
+            v.accent,
+            AccentWorn::Hold {
+                name: Accent::Lavender
+            }
+        );
         p.theme = ThemeChoice::System;
         p.accent = None;
         let v = worn(&p, Some(&b), None);
@@ -289,7 +294,7 @@ mod tests {
     #[test]
     fn as_berth_hold_s_accent_waits_greyed() {
         let p = Prefs {
-            accent: Some(Accent::Rose),
+            accent: Some(Accent::Lavender),
             ..Prefs::default()
         };
         let b = berth(BerthTheme::Auto, BerthAccent::Blue);
@@ -299,7 +304,9 @@ mod tests {
         ));
         assert_eq!(
             worn(&p, None, None).accent,
-            AccentWorn::Hold { name: Accent::Rose }
+            AccentWorn::Hold {
+                name: Accent::Lavender
+            }
         );
     }
 
