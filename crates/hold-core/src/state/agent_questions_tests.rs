@@ -191,6 +191,7 @@ fn an_agent_starts_neither_a_deletion_nor_a_replacement() {
         folder: true,
         on_conflict,
         answers,
+        asked: Vec::new(),
     };
     let extract = |on_conflict, answers| Work::Extract {
         archive: p(r"D:\y\a.zip"),
@@ -200,12 +201,14 @@ fn an_agent_starts_neither_a_deletion_nor_a_replacement() {
         folder: true,
         on_conflict,
         answers,
+        asked: Vec::new(),
     };
     let unpack = |on_conflict, answers| Work::Unpack {
         archives: vec![p(r"D:\y\a.zip")],
         dest: p(r"E:\S"),
         on_conflict,
         answers,
+        asked: Vec::new(),
     };
     let refused = [
         Work::Delete {
@@ -422,8 +425,9 @@ fn an_answer_waits_for_the_disk() {
     assert_eq!(op(&core, id).state, AgentOpState::Done);
 }
 
-/// Two answers for one name, of a file asked about again or of two sources: a redo gives both, in
-/// their order, for the engine to see that it must ask.
+/// Two answers for one name, of two sources asked about one after the other: a redo gives both, in
+/// their order. (A file asked about again has its last one only:
+/// `a_file_asked_twice_keeps_its_last_answer`.)
 #[test]
 fn every_answer_for_a_name_is_kept() {
     let mut core = sample();
@@ -431,7 +435,11 @@ fn every_answer_for_a_name_is_kept() {
     let id = running_copy(&mut core, r"E:\S", 1);
     core.on_op_conflicts(id, vec![conflict("a.txt"), conflict("b.txt")]);
     core.answer_conflict(id, ConflictChoice::Replace, true);
-    core.on_op_conflicts(id, vec![conflict("A.TXT")]);
+    let other = Conflict {
+        source: p(r"D:\autre\A.TXT"),
+        ..conflict("A.TXT")
+    };
+    core.on_op_conflicts(id, vec![other]);
     core.answer_conflict(id, ConflictChoice::Skip, false);
     let done = did(vec![copied("b.txt", r"E:\S")]);
     core.on_op_done(id, done);

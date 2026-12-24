@@ -15,7 +15,10 @@ use crate::keymap::Action;
 use crate::ops::view::DialogKind;
 use crate::ops::{Done, OnConflict, Outcome, PackFormat, Work};
 use crate::search::DriveIndex;
-use crate::settings::{DeleteTo, EnterOpens, PackLevel, RememberPasswords, ViewerEncoding};
+use crate::settings::{
+    ColorAttribute, ColorRule, ColorRules, DeleteTo, EnterOpens, PackLevel, RememberPasswords,
+    ViewerEncoding,
+};
 
 fn act(core: &mut Core, action: Action) -> Effects {
     core.act(action, 10, 1)
@@ -597,4 +600,383 @@ fn a_width_alone_leaves_the_rows_as_they_were() {
     s.prefs.display.columns = columns(&[Name, Size]);
     core.reload_settings(Some(core.settings()), s, Vec::new());
     assert!(tab_view(&core).generation > moved);
+}
+
+fn rule(
+    name: &str,
+    masks: Option<&str>,
+    attribute: Option<ColorAttribute>,
+    color: &str,
+) -> ColorRule {
+    ColorRule {
+        name: name.to_string(),
+        masks: masks.map(str::to_string),
+        attribute,
+        color: color.to_string(),
+    }
+}
+
+fn by_masks(masks: &str, color: &str) -> ColorRule {
+    rule("", Some(masks), None, color)
+}
+
+fn by_attribute(attribute: ColorAttribute, color: &str) -> ColorRule {
+    rule("", None, Some(attribute), color)
+}
+
+fn colors(enabled: bool, rules: Vec<ColorRule>) -> SettingChange {
+    SettingChange::ColorRules(ColorRules { enabled, rules })
+}
+
+/// Each row's name and the index of its colour rule, `..` first.
+fn coloured(core: &Core) -> Vec<(String, Option<u32>)> {
+    let v = tab_view(core);
+    let page = core.rows(v.id, v.generation, 0, 100).unwrap();
+    page.rows
+        .into_iter()
+        .map(|r| {
+            (
+                format!("{}{}{}", r.0, if r.1.is_empty() { "" } else { "." }, r.1),
+                r.8,
+            )
+        })
+        .collect()
+}
+
+fn index_of(core: &Core, name: &str) -> Option<u32> {
+    let all = coloured(core);
+    all.iter()
+        .find(|(n, _)| n == name)
+        .unwrap_or_else(|| panic!("{name} not in {all:?}"))
+        .1
+}
+
+fn colour_sample() -> Core {
+    use crate::entry::{Entry, EntryKind, attrs};
+    let mut core = super::tests::listed(
+        r"D:\x",
+        vec![
+            Entry::new("build", EntryKind::Dir, 0, 0, 0),
+            Entry::new("setup.EXE", EntryKind::File, 1, 0, 0),
+            Entry::new("Makefile", EntryKind::File, 1, 0, 0),
+            Entry::new("notes.txt", EntryKind::File, 1, 0, attrs::HIDDEN),
+            Entry::new("big.iso", EntryKind::File, 1, 0, attrs::COMPRESSED),
+            Entry::new(
+                "secret.doc",
+                EntryKind::File,
+                1,
+                0,
+                attrs::ENCRYPTED | attrs::READONLY,
+            ),
+        ],
+    );
+    // (the hidden file shown: Ctrl H)
+    let fx = act(&mut core, Action::ToggleHidden);
+    super::tests::run_sorts(&mut core, &fx);
+    core
+}
+
+#[test]
+fn first_rule_wins() {
+    let mut core = colour_sample();
+    set(
+        &mut core,
+        colors(
+            true,
+            vec![
+                by_masks("*.exe *.msi", "#C9A24A"),
+                by_masks("*.e*", "#5B8DEF"),
+                by_masks("makefile", "#7FA36B"),
+                by_masks("build\\", "#B36A5E"),
+                by_masks("*", "#888888"),
+            ],
+        ),
+    );
+    assert_eq!(
+        index_of(&core, "setup.EXE"),
+        Some(0),
+        "the first, without case"
+    );
+    assert_eq!(
+        index_of(&core, "Makefile"),
+        Some(2),
+        "a mask without a dot: the whole name"
+    );
+    assert_eq!(
+        index_of(&core, "build"),
+        Some(3),
+        "a mask ending in \\ takes folders"
+    );
+    assert_eq!(index_of(&core, "notes.txt"), Some(4));
+    assert_eq!(index_of(&core, ".."), None, ".. is never coloured");
+    assert_eq!(
+        core.snapshot().file_colors,
+        ["#C9A24A", "#5B8DEF", "#7FA36B", "#B36A5E", "#888888"]
+    );
+}
+
+#[test]
+fn a_file_mask_leaves_the_folders() {
+    let mut core = colour_sample();
+    set(&mut core, colors(true, vec![by_masks("*", "#888888")]));
+    assert_eq!(
+        index_of(&core, "build"),
+        None,
+        "masks without \\ are for files"
+    );
+    assert_eq!(index_of(&core, "Makefile"), Some(0));
+}
+
+#[test]
+fn disabled_colors_nothing() {
+    let mut core = colour_sample();
+    set(
+        &mut core,
+        colors(
+            false,
+            vec![by_masks("*", "#888888"), by_masks("build\\", "#B36A5E")],
+        ),
+    );
+    assert!(
+        coloured(&core).iter().all(|(_, c)| c.is_none()),
+        "{:?}",
+        coloured(&core)
+    );
+    assert!(core.snapshot().file_colors.is_empty());
+    set(
+        &mut core,
+        colors(
+            true,
+            vec![by_masks("*", "#888888"), by_masks("build\\", "#B36A5E")],
+        ),
+    );
+    assert_eq!(index_of(&core, "build"), Some(1));
+    assert_eq!(core.snapshot().file_colors, ["#888888", "#B36A5E"]);
+}
+
+#[test]
+fn attribute_rule() {
+    use crate::entry::{Entry, EntryKind, attrs};
+    let mut core = colour_sample();
+    set(
+        &mut core,
+        colors(
+            true,
+            vec![
+                by_attribute(ColorAttribute::Hidden, "#B36A5E"),
+                by_attribute(ColorAttribute::Compressed, "#5B8DEF"),
+                by_attribute(ColorAttribute::Encrypted, "#9B7FC9"),
+                by_attribute(ColorAttribute::Readonly, "#C9A24A"),
+            ],
+        ),
+    );
+    assert_eq!(index_of(&core, "notes.txt"), Some(0));
+    assert_eq!(index_of(&core, "big.iso"), Some(1));
+    assert_eq!(
+        index_of(&core, "secret.doc"),
+        Some(2),
+        "encrypted comes before read-only"
+    );
+    assert_eq!(index_of(&core, "setup.EXE"), None);
+    assert_eq!(index_of(&core, ".."), None);
+    // folders too, and the system attribute
+    let mut core = super::tests::listed(
+        r"D:\x",
+        vec![Entry::new(
+            "$Recycle.Bin",
+            EntryKind::Dir,
+            0,
+            0,
+            attrs::SYSTEM | attrs::HIDDEN,
+        )],
+    );
+    let fx = act(&mut core, Action::ToggleHidden);
+    super::tests::run_sorts(&mut core, &fx);
+    set(
+        &mut core,
+        colors(true, vec![by_attribute(ColorAttribute::System, "#888888")]),
+    );
+    assert_eq!(index_of(&core, "$Recycle.Bin"), Some(0));
+}
+
+#[test]
+fn color_rules_kept_valid_and_reset() {
+    let mut core = sample();
+    set(
+        &mut core,
+        colors(
+            true,
+            vec![
+                rule("Archives", Some("*.zip *.7z"), None, "#c9a24a"),
+                rule("both", Some("*.a"), Some(ColorAttribute::Hidden), "#C9A24A"),
+                rule("neither", None, None, "#C9A24A"),
+                rule("blank", Some("   "), None, "#C9A24A"),
+                rule("short", Some("*.b"), None, "#C9A24"),
+                rule("no hash", Some("*.b"), None, "C9A24A0"),
+                rule("not hex", Some("*.b"), None, "#C9A24G"),
+                rule("", None, Some(ColorAttribute::Readonly), "#5B8DEF"),
+            ],
+        ),
+    );
+    assert_eq!(
+        core.prefs().display.color_rules,
+        ColorRules {
+            enabled: true,
+            rules: vec![
+                rule("Archives", Some("*.zip *.7z"), None, "#c9a24a"),
+                rule("", None, Some(ColorAttribute::Readonly), "#5B8DEF"),
+            ],
+        },
+        "the colour kept as written, the invalid rules dropped"
+    );
+    assert_eq!(core.settings_view().not_default.display, 1);
+    // a file edited by hand: the same rules apply
+    let mut s = core.settings();
+    s.prefs.display = serde_json::from_value(json!({ "colorRules": { "enabled": true, "rules": [
+        { "name": "x", "masks": "*.x", "attribute": "system", "color": "#000000" },
+        { "name": "y", "attribute": "encrypted", "color": "#123ABC" },
+        { "name": "z", "masks": "*.z", "color": "red" }
+    ] } }))
+    .unwrap();
+    assert_eq!(
+        s.prefs.display.color_rules.rules,
+        vec![rule("y", None, Some(ColorAttribute::Encrypted), "#123ABC")]
+    );
+    // reset: no rule, the switch off
+    set(
+        &mut core,
+        SettingChange::Reset(crate::state::SettingsSection::Display),
+    );
+    assert_eq!(core.prefs().display.color_rules, ColorRules::default());
+    assert_eq!(core.settings_view().not_default.display, 0);
+    assert_eq!(
+        serde_json::to_value(&core.prefs().display.color_rules).unwrap(),
+        json!({ "enabled": false, "rules": [] })
+    );
+}
+
+#[test]
+fn rules_changed_while_off_give_a_new_generation_once_back_on() {
+    let mut core = colour_sample();
+    let g = |core: &Core| tab_view(core).generation;
+    set(&mut core, colors(true, vec![by_masks("*.exe", "#C9A24A")]));
+    let on = g(&core);
+    set(&mut core, colors(false, vec![by_masks("*.exe", "#C9A24A")]));
+    let off = g(&core);
+    assert!(off > on, "switched off: the rows lose their colour");
+    set(&mut core, colors(false, vec![by_masks("*.txt", "#C9A24A")]));
+    assert_eq!(g(&core), off, "no row changes while off");
+    set(&mut core, colors(true, vec![by_masks("*.txt", "#C9A24A")]));
+    assert!(g(&core) > off, "back on with other rules: the rows change");
+    assert_eq!(index_of(&core, "notes.txt"), Some(0));
+    assert_eq!(index_of(&core, "setup.EXE"), None);
+}
+
+#[test]
+fn changed_rules_give_the_rows_a_new_generation() {
+    let mut core = colour_sample();
+    let g = |core: &Core| tab_view(core).generation;
+    let start = g(&core);
+    set(&mut core, colors(true, vec![by_masks("*.exe", "#C9A24A")]));
+    let on = g(&core);
+    assert!(on > start, "the switch turned on");
+    set(
+        &mut core,
+        colors(true, vec![by_masks("*.exe *.msi", "#C9A24A")]),
+    );
+    let masks = g(&core);
+    assert!(masks > on, "other masks");
+    set(
+        &mut core,
+        colors(
+            true,
+            vec![
+                by_masks("*.exe *.msi", "#C9A24A"),
+                by_attribute(ColorAttribute::Hidden, "#888888"),
+            ],
+        ),
+    );
+    let added = g(&core);
+    assert!(added > masks, "a rule more");
+    set(
+        &mut core,
+        colors(
+            true,
+            vec![
+                by_attribute(ColorAttribute::Hidden, "#888888"),
+                by_masks("*.exe *.msi", "#C9A24A"),
+            ],
+        ),
+    );
+    let moved = g(&core);
+    assert!(moved > added, "the order");
+    // a colour or a name alone: the rows stay
+    set(
+        &mut core,
+        colors(
+            true,
+            vec![
+                rule("Cachés", None, Some(ColorAttribute::Hidden), "#000000"),
+                rule("Programmes", Some("*.exe *.msi"), None, "#FFFFFF"),
+            ],
+        ),
+    );
+    assert_eq!(g(&core), moved, "a colour or a name changes no row");
+    set(
+        &mut core,
+        colors(
+            false,
+            vec![
+                rule("Cachés", None, Some(ColorAttribute::Hidden), "#000000"),
+                rule("Programmes", Some("*.exe *.msi"), None, "#FFFFFF"),
+            ],
+        ),
+    );
+    let off = g(&core);
+    assert!(off > moved, "the switch turned off");
+    // a file edited by hand that changes the rules
+    let mut s = core.settings();
+    s.prefs.display.color_rules = ColorRules {
+        enabled: true,
+        rules: vec![by_masks("*.txt", "#C9A24A")],
+    };
+    core.reload_settings(Some(core.settings()), s, Vec::new());
+    assert!(g(&core) > off, "reloaded");
+    assert_eq!(index_of(&core, "notes.txt"), Some(0));
+}
+
+#[test]
+fn a_colour_alone_reaches_the_view() {
+    let mut core = colour_sample();
+    set(
+        &mut core,
+        colors(
+            true,
+            vec![by_masks("*.exe", "#C9A24A"), by_masks("*.txt", "#5B8DEF")],
+        ),
+    );
+    let before = tab_view(&core).generation;
+    set(
+        &mut core,
+        colors(
+            true,
+            vec![by_masks("*.exe", "#C9A24A"), by_masks("*.txt", "#7FA36B")],
+        ),
+    );
+    assert_eq!(tab_view(&core).generation, before, "the rows stay");
+    assert_eq!(index_of(&core, "notes.txt"), Some(1));
+    let snapshot = core.snapshot();
+    assert_eq!(
+        snapshot.file_colors,
+        ["#C9A24A", "#7FA36B"],
+        "the new colour, at its index"
+    );
+    assert_eq!(
+        snapshot.settings.values.prefs.display.color_rules.rules[1].color, "#7FA36B",
+        "Paramètres sees it too"
+    );
+    assert_eq!(
+        snapshot.settings.last.map(|l| l.change.key()),
+        Some("colorRules")
+    );
 }

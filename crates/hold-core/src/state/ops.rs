@@ -119,6 +119,8 @@ pub struct Facts {
 /// A name a copy meets at its destination, as the engine plans it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Conflict {
+    /// The file copied; of an archive, its path there after the archive's.
+    pub source: PathBuf,
     /// The name.
     pub name: String,
     /// The folder where it exists.
@@ -1046,6 +1048,7 @@ impl Core {
                                 folder,
                                 on_conflict,
                                 answers: Vec::new(),
+                                asked: Vec::new(),
                             },
                             None => Work::Transfer {
                                 folder,
@@ -1054,6 +1057,7 @@ impl Core {
                                 dest,
                                 on_conflict,
                                 answers: Vec::new(),
+                                asked: Vec::new(),
                             },
                         };
                         if !known {
@@ -1137,6 +1141,7 @@ impl Core {
                     dest,
                     on_conflict,
                     answers: Vec::new(),
+                    asked: Vec::new(),
                 };
                 if !known {
                     self.look_first(work, queued, &mut fx);
@@ -1607,18 +1612,10 @@ impl Core {
                     )
                 })
                 .collect();
+            let sources: Vec<PathBuf> = list.iter().map(|c| c.source.clone()).collect();
             self.forget_question(op);
-            if let Some(Op {
-                work:
-                    Work::Transfer { answers, .. }
-                    | Work::Extract { answers, .. }
-                    | Work::Unpack { answers, .. },
-                ..
-            }) = self.op_mut(op)
-            {
-                // (two for one name are of a file asked about again, or of two sources: which, the
-                // state cannot tell. A redo that is in doubt asks again)
-                answers.extend(given.iter().cloned());
+            if let Some(o) = self.op_mut(op) {
+                o.work.answered(&given, sources);
             }
             self.give_answer(op, OpAnswer::Conflicts(given), &mut fx);
         }

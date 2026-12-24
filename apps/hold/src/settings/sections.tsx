@@ -1,7 +1,9 @@
 import type { ReactNode } from "react";
 import type { FavoritesContext } from "./favorites";
 import type { ChangeDetail } from "./footer";
+import { ColorRulesList } from "./colorRules";
 import { Columns } from "./columns";
+import { KEYS_LEAD } from "./keys";
 import { archives, copies, favorites, search, viewer } from "./more";
 import { ACCENT_TINTS } from "../lib/accent";
 import { effectiveTerminal, HOSTS, scaleText, shellName, sortText, UI_SCALES } from "./facts";
@@ -56,7 +58,7 @@ export interface Section {
   rest?: string;
 }
 
-export type SectionId = "general" | "display" | "panes" | "favorites" | "copies" | "search" | "commandLine" | "archives" | "viewer";
+export type SectionId = "general" | "display" | "panes" | "favorites" | "keys" | "copies" | "search" | "commandLine" | "archives" | "viewer";
 
 /** Hold's accents, Berth's five; each swatch shows the tint of the theme in front (`accent.css`). */
 export const ACCENTS: readonly Swatch<AccentName>[] = (Object.keys(ACCENT_TINTS) as (keyof typeof ACCENT_TINTS)[]).map((value) => ({
@@ -236,6 +238,28 @@ const display: Section = {
             sub: "Cochées\u00a0: affichées. Glisser pour l’ordre.",
             controls: null,
             below: <Columns ctx={ctx} />,
+          },
+        ],
+      },
+      {
+        name: "Couleurs des fichiers",
+        rows: [
+          {
+            id: "colorRules",
+            label: "Règles",
+            sub: "La première règle qui s’applique colore le nom",
+            controls: (
+              <Toggle
+                label="Couleurs des fichiers"
+                on={settings.values.display.colorRules.enabled}
+                disabled={locked}
+                onFlip={(enabled) => {
+                  ctx.note({ rule: null });
+                  apply({ key: "colorRules", value: { ...settings.values.display.colorRules, enabled } });
+                }}
+              />
+            ),
+            below: <ColorRulesList ctx={ctx} />,
           },
         ],
       },
@@ -504,8 +528,17 @@ const commandLine: Section = {
   },
 };
 
-/** The sections this window has so far, in the order of the list (mockup; Raccourcis clavier comes with its PR). */
-export const SECTIONS: readonly Section[] = [general, display, panes, favorites, copies, search, commandLine, archives, viewer];
+/** Raccourcis clavier: its own table, not a form (`keys.tsx`); « Tout rétablir » asks nothing. */
+const keys: Section = {
+  id: "keys",
+  name: "Raccourcis clavier",
+  lead: KEYS_LEAD,
+  blocks: () => [],
+  reset: false,
+};
+
+/** The sections of the window, in the order of the list (mockup). */
+export const SECTIONS: readonly Section[] = [general, display, panes, favorites, keys, copies, search, commandLine, archives, viewer];
 
 /**
  * Whether a row answers « Chercher un réglage »: its label or sub-text holds the words, case and accents ignored.

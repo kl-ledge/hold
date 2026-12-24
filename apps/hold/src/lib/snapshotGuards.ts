@@ -174,6 +174,18 @@ const UNIT_ACTIONS: readonly string[] = [
   "uiScaleUp",
   "uiScaleDown",
   "uiScaleReset",
+  "multiRename",
+  "createLink",
+  "compareFiles",
+  "treeView",
+  "flatView",
+  "fullScreen",
+  "commandPalette",
+  "newWindow",
+  "compareFolders",
+  "syncFolders",
+  "mainMenu",
+  "help",
 ];
 
 const KEY_CONTEXTS: readonly unknown[] = ["list", "line", "both", "copyDialog", "preview", "viewer", "search"];
@@ -578,7 +590,9 @@ export function isSnapshot(value: unknown): value is Snapshot {
     typeof value.indexTip === "string" &&
     (value.advanced === null || isAdvancedWindow(value.advanced)) &&
     isSettings(value.settings) &&
-    isTheme(value.theme)
+    isTheme(value.theme) &&
+    Array.isArray(value.fileColors) &&
+    value.fileColors.every((c) => typeof c === "string")
   );
 }
 
@@ -600,7 +614,7 @@ function isSettings(value: unknown): boolean {
     isRecord(value.file) &&
     typeof value.file.state === "string" &&
     Array.isArray(value.notes) &&
-    value.notes.every((n) => isRecord(n) && typeof n.topic === "string" && typeof n.text === "string") &&
+    value.notes.every((n) => isRecord(n) && typeof n.topic === "string" && typeof n.kind === "string" && typeof n.text === "string") &&
     (value.last === null ||
       (isRecord(value.last) && isRecord(value.last.change) && typeof value.last.seq === "number" && typeof value.last.undone === "boolean")) &&
     isRecord(value.values) &&
@@ -617,13 +631,20 @@ function isSettings(value: unknown): boolean {
     (value.berth === null || typeof value.berth === "string") &&
     (value.terminals === null || (isRecord(value.terminals) && Array.isArray(value.terminals.distros))) &&
     isRecord(value.notDefault) &&
-    ["general", "display", "panes", "commandLine", "copies", "search", "archives", "viewer"].every(
+    ["general", "display", "panes", "commandLine", "copies", "search", "archives", "viewer", "keys"].every(
       (k) => typeof (value.notDefault as Record<string, unknown>)[k] === "number",
     ) &&
     Array.isArray(value.favorites) &&
     value.favorites.every(isFavoriteRow) &&
     Array.isArray(value.drives) &&
-    value.drives.every((d) => isRecord(d) && typeof d.letter === "string" && typeof d.indexed === "boolean")
+    value.drives.every((d) => isRecord(d) && typeof d.letter === "string" && typeof d.indexed === "boolean") &&
+    (value.keys === null ||
+      (isRecord(value.keys) &&
+        typeof value.keys.scheme === "string" &&
+        typeof value.keys.changes === "number" &&
+        Array.isArray(value.keys.rows) &&
+        value.keys.rows.every((r) => isRecord(r) && typeof r.label === "string" && Array.isArray(r.cells)) &&
+        Array.isArray(value.keys.categories)))
   );
 }
 
@@ -684,13 +705,14 @@ const ROW_KINDS: readonly string[] = ["up", "dir", "file"];
 function isRow(value: unknown): value is Row {
   return (
     Array.isArray(value) &&
-    value.length === 8 &&
+    value.length === 9 &&
     value.slice(0, 4).every((cell) => typeof cell === "string") &&
     typeof value[4] === "string" &&
     ROW_KINDS.includes(value[4]) &&
     isNullableString(value[5]) &&
     isCount(value[6]) &&
-    isNullableString(value[7])
+    isNullableString(value[7]) &&
+    (value[8] === null || isCount(value[8]))
   );
 }
 

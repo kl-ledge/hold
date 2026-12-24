@@ -2,6 +2,7 @@
 //! [`Done`]), and the choices around it (the rule when a file exists, the answers to a
 //! conflict). Plain data: the engine (`hold-engine`, `hold-win`) carries it out.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -113,6 +114,9 @@ pub enum Work {
         /// The conflicts answered, by the path of the file that existed: given again when
         /// the operation is redone (Ctrl Y), « avec les mêmes choix de conflit ».
         answers: Vec<(PathBuf, Resolve)>,
+        /// The file copied that each of `answers` was given for, in their order: several can go to
+        /// one place, and an answer serves no other file.
+        asked: Vec<PathBuf>,
     },
     /// Copies of `sources` in their own folder, each under its free name (`nom (2).ext`), or
     /// `name` for a single one (Shift F5's window).
@@ -169,6 +173,8 @@ pub enum Work {
         on_conflict: OnConflict,
         /// The conflicts answered, by the path of the file that existed.
         answers: Vec<(PathBuf, Resolve)>,
+        /// The file each of `answers` was given for: its path in its archive, after the archive's.
+        asked: Vec<PathBuf>,
     },
     /// Extracts a file of an archive to a read-only temporary copy, which is then opened with its
     /// default program ([`Outcome::copy`]). Not undone: it leaves nothing of the person's.
@@ -203,6 +209,8 @@ pub enum Work {
         on_conflict: OnConflict,
         /// The conflicts answered, by the path of the file that existed.
         answers: Vec<(PathBuf, Resolve)>,
+        /// The file each of `answers` was given for: its path in its archive, after the archive's.
+        asked: Vec<PathBuf>,
     },
     /// Reads all of `archives` and compares it with what was packed, writing nothing (Alt Shift F9).
     /// Not undone: there is nothing to undo.
@@ -215,6 +223,28 @@ pub enum Work {
 }
 
 impl Work {
+    /// Keeps the answers of one question, for a redo: `sources` are the files they were `given`
+    /// for, in the same order. A file asked about again, because it changed, has its last answers.
+    pub fn answered(&mut self, given: &[(PathBuf, Resolve)], sources: Vec<PathBuf>) {
+        let (Work::Transfer { answers, asked, .. }
+        | Work::Extract { answers, asked, .. }
+        | Work::Unpack { answers, asked, .. }) = self
+        else {
+            return;
+        };
+        let new: HashSet<(String, String)> = (sources.iter().zip(given))
+            .map(|(src, (dst, _))| (path::key(src), path::key(dst)))
+            .collect();
+        let before = std::mem::take(asked)
+            .into_iter()
+            .zip(std::mem::take(answers));
+        let kept =
+            before.filter(|(src, (dst, _))| !new.contains(&(path::key(src), path::key(dst))));
+        (*asked, *answers) = kept
+            .chain(sources.into_iter().zip(given.iter().cloned()))
+            .unzip();
+    }
+
     /// Whether it starts at once on a worker, outside the queue: a rename, a creation, a move
     /// on the same volume (a rename too), and an undo made of those only.
     pub fn is_short(&self) -> bool {

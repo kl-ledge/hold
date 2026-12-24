@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-keymap-export"
+description = "Enables the keymap_export command without any pre-configured scope."
+commands.allow = ["keymap_export"]
+
+[[permission]]
+identifier = "deny-keymap-export"
+description = "Denies the keymap_export command without any pre-configured scope."
+commands.deny = ["keymap_export"]

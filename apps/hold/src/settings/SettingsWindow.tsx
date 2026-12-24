@@ -1,11 +1,13 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { favoriteEdit, filesFocus, settingsApply, settingsOpenFile, settingsShowBackup, settingsUndo } from "../lib/ipc";
-import type { FavoriteAddress, FavoriteRow, SettingChange, SettingsSection, SettingsView, ThemeView } from "../lib/snapshot";
+import { matchKey, pressOf } from "../lib/keyboard";
+import { favoriteEdit, filesFocus, keymapReset, settingsApply, settingsOpenFile, settingsShowBackup, settingsUndo, uiScaleStep } from "../lib/ipc";
+import type { FavoriteAddress, FavoriteRow, KeyBinding, SettingChange, SettingsSection, SettingsView, ThemeView } from "../lib/snapshot";
 import { resetCountOf, resetList, SECTION_NAMES, type FactContext } from "./facts";
 import { afterRemoval, favoriteCount } from "./favorites";
 import { AT_REST, BROKEN, changeText, NO_DETAIL, RELOADED, TOAST_MS, type ChangeDetail } from "./footer";
 import { GEAR } from "./gear";
+import { keysRestText, KeysSection, rowFound } from "./keys";
 import { rowMatches, SECTIONS, type Row, type SectionContext, type SectionId } from "./sections";
 
 /**
@@ -62,16 +64,31 @@ function foundText(count: number, query: string): string {
   return count > 1 ? `${count} réglages trouvés pour « ${query} ».` : `${count} réglage trouvé pour « ${query} ».`;
 }
 
+/** The step `ui_scale_step` takes for each key of Taille de l'interface. */
+const SCALE_STEPS = { uiScaleUp: "up", uiScaleDown: "down", uiScaleReset: "reset" } as const;
+
 /**
  * The Settings window (spec lot 6, « La fenêtre » and « Compléments pour la PR 5 »; mockup
  * `docs/mockups/lot-6/Parametres.dc.html`): its title bar, the sections at left with « Chercher un réglage », the chosen
  * section's banners and form, and the bottom line. Every change is sent at once (`settings_apply`); the bottom line says
  * the last one with « Annuler » (`settings_undo`) and offers « Rétablir cette rubrique ». While `settings.json` does not
  * read, the controls are greyed and the line says it in red.
- * @param props - `settings` and `theme`, from the snapshot.
+ * Ctrl =, Ctrl - and Ctrl 0 (or the keys they were changed to) change Taille de l'interface here too, as in the files
+ * window (decision of the owner, 2026-12-24); both windows follow, the bottom line says it.
+ * @param props - `settings`, `theme` and `keymap`, from the snapshot; `pane`, the active pane's folder.
  * @returns The window's content.
  */
-export function SettingsWindow({ settings, theme, pane = null }: { settings: SettingsView; theme: ThemeView; pane?: string | null }) {
+export function SettingsWindow({
+  settings,
+  theme,
+  keymap = [],
+  pane = null,
+}: {
+  settings: SettingsView;
+  theme: ThemeView;
+  keymap?: readonly KeyBinding[];
+  pane?: string | null;
+}) {
   const [current, setCurrent] = useState<SectionId>("general");
   const [query, setQuery] = useState("");
   const [confirm, setConfirm] = useState<SettingsSection | null>(null);
@@ -151,12 +168,20 @@ export function SettingsWindow({ settings, theme, pane = null }: { settings: Set
     pane,
   };
   const searching = query.trim() !== "";
+  const [keysFoot, setKeysFoot] = useState<string | null>(null);
   const built = SECTIONS.map((section) => {
     const blocks = section
       .blocks(ctx)
       .map((block) => ({ ...block, rows: block.rows.filter((row) => rowMatches(row, query)) }))
       .filter((block) => block.rows.length > 0);
-    return { section, blocks, found: blocks.reduce((n, b) => n + b.rows.length, 0) };
+    // (Raccourcis clavier has no form: its lines are its actions)
+    const found =
+      section.id === "keys"
+        ? searching
+          ? (settings.keys?.rows.filter((r) => rowFound(r, query)).length ?? 0)
+          : 0
+        : blocks.reduce((n, b) => n + b.rows.length, 0);
+    return { section, blocks, found };
   });
   const shown = built.find((b) => b.section.id === current);
 
@@ -174,7 +199,17 @@ export function SettingsWindow({ settings, theme, pane = null }: { settings: Set
     const onKey = (e: KeyboardEvent) => {
       // a dialog keeps the keyboard: Échap closes it, not the window
       if (confirm || removing) return;
-      if (e.ctrlKey && !e.altKey && e.key === "Tab") {
+      const press = pressOf(e);
+      const action = matchKey(keymap, press);
+      if (action === "uiScaleUp" || action === "uiScaleDown" || action === "uiScaleReset") {
+        // a key with Ctrl acts anywhere in the window, « Chercher un réglage » included; one without Ctrl, chosen by
+        // the user (a « + »), types its character in a text field, as in the files window
+        const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
+        if (typing && !press.ctrl) return;
+        e.preventDefault();
+        // Rust steps from its own size (two quick presses make two steps) and keeps Annuler; at a bound it changes nothing
+        if (broken === null) send("ui_scale_step", uiScaleStep(SCALE_STEPS[action]));
+      } else if (e.ctrlKey && !e.altKey && e.key === "Tab") {
         e.preventDefault();
         step(e.shiftKey ? -1 : 1, document.activeElement?.closest("nav") != null);
       } else if (e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "f") {
@@ -221,7 +256,9 @@ export function SettingsWindow({ settings, theme, pane = null }: { settings: Set
       ? RELOADED
       : toast?.kind === "change" && toast.text
         ? toast.text
-        : (shown.section.rest ?? AT_REST);
+        : section === "keys"
+          ? (keysFoot ?? (settings.keys && keysRestText(settings.keys)) ?? AT_REST)
+          : (shown.section.rest ?? AT_REST);
   const notes = section === "general" ? settings.notes.filter((n) => n.topic === "general") : [];
   return (
     <div className="hold-settings">
@@ -262,14 +299,19 @@ export function SettingsWindow({ settings, theme, pane = null }: { settings: Set
             >
               <span className="hold-set-nav-name">{s.name}</span>
               {searching && found > 0 && <span className="hold-set-nav-badge">{found}</span>}
+              {!searching && s.id === "keys" && settings.notDefault.keys > 0 && (
+                <span className="hold-set-nav-badge">{settings.notDefault.keys > 1 ? `${settings.notDefault.keys} modifiés` : "1 modifié"}</span>
+              )}
             </button>
           ))}
         </nav>
         <main className="hold-set-main">
-          <div className="hold-set-head">
-            <h1>{shown.section.name}</h1>
-            <p>{searching ? foundText(shown.found, query.trim()) : shown.section.lead}</p>
-          </div>
+          {section !== "keys" && (
+            <div className="hold-set-head">
+              <h1>{shown.section.name}</h1>
+              <p>{searching ? foundText(shown.found, query.trim()) : shown.section.lead}</p>
+            </div>
+          )}
           {broken && (
             <Banner
               tone="error"
@@ -307,7 +349,26 @@ export function SettingsWindow({ settings, theme, pane = null }: { settings: Set
               </button>
             </Banner>
           )}
-          <div ref={mainRef} className="hold-set-form" aria-disabled={broken ? true : undefined} data-locked={broken ? true : undefined}>
+          {section === "keys" && settings.keys && (
+            <KeysSection
+              ctx={{
+                keys: settings.keys,
+                notes: settings.notes,
+                locked: broken !== null,
+                onFoot: setKeysFoot,
+                openFile: () => send("settings_open_file", settingsOpenFile()),
+                title: shown.section.name,
+                lead: searching ? foundText(shown.found, query.trim()) : shown.section.lead,
+              }}
+            />
+          )}
+          <div
+            ref={mainRef}
+            hidden={section === "keys"}
+            className="hold-set-form"
+            aria-disabled={broken ? true : undefined}
+            data-locked={broken ? true : undefined}
+          >
             {shown.blocks.map((block) => (
               <section key={block.name || "_"} className="hold-set-block">
                 {block.name && <h2 className="hold-set-cap">{block.name}</h2>}
@@ -335,6 +396,16 @@ export function SettingsWindow({ settings, theme, pane = null }: { settings: Set
             {!broken && toast?.kind === "change" && toast.undoable && (
               <button type="button" className="hold-set-button" onClick={() => send("settings_undo", settingsUndo())}>
                 Annuler
+              </button>
+            )}
+            {!broken && section === "keys" && (
+              <button
+                type="button"
+                className="hold-set-reset"
+                disabled={(settings.keys?.changes ?? 0) === 0}
+                onClick={() => send("keymap_reset", keymapReset(null))}
+              >
+                Tout rétablir
               </button>
             )}
             {!broken && resettable && (

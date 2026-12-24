@@ -167,18 +167,9 @@ impl Core {
             Action::ToggleHidden => self.toggle_hidden(&mut fx),
             Action::Quit => self.quit(&mut fx),
             Action::Settings => fx.open_settings = true,
-            Action::UiScaleUp | Action::UiScaleDown | Action::UiScaleReset => {
-                let now = self.prefs.display.ui_scale;
-                let to = match action {
-                    Action::UiScaleUp => now.up(),
-                    Action::UiScaleDown => now.down(),
-                    _ => crate::settings::UiScale::default(),
-                };
-                // (at a bound, or at 100 % already: no change, nothing for Annuler)
-                if to != now {
-                    fx.merge(self.apply_setting(super::settings::SettingChange::UiScale(to)));
-                }
-            }
+            Action::UiScaleUp => fx.merge(self.ui_scale_step(super::UiScaleStep::Up)),
+            Action::UiScaleDown => fx.merge(self.ui_scale_step(super::UiScaleStep::Down)),
+            Action::UiScaleReset => fx.merge(self.ui_scale_step(super::UiScaleStep::Reset)),
             Action::OpenTerminal => {
                 let at = self.tab(p, t);
                 let (tab, results) = (at.id, at.results_disk_folder());
@@ -392,6 +383,19 @@ impl Core {
             | Action::SearchAllToPane => {}
             // the results tab's (`state/results.rs`), taken before
             Action::AdvancedSearch | Action::AdvancedSearchContent | Action::SearchStop => {}
+            // announced, not done yet: never in the table the views match (lot 6, decision 15)
+            Action::MultiRename
+            | Action::CreateLink
+            | Action::CompareFiles
+            | Action::TreeView
+            | Action::FlatView
+            | Action::FullScreen
+            | Action::CommandPalette
+            | Action::NewWindow
+            | Action::CompareFolders
+            | Action::SyncFolders
+            | Action::MainMenu
+            | Action::Help => {}
             // lot 3's operations (`state/ops.rs`)
             Action::CopyToOther
             | Action::Compress

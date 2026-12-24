@@ -13,6 +13,9 @@ import type {
   ColumnId,
   FavoriteEdit,
   JumpFrom,
+  KeyResolve,
+  KeyScheme,
+  KeyTry,
   MenuAt,
   OnConflict,
   OpsWindow,
@@ -355,6 +358,14 @@ export const settingsApply = (change: SettingChange) => invoke<void>("settings_a
 export const settingsUndo = () => invoke<void>("settings_undo");
 
 /**
+ * Ctrl =, Ctrl - and Ctrl 0 in the Settings window: « Taille de l'interface » one step from Hold's own value, so two quick
+ * steps give two; « Annuler » undoes the last one. At a bound, or at 100 % for `"reset"`, nothing changes.
+ * @param step - `"up"`, `"down"` or `"reset"`.
+ * @returns The command's pending result.
+ */
+export const uiScaleStep = (step: "up" | "down" | "reset") => invoke<void>("ui_scale_step", { step });
+
+/**
  * A change made in Paramètres › Favoris: saved at once; « Annuler » in the bottom line puts the list back.
  * @param edit - What to change, `{ op, … }`; rows by their address.
  * @returns The command's pending result.
@@ -363,6 +374,69 @@ export const favoriteEdit = (edit: FavoriteEdit) => invoke<void>("favorite_edit"
 
 /** A column's width, pulled by its header in the pane: kept and saved, said nowhere. */
 export const columnWidth = (id: ColumnId, width: number) => invoke<void>("column_width", { id, width });
+
+/**
+ * Paramètres › Raccourcis clavier: what a combination given to a cell would do. Nothing changes.
+ * @param action - The cell's `action` (`KeyCell.action`).
+ * @param slot - The cell's `slot`, 0 or 1.
+ * @param keys - The combination pressed, as the view reads it: modifiers `Ctrl+Alt+Shift+` (the Windows key `Meta+`), then `KeyboardEvent.key` (`Ctrl+Shift+C`, `Alt+ArrowDown`, a digit as `DigitN` by its `code`). Not through `matchKey`.
+ * @returns Free, taken (by whom, « Échanger » offered or not), or refused and why.
+ */
+export const keymapTry = (action: Action, slot: number, keys: string) => invoke<KeyTry>("keymap_try", { action, slot, keys });
+
+/**
+ * Gives a combination to a cell, saved at once and acting at once (a block for `Alt 1…9`, `Ctrl Alt lettre`); `keys: null` takes it away (Retour arrière). A key refused, or `swap` not offered, changes nothing.
+ * @param action - The cell's `action`.
+ * @param slot - The cell's `slot`.
+ * @param keys - As for `keymapTry`, or `null`.
+ * @param resolve - `take` (free key, « Prendre la touche ») or `swap` (« Échanger »).
+ * @returns The command's pending result.
+ */
+export const keymapSet = (action: Action, slot: number, keys: string | null, resolve: KeyResolve) =>
+  invoke<void>("keymap_set", { action, slot, keys, resolve });
+
+/**
+ * A line's Rétablir (its `action`), or « Tout rétablir » (`null`, no dialog): the scheme stays.
+ * @param action - The line's action, or `null` for all.
+ * @returns The command's pending result.
+ */
+export const keymapReset = (action: Action | null) => invoke<void>("keymap_reset", { action });
+
+/**
+ * « Retirer ces entrées » (Raccourcis clavier's amber banner): the entries of `keymap` Hold did not understand
+ * taken out of settings.json, the rest kept as written; the snapshot's `last` says it (`{ kind: "dropped" }`).
+ * @returns The command's pending result.
+ */
+export const keymapDropUnread = () => invoke<void>("keymap_drop_unread");
+
+/**
+ * The scheme chosen: with changes, after the dialog, `keep` « Les garder » (they win over the scheme) or « Les abandonner ».
+ * @param scheme - `hold` or `explorer`.
+ * @param keep - Keep the changes.
+ * @returns The command's pending result.
+ */
+export const keymapScheme = (scheme: KeyScheme, keep: boolean) => invoke<void>("keymap_scheme", { scheme, keep });
+
+/**
+ * « Exporter… », the path chosen in Windows' Save dialog: written off the window's thread; the bottom line says it (`exported` or `exportFailed`).
+ * @param path - The file.
+ * @returns The command's pending result.
+ */
+export const keymapExport = (path: string) => invoke<void>("keymap_export", { path });
+
+/**
+ * « Importer… », the path chosen in Windows' Open dialog (« Autre fichier… » too): read off the window's thread, then `settings.keys.preview`.
+ * @param path - The file.
+ * @returns The command's pending result.
+ */
+export const keymapPreview = (path: string) => invoke<void>("keymap_preview", { path });
+
+/**
+ * « Importer » in the preview: the file read again; its scheme and changes replace the user's (Annuler puts them back).
+ * @param path - The file previewed.
+ * @returns The command's pending result.
+ */
+export const keymapImport = (path: string) => invoke<void>("keymap_import", { path });
 
 /**
  * « Fichiers » in the Settings window's title bar: the files window to the front. (The gear button and Ctrl , open

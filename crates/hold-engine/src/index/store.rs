@@ -6,7 +6,9 @@
 //!
 //! Layout, little-endian: the magic, the version, the root, the counts and the journal, then
 //! the arrays (parents, name ids, flags, name offsets, the name pool, the folders' file ids
-//! and their nodes), then an FNV-1a sum of everything before it.
+//! and their nodes), then an FNV-1a sum of everything before it. Version 2 has two bytes of
+//! flags a node (the attributes of the colour rules); a version 1 file is refused, so its
+//! root is walked again.
 //!
 //! Beside it, a position file holds the change journal position between two whole saves:
 //! the sum of the index file it belongs to, the journal's id and next record, its own sum.
@@ -20,7 +22,7 @@ use super::names::Names;
 use super::{Index, NONE, REMOVED, fold_path};
 
 const MAGIC: &[u8; 8] = b"HOLDIDX\0";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const POS_MAGIC: &[u8; 8] = b"HOLDPOS\0";
 const POS_LEN: usize = 40;
 /// A root longer than this is not a root.
@@ -77,6 +79,14 @@ fn write_u32s(w: &mut impl Write, v: &[u32]) -> io::Result<()> {
     Ok(())
 }
 
+fn write_u16s(w: &mut impl Write, v: &[u16]) -> io::Result<()> {
+    for part in v.chunks(32 * 1024) {
+        let bytes: Vec<u8> = part.iter().flat_map(|x| x.to_le_bytes()).collect();
+        w.write_all(&bytes)?;
+    }
+    Ok(())
+}
+
 fn write_u64s(w: &mut impl Write, v: &[u64]) -> io::Result<()> {
     for part in v.chunks(8 * 1024) {
         let bytes: Vec<u8> = part.iter().flat_map(|x| x.to_le_bytes()).collect();
@@ -95,6 +105,25 @@ fn read_u64(r: &mut impl Read) -> io::Result<u64> {
     let mut b = [0u8; 8];
     r.read_exact(&mut b)?;
     Ok(u64::from_le_bytes(b))
+}
+
+fn read_u16s(r: &mut impl Read, n: usize) -> io::Result<Vec<u16>> {
+    let mut out = Vec::with_capacity(n);
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut left = n * 2;
+    while left > 0 {
+        let take = left.min(buf.len());
+        r.read_exact(&mut buf[..take])?;
+        out.extend(
+            buf[..take]
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u16::from_le_bytes(*c)),
+        );
+        left -= take;
+    }
+    Ok(out)
 }
 
 fn read_u32s(r: &mut impl Read, n: usize) -> io::Result<Vec<u32>> {
@@ -224,7 +253,7 @@ impl Index {
             }
             write_u32s(&mut f, &self.parent)?;
             write_u32s(&mut f, &self.name_id)?;
-            f.write_all(&self.flags)?;
+            write_u16s(&mut f, &self.flags)?;
             write_u32s(&mut f, &self.names.off)?;
             f.write_all(self.names.pool.as_bytes())?;
             let (frns, nodes): (Vec<u64>, Vec<u32>) =
@@ -296,14 +325,13 @@ impl Index {
         }
         let (n, k, pl, nf) = (h.n, h.k, h.pool, h.frns);
         // the sizes must fit the file before anything that big is allocated
-        let need = (n as u128) * 9 + (k as u128 + 1) * 4 + pl as u128 + (nf as u128) * 12;
+        let need = (n as u128) * 10 + (k as u128 + 1) * 4 + pl as u128 + (nf as u128) * 12;
         if n == 0 || nf > n || need > size as u128 {
             return Err(bad());
         }
         let parent = read_u32s(&mut r, n)?;
         let name_id = read_u32s(&mut r, n)?;
-        let mut flags = vec![0u8; n];
-        r.read_exact(&mut flags)?;
+        let flags = read_u16s(&mut r, n)?;
         let off = read_u32s(&mut r, k + 1)?;
         let mut pool = vec![0u8; pl];
         r.read_exact(&mut pool)?;

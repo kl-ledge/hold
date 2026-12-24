@@ -110,6 +110,7 @@ fn f5_from_a_subfolder() {
             folder: true,
             on_conflict: OnConflict::Ask,
             answers: Vec::new(),
+            asked: Vec::new(),
         }
     );
     // its lanes: the archive's drive, the destination's; the members are no paths
@@ -168,6 +169,7 @@ fn conflicts_and_room_use_lot_3_windows() {
     core.on_op_conflicts(
         job.id,
         vec![Conflict {
+            source: r"C:\a.zip\lisez.txt".into(),
             name: "lisez.txt".into(),
             folder: r"E:\sortie".into(),
             new: there,
@@ -206,6 +208,7 @@ fn redo_extracts_again() {
         modified_ms: 0,
     };
     let conflict = Conflict {
+        source: r"C:\a.zip\lisez.txt".into(),
         name: "lisez.txt".into(),
         folder: r"E:\sortie".into(),
         new: there,
