@@ -1329,3 +1329,20 @@ STATES.push(
 );
 
 module.exports = { scenario, STATES, THUMBS, thumbOf, LOT3, LOT4, LOT5, LOT6 };
+
+// 0.8.1, narrow (docs/specs/2026-12-24-hold-0.8.1-etroit-design.md): Paramètres at 760 and 680 CSS px, the files
+// window and its F bar at 683, 720 and 1080
+STATES.push(
+  ...[760, 680].flatMap((w) =>
+    ["Général", "Affichage", "Copies"].map((section) => ({
+      name: `etroit-parametres-${section
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase()}-${w}`,
+      state: "normal",
+      settingsSection: section,
+      size: [w, 800],
+    })),
+  ),
+  ...[683, 720, 1080].map((w) => ({ name: `etroit-fichiers-${w}`, state: "normal", size: [w, 560] })),
+);
