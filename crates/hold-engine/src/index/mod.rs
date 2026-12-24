@@ -147,6 +147,9 @@ pub struct Hit {
     pub is_dir: bool,
     /// Its place among the hits.
     pub rank: Rank,
+    /// Its Windows attributes the index keeps (`FILE_ATTRIBUTE_*`): hidden, system,
+    /// read-only, compressed, encrypted, and the folder's bit.
+    pub attrs: u32,
 }
 
 /// The folders whose contents the index leaves out; the folder itself stays listed.

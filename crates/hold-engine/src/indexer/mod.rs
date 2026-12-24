@@ -168,6 +168,7 @@ fn to_core(h: index::Hit) -> Hit {
         },
         path: h.path,
         is_dir: h.is_dir,
+        attrs: 0,
     }
 }
 

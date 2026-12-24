@@ -53,6 +53,7 @@ impl FindIndex for FakeFindIndex {
             rank: Rank::default(),
             path: PathBuf::from(path),
             is_dir,
+            attrs: 0,
         };
         Some(vec![
             hit(r"D:\x\rapport.xyz", false),
