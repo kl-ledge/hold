@@ -34,47 +34,12 @@ impl Core {
     /// session are listed when they are first shown. A folder of the session that no
     /// longer exists opens its first parent that exists.
     pub fn start(&mut self) -> Effects {
+        self.started = true;
         let mut fx = Effects::default();
         for p in 0..self.shown() {
             let t = self.panes[p].active;
             self.show(p, t, &mut fx);
         }
-        fx
-    }
-
-    /// `hold.exe "<dossier>"`: the folder in a new tab, right of the session's tabs, active;
-    /// a tab of the session already on that very folder becomes the active one instead.
-    /// Call it before [`start`](Self::start), so that the tab it replaces is not listed.
-    pub fn open_arg(&mut self, text: &str) -> Effects {
-        let mut fx = Effects::default();
-        let p = self.active_pane;
-        let Some(dir) = path::clean(text) else {
-            let (p, t) = self.active();
-            self.tab_mut(p, t).alert = Some(messages::invalid_path(text));
-            return fx;
-        };
-        let open = self.panes[..self.shown()]
-            .iter()
-            .enumerate()
-            .find_map(|(p, pane)| {
-                pane.tabs
-                    .iter()
-                    .position(|t| path::same(t.path(), &dir))
-                    .map(|t| (p, t))
-            });
-        if let Some((p, t)) = open {
-            self.active_pane = p;
-            self.panes[p].active = t;
-            return fx;
-        }
-        let at = self.panes[p].tabs.len();
-        let (sort, view) = {
-            let (p, t) = self.active();
-            (self.tab(p, t).sort, self.tab(p, t).view)
-        };
-        self.open_tab(p, at, dir.clone(), sort, view, Target::Top, None, &mut fx);
-        // a folder that does not exist opens its first parent that exists, with the alert
-        self.tab_mut(p, at).missing = Missing::Climb { alert: Some(dir) };
         fx
     }
 
@@ -616,6 +581,7 @@ impl Core {
         }
         let rows_generation = self.next_generation();
         let tab = self.tab_mut(p, t);
+        let read = tab.reading == Some(generation);
         let old = std::mem::replace(&mut tab.list, Listing::new(entries, order, done));
         tab.marks.follow(&old.entries, &tab.list.entries, done);
         tab.generation = rows_generation;
@@ -641,6 +607,9 @@ impl Core {
             tab.reading = None;
             tab.fallback = None;
             tab.missing = Missing::Alert;
+        }
+        if done && read {
+            tab.look_for_asked();
         }
         let up = tab.up();
         tab.cursor.resolve(&tab.list, up);
@@ -1479,7 +1448,7 @@ impl Core {
 
     /// Opens `dir` in a new tab at index `at` of pane `p`, and makes it active.
     #[allow(clippy::too_many_arguments)]
-    fn open_tab(
+    pub(super) fn open_tab(
         &mut self,
         p: usize,
         at: usize,

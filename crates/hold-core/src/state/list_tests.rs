@@ -185,7 +185,7 @@ fn a_folder_passed_in_that_does_not_exist_opens_its_parent_with_the_alert() {
         PathBuf::from(r"C:\Users\moi"),
         Env::plain(),
     );
-    let fx = core.open_arg(r"D:\a\parti");
+    let fx = core.open_request(OpenRequest::Folder(r"D:\a\parti".into()));
     core.start();
     let up = Feed::of(&Feed::of(&fx).fail(&mut core, ListError::NotFound));
     assert_eq!(up.job.dir, PathBuf::from(r"D:\a"));
