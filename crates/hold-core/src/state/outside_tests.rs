@@ -281,7 +281,8 @@ fn a_request_closes_the_search_list() {
     let mut core = open();
     core.act(Action::SearchEverywhere, 10, 1);
     assert!(core.snapshot().search.is_some());
-    folder(&mut core, r"E:\photos");
+    let fx = folder(&mut core, r"E:\photos");
+    assert!(fx.here_stop, "a search of the folder under way stops");
     assert!(core.snapshot().search.is_none());
     assert_eq!(tab_view(&core).path, r"E:\photos");
 }

@@ -21,16 +21,27 @@ pub fn results(n: usize, capped: bool, partial: bool) -> String {
     }
 }
 
-/// The line of a search that found nothing: `Aucun nom ne contient « facture 2025 ».`
-pub fn no_name_contains(text: &str) -> String {
-    format!("Aucun nom ne contient « {} ».", text.trim())
+/// The line of a search that found nothing: `Aucun nom ne contient « facture 2025 ».`; in the
+/// open folder (`here`), `Aucun nom ne contient « facture 2025 » dans ce dossier.`
+pub fn no_name_contains(text: &str, here: bool) -> String {
+    let place = if here { " dans ce dossier" } else { "" };
+    format!("Aucun nom ne contient « {} »{place}.", text.trim())
 }
+
+/// The line of a search in a folder that could not be read.
+pub const UNREAD: &str = "Ce dossier n'a pas pu être lu.";
+
+/// The header's right part while the open folder is searched.
+pub const SEARCHING: &str = "Recherche en cours…";
+
+/// The scope that is not the open folder.
+pub const EVERYWHERE: &str = "Partout";
 
 /// The list's foot.
 pub const FOOTER: &[(&str, &str)] = &[
     ("Entrée", "ouvrir"),
-    ("Ctrl Entrée", "dans l'autre volet"),
-    ("Maj Entrée", "tout dans un volet"),
+    ("Ctrl Entrée", "autre volet"),
+    ("Maj Entrée", "dans un onglet"),
     ("Alt F7", "recherche avancée"),
 ];
 
@@ -110,9 +121,12 @@ pub fn failed(letter: char) -> String {
     format!("{letter}: non indexé : lecture refusée.")
 }
 
-/// The footer's keys as the snapshot carries them.
-pub fn footer(keys: &[(&str, &str)]) -> Vec<(String, String)> {
+/// The footer's keys as the snapshot carries them, then Tab and the other scope: everywhere
+/// from the open folder (`here`), the folder from everywhere.
+pub fn footer(keys: &[(&str, &str)], here: bool) -> Vec<(String, String)> {
+    let scope = ("Tab", if here { "partout" } else { "ce dossier" });
     keys.iter()
+        .chain([&scope])
         .map(|(k, t)| ((*k).to_string(), (*t).to_string()))
         .collect()
 }

@@ -36,7 +36,10 @@ async function act(page, name) {
     await page.keyboard.press("ArrowRight");
     await page.keyboard.press("ArrowDown");
   }
-  if (name === "commande") await page.keyboard.type("notepad AGENTS.md");
+  if (name === "commande") {
+    await page.keyboard.press("Control+/");
+    await page.keyboard.type("notepad AGENTS.md");
+  }
   if (name === "masque") await page.keyboard.press("NumpadAdd");
   if (name === "saut") await page.keyboard.press("Control+Alt+KeyC");
   if (name === "historique") await page.keyboard.press("Alt+ArrowDown");

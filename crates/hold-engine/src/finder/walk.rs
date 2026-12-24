@@ -35,6 +35,8 @@ pub(super) struct Shared {
     refused: AtomicU64,
     at: Mutex<PathBuf>,
     slow: Mutex<Vec<PathBuf>>,
+    /// A folder asked for could not be listed.
+    unread: AtomicBool,
     /// Taken when the walk ends: the coordinator then knows it.
     tx: Mutex<Option<Sender<Vec<Found>>>>,
 }
@@ -61,6 +63,7 @@ impl Shared {
             refused: AtomicU64::new(0),
             at: Mutex::new(PathBuf::new()),
             slow: Mutex::new(Vec::new()),
+            unread: AtomicBool::new(false),
             tx: Mutex::new(Some(tx)),
         }
     }
@@ -86,6 +89,10 @@ impl Shared {
 
     pub(super) fn slow(&self) -> Vec<PathBuf> {
         lock(&self.slow).clone()
+    }
+
+    pub(super) fn unread(&self) -> bool {
+        self.unread.load(Ordering::Relaxed)
     }
 
     fn send(&self, batch: Vec<Found>) {
@@ -180,20 +187,24 @@ fn walk_all(sh: &Arc<Shared>, roots: Vec<PathBuf>) {
             .build();
         let sh = &**sh;
         match pool {
-            Ok(p) => p.scope(|sc| walk(sc, sh, root)),
+            Ok(p) => p.scope(|sc| walk(sc, sh, root, true)),
             // (no thread to be had: rayon's own, their priority left alone)
-            Err(_) => rayon::scope(|sc| walk(sc, sh, root)),
+            Err(_) => rayon::scope(|sc| walk(sc, sh, root, true)),
         }
     }
 }
 
-fn walk<'s>(sc: &rayon::Scope<'s>, sh: &'s Shared, dir: PathBuf) {
+/// Walks `dir`; `asked`, it is one of the folders asked for, not one under them.
+fn walk<'s>(sc: &rayon::Scope<'s>, sh: &'s Shared, dir: PathBuf, asked: bool) {
     if sh.stopped() {
         return;
     }
     *lock(&sh.at) = dir.clone();
     // (a folder that cannot be listed is left out, as the index does: not a refused file)
     let Ok(entries) = sh.source.list(&dir) else {
+        if asked {
+            sh.unread.store(true, Ordering::Relaxed);
+        }
         return;
     };
     let rule = sh.rule();
@@ -227,7 +238,7 @@ fn walk<'s>(sc: &rayon::Scope<'s>, sh: &'s Shared, dir: PathBuf) {
     }
     sh.send(batch);
     for sub in subdirs {
-        sc.spawn(move |sc| walk(sc, sh, sub));
+        sc.spawn(move |sc| walk(sc, sh, sub, false));
     }
 }
 

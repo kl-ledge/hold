@@ -37,7 +37,7 @@ function useRowCache(tab: TabView): RowCache {
  * favourites menu under its star, the history popup under the path line; the quick jump's badge
  * sits at the bottom left, above the summary.
  * @param props - `pane`, `index` (its place, for the favourites' checks), `name` (« Volet
- * gauche », « Volet droit »), `active`, `split` (two panes shown), `drives`, `drivesOpen` (the
+ * gauche », « Volet droit »), `active`, `split` (two panes shown), `twoPanes` (without the quick view), `drives`, `drivesOpen` (the
  * drives popup is open on this pane), `onDrives` (opens or closes it), `favorites` (the tree),
  * `favoritesOpen` (the favourites menu is open on this pane), `onFavorites` (opens or closes
  * it), `closesFavorites` (the key that closes the menu), `foldersOpen` (the history popup is open
@@ -54,6 +54,7 @@ export function Pane({
   name = "Volet gauche",
   active,
   split = false,
+  twoPanes = false,
   drives = [],
   drivesOpen = false,
   onDrives = () => {},
@@ -75,6 +76,7 @@ export function Pane({
   name?: string;
   active: boolean;
   split?: boolean;
+  twoPanes?: boolean;
   drives?: DriveView[];
   drivesOpen?: boolean;
   onDrives?: (open: boolean) => void;
@@ -118,7 +120,7 @@ export function Pane({
         if (!active) send("tab_select", intents.tabSelect(tab.id));
       }}
     >
-      <TabBar pane={pane} act={act} />
+      <TabBar pane={pane} twoPanes={twoPanes} act={act} />
       {tab.results?.running && (
         // (a segment that comes and goes: the total is not known)
         <div role="progressbar" aria-label="Recherche en cours" className="hold-results-bar">

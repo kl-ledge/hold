@@ -137,6 +137,7 @@ const UNIT_ACTIONS: readonly string[] = [
   "insertName",
   "insertPath",
   "insertPanePath",
+  "commandLine",
   "commandHistory",
   "complete",
   "clearLine",
@@ -162,6 +163,7 @@ const UNIT_ACTIONS: readonly string[] = [
   "searchOpenOther",
   "searchClose",
   "searchLeave",
+  "searchScope",
   "searchForget",
   "searchAllToPane",
   "advancedSearch",
@@ -557,7 +559,7 @@ export function isSnapshot(value: unknown): value is Snapshot {
     value.keymap.every(isBinding) &&
     isUpdate(value.update) &&
     typeof value.prompt === "string" &&
-    (value.letters === "commandLine" || value.letters === "quickJump") &&
+    (value.letters === "quickFilter" || value.letters === "commandLine" || value.letters === "quickJump") &&
     typeof value.functionBar === "boolean" &&
     Array.isArray(value.functionKeys) &&
     value.functionKeys.every(isFunctionKey) &&
@@ -606,7 +608,11 @@ function isSearch(value: unknown): value is SearchView {
     Array.isArray(value.history) &&
     typeof value.indexLine === "string" &&
     (value.footer === null || (Array.isArray(value.footer) && value.footer.every(isFooterKey))) &&
-    isNullableString(value.contentToo)
+    isNullableString(value.contentToo) &&
+    isRecord(value.scope) &&
+    typeof value.scope.everywhere === "boolean" &&
+    typeof value.scope.label === "string" &&
+    isNullableString(value.scope.path)
   );
 }
 

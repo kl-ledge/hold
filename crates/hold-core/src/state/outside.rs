@@ -35,7 +35,7 @@ impl Core {
         }
         let mut fx = Effects::default();
         if self.started {
-            self.search_leave();
+            fx.merge(self.search_leave());
             fx.merge(self.viewer_close());
             self.begin();
         }
