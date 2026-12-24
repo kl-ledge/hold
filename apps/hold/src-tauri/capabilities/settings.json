@@ -12,6 +12,7 @@
     "allow-get-snapshot",
     "allow-settings-apply",
     "allow-settings-undo",
+    "allow-favorite-edit",
     "allow-files-focus",
     "allow-settings-open-file",
     "allow-settings-show-backup"

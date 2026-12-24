@@ -2,6 +2,7 @@
 //! bottom line's « Annuler » puts back the value it replaced. `Ctrl ,` and the files
 //! window's gear button open it through `act` (`Action::Settings`).
 
+use hold_core::favorites::FavoriteEdit;
 use hold_core::state::{SettingChange, SettingsFile};
 use tauri::AppHandle;
 
@@ -11,6 +12,13 @@ use super::hub;
 #[tauri::command]
 pub async fn settings_apply(app: AppHandle, change: SettingChange) {
     hub(&app).intent(move |core| core.apply_setting(change));
+}
+
+/// A change made in Paramètres › Favoris, `{ op, … }`: saved at once, and Annuler puts the
+/// list back.
+#[tauri::command]
+pub async fn favorite_edit(app: AppHandle, edit: FavoriteEdit) {
+    hub(&app).intent(move |core| core.favorite_edit(edit));
 }
 
 /// « Annuler » in the bottom line: the last change undone.

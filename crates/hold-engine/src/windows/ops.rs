@@ -95,7 +95,9 @@ impl OpSource for WinOps {
                 sources,
                 dest,
                 format,
-            } => run.compress(sources, dest, *format),
+                level,
+                ..
+            } => run.compress(sources, dest, *format, *level),
             Work::Unpack {
                 archives,
                 dest,

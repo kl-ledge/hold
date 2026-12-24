@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-favorite-edit"
+description = "Enables the favorite_edit command without any pre-configured scope."
+commands.allow = ["favorite_edit"]
+
+[[permission]]
+identifier = "deny-favorite-edit"
+description = "Denies the favorite_edit command without any pre-configured scope."
+commands.deny = ["favorite_edit"]

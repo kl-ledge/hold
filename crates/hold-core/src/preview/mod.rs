@@ -7,7 +7,7 @@ mod text;
 
 pub use fiche::type_name;
 pub use image::image_size;
-pub use text::{Encoding, Text, decode, truncated_line};
+pub use text::{Encoding, Text, decode, decode_as, forced, truncated_line};
 pub(crate) use text::{UTF8_BOM, UTF16_BE_BOM, UTF16_LE_BOM, utf8, windows_1252};
 
 use crate::entry::{EntryKind, split_name_and_ext};

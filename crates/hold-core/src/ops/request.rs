@@ -184,6 +184,10 @@ pub enum Work {
         dest: PathBuf,
         /// What it is, whatever its name.
         format: PackFormat,
+        /// How hard (`archives.level`).
+        level: crate::settings::PackLevel,
+        /// The sources go to the bin once it is made, without failure (`archives.deleteAfter`).
+        delete_after: bool,
     },
     /// Extracts all of `archives` to the folder `dest` (Alt F9), one after the other: one that has
     /// several items at its root goes to a folder of its name there.

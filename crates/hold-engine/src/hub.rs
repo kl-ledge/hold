@@ -55,8 +55,9 @@ use hold_core::settings::Terminal;
 use hold_core::snapshot::Snapshot;
 use hold_core::state::{
     AccountJob, CommandJob, CommandKind, Conflict, ConnectError, Content, Core, DestRefused,
-    EditJob, Effects, FindJob, FindProgress, HereEnd, HereJob, ListJob, LookJob, PasswordJob,
-    Refusal, SearchJob, SettingsFile, SortJob, TerminalJob, ViewToken, WatchJob,
+    EditJob, Effects, FavoriteCheckJob, FindJob, FindProgress, HereEnd, HereJob, IndexRoots,
+    ListJob, LookJob, PasswordJob, Refusal, SearchJob, SettingsFile, SortJob, TerminalJob,
+    ViewToken, WatchJob,
 };
 use hold_core::terminal::Installed;
 
@@ -217,9 +218,11 @@ struct SearchSlot {
     asked: bool,
     /// Hold exits: nothing starts or goes to the service any more.
     stopped: bool,
-    /// Asked before the service ran: the last search, the drives added, the retries.
+    /// Asked before the service ran: the last search, the drives added and left out, the
+    /// folders left out, the retries.
     job: Option<SearchJob>,
-    extra: Option<Vec<char>>,
+    roots: Option<IndexRoots>,
+    excluded: Option<Vec<String>>,
     retry: Vec<char>,
     /// The drives last heard of.
     drives: Option<Vec<Drive>>,
@@ -660,9 +663,14 @@ impl Inner {
     /// An intent, on the `hold-intents` thread.
     fn apply_intent(&self, f: impl FnOnce(&mut Core) -> Effects) {
         let asked = Instant::now();
-        let (fx, watches, in_archives) = self.change(f);
+        let (fx, watches, in_archives, forget) = self.change(f);
         if let Some(archives) = &self.archives {
             archives.in_use(in_archives);
+            // (« Jamais retenus »: when nothing uses an archive any more; and at once when the
+            // setting turns to it with nothing in use)
+            if forget {
+                archives.forget_passwords();
+            }
         }
         // (the watches first: a change made as a listing starts is then not missed)
         self.watch(watches);
@@ -676,7 +684,7 @@ impl Inner {
     fn change(
         &self,
         f: impl FnOnce(&mut Core) -> Effects,
-    ) -> (Effects, Option<Vec<WatchJob>>, bool) {
+    ) -> (Effects, Option<Vec<WatchJob>>, bool, bool) {
         let mut core = lock(&self.core);
         let mut fx = f(&mut core);
         // (what launches of `hold.exe` asked while the window this closed was open)
@@ -693,7 +701,7 @@ impl Inner {
             }
         }
         let watches = self.watcher.is_some().then(|| core.watches());
-        (fx, watches, core.in_archives())
+        (fx, watches, core.in_archives(), core.forgets_passwords())
     }
 
     /// Hands the preview to read, or the stop, to its service, under the state's lock: a stop
@@ -726,7 +734,11 @@ impl Inner {
 
     fn apply(&self, fx: Effects) {
         self.operations(&fx);
-        self.searching(fx.search, fx.index_roots, fx.index_retry);
+        self.searching(
+            fx.search,
+            (fx.index_roots, fx.index_excluded),
+            fx.index_retry,
+        );
         self.searching_here(fx.here_stop, fx.here);
         self.read_facts(fx.search_facts);
         self.finding(fx.find_stop, fx.find);
@@ -815,6 +827,9 @@ impl Inner {
         if fx.open_settings {
             self.out.open_settings();
         }
+        if let Some(job) = fx.favorite_check {
+            self.check_favorites(job);
+        }
         if let Some(clipboard) = &self.clipboard {
             for job in fx.clip {
                 clipboard.run(job);
@@ -876,10 +891,16 @@ impl Inner {
         }
     }
 
-    /// Hands a search, the drives added by hand and the retries to the name index; kept for
-    /// it while it has not started. On the `hold-intents` thread, the lock released.
-    fn searching(&self, job: Option<SearchJob>, extra: Option<Vec<char>>, retry: Vec<char>) {
-        if job.is_none() && extra.is_none() && retry.is_empty() {
+    /// Hands a search, the drives and folders the settings give and the retries to the name
+    /// index; kept for it while it has not started. On the `hold-intents` thread, the lock
+    /// released.
+    fn searching(
+        &self,
+        job: Option<SearchJob>,
+        (roots, excluded): (Option<IndexRoots>, Option<Vec<String>>),
+        retry: Vec<char>,
+    ) {
+        if job.is_none() && roots.is_none() && excluded.is_none() && retry.is_empty() {
             return;
         }
         let service = {
@@ -893,16 +914,22 @@ impl Inner {
                     if job.is_some() {
                         slot.job = job;
                     }
-                    if extra.is_some() {
-                        slot.extra = extra;
+                    if roots.is_some() {
+                        slot.roots = roots;
+                    }
+                    if excluded.is_some() {
+                        slot.excluded = excluded;
                     }
                     slot.retry.extend(retry);
                     return;
                 }
             }
         };
-        if let Some(extra) = extra {
-            service.set_roots(extra);
+        if let Some(roots) = roots {
+            service.set_roots(roots);
+        }
+        if let Some(excluded) = excluded {
+            service.set_excluded(excluded);
         }
         for letter in retry {
             service.retry(letter);
@@ -955,7 +982,10 @@ impl Inner {
     /// Starts the name index with the drives added by hand, tells it the drives known and what
     /// was asked before. On the `hold-intents` thread, the state's lock released.
     fn start_search(&self) {
-        let extra = lock(&self.core).settings().index_drives;
+        let (roots, excluded) = {
+            let core = lock(&self.core);
+            (core.index_roots(), core.prefs().index_excluded.clone())
+        };
         let (service, job) = {
             let mut slot = lock(&self.search);
             let Some(config) = slot.start.take().filter(|_| !slot.stopped) else {
@@ -964,15 +994,19 @@ impl Inner {
             let sink: Arc<dyn IndexSink> = Arc::new(IndexTo(self.me.clone()));
             let service = (config.start)(SearchStart {
                 dir: config.dir,
-                extra,
+                roots,
+                excluded,
                 sink,
             });
             // (under the slot's lock: a change of drives meanwhile comes after these)
             if let Some(drives) = slot.drives.clone() {
                 service.drives(drives);
             }
-            if let Some(extra) = slot.extra.take() {
-                service.set_roots(extra);
+            if let Some(roots) = slot.roots.take() {
+                service.set_roots(roots);
+            }
+            if let Some(excluded) = slot.excluded.take() {
+                service.set_excluded(excluded);
             }
             for letter in std::mem::take(&mut slot.retry) {
                 service.retry(letter);
@@ -1178,6 +1212,28 @@ impl Inner {
         if started.is_err() {
             self.intent(move |core| core.on_account(ask, Err(ConnectError::Os(8))));
         }
+    }
+
+    /// Looks at the favourites' folders on a thread of its own (a share away may take its
+    /// time): those that are not folders go to the state, « introuvable ».
+    fn check_favorites(&self, job: FavoriteCheckJob) {
+        let me = self.me.clone();
+        let _ = std::thread::Builder::new()
+            .name("hold-favorites".into())
+            .spawn(move || {
+                let missing = job
+                    .paths
+                    .into_iter()
+                    .filter(|(_, path)| !path.as_deref().is_some_and(Path::is_dir))
+                    .map(|(written, _)| written)
+                    .collect();
+                if let Some(inner) = me.upgrade() {
+                    inner.intent(move |core| {
+                        core.on_favorite_check(job.check, missing);
+                        Effects::default()
+                    });
+                }
+            });
     }
 
     /// Tries a password on its archive on a `hold-password` thread, and tells the state whether it
@@ -1738,10 +1794,7 @@ impl OpSink for OpsTo {
     }
 
     fn bin_check(&self, check: u64, refused: Vec<PathBuf>) {
-        self.intent(move |core| {
-            core.on_bin_check(check, refused);
-            Effects::default()
-        });
+        self.intent(move |core| core.on_bin_check(check, refused));
     }
 
     fn dest_check(&self, check: u64, refused: Option<DestRefused>) {
@@ -1829,6 +1882,15 @@ impl IndexSink for IndexTo {
     fn state(&self, roots: Vec<(PathBuf, RootState)>) {
         if let Some(inner) = self.0.upgrade() {
             inner.intent(move |core| core.on_index_state(roots));
+        }
+    }
+
+    fn drives(&self, drives: Vec<hold_core::search::DriveIndex>) {
+        if let Some(inner) = self.0.upgrade() {
+            inner.intent(move |core| {
+                core.on_index_drives(drives);
+                Effects::default()
+            });
         }
     }
 }

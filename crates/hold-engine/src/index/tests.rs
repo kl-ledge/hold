@@ -974,3 +974,38 @@ fn folders_left_out_do_not_take_the_room_of_files() {
     assert_eq!(got, ["facture.pdf", "facture.txt"]);
     assert!(hits.iter().all(|h| !h.is_dir));
 }
+
+#[test]
+fn excluded_from_the_settings_names_and_folders() {
+    let ex = Excluded::from_list(&[
+        " node_modules ".into(),
+        r"D:\Projets\archives-2019".into(),
+        "C:/x".into(),
+        "C:foo".into(),
+        r"Projets\x".into(),
+        String::new(),
+    ]);
+    assert_eq!(ex.names, ["node_modules"]);
+    assert_eq!(
+        ex.dirs,
+        [
+            PathBuf::from(r"D:\Projets\archives-2019"),
+            PathBuf::from(if cfg!(windows) { r"C:\x" } else { "C:/x" })
+        ]
+    );
+    assert!(Excluded::read(&ex.written()).same(&ex));
+    assert!(
+        Excluded::from_list(&["NODE_MODULES".into()])
+            .same(&Excluded::from_list(&["node_modules".into()]))
+    );
+    // what a change touches: any name, or a folder on that drive
+    let more = Excluded::from_list(&[
+        "node_modules".into(),
+        r"D:\Projets\archives-2019".into(),
+        "C:/x".into(),
+        r"E:\Vieux".into(),
+    ]);
+    assert!(ex.touches(&more, Path::new(r"E:\")));
+    assert!(!ex.touches(&more, Path::new(r"D:\")));
+    assert!(ex.touches(&Excluded::default(), Path::new(r"D:\")));
+}
