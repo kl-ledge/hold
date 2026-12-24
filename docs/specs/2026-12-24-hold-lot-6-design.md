@@ -80,6 +80,7 @@ Le tableau dit d'où vient chaque réglage : un renvoi d'un lot précédent, la 
 | Volets | Un volet · Deux volets · Comme la dernière fois | `startup.panes` | idem (`session.split`) |
 
 - Sans Berth, « Comme Berth » n'apparaît pas et le défaut est « Comme Windows ». Avec Berth et « Comme Berth », les pastilles d'accent sont grisées et « Celui de Berth » le dit.
+- « Comme Berth » lit `%APPDATA%\Berth\settings.json` (`theme` : `auto`, `light`, `dark` ; `accent` : `coral`, `amber`, `sage`, `blue`, `lavender`, `windows`, `custom` avec `accentCustom`). Il apparaît dès que ce fichier existe. Quand l'accent de Berth est `windows`, Hold prend lui aussi la couleur d'accent de Windows, et la suit quand elle change : la ligne « Accent » dit « Celui de Berth : la couleur de Windows ». Avec `custom`, Hold prend `accentCustom`. Hold ne montre jamais un accent différent de celui de Berth sous « Comme Berth » ; si la couleur de Windows ne peut pas être lue, Hold prend le corail et la ligne dit « Celui de Berth : la couleur de Windows, illisible ici ; corail en attendant ». (Réponse à dev-back, PR 3, 2026-12-24.)
 - La carte Total Commander a trois états : trouvé (chemin et date de lecture, « Importer… »), déjà importé (date, « Annuler l'import », « Importer à nouveau… »), introuvable (« Choisir wincmd.ini… »).
 
 ### Affichage (`Affichage.dc.html`, `Couleur.dc.html`, `CouleurClair.dc.html`, `CouleurAttribut.dc.html`)
@@ -114,6 +115,9 @@ Le tableau dit d'où vient chaque réglage : un renvoi d'un lot précédent, la 
 | Position | Après l'onglet actif · À la fin | `panes.newTabAt` | lot 1 |
 | Barre des touches de fonction | interrupteur | `functionBar` (existe) | lot 2 (« une option à l'écran viendra avec Paramètres ») |
 | Une lettre seule | Va dans la ligne de commande · Saute au nom | `letters` (existe) | lot 2 |
+
+- `Ctrl T` « Sur le même dossier » copie l'onglet actif (dossier, tri, vue, curseur), comme aujourd'hui. « Vue » et « Tri d'un nouvel onglet » valent pour tout autre nouvel onglet : `Ctrl T` sur le dossier personnel, `Ctrl ↑`, « Ouvrir dans un nouvel onglet » du menu, l'onglet de départ « Un onglet sur le dossier personnel ».
+- « Position » vaut pour tous les onglets que Hold ouvre (`Ctrl T`, `Ctrl ↑`, le menu, `hold.exe dossier`), pas seulement pour `Ctrl T`. (Réponses à dev-back, PR 3, 2026-12-24.)
 
 ### Favoris (`Favoris.dc.html`)
 
@@ -158,6 +162,9 @@ Voir la partie suivante.
 | Ligne de commande | interrupteur (affichée sous les volets) | `commandLine.visible` | spec générale **(R)** |
 | Terminal (`Ctrl Alt T`) | Terminal Windows, ou la console ; PowerShell 7, Windows PowerShell, Invite de commandes, une distribution WSL | `commandLine.terminal` | `docs/shortcuts.md` (« Ouvrir un terminal ici ») |
 | Historique | 50 dernières commandes ; Effacer | `commandHistory` (existe) | lot 2 |
+
+- Terminal : la première liste propose « Terminal Windows » et « Console Windows », la seconde « PowerShell 7 », « Windows PowerShell », « Invite de commandes », puis une ligne par distribution WSL installée (« Ubuntu (WSL) »). Un programme absent du PC n'est pas proposé. Défaut : Terminal Windows et PowerShell 7 s'ils sont là, sinon la console et Windows PowerShell.
+- Un choix qui a disparu depuis (programme désinstallé, distribution supprimée) reste affiché dans sa liste, en italique gris, suivi de « (introuvable) ». `Ctrl Alt T` ouvre alors le défaut qui existe, et la ligne d'alerte de la fenêtre des fichiers le dit, une fois par session : « Terminal Windows est introuvable : PowerShell 7 s'ouvre dans la console Windows. Paramètres › Ligne de commande pour choisir. » (le nom de ce qui manque, puis ce qui s'ouvre). (Réponse à dev-back, PR 3, 2026-12-24.)
 
 ### Archives (`Archives.dc.html`)
 
