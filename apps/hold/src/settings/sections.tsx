@@ -191,7 +191,7 @@ const display: Section = {
   id: "display",
   name: "Affichage",
   reset: true,
-  lead: "Les colonnes des volets en vue Détails, la taille de l’interface et les couleurs des fichiers.",
+  lead: "La taille de l’interface, les colonnes des volets en vue Détails et les couleurs des fichiers.",
   blocks: (ctx) => {
     const { settings, apply, locked } = ctx;
     return [
