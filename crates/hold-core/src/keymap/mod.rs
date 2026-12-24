@@ -919,7 +919,37 @@ fn read_entries_at(
 /// as written, in its order; a Quitter entry Alt F4 was added to (`QuitGetsAltF4`) was
 /// understood, and stays. The table it gives is the same: what is dropped was never used.
 pub fn drop_unread(overrides: &serde_json::Value) -> serde_json::Value {
-    overrides.clone()
+    let (_, skipped) = read_entries_at(overrides);
+    let mut entries: Vec<usize> = Vec::new();
+    let mut keys: Vec<(usize, usize)> = Vec::new();
+    for (s, at) in &skipped {
+        match (s.reason, at) {
+            (Skip::QuitGetsAltF4 | Skip::UnknownScheme, _) => {}
+            (_, None) => return serde_json::Value::Array(Vec::new()),
+            (_, Some((entry, None))) => entries.push(*entry),
+            (_, Some((entry, Some(key)))) => keys.push((*entry, *key)),
+        }
+    }
+    let serde_json::Value::Array(list) = overrides else {
+        return overrides.clone();
+    };
+    let kept = list
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| !entries.contains(at))
+        .map(|(at, entry)| {
+            let mut entry = entry.clone();
+            if let Some(list) = entry.get_mut("keys").and_then(|k| k.as_array_mut()) {
+                let mut i = 0;
+                list.retain(|_| {
+                    i += 1;
+                    !keys.contains(&(at, i - 1))
+                });
+            }
+            entry
+        })
+        .collect();
+    serde_json::Value::Array(kept)
 }
 
 /// The key table of `scheme` with the settings' `keymap` laid over it, the actions not done

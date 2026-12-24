@@ -1260,6 +1260,8 @@ export type KeyDone =
   | { kind: "reset"; action: Action; label: string; from: KeyLoser[] }
   /** « Raccourcis rétablis : 2 changements effacés. » */
   | { kind: "resetAll"; changes: number }
+  /** « Retirer ces entrées »: the banner's notes gone with the entries taken out of settings.json. */
+  | { kind: "dropped"; count: number }
   /** « Schéma : Explorateur. »; `displaced`: the scheme's keys the changes kept took. */
   | { kind: "scheme"; scheme: KeyScheme; kept: number; displaced: number }
   /** « Importé : 5 changements, dont 2 nouveaux. » */
