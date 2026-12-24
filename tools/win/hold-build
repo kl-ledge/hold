@@ -106,14 +106,17 @@ case "$sub" in
   run)
     sync_tree
     exe="$TARGET\\debug\\hold.exe"
+    # Start-Process on a missing file only writes an error: $LASTEXITCODE stays empty and
+    # `exit $LASTEXITCODE` said 0. A hold.exe not built yet exits 1 instead.
+    built="if (-not (Test-Path -LiteralPath $(ps_quote "$exe"))) { [Console]::Error.WriteLine('hold-build: ' + $(ps_quote "$exe") + ' is not built (hold-build cargo build -p hold)'); exit 1 }; "
     # WSL hands no variable to Windows without WSLENV: forward the trace switch
     # (HOLD_TRACE=1 logs startup and listing times).
     bench=""
     [ "${HOLD_TRACE:-}" = 1 ] && bench="\$env:HOLD_TRACE='1'; "
     if [ $# -gt 0 ]; then
-      ps_run "${bench}Start-Process -FilePath '$exe' -ArgumentList @($(join_args "$@" | sed "s/ '/,'/g;s/^,//"))"
+      ps_run "${built}${bench}Start-Process -FilePath '$exe' -ArgumentList @($(join_args "$@" | sed "s/ '/,'/g;s/^,//"))"
     else
-      ps_run "${bench}Start-Process -FilePath '$exe'"
+      ps_run "${built}${bench}Start-Process -FilePath '$exe'"
     fi ;;
   stop)
     # Only the build under TARGET: the installed Hold is also a hold.exe, and keeps running.
