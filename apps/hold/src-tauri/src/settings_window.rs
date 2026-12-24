@@ -23,9 +23,16 @@ const FIRST_SIZE: (f64, f64) = (1280.0, 800.0);
 /// The least its inside is, at 100 %.
 const MIN_SIZE: (f64, f64) = (960.0, 640.0);
 
+/// Held from the look for the window to its making: two requests close together (Ctrl ,
+/// held down) make one window, the second finding it.
+static OPENING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Opens the Settings window, or brings it to the front. `theme` is the one Hold wears
 /// (`None`: Windows'). Call it off the window's thread: it waits for the window to be made.
 pub fn open(app: &AppHandle, theme: Option<Theme>) -> tauri::Result<()> {
+    let _opening = OPENING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(window) = app.get_webview_window(SETTINGS) {
         let _ = window.unminimize();
         window.show()?;
