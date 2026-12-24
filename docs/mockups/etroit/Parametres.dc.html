@@ -48,8 +48,8 @@ kbd.alt{background:var(--card);color:var(--ink3);box-shadow:0 0 0 1px var(--line
 
 <!-- Section header -->
 <div style="padding: 22px {{padX}} 14px; display: flex; flex-direction: column; gap: 14px; border-bottom: 1px solid var(--line)">
-<div style="display: flex; align-items: flex-end; gap: 12px">
-<div style="flex: 1; min-width: 0">
+<div style="display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px">
+<div style="flex: 1 1 {{headBasis}}; min-width: 0">
 <h1 style="margin: 0; font-size: 22px; line-height: 30px; font-weight: 600">{{title}}</h1>
 <p style="margin: 4px 0 0; color: var(--ink2)">{{lead}}</p>
 </div>
@@ -60,8 +60,8 @@ kbd.alt{background:var(--card);color:var(--ink3);box-shadow:0 0 0 1px var(--line
 
 <!-- Raccourcis: search, scheme, categories -->
 <sc-if value="{{isKeys}}" hint-placeholder-val="{{false}}">
-<div style="display: flex; align-items: center; gap: 12px">
-<span style="flex: 0 1 360px; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; box-sizing: border-box; border-radius: 8px; background: var(--well); border: 1px solid {{searchEdge}}; color: var(--ink2)">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px">
+<span style="flex: {{searchFlex}}; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; box-sizing: border-box; border-radius: 8px; background: var(--well); border: 1px solid {{searchEdge}}; color: var(--ink2)">
 <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
 <span style="flex: 1; min-width: 0; color: {{searchColor}}">{{searchText}}</span>
 <span style="flex: none; display: flex; align-items: center; gap: 4px; height: 22px; padding: 0 6px; margin-right: -4px; border-radius: 5px; font-size: 11px; background: {{byKeyBg}}; color: {{byKeyColor}}"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg>Par touche</span>
@@ -74,19 +74,22 @@ kbd.alt{background:var(--card);color:var(--ink3);box-shadow:0 0 0 1px var(--line
 </div>
 <span style="color: var(--ink2)">{{schemeNote}}</span>
 <div style="flex: 1"></div>
-<span style="color: var(--ink2); font-variant-numeric: tabular-nums">{{total}}</span>
+<sc-if value="{{catSelect}}" hint-placeholder-val="{{false}}"><span aria-label="Catégorie" style="flex: none; display: flex; align-items: center; gap: 8px; height: 32px; box-sizing: border-box; padding: 0 10px; border-radius: 8px; background: var(--raise); white-space: nowrap"><span>{{catSelect.name}}</span><span style="color: var(--ink2); font-variant-numeric: tabular-nums">{{catSelect.count}}</span><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="color: var(--ink2)"><path d="M6 9l6 6 6-6"/></svg></span></sc-if>
+<sc-if value="{{showTotal}}" hint-placeholder-val="{{true}}"><span style="color: var(--ink2); font-variant-numeric: tabular-nums">{{total}}</span></sc-if>
 </div>
+<sc-if value="{{showChips}}" hint-placeholder-val="{{true}}">
 <div role="group" aria-label="Catégories" style="display: flex; flex-wrap: wrap; gap: 6px">
 <sc-for list="{{cats}}" as="c" hint-placeholder-count="12">
 <button aria-pressed="{{c.on}}" style="height: 24px; padding: 0 9px; border-radius: 12px; font-size: 12px; background: {{c.bg}}; color: {{c.color}}; box-shadow: {{c.ring}}; white-space: nowrap">{{c.name}} <span style="color: var(--ink2); font-variant-numeric: tabular-nums">{{c.count}}</span></button>
 </sc-for>
 </div>
 </sc-if>
+</sc-if>
 </div>
 
 <!-- Raccourcis: entries of settings.json Hold did not understand -->
 <sc-if value="{{banner}}" hint-placeholder-val="{{false}}">
-<div role="status" style="display: flex; align-items: center; gap: 12px; margin: 12px 32px 0; padding: 10px 12px; border-radius: 10px; background: var(--card); box-shadow: 0 0 0 1px {{banner.tone}}">
+<div role="status" style="display: flex; align-items: center; gap: 12px; margin: 12px {{padX}} 0; padding: 10px 12px; border-radius: 10px; background: var(--card); box-shadow: 0 0 0 1px {{banner.tone}}; flex-wrap: wrap">
 <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{banner.tone}}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>
 <span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-weight: 500">{{banner.title}}</span><span class="mono" style="font-size: 11px; line-height: 18px; color: var(--ink2)">{{banner.text}}</span></span>
 <sc-for list="{{banner.buttons}}" as="b" hint-placeholder-count="2"><button style="flex: none; height: 30px; padding: 0 12px; border-radius: 8px; background: {{b.bg}}; color: {{b.color}}; font-weight: {{b.weight}}; white-space: nowrap">{{b.t}}</button></sc-for>
@@ -95,33 +98,34 @@ kbd.alt{background:var(--card);color:var(--ink3);box-shadow:0 0 0 1px var(--line
 
 <!-- Raccourcis: the table -->
 <sc-if value="{{isKeys}}" hint-placeholder-val="{{false}}">
-<div style="display: grid; grid-template-columns: minmax(0, 1fr) 250px 210px 32px; gap: 12px; padding: 8px 44px; font-size: 12px; color: var(--ink2); border-bottom: 1px solid var(--line)">
+<div style="display: {{kHead}}; grid-template-columns: minmax(0, 1fr) 250px 210px 32px; gap: 12px; padding: 8px 44px; font-size: 12px; color: var(--ink2); border-bottom: 1px solid var(--line)">
 <span>Action</span><span>Raccourci</span><span>Autre combinaison</span><span></span>
 </div>
-<div style="flex: 1; min-height: 0; overflow: hidden; padding: 4px 32px 16px">
+<div style="flex: 1; min-height: 0; overflow: hidden; padding: 4px {{padX}} 16px">
 <sc-for list="{{groups}}" as="g" hint-placeholder-count="2">
 <section style="display: flex; flex-direction: column; gap: 2px; padding-top: 10px">
 <h2 class="cap" style="margin: 0; padding: 2px 12px">{{g.name}}</h2>
 <sc-for list="{{g.rows}}" as="r" hint-placeholder-count="6">
-<div class="krow" style="position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 250px 210px 32px; gap: 12px; align-items: center; min-height: 34px; padding: 0 12px; border-radius: 8px; background: {{r.bg}}">
-<span style="min-width: 0; display: flex; align-items: center; gap: 8px"><span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: {{r.labelColor}}">{{r.action}}</span><sc-if value="{{r.greyed}}" hint-placeholder-val="{{false}}"><span style="flex: none; font-size: 11px; line-height: 18px; padding: 0 6px; border-radius: 4px; border: 1px dashed var(--line2); color: var(--ink2)">Pas encore dans Hold</span></sc-if><sc-if value="{{r.changed}}" hint-placeholder-val="{{false}}"><span title="Modifié" style="flex: none; width: 6px; height: 6px; border-radius: 3px; background: var(--coral)"></span></sc-if></span>
-<span style="display: flex; align-items: center; gap: 4px; min-height: 28px; justify-self: start; padding: 0 6px; border-radius: 6px; box-shadow: {{r.ring}}">
+<div class="krow" style="position: relative; display: grid; grid-template-columns: {{kCols}}; grid-template-areas: {{kAreas}}; gap: {{kGap}}; align-items: center; min-height: 34px; padding: {{kPad}}; border-radius: 8px; background: {{r.bg}}">
+<span style="grid-area: {{kA.act}}; min-width: 0; display: flex; align-items: center; gap: 8px"><span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: {{r.labelColor}}">{{r.action}}</span><sc-if value="{{r.greyed}}" hint-placeholder-val="{{false}}"><span style="flex: none; font-size: 11px; line-height: 18px; padding: 0 6px; border-radius: 4px; border: 1px dashed var(--line2); color: var(--ink2)">Pas encore dans Hold</span></sc-if><sc-if value="{{r.changed}}" hint-placeholder-val="{{false}}"><span title="Modifié" style="flex: none; width: 6px; height: 6px; border-radius: 3px; background: var(--coral)"></span></sc-if></span>
+<span style="grid-area: {{kA.keys}}; display: flex; align-items: center; gap: 4px; min-height: 28px; justify-self: start; padding: 0 6px; margin-left: {{kKeysMargin}}; border-radius: 6px; box-shadow: {{r.ring}}">
 <sc-if value="{{r.editing}}" hint-placeholder-val="{{false}}"><span style="color: var(--coral); font-size: 12px">{{r.editText}}</span></sc-if>
 <sc-for list="{{r.keys}}" as="k" hint-placeholder-count="2"><kbd style="box-shadow: {{k.ring}}; opacity: {{r.keyOpacity}}">{{k.k}}</kbd></sc-for>
 <sc-if value="{{r.none}}" hint-placeholder-val="{{false}}"><span style="color: var(--ink2); font-size: 12px">Non attribué</span></sc-if>
 </span>
-<span style="display: flex; align-items: center; gap: 4px; min-height: 28px; justify-self: start; padding: 0 6px; border-radius: 6px">
+<span style="grid-area: {{kA.alt}}; display: flex; align-items: center; gap: 4px; min-height: 28px; justify-self: start; padding: 0 6px; border-radius: 6px">
+<sc-if value="{{r.altOu}}" hint-placeholder-val="{{false}}"><span style="color: var(--ink2); font-size: 12px; margin-right: 2px">ou</span></sc-if>
 <sc-for list="{{r.alt}}" as="k" hint-placeholder-count="2"><kbd class="alt" style="opacity: {{r.keyOpacity}}">{{k.k}}</kbd></sc-for>
 <sc-if value="{{r.noAlt}}" hint-placeholder-val="{{true}}"><span style="color: var(--ink2); font-size: 12px">—</span></sc-if>
 </span>
-<button aria-label="Rétablir la touche par défaut" style="width: 28px; height: 28px; display: grid; place-items: center; border-radius: 6px; color: var(--ink2); opacity: {{r.resetOpacity}}; visibility: {{r.resetVis}}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>
-<sc-if value="{{r.tip}}" hint-placeholder-val="{{false}}"><div role="tooltip" style="position: absolute; z-index: 5; left: calc(100% - 520px); top: 34px; width: 330px; padding: 8px 10px; border-radius: 8px; background: var(--raise); box-shadow: var(--shadow), 0 0 0 1px var(--line2); font-size: 12px; line-height: 18px; color: var(--ink)">{{r.tip}}</div></sc-if>
+<button aria-label="Rétablir la touche par défaut" style="grid-area: {{kA.reset}}; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 6px; color: var(--ink2); opacity: {{r.resetOpacity}}; visibility: {{r.resetVis}}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>
+<sc-if value="{{r.tip}}" hint-placeholder-val="{{false}}"><div role="tooltip" style="position: absolute; z-index: 5; left: {{tipLeft}}; top: {{tipTop}}; width: 330px; max-width: calc(100% - 24px); box-sizing: border-box; padding: 8px 10px; border-radius: 8px; background: var(--raise); box-shadow: var(--shadow), 0 0 0 1px var(--line2); font-size: 12px; line-height: 18px; color: var(--ink)">{{r.tip}}</div></sc-if>
 </div>
 <!-- The conflict, under the row being changed -->
 <sc-if value="{{r.conflict}}" hint-placeholder-val="{{false}}">
-<div role="alert" style="display: flex; align-items: center; gap: 12px; margin: 2px 0 6px 12px; padding: 10px 12px; border-radius: 10px; background: var(--card); box-shadow: 0 0 0 1px var(--coral)">
+<div role="alert" style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 2px 0 6px 12px; padding: 10px 12px; border-radius: 10px; background: var(--card); box-shadow: 0 0 0 1px var(--coral)">
 <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--coral)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>
-<span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-weight: 500">{{r.conflict.title}}</span><span style="font-size: 12px; line-height: 18px; color: var(--ink2)">{{r.conflict.text}}</span></span>
+<span style="flex: 1 1 {{conflictBasis}}; min-width: 0; display: flex; flex-direction: column"><span style="font-weight: 500">{{r.conflict.title}}</span><span style="font-size: 12px; line-height: 18px; color: var(--ink2)">{{r.conflict.text}}</span></span>
 <sc-for list="{{r.conflict.buttons}}" as="b" hint-placeholder-count="3"><button style="flex: none; height: 30px; padding: 0 12px; border-radius: 8px; background: {{b.bg}}; color: {{b.color}}; font-weight: {{b.weight}}; white-space: nowrap">{{b.t}}</button></sc-for>
 </div>
 </sc-if>
@@ -156,7 +160,7 @@ kbd.alt{background:var(--card);color:var(--ink3);box-shadow:0 0 0 1px var(--line
 <div style="display: flex; flex-direction: column; gap: 6px; min-width: 0">
 <div style="display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap">
 <sc-for list="{{r.cells}}" as="c" hint-placeholder-count="1">
-<sc-if value="{{c.seg}}" hint-placeholder-val="{{false}}"><span role="radiogroup" style="display: flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--well); border: 1px solid var(--line2)"><sc-for list="{{c.seg}}" as="o" hint-placeholder-count="2"><button role="radio" aria-checked="{{o.on}}" style="height: 28px; padding: 0 12px; border-radius: 7px; background: {{o.bg}}; color: {{o.color}}; font-weight: {{o.weight}}; white-space: nowrap">{{o.t}}</button></sc-for></span></sc-if>
+<sc-if value="{{c.seg}}" hint-placeholder-val="{{false}}"><span role="radiogroup" style="display: flex; flex-direction: {{c.segDir}}; gap: 2px; padding: 2px; border-radius: 9px; background: var(--well); border: 1px solid var(--line2)"><sc-for list="{{c.seg}}" as="o" hint-placeholder-count="2"><button role="radio" aria-checked="{{o.on}}" style="height: 28px; padding: 0 12px; border-radius: 7px; background: {{o.bg}}; color: {{o.color}}; font-weight: {{o.weight}}; white-space: nowrap">{{o.t}}</button></sc-for></span></sc-if>
 <sc-if value="{{c.check}}" hint-placeholder-val="{{false}}"><span style="display: flex; align-items: center; gap: 8px; min-height: 32px; color: var(--ink)"><span aria-hidden="true" style="flex: none; width: 16px; height: 16px; display: grid; place-items: center; border-radius: 4px; background: {{c.boxBg}}; box-shadow: inset 0 0 0 1px {{c.boxEdge}}"><sc-if value="{{c.on}}" hint-placeholder-val="{{false}}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="var(--coralInk)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></sc-if></span>{{c.v}}</span></sc-if>
 <sc-if value="{{c.toggle}}" hint-placeholder-val="{{false}}"><span role="switch" aria-checked="{{c.on}}" style="flex: none; position: relative; width: 36px; height: 20px; margin: 6px 0; border-radius: 10px; background: {{c.trackBg}}; box-shadow: inset 0 0 0 1px {{c.trackEdge}}"><span style="position: absolute; top: 3px; left: {{c.knobX}}; width: 14px; height: 14px; border-radius: 7px; background: {{c.knobBg}}"></span></span></sc-if>
 <sc-if value="{{c.select}}" hint-placeholder-val="{{false}}"><span style="flex: 0 0 {{c.w}}; display: flex; align-items: center; gap: 8px; height: 32px; box-sizing: border-box; padding: 0 10px; border-radius: 8px; background: var(--raise); white-space: nowrap"><span style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis">{{c.v}}</span><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="var(--ink2)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3.5l3 3 3-3"/></svg></span></sc-if>
@@ -198,9 +202,9 @@ kbd.alt{background:var(--card);color:var(--ink3);box-shadow:0 0 0 1px var(--line
 </sc-if>
 
 <!-- Footer: no Appliquer, changes are saved at once; the toast of the last change, with Annuler -->
-<div style="display: flex; align-items: center; gap: 10px; height: 52px; flex: none; box-sizing: border-box; padding: 0 {{padX}}; border-top: 1px solid var(--line); background: var(--side)">
+<div style="display: flex; align-items: center; gap: 10px; min-height: 52px; flex: none; box-sizing: border-box; padding: {{footPadY}} {{padX}}; border-top: 1px solid var(--line); background: var(--side)">
 <sc-if value="{{toast}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{{toastIcon}}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></sc-if>
-<span style="flex: 1; min-width: 0; color: {{toastColor}}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{footText}}</span>
+<span style="flex: 1; min-width: 0; color: {{toastColor}}; overflow: hidden; text-overflow: ellipsis; white-space: {{footWrap}}; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 18px">{{footText}}</span>
 <sc-if value="{{toastUndo}}" hint-placeholder-val="{{false}}"><button style="height: 30px; padding: 0 12px; border-radius: 8px; background: var(--raise)">Annuler</button></sc-if>
 <sc-if value="{{resetLabel}}" hint-placeholder-val="{{true}}"><button style="height: 30px; padding: 0 12px; border-radius: 8px; color: var(--ink2); opacity: {{resetOpacity}}">{{resetLabel}}</button></sc-if>
 </div>
@@ -219,7 +223,7 @@ kbd.alt{background:var(--card);color:var(--ink3);box-shadow:0 0 0 1px var(--line
 <!-- A dialog over the Paramètres window -->
 <sc-if value="{{dialog}}" hint-placeholder-val="{{false}}">
 <div style="position: absolute; inset: 40px 0 0 0; background: var(--veil); display: grid; place-items: center">
-<div role="dialog" aria-label="{{dialog.title}}" style="width: {{dialog.w}}; max-height: 700px; box-sizing: border-box; display: flex; flex-direction: column; border-radius: 12px; background: var(--pane); box-shadow: var(--shadow), 0 0 0 1px var(--line2); overflow: hidden">
+<div role="dialog" aria-label="{{dialog.title}}" style="width: min({{dialog.w}}, calc(100% - 32px)); max-height: 700px; box-sizing: border-box; display: flex; flex-direction: column; border-radius: 12px; background: var(--pane); box-shadow: var(--shadow), 0 0 0 1px var(--line2); overflow: hidden">
 <div style="padding: 20px 24px 12px; display: flex; flex-direction: column; gap: 4px">
 <span style="font-size: 17px; line-height: 24px; font-weight: 600">{{dialog.title}}</span>
 <span style="color: var(--ink2)">{{dialog.text}}</span>
@@ -232,7 +236,7 @@ kbd.alt{background:var(--card);color:var(--ink3);box-shadow:0 0 0 1px var(--line
 <div style="display: flex; flex-direction: column; gap: 6px; min-width: 0">
 <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
 <sc-for list="{{r.cells}}" as="c" hint-placeholder-count="1">
-<sc-if value="{{c.seg}}" hint-placeholder-val="{{false}}"><span role="radiogroup" style="display: flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--well); border: 1px solid var(--line2)"><sc-for list="{{c.seg}}" as="o" hint-placeholder-count="2"><button role="radio" aria-checked="{{o.on}}" style="height: 28px; padding: 0 10px; border-radius: 7px; background: {{o.bg}}; color: {{o.color}}; font-weight: {{o.weight}}; white-space: nowrap">{{o.t}}</button></sc-for></span></sc-if>
+<sc-if value="{{c.seg}}" hint-placeholder-val="{{false}}"><span role="radiogroup" style="display: flex; flex-direction: {{c.segDir}}; gap: 2px; padding: 2px; border-radius: 9px; background: var(--well); border: 1px solid var(--line2)"><sc-for list="{{c.seg}}" as="o" hint-placeholder-count="2"><button role="radio" aria-checked="{{o.on}}" style="height: 28px; padding: 0 10px; border-radius: 7px; background: {{o.bg}}; color: {{o.color}}; font-weight: {{o.weight}}; white-space: nowrap">{{o.t}}</button></sc-for></span></sc-if>
 <sc-if value="{{c.input}}" hint-placeholder-val="{{false}}"><span class="{{c.cls}}" style="flex: 0 1 {{c.w}}; min-width: 0; display: flex; align-items: center; height: 32px; box-sizing: border-box; padding: 0 10px; border-radius: 8px; border: 1px solid {{c.edge}}; background: var(--field); font-size: {{c.size}}; color: {{c.color}}; white-space: nowrap; overflow: hidden"><span style="overflow: hidden; text-overflow: ellipsis">{{c.v}}</span><sc-if value="{{c.caret}}" hint-placeholder-val="{{false}}"><span aria-hidden="true" style="flex: none; width: 1px; height: 16px; background: var(--ink); margin-left: 1px"></span></sc-if></span></sc-if>
 <sc-if value="{{c.swatches}}" hint-placeholder-val="{{false}}"><span role="radiogroup" aria-label="Couleur" style="display: flex; gap: 8px"><sc-for list="{{c.swatches}}" as="w" hint-placeholder-count="8"><span role="radio" aria-checked="{{w.on}}" title="{{w.name}}" style="width: 24px; height: 24px; border-radius: 12px; background: {{w.c}}; box-shadow: {{w.ring}}"></span></sc-for></span></sc-if>
 <sc-if value="{{c.note}}" hint-placeholder-val="{{false}}"><span style="color: var(--ink2); white-space: nowrap">{{c.v}}</span></sc-if>
@@ -395,6 +399,7 @@ class Component extends DCLogic {
     const W = +this.props.largeur || 1280, H = +this.props.hauteur || 800;
     const stacked = W < 1040; // the label above its setting
     const compact = W < 840;  // the sections' column and the margins narrower
+    const tiny = W < 720;     // a choice too wide for the column goes vertical
     const theme = this.props.theme === 'clair' ? 'clair' : 'sombre';
     const keysScenes = ['parametre', 'notes', 'grisees', 'raccourcis', 'saisie', 'conflit', 'reservee', 'filtre', 'vide', 'schema', 'exporte', 'importer'];
     const isKeys = keysScenes.includes(sc);
@@ -590,7 +595,12 @@ class Component extends DCLogic {
     if (sc === 'liste') { S.liste = S.volets; menu = { x: '512px', y: '278px', w: '220px', items: ['Nom, croissant', 'Nom, décroissant', 'Ext., croissant', 'Ext., décroissant', 'Modifié, croissant', 'Modifié, décroissant', 'Taille, croissant', 'Taille, décroissant'].map((t, i) => ({ t, on: String(i === 0), check: i === 0, bg: i === 2 ? 'var(--raise)' : 'transparent', color: 'var(--ink)', style: 'normal' })) }; }
     if (sc === 'general' || sc === 'retablir') resetOpacity = '1';
 
+    // Room for a setting, in CSS px: the window less the sections' column, the margins and a scroll bar.
+    const room = W - (compact ? 184 : 224) - (compact ? 40 : 64) - (stacked ? 0 : 256) - 12;
+    const segW = (o) => o.reduce((n, x) => n + x.t.length * 7.4 + 26, 0) + 2 * (o.length - 1) + 6;
+    const cellDir = (c) => ({ ...c, segDir: c.seg && tiny && segW(c.seg) > room ? 'column' : 'row' });
     const lay = (r) => {
+      r = { ...r, cells: (r.cells || []).map(cellDir) };
       const lone = r.cells.length === 1 && r.cells[0].toggle && !r.list;
       if (!stacked) return { ...r, cols: '240px minmax(0, 1fr)', gap: '16px', lpad: '6px', align: 'start' };
       if (lone) return { ...r, cols: 'minmax(0, 1fr) auto', gap: '16px', lpad: '0', align: 'center' };
@@ -598,11 +608,19 @@ class Component extends DCLogic {
     };
     Object.values(S).forEach((x) => (x.blocks || []).forEach((bl) => { bl.rows = (bl.rows || []).map(lay); }));
     const M = isKeys ? K : S[sc];
+    groups.forEach((g) => { g.rows = g.rows.map((r) => ({ ...r, altOu: stacked && r.alt && r.alt.length > 0 && !r.noAlt, noAlt: r.noAlt && !stacked })); });
+    const catOn = cats.find((c) => c.on === 'true');
     if (sc === 'tc-resultat') { toast = true; toastUndo = true; toastColor = 'var(--ink)'; M.footText = 'Import de Total Commander enregistré.'; }
     const searchText = { filtre: 'F5', vide: 'ctrl alt y' }[sc] || 'Rechercher une action ou une touche';
     return {
       themeClass: theme === 'clair' ? 'hl' : 'hd', sections,
       winW: W + 'px', winH: H + 'px', navW: compact ? '184px' : '224px', padX: compact ? '20px' : '32px',
+      footPadY: stacked ? '8px' : '0', footWrap: stacked ? 'normal' : 'nowrap', headBasis: stacked ? '100%' : 'auto', conflictBasis: stacked ? 'calc(100% - 28px)' : 'auto',
+      searchFlex: stacked ? '1 1 100%' : '0 1 360px', catSelect: stacked ? { name: catOn.name, count: catOn.count } : null, showChips: !stacked, showTotal: !stacked,
+      kHead: stacked ? 'none' : 'grid', kCols: stacked ? 'auto minmax(0, 1fr) 32px' : 'minmax(0, 1fr) 250px 210px 32px',
+      kAreas: stacked ? "'act act reset' 'keys alt alt'" : 'none', kGap: stacked ? '2px 8px' : '12px', kPad: stacked ? '6px 12px 8px' : '0 12px', kKeysMargin: stacked ? '-6px' : '0',
+      kA: stacked ? { act: 'act', keys: 'keys', alt: 'alt', reset: 'reset' } : { act: 'auto', keys: 'auto', alt: 'auto', reset: 'auto' },
+      tipLeft: stacked ? '12px' : 'calc(100% - 520px)', tipTop: stacked ? '64px' : '34px',
       title: M.title, lead: M.lead, headButtons: M.headButtons, footText: M.footText, resetLabel: M.resetLabel,
       isKeys, isForm: !isKeys, blocks: isKeys ? [] : M.blocks,
       groups, keysEmpty: sc === 'vide', total: total > 0 ? '130 actions' : '',
