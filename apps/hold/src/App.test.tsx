@@ -151,6 +151,62 @@ test("with letters: commandLine, a letter typed in the list goes to the command 
   }
 });
 
+/** The fixture with the command line shown or hidden (Paramètres › Ligne de commande). */
+const withLine = (visible: boolean, more: object = {}) => {
+  const snapshot = structuredClone(fixture);
+  snapshot.settings.values.commandLine.visible = visible;
+  return { ...snapshot, ...more };
+};
+
+test("a hidden command line is not drawn; its keys do nothing; with letters: commandLine, letters filter the pane", async () => {
+  answers.get_snapshot = withLine(false, { letters: "commandLine" });
+  answers.command_history = ["git status"];
+  try {
+    const { container, queryByRole } = render(<App />);
+    await waitFor(() => expect(queryByRole("tab", { name: "berth" })).toBeTruthy());
+    expect(queryByRole("textbox", { name: "Ligne de commande" })).toBeNull();
+    expect(container.querySelector(".hold-window")?.classList.contains("no-cmdline")).toBe(true);
+    invoke.mockClear();
+    // Ctrl / (go to the line), Ctrl Entrée (insert the name), Ctrl E (its history): nothing, not even to Rust
+    down({ key: "/", code: "Slash", ctrlKey: true });
+    down({ key: "Enter", code: "Enter", ctrlKey: true });
+    down({ key: "e", code: "KeyE", ctrlKey: true });
+    await act(async () => {});
+    expect(invoke).not.toHaveBeenCalled();
+    expect(queryByRole("menu", { name: /commandes/i })).toBeNull();
+    // a letter goes to the quick filter, as with letters: quickFilter
+    down({ key: "r", code: "KeyR" });
+    expect(queryByRole("status", { name: "Filtre" })).not.toBeNull();
+    expect(lastOf("quick_filter")).toEqual({ tab: 2, text: "r" });
+  } finally {
+    answers.get_snapshot = fixture;
+    delete answers.command_history;
+  }
+});
+
+test("the command line hidden then shown again, without a restart: what was typed is still there, letters go to it again", async () => {
+  answers.get_snapshot = withLine(true, { letters: "commandLine" });
+  try {
+    const { queryByRole, getByRole } = render(<App />);
+    await waitFor(() => expect(queryByRole("tab", { name: "berth" })).toBeTruthy());
+    down({ key: "n", code: "KeyN" });
+    expect((getByRole("textbox", { name: "Ligne de commande" }) as HTMLInputElement).value).toBe("n");
+    act(() => listeners["hold://snapshot"]!({ payload: withLine(false, { letters: "commandLine" }) }));
+    expect(queryByRole("textbox", { name: "Ligne de commande" })).toBeNull();
+    act(() => listeners["hold://snapshot"]!({ payload: withLine(true, { letters: "commandLine" }) }));
+    const field = getByRole("textbox", { name: "Ligne de commande" }) as HTMLInputElement;
+    expect(field.value).toBe("n");
+    act(() => {
+      (document.activeElement as HTMLElement | null)?.blur();
+    });
+    down({ key: "o", code: "KeyO" });
+    expect(field.value).toBe("no");
+    expect(queryByRole("status", { name: "Filtre" })).toBeNull();
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
 test("Ctrl Entrée from the list inserts the name under the cursor; Échap empties the line", async () => {
   const { getByRole } = render(<App />);
   await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
