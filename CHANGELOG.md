@@ -2,6 +2,24 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
+## 0.8.2 - 2026-12-24
+
+The narrow layout that 0.8.1 announced and did not have: Hold in a narrow or low window, as on a small screen with the interface at 175 or 200 %, down to the window's least size (720 × 420 at 100 %). Tested on Linux, its renders at the spec's widths and heights included; not yet tried by the owner (docs/specs/2026-12-24-hold-0.8.1-etroit-design.md).
+
+### Features
+
+- Paramètres in a narrow window: under 1040 px a row's label goes above its setting (a switch alone stays on its label's line), the lists take the page's width, and the bottom line's message wraps on two lines; under 840 px the sections' column and the page's margins tighten; a choice wider than its place, as « À l'ouverture », puts its options one per line. Nothing scrolls sideways any more, at 175 or 200 % either
+- Raccourcis clavier in a narrow window: the search takes its own line, the categories become a list (« Tout 130 ▾ »), and each action is on two lines, its name above, its combinations below (« ou » before the second)
+- the function-key bar: under 1080 px a short label, « F7 Dossier »; under 700 px the keys alone. The tooltip then gives the whole label, and a screen reader always reads it whole
+- two panes in a narrow window: Nom keeps at least 120 px, and Attr., Ext., Modifié then Taille step aside, in that order, behind « ⋯ n » at the end of the header, whose tooltip says which and how to get them back (a wider window, or one pane with Ctrl F11). They stay ticked in Affichage › Colonnes, and come back with their width as the room comes back; Ext. aside puts the extension back in the name. In a search's results Dossier never goes: it shrinks down to 96 px, its path cut in the middle
+- a low window: under 560 px of height the function-key bar folds (its keys still work) and the copies card follows the bottom; under 480 px the panes' status lines fold, and the active pane's shows at the right of the command line, giving way to what is typed
+- Paramètres under 560 px of height: the section's head scrolls with its page, the sections' column scrolls, and Raccourcis clavier opens scrolled to its search
+- dialogs are never taller than the window less 32 px (in Paramètres at every height, in the files window under 560 px): their content scrolls and their buttons stay in view. Couleurs des fichiers' rule dialog scrolls one body at every height, so its preview no longer loses its rows
+
+### Known limits
+
+- a move from two drives, when the second folder holds a junction: Windows moves it and may ask its own question about a file just moved. « Remplacer » there can lose that file
+
 ## 0.8.1 - 2026-12-24
 
 A fix for files of one name moved or copied together, one of which could be lost, and lot 6, part two: the columns, the files' colours and the keyboard shortcuts. Tested on Linux and Windows; not yet tried by the owner.
@@ -21,7 +39,6 @@ A fix for files of one name moved or copied together, one of which could be lost
 
 ### Known limits
 
-- the narrow layout announced for 0.8.1 is not in it: on a narrow screen with the interface at 175 or 200 %, some rows of Paramètres still scroll sideways, and at the window's least width the F7 key of the function-key bar is cut
 - a move from two drives, when the second folder holds a junction: Windows moves it and may ask its own question about a file just moved. « Remplacer » there can lose that file
 
 ## 0.8.0 - 2026-12-24
