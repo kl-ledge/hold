@@ -74,6 +74,7 @@ fn failure(name: &str) -> Failure {
     Failure {
         name: name.into(),
         message: "Ce fichier est abîmé dans l'archive.".into(),
+        check: None,
     }
 }
 
@@ -346,6 +347,8 @@ fn work(kind: &str, n: usize) -> Work {
             sources: vec![Source::new(Path::new(r"D:\Dl"), "photos", true)],
             dest: r"E:\Sauvegarde\photos.zip".into(),
             format: PackFormat::Zip,
+            level: crate::settings::PackLevel::Normal,
+            delete_after: false,
         },
         "unpack" => Work::Unpack {
             archives,

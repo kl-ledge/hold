@@ -117,6 +117,10 @@ test("the operations' intents (lot 3) name the Core method in snake_case, with i
     [() => ipc.contextMenu(3, 12, "background", 1, 2), "context_menu", { tab: 3, generation: 12, at: "background", x: 1, y: 2 }],
     [() => ipc.advancedStart(RULE), "advanced_start", { rule: RULE }],
     [() => ipc.advancedStop(), "advanced_stop", undefined],
+    [() => ipc.settingsApply({ key: "letters", value: "quickJump" }), "settings_apply", { change: { key: "letters", value: "quickJump" } }],
+    [() => ipc.settingsUndo(), "settings_undo", undefined],
+    [() => ipc.settingsApply({ key: "newTabAt", value: "end" }), "settings_apply", { change: { key: "newTabAt", value: "end" } }],
+    [() => ipc.filesFocus(), "files_focus", undefined],
   ];
   for (const [call, command, args] of calls) {
     invoke.mockClear();

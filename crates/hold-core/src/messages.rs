@@ -275,6 +275,32 @@ pub fn launch_failed(program: &str, message: &str) -> Alert {
     )
 }
 
+/// The alert Ctrl Alt T gives, once a session, when the terminal chosen in Ligne de commande
+/// is not there and another opens (spec lot 6, approved by the owner 2026-12-24):
+/// `Terminal Windows est introuvable : PowerShell 7 s'ouvre dans la console Windows.
+/// Paramètres › Ligne de commande pour choisir.` `missing` names what is not there, as the
+/// lists do; `opened` is what opens.
+pub fn terminal_fell_back(missing: &[String], opened: &crate::settings::Terminal) -> Alert {
+    use crate::settings::TerminalHost;
+    let (subject, verb) = match missing {
+        [one] => (one.clone(), "est introuvable"),
+        // (the host and the shell both gone)
+        many => (many.join(" et "), "sont introuvables"),
+    };
+    let host = match opened.host {
+        TerminalHost::Wt => "Terminal Windows",
+        TerminalHost::Console => "la console Windows",
+    };
+    Alert::new(
+        "",
+        subject,
+        &format!(
+            " {verb} : {} s'ouvre dans {host}. Paramètres › Ligne de commande pour choisir.",
+            crate::terminal::shell_name(opened)
+        ),
+    )
+}
+
 /// The alert for a rename Windows refused: `Impossible de renommer « a.txt » : ` and
 /// Windows' message.
 pub fn rename_failed(name: &str, message: &str) -> Alert {

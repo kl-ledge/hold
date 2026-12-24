@@ -29,6 +29,7 @@ mod find;
 mod ops;
 mod preview;
 mod search;
+mod settings_file;
 
 /// Folders: `D:\x` has three files and a folder `sous`; `D:\x\sous` one file;
 /// `D:\programmes` a program; `D:\interdit`
@@ -324,6 +325,17 @@ fn rig_with(settings_path: Option<PathBuf>, frame: Duration) -> Rig {
 
 /// A rig whose folder sizes are kept in `kept_sizes`.
 fn rig_full(settings_path: Option<PathBuf>, frame: Duration, kept_sizes: Option<PathBuf>) -> Rig {
+    let start = settings_path.map(|path| crate::settings_file::SettingsStart { path, read: None });
+    rig_on(Settings::default(), start, frame, kept_sizes)
+}
+
+/// A rig whose state starts from `settings`, the settings file being `start`.
+fn rig_on(
+    settings: Settings,
+    start: Option<crate::settings_file::SettingsStart>,
+    frame: Duration,
+    kept_sizes: Option<PathBuf>,
+) -> Rig {
     let (tx, rx) = mpsc::channel();
     let disk = Arc::new(Disk::default());
     let app = Arc::new(App {
@@ -335,7 +347,7 @@ fn rig_full(settings_path: Option<PathBuf>, frame: Duration, kept_sizes: Option<
         launched: Mutex::new(Vec::new()),
         edited: Mutex::new(Vec::new()),
     });
-    let core = Core::new(Settings::default(), PathBuf::from(r"D:\x"), Env::plain());
+    let core = Core::new(settings, PathBuf::from(r"D:\x"), Env::plain());
     let brush = Arc::new(Brush::default());
     let icons = Arc::new(Icons::new(brush.clone()));
     let fake_ops = Arc::new(ops::FakeOps::default());
@@ -361,7 +373,7 @@ fn rig_full(settings_path: Option<PathBuf>, frame: Duration, kept_sizes: Option<
             }),
             facts: Some(fake_facts.clone()),
             finder: Some(Arc::new(finder)),
-            settings_path,
+            settings: start,
             trace: true,
             started: Instant::now(),
             frame,
@@ -374,6 +386,7 @@ fn rig_full(settings_path: Option<PathBuf>, frame: Duration, kept_sizes: Option<
             menus: Some(fake_menus.clone()),
             previews: Some(Arc::new(preview::Reader)),
             kept_sizes,
+            berth: None,
         },
     );
     hub.intent(Core::start);
@@ -945,4 +958,14 @@ fn a_file_made_on_disk_shows_in_the_list_and_a_folder_left_is_no_longer_watched(
         watched = rig.disk.watched.lock().unwrap().keys().cloned().collect();
     }
     assert_eq!(watched, [PathBuf::from(r"D:\x\sous")]);
+}
+
+#[test]
+fn ctrl_alt_t_that_does_not_start_gives_the_alert() {
+    let r = rig(None);
+    r.ready();
+    r.hub.intent(|core| core.act(Action::OpenTerminal, 10, 1));
+    let s = r.until(|s| s.panes[0].tab.alert.is_some());
+    let text = s.panes[0].tab.alert.as_ref().unwrap().text();
+    assert!(text.contains("wt.exe"), "{text}");
 }

@@ -59,6 +59,47 @@ pub fn decode(bytes: &[u8]) -> Text {
     Text { text, encoding }
 }
 
+/// The text of a file read as `forced` says (Paramètres › Visionneuse › Encodage), or as
+/// [`decode`] finds it with `None` (« Automatique »). A byte order mark of the encoding forced
+/// is left out; a byte that is not of it shows as U+FFFD.
+pub fn decode_as(bytes: &[u8], forced: Option<Encoding>) -> Text {
+    let text = match forced {
+        None => return decode(bytes),
+        Some(Encoding::Utf8) => {
+            let rest = bytes.strip_prefix(UTF8_BOM).unwrap_or(bytes);
+            match utf8(rest) {
+                Some((text, _)) => text.to_owned(),
+                None => String::from_utf8_lossy(rest).into_owned(),
+            }
+        }
+        Some(Encoding::Utf16Le) => utf16(
+            bytes.strip_prefix(UTF16_LE_BOM).unwrap_or(bytes),
+            u16::from_le_bytes,
+        ),
+        Some(Encoding::Utf16Be) => utf16(
+            bytes.strip_prefix(UTF16_BE_BOM).unwrap_or(bytes),
+            u16::from_be_bytes,
+        ),
+        Some(Encoding::Windows1252) => bytes.iter().map(|&b| windows_1252(b)).collect(),
+    };
+    Text {
+        text,
+        encoding: forced.unwrap_or(Encoding::Utf8),
+    }
+}
+
+/// The encoding `viewer.encoding` forces; `None`: « Automatique ».
+pub fn forced(setting: crate::settings::ViewerEncoding) -> Option<Encoding> {
+    use crate::settings::ViewerEncoding as E;
+    match setting {
+        E::Auto => None,
+        E::Utf8 => Some(Encoding::Utf8),
+        E::Utf16Le => Some(Encoding::Utf16Le),
+        E::Utf16Be => Some(Encoding::Utf16Be),
+        E::Windows1252 => Some(Encoding::Windows1252),
+    }
+}
+
 /// The line under a text of which only the start is shown; `None` when all of it is.
 pub fn truncated_line(shown: u64, size: u64) -> Option<String> {
     (shown < size).then(|| {
@@ -188,5 +229,25 @@ mod tests {
         );
         assert_eq!(truncated_line(260, 260), None);
         assert_eq!(truncated_line(260, 12), None, "the file shrank meanwhile");
+    }
+
+    #[test]
+    fn a_forced_encoding_reads_as_it_says() {
+        let latin = b"caf\xe9";
+        assert_eq!(decode_as(latin, None).encoding, Encoding::Windows1252);
+        // (a byte that is not UTF-8 shows; one cut at the end is dropped, as `decode` does)
+        assert_eq!(
+            decode_as(b"caf\xe9!", Some(Encoding::Utf8)).text,
+            "caf\u{fffd}!"
+        );
+        assert_eq!(decode_as(latin, Some(Encoding::Utf8)).text, "caf");
+        let utf8 = "été".as_bytes();
+        assert_eq!(decode_as(utf8, Some(Encoding::Windows1252)).text, "Ã©tÃ©");
+        assert_eq!(
+            decode_as(b"\xff\xfe\xe9\0", Some(Encoding::Utf16Le)).text,
+            "é"
+        );
+        assert_eq!(decode_as(b"\0\xe9\0t", Some(Encoding::Utf16Be)).text, "ét");
+        assert_eq!(decode_as(b"\xef\xbb\xbfa", Some(Encoding::Utf8)).text, "a");
     }
 }

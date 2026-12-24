@@ -65,6 +65,16 @@ impl Core {
         true
     }
 
+    /// Whether the archives' passwords the engine keeps are to be forgotten now:
+    /// « Jamais retenus » (`archives.rememberPasswords`), and nothing uses an archive any more:
+    /// no tab inside one, no operation running or waiting, no password asked.
+    pub fn forgets_passwords(&self) -> bool {
+        self.prefs.archives.remember_passwords == crate::settings::RememberPasswords::Never
+            && !self.in_archives()
+            && self.asks.is_empty()
+            && self.ops_idle()
+    }
+
     /// Whether a tab is inside an archive: the tables read are worth keeping.
     pub fn in_archives(&self) -> bool {
         self.panes

@@ -20,7 +20,8 @@ use crate::path;
 use crate::settings::Letters;
 use crate::sort::SortSpec;
 use crate::state::{
-    AdvancedWindow, Content, Core, ListState, ResultsTab, SearchView, Tab, View, ViewToken,
+    AdvancedWindow, Content, Core, ListState, ResultsTab, SearchView, SettingsView, Tab, View,
+    ViewToken,
 };
 use crate::update::UpdateView;
 
@@ -70,6 +71,11 @@ pub struct Snapshot {
     pub index_tip: String,
     /// Alt F7's window, while it is open (lot 5).
     pub advanced: Option<AdvancedWindow>,
+    /// The settings as the Settings window shows them: the file's state, the notes, the
+    /// last change and the values (lot 6).
+    pub settings: SettingsView,
+    /// The theme, accent and text size both windows wear (lot 6).
+    pub theme: crate::look::ThemeView,
 }
 
 /// What the quick view or the viewer shows of an entry.
@@ -398,6 +404,12 @@ impl Core {
             search: self.search_view(),
             index_tip: self.index_tip(),
             advanced: self.advanced_view(),
+            settings: self.settings_view(),
+            theme: crate::look::worn(
+                &self.prefs,
+                self.berth.as_ref(),
+                self.windows_accent.as_ref(),
+            ),
         }
     }
 

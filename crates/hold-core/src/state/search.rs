@@ -33,6 +33,16 @@ pub const SEARCH_ROWS: usize = 12;
 /// The most results one search gives.
 pub const MAX_HITS: usize = 10_000;
 
+/// The drives the index takes beside its defaults, and the defaults it leaves out (a letter
+/// in both is taken).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IndexRoots {
+    /// `indexDrives`.
+    pub added: Vec<char>,
+    /// `indexSkipped`.
+    pub skipped: Vec<char>,
+}
+
 /// A search to run in the index; its answer comes back through [`Core::on_search`] with
 /// `token`. A newer job makes it late: the index may drop it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -230,8 +240,17 @@ pub(crate) struct Searches {
     more: bool,
     pub(crate) history: Vec<KeptSearch>,
     pub(crate) index_drives: Vec<char>,
+    /// What the index says of each drive, for Paramètres.
+    pub(crate) drive_facts: Vec<crate::search::DriveIndex>,
     /// The wall clock, in milliseconds since 1970 (the past searches' dates).
     pub(crate) now: fn() -> i64,
+}
+
+impl Searches {
+    /// The index's roots and their states, as last told.
+    pub(crate) fn roots(&self) -> &[(PathBuf, RootState)] {
+        self.roots.as_deref().unwrap_or_default()
+    }
 }
 
 fn wall_ms() -> i64 {
@@ -262,6 +281,7 @@ impl Searches {
             more: false,
             history: history.iter().take(SEARCH_HISTORY).cloned().collect(),
             index_drives: index_drives.to_vec(),
+            drive_facts: Vec::new(),
             now: wall_ms,
         }
     }
@@ -740,6 +760,12 @@ impl Core {
         }
     }
 
+    /// What the index says of each drive Windows has (its file system, whether it is indexed
+    /// by default, its names), for Paramètres › Recherche et index.
+    pub fn on_index_drives(&mut self, drives: Vec<crate::search::DriveIndex>) {
+        self.search.drive_facts = drives;
+    }
+
     /// Where the index of each root stands, all of them each time; told again as a first walk
     /// publishes more of its index. While a first walk goes on (and when it ends), the results
     /// shown are searched again under the same token: the list grows, the row chosen stays on
@@ -780,8 +806,17 @@ impl Core {
         if !self.search.index_drives.contains(&letter) {
             self.search.index_drives.push(letter);
         }
-        fx.index_roots = Some(self.search.index_drives.clone());
+        self.prefs.index_skipped.retain(|l| *l != letter);
+        fx.index_roots = Some(self.index_roots());
         fx
+    }
+
+    /// The drives the index takes, as the settings say ([`Effects::index_roots`]).
+    pub fn index_roots(&self) -> IndexRoots {
+        IndexRoots {
+            added: self.search.index_drives.clone(),
+            skipped: self.prefs.index_skipped.clone(),
+        }
     }
 
     /// « Réessayer »: the failed drive is walked again ([`Effects::index_retry`]).

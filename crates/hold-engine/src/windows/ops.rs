@@ -11,10 +11,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use hold_core::ops::dest::{self, Found};
+use hold_core::ops::messages;
 use hold_core::ops::queue::Lanes;
 use hold_core::ops::request::same_volume;
 use hold_core::ops::{
-    Done, Failure, Mode, OnConflict, Outcome, Progress, Resolve, Source, Stamp, Step, Work,
+    CheckFailed, Done, Failure, Mode, OnConflict, Outcome, Progress, Resolve, Source, Stamp, Step,
+    Work,
 };
 use hold_core::path;
 use hold_core::state::{Conflict, Facts, RoomChoice};
@@ -95,7 +97,9 @@ impl OpSource for WinOps {
                 sources,
                 dest,
                 format,
-            } => run.compress(sources, dest, *format),
+                level,
+                ..
+            } => run.compress(sources, dest, *format, *level),
             Work::Unpack {
                 archives,
                 dest,
@@ -467,6 +471,16 @@ impl<'a> Run<'a> {
         self.out.failed.push(Failure {
             name: name.into(),
             message: message.into(),
+            check: None,
+        });
+    }
+
+    /// A copy that did not pass its check.
+    fn failed(&mut self, name: &str, message: String, check: CheckFailed) {
+        self.out.failed.push(Failure {
+            name: name.to_string(),
+            message,
+            check: Some(check),
         });
     }
 
@@ -475,6 +489,15 @@ impl<'a> Run<'a> {
     fn tracker(&self, questions: Option<(OnConflict, &[(PathBuf, Resolve)])>) -> Arc<Tracker> {
         let mut t = Tracker::new(Box::new(|_, _, _| {}), self.ctl.cancel_flag());
         t.paused = self.ctl.pause_flag();
+        t.limit = self.ctl.limit_flag();
+        t.verify = self.ctl.verify();
+        let ctl = self.ctl.clone();
+        t.on_verify = Some(Box::new(move |permille| {
+            ctl.progress(Progress {
+                verifying: Some(permille.min(1000) as u16),
+                ..Progress::default()
+            });
+        }));
         let (bytes, ctl, part) = (t.bytes.clone(), self.ctl.clone(), self.part);
         // (several threads tell, and the shell's engine counts what is left from nothing again)
         let furthest = Mutex::new(0);
@@ -498,6 +521,7 @@ impl<'a> Run<'a> {
                 total_bytes: tb,
                 items: u64::from(done),
                 total_items: u64::from(total),
+                verifying: None,
             });
         });
         let Some((rule, answers)) = questions else {
@@ -549,6 +573,7 @@ impl<'a> Run<'a> {
             self.out.failed.push(Failure {
                 name,
                 message: code_text(hr.0),
+                check: None,
             });
         }
         match result {
@@ -576,8 +601,18 @@ impl<'a> Run<'a> {
             let left = p.left.unwrap_or(sources.len());
             self.fail(words::left(left), words::NO_SHELL);
         } else if let Some(n) = e.downcast_ref::<NotVerified>() {
-            for s in &n.sources {
-                self.fail(name_of(s), words::NOT_VERIFIED);
+            for (_, copy) in &n.differs {
+                let name = name_of(copy);
+                self.failed(&name, messages::copy_differs(&name), CheckFailed::Differs);
+            }
+            for (_, copy, code) in &n.unreadable {
+                let name = name_of(copy);
+                let why = code_text(*code);
+                let message = messages::copy_unreadable(&name, &why);
+                self.failed(&name, message, CheckFailed::Unreadable);
+            }
+            if n.left > 0 {
+                self.fail(words::left(n.left), words::NO_SHELL);
             }
         } else if e.downcast_ref::<EngineStalled>().is_some() {
             self.out.fatal = Some(words::STALLED.into());
@@ -1279,6 +1314,37 @@ mod tests {
                 .collect();
             names.sort();
             names
+        }
+
+        /// Copies that did not check out, in an operation that also left items to a shell
+        /// that is not there: both are said, the copies and the count of items left.
+        #[test]
+        fn a_copy_not_verified_still_says_what_the_shell_left() {
+            let ops = engine();
+            let ctl = OpCtl::answering(|_| Vec::new());
+            let mut run = Run::new(&ops, &ctl);
+            let (src, copy) = (PathBuf::from(r"C:\a\x.txt"), PathBuf::from(r"D:\b\x.txt"));
+            let e = anyhow::Error::from(NotVerified {
+                differs: vec![(src, copy)],
+                unreadable: Vec::new(),
+                left: 2,
+            });
+            run.error(&e, &[]);
+            let said: Vec<(&str, &str)> = run
+                .out
+                .failed
+                .iter()
+                .map(|f| (f.name.as_str(), f.message.as_str()))
+                .collect();
+            assert!(
+                said.iter().any(|(n, _)| *n == "x.txt"),
+                "the copy: {said:?}"
+            );
+            let left = words::left(2);
+            assert!(
+                said.contains(&(left.as_str(), words::NO_SHELL)),
+                "the items left: {said:?}"
+            );
         }
 
         /// `p` opened for reading and writing but not deleting: a rename of it fails.

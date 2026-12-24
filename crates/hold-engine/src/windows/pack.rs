@@ -12,14 +12,22 @@ use hold_archive::{ArchiveError, CompressOptions, Format, Table, Watcher};
 use hold_core::messages::WRONG_PASSWORD;
 use hold_core::ops::{Done, Failure, OnConflict, Outcome, PackFormat, Progress, Resolve, Source};
 use hold_core::path;
+use hold_core::settings::PackLevel;
 use hold_win::wide::verbatim;
 
 use super::extract::{PAUSED_TICK, Stop, needs_password};
 use super::ops::{Run, free_path, name_of, stamp_of};
 use crate::ops::OpCtl;
 
-/// How hard a new archive is compressed, from 0 to 9: what 7-Zip and Explorer do by default.
-const LEVEL: u32 = 5;
+/// How hard a new archive is compressed, from 0 to 9 (`archives.level`): « Normale » is what
+/// 7-Zip and Explorer do by default.
+fn level_of(level: PackLevel) -> u32 {
+    match level {
+        PackLevel::Fast => 1,
+        PackLevel::Normal => 5,
+        PackLevel::Strong => 9,
+    }
+}
 
 /// Blocks while the operation is paused; then, whether it is cancelled.
 fn stopped(ctl: &OpCtl) -> bool {
@@ -70,7 +78,13 @@ impl Watcher for Testing<'_> {
 
 impl Run<'_> {
     /// A new archive of `sources` at `dest`, or beside what has that name.
-    pub(super) fn compress(&mut self, sources: &[Source], dest: &Path, format: PackFormat) {
+    pub(super) fn compress(
+        &mut self,
+        sources: &[Source],
+        dest: &Path,
+        format: PackFormat,
+        level: PackLevel,
+    ) {
         let paths: Vec<PathBuf> = sources.iter().map(|s| s.path.clone()).collect();
         let format = match format {
             PackFormat::Zip => Format::Zip,
@@ -88,8 +102,15 @@ impl Run<'_> {
         };
         let options = CompressOptions::default();
         let stop = || stopped(ctl);
-        let made =
-            hold_archive::compress_with(&paths, dest, format, LEVEL, &options, &mut tell, &stop);
+        let made = hold_archive::compress_with(
+            &paths,
+            dest,
+            format,
+            level_of(level),
+            &options,
+            &mut tell,
+            &stop,
+        );
         let failed = match made {
             Ok(stats) => {
                 self.out.links = stats.skipped_links;
@@ -240,7 +261,11 @@ impl Run<'_> {
         }
         let name = name_of(archive);
         match fatal {
-            Some(message) if several => self.out.failed.push(Failure { name, message }),
+            Some(message) if several => self.out.failed.push(Failure {
+                name,
+                message,
+                check: None,
+            }),
             Some(message) => self.out.fatal = Some(message),
             None => {
                 // (what is said of the archive itself has its name already)

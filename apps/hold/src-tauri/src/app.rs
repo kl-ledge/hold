@@ -18,13 +18,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use hold_core::keymap::Action;
-use hold_core::settings::{self, LoadOutcome, Settings};
-use hold_core::state::{Core, Effects, Env};
+use hold_core::settings::{self, LoadOutcome, Settings, Unreadable};
+use hold_core::state::{Core, Effects, Env, SettingsFile};
 use hold_engine::archives::{ArchiveDirs, ArchiveSizes, Tables};
 use hold_engine::drives::{DrivesRefresher, REFRESH_EVERY};
 use hold_engine::finder::{FindIndex, Finder, LateIndex, NoIndex};
 use hold_engine::hub::{FRAME, Hub, HubConfig, SearchConfig};
 use hold_engine::icons::Icons;
+use hold_engine::settings_file::SettingsStart;
 use hold_engine::windows::{
     ShellPainter, WinClip, WinDirs, WinDrives, WinFacts, WinFind, WinMenu, WinOps, WinPreview,
     WinSizes, WinWatch, search_start, sweep_temp, temp_dir,
@@ -36,7 +37,7 @@ use crate::publish::TauriOut;
 use crate::window;
 
 /// The folder of Hold's settings: `%APPDATA%\Hold`, `%APPDATA%\Hold-dev` for a debug build.
-fn settings_dir() -> Option<PathBuf> {
+pub(crate) fn settings_dir() -> Option<PathBuf> {
     let appdata = std::env::var_os("APPDATA")?;
     let name = if cfg!(debug_assertions) {
         "Hold-dev"
@@ -44,6 +45,13 @@ fn settings_dir() -> Option<PathBuf> {
         "Hold"
     };
     Some(PathBuf::from(appdata).join(name))
+}
+
+/// Berth's settings file, `%APPDATA%\Berth\settings.json` (`berth_shell::settings_dir`),
+/// followed for « Comme Berth » (lot 6).
+fn berth_settings() -> Option<PathBuf> {
+    let appdata = std::env::var_os("APPDATA")?;
+    Some(PathBuf::from(appdata).join("Berth").join("settings.json"))
 }
 
 /// The folder of the thumbnails kept on disk: `%LOCALAPPDATA%\dev.hold.app\thumbs`, beside
@@ -91,39 +99,89 @@ fn home() -> PathBuf {
     std::env::var_os("USERPROFILE").map_or_else(|| PathBuf::from(r"C:\"), PathBuf::from)
 }
 
-/// The settings to run with, and where to write them: nowhere when the file is a newer
-/// Hold's or could not be read (it is then never overwritten).
-fn load_settings(out: &TauriOut, path: Option<PathBuf>) -> (Settings, Option<PathBuf>) {
+/// The settings read at launch: those to run with, the notes of their reading, where the
+/// file stands for the Settings window, and the file to keep writing (with the document
+/// read, written over) unless it is a newer Hold's or could not be read.
+struct Loaded {
+    settings: Settings,
+    notes: Vec<String>,
+    file: SettingsFile,
+    start: Option<SettingsStart>,
+}
+
+fn load_settings(out: &TauriOut, path: Option<PathBuf>) -> Loaded {
     use hold_engine::hub::Outside;
+    let not_kept = |settings| Loaded {
+        settings,
+        notes: Vec::new(),
+        file: SettingsFile::NotKept,
+        start: None,
+    };
     let Some(path) = path else {
         out.log("settings: no %APPDATA%, settings not kept");
-        return (Settings::default(), None);
+        return not_kept(Settings::default());
     };
-    match settings::load(&path) {
-        Ok(LoadOutcome::Loaded(s, notes)) => {
-            for note in notes {
-                out.log(&format!("settings: {note}"));
-            }
-            (*s, Some(path))
-        }
-        Ok(LoadOutcome::FirstRun) => (Settings::default(), Some(path)),
-        Ok(LoadOutcome::Recovered { backup }) => {
-            out.log(&format!(
-                "settings: unreadable, moved to {}",
-                backup.display()
-            ));
-            (Settings::default(), Some(path))
-        }
-        Ok(LoadOutcome::Newer { found }) => {
-            out.log(&format!(
-                "settings: version {found} is a newer Hold's, left as it is"
-            ));
-            (Settings::default(), None)
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Loaded {
+                settings: Settings::default(),
+                notes: Vec::new(),
+                file: SettingsFile::Ok,
+                start: Some(SettingsStart { path, read: None }),
+            };
         }
         Err(e) => {
             out.log(&format!("settings: {e}; left as it is"));
-            (Settings::default(), None)
+            return not_kept(Settings::default());
         }
+    };
+    match settings::read(&bytes) {
+        Ok(r) => {
+            for note in &r.notes {
+                out.log(&format!("settings: {note}"));
+            }
+            Loaded {
+                settings: r.settings,
+                notes: r.notes,
+                file: SettingsFile::Ok,
+                start: Some(SettingsStart {
+                    path,
+                    read: Some((r.document, bytes)),
+                }),
+            }
+        }
+        Err(Unreadable::Newer { found }) => {
+            out.log(&format!(
+                "settings: version {found} is a newer Hold's, left as it is"
+            ));
+            not_kept(Settings::default())
+        }
+        Err(Unreadable::Io(e)) => {
+            out.log(&format!("settings: {e}; left as it is"));
+            not_kept(Settings::default())
+        }
+        // (moved aside, as before lot 6: `load` renames it)
+        Err(Unreadable::Content(_)) => match settings::load(&path) {
+            Ok(LoadOutcome::Recovered { backup }) => {
+                out.log(&format!(
+                    "settings: unreadable, moved to {}",
+                    backup.display()
+                ));
+                Loaded {
+                    settings: Settings::default(),
+                    notes: Vec::new(),
+                    file: SettingsFile::SetAside {
+                        backup: backup.to_string_lossy().into_owned(),
+                    },
+                    start: Some(SettingsStart { path, read: None }),
+                }
+            }
+            other => {
+                out.log(&format!("settings: {other:?}; left as it is"));
+                not_kept(Settings::default())
+            }
+        },
     }
 }
 
@@ -141,7 +199,8 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
         dir.as_ref().filter(|_| trace).map(|d| d.join("trace.log")),
     );
     // (read before the window exists: there is no window to keep responsive yet)
-    let (settings, settings_path) = load_settings(&out, dir.map(|d| d.join("settings.json")));
+    let loaded = load_settings(&out, dir.map(|d| d.join("settings.json")));
+    let settings = loaded.settings;
     let place = settings.window;
     for note in hold_core::keymap::effective(&settings.keymap).1 {
         use hold_engine::hub::Outside;
@@ -157,7 +216,8 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
         vars: Arc::new(hold_win::env::WindowsVars),
         icons: Arc::new(hold_win::thumbs::WindowsKinds),
     };
-    let core = Core::new(settings, home(), env);
+    let mut core = Core::new(settings, home(), env);
+    core.set_settings_file(loaded.file, loaded.notes);
     // (no disk here: the folder is made by the first thumbnail written, on a worker)
     hold_win::thumb_disk::configure(thumbs_dir(), true, hold_win::thumb_disk::DEFAULT_LIMIT_MB);
     let icons = Arc::new(Icons::new(Arc::new(ShellPainter::new())));
@@ -194,7 +254,7 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
         Arc::new(ArchiveDirs::new(Arc::new(WinDirs), tables.clone())),
         out,
         HubConfig {
-            settings_path,
+            settings: loaded.start,
             trace,
             started,
             frame: FRAME,
@@ -214,6 +274,8 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
             }),
             facts: Some(Arc::new(WinFacts)),
             finder: Some(finder),
+            // (« Comme Berth »: Berth's file, whether Berth is there or not)
+            berth: berth_settings(),
         },
     );
     let asked = instance::asked();
@@ -253,7 +315,10 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
                 return;
             }
             instance::announce(&handle);
-            let place = window::place_of(&follower, handle.state::<Hub>().settings().window);
+            let kept = handle.state::<Hub>().settings();
+            let place = window::place_of(&follower, kept.window);
+            // (the Settings window, if open, closes with Hold: its place is kept too)
+            let settings_place = crate::settings_window::place_now(&handle, kept.settings_window);
             let _ = follower.hide();
             let app = handle.clone();
             let temp = temp.clone();
@@ -265,6 +330,12 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
                     if let Some(place) = place {
                         hub.intent(move |core| {
                             core.set_window(place);
+                            Effects::default()
+                        });
+                    }
+                    if let Some(place) = settings_place {
+                        hub.intent(move |core| {
+                            core.set_settings_window(place);
                             Effects::default()
                         });
                     }

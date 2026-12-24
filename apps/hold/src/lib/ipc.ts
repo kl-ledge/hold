@@ -7,7 +7,22 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
-import type { Action, Advanced, JumpFrom, MenuAt, OnConflict, OpsWindow, PackFormat, Refusal, RowsPage, Snapshot, SortKey, TabId } from "./snapshot";
+import type {
+  Action,
+  Advanced,
+  FavoriteEdit,
+  JumpFrom,
+  MenuAt,
+  OnConflict,
+  OpsWindow,
+  PackFormat,
+  Refusal,
+  RowsPage,
+  SettingChange,
+  Snapshot,
+  SortKey,
+  TabId,
+} from "./snapshot";
 import { isRowsPage } from "./snapshotGuards";
 
 const REFUSALS: readonly unknown[] = ["stale", "unknownTab"] satisfies Refusal[];
@@ -322,6 +337,49 @@ export const indexAddDrive = (letter: string) => invoke<void>("index_add_drive",
  * @returns The command's pending result.
  */
 export const indexRetry = (letter: string) => invoke<void>("index_retry", { letter });
+
+// ---- Lot 6: the Settings window ----
+
+/**
+ * A setting changed in the Settings window: applied and saved at once.
+ * @param change - The setting and its new value, `{ key, value }`.
+ * @returns The command's pending result.
+ */
+export const settingsApply = (change: SettingChange) => invoke<void>("settings_apply", { change });
+
+/**
+ * « Annuler » in the bottom line: the last change undone.
+ * @returns The command's pending result.
+ */
+export const settingsUndo = () => invoke<void>("settings_undo");
+
+/**
+ * A change made in Paramètres › Favoris: saved at once; « Annuler » in the bottom line puts the list back.
+ * @param edit - What to change, `{ op, … }`; rows by their address.
+ * @returns The command's pending result.
+ */
+export const favoriteEdit = (edit: FavoriteEdit) => invoke<void>("favorite_edit", { edit });
+
+/**
+ * « Fichiers » in the Settings window's title bar: the files window to the front. (The gear button and Ctrl , open
+ * the Settings window through `act("settings")`.)
+ * @returns The command's pending result.
+ */
+export const filesFocus = () => invoke<void>("files_focus");
+
+/**
+ * « Ouvrir settings.json » (the banners of a broken file and of the notes): the file opens in F4's editor, Notepad
+ * when none is set. A failure is only logged.
+ * @returns The command's pending result.
+ */
+export const settingsOpenFile = () => invoke<void>("settings_open_file");
+
+/**
+ * « Ouvrir le dossier » (the banner of the file set aside, `setAside`): Explorer opens its folder with the file
+ * selected. Nothing happens when the file is no longer set aside. A failure is only logged.
+ * @returns The command's pending result.
+ */
+export const settingsShowBackup = () => invoke<void>("settings_show_backup");
 
 // ---- Lot 5: Alt F7, the advanced search ----
 // Alt F7 and Échap (stopping a search) go through `intents.act`; these are the window's buttons.

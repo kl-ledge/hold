@@ -28,6 +28,7 @@ mod passwords;
 mod preview;
 mod results;
 mod search;
+mod settings;
 mod tab;
 mod watch;
 
@@ -70,6 +71,8 @@ mod password_tests;
 #[cfg(test)]
 mod path_tests;
 #[cfg(test)]
+mod prefs_tests;
+#[cfg(test)]
 mod preview_tests;
 #[cfg(test)]
 mod results_tests;
@@ -77,6 +80,8 @@ mod results_tests;
 mod search_tests;
 #[cfg(test)]
 mod server_tests;
+#[cfg(test)]
+mod settings_tests;
 #[cfg(test)]
 mod size_tests;
 #[cfg(test)]
@@ -87,6 +92,8 @@ mod tests;
 mod undo_tests;
 #[cfg(test)]
 mod watch_tests;
+#[cfg(test)]
+mod window_tests;
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -97,7 +104,7 @@ use serde::{Deserialize, Serialize};
 use crate::drive::Drive;
 use crate::entry::{Entry, Filter};
 use crate::format::{FixedOffset, LocalOffset};
-use crate::keymap::{KeyBinding, effective};
+use crate::keymap::KeyBinding;
 use crate::listing::TabId;
 use crate::open_request::OpenRequest;
 use crate::settings::{Letters, PaneSession, Session, Settings, TabSession, WindowPlace};
@@ -119,8 +126,13 @@ pub use results::{
     ResultFactsJob, ResultsStore, ResultsTab,
 };
 pub use search::{
-    HereEnd, HereJob, IndexNotice, MAX_HITS, PastSearch, SEARCH_ROWS, ScopeView, SearchJob,
-    SearchRow, SearchView,
+    HereEnd, HereJob, IndexNotice, IndexRoots, MAX_HITS, PastSearch, SEARCH_ROWS, ScopeView,
+    SearchJob, SearchRow, SearchView,
+};
+pub use settings::{
+    DriveChoice, DriveRow, FavoriteCheckJob, HistoryCount, LastChange, NotDefault, NoteTopic,
+    SearchHistory, SettingChange, SettingsFile, SettingsNote, SettingsSection, SettingsValues,
+    SettingsView,
 };
 pub use tab::View;
 pub use watch::WatchJob;
@@ -363,9 +375,19 @@ pub struct Effects {
     /// The entries of the search's rows shown whose size and date to read, 2 s each at most
     /// ([`Core::on_search_facts`]).
     pub search_facts: Vec<PathBuf>,
-    /// The drives added to the index by hand changed: all their letters
-    /// (`Settings::index_drives`), over the default ones.
-    pub index_roots: Option<Vec<char>>,
+    /// The drives the index takes changed: those added beside the defaults
+    /// (`Settings::index_drives`) and the defaults left out (`indexSkipped`).
+    pub index_roots: Option<IndexRoots>,
+    /// The folders the index leaves out changed (`indexExcluded`): the drives are walked
+    /// again with them.
+    pub index_excluded: Option<Vec<String>>,
+    /// The copies' settings changed (`copies`): the speed limit holds at once for the
+    /// operations under way, the check for those that start.
+    pub copies: Option<crate::settings::Copies>,
+    /// The favourites' folders to look at for Paramètres (« introuvable »), in place of the
+    /// check before.
+    pub favorite_check: Option<FavoriteCheckJob>,
+
     /// Failed drives to walk again (« Réessayer »).
     pub index_retry: Vec<char>,
     /// The results to serve under their path, or to forget, before the listings to start
@@ -381,6 +403,26 @@ pub struct Effects {
     pub result_facts: Vec<ResultFactsJob>,
     /// Results a deletion that did not end whole may have taken away, to look for on disk.
     pub result_checks: Vec<ResultCheckJob>,
+    /// The Settings window to open, or bring to the front (Ctrl ,, lot 6).
+    pub open_settings: bool,
+    /// The terminal to open (Ctrl Alt T, lot 6).
+    pub terminal: Option<TerminalJob>,
+    /// Which terminals and shells this PC has, to find for the Settings window (lot 6).
+    pub find_terminals: bool,
+}
+
+/// A terminal to open (Ctrl Alt T): the one of Ligne de commande, in a folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TerminalJob {
+    /// The tab it was asked from, where a failure is said.
+    pub tab: TabId,
+    /// Its folder: the active pane's, beside the archive or the results' folder.
+    pub dir: PathBuf,
+    /// Which terminal: the one chosen, or the default that is there when a part of it is
+    /// not.
+    pub terminal: crate::settings::Terminal,
+    /// The one chosen was not there: the one opened is the default.
+    pub fell_back: bool,
 }
 
 impl Effects {
@@ -424,12 +466,27 @@ impl Effects {
         if other.index_roots.is_some() {
             self.index_roots = other.index_roots;
         }
+        if other.index_excluded.is_some() {
+            self.index_excluded = other.index_excluded;
+        }
+        if other.copies.is_some() {
+            self.copies = other.copies;
+        }
+        if other.favorite_check.is_some() {
+            self.favorite_check = other.favorite_check;
+        }
+
         self.index_retry.extend(other.index_retry);
         self.results.extend(other.results);
         self.find.extend(other.find);
         self.find_stop.extend(other.find_stop);
         self.result_facts.extend(other.result_facts);
         self.result_checks.extend(other.result_checks);
+        self.open_settings |= other.open_settings;
+        if other.terminal.is_some() {
+            self.terminal = other.terminal;
+        }
+        self.find_terminals |= other.find_terminals;
     }
 
     /// Whether there is nothing to do.
@@ -464,12 +521,18 @@ impl Effects {
             && !self.here_stop
             && self.search_facts.is_empty()
             && self.index_roots.is_none()
+            && self.index_excluded.is_none()
+            && self.copies.is_none()
+            && self.favorite_check.is_none()
             && self.index_retry.is_empty()
             && self.results.is_empty()
             && self.find.is_empty()
             && self.find_stop.is_empty()
             && self.result_facts.is_empty()
             && self.result_checks.is_empty()
+            && !self.open_settings
+            && self.terminal.is_none()
+            && !self.find_terminals
     }
 }
 
@@ -592,6 +655,24 @@ pub struct Core {
     pub(crate) started: bool,
     /// What launches of `hold.exe` asked while a window waited for an answer, in order.
     pub(crate) waiting_requests: VecDeque<OpenRequest>,
+    /// The Settings window's part: the file's state, the notes, the last change (lot 6).
+    pub(crate) settings_state: settings::SettingsState,
+    /// The settings lot 6 adds: theme, accent, startup, display, panes, command line.
+    pub(crate) prefs: crate::settings::Prefs,
+    /// Where the Settings window was.
+    pub(crate) settings_window: Option<WindowPlace>,
+    /// The Settings window is open.
+    pub(crate) settings_open: bool,
+    /// Berth's theme and accent, read from its settings; `None`: Berth is not installed.
+    pub(crate) berth: Option<crate::look::BerthLook>,
+    /// Windows' accent colour, `(light, dark)`, when read.
+    pub(crate) windows_accent: Option<(String, String)>,
+    /// The terminals and shells this PC has, once found.
+    pub(crate) terminals: Option<crate::terminal::Installed>,
+    /// Ctrl Alt T opened another terminal than the one chosen, this session: said once.
+    pub(crate) terminal_fell_back: bool,
+    /// The personal folder: Ctrl T's « Sur le dossier personnel », the startup's tab.
+    pub(crate) home: PathBuf,
     /// The last tab id and the last generation given out.
     next_tab: u64,
     next_generation: u64,
@@ -608,8 +689,8 @@ impl Core {
             drives: Vec::new(),
             show_hidden: settings.show_hidden,
             window: settings.window,
-            keymap: effective(&settings.keymap).0,
-            keymap_overrides: settings.keymap.clone(),
+            keymap: Vec::new(),
+            keymap_overrides: serde_json::Value::Null,
             env,
             update: UpdateView::default(),
             mark_run: None,
@@ -642,10 +723,30 @@ impl Core {
                 .collect(),
             started: false,
             waiting_requests: VecDeque::new(),
+            settings_state: settings::SettingsState::default(),
+            prefs: settings.prefs.clone(),
+            settings_window: settings.settings_window,
+            settings_open: false,
+            berth: None,
+            windows_accent: None,
+            terminals: None,
+            terminal_fell_back: false,
+            home: crate::path::clean(&home.to_string_lossy()).unwrap_or(home),
             next_tab: 0,
             next_generation: 0,
         };
-        let session = settings.clamped_session();
+        core.set_keymap(settings.keymap.clone());
+        let mut session = settings.clamped_session();
+        // (« À l'ouverture », lot 6)
+        if core.prefs.startup.tabs == crate::settings::StartupTabs::Home {
+            session.panes.clear();
+            session.active_pane = 0;
+        }
+        match core.prefs.startup.panes {
+            crate::settings::StartupPanes::One => session.split = false,
+            crate::settings::StartupPanes::Two => session.split = true,
+            crate::settings::StartupPanes::Last => {}
+        }
         for pane in session.panes {
             let tabs = pane
                 .tabs
@@ -658,16 +759,11 @@ impl Core {
             core.panes.push(Pane::new(tabs, pane.active));
         }
         if core.panes.is_empty() {
+            // (a tab that is not a copy: the view and sort of a new tab)
             let id = core.new_tab_id();
-            let home = crate::path::clean(&home.to_string_lossy()).unwrap_or(home);
+            let (sort, view) = core.new_tab_look();
             core.panes.push(Pane::new(
-                vec![Tab::new(
-                    id,
-                    home,
-                    SortSpec::default(),
-                    View::Details,
-                    false,
-                )],
+                vec![Tab::new(id, core.home.clone(), sort, view, false)],
                 0,
             ));
         }
@@ -679,6 +775,11 @@ impl Core {
         }
         core.active_pane = session.active_pane.min(core.shown() - 1);
         core
+    }
+
+    /// The lot 6 settings as they are now.
+    pub fn prefs(&self) -> &crate::settings::Prefs {
+        &self.prefs
     }
 
     /// The settings to keep: the hidden files, the session as it is now, the window.
@@ -717,8 +818,19 @@ impl Core {
             search_history: self.search.history.clone(),
             index_drives: self.search.index_drives.clone(),
             advanced_names: self.advanced_names.clone(),
+            settings_window: self.settings_window,
+            prefs: self.prefs.clone(),
             ..Settings::default()
         }
+    }
+
+    /// The sort and view of a new tab that is not a copy of another (« Vue » and « Tri
+    /// d'un nouvel onglet »).
+    pub(crate) fn new_tab_look(&self) -> (SortSpec, View) {
+        (
+            self.prefs.panes.new_tab_sort.spec(),
+            self.prefs.panes.new_tab_view,
+        )
     }
 
     /// Where the window is, kept with the settings.
