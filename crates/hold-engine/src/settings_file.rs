@@ -22,8 +22,14 @@ pub const CHECK_EVERY: Duration = Duration::from_secs(1);
 /// What the file did, for the state.
 #[derive(Debug)]
 pub enum FileEvent {
-    /// Changed outside Hold and read: apply it.
-    Reloaded(Box<Read>),
+    /// Changed outside Hold and read: apply what changed from `before`, the settings the
+    /// file held as Hold last wrote or read it (`None`: no file then, apply all of it).
+    Reloaded {
+        /// The settings the file held before.
+        before: Option<Box<Settings>>,
+        /// The file as read now.
+        read: Box<Read>,
+    },
     /// Changed outside Hold into something unreadable: nothing is written until it reads.
     Broken(String),
 }
@@ -55,6 +61,20 @@ struct SettingsShared {
     offered: Mutex<Option<Settings>>,
     /// What is on disk, as far as Hold knows; held while writing or reading.
     disk: Mutex<Disk>,
+    /// How many times the file was read (the tests).
+    #[cfg(test)]
+    reads: std::sync::atomic::AtomicUsize,
+}
+
+/// What looking at the file found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Look {
+    /// As Hold wrote or read it last, or absent.
+    Same,
+    /// Changed outside Hold, and read again.
+    Reloaded,
+    /// Unreadable now: broken, or held by another program. Nothing is written over it.
+    Unreadable,
 }
 
 struct Disk {
@@ -69,24 +89,30 @@ struct Disk {
 }
 
 impl SettingsShared {
-    /// Writes what waits, if it differs from what is on disk and the file is not broken.
-    /// The file is looked at first: changed by hand, it is read and nothing is written over
-    /// it, the settings read going to the state, which offers them again with its own.
-    fn write_pending(&self) {
-        if self.check() {
-            lock(&self.pending).take();
-            lock(&self.offered).take();
-            return;
+    /// Writes what waits, if it differs from what is on disk. The file is looked at first:
+    /// changed by hand, it is read and nothing is written over it, the settings read going
+    /// to the state, which offers its own again with them; unreadable (broken, or held by
+    /// another program), nothing is written and the change waits. `true` when a change
+    /// waits for the file: the thread then looks at it again a moment later, not at once.
+    fn write_pending(&self) -> bool {
+        match self.check() {
+            Look::Reloaded => {
+                lock(&self.pending).take();
+                lock(&self.offered).take();
+                return false;
+            }
+            Look::Unreadable => return lock(&self.pending).is_some(),
+            Look::Same => {}
         }
         let mut disk = lock(&self.disk);
         if disk.broken {
-            return;
+            return lock(&self.pending).is_some();
         }
         let Some(settings) = lock(&self.pending).take() else {
-            return;
+            return false;
         };
         if disk.settings.as_ref() == Some(&settings) {
-            return;
+            return false;
         }
         match settings::save_merged(&self.path, &disk.document, &settings) {
             Ok((document, bytes)) => {
@@ -96,12 +122,15 @@ impl SettingsShared {
             }
             Err(e) => self.out.log(&format!("settings: save failed: {e}")),
         }
+        false
     }
 
-    /// Reads the file if it changed outside Hold, and says so; `true` when it was read
-    /// again.
-    fn check(&self) -> bool {
+    /// Reads the file if it changed outside Hold, and says so.
+    fn check(&self) -> Look {
         let mut disk = lock(&self.disk);
+        #[cfg(test)]
+        self.reads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let bytes = match fs::read(&self.path) {
             Ok(b) => b,
             Err(e) if e.kind() == ErrorKind::NotFound => {
@@ -112,15 +141,21 @@ impl SettingsShared {
                     disk.broken = false;
                     self.out.log("settings: settings.json removed");
                 }
-                return false;
+                return Look::Same;
             }
             Err(e) => {
-                self.out.log(&format!("settings: not read again: {e}"));
-                return false;
+                // (under Windows, an editor that holds it while saving: looked at again
+                // later, never written over unseen)
+                self.out.log(&format!("settings: not read now: {e}"));
+                return Look::Unreadable;
             }
         };
         if disk.bytes.as_deref() == Some(&bytes[..]) {
-            return false;
+            return if disk.broken {
+                Look::Unreadable
+            } else {
+                Look::Same
+            };
         }
         disk.bytes = Some(bytes);
         let read = settings::read(disk.bytes.as_deref().unwrap_or_default());
@@ -128,19 +163,24 @@ impl SettingsShared {
             Ok(r) => {
                 disk.broken = false;
                 disk.document = r.document.clone();
-                disk.settings = Some(r.settings.clone());
+                // (what it held before, as Hold last wrote or read it: kept while it was
+                // broken)
+                let before = disk.settings.replace(r.settings.clone()).map(Box::new);
                 drop(disk);
                 self.out
                     .log("settings: settings.json changed outside Hold, read again");
-                (self.on_change)(FileEvent::Reloaded(Box::new(r)));
-                true
+                (self.on_change)(FileEvent::Reloaded {
+                    before,
+                    read: Box::new(r),
+                });
+                Look::Reloaded
             }
             Err(why) => {
                 disk.broken = true;
                 drop(disk);
                 let why = match why {
                     Unreadable::Newer { found } => {
-                        format!("version {found} est celle d'un Hold plus récent")
+                        format!("version {found} is a newer Hold's")
                     }
                     other => other.to_string(),
                 };
@@ -148,7 +188,7 @@ impl SettingsShared {
                     "settings: settings.json unreadable, not written: {why}"
                 ));
                 (self.on_change)(FileEvent::Broken(why));
-                false
+                Look::Unreadable
             }
         }
     }
@@ -180,6 +220,8 @@ impl SettingsDisk {
                 bytes,
                 broken: false,
             }),
+            #[cfg(test)]
+            reads: std::sync::atomic::AtomicUsize::new(0),
         });
         let weak = Arc::downgrade(&shared);
         let _ = std::thread::Builder::new()
@@ -201,26 +243,40 @@ impl SettingsDisk {
         self.shared.wake.notify_one();
     }
 
-    /// Writes what waits now, on this thread, and waits for a write in progress.
+    /// Writes what waits now, on this thread, and waits for a write in progress. A change
+    /// that waits for an unreadable file is not written (Hold quitting: it is lost, and
+    /// logged).
     pub fn flush(&self) {
-        self.shared.write_pending();
+        if self.shared.write_pending() {
+            self.shared
+                .out
+                .log("settings: settings.json unreadable, the last change not written");
+        }
+    }
+
+    /// How many times the file was read (the tests).
+    #[cfg(test)]
+    pub fn reads(&self) -> usize {
+        self.shared.reads.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Looks at the file now, on this thread (the tests).
     #[cfg(test)]
     pub fn check_now(&self) -> bool {
-        self.shared.check()
+        self.shared.check() == Look::Reloaded
     }
 }
 
 fn run(weak: &Weak<SettingsShared>) {
+    // (a change waits for an unreadable file: looked at again a moment later, not at once)
+    let mut waits = false;
     loop {
         let Some(shared) = weak.upgrade() else {
             return;
         };
         {
             let pending = lock(&shared.pending);
-            if pending.is_none() {
+            if pending.is_none() || waits {
                 drop(
                     shared
                         .wake
@@ -231,7 +287,7 @@ fn run(weak: &Weak<SettingsShared>) {
         }
         // (`write_pending` looks at the file first: an edit made by hand is never written
         // over with what Hold had before it)
-        shared.write_pending();
+        waits = shared.write_pending();
     }
 }
 

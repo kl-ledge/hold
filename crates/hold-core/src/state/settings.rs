@@ -126,6 +126,26 @@ pub(crate) struct SettingsState {
     seq: u64,
 }
 
+impl SettingChange {
+    /// The setting's name in `settings.json`, as the change is written.
+    pub fn key(&self) -> &'static str {
+        match self {
+            Self::ShowHidden(_) => "showHidden",
+            Self::Letters(_) => "letters",
+            Self::FunctionBar(_) => "functionBar",
+            Self::Editor(_) => "editor",
+        }
+    }
+
+    /// The change as it is kept: an editor left blank is Windows' own.
+    fn kept(self) -> Self {
+        match self {
+            Self::Editor(e) => Self::Editor(e.filter(|p| !p.trim().is_empty())),
+            other => other,
+        }
+    }
+}
+
 impl Core {
     /// Says where the settings file stands and the notes of its reading, at launch.
     pub fn set_settings_file(&mut self, file: SettingsFile, read_notes: Vec<String>) {
@@ -137,6 +157,7 @@ impl Core {
     /// as after any change. Annuler puts back the value it replaced.
     pub fn apply_setting(&mut self, change: SettingChange) -> Effects {
         let mut fx = Effects::default();
+        let change = change.kept();
         let before = self.set_setting(change.clone(), &mut fx);
         let s = &mut self.settings_state;
         s.seq += 1;
@@ -179,36 +200,73 @@ impl Core {
             SettingChange::FunctionBar(on) => {
                 SettingChange::FunctionBar(std::mem::replace(&mut self.function_bar, on))
             }
-            SettingChange::Editor(e) => SettingChange::Editor(std::mem::replace(
-                &mut self.editor,
-                e.filter(|p| !p.trim().is_empty()),
-            )),
+            SettingChange::Editor(e) => {
+                SettingChange::Editor(std::mem::replace(&mut self.editor, e))
+            }
         }
     }
 
-    /// The settings file was changed outside Hold and read again: applies what can change
-    /// while Hold runs. The tabs and the window's place are not read again: those of the
-    /// window open prevail.
-    pub fn reload_settings(&mut self, settings: Settings, read_notes: Vec<String>) -> Effects {
+    /// The settings file was changed outside Hold and read again: applies the settings
+    /// the file changed from `before` (what it held as Hold last wrote or read it; `None`,
+    /// all of them), and only those: a change made in the window and not yet written, or
+    /// made while the file did not read, stays for the others, and is written next (plan,
+    /// point 3). The tabs and the window's place are not read again: those of the window
+    /// open prevail.
+    pub fn reload_settings(
+        &mut self,
+        before: Option<Settings>,
+        read: Settings,
+        read_notes: Vec<String>,
+    ) -> Effects {
         let mut fx = Effects::default();
-        if self.show_hidden != settings.show_hidden {
-            self.toggle_hidden(&mut fx);
+        let read = read.clamped();
+        // (the file changed this setting: it held another value before, or nothing)
+        macro_rules! changed {
+            ($field:ident) => {
+                before.as_ref().is_none_or(|b| b.$field != read.$field)
+            };
         }
-        self.set_keymap(settings.keymap);
-        self.letters = settings.letters;
-        self.function_bar = settings.function_bar;
-        self.editor = settings.editor;
-        self.command_history = settings.command_history;
-        self.favorites = settings.favorites;
-        self.advanced_names = settings.advanced_names;
+        let mut touched: Vec<&str> = Vec::new();
+        if changed!(show_hidden) {
+            touched.push("showHidden");
+            if self.show_hidden != read.show_hidden {
+                self.toggle_hidden(&mut fx);
+            }
+        }
+        if changed!(keymap) {
+            self.set_keymap(read.keymap.clone());
+        }
+        if changed!(letters) {
+            touched.push("letters");
+            self.letters = read.letters;
+        }
+        if changed!(function_bar) {
+            touched.push("functionBar");
+            self.function_bar = read.function_bar;
+        }
+        if changed!(editor) {
+            touched.push("editor");
+            self.editor = read.editor.clone();
+        }
+        if changed!(command_history) {
+            self.command_history = read.command_history.clone();
+        }
+        if changed!(favorites) {
+            self.favorites = read.favorites.clone();
+        }
+        if changed!(advanced_names) {
+            self.advanced_names = read.advanced_names.clone();
+        }
         let s = &mut self.settings_state;
         s.read_notes = read_notes;
         s.seq += 1;
         s.file = SettingsFile::Reloaded { seq: s.seq };
-        // (what the window could undo was replaced by the file)
-        s.undo = None;
-        if let Some(last) = &mut s.last {
-            last.undoable = false;
+        // (what Annuler would put back is gone when the file changed the same setting)
+        if s.undo.as_ref().is_some_and(|u| touched.contains(&u.key())) {
+            s.undo = None;
+            if let Some(last) = &mut s.last {
+                last.undoable = false;
+            }
         }
         fx
     }
