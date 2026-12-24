@@ -231,7 +231,10 @@ impl Session {
         let mut next = Some(frame);
         while let Some(Frame { id, body }) = next {
             if let Request::Operation { id: op, wait_s } = body {
-                self.follow(id, op, wait_s);
+                let follow = || self.follow(id, op, wait_s);
+                if catch_unwind(AssertUnwindSafe(follow)).is_err() {
+                    self.reply(id, failed(BROKEN));
+                }
             } else {
                 let answer = catch_unwind(AssertUnwindSafe(|| read::answer(self, body)));
                 self.reply(id, answer.unwrap_or_else(|_| failed(BROKEN)));
@@ -291,7 +294,10 @@ impl Session {
             let waits = followed.waits.clone();
             drop(followed);
             for wait in waits {
-                let now = ops::operation(self, wait.op);
+                // (a panic answers this wait, and the others are still looked at)
+                let look = || ops::operation(self, wait.op);
+                let now = catch_unwind(AssertUnwindSafe(look));
+                let now = now.unwrap_or_else(|_| Err(BROKEN.into()));
                 if ops::goes_on(&now) && Instant::now() < wait.until {
                     continue;
                 }

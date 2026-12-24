@@ -119,7 +119,7 @@ use crate::sort::SortSpec;
 use crate::update::UpdateView;
 
 pub use accounts::{AccountJob, ConnectError};
-pub use agents::{AgentId, AgentOp, AgentOpState};
+pub use agents::{AGENT_OPS, AGENT_TOLD, AgentId, AgentOp, AgentOpState};
 pub use clip::{ClipJob, MenuAt, MenuChoice, MenuJob, MenuTarget, PropertiesJob};
 pub use keys::{
     FileFault, KEYMAP_FILE_MAX, KeyCategoryView, KeyCell, KeyDone, KeyLoser, KeyRow, KeymapFileJob,

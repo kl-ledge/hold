@@ -194,6 +194,13 @@ pub const ARCHIVE_LOCKED: &str = "Archive protégée par un mot de passe";
 
 /// Stopping or undoing an agent's operation that is none of its own, or no longer kept.
 pub const AGENT_OP_UNKNOWN: &str = "Opération inconnue.";
+/// An agent starting one operation more than the `most` it may have unfinished.
+pub fn agent_ops_full(most: usize) -> String {
+    format!(
+        "{most} opérations de cet agent ne sont pas terminées, c'est le maximum : rien n'a été commencé. Attendez-en la fin, ou arrêtez-en une."
+    )
+}
+
 /// An agent starting a permanent deletion without asking for it.
 pub const AGENT_DELETE_ASKS: &str =
     "Une suppression définitive demande un accord donné dans Hold : rien n'a été supprimé.";

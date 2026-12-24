@@ -24,6 +24,15 @@ const MARKED: usize = 1000;
 /// How many operations of agents are kept, those not over always.
 const KEPT: usize = 100;
 
+/// How many operations an agent may have that are not over: waiting, under way or asking, its
+/// requests to delete for good and its undos included. One more is refused
+/// ([`Core::agent_room`]); hold-mcp's tools say the number.
+pub const AGENT_OPS: usize = 32;
+
+/// The most errors, and results, of an operation [`Core::agent_op`] gives: they are written under the
+/// state's lock.
+pub const AGENT_TOLD: usize = 1000;
+
 /// One connection of an agent; never given again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct AgentId(pub u64);
@@ -87,10 +96,14 @@ pub struct AgentOp {
     pub undoable: bool,
     /// All it did was undone.
     pub undone: bool,
-    /// The items not done; what is about the whole operation has no name.
+    /// The items not done, the first [`AGENT_TOLD`]; what is about the whole operation has no name.
     pub errors: Vec<Failure>,
-    /// Once over, what it made, where it is; less what was undone since.
+    /// How many there are.
+    pub errors_total: usize,
+    /// Once over, what it made, where it is, the first [`AGENT_TOLD`]; less what was undone since.
     pub results: Vec<PathBuf>,
+    /// How many there are.
+    pub results_total: usize,
     /// What it left out without an error, once over.
     pub left_out: LeftOut,
     /// The folder it is about.
@@ -216,6 +229,17 @@ impl Core {
             self.stop_agent_op(id, &mut fx);
         }
         fx
+    }
+
+    /// Whether `agent` may have one more operation ([`AGENT_OPS`]); the error is for it. For the
+    /// caller of [`agent_start`](Self::agent_start) and [`agent_ask_delete`](Self::agent_ask_delete),
+    /// in the same step; [`agent_undo`](Self::agent_undo) looks by itself.
+    pub fn agent_room(&self, agent: AgentId) -> Result<(), String> {
+        let unfinished = |o: &&Kept| o.agent == agent && !o.by_person && o.end.is_none();
+        match self.agents.ops.iter().filter(unfinished).count() < AGENT_OPS {
+            true => Ok(()),
+            false => Err(messages::agent_ops_full(AGENT_OPS)),
+        }
     }
 
     /// Starts `work` for `agent`, in the person's queue: neither the panes, the copies window nor
@@ -352,7 +376,9 @@ impl Core {
             undoable: op.undoable,
             undone: op.undone,
             errors: Vec::new(),
+            errors_total: 0,
             results: Vec::new(),
+            results_total: 0,
             left_out: LeftOut::default(),
             place: op.place.clone(),
         };
@@ -361,9 +387,13 @@ impl Core {
                 let left = &end.record.done;
                 (now.state, now.percent) = (end.state, end.percent);
                 now.undoable &= op.undoing.is_none() && !left.is_empty();
-                now.errors = end.errors.clone();
+                now.errors = end.errors.iter().take(AGENT_TOLD).cloned().collect();
+                now.errors_total = end.errors.len();
+                let shown = left.iter().filter(|d| !matches!(d, Done::Binned { .. }));
+                now.results_total = shown.clone().count();
                 now.left_out = end.left_out.clone();
-                now.results = (left.iter())
+                now.results = shown
+                    .take(AGENT_TOLD)
                     .filter_map(|d| result_of(&end.record.work, d))
                     .collect();
             }
@@ -410,6 +440,9 @@ impl Core {
         }
         if end.record.done.is_empty() {
             return refused(messages::AGENT_OP_NOTHING);
+        }
+        if let Some(agent) = by {
+            self.agent_room(agent)?;
         }
         let work = Work::Steps(inverse(&end.record.done, &end.record.seen));
         let (agent, title) = (op.agent, words::undo_title(&op.title));

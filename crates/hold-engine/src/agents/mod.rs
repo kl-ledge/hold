@@ -61,6 +61,9 @@ pub struct Agents {
     /// The next search's number in `finder`, where a search belongs to a tab.
     next_search: AtomicU64,
     count: AtomicUsize,
+    /// A test's: looking at an operation panics.
+    #[cfg(test)]
+    breaks: std::sync::atomic::AtomicBool,
 }
 
 impl Agents {
@@ -72,6 +75,8 @@ impl Agents {
             sources,
             next_search: AtomicU64::new(u64::MAX / 2),
             count: AtomicUsize::new(0),
+            #[cfg(test)]
+            breaks: Default::default(),
         })
     }
 

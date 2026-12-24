@@ -224,6 +224,22 @@ fn the_tools_are_listed_with_their_words() {
         assert!(words.contains("in the background"), "{name}");
         assert!(words.contains("for operation to follow"), "{name}");
     }
+    // (every tool that starts one, and what hold-core refuses past)
+    let limit = format!("{} unfinished", hold_core::state::AGENT_OPS);
+    for name in [
+        "copy",
+        "move",
+        "rename",
+        "create_folder",
+        "compress",
+        "extract",
+        "recycle",
+        "delete_permanently",
+        "undo",
+    ] {
+        let words = tool(name)["description"].as_str().unwrap();
+        assert!(words.contains(&limit), "{name}");
+    }
     let wait = &tool("operation")["inputSchema"]["properties"]["wait_s"];
     assert_eq!(
         (&wait["maximum"], &wait["default"]),
