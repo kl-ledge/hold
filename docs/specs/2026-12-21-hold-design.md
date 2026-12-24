@@ -109,7 +109,7 @@ Sous le bouton étoile et sous Ctrl D : une arborescence. Un favori est un dossi
 Écran « Paramètres › Raccourcis clavier » (`Raccourcis.dc.html`).
 
 - Une fenêtre à part, avec ses rubriques à gauche : Général, Affichage, Volets et onglets, Raccourcis clavier, Copies, Recherche et index, Ligne de commande, Archives, Visionneuse.
-- **Raccourcis clavier** : 106 actions en 11 catégories ([`docs/shortcuts.md`](../shortcuts.md)), deux combinaisons par action, saisie au clic (« Appuyez sur la combinaison… »), conflit signalé sur place. Schémas : Hold (Total Commander), Explorateur. Importer, exporter, tout rétablir.
+- **Raccourcis clavier** : 130 actions en 11 catégories ([`docs/shortcuts.md`](../shortcuts.md)), deux combinaisons par action, saisie au clic (« Appuyez sur la combinaison… »), conflit signalé sur place. Schémas : Hold (Total Commander), Explorateur. Importer, exporter, tout rétablir.
 - **Importer depuis Total Commander** : Hold cherche `wincmd.ini` (dossier de Total Commander, puis `%APPDATA%\GHISLER`), dit ce qu'il a trouvé, et reprend au choix les raccourcis, les favoris et leurs sous-menus, les onglets ouverts, les colonnes et les couleurs. Rien n'est écrit dans les fichiers de Total Commander.
 
 ### Avec Berth
