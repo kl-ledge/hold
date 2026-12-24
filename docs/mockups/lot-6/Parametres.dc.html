@@ -104,18 +104,19 @@ kbd.alt{background:var(--card);color:var(--ink3);box-shadow:0 0 0 1px var(--line
 <section style="display: flex; flex-direction: column; gap: 2px; padding-top: 10px">
 <h2 class="cap" style="margin: 0; padding: 2px 12px">{{g.name}}</h2>
 <sc-for list="{{g.rows}}" as="r" hint-placeholder-count="6">
-<div class="krow" style="display: grid; grid-template-columns: minmax(0, 1fr) 250px 210px 32px; gap: 12px; align-items: center; min-height: 34px; padding: 0 12px; border-radius: 8px; background: {{r.bg}}">
-<span style="min-width: 0; display: flex; align-items: center; gap: 8px"><span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{r.action}}</span><sc-if value="{{r.changed}}" hint-placeholder-val="{{false}}"><span title="Modifié" style="flex: none; width: 6px; height: 6px; border-radius: 3px; background: var(--coral)"></span></sc-if></span>
+<div class="krow" style="position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 250px 210px 32px; gap: 12px; align-items: center; min-height: 34px; padding: 0 12px; border-radius: 8px; background: {{r.bg}}">
+<span style="min-width: 0; display: flex; align-items: center; gap: 8px"><span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: {{r.labelColor}}">{{r.action}}</span><sc-if value="{{r.greyed}}" hint-placeholder-val="{{false}}"><span style="flex: none; font-size: 11px; line-height: 18px; padding: 0 6px; border-radius: 4px; border: 1px dashed var(--line2); color: var(--ink2)">Pas encore dans Hold</span></sc-if><sc-if value="{{r.changed}}" hint-placeholder-val="{{false}}"><span title="Modifié" style="flex: none; width: 6px; height: 6px; border-radius: 3px; background: var(--coral)"></span></sc-if></span>
 <span style="display: flex; align-items: center; gap: 4px; min-height: 28px; justify-self: start; padding: 0 6px; border-radius: 6px; box-shadow: {{r.ring}}">
 <sc-if value="{{r.editing}}" hint-placeholder-val="{{false}}"><span style="color: var(--coral); font-size: 12px">{{r.editText}}</span></sc-if>
-<sc-for list="{{r.keys}}" as="k" hint-placeholder-count="2"><kbd style="box-shadow: {{k.ring}}">{{k.k}}</kbd></sc-for>
+<sc-for list="{{r.keys}}" as="k" hint-placeholder-count="2"><kbd style="box-shadow: {{k.ring}}; opacity: {{r.keyOpacity}}">{{k.k}}</kbd></sc-for>
 <sc-if value="{{r.none}}" hint-placeholder-val="{{false}}"><span style="color: var(--ink2); font-size: 12px">Non attribué</span></sc-if>
 </span>
 <span style="display: flex; align-items: center; gap: 4px; min-height: 28px; justify-self: start; padding: 0 6px; border-radius: 6px">
-<sc-for list="{{r.alt}}" as="k" hint-placeholder-count="2"><kbd class="alt">{{k.k}}</kbd></sc-for>
+<sc-for list="{{r.alt}}" as="k" hint-placeholder-count="2"><kbd class="alt" style="opacity: {{r.keyOpacity}}">{{k.k}}</kbd></sc-for>
 <sc-if value="{{r.noAlt}}" hint-placeholder-val="{{true}}"><span style="color: var(--ink2); font-size: 12px">—</span></sc-if>
 </span>
-<button aria-label="Rétablir la touche par défaut" style="width: 28px; height: 28px; display: grid; place-items: center; border-radius: 6px; color: var(--ink2); opacity: {{r.resetOpacity}}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>
+<button aria-label="Rétablir la touche par défaut" style="width: 28px; height: 28px; display: grid; place-items: center; border-radius: 6px; color: var(--ink2); opacity: {{r.resetOpacity}}; visibility: {{r.resetVis}}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>
+<sc-if value="{{r.tip}}" hint-placeholder-val="{{false}}"><div role="tooltip" style="position: absolute; z-index: 5; left: calc(100% - 520px); top: 34px; width: 330px; padding: 8px 10px; border-radius: 8px; background: var(--raise); box-shadow: var(--shadow), 0 0 0 1px var(--line2); font-size: 12px; line-height: 18px; color: var(--ink)">{{r.tip}}</div></sc-if>
 </div>
 <!-- The conflict, under the row being changed -->
 <sc-if value="{{r.conflict}}" hint-placeholder-val="{{false}}">
@@ -216,6 +217,35 @@ kbd.alt{background:var(--card);color:var(--ink3);box-shadow:0 0 0 1px var(--line
 <span style="color: var(--ink2)">{{dialog.text}}</span>
 <sc-if value="{{dialog.file}}" hint-placeholder-val="{{false}}"><div style="display: flex; align-items: center; gap: 8px; margin-top: 8px"><span class="mono" style="flex: 1; min-width: 0; display: flex; align-items: center; height: 32px; box-sizing: border-box; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line2); background: var(--field); font-size: 12px; white-space: nowrap; overflow: hidden"><span style="overflow: hidden; text-overflow: ellipsis">{{dialog.file}}</span></span><button style="flex: none; height: 32px; padding: 0 12px; border-radius: 8px; background: var(--raise)">Autre fichier…</button></div><span style="font-size: 12px; color: var(--ink2)">{{dialog.fileNote}}</span></sc-if>
 </div>
+<sc-if value="{{dialog.rows}}" hint-placeholder-val="{{false}}">
+<div style="padding: 8px 24px 4px; display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 12px 14px; align-items: start">
+<sc-for list="{{dialog.rows}}" as="r" hint-placeholder-count="4">
+<span style="padding-top: 6px; color: var(--ink2)">{{r.label}}</span>
+<div style="display: flex; flex-direction: column; gap: 6px; min-width: 0">
+<div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+<sc-for list="{{r.cells}}" as="c" hint-placeholder-count="1">
+<sc-if value="{{c.seg}}" hint-placeholder-val="{{false}}"><span role="radiogroup" style="display: flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--well); border: 1px solid var(--line2)"><sc-for list="{{c.seg}}" as="o" hint-placeholder-count="2"><button role="radio" aria-checked="{{o.on}}" style="height: 28px; padding: 0 10px; border-radius: 7px; background: {{o.bg}}; color: {{o.color}}; font-weight: {{o.weight}}; white-space: nowrap">{{o.t}}</button></sc-for></span></sc-if>
+<sc-if value="{{c.input}}" hint-placeholder-val="{{false}}"><span class="{{c.cls}}" style="flex: 0 1 {{c.w}}; min-width: 0; display: flex; align-items: center; height: 32px; box-sizing: border-box; padding: 0 10px; border-radius: 8px; border: 1px solid {{c.edge}}; background: var(--field); font-size: {{c.size}}; color: {{c.color}}; white-space: nowrap; overflow: hidden"><span style="overflow: hidden; text-overflow: ellipsis">{{c.v}}</span><sc-if value="{{c.caret}}" hint-placeholder-val="{{false}}"><span aria-hidden="true" style="flex: none; width: 1px; height: 16px; background: var(--ink); margin-left: 1px"></span></sc-if></span></sc-if>
+<sc-if value="{{c.swatches}}" hint-placeholder-val="{{false}}"><span role="radiogroup" aria-label="Couleur" style="display: flex; gap: 8px"><sc-for list="{{c.swatches}}" as="w" hint-placeholder-count="8"><span role="radio" aria-checked="{{w.on}}" title="{{w.name}}" style="width: 24px; height: 24px; border-radius: 12px; background: {{w.c}}; box-shadow: {{w.ring}}"></span></sc-for></span></sc-if>
+<sc-if value="{{c.note}}" hint-placeholder-val="{{false}}"><span style="color: var(--ink2); white-space: nowrap">{{c.v}}</span></sc-if>
+</sc-for>
+</div>
+<sc-if value="{{r.hint}}" hint-placeholder-val="{{false}}"><span style="font-size: 12px; line-height: 16px; color: {{r.hintColor}}">{{r.hint}}</span></sc-if>
+</div>
+</sc-for>
+</div>
+<div style="margin: 10px 24px 4px; border-radius: 10px; border: 1px solid var(--line2); overflow: hidden">
+<div class="cap" style="padding: 6px 12px; background: var(--side); border-bottom: 1px solid var(--line)">Aperçu dans un volet</div>
+<sc-for list="{{dialog.preview}}" as="f" hint-placeholder-count="4">
+<div style="display: grid; grid-template-columns: 18px minmax(0, 1fr) 60px 90px; gap: 10px; align-items: center; height: 28px; padding: 0 12px; background: {{f.bg}}">
+<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--ink2)" stroke-width="1.8" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/></svg>
+<span style="color: {{f.color}}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{f.name}}</span>
+<span style="color: var(--ink2)">{{f.ext}}</span>
+<span style="color: var(--ink2); text-align: right; font-variant-numeric: tabular-nums">{{f.size}}</span>
+</div>
+</sc-for>
+</div>
+</sc-if>
 <div style="padding: 4px 24px 8px; display: flex; flex-direction: column; gap: 8px; overflow: hidden">
 <sc-for list="{{dialog.items}}" as="d" hint-placeholder-count="5">
 <div style="display: flex; flex-direction: column; border-radius: 10px; background: {{d.bg}}; box-shadow: 0 0 0 1px var(--line)">
@@ -241,6 +271,7 @@ kbd.alt{background:var(--card);color:var(--ink3);box-shadow:0 0 0 1px var(--line
 </sc-for>
 </div>
 <div style="display: flex; align-items: center; gap: 8px; padding: 14px 24px; margin-top: 8px; border-top: 1px solid var(--line); background: var(--side)">
+<sc-if value="{{dialog.left}}" hint-placeholder-val="{{false}}"><button style="flex: none; height: 32px; padding: 0 12px; border-radius: 8px; color: var(--ink2); white-space: nowrap">{{dialog.left}}</button></sc-if>
 <span style="flex: 1; min-width: 0; font-size: 12px; line-height: 16px; color: var(--ink2)">{{dialog.foot}}</span>
 <sc-for list="{{dialog.buttons}}" as="b" hint-placeholder-count="2"><button style="flex: none; height: 32px; padding: 0 14px; border-radius: 8px; background: {{b.bg}}; color: {{b.color}}; font-weight: {{b.weight}}; white-space: nowrap">{{b.t}}</button></sc-for>
 </div>
@@ -249,7 +280,7 @@ kbd.alt{background:var(--card);color:var(--ink3);box-shadow:0 0 0 1px var(--line
 </sc-if>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["sombre","clair"],"default":"sombre"},"scene":{"editor":"enum","options":["general","notes","general-sans-tc","affichage","volets","favoris","raccourcis","saisie","conflit","reservee","filtre","vide","schema","exporte","importer","copies","recherche","commande","archives","visionneuse","tc","tc-resultat"],"default":"general"},"$preview":{"width":1280,"height":800}}'>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["sombre","clair"],"default":"sombre"},"scene":{"editor":"enum","options":["general","notes","grisees","couleur","couleur-attribut","general-sans-tc","affichage","volets","favoris","raccourcis","saisie","conflit","reservee","filtre","vide","schema","exporte","importer","copies","recherche","commande","archives","visionneuse","tc","tc-resultat"],"default":"general"},"$preview":{"width":1280,"height":800}}'>
 class Component extends DCLogic {
   // ---- controls of a form row ----
   seg(opts, on) { return { seg: opts.map((t, i) => ({ t, on: String(i === on), bg: i === on ? 'var(--raise)' : 'transparent', color: i === on ? 'var(--ink)' : 'var(--ink2)', weight: i === on ? '500' : '400' })) }; }
@@ -292,6 +323,8 @@ class Component extends DCLogic {
     const changed = { 'Dossiers favoris': 1, 'Vue icônes': 1 };
     if (sc === 'filtre') G = [{ name: 'Fichiers', rows: [['Copier vers l’autre volet', 'F5', ''], ['Dupliquer sur place', 'Maj F5', ''], ['Créer un lien', 'Ctrl Maj F5', '']] }, { name: 'Archives', rows: [['Compresser la sélection', 'Alt F5', '']] }];
     if (sc === 'vide') G = [];
+    if (sc === 'grisees') G = [{ name: 'Fenêtre et outils', rows: [['Palette de commandes', 'Ctrl K', 'Ctrl Maj P'], ['Paramètres', 'Ctrl ,', ''], ['Nouvelle fenêtre', 'Ctrl N', ''], ['Comparer les dossiers', 'Maj F2', ''], ['Synchroniser les dossiers', 'Ctrl Maj S', ''], ['Menu principal', 'F10', ''], ['Aide', 'F1', ''], ['Quitter', 'Alt F4', '']] }];
+    const notYet = sc === 'grisees' ? { 'Palette de commandes': 1, 'Nouvelle fenêtre': 1, 'Comparer les dossiers': 1, 'Synchroniser les dossiers': 1, 'Menu principal': 1, 'Aide': 1 } : {};
     if (sc === 'saisie' || sc === 'conflit' || sc === 'reservee') G = [{ name: 'Navigation', rows: G[0].rows.slice(5) }, G[1]];
     if (sc === 'schema') G = this.keyGroups().map(g => ({ name: g.name, rows: g.rows.map(r => r) }));
     const edited = { saisie: 'Échanger les volets', conflit: 'Échanger les volets', reservee: 'Échanger les volets' }[sc];
@@ -303,7 +336,10 @@ class Component extends DCLogic {
       if (ed && sc === 'reservee') { keys = kk('Win E', '0 0 0 1px var(--coral)'); conflict = { title: 'Windows garde Win E pour lui.', text: 'Les combinaisons avec la touche Windows, Ctrl Alt Suppr et Alt Tab ne parviennent pas à Hold. Choisissez-en une autre.', buttons: [this.btn('Réessayer', 'primary'), this.btn('Annuler', 'quiet')] }; }
       if (sc === 'conflit' && action === 'Historique des dossiers') keys = kk(key, '0 0 0 1px var(--warn)');
       const isChanged = !!changed[action] && sc !== 'schema';
+      const greyed = !!notYet[action];
       return { action, keys, alt: kk(alt), noAlt: !alt, none: !ed && !key, editing: ed && sc === 'saisie', editText, conflict,
+        greyed, labelColor: greyed ? 'var(--ink2)' : 'var(--ink)', keyOpacity: greyed ? '0.5' : '1', resetVis: greyed ? 'hidden' : 'visible',
+        tip: greyed && action === 'Nouvelle fenêtre' ? 'Cette action viendra dans un prochain lot. Ses touches restent réservées : les prendre pour une autre action demande confirmation.' : '',
         changed: isChanged, resetOpacity: isChanged ? '1' : '0.35',
         ring: ed ? '0 0 0 1px var(--coral)' : '0 0 0 1px var(--line)', bg: ed ? 'var(--coralSoft)' : 'transparent' }; }) }));
   }
@@ -346,9 +382,9 @@ class Component extends DCLogic {
   renderVals() {
     const sc = this.props.scene || 'general';
     const theme = this.props.theme === 'clair' ? 'clair' : 'sombre';
-    const keysScenes = ['notes', 'raccourcis', 'saisie', 'conflit', 'reservee', 'filtre', 'vide', 'schema', 'exporte', 'importer'];
+    const keysScenes = ['notes', 'grisees', 'raccourcis', 'saisie', 'conflit', 'reservee', 'filtre', 'vide', 'schema', 'exporte', 'importer'];
     const isKeys = keysScenes.includes(sc);
-    const sectionOf = { general: 'Général', 'general-sans-tc': 'Général', tc: 'Général', 'tc-resultat': 'Général', affichage: 'Affichage', volets: 'Volets et onglets', favoris: 'Favoris', copies: 'Copies', recherche: 'Recherche et index', commande: 'Ligne de commande', archives: 'Archives', visionneuse: 'Visionneuse' };
+    const sectionOf = { general: 'Général', 'general-sans-tc': 'Général', tc: 'Général', 'tc-resultat': 'Général', affichage: 'Affichage', couleur: 'Affichage', 'couleur-attribut': 'Affichage', volets: 'Volets et onglets', favoris: 'Favoris', copies: 'Copies', recherche: 'Recherche et index', commande: 'Ligne de commande', archives: 'Archives', visionneuse: 'Visionneuse' };
     const current = isKeys ? 'Raccourcis clavier' : sectionOf[sc];
     const names = ['Général', 'Affichage', 'Volets et onglets', 'Favoris', 'Raccourcis clavier', 'Copies', 'Recherche et index', 'Ligne de commande', 'Archives', 'Visionneuse'];
     const sections = names.map(name => { const on = name === current; return { name, badge: name === 'Raccourcis clavier' && sc !== 'schema' ? '2 modifiés' : '', bg: on ? 'var(--raise)' : 'transparent', color: on ? 'var(--ink)' : 'var(--ink2)', weight: on ? '500' : '400' }; });
@@ -476,10 +512,11 @@ class Component extends DCLogic {
     const total = this.keyGroups().reduce((n, g) => n + g.rows.length, 0);
     const groups = isKeys ? this.keyTable(sc) : [];
     const cats = ['Tout', 'Navigation', 'Onglets', 'Sélection', 'Fichiers', 'Archives', 'Affichage', 'Recherche', 'Ligne de commande', 'Copies', 'Aperçu', 'Fenêtre et outils'].map((name, i) => {
-      const on = i === 0; const n = [128, 20, 9, 9, 24, 4, 17, 15, 7, 4, 11, 8][i];
+      const on = sc === 'grisees' ? i === 11 : i === 0; const n = [128, 20, 9, 9, 24, 4, 17, 15, 7, 4, 11, 8][i];
       return { name, count: String(n), on: String(on), bg: on ? 'var(--raise)' : 'transparent', color: on ? 'var(--ink)' : 'var(--ink3)', ring: on ? '0 0 0 1px var(--coral)' : '0 0 0 1px var(--line2)' }; });
     const schemeOn = sc === 'schema' ? 1 : 0;
     let dialog = null, toast = false, toastUndo = false, toastColor = 'var(--ink2)';
+    if (sc === 'grisees') K.footText = '6 actions de cette catégorie ne sont pas encore dans Hold : leurs touches sont montrées, pas modifiables.';
     if (sc === 'conflit' || sc === 'saisie' || sc === 'reservee') K.footText = 'Échap annule la saisie, Retour arrière retire la combinaison. Une touche de l’aperçu ou de la recherche ne gêne pas celles des volets.';
     if (sc === 'schema') dialog = { w: '560px', title: 'Passer au schéma Explorateur ?', text: 'Le schéma Explorateur ajoute les touches de l’Explorateur de Windows qui ne prennent la place d’aucune autre : Alt ↑ remonte au parent, Ctrl Maj N crée un dossier, Ctrl Maj 6 et Ctrl Maj 2 changent la vue. F5 copie toujours, Retour arrière remonte toujours.',
       items: [{ bg: 'var(--card)', mark: '!', markColor: 'var(--warn)', name: 'Vos 2 changements', sum: 'Dossiers favoris (Ctrl Maj D), Vue icônes (Ctrl 1)', more: '' }],
@@ -498,6 +535,30 @@ class Component extends DCLogic {
       items: this.tcItems(sc), foot: 'L’import s’annule en un clic tant que vous ne réimportez pas.', buttons: [this.btn('Annuler', 'quiet'), this.btn('Importer 5 catégories', 'primary')] };
     if (sc === 'tc-resultat') dialog = { w: '760px', title: 'Import terminé', text: 'Voici ce que Hold a repris de wincmd.ini, et ce qu’il a laissé.', items: this.tcItems(sc),
       foot: 'Annuler l’import remet ce qu’il a changé.', buttons: [this.btn('Annuler l’import', 'quiet'), this.btn('Voir les raccourcis'), this.btn('Fermer', 'primary')] };
+
+    const seg = (opts, on) => this.seg(opts, on).seg;
+    const swatch = (pick) => ['#e07a5f', '#c9a24a', '#7fae6e', '#5f9ec9', '#9b86d6', '#d0779f', '#4fb0a5', '#8a847c'].map((c, i) => ({ c, on: String(c === pick), name: ['Brique', 'Ocre', 'Sauge', 'Bleu', 'Lavande', 'Rose', 'Sarcelle', 'Gris'][i], ring: c === pick ? '0 0 0 2px var(--pane), 0 0 0 4px var(--ink)' : 'none' }));
+    const inp = (v, w, x) => ({ input: true, v, w, cls: 'mono', size: '12px', color: 'var(--ink)', edge: 'var(--line2)', caret: false, ...(x || {}) });
+    // the light theme darkens a rule's colour until it reads on the pane (contrast 4.5:1)
+    const forTheme = (c) => theme === 'clair' ? ({ '#e07a5f': '#b4472e', '#c9a24a': '#8a6a12', '#5f9ec9': '#2f6f9e', '#8a847c': '#6b655d' }[c] || c) : c;
+    const file = (name, ext, size, color, bg) => ({ name, ext, size, color: color ? forTheme(color) : 'var(--ink)', bg: bg || 'transparent' });
+    if (sc === 'couleur') dialog = { w: '600px', title: 'Modifier la règle « Archives »', text: 'Le nom des fichiers qui vont prend cette couleur ; le fond, le curseur et les fichiers marqués gardent l’accent.',
+      rows: [
+        { label: 'Nom', cells: [inp('Archives', '260px', { cls: '', size: '13px' })], hint: '' },
+        { label: 'Fichiers', cells: [{ seg: seg(['Par masque', 'Par attribut'], 0) }], hint: '' },
+        { label: 'Masques', cells: [inp('*.zip *.7z *.rar *.tar *.gz *.zst', '100%', { edge: 'var(--coral)', caret: true })], hint: 'Séparés par des espaces ; * et ? comme dans Total Commander. Un masque sans point (Makefile) vise un nom entier.', hintColor: 'var(--ink2)' },
+        { label: 'Couleur', cells: [{ swatches: swatch('#c9a24a') }, inp('#C9A24A', '96px')], hint: 'Ajustée au thème clair pour rester lisible.', hintColor: 'var(--ink2)' } ],
+      preview: [file('sauvegarde-2026', 'zip', '1,4 Go', '#c9a24a'), file('photos-noel', '7z', '812 Mo', '#c9a24a'), file('notes', 'txt', '4 Ko'), file('setup', 'exe', '96 Mo', '#e07a5f')],
+      items: [], left: 'Supprimer la règle', foot: '', buttons: [this.btn('Annuler', 'quiet'), this.btn('Enregistrer', 'primary')] };
+    if (sc === 'couleur-attribut') dialog = { w: '600px', title: 'Nouvelle règle de couleur', text: 'Le nom des fichiers qui vont prend cette couleur ; le fond, le curseur et les fichiers marqués gardent l’accent.',
+      rows: [
+        { label: 'Nom', cells: [inp('Lecture seule', '260px', { cls: '', size: '13px' })], hint: 'Proposé d’après l’attribut ; modifiable.', hintColor: 'var(--ink2)' },
+        { label: 'Fichiers', cells: [{ seg: seg(['Par masque', 'Par attribut'], 1) }], hint: '' },
+        { label: 'Attribut', cells: [{ seg: seg(['Caché', 'Système', 'Lecture seule', 'Compressé', 'Chiffré'], 2) }], hint: 'La règle « Fichiers cachés » vient avant : un fichier caché et en lecture seule prend sa couleur. Glisser les règles pour changer l’ordre.', hintColor: 'var(--warn)' },
+        { label: 'Couleur', cells: [{ swatches: swatch('#5f9ec9') }, inp('#5F9EC9', '96px')], hint: '' } ],
+      preview: [file('contrat-signé', 'pdf', '220 Ko', '#5f9ec9'), file('rapport', 'docx', '48 Ko'), file('desktop', 'ini', '1 Ko', '#8a847c'), file('modèle', 'dotx', '31 Ko', '#5f9ec9')],
+      items: [], left: '', foot: 'La règle s’ajoute à la fin de la liste.', buttons: [this.btn('Annuler', 'quiet'), this.btn('Ajouter', 'primary')] };
+    if (sc === 'couleur' || sc === 'couleur-attribut') { S[sc] = S.affichage; }
 
     const M = isKeys ? K : S[sc];
     if (sc === 'tc-resultat') { toast = true; toastUndo = true; toastColor = 'var(--ink)'; M.footText = 'Import de Total Commander enregistré.'; }

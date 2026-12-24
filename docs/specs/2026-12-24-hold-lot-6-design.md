@@ -82,7 +82,7 @@ Le tableau dit d'où vient chaque réglage : un renvoi d'un lot précédent, la 
 - Sans Berth, « Comme Berth » n'apparaît pas et le défaut est « Comme Windows ». Avec Berth et « Comme Berth », les pastilles d'accent sont grisées et « Celui de Berth » le dit.
 - La carte Total Commander a trois états : trouvé (chemin et date de lecture, « Importer… »), déjà importé (date, « Annuler l'import », « Importer à nouveau… »), introuvable (« Choisir wincmd.ini… »).
 
-### Affichage (`Affichage.dc.html`)
+### Affichage (`Affichage.dc.html`, `Couleur.dc.html`, `CouleurClair.dc.html`, `CouleurAttribut.dc.html`)
 
 | Réglage | Choix | Clé | D'où |
 |---|---|---|---|
@@ -92,7 +92,17 @@ Le tableau dit d'où vient chaque réglage : un renvoi d'un lot précédent, la 
 | Couleurs des fichiers | règles masque → couleur, la première qui va ; interrupteur | `display.colorRules` | import des couleurs de Total Commander ; **nouveau** |
 
 - Colonnes : Nom ne se décoche pas. Ext. décochée met l'extension dans le Nom, comme l'Explorateur. Les largeurs se règlent dans le volet, en tirant l'en-tête, et se gardent dans la même clé. Attributs (L C S A) est la seule colonne nouvelle, parce que Total Commander la montre par défaut et que le listage lit déjà les attributs ; Créé est l'autre candidate **(R)**.
-- Couleurs : une règle = un ou plusieurs masques (`*.exe *.msi`) ou un attribut (caché, système, compressé), une couleur, un nom. « Ajouter une règle » et « Modifier… » ouvrent un petit dialogue (masques, attribut, couleur parmi les pastilles ou en hexadécimal) **(R)** : non dessiné, il reprend les champs de la ligne. La couleur s'applique au nom, pas au fond de la ligne ; le curseur et les fichiers marqués gardent l'accent. Défaut : aucune règle, interrupteur éteint.
+- Couleurs : une règle = un ou plusieurs masques (`*.exe *.msi`) ou un attribut, une couleur, un nom. La couleur s'applique au nom, pas au fond de la ligne ; le curseur et les fichiers marqués gardent l'accent. Défaut : aucune règle, interrupteur éteint.
+- **Le dialogue d'une règle** (`Couleur.dc.html`, `CouleurClair.dc.html`, `CouleurAttribut.dc.html`) : « Ajouter une règle » l'ouvre vide (« Nouvelle règle de couleur », bouton Ajouter) ; « Modifier… », un double clic ou Entrée sur une règle l'ouvre rempli (« Modifier la règle « Archives » », bouton Enregistrer, et « Supprimer la règle » à gauche du pied).
+  - Nom : proposé d'après les masques ou l'attribut tant qu'on ne l'a pas changé (« Lecture seule »), modifiable.
+  - Fichiers : Par masque · Par attribut.
+  - Masques : séparés par des espaces, `*` et `?` comme dans Total Commander ; un masque sans point (`Makefile`) vise un nom entier ; la casse ne compte pas. Champ vide : Enregistrer reste grisé, sans message.
+  - Attribut : Caché · Système · Lecture seule · Compressé · Chiffré.
+  - Couleur : huit pastilles (Brique, Ocre, Sauge, Bleu, Lavande, Rose, Sarcelle, Gris) et un champ hexadécimal (`#C9A24A`) ; un code invalide met le champ en rouge et grise Enregistrer.
+  - Aperçu dans un volet : quatre fichiers d'exemple, avec ceux qui vont dans la couleur de la règle, et les autres règles appliquées, pour voir l'ordre.
+  - Quand une règle placée avant prend les mêmes fichiers (un fichier caché et en lecture seule), une phrase ambre le dit sous le champ : « La règle « Fichiers cachés » vient avant : un fichier caché et en lecture seule prend sa couleur. Glisser les règles pour changer l'ordre. »
+  - En thème clair, une couleur est assombrie à l'affichage jusqu'à un contraste de 4,5:1 sur le fond du volet ; la valeur enregistrée ne change pas (« Ajustée au thème clair pour rester lisible. »).
+  - Une nouvelle règle s'ajoute à la fin de la liste. Échap ou Annuler ferme sans rien changer ; Supprimer la règle ne demande pas de confirmation, la ligne du bas de la fenêtre propose Annuler.
 
 ### Volets et onglets (`Volets.dc.html`)
 
@@ -171,13 +181,13 @@ Le dialogue d'Alt F5 garde ses propres choix pour une fois ; la rubrique donne c
 
 ## Les raccourcis clavier
 
-Maquettes : `Raccourcis`, `RaccourcisClair`, `Saisie`, `Conflit`, `Reservee`, `Filtre`, `Vide`, `Schema`, `Exporte`, `Importer`, `Notes`. Elles reprennent l'écran de la maquette générale (`canvas/Raccourcis.dc.html`), avec trois différences : plus de boutons Annuler et Appliquer, des schémas Hold et Explorateur (le schéma « Total Commander » de la maquette générale est le schéma Hold), et l'import de Total Commander déplacé dans Général, parce qu'il reprend bien plus que des touches.
+Maquettes : `Raccourcis`, `RaccourcisClair`, `Saisie`, `Conflit`, `Reservee`, `Filtre`, `Vide`, `Schema`, `Exporte`, `Importer`, `Notes`, `Grisees`. Elles reprennent l'écran de la maquette générale (`canvas/Raccourcis.dc.html`), avec trois différences : plus de boutons Annuler et Appliquer, des schémas Hold et Explorateur (le schéma « Total Commander » de la maquette générale est le schéma Hold), et l'import de Total Commander déplacé dans Général, parce qu'il reprend bien plus que des touches.
 
 ### La liste
 
 - Les 128 actions de `docs/shortcuts.md` (nombre vérifié par le test `shortcuts_md_counts_its_actions`), rangées dans ses 11 catégories : Navigation 20, Onglets 9, Sélection 9, Fichiers 24, Archives 4, Affichage 17, Recherche 15, Ligne de commande 7, Copies 4, Aperçu 11, Fenêtre et outils 8. La spec générale (106) et `docs/features.md` (117) sont corrigés. Le libellé, la catégorie et l'ordre viennent d'un catalogue sorti du test vers `hold-core` (étude, § 2), envoyé aux vues : pas de copie à la main côté TypeScript.
 - Les touches fixes des vues (Échap et Entrée des dialogues, flèches des menus, touches d'édition de la ligne de commande) ne sont ni montrées ni modifiables (décision 9).
-- Une action annoncée par `docs/shortcuts.md` mais pas encore codée (palette de commandes, nouvelle fenêtre, aide, menu principal) apparaît avec ses touches, son libellé en gris secondaire (`--ink2`), ses cellules non cliquables, et « Pas encore dans Hold » au survol (décision 15) ; non dessiné dans la toile. L'action `Paramètres` (`Ctrl ,`) est codée au lot 6.
+- Une action annoncée par `docs/shortcuts.md` mais pas encore codée apparaît grisée (décision 15, `Grisees.dc.html`, la catégorie Fenêtre et outils : palette de commandes, nouvelle fenêtre, comparer et synchroniser les dossiers, menu principal, aide) : libellé en gris secondaire (`--ink2`) suivi d'une étiquette « Pas encore dans Hold » à bord pointillé, touches à demi-opacité, cellules non cliquables, pas de bouton Rétablir. Au survol, une bulle : « Cette action viendra dans un prochain lot. Ses touches restent réservées : les prendre pour une autre action demande confirmation. » Prendre une de ces touches passe par le bandeau de conflit, comme pour une action codée. La ligne du bas, dans cette catégorie : « 6 actions de cette catégorie ne sont pas encore dans Hold : leurs touches sont montrées, pas modifiables. » L'action `Paramètres` (`Ctrl ,`) est codée au lot 6.
 - Colonnes : Action, Raccourci, Autre combinaison, et le bouton Rétablir de la ligne (grisé quand la ligne n'est pas modifiée). Une action modifiée porte un point corail après son nom.
 - Au-dessus : « Rechercher une action ou une touche », le schéma, « + 2 changements », le nombre d'actions, puis les catégories en pastilles (Tout, puis chacune avec son nombre).
 - Rechercher : par mot de l'action (« onglet », « copier »), ou par touche avec le bouton « Par touche » du champ, puis la combinaison pressée (`Filtre.dc.html` : F5 trouve aussi Maj F5, Ctrl Maj F5 et Alt F5). Rien trouvé : « Aucune action ne correspond à « … ». » et une phrase d'aide (`Vide.dc.html`).
