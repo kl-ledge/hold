@@ -522,10 +522,20 @@ impl SettingChange {
 }
 
 impl Core {
-    /// Steps « Taille de l'interface » from the current value.
+    /// Steps « Taille de l'interface » from the state's own value, so that two quick steps
+    /// give two. At a bound, or at 100 % already for `Reset`, nothing changes and Annuler
+    /// stays as it was; else the step is a change like any, which Annuler puts back.
     pub fn ui_scale_step(&mut self, step: UiScaleStep) -> Effects {
-        let _ = step;
-        Effects::default()
+        let now = self.prefs.display.ui_scale;
+        let to = match step {
+            UiScaleStep::Up => now.up(),
+            UiScaleStep::Down => now.down(),
+            UiScaleStep::Reset => UiScale::default(),
+        };
+        if to == now {
+            return Effects::default();
+        }
+        self.apply_setting(SettingChange::UiScale(to))
     }
 
     /// A column's width, pulled by its header in the pane (`display.columns`): kept, saved,
