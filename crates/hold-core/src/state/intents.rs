@@ -580,6 +580,7 @@ impl Core {
             return false;
         }
         let rows_generation = self.next_generation();
+        let show_hidden = self.show_hidden;
         let tab = self.tab_mut(p, t);
         let read = tab.reading == Some(generation);
         let old = std::mem::replace(&mut tab.list, Listing::new(entries, order, done));
@@ -609,7 +610,7 @@ impl Core {
             tab.missing = Missing::Alert;
         }
         if done && read {
-            tab.look_for_asked();
+            tab.look_for_asked(show_hidden);
         }
         let up = tab.up();
         tab.cursor.resolve(&tab.list, up);
@@ -902,8 +903,9 @@ impl Core {
         self.panes[p].active = t;
         if self.tab(p, t).list.state == ListState::Idle {
             let tab = self.tab_mut(p, t);
-            if !tab.listed {
-                // a folder of the session: gone, it gives its first parent, silently
+            if !tab.listed && tab.missing == Missing::Alert {
+                // a folder of the session: gone, it gives its first parent, silently (but one
+                // the launch asked for)
                 tab.missing = Missing::Climb { alert: None };
             }
             self.list(p, t, fx);
