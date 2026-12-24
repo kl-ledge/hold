@@ -1519,11 +1519,12 @@
     left: 12px;
     top: 64px;
   }
-  /* a conflict keeps its icon by its text; its buttons go under it */
-  .hold-keys-answer {
+  /* a banner keeps its icon by its text; its buttons go under it (the rule of the 0.8.1 banners, spec of the settings
+     not saved: a conflict in Raccourcis, the settings not saved, the file broken or set aside, the notes) */
+  .hold-set-banner {
     flex-wrap: wrap;
   }
-  .hold-keys-answer > .hold-set-banner-text {
+  .hold-set-banner > .hold-set-banner-text {
     flex: 1 1 calc(100% - 28px);
   }
 }

@@ -1599,3 +1599,33 @@ for (const [suffix, ops6] of [
     { name: `ligne-${suffix}-parametres`, state: "normal", ops6, settingsSection: "Volets et onglets" },
   );
 }
+
+// ---- Every banner in a narrow window (C1 of review-qa, 3420577): the buttons go under the text, as the 0.8.1 rule says ----
+// two notes on Général: settings written by hand that Hold could not read
+LOT6["notes-general"] = (s) => {
+  s.settings.notes = [
+    { topic: "general", kind: "unread", text: "theme: unknown variant `sepia`, expected one of `berth`, `system`, `light`, `dark`" },
+    { topic: "general", kind: "unread", text: "startup.tabs: invalid type: integer `2`, expected a string" },
+  ];
+};
+for (const size of [
+  [680, 800],
+  [683, 384],
+]) {
+  STATES.push(
+    ...[
+      ["non-enregistre", "non-enregistre-disque-plein", "Affichage", { last: HIDDEN_MASKED }],
+      ["non-enregistre-mis-de-cote", "non-enregistre-mis-de-cote", "Général"],
+      ["casse", "casse", "Général"],
+      ["notes-general", "notes-general", "Général"],
+      ["keys-notes", "keys-notes", "Raccourcis clavier"],
+    ].map(([scene, ops6, settingsSection, settingsAct]) => ({
+      name: `etroit-${scene}-${size[0]}x${size[1]}`,
+      state: "normal",
+      ops6,
+      settingsSection,
+      settingsAct,
+      size,
+    })),
+  );
+}
