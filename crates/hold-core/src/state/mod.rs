@@ -12,6 +12,7 @@
 //! [`Core::on_password`].
 
 mod accounts;
+mod agents;
 mod archives;
 mod clip;
 mod command;
@@ -34,6 +35,8 @@ mod watch;
 mod account_tests;
 #[cfg(test)]
 mod advanced_tests;
+#[cfg(test)]
+mod agents_tests;
 #[cfg(test)]
 mod archive_tests;
 #[cfg(test)]
@@ -102,6 +105,7 @@ use crate::sort::SortSpec;
 use crate::update::UpdateView;
 
 pub use accounts::{AccountJob, ConnectError};
+pub use agents::AgentId;
 pub use clip::{ClipJob, MenuAt, MenuChoice, MenuJob, MenuTarget, PropertiesJob};
 pub use ops::{
     BinCheckJob, Conflict, ConflictChoice, DestCheckJob, DestRefused, Facts, OpAnswer, OpControl,
@@ -567,6 +571,8 @@ pub struct Core {
     pub(crate) asks: passwords::Asks,
     /// The servers' accounts asked for.
     pub(crate) accounts: accounts::Accounts,
+    /// The agents connected.
+    pub(crate) agents: agents::Agents,
     /// The quick view and the viewer.
     pub(crate) preview: preview::Previews,
     /// The clock the operations' times are read on.
@@ -620,6 +626,7 @@ impl Core {
             ops: ops::Ops::default(),
             asks: passwords::Asks::default(),
             accounts: accounts::Accounts::default(),
+            agents: agents::Agents::default(),
             preview: preview::Previews::default(),
             clock: ops::Clock(Arc::new(std::time::Instant::now)),
             kept: crate::sizes_cache::KeptSizes::default(),
