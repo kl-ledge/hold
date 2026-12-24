@@ -368,6 +368,7 @@ impl Hub {
         });
         // (the searches' results are listed as folders are: ADR 0005)
         let results = Arc::new(ResultsDirs::new(dirs));
+        let copies = core.prefs().copies;
         let inner = Arc::new_cyclic(|me| {
             let clipboard = config.clipboard.map(|source| {
                 let sink: Arc<dyn ClipSink> = Arc::new(ClipTo(me.clone()));
@@ -419,7 +420,9 @@ impl Hub {
                 }),
                 ops: config.ops.map(|source| {
                     let sink: Arc<dyn OpSink> = Arc::new(OpsTo(me.clone()));
-                    Operations::new(source, sink)
+                    let ops = Operations::new(source, sink);
+                    ops.set_copies(copies);
+                    ops
                 }),
                 clipboard,
                 menus,
@@ -865,6 +868,9 @@ impl Inner {
         let Some(ops) = &self.ops else {
             return;
         };
+        if let Some(copies) = fx.copies {
+            ops.set_copies(copies);
+        }
         for job in &fx.ops {
             ops.start(job.clone());
         }
