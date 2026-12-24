@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { ATTRIBUTES_TIP, clampWidth, edgeOf, type Cell } from "../lib/columns";
+import { ATTRIBUTES_TIP, asideTip, clampWidth, edgeOf, type Cell } from "../lib/columns";
 import { columnWidth, intents } from "../lib/ipc";
 import { send } from "../lib/send";
 import type { ColumnId, TabView } from "../lib/snapshot";
@@ -10,17 +10,21 @@ import type { ColumnId, TabView } from "../lib/snapshot";
  * name. Attr. does not sort; its tooltip says its letters. The edge between two headers is pulled to change a width:
  * the pane follows at once and the width is kept on release (`column_width`), without a word on the bottom line and
  * without Annuler (spec, « Affichage (PR 7 et 8) »). Échap during the gesture, or the pointer lost before its release,
- * puts the width back and keeps nothing.
- * @param props - `tab`, the active tab's view; `cells`, the columns; `onPull`, a width being pulled (`null`: none).
+ * puts the width back and keeps nothing. Columns stepped aside for lack of room (`fitCells`) end the headers with
+ * « ⋯ n », its tooltip saying which.
+ * @param props - `tab`, the active tab's view; `cells`, the columns drawn; `aside`, those stepped aside; `onPull`, a
+ * width being pulled (`null`: none).
  * @returns The headers.
  */
 export function ColumnHeaders({
   tab,
   cells,
+  aside = [],
   onPull,
 }: {
   tab: TabView;
   cells: readonly Cell[];
+  aside?: readonly Cell[];
   onPull: (pulled: { id: ColumnId; width: number } | null) => void;
 }) {
   const pull = useRef<{ id: ColumnId; from: number; x: number; sign: 1 | -1; width: number } | null>(null);
@@ -107,6 +111,11 @@ export function ColumnHeaders({
           </button>
         );
       })}
+      {aside.length > 0 && (
+        <span className="hold-column hold-column-more" title={asideTip(aside, tab.sort.key)}>
+          ⋯ {aside.length}
+        </span>
+      )}
     </div>
   );
 }

@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Hold 0.8.1 : la barre des touches de fonction dans une fenêtre étroite</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0}
+.hd{--pane:#221f1b;--side:#1e1b17;--well:#191612;--card:#2c2924;--raise:#35312d;--ink:#f3eee6;--ink2:#a09a93;--line:#f3eee617;--line2:#f3eee62b;--coral:#f27a63}
+.hl{--pane:#fbf7f1;--side:#f3efe9;--well:#efebe5;--card:#fffefb;--raise:#e9e5df;--ink:#251e14;--ink2:#70685c;--line:#251e141c;--line2:#251e1433;--coral:#d6543d}
+.mono{font-family:'Geist Mono',monospace}
+</style>
+</helmet>
+<!-- The bottom of the files window: the status line, the command line, the function key bar -->
+<div class="{{themeClass}}" style="width: {{winW}}; display: flex; flex-direction: column; background: var(--side); color: var(--ink); font-family: 'Geist', system-ui, sans-serif; font-size: 13px; line-height: 20px">
+<div style="margin: 0 6px; padding: 8px 14px; border-radius: 0 0 12px 12px; background: var(--pane); color: var(--ink2); font-size: 12px; border: 1px solid var(--line); border-top: 0">41 dossiers · 6 fichiers, 127,0 Ko</div>
+<div class="mono" style="margin: 6px; padding: 0 14px; height: 32px; display: flex; align-items: center; border-radius: 12px; background: var(--well); border: 1px solid var(--line); color: var(--ink2); font-size: 12px">C:\Users\moi&gt;</div>
+<div role="group" aria-label="Touches de fonction" style="display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; padding: 6px; background: var(--side); border-top: 1px solid var(--line)">
+<sc-for list="{{keys}}" as="k" hint-placeholder-count="7">
+<button title="{{k.title}}" aria-label="{{k.aria}}" style="display: flex; align-items: center; justify-content: center; gap: {{gap}}; min-width: 0; height: 30px; border: 0; border-radius: 8px; background: var(--card); color: var(--ink); font: inherit; white-space: nowrap; overflow: hidden; padding: 0"><span style="font-size: 11px; font-weight: 600; color: var(--coral)">{{k.key}}</span><sc-if value="{{k.label}}" hint-placeholder-val="{{true}}"><span>{{k.label}}</span></sc-if></button>
+</sc-for>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["sombre","clair"],"default":"sombre"},"largeur":{"editor":"number","default":720},"$preview":{"width":720,"height":140}}'>
+class Component extends DCLogic {
+  renderVals() {
+    // The bar's width is the window's, in CSS px (logical px ÷ the interface size).
+    const W = +this.props.largeur || 720;
+    const mode = W >= 1080 ? 'complet' : W >= 700 ? 'court' : 'touches';
+    const keys = [['F3', 'Voir'], ['F4', 'Modifier'], ['F5', 'Copier'], ['F6', 'Déplacer'], ['F7', 'Nouveau dossier', 'Dossier'], ['F8', 'Supprimer'], ['Alt F4', 'Quitter']]
+      .map(([key, full, short]) => ({
+        key,
+        label: mode === 'complet' ? full : mode === 'court' ? (short || full) : '',
+        title: mode === 'complet' ? '' : `${key} ${full}`,
+        aria: `${key} ${full}`,
+      }));
+    return { themeClass: this.props.theme === 'clair' ? 'hl' : 'hd', winW: W + 'px', gap: mode === 'complet' ? '10px' : '4px', keys };
+  }
+}
+</script>
+</body>
+</html>
