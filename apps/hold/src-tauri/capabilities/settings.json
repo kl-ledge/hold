@@ -20,6 +20,7 @@
     "allow-keymap-try",
     "allow-keymap-set",
     "allow-keymap-reset",
+    "allow-keymap-drop-unread",
     "allow-keymap-scheme",
     "allow-keymap-export",
     "allow-keymap-preview",

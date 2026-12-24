@@ -100,6 +100,7 @@ fn main() {
             commands::settings::keymap_try,
             commands::settings::keymap_set,
             commands::settings::keymap_reset,
+            commands::settings::keymap_drop_unread,
             commands::settings::keymap_scheme,
             commands::settings::keymap_export,
             commands::settings::keymap_preview,
