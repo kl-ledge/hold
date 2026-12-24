@@ -161,19 +161,13 @@ pub fn command(terminal: &Terminal, dir: &Path) -> Command {
     }
     match terminal.host {
         TerminalHost::Wt => {
-            // (Windows Terminal reads a `;` as the start of another command: `\;` is one)
-            let mut folder = OsString::new();
-            for (i, part) in dir.to_string_lossy().split(';').enumerate() {
-                if i > 0 {
-                    folder.push("\\;");
-                }
-                folder.push(part);
-            }
-            let mut args = vec!["-d".into(), folder];
+            // (Windows Terminal reads a `;` as the start of another command, in any of its
+            // arguments: `\;` is one)
+            let mut args = vec!["-d".into(), dir.into()];
             args.extend(shell);
             Command {
                 program: "wt.exe",
-                args,
+                args: args.iter().map(wt_escaped).collect(),
             }
         }
         TerminalHost::Console => Command {
@@ -183,9 +177,46 @@ pub fn command(terminal: &Terminal, dir: &Path) -> Command {
     }
 }
 
+/// `arg` with each `;` written `\;`, as Windows Terminal reads it.
+fn wt_escaped(arg: &OsString) -> OsString {
+    let mut out = OsString::new();
+    for (i, part) in arg.to_string_lossy().split(';').enumerate() {
+        if i > 0 {
+            out.push("\\;");
+        }
+        out.push(part);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The review of PR 3, point 5: the folder WSL opens in is escaped too.
+    #[test]
+    fn a_semicolon_is_escaped_in_every_argument_windows_terminal_reads() {
+        let dir = Path::new(r"D:\a;b");
+        let c = command(&term(TerminalHost::Wt, Shell::Wsl, Some("Ubuntu;x")), dir);
+        assert_eq!(
+            c.args,
+            [
+                "-d",
+                r"D:\a\;b",
+                "wsl.exe",
+                "-d",
+                r"Ubuntu\;x",
+                "--cd",
+                r"D:\a\;b"
+            ]
+        );
+        let c = command(&term(TerminalHost::Console, Shell::Wsl, None), dir);
+        assert_eq!(
+            c.args,
+            ["wsl.exe", "--cd", r"D:\a;b"],
+            "the console reads it as it is"
+        );
+    }
 
     #[test]
     fn each_terminal_has_its_command() {
