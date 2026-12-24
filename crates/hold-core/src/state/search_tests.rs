@@ -15,6 +15,7 @@ fn hit(query: &str, path: &str, is_dir: bool) -> Hit {
         path: p.into(),
         is_dir,
         rank: rank(&Query::parse(query), name, is_dir, path.len(), is_system(p)),
+        attrs: 0,
     }
 }
 
@@ -285,7 +286,7 @@ fn footer_lists_pr3_keys() {
         ])
     );
     assert_eq!(v.count_line.as_deref(), Some("1 résultat"));
-    let search_keys: Vec<_> = default_keymap()
+    let search_keys: Vec<_> = default_keymap(crate::keymap::KeyScheme::Hold)
         .into_iter()
         .filter(|b| b.context == KeyContext::Search)
         .collect();

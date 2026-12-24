@@ -122,6 +122,8 @@ async function render(browser, base, shot) {
         invoke: async (cmd, args) => {
           if (cmd === "get_snapshot") return snap;
           if (cmd === "preview_text") return text;
+          // Raccourcis clavier: what the scene's combination answers (states.cjs, lot 6)
+          if (cmd === "keymap_try") return snap.keyTry ?? { kind: "free", keys: args.keys, shown: args.keys };
           if (cmd === "rows")
             return {
               generation: args.generation,
@@ -150,6 +152,9 @@ async function render(browser, base, shot) {
     await route.fulfill({ status: 200, contentType: "image/svg+xml", body: page ? views.page(Number(page[1])) : views.image() });
   });
   const page = await context.newPage();
+  // a snapshot or a page of rows the view refuses leaves an empty window: fail rather than take that picture
+  const refused = [];
+  page.on("console", (m) => /^(rows failed|invalid snapshot rejected)/.test(m.text()) && refused.push(m.text()));
   page.on("pageerror", (e) => console.log("pageerror:", e.message));
   page.on("console", (m) => m.type() === "error" && console.log("console:", m.text()));
   if (shot.settingsSection) {
@@ -161,6 +166,8 @@ async function render(browser, base, shot) {
     if (shot.settingsAct?.type) await page.fill(".hold-set-search input", shot.settingsAct.type);
     if (shot.settingsAct?.click) await page.click(shot.settingsAct.click);
     if (shot.settingsAct?.key) await page.keyboard.press(shot.settingsAct.key);
+    if (shot.settingsAct?.fill) await page.fill(shot.settingsAct.fill[0], shot.settingsAct.fill[1]);
+    for (const k of shot.settingsAct?.press ?? []) await page.keyboard.press(k);
     await page.mouse.move(width - 1, height - 1);
     const file = path.join(outDir, `app-${shot.name}-${theme}.png`);
     await page.screenshot({ path: file });
@@ -196,6 +203,7 @@ async function render(browser, base, shot) {
   });
   if (drift && (Math.abs(drift.size) > 0.5 || Math.abs(drift.date) > 0.5))
     throw new Error(`${shot.name}: columns drift from their headers by ${JSON.stringify(drift)} px`);
+  if (refused.length > 0) throw new Error(`${shot.name}: the view refused its rows: ${refused[0]}`);
   const file = path.join(outDir, `app-${shot.name}-${theme}.png`);
   await page.screenshot({ path: file });
   await context.close();
