@@ -154,7 +154,20 @@ export type Action =
   /** Ctrl =, Ctrl - and Ctrl 0: « Taille de l'interface » a step up, down, back to 100 %. */
   | "uiScaleUp"
   | "uiScaleDown"
-  | "uiScaleReset";
+  | "uiScaleReset"
+  /** Announced by `docs/shortcuts.md`, not in Hold yet: only in Paramètres › Raccourcis clavier (greyed, keys reserved), never in `keymap`. */
+  | "multiRename"
+  | "createLink"
+  | "compareFiles"
+  | "treeView"
+  | "flatView"
+  | "fullScreen"
+  | "commandPalette"
+  | "newWindow"
+  | "compareFolders"
+  | "syncFolders"
+  | "mainMenu"
+  | "help";
 
 /**
  * Where a key works: in the list (from the command line it gives the keyboard back to the list
@@ -513,12 +526,17 @@ export type SettingChange =
   /** « Rétablir cette rubrique »: one step for Annuler; `last.change` is this too. */
   | { key: "reset"; value: SettingsSection }
   /** Only in `last.change`, never sent: what a change of Favoris did (`favoriteEdit`). Once `undone`, it stays this. */
-  | { key: "favorite"; value: FavoriteDone };
+  | { key: "favorite"; value: FavoriteDone }
+  /** Only in `last.change`, never sent: what a change of Raccourcis clavier did (`keymapSet`, `keymapReset`, `keymapScheme`, the import, the export). Once `undone`, it stays this. */
+  | { key: "keys"; value: KeyDone };
 
 /** A section « Rétablir cette rubrique » resets (Favoris has none). */
 export type SettingsSection = "general" | "display" | "panes" | "commandLine" | "copies" | "search" | "archives" | "viewer";
 /** How many settings of each section are not at their default (« Rétablir cette rubrique » greyed at 0). */
-export type NotDefault = Record<SettingsSection, number>;
+export type NotDefault = Record<SettingsSection, number> & {
+  /** Raccourcis clavier: the lines changed (« 2 modifiés »). */
+  keys: number;
+};
 
 /** Thème: « Comme Berth », « Comme Windows », Clair, Sombre. */
 export type ThemeChoice = "berth" | "system" | "light" | "dark";
@@ -630,6 +648,7 @@ export interface Prefs {
     rememberPasswords: RememberPasswords;
   };
   viewer: { wrap: boolean; lineNumbers: boolean; encoding: ViewerEncoding };
+  keyScheme: KeyScheme;
 }
 
 /** Berth's accent, when Berth is installed. */
@@ -678,9 +697,29 @@ export type SettingsFile =
 /** An entry written by hand that Hold could not read; it stays in the file. `topic` is the section that shows it. */
 export interface SettingsNote {
   topic: "keymap" | "favorites" | "general";
+  /** What it says, to sort the notes without reading `text`. */
+  kind: NoteKind;
   /** What was not understood (English, a detail line). */
   text: string;
 }
+
+/**
+ * What a settings note says. `keymap`: an entry or a key not understood (`notAList` … `thirdKey`; `unknownScheme` only
+ * in an export file), or understood and only completed (`quitGetsAltF4`), or a default key an entry took
+ * (`displaced`, « Ctrl+Q now does something else, not QuickView »). `favorites` and `general`: `unread`.
+ */
+export type NoteKind =
+  | "notAList"
+  | "unknownAction"
+  | "noKeys"
+  | "invalidKey"
+  | "refused"
+  | "alreadyBound"
+  | "thirdKey"
+  | "unknownScheme"
+  | "quitGetsAltF4"
+  | "displaced"
+  | "unread";
 
 /** The last change, for the bottom line and its « Annuler ». */
 export interface LastChange {
@@ -729,6 +768,8 @@ export interface SettingsView {
   favorites: FavoriteRow[];
   /** Recherche et index's drives while the window is open (`[]` otherwise). */
   drives: DriveRow[];
+  /** Raccourcis clavier while the window is open (`null` otherwise). */
+  keys: KeysView | null;
 }
 
 /** Where a row is in `favorites` as written: its index in each list, down through `items`. Entries Hold cannot read count, so indexes may skip. */
@@ -1091,3 +1132,184 @@ export interface RowsPage {
 
 /** Why `rows` gave nothing: the generation is old, or the tab is closed. */
 export type Refusal = "stale" | "unknownTab";
+
+// ---- Lot 6: Paramètres › Raccourcis clavier (PR 9) ----
+
+/** The base keys the user's changes are laid over (`keyScheme`): Hold (Total Commander's), or Hold plus Windows Explorer's that take no key of Hold's. */
+export type KeyScheme = "hold" | "explorer";
+
+/** A category of `docs/shortcuts.md`, in its order. */
+export type KeyCategory =
+  "navigation" | "tabs" | "selection" | "files" | "archives" | "display" | "search" | "commandLine" | "copies" | "preview" | "windowTools";
+
+/** A line whose keys change as a block, by their modifier: `Alt 1…9` (a modifier and a digit), `Ctrl Alt lettre` (a modifier and a letter). */
+export type Parametric = "tabGo" | "quickJump";
+
+/** A combination cell of a line: what `keymapTry` and `keymapSet` take is its `action` and `slot`. */
+export interface KeyCell {
+  /** The action the cell's key does: the line's, or the second key's on a line of two (« Page précédente / suivante »: `pageDown`, slot 0). */
+  action: Action;
+  /** 0 or 1. */
+  slot: number;
+  /** In the table's form (`Ctrl+Shift+C`); for a block its first (`Alt+Digit1`); `null`: « Non attribué ». */
+  keys: string | null;
+  /** As Hold writes it: `Ctrl Maj C`, `Alt 1…9`, `Ctrl Alt lettre`. */
+  shown: string | null;
+}
+
+/** A line of Paramètres › Raccourcis clavier. */
+export interface KeyRow {
+  /** The line's action: `keymapReset` takes it. */
+  action: Action;
+  label: string;
+  category: KeyCategory;
+  /** « Pas encore dans Hold »: greyed, keys at half opacity, cells not clickable, no Rétablir. */
+  notYet: boolean;
+  /** Not the scheme's keys: the coral dot after the name, Rétablir active. */
+  changed: boolean;
+  parametric: Parametric | null;
+  /** « Raccourci » and « Autre combinaison »; one cell for a block. */
+  cells: KeyCell[];
+}
+
+/** A category's pill. */
+export interface KeyCategoryView {
+  id: KeyCategory;
+  /** Its title (« Fenêtre et outils »). */
+  label: string;
+  /** Its lines. */
+  count: number;
+  /** Its lines not in Hold yet (« 6 actions de cette catégorie ne sont pas encore dans Hold… »). */
+  notYet: number;
+}
+
+/** An action the two schemes give differently: what « Passer au schéma Explorateur ? » says the scheme changes. */
+export interface SchemeDiffRow {
+  action: Action;
+  label: string;
+  /** Its keys in Hold, as Hold writes them. */
+  hold: string[];
+  /** Its keys in Explorateur. */
+  explorer: string[];
+}
+
+/** Why an entry of `keymap`, or one of its keys, is left out. */
+export type KeySkip =
+  "notAList" | "unknownAction" | "noKeys" | "invalidKey" | "refused" | "alreadyBound" | "thirdKey" | "unknownScheme" | "quitGetsAltF4";
+
+/** A change an import file holds, by line. */
+export interface ImportChange {
+  action: Action;
+  label: string;
+  /** The line's keys in the file, as Hold writes them. */
+  keys: string[];
+  /** Not one of the user's changes now. */
+  new: boolean;
+}
+
+/** A key an import file's change takes from another action (in amber). */
+export interface ImportTaken {
+  /** As Hold writes it. */
+  keys: string;
+  action: Action;
+  label: string;
+  from: Action;
+  fromLabel: string;
+}
+
+/** What an import file holds that this Hold leaves out (« action inconnue de cette version, touche invalide »). */
+export interface ImportIgnored {
+  /** The entry as written (JSON). */
+  entry: string;
+  reason: KeySkip;
+  /** The key left out, for a key. */
+  keys: string | null;
+}
+
+/** The import's preview, from `keymapPreview`. */
+export type KeymapPreview =
+  | { state: "reading"; path: string }
+  /** `reason`: Windows' message. */
+  | { state: "unreadable"; path: string; reason: string }
+  /** « Ce fichier n'est pas un fichier de raccourcis de Hold. » */
+  | { state: "notKeymap"; path: string }
+  /** A `wincmd.ini`: « Importer depuis Total Commander » instead. */
+  | { state: "totalCommander"; path: string }
+  | {
+      state: "ready";
+      path: string;
+      scheme: KeyScheme;
+      /** Written by a newer Hold: « Ce fichier vient d'une version plus récente de Hold : 2 entrées ignorées. » (`ignored.length`). */
+      newer: boolean;
+      changes: ImportChange[];
+      /** 0: « Rien de nouveau : ces 2 changements sont déjà les vôtres. », Importer greyed. */
+      new: number;
+      taken: ImportTaken[];
+      ignored: ImportIgnored[];
+    };
+
+/** Paramètres › Raccourcis clavier (`Snapshot.settings.keys`, while the Settings window is open). */
+export interface KeysView {
+  scheme: KeyScheme;
+  /** Lines changed: « + 2 changements ». */
+  changes: number;
+  categories: KeyCategoryView[];
+  /** The 130 lines, in order. */
+  rows: KeyRow[];
+  schemeDiff: SchemeDiffRow[];
+  /** From the last `keymapPreview`; `null` before one, after an import, once the window closes. */
+  preview: KeymapPreview | null;
+}
+
+/** An action that lost a combination to a change, with what it has left (empty: « n'a plus de touche »). */
+export interface KeyLoser {
+  action: Action;
+  label: string;
+  left: string[];
+}
+
+/** What a change of keys did: the bottom line says it (`last.change` is `{ key: "keys", value }`). Keys as Hold writes them. */
+export type KeyDone =
+  /** « Copier : Ctrl Maj C. »; `keys: null`, one taken away (« Copier : non attribué. » when `now` is empty). */
+  | { kind: "set"; action: Action; label: string; keys: string | null; now: string[] }
+  /** « Alt ↓ va à Favoris ; Historique des dossiers n'a plus de touche. » */
+  | { kind: "taken"; action: Action; label: string; keys: string; from: KeyLoser[] }
+  /** « Favoris et Historique des dossiers ont échangé leurs touches. » */
+  | { kind: "swapped"; action: Action; label: string; other: Action; otherLabel: string }
+  /** « Copier : touches par défaut. » */
+  | { kind: "reset"; action: Action; label: string; from: KeyLoser[] }
+  /** « Raccourcis rétablis : 2 changements effacés. » */
+  | { kind: "resetAll"; changes: number }
+  /** « Retirer ces entrées »: the banner's notes gone with the entries taken out of settings.json. */
+  | { kind: "dropped"; count: number }
+  /** « Schéma : Explorateur. »; `displaced`: the scheme's keys the changes kept took. */
+  | { kind: "scheme"; scheme: KeyScheme; kept: number; displaced: number }
+  /** « Importé : 5 changements, dont 2 nouveaux. » */
+  | { kind: "imported"; changes: number; new: number }
+  /** « Exporté dans <path> : schéma Hold et 2 changements. » (« …, sans changement. » at 0). Not undoable. */
+  | { kind: "exported"; path: string; scheme: KeyScheme; changes: number }
+  /** « Impossible d'enregistrer dans <path> : <reason>. » */
+  | { kind: "exportFailed"; path: string; reason: string };
+
+/** Why a combination cannot be given. */
+export type KeyRefusal = "windows" | "quit" | "character" | "invalid" | "notYet" | "slot" | "parametric";
+
+/** An action that has a combination wanted for another. */
+export interface KeyHolder {
+  action: Action;
+  label: string;
+  keys: string;
+  shown: string;
+}
+
+/** What `keymapTry` answers. */
+export type KeyTry =
+  /** Taken at once: send `keymapSet(…, "take")`. */
+  | { kind: "free"; keys: string; shown: string }
+  /** The conflict banner: « Alt ↓ est déjà pris par « Historique des dossiers ». »; a block lists each key. `swap`: « Échanger » offered. */
+  | { kind: "taken"; keys: string; shown: string; by: KeyHolder[]; swap: boolean }
+  /** « Windows garde Win E pour lui. » (`shown`). */
+  | { kind: "refused"; shown: string; reason: KeyRefusal };
+
+/** The banner's choice: « Prendre la touche » (also for a free key), or « Échanger ». */
+export type KeyResolve = "take" | "swap";
