@@ -1,0 +1,432 @@
+//! Paramètres › Raccourcis clavier in the state (lot 6, PR 9): a key changed acts at once,
+//! the scheme, Rétablir, the export and the import, and what the snapshot says.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::json;
+
+use super::tests::{file, listed};
+use super::*;
+use crate::keymap::{Action, KeyPress, KeyResolve, KeyScheme, KeyTry, match_key};
+use crate::settings::Settings;
+
+fn press(key: &str, code: &str, ctrl: bool, shift: bool) -> KeyPress {
+    KeyPress {
+        key: key.into(),
+        code: code.into(),
+        ctrl,
+        shift,
+        ..KeyPress::default()
+    }
+}
+
+fn last(core: &Core) -> LastChange {
+    core.snapshot().settings.last.expect("a change said")
+}
+
+#[test]
+fn a_changed_key_acts_at_once() {
+    let mut core = listed(r"D:\x", vec![file("a.txt", 1)]);
+    assert!(matches!(
+        core.keymap_try(Action::Favorites, 0, "Ctrl+Shift+D"),
+        KeyTry::Free { .. }
+    ));
+    core.keymap_set(
+        Action::Favorites,
+        0,
+        Some("Ctrl+Shift+D".into()),
+        KeyResolve::Take,
+    );
+    let snap = core.snapshot();
+    assert_eq!(
+        match_key(&snap.keymap, &press("D", "KeyD", true, true)),
+        Some(Action::Favorites),
+        "the files window's next frame"
+    );
+    assert_eq!(
+        match_key(&snap.keymap, &press("d", "KeyD", true, false)),
+        None
+    );
+    assert_eq!(
+        core.settings().keymap,
+        json!([{ "action": "favorites", "keys": ["Ctrl+Shift+D"] }]),
+        "saved in the shape keymap always had"
+    );
+    let l = last(&core);
+    assert!(l.undoable);
+    assert_eq!(
+        l.change,
+        SettingChange::Key(KeyDone::Set {
+            action: Action::Favorites,
+            label: "Dossiers favoris".into(),
+            keys: Some("Ctrl Maj D".into()),
+            now: vec!["Ctrl Maj D".into()],
+        })
+    );
+    // the function key bar follows
+    core.keymap_set(Action::CopyToOther, 0, Some("F9".into()), KeyResolve::Take);
+    let bar = core.snapshot().function_keys;
+    let f5 = bar
+        .iter()
+        .find(|k| k.action == Action::CopyToOther)
+        .unwrap();
+    assert_eq!(f5.key.as_deref(), Some("F9"));
+    // Annuler puts the keys back
+    core.undo_setting();
+    let bar = core.snapshot().function_keys;
+    let f5 = bar
+        .iter()
+        .find(|k| k.action == Action::CopyToOther)
+        .unwrap();
+    assert_eq!(f5.key.as_deref(), Some("F5"));
+    assert!(last(&core).undone);
+    // a refused key changes nothing, and says nothing
+    let seq = last(&core).seq;
+    core.keymap_set(Action::TabNew, 0, Some("Alt+Tab".into()), KeyResolve::Take);
+    assert_eq!(last(&core).seq, seq);
+}
+
+#[test]
+fn take_says_who_lost_the_key() {
+    let mut core = listed(r"D:\x", vec![]);
+    core.keymap_set(
+        Action::Favorites,
+        0,
+        Some("Alt+ArrowDown".into()),
+        KeyResolve::Take,
+    );
+    assert_eq!(
+        last(&core).change,
+        SettingChange::Key(KeyDone::Taken {
+            action: Action::Favorites,
+            label: "Dossiers favoris".into(),
+            keys: "Alt ↓".into(),
+            from: vec![KeyLoser {
+                action: Action::History,
+                label: "Historique des dossiers".into(),
+                left: vec![],
+            }],
+        })
+    );
+    core.undo_setting();
+    core.keymap_set(
+        Action::Favorites,
+        0,
+        Some("Alt+ArrowDown".into()),
+        KeyResolve::Swap,
+    );
+    assert!(matches!(
+        last(&core).change,
+        SettingChange::Key(KeyDone::Swapped {
+            other: Action::History,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn the_snapshot_has_the_keys_while_the_window_is_open() {
+    let mut core = listed(r"D:\x", vec![]);
+    assert!(
+        core.snapshot().settings.keys.is_none(),
+        "light for the files window"
+    );
+    core.settings_window_open(true);
+    let keys = core.snapshot().settings.keys.expect("the window is open");
+    assert_eq!(keys.rows.len(), 130);
+    assert_eq!(keys.scheme, KeyScheme::Hold);
+    assert_eq!(keys.changes, 0);
+    let counts: Vec<(String, usize, usize)> = keys
+        .categories
+        .iter()
+        .map(|c| (c.label.clone(), c.count, c.not_yet))
+        .collect();
+    assert_eq!(counts[0], ("Navigation".into(), 20, 0));
+    assert_eq!(counts[10], ("Fenêtre et outils".into(), 8, 6));
+    let row = |label: &str| keys.rows.iter().find(|r| r.label == label).unwrap().clone();
+    let parent = row("Dossier parent");
+    assert_eq!(parent.cells.len(), 2);
+    assert_eq!(parent.cells[1].shown.as_deref(), Some("Ctrl PgPréc"));
+    assert_eq!(parent.cells[1].keys.as_deref(), Some("Ctrl+PageUp"));
+    let page = row("Page précédente / suivante");
+    assert_eq!(
+        (page.cells[1].action, page.cells[1].slot),
+        (Action::PageDown, 0),
+        "the second key is another action's"
+    );
+    let tabs = row("Aller à l’onglet 1 à 9");
+    assert_eq!(tabs.parametric, Some(crate::keymap::Parametric::TabGo));
+    assert_eq!(tabs.cells.len(), 1);
+    assert_eq!(tabs.cells[0].shown.as_deref(), Some("Alt 1…9"));
+    assert_eq!(
+        row("Saut rapide par nom").cells[0].shown.as_deref(),
+        Some("Ctrl Alt lettre")
+    );
+    let help = row("Aide");
+    assert!(help.not_yet);
+    assert_eq!(help.cells[0].shown.as_deref(), Some("F1"));
+    assert_eq!(keys.scheme_diff.len(), 4);
+    // a change: the dot, the count, the section's counter
+    core.keymap_set(
+        Action::Favorites,
+        0,
+        Some("Alt+ArrowDown".into()),
+        KeyResolve::Take,
+    );
+    let view = core.snapshot().settings;
+    let keys = view.keys.unwrap();
+    assert_eq!(
+        keys.changes, 2,
+        "Favoris, and Historique which lost its key"
+    );
+    assert!(
+        keys.rows
+            .iter()
+            .find(|r| r.label == "Dossiers favoris")
+            .unwrap()
+            .changed
+    );
+    assert_eq!(view.not_default.keys, 2);
+    core.settings_window_open(false);
+    assert!(core.snapshot().settings.keys.is_none());
+}
+
+#[test]
+fn reset_one_line_or_all_keeps_the_scheme() {
+    let mut core = listed(r"D:\x", vec![]);
+    core.keymap_scheme(KeyScheme::Explorer, true);
+    core.keymap_set(Action::Refresh, 1, Some("F9".into()), KeyResolve::Take);
+    core.keymap_set(Action::TabNew, 1, Some("F12".into()), KeyResolve::Take);
+    core.keymap_reset(Some(Action::Refresh));
+    assert!(matches!(
+        last(&core).change,
+        SettingChange::Key(KeyDone::Reset {
+            action: Action::Refresh,
+            ..
+        })
+    ));
+    assert_eq!(
+        core.settings().keymap,
+        json!([{ "action": "tabNew", "keys": ["Ctrl+T", "F12"] }])
+    );
+    core.keymap_reset(None);
+    assert_eq!(
+        last(&core).change,
+        SettingChange::Key(KeyDone::ResetAll { changes: 1 })
+    );
+    assert_eq!(core.settings().keymap, json!([]));
+    assert_eq!(
+        core.settings().prefs.key_scheme,
+        KeyScheme::Explorer,
+        "the scheme stays"
+    );
+    // nothing left to reset: nothing said
+    let seq = last(&core).seq;
+    core.keymap_reset(None);
+    assert_eq!(last(&core).seq, seq);
+}
+
+#[test]
+fn the_scheme_changes_the_keys_at_once() {
+    let mut core = listed(r"D:\x", vec![]);
+    core.keymap_set(
+        Action::History,
+        0,
+        Some("Alt+ArrowUp".into()),
+        KeyResolve::Take,
+    );
+    core.keymap_scheme(KeyScheme::Explorer, true);
+    assert_eq!(core.settings().prefs.key_scheme, KeyScheme::Explorer);
+    assert_eq!(
+        last(&core).change,
+        SettingChange::Key(KeyDone::Scheme {
+            scheme: KeyScheme::Explorer,
+            kept: 2,
+            displaced: 1,
+        })
+    );
+    let alt_up = KeyPress {
+        key: "ArrowUp".into(),
+        code: "ArrowUp".into(),
+        alt: true,
+        ..KeyPress::default()
+    };
+    let n = KeyPress {
+        key: "N".into(),
+        code: "KeyN".into(),
+        ctrl: true,
+        shift: true,
+        ..KeyPress::default()
+    };
+    let table = core.snapshot().keymap;
+    assert_eq!(
+        match_key(&table, &alt_up),
+        Some(Action::History),
+        "the change wins"
+    );
+    assert_eq!(match_key(&table, &n), Some(Action::NewFolder));
+    core.undo_setting();
+    assert_eq!(core.settings().prefs.key_scheme, KeyScheme::Hold);
+    // given up
+    core.keymap_scheme(KeyScheme::Explorer, false);
+    assert_eq!(core.settings().keymap, json!([]));
+    assert_eq!(
+        match_key(&core.snapshot().keymap, &alt_up),
+        Some(Action::Parent)
+    );
+}
+
+#[test]
+fn export_and_import_go_through_a_worker() {
+    let mut core = listed(r"D:\x", vec![]);
+    core.keymap_set(
+        Action::Favorites,
+        0,
+        Some("Ctrl+Shift+D".into()),
+        KeyResolve::Take,
+    );
+    let path = PathBuf::from(r"D:\Sauvegardes\hold-raccourcis.json");
+    let fx = core.keymap_export(path.clone());
+    let [KeymapFileJob::Write { path: to, text }] = fx.keymap_files.as_slice() else {
+        panic!("one file to write: {:?}", fx.keymap_files);
+    };
+    assert_eq!(to, &path);
+    let text = text.clone();
+    core.on_keymap_written(&path, Ok(()));
+    assert_eq!(
+        last(&core).change,
+        SettingChange::Key(KeyDone::Exported {
+            path: path.to_string_lossy().into_owned(),
+            scheme: KeyScheme::Hold,
+            changes: 1,
+        })
+    );
+    assert!(!last(&core).undoable);
+    core.on_keymap_written(
+        &path,
+        Err(FileFault {
+            code: Some(5),
+            text: "denied".into(),
+        }),
+    );
+    assert!(matches!(
+        last(&core).change,
+        SettingChange::Key(KeyDone::ExportFailed { ref reason, .. }) if reason == "erreur 5"
+    ));
+    // the keys back to the defaults, then the file imported
+    core.keymap_reset(None);
+    core.settings_window_open(true);
+    let fx = core.keymap_preview(path.clone());
+    let [
+        KeymapFileJob::Read {
+            seq, import: false, ..
+        },
+    ] = fx.keymap_files.as_slice()
+    else {
+        panic!("one file to read");
+    };
+    let seq = *seq;
+    assert!(matches!(
+        core.snapshot().settings.keys.unwrap().preview,
+        Some(KeymapPreview::Reading { .. })
+    ));
+    core.on_keymap_read(seq, &path, false, Ok(text.clone().into_bytes()));
+    let Some(KeymapPreview::Ready { changes, new, .. }) =
+        core.snapshot().settings.keys.unwrap().preview
+    else {
+        panic!("the preview");
+    };
+    assert_eq!((changes.len(), new), (1, 1));
+    assert_eq!(
+        core.settings().keymap,
+        json!([]),
+        "the preview changes nothing"
+    );
+    let fx = core.keymap_import(path.clone());
+    let [
+        KeymapFileJob::Read {
+            seq, import: true, ..
+        },
+    ] = fx.keymap_files.as_slice()
+    else {
+        panic!("read again");
+    };
+    let seq = *seq;
+    // (an answer to the read before is late)
+    core.on_keymap_read(seq - 1, &path, false, Ok(b"{}".to_vec()));
+    core.on_keymap_read(seq, &path, true, Ok(text.into_bytes()));
+    assert_eq!(
+        core.settings().keymap,
+        json!([{ "action": "favorites", "keys": ["Ctrl+Shift+D"] }])
+    );
+    assert_eq!(
+        last(&core).change,
+        SettingChange::Key(KeyDone::Imported { changes: 1, new: 1 })
+    );
+    core.undo_setting();
+    assert_eq!(core.settings().keymap, json!([]));
+    // a file that cannot be read, or is not a keys file
+    let fx = core.keymap_preview(PathBuf::from(r"D:\x\wincmd.ini"));
+    let [KeymapFileJob::Read { seq, .. }] = fx.keymap_files.as_slice() else {
+        panic!("read");
+    };
+    core.on_keymap_read(
+        *seq,
+        Path::new(r"D:\x\wincmd.ini"),
+        false,
+        Ok(b"[Configuration]".to_vec()),
+    );
+    assert!(matches!(
+        core.snapshot().settings.keys.unwrap().preview,
+        Some(KeymapPreview::TotalCommander { .. })
+    ));
+    let fx = core.keymap_import(PathBuf::from(r"D:\x\y.json"));
+    let [KeymapFileJob::Read { seq, .. }] = fx.keymap_files.as_slice() else {
+        panic!("read");
+    };
+    core.on_keymap_read(
+        *seq,
+        Path::new(r"D:\x\y.json"),
+        true,
+        Err(FileFault {
+            code: Some(2),
+            text: "not found".into(),
+        }),
+    );
+    assert!(matches!(
+        core.snapshot().settings.keys.unwrap().preview,
+        Some(KeymapPreview::Unreadable { ref reason, .. }) if reason == "erreur 2"
+    ));
+    assert_eq!(core.settings().keymap, json!([]));
+}
+
+#[test]
+fn a_scheme_written_by_hand_is_read_again() {
+    let mut core = listed(r"D:\x", vec![]);
+    let before = core.settings();
+    let mut read = Settings::default();
+    read.prefs.key_scheme = KeyScheme::Explorer;
+    core.reload_settings(Some(before), read, Vec::new());
+    assert_eq!(core.settings().prefs.key_scheme, KeyScheme::Explorer);
+    let n = KeyPress {
+        key: "N".into(),
+        code: "KeyN".into(),
+        ctrl: true,
+        shift: true,
+        ..KeyPress::default()
+    };
+    assert_eq!(
+        match_key(&core.snapshot().keymap, &n),
+        Some(Action::NewFolder)
+    );
+    // and a file of 0.5.0, without it, is Hold's
+    let s: Settings = serde_json::from_value(json!({ "version": 2 })).unwrap();
+    assert_eq!(s.prefs.key_scheme, KeyScheme::Hold);
+    let s: Settings =
+        serde_json::from_value(json!({ "version": 2, "keyScheme": "dvorak" })).unwrap();
+    assert_eq!(
+        s.prefs.key_scheme,
+        KeyScheme::Hold,
+        "a wrong value takes the default"
+    );
+}
