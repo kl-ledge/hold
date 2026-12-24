@@ -3,8 +3,8 @@
 use hold_core::settings::WindowPlace;
 use tauri::window::Color;
 use tauri::{
-    AppHandle, Manager, PhysicalPosition, PhysicalSize, Theme, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder, WindowEvent,
+    AppHandle, LogicalSize, Manager, PhysicalPosition, PhysicalSize, Theme, WebviewUrl,
+    WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
 use hold_win::window::{set_dark_frame, set_round_corners};
@@ -13,7 +13,7 @@ use hold_win::window::{set_dark_frame, set_round_corners};
 pub const MAIN: &str = "main";
 
 /// The least the files window's inside is, at 100 %.
-const MIN_SIZE: (f64, f64) = (720.0, 420.0);
+pub(crate) const MIN_SIZE: (f64, f64) = (720.0, 420.0);
 
 /// The page's background before the page paints, as the theme's `--at-pane`
 /// (`styles/tokens.css`): no white flash at start, nor when the theme changes.
@@ -53,6 +53,7 @@ pub fn create_main(app: &AppHandle, place: Option<WindowPlace>) -> tauri::Result
     let _ = window.set_zoom(crate::publish::zoom_of(look.ui_scale));
     dress(&window);
     put(&window, place, MIN_SIZE);
+    follow_scale(&window, MIN_SIZE, crate::publish::zoom_of(look.ui_scale));
     window.show()?;
     let follower = window.clone();
     window.on_window_event(move |event| {
@@ -222,6 +223,44 @@ pub(crate) fn put(window: &WebviewWindow, place: Option<WindowPlace>, min: (f64,
     }
 }
 
+/// The least a window's inside is with the page zoomed by `zoom` (« Taille de l'interface »),
+/// in logical pixels: `min` at 100 %, grown with the zoom so that the page keeps `min` of its
+/// own pixels, but never past `room`, what the screen's taskbar leaves (`None`: not known).
+fn scaled_min(min: (f64, f64), zoom: f64, room: Option<(f64, f64)>) -> (f64, f64) {
+    let (width, height) = (min.0 * zoom, min.1 * zoom);
+    match room {
+        Some((w, h)) => (width.min(w), height.min(h)),
+        None => (width, height),
+    }
+}
+
+/// The window's least size follows the page's zoom ([`scaled_min`]), and a window smaller than
+/// it grows, whole on its screen; a maximized one stays as it is.
+pub(crate) fn follow_scale(window: &WebviewWindow, min: (f64, f64), zoom: f64) {
+    let monitor = window.current_monitor().ok().flatten();
+    let room = monitor.as_ref().map(|m| {
+        let area = m.work_area().size.to_logical::<f64>(m.scale_factor());
+        (area.width, area.height)
+    });
+    let least = scaled_min(min, zoom, room);
+    let _ = window.set_min_size(Some(LogicalSize::new(least.0, least.1)));
+    if window.is_maximized().unwrap_or(false) {
+        return;
+    }
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let Ok(now) = window.inner_size().map(|s| s.to_logical::<f64>(scale)) else {
+        return;
+    };
+    if now.width < least.0 || now.height < least.1 {
+        let _ = window.set_size(LogicalSize::new(
+            now.width.max(least.0),
+            now.height.max(least.1),
+        ));
+        // (grown, it may stick out of its screen)
+        put(window, None, least);
+    }
+}
+
 /// How far below its corner the window's inside begins.
 fn edge_above(window: &WebviewWindow) -> i32 {
     match (window.inner_position(), window.outer_position()) {
@@ -281,6 +320,23 @@ pub(crate) fn follow_theme(window: &WebviewWindow, theme: Theme) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The lead's decision (2026-12-24): the least size follows « Taille de l'interface »,
+    /// within the screen.
+    #[test]
+    fn the_least_size_follows_the_interface_s_size_within_the_screen() {
+        assert_eq!(scaled_min(MIN_SIZE, 1.0, None), (720.0, 420.0));
+        assert_eq!(scaled_min(MIN_SIZE, 1.5, None), (1080.0, 630.0));
+        assert_eq!(
+            scaled_min(MIN_SIZE, 2.0, Some((1920.0, 1032.0))),
+            (1440.0, 840.0)
+        );
+        // (a laptop at 150 %: 1280 × 672 logical pixels left by the taskbar)
+        assert_eq!(
+            scaled_min(MIN_SIZE, 2.0, Some((1280.0, 672.0))),
+            (1280.0, 672.0)
+        );
+    }
 
     #[test]
     fn the_window_opens_whole_on_a_screen() {

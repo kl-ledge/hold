@@ -121,7 +121,14 @@ impl TauriOut {
                 None => *last = None,
                 Some(_) if *last == Some(scale) => {}
                 Some(window) => match window.set_zoom(zoom_of(scale)) {
-                    Ok(()) => *last = Some(scale),
+                    Ok(()) => {
+                        *last = Some(scale);
+                        let min = match label {
+                            MAIN => crate::window::MIN_SIZE,
+                            _ => crate::settings_window::MIN_SIZE,
+                        };
+                        crate::window::follow_scale(&window, min, zoom_of(scale));
+                    }
                     Err(e) => self.log(&format!("zoom {label}: {e}")),
                 },
             }
