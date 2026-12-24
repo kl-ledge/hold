@@ -1,5 +1,5 @@
-import type { FavoriteDone, FavoriteRow, LastChange, SettingsSection } from "../lib/snapshot";
-import { LABELS, SECTION_NAMES, valueText, type FactContext } from "./facts";
+import type { ColumnId, FavoriteDone, FavoriteRow, LastChange, SettingsSection } from "../lib/snapshot";
+import { COLUMN_NAMES, LABELS, SECTION_NAMES, valueText, type FactContext } from "./facts";
 import { historyText } from "./sections";
 
 /** How long the bottom line shows a change or a reading (spec, « Ligne du bas »). */
@@ -22,10 +22,12 @@ export interface ChangeDetail {
   exclusion: { kind: "added" | "removed"; entry: string } | { kind: "restored" } | null;
   /** The last move of Favoris kept its row in the same list (Alt ↑ ↓, a drop between rows of the same level). */
   movedWithin: boolean;
+  /** The last change of Colonnes: a column shown or hidden, or their order changed. */
+  column: { kind: "shown" | "hidden"; id: ColumnId } | { kind: "order" } | null;
 }
 
 /** No detail yet. */
-export const NO_DETAIL: ChangeDetail = { resetCount: 0, exclusion: null, movedWithin: false };
+export const NO_DETAIL: ChangeDetail = { resetCount: 0, exclusion: null, movedWithin: false, column: null };
 
 /**
  * What the bottom line says after a change (spec, « Textes » and « Compléments pour la PR 5 », validated by the owner
@@ -54,6 +56,9 @@ export function changeText(last: LastChange, ctx: FactContext, detail: ChangeDet
       return change.key === "indexDrive" ? `${change.value.letter}: ${change.value.on ? "ajouté à l’index" : "retiré de l’index"}.` : "";
     case "indexExcluded":
       return undone ? "Annulé : les dossiers exclus reviennent comme avant." : exclusionText(detail.exclusion);
+    case "columns":
+      // (spec « Affichage (PR 7 et 8) »; the line once undone is as the other lists', not written in the spec)
+      return undone ? "Annulé : les colonnes reviennent comme avant." : columnText(detail.column);
     case "favorite":
       return undone ? "Annulé : les favoris reviennent comme avant." : favoriteText(change.value, favorites, detail.movedWithin);
     default: {
@@ -73,6 +78,17 @@ function exclusionText(exclusion: ChangeDetail["exclusion"]): string {
   if (!exclusion) return "";
   if (exclusion.kind === "restored") return "Liste des exclusions rétablie.";
   return exclusion.kind === "added" ? `Exclusion ajoutée : ${exclusion.entry}.` : `Exclusion retirée : ${exclusion.entry}.`;
+}
+
+/**
+ * The line after a change of Colonnes: « Colonne Attributs affichée. », « Colonnes : ordre changé. ».
+ * @param column - What it was.
+ * @returns The line.
+ */
+function columnText(column: ChangeDetail["column"]): string {
+  if (!column) return "";
+  if (column.kind === "order") return "Colonnes : ordre changé.";
+  return `Colonne ${COLUMN_NAMES[column.id]} ${column.kind === "shown" ? "affichée" : "masquée"}.`;
 }
 
 /**
