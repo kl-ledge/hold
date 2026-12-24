@@ -483,7 +483,7 @@ Relevé d'avance par design-ux (annuler, vide, en cours, erreur), complété par
 
 ### À faire valider par le propriétaire
 
-- **Favori ou groupe déplacé au même niveau** (`Alt ↑` `Alt ↓`, glisser entre deux lignes) : « Favori déplacé : Projets. », « Groupe déplacé : Travail. », avec Annuler (sur le modèle de « Règle déplacée : Archives. »). Un groupe sans aucun favori, même avec des sous-groupes vides, se retire sans confirmation (la confirmation est pour un groupe non vide) : « Groupe retiré : Travail. », avec Annuler.
+- **Favori ou groupe déplacé au même niveau** (`Alt ↑` `Alt ↓`, glisser entre deux lignes ; validé par le propriétaire à 12:39Z) : « Favori déplacé : Projets. », « Groupe déplacé : Travail. », avec Annuler (sur le modèle de « Règle déplacée : Archives. »). Un groupe sans aucun favori, même avec des sous-groupes vides, se retire sans confirmation (la confirmation est pour un groupe non vide) : « Groupe retiré : Travail. », avec Annuler.
 - **Aperçu quand le volet n'a aucun fichier visé, ou aucun fichier** (validé par le propriétaire à 12:32Z) : Hold complète avec des noms tirés des masques, « exemple.zip », « exemple.7z » (sans taille), et pour un attribut « exemple.txt » ; les fichiers non visés manquants restent absents.
 
 ## Dernier passage sur les PR 6 à 12 (design-ux, 12:40Z ; à faire valider par le propriétaire)
