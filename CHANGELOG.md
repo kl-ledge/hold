@@ -2,11 +2,29 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
-## Unreleased
+## 0.8.2 - 2026-12-24
+
+Two subjects: the narrow layout that 0.8.1 announced and did not have, and agents that read through Hold, the first of three parts. The narrow layout: Hold in a narrow or low window, as on a small screen with the interface at 175 or 200 %, down to the window's least size (720 × 420 at 100 %). Tested on Linux, its renders at the spec's widths and heights included, and tried in a Windows window (WebView2) before its last two fixes to the dialogs (docs/specs/2026-12-24-hold-0.8.1-etroit-design.md). The agents: tested on Windows before the last merge of main, and driven over MCP from WSL on a debug build before the last fixes; not tried with Claude Code itself as the client (docs/specs/2026-12-24-hold-agents-design.md). Neither is tried by the owner yet.
 
 ### Features
 
-- agents (Claude Code and other MCP clients, on Windows or in WSL) read through the open Hold with `hold-mcp.exe`: the drives and the panes, folders and archives, searches by name and in files; nothing moves on screen, but when the agent shows a folder or a file. `"agents": false` in `settings.json` turns it off at once, and ends the connections under way. The installer does not bring `hold-mcp.exe` yet
+- Paramètres in a narrow window: under 1040 px a row's label goes above its setting (a switch alone stays on its label's line), the lists take the page's width, and the bottom line's message wraps on two lines; under 840 px the sections' column and the page's margins tighten; a choice wider than its place, as « À l'ouverture », puts its options one per line. Nothing scrolls sideways any more, at 175 or 200 % either
+- Raccourcis clavier in a narrow window: the search takes its own line, the categories become a list (« Tout 130 ▾ »), and each action is on two lines, its name above, its combinations below (« ou » before the second)
+- the function-key bar: under 1080 px a short label, « F7 Dossier »; under 700 px the keys alone. The tooltip then gives the whole label, and a screen reader always reads it whole
+- two panes in a narrow window: Nom keeps at least 120 px, and Attr., Ext., Modifié then Taille step aside, in that order, behind « ⋯ n » at the end of the header, whose tooltip says which and how to get them back (a wider window, or one pane with Ctrl F11). They stay ticked in Affichage › Colonnes, and come back with their width as the room comes back; Ext. aside puts the extension back in the name. In a search's results Dossier never goes: it shrinks down to 96 px, its path cut in the middle
+- a low window: under 560 px of height the function-key bar folds (its keys still work) and the copies card follows the bottom; under 480 px the panes' status lines fold, and the active pane's shows at the right of the command line, giving way to what is typed
+- Paramètres under 560 px of height: the section's head scrolls with its page, the sections' column scrolls, and Raccourcis clavier opens scrolled to its search
+- dialogs are never taller than the window less 32 px (in Paramètres at every height, in the files window under 560 px): their content scrolls and their buttons stay in view. Couleurs des fichiers' rule dialog scrolls one body at every height, so its preview no longer loses its rows
+- agents (Claude Code and other MCP clients, on Windows or in WSL) read through the open Hold with `hold-mcp.exe` and its five tools: `status`, `list_folder`, `search_names`, `search_files` and `show`. They talk to Hold over a pipe kept to the Windows account; nothing moves on screen, except when an agent shows a folder or a file. `"agents": false` in `settings.json` turns it off at once, and ends the connections under way; written there, any value other than `true` turns it off
+
+### Known limits
+
+- the agents' access is on by default, and Paramètres has no switch for it yet (it comes with the agents' second part). While Hold is open, any program run under the same Windows account, in WSL too, can connect through `hold-mcp.exe` and read the names, sizes and dates of the files and folders that account can read, archives' content included, which files hold a given text, the drives, the folder of each pane and the entries marked, and bring Hold's window to the front; the content of a file is never given. No other account can connect. To turn it off, write `"agents": false` in `%APPDATA%\Hold\settings.json` (any value other than `true` turns it off): it takes effect at once, and ends the connections under way
+- the installer does not bring `hold-mcp.exe` yet
+- from a `/mnt/c` folder in WSL, `hold-mcp.exe` needs `--distro <name>`
+- `search_files` cannot take a least and a greatest size together, nor « modified before »: Alt F7's rules do not carry them
+- when `settings.json` cannot be used at launch, the agents stay off for that run
+- a move from two drives, when the second folder holds a junction: Windows moves it and may ask its own question about a file just moved. « Remplacer » there can lose that file
 
 ## 0.8.1 - 2026-12-24
 
