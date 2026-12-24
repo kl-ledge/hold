@@ -5,6 +5,8 @@ import type { Installed, SettingChange, SettingsSection, SettingsValues, Termina
 export interface FactContext {
   /** Berth is installed (« Comme Berth » is offered). */
   berth: boolean;
+  /** The theme follows Berth (installed, and « Comme Berth » chosen): only then is an accent left to it. */
+  followsBerth: boolean;
   /** What this PC has, for the terminal chosen by default. */
   terminals: Installed | null;
 }
@@ -77,6 +79,7 @@ export function shellName(terminal: Terminal): string {
     case "cmd":
       return "Invite de commandes";
     case "wsl":
+      // (a distribution not named is the default one, which effectiveTerminal names: this is only for none installed)
       return `${terminal.distro ?? "WSL"} (WSL)`;
   }
 }
@@ -89,6 +92,8 @@ export function shellName(terminal: Terminal): string {
  * @returns The terminal the lists show.
  */
 export function effectiveTerminal(chosen: Terminal | null, installed: Installed | null): Terminal {
+  // WSL without a distribution opens the default one, the first `wsl -l` lists: it shows under its name
+  if (chosen?.shell === "wsl" && chosen.distro === null && installed?.distros[0]) return { ...chosen, distro: installed.distros[0] };
   if (chosen) return chosen;
   return { host: installed?.wt ? "wt" : "console", shell: installed?.pwsh ? "pwsh" : "powershell", distro: null };
 }
@@ -172,7 +177,7 @@ export function valueText(change: SettingChange, ctx: FactContext): string {
   if (choices && typeof change.value === "string") return choices[change.value] ?? change.value;
   switch (change.key) {
     case "accent":
-      if (change.value === null) return ctx.berth ? "celui de Berth" : ACCENT_TINTS.coral.name;
+      if (change.value === null) return ctx.followsBerth ? "celui de Berth" : ACCENT_TINTS.coral.name;
       return ACCENT_TINTS[change.value].name;
     case "newTabSort":
       return sortText(change.value.by, change.value.desc);
