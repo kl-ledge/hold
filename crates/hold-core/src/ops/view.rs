@@ -115,6 +115,16 @@ pub enum QuestionView {
         /// `Il faut 12,4 Go sur E: ; 3,1 Go sont libres.`
         text: String,
     },
+    /// « Supprimer définitivement », which an agent asks: nothing is deleted before the answer.
+    #[serde(rename_all = "camelCase")]
+    Delete {
+        /// The operation it will be.
+        op: OpId,
+        /// How many items.
+        count: u32,
+        /// The whole path of each.
+        paths: Vec<String>,
+    },
 }
 
 /// What the copies window, its indicator and Ctrl Z show.
@@ -135,6 +145,9 @@ pub struct OpsView {
     pub indicator: Option<Indicator>,
     /// The question asked.
     pub question: Option<QuestionView>,
+    /// The name of the agent whose question it is; `None` for the person's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_by: Option<String>,
     /// Ctrl Z does something.
     pub can_undo: bool,
     /// Ctrl Y does something.

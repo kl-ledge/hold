@@ -221,6 +221,8 @@ struct Op {
     fatal: Option<String>,
     /// Links left out, of an archive or of what is compressed.
     links: u64,
+    /// Its question answered, for its thread, which gets it once its disks are free again.
+    answer: Option<OpAnswer>,
     /// What its card says once all went well, when that is more than its title.
     result: Option<String>,
     /// « File d'attente »: behind the queue.
@@ -313,12 +315,20 @@ enum Question {
         op: OpId,
         text: String,
     },
+    /// An agent's permanent deletion, to allow: no operation yet. What it would delete is here and
+    /// nowhere else until then, so that it is what was shown.
+    Approval {
+        op: OpId,
+        work: Work,
+    },
 }
 
 impl Question {
     fn op(&self) -> OpId {
         match self {
-            Question::Conflicts { op, .. } | Question::Room { op, .. } => *op,
+            Question::Conflicts { op, .. }
+            | Question::Room { op, .. }
+            | Question::Approval { op, .. } => *op,
         }
     }
 }
@@ -368,6 +378,8 @@ pub(crate) struct Ops {
     queue: Queue,
     window: OpsWindow,
     questions: VecDeque<Question>,
+    /// The agent's operation whose question the person opened (« Répondre »).
+    opened: Option<OpId>,
     history: History,
     dialog: Option<Dialog>,
     /// Operations that wait for their archive's password.
@@ -521,6 +533,7 @@ impl Core {
             let (p, t) = self.active();
             self.open_dialog(p, t, DialogKind::Quit, Vec::new(), None);
         } else {
+            self.ops.opened = None;
             fx.quit = true;
         }
     }
@@ -789,16 +802,98 @@ impl Core {
         told.any(|d| path::below(dest, d).is_some())
     }
 
-    /// Whether an operation of the person asks something (a conflict, the room).
+    /// Whether a question is on screen: a conflict, the room, an agent's.
     pub(super) fn has_question(&self) -> bool {
         self.shown_question().is_some()
     }
 
-    /// The place of the question on screen: the first asked of the person's operations. An agent's
-    /// waits without a window.
+    /// Whether an operation of the person asks something (a conflict, the room).
+    pub(super) fn has_own_question(&self) -> bool {
+        self.own_question().is_some()
+    }
+
+    /// The place of the first question asked by the person's operations.
+    fn own_question(&self) -> Option<usize> {
+        self.ops.questions.iter().position(|q| !self.is_agents(q))
+    }
+
+    /// Whether `q` is asked for an agent.
+    fn is_agents(&self, q: &Question) -> bool {
+        match q {
+            Question::Approval { .. } => true,
+            Question::Conflicts { op, .. } | Question::Room { op, .. } => self.is_agent_op(*op),
+        }
+    }
+
+    /// The place of the question on screen: the person's first, else the agent's they opened, once
+    /// no window of theirs is open.
     fn shown_question(&self) -> Option<usize> {
-        let agents = |id: OpId| (self.ops.list.iter()).any(|o| o.id == id && !o.persons());
-        self.ops.questions.iter().position(|q| !agents(q.op()))
+        self.own_question().or_else(|| {
+            let opened = self.ops.opened?;
+            let free = self.advanced.is_none() && self.dialog_shown() == 0;
+            let at = || self.ops.questions.iter().position(|q| q.op() == opened);
+            free.then(at).flatten()
+        })
+    }
+
+    /// « Répondre »: the question of the agent's operation `id` comes on screen, as soon as no
+    /// window of the person is open.
+    pub fn agent_question_open(&mut self, id: OpId) {
+        let mut questions = self.ops.questions.iter();
+        if questions.any(|q| q.op() == id && self.is_agents(q)) {
+            self.ops.opened = Some(id);
+        }
+    }
+
+    /// Escape, « Plus tard »: the agent's question on screen waits again, nothing decided.
+    pub fn agent_question_close(&mut self) {
+        let opened = self.ops.opened.take();
+        for q in &mut self.ops.questions {
+            if let Question::Conflicts { op, refusal, .. } = q
+                && Some(*op) == opened
+            {
+                *refusal = None;
+            }
+        }
+    }
+
+    /// Whether operation `id` waits for an answer.
+    pub(super) fn asks(&self, id: OpId) -> bool {
+        self.ops.questions.iter().any(|q| q.op() == id)
+    }
+
+    /// The question of operation `id`, if any, is no longer asked.
+    fn forget_question(&mut self, id: OpId) {
+        self.ops.questions.retain(|q| q.op() != id);
+        if self.ops.opened == Some(id) {
+            self.ops.opened = None;
+        }
+    }
+
+    /// `work`, asked by an agent under the number `id`, waits for the person to allow it.
+    pub(super) fn ask_approval(&mut self, id: OpId, work: Work) {
+        let asked = Question::Approval { op: id, work };
+        self.ops.questions.push_back(asked);
+    }
+
+    /// Takes what the agent's request `id` would do, when it is the question on screen.
+    pub(super) fn take_approval_shown(&mut self, id: OpId) -> Option<Work> {
+        let at = self.shown_question()?;
+        match &self.ops.questions[at] {
+            Question::Approval { op, .. } if *op == id => self.take_approval(id),
+            _ => None,
+        }
+    }
+
+    fn take_approval(&mut self, id: OpId) -> Option<Work> {
+        let approval = |q: &Question| matches!(q, Question::Approval { op, .. } if *op == id);
+        let at = self.ops.questions.iter().position(approval)?;
+        let taken = self.ops.questions.remove(at)?;
+        self.forget_question(id);
+        match taken {
+            Question::Approval { work, .. } => Some(work),
+            Question::Conflicts { .. } | Question::Room { .. } => None,
+        }
     }
 
     /// What the window open says ([`DialogView::shown`]); 0 without one.
@@ -1090,6 +1185,7 @@ impl Core {
                     fx.op_control.push((o.id, OpControl::Cancel));
                 }
                 self.ops.dialog = None;
+                self.ops.opened = None;
                 fx.quit = true;
                 return fx;
             }
@@ -1170,34 +1266,43 @@ impl Core {
         if matches!(origin, Origin::New) && changes {
             self.ops.history.new_op();
         }
-        self.add_op(work, title, Asker::Person(tab), origin, queued, fx)
+        let id = self.next_op();
+        self.add_op(id, work, title, Asker::Person(tab), origin, queued, fx);
+        id
     }
 
-    /// Starts `work`, asked by `agent`: in the same queue, the person's history left alone.
-    /// `undoes`: the operation it undoes.
+    /// The number of a new operation.
+    pub(super) fn next_op(&mut self) -> OpId {
+        self.ops.next_id += 1;
+        OpId(self.ops.next_id)
+    }
+
+    /// Starts `work` as operation `id`, asked by `agent`: in the same queue, the person's history
+    /// left alone. `undoes`: the operation it undoes.
     pub(super) fn start_agent_op(
         &mut self,
+        id: OpId,
         work: Work,
         title: String,
         agent: AgentId,
         undoes: Option<OpId>,
         fx: &mut Effects,
-    ) -> OpId {
+    ) {
         let origin = Origin::Agent { undoes };
-        self.add_op(work, title, Asker::Agent(agent), origin, false, fx)
+        self.add_op(id, work, title, Asker::Agent(agent), origin, false, fx);
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn add_op(
         &mut self,
+        id: OpId,
         work: Work,
         title: String,
         asker: Asker,
         origin: Origin,
         queued: bool,
         fx: &mut Effects,
-    ) -> OpId {
-        self.ops.next_id += 1;
-        let id = OpId(self.ops.next_id);
+    ) {
         let short = work.is_short();
         let quiet = match asker {
             Asker::Person(_) => false,
@@ -1222,6 +1327,7 @@ impl Core {
             failures: Vec::new(),
             fatal: None,
             links: 0,
+            answer: None,
             result: None,
             queued,
             dismissed: false,
@@ -1237,7 +1343,6 @@ impl Core {
             short,
             quiet,
         });
-        id
     }
 
     /// No operation runs, waits in the queue or waits for a password, the agents' neither.
@@ -1305,13 +1410,17 @@ impl Core {
         }
     }
 
-    /// Starts what the queue lets start.
+    /// Starts what the queue lets start; one that had stopped on a question goes on with its answer.
     fn run_queue(&mut self, fx: &mut Effects) {
         let now = self.now();
         for id in self.ops.queue.start_ready() {
             if let Some(op) = self.op_mut(id) {
                 op.state = OpState::Running;
-                op.started = Some(now);
+                op.started.get_or_insert(now);
+                if let Some(answer) = op.answer.take() {
+                    fx.op_answers.push((id, answer));
+                    continue;
+                }
             }
             fx.op_run.push(id);
         }
@@ -1343,10 +1452,11 @@ impl Core {
     }
 
     /// Operation `id` meets these names at its destination: « Ce nom existe déjà » asks,
-    /// after the questions already asked. An agent's waits, nothing on screen.
-    pub fn on_op_conflicts(&mut self, id: OpId, list: Vec<Conflict>) {
+    /// after the questions already asked. An agent's waits, nothing on screen, and what its disks
+    /// held back starts.
+    pub fn on_op_conflicts(&mut self, id: OpId, list: Vec<Conflict>) -> Effects {
         if list.is_empty() {
-            return;
+            return Effects::default();
         }
         let answers = vec![None; list.len()];
         self.ops.questions.push_back(Question::Conflicts {
@@ -1355,16 +1465,56 @@ impl Core {
             answers,
             refusal: None,
         });
-        self.tick_ops();
+        self.question_asked(id)
     }
 
     /// Operation `id` needs `need` bytes on `drive`, where `free` are: « Pas assez de place ».
-    pub fn on_op_room(&mut self, id: OpId, need: u64, free: u64, drive: &str) {
+    /// An agent's waits as its conflicts do.
+    pub fn on_op_room(&mut self, id: OpId, need: u64, free: u64, drive: &str) -> Effects {
         self.ops.questions.push_back(Question::Room {
             op: id,
             text: words::room_text(need, free, drive),
         });
+        self.question_asked(id)
+    }
+
+    /// Operation `id` asks: an agent's gives its disks back until its answer, which may be long to
+    /// come; the person's keeps them.
+    fn question_asked(&mut self, id: OpId) -> Effects {
+        let mut fx = Effects::default();
+        if self.is_agent_op(id) {
+            self.ops.queue.ask(id);
+            self.run_queue(&mut fx);
+        }
         self.tick_ops();
+        fx
+    }
+
+    /// The answer to operation `id`'s question: to its thread at once, but for an agent's of the
+    /// queue, whose thread goes on once its disks are free again.
+    fn give_answer(&mut self, id: OpId, answer: OpAnswer, fx: &mut Effects) {
+        if self.is_agent_op(id) {
+            self.ops.queue.answered(id);
+        }
+        if !self.is_agent_op(id) || !self.ops.queue.is_waiting(id) {
+            fx.op_answers.push((id, answer));
+            return;
+        }
+        if let Some(op) = self.op_mut(id) {
+            op.state = OpState::Waiting;
+            op.answer = Some(answer);
+        }
+        self.run_queue(fx);
+    }
+
+    /// « Annuler la copie » of a question.
+    fn cancel_asking(&mut self, id: OpId, fx: &mut Effects) {
+        if self.is_agent_op(id) {
+            self.stop_agent_op(id, fx);
+        } else {
+            self.forget_question(id);
+            fx.op_control.push((id, OpControl::Cancel));
+        }
     }
 
     /// A button of the conflict window, for the conflict shown; `all` is the box « Faire de
@@ -1392,8 +1542,7 @@ impl Core {
         };
         let resolve = match choice {
             ConflictChoice::Cancel => {
-                self.ops.questions.retain(|q| q.op() != op);
-                fx.op_control.push((op, OpControl::Cancel));
+                self.cancel_asking(op, &mut fx);
                 self.tick_ops();
                 return fx;
             }
@@ -1431,7 +1580,7 @@ impl Core {
                     )
                 })
                 .collect();
-            self.ops.questions.remove(shown);
+            self.forget_question(op);
             if let Some(Op {
                 work:
                     Work::Transfer { answers, .. }
@@ -1442,7 +1591,7 @@ impl Core {
             {
                 answers.extend(given.iter().cloned());
             }
-            fx.op_answers.push((op, OpAnswer::Conflicts(given)));
+            self.give_answer(op, OpAnswer::Conflicts(given), &mut fx);
         }
         self.tick_ops();
         fx
@@ -1454,13 +1603,15 @@ impl Core {
         let shown = self.shown_question().filter(|&at| {
             matches!(&self.ops.questions[at], Question::Room { op: asked, .. } if *asked == op)
         });
-        let Some(shown) = shown else {
+        if shown.is_none() {
             return fx;
-        };
-        self.ops.questions.remove(shown);
+        }
         match choice {
-            Some(c) => fx.op_answers.push((op, OpAnswer::Room(c))),
-            None => fx.op_control.push((op, OpControl::Cancel)),
+            Some(c) => {
+                self.forget_question(op);
+                self.give_answer(op, OpAnswer::Room(c), &mut fx);
+            }
+            None => self.cancel_asking(op, &mut fx),
         }
         self.tick_ops();
         fx
@@ -1469,6 +1620,11 @@ impl Core {
     /// Whether operation `id` is one of the person's, which the copies window's buttons act on.
     fn is_persons(&self, id: OpId) -> bool {
         self.ops.list.iter().any(|o| o.id == id && o.persons())
+    }
+
+    /// Whether operation `id`, started, is an agent's.
+    fn is_agent_op(&self, id: OpId) -> bool {
+        self.ops.list.iter().any(|o| o.id == id && !o.persons())
     }
 
     /// « Pause » on a card.
@@ -1543,16 +1699,25 @@ impl Core {
             return None;
         }
         self.ops.queue.remove(id);
-        self.ops.questions.retain(|q| q.op() != id);
+        self.forget_question(id);
         fx.op_control.push((id, OpControl::Cancel));
         self.run_queue(fx);
         let at = self.ops.list.iter().position(|o| o.id == id)?;
         Some(self.ops.list.remove(at))
     }
 
-    /// Stops the agent's operation `id`, not over yet: at once if it waits, else when its thread
-    /// says so, its question gone meanwhile.
+    /// Stops the agent's operation `id`, not over yet: at once if it has not begun, else when its
+    /// thread says so, with what it did, its question or its answer gone meanwhile.
     pub(super) fn stop_agent_op(&mut self, id: OpId, fx: &mut Effects) {
+        if let Some(work) = self.take_approval(id) {
+            self.agent_op_unstarted(id, work, AgentOpState::Cancelled, Outcome::default());
+            return;
+        }
+        if let Some(op) = self.op_mut(id).filter(|o| o.started.is_some()) {
+            op.state = OpState::Running;
+            op.answer = None;
+            self.ops.queue.stopping(id);
+        }
         match self.leave_queue(id, fx) {
             Some(op) => {
                 let outcome = Outcome {
@@ -1562,7 +1727,7 @@ impl Core {
                 self.agent_op_over(op, outcome);
             }
             None => {
-                self.ops.questions.retain(|q| q.op() != id);
+                self.forget_question(id);
                 fx.op_control.push((id, OpControl::Cancel));
             }
         }
@@ -1570,9 +1735,13 @@ impl Core {
 
     /// Where the agent's operation `id` stands and how far it is; `None` once it is over.
     pub(super) fn agent_op_now(&self, id: OpId) -> Option<(AgentOpState, u8)> {
+        let approval = |q: &Question| matches!(q, Question::Approval { op, .. } if *op == id);
+        if self.ops.questions.iter().any(approval) {
+            return Some((AgentOpState::Approval, 0));
+        }
         let op = self.ops.list.iter().find(|o| o.id == id)?;
         let state = match op.state {
-            _ if self.ops.questions.iter().any(|q| q.op() == id) => AgentOpState::Asking,
+            _ if self.asks(id) => AgentOpState::Asking,
             OpState::Waiting => AgentOpState::Waiting,
             OpState::Running | OpState::Paused => AgentOpState::Running,
             OpState::Ended(how) => how.into(),
@@ -1634,7 +1803,7 @@ impl Core {
         let mut fx = Effects::default();
         let now = self.now();
         self.ops.queue.remove(id);
-        self.ops.questions.retain(|q| q.op() != id);
+        self.forget_question(id);
         let Some(at) = self.ops.list.iter().position(|o| o.id == id) else {
             self.run_queue(&mut fx);
             return fx;
@@ -2144,6 +2313,8 @@ impl Core {
     /// What the snapshot shows of the person's operations, at this moment.
     pub(crate) fn ops_view(&self) -> OpsView {
         let now = self.now();
+        let question = (self.shown_question()).map(|at| &self.ops.questions[at]);
+        let agents = question.filter(|q| self.is_agents(q));
         let asking: Vec<OpId> = self.ops.questions.iter().map(Question::op).collect();
         let mut cards = Vec::new();
         let mut waiting = Vec::new();
@@ -2221,7 +2392,8 @@ impl Core {
             cards,
             waiting,
             indicator,
-            question: (self.shown_question()).map(|at| self.question_view(&self.ops.questions[at])),
+            question: question.map(|q| self.question_view(q)),
+            asked_by: agents.and_then(|q| self.agents.name_of(q.op())),
             can_undo: self.ops.history.can_undo(),
             can_redo: self.ops.history.can_redo(),
         }
@@ -2308,6 +2480,16 @@ impl Core {
 
     fn question_view(&self, q: &Question) -> QuestionView {
         match q {
+            Question::Approval { op, work } => {
+                let paths = work.paths();
+                QuestionView::Delete {
+                    op: *op,
+                    count: paths.len() as u32,
+                    paths: (paths.iter())
+                        .map(|p| p.to_string_lossy().into_owned())
+                        .collect(),
+                }
+            }
             Question::Room { op, text } => QuestionView::Room {
                 op: *op,
                 text: text.clone(),

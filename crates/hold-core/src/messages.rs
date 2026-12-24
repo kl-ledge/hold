@@ -194,6 +194,12 @@ pub const ARCHIVE_LOCKED: &str = "Archive protégée par un mot de passe";
 
 /// Stopping or undoing an agent's operation that is none of its own, or no longer kept.
 pub const AGENT_OP_UNKNOWN: &str = "Opération inconnue.";
+/// An agent starting a permanent deletion without asking for it.
+pub const AGENT_DELETE_ASKS: &str =
+    "Une suppression définitive demande un accord donné dans Hold : rien n'a été supprimé.";
+/// An agent starting what replaces files.
+pub const AGENT_NO_REPLACE: &str =
+    "Un fichier ne se remplace que par une réponse donnée dans Hold : rien n'a été fait.";
 /// Stopping one that is over.
 pub const AGENT_OP_OVER: &str = "Cette opération est terminée.";
 /// An agent stopping the undo the person asked for.

@@ -2,7 +2,8 @@
 //! physical disks of its source and destination; it starts as soon as no operation under
 //! way holds one of its disks, so that operations on different disks run together. All that
 //! goes through the network takes one lane: one network operation at a time. « File
-//! d'attente » puts an operation behind every one already there, its disks free or not.
+//! d'attente » puts an operation behind every one already there, its disks free or not. One that
+//! waits for an answer nobody may give soon (an agent's) holds nothing meanwhile ([`Queue::ask`]).
 //!
 //! Pure: which operation starts when another one ends. The threads are `hold-engine`'s; the
 //! disks of a path are found by `hold-win` and given here as [`Lanes`].
@@ -55,6 +56,8 @@ enum State {
     Running,
     /// Paused: it keeps its lanes.
     Paused,
+    /// Stopped on a question: it holds nothing, and nothing waits for it.
+    Asking,
 }
 
 #[derive(Debug, Clone)]
@@ -80,7 +83,8 @@ impl Queue {
     /// operation already there. `copy`: it copies or moves ([`Work::copies`](super::Work::copies)).
     pub fn add(&mut self, id: OpId, queued: bool, copy: bool) {
         let behind = if queued {
-            self.items.iter().map(|i| i.id).collect()
+            let items = self.items.iter().filter(|i| i.state != State::Asking);
+            items.map(|i| i.id).collect()
         } else {
             Vec::new()
         };
@@ -121,7 +125,11 @@ impl Queue {
         let holds = |(j, other): &(usize, &Item)| {
             let theirs = other.lanes.as_ref();
             *j != at
-                && (other.state != State::Waiting || *j < at)
+                && match other.state {
+                    State::Running | State::Paused => true,
+                    State::Waiting => *j < at,
+                    State::Asking => false,
+                }
                 && theirs.is_some_and(|theirs| lanes.clash(theirs))
         };
         let (mut network, mut disk) = (false, None);
@@ -185,6 +193,30 @@ impl Queue {
                 true
             }
             None => false,
+        }
+    }
+
+    /// Operation `id`, under way, waits for an answer: its lanes are free, and those put behind it
+    /// no longer wait for it. Then call [`start_ready`](Self::start_ready).
+    pub fn ask(&mut self, id: OpId) {
+        if self.set_state(id, State::Running, State::Asking) {
+            for item in &mut self.items {
+                item.behind.retain(|b| *b != id);
+            }
+        }
+    }
+
+    /// Operation `id` has its answer: it waits for its lanes again, at the place it had. Then call
+    /// [`start_ready`](Self::start_ready), which gives it when it can go on.
+    pub fn answered(&mut self, id: OpId) {
+        self.set_state(id, State::Asking, State::Waiting);
+    }
+
+    /// Operation `id`, begun, is asked to stop, whether it asks or waits to go on: it does not start
+    /// again, and has its lanes until it is over.
+    pub fn stopping(&mut self, id: OpId) {
+        for from in [State::Asking, State::Waiting] {
+            self.set_state(id, from, State::Running);
         }
     }
 
@@ -353,5 +385,71 @@ mod tests {
             "the same disk says so before the network"
         );
         assert_eq!(q.wait_reason(OpId(1)), None, "it runs");
+    }
+
+    /// One that asks gives back its disks, and lets go those put behind it.
+    #[test]
+    fn asking_frees_the_disk() {
+        let mut q = queue(&[
+            (1, disks(&[0]), false),
+            (2, disks(&[0]), false),
+            (3, disks(&[5]), true),
+        ]);
+        assert_eq!(q.start_ready(), [OpId(1)]);
+        q.ask(OpId(1));
+        assert!(!q.is_waiting(OpId(1)) && q.contains(OpId(1)));
+        assert_eq!(q.wait_reason(OpId(1)), None);
+        assert_eq!(q.start_ready(), [OpId(2)]);
+        q.remove(OpId(2));
+        assert_eq!(q.start_ready(), [OpId(3)], "behind 2 only, no longer 1");
+        // put in the queue while it asks: not behind it either
+        q.add(OpId(4), true, true);
+        q.set_lanes(OpId(4), disks(&[0]));
+        q.remove(OpId(3));
+        assert_eq!(q.start_ready(), [OpId(4)]);
+        // only one under way asks
+        q.add(OpId(5), false, true);
+        q.set_lanes(OpId(5), disks(&[0]));
+        q.ask(OpId(5));
+        assert!(q.is_waiting(OpId(5)));
+    }
+
+    #[test]
+    fn answered_waits_for_its_disk_again() {
+        let mut q = queue(&[(1, disks(&[0]), false), (2, disks(&[0]), false)]);
+        q.start_ready();
+        q.ask(OpId(1));
+        assert_eq!(q.start_ready(), [OpId(2)]);
+        q.answered(OpId(1));
+        assert!(q.is_waiting(OpId(1)));
+        assert!(q.start_ready().is_empty(), "2 goes on");
+        assert_eq!(q.wait_reason(OpId(1)), Some(WaitReason::AfterCurrent));
+        // its place is before those that came since
+        q.add(OpId(3), false, true);
+        q.set_lanes(OpId(3), disks(&[0]));
+        q.remove(OpId(2));
+        assert_eq!(q.start_ready(), [OpId(1)]);
+        assert!(q.is_waiting(OpId(3)));
+        q.answered(OpId(1));
+        assert!(!q.is_waiting(OpId(1)), "it asked nothing");
+    }
+
+    /// Stopped, it has its disks until its thread is over.
+    #[test]
+    fn stopped_on_a_question_it_does_not_start_again() {
+        for answered in [false, true] {
+            let mut q = queue(&[(1, disks(&[0]), false)]);
+            q.start_ready();
+            q.ask(OpId(1));
+            if answered {
+                q.answered(OpId(1));
+            }
+            q.stopping(OpId(1));
+            q.add(OpId(2), false, true);
+            q.set_lanes(OpId(2), disks(&[0]));
+            assert!(q.start_ready().is_empty());
+            q.remove(OpId(1));
+            assert_eq!(q.start_ready(), [OpId(2)]);
+        }
     }
 }
