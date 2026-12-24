@@ -5,6 +5,7 @@ import { middle } from "../lib/middle";
 import { useWindowWidth } from "../lib/windowWidth";
 import type { Indicator, SearchView, TabView, UpdateView } from "../lib/snapshot";
 import { CopiesIndicator } from "./CopiesIndicator";
+import { GEAR } from "../settings/gear";
 import { Logo } from "./Logo";
 import { SearchField, type SearchFieldHandle } from "./SearchField";
 
@@ -74,11 +75,12 @@ function UpdatePill({ update }: { update: UpdateView }) {
 /**
  * The 40 px title bar Hold draws: Hold's coral mark, « Fichiers », « Rechercher partout » (Ctrl F,
  * lot 5), the active tab's path (cut by … to make room, by the middle while the search is open), the update's pill when there is one, the copies' indicator while the copies
- * window is tucked away, then « Deux volets » (Ctrl F11), Réduire, Agrandir and Fermer. The grip (everything left of the pill and the buttons) drags the window and maximises
+ * window is tucked away, then « Deux volets » (Ctrl F11), the gear of Paramètres (Ctrl ,, lot 6, mockup `canvas/Main.dc.html`), Réduire, Agrandir and Fermer. The grip (everything left of the pill and the buttons) drags the window and maximises
  * it on a double click; its children
  * let the press through to it.
  * @param props - `path`, the active tab's folder; `update`, where Hold's own update stands;
- * `split`, two panes shown; `onSplit`, shows or hides the second pane; `indicator`, the copies'
+ * `split`, two panes shown; `onSplit`, shows or hides the second pane; `onSettings`, opens Paramètres (or brings it
+ * to the front); `indicator`, the copies'
  * indicator or `null`; `search`, « Rechercher partout » or `null`; `indexTip`, its tooltip;
  * `searchRef`, its handle (Ctrl F).
  * @returns The title bar.
@@ -88,6 +90,7 @@ export function TitleBar({
   update,
   split,
   onSplit,
+  onSettings = () => {},
   indicator = null,
   search = null,
   indexTip = "",
@@ -97,6 +100,7 @@ export function TitleBar({
   update: UpdateView;
   split: boolean;
   onSplit: () => void;
+  onSettings?: () => void;
   indicator?: Indicator | null;
   search?: SearchView | null;
   indexTip?: string;
@@ -118,6 +122,12 @@ export function TitleBar({
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24">
           <rect x="3" y="4" width="18" height="16" rx="2" />
           <path d="M12 4v16" />
+        </svg>
+      </button>
+      <button type="button" className="hold-titlebtn" aria-label="Paramètres" title="Paramètres" onClick={onSettings}>
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" strokeLinecap="round" strokeLinejoin="round">
+          <circle cx="12" cy="12" r="3" />
+          <path d={GEAR} />
         </svg>
       </button>
       <button type="button" className="hold-winbtn" aria-label="Réduire" onClick={() => send("minimize", win.minimize())}>

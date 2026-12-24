@@ -1,0 +1,15 @@
+import { useRootTheme } from "../lib/theme";
+import { useSnapshot } from "../lib/useSnapshot";
+import { SettingsWindow } from "./SettingsWindow";
+
+/**
+ * The page of the Settings window (`index.html?window=settings`): the same snapshot as the files window, in the same
+ * theme.
+ * @returns The window, once the first snapshot is there.
+ */
+export function SettingsApp() {
+  const snapshot = useSnapshot();
+  useRootTheme(snapshot?.theme.theme);
+  if (!snapshot) return null;
+  return <SettingsWindow settings={snapshot.settings} theme={snapshot.theme} />;
+}
