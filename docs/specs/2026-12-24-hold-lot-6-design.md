@@ -486,3 +486,12 @@ Relevé d'avance par design-ux (annuler, vide, en cours, erreur), complété par
 - **Favori ou groupe déplacé au même niveau** (`Alt ↑` `Alt ↓`, glisser entre deux lignes) : « Favori déplacé : Projets. », « Groupe déplacé : Travail. », avec Annuler (sur le modèle de « Règle déplacée : Archives. »). Un groupe sans aucun favori, même avec des sous-groupes vides, se retire sans confirmation (la confirmation est pour un groupe non vide) : « Groupe retiré : Travail. », avec Annuler.
 - **Aperçu quand le volet n'a aucun fichier visé, ou aucun fichier** (validé par le propriétaire à 12:32Z) : Hold complète avec des noms tirés des masques, « exemple.zip », « exemple.7z » (sans taille), et pour un attribut « exemple.txt » ; les fichiers non visés manquants restent absents.
 
+## Dernier passage sur les PR 6 à 12 (design-ux, 12:40Z ; à faire valider par le propriétaire)
+
+Revue complète des écrans des raccourcis et de l'import, cas par cas. Rien d'autre n'a été trouvé que ces trois points.
+
+- **Raisons de « Ignoré »** dans le résultat de l'import (`TcResultat`), une par cas que la PR 11 rencontre, en plus de celles de la maquette (« Commande utilisateur : Hold n'en a pas », « Connexions FTP : un lot à venir », « Favori qui lance un programme », « Colonne de plugin ») :
+  « Commande sans équivalent dans Hold » ; « Commande avec paramètres » ; « Touche illisible » ; « Touche Windows : Windows la garde » ; « Chemin introuvable » ; « Chemin FTP ou de greffon » ; « Titre d'onglet : Hold n'en a pas » ; « Cible dans l'autre volet » ; « Touche de menu » ; « Couleur de l'interface : le thème de Hold la garde ». Les séparateurs et le reste de `[Configuration]` ne sont pas listés un par un.
+- **Conflit d'une touche à paramètre** (`Ctrl 1…9` alors que `Ctrl 1` est à « Vue icônes ») : le bandeau de conflit dit « Ctrl 1…9 recoupe 2 touches déjà prises : Ctrl 1 (« Vue icônes »), Ctrl 2 (« Vue détails »). », avec Prendre les touches et Annuler (pas d'Échanger, qui n'a pas de sens pour neuf touches).
+- **Exporter et importer sans changement** : export, « Exporté dans D:\…\hold-raccourcis.json : schéma Hold, sans changement. » ; aperçu d'import dont rien n'est nouveau, « Rien de nouveau : ces 2 changements sont déjà les vôtres. », Importer grisé.
+
