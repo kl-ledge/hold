@@ -296,7 +296,7 @@ fn an_agent_s_copy_runs_out_of_sight() {
         Outcome {
             done: vec![Done::Copied {
                 from: PathBuf::from(r"D:\y\a.txt"),
-                to: to.join("a.txt"),
+                to: hold_core::path::join(&to, "a.txt"),
             }],
             ..Outcome::default()
         }
