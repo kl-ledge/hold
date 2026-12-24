@@ -1398,3 +1398,72 @@ for (const [name, scene, size] of [
   const [, act] = KEY_SCENES[scene];
   STATES.push({ name, state: "normal", ops6: `keys-${scene}`, settingsSection: "Raccourcis clavier", settingsAct: act, size });
 }
+
+// 0.8.1, review-qa C2: « Dans »'s list open in Recherche avancée, in a high window (as before the branch), at
+// 1180 x 560 and in a low window (683 x 384, the dialog scrolls and the list makes it scroll further)
+for (const size of [
+  [1180, 760],
+  [1180, 560],
+  [683, 384],
+]) {
+  STATES.push({ name: `bas-avanceeliste-${size[0]}x${size[1]}`, state: "normal", split: true, ops5: "avanceeliste", whole: true, size });
+}
+
+// 0.8.1, review-qa C1: Paramètres' dialogs in a low window (Rétablir on Général, the scheme of Raccourcis clavier),
+// never more than the room under the title bar less 32 px, their list scrolling, their buttons in view. Rétablir on
+// Volets et onglets, its 6 settings changed, is the tallest: taller than the room, its list scrolls
+LOT6["retablir-volets"] = (s) => {
+  const v = s.settings.values;
+  const d = s.settings.defaults;
+  v.panes.newTabView = d.panes.newTabView === "icons" ? "details" : "icons";
+  v.panes.newTabSort = { by: d.panes.newTabSort.by === "modified" ? "name" : "modified", desc: !d.panes.newTabSort.desc };
+  v.panes.newTabPath = d.panes.newTabPath === "home" ? "same" : "home";
+  v.panes.newTabAt = d.panes.newTabAt === "end" ? "afterActive" : "end";
+  v.functionBar = !d.functionBar;
+  v.letters = d.letters === "quickJump" ? "quickFilter" : "quickJump";
+  s.settings.notDefault.panes = 6;
+};
+for (const size of [
+  [1180, 800],
+  [683, 384],
+]) {
+  STATES.push({
+    name: `bas-retablir-volets-${size[0]}x${size[1]}`,
+    state: "normal",
+    ops6: "retablir-volets",
+    settingsSection: "Volets et onglets",
+    settingsAct: SETTINGS_ACT.retablir,
+    size,
+  });
+}
+STATES.push(
+  {
+    name: "bas-retablir-683x384",
+    state: "normal",
+    ops6: "retablir",
+    settingsSection: "Général",
+    settingsAct: SETTINGS_ACT.retablir,
+    size: [683, 384],
+  },
+  {
+    name: "bas-schema-683x384",
+    state: "normal",
+    ops6: "keys-schema",
+    settingsSection: "Raccourcis clavier",
+    settingsAct: KEY_SCENES.schema[1],
+    size: [683, 384],
+  },
+);
+
+// 0.8.1, review-qa C4: the files window at 683 x 384, the status line at the right of the command line, a command
+// typed: short (the line cut by its end), long (gone), and none (the line whole, for the size of its place)
+for (const typed of ["vide", "court", "moyen", "long", "tres", "cache"]) {
+  STATES.push({ name: `bas-saisie-${typed}-683x384`, state: "normal", split: true, size: [683, 384] });
+}
+
+// 0.8.1, review-qa C6: Paramètres at its least width (960) and Taille de l'interface at 200 %, 480 px CSS: Thème and
+// Volets no longer fit either, each goes whole in a column (not 3 + 1); Affichage's Taille, which fits, stays in a row
+STATES.push(
+  { name: "etroit-parametres-general-960-200", state: "normal", ops6: "echelle-200", settingsSection: "Général", size: [960, 1000] },
+  { name: "etroit-parametres-affichage-960-200", state: "normal", ops6: "echelle-200", settingsSection: "Affichage", size: [960, 1000] },
+);

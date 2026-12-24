@@ -217,6 +217,45 @@ test("low (0.8.1): Raccourcis opens scrolled to its search, the other sections a
   barRect.mockRestore();
 });
 
+test("low (0.8.1, review-qa C7): Raccourcis scrolls to its search when its lines come late, and when the window goes low", () => {
+  // the window high at first, then under 560 px: the query's listeners are called as the webview would
+  let low = false;
+  const listeners: (() => void)[] = [];
+  vi.stubGlobal("matchMedia", (media: string) => ({
+    get matches() {
+      return media === "(height < 560px)" ? low : false;
+    },
+    media,
+    addEventListener: (_: string, read: () => void) => listeners.push(read),
+    removeEventListener: () => {},
+  }));
+  const rect = (top: number) => ({ top, left: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: top, toJSON: () => ({}) });
+  // the lines not there yet when Raccourcis opens: no search to go to
+  const { container, rerender } = render(<SettingsWindow settings={{ ...settings, keys: null }} theme={theme} />);
+  const scroll = container.querySelector<HTMLElement>(".hold-set-scroll")!;
+  // (the box's own first: spied after the prototype's, it would be that same spy)
+  vi.spyOn(scroll, "getBoundingClientRect").mockReturnValue(rect(40));
+  const barRect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(rect(340));
+  try {
+    fireEvent.click(screen.getByText("Raccourcis clavier", { selector: ".hold-set-nav-name" }));
+    expect(scroll.scrollTop).toBe(0);
+    // they arrive: the page goes to the search
+    rerender(<SettingsWindow settings={settings} theme={theme} />);
+    expect(scroll.scrollTop).toBe(300 - 8);
+    // scrolled back up by hand, a new line of Rust (a change) does not move it again
+    scroll.scrollTop = 0;
+    rerender(<SettingsWindow settings={{ ...settings, notes: [] }} theme={theme} />);
+    expect(scroll.scrollTop).toBe(0);
+    // the window goes under 560 px with Raccourcis open: to the search again
+    low = true;
+    act(() => listeners.forEach((read) => read()));
+    expect(scroll.scrollTop).toBe(300 - 8);
+  } finally {
+    barRect.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
 test("a key taken opens the conflict banner; nothing is saved before Prendre la touche", async () => {
   openKeys();
   fireEvent.click(line("Échanger les volets").querySelector(".hold-keys-cell") as HTMLElement);

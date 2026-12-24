@@ -1185,6 +1185,7 @@ input:focus-visible {
 .hold-set-form::-webkit-scrollbar,
 .hold-set-scroll::-webkit-scrollbar,
 .hold-keys-table::-webkit-scrollbar,
+.hold-set-dialog-items::-webkit-scrollbar,
 .hold-set-nav::-webkit-scrollbar,
 .hold-modal::-webkit-scrollbar,
 .hold-copies::-webkit-scrollbar,
@@ -1198,6 +1199,7 @@ input:focus-visible {
 .hold-set-form::-webkit-scrollbar-thumb,
 .hold-set-scroll::-webkit-scrollbar-thumb,
 .hold-keys-table::-webkit-scrollbar-thumb,
+.hold-set-dialog-items::-webkit-scrollbar-thumb,
 .hold-set-nav::-webkit-scrollbar-thumb,
 .hold-modal::-webkit-scrollbar-thumb,
 .hold-copies::-webkit-scrollbar-thumb,
@@ -1214,6 +1216,7 @@ input:focus-visible {
 .hold-set-form::-webkit-scrollbar-track,
 .hold-set-scroll::-webkit-scrollbar-track,
 .hold-keys-table::-webkit-scrollbar-track,
+.hold-set-dialog-items::-webkit-scrollbar-track,
 .hold-set-nav::-webkit-scrollbar-track,
 .hold-modal::-webkit-scrollbar-track,
 .hold-copies::-webkit-scrollbar-track,
@@ -1557,16 +1560,29 @@ input:focus-visible {
 
 .hold-cmdline {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  /* a second line, out of view, takes the status line when what is typed leaves it too little room (below) */
+  flex-wrap: wrap;
+  align-content: flex-start;
+  overflow: hidden;
   box-sizing: border-box;
   height: 32px;
-  padding: 0 12px;
   border-radius: 10px;
   background: var(--at-well);
   box-shadow: 0 0 0 1px var(--at-line);
   font-family: var(--hold-mono);
   font-size: 12px;
+}
+
+/* the prompt and the field: the whole line but the status line, clicked anywhere it focuses the field */
+.hold-cmdline-field {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 12px;
+  box-sizing: border-box;
 }
 
 .hold-cmdline.has-text {
@@ -1583,8 +1599,10 @@ input:focus-visible {
 }
 
 .hold-cmdline input {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
+  /* as wide as what is typed (the field's place in the line, against the status line) */
+  field-sizing: content;
   padding: 0;
   border: 0;
   background: none;
@@ -2912,24 +2930,37 @@ input:focus-visible {
 
 /* ---- A low window (spec 0.8.1, « La hauteur de la fenêtre »): what folds, in this order; nothing in the settings ---- */
 
-/* A dialog never passes the window less 32 px: its content scrolls, its buttons stay in view. */
-.hold-modal {
-  max-height: calc(100vh - 32px);
-  overflow-y: auto;
+/* A dialog never passes the window less 32 px: its content scrolls, its buttons stay in view. Only in a low window,
+   where a dialog can be taller than it: a scrolling dialog clips what it opens over its edge (Recherche avancée's lists),
+   so a high window keeps the dialogs as they were; down here an open list makes the dialog scroll further instead. */
+@media (height < 560px) {
+  .hold-modal {
+    max-height: calc(100vh - 32px);
+    overflow-y: auto;
+  }
+
+  .hold-modal-buttons {
+    position: sticky;
+    bottom: -18px;
+    margin-bottom: -18px;
+    padding-bottom: 18px;
+    background: var(--at-card);
+  }
 }
 
-.hold-modal-buttons {
-  position: sticky;
-  bottom: -18px;
-  margin-bottom: -18px;
-  padding-bottom: 18px;
-  background: var(--at-card);
-}
-
-/* The active pane's status line at the right of the command line, under 480 px (see App). */
+/* The active pane's status line at the right of the command line, under 480 px (see App). What is typed comes first
+   (spec 0.8.1): the line takes the room the text leaves, up to its own width (it grows before the field), cut by its
+   end; once less than 80 px are left it goes to the line's second line, out of view, and comes back with the room. */
 .hold-cmdline-status {
-  flex: 0 1 auto;
+  flex: 1000 1 80px;
+  max-width: max-content;
   min-width: 0;
+  height: 32px;
+  line-height: 32px;
+  /* (the field keeps its 12 px at right, for a status line gone out of view: 8 px between them) */
+  margin-left: -4px;
+  padding-right: 12px;
+  box-sizing: content-box;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
