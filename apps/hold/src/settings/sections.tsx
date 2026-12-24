@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { FavoritesContext } from "./favorites";
 import type { ChangeDetail } from "./footer";
+import { ColorRulesList } from "./colorRules";
 import { Columns } from "./columns";
 import { archives, copies, favorites, search, viewer } from "./more";
 import { ACCENT_TINTS } from "../lib/accent";
@@ -236,6 +237,28 @@ const display: Section = {
             sub: "Cochées\u00a0: affichées. Glisser pour l’ordre.",
             controls: null,
             below: <Columns ctx={ctx} />,
+          },
+        ],
+      },
+      {
+        name: "Couleurs des fichiers",
+        rows: [
+          {
+            id: "colorRules",
+            label: "Règles",
+            sub: "La première règle qui s’applique colore le nom",
+            controls: (
+              <Toggle
+                label="Couleurs des fichiers"
+                on={settings.values.display.colorRules.enabled}
+                disabled={locked}
+                onFlip={(enabled) => {
+                  ctx.note({ rule: null });
+                  apply({ key: "colorRules", value: { ...settings.values.display.colorRules, enabled } });
+                }}
+              />
+            ),
+            below: <ColorRulesList ctx={ctx} />,
           },
         ],
       },
