@@ -1,7 +1,7 @@
 //! Ctrl Z and Ctrl Y in the state (lot 3, task 5): an undo is an operation of its own, built
 //! on what the operation undone did; a redo does that operation again as it was asked.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::ops_tests::{copy_to, ops, sample};
 use super::tests::{dir, file, tab_view, under_cursor};
@@ -9,6 +9,7 @@ use super::*;
 use crate::keymap::Action;
 use crate::listing::{Changed, Changes};
 use crate::ops::{Done, OnConflict, OpId, Outcome, Resolve, Step, Work};
+use crate::path;
 
 fn act(core: &mut Core, action: Action) -> Effects {
     core.act(action, 10, 1)
@@ -439,7 +440,7 @@ fn a_file_asked_twice_keeps_its_last_answer() {
     act(&mut core, Action::Last);
     let job = copy_to(&mut core, r"E:\S");
     let from = |dir: &str| Conflict {
-        source: p(dir).join("c.txt"),
+        source: path::join(Path::new(dir), "c.txt"),
         name: "c.txt".into(),
         folder: p(r"E:\S"),
         new: Facts {
@@ -501,7 +502,7 @@ fn an_answer_asked_again_then_cancelled_is_not_given_again() {
         modified_ms: 0,
     };
     let from = |source: &str, name: &str| Conflict {
-        source: p(source).join(name),
+        source: path::join(Path::new(source), name),
         name: name.into(),
         folder: p(r"E:\S"),
         new: facts,
