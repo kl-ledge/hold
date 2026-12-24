@@ -1,5 +1,6 @@
 import type { ColumnId, FavoriteDone, FavoriteRow, LastChange, SettingsSection } from "../lib/snapshot";
 import { COLUMN_NAMES, LABELS, SECTION_NAMES, valueText, type FactContext } from "./facts";
+import { keysDoneText } from "./keys";
 import { historyText } from "./sections";
 
 /** How long the bottom line shows a change or a reading (spec, « Ligne du bas »). */
@@ -24,10 +25,12 @@ export interface ChangeDetail {
   movedWithin: boolean;
   /** The last change of Colonnes: a column shown or hidden, or their order changed. */
   column: { kind: "shown" | "hidden"; id: ColumnId } | { kind: "order" } | null;
+  /** The last change of Couleurs des fichiers: a rule added, changed, removed or moved, by its name; `null`: the switch. */
+  rule: { kind: "added" | "changed" | "removed" | "moved"; name: string } | null;
 }
 
 /** No detail yet. */
-export const NO_DETAIL: ChangeDetail = { resetCount: 0, exclusion: null, movedWithin: false, column: null };
+export const NO_DETAIL: ChangeDetail = { resetCount: 0, exclusion: null, movedWithin: false, column: null, rule: null };
 
 /**
  * What the bottom line says after a change (spec, « Textes » and « Compléments pour la PR 5 », validated by the owner
@@ -59,6 +62,11 @@ export function changeText(last: LastChange, ctx: FactContext, detail: ChangeDet
     case "columns":
       // (spec « Affichage (PR 7 et 8) »; the line once undone is as the other lists', not written in the spec)
       return undone ? "Annulé : les colonnes reviennent comme avant." : columnText(detail.column);
+    case "colorRules":
+      // (spec « Le dialogue d'une règle »: Supprimer la règle asks nothing, this line offers Annuler)
+      return undone ? "Annulé : les couleurs des fichiers reviennent comme avant." : ruleText(detail.rule, change.value.enabled);
+    case "keys":
+      return keysDoneText(change.value, undone);
     case "favorite":
       return undone ? "Annulé : les favoris reviennent comme avant." : favoriteText(change.value, favorites, detail.movedWithin);
     default: {
@@ -67,6 +75,18 @@ export function changeText(last: LastChange, ctx: FactContext, detail: ChangeDet
       return undone ? `Annulé : ${label} revient à ${value}.` : `${label} : ${value}.`;
     }
   }
+}
+
+/**
+ * The line after a change of Couleurs des fichiers.
+ * @param rule - What it was; `null`: the switch.
+ * @param enabled - The switch now.
+ * @returns The line.
+ */
+function ruleText(rule: ChangeDetail["rule"], enabled: boolean): string {
+  if (!rule) return enabled ? "Couleurs des fichiers : activées." : "Couleurs des fichiers : désactivées.";
+  const done = { added: "ajoutée", changed: "modifiée", removed: "supprimée", moved: "déplacée" }[rule.kind];
+  return `Règle ${done} : ${rule.name}.`;
 }
 
 /**

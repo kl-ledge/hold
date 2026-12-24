@@ -156,6 +156,7 @@ impl FindIndex for Fake {
             rank: Rank::default(),
             path: PathBuf::from(path),
             is_dir,
+            attrs: 0,
         };
         let mut hits = vec![hit(r"D:\x\rapport".into(), true)];
         hits.extend((1..=5).map(|i| hit(format!(r"D:\x\rapport {i}.pdf"), false)));
@@ -623,6 +624,7 @@ fn a_name_search_leaves_ctrl_f_alone() {
         rank: Rank::default(),
         path: PathBuf::from(r"D:\x\facture.pdf"),
         is_dir: false,
+        attrs: 0,
     };
     answer(job.token, vec![hit]);
     r.hub().intent_wait(|_| Effects::default());

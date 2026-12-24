@@ -55,9 +55,9 @@ use hold_core::settings::Terminal;
 use hold_core::snapshot::Snapshot;
 use hold_core::state::{
     AccountJob, CommandJob, CommandKind, Conflict, ConnectError, Content, Core, DestRefused,
-    EditJob, Effects, FavoriteCheckJob, FindJob, FindProgress, HereEnd, HereJob, IndexRoots,
-    ListJob, LookJob, PasswordJob, Refusal, SearchJob, SettingsFile, SortJob, TerminalJob,
-    ViewToken, WatchJob,
+    EditJob, Effects, FavoriteCheckJob, FileFault, FindJob, FindProgress, HereEnd, HereJob,
+    IndexRoots, KEYMAP_FILE_MAX, KeymapFileJob, ListJob, LookJob, PasswordJob, Refusal, SearchJob,
+    SettingsFile, SortJob, TerminalJob, ViewToken, WatchJob,
 };
 use hold_core::terminal::Installed;
 
@@ -554,6 +554,17 @@ impl Hub {
         Ok(page)
     }
 
+    /// What a combination given to an action would do (Paramètres › Raccourcis clavier),
+    /// read under the lock: nothing changes, no disk.
+    pub fn keymap_try(
+        &self,
+        action: hold_core::keymap::Action,
+        slot: u8,
+        keys: &str,
+    ) -> hold_core::keymap::KeyTry {
+        lock(&self.inner.core).keymap_try(action, slot, keys)
+    }
+
     /// Tab in the command line: the lines `text` completes to, read from the active tab's
     /// listing under the lock (no disk).
     pub fn complete(&self, text: &str) -> Vec<String> {
@@ -897,6 +908,9 @@ impl Inner {
         }
         if let Some(job) = fx.favorite_check {
             self.check_favorites(job);
+        }
+        for job in fx.keymap_files {
+            self.keymap_file(job);
         }
         if let Some(clipboard) = &self.clipboard {
             for job in fx.clip {
@@ -1285,6 +1299,44 @@ impl Inner {
         }
     }
 
+    /// Writes or reads a keys file (« Exporter… », « Importer… ») on a thread of its own, never
+    /// the window's nor under the state's lock, and gives the state the answer.
+    fn keymap_file(&self, job: KeymapFileJob) {
+        fn fault(e: &std::io::Error) -> FileFault {
+            FileFault {
+                code: e.raw_os_error().and_then(|c| u32::try_from(c).ok()),
+                text: e.to_string(),
+            }
+        }
+        let me = self.me.clone();
+        let _ = std::thread::Builder::new()
+            .name("hold-keymap-file".into())
+            .spawn(move || match job {
+                KeymapFileJob::Write { path, text } => {
+                    let result = hold_core::settings::write_atomic(&path, text.as_bytes())
+                        .map_err(|e| fault(&e));
+                    if let Some(inner) = me.upgrade() {
+                        inner.intent(move |core| {
+                            core.on_keymap_written(&path, result);
+                            Effects::default()
+                        });
+                    }
+                }
+                KeymapFileJob::Read { path, seq, import } => {
+                    let result = std::fs::File::open(&path).and_then(|f| {
+                        use std::io::Read;
+                        let mut bytes = Vec::new();
+                        f.take(KEYMAP_FILE_MAX).read_to_end(&mut bytes)?;
+                        Ok(bytes)
+                    });
+                    let result = result.map_err(|e| fault(&e));
+                    if let Some(inner) = me.upgrade() {
+                        inner.intent(move |core| core.on_keymap_read(seq, &path, import, result));
+                    }
+                }
+            });
+    }
+
     /// Looks at the favourites' folders on a thread of its own (a share away may take its
     /// time): those that are not folders go to the state, « introuvable ».
     fn check_favorites(&self, job: FavoriteCheckJob) {
@@ -1650,6 +1702,7 @@ fn here_hit(query: &Query, found: Found) -> Hit {
     let name = path::file_name(&found.path).unwrap_or_default();
     Hit {
         rank: rank(query, name, is_dir, len, is_system(&found.path)),
+        attrs: found.entry.attrs,
         path: found.path,
         is_dir,
     }

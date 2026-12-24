@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { readableColor, useWornTheme } from "./lib/fileColors";
 import { intents } from "./lib/ipc";
 import { installKeyboard, matchKey, pressOf, type CommandLineKeys, type JumpKey, type ViewKeys } from "./lib/keyboard";
 import type { Steer } from "./lib/followCursor";
@@ -67,6 +68,10 @@ interface Jump {
  */
 export function App() {
   const snapshot = useSnapshot();
+  // the colour rules' colours, darkened in the light theme until they read on the pane (spec, « Couleurs »)
+  const worn = useWornTheme();
+  const fileColors = snapshot?.fileColors;
+  const colors = useMemo(() => (fileColors ?? []).map((c) => readableColor(c, worn)), [fileColors, worn]);
   useRootTheme(snapshot?.theme.theme);
   useRootAccent(snapshot?.theme.accent);
   // the active list's page and the grid's line, for PgUp, PgDn, ↑ and ↓
@@ -532,6 +537,7 @@ export function App() {
                 quietAlert={snapshot.viewer !== null && i === snapshot.activePane}
                 jump={jump?.pane === i ? { text: jump.text, mode: jump.mode } : null}
                 columns={snapshot.settings.values.display.columns}
+                colors={colors}
                 act={act}
                 onLayout={onLayout}
                 steer={steer}
