@@ -1,0 +1,292 @@
+{
+  "v": 3,
+  "createdOnFiles": {
+    "v": 1,
+    "at": "2026-12-24T17:00:00Z"
+  },
+  "title": "Hold 0.8.1 : la fenêtre étroite",
+  "launch": {
+    "view": "canvas"
+  },
+  "pages": [],
+  "boards": {
+    "Parametres.dc.html": {
+      "x": 0,
+      "y": -920,
+      "w": 1280,
+      "h": 800,
+      "title": "Composant : Paramètres, avec largeur et hauteur (Tweaks)",
+      "is_interactive": false
+    },
+    "Barre.dc.html": {
+      "x": 1360,
+      "y": -920,
+      "w": 720,
+      "h": 140,
+      "title": "Composant : le bas de la fenêtre des fichiers, avec largeur (Tweaks)",
+      "is_interactive": false
+    },
+    "Affichage760.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 760,
+      "h": 760,
+      "title": "1 · Affichage à 760 px : libellés au-dessus, rubriques resserrées",
+      "is_interactive": false
+    },
+    "Affichage760Clair.dc.html": {
+      "x": 0,
+      "y": 880,
+      "w": 760,
+      "h": 760,
+      "title": "1 · Thème clair",
+      "is_interactive": false
+    },
+    "Copies760.dc.html": {
+      "x": 840,
+      "y": 0,
+      "w": 760,
+      "h": 760,
+      "title": "2 · Copies à 760 px : un interrupteur seul reste à droite",
+      "is_interactive": false
+    },
+    "Copies760Clair.dc.html": {
+      "x": 840,
+      "y": 880,
+      "w": 760,
+      "h": 760,
+      "title": "2 · Thème clair",
+      "is_interactive": false
+    },
+    "General760.dc.html": {
+      "x": 1680,
+      "y": 0,
+      "w": 760,
+      "h": 760,
+      "title": "3 · Général à 760 px",
+      "is_interactive": false
+    },
+    "General680.dc.html": {
+      "x": 1680,
+      "y": 880,
+      "w": 680,
+      "h": 760,
+      "title": "3 · Général à 680 px : « À l’ouverture » passe en colonne",
+      "is_interactive": false
+    },
+    "Raccourcis760.dc.html": {
+      "x": 2520,
+      "y": 0,
+      "w": 760,
+      "h": 760,
+      "title": "4 · Raccourcis à 760 px : recherche sur toute la ligne, catégories en liste, action sur deux lignes",
+      "is_interactive": false
+    },
+    "Raccourcis760Clair.dc.html": {
+      "x": 2520,
+      "y": 880,
+      "w": 760,
+      "h": 760,
+      "title": "4 · Thème clair",
+      "is_interactive": false
+    },
+    "Raccourcis680.dc.html": {
+      "x": 3360,
+      "y": 0,
+      "w": 680,
+      "h": 760,
+      "title": "5 · Raccourcis à 680 px",
+      "is_interactive": false
+    },
+    "Conflit680.dc.html": {
+      "x": 3360,
+      "y": 880,
+      "w": 680,
+      "h": 1200,
+      "title": "5 · Un conflit à 680 px : les boutons passent sous le texte",
+      "is_interactive": false
+    },
+    "Barre720.dc.html": {
+      "x": 0,
+      "y": 1760,
+      "w": 720,
+      "h": 140,
+      "title": "6 · Barre F à 720 px : libellés courts (F7 Dossier)",
+      "is_interactive": false
+    },
+    "Barre720Clair.dc.html": {
+      "x": 0,
+      "y": 1960,
+      "w": 720,
+      "h": 140,
+      "title": "6 · Thème clair",
+      "is_interactive": false
+    },
+    "Barre1080.dc.html": {
+      "x": 840,
+      "y": 1760,
+      "w": 1080,
+      "h": 140,
+      "title": "7 · Barre F à 1080 px : libellés complets",
+      "is_interactive": false
+    },
+    "Barre680.dc.html": {
+      "x": 840,
+      "y": 2160,
+      "w": 680,
+      "h": 140,
+      "title": "8 · Barre F à 680 px (1366 px à 200 %) : touches seules, libellé en infobulle",
+      "is_interactive": false
+    },
+    "Barre680Clair.dc.html": {
+      "x": 840,
+      "y": 2360,
+      "w": 680,
+      "h": 140,
+      "title": "8 · Thème clair",
+      "is_interactive": false
+    },
+    "Volets683.dc.html": {
+      "x": 0,
+      "y": 2560,
+      "w": 683,
+      "h": 260,
+      "title": "9 · Deux volets à 683 px (1366 × 768 à 200 %) : Ext. et Modifié s’effacent, Nom garde 120 px au moins",
+      "is_interactive": false
+    },
+    "Volets683Clair.dc.html": {
+      "x": 0,
+      "y": 2860,
+      "w": 683,
+      "h": 260,
+      "title": "9 · Thème clair",
+      "is_interactive": false
+    },
+    "Volets683Aujourdhui.dc.html": {
+      "x": 840,
+      "y": 2560,
+      "w": 683,
+      "h": 260,
+      "title": "10 · L’alternative, la limite connue : les colonnes d’aujourd’hui, Nom n’a plus de place",
+      "is_interactive": false
+    },
+    "Volets.dc.html": {
+      "x": 2840,
+      "y": -920,
+      "w": 683,
+      "h": 260,
+      "title": "Composant : les deux volets, avec largeur et règle (Tweaks)",
+      "is_interactive": false
+    },
+    "Volets683Resultats.dc.html": {
+      "x": 840,
+      "y": 2860,
+      "w": 683,
+      "h": 260,
+      "title": "11 · Résultats d’une recherche à 683 px : Ext., Modifié et Taille s’effacent, Dossier rétrécit jusqu’à 96 px, Nom garde 120 px",
+      "is_interactive": false
+    },
+    "Fenetre683x384.dc.html": {
+      "x": 0,
+      "y": 3280,
+      "w": 683,
+      "h": 384,
+      "title": "12 · La fenêtre des fichiers à 683 × 384 (1366 × 768 à 200 %) : la barre F et les lignes d’état se replient, il reste six lignes par volet",
+      "is_interactive": false
+    },
+    "Fenetre683x384Clair.dc.html": {
+      "x": 840,
+      "y": 3280,
+      "w": 683,
+      "h": 384,
+      "title": "12 · Thème clair",
+      "is_interactive": false
+    },
+    "Fenetre683x520.dc.html": {
+      "x": 1680,
+      "y": 3280,
+      "w": 683,
+      "h": 520,
+      "title": "13 · À 520 px de haut : seule la barre F est repliée",
+      "is_interactive": false
+    },
+    "Raccourcis683x384.dc.html": {
+      "x": 0,
+      "y": 3840,
+      "w": 683,
+      "h": 384,
+      "title": "14 · Paramètres à 683 × 384 : Raccourcis s’ouvre défilé jusqu’à la recherche ; la barre de titre et la ligne du bas restent",
+      "is_interactive": false
+    },
+    "Raccourcis683x384Clair.dc.html": {
+      "x": 840,
+      "y": 3840,
+      "w": 683,
+      "h": 384,
+      "title": "14 · Thème clair",
+      "is_interactive": false
+    },
+    "General683x384.dc.html": {
+      "x": 1680,
+      "y": 3840,
+      "w": 683,
+      "h": 384,
+      "title": "15 · Général à 683 × 384, en haut de la page : l’en-tête défile avec elle",
+      "is_interactive": false
+    },
+    "Fenetre.dc.html": {
+      "x": 3700,
+      "y": -920,
+      "w": 683,
+      "h": 384,
+      "title": "Composant : la fenêtre des fichiers, avec largeur et hauteur (Tweaks)",
+      "is_interactive": false
+    }
+  },
+  "order": [
+    "Parametres.dc.html",
+    "Barre.dc.html",
+    "Affichage760.dc.html",
+    "Affichage760Clair.dc.html",
+    "Copies760.dc.html",
+    "Copies760Clair.dc.html",
+    "General760.dc.html",
+    "General680.dc.html",
+    "Raccourcis760.dc.html",
+    "Raccourcis760Clair.dc.html",
+    "Raccourcis680.dc.html",
+    "Conflit680.dc.html",
+    "Barre720.dc.html",
+    "Barre720Clair.dc.html",
+    "Barre1080.dc.html",
+    "Barre680.dc.html",
+    "Barre680Clair.dc.html",
+    "Volets683.dc.html",
+    "Volets683Clair.dc.html",
+    "Volets683Aujourdhui.dc.html",
+    "Volets683Resultats.dc.html",
+    "Fenetre683x384.dc.html",
+    "Fenetre683x384Clair.dc.html",
+    "Fenetre683x520.dc.html",
+    "Raccourcis683x384.dc.html",
+    "Raccourcis683x384Clair.dc.html",
+    "General683x384.dc.html",
+    "Volets.dc.html",
+    "Fenetre.dc.html"
+  ],
+  "notes": {
+    "t1": {
+      "x": 0,
+      "y": -1200,
+      "text": "Hold 0.8.1 : la fenêtre étroite. Spec : docs/specs/2026-12-24-hold-0.8.1-etroit-design.md",
+      "kind": "title1",
+      "maxW": 4100
+    },
+    "n1": {
+      "x": 2160,
+      "y": -920,
+      "w": 520,
+      "text": "Validée par le propriétaire le 24/12/2026 (Q1, Q2, Q3). Largeurs en px CSS (px de la fenêtre ÷ taille de l’interface) ; sur un écran de 1366 px à 200 %, la fenêtre peut descendre à 683.\n\nParamètres : libellé au-dessus du réglage sous 1040 ; sous 840, rubriques 184 px et marges 20 px ; sous 720, un choix trop large passe en colonne. Raccourcis : recherche sur sa ligne, catégories en liste, chaque action sur deux lignes. La ligne du bas passe sur deux lignes.\n\nBarre F : libellés complets dès 1080 ; de 700 à 1079, F7 dit « Dossier » ; sous 700, touches seules, libellé entier en infobulle et pour le lecteur d’écran.\n\nRaccourcis clavier arrive avec la PR 10 : il n’est pas encore dans main.\n\nVolets : sous 120 px pour Nom, Ext. puis Modifié puis Taille s’effacent, restent cochés, « ⋯ n » le dit. Résultats : Dossier ne s’efface pas, il rétrécit jusqu’à 96 px.\n\nHauteur, sous 560 px : la barre F se replie ; sous 480, les lignes d’état passent dans la ligne de commande. Restent toujours : barre de titre, onglets, chemin, en-tête des colonnes, lignes, ligne de commande. Paramètres : l’en-tête de la rubrique défile, Raccourcis s’ouvre sur sa recherche."
+    }
+  }
+}

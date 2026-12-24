@@ -33,6 +33,18 @@ test("a longer listing says « Lecture… » after the delay, and counts", () =>
   expect(container.textContent).toBe("Lecture… 41 200 éléments");
 });
 
+test("drawn in the command line, the summary takes the class it is given, a folder's and a search's", () => {
+  const { container, rerender } = render(<Summary tab={ready} className="hold-cmdline-status" />);
+  expect(container.firstElementChild?.className).toBe("hold-cmdline-status");
+  expect(container.textContent).toBe(ready.summary);
+  const results = { ...ready, results: { status: "Recherche… 12 430 fichiers lus" } } as unknown as TabView;
+  rerender(<Summary tab={results} className="hold-cmdline-status" />);
+  expect(container.firstElementChild?.className).toBe("hold-cmdline-status");
+  expect(container.textContent).toBe("Recherche… 12 430 fichiers lus");
+  rerender(<Summary tab={ready} />);
+  expect(container.firstElementChild?.className).toBe("hold-summary");
+});
+
 test("another tab never shows the tab left's summary", () => {
   const other: TabView = { ...reading, id: ready.id + 1, summary: "Lecture… 12 éléments" };
   const { container, rerender } = render(<Summary tab={ready} />);
