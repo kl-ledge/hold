@@ -47,7 +47,11 @@
 }
 
 /* ---- title bar ---- */
+/* A row, not the files window's three columns (#36): Paramètres has no search to centre, and its
+   grip, « Fichiers », the drag area and the two buttons must stay on one line. */
 .hold-set-titlebar {
+  display: flex;
+  justify-content: flex-start;
   gap: 12px;
 }
 .hold-set-grip {
