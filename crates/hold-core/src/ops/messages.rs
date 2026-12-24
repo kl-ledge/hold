@@ -72,7 +72,7 @@ pub fn title(work: &Work) -> String {
         }
         Work::Duplicate { sources, .. } => format!("Dupliquer {}", what(sources)),
         Work::Recycle { sources } => format!("Corbeille : {}", items_or_name(sources)),
-        Work::Delete { sources } => format!("Supprimer : {}", items_or_name(sources)),
+        Work::Delete { sources, .. } => format!("Supprimer : {}", items_or_name(sources)),
         Work::Rename { from, .. } => format!("Renommer {}", name_of(from)),
         Work::NewFolder { path } | Work::NewFile { path } => format!("Créer {}", name_of(path)),
         Work::Extract { members, dest, .. } => {
@@ -126,7 +126,7 @@ pub fn done_detail(work: &Work, title: &str) -> String {
         Work::Recycle { sources } => {
             format!("Envoyé à la corbeille : {}", items_or_name(sources))
         }
-        Work::Delete { sources } => format!("Supprimé : {}", items_or_name(sources)),
+        Work::Delete { sources, .. } => format!("Supprimé : {}", items_or_name(sources)),
         Work::Compress { dest, .. } => compressed(&name_of(dest)),
         Work::Unpack { archives, dest, .. } => {
             let what = what_archives(archives);
@@ -525,7 +525,10 @@ mod tests {
             done_detail(&bin, &title(&bin)),
             "Envoyé à la corbeille : 3 éléments"
         );
-        let del = Work::Delete { sources: files(3) };
+        let del = Work::Delete {
+            sources: files(3),
+            seen: Vec::new(),
+        };
         assert_eq!(title(&del), "Supprimer : 3 éléments");
         assert_eq!(done_detail(&del, &title(&del)), "Supprimé : 3 éléments");
         assert_eq!(

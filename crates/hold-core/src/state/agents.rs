@@ -11,7 +11,7 @@ use crate::messages;
 use crate::ops::messages as words;
 use crate::ops::pace;
 use crate::ops::undo::{Record, inverse, left_to_undo};
-use crate::ops::{Done, Failure, OnConflict, OpId, Outcome, Resolve, Source, Work};
+use crate::ops::{Done, Failure, OnConflict, OpId, Outcome, Resolve, Source, Stamp, Work};
 use crate::path;
 use crate::search::{RootState, root_letter};
 
@@ -245,6 +245,11 @@ impl Core {
         };
         let id = self.next_op();
         self.keep_agent_op(id, agent, &work, undoable && leaves_something);
+        if !self.agents.joined.iter().any(|a| a.id == agent) {
+            // (it left meanwhile: nobody follows it any more)
+            self.agent_op_unstarted(id, work, AgentOpState::Cancelled, Outcome::default());
+            return (id, fx);
+        }
         let title = words::title(&work);
         self.start_agent_op(id, work, title, agent, None, &mut fx);
         (id, fx)
@@ -253,9 +258,17 @@ impl Core {
     /// Asks the person to let `agent` delete `sources` for good. Nothing starts: the request waits
     /// out of sight until the person opens it ([`agent_question_open`](Self::agent_question_open)),
     /// and only their yes ([`agent_approve`](Self::agent_approve)) deletes, those items and no other.
-    pub fn agent_ask_delete(&mut self, agent: AgentId, sources: Vec<Source>) -> OpId {
+    ///
+    /// Each item comes with what it is now, taken by the caller, since the state reads no disk: one
+    /// that takes its name before the yes is not deleted. An item that nothing tells from another
+    /// cannot be asked about.
+    pub fn agent_ask_delete(&mut self, agent: AgentId, items: Vec<(Source, Stamp)>) -> OpId {
         let id = self.next_op();
-        let work = Work::Delete { sources };
+        let seen = (items.iter()).map(|(s, seen)| (s.path.clone(), *seen));
+        let work = Work::Delete {
+            seen: seen.collect(),
+            sources: items.into_iter().map(|(s, _)| s).collect(),
+        };
         self.keep_agent_op(id, agent, &work, false);
         if self.agents.joined.iter().any(|a| a.id == agent) {
             self.ask_approval(id, work);

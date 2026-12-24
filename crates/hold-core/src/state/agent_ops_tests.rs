@@ -510,7 +510,8 @@ fn what_cannot_be_undone_is_refused() {
     assert!(core.agent_undo(None, id).is_err());
     // a deletion for good, whatever the caller said
     let sources = vec![Source::new(Path::new(r"D:\y"), "a.txt", false)];
-    let (id, _) = core.agent_start(agent, Work::Delete { sources }, true);
+    let seen = Vec::new();
+    let (id, _) = core.agent_start(agent, Work::Delete { sources, seen }, true);
     assert!(!op(&core, id).undoable);
 }
 
