@@ -14,3 +14,12 @@ export const TextSizeContext = createContext<TextSize>("normal");
 export function useRowHeight(): number {
   return ROW_HEIGHTS[useContext(TextSizeContext)];
 }
+
+/**
+ * The characters of a search's « Dossier » column, cut by the middle: 24 at 12 and 14 px; at 11 px Geist Mono's advance
+ * rounds to 7 px, so 22 fit its 155 px.
+ * @returns How many characters the column shows.
+ */
+export function useFolderChars(): number {
+  return useContext(TextSizeContext) === "small" ? 22 : 24;
+}

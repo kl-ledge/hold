@@ -40,11 +40,11 @@
   font-size: var(--text-xs);
 }
 
-/* The list's Ext., Taille and Modifié columns are sized for 13 px: they grow and shrink with the text (×12/13, ×15/13),
-   so a date is never cut. */
-.hold-window[data-text-size="small"] :is(.hold-columns, .hold-row) {
-  grid-template-columns: minmax(0, 1fr) 59px 78px 118px;
+/* The list's columns (Ext., Taille, Modifié, and a search's Dossier) are sized for 13 px: they follow the text
+   (×12/13, ×15/13), so a date is never cut. hold.css reads the scale; no grid is written here. */
+.hold-window[data-text-size="small"] {
+  --hold-col-scale: 0.923;
 }
-.hold-window[data-text-size="large"] :is(.hold-columns, .hold-row) {
-  grid-template-columns: minmax(0, 1fr) 74px 97px 148px;
+.hold-window[data-text-size="large"] {
+  --hold-col-scale: 1.154;
 }
