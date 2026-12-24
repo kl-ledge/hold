@@ -1,3 +1,4 @@
+import { documentDir } from "@tauri-apps/api/path";
 import { open as openFile, save as saveFile } from "@tauri-apps/plugin-dialog";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { keymapExport, keymapImport, keymapPreview, keymapReset, keymapScheme, keymapSet, keymapTry } from "../lib/ipc";
@@ -256,7 +257,7 @@ export function refusedText(reason: KeyRefusal, shown: string, parametric: KeyRo
     case "character":
       return {
         title: `${shown} seul écrit un caractère.`,
-        text: "Une touche seule va dans la ligne de commande ou le saut rapide. Ajoutez Ctrl ou Alt.",
+        text: "Une touche seule va au filtre du volet, à la ligne de commande ou au saut rapide. Ajoutez Ctrl ou Alt.",
       };
     case "parametric":
       return parametric === "quickJump"
@@ -267,6 +268,21 @@ export function refusedText(reason: KeyRefusal, shown: string, parametric: KeyRo
     case "invalid":
       return { title: `Hold ne peut pas donner ${shown} à cette action.`, text: "Choisissez une autre combinaison." };
   }
+}
+
+/** The file Exporter… proposes (spec l. 234, « hold-raccourcis.json dans Documents »). */
+const EXPORT_NAME = "hold-raccourcis.json";
+
+/**
+ * Where Exporter… proposes to save: `hold-raccourcis.json` in Documents, or the name alone when Documents does not
+ * resolve (Windows' dialog then opens where it last was).
+ * @returns The dialog's `defaultPath`.
+ */
+export function exportPath(): Promise<string> {
+  return documentDir().then(
+    (dir) => (dir ? `${dir.replace(/[\\/]+$/, "")}\\${EXPORT_NAME}` : EXPORT_NAME),
+    () => EXPORT_NAME,
+  );
 }
 
 /** Why an import leaves an entry out (spec, « Exporter et importer »: « action inconnue de cette version, touche invalide »). */
@@ -428,7 +444,8 @@ export function KeysSection({ ctx }: { ctx: KeysContext }) {
     else send("keymap_scheme", keymapScheme(scheme, true));
   };
   const exportKeys = () => {
-    saveFile({ defaultPath: "hold-raccourcis.json", filters: [{ name: "Raccourcis de Hold", extensions: ["json"] }] })
+    exportPath()
+      .then((defaultPath) => saveFile({ defaultPath, filters: [{ name: "Raccourcis de Hold", extensions: ["json"] }] }))
       .then((path) => path && send("keymap_export", keymapExport(path)))
       .catch((error: unknown) => console.error("save dialog failed", error));
   };
