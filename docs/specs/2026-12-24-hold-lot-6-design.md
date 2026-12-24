@@ -398,3 +398,18 @@ Validées entre 08:30Z et 08:32Z, « avec les recommandations », sauf la 6. Les
 
 - **Ligne du bas après Rétablir** : « Rubrique Copies rétablie : 3 réglages. », avec Annuler. Après Annuler : « Annulé : la rubrique Copies revient comme avant. », sans bouton.
 
+## Compléments pour la PR 4 (questions de dev-back, 2026-12-24)
+
+### Ce qui découle de la maquette validée
+
+- **Rétablir la rubrique Recherche** : comme toute rubrique, tous ses réglages reviennent au défaut, lecteurs indexés compris ; le dialogue les liste « avant → après ». L'historique n'est pas un réglage : il garde son « Effacer ».
+- **Lecteur amovible** : montré non coché et inactif, avec « amovible » à la place du nombre de noms (lot 5).
+- **Dossiers exclus** : « ajouté » marque une entrée hors de la liste de rustyfiles ; une entrée de cette liste qu'on retire disparaît, « Rétablir la liste » la remet.
+
+### À faire valider par le propriétaire
+
+- **Encodage par défaut** : « Détecter (UTF-8 sinon Windows-1252) », puis « UTF-8 », « UTF-16 LE », « UTF-16 BE », « Windows-1252 ».
+- **Confirmer avant la corbeille** : le réglage seul ; la fenêtre de suppression n'a pas de case « Ne plus demander ». Le texte sous la case devient « Décochée, F8 envoie à la corbeille sans demander. La fenêtre s'ouvre quand même si un élément ne peut pas y aller. » (remplace celui de la maquette, qui renvoyait à une case inexistante).
+- **Favoris et la ligne du bas** : chaque modification est enregistrée aussitôt et la ligne du bas propose Annuler, comme pour les réglages : « Favori ajouté : Projets. », « Favori renommé : Projets. », « Favori déplacé dans Travail. », « Favori retiré : Projets. », « Groupe créé : Nouveau groupe. » (le nom affiché dans l'arbre). Un dossier déjà favori n'est pas ajouté : sa ligne est sélectionnée et la ligne du bas dit « Projets est déjà dans les favoris. », sans Annuler.
+- **Nouveau groupe** : la ligne apparaît sous la sélection, son nom en champ de saisie comme un F2, « Nouveau groupe » écrit et sélectionné ; Entrée garde ce qui est tapé, Échap garde « Nouveau groupe ».
+
