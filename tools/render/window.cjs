@@ -181,6 +181,8 @@ async function render(browser, base, shot) {
     if (shot.settingsAct?.key) await page.keyboard.press(shot.settingsAct.key);
     if (shot.settingsAct?.fill) await page.fill(shot.settingsAct.fill[0], shot.settingsAct.fill[1]);
     for (const k of shot.settingsAct?.press ?? []) await page.keyboard.press(k);
+    // (scrolls an element to its end, to show what lies under a scrolling body)
+    if (shot.settingsAct?.scrollEnd) await page.$eval(shot.settingsAct.scrollEnd, (e) => (e.scrollTop = e.scrollHeight));
     await page.mouse.move(width - 1, height - 1);
     const file = path.join(outDir, `app-${shot.name}-${theme}.png`);
     await page.screenshot({ path: file });

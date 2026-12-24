@@ -1482,3 +1482,57 @@ for (const size of [
     size,
   });
 }
+
+// 0.8.1, review-qa C9: the same dialog between 560 and 600 px of height, and a rule « Par attribut » under another
+// one (its shadow warning makes the form taller)
+LOT6["couleurs-attribut"] = (s) => {
+  const out = LOT6.couleurs(s);
+  s.settings.values.display.colorRules.rules = [...COLOR_RULES, { name: "Fichiers système", attribute: "system", color: "#7fa36b" }];
+  return out;
+};
+for (const size of [
+  [1180, 560],
+  [1180, 600],
+]) {
+  STATES.push({
+    name: `bas-couleur-dialogue-${size[0]}x${size[1]}`,
+    state: "normal",
+    ops6: "couleurs",
+    settingsSection: "Affichage",
+    settingsAct: { click: '[role="option"] >> nth=1', key: "Enter" },
+    size,
+  });
+}
+for (const size of [
+  [1180, 560],
+  [1180, 800],
+  [683, 384],
+]) {
+  STATES.push({
+    name: `bas-couleur-attribut-${size[0]}x${size[1]}`,
+    state: "normal",
+    ops6: "couleurs-attribut",
+    settingsSection: "Affichage",
+    settingsAct: { click: '[role="option"] >> nth=4', key: "Enter" },
+    size,
+  });
+}
+// the same, scrolled to the end of the body: the whole preview is within reach
+for (const [rule, ops6, nth] of [
+  ["dialogue", "couleurs", 1],
+  ["attribut", "couleurs-attribut", 4],
+]) {
+  for (const size of [
+    [1180, 560],
+    [683, 384],
+  ]) {
+    STATES.push({
+      name: `bas-couleur-${rule}-fin-${size[0]}x${size[1]}`,
+      state: "normal",
+      ops6,
+      settingsSection: "Affichage",
+      settingsAct: { click: `[role="option"] >> nth=${nth}`, key: "Enter", scrollEnd: ".hold-set-dialog-body" },
+      size,
+    });
+  }
+}
