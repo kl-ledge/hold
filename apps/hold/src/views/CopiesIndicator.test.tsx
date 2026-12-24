@@ -52,7 +52,7 @@ test("a click opens the copies window again", () => {
 });
 
 test("in the title bar: after « Mise à jour prête », before « Deux volets »", () => {
-  render(<TitleBar path="D:\Projets\berth" update={{ state: "ready", version: "0.2.0" }} split={false} onSplit={() => {}} indicator={indicator} />);
+  render(<TitleBar update={{ state: "ready", version: "0.2.0" }} split={false} onSplit={() => {}} indicator={indicator} />);
   const names = screen.getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent);
   const at = names.indexOf("Copies en cours : 62 %, 2 en attente");
   expect(names[at - 1]).toBe("Mise à jour prête · 0.2.0");
@@ -60,6 +60,6 @@ test("in the title bar: after « Mise à jour prête », before « Deux volets �
 });
 
 test("no indicator, no button", () => {
-  render(<TitleBar path="" update={{ state: "idle" }} split={false} onSplit={() => {}} indicator={null} />);
+  render(<TitleBar update={{ state: "idle" }} split={false} onSplit={() => {}} indicator={null} />);
   expect(screen.queryByRole("button", { name: /Copies en cours/ })).toBeNull();
 });

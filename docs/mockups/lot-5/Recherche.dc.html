@@ -85,6 +85,7 @@ u{text-decoration-thickness:1px;text-underline-offset:2px}
 </div>
 </sc-if>
 </div>
+<!-- 2026-12-24 : le chemin ne figure plus dans la barre de titre de Hold, retiré par décision du propriétaire (qitem-20261224140221-245b869ac1a4d7ba) ; il reste dans la ligne du chemin du volet et dans l'en-tête des résultats de recherche. Ce titlePath n'est plus implémenté. -->
 <span style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink2)">{{titlePath}}</span>
 <button aria-label="Deux volets" title="Deux volets" aria-pressed="{{splitPressed}}" style="width: 32px; height: 28px; display: grid; place-items: center; border-radius: 8px; background: {{splitBg}}; color: {{splitColor}}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg></button>
 <button aria-label="Réduire" style="width: 46px; height: 40px; display: grid; place-items: center; color: var(--ink2)"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="M0 5h10" stroke="currentColor"/></svg></button>
@@ -386,6 +387,8 @@ class Component extends DCLogic {
     const panes = s.panes.map((p, i) => this.paneVals(p, i, i === s.active, split));
     const act = s.panes[s.active];
     const f = s.field;
+    // 2026-12-24 : titlePath n'est plus dans la barre de titre de Hold (décision du propriétaire, qitem-20261224140221-245b869ac1a4d7ba) ;
+    // le raccourcissement par le milieu ci-dessous (this.mid, 56) n'a plus d'objet.
     const titlePath = act.query ? 'Résultats : ' + act.query : act.path;
     return {
       themeClass: dark ? 'hd' : 'hl',
