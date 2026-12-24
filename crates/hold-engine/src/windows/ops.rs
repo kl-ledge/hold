@@ -1071,6 +1071,10 @@ impl<'a> Run<'a> {
         self.out.changed += other.changed;
     }
 
+    /// What has each name when its turn comes: an item that another replaced while the operation
+    /// waited in the queue is not told from it, for a copy or a move too, for the person as for an
+    /// agent. What goes by mistake is in the bin; only a deletion for good has what it asked for
+    /// (`seen` of [`Work::Delete`]).
     fn recycle(&mut self, sources: &[Source]) {
         self.recycle_seen(sources, None);
     }

@@ -938,3 +938,59 @@ fn the_results_are_what_it_made() {
     };
     assert!(results(Work::Recycle { sources }, vec![binned]).is_empty());
 }
+
+/// An operation of many items is told by its first ones, with their number.
+#[test]
+fn what_an_operation_did_is_cut_and_counted() {
+    let mut core = sample();
+    let agent = core.agent_joined("claude-code");
+    let (id, _) = core.agent_start(agent, copy("a.txt", r"E:\S"), true);
+    let mut done: Vec<Done> = (0..AGENT_TOLD + 5)
+        .map(|i| Done::Created {
+            path: path::join(Path::new(r"E:\S"), &i.to_string()),
+        })
+        .collect();
+    // (what is in the bin is no result)
+    done.push(Done::Binned {
+        from: p(r"E:\S\vieux"),
+        bin: p(r"E:\bin"),
+    });
+    let failed = Failure {
+        name: "a".into(),
+        message: "non".into(),
+        check: None,
+    };
+    let outcome = Outcome {
+        failed: vec![failed; AGENT_TOLD + 7],
+        ..did(done)
+    };
+    core.on_op_done(id, outcome);
+    let op = op(&core, id);
+    assert_eq!((op.results.len(), op.results_total), (1000, 1005));
+    assert_eq!((op.errors.len(), op.errors_total), (1000, 1007));
+    assert_eq!(op.results[0], p(r"E:\S\0"));
+}
+
+/// Its undos count among the operations an agent may have unfinished; the person's of its
+/// operations do not, nor are they refused.
+#[test]
+fn an_undo_counts_among_the_unfinished() {
+    let mut core = sample();
+    let agent = core.agent_joined("claude-code");
+    let one = rename_done(&mut core, agent, r"D:\x\a.txt", r"D:\x\b.txt");
+    let two = rename_done(&mut core, agent, r"D:\x\c.txt", r"D:\x\d.txt");
+    for _ in 1..AGENT_OPS {
+        assert_eq!(core.agent_room(agent), Ok(()));
+        core.agent_start(agent, copy("a.txt", r"E:\S"), true);
+    }
+    assert!(core.agent_undo(None, one).is_ok());
+    assert_eq!(core.agent_room(agent), Ok(()));
+    core.agent_start(agent, copy("a.txt", r"E:\S"), true);
+    let full = core.agent_room(agent).unwrap_err();
+    assert!(full.contains("32"), "{full}");
+    assert_eq!(core.agent_undo(Some(agent), two).unwrap_err(), full);
+    assert!(op(&core, two).undoable);
+    let other = core.agent_joined("codex");
+    assert_eq!(core.agent_room(other), Ok(()));
+    assert!(core.agent_undo(None, two).is_ok());
+}

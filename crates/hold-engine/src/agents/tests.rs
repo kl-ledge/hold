@@ -187,6 +187,17 @@ impl OpSource for Fake {
         paths.iter().filter(refuses).cloned().collect()
     }
 
+    /// `D:\grand` and `E:\y` hold, each, more than half of what the bin does.
+    fn not_for_bin(&self, paths: &[PathBuf]) -> Vec<PathBuf> {
+        let big = |p: &&PathBuf| [r"D:\grand", r"E:\y"].iter().any(|b| *p == Path::new(b));
+        let mut all: Vec<_> = paths.iter().filter(big).cloned().collect();
+        if all.len() < 2 {
+            all.clear();
+        }
+        all.extend(self.bin_refused(paths));
+        all
+    }
+
     fn identity(&self, path: &Path) -> Option<Stamp> {
         let dir = self.look(path).ok()?.is_dir;
         let real = numbered(path);

@@ -433,7 +433,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Copies files and folders into a folder that exists, in the background: gives an operation number at once, for operation to follow. Nothing is ever replaced unless the person says so in Hold. Entries of an archive can be copied out (C:\\a.zip\\photos\\x.jpg), all from the same folder of the same archive; copying into the folder the sources are in makes copies beside them.",
+        description = "Copies files and folders into a folder that exists, in the background: gives an operation number at once, for operation to follow (32 unfinished at most, beyond it is refused). Nothing is ever replaced unless the person says so in Hold. Entries of an archive can be copied out (C:\\a.zip\\photos\\x.jpg), all from the same folder of the same archive; copying into the folder the sources are in makes copies beside them.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -458,7 +458,7 @@ impl Server {
 
     #[tool(
         name = "move",
-        description = "Moves files and folders into a folder that exists, in the background: gives an operation number at once, for operation to follow. Nothing is ever replaced unless the person says so in Hold.",
+        description = "Moves files and folders into a folder that exists, in the background: gives an operation number at once, for operation to follow (32 unfinished at most, beyond it is refused). Nothing is ever replaced unless the person says so in Hold.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -482,7 +482,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Renames a file or a folder in its folder, in the background: gives an operation number at once, for operation to follow. Refused when the name is taken: nothing is replaced and the person is asked nothing.",
+        description = "Renames a file or a folder in its folder, in the background: gives an operation number at once, for operation to follow (32 unfinished at most, beyond it is refused). Refused when the name is taken: nothing is replaced and the person is asked nothing.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -502,7 +502,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Makes a folder, and the folders above it that are missing, in the background: gives an operation number at once, for operation to follow. Refused when something has that name; the person is asked nothing.",
+        description = "Makes a folder, and the folders above it that are missing, in the background: gives an operation number at once, for operation to follow (32 unfinished at most, beyond it is refused). Refused when something has that name; the person is asked nothing.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -521,7 +521,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Packs files and folders into a new archive, in the background: gives an operation number at once, for operation to follow. Nothing is replaced and the person is asked nothing: when the name is taken, the archive gets a free one, such as \"photos (2).zip\", which operation gives in results.",
+        description = "Packs files and folders into a new archive, in the background: gives an operation number at once, for operation to follow (32 unfinished at most, beyond it is refused). Nothing is replaced and the person is asked nothing: when the name is taken, the archive gets a free one, such as \"photos (2).zip\", which operation gives in results.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -541,7 +541,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Extracts whole archives into a folder that exists, in the background: gives an operation number at once, for operation to follow. An archive with several items at its root gets a folder of its name there. Nothing is ever replaced unless the person says so in Hold; an archive protected by a password fails.",
+        description = "Extracts whole archives into a folder that exists, in the background: gives an operation number at once, for operation to follow (32 unfinished at most, beyond it is refused). An archive with several items at its root gets a folder of its name there. Nothing is ever replaced unless the person says so in Hold; an archive protected by a password fails.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -565,7 +565,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Puts files and folders in the recycle bin, in the background: gives an operation number at once, for operation to follow; undo brings them back. The person is asked nothing. When the bin refuses one item (network, WSL, too big), nothing at all is done and the answer names it.",
+        description = "Puts files and folders in the recycle bin, in the background: gives an operation number at once, for operation to follow (32 unfinished at most, beyond it is refused); undo brings them back. The person is asked nothing. When the bin cannot take one of them (network, WSL, too big for it, alone or with the others), nothing at all is done and the answer names it. One that Windows refuses at its turn (in use, no right to it) stays where it is and operation names it; it is never deleted for good instead.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -585,7 +585,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Asks the person, in Hold, to delete files and folders for good: nothing is deleted before they allow it, and it cannot be undone. Answers at once: tell the person that Hold waits for their answer, then follow it with operation. Prefer recycle wherever there is a recycle bin.",
+        description = "Asks the person, in Hold, to delete files and folders for good: nothing is deleted before they allow it, and it cannot be undone. Answers at once: tell the person that Hold waits for their answer, then follow it with operation. It counts among your operations, 32 unfinished at most. Prefer recycle wherever there is a recycle bin.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -647,7 +647,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Undoes an operation started by this connection that is over, when it said undoable, in the background: gives the number of the undo, for operation to follow. Items changed since are left as they are; nothing is replaced and the person is asked nothing.",
+        description = "Undoes an operation started by this connection that is over, when it said undoable, in the background: gives the number of the undo, for operation to follow (32 unfinished at most, beyond it is refused). Items changed since are left as they are; nothing is replaced and the person is asked nothing.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,

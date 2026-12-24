@@ -31,9 +31,6 @@ const MOST: usize = 10_000;
 /// The most items of a permanent deletion: the person is shown them all.
 const MOST_DELETED: usize = 1000;
 
-/// The most errors and results of a reply.
-const TOLD: usize = 1000;
-
 /// How many refused items a message names.
 const NAMED: usize = 10;
 
@@ -112,10 +109,16 @@ pub(super) fn operation(session: &Session, id: OpId) -> Result<OperationReply, S
     if session.agents.hub.quitting() {
         return Err(CLOSING.into());
     }
-    let mut op = its_op(session, id)?;
-    let (errors_total, results_total) = (op.errors.len() as u32, op.results.len() as u32);
-    op.errors.truncate(TOLD);
-    let results = op.results.iter().take(TOLD);
+    #[cfg(test)]
+    if session
+        .agents
+        .breaks
+        .load(std::sync::atomic::Ordering::SeqCst)
+    {
+        panic!("on purpose");
+    }
+    let op = its_op(session, id)?;
+    let results = op.results.iter();
     Ok(OperationReply {
         id,
         state: op.state,
@@ -123,9 +126,9 @@ pub(super) fn operation(session: &Session, id: OpId) -> Result<OperationReply, S
         undoable: op.undoable,
         undone: op.undone,
         results: results.map(|p| p.to_string_lossy().into_owned()).collect(),
-        results_total,
+        results_total: op.results_total as u32,
         errors: op.errors,
-        errors_total,
+        errors_total: op.errors_total as u32,
         left_out: op.left_out,
     })
 }
@@ -279,8 +282,18 @@ fn recycle(mut asked: Asked, paths: &[String]) -> Answer {
     let given = items(paths, MOST)?;
     let sources = sources_of(asked.all_on_disk(given)?);
     let paths: Vec<PathBuf> = sources.iter().map(|s| s.path.clone()).collect();
-    let refused = asked.session.agents.sources.ops.bin_refused(&paths);
-    if !refused.is_empty() {
+    let ops = &asked.session.agents.sources.ops;
+    // (the bin would be asked for each when its turn comes: what it would not take, or not all of
+    // it together, is said before anything goes in it)
+    let too_much = ops.not_for_bin(&paths);
+    if !too_much.is_empty() {
+        let refused = ops.bin_refused(&paths);
+        if refused.is_empty() {
+            return Err(format!(
+                "La corbeille n'est pas sûre de garder {} : trop gros pour elle, seuls ou ensemble ; rien n'y a été mis. L'outil delete_permanently demande à la personne une suppression définitive.",
+                several(&too_much)
+            ));
+        }
         return Err(format!(
             "La corbeille ne prend pas {} : rien n'y a été mis. L'outil delete_permanently demande à la personne une suppression définitive.",
             several(&refused)
@@ -635,19 +648,24 @@ impl<'a> Asked<'a> {
     }
 
     /// Applies `ask`, which gives an operation its number, and says how it began: one that is over
-    /// at once was refused by the state, or its agent left.
+    /// at once was refused by the state, or its agent left. Refused past the operations an agent may
+    /// have unfinished.
     fn started(
         &self,
         undoable: bool,
         ask: impl FnOnce(&mut Core) -> (OpId, Effects) + Send + 'static,
     ) -> Answer {
         self.goes_on()?;
+        let agent = agent(self.session)?;
         let begun = move |core: &mut Core| {
+            if let Err(why) = core.agent_room(agent) {
+                return (Err(why), Effects::default());
+            }
             let (id, fx) = ask(core);
-            ((id, core.agent_op(id)), fx)
+            (Ok((id, core.agent_op(id))), fx)
         };
         let hub = &self.session.agents.hub;
-        let (id, op) = hub.intent_wait(begun).ok_or(CLOSING)?;
+        let (id, op) = hub.intent_wait(begun).ok_or(CLOSING)??;
         match op {
             Some(op) if op.state == AgentOpState::Failed => {
                 let why = op.errors.into_iter().next().map(|e| e.message);
