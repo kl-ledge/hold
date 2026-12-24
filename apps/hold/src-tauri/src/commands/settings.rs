@@ -76,6 +76,43 @@ pub async fn settings_show_backup(app: AppHandle) {
     .await;
 }
 
+/// Réessayer (« Les réglages ne peuvent pas être enregistrés »): the settings saved now,
+/// without waiting for the settings thread's next second. `true` when saved (or nothing
+/// left to save): the banner goes with the next snapshot; `false`: it stays, with this
+/// failure's reason, and the thread goes on trying each second.
+#[tauri::command]
+pub async fn settings_save_now(app: AppHandle) -> bool {
+    tauri::async_runtime::spawn_blocking(move || hub(&app).settings_save_now())
+        .await
+        .unwrap_or(false)
+}
+
+/// « Ouvrir le dossier » of the banner of the settings not saved: Explorer opens on
+/// `settings.json`'s folder, the file selected; on the folder alone when the file is not
+/// there, and on the folder above (`%APPDATA%`) when the folder is gone. The path is the
+/// hub's, never the view's; a failure goes to the log only.
+#[tauri::command]
+pub async fn settings_show_file(app: AppHandle) {
+    let Some(file) = hub(&app).settings_path() else {
+        return;
+    };
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        let shown = if file.exists() {
+            hold_win::open::show_in_folder(&file)
+        } else {
+            let folder = file.parent().filter(|d| d.is_dir());
+            match folder.or_else(|| file.parent().and_then(std::path::Path::parent)) {
+                Some(dir) => hold_win::open::open_with_default(dir).map_err(|e| format!("{e:?}")),
+                None => Err("no folder".into()),
+            }
+        };
+        if let Err(e) = shown {
+            eprintln!("settings: settings.json not shown: {e}");
+        }
+    })
+    .await;
+}
+
 /// A column's width, pulled by its header in the pane: kept and saved, said nowhere.
 #[tauri::command]
 pub async fn column_width(app: AppHandle, id: ColumnId, width: u32) {
