@@ -106,7 +106,7 @@ Les lettres tapées dans un volet vont dans la ligne de commande, comme dans Tot
   - **Les lettres tapées :** quand `letters` vaut `"commandLine"`, elles vont au filtre rapide du volet tant que la ligne est masquée, comme avec `"quickFilter"`. Avec `"quickFilter"` (par défaut) ou `"quickJump"`, rien ne change.
   - **Les touches qui visent la ligne** ne font rien : `Ctrl /`, `Ctrl Entrée`, `Ctrl P`, `Ctrl E`, `Ctrl ↓`.
   - **Le texte en cours** dans la ligne au moment où on la masque est gardé. On le retrouve quand on la réaffiche.
-  - **Dans Paramètres**, sous le choix « Une lettre seule », une note dit où vont les lettres quand ce choix est « Va dans la ligne de commande » et que la ligne est masquée. Le texte proposé par dev-front est « ligne cachée : filtre rapide ». Je propose plutôt « La ligne de commande est masquée : les lettres filtrent le volet. », à valider par le propriétaire.
+  - **Dans Paramètres**, sous le choix « Une lettre seule », une note dit où vont les lettres quand ce choix est « Va dans la ligne de commande » et que la ligne est masquée. Le texte, validé par le propriétaire le 2026-12-24 à 22:22Z (transmis par pilot-lead), est : « La ligne de commande est masquée : les lettres filtrent le volet. »
 - **Fenêtre basse :** une ligne masquée ne peut pas recevoir les lignes d'état des volets. Sous 480 px, elles restent donc à leur place (spec de la disposition étroite, « La hauteur de la fenêtre »).
 
 ### Favoris
