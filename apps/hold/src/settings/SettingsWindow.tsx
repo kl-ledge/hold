@@ -1,9 +1,9 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { matchKey, pressOf } from "../lib/keyboard";
-import { favoriteEdit, filesFocus, settingsApply, settingsOpenFile, settingsShowBackup, settingsUndo } from "../lib/ipc";
+import { favoriteEdit, filesFocus, settingsApply, settingsOpenFile, settingsShowBackup, settingsUndo, uiScaleStep } from "../lib/ipc";
 import type { FavoriteAddress, FavoriteRow, KeyBinding, SettingChange, SettingsSection, SettingsView, ThemeView } from "../lib/snapshot";
-import { resetCountOf, resetList, scaleAfter, SECTION_NAMES, type FactContext } from "./facts";
+import { resetCountOf, resetList, SECTION_NAMES, type FactContext } from "./facts";
 import { afterRemoval, favoriteCount } from "./favorites";
 import { AT_REST, BROKEN, changeText, NO_DETAIL, RELOADED, TOAST_MS, type ChangeDetail } from "./footer";
 import { GEAR } from "./gear";
@@ -62,6 +62,9 @@ function useToast(settings: SettingsView, ctx: FactContext, detail: ChangeDetail
 function foundText(count: number, query: string): string {
   return count > 1 ? `${count} réglages trouvés pour « ${query} ».` : `${count} réglage trouvé pour « ${query} ».`;
 }
+
+/** The step `ui_scale_step` takes for each key of Taille de l'interface. */
+const SCALE_STEPS = { uiScaleUp: "up", uiScaleDown: "down", uiScaleReset: "reset" } as const;
 
 /**
  * The Settings window (spec lot 6, « La fenêtre » and « Compléments pour la PR 5 »; mockup
@@ -187,13 +190,16 @@ export function SettingsWindow({
     const onKey = (e: KeyboardEvent) => {
       // a dialog keeps the keyboard: Échap closes it, not the window
       if (confirm || removing) return;
-      const action = matchKey(keymap, pressOf(e));
+      const press = pressOf(e);
+      const action = matchKey(keymap, press);
       if (action === "uiScaleUp" || action === "uiScaleDown" || action === "uiScaleReset") {
+        // a key with Ctrl acts anywhere in the window, « Chercher un réglage » included; one without Ctrl, chosen by
+        // the user (a « + »), types its character in a text field, as in the files window
+        const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
+        if (typing && !press.ctrl) return;
         e.preventDefault();
-        const now = settings.values.display.uiScale;
-        const to = scaleAfter(now, action);
-        // (at a bound, or at 100 % already, nothing is sent: nothing for Annuler, as from the files window)
-        if (to !== now && broken === null) send("settings_apply", settingsApply({ key: "uiScale", value: to }));
+        // Rust steps from its own size (two quick presses make two steps) and keeps Annuler; at a bound it changes nothing
+        if (broken === null) send("ui_scale_step", uiScaleStep(SCALE_STEPS[action]));
       } else if (e.ctrlKey && !e.altKey && e.key === "Tab") {
         e.preventDefault();
         step(e.shiftKey ? -1 : 1, document.activeElement?.closest("nav") != null);

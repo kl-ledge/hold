@@ -6,6 +6,7 @@ import type { KeyBinding, SettingChange, SettingsView, ThemeView } from "../lib/
 
 const calls: string[] = [];
 const applied: SettingChange[] = [];
+const steps: string[] = [];
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({
     minimize: () => (calls.push("minimize"), Promise.resolve()),
@@ -14,6 +15,7 @@ vi.mock("@tauri-apps/api/window", () => ({
 }));
 vi.mock("../lib/ipc", () => ({
   settingsApply: (change: SettingChange) => (applied.push(change), Promise.resolve()),
+  uiScaleStep: (step: string) => (steps.push(step), Promise.resolve()),
   settingsUndo: () => (calls.push("undo"), Promise.resolve()),
   filesFocus: () => (calls.push("filesFocus"), Promise.resolve()),
   settingsOpenFile: () => (calls.push("openFile"), Promise.resolve()),
@@ -446,26 +448,38 @@ test("WSL without a distribution shows the default one, the first listed", () =>
   expect(screen.getByRole("button", { name: "Shell" }).textContent).toBe("Ubuntu (WSL)");
 });
 
-test("Ctrl =, Ctrl - and Ctrl 0 change Taille de l’interface from the Settings window too, AZERTY included", () => {
+test("Ctrl =, Ctrl - and Ctrl 0 ask Rust for a step from the Settings window too, AZERTY included", () => {
+  steps.length = 0;
   const keymap = fixture.keymap as unknown as KeyBinding[];
-  const at = (uiScale: 100 | 125 | 200) => withValues({ display: { ...settings.values.display, uiScale } });
   const press = (key: string, code: string) => fireEvent.keyDown(window, { key, code, ctrlKey: true });
-  const { rerender } = render(<SettingsWindow settings={at(100)} theme={theme} keymap={keymap} />);
+  render(<SettingsWindow settings={settings} theme={theme} keymap={keymap} />);
+  // two quick presses, no new snapshot between them: two steps, which Rust takes from its own size (150 %)
   press("=", "Equal");
-  expect(applied.pop()).toEqual({ key: "uiScale", value: 125 });
-  // at 100 %, Ctrl 0 (AZERTY's « à ») and Ctrl - send nothing: nothing for Annuler
+  press("=", "Equal");
+  press("-", "Digit6");
   press("à", "Digit0");
-  press("-", "Digit6");
-  expect(applied).toEqual([]);
-  rerender(<SettingsWindow settings={at(125)} theme={theme} keymap={keymap} />);
-  press("-", "Digit6");
-  expect(applied.pop()).toEqual({ key: "uiScale", value: 100 });
-  rerender(<SettingsWindow settings={at(200)} theme={theme} keymap={keymap} />);
-  press("=", "Equal");
-  expect(applied).toEqual([]);
   press("0", "Digit0");
-  expect(applied.pop()).toEqual({ key: "uiScale", value: 100 });
+  expect(steps).toEqual(["up", "up", "down", "reset", "reset"]);
+  // the front no longer computes the size: nothing goes through settings_apply
+  expect(applied).toEqual([]);
   // not the keypad (spec l. 398)
   press("0", "Numpad0");
-  expect(applied).toEqual([]);
+  expect(steps).toHaveLength(5);
+});
+
+test("from Settings, a size key with Ctrl acts in a text field too; one without Ctrl types there instead", () => {
+  steps.length = 0;
+  const plus: KeyBinding = { keys: "+", action: "uiScaleUp", context: "list" } as unknown as KeyBinding;
+  const keymap = [...(fixture.keymap as unknown as KeyBinding[]), plus];
+  render(<SettingsWindow settings={settings} theme={theme} keymap={keymap} />);
+  const search = screen.getByRole("searchbox", { name: "Chercher un réglage" });
+  search.focus();
+  fireEvent.keyDown(search, { key: "=", code: "Equal", ctrlKey: true });
+  expect(steps).toEqual(["up"]);
+  const typed = fireEvent.keyDown(search, { key: "+", code: "Equal", shiftKey: true });
+  expect(steps).toEqual(["up"]);
+  // (the character is not swallowed: the field writes it)
+  expect(typed).toBe(true);
+  fireEvent.keyDown(document.body, { key: "+", code: "Equal", shiftKey: true });
+  expect(steps).toEqual(["up", "up"]);
 });
