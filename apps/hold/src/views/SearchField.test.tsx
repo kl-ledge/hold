@@ -66,14 +66,11 @@ test("the field: its placeholder, Ctrl F in gray, the index's state in its toolt
   expect(screen.queryByRole("listbox")).toBeNull();
 });
 
-test("field_grows_to_480: open, it is wide, and no path stands beside it, open or closed", () => {
-  window.innerWidth = 1280;
+test("field_grows_to_480: with the cursor, the field is wide", () => {
   const { rerender } = render(<TitleBar update={idle} split={false} onSplit={() => {}} search={null} />);
   expect(document.querySelector(".hold-search")!.classList.contains("is-open")).toBe(false);
-  expect(document.querySelector(".hold-titlebar-path")).toBeNull();
   rerender(<TitleBar update={idle} split={false} onSplit={() => {}} search={view({ text: "facture" })} />);
   expect(document.querySelector(".hold-search")!.classList.contains("is-open")).toBe(true);
-  expect(document.querySelector(".hold-titlebar-path")).toBeNull();
 });
 
 test("below_960_px_it_is_a_magnifier, which opens the field with the cursor in it", () => {

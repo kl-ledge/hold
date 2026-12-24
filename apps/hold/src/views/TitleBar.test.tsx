@@ -27,11 +27,14 @@ beforeEach(() => {
 const idle = { state: "idle" } as const;
 afterEach(cleanup);
 
-test("the bar shows « Fichiers » and no path: each pane's path line says where it is", () => {
+test("the bar shows « Fichiers », then the search, then the buttons, and no path", () => {
   const { container } = render(<TitleBar update={idle} split={false} onSplit={() => {}} />);
   expect(screen.getByText("Fichiers")).toBeTruthy();
-  expect(container.querySelector(".hold-titlebar-path")).toBeNull();
-  expect(container.querySelector(".hold-titlebar-grip")!.textContent).toBe("FichiersCtrl F");
+  const parts = [...container.querySelector(".hold-titlebar")!.children];
+  expect(parts).toHaveLength(3);
+  expect(parts[0]!.textContent).toBe("Fichiers");
+  expect(parts[1]!.contains(screen.getByRole("searchbox", { name: "Rechercher" }))).toBe(true);
+  expect(parts[2]!.contains(screen.getByRole("button", { name: "Fermer" }))).toBe(true);
 });
 
 test("the three buttons minimise, maximise and close the window", () => {
