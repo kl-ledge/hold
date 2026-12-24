@@ -4,7 +4,7 @@
 //! its path between « » ([`check::quoted`]). `hold-mcp` is not trusted: a path is read again here.
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use hold_core::agents::protocol::{OnClash, OperationReply, Reply, Request};
@@ -490,7 +490,7 @@ impl<'a> Asked<'a> {
         path::one_wsl(real.unwrap_or_else(|| path.to_path_buf()))
     }
 
-    /// The number of the folder `real`, where it tells it from another: those of WSL's server are
+    /// The number of the item at `real`, where it tells it from another: those of WSL's server are
     /// each distribution's own.
     fn number(&self, real: &Path) -> Option<u128> {
         if path::is_wsl(real) {
@@ -510,22 +510,8 @@ impl<'a> Asked<'a> {
         on_conflict: OnClash,
     ) -> Result<Work, String> {
         let real = self.settled(&folder);
-        let number = self.number(&real);
-        // (whether each folder of the items is that one)
-        let mut known: HashMap<PathBuf, bool> = HashMap::new();
-        let mut there = Vec::with_capacity(all.len());
-        for h in &all {
-            self.goes_on()?;
-            let Some(up) = path::parent(&h.real) else {
-                there.push(false);
-                continue;
-            };
-            let same = *known.entry(up).or_insert_with_key(|up| {
-                path::same(up, &real) || (number.is_some() && self.number(up) == number)
-            });
-            there.push(same);
-        }
-        if there.iter().all(|&t| t) {
+        let there = |h: &Here| path::parent(&h.real).is_some_and(|up| path::same(&up, &real));
+        if all.iter().all(there) {
             // (« skip » beside itself: every name is taken)
             return match mode {
                 Mode::Copy if on_conflict != OnClash::Skip => Ok(Work::Duplicate {
@@ -535,28 +521,73 @@ impl<'a> Asked<'a> {
                 _ => Err(DestRefusal::MoveInPlace.text()),
             };
         }
-        if let Some(at) = there.iter().position(|&t| t) {
-            let path = quoted(&all[at].source.path);
+        if let Some(h) = all.iter().find(|h| there(h)) {
+            let path = quoted(&h.source.path);
             return Err(format!("{path} est déjà dans ce dossier."));
         }
-        // (the numbers of the folders the destination is in, for a source by another name of the disk)
-        let mut above = Vec::new();
-        let mut at = number.is_some().then(|| real.clone());
-        while let Some(folder) = at {
-            above.extend(self.number(&folder));
-            at = path::parent(&folder);
-        }
-        let root = path::root(&real);
-        let elsewhere = |h: &Here| path::root(&h.real) != root;
-        let holds = |h: &Here| self.number(&h.real).is_some_and(|n| above.contains(&n));
-        let into = |h: &&Here| {
-            h.source.is_dir && (dest::inside(&real, &h.real) || (elsewhere(h) && holds(h)))
-        };
+        let into = |h: &&Here| h.source.is_dir && dest::inside(&real, &h.real);
         if let Some(h) = all.iter().find(into) {
             let name = h.source.name.clone();
             return Err(DestRefusal::IntoItself { name, mode }.text());
         }
+        self.no_doubt(&all, &folder, &real, mode)?;
         check::transfer(sources_of(all), folder, mode, rule(on_conflict))
+    }
+
+    /// Refuses a move to `folder`, `real` once settled, from what may be that folder by a share, and
+    /// a folder into what may be itself: only the numbers tell. They are looked at over the network
+    /// alone, where a path may not say where it leads: a disk cloned from another has the same ones,
+    /// and so may two PCs made from one image. That is why it is a doubt, and why a copy still goes
+    /// to the folder it was given.
+    fn no_doubt(&self, all: &[Here], folder: &Path, real: &Path, mode: Mode) -> Result<(), String> {
+        let apart = |h: &&Here| {
+            (on_network(&h.real) || on_network(real)) && path::root(&h.real) != path::root(real)
+        };
+        let far: Vec<&Here> = all.iter().filter(apart).collect();
+        if far.is_empty() {
+            return Ok(());
+        }
+        let Some(number) = self.number(real) else {
+            return Ok(());
+        };
+        let same_path = "rien n'est commencé. Donnez les deux par le même chemin.";
+        if mode == Mode::Move {
+            let mut seen = HashSet::new();
+            for h in &far {
+                self.goes_on()?;
+                let Some(up) = path::parent(&h.real) else {
+                    continue;
+                };
+                if seen.insert(up.clone()) && self.number(&up) == Some(number) {
+                    let given = path::parent(&h.source.path).unwrap_or(up);
+                    return Err(format!(
+                        "{} et {} semblent être le même dossier, par deux chemins : {same_path}",
+                        quoted(&given),
+                        quoted(folder)
+                    ));
+                }
+            }
+        }
+        if !far.iter().any(|h| h.source.is_dir) {
+            return Ok(());
+        }
+        let mut above = vec![number];
+        let mut at = path::parent(real);
+        while let Some(folder) = at {
+            above.extend(self.number(&folder));
+            at = path::parent(&folder);
+        }
+        for h in far.iter().filter(|h| h.source.is_dir) {
+            self.goes_on()?;
+            if self.number(&h.real).is_some_and(|n| above.contains(&n)) {
+                return Err(format!(
+                    "{} semble être {}, ou être dedans, par un autre chemin : {same_path}",
+                    quoted(folder),
+                    quoted(&h.source.path)
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// The folder `given`, which is there and can be written in.
@@ -684,6 +715,11 @@ fn apart(all: Vec<Here>) -> Result<Vec<Here>, String> {
     check::sources_ok(&sources, &real)?;
     let both = sources.into_iter().zip(real);
     Ok(both.map(|(source, real)| Here { source, real }).collect())
+}
+
+/// Whether `real` is on a server, WSL's apart.
+fn on_network(real: &Path) -> bool {
+    real.to_string_lossy().starts_with(r"\\") && !path::is_wsl(real)
 }
 
 fn sources_of(all: Vec<Here>) -> Vec<Source> {
