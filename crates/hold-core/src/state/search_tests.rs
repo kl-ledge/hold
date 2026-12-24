@@ -15,6 +15,7 @@ fn hit(query: &str, path: &str, is_dir: bool) -> Hit {
         path: p.into(),
         is_dir,
         rank: rank(&Query::parse(query), name, is_dir, path.len(), is_system(p)),
+        attrs: 0,
     }
 }
 

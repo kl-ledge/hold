@@ -580,7 +580,8 @@ impl Search {
     }
 }
 
-/// A hit of the index as a result: its size and date are not known.
+/// A hit of the index as a result: its size and date are not known; its attributes are the
+/// index's.
 fn from_hit(h: Hit) -> Found {
     let name = h
         .path
@@ -588,9 +589,9 @@ fn from_hit(h: Hit) -> Found {
         .map_or_else(|| h.path.to_string_lossy(), |n| n.to_string_lossy())
         .into_owned();
     let entry = if h.is_dir {
-        Entry::new(&name, EntryKind::Dir, 0, 0, attrs::DIRECTORY)
+        Entry::new(&name, EntryKind::Dir, 0, 0, h.attrs | attrs::DIRECTORY)
     } else {
-        Entry::new(&name, EntryKind::File, 0, 0, 0)
+        Entry::new(&name, EntryKind::File, 0, 0, h.attrs)
     };
     Found {
         path: h.path,

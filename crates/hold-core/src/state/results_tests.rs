@@ -774,6 +774,7 @@ fn maj_enter_from_ctrl_f_puts_all_hits_in_a_tab() {
             path.len(),
             is_system(Path::new(path)),
         ),
+        attrs: 0,
     };
     let token = core.search_text("fac".into()).search.unwrap().token;
     core.on_search(token, vec![hit(r"D:\a\facture.pdf"), hit(r"E:\b\fac.txt")]);
@@ -811,6 +812,59 @@ fn maj_enter_from_ctrl_f_puts_all_hits_in_a_tab() {
 }
 
 #[test]
+fn a_hidden_rule_colours_a_result_of_the_index() {
+    use crate::entry::attrs;
+    use crate::search::{Hit, Query, is_system, rank};
+    use crate::settings::{ColorAttribute, ColorRule, ColorRules};
+    let mut core = listed(r"D:\Projets", vec![]);
+    let fx = core.act(Action::ToggleHidden, 10, 1);
+    run_sorts(&mut core, &fx);
+    core.apply_setting(SettingChange::ColorRules(ColorRules {
+        enabled: true,
+        rules: vec![ColorRule {
+            name: "Cachés".into(),
+            masks: None,
+            attribute: Some(ColorAttribute::Hidden),
+            color: "#B36A5E".into(),
+        }],
+    }));
+    let hit = |path: &str, a: u32| Hit {
+        path: path.into(),
+        is_dir: false,
+        rank: rank(
+            &Query::parse("fac"),
+            path.rsplit('\\').next().unwrap(),
+            false,
+            path.len(),
+            is_system(Path::new(path)),
+        ),
+        attrs: a,
+    };
+    // Ctrl F, then Shift Enter: the index's results in a results tab
+    let token = core.search_text("fac".into()).search.unwrap().token;
+    core.on_search(
+        token,
+        vec![
+            hit(r"D:\a\facture.pdf", attrs::HIDDEN),
+            hit(r"D:\a\fac.txt", 0),
+        ],
+    );
+    let fx = core.act(Action::SearchAllToPane, 10, 1);
+    Served::default().serve(&mut core, &fx);
+    let v = tab_view(&core);
+    let page = core.rows(v.id, v.generation, 0, 10).unwrap();
+    let colour = |name: &str| {
+        page.rows
+            .iter()
+            .find(|r| r.0 == name)
+            .unwrap_or_else(|| panic!("{name} in {:?}", page.rows))
+            .8
+    };
+    assert_eq!(colour("facture"), Some(0), "hidden: coloured");
+    assert_eq!(colour("fac"), None);
+}
+
+#[test]
 fn shift_enter_reads_the_size_and_date_of_its_results() {
     use crate::search::{Hit, Query, is_system, rank};
     let mut core = listed(r"D:\Projets", vec![]);
@@ -824,6 +878,7 @@ fn shift_enter_reads_the_size_and_date_of_its_results() {
             path.len(),
             is_system(Path::new(path)),
         ),
+        attrs: 0,
     };
     let token = core.search_text("fac".into()).search.unwrap().token;
     core.on_search(

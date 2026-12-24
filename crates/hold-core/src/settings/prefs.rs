@@ -274,17 +274,46 @@ impl ColorAttribute {
 /// `rules` as Hold keeps them: a rule by masks (not blank) or by attribute, not both, with a
 /// colour `#` and six hex digits; the others are left out. Blank masks count as none.
 pub fn color_rules_kept(mut rules: ColorRules) -> ColorRules {
-    rules.rules.retain_mut(|r| {
-        if r.masks.as_deref().is_some_and(|m| m.trim().is_empty()) {
-            r.masks = None;
-        }
-        let hex = r
-            .color
-            .strip_prefix('#')
-            .is_some_and(|h| h.len() == 6 && h.chars().all(|c| c.is_ascii_hexdigit()));
-        hex && (r.masks.is_some() != r.attribute.is_some())
-    });
+    rules.rules.retain_mut(|r| rule_kept(r).is_ok());
     rules
+}
+
+/// Whether Hold keeps the rule `r` (its blank masks made none), or why not (English, for the
+/// notes).
+fn rule_kept(r: &mut ColorRule) -> Result<(), String> {
+    if r.masks.as_deref().is_some_and(|m| m.trim().is_empty()) {
+        r.masks = None;
+    }
+    let hex = r
+        .color
+        .strip_prefix('#')
+        .is_some_and(|h| h.len() == 6 && h.chars().all(|c| c.is_ascii_hexdigit()));
+    match (r.masks.is_some(), r.attribute.is_some()) {
+        (true, true) => Err("masks and an attribute: one of them only".into()),
+        (false, false) => Err("neither masks nor an attribute".into()),
+        _ if !hex => Err(format!("colour {:?} is not #RRGGBB", r.color)),
+        _ => Ok(()),
+    }
+}
+
+/// The notes on the rules of `display.colorRules` Hold leaves out, one a rule, counted
+/// from 1.
+fn color_rules_notes(document: &Value) -> Vec<String> {
+    let rules = document
+        .pointer("/display/colorRules/rules")
+        .and_then(Value::as_array);
+    (rules.into_iter().flatten().enumerate())
+        .filter_map(|(i, v)| {
+            let why = match ColorRule::deserialize(v) {
+                Ok(mut r) => rule_kept(&mut r).err()?,
+                Err(_) => "not understood".to_string(),
+            };
+            Some(format!(
+                "display.colorRules: rule {} ignored ({why})",
+                i + 1
+            ))
+        })
+        .collect()
 }
 
 /// `display.colorRules` as written: a rule Hold cannot read is left out; a value that is not
@@ -819,7 +848,10 @@ const LENIENT: &[(&str, Reads)] = &[
     ("display.uiScale", reads::<UiScale>),
     ("display.textSize", reads::<TextSize>),
     ("display.columns", reads::<Vec<Column>>),
-    ("display.colorRules", reads::<ColorRules>),
+    // (each rule is looked into by `color_rules_notes`, as `color_rules_read` keeps them)
+    ("display.colorRules", Value::is_object),
+    ("display.colorRules.enabled", Value::is_boolean),
+    ("display.colorRules.rules", Value::is_array),
     ("panes", Value::is_object),
     ("panes.newTabView", reads::<View>),
     ("panes.newTabSort", Value::is_object),
@@ -872,6 +904,7 @@ pub(super) fn notes(document: &Value) -> Vec<String> {
             let v = path.split('.').try_fold(document, |v, key| v.get(key))?;
             (!reads(v)).then(|| format!("{path}: {v} not understood, default used"))
         })
+        .chain(color_rules_notes(document))
         .collect()
 }
 
@@ -888,6 +921,38 @@ mod tests {
         let p: Prefs = serde_json::from_value(v.clone()).unwrap();
         assert_eq!(p.accent, None);
         assert_eq!(notes(&v), ["accent: \"rose\" not understood, default used"]);
+    }
+
+    /// A rule of Couleurs des fichiers Hold leaves out of a file written by hand: a note says
+    /// which, and why; the other rules are kept.
+    #[test]
+    fn a_colour_rule_left_out_says_which() {
+        let v = json!({ "display": { "colorRules": { "enabled": true, "rules": [
+            { "name": "ok", "masks": "*.zip", "color": "#C9A24A" },
+            { "name": "both", "masks": "*.x", "attribute": "system", "color": "#000000" },
+            { "name": "neither", "masks": "  ", "color": "#000000" },
+            { "name": "red", "masks": "*.z", "color": "red" },
+            { "name": "odd", "attribute": "archive", "color": "#000000" } ] } } });
+        let p: Prefs = serde_json::from_value(v.clone()).unwrap();
+        assert_eq!(p.display.color_rules.rules.len(), 1);
+        assert_eq!(
+            notes(&v),
+            [
+                "display.colorRules: rule 2 ignored (masks and an attribute: one of them only)",
+                "display.colorRules: rule 3 ignored (neither masks nor an attribute)",
+                "display.colorRules: rule 4 ignored (colour \"red\" is not #RRGGBB)",
+                "display.colorRules: rule 5 ignored (not understood)",
+            ]
+        );
+        // every rule kept: no note; a value that is not an object: the default, said so
+        let good = json!({ "display": { "colorRules": { "enabled": true, "rules": [
+            { "name": "ok", "masks": "*.zip", "color": "#C9A24A" } ] } } });
+        assert!(notes(&good).is_empty());
+        let bad = json!({ "display": { "colorRules": 3 } });
+        assert_eq!(
+            notes(&bad),
+            ["display.colorRules: 3 not understood, default used"]
+        );
     }
 
     #[test]

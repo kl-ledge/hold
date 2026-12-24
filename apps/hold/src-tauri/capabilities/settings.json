@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "settings",
-  "description": "Hold's Settings window (lot 6): its title bar drags, minimises and closes it (no maximize); it listens to Hold's events, reads the snapshot, changes and undoes settings, brings the files window to the front (« Fichiers »), opens settings.json in the editor (« Ouvrir settings.json »), shows the file set aside in Explorer (« Ouvrir le dossier »), and changes, exports and imports the keys (Raccourcis clavier).",
+  "description": "Hold's Settings window (lot 6): its title bar drags, minimises and closes it (no maximize); it listens to Hold's events, reads the snapshot, changes and undoes settings, brings the files window to the front (« Fichiers »), opens settings.json in the editor (« Ouvrir settings.json »), shows the file set aside in Explorer (« Ouvrir le dossier »), changes, exports and imports the keys (Raccourcis clavier), and opens Windows' folder and file picker (« Ajouter un dossier… », « Parcourir… » of Favoris, Dossiers exclus and Éditeur).",
   "windows": ["settings"],
   "permissions": [
     "core:event:allow-listen",
@@ -22,6 +22,7 @@
     "allow-keymap-scheme",
     "allow-keymap-export",
     "allow-keymap-preview",
-    "allow-keymap-import"
+    "allow-keymap-import",
+    "dialog:allow-open"
   ]
 }
