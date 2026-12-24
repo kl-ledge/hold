@@ -1,9 +1,10 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { filesFocus, settingsApply, settingsOpenFile, settingsShowBackup, settingsUndo } from "../lib/ipc";
-import type { SettingChange, SettingsSection, SettingsView, ThemeView } from "../lib/snapshot";
-import { resetList, SECTION_NAMES, type FactContext } from "./facts";
-import { AT_REST, BROKEN, changeText, RELOADED, TOAST_MS } from "./footer";
+import { favoriteEdit, filesFocus, settingsApply, settingsOpenFile, settingsShowBackup, settingsUndo } from "../lib/ipc";
+import type { FavoriteAddress, FavoriteRow, SettingChange, SettingsSection, SettingsView, ThemeView } from "../lib/snapshot";
+import { resetCountOf, resetList, SECTION_NAMES, type FactContext } from "./facts";
+import { favoriteCount } from "./favorites";
+import { AT_REST, BROKEN, changeText, NO_DETAIL, RELOADED, TOAST_MS, type ChangeDetail } from "./footer";
 import { GEAR } from "./gear";
 import { rowMatches, SECTIONS, type Row, type SectionContext, type SectionId } from "./sections";
 
@@ -24,10 +25,10 @@ type Toast = { kind: "change"; text: string; undoable: boolean } | { kind: "relo
  * next one. Once undone, a change says so without Annuler.
  * @param settings - The settings.
  * @param ctx - Berth and the terminals.
- * @param resetCount - How many settings the last « Rétablir » put back.
+ * @param detail - What the view knows of the last change beyond `last`.
  * @returns The toast, or `null` at rest.
  */
-function useToast(settings: SettingsView, ctx: FactContext, resetCount: number): Toast | null {
+function useToast(settings: SettingsView, ctx: FactContext, detail: ChangeDetail): Toast | null {
   const lastSeq = settings.last?.seq ?? 0;
   const readSeq = settings.file.state === "reloaded" ? settings.file.seq : 0;
   const seen = useRef({ last: lastSeq, read: readSeq });
@@ -36,7 +37,7 @@ function useToast(settings: SettingsView, ctx: FactContext, resetCount: number):
     let next: Toast | null = null;
     const last = settings.last;
     if (lastSeq > seen.current.last && last) {
-      next = { kind: "change", text: changeText(last, ctx, resetCount), undoable: last.undoable && !last.undone };
+      next = { kind: "change", text: changeText(last, ctx, detail, settings.favorites), undoable: last.undoable && !last.undone };
     } else if (readSeq > seen.current.read) {
       next = { kind: "reloaded" };
     }
@@ -70,11 +71,29 @@ function foundText(count: number, query: string): string {
  * @param props - `settings` and `theme`, from the snapshot.
  * @returns The window's content.
  */
-export function SettingsWindow({ settings, theme }: { settings: SettingsView; theme: ThemeView }) {
+export function SettingsWindow({ settings, theme, pane = null }: { settings: SettingsView; theme: ThemeView; pane?: string | null }) {
   const [current, setCurrent] = useState<SectionId>("general");
   const [query, setQuery] = useState("");
   const [confirm, setConfirm] = useState<SettingsSection | null>(null);
-  const resetCount = useRef(0);
+  const detail = useRef<ChangeDetail>(NO_DETAIL);
+  const [removing, setRemoving] = useState<FavoriteRow | null>(null);
+  const [selected, setSelected] = useState<FavoriteAddress | null>(null);
+  const [editing, setEditing] = useState<FavoriteAddress | null>(null);
+  // the first row is chosen while none is
+  const firstFavorite = settings.favorites[0]?.at ?? null;
+  if (selected === null && firstFavorite) setSelected(firstFavorite);
+  // after a change of Favoris, its row is chosen; a group just created takes its name as a field (like F2)
+  const lastSeq = settings.last?.seq ?? 0;
+  const seenSeq = useRef(lastSeq);
+  useEffect(() => {
+    if (lastSeq <= seenSeq.current) return;
+    seenSeq.current = lastSeq;
+    const change = settings.last?.change;
+    if (change?.key !== "favorite" || settings.last?.undone) return;
+    if (change.value.kind !== "removed") setSelected(change.value.at);
+    if (change.value.kind === "groupCreated") setEditing(change.value.at);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastSeq]);
   const resetButton = useRef<HTMLButtonElement>(null);
   const wasConfirming = useRef(false);
   // once the dialog is gone, the focus comes back to « Rétablir cette rubrique »
@@ -90,16 +109,30 @@ export function SettingsWindow({ settings, theme }: { settings: SettingsView; th
     followsBerth: settings.berth !== null && settings.values.theme === "berth",
     terminals: settings.terminals,
   };
-  const toast = useToast(settings, facts, resetCount.current);
+  const toast = useToast(settings, facts, detail.current);
   const broken = settings.file.state === "broken" ? settings.file : null;
   // settings.json breaking while the dialog is open closes it: nothing can be put back any more
   if (confirm && broken) setConfirm(null);
+  if (removing && broken) setRemoving(null);
+  const edit = (change: Parameters<typeof favoriteEdit>[0]) => send("favorite_edit", favoriteEdit(change));
 
   const ctx: SectionContext = {
     settings,
     theme,
     locked: broken !== null,
     apply: (change: SettingChange) => send("settings_apply", settingsApply(change)),
+    note: (more) => {
+      detail.current = { ...detail.current, ...more };
+    },
+    favorites: {
+      selected,
+      select: setSelected,
+      editing,
+      setEditing,
+      edit,
+      askRemoveGroup: setRemoving,
+    },
+    pane,
   };
   const searching = query.trim() !== "";
   const built = SECTIONS.map((section) => {
@@ -124,7 +157,7 @@ export function SettingsWindow({ settings, theme }: { settings: SettingsView; th
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // a dialog keeps the keyboard: Échap closes it, not the window
-      if (confirm) return;
+      if (confirm || removing) return;
       if (e.ctrlKey && !e.altKey && e.key === "Tab") {
         e.preventDefault();
         step(e.shiftKey ? -1 : 1, document.activeElement?.closest("nav") != null);
@@ -164,8 +197,15 @@ export function SettingsWindow({ settings, theme }: { settings: SettingsView; th
   };
 
   const section = shown.section.id;
-  const toReset = settings.notDefault[section];
-  const footText = broken ? BROKEN : toast?.kind === "reloaded" ? RELOADED : toast?.kind === "change" ? toast.text : AT_REST;
+  const resettable = shown.section.reset ? (section as SettingsSection) : null;
+  const toReset = resettable ? settings.notDefault[resettable] : 0;
+  const footText = broken
+    ? BROKEN
+    : toast?.kind === "reloaded"
+      ? RELOADED
+      : toast?.kind === "change" && toast.text
+        ? toast.text
+        : (shown.section.rest ?? AT_REST);
   const notes = section === "general" ? settings.notes.filter((n) => n.topic === "general") : [];
   return (
     <div className="hold-settings">
@@ -281,8 +321,8 @@ export function SettingsWindow({ settings, theme }: { settings: SettingsView; th
                 Annuler
               </button>
             )}
-            {!broken && (
-              <button ref={resetButton} type="button" className="hold-set-reset" disabled={toReset === 0} onClick={() => setConfirm(section)}>
+            {!broken && resettable && (
+              <button ref={resetButton} type="button" className="hold-set-reset" disabled={toReset === 0} onClick={() => setConfirm(resettable)}>
                 Rétablir cette rubrique
               </button>
             )}
@@ -295,10 +335,27 @@ export function SettingsWindow({ settings, theme }: { settings: SettingsView; th
           settings={settings}
           facts={facts}
           onCancel={() => setConfirm(null)}
-          onReset={() => {
-            resetCount.current = settings.notDefault[confirm];
+          onReset={(count) => {
+            detail.current = { ...detail.current, resetCount: count };
             setConfirm(null);
             send("settings_apply", settingsApply({ key: "reset", value: confirm }));
+          }}
+        />
+      )}
+      {removing && (
+        <ConfirmDialog
+          width={520}
+          title={`Retirer le groupe « ${removing.name} » ?`}
+          text={
+            favoriteCount(removing.items ?? []) > 1
+              ? `Ses ${favoriteCount(removing.items ?? [])} favoris sont retirés avec lui.`
+              : "Son favori est retiré avec lui."
+          }
+          action="Retirer"
+          onCancel={() => setRemoving(null)}
+          onConfirm={() => {
+            setRemoving(null);
+            edit({ op: "remove", at: removing.at });
           }}
         />
       )}
@@ -331,7 +388,7 @@ function Banner({ tone, title, detail, children }: { tone: "error" | "warn"; tit
 /**
  * « Rétablir la rubrique … ? » (mockup `Retablir.dc.html`): how many settings come back, each « avant → après », then
  * Annuler and Rétablir. Échap or Annuler closes it without changing anything.
- * @param props - `section`; `settings`; `facts`; `onCancel`; `onReset`.
+ * @param props - `section`; `settings`; `facts`; `onCancel`; `onReset`, with how many settings come back.
  * @returns The dialog over the window.
  */
 function ResetDialog({
@@ -345,16 +402,71 @@ function ResetDialog({
   settings: SettingsView;
   facts: FactContext;
   onCancel: () => void;
-  onReset: () => void;
+  onReset: (count: number) => void;
 }) {
-  const resetRef = useRef<HTMLButtonElement>(null);
+  const list = resetList(section, settings.values, settings.defaults, facts, settings.drives);
+  const count = resetCountOf(section, settings.notDefault[section], list.length);
+  return (
+    <ConfirmDialog
+      width={560}
+      title={`Rétablir la rubrique ${SECTION_NAMES[section]} ?`}
+      text={
+        count > 1
+          ? `${count} réglages reviennent à leur valeur par défaut. Les autres rubriques ne changent pas.`
+          : "1 réglage revient à sa valeur par défaut. Les autres rubriques ne changent pas."
+      }
+      action="Rétablir"
+      onCancel={onCancel}
+      onConfirm={() => onReset(count)}
+    >
+      <>
+        {list.map((item) => (
+          <div key={item.key} className="hold-set-dialog-item">
+            <span aria-hidden="true" className="hold-set-dialog-mark">
+              ↺
+            </span>
+            <span className="hold-set-dialog-name">{item.label}</span>
+            <span className="hold-set-dialog-sum">
+              {item.before} → {item.after}
+            </span>
+          </div>
+        ))}
+      </>
+    </ConfirmDialog>
+  );
+}
+
+/**
+ * A dialog over the window that asks before doing (mockups `Retablir.dc.html`, `Groupe.dc.html`): its title, its text,
+ * what it lists, then « La ligne du bas proposera Annuler. », Annuler and the action. It keeps the keyboard: Tab turns
+ * between its buttons, Échap closes it.
+ * @param props - `width`; `title`; `text`; `action`, the button that does it; `onCancel`; `onConfirm`; `children`.
+ * @returns The dialog.
+ */
+function ConfirmDialog({
+  width,
+  title,
+  text,
+  action,
+  onCancel,
+  onConfirm,
+  children,
+}: {
+  width: number;
+  title: string;
+  text: string;
+  action: string;
+  onCancel: () => void;
+  onConfirm: () => void;
+  children?: React.ReactNode;
+}) {
+  const actionRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
-  useEffect(() => resetRef.current?.focus(), []);
-  // The dialog keeps the keyboard: Tab turns between its buttons, and a focus gone outside (a click on the veil)
-  // comes back to it.
+  useEffect(() => actionRef.current?.focus(), []);
+  // a focus gone outside (a click on the veil) comes back to it
   useEffect(() => {
     const back = (e: FocusEvent) => {
-      if (!dialogRef.current?.contains(e.target as Node)) resetRef.current?.focus();
+      if (!dialogRef.current?.contains(e.target as Node)) actionRef.current?.focus();
     };
     document.addEventListener("focusin", back);
     return () => document.removeEventListener("focusin", back);
@@ -371,47 +483,22 @@ function ResetDialog({
       next?.focus();
     }
   };
-  const list = resetList(section, settings.values, settings.defaults, facts);
-  const count = settings.notDefault[section];
-  const name = SECTION_NAMES[section];
   return (
     <div className="hold-set-veil">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={`Rétablir la rubrique ${name} ?`}
-        ref={dialogRef}
-        className="hold-set-dialog"
-        onKeyDown={onKeyDown}
-      >
+      <div role="dialog" aria-modal="true" aria-label={title} ref={dialogRef} className="hold-set-dialog" style={{ width }} onKeyDown={onKeyDown}>
         <div className="hold-set-dialog-head">
-          <span className="hold-set-dialog-title">Rétablir la rubrique {name} ?</span>
-          <span className="hold-set-dialog-text">
-            {count > 1
-              ? `${count} réglages reviennent à leur valeur par défaut. Les autres rubriques ne changent pas.`
-              : "1 réglage revient à sa valeur par défaut. Les autres rubriques ne changent pas."}
-          </span>
+          <span className="hold-set-dialog-title">{title}</span>
+          <span className="hold-set-dialog-text">{text}</span>
         </div>
-        <div className="hold-set-dialog-items">
-          {list.map((item) => (
-            <div key={item.key} className="hold-set-dialog-item">
-              <span aria-hidden="true" className="hold-set-dialog-mark">
-                ↺
-              </span>
-              <span className="hold-set-dialog-name">{item.label}</span>
-              <span className="hold-set-dialog-sum">
-                {item.before} → {item.after}
-              </span>
-            </div>
-          ))}
-        </div>
+        {/* (the list's place stays, empty, as in Groupe.dc.html) */}
+        <div className="hold-set-dialog-items">{children}</div>
         <div className="hold-set-dialog-foot">
           <span className="hold-set-dialog-note">La ligne du bas proposera Annuler.</span>
           <button type="button" className="hold-set-dialog-button" onClick={onCancel}>
             Annuler
           </button>
-          <button ref={resetRef} type="button" className="hold-set-dialog-button" data-primary onClick={onReset}>
-            Rétablir
+          <button ref={actionRef} type="button" className="hold-set-dialog-button" data-primary onClick={onConfirm}>
+            {action}
           </button>
         </div>
       </div>
@@ -434,6 +521,7 @@ function SettingRow({ row, found }: { row: Row; found: boolean }) {
       </span>
       <div className="hold-set-cell">
         <div className="hold-set-controls">{row.controls}</div>
+        {row.below}
         {row.hint && <span className="hold-set-hint">{row.hint}</span>}
       </div>
     </div>

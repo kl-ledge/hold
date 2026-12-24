@@ -1,5 +1,5 @@
 import { ACCENT_TINTS } from "../lib/accent";
-import type { Installed, SettingChange, SettingsSection, SettingsValues, Terminal } from "../lib/snapshot";
+import type { DriveRow, Installed, SettingChange, SettingsSection, SettingsValues, Terminal } from "../lib/snapshot";
 
 /** What a setting's text depends on beyond its value. */
 export interface FactContext {
@@ -20,6 +20,11 @@ export const SECTION_KEYS: Record<SettingsSection, readonly SettingKey[]> = {
   display: ["textSize", "showHidden"],
   panes: ["newTabView", "newTabSort", "newTabPath", "newTabAt", "functionBar", "letters"],
   commandLine: ["commandLine", "terminal"],
+  copies: ["deleteDefault", "confirmRecycle"],
+  // (the drives, both lists as one row: the drives indexed now, then those indexed by default; see `resetList`)
+  search: ["indexDrives", "indexExcluded"],
+  archives: ["enterOpens", "archiveFormat", "archiveLevel", "deleteAfter", "rememberPasswords"],
+  viewer: ["viewerWrap", "lineNumbers", "viewerEncoding", "editor"],
 };
 
 /** Each section's name, as the list writes it. */
@@ -28,6 +33,10 @@ export const SECTION_NAMES: Record<SettingsSection, string> = {
   display: "Affichage",
   panes: "Volets et onglets",
   commandLine: "Ligne de commande",
+  copies: "Copies",
+  search: "Recherche et index",
+  archives: "Archives",
+  viewer: "Visionneuse",
 };
 
 /** Each setting's label, as its row writes it. */
@@ -48,6 +57,22 @@ export const LABELS: Record<SettingKey, string> = {
   terminal: "Terminal",
   editor: "Éditeur",
   commandHistory: "Historique",
+  deleteDefault: "F8 et Suppr",
+  confirmRecycle: "Confirmer avant la corbeille",
+  indexExcluded: "Exclus de l’index",
+  indexDrives: "Lecteurs",
+  indexSkipped: "Lecteurs",
+  indexDrive: "Lecteurs",
+  enterOpens: "Entrée sur une archive",
+  archiveFormat: "Format",
+  archiveLevel: "Compression",
+  deleteAfter: "Supprimer les fichiers compressés",
+  rememberPasswords: "Mots de passe des archives",
+  viewerWrap: "Retour à la ligne",
+  lineNumbers: "Numéros de ligne",
+  viewerEncoding: "Encodage par défaut",
+  searchHistory: "Dernières recherches",
+  favorite: "Favoris",
 };
 
 /** The choices of the segmented rows, as their buttons write them. */
@@ -60,6 +85,18 @@ export const CHOICES: Partial<Record<SettingKey, Record<string, string>>> = {
   newTabPath: { same: "Sur le même dossier", home: "Sur le dossier personnel" },
   newTabAt: { afterActive: "Après l’onglet actif", end: "À la fin" },
   letters: { commandLine: "Va dans la ligne de commande", quickJump: "Saute au nom" },
+  deleteDefault: { recycle: "Corbeille", permanent: "Définitivement" },
+  enterOpens: { folder: "L’ouvre comme un dossier", program: "L’ouvre avec son programme" },
+  archiveFormat: { zip: "ZIP", sevenZ: "7z", tarGz: "TAR", tarZst: "TAR.ZST" },
+  archiveLevel: { fast: "Rapide", normal: "Normale", strong: "Forte" },
+  rememberPasswords: { session: "Le temps de la session", never: "Jamais retenus" },
+  viewerEncoding: {
+    auto: "Détecter (UTF-8 sinon Windows-1252)",
+    utf8: "UTF-8",
+    utf16Le: "UTF-16 LE",
+    utf16Be: "UTF-16 BE",
+    windows1252: "Windows-1252",
+  },
 };
 
 /** « Terminal Windows » or « Console Windows ». */
@@ -149,6 +186,36 @@ export function changeOf(key: SettingKey, v: SettingsValues): SettingChange {
       return { key, value: v.editor };
     case "commandHistory":
       return { key, value: [] };
+    case "deleteDefault":
+      return { key, value: v.delete.default };
+    case "confirmRecycle":
+      return { key, value: v.delete.confirmRecycle };
+    case "indexExcluded":
+      return { key, value: v.indexExcluded };
+    case "indexDrives":
+      return { key, value: v.indexDrives };
+    case "indexSkipped":
+      return { key, value: v.indexSkipped };
+    case "enterOpens":
+      return { key, value: v.archives.enterOpens };
+    case "archiveFormat":
+      return { key, value: v.archives.format };
+    case "archiveLevel":
+      return { key, value: v.archives.level };
+    case "deleteAfter":
+      return { key, value: v.archives.deleteAfter };
+    case "rememberPasswords":
+      return { key, value: v.archives.rememberPasswords };
+    case "viewerWrap":
+      return { key, value: v.viewer.wrap };
+    case "lineNumbers":
+      return { key, value: v.viewer.lineNumbers };
+    case "viewerEncoding":
+      return { key, value: v.viewer.encoding };
+    case "indexDrive":
+    case "searchHistory":
+    case "favorite":
+      throw new Error(`${key}: not a value of its own`);
   }
 }
 
@@ -190,6 +257,13 @@ export function valueText(change: SettingChange, ctx: FactContext): string {
     case "functionBar":
     case "commandLine":
       return change.value ? "affichée" : "masquée";
+    case "confirmRecycle":
+    case "deleteAfter":
+    case "viewerWrap":
+    case "lineNumbers":
+      return change.value ? "oui" : "non";
+    case "indexExcluded":
+      return change.value.join(", ") || "—";
     case "editor":
       // the program by its file's name: « Éditeur : notepad++.exe. »
       return change.value === null ? "Celui de Windows pour ce type" : (change.value.split(/[\\/]/).pop() ?? change.value);
@@ -211,17 +285,40 @@ export function resetList(
   values: SettingsValues,
   defaults: SettingsValues,
   ctx: FactContext,
+  drives: readonly DriveRow[] = [],
 ): { key: SettingKey; label: string; before: string; after: string }[] {
-  return (
-    SECTION_KEYS[section]
-      .map((key) => ({ key, now: changeOf(key, values), then: changeOf(key, defaults) }))
-      .filter(({ now, then }) => JSON.stringify(now.value) !== JSON.stringify(then.value))
-      // (the value after is told as it will be: an accent left to Berth when the section puts the theme back to Berth)
-      .map(({ key, now, then }) => ({
-        key,
-        label: LABELS[key],
-        before: controlText(now, ctx),
-        after: controlText(then, SECTION_KEYS[section].includes("theme") ? { ...ctx, followsBerth: ctx.berth && defaults.theme === "berth" } : ctx),
-      }))
-  );
+  return SECTION_KEYS[section].flatMap((key): { key: SettingKey; label: string; before: string; after: string }[] => {
+    if (key === "indexDrives") {
+      // the drives indexed now, then those the index takes by default
+      const now = drivesText(drives.filter((d) => d.indexed));
+      const then = drivesText(drives.filter((d) => d.byDefault));
+      return now === then ? [] : [{ key, label: LABELS[key], before: now, after: then }];
+    }
+    const now = changeOf(key, values);
+    const then = changeOf(key, defaults);
+    if (JSON.stringify(now.value) === JSON.stringify(then.value)) return [];
+    // (the value after is told as it will be: an accent left to Berth when the section puts the theme back to Berth)
+    const after = SECTION_KEYS[section].includes("theme") ? { ...ctx, followsBerth: ctx.berth && defaults.theme === "berth" } : ctx;
+    return [{ key, label: LABELS[key], before: controlText(now, ctx), after: controlText(then, after) }];
+  });
+}
+
+/**
+ * Drives by their letters: « C:, D: ».
+ * @param drives - The drives.
+ * @returns The text, « — » for none.
+ */
+function drivesText(drives: readonly DriveRow[]): string {
+  return drives.map((d) => `${d.letter}:`).join(", ") || "—";
+}
+
+/**
+ * How many settings « Rétablir cette rubrique » puts back, as its dialog lists them: the drives make one line.
+ * @param section - The section.
+ * @param notDefault - How many settings of it are not at their default.
+ * @param listed - The dialog's lines.
+ * @returns The count.
+ */
+export function resetCountOf(section: SettingsSection, notDefault: number, listed: number): number {
+  return section === "search" ? listed : notDefault;
 }

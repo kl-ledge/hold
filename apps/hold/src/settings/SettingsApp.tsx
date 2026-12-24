@@ -13,5 +13,6 @@ export function SettingsApp() {
   useRootTheme(snapshot?.theme.theme);
   useRootAccent(snapshot?.theme.accent);
   if (!snapshot) return null;
-  return <SettingsWindow settings={snapshot.settings} theme={snapshot.theme} />;
+  const pane = snapshot.panes[snapshot.activePane]?.tab.path ?? null;
+  return <SettingsWindow settings={snapshot.settings} theme={snapshot.theme} pane={pane} />;
 }
