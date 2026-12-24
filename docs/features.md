@@ -135,6 +135,7 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 | Fonctionnalité | Source | Lot | Maquette |
 |---|---|---|---|
 | Hold dans le réglage « Gestionnaire de fichiers » de Berth : la case Fichiers du dock et « Afficher dans le dossier » de la recherche l'ouvrent | Hold | 7 | — |
+| Une seule fenêtre : `hold.exe "<dossier>"` ouvre un onglet dans le Hold ouvert, `hold.exe --select "<chemin>"` met le curseur sur le fichier, `hold.exe` seul ramène la fenêtre devant | Hold | 7 | — |
 | Les fenêtres de Hold sous la case Fichiers du dock (point, aperçus, attention) | Hold | 7 | — |
 | Thème, accent et surfaces translucides suivant ceux de Berth | Hold | 7 | — |
 | Installateur NSIS par utilisateur et mises à jour signées, comme Berth | Hold | 7 | — |

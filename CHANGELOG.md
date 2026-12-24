@@ -2,6 +2,15 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
+## Unreleased
+
+Lot 7, PR A: Berth can open Hold and show a file in it. Tested on Linux; not yet tried in the window (docs/recette/2026-12-24-lot-7.md).
+
+### Features
+
+- one Hold window: a second `hold.exe` hands what it asks to the Hold that is open, which comes to the front; started while Hold closes, it waits for its end
+- `hold.exe "<dossier>"` opens a tab, or takes the one already on that folder; `hold.exe --select "<chemin>"` puts the cursor on the file, and says so when it is gone or hidden
+
 ## 0.5.0 - 2026-12-23
 
 Lot 5, PR 3: the advanced search and the results tab. Tested on Linux with fake drives, the search's Windows tests run on a real PC; not yet tried in the window nor measured on Windows (docs/recette/2026-12-23-lot-5.md).

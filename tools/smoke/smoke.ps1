@@ -105,6 +105,15 @@ function Start-DrivenHold([string]$Name, [string]$AppData) {
     }
 }
 
+# Starts hold.exe while Hold is open: it hands its arguments over and ends.
+function Invoke-SecondLaunch([string]$Arguments) {
+    $more = if ($Arguments) { @{ ArgumentList = $Arguments } } else { @{} }
+    $second = Start-Process $Exe -PassThru -Environment @{ APPDATA = $AppData } @more
+    [void]$second.Handle
+    Assert-That ($second.WaitForExit(15000)) 'the second hold.exe still runs after 15 s'
+    Assert-That (@(Get-Process hold).Count -eq 1) 'there is not one hold.exe'
+}
+
 function Get-Trace { if (Test-Path $script:TraceFile) { Get-Content $script:TraceFile -Encoding utf8 } }
 
 function Assert-NoPanic {
@@ -700,6 +709,27 @@ try {
         Assert-That ($copy[0].IsReadOnly) 'the copy can be written'
     }
     if ($script:Reader) { Stop-Process -Id $script:Reader.Id }
+    Step 'a second launch hands over to the Hold that is open' {
+        $asked = Join-Path $Work 'demandé, ici'
+        New-Item -ItemType Directory $asked | Out-Null
+        foreach ($name in 'a.txt', 'été 2.txt', 'z.txt') { Set-Content (Join-Path $asked $name) $name }
+        $before = Get-State
+        $count = $before.panes[$before.activePane].tabs.Count
+        Invoke-SecondLaunch "`"$asked`""
+        Wait-Listed $asked
+        Assert-That ((Get-State).panes[$before.activePane].tabs.Count -eq $count + 1) 'the folder did not get one tab of its own'
+        Invoke-SecondLaunch "--select `"$(Join-Path $asked 'été 2.txt')`""
+        [void](Wait-Until 'the cursor is on the file asked' 10 { (Get-Tab).cursorName -eq 'été 2.txt' })
+        $s = Get-State
+        Assert-That ($s.panes[$s.activePane].tabs.Count -eq $count + 1) 'the tab on the folder was not taken'
+        [void][Desk]::ShowWindow($script:Window, 6)
+        Invoke-SecondLaunch
+        [void](Wait-Until 'Hold is back in front' 10 { -not [Desk]::IsIconic($script:Window) })
+        Assert-Front
+        Save-Shot 'second-launch'
+        Send-Keys 'Ctrl+W'
+        [void](Wait-Until 'its tab closes' 5 { $s = Get-State; $s.panes[$s.activePane].tabs.Count -eq $count })
+    }
     Step 'nothing failed in the page, no panic' {
         Assert-NoPanic
         $log = Join-Path $Out 'page.log'
@@ -745,6 +775,19 @@ try {
     Disconnect-Page
     Step 'closed again, nothing is left' {
         Send-Keys 'Alt+F4'
+        Assert-Closed
+        Assert-NoPanic
+    }
+    Stop-Leftover
+
+    Step 'started again while it closes: the new one waits, then opens' {
+        Start-Hold 'closing' $AppData
+        $closing = $script:Hold
+        Assert-That ($closing.CloseMainWindow()) 'the window does not take the close message'
+        Start-Hold 'relaunched' $AppData
+        Assert-That ($closing.WaitForExit(15000)) 'the first Hold still runs'
+        Assert-That (-not $script:Hold.HasExited) 'the second Hold ended'
+        Assert-That ($script:Hold.CloseMainWindow()) 'the window does not take the close message'
         Assert-Closed
         Assert-NoPanic
     }

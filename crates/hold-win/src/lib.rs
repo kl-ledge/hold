@@ -4,7 +4,7 @@
 //! variables, the local time zone, the window's frame, the shell's icons and thumbnails, and what
 //! the archive crate asks Windows, the mark of the web and the processes that live; and for the
 //! name index, folders listed with their file ids, the change journal, the idle time, and letting
-//! go of a drive about to be ejected.
+//! go of a drive about to be ejected; and a Hold that closes, for the one that starts.
 //!
 //! All of Hold's `unsafe` lives here, each block with a `// SAFETY:` comment and a link to
 //! the API's documentation on Microsoft Learn. The crate is empty on other platforms, so
@@ -24,6 +24,7 @@ pub mod env;
 pub mod extpin;
 pub mod idle;
 pub mod index_dir;
+pub mod instance;
 pub mod launch;
 pub mod listing;
 pub mod menu_theme;
