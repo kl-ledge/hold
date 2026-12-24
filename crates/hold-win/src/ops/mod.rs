@@ -12,3 +12,6 @@ pub mod fastdelete;
 pub mod fastrecycle;
 pub mod fileops;
 pub mod recycle;
+
+#[cfg(test)]
+mod quiet_tests;

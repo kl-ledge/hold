@@ -573,9 +573,9 @@ impl Run<'_> {
                 self.out.locked = Some(wrong);
                 return;
             }
+            Stop::Locked(_) if self.ctl.quiet() => messages::ARCHIVE_LOCKED.to_string(),
             Stop::Locked(_) => {
-                // (it is asked for the next time)
-                self.on.tables.passwords().forget(archive);
+                self.forget_password(archive);
                 messages::WRONG_PASSWORD.to_string()
             }
             Stop::TooBig => ArchiveError::TooBig.to_string(),
@@ -612,7 +612,7 @@ impl Run<'_> {
         (rule, answers): (OnConflict, &[Given]),
     ) -> Result<(), Stop> {
         let ctl = self.ctl;
-        let password = self.on.tables.passwords().get(archive);
+        let password = self.password(archive);
         self.kept.extend(hold_archive::volume_set(archive));
         let own = Own::of(&self.kept);
         if password.is_none() && needs_password(table, members, base) {
@@ -973,7 +973,7 @@ impl Run<'_> {
         let ctl = self.ctl;
         let tables = &self.on.tables;
         let table = tables.table(archive, &|| ctl.cancelled())?;
-        let password = tables.passwords().get(archive);
+        let password = self.password(archive);
         if password.is_none() && needs_password(&table, std::slice::from_ref(member), "") {
             return Err(Stop::Locked(false));
         }

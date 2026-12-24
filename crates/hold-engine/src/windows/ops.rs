@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use hold_archive::Secret;
 use hold_core::listing::ListError;
 use hold_core::ops::check::quoted;
 use hold_core::ops::dest::{self, Found};
@@ -24,7 +25,7 @@ use hold_core::path;
 use hold_core::state::{Conflict, Facts, RoomChoice};
 use hold_win::ops::engine_guard::{EngineStalled, NoShellEngine, PartlyDone};
 use hold_win::ops::fastcopy::{self, NotVerified, Seen};
-use hold_win::ops::fileops::{self, IntoOwnFolder, NoRoom, Tracker, Transfer};
+use hold_win::ops::fileops::{self, IntoOwnFolder, Left, NoErrorBox, NoRoom, Tracker, Transfer};
 use hold_win::ops::{fastrecycle, recycle};
 use hold_win::wide::verbatim;
 
@@ -65,6 +66,7 @@ impl OpSource for WinOps {
     }
 
     fn run(&self, work: &Work, ctl: &OpCtl) -> Outcome {
+        let _no_box = ctl.quiet().then(NoErrorBox::enter);
         let mut run = Run::new(self, ctl);
         ctl.progress(Progress {
             planning: true,
@@ -137,12 +139,18 @@ impl OpSource for WinOps {
         fastrecycle::bin_refused(paths)
     }
 
+    fn not_for_bin(&self, paths: &[PathBuf]) -> Vec<PathBuf> {
+        fastrecycle::not_for_bin(paths)
+    }
+
     fn identity(&self, path: &Path) -> Option<Stamp> {
         // (all that tells a folder from another is its number)
         stamp_of(path).filter(|s| !s.dir || s.id.is_some())
     }
 
     fn look(&self, path: &Path) -> Result<Looked, ListError> {
+        // (an agent's request)
+        let _no_box = NoErrorBox::enter();
         let at = verbatim(path);
         let meta = std::fs::symlink_metadata(&at).map_err(io_error)?;
         let to_folder = || std::fs::metadata(&at).is_ok_and(|m| m.is_dir());
@@ -386,6 +394,26 @@ pub(super) fn code_text(code: i32) -> String {
     }
 }
 
+/// [`code_text`] for an agent's operation: the refusals the shell's engine has codes of its own for,
+/// which Windows has no message for, and one sentence for a want of rights, which it is not to ask.
+fn quiet_text(code: i32) -> String {
+    const ELEVATION_REQUIRED: i32 = 740;
+    const SHARING_VIOLATION: i32 = 32;
+    const ALREADY_EXISTS: i32 = 183;
+    // (`COPYENGINE_E_*`, 0x8027xxxx)
+    let shell_s = (code as u32 >> 16 == 0x8027).then_some(code & 0xFFFF);
+    match (shell_s, code & 0xFFFF) {
+        (Some(0x02 | 0x21 | 0x22 | 0x3F), _) | (None, 5 | ELEVATION_REQUIRED) => {
+            words::ACCESS_DENIED.into()
+        }
+        (Some(0x27 | 0x28), _) => code_text(SHARING_VIOLATION),
+        (Some(0x29..=0x2C), _) => code_text(ALREADY_EXISTS),
+        (Some(0x35..=0x3A), _) => words::BIN_REFUSES.into(),
+        (Some(_), _) => format!("Windows a refusé cet élément (erreur 0x{code:08X})."),
+        (None, _) => code_text(code),
+    }
+}
+
 /// Windows' message for an engine error, without Rust's code.
 fn error_text(e: &anyhow::Error) -> String {
     if let Some(io) = e.downcast_ref::<std::io::Error>()
@@ -521,6 +549,8 @@ pub(super) struct Run<'a> {
     unanswered: Arc<Mutex<Vec<PathBuf>>>,
     /// How many items its answers left out.
     skipped: Arc<AtomicU64>,
+    /// Its rule is to leave the names taken.
+    skips: bool,
 }
 
 impl<'a> Run<'a> {
@@ -534,6 +564,40 @@ impl<'a> Run<'a> {
             kept: Vec::new(),
             unanswered: Arc::default(),
             skipped: Arc::default(),
+            skips: false,
+        }
+    }
+
+    /// The password of `archive` the person gave, but for an agent: it is not its to use.
+    pub(super) fn password(&self, archive: &Path) -> Option<Secret> {
+        match self.ctl.quiet() {
+            true => None,
+            false => self.on.tables.passwords().get(archive),
+        }
+    }
+
+    /// The password of `archive` did not serve: it is asked for the next time. That of the person
+    /// had no part in an agent's failure.
+    pub(super) fn forget_password(&self, archive: &Path) {
+        if !self.ctl.quiet() {
+            self.on.tables.passwords().forget(archive);
+        }
+    }
+
+    /// Windows' message for the error code of what this operation did.
+    fn code(&self, code: i32) -> String {
+        match self.ctl.quiet() {
+            true => quiet_text(code),
+            false => code_text(code),
+        }
+    }
+
+    /// Windows' message for an error of this operation.
+    fn why(&self, e: &anyhow::Error) -> String {
+        let io = e.downcast_ref::<std::io::Error>();
+        match io.and_then(std::io::Error::raw_os_error) {
+            Some(code) => self.code(code),
+            None => error_text(e),
         }
     }
 
@@ -608,11 +672,13 @@ impl<'a> Run<'a> {
 
     /// A tracker for the engine: the operation's flags, its progress, and (for a copy) its
     /// questions, every file a « Replace » writes over kept in the recycle bin.
-    fn tracker(&self, questions: Option<(OnConflict, &[Given])>) -> Arc<Tracker> {
+    fn tracker(&mut self, questions: Option<(OnConflict, &[Given])>) -> Arc<Tracker> {
+        self.skips = matches!(questions, Some((OnConflict::Skip, _)));
         let mut t = Tracker::new(Box::new(|_, _, _| {}), self.ctl.cancel_flag());
         t.paused = self.ctl.pause_flag();
         t.limit = self.ctl.limit_flag();
         t.verify = self.ctl.verify();
+        t.quiet = self.ctl.quiet();
         let ctl = self.ctl.clone();
         t.on_verify = Some(Box::new(move |permille| {
             ctl.progress(Progress {
@@ -704,11 +770,19 @@ impl<'a> Run<'a> {
         }
         for (hr, item) in lock(&t.failures).iter() {
             let name = item.as_deref().map(name_of).unwrap_or_default();
-            self.out.failed.push(Failure {
-                name,
-                message: code_text(hr.0),
-                check: None,
-            });
+            self.fail(name, self.code(hr.0));
+        }
+        for (p, why) in std::mem::take(&mut *lock(&t.left)) {
+            let why = match why {
+                Left::Taken if self.skips => {
+                    self.out.skipped += 1;
+                    continue;
+                }
+                Left::Taken => words::TAKEN,
+                Left::BinRefuses => words::BIN_REFUSES,
+                Left::NoShell => words::NEEDS_EXPLORER,
+            };
+            self.fail(name_of(&p), why);
         }
         match result {
             Ok(true) => {}
@@ -760,7 +834,7 @@ impl<'a> Run<'a> {
         } else if e.downcast_ref::<EngineStalled>().is_some() {
             self.out.fatal = Some(words::STALLED.into());
         } else {
-            self.out.fatal = Some(error_text(e));
+            self.out.fatal = Some(self.why(e));
         }
     }
 
@@ -944,8 +1018,11 @@ impl<'a> Run<'a> {
         if !exists(&src.path) {
             let back = path::parent(&src.path).unwrap_or_default();
             // (its own tracker: the operation's may be cancelled, and nothing is asked)
-            let t = Arc::new(Tracker::new(Box::new(|_, _, _| {}), Arc::default()));
-            let _ = fastcopy::transfer(Transfer::Move, &[staged.to_path_buf()], &back, t);
+            let mut t = Tracker::new(Box::new(|_, _, _| {}), Arc::default());
+            t.quiet = self.ctl.quiet();
+            let staged = [staged.to_path_buf()];
+            let _ = fastcopy::transfer(Transfer::Move, &staged, &back, Arc::new(t));
+            let [staged] = &staged;
             if exists(&src.path) && !exists(staged) {
                 return;
             }
@@ -1058,29 +1135,43 @@ impl<'a> Run<'a> {
     }
 
     fn rename(&mut self, from: &Path, to: &Path) {
-        match fileops::rename(from, &name_of(to)) {
+        let renamed = match self.ctl.quiet() {
+            true => (fileops::rename_quietly(from, &name_of(to)))
+                .map(|()| true)
+                .map_err(Into::into),
+            false => fileops::rename(from, &name_of(to)),
+        };
+        match renamed {
             Ok(true) => self.out.done.push(Done::Renamed {
                 from: from.to_path_buf(),
                 to: to.to_path_buf(),
             }),
             Ok(false) => self.fail(name_of(from), words::ACCESS_DENIED),
-            Err(e) => self.fail(name_of(from), error_text(&e)),
+            Err(e) => self.fail(name_of(from), self.why(&e)),
         }
     }
 
     fn new_folder(&mut self, at: &Path) {
         let (dir, names) = split_existing(at);
-        match fileops::new_folder(&dir, &names) {
+        let made = match self.ctl.quiet() {
+            true => fileops::new_folder_quietly(&dir, &names),
+            false => fileops::new_folder(&dir, &names),
+        };
+        match made {
             Ok(made) => self.out.done.push(folder_made(made.made, &made.path)),
-            Err(e) => self.fail(name_of(at), error_text(&e)),
+            Err(e) => self.fail(name_of(at), self.why(&e)),
         }
     }
 
     fn new_file(&mut self, at: &Path) {
         let dir = path::parent(at).unwrap_or_default();
-        match fileops::new_text_file(&dir, &name_of(at)) {
+        let made = match self.ctl.quiet() {
+            true => fileops::new_text_file_quietly(&dir, &name_of(at)).map_err(Into::into),
+            false => fileops::new_text_file(&dir, &name_of(at)),
+        };
+        match made {
             Ok(p) => self.out.done.push(Done::Created { path: p }),
-            Err(e) => self.fail(name_of(at), error_text(&e)),
+            Err(e) => self.fail(name_of(at), self.why(&e)),
         }
     }
 
@@ -2695,6 +2786,155 @@ mod tests {
                 std::fs::remove_dir_all(&src).unwrap();
                 std::fs::remove_dir_all(&dst).unwrap();
             }
+        }
+
+        /// `work` as an agent's, which Windows is to refuse without a window. Should one open all
+        /// the same, the test fails after 30 s, and the window goes with the program.
+        fn quietly(work: Work) -> Outcome {
+            let (send, done) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let ctl = OpCtl::answering_as(true, |_| panic!("the person is asked"));
+                let _ = send.send(engine().run(&work, &ctl));
+            });
+            let done = done.recv_timeout(std::time::Duration::from_secs(30));
+            done.expect("the operation waits: a window is open")
+        }
+
+        /// Refuses `rights` on `at` to everyone while `f` runs; false, said, when icacls does not
+        /// run here.
+        fn refusing(all: &[(&Path, &str)], f: impl FnOnce()) -> bool {
+            struct Allow(Vec<PathBuf>);
+            impl Drop for Allow {
+                fn drop(&mut self) {
+                    for at in &self.0 {
+                        let mut icacls = std::process::Command::new("icacls");
+                        let _ = icacls.arg(at).args(["/remove:d", "*S-1-1-0"]).output();
+                    }
+                }
+            }
+            let mut shut = Allow(Vec::new());
+            for (at, rights) in all {
+                let rights = format!("*S-1-1-0:({rights})");
+                let mut icacls = std::process::Command::new("icacls");
+                let ran = icacls.arg(at).args(["/deny", &rights]).output();
+                shut.0.push(at.to_path_buf());
+                if !ran.is_ok_and(|o| o.status.success()) {
+                    eprintln!("NOT RUN: icacls did not run here");
+                    return false;
+                }
+            }
+            f();
+            true
+        }
+
+        fn said(out: &Outcome) -> Vec<(&str, &str)> {
+            let said = out.failed.iter();
+            said.map(|f| (f.name.as_str(), f.message.as_str()))
+                .collect()
+        }
+
+        #[test]
+        fn a_quiet_rename_refused_says_so() {
+            let b = Scratch::new("quiet-rename");
+            let at = |n: &str| b.0.join(n);
+            std::fs::write(at("a.txt"), "x").unwrap();
+            refusing(&[(&at("a.txt"), "DE"), (&b.0, "DC,WD,AD")], || {
+                let (from, to) = (at("a.txt"), at("b.txt"));
+                let out = quietly(Work::Rename { from, to });
+                assert_eq!(said(&out), [("a.txt", words::ACCESS_DENIED)]);
+                for work in [
+                    Work::NewFolder { path: at("neuf") },
+                    Work::NewFile { path: at("neuf") },
+                ] {
+                    let out = quietly(work);
+                    assert_eq!(said(&out), [("neuf", words::ACCESS_DENIED)]);
+                    assert!(out.done.is_empty() && out.fatal.is_none());
+                }
+                assert_eq!(names(&b.0), ["a.txt"]);
+            });
+        }
+
+        /// The files, a folder, and one with a link in it, which is the shell's to copy.
+        #[test]
+        fn a_quiet_copy_into_a_refused_folder_says_so() {
+            let b = Scratch::new("quiet-copy");
+            let at = |n: &str| b.0.join(n);
+            for d in ["cible", "loin", "plein", "avec-lien"] {
+                std::fs::create_dir(at(d)).unwrap();
+                std::fs::write(at(d).join("dedans.txt"), "x").unwrap();
+            }
+            std::fs::write(at("a.txt"), "x").unwrap();
+            let mut mklink = std::process::Command::new("cmd");
+            let mklink = mklink.args(["/c", "mklink", "/J"]);
+            let made = mklink.arg(at("avec-lien").join("lien")).arg(at("loin"));
+            assert!(made.output().is_ok_and(|o| o.status.success()));
+            let work = |all: &[&str], on_conflict| Work::Transfer {
+                mode: Mode::Copy,
+                sources: all.iter().map(|n| source(&at(n))).collect(),
+                dest: at("cible"),
+                folder: true,
+                on_conflict,
+                answers: Vec::new(),
+                asked: Vec::new(),
+            };
+            refusing(&[(&at("cible"), "WD,AD")], || {
+                let out = quietly(work(&["a.txt", "plein", "avec-lien"], OnConflict::Ask));
+                let mut said = said(&out);
+                said.sort_unstable();
+                let want = ["a.txt", "avec-lien", "plein"].map(|n| (n, words::ACCESS_DENIED));
+                assert_eq!(said, want);
+                assert!(out.done.is_empty() && out.fatal.is_none(), "{out:?}");
+                assert_eq!(names(&at("cible")), ["dedans.txt"]);
+            });
+            // the shell's, whose name is taken: left and named, or skipped as was asked
+            std::fs::create_dir(at("cible").join("avec-lien")).unwrap();
+            for rule in [OnConflict::Ask, OnConflict::KeepBoth] {
+                let out = quietly(work(&["avec-lien"], rule));
+                assert_eq!(said(&out), [("avec-lien", words::TAKEN)]);
+                assert_eq!((out.skipped, out.done.len()), (0, 0));
+            }
+            let out = quietly(work(&["avec-lien"], OnConflict::Skip));
+            assert_eq!((out.skipped, out.failed.len(), out.done.len()), (1, 0, 0));
+            assert!(names(&at("cible").join("avec-lien")).is_empty());
+        }
+
+        /// Deleted for good or to the bin: what Windows refuses stays, by its name.
+        #[test]
+        fn a_quiet_deletion_refused_says_so() {
+            let b = Scratch::new("quiet-delete");
+            let at = |n: &str| b.0.join(n);
+            for name in ["ferme.txt", "libre.txt"] {
+                std::fs::write(at(name), "x").unwrap();
+            }
+            refusing(&[(&at("ferme.txt"), "DE"), (&b.0, "DC")], || {
+                let sources = vec![source(&at("ferme.txt"))];
+                let bin = quietly(Work::Recycle {
+                    sources: sources.clone(),
+                });
+                out_of_bin(&bin);
+                let out = quietly(Work::Delete {
+                    sources: vec![source(&at("ferme.txt")), source(&at("libre.txt"))],
+                    seen: Vec::new(),
+                });
+                for out in [&bin, &out] {
+                    assert_eq!(said(out), [("ferme.txt", words::ACCESS_DENIED)]);
+                    assert!(out.done.is_empty() && out.fatal.is_none(), "{out:?}");
+                }
+                assert_eq!(names(&b.0), ["ferme.txt"]);
+            });
+        }
+
+        /// The shell's own codes for its refusals, which Windows has no words for.
+        #[test]
+        fn the_shell_s_codes_have_their_sentence() {
+            for denied in [5, 0x8007_0005_u32 as i32, 0x8027_0002_u32 as i32, 740] {
+                assert_eq!(quiet_text(denied), words::ACCESS_DENIED);
+            }
+            assert_eq!(quiet_text(0x8027_0022_u32 as i32), words::ACCESS_DENIED);
+            assert_eq!(quiet_text(0x8027_0027_u32 as i32), code_text(32));
+            assert_eq!(quiet_text(0x8027_0037_u32 as i32), words::BIN_REFUSES);
+            assert!(quiet_text(0x8027_0099_u32 as i32).contains("0x80270099"));
+            assert_eq!(quiet_text(2), code_text(2));
         }
     }
 }
