@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Core, Effects};
 use crate::favorites;
-use crate::keymap::effective;
+use crate::keymap::{KeyNote, Skip, effective_noted};
 use crate::ops::pack::PackFormat;
 use crate::settings::{
     Accent, DeleteTo, EnterOpens, Letters, NewTabAt, NewTabPath, NewTabSort, PackLevel, Prefs,
@@ -328,11 +328,66 @@ pub enum NoteTopic {
     General,
 }
 
+/// What a [`SettingsNote`] says, for the window to sort the notes without reading their
+/// English text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NoteKind {
+    /// `keymap` is not a list.
+    NotAList,
+    /// An entry of `keymap` that is not an object, or whose action is not one of this Hold.
+    UnknownAction,
+    /// An entry of `keymap` without a list of keys.
+    NoKeys,
+    /// A key of an entry Hold cannot match.
+    InvalidKey,
+    /// A key of an entry Hold refuses (Windows keeps it, Alt F4 is Quitter's, a key alone that
+    /// types a character).
+    Refused,
+    /// A key of an entry an earlier entry took.
+    AlreadyBound,
+    /// A third key of an entry: two at most.
+    ThirdKey,
+    /// An export file's scheme that is not one of this Hold's (never in `settings.json`).
+    UnknownScheme,
+    /// A Quitter entry without Alt F4: understood, the user's key kept, Alt F4 added.
+    QuitGetsAltF4,
+    /// A default key an entry took: its action no longer has it (understood).
+    Displaced,
+    /// A favourite, or another setting, written by hand that Hold could not read (Favoris,
+    /// Général).
+    Unread,
+}
+
+impl From<Skip> for NoteKind {
+    fn from(skip: Skip) -> Self {
+        match skip {
+            Skip::NotAList => Self::NotAList,
+            Skip::UnknownAction => Self::UnknownAction,
+            Skip::NoKeys => Self::NoKeys,
+            Skip::InvalidKey => Self::InvalidKey,
+            Skip::Refused => Self::Refused,
+            Skip::AlreadyBound => Self::AlreadyBound,
+            Skip::ThirdKey => Self::ThirdKey,
+            Skip::UnknownScheme => Self::UnknownScheme,
+            Skip::QuitGetsAltF4 => Self::QuitGetsAltF4,
+        }
+    }
+}
+
+impl From<&KeyNote> for NoteKind {
+    fn from(note: &KeyNote) -> Self {
+        note.reason.map_or(Self::Displaced, Self::from)
+    }
+}
+
 /// A setting written by hand that Hold could not read as written; it stays in the file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SettingsNote {
     /// Where it shows.
     pub topic: NoteTopic,
+    /// What it says.
+    pub kind: NoteKind,
     /// What was not understood (English, for the log and a detail line).
     pub text: String,
 }
@@ -461,7 +516,7 @@ pub(crate) struct SettingsState {
     /// Notes on settings that took their default when the file was read last.
     pub(crate) read_notes: Vec<String>,
     /// Notes on `keymap`, kept from the last time it was read.
-    pub(crate) keymap_notes: Vec<String>,
+    pub(crate) keymap_notes: Vec<KeyNote>,
     pub(crate) last: Option<LastChange>,
     /// The change that puts back what the last change replaced.
     pub(crate) undo: Option<SettingChange>,
@@ -1187,7 +1242,7 @@ impl Core {
 
     /// The keys changed from the defaults, as written; the table follows at once.
     pub(crate) fn set_keymap(&mut self, overrides: serde_json::Value) {
-        let (table, notes) = effective(self.prefs.key_scheme, &overrides);
+        let (table, notes) = effective_noted(self.prefs.key_scheme, &overrides);
         self.keymap = table;
         self.keymap_overrides = overrides;
         self.settings_state.keymap_notes = notes;
@@ -1197,20 +1252,21 @@ impl Core {
     pub(crate) fn settings_view(&self) -> SettingsView {
         let s = &self.settings_state;
         let mut notes: Vec<SettingsNote> = Vec::new();
-        let mut note = |topic, text: &String| {
+        let mut note = |topic, kind, text: &String| {
             notes.push(SettingsNote {
                 topic,
+                kind,
                 text: text.clone(),
             });
         };
         for n in &s.keymap_notes {
-            note(NoteTopic::Keymap, n);
+            note(NoteTopic::Keymap, NoteKind::from(n), &n.text);
         }
         for n in &favorites::read(&self.favorites).1 {
-            note(NoteTopic::Favorites, n);
+            note(NoteTopic::Favorites, NoteKind::Unread, n);
         }
         for n in &s.read_notes {
-            note(NoteTopic::General, n);
+            note(NoteTopic::General, NoteKind::Unread, n);
         }
         SettingsView {
             file: s.file.clone(),
