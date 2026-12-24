@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { cellsOf, DEFAULT_COLUMNS, tracksOf, withPulled } from "../lib/columns";
+import { cellsOf, DEFAULT_COLUMNS, fitCells, tracksOf, withPulled } from "../lib/columns";
+import { useWidth } from "../lib/useWidth";
 
 /** No colour rule. */
 const NO_COLORS: readonly string[] = [];
@@ -122,14 +123,16 @@ export function Pane({
   const closeFolders = useCallback(() => onFolders(false), [onFolders]);
   // a width being pulled in the headers, drawn until the settings bring the columns back (then theirs counts)
   const [pulled, setPulled] = useState<{ id: ColumnId; width: number; on: readonly Column[] } | null>(null);
-  const cells = cellsOf(withPulled(columns, pulled?.on === columns ? pulled : null), tab.results !== null);
+  // the columns the pane has room for: the others step aside behind « ⋯ n » (spec 0.8.1), the settings untouched
+  const width = useWidth(section);
+  const { cells, aside } = fitCells(cellsOf(withPulled(columns, pulled?.on === columns ? pulled : null), tab.results !== null), width);
   const onPull = useCallback((p: { id: ColumnId; width: number } | null) => setPulled(p && { ...p, on: columns }), [columns]);
   return (
     <section
       ref={section}
       aria-label={name}
       className={`hold-pane${split ? (active ? " is-active" : " is-inactive") : ""}${tab.results ? " is-results" : ""}`}
-      style={{ "--hold-tracks": tracksOf(cells) } as CSSProperties}
+      style={{ "--hold-tracks": tracksOf(cells, aside.length > 0) } as CSSProperties}
       onMouseDown={() => {
         if (!active) send("tab_select", intents.tabSelect(tab.id));
       }}
@@ -172,8 +175,16 @@ export function Pane({
       {tab.results?.excludedLine && <div className="hold-results-note">{tab.results.excludedLine}</div>}
       {tab.view === "details" ? (
         <>
-          <ColumnHeaders tab={tab} cells={cells} onPull={onPull} />
-          <FileList tab={tab} cells={cells} colors={colors} cache={cache} onLayout={onLayout} steer={steer} />
+          <ColumnHeaders tab={tab} cells={cells} aside={aside} onPull={onPull} />
+          <FileList
+            tab={tab}
+            cells={cells}
+            extAside={aside.some((c) => c.id === "ext")}
+            colors={colors}
+            cache={cache}
+            onLayout={onLayout}
+            steer={steer}
+          />
         </>
       ) : (
         <IconGrid tab={tab} colors={colors} cache={cache} onLayout={onLayout} steer={steer} />
