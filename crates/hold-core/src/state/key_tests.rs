@@ -532,6 +532,37 @@ fn retirer_ces_entrees_with_nothing_to_drop_changes_nothing() {
     assert_eq!(last(&core).seq, seq);
 }
 
+/// The count is the banner's: the entries not understood, each note once; a Quitter entry
+/// that loses a key changes its Alt F4 note's text, which is not one of them (review-qa, C4).
+#[test]
+fn retirer_ces_entrees_counts_as_the_banner_does() {
+    let mut core = listed(r"D:\x", vec![]);
+    core.set_keymap(json!([{ "action": "quit", "keys": ["Ctrl+Shift+Q", "nonsense+++"] }]));
+    let banner: Vec<String> = {
+        let mut texts: Vec<String> = core
+            .snapshot()
+            .settings
+            .notes
+            .into_iter()
+            .filter(|n| n.topic == NoteTopic::Keymap)
+            .filter(|n| !matches!(n.kind, NoteKind::QuitGetsAltF4 | NoteKind::Displaced))
+            .map(|n| n.text)
+            .collect();
+        texts.dedup();
+        texts
+    };
+    assert_eq!(banner.len(), 1, "{banner:?}");
+    core.keymap_drop_unread();
+    assert_eq!(
+        core.settings().keymap,
+        json!([{ "action": "quit", "keys": ["Ctrl+Shift+Q"] }])
+    );
+    assert_eq!(
+        last(&core).change,
+        SettingChange::Key(KeyDone::Dropped { count: 1 })
+    );
+}
+
 #[test]
 fn retirer_ces_entrees_leaves_a_broken_or_newer_file_alone() {
     let unread = json!([{ "action": "teleport", "keys": ["F1"] }]);

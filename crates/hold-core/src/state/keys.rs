@@ -483,17 +483,23 @@ impl Core {
         if overrides == before.keymap {
             return Effects::default();
         }
-        let notes = self.settings_state.keymap_notes.clone();
-        self.set_keymap(overrides);
-        let now = &self.settings_state.keymap_notes;
-        let mut gone: Vec<&String> = notes
+        // (the banner's count: the entries not understood, each note once; they are what
+        // goes. A Quitter entry that loses a key changes its Alt F4 note's text: not counted)
+        let mut gone: Vec<&String> = self
+            .settings_state
+            .keymap_notes
             .iter()
-            .filter(|n| !now.contains(n))
+            .filter(|n| {
+                n.reason.is_some_and(|r| {
+                    !matches!(r, keymap::Skip::QuitGetsAltF4 | keymap::Skip::UnknownScheme)
+                })
+            })
             .map(|n| &n.text)
             .collect();
         gone.sort();
         gone.dedup();
         let count = gone.len();
+        self.set_keymap(overrides);
         self.key_done(KeyDone::Dropped { count }, Some(before));
         Effects::default()
     }
