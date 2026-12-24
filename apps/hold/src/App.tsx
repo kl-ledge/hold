@@ -299,6 +299,12 @@ export function App() {
   const caret = useRef<number | null>(null);
   // « COMMANDES », open with its commands
   const [history, setHistory] = useState<string[] | null>(null);
+  // a hidden line closes « COMMANDES »: it does not come back open with the line (review-qa C1)
+  const [historyLine, setHistoryLine] = useState(lineShown);
+  if (historyLine !== lineShown) {
+    setHistoryLine(lineShown);
+    if (!lineShown) setHistory(null);
+  }
   // Tab's lines, and the one shown
   const cycle = useRef<{ lines: string[]; at: number } | null>(null);
   const setText = useCallback((text: string, at: number | null = text.length) => {
@@ -446,7 +452,8 @@ export function App() {
           intents
             .commandHistory()
             .then((commands) => {
-              if (commands.length > 0) setHistory(commands);
+              // (an answer that comes while the line is hidden opens nothing)
+              if (commands.length > 0 && lineOn.current) setHistory(commands);
             })
             .catch((error: unknown) => console.error("command_history failed", error));
           return;
