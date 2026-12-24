@@ -334,11 +334,12 @@ const panes: Section = {
           {
             id: "letters",
             label: "Une lettre seule",
-            hint: "Comme Total Commander : la lettre va dans la ligne de commande, Ctrl\u00a0Alt\u00a0lettre saute au nom.",
+            hint: "La lettre ouvre le badge Filtre. Comme Total Commander, elle peut aller dans la ligne de commande ; Ctrl\u00a0Alt\u00a0lettre saute au nom.",
             controls: (
               <Segmented
                 label="Une lettre seule"
                 options={[
+                  ["quickFilter", "Filtre le volet"],
                   ["commandLine", "Va dans la ligne de commande"],
                   ["quickJump", "Saute au nom"],
                 ]}

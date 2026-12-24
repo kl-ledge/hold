@@ -139,6 +139,20 @@ test("Volets et onglets: a new tab's view, place and the function key bar", () =
   ]);
 });
 
+test("Volets et onglets: Une lettre seule has three choices, « Filtre le volet » first and the default (decision 17)", () => {
+  render(<SettingsWindow settings={settings} theme={theme} />);
+  fireEvent.click(screen.getByRole("button", { name: "Volets et onglets" }));
+  const group = screen.getByRole("radiogroup", { name: "Une lettre seule" });
+  const radios = [...group.querySelectorAll('[role="radio"]')];
+  expect(radios.map((r) => r.textContent)).toEqual(["Filtre le volet", "Va dans la ligne de commande", "Saute au nom"]);
+  expect(radios[0]!.getAttribute("aria-checked")).toBe("true");
+  expect(document.body.textContent).toContain(
+    "La lettre ouvre le badge Filtre. Comme Total Commander, elle peut aller dans la ligne de commande ; Ctrl\u00a0Alt\u00a0lettre saute au nom.",
+  );
+  fireEvent.click(screen.getByRole("radio", { name: "Va dans la ligne de commande" }));
+  expect(applied).toEqual([{ key: "letters", value: "commandLine" }]);
+});
+
 test("Ligne de commande: a shell no longer on this PC says « (introuvable) », Effacer is greyed at 0", () => {
   const { rerender } = render(<SettingsWindow settings={pwshGone} theme={theme} />);
   fireEvent.click(screen.getByRole("button", { name: "Ligne de commande" }));

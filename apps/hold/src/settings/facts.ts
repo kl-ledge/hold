@@ -97,7 +97,7 @@ export const CHOICES: Partial<Record<SettingKey, Record<string, string>>> = {
   newTabView: { details: "Détails", icons: "Icônes" },
   newTabPath: { same: "Sur le même dossier", home: "Sur le dossier personnel" },
   newTabAt: { afterActive: "Après l’onglet actif", end: "À la fin" },
-  letters: { commandLine: "Va dans la ligne de commande", quickJump: "Saute au nom" },
+  letters: { quickFilter: "Filtre le volet", commandLine: "Va dans la ligne de commande", quickJump: "Saute au nom" },
   deleteDefault: { recycle: "Corbeille", permanent: "Définitivement" },
   enterOpens: { folder: "L’ouvre comme un dossier", program: "L’ouvre avec son programme" },
   archiveFormat: { zip: "ZIP", sevenZ: "7z", tarGz: "TAR", tarZst: "TAR.ZST" },
