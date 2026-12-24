@@ -177,6 +177,14 @@
       "h": 260,
       "title": "Composant : les deux volets, avec largeur et règle (Tweaks)",
       "is_interactive": false
+    },
+    "Volets683Resultats.dc.html": {
+      "x": 840,
+      "y": 2860,
+      "w": 683,
+      "h": 260,
+      "title": "11 · Résultats d’une recherche à 683 px : Ext., Modifié et Taille s’effacent, Dossier rétrécit jusqu’à 96 px, Nom garde 120 px",
+      "is_interactive": false
     }
   },
   "order": [
@@ -200,6 +208,7 @@
     "Volets683.dc.html",
     "Volets683Clair.dc.html",
     "Volets683Aujourdhui.dc.html",
+    "Volets683Resultats.dc.html",
     "Volets.dc.html"
   ],
   "notes": {
@@ -214,7 +223,7 @@
       "x": 2160,
       "y": -920,
       "w": 520,
-      "text": "Proposition, à valider par le propriétaire. Largeurs en px CSS (px de la fenêtre ÷ taille de l’interface) ; sur un écran de 1366 px à 200 %, la fenêtre peut descendre à 683.\n\nParamètres : libellé au-dessus du réglage sous 1040 ; sous 840, rubriques 184 px et marges 20 px ; sous 720, un choix trop large passe en colonne. Raccourcis : recherche sur sa ligne, catégories en liste, chaque action sur deux lignes. La ligne du bas passe sur deux lignes.\n\nBarre F : libellés complets dès 1080 ; de 700 à 1079, F7 dit « Dossier » ; sous 700, touches seules, libellé entier en infobulle et pour le lecteur d’écran.\n\nRaccourcis clavier arrive avec la PR 10 : il n’est pas encore dans main.\n\nVolets : sous 120 px pour Nom, Ext. puis Modifié puis Taille s’effacent, restent cochés, « ⋯ n » le dit. Alternative : la limite connue en 0.8.1."
+      "text": "Proposition, à valider par le propriétaire. Largeurs en px CSS (px de la fenêtre ÷ taille de l’interface) ; sur un écran de 1366 px à 200 %, la fenêtre peut descendre à 683.\n\nParamètres : libellé au-dessus du réglage sous 1040 ; sous 840, rubriques 184 px et marges 20 px ; sous 720, un choix trop large passe en colonne. Raccourcis : recherche sur sa ligne, catégories en liste, chaque action sur deux lignes. La ligne du bas passe sur deux lignes.\n\nBarre F : libellés complets dès 1080 ; de 700 à 1079, F7 dit « Dossier » ; sous 700, touches seules, libellé entier en infobulle et pour le lecteur d’écran.\n\nRaccourcis clavier arrive avec la PR 10 : il n’est pas encore dans main.\n\nVolets : sous 120 px pour Nom, Ext. puis Modifié puis Taille s’effacent, restent cochés, « ⋯ n » le dit. Résultats : Dossier ne s’efface pas, il rétrécit jusqu’à 96 px. Alternative : la limite connue en 0.8.1."
     }
   }
 }
