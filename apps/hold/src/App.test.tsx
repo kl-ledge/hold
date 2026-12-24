@@ -814,6 +814,7 @@ const searching = (more: object = {}) => ({
       ["Ctrl Entrée", "dans l'autre volet"],
     ],
     contentToo: null,
+    scope: { everywhere: false, label: "berth", path: "D:\\Projets\\berth" },
     ...more,
   },
   indexTip: "Index à jour · 3 lecteurs",
@@ -883,7 +884,7 @@ test("Ctrl F from the command line and the path's field too", async () => {
   expect(document.activeElement).toBe(searchbox());
 });
 
-test("in the field: the list's keys go to Rust, Suppr only while empty, Tab gives the keyboard back", async () => {
+test("in the field: the list's keys go to Rust, Suppr only while empty", async () => {
   answers.get_snapshot = searching();
   try {
     const { getByRole } = render(<App />);
@@ -916,12 +917,6 @@ test("in the field: the list's keys go to Rust, Suppr only while empty, Tab give
     expect(searchbox().value).toBe("");
     pressHere({ key: "Delete", code: "Delete" });
     expect(lastOf("act")).toMatchObject({ action: "searchForget" });
-    // Tab: the keyboard back to the pane, the list closed by Rust
-    invoke.mockClear();
-    pressHere({ key: "Tab", code: "Tab" });
-    expect(document.activeElement).not.toBe(searchbox());
-    expect(invoke).toHaveBeenCalledWith("search_leave", undefined);
-    expect(invoke).not.toHaveBeenCalledWith("act", expect.anything());
   } finally {
     answers.get_snapshot = fixture;
   }
@@ -963,4 +958,19 @@ test("typing in the field sends the text; the title bar's path is cut while it i
   act(() => listeners["hold://snapshot"]!({ payload: searching({ text: "fac" }) }));
   expect(document.querySelector(".hold-search")!.classList.contains("is-open")).toBe(true);
   expect(getByRole("listbox", { name: "Résultats de la recherche" })).toBeTruthy();
+});
+
+test("Tab in the field changes its scope and keeps the cursor there; Maj Tab does not leave it", async () => {
+  const { getByRole } = render(<App />);
+  await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+  down(ctrlF);
+  act(() => listeners["hold://snapshot"]!({ payload: searching() }));
+  invoke.mockClear();
+  pressHere({ key: "Tab", code: "Tab" });
+  expect(lastOf("act")).toMatchObject({ action: "searchScope" });
+  expect(document.activeElement).toBe(searchbox());
+  const event = new KeyboardEvent("keydown", { key: "Tab", code: "Tab", shiftKey: true, bubbles: true, cancelable: true });
+  act(() => void searchbox().dispatchEvent(event));
+  expect(event.defaultPrevented).toBe(true);
+  expect(invoke).not.toHaveBeenCalledWith("search_leave", undefined);
 });

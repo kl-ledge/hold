@@ -5,6 +5,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use hold_core::entry::{Entry, EntryKind, attrs};
 use hold_core::keymap::Action;
 use hold_core::ops::Work;
 use hold_core::search::{Advanced, Hit, Places, Query, Rank};
@@ -14,7 +15,8 @@ use hold_core::state::{Effects, Refusal};
 use super::{Rig, rig};
 use crate::finder::{FindIndex, FindSkip, FindSource, Member};
 
-/// An index that finds `D:\x\rapport.xyz` and `D:\x\sous` for `rapport`; any other name's
+/// An index that finds `D:\x\rapport.xyz` and `D:\x\sous` for `rapport`, and does not hold
+/// the folder where `ailleurs` or `introuvable` is searched; any other name's
 /// search waits until it is cancelled, and notes it (the hub's other tests hand their results
 /// by hand to a search that runs).
 #[derive(Default)]
@@ -33,6 +35,12 @@ impl FindIndex for FakeFindIndex {
         _max: usize,
         cancel: &AtomicBool,
     ) -> Option<Vec<Hit>> {
+        if ["ailleurs", "introuvable"]
+            .map(Query::parse)
+            .contains(query)
+        {
+            return None;
+        }
         if *query != Query::parse("rapport") {
             let end = Instant::now() + Duration::from_secs(10);
             while !cancel.load(Ordering::Relaxed) && Instant::now() < end {
@@ -53,12 +61,27 @@ impl FindIndex for FakeFindIndex {
     }
 }
 
-/// A disk where nothing is.
-pub(in crate::hub) struct NoDisk;
+/// A disk where a folder holds `ailleurs 1.txt` and the folder `lent`, that one
+/// `ailleurs 2.txt` and the folder `bloque`, which takes 2 s to list and is empty.
+pub(in crate::hub) struct SlowDisk;
 
-impl FindSource for NoDisk {
-    fn list(&self, _dir: &Path) -> Result<Vec<hold_core::entry::Entry>, FindSkip> {
-        Err(FindSkip::Gone)
+impl FindSource for SlowDisk {
+    fn list(&self, dir: &Path) -> Result<Vec<Entry>, FindSkip> {
+        let entries = |file: &str, sub: &str| {
+            vec![
+                Entry::new(file, EntryKind::File, 1, 1000, 0),
+                Entry::new(sub, EntryKind::Dir, 0, 1000, attrs::DIRECTORY),
+            ]
+        };
+        if dir.ends_with("bloque") {
+            std::thread::sleep(Duration::from_secs(2));
+            return Ok(Vec::new());
+        }
+        Ok(if dir.ends_with("lent") {
+            entries("ailleurs 2.txt", "bloque")
+        } else {
+            entries("ailleurs 1.txt", "lent")
+        })
     }
 
     fn open_read(&self, _file: &Path) -> Result<Box<dyn std::io::Read + Send>, FindSkip> {
@@ -366,4 +389,103 @@ fn results_a_deletion_may_have_taken_are_looked_for_on_disk() {
         assert!(Instant::now() < end, "the gone result left: {names:?}");
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+// ---- Ctrl F in the open folder ----
+
+/// The field opened by Ctrl F on the active folder, `text` typed.
+fn typed(r: &Rig, text: &str) {
+    let text = text.to_string();
+    r.hub.intent(move |core| {
+        let mut fx = core.act(Action::SearchEverywhere, 10, 1);
+        fx.merge(core.search_text(text));
+        fx
+    });
+}
+
+/// The names shown under the field, once its search ended with `n` results.
+#[track_caller]
+fn field_names(r: &Rig, n: usize) -> Vec<String> {
+    let s = r.until(|s| {
+        s.search
+            .as_ref()
+            .is_some_and(|v| v.total == n && v.index_line != "Recherche en cours…")
+    });
+    s.search.unwrap().rows.into_iter().map(|h| h.name).collect()
+}
+
+#[test]
+fn a_folder_search_uses_the_index_when_it_covers_it() {
+    let r = rig(None);
+    r.ready();
+    typed(&r, "rapport");
+    // (ranked again: the index's own answer to Alt F7 has no rank kept)
+    assert_eq!(field_names(&r, 2), ["rapport.xyz", "sous"]);
+    assert!(
+        r.search
+            .told
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|t| !matches!(t, super::search::Told::Search(..))),
+        "the drives' index is not asked for everywhere"
+    );
+}
+
+#[test]
+fn a_new_letter_leaving_and_everywhere_stop_the_folder_s_search() {
+    let r = rig(None);
+    r.ready();
+    // (the fake index holds any other name's search until it is cancelled)
+    typed(&r, "lent");
+    typed(&r, "lente");
+    r.until_cancelled(1);
+    r.hub.intent(|core| core.act(Action::SearchScope, 10, 1));
+    r.until_cancelled(2);
+    r.hub.intent(|core| core.act(Action::SearchScope, 10, 1));
+    r.hub.intent(|core| core.search_leave());
+    r.until_cancelled(3);
+}
+
+#[test]
+fn a_hung_folder_does_not_hold_the_next_search() {
+    let r = rig(None);
+    r.ready();
+    typed(&r, "lent");
+    typed(&r, "rapport");
+    assert_eq!(field_names(&r, 2).len(), 2);
+}
+
+#[test]
+fn a_field_search_leaves_a_tab_s_alt_f7_running() {
+    let r = rig(None);
+    r.ready();
+    r.find(indexed("lent"));
+    r.until(|s| s.panes[0].tab.results.as_ref().is_some_and(|x| x.running));
+    typed(&r, "rapport");
+    field_names(&r, 2);
+    assert_eq!(r.cancelled(), 0);
+}
+
+#[test]
+fn a_folder_not_indexed_is_walked_then_says_nothing_was_found() {
+    let r = rig(None);
+    r.ready();
+    typed(&r, "introuvable");
+    let s = r.until(|s| s.search.as_ref().is_some_and(|v| v.empty_line.is_some()));
+    let v = s.search.unwrap();
+    assert_eq!(
+        v.empty_line.as_deref(),
+        Some("Aucun nom ne contient « introuvable » dans ce dossier.")
+    );
+    assert_eq!(v.excluded_line, None, "walked, not asked of the index");
+}
+
+#[test]
+fn what_was_found_shows_while_the_walk_waits_on_a_slow_folder() {
+    let r = rig(None);
+    r.ready();
+    typed(&r, "ailleurs");
+    let s = r.until(|s| s.search.as_ref().is_some_and(|v| v.total == 2));
+    assert_eq!(s.search.unwrap().index_line, "Recherche en cours…");
 }

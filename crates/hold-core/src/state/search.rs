@@ -1,9 +1,11 @@
-//! « Rechercher partout » (Ctrl F, lot 5, spec Partie 1) in the state: the field's text, the
+//! Ctrl F's field (lot 5, spec Partie 1), in the open folder or everywhere, in the state: the field's text, the
 //! results of the last search asked (an older answer is dropped), the 12 rows shown, the
 //! result chosen, the past searches kept with the session, and where the index stands.
 //!
 //! The search itself runs in `hold-engine`'s index: [`Core::search_text`] gives a
-//! [`SearchJob`] with a new token, [`Core::on_search`] takes its answer. The size and the
+//! [`SearchJob`] with a new token, [`Core::on_search`] takes its answer. In the open folder,
+//! Alt F7's finder runs it: a [`HereJob`], [`Core::on_here_found`] and [`Core::on_here_done`].
+//! The size and the
 //! date of the rows shown are read apart ([`Effects::search_facts`],
 //! [`Core::on_search_facts`]): the index has names only.
 
@@ -16,11 +18,13 @@ use serde::{Deserialize, Serialize};
 use super::intents::Step;
 use super::tab::{Cursor, Target};
 use super::{Core, Effects};
-use crate::format::{datetime_fr, size_fr};
+use crate::format::{LocalOffset, datetime_fr, size_fr};
 use crate::icons;
 use crate::keymap::Action;
 use crate::path;
-use crate::search::{Hit, Query, RootState, indexing, messages as text, root_letter, utf16_ranges};
+use crate::search::{
+    Advanced, Hit, Places, Query, RootState, indexing, messages as text, root_letter, utf16_ranges,
+};
 use crate::settings::{KeptSearch, SEARCH_HISTORY};
 
 /// The rows of the list shown at once; PgUp and PgDn move by as many.
@@ -41,6 +45,60 @@ pub struct SearchJob {
     pub hidden: bool,
     /// The most results to give back, the best ranked.
     pub max: usize,
+}
+
+/// A search of names in the open folder and under it, run as Alt F7's (the index when it holds
+/// the folder, else a walk); its answer comes back through [`Core::on_here_found`] and
+/// [`Core::on_here_done`] with `token`. A newer job takes its place.
+#[derive(Clone)]
+pub struct HereJob {
+    /// Given back with the answer.
+    pub token: u64,
+    /// What to find, and in which folder.
+    pub rule: Advanced,
+    /// The local time zone, which the rule does not use.
+    pub tz: Arc<dyn LocalOffset + Send + Sync>,
+}
+
+impl std::fmt::Debug for HereJob {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HereJob")
+            .field("token", &self.token)
+            .field("rule", &self.rule)
+            .finish_non_exhaustive()
+    }
+}
+
+/// How the search of a [`HereJob`] ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HereEnd {
+    /// The index answered; else the folder was walked.
+    pub by_index: bool,
+    /// Cut at [`MAX_HITS`] results.
+    pub truncated: bool,
+    /// The folder could not be read (a share cut, access refused), nor its search started.
+    pub unread: bool,
+}
+
+/// Where the field searches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Scope {
+    /// The folder of the active pane when the field opened, and under it.
+    Folder(PathBuf),
+    /// Every indexed drive.
+    Everywhere,
+}
+
+/// Where the field searches, as the views show it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScopeView {
+    /// Every indexed drive, not the open folder.
+    pub everywhere: bool,
+    /// The folder's name, or « Partout ».
+    pub label: String,
+    /// The folder, whole; `None` everywhere.
+    pub path: Option<String>,
 }
 
 /// A button of the list's header that acts on a drive.
@@ -135,6 +193,8 @@ pub struct SearchView {
     /// The list's foot: the keys that act; `None` when none does.
     /// The keys of the footer and what they do: `[key, text]`, the views put the « · ».
     pub footer: Option<Vec<(String, String)>>,
+    /// Where it searches; Tab changes it.
+    pub scope: ScopeView,
 }
 
 /// The search's part of the state.
@@ -142,6 +202,16 @@ pub struct SearchView {
 pub(crate) struct Searches {
     open: bool,
     text: String,
+    /// Set each time the field opens: the open folder.
+    scope: Scope,
+    /// The folder's search came to its end ([`Core::on_here_done`]).
+    done: bool,
+    /// The index answered the folder's search: what it leaves out was not looked at.
+    by_index: bool,
+    /// The folder could not be read.
+    unread: bool,
+    /// ↑ ↓ chose a result: it stays the one chosen as others come.
+    moved: bool,
     /// The last token given out.
     token: u64,
     /// The token whose answer `hits` holds.
@@ -175,6 +245,11 @@ impl Searches {
         Self {
             open: false,
             text: String::new(),
+            scope: Scope::Everywhere,
+            done: false,
+            by_index: false,
+            unread: false,
+            moved: false,
             token: 0,
             answered: None,
             hits: Vec::new(),
@@ -221,6 +296,10 @@ impl Searches {
     /// Forgets the results: a newer token makes a late answer drop.
     fn drop_results(&mut self) {
         self.token += 1;
+        self.done = false;
+        self.by_index = false;
+        self.unread = false;
+        self.moved = false;
         self.answered = None;
         self.hits.clear();
         self.more = false;
@@ -281,14 +360,9 @@ impl Core {
             // (from the panes, the results tab's: `state/results.rs`)
             Action::AdvancedSearch if self.search.open => self.search_advanced(false),
             Action::AdvancedSearchContent if self.search.open => self.search_advanced(true),
-            Action::SearchClose => {
-                self.search_close();
-                Effects::default()
-            }
-            Action::SearchLeave => {
-                self.search_leave();
-                Effects::default()
-            }
+            Action::SearchScope => self.search_scope(),
+            Action::SearchClose => self.search_close(),
+            Action::SearchLeave => self.search_leave(),
             Action::SearchForget => {
                 self.search_forget();
                 Effects::default()
@@ -298,16 +372,47 @@ impl Core {
         Some(fx)
     }
 
-    /// Ctrl F: the cursor in the field (the view selects its text). The text there is
-    /// searched again: the index may have changed since. A modal window keeps its keys:
-    /// nothing then.
+    /// Ctrl F: the cursor in the field (the view selects its text), which searches the open
+    /// folder; one that had the cursor keeps its scope. The text there is searched again: the
+    /// disk may have changed since. A modal window keeps its keys: nothing then.
     pub fn search_focus(&mut self) -> Effects {
         if self.dialog_view().is_some() {
             return Effects::default();
         }
+        if !self.search.open {
+            let (p, t) = self.active();
+            self.search.scope = Scope::Folder(self.disk_folder(p, t));
+        }
         self.search.open = true;
         let text = self.search.text.clone();
         self.search_text(text)
+    }
+
+    /// Tab: everywhere instead of the open folder, or back; the text is searched again there.
+    pub fn search_scope(&mut self) -> Effects {
+        if self.dialog_view().is_some() {
+            return Effects::default();
+        }
+        self.search.scope = match self.search.scope {
+            Scope::Folder(_) => Scope::Everywhere,
+            Scope::Everywhere => {
+                let (p, t) = self.active();
+                Scope::Folder(self.disk_folder(p, t))
+            }
+        };
+        let text = self.search.text.clone();
+        self.search_text(text)
+    }
+
+    /// The rule of a search of the field's text in `dir` and under it.
+    fn here_rule(&self, dir: &std::path::Path) -> Advanced {
+        Advanced {
+            hidden: self.show_hidden,
+            ..Advanced::named(
+                self.search.text.trim(),
+                Places::Folders(vec![dir.to_path_buf()]),
+            )
+        }
     }
 
     /// The field's text changed: searched with a new token; an older answer is dropped.
@@ -321,7 +426,16 @@ impl Core {
         self.search.text = text;
         self.search.drop_results();
         let query = Query::parse(&self.search.text);
-        if !query.is_empty() {
+        if query.is_empty() {
+            fx.here_stop = true;
+        } else if let Scope::Folder(dir) = &self.search.scope {
+            fx.here = Some(HereJob {
+                token: self.search.token,
+                rule: self.here_rule(dir),
+                tz: self.env.tz.clone(),
+            });
+        } else {
+            fx.here_stop = true;
             fx.search = Some(SearchJob {
                 token: self.search.token,
                 query,
@@ -345,8 +459,12 @@ impl Core {
         hits.sort();
         s.more = hits.len() > MAX_HITS;
         hits.truncate(MAX_HITS);
+        // (a walk finds in any order: the best stays chosen until ↑ ↓ choose another)
+        let stays = s.moved || s.scope == Scope::Everywhere;
         let kept = match s.hits.get(s.chosen) {
-            Some(was) if s.answered == Some(token) => hits.iter().position(|h| h.path == was.path),
+            Some(was) if s.answered == Some(token) && stays => {
+                hits.iter().position(|h| h.path == was.path)
+            }
             _ => None,
         };
         match kept {
@@ -358,11 +476,39 @@ impl Core {
         }
         s.answered = Some(token);
         s.hits = hits;
-        if s.excluded == Excluded::NotYet {
+        if s.excluded == Excluded::NotYet && s.scope == Scope::Everywhere {
             s.excluded = Excluded::Showing;
         }
         s.settle();
         self.search_facts()
+    }
+
+    /// More results of the folder's search of `token`, in any order; dropped when late.
+    pub fn on_here_found(&mut self, token: u64, batch: Vec<Hit>) -> Effects {
+        let s = &self.search;
+        // (closed: asked again when it opens)
+        if token != s.token || !s.open {
+            return Effects::default();
+        }
+        let mut hits = s.current().map(<[Hit]>::to_vec).unwrap_or_default();
+        hits.extend(batch);
+        self.on_search(token, hits)
+    }
+
+    /// The folder's search of `token` ended.
+    pub fn on_here_done(&mut self, token: u64, end: HereEnd) {
+        let s = &mut self.search;
+        if token != s.token {
+            return;
+        }
+        s.answered = Some(token);
+        s.done = true;
+        s.by_index = end.by_index;
+        s.unread = end.unread && s.hits.is_empty();
+        s.more |= end.truncated;
+        if end.by_index && s.excluded == Excluded::NotYet {
+            s.excluded = Excluded::Showing;
+        }
     }
 
     /// The size (files) and the date read for rows shown; `None` where they did not read in
@@ -393,6 +539,7 @@ impl Core {
         if n == 0 {
             return Effects::default();
         }
+        s.moved = true;
         s.chosen = s.chosen.saturating_add_signed(delta as isize).min(n - 1);
         s.settle();
         self.search_facts()
@@ -426,6 +573,9 @@ impl Core {
                 None => Effects::default(),
             };
         }
+        if self.search.unread {
+            return Effects::default();
+        }
         if self.search.current().is_some_and(<[Hit]>::is_empty) {
             // « Entrée chercher dans le contenu »
             return self.search_advanced(true);
@@ -443,7 +593,10 @@ impl Core {
         };
         let name: Arc<str> = name.into();
         self.keep_search();
-        let mut fx = Effects::default();
+        let mut fx = Effects {
+            here_stop: true,
+            ..Effects::default()
+        };
         let (p, t) = self.active();
         let to = if other_pane { 1 - p } else { p };
         if other_pane {
@@ -464,10 +617,25 @@ impl Core {
 
     /// Shift Enter: every result in a results tab of the active pane ([`MAX_HITS`] at most);
     /// the search is kept in the past searches, the field closes and empties. Nothing before
-    /// the answer, nor with nothing found.
+    /// the answer, nor with nothing found. In the open folder, the tab runs the whole search
+    /// itself, as Alt F7's, whatever came yet.
     pub fn search_all(&mut self) -> Effects {
         if self.dialog_view().is_some() {
             return Effects::default();
+        }
+        if let Scope::Folder(dir) = &self.search.scope {
+            let nothing = self.search.done && self.search.hits.is_empty();
+            if nothing || self.search.text.trim().is_empty() {
+                return Effects::default();
+            }
+            let rule = self.here_rule(dir);
+            self.keep_search();
+            self.search.closed();
+            self.search.text.clear();
+            self.search.drop_results();
+            let mut fx = self.advanced_start(rule);
+            fx.here_stop = true;
+            return fx;
         }
         let hits: Vec<(PathBuf, bool)> = match self.search.current() {
             Some(hits) if !hits.is_empty() => {
@@ -484,15 +652,20 @@ impl Core {
     }
 
     /// Alt F7 from the field (`content` false): the window with its text in « Rechercher »;
-    /// Alt Shift F7, and Enter when nothing is found: with it in « Contenu ». « Dans » is the
-    /// active pane's folder. The field gives the keyboard back, its text kept.
+    /// Alt Shift F7, and Enter when nothing is found: with it in « Contenu ». « Dans » is where the
+    /// field searches, but for the content, never read everywhere: the active pane's folder. The field gives the keyboard back, its text kept.
     pub fn search_advanced(&mut self, content: bool) -> Effects {
         if self.dialog_view().is_some() {
             return Effects::default();
         }
         let typed = self.search.text.trim().to_string();
+        let places = match &self.search.scope {
+            Scope::Folder(dir) => Places::Folders(vec![dir.clone()]),
+            Scope::Everywhere => Places::Indexed,
+        };
         self.search.closed();
-        let fx = self.advanced_open(content);
+        let mut fx = self.advanced_open(content);
+        fx.here_stop = true;
         if let Some(w) = self.advanced.as_mut() {
             if content && !typed.is_empty() {
                 w.view.rule.content = Some(crate::search::ContentRule {
@@ -502,10 +675,9 @@ impl Core {
                     regex: false,
                 });
             } else if !content {
-                w.view.rule = crate::search::Advanced {
-                    places: w.view.rule.places.clone(),
+                w.view.rule = Advanced {
                     hidden: w.view.rule.hidden,
-                    ..crate::search::Advanced::named(&typed, crate::search::Places::Indexed)
+                    ..Advanced::named(&typed, places)
                 };
             }
         }
@@ -528,18 +700,26 @@ impl Core {
     }
 
     /// Escape: empties the field if it has text; else gives the keyboard back to the pane.
-    pub fn search_close(&mut self) {
+    pub fn search_close(&mut self) -> Effects {
         if self.search.text.is_empty() {
             self.search.closed();
         } else {
             self.search.text.clear();
             self.search.drop_results();
         }
+        Effects {
+            here_stop: true,
+            ..Effects::default()
+        }
     }
 
-    /// Tab: gives the keyboard back to the pane, the text kept.
-    pub fn search_leave(&mut self) {
+    /// A click elsewhere: gives the keyboard back to the pane, the text kept.
+    pub fn search_leave(&mut self) -> Effects {
         self.search.closed();
+        Effects {
+            here_stop: true,
+            ..Effects::default()
+        }
     }
 
     /// Delete, the field empty: the chosen past search is taken off the list.
@@ -573,6 +753,8 @@ impl Core {
         let s = &mut self.search;
         let grows = s.roots.as_deref().is_some_and(building) || building(&roots);
         s.roots = Some(roots);
+        // (a folder is walked meanwhile, whole)
+        let grows = grows && s.scope == Scope::Everywhere;
         if !grows || !s.open || s.answered != Some(s.token) || s.text.trim().is_empty() {
             return Effects::default();
         }
@@ -699,9 +881,18 @@ impl Core {
         if !s.open && s.text.is_empty() {
             return None;
         }
-        let (index_line, building, notice) = self.index_header();
         let empty_text = s.text.trim().is_empty();
         let hits = s.current();
+        let here = match &s.scope {
+            Scope::Folder(dir) => Some(dir),
+            Scope::Everywhere => None,
+        };
+        let searching = here.is_some() && !empty_text && !s.done;
+        let (index_line, building, notice) = match here {
+            Some(_) if searching => (text::SEARCHING.to_string(), None, None),
+            Some(dir) => (dir.to_string_lossy().into_owned(), None, None),
+            None => self.index_header(),
+        };
         let query = Query::parse(&s.text);
         let rows: Vec<SearchRow> = hits
             .unwrap_or_default()
@@ -712,12 +903,20 @@ impl Core {
             .collect();
         let total = hits.map_or(0, <[Hit]>::len);
         let count_line = if total > 0 {
-            let partial = s
-                .roots
-                .iter()
-                .flatten()
-                .any(|(_, st)| matches!(st, RootState::Building { .. }));
+            let building = || {
+                s.roots
+                    .iter()
+                    .flatten()
+                    .any(|(_, st)| matches!(st, RootState::Building { .. }))
+            };
+            let partial = if here.is_some() {
+                searching
+            } else {
+                building()
+            };
             Some(text::results(total, s.more, partial))
+        } else if s.unread {
+            None
         } else if hits.is_some() && !empty_text {
             Some(text::NO_RESULT.to_string())
         } else if empty_text && !s.history.is_empty() {
@@ -725,7 +924,13 @@ impl Core {
         } else {
             None
         };
-        let empty_line = (hits.is_some() && total == 0).then(|| text::no_name_contains(&s.text));
+        let empty_line = (hits.is_some() && total == 0).then(|| {
+            if s.unread {
+                text::UNREAD.to_string()
+            } else {
+                text::no_name_contains(&s.text, here.is_some())
+            }
+        });
         let history: Vec<PastSearch> = if empty_text {
             s.history
                 .iter()
@@ -739,11 +944,13 @@ impl Core {
         };
         let choices = if empty_text { history.len() } else { total };
         let footer = if empty_text && !history.is_empty() {
-            Some(text::footer(text::FOOTER_HISTORY))
+            Some(text::footer(text::FOOTER_HISTORY, here.is_some()))
         } else if total > 0 {
-            Some(text::footer(text::FOOTER))
+            Some(text::footer(text::FOOTER, here.is_some()))
+        } else if s.unread {
+            Some(text::footer(&[], here.is_some()))
         } else if empty_line.is_some() {
-            Some(text::footer(text::FOOTER_NOTHING))
+            Some(text::footer(text::FOOTER_NOTHING, here.is_some()))
         } else {
             None
         };
@@ -758,12 +965,31 @@ impl Core {
             index_line,
             building,
             notice,
-            excluded_line: (s.excluded == Excluded::Showing && hits.is_some())
+            excluded_line: (s.excluded == Excluded::Showing
+                && hits.is_some()
+                && (here.is_none() || s.by_index))
                 .then(|| text::EXCLUDED.to_string()),
-            content_too: empty_line.as_ref().map(|_| text::CONTENT_TOO.to_string()),
+            content_too: empty_line
+                .as_ref()
+                .filter(|_| !s.unread)
+                .map(|_| text::CONTENT_TOO.to_string()),
             empty_line,
             history,
             footer,
+            scope: match here {
+                Some(dir) => ScopeView {
+                    everywhere: false,
+                    label: path::file_name(dir).map(str::to_string).unwrap_or_else(|| {
+                        dir.to_string_lossy().trim_end_matches('\\').to_string()
+                    }),
+                    path: Some(dir.to_string_lossy().into_owned()),
+                },
+                None => ScopeView {
+                    everywhere: true,
+                    label: text::EVERYWHERE.to_string(),
+                    path: None,
+                },
+            },
         })
     }
 

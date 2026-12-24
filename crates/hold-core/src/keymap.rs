@@ -296,8 +296,10 @@ pub enum Action {
     /// Escape, there: empties the field if it has text, else gives the keyboard back to the
     /// pane.
     SearchClose,
-    /// Tab, there: gives the keyboard back to the pane, the text kept.
+    /// Gives the keyboard back to the pane, the text kept. No key by default.
     SearchLeave,
+    /// Tab, there: everywhere instead of the open folder, or back.
+    SearchScope,
     /// Delete, in the past searches (the field empty): takes the one chosen off the list.
     SearchForget,
     /// Shift Enter, in the list of « Rechercher partout »: every result in a results tab of the
@@ -361,6 +363,7 @@ impl Action {
             | Action::SearchOpenOther
             | Action::SearchClose
             | Action::SearchLeave
+            | Action::SearchScope
             | Action::SearchForget
             | Action::SearchAllToPane => &[KeyContext::Search],
             Action::AdvancedSearch | Action::AdvancedSearchContent => {
@@ -546,7 +549,7 @@ pub fn default_keymap() -> Vec<KeyBinding> {
         ("Enter", SearchOpen),
         ("Ctrl+Enter", SearchOpenOther),
         ("Escape", SearchClose),
-        ("Tab", SearchLeave),
+        ("Tab", SearchScope),
         ("Delete", SearchForget),
         ("Shift+Enter", SearchAllToPane),
         ("Alt+F7", AdvancedSearch),
@@ -986,7 +989,10 @@ mod tests {
         ("Page du contenu suivante", Action::ScrollPageDown),
         ("Début du contenu", Action::ScrollTop),
         ("Fin du contenu", Action::ScrollBottom),
-        ("Rechercher partout (index)", Action::SearchEverywhere),
+        (
+            "Rechercher dans le dossier ou partout",
+            Action::SearchEverywhere,
+        ),
         ("Résultat précédent", Action::SearchUp),
         ("Résultat suivant", Action::SearchDown),
         ("Page de résultats précédente", Action::SearchPageUp),
@@ -1001,6 +1007,10 @@ mod tests {
             Action::SearchClose,
         ),
         ("Rendre le clavier au volet", Action::SearchLeave),
+        (
+            "Passer du dossier à partout, et retour",
+            Action::SearchScope,
+        ),
         (
             "Retirer une recherche de l’historique",
             Action::SearchForget,
@@ -1077,8 +1087,8 @@ mod tests {
     #[test]
     fn shortcuts_md_counts_its_actions() {
         let text = include_str!("../../../docs/shortcuts.md");
-        assert!(text.contains("129 actions au total."));
-        assert_eq!(shortcuts_md().len(), 129, "one line per action");
+        assert!(text.contains("130 actions au total."));
+        assert_eq!(shortcuts_md().len(), 130, "one line per action");
         for label in ["Annuler", "Rétablir", "Menu contextuel"] {
             assert!(shortcuts_md().contains_key(label), "{label}");
         }
