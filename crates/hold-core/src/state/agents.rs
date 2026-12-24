@@ -115,7 +115,7 @@ impl Core {
     /// Whether the index of the drive `root` is whole and up to date.
     fn index_ready(&self, root: &Path) -> bool {
         let letter = root_letter(root);
-        let mut roots = self.search.roots.iter().flatten();
+        let mut roots = self.search.roots().iter();
         letter.is_some()
             && roots.any(|(r, state)| root_letter(r) == letter && *state == RootState::Ready)
     }

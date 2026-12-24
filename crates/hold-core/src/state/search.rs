@@ -233,7 +233,7 @@ pub(crate) struct Searches {
     facts: HashMap<PathBuf, (Option<u64>, Option<i64>)>,
     asked: HashSet<PathBuf>,
     /// The index's roots and their states; `None` before the index says anything.
-    pub(super) roots: Option<Vec<(PathBuf, RootState)>>,
+    roots: Option<Vec<(PathBuf, RootState)>>,
     /// The gray line: shown from the first search's answer until the field first closes.
     excluded: Excluded,
     /// Whether the index found more than [`MAX_HITS`].
