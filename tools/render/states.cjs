@@ -806,6 +806,12 @@ const OPEN_KEYS = [
   ["Ctrl Entrée", "dans l'autre volet"],
 ];
 
+/** The same as Rust writes them since 2026-12-24, shorter: Tab joined them. */
+const SHORT_KEYS = [
+  ["Entrée", "ouvrir"],
+  ["Ctrl Entrée", "autre volet"],
+];
+
 /** The search open on `text`, with `more` over it. */
 const SEARCH = (text, more = {}) => ({
   open: true,
@@ -823,6 +829,7 @@ const SEARCH = (text, more = {}) => ({
   history: [],
   footer: null,
   contentToo: null,
+  scope: { everywhere: true, label: "Partout", path: null },
   ...more,
 });
 
@@ -959,6 +966,37 @@ const LOT5 = {
     });
     s.indexTip = "Index à jour · 3 lecteurs";
   },
+  // Ctrl F in the open folder, walked, and nothing found there (spec of 2026-12-24)
+  dossier: (s) => {
+    const rows = HITS.filter(([, w]) => w.startsWith("D:\\Projets"));
+    s.search = SEARCH("facture", {
+      rows: rows.map((h) => hitRow(h, "facture")),
+      total: rows.length,
+      chosen: 0,
+      countLine: `${rows.length} résultats pour l'instant`,
+      indexLine: "Recherche en cours…",
+      footer: [...SHORT_KEYS, ["Maj Entrée", "dans un onglet"], ["Alt F7", "recherche avancée"], ["Tab", "partout"]],
+      scope: { everywhere: false, label: "Projets", path: P },
+    });
+  },
+  dossiervide: (s) => {
+    s.search = SEARCH("facture 2025", {
+      countLine: "Aucun résultat",
+      indexLine: P,
+      emptyLine: "Aucun nom ne contient « facture 2025 » dans ce dossier.",
+      contentToo: "Chercher aussi dans le contenu (Alt Maj F7)",
+      footer: [
+        ["Entrée", "chercher dans le contenu"],
+        ["Alt F7", "recherche avancée"],
+        ["Tab", "partout"],
+      ],
+      scope: { everywhere: false, label: "Relevés bancaires 2025", path: P },
+    });
+  },
+  partout: (s) => {
+    LOT5.frappe(s);
+    s.search.footer = [...SHORT_KEYS, ["Maj Entrée", "dans un onglet"], ["Alt F7", "recherche avancée"], ["Tab", "ce dossier"]];
+  },
   historique: (s) => {
     const past = [
       ["facture", "aujourd'hui 09:12"],
@@ -1054,6 +1092,8 @@ STATES.push(
     ops5: scene,
     whole: true,
   })),
+  // Ctrl F in the open folder, and everywhere with every key of its foot: no mockup
+  ...["dossier", "dossiervide", "partout"].map((scene) => ({ name: `recherche-${scene}`, state: "normal", split: true, ops5: scene })),
   // the field closed, and under 960 px a magnifier: no mockup
   { name: "recherche-fermee", state: "normal" },
   { name: "recherche-loupe", state: "normal", size: [900, 640] },

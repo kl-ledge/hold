@@ -167,6 +167,27 @@ input:focus-visible {
   stroke-linecap: round;
 }
 
+/* Where it searches, while open: the folder's name, or « Partout ». */
+.hold-search-scope {
+  flex: none;
+  max-width: 140px;
+  height: 20px;
+  padding: 0 7px;
+  overflow: hidden;
+  border: 1px solid var(--at-line2);
+  border-radius: var(--radius-sm);
+  background: var(--at-raise);
+  font: inherit;
+  font-size: 11.5px;
+  color: var(--at-ink);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.hold-search-scope:hover {
+  border-color: var(--at-coral);
+}
+
 .hold-search-field input {
   flex: 1;
   min-width: 0;

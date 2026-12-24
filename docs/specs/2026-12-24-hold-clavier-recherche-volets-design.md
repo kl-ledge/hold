@@ -24,7 +24,7 @@ On cherche d'abord dans le dossier ouvert, le plus souvent en tapant ; la ligne 
 
 - `Ctrl F` s'ouvre toujours sur **le dossier du volet actif et ses sous-dossiers**, le texte précédent sélectionné. `Tab` passe à « Partout » et retour : le texte reste et la recherche repart. `Échap` vide le champ, puis rend le clavier ; `Tab` ne le rend plus.
 - Dans une archive ou un onglet de résultats, le dossier est celui qu'Alt F7 propose dans « Dans ».
-- Une pastille à gauche du texte dit la portée **(R)** : « Projets » (chemin entier dans l'info-bulle) ou « Partout ». Un clic fait comme `Tab`. Le texte d'attente dit « Rechercher dans ce dossier » ou « Rechercher partout », et le pied ajoute « Tab partout » ou « Tab dans ce dossier ».
+- Une pastille à gauche du texte dit la portée **(R)** : « Projets » (chemin entier dans l'info-bulle) ou « Partout ». Un clic fait comme `Tab`. Le texte d'attente dit « Rechercher dans ce dossier » ou « Rechercher partout », et le pied ajoute « Tab partout » ou « Tab ce dossier » (les autres libellés se raccourcissent pour tenir : « Ctrl Entrée autre volet », « Maj Entrée dans un onglet »).
 - Dossier indexé : l'index répond. Sinon (réseau, clé USB, `node_modules`…) : le parcours d'Alt F7, résultats au fur et à mesure, arrêté à chaque lettre, au changement de portée et à la fermeture.
 - En tête, à droite : « Recherche en cours… » pendant la recherche, puis le chemin du dossier. L'état de l'index et ses boutons ne se montrent que pour « Partout ».
 - Rien trouvé : « Aucun nom ne contient « x » dans ce dossier. », seulement une fois la recherche finie.
