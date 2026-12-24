@@ -583,6 +583,8 @@ impl Inner {
     ) -> (Effects, Option<Vec<WatchJob>>, bool) {
         let mut core = lock(&self.core);
         let mut fx = f(&mut core);
+        // (what launches of `hold.exe` asked while the window this closed was open)
+        fx.merge(core.take_waiting_requests());
         self.offer_preview(&mut fx);
         if let Some(saver) = &self.saver {
             saver.offer(core.settings());

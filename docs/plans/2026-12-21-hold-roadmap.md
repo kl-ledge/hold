@@ -68,8 +68,10 @@ Spec : [`2026-12-23-hold-lot-5-design.md`](../specs/2026-12-23-hold-lot-5-design
 
 ## Lot 7, avec Berth
 
+Spec : [`2026-12-24-hold-lot-7-design.md`](../specs/2026-12-24-hold-lot-7-design.md) · Plan : [`2026-12-24-hold-lot-7.md`](2026-12-24-hold-lot-7.md). Commencé le 2026-12-24 en parallèle du lot 6, à la demande du propriétaire. Fiche : [`../recette/2026-12-24-lot-7.md`](../recette/2026-12-24-lot-7.md).
+
 - Genre `hold` dans le réglage `fileManager` de Berth (dans le dépôt de Berth), ouverture et « afficher dans le dossier » par `hold.exe`.
-- Thème et accent de Berth.
+- Thème et accent de Berth : après le lot 6, qui apporte le choix du thème.
 - Installateur NSIS par utilisateur, comme Berth. Les mises à jour signées sont avancées avant la 0.1.0 (ADR 0006, reprise de l'ADR 0014 de Berth) : il ne reste ici que leur passage sur le banc avec Berth.
 
 ## Sources distantes (après le lot 7)

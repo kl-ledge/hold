@@ -870,3 +870,46 @@ mod on_disk {
         assert_eq!(card.errors[0].message, "Accès refusé.", "{card:?}");
     }
 }
+
+#[test]
+fn a_request_kept_opens_once_the_dialog_closes() {
+    use hold_core::open_request::OpenRequest;
+    let r = rig(None);
+    r.ready();
+    r.hub.intent(|core| core.act(Action::NewFolder, 10, 1));
+    r.until(|s| s.dialog.is_some());
+    r.hub
+        .intent(|core| core.open_request(OpenRequest::Select(r"D:\x\sous".into())));
+    r.hub
+        .intent_wait(|core| core.open_request(OpenRequest::Folder(r"D:\x\sous".into())));
+    let s = r.hub.snapshot();
+    assert_eq!(s.panes[0].tabs.len(), 1, "they wait");
+    assert!(s.dialog.is_some());
+    r.hub.intent(|core| core.dialog_cancel(core.dialog_shown()));
+    let s = r.until(|s| {
+        let pane = &s.panes[0];
+        pane.tabs.len() == 2 && pane.tab.listing == ListingState::Ready
+    });
+    assert_eq!(s.panes[0].tab.path, r"D:\x\sous");
+}
+
+#[test]
+fn a_file_asked_in_a_filtered_folder_still_read_is_found() {
+    use hold_core::open_request::OpenRequest;
+    let r = rig(None);
+    r.ready();
+    let (open, gate) = std::sync::mpsc::channel();
+    *r.disk.gate.lock().unwrap() = Some(gate);
+    let tab = r.hub.snapshot().panes[0].tab.id;
+    r.hub.intent(move |core| core.navigate(tab, r"D:\grand"));
+    r.until(|s| s.panes[0].tab.row_count > 1);
+    r.hub.intent(move |core| core.quick_filter(tab, "f1"));
+    r.hub
+        .intent_wait(|core| core.open_request(OpenRequest::Select(r"D:\grand\f450".into())));
+    // (every reading goes on)
+    drop(open);
+    r.until(|s| {
+        let tab = &s.panes[0].tab;
+        tab.listing == ListingState::Ready && tab.cursor_name.as_deref() == Some("f450")
+    });
+}

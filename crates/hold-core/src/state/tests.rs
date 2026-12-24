@@ -9,6 +9,7 @@ use crate::entry::{Entry, EntryKind, attrs};
 use crate::keymap::Action;
 use crate::listing::ListError;
 use crate::messages::OpenFailure;
+use crate::open_request::OpenRequest;
 use crate::settings::{PaneSession, Session, Settings, TabSession};
 use crate::sort::{SortDir, SortKey, SortSpec};
 
@@ -858,7 +859,7 @@ fn a_folder_passed_in_opens_in_a_new_tab_right_of_the_session() {
         PathBuf::from(r"C:\Users\moi"),
         Env::plain(),
     );
-    let fx = core.open_arg(r"e:\photos\");
+    let fx = core.open_request(OpenRequest::Folder(r"e:\photos\".into()));
     assert_eq!(fx.list[0].dir, PathBuf::from(r"E:\photos"));
     let fx = core.start();
     assert!(fx.list.is_empty(), "the tab shown is listed already");
@@ -875,7 +876,7 @@ fn a_folder_passed_in_that_a_tab_shows_activates_that_tab() {
         PathBuf::from(r"C:\Users\moi"),
         Env::plain(),
     );
-    let fx = core.open_arg(r"\\NAS\partage\photos\");
+    let fx = core.open_request(OpenRequest::Folder(r"\\NAS\partage\photos\".into()));
     assert!(fx.list.is_empty());
     let fx = core.start();
     assert_eq!(fx.list[0].dir, PathBuf::from(r"\\nas\partage\photos"));
@@ -888,7 +889,7 @@ fn a_folder_passed_in_that_a_tab_shows_activates_that_tab() {
         PathBuf::from(r"C:\Users\moi"),
         Env::plain(),
     );
-    core.open_arg(r"D:\Projets\berth");
+    core.open_request(OpenRequest::Folder(r"D:\Projets\berth".into()));
     assert_eq!(core.snapshot().panes[0].tabs.len(), 4);
 }
 
@@ -899,7 +900,7 @@ fn a_bad_folder_passed_in_alerts() {
         PathBuf::from(r"C:\Users\moi"),
         Env::plain(),
     );
-    let fx = core.open_arg("relatif");
+    let fx = core.open_request(OpenRequest::Folder("relatif".into()));
     assert!(fx.list.is_empty());
     core.start();
     assert_eq!(

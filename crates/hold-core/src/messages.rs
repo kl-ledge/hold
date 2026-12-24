@@ -245,6 +245,20 @@ pub fn open_failed(name: &str, failure: &OpenFailure) -> Alert {
     }
 }
 
+/// `Ce fichier n'existe plus : D:\a\f.txt`.
+pub fn file_gone(path: &str) -> Alert {
+    Alert::new("Ce fichier n'existe plus : ", path, "")
+}
+
+/// `f.txt est caché : affichez les fichiers cachés pour le voir.`
+pub fn file_hidden(name: &str) -> Alert {
+    Alert::new(
+        "",
+        name,
+        " est caché : affichez les fichiers cachés pour le voir.",
+    )
+}
+
 /// The alert for `cd` (or a folder typed alone) to a folder that is not there:
 /// `Dossier introuvable : D:\Projets\nulle-part`.
 pub fn folder_not_found(path: &str) -> Alert {
