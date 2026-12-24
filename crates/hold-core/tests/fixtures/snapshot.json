@@ -1153,10 +1153,7 @@
       },
       "commandLine": {
         "visible": true,
-        "terminal": {
-          "host": "wt",
-          "shell": "pwsh"
-        }
+        "terminal": null
       }
     },
     "open": false,
@@ -1167,6 +1164,12 @@
       "distros": [
         "Ubuntu"
       ]
+    },
+    "notDefault": {
+      "general": 0,
+      "display": 0,
+      "panes": 0,
+      "commandLine": 0
     }
   },
   "theme": {
