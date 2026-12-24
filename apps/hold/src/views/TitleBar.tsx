@@ -1,39 +1,10 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { intents } from "../lib/ipc";
 import type { Ref } from "react";
-import { middle } from "../lib/middle";
-import { useWindowWidth } from "../lib/windowWidth";
-import type { Indicator, SearchView, TabView, UpdateView } from "../lib/snapshot";
+import type { Indicator, SearchView, UpdateView } from "../lib/snapshot";
 import { CopiesIndicator } from "./CopiesIndicator";
 import { Logo } from "./Logo";
 import { SearchField, type SearchFieldHandle } from "./SearchField";
-
-/** The path's room beside the open 480 px field: 56 characters at 1280 px (the mockup's)… */
-const PATH_AT_1280 = 56;
-/** …give or take one for each 7 px of window. */
-const PATH_CHAR_PX = 7;
-/** Under this, the path would say nothing. */
-const PATH_LEAST = 12;
-
-/**
- * How many characters of the path fit beside the open field, so that it is cut by the middle
- * rather than lose its last folder to the ellipsis.
- * @param width - The window's width.
- * @returns The most characters.
- */
-export function pathBesideSearch(width: number): number {
-  return Math.max(PATH_LEAST, PATH_AT_1280 + Math.floor((width - 1280) / PATH_CHAR_PX));
-}
-
-/**
- * The path the bar shows for a tab: its folder, or « Résultats : » and the query of a results tab
- * (mockup `Recherche.dc.html`, `titlePath`).
- * @param tab - The active tab.
- * @returns The path.
- */
-export function titlePath(tab: Pick<TabView, "path" | "results">): string {
-  return tab.results ? `Résultats : ${tab.results.line}` : tab.path;
-}
 
 /**
  * Runs a window call without waiting; a failure is logged.
@@ -73,18 +44,18 @@ function UpdatePill({ update }: { update: UpdateView }) {
 
 /**
  * The 40 px title bar Hold draws: Hold's coral mark, « Fichiers », « Rechercher partout » (Ctrl F,
- * lot 5), the active tab's path (cut by … to make room, by the middle while the search is open), the update's pill when there is one, the copies' indicator while the copies
- * window is tucked away, then « Deux volets » (Ctrl F11), Réduire, Agrandir and Fermer. The grip (everything left of the pill and the buttons) drags the window and maximises
- * it on a double click; its children
- * let the press through to it.
- * @param props - `path`, the active tab's folder; `update`, where Hold's own update stands;
+ * lot 5), the update's pill when there is one, the copies' indicator while the copies window is
+ * tucked away, then « Deux volets » (Ctrl F11), Réduire, Agrandir and Fermer. No path: each pane's
+ * path line says where it is (the owner's choice, 2026-12-24). The grip (everything left of the
+ * pill and the buttons) drags the window and maximises it on a double click; its children let the
+ * press through to it.
+ * @param props - `update`, where Hold's own update stands;
  * `split`, two panes shown; `onSplit`, shows or hides the second pane; `indicator`, the copies'
  * indicator or `null`; `search`, « Rechercher partout » or `null`; `indexTip`, its tooltip;
  * `searchRef`, its handle (Ctrl F).
  * @returns The title bar.
  */
 export function TitleBar({
-  path,
   update,
   split,
   onSplit,
@@ -93,7 +64,6 @@ export function TitleBar({
   indexTip = "",
   searchRef,
 }: {
-  path: string;
   update: UpdateView;
   split: boolean;
   onSplit: () => void;
@@ -103,14 +73,12 @@ export function TitleBar({
   searchRef?: Ref<SearchFieldHandle>;
 }) {
   const win = getCurrentWindow();
-  const width = useWindowWidth();
   return (
     <header className="hold-titlebar">
       <div className="hold-titlebar-grip" data-tauri-drag-region>
         <Logo size={16} className="hold-titlebar-icon" />
         <span className="hold-titlebar-name">Fichiers</span>
         <SearchField ref={searchRef} view={search} tip={indexTip} />
-        <span className="hold-titlebar-path">{search?.open ? middle(path, pathBesideSearch(width)) : path}</span>
       </div>
       <UpdatePill update={update} />
       {indicator && <CopiesIndicator indicator={indicator} />}
