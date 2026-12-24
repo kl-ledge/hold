@@ -39,7 +39,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use windows::Win32::Storage::FileSystem::{
@@ -1370,13 +1370,15 @@ fn check(
     let size = |p: &Path| std::fs::metadata(p).map_or(0, |m| m.len());
     let total = pairs.iter().map(|(a, _)| size(a)).sum::<u64>().max(1);
     let done = AtomicU64::new(0);
-    let told = AtomicU32::new(0);
+    // the last value told: held while it is told, so that two threads never tell out of order
+    let told = Mutex::new(0u32);
     let tell = |permille: u32| {
-        // (never back, though several threads tell)
-        if told.fetch_max(permille, Ordering::Relaxed) < permille
-            && let Some(tell) = &tracker.on_verify
-        {
-            tell(permille);
+        let mut last = lock(&told);
+        if permille > *last {
+            *last = permille;
+            if let Some(tell) = &tracker.on_verify {
+                tell(permille);
+            }
         }
     };
     let read = |bytes: u64| {
