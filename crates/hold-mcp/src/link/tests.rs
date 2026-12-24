@@ -1,8 +1,8 @@
 //! The link against a Hold played by the test over pipes in memory. Every wait is bounded by
 //! [`LONG`], which no test reaches.
 
-use std::io::{PipeReader, PipeWriter, pipe};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::io::{BufRead, PipeReader, PipeWriter, pipe};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use hold_core::agents::protocol::StatusReply;
 
@@ -39,6 +39,8 @@ struct Rig {
     /// The connections, as they open.
     holds: Receiver<Hold>,
     opened: Arc<AtomicUsize>,
+    /// How many were closed by the link.
+    shut: Arc<AtomicUsize>,
 }
 
 impl Rig {
@@ -59,16 +61,23 @@ fn rig(client: &str, limits: impl FnOnce(&mut WireLink)) -> Rig {
     let come = Mutex::new(come);
     let opened = Arc::new(AtomicUsize::new(0));
     let count = opened.clone();
+    let shut = Arc::new(AtomicUsize::new(0));
+    let closed = shut.clone();
     let connect = move || {
         count.fetch_add(1, Ordering::SeqCst);
         let ((from_hold, writer), (reader, to_hold)) = (pipe()?, pipe()?);
         let reader = BufReader::new(reader);
         let _ = lock(&come).send(Hold { reader, writer });
+        let (once, closed) = (AtomicBool::new(false), closed.clone());
         Ok(Wire {
             reader: Box::new(from_hold),
             writer: Box::new(to_hold),
             // (a pipe in memory ends when the test drops Hold's end)
-            shut: Box::new(|| {}),
+            shut: Box::new(move || {
+                if !once.swap(true, Ordering::SeqCst) {
+                    closed.fetch_add(1, Ordering::SeqCst);
+                }
+            }),
         })
     };
     let name = ClientName::default();
@@ -79,6 +88,7 @@ fn rig(client: &str, limits: impl FnOnce(&mut WireLink)) -> Rig {
         link: Arc::new(link),
         holds,
         opened,
+        shut,
     }
 }
 
@@ -183,43 +193,88 @@ fn a_line_that_is_no_reply_cuts_the_connection() {
 }
 
 #[test]
-fn a_call_gives_up_and_its_late_reply_is_dropped() {
-    let r = rig("a", |link| link.answer = Duration::from_millis(300));
+fn after_a_call_gave_up_new_calls_connect_again_and_the_waiting_ones_stay() {
+    let r = rig("a", |link| link.answer = Duration::from_secs(2));
     let late = r.call(show("late"));
-    let mut hold = r.hold();
-    hold.greet();
-    let first = hold.next();
+    let mut old = r.hold();
+    old.greet();
+    old.next();
+    // (a call that still has time when the first gives up)
+    thread::sleep(Duration::from_secs(1));
+    let waiting = r.call(show("waiting"));
+    let asked = old.next();
     let error = answer(&late).unwrap_err();
     assert!(error.contains("did not answer"), "{error}");
+    assert!(error.contains("may still"), "{error}");
+    assert_eq!(r.shut.load(Ordering::SeqCst), 0);
 
     let next = r.call(show("next"));
-    let second = hold.next();
-    hold.reply(first.id, said("late"));
-    hold.reply(second.id, said("next"));
+    let mut new = r.hold();
+    new.greet();
+    let frame = new.next();
+    assert_eq!(frame.body, show("next"));
+    new.reply(frame.id, said("next"));
     assert_eq!(answer(&next), Ok(said("next")));
-    assert_eq!(r.opened.load(Ordering::SeqCst), 1);
+
+    old.reply(asked.id, said("waiting"));
+    assert_eq!(answer(&waiting), Ok(said("waiting")));
+    // nobody waits on the first any more: it is closed, and the second is kept
+    let end = Instant::now() + LONG;
+    while r.shut.load(Ordering::SeqCst) == 0 {
+        assert!(Instant::now() < end, "never closed");
+        thread::sleep(Duration::from_millis(5));
+    }
+    let last = r.call(show("last"));
+    let frame = new.next();
+    new.reply(frame.id, Reply::Done);
+    assert_eq!(answer(&last), Ok(Reply::Done));
+    assert_eq!(r.opened.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn a_request_never_sent_is_said_so() {
+    let r = rig("a", |_| {});
+    // (longer than a pipe in memory holds: the next one waits behind it)
+    let long = r.call(show(&"l".repeat(1 << 20)));
+    let mut hold = r.hold();
+    hold.greet();
+    let mut some = [0; 1];
+    hold.reader.read_exact(&mut some).unwrap();
+    let behind = r.call(show("behind"));
+    let end = Instant::now() + LONG;
+    let queued = || {
+        let current = lock(&r.link.current);
+        let open = lock(&current.session.as_ref().unwrap().open);
+        open.as_ref().unwrap().calls.len()
+    };
+    while queued() < 2 {
+        assert!(Instant::now() < end, "never queued");
+        thread::sleep(Duration::from_millis(5));
+    }
+    drop(hold);
+    assert_eq!(answer(&long), Err(CUT.into()));
+    assert_eq!(answer(&behind), Err(NOT_SENT.into()));
 }
 
 #[test]
 fn a_hold_that_reads_nothing_holds_no_call() {
-    let r = rig("a", |link| link.answer = Duration::from_millis(300));
+    let r = rig("a", |link| link.answer = Duration::from_secs(2));
     // (longer than a pipe in memory holds: the thread that writes is stuck on the first)
     let long = r.call(show(&"l".repeat(1 << 20)));
     let mut hold = r.hold();
     hold.greet();
-    answer(&long).unwrap_err();
-    let given_up = r.call(show("given up"));
-    answer(&given_up).unwrap_err();
+    let mut some = [0; 1];
+    hold.reader.read_exact(&mut some).unwrap();
+    let behind = r.call(show("behind"));
+    let error = answer(&long).unwrap_err();
+    assert!(error.contains("may still"), "{error}");
+    let error = answer(&behind).unwrap_err();
+    assert!(error.contains("was not sent"), "{error}");
 
     // once Hold reads again, what was given up is not asked of it
-    let next = r.call(show("next"));
-    let mut asked = hold.next();
-    if matches!(&asked.body, Request::Show { path } if path.len() == 1 << 20) {
-        asked = hold.next();
-    }
-    assert_eq!(asked.body, show("next"));
-    hold.reply(asked.id, Reply::Done);
-    assert_eq!(answer(&next), Ok(Reply::Done));
+    let mut rest = Vec::new();
+    hold.reader.read_until(b'\n', &mut rest).unwrap();
+    assert_eq!(hold.reader.read_until(b'\n', &mut rest).unwrap(), 0);
 }
 
 #[test]
@@ -282,7 +337,7 @@ fn why_it_cannot_connect_is_said() {
     );
     assert_eq!(
         why(ErrorKind::ConnectionRefused),
-        "Hold does not accept agents: \"agents\" is false in its settings.json, or this Hold is too old."
+        "Hold does not accept agents: \"agents\" is false in its settings.json, or this Hold is too old. It may also be starting, or its pipe could not be opened: try again in a moment."
     );
     assert!(why(ErrorKind::ConnectionAborted).contains("closing"));
     assert!(why(ErrorKind::PermissionDenied).contains("account"));
@@ -346,6 +401,6 @@ fn the_pipe_of_windows_carries_the_calls() {
     }
     hold.join().unwrap();
     let gone = link.call(Request::Status).unwrap_err();
-    assert!([CUT, absent].contains(&&*gone), "{gone}");
+    assert!([CUT, NOT_SENT, absent].contains(&&*gone), "{gone}");
     assert_eq!(link.call(Request::Status), Err(absent.into()));
 }
