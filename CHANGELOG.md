@@ -2,6 +2,12 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
+## Unreleased
+
+### Features
+
+- agents (Claude Code and other MCP clients, on Windows or in WSL) read through the open Hold with `hold-mcp.exe`: the drives and the panes, folders and archives, searches by name and in files; nothing moves on screen, but when the agent shows a folder or a file. `"agents": false` in `settings.json` turns it off at once, and ends the connections under way. The installer does not bring `hold-mcp.exe` yet
+
 ## 0.8.1 - 2026-12-24
 
 A fix for files of one name moved or copied together, one of which could be lost, and lot 6, part two: the columns, the files' colours and the keyboard shortcuts. Tested on Linux and Windows; not yet tried by the owner.
