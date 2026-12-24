@@ -185,6 +185,62 @@
       "h": 260,
       "title": "11 · Résultats d’une recherche à 683 px : Ext., Modifié et Taille s’effacent, Dossier rétrécit jusqu’à 96 px, Nom garde 120 px",
       "is_interactive": false
+    },
+    "Fenetre683x384.dc.html": {
+      "x": 0,
+      "y": 3280,
+      "w": 683,
+      "h": 384,
+      "title": "12 · La fenêtre des fichiers à 683 × 384 (1366 × 768 à 200 %) : la barre F et les lignes d’état se replient, il reste six lignes par volet",
+      "is_interactive": false
+    },
+    "Fenetre683x384Clair.dc.html": {
+      "x": 840,
+      "y": 3280,
+      "w": 683,
+      "h": 384,
+      "title": "12 · Thème clair",
+      "is_interactive": false
+    },
+    "Fenetre683x520.dc.html": {
+      "x": 1680,
+      "y": 3280,
+      "w": 683,
+      "h": 520,
+      "title": "13 · À 520 px de haut : seule la barre F est repliée",
+      "is_interactive": false
+    },
+    "Raccourcis683x384.dc.html": {
+      "x": 0,
+      "y": 3840,
+      "w": 683,
+      "h": 384,
+      "title": "14 · Paramètres à 683 × 384 : Raccourcis s’ouvre défilé jusqu’à la recherche ; la barre de titre et la ligne du bas restent",
+      "is_interactive": false
+    },
+    "Raccourcis683x384Clair.dc.html": {
+      "x": 840,
+      "y": 3840,
+      "w": 683,
+      "h": 384,
+      "title": "14 · Thème clair",
+      "is_interactive": false
+    },
+    "General683x384.dc.html": {
+      "x": 1680,
+      "y": 3840,
+      "w": 683,
+      "h": 384,
+      "title": "15 · Général à 683 × 384, en haut de la page : l’en-tête défile avec elle",
+      "is_interactive": false
+    },
+    "Fenetre.dc.html": {
+      "x": 3700,
+      "y": -920,
+      "w": 683,
+      "h": 384,
+      "title": "Composant : la fenêtre des fichiers, avec largeur et hauteur (Tweaks)",
+      "is_interactive": false
     }
   },
   "order": [
@@ -209,7 +265,14 @@
     "Volets683Clair.dc.html",
     "Volets683Aujourdhui.dc.html",
     "Volets683Resultats.dc.html",
-    "Volets.dc.html"
+    "Fenetre683x384.dc.html",
+    "Fenetre683x384Clair.dc.html",
+    "Fenetre683x520.dc.html",
+    "Raccourcis683x384.dc.html",
+    "Raccourcis683x384Clair.dc.html",
+    "General683x384.dc.html",
+    "Volets.dc.html",
+    "Fenetre.dc.html"
   ],
   "notes": {
     "t1": {
@@ -223,7 +286,7 @@
       "x": 2160,
       "y": -920,
       "w": 520,
-      "text": "Proposition, à valider par le propriétaire. Largeurs en px CSS (px de la fenêtre ÷ taille de l’interface) ; sur un écran de 1366 px à 200 %, la fenêtre peut descendre à 683.\n\nParamètres : libellé au-dessus du réglage sous 1040 ; sous 840, rubriques 184 px et marges 20 px ; sous 720, un choix trop large passe en colonne. Raccourcis : recherche sur sa ligne, catégories en liste, chaque action sur deux lignes. La ligne du bas passe sur deux lignes.\n\nBarre F : libellés complets dès 1080 ; de 700 à 1079, F7 dit « Dossier » ; sous 700, touches seules, libellé entier en infobulle et pour le lecteur d’écran.\n\nRaccourcis clavier arrive avec la PR 10 : il n’est pas encore dans main.\n\nVolets : sous 120 px pour Nom, Ext. puis Modifié puis Taille s’effacent, restent cochés, « ⋯ n » le dit. Résultats : Dossier ne s’efface pas, il rétrécit jusqu’à 96 px. Alternative : la limite connue en 0.8.1."
+      "text": "Largeur validée par le propriétaire le 24/12/2026 (Q1, Q2) ; hauteur proposée, à valider (Q3). Largeurs en px CSS (px de la fenêtre ÷ taille de l’interface) ; sur un écran de 1366 px à 200 %, la fenêtre peut descendre à 683.\n\nParamètres : libellé au-dessus du réglage sous 1040 ; sous 840, rubriques 184 px et marges 20 px ; sous 720, un choix trop large passe en colonne. Raccourcis : recherche sur sa ligne, catégories en liste, chaque action sur deux lignes. La ligne du bas passe sur deux lignes.\n\nBarre F : libellés complets dès 1080 ; de 700 à 1079, F7 dit « Dossier » ; sous 700, touches seules, libellé entier en infobulle et pour le lecteur d’écran.\n\nRaccourcis clavier arrive avec la PR 10 : il n’est pas encore dans main.\n\nVolets : sous 120 px pour Nom, Ext. puis Modifié puis Taille s’effacent, restent cochés, « ⋯ n » le dit. Résultats : Dossier ne s’efface pas, il rétrécit jusqu’à 96 px.\n\nHauteur, sous 560 px : la barre F se replie ; sous 480, les lignes d’état passent dans la ligne de commande. Restent toujours : barre de titre, onglets, chemin, en-tête des colonnes, lignes, ligne de commande. Paramètres : l’en-tête de la rubrique défile, Raccourcis s’ouvre sur sa recherche."
     }
   }
 }
