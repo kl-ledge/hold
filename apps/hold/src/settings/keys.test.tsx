@@ -121,7 +121,7 @@ test("the bottom line says each change of keys in the spec's words", () => {
 });
 
 test("a note of keymap shows once, and Alt F4 given to Quitter has its own sentence", () => {
-  const twice: SettingsNote[] = [...notes, { topic: "keymap", text: "Ctrl+Q now does something else, not QuickView" }];
+  const twice: SettingsNote[] = [...notes, { topic: "keymap", kind: "displaced", text: "Ctrl+Q now does something else, not QuickView" }];
   const { others, quit } = keymapNotes(twice);
   expect(others.filter((t) => t.startsWith("Ctrl+Q"))).toHaveLength(1);
   expect(quit).toBe(true);
