@@ -1137,8 +1137,14 @@ fn a_folder_is_not_asked_of_an_index_partly_walked() {
     let t = start(&fake, &dir, &[], FAST);
     t.drives(&[(&d(), DriveKind::Fixed)]);
     wait_until("walking D:", || fake.lists_of(&lent) == 1);
-    fake.advance(quota::PARTIAL_EVERY);
-    wait_until("partly searched", || !t.find("facture").is_empty());
+    // a part is taken each PARTIAL_EVERY: on a busy machine, the first may come before Projets
+    // was walked, so the clock goes on until one has it (far below the walk's own limit)
+    wait_until("partly searched", || {
+        fake.advance(quota::PARTIAL_EVERY);
+        // (100 ms a turn: at most 100 turns, 200 s of the clock, in wait_until's 10 s)
+        std::thread::sleep(Duration::from_millis(100));
+        !t.find("facture").is_empty()
+    });
     let find = || {
         let no = AtomicBool::new(false);
         t.ix.find(
