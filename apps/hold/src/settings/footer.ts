@@ -1,5 +1,6 @@
 import type { ColumnId, FavoriteDone, FavoriteRow, LastChange, SettingsSection } from "../lib/snapshot";
 import { COLUMN_NAMES, LABELS, SECTION_NAMES, valueText, type FactContext } from "./facts";
+import { keysDoneText } from "./keys";
 import { historyText } from "./sections";
 
 /** How long the bottom line shows a change or a reading (spec, « Ligne du bas »). */
@@ -64,6 +65,8 @@ export function changeText(last: LastChange, ctx: FactContext, detail: ChangeDet
     case "colorRules":
       // (spec « Le dialogue d'une règle »: Supprimer la règle asks nothing, this line offers Annuler)
       return undone ? "Annulé : les couleurs des fichiers reviennent comme avant." : ruleText(detail.rule, change.value.enabled);
+    case "keys":
+      return keysDoneText(change.value, undone);
     case "favorite":
       return undone ? "Annulé : les favoris reviennent comme avant." : favoriteText(change.value, favorites, detail.movedWithin);
     default: {

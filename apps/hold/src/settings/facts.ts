@@ -70,6 +70,7 @@ export const LABELS: Record<SettingKey, string> = {
   showHidden: "Fichiers cachés et système",
   columns: "Colonnes",
   colorRules: "Couleurs des fichiers",
+  keys: "Raccourcis clavier",
   newTabView: "Vue d’un nouvel onglet",
   newTabSort: "Tri d’un nouvel onglet",
   newTabPath: "Nouvel onglet (Ctrl\u00a0T)",
@@ -194,6 +195,10 @@ export function changeOf(key: SettingKey, v: SettingsValues): SettingChange {
       return { key, value: v.display.columns };
     case "colorRules":
       return { key, value: v.display.colorRules };
+    case "keys":
+      // (never asked: Raccourcis clavier has its own « Tout rétablir », and a change of keys goes
+      // through the keymap commands, never `settings_apply`)
+      return { key, value: { kind: "resetAll", changes: 0 } };
     case "newTabView":
       return { key, value: v.panes.newTabView };
     case "newTabSort":

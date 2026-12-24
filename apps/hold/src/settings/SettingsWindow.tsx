@@ -1,12 +1,13 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { matchKey, pressOf } from "../lib/keyboard";
-import { favoriteEdit, filesFocus, settingsApply, settingsOpenFile, settingsShowBackup, settingsUndo, uiScaleStep } from "../lib/ipc";
+import { favoriteEdit, filesFocus, keymapReset, settingsApply, settingsOpenFile, settingsShowBackup, settingsUndo, uiScaleStep } from "../lib/ipc";
 import type { FavoriteAddress, FavoriteRow, KeyBinding, SettingChange, SettingsSection, SettingsView, ThemeView } from "../lib/snapshot";
 import { resetCountOf, resetList, SECTION_NAMES, type FactContext } from "./facts";
 import { afterRemoval, favoriteCount } from "./favorites";
 import { AT_REST, BROKEN, changeText, NO_DETAIL, RELOADED, TOAST_MS, type ChangeDetail } from "./footer";
 import { GEAR } from "./gear";
+import { keysRestText, KeysSection, rowFound } from "./keys";
 import { rowMatches, SECTIONS, type Row, type SectionContext, type SectionId } from "./sections";
 
 /**
@@ -167,12 +168,20 @@ export function SettingsWindow({
     pane,
   };
   const searching = query.trim() !== "";
+  const [keysFoot, setKeysFoot] = useState<string | null>(null);
   const built = SECTIONS.map((section) => {
     const blocks = section
       .blocks(ctx)
       .map((block) => ({ ...block, rows: block.rows.filter((row) => rowMatches(row, query)) }))
       .filter((block) => block.rows.length > 0);
-    return { section, blocks, found: blocks.reduce((n, b) => n + b.rows.length, 0) };
+    // (Raccourcis clavier has no form: its lines are its actions)
+    const found =
+      section.id === "keys"
+        ? searching
+          ? (settings.keys?.rows.filter((r) => rowFound(r, query)).length ?? 0)
+          : 0
+        : blocks.reduce((n, b) => n + b.rows.length, 0);
+    return { section, blocks, found };
   });
   const shown = built.find((b) => b.section.id === current);
 
@@ -247,7 +256,9 @@ export function SettingsWindow({
       ? RELOADED
       : toast?.kind === "change" && toast.text
         ? toast.text
-        : (shown.section.rest ?? AT_REST);
+        : section === "keys"
+          ? (keysFoot ?? (settings.keys && keysRestText(settings.keys)) ?? AT_REST)
+          : (shown.section.rest ?? AT_REST);
   const notes = section === "general" ? settings.notes.filter((n) => n.topic === "general") : [];
   return (
     <div className="hold-settings">
@@ -288,14 +299,19 @@ export function SettingsWindow({
             >
               <span className="hold-set-nav-name">{s.name}</span>
               {searching && found > 0 && <span className="hold-set-nav-badge">{found}</span>}
+              {!searching && s.id === "keys" && settings.notDefault.keys > 0 && (
+                <span className="hold-set-nav-badge">{settings.notDefault.keys > 1 ? `${settings.notDefault.keys} modifiés` : "1 modifié"}</span>
+              )}
             </button>
           ))}
         </nav>
         <main className="hold-set-main">
-          <div className="hold-set-head">
-            <h1>{shown.section.name}</h1>
-            <p>{searching ? foundText(shown.found, query.trim()) : shown.section.lead}</p>
-          </div>
+          {section !== "keys" && (
+            <div className="hold-set-head">
+              <h1>{shown.section.name}</h1>
+              <p>{searching ? foundText(shown.found, query.trim()) : shown.section.lead}</p>
+            </div>
+          )}
           {broken && (
             <Banner
               tone="error"
@@ -333,7 +349,26 @@ export function SettingsWindow({
               </button>
             </Banner>
           )}
-          <div ref={mainRef} className="hold-set-form" aria-disabled={broken ? true : undefined} data-locked={broken ? true : undefined}>
+          {section === "keys" && settings.keys && (
+            <KeysSection
+              ctx={{
+                keys: settings.keys,
+                notes: settings.notes,
+                locked: broken !== null,
+                onFoot: setKeysFoot,
+                openFile: () => send("settings_open_file", settingsOpenFile()),
+                title: shown.section.name,
+                lead: searching ? foundText(shown.found, query.trim()) : shown.section.lead,
+              }}
+            />
+          )}
+          <div
+            ref={mainRef}
+            hidden={section === "keys"}
+            className="hold-set-form"
+            aria-disabled={broken ? true : undefined}
+            data-locked={broken ? true : undefined}
+          >
             {shown.blocks.map((block) => (
               <section key={block.name || "_"} className="hold-set-block">
                 {block.name && <h2 className="hold-set-cap">{block.name}</h2>}
@@ -361,6 +396,16 @@ export function SettingsWindow({
             {!broken && toast?.kind === "change" && toast.undoable && (
               <button type="button" className="hold-set-button" onClick={() => send("settings_undo", settingsUndo())}>
                 Annuler
+              </button>
+            )}
+            {!broken && section === "keys" && (
+              <button
+                type="button"
+                className="hold-set-reset"
+                disabled={(settings.keys?.changes ?? 0) === 0}
+                onClick={() => send("keymap_reset", keymapReset(null))}
+              >
+                Tout rétablir
               </button>
             )}
             {!broken && resettable && (
