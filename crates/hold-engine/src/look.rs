@@ -38,6 +38,10 @@ type Seen = (Option<Vec<u8>>, Option<(String, String)>);
 /// The running thread; it stops when this is dropped.
 pub struct LookWatch {
     find: Sender<()>,
+    /// How many of the thread's waits an ask ([`LookWatch::find_terminals`]) ended (the
+    /// tests: « at once » without a timer).
+    #[cfg(test)]
+    asked: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl LookWatch {
@@ -48,6 +52,10 @@ impl LookWatch {
         sink: Box<dyn Fn(LookEvent) -> bool + Send>,
     ) -> Self {
         let (find, asked) = mpsc::channel::<()>();
+        #[cfg(test)]
+        let woken = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        #[cfg(test)]
+        let counted = woken.clone();
         let _ = std::thread::Builder::new()
             .name("hold-look".into())
             .spawn(move || {
@@ -71,13 +79,21 @@ impl LookWatch {
                         last = Some(now);
                     }
                     match asked.recv_timeout(LOOK_EVERY) {
-                        Ok(()) => terminals = true,
+                        Ok(()) => {
+                            #[cfg(test)]
+                            counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            terminals = true;
+                        }
                         Err(RecvTimeoutError::Timeout) => {}
                         Err(RecvTimeoutError::Disconnected) => return,
                     }
                 }
             });
-        Self { find }
+        Self {
+            find,
+            #[cfg(test)]
+            asked: woken,
+        }
     }
 
     /// Finds the terminals again (the Settings window opened).
@@ -138,8 +154,17 @@ mod tests {
         }
     }
 
+    /// The next event, for `what`. The bound is not the behaviour's (a turn each
+    /// [`LOOK_EVERY`]) but a loaded machine's: under the whole suite on Windows, the thread
+    /// once gave nothing for 3 turns.
+    fn next_for(rx: &mpsc::Receiver<LookEvent>, what: &str) -> LookEvent {
+        let since = Instant::now();
+        rx.recv_timeout(LOOK_EVERY * 15)
+            .unwrap_or_else(|e| panic!("no event for {what} in {:?}: {e:?}", since.elapsed()))
+    }
+
     fn next(rx: &mpsc::Receiver<LookEvent>) -> LookEvent {
-        rx.recv_timeout(LOOK_EVERY * 3).expect("an event")
+        next_for(rx, "the next look")
     }
 
     #[test]
@@ -156,9 +181,11 @@ mod tests {
             pc.clone(),
             Box::new(move |e| tx.lock().unwrap().send(e).is_ok()),
         );
-        assert!(matches!(next(&rx), LookEvent::Terminals(i) if i.wt));
+        assert!(
+            matches!(next_for(&rx, "the terminals at launch"), LookEvent::Terminals(i) if i.wt)
+        );
         assert_eq!(
-            next(&rx),
+            next_for(&rx, "the first look"),
             LookEvent::Look {
                 berth: None,
                 windows_accent: None
@@ -172,7 +199,7 @@ mod tests {
             let LookEvent::Look {
                 berth,
                 windows_accent,
-            } = next(&rx)
+            } = next_for(&rx, "Berth's file and Windows' accent")
             else {
                 panic!("the look")
             };
@@ -187,11 +214,18 @@ mod tests {
         assert_eq!(windows_accent.0, "#005a9e");
         // nothing changed: nothing sent
         assert!(rx.recv_timeout(LOOK_EVERY + LOOK_EVERY / 2).is_err());
-        // the Settings window opened: the terminals are found again, at once
-        let asked = Instant::now();
+        // the Settings window opened: the terminals are found again, at once: the ask ends
+        // the thread's wait, rather than the turn's time (none sends the terminals)
         watch.find_terminals();
-        assert!(matches!(next(&rx), LookEvent::Terminals(_)));
-        assert!(asked.elapsed() < LOOK_EVERY);
+        assert!(matches!(
+            next_for(&rx, "the terminals asked"),
+            LookEvent::Terminals(_)
+        ));
+        assert_eq!(
+            watch.asked.load(std::sync::atomic::Ordering::Relaxed),
+            1,
+            "the ask woke the thread"
+        );
         assert_eq!(*pc.found.lock().unwrap(), 2);
         drop(watch);
         let _ = std::fs::remove_dir_all(&dir);
