@@ -1175,7 +1175,7 @@ export interface SchemeDiffRow {
 
 /** Why an entry of `keymap`, or one of its keys, is left out. */
 export type KeySkip =
-  "notAList" | "unknownAction" | "noKeys" | "invalidKey" | "refused" | "alreadyBound" | "thirdKey" | "unknownScheme" | "quitKeepsAltF4";
+  "notAList" | "unknownAction" | "noKeys" | "invalidKey" | "refused" | "alreadyBound" | "thirdKey" | "unknownScheme" | "quitGetsAltF4";
 
 /** A change an import file holds, by line. */
 export interface ImportChange {
