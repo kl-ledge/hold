@@ -2,6 +2,7 @@
 //! read again when it changes outside Hold, never written over when it no longer reads.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use hold_core::keymap::Action;
@@ -105,6 +106,20 @@ fn a_hand_edit_is_reloaded() {
             .iter()
             .any(|b| b.action == Action::TabNew && b.keys == "Ctrl+N")
     );
+    cleanup(&path);
+}
+
+#[test]
+fn agents_turned_off_by_hand_reach_the_app() {
+    let (path, r) = started_from(BY_HAND);
+    std::fs::write(&path, r#"{ "version": 2, "agents": false }"#).unwrap();
+    until(|| r.app.agents.load(Ordering::SeqCst) == 1);
+    assert!(!r.hub.settings().agents);
+    r.hub
+        .intent_wait(|core| core.apply_setting(SettingChange::FunctionBar(false)));
+    r.hub.flush();
+    assert_eq!(json(&path)["agents"], false, "kept by a save");
+    assert_eq!(r.app.agents.load(Ordering::SeqCst), 1);
     cleanup(&path);
 }
 
