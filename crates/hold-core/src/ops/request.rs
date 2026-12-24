@@ -451,8 +451,22 @@ pub type Made = Arc<[(PathBuf, Stamp)]>;
 pub struct Failure {
     /// The item's name.
     pub name: String,
-    /// Windows' message.
+    /// Windows' message; empty for a check that failed, said by the view from `check`.
     pub message: String,
+    /// The copy did not pass the check after it (`copies.verify`); a copy stays where it
+    /// is, a move's original stays too.
+    #[serde(default)]
+    pub check: Option<CheckFailed>,
+}
+
+/// How a copy failed its check (`copies.verify`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CheckFailed {
+    /// Its bytes are not the original's.
+    Differs,
+    /// It could not be read back (gone, locked, the drive taken out).
+    Unreadable,
 }
 
 /// How an operation ended, as the engine says it.
@@ -504,6 +518,8 @@ pub struct Progress {
     pub items: u64,
     /// Items in all.
     pub total_items: u64,
+    /// The copies are being read back and compared (`copies.verify`): how far, 0 to 1000.
+    pub verifying: Option<u16>,
 }
 
 impl Progress {
