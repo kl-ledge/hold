@@ -53,9 +53,12 @@ export function FunctionBar({ keys, act }: { keys: readonly FunctionKey[]; act: 
                 <span className="hold-fkey-key">{k.key}</span>{" "}
               </>
             )}
-            <span className="hold-fkey-label" data-short={(typeof k.action === "string" && SHORT[k.action]) || undefined}>
-              {label}
-            </span>
+            <span className="hold-fkey-label">{label}</span>
+            {typeof k.action === "string" && SHORT[k.action] && (
+              <span className="hold-fkey-short" aria-hidden="true">
+                {SHORT[k.action]}
+              </span>
+            )}
           </button>
         );
       })}
