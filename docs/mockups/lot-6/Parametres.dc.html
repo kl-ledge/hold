@@ -164,7 +164,7 @@ kbd.alt{background:var(--card);color:var(--ink3);box-shadow:0 0 0 1px var(--line
 <sc-if value="{{c.button}}" hint-placeholder-val="{{false}}"><button style="flex: none; height: 32px; padding: 0 12px; border-radius: 8px; background: var(--raise); white-space: nowrap">{{c.v}}</button></sc-if>
 <sc-if value="{{c.link}}" hint-placeholder-val="{{false}}"><button style="flex: none; height: 32px; padding: 0 4px; color: var(--ink2); text-decoration: underline; text-underline-offset: 3px; white-space: nowrap">{{c.v}}</button></sc-if>
 <sc-if value="{{c.note}}" hint-placeholder-val="{{false}}"><span style="color: var(--ink2); white-space: nowrap">{{c.v}}</span></sc-if>
-<sc-if value="{{c.swatches}}" hint-placeholder-val="{{false}}"><span style="display: flex; gap: 8px"><sc-for list="{{c.swatches}}" as="w" hint-placeholder-count="6"><span title="{{w.name}}" style="width: 22px; height: 22px; border-radius: 11px; background: {{w.c}}; box-shadow: {{w.ring}}"></span></sc-for></span></sc-if>
+<sc-if value="{{c.swatches}}" hint-placeholder-val="{{false}}"><span style="display: flex; gap: 8px"><sc-for list="{{c.swatches}}" as="w" hint-placeholder-count="6"><span title="{{w.name}}" style="width: 22px; height: 22px; border-radius: 11px; background: {{w.c}}; box-shadow: {{w.ring}}; opacity: {{w.o}}"></span></sc-for></span></sc-if>
 </sc-for>
 </div>
 
@@ -408,7 +408,7 @@ class Component extends DCLogic {
       blocks: [
         { name: 'Thème', rows: [
           this.row('Thème', [this.seg(['Comme Berth', 'Comme Windows', 'Clair', 'Sombre'], 0)], { hint: 'Berth est installé : Hold prend son thème et son accent, et les suit quand ils changent.' }),
-          this.row('Accent', [{ swatches: (theme === 'clair' ? ['#d6543d', '#b36109', '#4f7d4a', '#2f63c8', '#7350c4'] : ['#f27a63', '#f0a43a', '#8cc084', '#7aa2f7', '#b49cf2']).map((c, i) => ({ c, name: ['Corail', 'Ambre', 'Sauge', 'Bleu', 'Lavande'][i], ring: i === 0 ? '0 0 0 2px var(--pane), 0 0 0 4px var(--ink2)' : 'none' })) }, this.note('Celui de Berth')], { sub: 'Curseur, volet actif, fichiers marqués' }) ] },
+          this.row('Accent', [{ swatches: (theme === 'clair' ? ['#d6543d', '#b36109', '#4f7d4a', '#2f63c8', '#7350c4'] : ['#f27a63', '#f0a43a', '#8cc084', '#7aa2f7', '#b49cf2']).map((c, i) => ({ c, name: ['Corail', 'Ambre', 'Sauge', 'Bleu', 'Lavande'][i], ring: i === 0 ? '0 0 0 2px var(--pane), 0 0 0 4px var(--ink2)' : 'none', o: '0.5' })) }, this.note('Celui de Berth')], { sub: 'Curseur, volet actif, fichiers marqués' }) ] },
         { name: 'Total Commander', tc, rows: [] },
         { name: 'Démarrage', rows: [
           this.row('À l’ouverture', [this.seg(['Rouvrir les onglets de la dernière fois', 'Un onglet sur le dossier personnel'], 0)]),

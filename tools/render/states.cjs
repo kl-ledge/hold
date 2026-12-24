@@ -1106,4 +1106,188 @@ STATES.push(
   { name: "recherche-loupe", state: "normal", size: [900, 640] },
 );
 
-module.exports = { scenario, STATES, THUMBS, thumbOf, LOT3, LOT4, LOT5 };
+// ---- Lot 6: the Settings window (docs/mockups/lot-6/Parametres.dc.html, 1280 × 800, dark and light) ----
+// Each state is the mockup's scene, the window opened on its section, the values as the scene draws them. Général
+// has no Total Commander card until PR 12, Affichage neither Colonnes nor Couleurs until PRs 7 and 8.
+const LOT6 = {
+  // Berth installed and followed, its accent not Windows'
+  general: (s) => {
+    s.theme.accent = { kind: "berth", light: "#d6543d", dark: "#f27a63", windows: false };
+  },
+  affichage: () => {},
+  volets: () => {},
+  commande: (s) => {
+    s.settings.values.commandHistory = 50;
+    s.settings.terminals = { wt: true, pwsh: true, distros: ["Ubuntu"] };
+  },
+  // settings.json changed outside Hold and no longer read
+  casse: (s) => {
+    LOT6.general(s);
+    s.settings.file = { state: "broken", reason: "expected `,` or `}` at line 14 column 3" };
+  },
+  // Tri d'un nouvel onglet open
+  liste: () => {},
+  // Rétablir's dialog and Chercher are drawn on Copies (PR 4): the app shows them on Général and Affichage
+  retablir: (s) => {
+    LOT6.general(s);
+    s.settings.values.theme = "dark";
+    s.settings.values.startup.panes = s.settings.defaults.startup.panes === "two" ? "one" : "two";
+    s.settings.values.startup.tabs = s.settings.defaults.startup.tabs === "restore" ? "home" : "restore";
+    s.settings.notDefault.general = 3;
+  },
+  chercher: () => {},
+  // PR 4's sections, the values as the mockup draws them
+  favoris: (s) => {
+    const fav = (at, name, path, items = null) => ({ at, name, path, missing: false, items });
+    s.settings.favorites = [
+      fav([0], "Projets", "D:\\Projets"),
+      fav([1], "Téléchargements", "C:\\Users\\moi\\Downloads"),
+      fav([2], "Travail", null, [
+        fav([2, 0], "Dépôt pdvipw01", "\\\\pdvipw01.dev.speos.lan\\depot"),
+        fav([2, 1], "Recette", "D:\\Recette\\2026"),
+        fav([2, 2], "Livraisons", "E:\\Livraisons"),
+      ]),
+      fav([3], "Total Commander", null, [
+        fav([3, 0], "Outils", "C:\\Outils"),
+        fav(
+          [3, 1],
+          "Clients",
+          null,
+          [0, 1, 2, 3, 4, 5].map((i) => fav([3, 1, i], `Client ${i + 1}`, `D:\\Clients\\${i + 1}`)),
+        ),
+      ]),
+    ];
+  },
+  copies: () => {},
+  recherche: (s) => {
+    const drive = (letter, label, media, fs, indexed, names, removable = false) => ({
+      letter,
+      label,
+      fs,
+      indexed,
+      names,
+      byDefault: indexed,
+      removable,
+      media,
+      building: null,
+    });
+    s.settings.drives = [
+      drive("C", "Windows", "ssd", "NTFS", true, 1214380),
+      drive("D", "Données", "ssd", "NTFS", true, 402115),
+      drive("E", "Sauvegardes", "hdd", "NTFS", false, null),
+      drive("F", "", "usb", "exFAT", false, null, true),
+    ];
+    s.settings.values.indexExcluded = ["node_modules", ".git", "AppData", "$Recycle.Bin", "D:\\Projets\\archives-2019"];
+    s.settings.defaults.indexExcluded = ["node_modules", ".git", "AppData", "$Recycle.Bin"];
+    s.settings.values.searchHistory = { searches: 8, names: 20 };
+    s.settings.notDefault.search = 1;
+  },
+  archives: () => {},
+  visionneuse: (s) => {
+    s.settings.values.editor = "C:\\Program Files\\Notepad++\\notepad++.exe";
+    s.settings.notDefault.viewer = 1;
+  },
+  groupe: (s) => LOT6.favoris(s),
+};
+const SECTION_OF = {
+  general: "Général",
+  affichage: "Affichage",
+  volets: "Volets et onglets",
+  commande: "Ligne de commande",
+  casse: "Général",
+  liste: "Volets et onglets",
+  retablir: "Général",
+  chercher: "Affichage",
+  favoris: "Favoris",
+  copies: "Copies",
+  recherche: "Recherche et index",
+  archives: "Archives",
+  visionneuse: "Visionneuse",
+  groupe: "Favoris",
+};
+// what is done in the window before the shot
+const SETTINGS_ACT = {
+  liste: { click: '[aria-label="Tri d’un nouvel onglet"]' },
+  retablir: { click: ".hold-set-reset" },
+  chercher: { type: "cachés" },
+  favoris: { click: '[role="treeitem"][aria-label="Dépôt pdvipw01"]' },
+  groupe: { click: '[role="treeitem"][aria-label="Travail"]', key: "Delete" },
+};
+
+STATES.push(
+  ...Object.keys(LOT6).map((scene) => ({
+    name: `parametres-${scene}`,
+    state: "normal",
+    ops6: scene,
+    settingsSection: SECTION_OF[scene],
+    settingsAct: SETTINGS_ACT[scene],
+    mockup: { file: "lot-6/Parametres.dc.html", props: { scene }, themes: true },
+  })),
+);
+
+// Copies with a limit and the check on (no mockup draws it: the field takes the limit, Rétablir is active)
+LOT6["copies-limitee"] = (s) => {
+  s.settings.values.copies = { speedLimit: 20, verify: true };
+  s.settings.notDefault.copies = 2;
+};
+STATES.push({ name: "parametres-copies-limitee", state: "normal", ops6: "copies-limitee", settingsSection: "Copies" });
+
+// Taille de l'interface (decision of the owner, 2026-12-24: 100 to 200 %, the whole window and Settings): the render
+// zooms as the webview does (window.cjs); no mockup draws it
+LOT6["echelle-100"] = (s) => {
+  s.theme.uiScale = 100;
+};
+LOT6["echelle-150"] = (s) => {
+  s.theme.uiScale = 150;
+  s.settings.values.display.uiScale = 150;
+};
+STATES.push(
+  ...["echelle-100", "echelle-150"].map((scene) => ({ name: `fichiers-${scene}`, state: "normal", ops6: scene })),
+  // a search's results tab, whose grid has its Dossier column
+  { name: "resultats-echelle-150", state: "normal", ops6: "echelle-150", ops5: "fin", split: true, whole: true },
+  // the Settings window at the same scale, on its Affichage section
+  ...["echelle-100", "echelle-150"].map((scene) => ({ name: `parametres-${scene}`, state: "normal", ops6: scene, settingsSection: "Affichage" })),
+  // 200 % on a 1536 px wide screen: 768 px CSS, under #36's 800 px, where « Paramètres » must stay (review-qa's F1)
+  { name: "parametres-echelle-200-etroite", state: "normal", ops6: "echelle-200", settingsSection: "Affichage", size: [1536, 1280] },
+);
+LOT6["echelle-200"] = (s) => {
+  s.theme.uiScale = 200;
+  s.settings.values.display.uiScale = 200;
+};
+
+// Favoris with one favourite, as a first use leaves it (review-qa's P1: the dark palette of this window, against
+// favoris.png)
+LOT6["favoris-un"] = (s) => {
+  s.settings.favorites = [{ at: [0], name: "Projets", path: "D:\\Projets", missing: false, items: null }];
+};
+STATES.push({ name: "parametres-favoris-un", state: "normal", ops6: "favoris-un", settingsSection: "Favoris" });
+
+// Lot 6 PR 7, the columns of Détails (affichage.png, spec « Affichage »). The rows' Attr. letters, as the listing would
+// give them: L read-only, C hidden, S system, A archive; none for `..` and for most folders
+const LETTERS = ["A", "", "A", "LA", "", "A", "CA", "A", "", "LCSA"];
+const attributesOf = (row, i) => [...row.slice(0, 7), row[4] === "up" ? "" : LETTERS[i % LETTERS.length]];
+// Ext. not shown: Hold gives the whole name in Nom and an empty Ext.
+const nameWhole = (row) => [row[1] ? `${row[0]}.${row[1]}` : row[0], "", ...row.slice(2)];
+LOT6["colonnes-attributs"] = (s) => {
+  s.settings.values.display.columns = ["name", "ext", "size", "modified", "attributes"].map((id) => ({ id, width: null }));
+  return { row: attributesOf };
+};
+// another order, Ext. hidden, Taille pulled wider (a width kept in `display.columns`)
+LOT6["colonnes-ordre"] = (s) => {
+  s.settings.values.display.columns = [
+    { id: "name", width: null },
+    { id: "modified", width: null },
+    { id: "size", width: 120 },
+    { id: "attributes", width: null },
+  ];
+  return { row: (row, i) => attributesOf(nameWhole(row), i) };
+};
+STATES.push(
+  { name: "fichiers-colonnes-attributs", state: "normal", ops6: "colonnes-attributs" },
+  { name: "fichiers-colonnes-ordre", state: "normal", ops6: "colonnes-ordre", split: true },
+  // Affichage › Colonnes as the mockup draws it (Attributs not shown, the default), then with the order changed
+  { name: "parametres-colonnes", state: "normal", ops6: "echelle-100", settingsSection: "Affichage" },
+  { name: "parametres-colonnes-ordre", state: "normal", ops6: "colonnes-ordre", settingsSection: "Affichage" },
+);
+
+module.exports = { scenario, STATES, THUMBS, thumbOf, LOT3, LOT4, LOT5, LOT6 };

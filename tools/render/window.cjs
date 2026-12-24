@@ -5,7 +5,7 @@ const path = require("path");
 const fs = require("fs");
 const http = require("http");
 const { launch } = require("./browser.cjs");
-const { scenario, STATES, LOT3, LOT4, LOT5 } = require("./states.cjs");
+const { scenario, STATES, LOT3, LOT4, LOT5, LOT6 } = require("./states.cjs");
 const { painter, views } = require("./fixtures.cjs");
 
 const root = path.resolve(__dirname, "../..");
@@ -93,16 +93,26 @@ async function render(browser, base, shot) {
   });
   if (shot.ops3) LOT3[shot.ops3](snapshot);
   if (shot.ops4) LOT4[shot.ops4](snapshot);
+  // (a lot 6 scene may give its rows another face: the Attr. letters, Ext. kept in Nom)
+  const six = shot.ops6 ? LOT6[shot.ops6](snapshot) : undefined;
+  const rowOf = six?.row ? (id, i) => six.row(rows(id, i), i) : rows;
   // (a results tab brings its rows and their folders)
   const pages = (shot.ops5 && LOT5[shot.ops5](snapshot)) || {};
   const [width, height] = shot.size ?? [1280, 800];
   const served = Object.fromEntries(
     snapshot.panes.map(({ tab }) => [
       tab.id,
-      pages[tab.id] ?? { rows: Array.from({ length: Math.min(tab.rowCount, 1024) }, (_, i) => rows(tab.id, i)) },
+      pages[tab.id] ?? { rows: Array.from({ length: Math.min(tab.rowCount, 1024) }, (_, i) => rowOf(tab.id, i)) },
     ]),
   );
-  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, colorScheme: theme, locale: "fr-FR" });
+  // Taille de l'interface is the webview's zoom: the same window holds fewer CSS px, drawn with more pixels each
+  const zoom = (snapshot.theme.uiScale ?? 100) / 100;
+  const context = await browser.newContext({
+    viewport: { width: Math.round(width / zoom), height: Math.round(height / zoom) },
+    deviceScaleFactor: 2 * zoom,
+    colorScheme: theme,
+    locale: "fr-FR",
+  });
   await context.addInitScript(
     ({ snap, served, text }) => {
       let callbacks = 0;
@@ -145,6 +155,21 @@ async function render(browser, base, shot) {
   page.on("console", (m) => /^(rows failed|invalid snapshot rejected)/.test(m.text()) && refused.push(m.text()));
   page.on("pageerror", (e) => console.log("pageerror:", e.message));
   page.on("console", (m) => m.type() === "error" && console.log("console:", m.text()));
+  if (shot.settingsSection) {
+    // the Settings window (lot 6): its own page, opened on the section the mockup draws
+    await page.goto(`${base}/index.html?window=settings&theme=${theme}`);
+    await page.waitForSelector(".hold-settings");
+    await page.evaluate(() => document.fonts.ready);
+    await page.click(`.hold-set-nav-item >> text="${shot.settingsSection}"`);
+    if (shot.settingsAct?.type) await page.fill(".hold-set-search input", shot.settingsAct.type);
+    if (shot.settingsAct?.click) await page.click(shot.settingsAct.click);
+    if (shot.settingsAct?.key) await page.keyboard.press(shot.settingsAct.key);
+    await page.mouse.move(width - 1, height - 1);
+    const file = path.join(outDir, `app-${shot.name}-${theme}.png`);
+    await page.screenshot({ path: file });
+    await context.close();
+    return file;
+  }
   await page.goto(`${base}/index.html?theme=${theme}`);
   await page.waitForSelector(".hold-pane");
   await page.evaluate(() => document.fonts.ready);
