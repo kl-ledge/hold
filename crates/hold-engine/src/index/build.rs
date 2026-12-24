@@ -12,8 +12,8 @@ use std::sync::{Mutex, PoisonError};
 
 use super::names::Names;
 use super::{
-    ATTR_DIRECTORY, CACHEDIR_TAG, DIR, Excluded, Index, IndexDirs, LEFT_OUT, NONE, REMOVED, Skip,
-    enters, flags_of,
+    ATTR_DIRECTORY, CACHEDIR_TAG, DIR, Excluded, Flags, Index, IndexDirs, LEFT_OUT, NONE, REMOVED,
+    Skip, enters, flags_of,
 };
 
 /// One folder's listing from a walk worker: entries `base..base + ids.len()`, their names
@@ -23,7 +23,7 @@ struct Chunk {
     base: u32,
     parent: u32,
     ids: Vec<u32>,
-    flags: Vec<u8>,
+    flags: Vec<Flags>,
     /// (entry within the chunk, file id) of its folders
     frns: Vec<(u32, u64)>,
 }
@@ -170,7 +170,7 @@ fn walk<'s>(sc: &rayon::Scope<'s>, b: &'s Build<'s>, dir: PathBuf, id: u32) {
         let mut table = lock(b.names);
         list.iter().map(|e| table.intern(&e.name)).collect()
     };
-    let mut flags: Vec<u8> = list
+    let mut flags: Vec<Flags> = list
         .iter()
         .map(|e| flags_of(e.attrs, e.reparse_tag))
         .collect();
