@@ -406,7 +406,7 @@ Validées entre 08:30Z et 08:32Z, « avec les recommandations », sauf la 6. Les
 - **Lecteur amovible** : sa case est active, comme pour tout lecteur (au lot 5, une clé USB s'indexe à la demande, « Indexer E: (clé USB) ») ; non indexé, il porte « amovible » à la place du nombre de noms, comme dans la maquette ; indexé, son nombre de noms.
 - **Dossiers exclus** : « ajouté » marque une entrée hors de la liste de rustyfiles ; une entrée de cette liste qu'on retire disparaît, « Rétablir la liste » la remet.
 
-### À faire valider par le propriétaire
+### Validé par le propriétaire (2026-12-24 à 11:10Z, qitem-human-answer-5119d5652021af7b491c)
 
 - **Encodage par défaut** : « Détecter (UTF-8 sinon Windows-1252) », puis « UTF-8 », « UTF-16 LE », « UTF-16 BE », « Windows-1252 ».
 - **Confirmer avant la corbeille** : le réglage seul ; la fenêtre de suppression n'a pas de case « Ne plus demander ». Le texte sous la case devient « Décochée, F8 envoie à la corbeille sans demander. La fenêtre s'ouvre quand même si un élément ne peut pas y aller. » (remplace celui de la maquette, qui renvoyait à une case inexistante).
