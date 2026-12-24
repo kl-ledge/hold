@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import fixture from "../../../../crates/hold-core/tests/fixtures/snapshot.json";
-import type { SettingChange, SettingsView, ThemeView } from "../lib/snapshot";
+import type { KeyBinding, SettingChange, SettingsView, ThemeView } from "../lib/snapshot";
 
 const calls: string[] = [];
 const applied: SettingChange[] = [];
@@ -444,4 +444,28 @@ test("WSL without a distribution shows the default one, the first listed", () =>
   );
   fireEvent.click(screen.getByRole("button", { name: "Ligne de commande" }));
   expect(screen.getByRole("button", { name: "Shell" }).textContent).toBe("Ubuntu (WSL)");
+});
+
+test("Ctrl =, Ctrl - and Ctrl 0 change Taille de l’interface from the Settings window too, AZERTY included", () => {
+  const keymap = fixture.keymap as unknown as KeyBinding[];
+  const at = (uiScale: 100 | 125 | 200) => withValues({ display: { ...settings.values.display, uiScale } });
+  const press = (key: string, code: string) => fireEvent.keyDown(window, { key, code, ctrlKey: true });
+  const { rerender } = render(<SettingsWindow settings={at(100)} theme={theme} keymap={keymap} />);
+  press("=", "Equal");
+  expect(applied.pop()).toEqual({ key: "uiScale", value: 125 });
+  // at 100 %, Ctrl 0 (AZERTY's « à ») and Ctrl - send nothing: nothing for Annuler
+  press("à", "Digit0");
+  press("-", "Digit6");
+  expect(applied).toEqual([]);
+  rerender(<SettingsWindow settings={at(125)} theme={theme} keymap={keymap} />);
+  press("-", "Digit6");
+  expect(applied.pop()).toEqual({ key: "uiScale", value: 100 });
+  rerender(<SettingsWindow settings={at(200)} theme={theme} keymap={keymap} />);
+  press("=", "Equal");
+  expect(applied).toEqual([]);
+  press("0", "Digit0");
+  expect(applied.pop()).toEqual({ key: "uiScale", value: 100 });
+  // not the keypad (spec l. 398)
+  press("0", "Numpad0");
+  expect(applied).toEqual([]);
 });
