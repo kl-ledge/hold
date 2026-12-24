@@ -326,9 +326,9 @@ pub struct SettingsValues {
     pub command_history: usize,
     /// `indexDrives`: the drives added to the index's defaults.
     pub index_drives: Vec<char>,
-    /// `searchHistory` and `advancedNames`: how many searches and names they hold
-    /// (Recherche et index's « Effacer » is greyed at 0).
-    pub search_history: usize,
+    /// `searchHistory` and `advancedNames`: how many searches (Ctrl F) and names (Alt F7)
+    /// they hold (Recherche et index's « Effacer » is greyed when both are 0).
+    pub search_history: HistoryCount,
     /// The lot 6 settings, as `settings.json` writes them: `theme`, `accent`, `startup`,
     /// `display`, `panes`, `commandLine`, `delete`, `indexExcluded`, `indexSkipped`,
     /// `archives`, `viewer`.
@@ -377,6 +377,16 @@ pub struct FavoriteCheckJob {
     pub paths: Vec<(String, Option<std::path::PathBuf>)>,
 }
 
+/// How many searches and names Recherche et index keeps: « 8 dans Ctrl F, 20 noms dans
+/// Alt F7 ».
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryCount {
+    /// Ctrl F's searches kept (`searchHistory`).
+    pub searches: usize,
+    /// Alt F7's names kept (`advancedNames`).
+    pub names: usize,
+}
+
 /// A drive of Paramètres › Recherche et index.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -395,6 +405,11 @@ pub struct DriveRow {
     pub by_default: bool,
     /// A USB stick, a disk in a USB enclosure, a card: « amovible » while not indexed.
     pub removable: bool,
+    /// What it is on; `None` when not known.
+    pub media: Option<crate::search::Media>,
+    /// Its first walk is under way: how far, 0 to 100 (0 while not known yet), for
+    /// « en construction · 62 % »; `None` otherwise.
+    pub building: Option<u8>,
 }
 
 /// The Settings window's part of the state.
@@ -510,10 +525,14 @@ impl Core {
         let Some(undo) = self.settings_state.undo.take() else {
             return fx;
         };
+        let put_back = undo.clone();
+        // (`Several` cannot be sent to the views: a drive's box put back says the box)
+        let several = matches!(put_back, SettingChange::Several(_));
         let reset = (self.settings_state.last.as_ref())
             .map(|l| l.change.clone())
-            .filter(|c| matches!(c, SettingChange::Reset(_) | SettingChange::Favorite(_)));
-        let put_back = undo.clone();
+            .filter(|c| {
+                several || matches!(c, SettingChange::Reset(_) | SettingChange::Favorite(_))
+            });
         self.set_setting(undo, &mut fx);
         let s = &mut self.settings_state;
         s.seq += 1;
@@ -919,6 +938,18 @@ impl Core {
 
     /// While the Settings window is open: the favourites' folders to look at, off the
     /// window's thread ([`Effects::favorite_check`]).
+    /// Paramètres' Annuler of a change to the favourites is given up (they changed since in
+    /// another way); the bottom line keeps saying what was done.
+    pub(super) fn drop_favorites_undo(&mut self) {
+        let s = &mut self.settings_state;
+        if matches!(s.undo, Some(SettingChange::Favorites(_))) {
+            s.undo = None;
+            if let Some(last) = &mut s.last {
+                last.undoable = false;
+            }
+        }
+    }
+
     pub(super) fn check_favorites(&mut self, fx: &mut Effects) {
         if !self.settings_open {
             return;
@@ -1010,7 +1041,10 @@ impl Core {
                 editor: self.editor.clone(),
                 command_history: self.command_history.len(),
                 index_drives: self.search.index_drives.clone(),
-                search_history: self.search.history.len() + self.advanced_names.len(),
+                search_history: HistoryCount {
+                    searches: self.search.history.len(),
+                    names: self.advanced_names.len(),
+                },
                 prefs: self.prefs.clone(),
             },
             defaults: {
@@ -1022,7 +1056,7 @@ impl Core {
                     editor: d.editor,
                     command_history: 0,
                     index_drives: d.index_drives,
-                    search_history: 0,
+                    search_history: HistoryCount::default(),
                     prefs: d.prefs,
                 }
             },
@@ -1069,11 +1103,12 @@ impl Core {
 
     /// Recherche et index's drives: those Windows has, but WSL's row and an empty reader.
     fn drive_rows(&self) -> Vec<DriveRow> {
-        let indexed = |letter: char| {
+        let root = |letter: char| {
             self.search
                 .roots()
                 .iter()
-                .any(|(root, _)| crate::search::root_letter(root) == Some(letter))
+                .find(|(root, _)| crate::search::root_letter(root) == Some(letter))
+                .map(|(_, state)| *state)
         };
         self.drives
             .iter()
@@ -1085,7 +1120,14 @@ impl Core {
                     letter,
                     label: d.label.clone(),
                     fs: facts.map(|f| f.fs.clone()).unwrap_or_default(),
-                    indexed: indexed(letter),
+                    indexed: root(letter).is_some(),
+                    building: match root(letter) {
+                        Some(crate::search::RootState::Building { percent }) => {
+                            Some(percent.unwrap_or(0))
+                        }
+                        _ => None,
+                    },
+                    media: facts.and_then(|f| f.media),
                     names: facts.and_then(|f| f.names),
                     by_default: facts.is_some_and(|f| f.by_default),
                     removable: d.kind == crate::drive::DriveKind::Removable

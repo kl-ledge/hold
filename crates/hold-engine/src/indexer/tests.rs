@@ -1183,6 +1183,7 @@ fn a_default_drive_unchecked_is_let_go() {
         ),
         ('D', "NTFS", true, false)
     );
+    assert_eq!(told[0].media, Some(Media::Ssd));
     t.ix.set_roots(IndexRoots {
         added: Vec::new(),
         skipped: vec!['D'],
