@@ -266,6 +266,9 @@ pub struct Tracker {
     /// The items left because they are no longer what the asker saw ([`Tracker::still`]), or are
     /// gone; and those a "Replace" left ([`super::fastcopy::Resolve::ReplaceOnly`]).
     pub changed: Mutex<Vec<PathBuf>>,
+    /// The sources Hold's engine left because what has their name in the destination has their
+    /// number too: they are taken for one item, reached by two paths.
+    pub itself: Mutex<Vec<PathBuf>>,
     /// The fastest Hold's engine may copy, in bytes per second; 0 without limit. Shared, so
     /// that a change holds for the copies under way (`copies.speedLimit`).
     pub limit: Arc<AtomicU64>,
@@ -313,6 +316,7 @@ impl Tracker {
             unrecyclable: Mutex::default(),
             still: None,
             changed: Mutex::default(),
+            itself: Mutex::default(),
             limit: Arc::default(),
             verify: false,
             on_verify: None,

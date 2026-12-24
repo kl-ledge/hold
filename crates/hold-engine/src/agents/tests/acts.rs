@@ -428,13 +428,12 @@ fn an_item_twice_or_in_another_refuses_the_whole() {
     assert!(r.fake.works().is_empty());
 }
 
-/// Whatever the way to it: a junction, a `subst` drive, the other name of WSL's server, and a share
-/// of this PC, that only its number tells.
+/// Whatever the way to it: a junction, a `subst` drive, the other name of WSL's server.
 #[test]
 fn the_same_place_by_another_way_is_the_same() {
     let r = rig();
     let mut agent = r.agent();
-    for x in [r"D:\vers", r"S:\", r"\\pc\d$\x"] {
+    for x in [r"D:\vers", r"S:\"] {
         let why = agent.refused(move_to(&[r"D:\x\a.txt"], x));
         assert_eq!(why, "Ces éléments sont déjà dans ce dossier.", "{x}");
         let a = path::join(Path::new(x), "a.txt");
@@ -460,14 +459,6 @@ fn the_same_place_by_another_way_is_the_same() {
         let why = agent.refused(delete(&[&at(r"sous\c.txt"), r"D:\x\sous"]));
         assert!(why.contains("donné aussi"), "{x}: {why}");
     }
-    // (a share of this PC: the number of a folder above the destination tells)
-    for (from, to) in [
-        (r"D:\x\sous", r"\\pc\d$\x\sous\fond"),
-        (r"\\pc\d$\x\sous", r"D:\x\sous"),
-    ] {
-        let why = agent.refused(move_to(&[from], to));
-        assert_eq!(why, "Impossible de déplacer « sous » dans lui-même.");
-    }
     let (one, other) = (r"\\wsl.localhost\Ubuntu\h", r"\\wsl$\Ubuntu\h");
     let why = agent.refused(move_to(&[&format!(r"{one}\a")], other));
     assert_eq!(why, "Ces éléments sont déjà dans ce dossier.");
@@ -476,6 +467,85 @@ fn the_same_place_by_another_way_is_the_same() {
     let short = r"D:\x\RAPPOR~1.TXT";
     let why = agent.refused(recycle(&[short, r"D:\x\rapport long.txt"]));
     assert!(why.contains("donné deux fois"), "{why}");
+    assert_eq!(r.fake.works().len(), begun);
+}
+
+/// A clone has the numbers of its original: two drives of this PC are two places all the same.
+#[test]
+fn a_cloned_disk_is_another_place() {
+    let r = rig();
+    let mut agent = r.agent();
+    for (from, to) in [
+        (r"D:\x\a.txt", r"F:\x"),
+        (r"F:\x\a.txt", r"D:\x"),
+        (r"D:\x\sous", r"F:\x\sous\fond"),
+    ] {
+        for (body, how) in [
+            (copy(&[from], to), Mode::Copy),
+            (move_to(&[from], to), Mode::Move),
+        ] {
+            let (work, _) = agent.done(&r, body);
+            let Work::Transfer { mode, dest, .. } = &work else {
+                panic!("{from} to {to}: {work:?}");
+            };
+            assert_eq!((*mode, dest.as_path()), (how, Path::new(to)));
+        }
+    }
+}
+
+/// Over the network, one number may be one place or two PCs made from one image: a copy goes where
+/// it was told, and what would lose a file if it were one place is refused as a doubt.
+#[test]
+fn one_number_over_the_network_is_a_doubt() {
+    let r = rig();
+    let mut agent = r.agent();
+    let (here, there) = (r"D:\x", r"\\pc\d$\x");
+    for (from, to) in [(here, there), (there, here)] {
+        let a = format!(r"{from}\a.txt");
+        for on_conflict in [OnClash::Ask, OnClash::Skip] {
+            let (work, _) = agent.done(
+                &r,
+                Request::Copy {
+                    sources: vec![a.clone()],
+                    folder: to.into(),
+                    on_conflict,
+                },
+            );
+            assert!(
+                matches!(&work, Work::Transfer { dest, .. } if dest == Path::new(to)),
+                "{work:?}"
+            );
+        }
+    }
+    let begun = r.fake.works().len();
+    for (from, to) in [(here, there), (there, here)] {
+        // (one of them is enough)
+        for sources in [vec!["a.txt"], vec!["b.txt", r"sous\c.txt"]] {
+            let sources: Vec<String> = sources.iter().map(|n| format!(r"{from}\{n}")).collect();
+            let sources: Vec<&str> = sources.iter().map(String::as_str).collect();
+            let why = agent.refused(move_to(&sources, to));
+            assert_eq!(
+                why,
+                format!(
+                    "« {from} » et « {to} » semblent être le même dossier, par deux chemins : rien n'est commencé. Donnez les deux par le même chemin."
+                )
+            );
+        }
+    }
+    for (from, to) in [
+        (r"D:\x\sous", r"\\pc\d$\x\sous\fond"),
+        (r"\\pc\d$\x\sous", r"D:\x\sous"),
+    ] {
+        for body in [move_to(&[from], to), copy(&[from], to)] {
+            let why = agent.refused(body);
+            assert_eq!(
+                why,
+                format!(
+                    "« {to} » semble être « {from} », ou être dedans, par un autre chemin : rien n'est commencé. Donnez les deux par le même chemin."
+                )
+            );
+        }
+    }
     assert_eq!(r.fake.works().len(), begun);
 }
 

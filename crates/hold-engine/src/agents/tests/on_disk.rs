@@ -228,6 +228,33 @@ fn a_junction_is_the_folder_it_leads_to() {
     assert!(moved.is_symlink(), "still a link");
 }
 
+/// The engine never writes a file over itself, whatever its two names: the agent is told that
+/// nothing was copied.
+#[test]
+fn a_file_that_looks_like_itself_is_told() {
+    let mut r = Real::new("itself");
+    for dir in ["de", "vers"] {
+        std::fs::create_dir(r.at(dir)).unwrap();
+    }
+    std::fs::write(r.at(r"de\a.txt"), "un").unwrap();
+    std::fs::write(r.at(r"de\b.txt"), "deux").unwrap();
+    std::fs::hard_link(r.at(r"de\a.txt"), r.at(r"vers\a.txt")).unwrap();
+    let (id, _) = r.agent.started(Request::Copy {
+        sources: vec![r.text(r"de\a.txt"), r.text(r"de\b.txt")],
+        folder: r.text("vers"),
+        on_conflict: OnClash::Ask,
+    });
+    let op = r.agent.operation(id, 60);
+    assert_eq!(op.state, AgentOpState::Failed, "{op:?}");
+    assert_eq!(op.results, [r.text(r"vers\b.txt")]);
+    let [one] = &op.errors[..] else {
+        panic!("one error: {op:?}");
+    };
+    assert_eq!(one.name, "a.txt");
+    assert!(one.message.contains("semblent être le même"), "{one:?}");
+    assert_eq!(r.read(r"de\a.txt").as_deref(), Some("un"));
+}
+
 /// What packing leaves out is told, by name.
 #[test]
 fn a_link_not_packed_is_told() {

@@ -645,6 +645,8 @@ pub mod words {
     /// A « Remplacer » found another file than the one its question showed.
     pub const NOT_REPLACED: &str =
         "Ce fichier a changé depuis la question : il n'a pas été remplacé.";
+    /// What has that name there has the item's number: the same one by another path, most often.
+    pub const LOOKS_THE_SAME: &str = "Cet élément et celui qui porte son nom dans le dossier de destination semblent être le même : il est laissé tel quel.";
     /// A question got no answer for this item.
     pub const NOT_ANSWERED: &str =
         "La question sur cet élément est restée sans réponse : il a été laissé.";

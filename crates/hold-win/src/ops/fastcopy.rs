@@ -218,6 +218,8 @@ struct Plan {
     taken: HashSet<String>,
     /// Bytes of the files that are replaced.
     replaced: u64,
+    /// The sources that are what has their name in the destination.
+    itself: Vec<PathBuf>,
 }
 
 /// The volume serial and file index of `p` (a file or a folder; links are not followed).
@@ -358,6 +360,7 @@ impl Plan {
                 self.undo.extend(sub.undo);
                 self.new_dirs.extend(sub.new_dirs);
                 self.src_dirs.extend(sub.src_dirs);
+                self.itself.extend(sub.itself);
             }
             Err(HasLink) => {
                 // drop what it reserved
@@ -411,6 +414,7 @@ impl Plan {
         // junction, subst): nothing to do. As a conflict, "Replace" wrote the file over itself
         // and a move then deleted the "source", the only copy.
         if same {
+            self.itself.push(src.into());
             return Ok(());
         }
         match there {
@@ -1077,6 +1081,7 @@ fn execute(
     taken: HashSet<String>,
 ) -> Outcome {
     let mut p = plan(sources, dest_dir, rename, taken);
+    lock(&tracker.itself).append(&mut p.itself);
     if !p.conflicts.is_empty() {
         let list: Vec<Conflict> = p.conflicts.iter().map(|c| c.0.clone()).collect();
         let answers = match &tracker.ask {

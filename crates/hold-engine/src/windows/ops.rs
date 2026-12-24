@@ -153,8 +153,7 @@ impl OpSource for WinOps {
     }
 
     fn settled(&self, path: &Path) -> Option<PathBuf> {
-        let real = std::fs::canonicalize(verbatim(path)).ok()?;
-        path::clean(real.to_str()?)
+        settled(path)
     }
 
     /// NTFS finds a name without case: anything there is taken. Its name is given as typed.
@@ -189,21 +188,33 @@ pub(super) fn folder_there(folder: &Path) -> Result<(), String> {
 /// Where the item at `p` is, under the name the disk has for it, a link being itself; `p` when the
 /// disk does not say.
 fn real_of(p: &Path) -> PathBuf {
-    let real = fileops::real_path(&verbatim(p)).and_then(|real| path::clean(real.to_str()?));
-    let Some(name) = path::file_name(p) else {
-        return real.unwrap_or_else(|| p.to_path_buf());
+    let told = fileops::real_path(&verbatim(p)).and_then(|told| path::clean(told.to_str()?));
+    let (Some(name), Some(up)) = (path::file_name(p), path::parent(p)) else {
+        return told.unwrap_or_else(|| p.to_path_buf());
     };
-    // (only a short name is another than the one given: a file with several hard links may be told
-    // by another of its names)
-    let its = |real: &PathBuf| {
-        let told = path::file_name(real).map(str::to_lowercase);
-        told.is_some_and(|told| told == name.to_lowercase() || name.contains('~'))
+    let up = settled(&up).unwrap_or(up);
+    let same = |told: &Path| fastcopy::same_file(&verbatim(p), &verbatim(told));
+    named(&up, name, told, same)
+}
+
+/// Where the folder `path` really is, through every link.
+fn settled(path: &Path) -> Option<PathBuf> {
+    let real = std::fs::canonicalize(verbatim(path)).ok()?;
+    path::clean(real.to_str()?)
+}
+
+/// The item given as `name`, whose folder is `up`, where the disk `told` it is. Another name than
+/// the one given is a short name's long one, in that folder and of the `same` item; else the given
+/// one stays, for a file with several hard links may be told by another of them.
+fn named(up: &Path, name: &str, told: Option<PathBuf>, same: impl Fn(&Path) -> bool) -> PathBuf {
+    let its = |told: &PathBuf| {
+        let Some(its_name) = path::file_name(told) else {
+            return false;
+        };
+        path::parent(told).is_some_and(|its_up| path::same(&its_up, up))
+            && (its_name.to_lowercase() == name.to_lowercase() || name.contains('~') && same(told))
     };
-    real.filter(its).unwrap_or_else(|| {
-        let up = path::parent(p).and_then(|up| std::fs::canonicalize(verbatim(&up)).ok());
-        let up = up.and_then(|up| path::clean(up.to_str()?));
-        up.map_or_else(|| p.to_path_buf(), |up| path::join(&up, name))
-    })
+    told.filter(its).unwrap_or_else(|| path::join(up, name))
 }
 
 /// `p`, or the nearest folder above it that exists (a destination not made yet).
@@ -686,6 +697,11 @@ impl<'a> Run<'a> {
     /// An engine's answer: its errors, and what the shell's engine could not do.
     fn result(&mut self, t: &Tracker, result: anyhow::Result<bool>, sources: &[Source]) {
         self.not_replaced(t);
+        if self.ctl.quiet() {
+            for p in std::mem::take(&mut *lock(&t.itself)) {
+                self.fail(name_of(&p), words::LOOKS_THE_SAME);
+            }
+        }
         for (hr, item) in lock(&t.failures).iter() {
             let name = item.as_deref().map(name_of).unwrap_or_default();
             self.out.failed.push(Failure {
@@ -1554,6 +1570,26 @@ mod tests {
         fn engine() -> WinOps {
             let nowhere = std::env::temp_dir().join("hold-winops-nowhere");
             WinOps::new(Tables::new(), TempDir::new(nowhere, 0, 0))
+        }
+
+        /// The disk may tell a file with several hard links by another of its names.
+        #[test]
+        fn a_short_name_gives_way_to_the_same_item_s_only() {
+            let up = Path::new(r"D:\x");
+            let is = |name: &str, told: &str, same: bool| {
+                let real = named(up, name, Some(told.into()), |_| same);
+                real.to_string_lossy().into_owned()
+            };
+            assert_eq!(
+                is("RAPPOR~1.TXT", r"D:\x\Rapport long.txt", true),
+                r"D:\x\Rapport long.txt"
+            );
+            assert_eq!(is("a~1.txt", r"D:\y\autre.txt", true), r"D:\x\a~1.txt");
+            assert_eq!(is("a~1.txt", r"D:\x\autre.txt", false), r"D:\x\a~1.txt");
+            assert_eq!(is("A.TXT", r"D:\x\a.txt", true), r"D:\x\a.txt");
+            assert_eq!(is("a.txt", r"D:\x\autre.txt", true), r"D:\x\a.txt");
+            assert_eq!(is("a.txt", r"D:\y\a.txt", true), r"D:\x\a.txt");
+            assert_eq!(named(up, "a.txt", None, |_| true), Path::new(r"D:\x\a.txt"));
         }
 
         /// `from` copied or moved to `dest`, every conflict answered `answer`.
