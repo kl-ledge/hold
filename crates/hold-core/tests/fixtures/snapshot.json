@@ -1117,5 +1117,18 @@
   "viewer": null,
   "search": null,
   "indexTip": "",
-  "advanced": null
+  "advanced": null,
+  "settings": {
+    "file": {
+      "state": "ok"
+    },
+    "notes": [],
+    "last": null,
+    "values": {
+      "showHidden": false,
+      "letters": "quickFilter",
+      "functionBar": true,
+      "editor": null
+    }
+  }
 }

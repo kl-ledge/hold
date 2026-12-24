@@ -571,7 +571,23 @@ export function isSnapshot(value: unknown): value is Snapshot {
     (value.viewer === null || isViewer(value.viewer)) &&
     (value.search === null || isSearch(value.search)) &&
     typeof value.indexTip === "string" &&
-    (value.advanced === null || isAdvancedWindow(value.advanced))
+    (value.advanced === null || isAdvancedWindow(value.advanced)) &&
+    isSettings(value.settings)
+  );
+}
+
+/** The settings: the file's state, the notes, the last change and the values (lot 6). */
+function isSettings(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    isRecord(value.file) &&
+    typeof value.file.state === "string" &&
+    Array.isArray(value.notes) &&
+    value.notes.every((n) => isRecord(n) && typeof n.topic === "string" && typeof n.text === "string") &&
+    (value.last === null || (isRecord(value.last) && isRecord(value.last.change) && typeof value.last.seq === "number")) &&
+    isRecord(value.values) &&
+    typeof value.values.showHidden === "boolean" &&
+    typeof value.values.functionBar === "boolean"
   );
 }
 
