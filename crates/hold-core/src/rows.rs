@@ -39,6 +39,7 @@ pub type Row = (
     Option<String>,
     u8,
     Option<String>,
+    Option<u32>,
 );
 
 /// The Attr. column of an entry: `L` read-only, `C` hidden, `S` system, `A` archive, in that
@@ -148,6 +149,7 @@ impl Core {
                         Some(icons::folder_key(tab.view).to_string()),
                         0,
                         with_attrs.then(String::new),
+                        None,
                     ),
                     Some((i, e)) => {
                         let (name, ext) = match with_ext {
@@ -192,6 +194,7 @@ impl Core {
                             Some(key),
                             flags,
                             with_attrs.then(|| attributes(e.attrs)),
+                            None,
                         )
                     }
                 }
