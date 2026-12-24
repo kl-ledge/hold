@@ -1436,3 +1436,30 @@ fn the_check_s_progress_never_goes_back_on_several_threads() {
     );
     assert_eq!(told.last(), Some(&1000));
 }
+
+/// The plan's measure: a file of 200 MB copied at a limit of 20 MB/s takes ten seconds,
+/// within 15 %.
+#[test]
+fn a_file_of_200_mb_at_20_mb_s_takes_ten_seconds() {
+    let b = Scratch::new("speed-measure");
+    let (src, dst) = (b.0.join("gros.bin"), b.0.join("cible"));
+    std::fs::create_dir_all(&dst).unwrap();
+    let bytes: Vec<u8> = (0..200u32 << 20).map(|i| (i % 253) as u8).collect();
+    std::fs::write(&src, &bytes).unwrap();
+    drop(bytes);
+    let t = tracker();
+    t.limit.store(20 << 20, Ordering::Relaxed);
+    let t = Arc::new(t);
+    let from = Instant::now();
+    assert!(transfer(Transfer::Copy, std::slice::from_ref(&src), &dst, t).unwrap());
+    let took = from.elapsed();
+    eprintln!("200 MB at 20 MB/s: {took:?}");
+    assert!(
+        took >= Duration::from_millis(8500) && took <= Duration::from_millis(11500),
+        "{took:?}"
+    );
+    assert_eq!(
+        std::fs::metadata(dst.join("gros.bin")).unwrap().len(),
+        200 << 20
+    );
+}
