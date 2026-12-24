@@ -38,8 +38,10 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use hold_core::drive::{Drive, DriveKind};
-use hold_core::search::{self as core_search, Hit, Query, Rank, RootState, fold, is_system};
-use hold_core::state::SearchJob;
+use hold_core::search::{
+    self as core_search, DriveIndex, Hit, Query, Rank, RootState, fold, is_system,
+};
+use hold_core::state::{IndexRoots, SearchJob};
 
 pub use quota::{
     IDLE_BEFORE_WALK, MAX_FOLDERS, POSITION_EVERY, QUIET, REWALK_EVERY, WALK_LIMIT, WHOLE_EVERY,
@@ -189,7 +191,8 @@ struct Shared {
 
 enum Command {
     Drives(Vec<Drive>),
-    Extra(Vec<char>),
+    Roots(IndexRoots),
+    Excluded(Excluded),
     Retry(char),
     Release(char, Sender<()>),
     Stop,
@@ -220,13 +223,13 @@ pub struct Indexer {
 
 impl Indexer {
     /// Starts the controller and the search thread; nothing is indexed until the drives come
-    /// ([`SearchService::drives`]). Indexes are kept in `dir`, one file per root; `extra` are
-    /// the letters added by hand.
+    /// ([`SearchService::drives`]). Indexes are kept in `dir`, one file per root; `roots` are
+    /// the letters added and left out.
     pub fn start(
         source: Arc<dyn IndexSource>,
         sink: Arc<dyn IndexSink>,
         dir: PathBuf,
-        extra: Vec<char>,
+        roots: IndexRoots,
         excluded: Excluded,
         timing: Timing,
     ) -> Indexer {
@@ -242,11 +245,12 @@ impl Indexer {
                 shared,
                 dir,
                 excluded: Arc::new(excluded),
-                extra,
+                asked: roots,
                 drives: Vec::new(),
                 facts: HashMap::new(),
                 roots: Vec::new(),
                 sent: None,
+                told_drives: None,
                 grown: Cell::new(false),
                 released: HashMap::new(),
                 timing,
@@ -333,8 +337,12 @@ impl SearchService for Indexer {
         self.mail.wake.notify_one();
     }
 
-    fn set_roots(&self, extra: Vec<char>) {
-        self.send(Command::Extra(extra));
+    fn set_roots(&self, roots: IndexRoots) {
+        self.send(Command::Roots(roots));
+    }
+
+    fn set_excluded(&self, excluded: Vec<String>) {
+        self.send(Command::Excluded(Excluded::from_list(&excluded)));
     }
 
     fn drives(&self, drives: Vec<Drive>) {
@@ -566,6 +574,12 @@ struct Dirty {
     lost: bool,
 }
 
+/// Where what the walk of the index kept in `file` left out is written (`d.excluded` by
+/// `d.idx`).
+fn excluded_file(file: &Path) -> PathBuf {
+    file.with_extension("excluded")
+}
+
 /// A walk under way.
 struct Walk {
     handle: JoinHandle<Index>,
@@ -579,6 +593,8 @@ struct Walk {
     journal: Option<Journal>,
     /// Given up at the limit.
     given_up: bool,
+    /// What it leaves out, kept beside the index it makes.
+    excluded: Arc<Excluded>,
 }
 
 /// Changed folders listed again on their own thread (a new folder is walked, a share away
@@ -630,12 +646,15 @@ struct Controller {
     shared: Arc<Shared>,
     dir: PathBuf,
     excluded: Arc<Excluded>,
-    extra: Vec<char>,
+    /// The drives added and left out (`indexDrives`, `indexSkipped`).
+    asked: IndexRoots,
     drives: Vec<Drive>,
     /// Volume facts by root, read once while the drive stays.
     facts: HashMap<PathBuf, Option<VolumeFacts>>,
     roots: Vec<Root>,
     sent: Option<Vec<(PathBuf, RootState)>>,
+    /// What was last told of the drives.
+    told_drives: Option<Vec<DriveIndex>>,
     /// Drives Windows asked to eject, since then: left alone for [`RELEASE_GRACE`].
     released: HashMap<char, Instant>,
     /// A first walk published more of its index: told again even if no state changed (the
@@ -657,10 +676,11 @@ impl Controller {
                     self.drives = d;
                     self.place();
                 }
-                Ok(Command::Extra(e)) => {
-                    self.extra = e;
+                Ok(Command::Roots(roots)) => {
+                    self.asked = roots;
                     self.place();
                 }
+                Ok(Command::Excluded(e)) => self.exclude(e),
                 Ok(Command::Retry(letter)) => self.retry(letter),
                 Ok(Command::Release(letter, done)) => self.release(letter, &done),
                 Err(RecvTimeoutError::Timeout) => {
@@ -694,7 +714,7 @@ impl Controller {
                 (d.clone(), facts)
             })
             .collect();
-        let mut wanted = default_roots(&with_facts, &self.extra);
+        let mut wanted = default_roots(&with_facts, &self.asked);
         wanted.retain(|root| {
             !core_search::root_letter(root).is_some_and(|l| self.released.contains_key(&l))
         });
@@ -745,6 +765,9 @@ impl Controller {
         let journaled = facts.as_ref().is_some_and(|f| f.journaled);
         let file = file_for(&self.dir, &root);
         let loaded = Index::load(&file, &root).ok();
+        // (what its walk left out: an index from before Paramètres had the defaults)
+        let built = std::fs::read_to_string(excluded_file(&file))
+            .map_or_else(|_| Excluded::default(), |text| Excluded::read(&text));
         let known = loaded.as_ref().map(Index::live);
         let has_journal = loaded.as_ref().is_some_and(|ix| ix.journal().is_some());
         let found = loaded.is_some();
@@ -787,6 +810,10 @@ impl Controller {
         } else if !has_journal {
             r.state = RootState::Redo;
             r.wanted = Some(true);
+        }
+        if found && r.wanted.is_none() && !built.same(&self.excluded) {
+            // (the folders left out changed while Hold was closed)
+            r.wanted = Some(r.spinning);
         }
         if !journaled {
             // (collected from the start: a walk under way misses nothing)
@@ -853,6 +880,26 @@ impl Controller {
         r.watcher = None;
         if r.changed {
             self.save(&mut r, Save::Whole);
+        }
+    }
+
+    /// The folders left out changed: each drive whose walk it changes is walked again (its
+    /// index answers meanwhile; one being walked starts over).
+    fn exclude(&mut self, excluded: Excluded) {
+        if self.excluded.same(&excluded) {
+            return;
+        }
+        let before = std::mem::replace(&mut self.excluded, Arc::new(excluded));
+        for r in &mut self.roots {
+            if !before.touches(&self.excluded, &r.slot.root) {
+                continue;
+            }
+            if let Some(w) = &r.walk {
+                // (ends at its next folder, unwritten: `end_walk` drops a cancelled walk)
+                w.cancel.store(true, Ordering::Relaxed);
+            }
+            r.given_up = None;
+            r.wanted = Some(r.spinning);
         }
     }
 
@@ -933,8 +980,9 @@ impl Controller {
         } else {
             None
         };
+        let excluded = self.excluded.clone();
         let handle = {
-            let (source, excluded) = (self.source.clone(), self.excluded.clone());
+            let (source, excluded) = (self.source.clone(), excluded.clone());
             let (root, cancel, progress, partial) = (
                 r.slot.root.clone(),
                 cancel.clone(),
@@ -973,6 +1021,7 @@ impl Controller {
             last_partial: now,
             journal,
             given_up: false,
+            excluded,
         });
     }
 
@@ -1051,6 +1100,9 @@ impl Controller {
         r.changed = true;
         self.save(r, Save::Whole);
         r.last_save = now;
+        if !r.changed {
+            let _ = std::fs::write(excluded_file(&r.file), w.excluded.written());
+        }
     }
 
     /// Lists again the folders the journal names since the index's position.
@@ -1276,5 +1328,32 @@ impl Controller {
             self.sent = Some(now.clone());
             self.sink.state(now);
         }
+        let drives = self.drive_index();
+        if self.told_drives.as_ref() != Some(&drives) {
+            self.told_drives = Some(drives.clone());
+            self.sink.drives(drives);
+        }
+    }
+
+    /// What the index knows of each drive Windows has: WSL's row and a reader without media
+    /// left out.
+    fn drive_index(&self) -> Vec<DriveIndex> {
+        self.drives
+            .iter()
+            .filter(|d| d.kind != DriveKind::Wsl && d.letter != ' ' && !d.no_media)
+            .map(|d| {
+                let facts = self.facts.get(&d.root).cloned().flatten();
+                let root = self.roots.iter().find(|r| r.slot.root == d.root);
+                DriveIndex {
+                    letter: d.letter.to_ascii_uppercase(),
+                    fs: facts.as_ref().map(|f| f.fs.clone()).unwrap_or_default(),
+                    by_default: d.kind == DriveKind::Fixed
+                        && facts.as_ref().is_some_and(indexed_by_default),
+                    removable: d.kind == DriveKind::Removable
+                        || facts.as_ref().is_some_and(|f| f.external),
+                    names: root.and_then(|r| r.known).map(|n| n as u64),
+                }
+            })
+            .collect()
     }
 }

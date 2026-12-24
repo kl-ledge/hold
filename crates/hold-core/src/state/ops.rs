@@ -311,6 +311,9 @@ struct Dialog {
     /// turning items to a permanent deletion): its main button counts only for what the view
     /// showed ([`DialogView::shown`]).
     shown: u64,
+    /// Not shown: F8 to the bin without asking (`delete.confirmRecycle` off). It goes as soon
+    /// as the bin takes everything; the window shows when the bin refuses an item.
+    quiet: bool,
 }
 
 /// An operation asked in the Copy or Move window, which waits for its [`DestCheckJob`].
@@ -404,7 +407,11 @@ impl Core {
             Action::CheckArchive => self.check_archives(p, t, fx),
             Action::NewFolder => self.open_create(p, t, DialogKind::NewFolder),
             Action::NewFile => self.open_create(p, t, DialogKind::NewFile),
-            Action::Delete => self.open_delete(p, t, false, fx),
+            // (F8 and Suppr: where `delete.default` says; Maj Suppr: always for good)
+            Action::Delete => {
+                let permanent = self.prefs.delete.default == crate::settings::DeleteTo::Permanent;
+                self.open_delete(p, t, permanent, fx);
+            }
             Action::DeletePermanent => self.open_delete(p, t, true, fx),
             Action::Duplicate => {
                 let sources = self.selection(p, t);
@@ -506,12 +513,13 @@ impl Core {
             base: self.tab(p, t).path().to_path_buf(),
             sources,
             field,
-            format: (kind == DialogKind::Compress).then(PackFormat::default),
+            format: (kind == DialogKind::Compress).then_some(self.prefs.archives.format),
             refusal: None,
             check: self.ops.next_check,
             refused: None,
             asked: None,
             shown: self.ops.next_check,
+            quiet: false,
         });
     }
 
@@ -554,7 +562,8 @@ impl Core {
         if sources.is_empty() {
             return;
         }
-        let name = pack::archive_name(&sources, self.tab(p, t).path(), PackFormat::default());
+        let format = self.prefs.archives.format;
+        let name = pack::archive_name(&sources, self.tab(p, t).path(), format);
         let field = archive_field(&path::join(&self.other_folder(p), &name));
         self.open_dialog(p, t, DialogKind::Compress, sources, Some(field));
     }
@@ -645,6 +654,12 @@ impl Core {
         };
         let paths = sources.iter().map(|s| s.path.clone()).collect();
         self.open_dialog(p, t, kind, sources, None);
+        if !permanent
+            && !self.prefs.delete.confirm_recycle
+            && let Some(d) = &mut self.ops.dialog
+        {
+            d.quiet = true;
+        }
         if !permanent {
             fx.bin_checks.push(BinCheckJob {
                 check: self.ops.next_check,
@@ -654,8 +669,21 @@ impl Core {
     }
 
     /// What the recycle bin refuses of the Delete window's items: the window says so before
-    /// asking. A late answer (another window since) is dropped.
-    pub fn on_bin_check(&mut self, check: u64, refused: Vec<PathBuf>) {
+    /// asking. A late answer (another window since) is dropped. Not asked
+    /// (`delete.confirmRecycle` off): the bin takes everything and it goes at once, else the
+    /// window shows.
+    pub fn on_bin_check(&mut self, check: u64, refused: Vec<PathBuf>) -> Effects {
+        if let Some(d) = &mut self.ops.dialog
+            && d.check == check
+            && d.kind == DialogKind::Recycle
+            && d.quiet
+        {
+            if refused.is_empty() {
+                let shown = d.shown;
+                return self.dialog_submit("", OnConflict::default(), false, shown);
+            }
+            d.quiet = false;
+        }
         if let Some(d) = &mut self.ops.dialog
             && d.check == check
             && d.kind == DialogKind::Recycle
@@ -667,6 +695,7 @@ impl Core {
             }
             d.refused = Some(refused);
         }
+        Effects::default()
     }
 
     /// Whether the destination of the operation asked with `check` will do: the operation starts,
@@ -915,6 +944,8 @@ impl Core {
                     sources: d.sources.clone(),
                     dest,
                     format,
+                    level: self.prefs.archives.level,
+                    delete_after: self.prefs.archives.delete_after,
                 };
                 if !known {
                     self.look_first(work, queued, &mut fx);
@@ -1117,6 +1148,11 @@ impl Core {
     }
 
     /// Starts `work`, unless the same is under way already.
+    /// No operation runs, waits in the queue or waits for a password.
+    pub(super) fn ops_idle(&self) -> bool {
+        self.ops.held.is_empty() && self.ops.list.iter().all(|o| o.ended())
+    }
+
     pub(super) fn start_once(&mut self, work: Work, tab: TabId, fx: &mut Effects) {
         if !self.ops.list.iter().any(|o| !o.ended() && o.work == work) {
             self.start_op(work, tab, Origin::New, false, fx);
@@ -1493,6 +1529,23 @@ impl Core {
                     (&work, outcome.done.as_slice())
                 {
                     self.edit(tab, path.clone(), &mut fx);
+                }
+                // « Supprimer les fichiers compressés » (`archives.deleteAfter`): to the bin, once
+                // the archive is made whole
+                if let Work::Compress {
+                    sources,
+                    delete_after: true,
+                    ..
+                } = &work
+                    && result == pace::Outcome::Done
+                {
+                    self.start_once(
+                        Work::Recycle {
+                            sources: sources.clone(),
+                        },
+                        tab,
+                        &mut fx,
+                    );
                 }
             }
             Origin::New => {}
@@ -2104,7 +2157,7 @@ impl Core {
 
     /// The window open, for the snapshot: an operation's, else a password's or an account's.
     pub(crate) fn dialog_view(&self) -> Option<DialogView> {
-        let Some(d) = self.ops.dialog.as_ref() else {
+        let Some(d) = self.ops.dialog.as_ref().filter(|d| !d.quiet) else {
             return self.password_view().or_else(|| self.account_view());
         };
         let cancel = "Annuler".to_string();

@@ -47,6 +47,11 @@ impl Passwords {
             .retain(|k| !hold_core::path::same(&k.file, file));
     }
 
+    /// Forgets them all (« Jamais retenus », once nothing uses an archive).
+    pub fn forget_all(&self) {
+        self.kept().clear();
+    }
+
     /// Keeps `secret` for the archive `file` as `stamp` says it was, in the place of another.
     pub(crate) fn set(&self, file: &Path, stamp: Stamp, secret: Secret) {
         let mut kept = self.kept();

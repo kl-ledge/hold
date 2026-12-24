@@ -335,7 +335,7 @@ impl Default for CommandLine {
 }
 
 /// The lot 6 settings, written at the top level of `settings.json` beside the others.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Prefs {
     /// `theme`.
@@ -356,6 +356,198 @@ pub struct Prefs {
     /// `commandLine`.
     #[serde(deserialize_with = "or_default")]
     pub command_line: CommandLine,
+    /// `delete`.
+    #[serde(deserialize_with = "or_default")]
+    pub delete: Delete,
+    /// `indexExcluded`: a folder name (no `\`) is left out wherever it is, a path is that
+    /// folder; the folder itself stays found. rustyfiles' list by default.
+    #[serde(deserialize_with = "excluded_or_default", default = "default_excluded")]
+    pub index_excluded: Vec<String>,
+    /// `indexSkipped`: drives indexed by default that are not to be (unchecked in Recherche et
+    /// index); the drives added beside the defaults are `indexDrives`.
+    #[serde(deserialize_with = "or_default")]
+    pub index_skipped: Vec<char>,
+    /// `archives`.
+    #[serde(deserialize_with = "or_default")]
+    pub archives: Archives,
+    /// `viewer`.
+    #[serde(deserialize_with = "or_default")]
+    pub viewer: Viewer,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self {
+            theme: ThemeChoice::default(),
+            accent: None,
+            startup: Startup::default(),
+            display: Display::default(),
+            panes: Panes::default(),
+            command_line: CommandLine::default(),
+            delete: Delete::default(),
+            index_excluded: default_excluded(),
+            index_skipped: Vec::new(),
+            archives: Archives::default(),
+            viewer: Viewer::default(),
+        }
+    }
+}
+
+/// Where F8 and Suppr send what they delete (`delete.default`); Maj Suppr always deletes for
+/// good.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DeleteTo {
+    /// « Corbeille ».
+    #[default]
+    Recycle,
+    /// « Définitivement ».
+    Permanent,
+}
+
+/// `delete`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Delete {
+    /// `delete.default`.
+    #[serde(deserialize_with = "or_default")]
+    pub default: DeleteTo,
+    /// `delete.confirmRecycle`: the Delete window asks before the bin. Off, F8 sends to the
+    /// bin at once, unless the bin refuses an item (it would be deleted for good: asked).
+    #[serde(deserialize_with = "true_or_default")]
+    pub confirm_recycle: bool,
+}
+
+impl Default for Delete {
+    fn default() -> Self {
+        Self {
+            default: DeleteTo::Recycle,
+            confirm_recycle: true,
+        }
+    }
+}
+
+/// What Entrée does on an archive (`archives.enterOpens`); Ctrl PgSuiv always enters it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum EnterOpens {
+    /// « L'ouvre comme un dossier » (the formats Hold opens; lot 4).
+    #[default]
+    Folder,
+    /// « L'ouvre avec son programme ».
+    Program,
+}
+
+/// How hard Alt F5 compresses (`archives.level`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PackLevel {
+    /// « Rapide ».
+    Fast,
+    /// « Normale ».
+    #[default]
+    Normal,
+    /// « Forte ».
+    Strong,
+}
+
+/// How long archive passwords are kept (`archives.rememberPasswords`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RememberPasswords {
+    /// « Le temps de la session »: in memory until Hold closes, never on disk.
+    #[default]
+    Session,
+    /// « Jamais retenus ».
+    Never,
+}
+
+/// `archives`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Archives {
+    /// `archives.enterOpens`.
+    #[serde(deserialize_with = "or_default")]
+    pub enter_opens: EnterOpens,
+    /// `archives.format`: what Alt F5 proposes first.
+    #[serde(deserialize_with = "or_default")]
+    pub format: crate::ops::pack::PackFormat,
+    /// `archives.level`.
+    #[serde(deserialize_with = "or_default")]
+    pub level: PackLevel,
+    /// `archives.deleteAfter`: Alt F5 proposes to delete the files compressed.
+    #[serde(deserialize_with = "or_default")]
+    pub delete_after: bool,
+    /// `archives.rememberPasswords`.
+    #[serde(deserialize_with = "or_default")]
+    pub remember_passwords: RememberPasswords,
+}
+
+/// The encoding F3 reads a text in (`viewer.encoding`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ViewerEncoding {
+    /// « Détecter (UTF-8 sinon Windows-1252) »: a byte order mark first.
+    #[default]
+    Auto,
+    /// UTF-8.
+    Utf8,
+    /// UTF-16, little-endian.
+    Utf16Le,
+    /// UTF-16, big-endian.
+    Utf16Be,
+    /// Windows-1252.
+    Windows1252,
+}
+
+/// `viewer`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Viewer {
+    /// `viewer.wrap`: long lines go to the line in F3.
+    #[serde(deserialize_with = "true_or_default")]
+    pub wrap: bool,
+    /// `viewer.lineNumbers`.
+    #[serde(deserialize_with = "or_default")]
+    pub line_numbers: bool,
+    /// `viewer.encoding`.
+    #[serde(deserialize_with = "or_default")]
+    pub encoding: ViewerEncoding,
+}
+
+impl Default for Viewer {
+    fn default() -> Self {
+        Self {
+            wrap: true,
+            line_numbers: false,
+            encoding: ViewerEncoding::Auto,
+        }
+    }
+}
+
+/// rustyfiles' list of the folders the index leaves out (`indexExcluded` by default): app
+/// data, caches, version-control internals, which hold most of a drive's entries and are
+/// rarely searched.
+pub const DEFAULT_EXCLUDED: &[&str] = &[
+    "AppData",
+    "node_modules",
+    ".git",
+    "$Recycle.Bin",
+    "System Volume Information",
+    "__pycache__",
+    ".cargo",
+    ".rustup",
+    ".gradle",
+    ".nuget",
+];
+
+fn default_excluded() -> Vec<String> {
+    DEFAULT_EXCLUDED.iter().map(|s| s.to_string()).collect()
+}
+
+/// `indexExcluded`: a list of texts, else rustyfiles' list.
+fn excluded_or_default<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    Ok(Vec::<String>::deserialize(Value::deserialize(d)?).unwrap_or_else(|_| default_excluded()))
 }
 
 /// A value that does not read as `T` reads as its default.
@@ -404,6 +596,21 @@ const LENIENT: &[(&str, Reads)] = &[
     ("commandLine.terminal.distro", |v| {
         v.is_null() || v.is_string()
     }),
+    ("delete", Value::is_object),
+    ("delete.default", reads::<DeleteTo>),
+    ("delete.confirmRecycle", Value::is_boolean),
+    ("indexExcluded", reads::<Vec<String>>),
+    ("indexSkipped", reads::<Vec<char>>),
+    ("archives", Value::is_object),
+    ("archives.enterOpens", reads::<EnterOpens>),
+    ("archives.format", reads::<crate::ops::pack::PackFormat>),
+    ("archives.level", reads::<PackLevel>),
+    ("archives.deleteAfter", Value::is_boolean),
+    ("archives.rememberPasswords", reads::<RememberPasswords>),
+    ("viewer", Value::is_object),
+    ("viewer.wrap", Value::is_boolean),
+    ("viewer.lineNumbers", Value::is_boolean),
+    ("viewer.encoding", reads::<ViewerEncoding>),
     ("settingsWindow", |v| {
         v.is_null() || reads::<super::WindowPlace>(v)
     }),
@@ -450,6 +657,15 @@ mod tests {
         assert_eq!(p.panes.new_tab_at, NewTabAt::AfterActive);
         assert!(p.command_line.visible);
         assert_eq!(p.command_line.terminal, None, "the default that is there");
+        assert_eq!(p.delete.default, DeleteTo::Recycle);
+        assert!(p.delete.confirm_recycle);
+        assert_eq!(p.index_excluded.len(), DEFAULT_EXCLUDED.len());
+        assert!(p.index_skipped.is_empty());
+        assert_eq!(p.archives.enter_opens, EnterOpens::Folder);
+        assert_eq!(p.archives.level, PackLevel::Normal);
+        assert_eq!(p.archives.remember_passwords, RememberPasswords::Session);
+        assert!(p.viewer.wrap && !p.viewer.line_numbers);
+        assert_eq!(p.viewer.encoding, ViewerEncoding::Auto);
     }
 
     #[test]
@@ -461,9 +677,26 @@ mod tests {
             "panes": { "newTabView": "icons", "newTabSort": { "by": "size", "desc": true },
                        "newTabPath": "home", "newTabAt": "end" },
             "commandLine": { "visible": false,
-                             "terminal": { "host": "console", "shell": "wsl", "distro": "Ubuntu" } }
+                             "terminal": { "host": "console", "shell": "wsl", "distro": "Ubuntu" } },
+            "delete": { "default": "permanent", "confirmRecycle": false },
+            "indexExcluded": [ "node_modules", "D:\\Projets\\archives-2019" ],
+            "indexSkipped": [ "D" ],
+            "archives": { "enterOpens": "program", "format": "sevenZ", "level": "strong",
+                          "deleteAfter": true, "rememberPasswords": "never" },
+            "viewer": { "wrap": false, "lineNumbers": true, "encoding": "windows1252" }
         });
         let p: Prefs = serde_json::from_value(v.clone()).unwrap();
+        assert_eq!(p.delete.default, DeleteTo::Permanent);
+        assert!(!p.delete.confirm_recycle);
+        assert_eq!(p.index_excluded[1], r"D:\Projets\archives-2019");
+        assert_eq!(p.index_skipped, vec!['D']);
+        assert_eq!(p.archives.enter_opens, EnterOpens::Program);
+        assert_eq!(p.archives.format, crate::ops::pack::PackFormat::SevenZ);
+        assert_eq!(p.archives.level, PackLevel::Strong);
+        assert!(p.archives.delete_after);
+        assert_eq!(p.archives.remember_passwords, RememberPasswords::Never);
+        assert!(!p.viewer.wrap && p.viewer.line_numbers);
+        assert_eq!(p.viewer.encoding, ViewerEncoding::Windows1252);
         assert_eq!(p.theme, ThemeChoice::Dark);
         assert_eq!(p.accent, Some(Accent::Sage));
         assert_eq!(p.startup.panes, StartupPanes::Two);

@@ -68,6 +68,8 @@ mod password_tests;
 #[cfg(test)]
 mod path_tests;
 #[cfg(test)]
+mod prefs_tests;
+#[cfg(test)]
 mod preview_tests;
 #[cfg(test)]
 mod results_tests;
@@ -120,12 +122,12 @@ pub use results::{
     ResultFactsJob, ResultsStore, ResultsTab,
 };
 pub use search::{
-    HereEnd, HereJob, IndexNotice, MAX_HITS, PastSearch, SEARCH_ROWS, ScopeView, SearchJob,
-    SearchRow, SearchView,
+    HereEnd, HereJob, IndexNotice, IndexRoots, MAX_HITS, PastSearch, SEARCH_ROWS, ScopeView,
+    SearchJob, SearchRow, SearchView,
 };
 pub use settings::{
-    LastChange, NotDefault, NoteTopic, SettingChange, SettingsFile, SettingsNote, SettingsSection,
-    SettingsValues, SettingsView,
+    DriveChoice, DriveRow, FavoriteCheckJob, LastChange, NotDefault, NoteTopic, SearchHistory,
+    SettingChange, SettingsFile, SettingsNote, SettingsSection, SettingsValues, SettingsView,
 };
 pub use tab::View;
 pub use watch::WatchJob;
@@ -368,9 +370,16 @@ pub struct Effects {
     /// The entries of the search's rows shown whose size and date to read, 2 s each at most
     /// ([`Core::on_search_facts`]).
     pub search_facts: Vec<PathBuf>,
-    /// The drives added to the index by hand changed: all their letters
-    /// (`Settings::index_drives`), over the default ones.
-    pub index_roots: Option<Vec<char>>,
+    /// The drives the index takes changed: those added beside the defaults
+    /// (`Settings::index_drives`) and the defaults left out (`indexSkipped`).
+    pub index_roots: Option<IndexRoots>,
+    /// The folders the index leaves out changed (`indexExcluded`): the drives are walked
+    /// again with them.
+    pub index_excluded: Option<Vec<String>>,
+    /// The favourites' folders to look at for Paramètres (« introuvable »), in place of the
+    /// check before.
+    pub favorite_check: Option<FavoriteCheckJob>,
+
     /// Failed drives to walk again (« Réessayer »).
     pub index_retry: Vec<char>,
     /// The results to serve under their path, or to forget, before the listings to start
@@ -449,6 +458,13 @@ impl Effects {
         if other.index_roots.is_some() {
             self.index_roots = other.index_roots;
         }
+        if other.index_excluded.is_some() {
+            self.index_excluded = other.index_excluded;
+        }
+        if other.favorite_check.is_some() {
+            self.favorite_check = other.favorite_check;
+        }
+
         self.index_retry.extend(other.index_retry);
         self.results.extend(other.results);
         self.find.extend(other.find);
@@ -494,6 +510,8 @@ impl Effects {
             && !self.here_stop
             && self.search_facts.is_empty()
             && self.index_roots.is_none()
+            && self.index_excluded.is_none()
+            && self.favorite_check.is_none()
             && self.index_retry.is_empty()
             && self.results.is_empty()
             && self.find.is_empty()
@@ -742,6 +760,11 @@ impl Core {
         }
         core.active_pane = session.active_pane.min(core.shown() - 1);
         core
+    }
+
+    /// The lot 6 settings as they are now.
+    pub fn prefs(&self) -> &crate::settings::Prefs {
+        &self.prefs
     }
 
     /// The settings to keep: the hidden files, the session as it is now, the window.

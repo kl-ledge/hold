@@ -7,9 +7,11 @@ use serde::{Deserialize, Serialize};
 use super::{Core, Effects};
 use crate::favorites;
 use crate::keymap::effective;
+use crate::ops::pack::PackFormat;
 use crate::settings::{
-    Accent, Letters, NewTabAt, NewTabPath, NewTabSort, Prefs, Settings, StartupPanes, StartupTabs,
-    Terminal, ThemeChoice, UiScale,
+    Accent, DeleteTo, EnterOpens, Letters, NewTabAt, NewTabPath, NewTabSort, PackLevel, Prefs,
+    RememberPasswords, Settings, StartupPanes, StartupTabs, Terminal, ThemeChoice, UiScale,
+    ViewerEncoding,
 };
 use crate::state::View;
 
@@ -51,6 +53,38 @@ pub enum SettingChange {
     /// The command line's history (`commandHistory`): `[]` is « Effacer », and Annuler
     /// gives it back.
     CommandHistory(Vec<String>),
+    /// F8 and Suppr: to the bin or for good (`delete.default`).
+    DeleteDefault(DeleteTo),
+    /// The Delete window asks before the bin (`delete.confirmRecycle`).
+    ConfirmRecycle(bool),
+    /// The folders the index leaves out (`indexExcluded`): names and paths.
+    IndexExcluded(Vec<String>),
+    /// The drives indexed beside the defaults (`indexDrives`).
+    IndexDrives(Vec<char>),
+    /// The drives indexed by default that are not (`indexSkipped`).
+    IndexSkipped(Vec<char>),
+    /// A drive checked or unchecked in Recherche et index: `indexDrives` and `indexSkipped`
+    /// follow, one change for Annuler.
+    IndexDrive(DriveChoice),
+    /// Entrée on an archive (`archives.enterOpens`).
+    EnterOpens(EnterOpens),
+    /// What Alt F5 proposes first (`archives.format`).
+    ArchiveFormat(PackFormat),
+    /// `archives.level`.
+    ArchiveLevel(PackLevel),
+    /// `archives.deleteAfter`.
+    DeleteAfter(bool),
+    /// `archives.rememberPasswords`: `never` forgets those kept now.
+    RememberPasswords(RememberPasswords),
+    /// F3's long lines go to the line (`viewer.wrap`).
+    ViewerWrap(bool),
+    /// `viewer.lineNumbers`.
+    LineNumbers(bool),
+    /// `viewer.encoding`.
+    ViewerEncoding(ViewerEncoding),
+    /// The searches kept (`searchHistory`, `advancedNames`): `{ searches: [], names: [] }`
+    /// is Recherche et index's « Effacer », and Annuler gives them back.
+    SearchHistory(SearchHistory),
     /// « Rétablir cette rubrique »: every setting of the section back to its default, one
     /// change for Annuler.
     Reset(SettingsSection),
@@ -58,10 +92,36 @@ pub enum SettingChange {
     /// state only, never written nor sent by a view.
     #[serde(skip)]
     Several(Vec<SettingChange>),
+    /// What a change of Paramètres › Favoris did (`favorite_edit`), for the bottom line: given
+    /// by the state, never sent by a view.
+    #[serde(skip_deserializing)]
+    Favorite(crate::favorites::FavoriteDone),
+    /// The whole of `favorites` as written: what Annuler puts back after a change of Favoris.
+    /// Kept by the state only.
+    #[serde(skip)]
+    Favorites(serde_json::Value),
 }
 
-/// A section of the Settings window that « Rétablir cette rubrique » resets (PR 4 adds
-/// Favoris and the others).
+/// A drive of Recherche et index, checked (`on`) or not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DriveChoice {
+    /// Its letter, `"E"`.
+    pub letter: char,
+    /// Indexed.
+    pub on: bool,
+}
+
+/// The searches Hold keeps: Ctrl F's and Alt F7's names.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchHistory {
+    /// `searchHistory`.
+    pub searches: Vec<crate::settings::KeptSearch>,
+    /// `advancedNames`.
+    pub names: Vec<String>,
+}
+
+/// A section of the Settings window that « Rétablir cette rubrique » resets (Favoris has
+/// none: its tree is not a setting with a default).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SettingsSection {
@@ -74,6 +134,14 @@ pub enum SettingsSection {
     Panes,
     /// Ligne de commande: shown, its terminal (not the history: « Effacer » is its own).
     CommandLine,
+    /// Copies: where F8 sends, the bin's confirmation (PR 6 adds speed and verify).
+    Copies,
+    /// Recherche et index: the drives indexed, the folders left out (not the history).
+    Search,
+    /// Archives.
+    Archives,
+    /// Visionneuse: wrap, line numbers, encoding, F4's editor.
+    Viewer,
 }
 
 impl SettingsSection {
@@ -104,6 +172,28 @@ impl SettingsSection {
                 SettingChange::CommandLine(p.command_line.visible),
                 SettingChange::Terminal(p.command_line.terminal),
             ],
+            Self::Copies => vec![
+                SettingChange::DeleteDefault(p.delete.default),
+                SettingChange::ConfirmRecycle(p.delete.confirm_recycle),
+            ],
+            Self::Search => vec![
+                SettingChange::IndexDrives(d.index_drives),
+                SettingChange::IndexSkipped(p.index_skipped),
+                SettingChange::IndexExcluded(p.index_excluded),
+            ],
+            Self::Archives => vec![
+                SettingChange::EnterOpens(p.archives.enter_opens),
+                SettingChange::ArchiveFormat(p.archives.format),
+                SettingChange::ArchiveLevel(p.archives.level),
+                SettingChange::DeleteAfter(p.archives.delete_after),
+                SettingChange::RememberPasswords(p.archives.remember_passwords),
+            ],
+            Self::Viewer => vec![
+                SettingChange::ViewerWrap(p.viewer.wrap),
+                SettingChange::LineNumbers(p.viewer.line_numbers),
+                SettingChange::ViewerEncoding(p.viewer.encoding),
+                SettingChange::Editor(d.editor),
+            ],
         }
     }
 }
@@ -121,6 +211,37 @@ pub struct NotDefault {
     pub panes: usize,
     /// Ligne de commande.
     pub command_line: usize,
+    /// Copies.
+    pub copies: usize,
+    /// Recherche et index.
+    pub search: usize,
+    /// Archives.
+    pub archives: usize,
+    /// Visionneuse.
+    pub viewer: usize,
+}
+
+/// `indexExcluded` as kept: trimmed, empty entries and repeats (case ignored) left out.
+fn excluded_kept(list: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for e in list {
+        let e = e.trim().to_string();
+        if !e.is_empty() && !out.iter().any(|o| o.eq_ignore_ascii_case(&e)) {
+            out.push(e);
+        }
+    }
+    out
+}
+
+/// Drive letters as kept: upper case, letters only, once each.
+fn letters_kept(list: Vec<char>) -> Vec<char> {
+    let mut out: Vec<char> = Vec::new();
+    for l in list.into_iter().map(|l| l.to_ascii_uppercase()) {
+        if l.is_ascii_alphabetic() && !out.contains(&l) {
+            out.push(l);
+        }
+    }
+    out
 }
 
 fn swap<T>(at: &mut T, value: T) -> T {
@@ -203,8 +324,14 @@ pub struct SettingsValues {
     pub editor: Option<String>,
     /// `commandHistory`: how many commands it holds (« Effacer » is greyed at 0).
     pub command_history: usize,
+    /// `indexDrives`: the drives added to the index's defaults.
+    pub index_drives: Vec<char>,
+    /// `searchHistory` and `advancedNames`: how many searches and names they hold
+    /// (Recherche et index's « Effacer » is greyed at 0).
+    pub search_history: usize,
     /// The lot 6 settings, as `settings.json` writes them: `theme`, `accent`, `startup`,
-    /// `display`, `panes`, `commandLine`.
+    /// `display`, `panes`, `commandLine`, `delete`, `indexExcluded`, `indexSkipped`,
+    /// `archives`, `viewer`.
     #[serde(flatten)]
     pub prefs: Prefs,
 }
@@ -234,6 +361,40 @@ pub struct SettingsView {
     pub terminals: Option<crate::terminal::Installed>,
     /// How many settings of each section are not at their default.
     pub not_default: NotDefault,
+    /// Favoris' tree, while the window is open (empty otherwise).
+    pub favorites: Vec<crate::favorites::FavoriteRow>,
+    /// Recherche et index's drives, while the window is open (empty otherwise).
+    pub drives: Vec<DriveRow>,
+}
+
+/// Looks at the favourites' folders, off the window's thread and the state's lock; the
+/// answer comes back through [`Core::on_favorite_check`] with `check`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FavoriteCheckJob {
+    /// Given back with the answer.
+    pub check: u64,
+    /// Each folder as written, and as Hold reads it (`None`: it reads as no path).
+    pub paths: Vec<(String, Option<std::path::PathBuf>)>,
+}
+
+/// A drive of Paramètres › Recherche et index.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DriveRow {
+    /// `D`.
+    pub letter: char,
+    /// The volume's name; empty when it has none.
+    pub label: String,
+    /// Its file system; empty when not known.
+    pub fs: String,
+    /// The index takes it now (its box is checked).
+    pub indexed: bool,
+    /// The names its index holds; `None` while it has none.
+    pub names: Option<u64>,
+    /// Indexed without being asked for.
+    pub by_default: bool,
+    /// A USB stick, a disk in a USB enclosure, a card: « amovible » while not indexed.
+    pub removable: bool,
 }
 
 /// The Settings window's part of the state.
@@ -248,6 +409,9 @@ pub(crate) struct SettingsState {
     /// The change that puts back what the last change replaced.
     undo: Option<SettingChange>,
     seq: u64,
+    /// The last check of the favourites' folders asked, and what it found not there.
+    favorite_check: u64,
+    favorites_missing: Vec<String>,
 }
 
 impl SettingChange {
@@ -270,8 +434,24 @@ impl SettingChange {
             Self::CommandLine(_) => "commandLine",
             Self::Terminal(_) => "terminal",
             Self::CommandHistory(_) => "commandHistory",
+            Self::DeleteDefault(_) => "deleteDefault",
+            Self::ConfirmRecycle(_) => "confirmRecycle",
+            Self::IndexExcluded(_) => "indexExcluded",
+            Self::IndexDrives(_) => "indexDrives",
+            Self::IndexSkipped(_) => "indexSkipped",
+            Self::IndexDrive(_) => "indexDrive",
+            Self::EnterOpens(_) => "enterOpens",
+            Self::ArchiveFormat(_) => "archiveFormat",
+            Self::ArchiveLevel(_) => "archiveLevel",
+            Self::DeleteAfter(_) => "deleteAfter",
+            Self::RememberPasswords(_) => "rememberPasswords",
+            Self::ViewerWrap(_) => "viewerWrap",
+            Self::LineNumbers(_) => "lineNumbers",
+            Self::ViewerEncoding(_) => "viewerEncoding",
+            Self::SearchHistory(_) => "searchHistory",
             Self::Reset(_) => "reset",
             Self::Several(_) => "several",
+            Self::Favorite(_) | Self::Favorites(_) => "favorites",
         }
     }
 
@@ -279,6 +459,7 @@ impl SettingChange {
     fn keys(&self) -> Vec<&'static str> {
         match self {
             Self::Reset(section) => section.defaults().iter().map(Self::key).collect(),
+            Self::IndexDrive(_) => vec!["indexDrives", "indexSkipped"],
             Self::Several(all) => all.iter().flat_map(Self::keys).collect(),
             one => vec![one.key()],
         }
@@ -331,13 +512,14 @@ impl Core {
         };
         let reset = (self.settings_state.last.as_ref())
             .map(|l| l.change.clone())
-            .filter(|c| matches!(c, SettingChange::Reset(_)));
+            .filter(|c| matches!(c, SettingChange::Reset(_) | SettingChange::Favorite(_)));
         let put_back = undo.clone();
         self.set_setting(undo, &mut fx);
         let s = &mut self.settings_state;
         s.seq += 1;
         s.last = Some(LastChange {
-            // (a reset undone says the section; another change, the value put back)
+            // (a reset undone says the section, a favourite's change what it did; another
+            // change, the value put back)
             change: reset.unwrap_or(put_back),
             seq: s.seq,
             undoable: false,
@@ -368,7 +550,36 @@ impl Core {
             SettingChange::NewTabAt(_) => SettingChange::NewTabAt(p.panes.new_tab_at),
             SettingChange::CommandLine(_) => SettingChange::CommandLine(p.command_line.visible),
             SettingChange::Terminal(_) => SettingChange::Terminal(p.command_line.terminal.clone()),
-            other @ (SettingChange::Reset(_) | SettingChange::Several(_)) => other.clone(),
+            SettingChange::DeleteDefault(_) => SettingChange::DeleteDefault(p.delete.default),
+            SettingChange::ConfirmRecycle(_) => {
+                SettingChange::ConfirmRecycle(p.delete.confirm_recycle)
+            }
+            SettingChange::IndexExcluded(_) => {
+                SettingChange::IndexExcluded(p.index_excluded.clone())
+            }
+            SettingChange::IndexDrives(_) => {
+                SettingChange::IndexDrives(self.search.index_drives.clone())
+            }
+            SettingChange::IndexSkipped(_) => SettingChange::IndexSkipped(p.index_skipped.clone()),
+            SettingChange::EnterOpens(_) => SettingChange::EnterOpens(p.archives.enter_opens),
+            SettingChange::ArchiveFormat(_) => SettingChange::ArchiveFormat(p.archives.format),
+            SettingChange::ArchiveLevel(_) => SettingChange::ArchiveLevel(p.archives.level),
+            SettingChange::DeleteAfter(_) => SettingChange::DeleteAfter(p.archives.delete_after),
+            SettingChange::RememberPasswords(_) => {
+                SettingChange::RememberPasswords(p.archives.remember_passwords)
+            }
+            SettingChange::ViewerWrap(_) => SettingChange::ViewerWrap(p.viewer.wrap),
+            SettingChange::LineNumbers(_) => SettingChange::LineNumbers(p.viewer.line_numbers),
+            SettingChange::ViewerEncoding(_) => SettingChange::ViewerEncoding(p.viewer.encoding),
+            SettingChange::SearchHistory(_) => SettingChange::SearchHistory(SearchHistory {
+                searches: self.search.history.clone(),
+                names: self.advanced_names.clone(),
+            }),
+            SettingChange::Favorites(_) => SettingChange::Favorites(self.favorites.clone()),
+            other @ (SettingChange::Reset(_)
+            | SettingChange::Several(_)
+            | SettingChange::IndexDrive(_)
+            | SettingChange::Favorite(_)) => other.clone(),
         }
     }
 
@@ -411,6 +622,12 @@ impl Core {
                     .collect();
                 SettingChange::Several(back)
             }
+            SettingChange::Favorite(done) => SettingChange::Favorite(done),
+            SettingChange::Favorites(v) => {
+                let before = swap(&mut self.favorites, v);
+                self.check_favorites(fx);
+                SettingChange::Favorites(before)
+            }
             SettingChange::Several(all) => {
                 SettingChange::Several(all.into_iter().map(|c| self.set_setting(c, fx)).collect())
             }
@@ -442,6 +659,90 @@ impl Core {
             }
             SettingChange::Terminal(v) => {
                 SettingChange::Terminal(swap(&mut self.prefs.command_line.terminal, v))
+            }
+            SettingChange::DeleteDefault(v) => {
+                SettingChange::DeleteDefault(swap(&mut self.prefs.delete.default, v))
+            }
+            SettingChange::ConfirmRecycle(v) => {
+                SettingChange::ConfirmRecycle(swap(&mut self.prefs.delete.confirm_recycle, v))
+            }
+            SettingChange::IndexExcluded(v) => {
+                let v = excluded_kept(v);
+                fx.index_excluded = Some(v.clone());
+                SettingChange::IndexExcluded(swap(&mut self.prefs.index_excluded, v))
+            }
+            SettingChange::IndexDrives(v) => {
+                let v = letters_kept(v);
+                let before = swap(&mut self.search.index_drives, v);
+                fx.index_roots = Some(self.index_roots());
+                SettingChange::IndexDrives(before)
+            }
+            SettingChange::IndexSkipped(v) => {
+                let v = letters_kept(v);
+                let before = swap(&mut self.prefs.index_skipped, v);
+                fx.index_roots = Some(self.index_roots());
+                SettingChange::IndexSkipped(before)
+            }
+            SettingChange::IndexDrive(DriveChoice { letter, on }) => {
+                let letter = letter.to_ascii_uppercase();
+                let (mut added, mut skipped) = (
+                    self.search.index_drives.clone(),
+                    self.prefs.index_skipped.clone(),
+                );
+                added.retain(|l| *l != letter);
+                skipped.retain(|l| *l != letter);
+                // (on: added unless the index takes it by default; off: skipped unless it does
+                // not. Not known yet: both ways, which holds whatever the default.)
+                let by_default = self.by_default(letter);
+                if on && by_default != Some(true) {
+                    added.push(letter);
+                }
+                if !on && by_default != Some(false) {
+                    skipped.push(letter);
+                }
+                SettingChange::Several(vec![
+                    self.set_setting(SettingChange::IndexDrives(added), fx),
+                    self.set_setting(SettingChange::IndexSkipped(skipped), fx),
+                ])
+            }
+            SettingChange::EnterOpens(v) => {
+                SettingChange::EnterOpens(swap(&mut self.prefs.archives.enter_opens, v))
+            }
+            SettingChange::ArchiveFormat(v) => {
+                SettingChange::ArchiveFormat(swap(&mut self.prefs.archives.format, v))
+            }
+            SettingChange::ArchiveLevel(v) => {
+                SettingChange::ArchiveLevel(swap(&mut self.prefs.archives.level, v))
+            }
+            SettingChange::DeleteAfter(v) => {
+                SettingChange::DeleteAfter(swap(&mut self.prefs.archives.delete_after, v))
+            }
+            SettingChange::RememberPasswords(v) => {
+                // (`never`: the engine forgets them once nothing uses an archive,
+                // `Core::forgets_passwords`)
+                SettingChange::RememberPasswords(swap(
+                    &mut self.prefs.archives.remember_passwords,
+                    v,
+                ))
+            }
+            SettingChange::ViewerWrap(v) => {
+                SettingChange::ViewerWrap(swap(&mut self.prefs.viewer.wrap, v))
+            }
+            SettingChange::LineNumbers(v) => {
+                SettingChange::LineNumbers(swap(&mut self.prefs.viewer.line_numbers, v))
+            }
+            SettingChange::ViewerEncoding(v) => {
+                let before = swap(&mut self.prefs.viewer.encoding, v);
+                if before != self.prefs.viewer.encoding {
+                    self.reread_preview(fx);
+                }
+                SettingChange::ViewerEncoding(before)
+            }
+            SettingChange::SearchHistory(SearchHistory { searches, names }) => {
+                SettingChange::SearchHistory(SearchHistory {
+                    searches: swap(&mut self.search.history, searches),
+                    names: swap(&mut self.advanced_names, names),
+                })
             }
         }
     }
@@ -493,10 +794,21 @@ impl Core {
             self.command_history = read.command_history.clone();
         }
         if changed!(favorites) {
+            touched.push("favorites");
             self.favorites = read.favorites.clone();
+            self.check_favorites(&mut fx);
         }
         if changed!(advanced_names) {
+            touched.push("searchHistory");
             self.advanced_names = read.advanced_names.clone();
+        }
+        if changed!(search_history) {
+            touched.push("searchHistory");
+            self.search.history = read.search_history.clone();
+        }
+        if changed!(index_drives) {
+            touched.push("indexDrives");
+            self.search.index_drives = read.index_drives.clone();
         }
         // (the lot 6 settings, each by itself)
         macro_rules! pref {
@@ -518,6 +830,28 @@ impl Core {
         pref!("newTabAt", panes.new_tab_at);
         pref!("commandLine", command_line.visible);
         pref!("terminal", command_line.terminal);
+        pref!("deleteDefault", delete.default);
+        pref!("confirmRecycle", delete.confirm_recycle);
+        pref!("indexExcluded", index_excluded);
+        pref!("indexSkipped", index_skipped);
+        pref!("enterOpens", archives.enter_opens);
+        pref!("archiveFormat", archives.format);
+        pref!("archiveLevel", archives.level);
+        pref!("deleteAfter", archives.delete_after);
+        pref!("rememberPasswords", archives.remember_passwords);
+        pref!("viewerWrap", viewer.wrap);
+        pref!("lineNumbers", viewer.line_numbers);
+        pref!("viewerEncoding", viewer.encoding);
+        if touched.contains(&"viewerEncoding") {
+            self.reread_preview(&mut fx);
+        }
+        // (what the engine follows)
+        if touched.contains(&"indexExcluded") {
+            fx.index_excluded = Some(self.prefs.index_excluded.clone());
+        }
+        if touched.contains(&"indexDrives") || touched.contains(&"indexSkipped") {
+            fx.index_roots = Some(self.index_roots());
+        }
         let s = &mut self.settings_state;
         s.read_notes = read_notes;
         s.seq += 1;
@@ -545,12 +879,80 @@ impl Core {
     }
 
     /// The Settings window opened or closed: opened, the terminals are found again (one
-    /// may have been installed meanwhile).
+    /// may have been installed meanwhile), and the favourites' folders looked at.
     pub fn settings_window_open(&mut self, open: bool) -> Effects {
         self.settings_open = open;
-        Effects {
+        let mut fx = Effects {
             find_terminals: open,
             ..Effects::default()
+        };
+        self.check_favorites(&mut fx);
+        fx
+    }
+
+    /// A change made in Paramètres › Favoris, saved at once; Annuler puts the list back as it
+    /// was. A folder that is a favourite already changes nothing: the bottom line says so,
+    /// without Annuler. A row no longer there (the file changed meanwhile) does nothing.
+    pub fn favorite_edit(&mut self, edit: crate::favorites::FavoriteEdit) -> Effects {
+        let mut fx = Effects::default();
+        let before = self.favorites.clone();
+        let vars = self.env.vars.clone();
+        let resolve = move |text: &str| crate::path::clean(&vars.expand(text.trim()));
+        let Some(done) = favorites::edit(&mut self.favorites, edit, &resolve) else {
+            return fx;
+        };
+        let already = done.kind == crate::favorites::FavoriteDoneKind::Already;
+        if !already {
+            self.check_favorites(&mut fx);
+        }
+        let s = &mut self.settings_state;
+        s.seq += 1;
+        s.undo = (!already).then_some(SettingChange::Favorites(before));
+        s.last = Some(LastChange {
+            change: SettingChange::Favorite(done),
+            seq: s.seq,
+            undoable: !already,
+            undone: false,
+        });
+        fx
+    }
+
+    /// While the Settings window is open: the favourites' folders to look at, off the
+    /// window's thread ([`Effects::favorite_check`]).
+    pub(super) fn check_favorites(&mut self, fx: &mut Effects) {
+        if !self.settings_open {
+            return;
+        }
+        fn paths(rows: &[crate::favorites::FavoriteRow], out: &mut Vec<String>) {
+            for r in rows {
+                out.extend(r.path.clone());
+                paths(r.items.as_deref().unwrap_or_default(), out);
+            }
+        }
+        let mut written = Vec::new();
+        paths(&favorites::rows(&self.favorites), &mut written);
+        written.sort();
+        written.dedup();
+        let s = &mut self.settings_state;
+        s.favorite_check += 1;
+        fx.favorite_check = Some(FavoriteCheckJob {
+            check: s.favorite_check,
+            paths: written
+                .into_iter()
+                .map(|w| {
+                    let path = self.favorite_path(&w);
+                    (w, path)
+                })
+                .collect(),
+        });
+    }
+
+    /// The favourites' folders that are not there, as written: « introuvable ». A late
+    /// answer (another check asked since) is dropped.
+    pub fn on_favorite_check(&mut self, check: u64, missing: Vec<String>) {
+        let s = &mut self.settings_state;
+        if s.favorite_check == check {
+            s.favorites_missing = missing;
         }
     }
 
@@ -607,6 +1009,8 @@ impl Core {
                 function_bar: self.function_bar,
                 editor: self.editor.clone(),
                 command_history: self.command_history.len(),
+                index_drives: self.search.index_drives.clone(),
+                search_history: self.search.history.len() + self.advanced_names.len(),
                 prefs: self.prefs.clone(),
             },
             defaults: {
@@ -617,6 +1021,8 @@ impl Core {
                     function_bar: d.function_bar,
                     editor: d.editor,
                     command_history: 0,
+                    index_drives: d.index_drives,
+                    search_history: 0,
                     prefs: d.prefs,
                 }
             },
@@ -628,7 +1034,75 @@ impl Core {
                 display: self.not_default(SettingsSection::Display),
                 panes: self.not_default(SettingsSection::Panes),
                 command_line: self.not_default(SettingsSection::CommandLine),
+                copies: self.not_default(SettingsSection::Copies),
+                search: self.not_default(SettingsSection::Search),
+                archives: self.not_default(SettingsSection::Archives),
+                viewer: self.not_default(SettingsSection::Viewer),
+            },
+            favorites: if self.settings_open {
+                self.favorite_rows()
+            } else {
+                Vec::new()
+            },
+            drives: if self.settings_open {
+                self.drive_rows()
+            } else {
+                Vec::new()
             },
         }
+    }
+
+    /// Favoris' tree, each folder not there marked.
+    fn favorite_rows(&self) -> Vec<crate::favorites::FavoriteRow> {
+        fn mark(rows: &mut [crate::favorites::FavoriteRow], missing: &[String]) {
+            for r in rows {
+                r.missing = r.path.as_ref().is_some_and(|p| missing.contains(p));
+                if let Some(items) = &mut r.items {
+                    mark(items, missing);
+                }
+            }
+        }
+        let mut rows = favorites::rows(&self.favorites);
+        mark(&mut rows, &self.settings_state.favorites_missing);
+        rows
+    }
+
+    /// Recherche et index's drives: those Windows has, but WSL's row and an empty reader.
+    fn drive_rows(&self) -> Vec<DriveRow> {
+        let indexed = |letter: char| {
+            self.search
+                .roots()
+                .iter()
+                .any(|(root, _)| crate::search::root_letter(root) == Some(letter))
+        };
+        self.drives
+            .iter()
+            .filter(|d| d.kind != crate::drive::DriveKind::Wsl && d.letter != ' ' && !d.no_media)
+            .map(|d| {
+                let letter = d.letter.to_ascii_uppercase();
+                let facts = self.search.drive_facts.iter().find(|f| f.letter == letter);
+                DriveRow {
+                    letter,
+                    label: d.label.clone(),
+                    fs: facts.map(|f| f.fs.clone()).unwrap_or_default(),
+                    indexed: indexed(letter),
+                    names: facts.and_then(|f| f.names),
+                    by_default: facts.is_some_and(|f| f.by_default),
+                    removable: d.kind == crate::drive::DriveKind::Removable
+                        || facts.is_some_and(|f| f.removable),
+                }
+            })
+            .collect()
+    }
+
+    /// Whether the index takes drive `letter` without being asked for; `None` while the
+    /// index has not said.
+    fn by_default(&self, letter: char) -> Option<bool> {
+        let f = self
+            .search
+            .drive_facts
+            .iter()
+            .find(|f| f.letter == letter)?;
+        Some(f.by_default)
     }
 }

@@ -71,6 +71,7 @@
     "allow-advanced-stop",
     "allow-settings-apply",
     "allow-settings-undo",
+    "allow-favorite-edit",
     "dialog:allow-open"
   ]
 }

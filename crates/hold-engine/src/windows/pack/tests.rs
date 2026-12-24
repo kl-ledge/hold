@@ -27,6 +27,8 @@ fn compress(sources: &[PathBuf], dest: &Path) -> Work {
         sources: sources.iter().map(source).collect(),
         dest: dest.into(),
         format: PackFormat::of(&dest.to_string_lossy()).expect("a format"),
+        level: hold_core::settings::PackLevel::Normal,
+        delete_after: false,
     }
 }
 
