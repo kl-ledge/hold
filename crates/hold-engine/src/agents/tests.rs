@@ -83,6 +83,15 @@ impl Gate {
     }
 }
 
+/// [`by_way`], in lower case, a clone's as its original's: what the numbers are made of.
+fn numbered(path: &Path) -> String {
+    let real = by_way(&path.to_string_lossy()).to_lowercase();
+    match real.strip_prefix(r"f:\") {
+        Some(inner) => format!(r"d:\{inner}"),
+        None => real,
+    }
+}
+
 type Behave = dyn Fn(&Work, &OpCtl) -> Outcome + Send + Sync;
 
 /// The folders, the index, the disk the searches walk, and what carries the operations out.
@@ -141,6 +150,8 @@ const WAYS: &[(&str, &str)] = &[
 ];
 
 /// `path` once gone through [`WAYS`].
+///
+/// `F:` is a clone of `D:`, sector by sector: other files, under the same numbers.
 fn by_way(path: &str) -> String {
     let mut at = format!("{}\\", path.trim_end_matches('\\'));
     for (way, to) in WAYS {
@@ -178,7 +189,7 @@ impl OpSource for Fake {
 
     fn identity(&self, path: &Path) -> Option<Stamp> {
         let dir = self.look(path).ok()?.is_dir;
-        let real = by_way(&path.to_string_lossy()).to_lowercase();
+        let real = numbered(path);
         let number = real
             .bytes()
             .fold(7, |n, b| (n * 31 + u128::from(b)) & 0xFFFF_FFFF);
@@ -204,7 +215,7 @@ impl OpSource for Fake {
             return Err(ListError::AccessDenied);
         }
         let real = by_way(&path.to_string_lossy());
-        let known = real.to_lowercase().replace("wsl$", "wsl.localhost");
+        let known = numbered(path).replace("wsl$", "wsl.localhost");
         let there = DISK.iter().find(|(p, _)| *p == known);
         let (_, is_dir) = *there.ok_or(ListError::NotFound)?;
         // (the link itself, by the way that leads to it)
