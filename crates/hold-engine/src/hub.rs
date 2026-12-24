@@ -580,8 +580,15 @@ impl Inner {
         match event {
             FileEvent::Reloaded { before, read } => {
                 let read = *read;
-                self.intent(move |core| {
-                    core.reload_settings(before.map(|b| *b), read.settings, read.notes)
+                // (the writer waits until the state has applied it and offered its settings
+                // with it: those offered before were made without the file's change)
+                self.enqueue(move |inner| {
+                    inner.apply_intent(move |core| {
+                        core.reload_settings(before.map(|b| *b), read.settings, read.notes)
+                    });
+                    if let Some(saver) = &inner.saver {
+                        saver.reload_applied();
+                    }
                 });
             }
             FileEvent::Broken(reason) => self.intent(move |core| {
