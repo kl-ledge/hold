@@ -11,8 +11,8 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500&amp;display=swap">
 <style>
 body{margin:0}
-.hd{--pane:#221f1b;--side:#1e1b17;--well:#191612;--field:#191612;--bench:#12100c;--card:#2c2924;--raise:#35312d;--ink:#f3eee6;--ink2:#a09a93;--ink3:#c9c2b9;--line:#f3eee617;--line2:#f3eee62b;--coral:#f27a63;--coralInk:#250e0a;--coralSoft:#f27a631f;--warn:#e0b25c;--ok:#8fbf7f;--folder:#d9a35a;--veil:rgba(10,8,6,.55);--shadow:0 24px 48px -12px rgba(0,0,0,.7)}
-.hl{--pane:#fbf7f1;--side:#f3efe9;--well:#efebe5;--field:#fffefb;--bench:#e1dcd6;--card:#fffefb;--raise:#e9e5df;--ink:#251e14;--ink2:#70685c;--ink3:#4a4237;--line:#251e141c;--line2:#251e1433;--coral:#d6543d;--coralInk:#ffffff;--coralSoft:#d6543d17;--warn:#a8741a;--ok:#4f7f3f;--folder:#c98f3e;--veil:rgba(37,30,20,.32);--shadow:0 24px 48px -12px rgba(0,0,0,.25)}
+.hd{--err:#ef6b5e;--errSoft:#ef6b5e1f;--pane:#221f1b;--side:#1e1b17;--well:#191612;--field:#191612;--bench:#12100c;--card:#2c2924;--raise:#35312d;--ink:#f3eee6;--ink2:#a09a93;--ink3:#c9c2b9;--line:#f3eee617;--line2:#f3eee62b;--coral:#f27a63;--coralInk:#250e0a;--coralSoft:#f27a631f;--warn:#e0b25c;--ok:#8fbf7f;--folder:#d9a35a;--veil:rgba(10,8,6,.55);--shadow:0 24px 48px -12px rgba(0,0,0,.7)}
+.hl{--err:#c23a2f;--errSoft:#c23a2f14;--pane:#fbf7f1;--side:#f3efe9;--well:#efebe5;--field:#fffefb;--bench:#e1dcd6;--card:#fffefb;--raise:#e9e5df;--ink:#251e14;--ink2:#70685c;--ink3:#4a4237;--line:#251e141c;--line2:#251e1433;--coral:#d6543d;--coralInk:#ffffff;--coralSoft:#d6543d17;--warn:#a8741a;--ok:#4f7f3f;--folder:#c98f3e;--veil:rgba(37,30,20,.32);--shadow:0 24px 48px -12px rgba(0,0,0,.25)}
 button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:default}
 button:focus-visible{outline:2px solid var(--coral);outline-offset:1px}
 .mono{font-family:'Geist Mono',monospace}
@@ -38,9 +38,9 @@ kbd.alt{background:var(--card);color:var(--ink3);box-shadow:0 0 0 1px var(--line
 
 <!-- Sections: ↑ ↓ move, Ctrl Tab too; the filter finds a setting by its name -->
 <nav aria-label="Rubriques des paramètres" style="width: 224px; flex: none; box-sizing: border-box; padding: 12px 8px; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px">
-<label style="display: flex; align-items: center; gap: 6px; height: 32px; margin: 0 0 8px; padding: 0 10px; box-sizing: border-box; border-radius: 8px; background: var(--well); border: 1px solid var(--line2); color: var(--ink2)"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><span>Chercher un réglage</span></label>
+<label style="display: flex; align-items: center; gap: 6px; height: 32px; margin: 0 0 8px; padding: 0 10px; box-sizing: border-box; border-radius: 8px; background: var(--well); border: 1px solid {{navEdge}}; color: var(--ink2)"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><span style="flex: 1; min-width: 0; color: {{navColor}}">{{navText}}</span><sc-if value="{{navTyped}}" hint-placeholder-val="{{false}}"><span aria-label="Effacer" style="color: var(--ink2)">×</span></sc-if></label>
 <sc-for list="{{sections}}" as="s" hint-placeholder-count="11">
-<button style="display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; border-radius: 8px; text-align: left; background: {{s.bg}}; color: {{s.color}}; font-weight: {{s.weight}}"><span style="flex: 1">{{s.name}}</span><sc-if value="{{s.badge}}" hint-placeholder-val="{{false}}"><span style="font-size: 11px; color: var(--ink2); font-variant-numeric: tabular-nums">{{s.badge}}</span></sc-if></button>
+<button style="display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; border-radius: 8px; text-align: left; background: {{s.bg}}; color: {{s.color}}; font-weight: {{s.weight}}; opacity: {{s.opacity}}"><span style="flex: 1">{{s.name}}</span><sc-if value="{{s.badge}}" hint-placeholder-val="{{false}}"><span style="font-size: 11px; color: var(--ink2); font-variant-numeric: tabular-nums">{{s.badge}}</span></sc-if></button>
 </sc-for>
 </nav>
 
@@ -86,11 +86,10 @@ kbd.alt{background:var(--card);color:var(--ink3);box-shadow:0 0 0 1px var(--line
 
 <!-- Raccourcis: entries of settings.json Hold did not understand -->
 <sc-if value="{{banner}}" hint-placeholder-val="{{false}}">
-<div role="status" style="display: flex; align-items: center; gap: 12px; margin: 12px 32px 0; padding: 10px 12px; border-radius: 10px; background: var(--card); box-shadow: 0 0 0 1px var(--warn)">
-<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--warn)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>
+<div role="status" style="display: flex; align-items: center; gap: 12px; margin: 12px 32px 0; padding: 10px 12px; border-radius: 10px; background: var(--card); box-shadow: 0 0 0 1px {{banner.tone}}">
+<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{banner.tone}}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>
 <span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-weight: 500">{{banner.title}}</span><span class="mono" style="font-size: 11px; line-height: 18px; color: var(--ink2)">{{banner.text}}</span></span>
-<button style="flex: none; height: 30px; padding: 0 12px; border-radius: 8px; background: var(--raise); white-space: nowrap">Ouvrir settings.json</button>
-<button style="flex: none; height: 30px; padding: 0 12px; border-radius: 8px; color: var(--ink2); white-space: nowrap">Retirer ces entrées</button>
+<sc-for list="{{banner.buttons}}" as="b" hint-placeholder-count="2"><button style="flex: none; height: 30px; padding: 0 12px; border-radius: 8px; background: {{b.bg}}; color: {{b.color}}; font-weight: {{b.weight}}; white-space: nowrap">{{b.t}}</button></sc-for>
 </div>
 </sc-if>
 
@@ -137,7 +136,7 @@ kbd.alt{background:var(--card);color:var(--ink3);box-shadow:0 0 0 1px var(--line
 
 <!-- Every other section: a form -->
 <sc-if value="{{isForm}}" hint-placeholder-val="{{true}}">
-<div style="flex: 1; min-height: 0; overflow: hidden; padding: 8px 32px 16px; display: flex; flex-direction: column">
+<div aria-disabled="{{formDisabled}}" style="flex: 1; min-height: 0; overflow: hidden; padding: 8px 32px 16px; display: flex; flex-direction: column; opacity: {{formOpacity}}">
 <sc-for list="{{blocks}}" as="bl" hint-placeholder-count="3">
 <section style="display: flex; flex-direction: column; padding: 14px 0 6px; border-bottom: 1px solid var(--line)">
 <sc-if value="{{bl.name}}" hint-placeholder-val="{{true}}"><h2 class="cap" style="margin: 0 0 6px">{{bl.name}}</h2></sc-if>
@@ -152,7 +151,7 @@ kbd.alt{background:var(--card);color:var(--ink3);box-shadow:0 0 0 1px var(--line
 </sc-if>
 
 <sc-for list="{{bl.rows}}" as="r" hint-placeholder-count="3">
-<div style="display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 16px; align-items: start; padding: 8px 0">
+<div style="display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 16px; align-items: start; padding: 8px 10px; margin: 0 -10px; border-radius: 8px; background: {{r.hl}}">
 <span style="display: flex; flex-direction: column; padding-top: 6px"><span>{{r.label}}</span><sc-if value="{{r.sub}}" hint-placeholder-val="{{false}}"><span style="font-size: 12px; line-height: 16px; color: var(--ink2)">{{r.sub}}</span></sc-if></span>
 <div style="display: flex; flex-direction: column; gap: 6px; min-width: 0">
 <div style="display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap">
@@ -203,10 +202,19 @@ kbd.alt{background:var(--card);color:var(--ink3);box-shadow:0 0 0 1px var(--line
 <sc-if value="{{toast}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{{toastIcon}}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></sc-if>
 <span style="flex: 1; min-width: 0; color: {{toastColor}}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{footText}}</span>
 <sc-if value="{{toastUndo}}" hint-placeholder-val="{{false}}"><button style="height: 30px; padding: 0 12px; border-radius: 8px; background: var(--raise)">Annuler</button></sc-if>
-<button style="height: 30px; padding: 0 12px; border-radius: 8px; color: var(--ink2)">{{resetLabel}}</button>
+<sc-if value="{{resetLabel}}" hint-placeholder-val="{{true}}"><button style="height: 30px; padding: 0 12px; border-radius: 8px; color: var(--ink2); opacity: {{resetOpacity}}">{{resetLabel}}</button></sc-if>
 </div>
 </main>
 </div>
+
+<!-- An open list (the menus of Hold: .hold-menu) -->
+<sc-if value="{{menu}}" hint-placeholder-val="{{false}}">
+<div role="listbox" style="position: absolute; left: {{menu.x}}; top: {{menu.y}}; width: {{menu.w}}; padding: 4px; box-sizing: border-box; border-radius: 10px; display: flex; flex-direction: column; background: var(--card); box-shadow: 0 0 0 1px var(--line2), 0 16px 32px -12px rgba(0,0,0,.55)">
+<sc-for list="{{menu.items}}" as="o" hint-placeholder-count="8">
+<div role="option" aria-selected="{{o.on}}" style="display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; border-radius: 6px; background: {{o.bg}}; color: {{o.color}}; font-style: {{o.style}}"><span style="flex: 1">{{o.t}}</span><sc-if value="{{o.check}}" hint-placeholder-val="{{false}}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--coral)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></sc-if></div>
+</sc-for>
+</div>
+</sc-if>
 
 <!-- A dialog over the Paramètres window -->
 <sc-if value="{{dialog}}" hint-placeholder-val="{{false}}">
@@ -280,7 +288,7 @@ kbd.alt{background:var(--card);color:var(--ink3);box-shadow:0 0 0 1px var(--line
 </sc-if>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["sombre","clair"],"default":"sombre"},"scene":{"editor":"enum","options":["general","notes","grisees","couleur","couleur-attribut","general-sans-tc","affichage","volets","favoris","raccourcis","saisie","conflit","reservee","filtre","vide","schema","exporte","importer","copies","recherche","commande","archives","visionneuse","tc","tc-resultat"],"default":"general"},"$preview":{"width":1280,"height":800}}'>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["sombre","clair"],"default":"sombre"},"scene":{"editor":"enum","options":["general","casse","retablir","chercher","liste","notes","grisees","couleur","couleur-attribut","general-sans-tc","affichage","volets","favoris","raccourcis","saisie","conflit","reservee","filtre","vide","schema","exporte","importer","copies","recherche","commande","archives","visionneuse","tc","tc-resultat"],"default":"general"},"$preview":{"width":1280,"height":800}}'>
 class Component extends DCLogic {
   // ---- controls of a form row ----
   seg(opts, on) { return { seg: opts.map((t, i) => ({ t, on: String(i === on), bg: i === on ? 'var(--raise)' : 'transparent', color: i === on ? 'var(--ink)' : 'var(--ink2)', weight: i === on ? '500' : '400' })) }; }
@@ -292,7 +300,7 @@ class Component extends DCLogic {
   button(v) { return { button: true, v }; }
   link(v) { return { link: true, v }; }
   note(v) { return { note: true, v }; }
-  row(label, cells, x) { return { label, cells: cells || [], sub: '', hint: '', hintColor: 'var(--ink2)', list: null, listButtons: null, ...(x || {}) }; }
+  row(label, cells, x) { return { label, cells: cells || [], sub: '', hint: '', hintColor: 'var(--ink2)', list: null, listButtons: null, hl: 'transparent', ...(x || {}) }; }
   item(a, b, x) { return { a, b, c: '', tag: '', indent: '10px', edge: 'var(--line)', bg: 'transparent', w1: '200px', c1: 'var(--ink)', c2: 'var(--ink2)', cls1: '', cls2: '', weight: '400', grip: false, box: false, dot: '', folder: false, group: false, on: false, boxBg: 'transparent', boxEdge: 'var(--line2)', boxOpacity: '1', ...(x || {}) }; }
   boxed(on, x) { return { box: true, on, boxBg: on ? 'var(--coral)' : 'transparent', boxEdge: on ? 'var(--coral)' : 'var(--line2)', ...(x || {}) }; }
   btn(t, kind) { const p = kind === 'primary', q = kind === 'quiet'; return { t, bg: p ? 'var(--coral)' : q ? 'transparent' : 'var(--raise)', color: p ? 'var(--coralInk)' : q ? 'var(--ink2)' : 'var(--ink)', weight: p ? '600' : '400' }; }
@@ -384,10 +392,11 @@ class Component extends DCLogic {
     const theme = this.props.theme === 'clair' ? 'clair' : 'sombre';
     const keysScenes = ['notes', 'grisees', 'raccourcis', 'saisie', 'conflit', 'reservee', 'filtre', 'vide', 'schema', 'exporte', 'importer'];
     const isKeys = keysScenes.includes(sc);
-    const sectionOf = { general: 'Général', 'general-sans-tc': 'Général', tc: 'Général', 'tc-resultat': 'Général', affichage: 'Affichage', couleur: 'Affichage', 'couleur-attribut': 'Affichage', volets: 'Volets et onglets', favoris: 'Favoris', copies: 'Copies', recherche: 'Recherche et index', commande: 'Ligne de commande', archives: 'Archives', visionneuse: 'Visionneuse' };
+    const sectionOf = { general: 'Général', 'general-sans-tc': 'Général', tc: 'Général', 'tc-resultat': 'Général', affichage: 'Affichage', casse: 'Général', retablir: 'Copies', chercher: 'Copies', liste: 'Volets et onglets', couleur: 'Affichage', 'couleur-attribut': 'Affichage', volets: 'Volets et onglets', favoris: 'Favoris', copies: 'Copies', recherche: 'Recherche et index', commande: 'Ligne de commande', archives: 'Archives', visionneuse: 'Visionneuse' };
     const current = isKeys ? 'Raccourcis clavier' : sectionOf[sc];
     const names = ['Général', 'Affichage', 'Volets et onglets', 'Favoris', 'Raccourcis clavier', 'Copies', 'Recherche et index', 'Ligne de commande', 'Archives', 'Visionneuse'];
-    const sections = names.map(name => { const on = name === current; return { name, badge: name === 'Raccourcis clavier' && sc !== 'schema' ? '2 modifiés' : '', bg: on ? 'var(--raise)' : 'transparent', color: on ? 'var(--ink)' : 'var(--ink2)', weight: on ? '500' : '400' }; });
+    const sections = names.map(name => { const on = name === current; const found = { Copies: '2' }[name];
+      return { name, badge: sc === 'chercher' ? (found || '') : (name === 'Raccourcis clavier' && sc !== 'schema' ? '2 modifiés' : ''), bg: on ? 'var(--raise)' : 'transparent', color: on ? 'var(--ink)' : 'var(--ink2)', weight: on ? '500' : '400', opacity: sc === 'chercher' && !found ? '0.4' : '1' }; });
 
     const S = {}; // title, lead, headButtons, blocks, footText, resetLabel
     const tcFound = { title: 'Total Commander trouvé sur ce PC', text: 'C:\\Users\\moi\\AppData\\Roaming\\GHISLER\\wincmd.ini · lu le 24/12/2026 à 08:40', textClass: 'mono', textSize: '11px', buttons: [this.btn('Importer…', 'primary')] };
@@ -397,7 +406,7 @@ class Component extends DCLogic {
       blocks: [
         { name: 'Thème', rows: [
           this.row('Thème', [this.seg(['Comme Berth', 'Comme Windows', 'Clair', 'Sombre'], 0)], { hint: 'Berth est installé : Hold prend son thème et son accent, et les suit quand ils changent.' }),
-          this.row('Accent', [{ swatches: ['#f27a63', '#e0a04f', '#7fae6e', '#5f9ec9', '#9b86d6', '#d0779f'].map((c, i) => ({ c, name: ['Corail', 'Ambre', 'Sauge', 'Bleu', 'Lavande', 'Rose'][i], ring: i === 0 ? '0 0 0 2px var(--pane), 0 0 0 4px var(--ink2)' : 'none' })) }, this.note('Celui de Berth')], { sub: 'Curseur, volet actif, fichiers marqués' }) ] },
+          this.row('Accent', [{ swatches: (theme === 'clair' ? ['#d6543d', '#b36109', '#4f7d4a', '#2f63c8', '#7350c4'] : ['#f27a63', '#f0a43a', '#8cc084', '#7aa2f7', '#b49cf2']).map((c, i) => ({ c, name: ['Corail', 'Ambre', 'Sauge', 'Bleu', 'Lavande'][i], ring: i === 0 ? '0 0 0 2px var(--pane), 0 0 0 4px var(--ink2)' : 'none' })) }, this.note('Celui de Berth')], { sub: 'Curseur, volet actif, fichiers marqués' }) ] },
         { name: 'Total Commander', tc, rows: [] },
         { name: 'Démarrage', rows: [
           this.row('À l’ouverture', [this.seg(['Rouvrir les onglets de la dernière fois', 'Un onglet sur le dossier personnel'], 0)]),
@@ -560,6 +569,16 @@ class Component extends DCLogic {
       items: [], left: '', foot: 'La règle s’ajoute à la fin de la liste.', buttons: [this.btn('Annuler', 'quiet'), this.btn('Ajouter', 'primary')] };
     if (sc === 'couleur' || sc === 'couleur-attribut') { S[sc] = S.affichage; }
 
+    let menu = null, formOpacity = '1', formDisabled = 'false', resetOpacity = '1';
+    if (sc === 'casse') { S.casse = { ...general(tcFound), footText: 'settings.json ne se lit plus : rien n’est enregistré tant qu’il n’est pas réparé.', resetLabel: '' }; formOpacity = '0.45'; formDisabled = 'true'; toastColor = 'var(--err)'; }
+    if (sc === 'retablir') { S.retablir = S.copies; dialog = { w: '560px', title: 'Rétablir la rubrique Copies ?', text: '3 réglages reviennent à leur valeur par défaut. Les autres rubriques ne changent pas.',
+      items: [{ bg: 'var(--card)', mark: '↺', markColor: 'var(--ink2)', name: 'Vitesse', sum: 'Limitée à 20 Mo/s → Sans limite', more: '' }, { bg: 'var(--card)', mark: '↺', markColor: 'var(--ink2)', name: 'Vérifier après la copie', sum: 'Oui → Non', more: '' }, { bg: 'var(--card)', mark: '↺', markColor: 'var(--ink2)', name: 'Confirmer', sum: 'Non → Avant de mettre à la corbeille', more: '' }],
+      foot: 'La ligne du bas proposera Annuler.', buttons: [this.btn('Annuler', 'quiet'), this.btn('Rétablir', 'primary')] }; }
+    if (sc === 'chercher') { const c = S.copies; S.chercher = { ...c, lead: '2 réglages trouvés pour « corbeille ».',
+      blocks: [{ name: 'Supprimer', rows: c.blocks[1].rows.map(r => ({ ...r, hl: 'var(--coralSoft)' })) }] }; }
+    if (sc === 'liste') { S.liste = S.volets; menu = { x: '512px', y: '278px', w: '220px', items: ['Nom, croissant', 'Nom, décroissant', 'Ext., croissant', 'Ext., décroissant', 'Modifié, croissant', 'Modifié, décroissant', 'Taille, croissant', 'Taille, décroissant'].map((t, i) => ({ t, on: String(i === 0), check: i === 0, bg: i === 2 ? 'var(--raise)' : 'transparent', color: 'var(--ink)', style: 'normal' })) }; }
+    if (sc === 'general' || sc === 'retablir') resetOpacity = '1';
+
     const M = isKeys ? K : S[sc];
     if (sc === 'tc-resultat') { toast = true; toastUndo = true; toastColor = 'var(--ink)'; M.footText = 'Import de Total Commander enregistré.'; }
     const searchText = { filtre: 'F5', vide: 'ctrl alt y' }[sc] || 'Rechercher une action ou une touche';
@@ -571,7 +590,10 @@ class Component extends DCLogic {
       searchText, searchColor: (sc === 'filtre' || sc === 'vide') ? 'var(--ink)' : 'var(--ink2)', searchEdge: (sc === 'filtre' || sc === 'vide') ? 'var(--coral)' : 'var(--line2)', byKeyBg: sc === 'filtre' ? 'var(--coral)' : 'var(--raise)', byKeyColor: sc === 'filtre' ? 'var(--coralInk)' : 'var(--ink2)',
       schemes: ['Hold', 'Explorateur'].map((t, i) => ({ t, on: String(i === schemeOn), bg: i === schemeOn ? 'var(--raise)' : 'transparent', color: i === schemeOn ? 'var(--ink)' : 'var(--ink2)', weight: i === schemeOn ? '500' : '400' })),
       schemeNote: sc === 'schema' ? '' : '+ 2 changements', cats,
-      banner: sc === 'notes' ? { title: '2 entrées de keymap dans settings.json n’ont pas été comprises ; elles restent dans le fichier.', text: '« openPalette » : action inconnue de Hold 0.6.0 · « Ctrl+Hyper+K » : touche invalide' } : null,
+      banner: sc === 'notes' ? { tone: 'var(--warn)', title: '2 entrées de keymap dans settings.json n’ont pas été comprises ; elles restent dans le fichier.', text: '« openPalette » : action inconnue de Hold 0.6.0 · « Ctrl+Hyper+K » : touche invalide', buttons: [this.btn('Ouvrir settings.json'), this.btn('Retirer ces entrées', 'quiet')] }
+        : sc === 'casse' ? { tone: 'var(--err)', title: 'settings.json a été modifié hors de Hold et ne se lit plus. Hold ne l’écrase pas : réparez-le, et les réglages reviennent.', text: 'expected `,` or `}` at line 14 column 3', buttons: [this.btn('Ouvrir settings.json', 'primary')] } : null,
+      menu, formOpacity, formDisabled, resetOpacity,
+      navText: sc === 'chercher' ? 'corbeille' : 'Chercher un réglage', navColor: sc === 'chercher' ? 'var(--ink)' : 'var(--ink2)', navEdge: sc === 'chercher' ? 'var(--coral)' : 'var(--line2)', navTyped: sc === 'chercher',
       dialog, toast, toastUndo, toastIcon: 'var(--ok)', toastColor };
   }
 }
