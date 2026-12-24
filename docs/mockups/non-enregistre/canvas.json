@@ -1,0 +1,68 @@
+{
+  "v": 3,
+  "createdOnFiles": {
+    "v": 1,
+    "at": "2026-12-24T20:50:00Z"
+  },
+  "title": "Hold : réglages non enregistrés",
+  "launch": {
+    "view": "canvas"
+  },
+  "pages": [],
+  "designSystems": [],
+  "notes": {
+    "t1": {
+      "x": 0,
+      "y": -300,
+      "text": "Hold : les réglages qui ne peuvent pas être enregistrés. Spec : docs/specs/2026-12-24-hold-reglages-non-enregistres-design.md",
+      "kind": "title1",
+      "maxW": 4000
+    },
+    "n1": {
+      "x": 2720,
+      "y": 880,
+      "w": 460,
+      "text": "Validé par le propriétaire le 24/12/2026 (texte et boutons ; lot suivant). Après 5 échecs d’enregistrement de suite (environ 5 s), un bandeau ambre dans Paramètres seulement, en tête de la rubrique ouverte. Il disparaît au premier enregistrement réussi."
+    }
+  },
+  "order": [
+    "NonEnregistre.dc.html",
+    "NonEnregistreClair.dc.html",
+    "NonEnregistreAutre.dc.html",
+    "Parametres.dc.html"
+  ],
+  "boards": {
+    "NonEnregistre.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 1280,
+      "h": 800,
+      "title": "1 · Disque plein : bandeau ambre en tête de la rubrique ouverte, Réessayer et Ouvrir le dossier",
+      "is_interactive": false
+    },
+    "NonEnregistreClair.dc.html": {
+      "x": 0,
+      "y": 880,
+      "w": 1280,
+      "h": 800,
+      "title": "1 · Thème clair",
+      "is_interactive": false
+    },
+    "NonEnregistreAutre.dc.html": {
+      "x": 1360,
+      "y": 0,
+      "w": 1280,
+      "h": 800,
+      "title": "2 · Une autre erreur : « erreur de Windows 1392 », le message de Windows dessous",
+      "is_interactive": false
+    },
+    "Parametres.dc.html": {
+      "x": 2720,
+      "y": 0,
+      "w": 1280,
+      "h": 800,
+      "title": "Composant : la fenêtre Paramètres (Tweaks)",
+      "is_interactive": false
+    }
+  }
+}
