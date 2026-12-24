@@ -768,6 +768,8 @@ pub enum Skip {
     ThirdKey,
     /// An export file's `scheme` that is not one of this Hold's (read as Hold's).
     UnknownScheme,
+    /// An entry for Quitter without Alt F4, which stays Quitter's (ADR 0004).
+    QuitKeepsAltF4,
 }
 
 /// An entry of the settings' `keymap`, or one of its keys, that Hold leaves out; the entry
@@ -798,6 +800,7 @@ impl Skipped {
             Skip::AlreadyBound => format!("{keys} already bound, skipped for {action}"),
             Skip::ThirdKey => format!("{keys} is a third key, skipped for {action}"),
             Skip::UnknownScheme => format!("unknown scheme, Hold's used: {entry}"),
+            Skip::QuitKeepsAltF4 => format!("Alt+F4 stays Quit's, entry skipped: {entry}"),
         }
     }
 }
@@ -1814,6 +1817,144 @@ mod tests {
         by.sort_by_key(|a| format!("{a:?}"));
         assert_eq!(by, [Action::Complete, Action::OtherPane]);
         assert!(!swap, "two others: no Échanger");
+    }
+
+    /// Review C1: an action not yet in Hold is never changed by « Échanger »; only
+    /// « Prendre la touche » is offered (decision 16).
+    #[test]
+    fn no_swap_with_an_action_not_yet_in_hold() {
+        let v = serde_json::Value::Null;
+        let KeyTry::Taken { by, swap, .. } = try_key(HOLD, &v, Action::TabNew, 0, "F1") else {
+            panic!("F1 is Aide's, reserved");
+        };
+        let by: Vec<Action> = by.iter().map(|b| b.action).collect();
+        assert_eq!(by, [Action::Help]);
+        assert!(!swap, "only « Prendre la touche »");
+        assert!(
+            set_key(HOLD, &v, Action::TabNew, 0, Some("F1"), KeyResolve::Swap).is_err(),
+            "a forced swap is refused"
+        );
+    }
+
+    /// Review C2: Quitter's cell holding Alt F4 is fixed (ADR 0004); its other cell is free.
+    #[test]
+    fn quit_keeps_alt_f4() {
+        let v = serde_json::Value::Null;
+        let quit = |r: &KeyTry| {
+            matches!(
+                r,
+                KeyTry::Refused {
+                    reason: Refusal::Quit,
+                    ..
+                }
+            )
+        };
+        let cell = now(HOLD, &v, Action::Quit)
+            .iter()
+            .position(|k| k == "Alt+F4")
+            .expect("Alt F4 is Quitter's");
+        let other = 1 - cell;
+        // Retour arrière
+        let err = set_key(HOLD, &v, Action::Quit, cell, None, KeyResolve::Take).unwrap_err();
+        assert!(quit(&err), "{err:?}");
+        // another key in its place
+        let tried = try_key(HOLD, &v, Action::Quit, cell, "Ctrl+Shift+Q");
+        assert!(quit(&tried), "{tried:?}");
+        let err = set_key(
+            HOLD,
+            &v,
+            Action::Quit,
+            cell,
+            Some("Ctrl+Shift+Q"),
+            KeyResolve::Take,
+        )
+        .unwrap_err();
+        assert!(quit(&err), "{err:?}");
+        // the other cell stays free
+        let set = set_key(
+            HOLD,
+            &v,
+            Action::Quit,
+            other,
+            Some("Ctrl+Shift+Q"),
+            KeyResolve::Take,
+        )
+        .unwrap();
+        let keys = now(HOLD, &set.overrides, Action::Quit);
+        assert!(keys.contains(&"Alt+F4".to_string()), "{keys:?}");
+        assert!(keys.contains(&"Ctrl+Shift+Q".to_string()), "{keys:?}");
+        let set = set_key(
+            HOLD,
+            &set.overrides,
+            Action::Quit,
+            other,
+            None,
+            KeyResolve::Take,
+        )
+        .unwrap();
+        assert_eq!(now(HOLD, &set.overrides, Action::Quit), ["Alt+F4"]);
+        // an entry written by hand without Alt F4 is left out, with a note
+        for hand in [
+            serde_json::json!([{ "action": "quit", "keys": ["Ctrl+Shift+Q"] }]),
+            serde_json::json!([{ "action": "quit", "keys": [] }]),
+        ] {
+            let (table, notes) = effective(HOLD, &hand);
+            assert_eq!(keys_of(&table, Action::Quit), ["Alt+F4"], "{hand}");
+            assert_eq!(read_entries(&hand).1[0].reason, Skip::QuitKeepsAltF4);
+            assert!(
+                notes.iter().any(|n| n.starts_with("Alt+F4 stays Quit's")),
+                "{notes:?}"
+            );
+        }
+        // with Alt F4, it reads
+        let hand = serde_json::json!([{ "action": "quit", "keys": ["Ctrl+Shift+Q", "Alt+F4"] }]);
+        assert_eq!(now(HOLD, &hand, Action::Quit), ["Ctrl+Shift+Q", "Alt+F4"]);
+        // and by the import
+        let text = br#"{ "format": "hold-keymap", "version": 1,
+            "keymap": [ { "action": "quit", "keys": ["Ctrl+Shift+Q"] } ] }"#;
+        let ImportPreview::Ready {
+            ignored, changes, ..
+        } = preview_import("k.json", text, HOLD, &v)
+        else {
+            panic!("a keys file");
+        };
+        let reasons: Vec<Skip> = ignored.iter().map(|i| i.reason).collect();
+        assert_eq!(reasons, [Skip::QuitKeepsAltF4]);
+        assert!(changes.is_empty(), "{changes:?}");
+    }
+
+    /// Review C3: the import's preview says, in amber, a key it takes from an action not yet
+    /// in Hold (its keys are reserved).
+    #[test]
+    fn the_import_says_a_reserved_key_it_takes() {
+        let text = br#"{ "format": "hold-keymap", "version": 1,
+            "keymap": [ { "action": "tabNew", "keys": ["Ctrl+N"] } ] }"#;
+        let ImportPreview::Ready { taken, .. } =
+            preview_import("k.json", text, HOLD, &serde_json::Value::Null)
+        else {
+            panic!("a keys file");
+        };
+        assert!(
+            taken
+                .iter()
+                .any(|t| t.from == Action::NewWindow && t.from_label == "Nouvelle fenêtre"),
+            "{taken:?}"
+        );
+    }
+
+    /// Review C4: a file written by hand without `version` is version 1, not « plus récent »;
+    /// one that does not read still is.
+    #[test]
+    fn a_file_without_version_is_version_one() {
+        let newer =
+            |text: &[u8]| match preview_import("k.json", text, HOLD, &serde_json::Value::Null) {
+                ImportPreview::Ready { newer, .. } => newer,
+                other => panic!("{other:?}"),
+            };
+        assert!(!newer(br#"{"format":"hold-keymap","keymap":[]}"#));
+        assert!(newer(
+            br#"{"format":"hold-keymap","version":"x","keymap":[]}"#
+        ));
     }
 
     #[test]
