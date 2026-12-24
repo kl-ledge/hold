@@ -120,6 +120,7 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 | Invite avec le dossier du volet actif ; `cd`, lettre de lecteur (lot 2) ; `md` (lot 3, avec F7) | TC | 2, 3 | proto |
 | Un mot qui n'est pas un chemin lance le programme dans le dossier ouvert, sans droits administrateur | RF, TC | 2 | proto (simulé) |
 | Ctrl Entrée colle le nom sous le curseur, Ctrl P le chemin du volet ; Ctrl E ou Ctrl ↓ rappellent les 50 dernières commandes ; Tab complète un nom | TC | 2 | — |
+| L'interrupteur « Ligne de commande » de Paramètres la cache vraiment ; masquée, les lettres réglées sur la ligne de commande filtrent le volet, les touches qui la visent (Ctrl /, Ctrl Entrée, Ctrl P, Ctrl E, Ctrl ↓) ne font rien, et le texte en cours est gardé | TC, Hold | suivant | — |
 
 ## Paramètres
 

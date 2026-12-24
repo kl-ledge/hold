@@ -196,12 +196,14 @@ test("narrow (0.8.1): the categories' list « Tout 130 » filters like the pills
   fireEvent.click(screen.getByRole("button", { name: "Catégorie" }));
   fireEvent.click(screen.getAllByRole("option")[0]!);
   expect(document.querySelectorAll(".hold-keys-row")).toHaveLength(130);
-  // « ou » only in the second cell, and only when it holds keys
+  // « ou » only in the second cell; an empty one reads « ou — », where to click to add one (owner's decision A)
   const parent = line("Dossier parent");
   const cells = parent.querySelectorAll(".hold-keys-cell");
   expect(cells[0]?.querySelector(".hold-keys-or")).toBeNull();
   expect(cells[1]?.querySelector(".hold-keys-or")?.textContent).toBe("ou");
-  expect(line("Dossiers favoris").querySelector(".hold-keys-or")).toBeNull();
+  const empty = line("Dossiers favoris").querySelectorAll("button.hold-keys-cell")[1]!;
+  expect(empty.textContent).toBe("ou—");
+  expect(empty.querySelector(".hold-keys-or")?.nextElementSibling?.className).toBe("hold-keys-none");
 });
 
 test("low (0.8.1): Raccourcis opens scrolled to its search, the other sections at their top", () => {
