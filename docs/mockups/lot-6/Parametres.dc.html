@@ -481,7 +481,7 @@ class Component extends DCLogic {
     const schemeOn = sc === 'schema' ? 1 : 0;
     let dialog = null, toast = false, toastUndo = false, toastColor = 'var(--ink2)';
     if (sc === 'conflit' || sc === 'saisie' || sc === 'reservee') K.footText = 'Échap annule la saisie, Retour arrière retire la combinaison. Une touche de l’aperçu ou de la recherche ne gêne pas celles des volets.';
-    if (sc === 'schema') dialog = { w: '560px', title: 'Passer au schéma Explorateur ?', text: 'Le schéma Explorateur reprend les touches de l’Explorateur de Windows là où elles diffèrent : F5 actualise, Retour arrière revient en arrière, Alt ↑ remonte au parent, Ctrl Maj N crée un dossier. « Copier vers l’autre volet » perd F5 ; Ctrl C, Ctrl V et la barre des touches restent.',
+    if (sc === 'schema') dialog = { w: '560px', title: 'Passer au schéma Explorateur ?', text: 'Le schéma Explorateur ajoute les touches de l’Explorateur de Windows qui ne prennent la place d’aucune autre : Alt ↑ remonte au parent, Ctrl Maj N crée un dossier, Ctrl Maj 6 et Ctrl Maj 2 changent la vue. F5 copie toujours, Retour arrière remonte toujours.',
       items: [{ bg: 'var(--card)', mark: '!', markColor: 'var(--warn)', name: 'Vos 2 changements', sum: 'Dossiers favoris (Ctrl Maj D), Vue icônes (Ctrl 1)', more: '' }],
       foot: 'Le schéma se change à tout moment ; Hold garde vos changements à part.', buttons: [this.btn('Annuler', 'quiet'), this.btn('Les abandonner'), this.btn('Les garder', 'primary')] };
     if (sc === 'exporte') { toast = true; toastUndo = false; toastColor = 'var(--ink)'; K.footText = 'Exporté dans D:\\Sauvegardes\\hold-raccourcis.json : schéma Hold et 2 changements.'; }
