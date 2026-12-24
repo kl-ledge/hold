@@ -534,7 +534,7 @@ class Component extends DCLogic {
       items: [{ bg: 'var(--card)', mark: '!', markColor: 'var(--warn)', name: 'Vos 2 changements', sum: 'Dossiers favoris (Ctrl Maj D), Vue icônes (Ctrl 1)', more: '' }],
       foot: 'Le schéma se change à tout moment ; Hold garde vos changements à part.', buttons: [this.btn('Annuler', 'quiet'), this.btn('Les abandonner'), this.btn('Les garder', 'primary')] };
     if (sc === 'exporte') { toast = true; toastUndo = false; toastColor = 'var(--ink)'; K.footText = 'Exporté dans D:\\Sauvegardes\\hold-raccourcis.json : schéma Hold et 2 changements.'; }
-    if (sc === 'importer') dialog = { w: '640px', title: 'Importer des raccourcis', text: 'Ce fichier remplace vos changements par les siens. Rien n’est appliqué avant « Importer ».', file: 'D:\\Sauvegardes\\hold-raccourcis-portable.json', fileNote: 'Exporté par Hold 0.6.0 le 20/12/2026 · un fichier wincmd.ini passe par « Importer depuis Total Commander ».',
+    if (sc === 'importer') dialog = { w: '640px', title: 'Importer des raccourcis', text: 'Ce fichier remplace vos changements par les siens. Rien n’est appliqué avant « Importer ».', file: 'D:\\Sauvegardes\\hold-raccourcis-portable.json', fileNote: 'Exporté par Hold 0.8.0 le 20/12/2026 · un fichier wincmd.ini passe par « Importer depuis Total Commander ».',
       items: [
         { bg: 'var(--card)', mark: '✓', markColor: 'var(--ok)', name: 'Schéma', sum: 'Hold, comme le vôtre', more: '' },
         { bg: 'var(--card)', mark: '✓', markColor: 'var(--ok)', name: '9 changements', sum: 'dont 7 nouveaux pour vous', more: 'Masquer',
@@ -595,7 +595,7 @@ class Component extends DCLogic {
       searchText, searchColor: (sc === 'filtre' || sc === 'vide') ? 'var(--ink)' : 'var(--ink2)', searchEdge: (sc === 'filtre' || sc === 'vide') ? 'var(--coral)' : 'var(--line2)', byKeyBg: sc === 'filtre' ? 'var(--coral)' : 'var(--raise)', byKeyColor: sc === 'filtre' ? 'var(--coralInk)' : 'var(--ink2)',
       schemes: ['Hold', 'Explorateur'].map((t, i) => ({ t, on: String(i === schemeOn), bg: i === schemeOn ? 'var(--raise)' : 'transparent', color: i === schemeOn ? 'var(--ink)' : 'var(--ink2)', weight: i === schemeOn ? '500' : '400' })),
       schemeNote: sc === 'schema' ? '' : '+ 2 changements', cats,
-      banner: sc === 'notes' ? { tone: 'var(--warn)', title: '2 entrées de keymap dans settings.json n’ont pas été comprises ; elles restent dans le fichier.', text: '« openPalette » : action inconnue de Hold 0.6.0 · « Ctrl+Hyper+K » : touche invalide', buttons: [this.btn('Ouvrir settings.json'), this.btn('Retirer ces entrées', 'quiet')] }
+      banner: sc === 'notes' ? { tone: 'var(--warn)', title: '2 entrées de keymap dans settings.json n’ont pas été comprises ; elles restent dans le fichier.', text: '« openPalette » : action inconnue de Hold 0.8.0 · « Ctrl+Hyper+K » : touche invalide', buttons: [this.btn('Ouvrir settings.json'), this.btn('Retirer ces entrées', 'quiet')] }
         : sc === 'casse' ? { tone: 'var(--err)', title: 'settings.json a été modifié hors de Hold et ne se lit plus. Hold ne l’écrase pas : réparez-le, et les réglages reviennent.', text: 'expected `,` or `}` at line 14 column 3', buttons: [this.btn('Ouvrir settings.json', 'primary')] } : null,
       menu, formOpacity, formDisabled, resetOpacity,
       navText: sc === 'chercher' ? 'corbeille' : 'Chercher un réglage', navColor: sc === 'chercher' ? 'var(--ink)' : 'var(--ink2)', navEdge: sc === 'chercher' ? 'var(--coral)' : 'var(--line2)', navTyped: sc === 'chercher',
