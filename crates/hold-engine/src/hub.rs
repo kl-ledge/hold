@@ -614,6 +614,19 @@ impl Hub {
         }
     }
 
+    /// Réessayer (« Les réglages ne peuvent pas être enregistrés »): the settings saved now,
+    /// on this thread, without waiting for the settings thread's next round. Blocks on the
+    /// disk: never on the window's thread. `true` when nothing waits any more (and when Hold
+    /// keeps no settings file).
+    pub fn settings_save_now(&self) -> bool {
+        self.inner.saver.as_ref().is_none_or(SettingsDisk::save_now)
+    }
+
+    /// The settings file, when Hold keeps one (« Ouvrir le dossier »).
+    pub fn settings_path(&self) -> Option<std::path::PathBuf> {
+        self.inner.saver.as_ref().map(|s| s.path().to_path_buf())
+    }
+
     /// Writes the settings now if they changed since the last write, and waits for it:
     /// before Hold exits. The intents sent before are applied first. Blocks on the disk:
     /// never on the window's thread.
@@ -718,6 +731,14 @@ impl Inner {
             }
             FileEvent::Broken(reason) => self.intent(move |core| {
                 core.settings_file_changed(SettingsFile::Broken { reason });
+                Effects::default()
+            }),
+            FileEvent::NotSaved(reason) => self.intent(move |core| {
+                core.settings_save_failed(reason);
+                Effects::default()
+            }),
+            FileEvent::Saved => self.intent(|core| {
+                core.settings_saved();
                 Effects::default()
             }),
         }
