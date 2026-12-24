@@ -48,7 +48,7 @@ Maquette : `General.dc.html`, et chaque écran de la toile (le composant `Parame
 - Barre de titre : engrenage, « Paramètres », « Fichiers », Réduire, Fermer. Échap ferme la fenêtre, sauf pendant une saisie de touche ou dans un dialogue.
 - À gauche, « Chercher un réglage » puis les rubriques : Général, Affichage, Volets et onglets, Favoris, Raccourcis clavier, Copies, Recherche et index, Ligne de commande, Archives, Visionneuse. Connexions viendra entre Favoris et Raccourcis clavier ; sa maquette la place après Volets et onglets, la rubrique Favoris n'existant pas encore quand elle a été dessinée.
 - Une rubrique montre un compteur quand il dit quelque chose : « 2 modifiés » sous Raccourcis clavier.
-- Clavier : ↑ ↓ dans la liste des rubriques, Tab passe au contenu, `Ctrl Tab` et `Ctrl Maj Tab` changent de rubrique de partout, `Ctrl F` va dans « Chercher un réglage ». Chaque contrôle a son focus visible (contour corail).
+- Clavier : ↑ ↓ dans la liste des rubriques, Tab passe au contenu, `Ctrl Tab` et `Ctrl Maj Tab` changent de rubrique de partout, `Ctrl F` va dans « Chercher un réglage », sauf dans la rubrique Connexions : là, `Ctrl F` va au champ « Filtrer » de la liste des connexions, une touche de contexte qui passe avant (décision 20). Chaque contrôle a son focus visible (contour corail).
 - « Chercher un réglage » filtre les rubriques et les lignes par leur libellé et leur sous-texte ; une rubrique sans ligne trouvée se grise ; Entrée ouvre la première trouvée et met le focus sur la ligne.
 - En-tête de rubrique : titre, une phrase qui dit ce qu'elle règle, et ses boutons à droite (Importer…, Exporter… dans Raccourcis clavier).
 - Le contenu : des blocs titrés en petites capitales ; chaque ligne a son libellé à gauche (240 px, avec un sous-texte gris quand il aide), son contrôle à droite et, dessous, une phrase grise quand le réglage a une conséquence qui ne se voit pas.
@@ -115,7 +115,7 @@ Le tableau dit d'où vient chaque réglage : un renvoi d'un lot précédent, la 
 | Nouvel onglet (`Ctrl T`) | Sur le même dossier · Sur le dossier personnel | `panes.newTabPath` | lot 1 |
 | Position | Après l'onglet actif · À la fin | `panes.newTabAt` | lot 1 |
 | Barre des touches de fonction | interrupteur | `functionBar` (existe) | lot 2 (« une option à l'écran viendra avec Paramètres ») |
-| Une lettre seule | Va dans la ligne de commande · Saute au nom | `letters` (existe) | lot 2 |
+| Une lettre seule | Filtre le volet · Va dans la ligne de commande · Saute au nom | `letters` (existe) : `quickFilter` (défaut), `commandLine`, `quickJump` | lot 2 ; 0.7.0 (le filtre par défaut) ; décision 17 |
 
 - `Ctrl T` « Sur le même dossier » copie l'onglet actif (dossier, tri, vue, curseur), comme aujourd'hui. « Vue » et « Tri d'un nouvel onglet » valent pour tout autre nouvel onglet : `Ctrl T` sur le dossier personnel, `Ctrl ↑`, « Ouvrir dans un nouvel onglet » du menu, l'onglet de départ « Un onglet sur le dossier personnel ».
 - « Position » vaut pour tous les onglets que Hold ouvre (`Ctrl T`, `Ctrl ↑`, le menu, `hold.exe dossier`), pas seulement pour `Ctrl T`. (Réponses à dev-back, PR 3, 2026-12-24.)
@@ -208,7 +208,7 @@ Maquettes : `Raccourcis`, `RaccourcisClair`, `Saisie`, `Conflit`, `Reservee`, `F
 - Une combinaison libre est prise tout de suite, enregistrée, et la ligne du bas le dit avec Annuler.
 - **Conflit** (`Conflit.dc.html`) : la combinaison sert déjà à une autre action dans un contexte qui recoupe celui-ci (les contextes viennent de `Action::contexts()` : liste, ligne de commande, fenêtre de copie, aperçu, visionneuse, recherche). Un bandeau sous la ligne : « Alt ↓ est déjà pris par « Historique des dossiers ». » et trois boutons : **Prendre la touche** (l'autre action la perd), **Échanger** (l'autre action reçoit l'ancienne combinaison de celle-ci ; absent si celle-ci n'en avait pas), **Annuler**. L'autre ligne, si elle est visible, a sa touche entourée d'ambre. Rien n'est enregistré avant un choix.
 - La même combinaison dans des contextes qui ne se recoupent pas (Entrée dans la liste et dans l'aperçu) n'est pas un conflit.
-- **Combinaisons refusées** (`Reservee.dc.html`) : celles que Windows garde (toute combinaison avec la touche Windows, `Ctrl Alt Suppr`, `Alt Tab`, `Ctrl Échap`, `Alt Échap`, `Ctrl Maj Échap`, `Impr écran`), et une touche seule qui écrit un caractère dans la liste, parce que les lettres seules vont dans la ligne de commande ou le saut rapide. `Alt F4` reste à Quitter et ne se donne pas à une autre action (ADR 0004). Une troisième combinaison pour une même action n'est pas possible : il n'y a que deux cellules. Bandeau : « Windows garde Win E pour lui. » avec Réessayer et Annuler.
+- **Combinaisons refusées** (`Reservee.dc.html`) : celles que Windows garde (toute combinaison avec la touche Windows, `Ctrl Alt Suppr`, `Alt Tab`, `Ctrl Échap`, `Alt Échap`, `Ctrl Maj Échap`, `Impr écran`), et une touche seule qui écrit un caractère dans la liste, parce que les lettres seules vont au filtre du volet, à la ligne de commande ou au saut rapide. `Alt F4` reste à Quitter et ne se donne pas à une autre action (ADR 0004). Une troisième combinaison pour une même action n'est pas possible : il n'y a que deux cellules. Bandeau : « Windows garde Win E pour lui. » avec Réessayer et Annuler.
 - Les touches à paramètre (`Alt 1…9` pour les onglets, `Ctrl Alt lettre` pour le saut rapide) se changent en bloc : on choisit le modificateur, pas chaque touche **(R)**.
 
 ### Les schémas (`Schema.dc.html`)
@@ -370,6 +370,10 @@ Validées entre 08:30Z et 08:32Z, « avec les recommandations », sauf la 6. Les
 14. **Copies : vitesse et vérification** (idem). Retenu : au lot 6.
 15. **Nombre d'actions** (idem). Retenu : 128 ; devenu 130 avec la 0.7.0, qui ajoute « Aller à la ligne de commande » et « Passer du dossier à partout, et retour » (recalage de pilot-lead, 2026-12-24) ; les actions annoncées mais pas codées apparaissent grisées, « Pas encore dans Hold ».
 16. **Touches des actions pas encore codées** (validé à 08:49Z, avec les écrans `Couleur`, `CouleurClair`, `CouleurAttribut` et `Grisees`). Retenu : réservées ; les donner à une autre action passe par le bandeau de conflit.
+17. **Une lettre seule** (2026-12-24 à 14:07Z, qitem-20261224140747-2889394cf7a4483c). Retenu : trois choix, « Filtre le volet » (premier, par défaut, comme la 0.7.0), « Va dans la ligne de commande », « Saute au nom » ; l'aide dit « La lettre ouvre le badge Filtre. Comme Total Commander, elle peut aller dans la ligne de commande ; Ctrl Alt lettre saute au nom. »
+18. **Le thème de Berth** (idem). Retenu : le lot 6 apporte le thème et l'accent de Berth ; le lot 7 ne garde que les surfaces translucides. La PR 1 corrige la feuille de route, `features.md`, la spec du lot 7 et `AGENTS.md`.
+19. **Pas de question au premier lancement** (idem). Retenu : aucun choix de schéma au premier lancement ; Hold part sur le schéma Hold, l'Explorateur se choisit dans Raccourcis clavier. La PR 1 corrige l'ADR 0004.
+20. **`Ctrl F` dans Connexions** (idem ; question de qitem-20261224140756-2b3ba59e5e3b3d7a). Retenu : dans Paramètres › Connexions, `Ctrl F` va au champ « Filtrer » de la liste, une touche de contexte qui passe avant ; ailleurs dans Paramètres, il va à « Chercher un réglage ». La PR 1 accorde la spec des sources distantes.
 
 ## Compléments pour la PR 5 (questions de dev-front, 2026-12-24)
 
