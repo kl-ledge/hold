@@ -481,8 +481,8 @@ export type NotDefault = Record<SettingsSection, number>;
 
 /** Thème: « Comme Berth », « Comme Windows », Clair, Sombre. */
 export type ThemeChoice = "berth" | "system" | "light" | "dark";
-/** Hold's six accents (`Parametres.dc.html`). */
-export type AccentName = "coral" | "amber" | "sage" | "blue" | "lavender" | "rose";
+/** Hold's five accents (`Parametres.dc.html`). */
+export type AccentName = "coral" | "amber" | "sage" | "blue" | "lavender";
 /** À l'ouverture: the tabs of last time, or one tab on the personal folder. */
 export type StartupTabs = "restore" | "home";
 /** The panes at launch: one, two, or as they were. */
@@ -539,7 +539,7 @@ export interface Installed {
 
 /** The accent both windows wear. */
 export type AccentWorn =
-  /** One of Hold's six. */
+  /** One of Hold's five. */
   | { kind: "hold"; name: AccentName }
   /** Berth's, followed: its colour for each theme as `#rrggbb`; `windows` when it is Windows' accent colour. */
   | { kind: "berth"; light: string; dark: string; windows: boolean }
@@ -576,11 +576,14 @@ export interface SettingsNote {
 
 /** The last change, for the bottom line and its « Annuler ». */
 export interface LastChange {
+  /** The change made; once `undone`, the value put back (`{ key: "theme", value: "dark" }`), or the reset undone. */
   change: SettingChange;
-  /** Grows at each change: a new one shows the line again for 8 s. */
+  /** Grows at each change, and at « Annuler »: a new one shows the line again for 8 s. */
   seq: number;
   /** « Annuler » still has something to undo. */
   undoable: boolean;
+  /** « Annuler » undid it: the line says « Annulé : … », without the button. */
+  undone: boolean;
 }
 
 /** The values the Settings window shows, one per setting (the lot 6 ones as `settings.json` writes them). */
@@ -600,6 +603,8 @@ export interface SettingsView {
   notes: SettingsNote[];
   last: LastChange | null;
   values: SettingsValues;
+  /** Each setting's default, as `values` writes it (« Rétablir cette rubrique » lists « before → after »). */
+  defaults: SettingsValues;
   /** The Settings window is open. */
   open: boolean;
   /** Berth's accent when Berth is installed (« Comme Berth » is offered); `null`: not installed. */
