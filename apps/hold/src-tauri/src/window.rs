@@ -3,7 +3,7 @@
 use hold_core::settings::WindowPlace;
 use tauri::window::Color;
 use tauri::{
-    AppHandle, PhysicalPosition, PhysicalSize, Theme, WebviewUrl, WebviewWindow,
+    AppHandle, Manager, PhysicalPosition, PhysicalSize, Theme, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, WindowEvent,
 };
 
@@ -28,14 +28,20 @@ pub(crate) fn pane_colour(theme: Theme) -> Color {
 /// with Windows 11's corners and a frame that follows the theme.
 ///
 /// It opens where it was closed (`place`), whole on a screen ([`fitted`]).
+///
+/// It wears the theme the state has now (a theme chosen in Paramètres); a later one comes with
+/// the snapshots (`publish.rs`, `wear`).
 pub fn create_main(app: &AppHandle, place: Option<WindowPlace>) -> tauri::Result<WebviewWindow> {
+    let theme =
+        crate::publish::theme_of(app.state::<hold_engine::hub::Hub>().snapshot().theme.theme);
     let window = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
         .title("Hold")
         .inner_size(1180.0, 760.0)
         .min_inner_size(MIN_SIZE.0, MIN_SIZE.1)
         .decorations(false)
         .transparent(false)
-        .background_color(pane_colour(Theme::Dark))
+        .theme(theme)
+        .background_color(pane_colour(theme.unwrap_or(Theme::Dark)))
         .visible(false)
         // WebView2's own keys (F5, Ctrl F, Ctrl P, Ctrl R…) and Ctrl +/−/wheel zoom never act:
         // `AreBrowserAcceleratorKeysEnabled` and `IsZoomControlEnabled` off. The page still gets
