@@ -78,9 +78,14 @@ input:focus-visible {
 }
 
 /* Title bar, 40 px. */
-/* The mockup's 12 px gap: between the grip and Réduire, and between the three buttons. */
+/* The two sides are as wide as each other, so the search is in the middle of the window; when the
+   right one needs more (the update's pill, the copies' indicator), the search moves left, then
+   narrows: the window's buttons never leave the window. */
 .hold-titlebar {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, max-content) minmax(max-content, 1fr);
+  /* (what does not fit is cut on the left, never the window's buttons) */
+  justify-content: end;
   align-items: center;
   gap: 12px;
   flex: none;
@@ -96,7 +101,18 @@ input:focus-visible {
   flex: 1;
   min-width: 0;
   height: 100%;
+}
+
+.hold-titlebar > .hold-titlebar-grip:first-child {
   padding-left: 14px;
+}
+
+/* The mockup's 12 px gap: between the grip and Réduire, and between the three buttons. */
+.hold-titlebar-end {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 100%;
 }
 
 /* The press lands on the grip, whose drag region Tauri reads on the clicked element only. */
@@ -114,8 +130,15 @@ input:focus-visible {
   font-weight: 600;
 }
 
-/* « Rechercher partout » (Ctrl F, lot 5, docs/mockups/lot-5/Recherche.dc.html): between
-   « Fichiers » and the bar's buttons, 280 px, 480 with the cursor; 28 px high, radius 8; the list falls
+/* Near the least width of the window, the search needs the name's room. */
+@media (max-width: 800px) {
+  .hold-titlebar-name {
+    display: none;
+  }
+}
+
+/* « Rechercher partout » (Ctrl F, lot 5, docs/mockups/lot-5/Recherche.dc.html): in the
+   middle of the window, 280 px, 480 with the cursor; 28 px high, radius 8; the list falls
    under it, over the panes and the viewer's veil. It takes the press the grip's children let through. */
 .hold-titlebar-grip > .hold-search,
 .hold-titlebar-grip > .hold-search-magnifier {
@@ -126,12 +149,15 @@ input:focus-visible {
   position: relative;
   flex: none;
   width: 280px;
+  max-width: 100%;
 }
 
 /* Open: over the viewer's veil (15), under the operations' windows (20). */
 .hold-search.is-open {
   z-index: 18;
   width: 480px;
+  /* (over the pill and the indicator rather than too narrow to type in) */
+  min-width: 320px;
 }
 
 .hold-search-field {

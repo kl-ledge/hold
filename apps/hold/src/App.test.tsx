@@ -37,8 +37,7 @@ test("the window shows the snapshot: tabs, path, rows, alert and summary; no sid
   const { container, getByText, getByRole, queryByRole } = render(<App />);
   await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
   expect(queryByRole("navigation", { name: "Lecteurs" })).toBeNull();
-  // (the title bar says no path: the pane's path line does)
-  expect(container.querySelector("header")!.textContent).not.toContain("D:\\Projets\\berth");
+  expect(container.querySelector("header")?.textContent).not.toContain("D:\\Projets");
   expect([...container.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(["moi", "berth"]);
   expect(getByRole("alert").textContent).toBe("Accès refusé : D:\\System Volume Information");
   await waitFor(() => expect(getByText("README")).toBeTruthy());
