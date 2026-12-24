@@ -231,7 +231,7 @@ Maquettes : `Raccourcis`, `RaccourcisClair`, `Saisie`, `Conflit`, `Reservee`, `F
 ### Exporter et importer (`Exporte.dc.html`, `Importer.dc.html`)
 
 - **Exporter…** ouvre le dialogue Enregistrer de Windows (`hold-raccourcis.json` dans Documents) ; la ligne du bas confirme : « Exporté dans D:\Sauvegardes\hold-raccourcis.json : schéma Hold et 2 changements. »
-- Le fichier : `{ "format": "hold-keymap", "version": 1, "exportedBy": "0.6.0", "scheme": "hold", "keymap": [ … ] }`, où `keymap` a exactement la forme de la clé de `settings.json`, avec les mêmes règles et les mêmes notes. Il se lit et s'écrit à la main.
+- Le fichier : `{ "format": "hold-keymap", "version": 1, "exportedBy": "0.8.0", "scheme": "hold", "keymap": [ … ] }`, où `keymap` a exactement la forme de la clé de `settings.json`, avec les mêmes règles et les mêmes notes. Il se lit et s'écrit à la main.
 - **Importer…** ouvre le dialogue Ouvrir de Windows (le fichier est lu hors du fil de la fenêtre), puis un aperçu : le fichier (et « Autre fichier… »), le schéma, le nombre de changements et ceux qui sont nouveaux, les touches qu'ils prennent à une autre action (en ambre), ce qui est ignoré (action inconnue de cette version, touche invalide). « Importer » remplace les changements actuels par ceux du fichier ; Annuler ne change rien.
 - Un `wincmd.ini` choisi ici n'est pas lu comme un fichier de raccourcis : l'aperçu propose « Importer depuis Total Commander » à la place.
 
@@ -282,11 +282,11 @@ Avant d'importer, Hold garde une copie des parties de `settings.json` qu'il va c
 
 ## `settings.json`
 
-Les clés existantes ne changent pas (`showHidden`, `session`, `window`, `keymap`, `letters`, `functionBar`, `editor`, `commandHistory`, `favorites`, `searchHistory`, `indexDrives`, `advancedNames`). Les nouvelles ont toutes une valeur par défaut : un fichier du 0.5.0 se lit tel quel, et la version reste 2 tant qu'aucune clé ne change de sens (règle de `schema.rs`).
+Les clés existantes ne changent pas (`showHidden`, `session`, `window`, `keymap`, `letters`, `functionBar`, `editor`, `commandHistory`, `favorites`, `searchHistory`, `indexDrives`, `advancedNames`). Les nouvelles ont toutes une valeur par défaut : un fichier du 0.5.0 se lit tel quel, et la version reste 3 tant qu'aucune clé ne change de sens (règle de `schema.rs`).
 
 ```json
 {
-  "version": 2,
+  "version": 3,
   "theme": "berth",
   "accent": null,
   "startup": { "tabs": "restore", "panes": "last" },
