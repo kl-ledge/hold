@@ -3,6 +3,7 @@
 //! window's gear button open it through `act` (`Action::Settings`).
 
 use hold_core::favorites::FavoriteEdit;
+use hold_core::settings::ColumnId;
 use hold_core::state::{SettingChange, SettingsFile};
 use tauri::AppHandle;
 
@@ -63,4 +64,10 @@ pub async fn settings_show_backup(app: AppHandle) {
         }
     })
     .await;
+}
+
+/// A column's width, pulled by its header in the pane: kept and saved, said nowhere.
+#[tauri::command]
+pub async fn column_width(app: AppHandle, id: ColumnId, width: u32) {
+    hub(&app).intent(move |core| core.column_width(id, width));
 }

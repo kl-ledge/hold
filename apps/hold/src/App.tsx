@@ -531,6 +531,7 @@ export function App() {
                 closesFolders={closesFolders}
                 quietAlert={snapshot.viewer !== null && i === snapshot.activePane}
                 jump={jump?.pane === i ? { text: jump.text, mode: jump.mode } : null}
+                columns={snapshot.settings.values.display.columns}
                 act={act}
                 onLayout={onLayout}
                 steer={steer}
