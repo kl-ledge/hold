@@ -33,7 +33,7 @@ pub struct TauriOut {
 }
 
 /// The window theme for `worn`: `None` follows Windows.
-fn theme_of(worn: Worn) -> Option<Theme> {
+pub(crate) fn theme_of(worn: Worn) -> Option<Theme> {
     match worn {
         Worn::Auto => None,
         Worn::Light => Some(Theme::Light),
@@ -72,17 +72,17 @@ impl TauriOut {
     }
 
     /// The theme Hold wears changed: the windows' frames and backgrounds follow it.
+    /// Taken as worn only once the files window wore it: the first snapshots come before
+    /// that window is made, and a theme taken as worn then would never reach its frame.
     fn wear(&self, worn: Worn) {
-        {
-            let mut last = self
-                .worn
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if *last == Some(worn) {
-                return;
-            }
-            *last = Some(worn);
+        let mut last = self
+            .worn
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if *last == Some(worn) {
+            return;
         }
+        let mut main_wore = false;
         for label in [MAIN, SETTINGS] {
             if let Some(window) = self.app.get_webview_window(label) {
                 let _ = window.set_theme(theme_of(worn));
@@ -90,7 +90,11 @@ impl TauriOut {
                     .or_else(|| window.theme().ok())
                     .unwrap_or(Theme::Dark);
                 follow_theme(&window, now);
+                main_wore |= label == MAIN;
             }
+        }
+        if main_wore {
+            *last = Some(worn);
         }
     }
 }
