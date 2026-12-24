@@ -117,6 +117,7 @@ export type Action =
   | "insertName"
   | "insertPath"
   | "insertPanePath"
+  | "commandLine"
   | "commandHistory"
   | "complete"
   | "clearLine"
@@ -142,6 +143,7 @@ export type Action =
   | "searchOpenOther"
   | "searchClose"
   | "searchLeave"
+  | "searchScope"
   | "searchForget"
   | "searchAllToPane"
   | "advancedSearch"
@@ -415,7 +417,7 @@ export interface Snapshot {
   update: UpdateView;
   /** The command line's prompt: the active pane's folder and `>`. */
   prompt: string;
-  /** Where letters typed in a pane go: the command line, or the quick jump. */
+  /** Where letters typed in a pane go: the quick filter, the command line, or the quick jump. */
   letters: Letters;
   /** The function key bar is shown. */
   functionBar: boolean;
@@ -481,6 +483,8 @@ export interface SearchView {
   footer: [key: string, text: string][] | null;
   /** « Chercher aussi dans le contenu » when no name is found (Alt Maj F7). */
   contentToo: string | null;
+  /** Where it searches: the open folder (its name, its path whole) or « Partout ». Tab changes it. */
+  scope: { everywhere: boolean; label: string; path: string | null };
 }
 
 /** What a preview shows; the text and the bytes are asked for with its token. */
@@ -676,7 +680,7 @@ export interface FavoriteView {
 }
 
 /** Where letters typed in a pane go (`letters` in `settings.json`). */
-export type Letters = "commandLine" | "quickJump";
+export type Letters = "quickFilter" | "commandLine" | "quickJump";
 
 /** Where the quick jump looks: the first name with its text, or the next or previous one from the cursor (↓ ↑). */
 export type JumpFrom = "first" | "next" | "previous";

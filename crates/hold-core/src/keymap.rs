@@ -241,6 +241,8 @@ pub enum Action {
     InsertPath,
     /// Ctrl P: the active pane's folder into the command line. The view does it.
     InsertPanePath,
+    /// Ctrl /: the command line takes the keyboard, its text kept. The view does it.
+    CommandLine,
     /// Ctrl E, Ctrl ↓: the « COMMANDES » list of the commands run. The view opens it.
     CommandHistory,
     /// Tab, in the command line only: completes the name being typed from the open folder;
@@ -294,8 +296,10 @@ pub enum Action {
     /// Escape, there: empties the field if it has text, else gives the keyboard back to the
     /// pane.
     SearchClose,
-    /// Tab, there: gives the keyboard back to the pane, the text kept.
+    /// Gives the keyboard back to the pane, the text kept. No key by default.
     SearchLeave,
+    /// Tab, there: everywhere instead of the open folder, or back.
+    SearchScope,
     /// Delete, in the past searches (the field empty): takes the one chosen off the list.
     SearchForget,
     /// Shift Enter, in the list of « Rechercher partout »: every result in a results tab of the
@@ -359,6 +363,7 @@ impl Action {
             | Action::SearchOpenOther
             | Action::SearchClose
             | Action::SearchLeave
+            | Action::SearchScope
             | Action::SearchForget
             | Action::SearchAllToPane => &[KeyContext::Search],
             Action::AdvancedSearch | Action::AdvancedSearchContent => {
@@ -378,6 +383,7 @@ impl Action {
             Action::InsertName
             | Action::InsertPath
             | Action::InsertPanePath
+            | Action::CommandLine
             | Action::CommandHistory => &[KeyContext::Both],
             _ => &[KeyContext::List],
         }
@@ -513,6 +519,7 @@ pub fn default_keymap() -> Vec<KeyBinding> {
         ("Ctrl+Enter", InsertName),
         ("Ctrl+Shift+Enter", InsertPath),
         ("Ctrl+P", InsertPanePath),
+        ("Ctrl+/", CommandLine),
         ("Ctrl+E", CommandHistory),
         ("Ctrl+ArrowDown", CommandHistory),
         ("Tab", Complete),
@@ -542,7 +549,7 @@ pub fn default_keymap() -> Vec<KeyBinding> {
         ("Enter", SearchOpen),
         ("Ctrl+Enter", SearchOpenOther),
         ("Escape", SearchClose),
-        ("Tab", SearchLeave),
+        ("Tab", SearchScope),
         ("Delete", SearchForget),
         ("Shift+Enter", SearchAllToPane),
         ("Alt+F7", AdvancedSearch),
@@ -961,6 +968,7 @@ mod tests {
         ("Afficher la file d’attente", Action::ShowQueue),
         ("Mettre en pause ou reprendre", Action::PauseAll),
         ("Annuler la copie en cours", Action::CancelCurrent),
+        ("Aller à la ligne de commande", Action::CommandLine),
         ("Insérer le nom sous le curseur", Action::InsertName),
         ("Insérer le chemin complet", Action::InsertPath),
         ("Insérer le chemin du volet", Action::InsertPanePath),
@@ -981,7 +989,10 @@ mod tests {
         ("Page du contenu suivante", Action::ScrollPageDown),
         ("Début du contenu", Action::ScrollTop),
         ("Fin du contenu", Action::ScrollBottom),
-        ("Rechercher partout (index)", Action::SearchEverywhere),
+        (
+            "Rechercher dans le dossier ou partout",
+            Action::SearchEverywhere,
+        ),
         ("Résultat précédent", Action::SearchUp),
         ("Résultat suivant", Action::SearchDown),
         ("Page de résultats précédente", Action::SearchPageUp),
@@ -996,6 +1007,10 @@ mod tests {
             Action::SearchClose,
         ),
         ("Rendre le clavier au volet", Action::SearchLeave),
+        (
+            "Passer du dossier à partout, et retour",
+            Action::SearchScope,
+        ),
         (
             "Retirer une recherche de l’historique",
             Action::SearchForget,
@@ -1072,8 +1087,8 @@ mod tests {
     #[test]
     fn shortcuts_md_counts_its_actions() {
         let text = include_str!("../../../docs/shortcuts.md");
-        assert!(text.contains("128 actions au total."));
-        assert_eq!(shortcuts_md().len(), 128, "one line per action");
+        assert!(text.contains("130 actions au total."));
+        assert_eq!(shortcuts_md().len(), 130, "one line per action");
         for label in ["Annuler", "Rétablir", "Menu contextuel"] {
             assert!(shortcuts_md().contains_key(label), "{label}");
         }
@@ -1355,6 +1370,26 @@ mod tests {
             .map(|b| b.keys.as_str())
             .collect();
         assert_eq!(keys, ["Ctrl+Shift+F"]);
+    }
+
+    #[test]
+    fn ctrl_slash_goes_to_the_command_line() {
+        // QWERTY, AZERTY (typed with Shift), the keypad
+        for (code, shift) in [("Slash", false), ("Period", true), ("NumpadDivide", false)] {
+            assert_eq!(
+                press("/", code, true, false, shift, false),
+                Some(Action::CommandLine),
+                "{code}"
+            );
+        }
+        assert_eq!(
+            press("/", "NumpadDivide", false, false, false, false),
+            Some(Action::RestoreMarks)
+        );
+        assert_eq!(
+            serde_json::to_value(Action::CommandLine).unwrap(),
+            serde_json::json!("commandLine")
+        );
     }
 
     #[test]

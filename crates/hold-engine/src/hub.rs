@@ -49,13 +49,13 @@ use hold_core::ops::queue::Lanes;
 use hold_core::ops::{OpId, Outcome};
 use hold_core::path;
 use hold_core::rows::RowsPage;
-use hold_core::search::RootState;
+use hold_core::search::{Hit, Query, RootState, is_system, rank};
 use hold_core::settings::{self, Settings};
 use hold_core::snapshot::Snapshot;
 use hold_core::state::{
     AccountJob, CommandJob, CommandKind, Conflict, ConnectError, Content, Core, DestRefused,
-    EditJob, Effects, FindJob, FindProgress, ListJob, LookJob, PasswordJob, Refusal, SearchJob,
-    SortJob, ViewToken, WatchJob,
+    EditJob, Effects, FindJob, FindProgress, HereEnd, HereJob, ListJob, LookJob, PasswordJob,
+    Refusal, SearchJob, SortJob, ViewToken, WatchJob,
 };
 
 use crate::archives::{ArchiveFinder, InArchive};
@@ -631,6 +631,7 @@ impl Inner {
     fn apply(&self, fx: Effects) {
         self.operations(&fx);
         self.searching(fx.search, fx.index_roots, fx.index_retry);
+        self.searching_here(fx.here_stop, fx.here);
         self.read_facts(fx.search_facts);
         self.finding(fx.find_stop, fx.find);
         for job in fx.result_facts {
@@ -804,8 +805,27 @@ impl Inner {
         }
     }
 
+    /// Ctrl F's search in the open folder: the one before stopped, then `job` started. On the
+    /// `hold-intents` thread, the lock released.
+    fn searching_here(&self, stop: bool, job: Option<HereJob>) {
+        let Some(finder) = &self.finder else {
+            return;
+        };
+        if stop {
+            finder.stop(FIELD_TAB);
+        }
+        if let Some(job) = job {
+            let sink: Arc<dyn FindSink> = Arc::new(HereTo {
+                me: self.me.clone(),
+                query: job.rule.name.clone(),
+                pending: Mutex::default(),
+            });
+            finder.start(FIELD_TAB, job.token, job.rule, job.tz, sink);
+        }
+    }
+
     /// Where a search's answer goes: the state, through the queue.
-    fn answer(&self) -> Box<dyn FnOnce(u64, Vec<hold_core::search::Hit>) + Send> {
+    fn answer(&self) -> Box<dyn FnOnce(u64, Vec<Hit>) + Send> {
         let me = self.me.clone();
         Box::new(move |token, hits| {
             if let Some(inner) = me.upgrade() {
@@ -1355,6 +1375,67 @@ impl Inner {
     /// A listing failed: through the queue, as an intent.
     fn failed(&self, tab: TabId, generation: u64, error: ListError) {
         self.intent(move |core| core.on_failed(tab, generation, error));
+    }
+}
+
+/// The tab under which the finder runs Ctrl F's search in the open folder: none has this id.
+const FIELD_TAB: TabId = TabId(u64::MAX);
+
+/// Ctrl F's search in the open folder, into the state, through the queue: one sink a search.
+struct HereTo {
+    me: Weak<Inner>,
+    query: Query,
+    /// The results not sent yet: an answer of the index goes whole at its end, a walk's at
+    /// each tick.
+    pending: Mutex<Vec<Hit>>,
+}
+
+/// The result `found` of `query`, ranked as the index ranks its own.
+fn here_hit(query: &Query, found: Found) -> Hit {
+    let is_dir = found.entry.is_dir();
+    let len = found.path.to_string_lossy().chars().count();
+    let name = path::file_name(&found.path).unwrap_or_default();
+    Hit {
+        rank: rank(query, name, is_dir, len, is_system(&found.path)),
+        path: found.path,
+        is_dir,
+    }
+}
+
+impl HereTo {
+    fn send(&self, token: u64) {
+        let batch = std::mem::take(&mut *lock(&self.pending));
+        if let Some(inner) = self.me.upgrade().filter(|_| !batch.is_empty()) {
+            inner.intent(move |core| core.on_here_found(token, batch));
+        }
+    }
+}
+
+impl FindSink for HereTo {
+    fn found(&self, _tab: TabId, _token: u64, batch: Vec<Found>) {
+        let hits = batch.into_iter().map(|f| here_hit(&self.query, f));
+        lock(&self.pending).extend(hits);
+    }
+
+    fn progress(&self, _tab: TabId, _token: u64, _: finder::Progress) {}
+
+    fn tick(&self, _tab: TabId, token: u64) {
+        self.send(token);
+    }
+
+    fn ended(&self, _tab: TabId, token: u64, end: finder::FindEnd) {
+        self.send(token);
+        if let Some(inner) = self.me.upgrade() {
+            let end = HereEnd {
+                by_index: end.by_index,
+                truncated: end.truncated,
+                unread: end.unread || end.stopped,
+            };
+            inner.intent(move |core| {
+                core.on_here_done(token, end);
+                Effects::default()
+            });
+        }
     }
 }
 

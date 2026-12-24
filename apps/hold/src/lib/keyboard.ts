@@ -11,8 +11,10 @@
  * with AltGr a character of its own (`\`, `€`, `@`) is typed text, while a key that types its
  * plain letter is Ctrl Alt and the letter.
  *
- * The command line: a character typed in a pane (no key of the table) goes into it, and it takes
- * the keyboard (or to the quick jump, with `letters: "quickJump"`). In the line, its own keys
+ * A character typed in a pane (no key of the table) goes to the quick filter, or with `letters`
+ * to the command line, which then takes the keyboard, or to the quick jump.
+ *
+ * The command line takes the keyboard with Ctrl / too. In the line, its own keys
  * (the table's keys of context `line` or `both`, and Entrée) stay there, the field's editing keys
  * are the field's (Ctrl C, X, V, Z and Y only while it holds text), and ↑ ↓ PgPréc PgSuiv, the
  * function keys and Ctrl or Alt keys give the keyboard back to the list, where they act.
@@ -222,6 +224,8 @@ export interface CommandLineKeys {
   type: (text: string) => void;
   /** A letter for the quick jump (`letters: "quickJump"`, or typed while it shows): it opens with it, or adds it. */
   quickJump: (letter: string) => void;
+  /** A character typed in a pane (`letters: "quickFilter"`): the quick filter opens with it, after the text of the tab's filter. */
+  quickFilter: (letter: string) => void;
   /** The quick jump's badge shows: its keys come first. */
   jumping: boolean;
   /** A key of the quick jump while it shows. */
@@ -279,7 +283,8 @@ function searchKey(
     field.select();
     return;
   }
-  if (webViewKeyInField(press)) event.preventDefault();
+  // (Maj Tab would take the cursor out of the field)
+  if (webViewKeyInField(press) || press.key === "Tab") event.preventDefault();
 }
 
 /** What an arrow scrolls the quick view by, in pixels. */
@@ -504,7 +509,8 @@ export function handleKey(
   event.preventDefault();
   if (action !== null) run(action);
   else if (line && typesCharacter(press)) {
-    if (line.letters === "quickJump") line.quickJump(press.key);
+    if (line.letters === "quickFilter") line.quickFilter(press.key);
+    else if (line.letters === "quickJump") line.quickJump(press.key);
     else line.type(press.key);
   }
 }

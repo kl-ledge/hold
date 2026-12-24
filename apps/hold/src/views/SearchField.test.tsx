@@ -41,6 +41,7 @@ const view = (more: Partial<SearchView> = {}): SearchView => ({
   history: [],
   footer: null,
   contentToo: null,
+  scope: { everywhere: true, label: "Partout", path: null },
   ...more,
 });
 
@@ -53,13 +54,14 @@ afterEach(() => {
   window.innerWidth = width;
 });
 
-const box = () => screen.getByRole("searchbox", { name: "Rechercher partout" }) as HTMLInputElement;
+const box = () => screen.getByRole("searchbox", { name: "Rechercher" }) as HTMLInputElement;
 const idle = { state: "idle" } as const;
 const LONG = "C:\\Users\\jdupont\\Documents\\Comptabilité\\2025\\Relevés bancaires\\Banque postale\\Trimestre 4";
 
 test("the field: its placeholder, Ctrl F in gray, the index's state in its tooltip", () => {
   render(<SearchField view={null} tip="Index à jour · 3 lecteurs" />);
-  expect(box().placeholder).toBe("Rechercher partout");
+  expect(box().placeholder).toBe("Rechercher dans ce dossier");
+  expect(document.querySelector(".hold-search-scope")).toBeNull();
   expect(document.querySelector(".hold-search-kbd")!.textContent).toBe("Ctrl F");
   expect(document.querySelector(".hold-search-field")!.getAttribute("title")).toBe("Index à jour · 3 lecteurs");
   expect(screen.queryByRole("listbox")).toBeNull();
@@ -95,7 +97,7 @@ test("below_960_px_it_is_a_magnifier, which opens the field with the cursor in i
   window.innerWidth = 900;
   render(<SearchField view={null} tip="Index à jour · 3 lecteurs" />);
   expect(screen.queryByRole("searchbox")).toBeNull();
-  const glass = screen.getByRole("button", { name: "Rechercher partout" });
+  const glass = screen.getByRole("button", { name: "Rechercher" });
   expect(glass.classList.contains("hold-search-magnifier")).toBe(true);
   fireEvent.click(glass);
   expect(document.activeElement).toBe(box());
@@ -110,7 +112,7 @@ test("the window narrowed below 960 px turns the closed field into the magnifier
     window.dispatchEvent(new Event("resize"));
   });
   expect(screen.queryByRole("searchbox")).toBeNull();
-  expect(screen.getByRole("button", { name: "Rechercher partout" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Rechercher" })).toBeTruthy();
 });
 
 test("focus() puts the cursor in the field and selects its text; Rust is told once", () => {
@@ -207,4 +209,48 @@ test("the list shows while open with a text or past searches; its buttons and ro
   expect(screen.queryByRole("button", { name: "Ne plus proposer pour E:" })).toBeNull();
   rerender(<SearchField view={view({ open: false, text: "x" })} tip="" />);
   expect(screen.queryByRole("listbox")).toBeNull();
+});
+
+test("the scope shows before the text while open: the folder or « Partout »; a click changes it and leaves the cursor in the field", () => {
+  const scope = { everywhere: false, label: "Projets", path: "D:\\Projets" };
+  const { rerender } = render(<SearchField view={view({ scope })} tip="Index à jour · 3 lecteurs" />);
+  act(() => box().focus());
+  calls.length = 0;
+  const pill = () => document.querySelector<HTMLElement>(".hold-search-scope")!;
+  expect(pill().textContent).toBe("Projets");
+  expect(pill().getAttribute("title")).toBe("D:\\Projets");
+  expect(box().placeholder).toBe("Rechercher dans ce dossier");
+  // (a press on it does not take the cursor from the field)
+  expect(fireEvent.mouseDown(pill())).toBe(false);
+  fireEvent.click(pill());
+  expect(calls).toEqual([["act", "searchScope", 1, 1]]);
+  expect(document.activeElement).toBe(box());
+  rerender(<SearchField view={view()} tip="Index à jour · 3 lecteurs" />);
+  expect(pill().textContent).toBe("Partout");
+  expect(pill().getAttribute("title")).toBe("Index à jour · 3 lecteurs");
+  expect(box().placeholder).toBe("Rechercher partout");
+  rerender(<SearchField view={view({ open: false, text: "x" })} tip="" />);
+  act(() => box().blur());
+  expect(document.querySelector(".hold-search-scope")).toBeNull();
+});
+
+test("a long folder name is cut by the middle in the scope", () => {
+  render(<SearchField view={view({ scope: { everywhere: false, label: "Relevés bancaires 2025 trimestre 4", path: "C:\\x" } })} tip="" />);
+  const pill = document.querySelector(".hold-search-scope")!.textContent!;
+  expect([...pill].length).toBe(18);
+  expect(pill).toContain("…");
+});
+
+test("a press on the magnifier or « Ctrl F » keeps the cursor in the field, or puts it there", () => {
+  render(<SearchField view={view()} tip="" />);
+  for (const part of [".hold-search-glass", ".hold-search-kbd"]) {
+    act(() => box().blur());
+    expect(fireEvent.mouseDown(document.querySelector(part)!), part).toBe(false);
+    expect(document.activeElement, part).toBe(box());
+  }
+  calls.length = 0;
+  fireEvent.click(document.querySelector(".hold-search-glass")!);
+  expect(calls).toEqual([]);
+  // (in the text, the press places the caret)
+  expect(fireEvent.mouseDown(box())).toBe(true);
 });

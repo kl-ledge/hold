@@ -11,6 +11,26 @@ Lot 7, PR A: Berth can open Hold and show a file in it. Tested on Linux; not yet
 - one Hold window: a second `hold.exe` hands what it asks to the Hold that is open, which comes to the front; started while Hold closes, it waits for its end
 - `hold.exe "<dossier>"` opens a tab, or takes the one already on that folder; `hold.exe --select "<chemin>"` puts the cursor on the file, and says so when it is gone or hidden
 
+## 0.6.0 - 2026-12-24
+
+The keyboard: typing filters, Ctrl F starts with the open folder, Ctrl W closes a pane. Tested on Linux and Windows, and in the built app driven by a script on a CI runner; not yet tried by the owner, nor on a real share or USB key.
+
+### Features
+
+- letters typed in a pane filter it, as Ctrl S then these letters; Ctrl / goes to the command line. `letters` in `settings.json` still sends them to the command line (`"commandLine"`) or the quick jump. The change applies once to existing settings too: whoever chose `"commandLine"` on purpose writes it again
+- with two panes, closing the only tab of a pane closes the pane; Ctrl F11 brings it back on the right with its tab
+- Ctrl F searches the open folder and its subfolders first; Tab goes to every indexed drive and back, the text kept, and a pill in the field says which. Escape alone gives the keyboard back. A folder the index does not hold (a share, a USB key, `node_modules`) is walked, its results coming as they are found
+
+### Fixes
+
+- Alt F7 on a folder of a drive whose index is still being built walks the folder instead of answering from the part already indexed
+
+### Known limits
+
+- from an indexed folder, Ctrl F does not search the folders the index leaves out (`node_modules`, `AppData`, `.git`…); opened, they are searched
+- each letter starts the walk of a folder that is not indexed again: on a share that no longer answers, walks may pile up (not measured yet)
+- closing a pane whose only tab runs an Alt F7 search leaves the search running, hidden, as Ctrl F11 does
+
 ## 0.5.0 - 2026-12-23
 
 Lot 5, PR 3: the advanced search and the results tab. Tested on Linux with fake drives, the search's Windows tests run on a real PC; not yet tried in the window nor measured on Windows (docs/recette/2026-12-23-lot-5.md).

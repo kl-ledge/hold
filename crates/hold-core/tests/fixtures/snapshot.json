@@ -565,6 +565,11 @@
       "context": "both"
     },
     {
+      "keys": "Ctrl+/",
+      "action": "commandLine",
+      "context": "both"
+    },
+    {
       "keys": "Ctrl+E",
       "action": "commandHistory",
       "context": "both"
@@ -741,7 +746,7 @@
     },
     {
       "keys": "Tab",
-      "action": "searchLeave",
+      "action": "searchScope",
       "context": "search"
     },
     {
@@ -1016,7 +1021,7 @@
     "version": "0.2.0"
   },
   "prompt": "D:\\Projets\\berth>",
-  "letters": "commandLine",
+  "letters": "quickFilter",
   "functionBar": true,
   "functionKeys": [
     {
