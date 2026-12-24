@@ -1,0 +1,488 @@
+//! The messages between Hold and its agents, and their framing: one JSON value per line.
+//!
+//! A connection opens with [`Hello`], answered by [`Welcome`]; then each [`Request`] travels
+//! in a [`Frame`] and its [`Reply`] in another with the same number. Every path on this wire
+//! is a Windows path.
+
+use std::io::{self, BufRead, Read, Write};
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+
+use crate::search::Advanced;
+use crate::sort::SortSpec;
+
+/// The version of these messages.
+pub const PROTOCOL: u32 = 1;
+
+/// The longest frame, in bytes: one JSON line, its `\n` included.
+pub const MAX_FRAME: usize = 8 * 1024 * 1024;
+
+/// The first message of a connection: who calls, and in which version.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Hello {
+    /// The caller's [`PROTOCOL`].
+    pub protocol: u32,
+    /// The caller's name.
+    pub client: String,
+}
+
+/// Hold's answer to [`Hello`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Welcome {
+    /// Requests are awaited.
+    Ready {
+        /// Hold's [`PROTOCOL`].
+        protocol: u32,
+    },
+    /// No request will be answered.
+    Refused {
+        /// Hold's [`PROTOCOL`].
+        protocol: u32,
+        /// Why, in French.
+        message: String,
+    },
+}
+
+/// A numbered message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Frame<T> {
+    /// The request's number; its reply carries it too, and replies come in any order.
+    pub id: u64,
+    /// The message.
+    pub body: T,
+}
+
+/// What an agent asks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum Request {
+    /// The drives and the panes: [`Reply::Status`].
+    Status,
+    /// A part of a folder's sorted list: [`Reply::Folder`].
+    ListFolder {
+        /// The folder.
+        path: String,
+        /// How many entries to skip.
+        offset: u32,
+        /// How many entries at most.
+        limit: u32,
+        /// The order of the whole list.
+        sort: SortSpec,
+    },
+    /// Names, through the index: [`Reply::Names`].
+    SearchNames {
+        /// The words and wildcards, as typed in Ctrl F.
+        text: String,
+        /// Only under this folder.
+        under: Option<String>,
+        /// Hidden and system entries too.
+        hidden: bool,
+        /// How many results at most.
+        max: u32,
+    },
+    /// An advanced search, as Alt F7's: [`Reply::Files`].
+    SearchFiles {
+        /// What is searched.
+        rule: Advanced,
+        /// How many results at most.
+        max: u32,
+        /// The time given, in seconds.
+        timeout_s: u32,
+    },
+    /// Show `path` in Hold's window: [`Reply::Done`].
+    Show {
+        /// A folder or a file.
+        path: String,
+    },
+}
+
+/// What Hold answers to a [`Request`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Reply {
+    /// To [`Request::Status`].
+    Status(StatusReply),
+    /// To [`Request::ListFolder`].
+    Folder(FolderReply),
+    /// To [`Request::SearchNames`].
+    Names(NamesReply),
+    /// To [`Request::SearchFiles`].
+    Files(FilesReply),
+    /// To a request that returns nothing.
+    Done,
+    /// The request was not carried out.
+    Failed {
+        /// Why, in French.
+        message: String,
+    },
+}
+
+/// A file or a folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Item {
+    /// The full path.
+    pub path: String,
+    /// The last part of the path.
+    pub name: String,
+    /// Whether it is a folder.
+    pub is_dir: bool,
+    /// In bytes; `None` for a result of the index.
+    pub size: Option<u64>,
+    /// Last write, in Unix milliseconds; `None` for a result of the index.
+    pub modified_ms: Option<i64>,
+}
+
+/// A part of a folder's list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderReply {
+    /// The entries asked for.
+    pub items: Vec<Item>,
+    /// How many entries the folder has.
+    pub total: u32,
+}
+
+/// What a search of names found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NamesReply {
+    /// The results.
+    pub items: Vec<Item>,
+    /// There are more results than [`items`](Self::items).
+    pub truncated: bool,
+    /// The drives the index does not cover, so not searched.
+    pub not_indexed: Vec<String>,
+}
+
+/// What an advanced search found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FilesReply {
+    /// The results.
+    pub items: Vec<Item>,
+    /// The search stopped at the number of results asked for.
+    pub truncated: bool,
+    /// The search stopped at the time given.
+    pub timed_out: bool,
+    /// Something could not be read: results may be missing.
+    pub unread: bool,
+}
+
+/// The drives and what the window shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatusReply {
+    /// The drives.
+    pub drives: Vec<DriveInfo>,
+    /// The panes' shown tabs.
+    pub panes: Vec<PaneInfo>,
+}
+
+/// A drive.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DriveInfo {
+    /// Its root.
+    pub root: String,
+    /// Free bytes; `None` when not known.
+    pub free: Option<u64>,
+    /// Size in bytes; `None` when not known.
+    pub total: Option<u64>,
+    /// Whether the name index covers it.
+    pub indexed: bool,
+}
+
+/// What a pane shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PaneInfo {
+    /// The folder shown.
+    pub folder: String,
+    /// Whether the keyboard is in this pane.
+    pub active: bool,
+    /// The paths of the marked entries.
+    pub marked: Vec<String>,
+}
+
+/// Writes `f` as one line. A message longer than [`MAX_FRAME`] is `InvalidData`, and nothing
+/// of it is written.
+pub fn write_frame<T: Serialize>(w: &mut impl Write, f: &T) -> io::Result<()> {
+    // (JSON escapes the control characters: the only `\n` is the one added here)
+    let mut line = serde_json::to_vec(f).map_err(invalid)?;
+    line.push(b'\n');
+    if line.len() > MAX_FRAME {
+        return Err(invalid("frame too long"));
+    }
+    w.write_all(&line)?;
+    w.flush()
+}
+
+/// Reads the next line; `None` at the end. A line longer than [`MAX_FRAME`] or that is not a
+/// `T` is `InvalidData`, one cut before its `\n` is `UnexpectedEof`.
+pub fn read_frame<T: DeserializeOwned>(r: &mut impl BufRead) -> io::Result<Option<T>> {
+    let mut line = Vec::new();
+    r.take(MAX_FRAME as u64).read_until(b'\n', &mut line)?;
+    if line.is_empty() {
+        Ok(None)
+    } else if line.ends_with(b"\n") {
+        serde_json::from_slice(&line).map(Some).map_err(invalid)
+    } else if line.len() == MAX_FRAME {
+        Err(invalid("frame too long"))
+    } else {
+        Err(io::ErrorKind::UnexpectedEof.into())
+    }
+}
+
+fn invalid(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, error)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fmt::Debug;
+    use std::io::{self, BufReader};
+
+    use super::*;
+    use crate::search::{ContentRule, DateRule, Places, SizeRule};
+    use crate::sort::{SortDir, SortKey, SortSpec};
+
+    fn written<T: Serialize>(message: &T) -> Vec<u8> {
+        let mut wire = Vec::new();
+        write_frame(&mut wire, message).unwrap();
+        wire
+    }
+
+    /// Writes every message on one wire, one line each, and reads them all back.
+    fn survive<T: Serialize + DeserializeOwned + PartialEq + Debug>(bodies: Vec<T>) {
+        let frames: Vec<Frame<T>> = bodies
+            .into_iter()
+            .zip(1..)
+            .map(|(body, id)| Frame { id, body })
+            .collect();
+        let wire: Vec<u8> = frames.iter().flat_map(written).collect();
+        let mut reader = wire.as_slice();
+        for frame in &frames {
+            assert_eq!(
+                read_frame::<Frame<T>>(&mut reader).unwrap().as_ref(),
+                Some(frame)
+            );
+        }
+        assert_eq!(read_frame::<Frame<T>>(&mut reader).unwrap(), None);
+    }
+
+    fn item() -> Item {
+        Item {
+            path: r"C:\Docs\été.txt".into(),
+            name: "été.txt".into(),
+            is_dir: false,
+            size: Some(u64::MAX),
+            modified_ms: Some(-1),
+        }
+    }
+
+    fn indexed_item() -> Item {
+        Item {
+            path: r"\\server\share\dir".into(),
+            name: "dir".into(),
+            is_dir: true,
+            size: None,
+            modified_ms: None,
+        }
+    }
+
+    fn rule() -> Advanced {
+        Advanced {
+            content: Some(ContentRule {
+                text: "a \"b\"".into(),
+                case: true,
+                whole_words: false,
+                regex: true,
+            }),
+            size: Some(SizeRule::Over(1024)),
+            modified: Some(DateRule::Since {
+                ms: 1_700_000_000_000,
+            }),
+            ..Advanced::named("*.rs", Places::folders(r"C:\a; D:\b"))
+        }
+    }
+
+    #[test]
+    fn each_message_survives_the_wire() {
+        survive(vec![Hello {
+            protocol: PROTOCOL,
+            client: "hold-mcp 0.7.0".into(),
+        }]);
+        survive(vec![
+            Welcome::Ready { protocol: PROTOCOL },
+            Welcome::Refused {
+                protocol: PROTOCOL,
+                message: "Version inconnue".into(),
+            },
+        ]);
+        survive(vec![
+            Request::Status,
+            Request::ListFolder {
+                path: r"C:\Docs".into(),
+                offset: 200,
+                limit: 100,
+                sort: SortSpec {
+                    key: SortKey::Modified,
+                    dir: SortDir::Desc,
+                },
+            },
+            Request::SearchNames {
+                text: "rapport".into(),
+                under: Some(r"C:\Docs".into()),
+                hidden: true,
+                max: 50,
+            },
+            Request::SearchNames {
+                text: "rapport".into(),
+                under: None,
+                hidden: false,
+                max: 50,
+            },
+            Request::SearchFiles {
+                rule: rule(),
+                max: 10,
+                timeout_s: 30,
+            },
+            Request::Show {
+                path: r"C:\Docs\été.txt".into(),
+            },
+        ]);
+        survive(vec![
+            Reply::Status(StatusReply {
+                drives: vec![DriveInfo {
+                    root: r"C:\".into(),
+                    free: Some(1),
+                    total: None,
+                    indexed: true,
+                }],
+                panes: vec![PaneInfo {
+                    folder: r"C:\Docs".into(),
+                    active: true,
+                    marked: vec![r"C:\Docs\été.txt".into()],
+                }],
+            }),
+            Reply::Folder(FolderReply {
+                items: vec![item(), indexed_item()],
+                total: 2,
+            }),
+            Reply::Names(NamesReply {
+                items: vec![indexed_item()],
+                truncated: true,
+                not_indexed: vec![r"D:\".into()],
+            }),
+            Reply::Files(FilesReply {
+                items: vec![item()],
+                truncated: false,
+                timed_out: true,
+                unread: true,
+            }),
+            Reply::Done,
+            Reply::Failed {
+                message: "Dossier introuvable".into(),
+            },
+        ]);
+    }
+
+    #[test]
+    fn the_wire_is_camel_case_and_tagged_by_kind() {
+        let wire = written(&Frame {
+            id: 7,
+            body: Request::SearchFiles {
+                rule: rule(),
+                max: 10,
+                timeout_s: 30,
+            },
+        });
+        let json: serde_json::Value = serde_json::from_slice(&wire).unwrap();
+        assert_eq!(json["id"], 7);
+        assert_eq!(json["body"]["kind"], "searchFiles");
+        assert_eq!(json["body"]["timeoutS"], 30);
+
+        let wire = written(&Reply::Files(FilesReply {
+            items: vec![item()],
+            truncated: false,
+            timed_out: true,
+            unread: false,
+        }));
+        let json: serde_json::Value = serde_json::from_slice(&wire).unwrap();
+        assert_eq!(json["kind"], "files");
+        assert_eq!(json["timedOut"], true);
+        assert_eq!(json["items"][0]["isDir"], false);
+        assert_eq!(json["items"][0]["modifiedMs"], -1);
+    }
+
+    #[test]
+    fn a_name_with_a_newline_and_quotes_stays_one_line() {
+        let show = Request::Show {
+            path: "C:\\a\n\"b\"\r\n.txt".into(),
+        };
+        let wire = written(&show);
+        assert_eq!(wire.iter().filter(|&&b| b == b'\n').count(), 1);
+        assert_eq!(wire.last(), Some(&b'\n'));
+        assert_eq!(read_frame(&mut wire.as_slice()).unwrap(), Some(show));
+    }
+
+    #[test]
+    fn a_frame_of_the_longest_length_passes() {
+        // (the two quotes and the `\n` make up the rest)
+        let longest = "a".repeat(MAX_FRAME - 3);
+        let wire = written(&longest);
+        assert_eq!(wire.len(), MAX_FRAME);
+        assert_eq!(read_frame(&mut wire.as_slice()).unwrap(), Some(longest));
+    }
+
+    #[test]
+    fn a_frame_too_long_is_refused() {
+        let mut wire = vec![b'a'; MAX_FRAME];
+        wire.push(b'\n');
+        let mut reader = wire.as_slice();
+        let error = read_frame::<String>(&mut reader).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(reader.len(), 1, "nothing is read past the longest frame");
+
+        // a line that never ends is not read for ever
+        let mut endless = BufReader::new(io::repeat(b'a'));
+        let error = read_frame::<String>(&mut endless).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+
+        let mut wire = Vec::new();
+        let error = write_frame(&mut wire, &"a".repeat(MAX_FRAME - 2)).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(wire.is_empty(), "nothing of a refused frame is written");
+    }
+
+    #[test]
+    fn the_end_is_none() {
+        assert_eq!(read_frame::<Request>(&mut io::empty()).unwrap(), None);
+    }
+
+    #[test]
+    fn a_cut_frame_is_an_error() {
+        let wire = written(&Request::Status);
+        for cut in [1, wire.len() - 1] {
+            let error = read_frame::<Request>(&mut &wire[..cut]).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof, "cut at {cut}");
+        }
+    }
+
+    #[test]
+    fn a_whole_line_that_is_no_message_is_invalid() {
+        for line in [&b"{\n"[..], b"{\"kind\":\"format\"}\n", b"\n"] {
+            let error = read_frame::<Request>(&mut &line[..]).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        }
+    }
+}

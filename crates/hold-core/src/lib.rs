@@ -7,6 +7,7 @@
 
 #![warn(missing_docs)]
 
+pub mod agents;
 pub mod archive;
 pub mod command;
 pub mod ctxmenu;
