@@ -12,7 +12,7 @@ use tauri::{
     WindowEvent,
 };
 
-use crate::window::{MAIN, dress, follow_theme, pane_colour, place_of, put};
+use crate::window::{MAIN, dress, follow_scale, follow_theme, pane_colour, place_of, put};
 
 /// Label of the Settings window; `capabilities/settings.json` grants it its commands.
 pub const SETTINGS: &str = "settings";
@@ -21,7 +21,7 @@ pub const SETTINGS: &str = "settings";
 const FIRST_SIZE: (f64, f64) = (1280.0, 800.0);
 
 /// The least its inside is, at 100 %.
-const MIN_SIZE: (f64, f64) = (960.0, 640.0);
+pub(crate) const MIN_SIZE: (f64, f64) = (960.0, 640.0);
 
 /// Held from the look for the window to its making: two requests close together (Ctrl ,
 /// held down) make one window, the second finding it.
@@ -59,7 +59,8 @@ pub fn open(app: &AppHandle, theme: Option<Theme>) -> tauri::Result<()> {
     .zoom_hotkeys_enabled(false)
     .build()?;
     // (« Taille de l'interface » before it shows, as the files window)
-    let _ = window.set_zoom(crate::publish::zoom_of(hub.snapshot().theme.ui_scale));
+    let zoom = crate::publish::zoom_of(hub.snapshot().theme.ui_scale);
+    let _ = window.set_zoom(zoom);
     dress(&window);
     match kept {
         // (it has no maximize button: a place kept maximized by hand opens as it was before)
@@ -76,6 +77,7 @@ pub fn open(app: &AppHandle, theme: Option<Theme>) -> tauri::Result<()> {
             put(&window, None, MIN_SIZE);
         }
     }
+    follow_scale(&window, MIN_SIZE, zoom);
     window.show()?;
     let _ = window.set_focus();
     let handle = app.clone();
