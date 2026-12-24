@@ -72,6 +72,7 @@
     "allow-settings-apply",
     "allow-settings-undo",
     "allow-favorite-edit",
+    "allow-column-width",
     "dialog:allow-open"
   ]
 }
