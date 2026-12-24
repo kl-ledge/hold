@@ -103,7 +103,14 @@ async function render(browser, base, shot) {
       pages[tab.id] ?? { rows: Array.from({ length: Math.min(tab.rowCount, 1024) }, (_, i) => rows(tab.id, i)) },
     ]),
   );
-  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, colorScheme: theme, locale: "fr-FR" });
+  // Taille de l'interface is the webview's zoom: the same window holds fewer CSS px, drawn with more pixels each
+  const zoom = (snapshot.theme.uiScale ?? 100) / 100;
+  const context = await browser.newContext({
+    viewport: { width: Math.round(width / zoom), height: Math.round(height / zoom) },
+    deviceScaleFactor: 2 * zoom,
+    colorScheme: theme,
+    locale: "fr-FR",
+  });
   await context.addInitScript(
     ({ snap, served, text }) => {
       let callbacks = 0;

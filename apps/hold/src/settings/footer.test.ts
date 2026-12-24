@@ -22,6 +22,11 @@ test("the bottom line's texts validated on 2026-12-24", () => {
   expect(said({ key: "commandHistory", value: [] })).toBe("Historique des commandes effacé.");
 });
 
+test("Taille de l’interface: its percent, a no-break space before the sign (decision of the owner, 2026-12-24)", () => {
+  expect(said({ key: "uiScale", value: 125 })).toBe("Taille de l’interface : 125\u00a0%.");
+  expect(said({ key: "uiScale", value: 100 }, true)).toBe("Annulé : Taille de l’interface revient à 100\u00a0%.");
+});
+
 test("the history's note", () => {
   expect(historyText(50)).toBe("50 dernières commandes");
   expect(historyText(12)).toBe("12 dernières commandes");

@@ -200,7 +200,7 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     advanced: null,
     // lot 6: the settings as Rust's fixture has them, and Hold's coral (the theme is the URL's)
     settings: structuredClone(FIXTURE.settings),
-    theme: { theme: "auto", accent: { kind: "hold", name: "coral" }, textSize: "normal" },
+    theme: { theme: "auto", accent: { kind: "hold", name: "coral" }, uiScale: 100 },
   };
   return { snapshot, rows, rowCount, generation };
 }
@@ -1223,24 +1223,21 @@ STATES.push(
   })),
 );
 
-// Taille du texte in the files window (no mockup draws it: the spec gives 12/24, 13/28 and 15/32 px)
-LOT6["taille-petite"] = (s) => {
-  s.theme.textSize = "small";
+// Taille de l'interface (decision of the owner, 2026-12-24: 100 to 200 %, the whole window and Settings): the render
+// zooms as the webview does (window.cjs); no mockup draws it
+LOT6["echelle-100"] = (s) => {
+  s.theme.uiScale = 100;
 };
-LOT6["taille-grande"] = (s) => {
-  s.theme.textSize = "large";
+LOT6["echelle-150"] = (s) => {
+  s.theme.uiScale = 150;
+  s.settings.values.display.uiScale = 150;
 };
 STATES.push(
-  ...["taille-petite", "taille-grande"].map((scene) => ({ name: `fichiers-${scene}`, state: "normal", ops6: scene })),
+  ...["echelle-100", "echelle-150"].map((scene) => ({ name: `fichiers-${scene}`, state: "normal", ops6: scene })),
   // a search's results tab, whose grid has its Dossier column
-  ...["taille-petite", "taille-grande"].map((scene) => ({
-    name: `resultats-${scene}`,
-    state: "normal",
-    ops6: scene,
-    ops5: "fin",
-    split: true,
-    whole: true,
-  })),
+  { name: "resultats-echelle-150", state: "normal", ops6: "echelle-150", ops5: "fin", split: true, whole: true },
+  // the Settings window at the same scale, on its Affichage section
+  ...["echelle-100", "echelle-150"].map((scene) => ({ name: `parametres-${scene}`, state: "normal", ops6: scene, settingsSection: "Affichage" })),
 );
 
 module.exports = { scenario, STATES, THUMBS, thumbOf, LOT3, LOT4, LOT5, LOT6 };

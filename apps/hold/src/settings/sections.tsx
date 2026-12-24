@@ -3,7 +3,7 @@ import type { FavoritesContext } from "./favorites";
 import type { ChangeDetail } from "./footer";
 import { archives, copies, favorites, search, viewer } from "./more";
 import { ACCENT_TINTS } from "../lib/accent";
-import { effectiveTerminal, HOSTS, shellName, sortText } from "./facts";
+import { effectiveTerminal, HOSTS, scaleText, shellName, sortText, UI_SCALES } from "./facts";
 import type { NewTabSortBy, AccentName, Installed, SettingChange, SettingsView, Terminal, ThemeView } from "../lib/snapshot";
 import { RowButton, Segmented, Select, Swatches, Toggle, type Choice, type Swatch } from "./controls";
 
@@ -190,29 +190,30 @@ const display: Section = {
   id: "display",
   name: "Affichage",
   reset: true,
-  lead: "Les colonnes des volets en vue Détails, la taille du texte et les couleurs des fichiers.",
+  lead: "Les colonnes des volets en vue Détails, la taille de l’interface et les couleurs des fichiers.",
   blocks: ({ settings, apply, locked }) => [
     {
-      name: "Liste",
+      name: "Interface",
       rows: [
         {
-          id: "textSize",
-          label: "Taille du texte",
+          id: "uiScale",
+          label: "Taille de l’interface",
           sub: "Ctrl = et Ctrl - la changent aussi",
           controls: (
             <Segmented
-              label="Taille du texte"
-              options={[
-                ["small", "Petite"],
-                ["normal", "Normale"],
-                ["large", "Grande"],
-              ]}
-              value={settings.values.display.textSize}
+              label="Taille de l’interface"
+              options={UI_SCALES.map((scale) => [scale, scaleText(scale)] as const)}
+              value={settings.values.display.uiScale}
               disabled={locked}
-              onPick={(value) => apply({ key: "textSize", value })}
+              onPick={(value) => apply({ key: "uiScale", value })}
             />
           ),
         },
+      ],
+    },
+    {
+      name: "Liste",
+      rows: [
         {
           id: "showHidden",
           label: "Fichiers cachés et système",

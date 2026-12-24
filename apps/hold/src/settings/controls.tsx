@@ -6,7 +6,7 @@ import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
  * one; `onPick`, called with a value other than the chosen one; `disabled`, nothing can be picked.
  * @returns The radio group.
  */
-export function Segmented<T extends string>({
+export function Segmented<T extends string | number>({
   label,
   options,
   value,
