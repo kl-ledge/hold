@@ -564,18 +564,13 @@
 .hold-set-dialog-foot {
   flex: none;
 }
-/* A dialog's body other than a list (Couleurs's rule: its form and its preview): no box above 560 px of height; under
-   it, the one place that scrolls, between the head and the buttons (review-qa C8) */
+/* A dialog's body other than a list (Couleurs's rule: its form and its preview): the one place that scrolls, between
+   the head and the buttons, at every height (review-qa C8, C9). Nothing in it opens over the dialog, so the scroll
+   clips no menu (C2) */
 .hold-set-dialog-body {
-  display: contents;
-}
-@media (height < 560px) {
-  .hold-set-dialog-body {
-    display: block;
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow-y: auto;
-  }
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
 }
 .hold-set-dialog-item {
   display: flex;
