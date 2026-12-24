@@ -47,8 +47,8 @@ function UpdatePill({ update }: { update: UpdateView }) {
  * (lot 5) in the middle of the window, and on the right the update's pill when there is one, the
  * copies' indicator while the copies window is tucked away, then « Deux volets » (Ctrl F11),
  * Réduire, Agrandir and Fermer. The active folder's path is not here: each pane's path line has
- * it. The grips (all that is neither the field nor a button) drag the window and maximise it on a
- * double click; their children let the press through to them.
+ * it (the owner's choice, 2026-12-24). The grips (all that is neither the field nor a button) drag
+ * the window and maximise it on a double click; their children let the press through to them.
  * @param props - `update`, where Hold's own update stands;
  * `split`, two panes shown; `onSplit`, shows or hides the second pane; `indicator`, the copies'
  * indicator or `null`; `search`, « Rechercher partout » or `null`; `indexTip`, its tooltip;
