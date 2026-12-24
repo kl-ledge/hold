@@ -113,6 +113,20 @@ pub enum SettingChange {
     Favorites(serde_json::Value),
 }
 
+/// One step of « Taille de l'interface » (`display.uiScale`): `Ctrl =`, `Ctrl -` and
+/// `Ctrl 0`, in the files window (`act`) as in the Settings window (`ui_scale_step`).
+/// Written `"up"`, `"down"` or `"reset"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UiScaleStep {
+    /// One step bigger (`Ctrl =`).
+    Up,
+    /// One step smaller (`Ctrl -`).
+    Down,
+    /// Back to 100 % (`Ctrl 0`).
+    Reset,
+}
+
 /// A drive of Recherche et index, checked (`on`) or not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DriveChoice {
@@ -513,6 +527,22 @@ impl SettingChange {
 }
 
 impl Core {
+    /// Steps « Taille de l'interface » from the state's own value, so that two quick steps
+    /// give two. At a bound, or at 100 % already for `Reset`, nothing changes and Annuler
+    /// stays as it was; else the step is a change like any, which Annuler puts back.
+    pub fn ui_scale_step(&mut self, step: UiScaleStep) -> Effects {
+        let now = self.prefs.display.ui_scale;
+        let to = match step {
+            UiScaleStep::Up => now.up(),
+            UiScaleStep::Down => now.down(),
+            UiScaleStep::Reset => UiScale::default(),
+        };
+        if to == now {
+            return Effects::default();
+        }
+        self.apply_setting(SettingChange::UiScale(to))
+    }
+
     /// A column's width, pulled by its header in the pane (`display.columns`): kept, saved,
     /// said nowhere and not undone. A column not shown, or a width the same, changes nothing.
     pub fn column_width(&mut self, id: crate::settings::ColumnId, width: u32) -> Effects {

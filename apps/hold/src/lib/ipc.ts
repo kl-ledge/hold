@@ -355,6 +355,14 @@ export const settingsApply = (change: SettingChange) => invoke<void>("settings_a
 export const settingsUndo = () => invoke<void>("settings_undo");
 
 /**
+ * Ctrl =, Ctrl - and Ctrl 0 in the Settings window: « Taille de l'interface » one step from Hold's own value, so two quick
+ * steps give two; « Annuler » undoes the last one. At a bound, or at 100 % for `"reset"`, nothing changes.
+ * @param step - `"up"`, `"down"` or `"reset"`.
+ * @returns The command's pending result.
+ */
+export const uiScaleStep = (step: "up" | "down" | "reset") => invoke<void>("ui_scale_step", { step });
+
+/**
  * A change made in Paramètres › Favoris: saved at once; « Annuler » in the bottom line puts the list back.
  * @param edit - What to change, `{ op, … }`; rows by their address.
  * @returns The command's pending result.
