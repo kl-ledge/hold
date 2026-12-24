@@ -81,19 +81,18 @@ export function tracksOf(cells: readonly Cell[]): string {
 }
 
 /**
- * Which column the edge after a header resizes, and which way: the column left of the edge, else the one right of it
- * (Nom takes what is left and « Dossier » keeps its width); `null` when neither has a width of its own.
+ * Which column the edge after a header resizes, and which way, so that the edge follows the pointer: Nom takes what is
+ * left, so the columns before it are pinned left (an edge resizes the column at its left) and those after it are pinned
+ * right (an edge resizes the column at its right). « Dossier » keeps its width; `null` when the edge resizes nothing.
  * @param cells - The cells.
  * @param i - The header before the edge.
  * @returns The column and the sign of a pull to the right, or `null`.
  */
 export function edgeOf(cells: readonly Cell[], i: number): { id: ColumnId; width: number; sign: 1 | -1 } | null {
-  const left = cells[i];
-  const right = cells[i + 1];
-  if (!left || !right) return null;
-  if (left.id !== "name" && left.id !== "folder" && left.width !== null) return { id: left.id, width: left.width, sign: 1 };
-  if (right.id !== "name" && right.id !== "folder" && right.width !== null) return { id: right.id, width: right.width, sign: -1 };
-  return null;
+  const before = i < cells.findIndex((c) => c.id === "name");
+  const cell = cells[before ? i : i + 1];
+  if (!cells[i + 1] || !cell || cell.id === "name" || cell.id === "folder" || cell.width === null) return null;
+  return { id: cell.id, width: cell.width, sign: before ? 1 : -1 };
 }
 
 /**
