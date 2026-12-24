@@ -127,6 +127,8 @@ Dans une archive, `Entrée` ouvre une copie temporaire du fichier, en lecture se
 | Interface à 100 % | `Ctrl 0` |  |
 | Plein écran | `F11` |  |
 
+`Ctrl =`, `Ctrl -` et `Ctrl 0` changent la taille de l’interface des deux fenêtres : dans la fenêtre des fichiers, depuis la liste ; dans Paramètres, partout, y compris depuis « Chercher un réglage ». Une touche choisie sans `Ctrl` (par exemple `+`) n’agit pas quand un champ de saisie a le clavier : le caractère s’y écrit. Sur un clavier AZERTY, ce sont le `=` à droite de `)`, le `-` du 6 et le `0` de la rangée des chiffres ; le pavé numérique ne sert pas (`Ctrl Num-` reste « Tout désélectionner »).
+
 ## Recherche
 
 | Action | Raccourci | Autre combinaison |
