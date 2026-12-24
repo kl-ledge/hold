@@ -1,6 +1,6 @@
 //! The agents in the state: their names, and what `status` tells them.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::tests::{Feed, dir, file, listed, tab_view};
 use super::*;
@@ -58,6 +58,38 @@ fn status_gives_the_marked_entries_only() {
 }
 
 #[test]
+fn status_gives_the_first_marked_and_counts_them_all() {
+    let entries = |n: usize| (0..n).map(|i| file(&format!("f{i:04}"), 1)).collect();
+    let marked = |n: usize| {
+        let mut core = listed(r"D:\x", entries(n));
+        core.act(Action::MarkAll, 10, 1);
+        core.agent_status().panes.remove(0)
+    };
+    let pane = marked(1000);
+    assert_eq!((pane.marked.len(), pane.marked_total), (1000, 1000));
+    let pane = marked(1001);
+    assert_eq!((pane.marked.len(), pane.marked_total), (1000, 1001));
+    assert_eq!(pane.marked[0], r"D:\x\f0000");
+    assert_eq!(pane.marked[999], r"D:\x\f0999");
+}
+
+/// Before the drives are read, nothing says what a search leaves out.
+#[test]
+fn what_the_index_leaves_out_is_not_known_before_the_drives() {
+    let mut core = listed(r"D:\x", vec![]);
+    assert_eq!(core.agent_not_indexed(None), None);
+    let under = Path::new(r"D:\x");
+    assert_eq!(
+        core.agent_not_indexed(Some(under)),
+        Some(vec![r"D:\".into()])
+    );
+    core.set_drives(vec![drive('D', DriveKind::Fixed, 0)]);
+    assert_eq!(core.agent_not_indexed(None), Some(vec![r"D:\".into()]));
+    core.on_index_state(vec![(PathBuf::from(r"D:\"), RootState::Ready)]);
+    assert_eq!(core.agent_not_indexed(None), Some(vec![]));
+}
+
+#[test]
 fn status_gives_each_pane_s_folder() {
     let mut core = listed(r"D:\x", vec![]);
     let folders = |core: &Core| -> Vec<(String, bool)> {
@@ -106,8 +138,8 @@ fn status_gives_the_drives_and_whether_the_index_covers_them() {
         ]
     );
     // everywhere: the fixed drives; under a folder: its own drive, whatever it is
-    assert_eq!(core.agent_not_indexed(None), [r"D:\"]);
-    let under = |path: &str| core.agent_not_indexed(Some(std::path::Path::new(path)));
+    assert_eq!(core.agent_not_indexed(None), Some(vec![r"D:\".into()]));
+    let under = |path: &str| core.agent_not_indexed(Some(Path::new(path))).unwrap();
     assert_eq!(under(r"C:\a"), Vec::<String>::new());
     assert_eq!(under(r"E:\a"), [r"E:\"]);
     assert_eq!(under(r"\\nas\photos\a"), [r"\\nas\photos"]);

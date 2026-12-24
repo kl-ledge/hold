@@ -8,6 +8,10 @@ use crate::drive::DriveKind;
 use crate::path;
 use crate::search::{RootState, root_letter};
 
+/// The most marked entries [`Core::agent_status`] names in a pane: a reply has a longest size, and
+/// their paths are written under the state's lock.
+const MARKED: usize = 1000;
+
 /// One connection of an agent; never given again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct AgentId(pub u64);
@@ -53,8 +57,8 @@ impl Core {
     }
 
     /// The drives and the panes shown, as agents ask for them: of each pane, the entries marked
-    /// that its list shows, never the one under the cursor. A results tab counts as the folder it
-    /// was on before.
+    /// that its list shows, the first 1 000 and their count, never the one under the cursor.
+    /// A results tab counts as the folder it was on before.
     pub fn agent_status(&self) -> StatusReply {
         let drives = self.drives.iter().map(|d| {
             let known = |bytes: u64| (d.total > 0).then_some(bytes);
@@ -68,11 +72,13 @@ impl Core {
         let panes = self.panes[..self.shown()].iter().enumerate();
         let panes = panes.map(|(p, pane)| {
             let tab = &pane.tabs[pane.active];
-            let marked = tab.list.order.iter().filter(|&&i| tab.marks.is(i));
+            let marked = || tab.list.order.iter().filter(|&&i| tab.marks.is(i));
             PaneInfo {
                 folder: text(tab.kept_path()),
                 active: p == self.active_pane,
-                marked: marked
+                marked_total: marked().count() as u32,
+                marked: marked()
+                    .take(MARKED)
                     .filter_map(|&i| tab.list.entries.get(i as usize))
                     .map(|e| text(&path::join(tab.path(), &e.name)))
                     .collect(),
@@ -85,17 +91,19 @@ impl Core {
     }
 
     /// The roots a search of names leaves out, in part or whole: under a folder, its own when its
-    /// index is not ready; everywhere, those of the fixed drives whose index is not.
-    pub fn agent_not_indexed(&self, under: Option<&Path>) -> Vec<String> {
+    /// index is not ready; everywhere, those of the fixed drives whose index is not, or `None` while
+    /// the drives are not known.
+    pub fn agent_not_indexed(&self, under: Option<&Path>) -> Option<Vec<String>> {
         let roots: Vec<PathBuf> = match under {
             Some(folder) => path::root(folder).into_iter().collect(),
+            None if self.drives.is_empty() => return None,
             None => {
                 let fixed = self.drives.iter().filter(|d| d.kind == DriveKind::Fixed);
                 fixed.map(|d| d.root.clone()).collect()
             }
         };
         let left_out = roots.iter().filter(|r| !self.index_ready(r));
-        left_out.map(|r| text(r)).collect()
+        Some(left_out.map(|r| text(r)).collect())
     }
 
     /// What the state was given of the system (the local time, Windows' messages), for the

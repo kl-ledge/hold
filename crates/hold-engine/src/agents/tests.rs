@@ -24,7 +24,7 @@ use hold_core::sort::{SortDir, SortKey, SortSpec};
 use hold_core::state::{AccountJob, ConnectError, Core, Effects, Env, SearchJob};
 
 use super::{AgentSources, Agents, Wire, session};
-use crate::finder::{FindIndex, FindSkip, FindSource, Member};
+use crate::finder::{FindIndex, FindSkip, FindSource, LateIndex, Member};
 use crate::hub::{FRAME, Hub, HubConfig, HubHandle, Outside, SearchConfig};
 use crate::lister::DirSource;
 use crate::search::{SearchService, SearchStart};
@@ -278,6 +278,24 @@ fn shown(core: &Core) -> String {
 
 /// A Hold on `D:\x`, listed; `C:` and `D:` are fixed drives, `D:` alone is indexed.
 fn rig() -> Rig {
+    let r = rig_starting(|fake| fake);
+    let fixed = |letter: char| Drive {
+        root: format!(r"{letter}:\").into(),
+        letter,
+        kind: DriveKind::Fixed,
+        total: 100,
+        free: 10,
+        ..Drive::wsl()
+    };
+    let hub = r.hub();
+    hub.drives_sink().drives(vec![fixed('C'), fixed('D')]);
+    hub.intent_wait(|core| core.on_index_state(vec![(PathBuf::from(r"D:\"), RootState::Ready)]));
+    r
+}
+
+/// A Hold on `D:\x`, listed, that has heard neither of the drives nor of their index, which is
+/// what `index` gives.
+fn rig_starting(index: impl FnOnce(Arc<Fake>) -> Arc<dyn FindIndex>) -> Rig {
     let fake = Arc::new(Fake::default());
     let (asked, ctrl_f) = mpsc::channel();
     let core = Core::new(Settings::default(), PathBuf::from(r"D:\x"), Env::plain());
@@ -309,16 +327,6 @@ fn rig() -> Rig {
         },
     );
     hub.intent(Core::start);
-    let fixed = |letter: char| Drive {
-        root: format!(r"{letter}:\").into(),
-        letter,
-        kind: DriveKind::Fixed,
-        total: 100,
-        free: 10,
-        ..Drive::wsl()
-    };
-    hub.drives_sink().drives(vec![fixed('C'), fixed('D')]);
-    hub.intent_wait(|core| core.on_index_state(vec![(PathBuf::from(r"D:\"), RootState::Ready)]));
     until("the first listing", || {
         hub.snapshot().panes[0].tab.listing == ListingState::Ready
     });
@@ -326,7 +334,7 @@ fn rig() -> Rig {
     let (to_front, handle) = (Mutex::new(to_front), hub.handle());
     let sources = AgentSources {
         dirs: fake.clone(),
-        index: fake.clone(),
+        index: index(fake.clone()),
         find: fake.clone(),
         front: Arc::new(move || {
             let thread = std::thread::current().name().map(String::from);
@@ -597,6 +605,55 @@ fn a_name_search_under_a_folder_says_what_is_not_indexed() {
     assert_eq!(under(r"C:\x"), (0, false, vec![r"C:\".to_string()]));
     let refused = agent.refused(names("rapport", Some(r"D:\exclu"), 100));
     assert!(refused.contains(r"D:\exclu"), "{refused}");
+}
+
+/// A Hold started by the agent's own call: nothing found must not read as nothing there.
+#[test]
+fn a_search_before_the_drives_are_known_never_claims_to_be_whole() {
+    let r = rig_starting(|_| Arc::new(LateIndex::default()));
+    let mut agent = r.agent();
+    let everywhere = Request::SearchFiles {
+        rule: Advanced::named("a.txt", Places::Indexed),
+        max: 10,
+        timeout_s: 60,
+    };
+    let starting = "Hold démarre : les lecteurs ne sont pas encore connus, réessayez.";
+    assert_eq!(agent.refused(names("a.txt", None, 10)), starting);
+    assert_eq!(agent.refused(everywhere), starting);
+    // under a folder: its drive is said left out, and a file search walks it
+    let Reply::Names(n) = agent.ask(names("a.txt", Some(r"D:\x"), 10)) else {
+        panic!("no names");
+    };
+    assert_eq!((n.items.len(), n.not_indexed), (0, vec![r"D:\".into()]));
+    let Reply::Files(f) = agent.ask(files("a.txt", r"D:\x")) else {
+        panic!("no files");
+    };
+    assert_eq!(found(&f.items), ["a.txt"]);
+}
+
+/// The drives known, their index not started yet.
+#[test]
+fn a_search_before_the_index_names_the_drives_it_left_out() {
+    let r = rig_starting(|_| Arc::new(LateIndex::default()));
+    r.hub().drives_sink().drives(vec![Drive {
+        root: r"C:\".into(),
+        letter: 'C',
+        kind: DriveKind::Fixed,
+        ..Drive::wsl()
+    }]);
+    let mut agent = r.agent();
+    let Reply::Names(n) = agent.ask(names("a.txt", None, 10)) else {
+        panic!("no names");
+    };
+    assert_eq!((n.items.len(), n.not_indexed), (0, vec![r"C:\".into()]));
+    let Reply::Files(f) = agent.ask(Request::SearchFiles {
+        rule: Advanced::named("a.txt", Places::Indexed),
+        max: 10,
+        timeout_s: 60,
+    }) else {
+        panic!("no files");
+    };
+    assert!(f.items.is_empty() && f.unread);
 }
 
 #[test]

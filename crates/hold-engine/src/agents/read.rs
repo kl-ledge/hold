@@ -30,6 +30,7 @@ const LONGEST: u32 = 60;
 const STOPPING: Duration = Duration::from_secs(2);
 
 const CLOSING: &str = "Hold se ferme.";
+const STARTING: &str = "Hold démarre : les lecteurs ne sont pas encore connus, réessayez.";
 const STOPPED: &str = "La demande a été arrêtée.";
 const NOT_STARTED: &str = "La recherche n'a pas pu démarrer.";
 
@@ -112,6 +113,14 @@ fn unlisted(error: ListError, dir: &Path, env: &Env) -> String {
     }
 }
 
+/// The drives a search of the index leaves out ([`Core::agent_not_indexed`]). Refused while they
+/// are not known: its empty answer would pass for a whole one.
+fn left_out(session: &Session, under: Option<&Path>) -> Result<Vec<String>, String> {
+    let read = |core: &Core| core.agent_not_indexed(under);
+    let left_out = session.agents.hub.read(read).ok_or(CLOSING)?;
+    left_out.ok_or_else(|| STARTING.into())
+}
+
 fn search_names(
     session: &Session,
     text: &str,
@@ -122,10 +131,7 @@ fn search_names(
     let agents = &session.agents;
     let under = under.map(absolute).transpose()?;
     // (before the search: a drive ready meanwhile is said left out rather than whole)
-    let not_indexed = agents
-        .hub
-        .read(|core| core.agent_not_indexed(under.as_deref()))
-        .ok_or(CLOSING)?;
+    let not_indexed = left_out(session, under.as_deref())?;
     let max = max.clamp(1, MOST) as usize;
     let query = Query::parse(text);
     // one more than given, to know there are more
@@ -205,10 +211,7 @@ fn search_files(
             }
         }
         // (the drives left out are not searched)
-        Places::Indexed => {
-            let left_out = agents.hub.read(|core| core.agent_not_indexed(None));
-            unread = !left_out.ok_or(CLOSING)?.is_empty();
-        }
+        Places::Indexed => unread = !left_out(session, None)?.is_empty(),
     }
     let max = max.clamp(1, MOST) as usize;
     let given = Duration::from_secs(timeout_s.clamp(1, LONGEST).into());
