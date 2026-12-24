@@ -12,7 +12,7 @@ use crate::look::{AccentWorn, BerthAccent, BerthLook, BerthTheme, Worn};
 use crate::open_request::OpenRequest;
 use crate::settings::{
     Accent, NewTabAt, NewTabPath, NewTabSort, NewTabSortBy, Shell, StartupPanes, StartupTabs,
-    Terminal, TerminalHost, TextSize, ThemeChoice,
+    Terminal, TerminalHost, ThemeChoice, UiScale,
 };
 use crate::sort::{SortDir, SortKey};
 
@@ -44,6 +44,10 @@ fn two_tabs() -> Core {
     core
 }
 
+fn scale(percent: u16) -> UiScale {
+    UiScale::new(percent).unwrap()
+}
+
 fn tabs(core: &Core) -> Vec<String> {
     core.panes[0]
         .tabs
@@ -59,7 +63,7 @@ fn every_new_setting_applies_and_undoes() {
         SettingChange::Accent(Some(Accent::Lavender)),
         SettingChange::StartupTabs(StartupTabs::Home),
         SettingChange::StartupPanes(StartupPanes::Two),
-        SettingChange::TextSize(TextSize::Large),
+        SettingChange::UiScale(scale(150)),
         SettingChange::NewTabView(View::Icons),
         SettingChange::NewTabSort(NewTabSort {
             by: NewTabSortBy::Modified,
@@ -233,6 +237,32 @@ fn hold_exe_select_opens_where_position_says_as_a_new_tab() {
     wears_a_new_tabs_look(&tab);
 }
 
+/// `Ctrl =`, `Ctrl -` and `Ctrl 0` step « Taille de l'interface » as the setting would,
+/// for Annuler too, and do nothing at a bound.
+#[test]
+fn the_interface_size_keys_step_within_their_bounds() {
+    let mut core = two_tabs();
+    let at = |core: &Core| core.snapshot().theme.ui_scale.percent();
+    core.act(Action::UiScaleDown, 10, 1);
+    assert_eq!(at(&core), 100, "100 % is the smallest");
+    assert!(core.snapshot().settings.last.is_none(), "no change to undo");
+    for want in [125, 150, 175, 200, 200] {
+        core.act(Action::UiScaleUp, 10, 1);
+        assert_eq!(at(&core), want);
+    }
+    core.act(Action::UiScaleDown, 10, 1);
+    assert_eq!(at(&core), 175);
+    core.act(Action::UiScaleReset, 10, 1);
+    assert_eq!(at(&core), 100);
+    core.undo_setting();
+    assert_eq!(at(&core), 175, "Annuler puts the last step back");
+    assert_eq!(
+        core.settings().prefs.display.ui_scale,
+        scale(175),
+        "and it is saved"
+    );
+}
+
 #[test]
 fn ctrl_comma_opens_the_settings_window() {
     let mut core = listed(r"D:\x", vec![]);
@@ -386,7 +416,7 @@ fn the_theme_follows_berth_and_hold_s_own_choice() {
     ));
     assert_eq!(s.settings.berth, Some(BerthAccent::Windows));
     core.apply_setting(SettingChange::Theme(ThemeChoice::Light));
-    core.apply_setting(SettingChange::TextSize(TextSize::Small));
+    core.apply_setting(SettingChange::UiScale(scale(125)));
     let s = core.snapshot();
     assert_eq!(s.theme.theme, Worn::Light);
     assert_eq!(
@@ -395,21 +425,21 @@ fn the_theme_follows_berth_and_hold_s_own_choice() {
             name: Accent::Coral
         }
     );
-    assert_eq!(s.theme.text_size, TextSize::Small);
+    assert_eq!(s.theme.ui_scale, scale(125));
 }
 
 #[test]
 fn a_file_read_again_applies_the_new_settings_it_changed() {
     let mut core = listed(r"D:\x", vec![]);
     let before = core.settings();
-    core.apply_setting(SettingChange::TextSize(TextSize::Large));
+    core.apply_setting(SettingChange::UiScale(scale(150)));
     let mut read = before.clone();
     read.prefs.theme = ThemeChoice::Dark;
     core.reload_settings(Some(before), read, Vec::new());
     assert_eq!(core.prefs.theme, ThemeChoice::Dark, "the file's");
     assert_eq!(
-        core.prefs.display.text_size,
-        TextSize::Large,
+        core.prefs.display.ui_scale,
+        scale(150),
         "the window's, kept"
     );
     assert!(core.snapshot().settings.last.unwrap().undoable);
@@ -488,7 +518,7 @@ fn a_reset_s_annuler_goes_when_the_file_changes_one_of_its_settings() {
 fn every_section_resets_to_settings_defaults() {
     let mut core = listed(r"D:\x", vec![]);
     core.apply_setting(SettingChange::ShowHidden(true));
-    core.apply_setting(SettingChange::TextSize(TextSize::Small));
+    core.apply_setting(SettingChange::UiScale(scale(125)));
     core.apply_setting(SettingChange::FunctionBar(false));
     core.apply_setting(SettingChange::Letters(crate::settings::Letters::QuickJump));
     core.apply_setting(SettingChange::CommandLine(false));

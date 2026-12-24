@@ -10,7 +10,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::settings::{Accent, Prefs, TextSize, ThemeChoice};
+use crate::settings::{Accent, Prefs, ThemeChoice, UiScale};
 
 /// Berth's theme.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -133,8 +133,8 @@ pub struct ThemeView {
     pub theme: Worn,
     /// The accent.
     pub accent: AccentWorn,
-    /// The text's size (`display.textSize`).
-    pub text_size: TextSize,
+    /// The interface's size (`display.uiScale`).
+    pub ui_scale: UiScale,
 }
 
 /// What `prefs` asks for, given Berth's settings (`None`: Berth not installed) and Windows'
@@ -190,7 +190,7 @@ pub fn worn(
     ThemeView {
         theme,
         accent,
-        text_size: prefs.display.text_size,
+        ui_scale: prefs.display.ui_scale,
     }
 }
 

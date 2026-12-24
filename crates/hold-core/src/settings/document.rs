@@ -10,6 +10,10 @@ use super::schema::Settings;
 /// known keys, so removed from the document when Hold no longer writes them.
 const SKIPPED_WHEN_EMPTY: &[&str] = &["keymap", "editor"];
 
+/// Keys an earlier Hold wrote that a newer setting replaced, by their place: read once as
+/// the newer one, then removed from the document (`display.textSize`, now `display.uiScale`).
+const REPLACED: &[(&str, &str)] = &[("display", "textSize")];
+
 /// `settings` laid over `document`: an object is merged key by key (a key `document` has
 /// and `settings` does not write stays where it is, a key `settings` adds goes at the end),
 /// any other value is replaced. A known top-level key that `settings` no longer writes is
@@ -31,6 +35,11 @@ pub fn merged(document: &Value, settings: &Settings) -> Value {
     for key in SKIPPED_WHEN_EMPTY {
         if !written.contains_key(*key) {
             out.shift_remove(*key);
+        }
+    }
+    for (parent, key) in REPLACED {
+        if let Some(Value::Object(o)) = out.get_mut(*parent) {
+            o.shift_remove(*key);
         }
     }
     for (key, value) in std::mem::take(&mut written) {
@@ -123,6 +132,16 @@ mod tests {
         assert!(out.get("editor").is_none());
         assert!(out.get("keymap").is_none());
         assert_eq!(out["zzz"], json!(1));
+    }
+
+    /// The owner's choice (2026-12-24): « Taille du texte » is read once as the interface's
+    /// size, then leaves the file; what else `display` holds stays.
+    #[test]
+    fn a_text_size_written_before_leaves_the_file_as_its_scale() {
+        let document = json!({ "version": 3, "display": { "textSize": "large", "zzz": 1 } });
+        let s: Settings = serde_json::from_value(document.clone()).unwrap();
+        let out = merged(&document, &s);
+        assert_eq!(out["display"], json!({ "zzz": 1, "uiScale": 125 }));
     }
 
     #[test]

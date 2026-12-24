@@ -9,7 +9,7 @@ use crate::favorites;
 use crate::keymap::effective;
 use crate::settings::{
     Accent, Letters, NewTabAt, NewTabPath, NewTabSort, Prefs, Settings, StartupPanes, StartupTabs,
-    Terminal, TextSize, ThemeChoice,
+    Terminal, ThemeChoice, UiScale,
 };
 use crate::state::View;
 
@@ -34,8 +34,8 @@ pub enum SettingChange {
     StartupTabs(StartupTabs),
     /// Volets at launch (`startup.panes`).
     StartupPanes(StartupPanes),
-    /// Taille du texte (`display.textSize`).
-    TextSize(TextSize),
+    /// Taille de l'interface (`display.uiScale`): `Ctrl =`, `Ctrl -` and `Ctrl 0` too.
+    UiScale(UiScale),
     /// Vue d'un nouvel onglet (`panes.newTabView`).
     NewTabView(View),
     /// Tri d'un nouvel onglet (`panes.newTabSort`).
@@ -67,7 +67,7 @@ pub enum SettingChange {
 pub enum SettingsSection {
     /// Général: theme, accent, startup tabs and panes.
     General,
-    /// Affichage: text size, hidden files.
+    /// Affichage: the interface's size, hidden files.
     Display,
     /// Volets et onglets: the new tab's view, sort, path and position, the function key bar,
     /// a letter alone.
@@ -89,7 +89,7 @@ impl SettingsSection {
                 SettingChange::StartupPanes(p.startup.panes),
             ],
             Self::Display => vec![
-                SettingChange::TextSize(p.display.text_size),
+                SettingChange::UiScale(p.display.ui_scale),
                 SettingChange::ShowHidden(d.show_hidden),
             ],
             Self::Panes => vec![
@@ -262,7 +262,7 @@ impl SettingChange {
             Self::Accent(_) => "accent",
             Self::StartupTabs(_) => "startupTabs",
             Self::StartupPanes(_) => "startupPanes",
-            Self::TextSize(_) => "textSize",
+            Self::UiScale(_) => "uiScale",
             Self::NewTabView(_) => "newTabView",
             Self::NewTabSort(_) => "newTabSort",
             Self::NewTabPath(_) => "newTabPath",
@@ -361,7 +361,7 @@ impl Core {
             SettingChange::Accent(_) => SettingChange::Accent(p.accent),
             SettingChange::StartupTabs(_) => SettingChange::StartupTabs(p.startup.tabs),
             SettingChange::StartupPanes(_) => SettingChange::StartupPanes(p.startup.panes),
-            SettingChange::TextSize(_) => SettingChange::TextSize(p.display.text_size),
+            SettingChange::UiScale(_) => SettingChange::UiScale(p.display.ui_scale),
             SettingChange::NewTabView(_) => SettingChange::NewTabView(p.panes.new_tab_view),
             SettingChange::NewTabSort(_) => SettingChange::NewTabSort(p.panes.new_tab_sort),
             SettingChange::NewTabPath(_) => SettingChange::NewTabPath(p.panes.new_tab_path),
@@ -422,8 +422,8 @@ impl Core {
             SettingChange::StartupPanes(v) => {
                 SettingChange::StartupPanes(swap(&mut self.prefs.startup.panes, v))
             }
-            SettingChange::TextSize(v) => {
-                SettingChange::TextSize(swap(&mut self.prefs.display.text_size, v))
+            SettingChange::UiScale(v) => {
+                SettingChange::UiScale(swap(&mut self.prefs.display.ui_scale, v))
             }
             SettingChange::NewTabView(v) => {
                 SettingChange::NewTabView(swap(&mut self.prefs.panes.new_tab_view, v))
@@ -511,7 +511,7 @@ impl Core {
         pref!("accent", accent);
         pref!("startupTabs", startup.tabs);
         pref!("startupPanes", startup.panes);
-        pref!("textSize", display.text_size);
+        pref!("uiScale", display.ui_scale);
         pref!("newTabView", panes.new_tab_view);
         pref!("newTabSort", panes.new_tab_sort);
         pref!("newTabPath", panes.new_tab_path);

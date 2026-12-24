@@ -9,7 +9,7 @@ use std::sync::Mutex;
 
 use hold_core::look::Worn;
 use hold_core::messages::OpenFailure;
-use hold_core::settings::Terminal;
+use hold_core::settings::{Terminal, UiScale};
 use hold_core::snapshot::Snapshot;
 use hold_core::state::{AccountJob, ConnectError};
 use hold_core::terminal::Installed;
@@ -30,6 +30,14 @@ pub struct TauriOut {
     log_file: Option<Mutex<File>>,
     /// The theme the windows wear, as last published.
     worn: Mutex<Option<Worn>>,
+    /// The scale each window (files, Settings) was zoomed to; `None` while it is not open.
+    zoomed: Mutex<[Option<UiScale>; 2]>,
+}
+
+/// WebView2's zoom factor for « Taille de l'interface »: the whole page, title bar included,
+/// on top of Windows' own scale. The views scale nothing themselves.
+pub(crate) fn zoom_of(scale: UiScale) -> f64 {
+    f64::from(scale.percent()) / 100.0
 }
 
 /// The window theme for `worn`: `None` follows Windows.
@@ -59,6 +67,7 @@ impl TauriOut {
             app,
             log_file,
             worn: Mutex::new(None),
+            zoomed: Mutex::new([None, None]),
         }
     }
 
@@ -99,9 +108,31 @@ impl TauriOut {
     }
 }
 
+impl TauriOut {
+    /// « Taille de l'interface » changed, or a window opened: each open window is zoomed to
+    /// it, once. A window closed is zoomed again when it opens.
+    fn zoom(&self, scale: UiScale) {
+        let mut zoomed = self
+            .zoomed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for (label, last) in [MAIN, SETTINGS].into_iter().zip(zoomed.iter_mut()) {
+            match self.app.get_webview_window(label) {
+                None => *last = None,
+                Some(_) if *last == Some(scale) => {}
+                Some(window) => match window.set_zoom(zoom_of(scale)) {
+                    Ok(()) => *last = Some(scale),
+                    Err(e) => self.log(&format!("zoom {label}: {e}")),
+                },
+            }
+        }
+    }
+}
+
 impl Outside for TauriOut {
     fn publish(&self, snapshot: &Snapshot) {
         self.wear(snapshot.theme.theme);
+        self.zoom(snapshot.theme.ui_scale);
         if let Err(e) = self.app.emit(SNAPSHOT_EVENT, snapshot) {
             self.log(&format!("publish: {e}"));
         }
@@ -195,5 +226,19 @@ impl Outside for TauriOut {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let _ = writeln!(file, "{line}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_step_of_the_interface_s_size_is_its_zoom_factor() {
+        let zooms: Vec<f64> = UiScale::STEPS
+            .into_iter()
+            .map(|p| zoom_of(UiScale::new(p).unwrap()))
+            .collect();
+        assert_eq!(zooms, [1.0, 1.25, 1.5, 1.75, 2.0]);
     }
 }
