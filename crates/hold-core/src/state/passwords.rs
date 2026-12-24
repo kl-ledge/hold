@@ -60,6 +60,13 @@ struct Ask {
 #[derive(Debug, Default)]
 pub(crate) struct Asks(Vec<Ask>);
 
+impl Asks {
+    /// No password is asked.
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
 impl Core {
     /// Opens the password window of `archive` for `waiting`, which goes on once the right one is
     /// typed. `wrong`: the one kept for it, or given with it, was not the right one. Asked again

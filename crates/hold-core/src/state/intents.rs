@@ -6,7 +6,9 @@ use std::sync::Arc;
 use super::archives::folder_on_disk;
 use super::passwords::Waiting;
 use super::tab::{Cursor, DirSize, Fallback, ListState, Listing, Missing, Target};
-use super::{Core, Effects, ListJob, OpenJob, Pane, ResortJob, SizeJob, SortJob, Tab, View};
+use super::{
+    Core, Effects, ListJob, OpenJob, Pane, ResortJob, SizeJob, SortJob, Tab, TerminalJob, View,
+};
 use crate::archive::{ArchiveFault, ArchivePlace, Place, opens_on_enter};
 use crate::entry::Entry;
 use crate::history::{History, came_from};
@@ -164,6 +166,48 @@ impl Core {
             }
             Action::ToggleHidden => self.toggle_hidden(&mut fx),
             Action::Quit => self.quit(&mut fx),
+            Action::Settings => fx.open_settings = true,
+            Action::UiScaleUp | Action::UiScaleDown | Action::UiScaleReset => {
+                let now = self.prefs.display.ui_scale;
+                let to = match action {
+                    Action::UiScaleUp => now.up(),
+                    Action::UiScaleDown => now.down(),
+                    _ => crate::settings::UiScale::default(),
+                };
+                // (at a bound, or at 100 % already: no change, nothing for Annuler)
+                if to != now {
+                    fx.merge(self.apply_setting(super::settings::SettingChange::UiScale(to)));
+                }
+            }
+            Action::OpenTerminal => {
+                let at = self.tab(p, t);
+                let (tab, results) = (at.id, at.results_disk_folder());
+                // (a terminal cannot start inside an archive: beside it; nor in results)
+                let dir = results.unwrap_or_else(|| self.disk_folder(p, t));
+                let chosen = self.prefs.command_line.terminal.as_ref();
+                // (none chosen: the default that is there, without alert; not found yet:
+                // the one chosen as it is, or Windows Terminal and PowerShell 7)
+                let (terminal, fell_back, missing) = match (&self.terminals, chosen) {
+                    (Some(pc), Some(chosen)) => {
+                        let (opened, fell_back) = pc.resolve(chosen);
+                        (opened, fell_back, pc.missing(chosen))
+                    }
+                    (Some(pc), None) => (pc.default_terminal(), false, Vec::new()),
+                    (None, chosen) => (chosen.cloned().unwrap_or_default(), false, Vec::new()),
+                };
+                // (the alert line says it once a session)
+                if fell_back && !self.terminal_fell_back {
+                    self.terminal_fell_back = true;
+                    self.tab_mut(p, t).alert =
+                        Some(crate::messages::terminal_fell_back(&missing, &terminal));
+                }
+                fx.terminal = Some(TerminalJob {
+                    tab,
+                    dir,
+                    terminal,
+                    fell_back,
+                });
+            }
             Action::OtherPane => {
                 // (with the quick view open, Tab gives it the keyboard: the view's work)
                 if self.shown() == 2 && !self.preview.quick {
@@ -1159,7 +1203,10 @@ impl Core {
         } else if tab.inside() {
             let entry = entry.clone();
             self.open_member(p, t, &entry, fx);
-        } else if opens_on_enter(&entry.name) {
+        } else if opens_on_enter(&entry.name)
+            && self.prefs.archives.enter_opens == crate::settings::EnterOpens::Folder
+        {
+            // (« L'ouvre avec son programme »: as any file; Ctrl PgSuiv still enters it)
             self.go(p, t, Step::Into(to), fx);
         } else {
             fx.open.push(OpenJob {
@@ -1439,7 +1486,7 @@ impl Core {
         }
     }
 
-    fn toggle_hidden(&mut self, fx: &mut Effects) {
+    pub(super) fn toggle_hidden(&mut self, fx: &mut Effects) {
         self.show_hidden = !self.show_hidden;
         for p in 0..self.panes.len() {
             for t in 0..self.panes[p].tabs.len() {
@@ -1474,8 +1521,35 @@ impl Core {
         self.list(p, at, fx);
     }
 
-    /// Ctrl T: the same folder in a new tab right of this one, with its sort, view and cursor.
+    /// Where a new tab opened from tab `t` of pane `p` goes (« Position », lot 6).
+    pub(super) fn new_tab_at(&self, p: usize, t: usize) -> usize {
+        match self.prefs.panes.new_tab_at {
+            crate::settings::NewTabAt::AfterActive => t + 1,
+            crate::settings::NewTabAt::End => self.panes[p].tabs.len(),
+        }
+    }
+
+    /// Ctrl T: a copy of this tab, its folder, sort, view and cursor; or, with « Sur le
+    /// dossier personnel », the personal folder in the view and sort of a new tab. Where
+    /// « Position » says.
     fn tab_new(&mut self, p: usize, t: usize, fx: &mut Effects) {
+        let at = self.new_tab_at(p, t);
+        if self.prefs.panes.new_tab_path == crate::settings::NewTabPath::Home {
+            let origin = self.tab(p, t).id;
+            let (sort, view) = self.new_tab_look();
+            let home = self.home.clone();
+            self.open_tab(
+                p,
+                at,
+                home,
+                sort,
+                view,
+                Target::Top,
+                Some(Fallback::Close { origin }),
+                fx,
+            );
+            return;
+        }
         let tab = self.tab(p, t);
         let origin = tab.id;
         let (dir, sort, view) = (tab.path().to_path_buf(), tab.sort, tab.view);
@@ -1484,7 +1558,7 @@ impl Core {
         let filter = tab.filter.clone();
         self.open_tab(
             p,
-            t + 1,
+            at,
             dir,
             sort,
             view,
@@ -1496,7 +1570,6 @@ impl Core {
             // a folder listed, no listing or sort under way: the new tab shows the same
             // entries, no listing (filtered the same way)
             fx.list.pop();
-            let at = t + 1;
             self.bump(p, at);
             let new = self.tab_mut(p, at);
             new.list = list;
@@ -1538,10 +1611,13 @@ impl Core {
     ) {
         let tab = self.tab(p, t);
         let target = came_from(tab.path(), &to).map_or(Target::Top, |n| Target::Entry(n.into()));
-        let (sort, view, origin) = (tab.sort, tab.view, tab.id);
+        let origin = tab.id;
+        // (not a copy: the view and sort of a new tab, where « Position » says)
+        let (sort, view) = self.new_tab_look();
+        let at = self.new_tab_at(p, t);
         self.open_tab(
             p,
-            t + 1,
+            at,
             to,
             sort,
             view,

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use hold_core::drive::{Drive, DriveKind};
 use hold_core::search::{Hit, Rank, RootState};
-use hold_core::state::{Effects, SearchJob};
+use hold_core::state::{Effects, IndexRoots, SearchJob};
 
 use super::{App, Rig, rig};
 use crate::search::{FACT_LIMIT, FactSource, IndexSink, SearchService, SearchStart, StartSearch};
@@ -18,7 +18,9 @@ use crate::search::{FACT_LIMIT, FactSource, IndexSink, SearchService, SearchStar
 pub(in crate::hub) enum Told {
     /// A search, its token, and the name of the thread that asked.
     Search(u64, Option<String>),
-    Roots(Vec<char>),
+    /// The drives added, then left out.
+    Roots(Vec<char>, Vec<char>),
+    Excluded(Vec<String>),
     Drives(Vec<char>),
     Retry(char),
     Stop,
@@ -53,8 +55,15 @@ impl SearchService for FakeSearch {
         reply(job.token, vec![hit]);
     }
 
-    fn set_roots(&self, extra: Vec<char>) {
-        self.told.lock().unwrap().push(Told::Roots(extra));
+    fn set_roots(&self, roots: IndexRoots) {
+        self.told
+            .lock()
+            .unwrap()
+            .push(Told::Roots(roots.added, roots.skipped));
+    }
+
+    fn set_excluded(&self, excluded: Vec<String>) {
+        self.told.lock().unwrap().push(Told::Excluded(excluded));
     }
 
     fn drives(&self, drives: Vec<Drive>) {
@@ -77,7 +86,7 @@ pub(in crate::hub) fn starter(fake: &Arc<FakeSearch>, app: &Arc<App>) -> StartSe
     let app = app.clone();
     Box::new(move |start: SearchStart| {
         let published = app.published.load(Ordering::SeqCst);
-        *fake.started.lock().unwrap() = Some((published, start.extra, start.dir));
+        *fake.started.lock().unwrap() = Some((published, start.roots.added, start.dir));
         *fake.sink.lock().unwrap() = Some(start.sink);
         let service: Arc<dyn SearchService> = fake;
         service
@@ -224,7 +233,7 @@ fn added_drive_and_retry_reach_the_indexer() {
     let r = rig(None);
     r.search_started();
     r.hub.intent(|core| core.index_add_drive('e'));
-    r.told(|t| *t == Told::Roots(vec!['E']));
+    r.told(|t| *t == Told::Roots(vec!['E'], Vec::new()));
     r.hub.intent(|core| core.index_retry('d'));
     r.told(|t| *t == Told::Retry('D'));
 }

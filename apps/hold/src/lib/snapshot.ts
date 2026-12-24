@@ -148,7 +148,13 @@ export type Action =
   | "searchAllToPane"
   | "advancedSearch"
   | "advancedSearchContent"
-  | "searchStop";
+  | "searchStop"
+  | "settings"
+  | "openTerminal"
+  /** Ctrl =, Ctrl - and Ctrl 0: « Taille de l'interface » a step up, down, back to 100 %. */
+  | "uiScaleUp"
+  | "uiScaleDown"
+  | "uiScaleReset";
 
 /**
  * Where a key works: in the list (from the command line it gives the keyboard back to the list
@@ -163,7 +169,7 @@ export type KeyContext = "list" | "line" | "both" | "copyDialog" | "preview" | "
 export interface KeyBinding {
   /**
    * Modifiers in the order `Ctrl+Alt+Shift+`, then a key token. `DigitN` matches `KeyboardEvent.code`
-   * `DigitN`, or `NumpadN` when `key` is the digit; `NumpadAdd`, `NumpadSubtract`, `NumpadMultiply` and
+   * `DigitN`, or `NumpadN` when `key` is the digit and Ctrl is not held; `NumpadAdd`, `NumpadSubtract`, `NumpadMultiply` and
    * `NumpadDivide` match `code` (the keypad's, not the main keyboard's characters); `Space` is the `" "`
    * key; any other token matches `KeyboardEvent.key`, a single character compared in upper case. With `getModifierState("AltGraph")`, a one-character `key` other than a
    * plain letter is typed text, no key (AltGr 8 on AZERTY types `\\`), and a plain letter is Ctrl Alt and the letter. The rules and their cases: `match_key` in
@@ -439,6 +445,319 @@ export interface Snapshot {
   indexTip: string;
   /** Alt F7's window, while it is open (lot 5). */
   advanced: AdvancedWindow | null;
+  /** The settings as the Settings window shows them (lot 6). */
+  settings: SettingsView;
+  /** The theme, accent and text size both windows wear (lot 6). */
+  theme: ThemeView;
+}
+
+// ---- Lot 6: the Settings window ----
+
+/** One setting changed from the Settings window: `settings_apply`'s argument. A variant per setting. */
+export type SettingChange =
+  | { key: "showHidden"; value: boolean }
+  | { key: "letters"; value: Letters }
+  | { key: "functionBar"; value: boolean }
+  | { key: "editor"; value: string | null }
+  | { key: "theme"; value: ThemeChoice }
+  /** `null`: Berth's under « Comme Berth », else coral. */
+  | { key: "accent"; value: AccentName | null }
+  | { key: "startupTabs"; value: StartupTabs }
+  | { key: "startupPanes"; value: StartupPanes }
+  | { key: "uiScale"; value: UiScale }
+  | { key: "newTabView"; value: View }
+  | { key: "newTabSort"; value: NewTabSort }
+  | { key: "newTabPath"; value: NewTabPath }
+  | { key: "newTabAt"; value: NewTabAt }
+  /** The command line shown under the panes. */
+  | { key: "commandLine"; value: boolean }
+  /** `null`: none chosen, the default there opens (Windows Terminal and PowerShell 7, else the console and Windows PowerShell). */
+  | { key: "terminal"; value: Terminal | null }
+  /** `[]` is « Effacer » (Annuler gives the history back). */
+  | { key: "commandHistory"; value: string[] }
+  /** F8 and Suppr: to the bin or for good (Maj Suppr is always for good). */
+  | { key: "deleteDefault"; value: DeleteTo }
+  /** Off: F8 sends to the bin without the window, which still opens when an item cannot go there. */
+  | { key: "confirmRecycle"; value: boolean }
+  /** The fastest a copy may write, in MB/s (1 to 10 000; another value changes nothing); `null` without limit. It holds at once for the copies and moves under way. */
+  | { key: "speedLimit"; value: number | null }
+  /** Each copy is read back and compared with its original, from the next copy on. */
+  | { key: "verify"; value: boolean }
+  /** The folders the index leaves out, the whole list: a name (`node_modules`, anywhere) or a path (`D:\Projets\x`, with `\`, `/` or `:`). */
+  | { key: "indexExcluded"; value: string[] }
+  /** The drives added to the defaults, the whole list (letters, upper case). */
+  | { key: "indexDrives"; value: string[] }
+  /** The drives indexed by default that are left out, the whole list. */
+  | { key: "indexSkipped"; value: string[] }
+  /** A drive's box in Recherche et index: `indexDrives` and `indexSkipped` follow, one step for Annuler. Send this one. */
+  | { key: "indexDrive"; value: { letter: string; on: boolean } }
+  | { key: "enterOpens"; value: EnterOpens }
+  /** What Alt F5 proposes first. */
+  | { key: "archiveFormat"; value: PackFormat }
+  | { key: "archiveLevel"; value: PackLevel }
+  /** The files compressed go to the bin once the archive is made whole. */
+  | { key: "deleteAfter"; value: boolean }
+  /** `never`: those kept now are forgotten once no archive is in use. */
+  | { key: "rememberPasswords"; value: RememberPasswords }
+  | { key: "viewerWrap"; value: boolean }
+  | { key: "lineNumbers"; value: boolean }
+  | { key: "viewerEncoding"; value: ViewerEncoding }
+  /** `{ searches: [], names: [] }` is Recherche et index's « Effacer » (Annuler gives them back). */
+  | { key: "searchHistory"; value: SearchHistory }
+  /** « Rétablir cette rubrique »: one step for Annuler; `last.change` is this too. */
+  | { key: "reset"; value: SettingsSection }
+  /** Only in `last.change`, never sent: what a change of Favoris did (`favoriteEdit`). Once `undone`, it stays this. */
+  | { key: "favorite"; value: FavoriteDone };
+
+/** A section « Rétablir cette rubrique » resets (Favoris has none). */
+export type SettingsSection = "general" | "display" | "panes" | "commandLine" | "copies" | "search" | "archives" | "viewer";
+/** How many settings of each section are not at their default (« Rétablir cette rubrique » greyed at 0). */
+export type NotDefault = Record<SettingsSection, number>;
+
+/** Thème: « Comme Berth », « Comme Windows », Clair, Sombre. */
+export type ThemeChoice = "berth" | "system" | "light" | "dark";
+/** Hold's five accents (`Parametres.dc.html`). */
+export type AccentName = "coral" | "amber" | "sage" | "blue" | "lavender";
+/** À l'ouverture: the tabs of last time, or one tab on the personal folder. */
+export type StartupTabs = "restore" | "home";
+/** The panes at launch: one, two, or as they were. */
+export type StartupPanes = "one" | "two" | "last";
+/** Taille de l'interface, in percent: the whole of both windows, on top of Windows' own scale. */
+export type UiScale = 100 | 125 | 150 | 175 | 200;
+/** Tri d'un nouvel onglet: the column. */
+export type NewTabSortBy = "name" | "ext" | "modified" | "size";
+/** Tri d'un nouvel onglet: the column, and descending or not. */
+export interface NewTabSort {
+  by: NewTabSortBy;
+  desc: boolean;
+}
+/** Ctrl T: « Sur le même dossier » (a copy of the tab) or « Sur le dossier personnel ». */
+export type NewTabPath = "same" | "home";
+/** Where a new tab goes: after the active one, or at the end. */
+export type NewTabAt = "afterActive" | "end";
+/** « Terminal Windows » or « Console Windows ». */
+export type TerminalHost = "wt" | "console";
+/** PowerShell 7, Windows PowerShell, Invite de commandes, a WSL distribution. */
+export type Shell = "pwsh" | "powershell" | "cmd" | "wsl";
+/** The terminal Ctrl Alt T opens. */
+export interface Terminal {
+  host: TerminalHost;
+  shell: Shell;
+  /** With `shell: "wsl"`: the distribution; `null` for the default one. */
+  distro: string | null;
+}
+
+/** F8 and Suppr: Corbeille, Définitivement. */
+export type DeleteTo = "recycle" | "permanent";
+/** Entrée on an archive: « L'ouvre comme un dossier », « L'ouvre avec son programme ». */
+export type EnterOpens = "folder" | "program";
+/** Niveau de compression. */
+export type PackLevel = "fast" | "normal" | "strong";
+/** Mots de passe des archives: retenus jusqu'à la fermeture, jamais retenus. */
+export type RememberPasswords = "session" | "never";
+/** Encodage par défaut: detected, or one forced. */
+export type ViewerEncoding = "auto" | "utf8" | "utf16Le" | "utf16Be" | "windows1252";
+/** A search of « Rechercher partout » kept: its text, and when a result was last opened (ms since 1970). */
+export interface KeptSearch {
+  text: string;
+  at: number;
+}
+/** The searches and names kept. */
+export interface SearchHistory {
+  searches: KeptSearch[];
+  names: string[];
+}
+
+/** The lot 6 settings, as `settings.json` writes them. */
+export interface Prefs {
+  theme: ThemeChoice;
+  /** `null`: none chosen (Berth's under « Comme Berth », else coral). */
+  accent: AccentName | null;
+  startup: { tabs: StartupTabs; panes: StartupPanes };
+  display: { uiScale: UiScale };
+  panes: { newTabView: View; newTabSort: NewTabSort; newTabPath: NewTabPath; newTabAt: NewTabAt };
+  /** `terminal`: `null` until one is chosen (the default there opens, without alert). */
+  commandLine: { visible: boolean; terminal: Terminal | null };
+  delete: { default: DeleteTo; confirmRecycle: boolean };
+  /** `speedLimit`: MB/s, `null` without limit. */
+  copies: { speedLimit: number | null; verify: boolean };
+  /** By default rustyfiles' list (`defaults.indexExcluded`): an entry not in it is « ajouté ». */
+  indexExcluded: string[];
+  /** Letters. */
+  indexSkipped: string[];
+  archives: {
+    enterOpens: EnterOpens;
+    format: PackFormat;
+    level: PackLevel;
+    deleteAfter: boolean;
+    rememberPasswords: RememberPasswords;
+  };
+  viewer: { wrap: boolean; lineNumbers: boolean; encoding: ViewerEncoding };
+}
+
+/** Berth's accent, when Berth is installed. */
+export type BerthAccent = "coral" | "amber" | "sage" | "blue" | "lavender" | "windows" | "custom";
+
+/** The terminals and shells this PC has (Console Windows, Windows PowerShell and the command prompt always are). */
+export interface Installed {
+  /** Windows Terminal. */
+  wt: boolean;
+  /** PowerShell 7. */
+  pwsh: boolean;
+  /** The WSL distributions, by name. */
+  distros: string[];
+}
+
+/** The accent both windows wear. */
+export type AccentWorn =
+  /** One of Hold's five. */
+  | { kind: "hold"; name: AccentName }
+  /** Berth's, followed: its colour for each theme as `#rrggbb`; `windows` when it is Windows' accent colour. */
+  | { kind: "berth"; light: string; dark: string; windows: boolean }
+  /** Berth's accent is Windows' colour and Hold could not read it: coral meanwhile. */
+  | { kind: "berthWindowsUnread" };
+
+/** `Snapshot.theme`: what both windows wear. */
+export interface ThemeView {
+  /** `auto` follows Windows' app theme. */
+  theme: "auto" | "light" | "dark";
+  accent: AccentWorn;
+  uiScale: UiScale;
+}
+
+/** Where `settings.json` stands. */
+export type SettingsFile =
+  /** Read and written as usual. */
+  | { state: "ok" }
+  /** Changed outside Hold and read again: « settings.json a été modifié hors de Hold : réglages relus. » `seq` grows at each reading. */
+  | { state: "reloaded"; seq: number }
+  /** Changed outside Hold into something unreadable: nothing is written until it reads again (the red banner). */
+  | { state: "broken"; reason: string }
+  /** Unreadable at launch, moved aside to `backup` (Général's banner, « Ouvrir le dossier »). */
+  | { state: "setAside"; backup: string }
+  /** Not kept: no %APPDATA%, a newer Hold's file. */
+  | { state: "notKept" };
+
+/** An entry written by hand that Hold could not read; it stays in the file. `topic` is the section that shows it. */
+export interface SettingsNote {
+  topic: "keymap" | "favorites" | "general";
+  /** What was not understood (English, a detail line). */
+  text: string;
+}
+
+/** The last change, for the bottom line and its « Annuler ». */
+export interface LastChange {
+  /** The change made; once `undone`, the value put back (`{ key: "theme", value: "dark" }`), or the reset undone. */
+  change: SettingChange;
+  /** Grows at each change, and at « Annuler »: a new one shows the line again for 8 s. */
+  seq: number;
+  /** « Annuler » still has something to undo. */
+  undoable: boolean;
+  /** « Annuler » undid it: the line says « Annulé : … », without the button. */
+  undone: boolean;
+}
+
+/** The values the Settings window shows, one per setting (the lot 6 ones as `settings.json` writes them). */
+export interface SettingsValues extends Prefs {
+  showHidden: boolean;
+  letters: Letters;
+  functionBar: boolean;
+  /** The program F4 opens files in; `null` for Windows' own. */
+  editor: string | null;
+  /** How many commands the history holds (« Effacer » is greyed at 0). */
+  commandHistory: number;
+  /** The drives added to the defaults (letters). */
+  indexDrives: string[];
+  /** How many searches (Ctrl F) and names (Alt F7) Recherche et index keeps (« Effacer » is greyed when both are 0). */
+  searchHistory: { searches: number; names: number };
+}
+
+/** `Snapshot.settings`. */
+export interface SettingsView {
+  file: SettingsFile;
+  notes: SettingsNote[];
+  last: LastChange | null;
+  values: SettingsValues;
+  /** Each setting's default, as `values` writes it (« Rétablir cette rubrique » lists « before → after »). */
+  defaults: SettingsValues;
+  /** The Settings window is open. */
+  open: boolean;
+  /** Berth's accent when Berth is installed (« Comme Berth » is offered); `null`: not installed. */
+  berth: BerthAccent | null;
+  /** What this PC has, for Ligne de commande's lists (a choice not there shows « introuvable »); `null` until found. */
+  terminals: Installed | null;
+  /** How many settings of each section are not at their default. */
+  notDefault: NotDefault;
+  /** Favoris' tree while the window is open (`[]` otherwise), in the order of the star's menu. */
+  favorites: FavoriteRow[];
+  /** Recherche et index's drives while the window is open (`[]` otherwise). */
+  drives: DriveRow[];
+}
+
+/** Where a row is in `favorites` as written: its index in each list, down through `items`. Entries Hold cannot read count, so indexes may skip. */
+export type FavoriteAddress = number[];
+
+/** A row of Favoris. */
+export interface FavoriteRow {
+  at: FavoriteAddress;
+  name: string;
+  /** Its folder as written; `null` for a group. */
+  path: string | null;
+  /** The folder is not there: « introuvable » (known a moment after the window opens or the row changes). */
+  missing: boolean;
+  /** A group's rows; `null` for a favourite. */
+  items: FavoriteRow[] | null;
+}
+
+/** `favoriteEdit`'s argument. */
+export type FavoriteEdit =
+  /** F2. An empty name changes nothing. */
+  | { op: "rename"; at: FavoriteAddress; name: string }
+  /** The card's « Dossier ». Empty changes nothing. */
+  | { op: "setPath"; at: FavoriteAddress; path: string }
+  /** Into the group `to` (`[]`: first level), before the row at `index` there as the list is now (its length: last). Into itself: nothing. */
+  | { op: "move"; at: FavoriteAddress; to: FavoriteAddress; index: number }
+  /** Suppr (a group's rows with it: the view asks first). */
+  | { op: "remove"; at: FavoriteAddress }
+  /** « Nouveau groupe »: after the row `after` in its list, `null` last of the first level. */
+  | { op: "newGroup"; after: FavoriteAddress | null; name: string }
+  /** « Ajouter un dossier… », « Ajouter le dossier du volet »: named by its last segment, after `after`. A favourite already: `kind: "already"`. */
+  | { op: "add"; path: string; after: FavoriteAddress | null };
+
+/** What a change of Favoris did: the bottom line says it (`last.change`). */
+export interface FavoriteDone {
+  kind: "added" | "renamed" | "pathChanged" | "moved" | "removed" | "groupCreated" | "already";
+  /** The row's name. */
+  name: string;
+  /** The row is a group. */
+  group: boolean;
+  /** Where the row is now, to select it (`groupCreated`: the row to rename like F2; `already`: the favourite's row); where it was for `removed`. */
+  at: FavoriteAddress;
+  /** `moved`: the group it went into; `null` on the first level. */
+  into: string | null;
+  /** A group's favourites, at every level (« Groupe retiré : Travail, avec 3 favoris. »); 0 for a favourite. */
+  count: number;
+}
+
+/** A drive of Recherche et index (WSL's row and an empty card reader are not). */
+export interface DriveRow {
+  letter: string;
+  /** The volume's name; empty when it has none. */
+  label: string;
+  /** NTFS, exFAT…; empty when not known. */
+  fs: string;
+  /** The index takes it now: its box is checked. */
+  indexed: boolean;
+  /** The names its index holds; `null` while it has none. */
+  names: number | null;
+  /** Indexed without being asked for. */
+  byDefault: boolean;
+  /** A USB stick, a USB disk, a card: « amovible » while not indexed. */
+  removable: boolean;
+  /** What it is on; `null` for a share, a disc, or a disk that did not say. `card` is not given yet: a card in a reader comes as `usb` (Windows calls both removable). */
+  media: "ssd" | "hdd" | "usb" | "card" | null;
+  /** Its first walk is under way: 0 to 100 (0 until known), for « en construction · 62 % »; `null` otherwise. */
+  building: number | null;
 }
 
 /** A row of the list of « Rechercher partout ». */
@@ -545,8 +864,10 @@ export type CardState = "running" | "paused" | "waiting" | "asking" | "done" | "
 export interface Failure {
   /** Its name. */
   name: string;
-  /** Windows' message. */
+  /** Windows' message, or the sentence of a check that failed. */
   message: string;
+  /** The copy failed its check (`copies.verify`): it stays where it is; a move keeps its original. */
+  check: "differs" | "unreadable" | null;
 }
 
 /** A card of the copies window. */

@@ -159,19 +159,9 @@ pub struct Excluded {
 }
 
 /// rustyfiles' list: app data, caches, version-control internals. They hold most of a drive's
-/// entries and are rarely searched. (A folder holding a `CACHEDIR.TAG` is left out too.)
-pub const DEFAULT_EXCLUDED: &[&str] = &[
-    "AppData",
-    "node_modules",
-    ".git",
-    "$Recycle.Bin",
-    "System Volume Information",
-    "__pycache__",
-    ".cargo",
-    ".rustup",
-    ".gradle",
-    ".nuget",
-];
+/// entries and are rarely searched. (A folder holding a `CACHEDIR.TAG` is left out too.) The
+/// settings' default (`indexExcluded`).
+pub use hold_core::settings::DEFAULT_EXCLUDED;
 
 impl Default for Excluded {
     fn default() -> Self {
@@ -179,6 +169,86 @@ impl Default for Excluded {
             names: DEFAULT_EXCLUDED.iter().map(|s| s.to_string()).collect(),
             dirs: Vec::new(),
         }
+    }
+}
+
+impl Excluded {
+    /// From the settings (`indexExcluded`): an entry with `\`, `/` or `:` is a folder
+    /// (`D:\Projets\archives-2019`, `/` read as `\`), kept only when it is a full path (a drive
+    /// or a share: `C:foo` or `Projets\x` would never match); any other is a name found
+    /// anywhere (`node_modules`).
+    pub fn from_list(list: &[String]) -> Excluded {
+        let (mut names, mut dirs) = (Vec::new(), Vec::new());
+        for e in list.iter().map(|e| e.trim()).filter(|e| !e.is_empty()) {
+            if e.contains(['\\', '/', ':']) {
+                // (`/` is `\` only on Windows: the tests' drives are made of Linux paths)
+                let e = match cfg!(windows) {
+                    true => e.replace('/', "\\"),
+                    false => e.to_string(),
+                };
+                let b = e.as_bytes();
+                let full = (b.len() >= 3
+                    && b[0].is_ascii_alphabetic()
+                    && b[1] == b':'
+                    && matches!(b[2], b'\\' | b'/'))
+                    || (b.len() > 2 && matches!(&b[..2], b"\\\\" | b"//"))
+                    || (!cfg!(windows) && e.starts_with('/'));
+                if full {
+                    dirs.push(PathBuf::from(e));
+                }
+            } else {
+                names.push(e.to_string());
+            }
+        }
+        Excluded { names, dirs }
+    }
+
+    /// Whether the two leave out the same folders (case and order ignored).
+    pub fn same(&self, other: &Excluded) -> bool {
+        Skip::new(self).sorted() == Skip::new(other).sorted()
+    }
+
+    /// Whether going from `self` to `other` changes what the walk of `root` leaves out: any
+    /// name, or a folder on it.
+    pub fn touches(&self, other: &Excluded, root: &Path) -> bool {
+        let (a, b) = (Skip::new(self).sorted(), Skip::new(other).sorted());
+        if a.0 != b.0 {
+            return true;
+        }
+        let root = fold_path(root);
+        let on = |d: &String| d.starts_with(&root);
+        a.1.iter()
+            .filter(|d| on(d))
+            .ne(b.1.iter().filter(|d| on(d)))
+    }
+
+    /// As kept beside an index (`d.excluded` by `d.idx`): what its walk left out, a line each.
+    pub fn written(&self) -> String {
+        let mut s = String::new();
+        for n in &self.names {
+            s.push_str("name\t");
+            s.push_str(n);
+            s.push('\n');
+        }
+        for d in &self.dirs {
+            s.push_str("dir\t");
+            s.push_str(&d.to_string_lossy());
+            s.push('\n');
+        }
+        s
+    }
+
+    /// Read back from [`written`](Self::written); lines it does not know are skipped.
+    pub fn read(text: &str) -> Excluded {
+        let (mut names, mut dirs) = (Vec::new(), Vec::new());
+        for line in text.lines() {
+            match line.split_once('\t') {
+                Some(("name", n)) => names.push(n.to_string()),
+                Some(("dir", d)) => dirs.push(PathBuf::from(d)),
+                _ => {}
+            }
+        }
+        Excluded { names, dirs }
     }
 }
 
@@ -200,6 +270,14 @@ impl Skip {
             names: e.names.iter().map(|n| n.to_lowercase()).collect(),
             dirs: e.dirs.iter().map(|d| fold_path(d)).collect(),
         }
+    }
+
+    fn sorted(mut self) -> (Vec<String>, Vec<String>) {
+        self.names.sort();
+        self.names.dedup();
+        self.dirs.sort();
+        self.dirs.dedup();
+        (self.names, self.dirs)
     }
 
     /// Whether the walk leaves the contents of `dir` (named `name`) out.
