@@ -19,6 +19,10 @@ pub mod attrs {
     pub const ARCHIVE: u32 = 0x20;
     /// `FILE_ATTRIBUTE_REPARSE_POINT`.
     pub const REPARSE_POINT: u32 = 0x400;
+    /// `FILE_ATTRIBUTE_COMPRESSED`.
+    pub const COMPRESSED: u32 = 0x800;
+    /// `FILE_ATTRIBUTE_ENCRYPTED`.
+    pub const ENCRYPTED: u32 = 0x4000;
 }
 
 /// A folder or a file.

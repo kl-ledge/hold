@@ -152,7 +152,7 @@ impl TextSize {
     }
 }
 
-/// `display`. Couleurs come in PR 8 of lot 6.
+/// `display`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", from = "DisplayRead")]
 pub struct Display {
@@ -161,6 +161,8 @@ pub struct Display {
     /// `display.columns`: the Details view's columns shown, in their order, with the width
     /// pulled in the pane. Always [`columns_kept`].
     pub columns: Vec<Column>,
+    /// `display.colorRules`: Couleurs des fichiers. Always [`color_rules_kept`].
+    pub color_rules: ColorRules,
 }
 
 impl Default for Display {
@@ -168,17 +170,20 @@ impl Default for Display {
         Self {
             ui_scale: UiScale::default(),
             columns: default_columns(),
+            color_rules: ColorRules::default(),
         }
     }
 }
 
-/// `display` as a file holds it: `uiScale`, or `textSize` from before it; `columns`.
+/// `display` as a file holds it: `uiScale`, or `textSize` from before it; `columns`;
+/// `colorRules`.
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct DisplayRead {
     ui_scale: Option<Value>,
     text_size: Option<Value>,
     columns: Option<Value>,
+    color_rules: Option<Value>,
 }
 
 impl From<DisplayRead> for Display {
@@ -196,8 +201,70 @@ impl From<DisplayRead> for Display {
             .columns
             .as_ref()
             .map_or_else(default_columns, columns_read);
-        Self { ui_scale, columns }
+        let color_rules = read
+            .color_rules
+            .as_ref()
+            .map_or_else(ColorRules::default, color_rules_read);
+        Self {
+            ui_scale,
+            columns,
+            color_rules,
+        }
     }
+}
+
+/// Couleurs des fichiers (`display.colorRules`): the rules, the first that applies to an
+/// entry giving its name a colour, while `enabled`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ColorRules {
+    /// The switch; off, no name has a colour.
+    pub enabled: bool,
+    /// In their order: the first that applies wins.
+    pub rules: Vec<ColorRule>,
+}
+
+/// A rule of Couleurs des fichiers: by masks or by attribute, never both.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ColorRule {
+    /// Its name, as typed (« Archives »); may be empty.
+    #[serde(default)]
+    pub name: String,
+    /// The masks, split by spaces (`*.exe *.msi`), as [`crate::mask::Mask`] reads them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub masks: Option<String>,
+    /// The attribute the entries have.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attribute: Option<ColorAttribute>,
+    /// `#` and six hex digits (`#C9A24A`), as written.
+    pub color: String,
+}
+
+/// The attribute of a rule of Couleurs des fichiers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ColorAttribute {
+    /// Caché.
+    Hidden,
+    /// Système.
+    System,
+    /// Lecture seule.
+    Readonly,
+    /// Compressé.
+    Compressed,
+    /// Chiffré.
+    Encrypted,
+}
+
+/// `rules` as Hold keeps them.
+pub fn color_rules_kept(rules: ColorRules) -> ColorRules {
+    rules
+}
+
+/// `display.colorRules` as written.
+fn color_rules_read(v: &Value) -> ColorRules {
+    ColorRules::deserialize(v).unwrap_or_default()
 }
 
 /// A column of the Details view.
@@ -810,7 +877,10 @@ mod tests {
             "theme": "dark", "accent": "sage",
             "startup": { "tabs": "home", "panes": "two" },
             "display": { "uiScale": 150,
-                         "columns": [ { "id": "name", "width": 300 }, { "id": "attributes", "width": null }, { "id": "size", "width": 96 } ] },
+                         "columns": [ { "id": "name", "width": 300 }, { "id": "attributes", "width": null }, { "id": "size", "width": 96 } ],
+                         "colorRules": { "enabled": true, "rules": [
+                             { "name": "Archives", "masks": "*.zip *.7z", "color": "#C9A24A" },
+                             { "name": "", "attribute": "compressed", "color": "#5b8def" } ] } },
             "panes": { "newTabView": "icons", "newTabSort": { "by": "size", "desc": true },
                        "newTabPath": "home", "newTabAt": "end" },
             "commandLine": { "visible": false,

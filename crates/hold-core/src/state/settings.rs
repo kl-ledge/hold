@@ -41,6 +41,9 @@ pub enum SettingChange {
     /// The Details view's columns shown, in their order (`display.columns`); kept as
     /// [`crate::settings::columns_kept`] says.
     Columns(Vec<crate::settings::Column>),
+    /// Couleurs des fichiers (`display.colorRules`), the switch and the whole list; kept as
+    /// [`crate::settings::color_rules_kept`] says.
+    ColorRules(crate::settings::ColorRules),
     /// Vue d'un nouvel onglet (`panes.newTabView`).
     NewTabView(View),
     /// Tri d'un nouvel onglet (`panes.newTabSort`).
@@ -168,6 +171,7 @@ impl SettingsSection {
                 SettingChange::UiScale(p.display.ui_scale),
                 SettingChange::ShowHidden(d.show_hidden),
                 SettingChange::Columns(p.display.columns.clone()),
+                SettingChange::ColorRules(p.display.color_rules.clone()),
             ],
             Self::Panes => vec![
                 SettingChange::NewTabView(p.panes.new_tab_view),
@@ -454,6 +458,7 @@ impl SettingChange {
             Self::StartupPanes(_) => "startupPanes",
             Self::UiScale(_) => "uiScale",
             Self::Columns(_) => "columns",
+            Self::ColorRules(_) => "colorRules",
             Self::NewTabView(_) => "newTabView",
             Self::NewTabSort(_) => "newTabSort",
             Self::NewTabPath(_) => "newTabPath",
@@ -591,6 +596,9 @@ impl Core {
             SettingChange::StartupPanes(_) => SettingChange::StartupPanes(p.startup.panes),
             SettingChange::UiScale(_) => SettingChange::UiScale(p.display.ui_scale),
             SettingChange::Columns(_) => SettingChange::Columns(p.display.columns.clone()),
+            SettingChange::ColorRules(_) => {
+                SettingChange::ColorRules(p.display.color_rules.clone())
+            }
             SettingChange::NewTabView(_) => SettingChange::NewTabView(p.panes.new_tab_view),
             SettingChange::NewTabSort(_) => SettingChange::NewTabSort(p.panes.new_tab_sort),
             SettingChange::NewTabPath(_) => SettingChange::NewTabPath(p.panes.new_tab_path),
@@ -708,6 +716,9 @@ impl Core {
                 let before = swap(&mut self.prefs.display.columns, v);
                 self.columns_changed(&before);
                 SettingChange::Columns(before)
+            }
+            SettingChange::ColorRules(v) => {
+                SettingChange::ColorRules(swap(&mut self.prefs.display.color_rules, v))
             }
             SettingChange::UiScale(v) => {
                 SettingChange::UiScale(swap(&mut self.prefs.display.ui_scale, v))
@@ -913,6 +924,7 @@ impl Core {
         let columns = self.prefs.display.columns.clone();
         pref!("columns", display.columns);
         self.columns_changed(&columns);
+        pref!("colorRules", display.color_rules);
         pref!("newTabView", panes.new_tab_view);
         pref!("newTabSort", panes.new_tab_sort);
         pref!("newTabPath", panes.new_tab_path);
