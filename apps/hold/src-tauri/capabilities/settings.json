@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "settings",
-  "description": "Hold's Settings window (lot 6): its title bar drags, minimises and closes it (no maximize); it listens to Hold's events, reads the snapshot, changes and undoes settings, and brings the files window to the front (« Fichiers »).",
+  "description": "Hold's Settings window (lot 6): its title bar drags, minimises and closes it (no maximize); it listens to Hold's events, reads the snapshot, changes and undoes settings, brings the files window to the front (« Fichiers »), opens settings.json in the editor (« Ouvrir settings.json ») and shows the file set aside in Explorer (« Ouvrir le dossier »).",
   "windows": ["settings"],
   "permissions": [
     "core:event:allow-listen",
@@ -12,6 +12,8 @@
     "allow-get-snapshot",
     "allow-settings-apply",
     "allow-settings-undo",
-    "allow-files-focus"
+    "allow-files-focus",
+    "allow-settings-open-file",
+    "allow-settings-show-backup"
   ]
 }

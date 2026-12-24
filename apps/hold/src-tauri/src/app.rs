@@ -37,7 +37,7 @@ use crate::publish::TauriOut;
 use crate::window;
 
 /// The folder of Hold's settings: `%APPDATA%\Hold`, `%APPDATA%\Hold-dev` for a debug build.
-fn settings_dir() -> Option<PathBuf> {
+pub(crate) fn settings_dir() -> Option<PathBuf> {
     let appdata = std::env::var_os("APPDATA")?;
     let name = if cfg!(debug_assertions) {
         "Hold-dev"
