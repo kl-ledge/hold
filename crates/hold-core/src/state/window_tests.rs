@@ -263,6 +263,71 @@ fn the_interface_size_keys_step_within_their_bounds() {
     );
 }
 
+/// The Settings window's `Ctrl =` (`ui_scale_step`) steps from the state's own value: two
+/// quick steps give two, and Annuler goes back one.
+#[test]
+fn the_settings_windows_size_steps_add_up_and_undo_one_at_a_time() {
+    let mut core = two_tabs();
+    let at = |core: &Core| core.snapshot().theme.ui_scale.percent();
+    core.ui_scale_step(UiScaleStep::Up);
+    core.ui_scale_step(UiScaleStep::Up);
+    assert_eq!(at(&core), 150, "two steps, no snapshot between them");
+    assert_eq!(core.settings().prefs.display.ui_scale, scale(150), "saved");
+    let last = core.snapshot().settings.last.unwrap();
+    assert_eq!(last.change, SettingChange::UiScale(scale(150)));
+    assert!(last.undoable);
+    core.undo_setting();
+    assert_eq!(
+        at(&core),
+        125,
+        "Annuler puts back the value before the last step"
+    );
+    assert!(core.snapshot().settings.last.unwrap().undone);
+    core.ui_scale_step(UiScaleStep::Down);
+    assert_eq!(at(&core), 100);
+    core.undo_setting();
+    assert_eq!(at(&core), 125);
+    core.ui_scale_step(UiScaleStep::Up);
+    core.ui_scale_step(UiScaleStep::Up);
+    core.ui_scale_step(UiScaleStep::Reset);
+    assert_eq!(at(&core), 100);
+    core.undo_setting();
+    assert_eq!(
+        at(&core),
+        175,
+        "Annuler puts back the value before the reset"
+    );
+}
+
+/// At a bound, or at 100 % for `Ctrl 0`, a step changes nothing and leaves Annuler as it was.
+#[test]
+fn a_settings_window_size_step_at_a_bound_changes_nothing() {
+    let mut core = two_tabs();
+    let at = |core: &Core| core.snapshot().theme.ui_scale.percent();
+    core.ui_scale_step(UiScaleStep::Down);
+    core.ui_scale_step(UiScaleStep::Reset);
+    assert_eq!(at(&core), 100);
+    assert!(core.snapshot().settings.last.is_none(), "no change to undo");
+    core.apply_setting(SettingChange::UiScale(scale(200)));
+    let last = core.snapshot().settings.last;
+    core.ui_scale_step(UiScaleStep::Up);
+    assert_eq!(at(&core), 200, "200 % is the biggest");
+    assert_eq!(core.snapshot().settings.last, last, "the last change stays");
+    core.undo_setting();
+    assert_eq!(at(&core), 100, "Annuler still undoes the change before");
+}
+
+#[test]
+fn a_size_step_is_written_up_down_or_reset() {
+    for (json, step) in [
+        ("\"up\"", UiScaleStep::Up),
+        ("\"down\"", UiScaleStep::Down),
+        ("\"reset\"", UiScaleStep::Reset),
+    ] {
+        assert_eq!(serde_json::from_str::<UiScaleStep>(json).unwrap(), step);
+    }
+}
+
 #[test]
 fn ctrl_comma_opens_the_settings_window() {
     let mut core = listed(r"D:\x", vec![]);
