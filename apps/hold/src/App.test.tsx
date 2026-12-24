@@ -207,6 +207,35 @@ test("the command line hidden then shown again, without a restart: what was type
   }
 });
 
+test("« COMMANDES » open as the line is hidden does not come back with it; an answer while hidden opens nothing (review-qa C1)", async () => {
+  answers.get_snapshot = withLine(true);
+  answers.command_history = ["git status", "cd .."];
+  try {
+    const { getByRole, findByRole, queryByRole } = render(<App />);
+    await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+    await act(async () => {
+      down({ key: "e", code: "KeyE", ctrlKey: true });
+      await Promise.resolve();
+    });
+    await findByRole("menu", { name: "Commandes" });
+    act(() => listeners["hold://snapshot"]!({ payload: withLine(false) }));
+    expect(queryByRole("menu", { name: "Commandes" })).toBeNull();
+    act(() => listeners["hold://snapshot"]!({ payload: withLine(true) }));
+    expect(queryByRole("menu", { name: "Commandes" })).toBeNull();
+    // Ctrl E asked, the line hidden before Rust answers: the answer opens nothing, then or once the line is back
+    let answer: (commands: string[]) => void = () => {};
+    answers.command_history = new Promise<string[]>((resolve) => (answer = resolve));
+    down({ key: "e", code: "KeyE", ctrlKey: true });
+    act(() => listeners["hold://snapshot"]!({ payload: withLine(false) }));
+    await act(async () => answer(["git status"]));
+    act(() => listeners["hold://snapshot"]!({ payload: withLine(true) }));
+    expect(queryByRole("menu", { name: "Commandes" })).toBeNull();
+  } finally {
+    answers.get_snapshot = fixture;
+    delete answers.command_history;
+  }
+});
+
 test("Ctrl Entrée from the list inserts the name under the cursor; Échap empties the line", async () => {
   const { getByRole } = render(<App />);
   await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
