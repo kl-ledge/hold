@@ -369,11 +369,17 @@ impl Rig {
         self.hub.as_ref().unwrap()
     }
 
-    /// The client's end of a new connection, the greeting sent in version `protocol`.
-    fn connect(&self, protocol: u32) -> (PipeReader, PipeWriter) {
-        let (theirs, mut asks) = pipe().unwrap();
+    /// The client's end of a new connection, nothing sent.
+    fn wire(&self) -> (PipeReader, PipeWriter) {
+        let (theirs, asks) = pipe().unwrap();
         let (replies, ours) = pipe().unwrap();
         self.agents.serve(Box::new(Pipes(theirs, ours)));
+        (replies, asks)
+    }
+
+    /// The client's end of a new connection, the greeting sent in version `protocol`.
+    fn connect(&self, protocol: u32) -> (PipeReader, PipeWriter) {
+        let (replies, mut asks) = self.wire();
         let client = "claude-code".into();
         write_frame(&mut asks, &Hello { protocol, client }).unwrap();
         (replies, asks)
@@ -509,6 +515,34 @@ fn another_protocol_is_refused_and_said() {
     assert!(message.contains("pas de la même version"), "{message}");
     assert_eq!(client.welcome(), None, "the session is over");
     assert_eq!(r.agents.count(), 0);
+}
+
+#[test]
+fn a_client_s_name_is_cleaned() {
+    let r = rig();
+    for (given, kept) in [
+        ("claude-code", "claude-code"),
+        ("  Claude\u{1b}[31m\n Code \t", "Claude[31m Code"),
+        (" \r\n\u{0}", "agent"),
+        ("", "agent"),
+        (&"é".repeat(100), &"é".repeat(64)),
+        (&format!("{} b", "a".repeat(63)), &"a".repeat(63)),
+    ] {
+        let (replies, mut asks) = r.wire();
+        let client = given.into();
+        let hello = Hello {
+            protocol: PROTOCOL,
+            client,
+        };
+        write_frame(&mut asks, &hello).unwrap();
+        let client = Client::new(replies, asks);
+        assert!(matches!(client.welcome(), Some(Welcome::Ready { .. })));
+        let state = r.hub().handle().read(|core| format!("{core:?}")).unwrap();
+        assert!(state.contains(&format!("name: {kept:?} }}")), "{given:?}");
+        drop(client);
+        r.gone();
+        r.hub().intent_wait(|_| Effects::default());
+    }
 }
 
 #[test]
