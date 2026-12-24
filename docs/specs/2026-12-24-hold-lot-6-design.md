@@ -373,7 +373,7 @@ Validées entre 08:30Z et 08:32Z, « avec les recommandations », sauf la 6. Les
 17. **Une lettre seule** (2026-12-24 à 14:07Z, qitem-20261224140747-2889394cf7a4483c). Retenu : trois choix, « Filtre le volet » (premier, par défaut, comme la 0.7.0), « Va dans la ligne de commande », « Saute au nom » ; l'aide dit « La lettre ouvre le badge Filtre. Comme Total Commander, elle peut aller dans la ligne de commande ; Ctrl Alt lettre saute au nom. »
 18. **Le thème de Berth** (idem). Retenu : le lot 6 apporte le thème et l'accent de Berth ; le lot 7 ne garde que les surfaces translucides. La PR 1 corrige la feuille de route, `features.md`, la spec du lot 7 et `AGENTS.md`.
 19. **Pas de question au premier lancement** (idem). Retenu : aucun choix de schéma au premier lancement ; Hold part sur le schéma Hold, l'Explorateur se choisit dans Raccourcis clavier. La PR 1 corrige l'ADR 0004.
-20. **`Ctrl F` dans Connexions** (idem ; question de qitem-20261224140756-2b3ba59e5e3b3d7a). Retenu : dans Paramètres › Connexions, `Ctrl F` va au champ « Filtrer » de la liste, une touche de contexte qui passe avant ; ailleurs dans Paramètres, il va à « Chercher un réglage ». La PR 1 accorde la spec des sources distantes.
+20. **`Ctrl F` dans Connexions** (idem ; réponse de qitem-20261224140756-2b3ba59e5e3b3d7a). Retenu : dans Paramètres › Connexions, `Ctrl F` va au champ « Filtrer » de la liste, une touche de contexte qui passe avant ; ailleurs dans Paramètres, il va à « Chercher un réglage ». La PR 1 accorde la spec des sources distantes.
 
 ## Compléments pour la PR 5 (questions de dev-front, 2026-12-24)
 
