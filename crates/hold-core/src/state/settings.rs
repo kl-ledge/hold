@@ -415,6 +415,8 @@ pub struct SettingsValues {
     pub letters: Letters,
     /// `functionBar`.
     pub function_bar: bool,
+    /// `agents`.
+    pub agents: bool,
     /// `editor`.
     pub editor: Option<String>,
     /// `commandHistory`: how many commands it holds (« Effacer » is greyed at 0).
@@ -633,6 +635,18 @@ impl Core {
     pub fn set_settings_file(&mut self, file: SettingsFile, read_notes: Vec<String>) {
         self.settings_state.file = file;
         self.settings_state.read_notes = read_notes;
+    }
+
+    /// The settings file there at launch could not be used: the person may have turned `agents`
+    /// off in it, so none connects until a file is read ([`reload_settings`](Self::reload_settings)).
+    /// The setting itself, which is written, does not change.
+    pub fn hold_agents(&mut self) {
+        self.agents_held = true;
+    }
+
+    /// Whether agents may connect now.
+    pub fn agents_may_connect(&self) -> bool {
+        self.agents_on && !self.agents_held
     }
 
     /// Applies one setting changed in the Settings window; the hub then saves the settings
@@ -1027,6 +1041,13 @@ impl Core {
             touched.push("functionBar");
             self.function_bar = read.function_bar;
         }
+        if changed!(agents) {
+            touched.push("agents");
+            self.agents_on = read.agents;
+            fx.agents = true;
+        }
+        // (a file is read at last: what it says holds)
+        fx.agents |= std::mem::take(&mut self.agents_held);
         if changed!(editor) {
             touched.push("editor");
             self.editor = read.editor.clone();
@@ -1276,6 +1297,7 @@ impl Core {
                 show_hidden: self.show_hidden,
                 letters: self.letters,
                 function_bar: self.function_bar,
+                agents: self.agents_on,
                 editor: self.editor.clone(),
                 command_history: self.command_history.len(),
                 index_drives: self.search.index_drives.clone(),
@@ -1291,6 +1313,7 @@ impl Core {
                     show_hidden: d.show_hidden,
                     letters: d.letters,
                     function_bar: d.function_bar,
+                    agents: d.agents,
                     editor: d.editor,
                     command_history: 0,
                     index_drives: d.index_drives,
