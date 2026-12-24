@@ -567,6 +567,7 @@ fn renamed_entry_takes_the_cursor_and_failure_alerts() {
             failed: vec![Failure {
                 name: "z.txt".into(),
                 message: "Accès refusé.".into(),
+                check: None,
             }],
             ..Outcome::default()
         },
@@ -714,6 +715,7 @@ fn running_card_speed_time_left_and_pause() {
                 total_bytes: 9_000 * mib,
                 items: 0,
                 total_items: 10,
+                verifying: None,
             },
         );
     }
@@ -732,6 +734,59 @@ fn running_card_speed_time_left_and_pause() {
         (card.state, card.detail.as_str()),
         (CardState::Paused, "en pause")
     );
+}
+
+#[test]
+fn running_card_says_the_limit_then_the_check() {
+    let mut core = sample();
+    let clock = clocked(&mut core);
+    act(&mut core, Action::Last);
+    core.apply_setting(crate::state::SettingChange::SpeedLimit(Some(20)));
+    let id = running_copy(&mut core, r"E:\Sauvegarde", 1);
+    let mib = 1024 * 1024;
+    for i in 0..=10u64 {
+        if i > 0 {
+            advance(&clock, 500);
+        }
+        core.on_op_progress(
+            id,
+            Progress {
+                bytes: i * 10 * mib,
+                total_bytes: 1_000 * mib,
+                ..Progress::default()
+            },
+        );
+    }
+    let card = ops(&core).cards[0].clone();
+    assert!(
+        card.detail
+            .starts_with(&format!("20{NBSP}Mo/s, limitée · encore ")),
+        "{}",
+        card.detail
+    );
+    core.on_op_progress(
+        id,
+        Progress {
+            verifying: Some(385),
+            ..Progress::default()
+        },
+    );
+    let card = ops(&core).cards[0].clone();
+    assert_eq!(card.percent, 38);
+    assert_eq!(card.detail, format!("Vérification · 38{NBSP}%"));
+    // no limit: the speed alone
+    core.apply_setting(crate::state::SettingChange::SpeedLimit(None));
+    core.on_op_progress(
+        id,
+        Progress {
+            bytes: 500 * mib,
+            total_bytes: 1_000 * mib,
+            ..Progress::default()
+        },
+    );
+    advance(&clock, 500);
+    let card = ops(&core).cards[0].clone();
+    assert!(!card.detail.contains("limitée"), "{}", card.detail);
 }
 
 #[test]
@@ -819,6 +874,7 @@ fn reopens_for_question_and_error() {
                 Failure {
                     name: "x".into(),
                     message: "Accès refusé.".into(),
+                    check: None,
                 };
                 3
             ],
@@ -876,6 +932,7 @@ fn indicator_sums_running_ops_and_counts_waiting() {
         total_bytes,
         items: 0,
         total_items: 0,
+        verifying: None,
     };
     core.on_op_progress(a, progress(60, 100));
     core.on_op_progress(b, progress(64, 100));

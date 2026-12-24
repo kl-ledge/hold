@@ -16,6 +16,6 @@ pub mod view;
 
 pub use pack::PackFormat;
 pub use request::{
-    Done, Failure, Made, Member, Mode, OnConflict, OpId, Outcome, Progress, Resolve, Source, Stamp,
-    Step, Work,
+    CheckFailed, Done, Failure, Made, Member, Mode, OnConflict, OpId, Outcome, Progress, Resolve,
+    Source, Stamp, Step, Work,
 };

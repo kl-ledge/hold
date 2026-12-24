@@ -468,3 +468,27 @@ fn the_drives_of_the_settings_window() {
     assert!(core.settings_view().drives.is_empty());
     let _ = tab_view(&core);
 }
+
+#[test]
+fn the_copies_settings_go_to_the_engine_and_reset() {
+    let mut core = sample();
+    let fx = set(&mut core, SettingChange::SpeedLimit(Some(20)));
+    assert_eq!(fx.copies.unwrap().speed_limit, Some(20));
+    // out of 1 to 10 000: nothing changes
+    for wrong in [0, 10_001] {
+        set(&mut core, SettingChange::SpeedLimit(Some(wrong)));
+        assert_eq!(core.prefs().copies.speed_limit, Some(20));
+    }
+    let fx = set(&mut core, SettingChange::Verify(true));
+    assert!(fx.copies.unwrap().verify);
+    assert_eq!(core.settings_view().not_default.copies, 2);
+    let fx = core.undo_setting();
+    assert!(!fx.copies.unwrap().verify);
+    let fx = set(&mut core, SettingChange::Reset(SettingsSection::Copies));
+    assert_eq!(fx.copies.unwrap(), crate::settings::Copies::default());
+    // edited by hand: read again and sent
+    let mut s = core.settings();
+    s.prefs.copies.speed_limit = Some(5);
+    let fx = core.reload_settings(Some(core.settings()), s, Vec::new());
+    assert_eq!(fx.copies.unwrap().speed_limit, Some(5));
+}

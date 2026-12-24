@@ -448,6 +448,7 @@ fn a_partial_extraction_can_be_undone() {
         failed: vec![Failure {
             name: "a.zip".into(),
             message: "x".into(),
+            check: None,
         }],
         ..Outcome::default()
     });
@@ -481,6 +482,7 @@ fn skipped_links_are_on_the_card() {
         failed: vec![Failure {
             name: r"photos\b.jpg".into(),
             message: "Ce fichier est abîmé dans l'archive.".into(),
+            check: None,
         }],
         ..done(&[r"E:\sortie\photos"])
     };

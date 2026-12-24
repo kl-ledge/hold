@@ -1179,6 +1179,10 @@
         "default": "recycle",
         "confirmRecycle": true
       },
+      "copies": {
+        "speedLimit": null,
+        "verify": false
+      },
       "indexExcluded": [
         "AppData",
         "node_modules",
@@ -1241,6 +1245,10 @@
       "delete": {
         "default": "recycle",
         "confirmRecycle": true
+      },
+      "copies": {
+        "speedLimit": null,
+        "verify": false
       },
       "indexExcluded": [
         "AppData",

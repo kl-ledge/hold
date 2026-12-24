@@ -168,6 +168,7 @@ impl Replaced {
                 failed.push(Failure {
                     name: name_of(&old),
                     message: format!("{} {kept}", io_text(&e)),
+                    check: None,
                 });
             }
         }
@@ -373,6 +374,7 @@ impl Watcher for Follow<'_> {
                 did.failed.push(Failure {
                     name: name_of(at),
                     message: not_marked(&why),
+                    check: None,
                 });
             }
             did.unmarked = Some(why);
