@@ -24,8 +24,8 @@ export interface ChangeDetail {
   movedWithin: boolean;
   /** The last change of Colonnes: a column shown or hidden, or their order changed. */
   column: { kind: "shown" | "hidden"; id: ColumnId } | { kind: "order" } | null;
-  /** The last change of Couleurs des fichiers: a rule added, changed or removed, their order changed, or the switch. */
-  rule: { kind: "added" | "changed" | "removed"; name: string } | { kind: "order" } | null;
+  /** The last change of Couleurs des fichiers: a rule added, changed, removed or moved, by its name; `null`: the switch. */
+  rule: { kind: "added" | "changed" | "removed" | "moved"; name: string } | null;
 }
 
 /** No detail yet. */
@@ -81,10 +81,9 @@ export function changeText(last: LastChange, ctx: FactContext, detail: ChangeDet
  * @returns The line.
  */
 function ruleText(rule: ChangeDetail["rule"], enabled: boolean): string {
-  if (!rule) return enabled ? "Couleurs des fichiers activées." : "Couleurs des fichiers désactivées.";
-  if (rule.kind === "order") return "Couleurs des fichiers : ordre changé.";
-  const done = { added: "ajoutée", changed: "modifiée", removed: "supprimée" }[rule.kind];
-  return `Règle « ${rule.name} » ${done}.`;
+  if (!rule) return enabled ? "Couleurs des fichiers : activées." : "Couleurs des fichiers : désactivées.";
+  const done = { added: "ajoutée", changed: "modifiée", removed: "supprimée", moved: "déplacée" }[rule.kind];
+  return `Règle ${done} : ${rule.name}.`;
 }
 
 /**
