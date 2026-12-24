@@ -13,7 +13,7 @@ const options = <T extends string>(key: keyof typeof CHOICES) => Object.entries(
 export const favorites: Section = {
   id: "favorites",
   name: "Favoris",
-  lead: "Les dossiers de l’étoile et de Ctrl D, rangés en groupes : un groupe s’ouvre en sous-menu.",
+  lead: "Les dossiers de l’étoile et de Ctrl\u00a0D, rangés en groupes : un groupe s’ouvre en sous-menu.",
   reset: false,
   blocks: (ctx) => [
     {
@@ -45,7 +45,7 @@ export const copies: Section = {
         {
           id: "deleteDefault",
           label: "F8 et Suppr",
-          sub: "Maj Suppr supprime toujours définitivement",
+          sub: "Maj\u00a0Suppr supprime toujours définitivement",
           controls: (
             <Segmented
               label="F8 et Suppr"
@@ -229,13 +229,13 @@ function Excluded({ ctx }: { ctx: SectionContext }) {
  */
 export function keptText(kept: { searches: number; names: number }): string {
   if (kept.searches + kept.names === 0) return "Aucune recherche gardée";
-  return `${kept.searches} dans Ctrl F, ${kept.names} ${kept.names > 1 ? "noms" : "nom"} dans Alt F7`;
+  return `${kept.searches} dans Ctrl\u00a0F, ${kept.names} ${kept.names > 1 ? "noms" : "nom"} dans Alt\u00a0F7`;
 }
 
 export const search: Section = {
   id: "search",
   name: "Recherche et index",
-  lead: "Les lecteurs que Ctrl F connaît par cœur, et les dossiers qu’il laisse de côté.",
+  lead: "Les lecteurs que Ctrl\u00a0F connaît par cœur, et les dossiers qu’il laisse de côté.",
   reset: true,
   rest: "L’index se met à jour en arrière-plan ; un lecteur ajouté se construit tout de suite.",
   blocks: (ctx) => {
@@ -244,7 +244,13 @@ export const search: Section = {
       {
         name: "Lecteurs indexés",
         rows: [
-          { id: "indexDrives", label: "Lecteurs", sub: "Un lecteur non coché se cherche avec Alt F7", controls: null, below: <Drives ctx={ctx} /> },
+          {
+            id: "indexDrives",
+            label: "Lecteurs",
+            sub: "Un lecteur non coché se cherche avec Alt\u00a0F7",
+            controls: null,
+            below: <Drives ctx={ctx} />,
+          },
         ],
       },
       {
@@ -286,7 +292,7 @@ export const search: Section = {
 export const archives: Section = {
   id: "archives",
   name: "Archives",
-  lead: "Les archives ouvertes comme des dossiers, et celles que fait Alt F5.",
+  lead: "Les archives ouvertes comme des dossiers, et celles que fait Alt\u00a0F5.",
   reset: true,
   blocks: ({ settings, apply, locked }) => {
     const a = settings.values.archives;
@@ -297,7 +303,7 @@ export const archives: Section = {
           {
             id: "enterOpens",
             label: "Entrée sur une archive",
-            sub: "Ctrl PgSuiv entre toujours dedans",
+            sub: "Ctrl\u00a0PgSuiv entre toujours dedans",
             controls: (
               <Segmented
                 label="Entrée sur une archive"
@@ -311,7 +317,7 @@ export const archives: Section = {
         ],
       },
       {
-        name: "Compresser (Alt F5)",
+        name: "Compresser (Alt\u00a0F5)",
         rows: [
           {
             id: "archiveFormat",
@@ -438,7 +444,7 @@ function EditorField({ ctx, value }: { ctx: SectionContext; value: string }) {
 export const viewer: Section = {
   id: "viewer",
   name: "Visionneuse",
-  lead: "F3 pour voir, F4 pour modifier, Ctrl Q pour l’aperçu.",
+  lead: "F3 pour voir, F4 pour modifier, Ctrl\u00a0Q pour l’aperçu.",
   reset: true,
   blocks: (ctx) => {
     const { settings, apply, locked } = ctx;
