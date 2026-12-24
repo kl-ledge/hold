@@ -16,6 +16,8 @@ vi.mock("../lib/ipc", () => ({
   settingsApply: (change: SettingChange) => (applied.push(change), Promise.resolve()),
   settingsUndo: () => (calls.push("undo"), Promise.resolve()),
   filesFocus: () => (calls.push("filesFocus"), Promise.resolve()),
+  settingsOpenFile: () => (calls.push("openFile"), Promise.resolve()),
+  settingsShowBackup: () => (calls.push("showBackup"), Promise.resolve()),
 }));
 
 const { SettingsWindow } = await import("./SettingsWindow");
@@ -90,8 +92,10 @@ test("without Berth, « Comme Berth » is not offered and Comme Windows stands f
   expect(screen.queryByRole("radio", { name: "Comme Berth" })).toBeNull();
   expect(screen.getByRole("radio", { name: "Comme Windows" }).getAttribute("aria-checked")).toBe("true");
   expect(screen.getByRole("radio", { name: "Sauge" }).getAttribute("aria-checked")).toBe("true");
-  fireEvent.click(screen.getByRole("radio", { name: "Rose" }));
-  expect(applied).toEqual([{ key: "accent", value: "rose" }]);
+  expect(screen.queryByRole("radio", { name: "Rose" })).toBeNull();
+  expect(screen.getAllByRole("radio", { name: /Corail|Ambre|Sauge|Bleu|Lavande/ })).toHaveLength(5);
+  fireEvent.click(screen.getByRole("radio", { name: "Lavande" }));
+  expect(applied).toEqual([{ key: "accent", value: "lavender" }]);
 });
 
 test("Affichage: the text size and the hidden files", () => {
@@ -177,10 +181,15 @@ test("the title bar: « Fichiers » brings the files window back, Réduire and F
 
 test("a change says itself with Annuler for 8 s; the change already there at opening does not", () => {
   vi.useFakeTimers();
-  const before = { change: { key: "theme", value: "light" } as SettingChange, seq: 3, undoable: true };
+  const before = { change: { key: "theme", value: "light" } as SettingChange, seq: 3, undoable: true, undone: false };
   const { rerender } = render(<SettingsWindow settings={{ ...settings, last: before }} theme={theme} />);
   expect(screen.getByRole("status").textContent).toBe("Les changements sont enregistrés aussitôt.");
-  rerender(<SettingsWindow settings={{ ...settings, last: { change: { key: "theme", value: "dark" }, seq: 4, undoable: true } }} theme={theme} />);
+  rerender(
+    <SettingsWindow
+      settings={{ ...settings, last: { change: { key: "theme", value: "dark" }, seq: 4, undoable: true, undone: false } }}
+      theme={theme}
+    />,
+  );
   expect(screen.getByRole("status").textContent).toBe("Thème : Sombre.");
   fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
   expect(calls).toEqual(["undo"]);
@@ -196,10 +205,120 @@ test("settings.json read again says so in the bottom line", () => {
   expect(screen.getByRole("status").textContent).toBe("settings.json a été modifié hors de Hold : réglages relus.");
 });
 
-test("while settings.json does not read, nothing can be changed", () => {
-  render(<SettingsWindow settings={{ ...settings, file: { state: "broken", reason: "expected value at line 3" } }} theme={theme} />);
+test("while settings.json does not read: the red banner with the reader's reason, greyed controls, the line in red", () => {
+  const { container } = render(
+    <SettingsWindow settings={{ ...settings, file: { state: "broken", reason: "expected `,` or `}` at line 14 column 3" } }} theme={theme} />,
+  );
+  const banner = screen.getByRole("alert");
+  expect(banner.textContent).toContain(
+    "settings.json a été modifié hors de Hold et ne se lit plus. Hold ne l’écrase pas : réparez-le, et les réglages reviennent.",
+  );
+  expect(banner.textContent).toContain("expected `,` or `}` at line 14 column 3");
   expect((screen.getByRole("radio", { name: "Sombre" }) as HTMLButtonElement).disabled).toBe(true);
   expect((screen.getByRole("radio", { name: "Deux volets" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(container.querySelector(".hold-set-form")?.getAttribute("aria-disabled")).toBe("true");
+  expect(screen.getByRole("status").textContent).toBe("settings.json ne se lit plus : rien n’est enregistré tant qu’il n’est pas réparé.");
+  expect(screen.queryByRole("button", { name: "Rétablir cette rubrique" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Ouvrir settings.json" }));
+  expect(calls).toEqual(["openFile"]);
+});
+
+test("a file set aside at launch: the amber banner in Général names it and opens its folder", () => {
+  render(
+    <SettingsWindow
+      settings={{ ...settings, file: { state: "setAside", backup: "C:\\Users\\jde\\AppData\\Roaming\\Hold\\settings.json.bad-20261224" } }}
+      theme={theme}
+    />,
+  );
+  expect(screen.getByText("settings.json ne se lisait pas au lancement : Hold l’a mis de côté et a repris les réglages par défaut.")).toBeTruthy();
+  expect(screen.getByText("settings.json.bad-20261224")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Ouvrir le dossier" }));
+  expect(calls).toEqual(["showBackup"]);
+  fireEvent.click(screen.getByRole("button", { name: "Affichage" }));
+  expect(screen.queryByText("Ouvrir le dossier")).toBeNull();
+});
+
+test("Rétablir: greyed with nothing to put back; its dialog lists « avant → après » and sends the reset", () => {
+  const { rerender } = render(<SettingsWindow settings={settings} theme={theme} />);
+  expect((screen.getByRole("button", { name: "Rétablir cette rubrique" }) as HTMLButtonElement).disabled).toBe(true);
+  const changed = withValues(
+    { theme: "dark", startup: { ...settings.values.startup, panes: settings.defaults.startup.panes === "one" ? "two" : "one" } },
+    { notDefault: { ...settings.notDefault, general: 2 } },
+  );
+  rerender(<SettingsWindow settings={changed} theme={theme} />);
+  fireEvent.click(screen.getByRole("button", { name: "Rétablir cette rubrique" }));
+  const dialog = screen.getByRole("dialog", { name: "Rétablir la rubrique Général ?" });
+  expect(dialog.textContent).toContain("2 réglages reviennent à leur valeur par défaut. Les autres rubriques ne changent pas.");
+  expect(dialog.textContent).toContain("ThèmeSombre → Comme Berth");
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(calls).toEqual([]);
+  fireEvent.click(screen.getByRole("button", { name: "Rétablir cette rubrique" }));
+  fireEvent.click(screen.getByRole("button", { name: "Rétablir" }));
+  expect(applied).toEqual([{ key: "reset", value: "general" }]);
+  rerender(
+    <SettingsWindow
+      settings={{ ...changed, last: { change: { key: "reset", value: "general" }, seq: 1, undoable: true, undone: false } }}
+      theme={theme}
+    />,
+  );
+  expect(screen.getByRole("status").textContent).toBe("Rubrique Général rétablie : 2 réglages.");
+  expect(screen.getByRole("button", { name: "Annuler" })).toBeTruthy();
+  rerender(
+    <SettingsWindow
+      settings={{ ...changed, last: { change: { key: "reset", value: "general" }, seq: 2, undoable: false, undone: true } }}
+      theme={theme}
+    />,
+  );
+  expect(screen.getByRole("status").textContent).toBe("Annulé : la rubrique Général revient comme avant.");
+  expect(screen.queryByRole("button", { name: "Annuler" })).toBeNull();
+});
+
+test("an undone change says what came back, without Annuler", () => {
+  const { rerender } = render(<SettingsWindow settings={settings} theme={theme} />);
+  rerender(
+    <SettingsWindow
+      settings={{ ...settings, last: { change: { key: "theme", value: "dark" }, seq: 1, undoable: false, undone: true } }}
+      theme={theme}
+    />,
+  );
+  expect(screen.getByRole("status").textContent).toBe("Annulé : Thème revient à Sombre.");
+  expect(screen.queryByRole("button", { name: "Annuler" })).toBeNull();
+});
+
+test("Chercher: found rows only, the count in the lead and the list, the cross clears; nothing found says so", () => {
+  const { container } = render(<SettingsWindow settings={settings} theme={theme} />);
+  const field = screen.getByRole("searchbox", { name: "Chercher un réglage" });
+  fireEvent.change(field, { target: { value: "cachés" } });
+  expect(container.querySelector(".hold-set-search")?.hasAttribute("data-typed")).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: /^Affichage/ }));
+  expect(screen.getByText("1 réglage trouvé pour « cachés ».")).toBeTruthy();
+  expect(container.querySelectorAll(".hold-set-row[data-found]")).toHaveLength(1);
+  expect(container.querySelector('[data-section="display"] .hold-set-nav-badge')?.textContent).toBe("1");
+  expect(screen.getByRole("button", { name: "Général" }).hasAttribute("data-unfound")).toBe(true);
+  fireEvent.change(field, { target: { value: "zzz" } });
+  expect(screen.getByText("Aucun réglage pour « zzz ».")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Effacer" }));
+  expect((field as HTMLInputElement).value).toBe("");
+  expect(container.querySelector(".hold-set-row[data-found]")).toBeNull();
+});
+
+test("Tri d'un nouvel onglet: the eight entries, the date as « Modifié »", () => {
+  render(<SettingsWindow settings={settings} theme={theme} />);
+  fireEvent.click(screen.getByRole("button", { name: "Volets et onglets" }));
+  fireEvent.click(screen.getByRole("button", { name: "Tri d’un nouvel onglet" }));
+  expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+    "Nom, croissant",
+    "Nom, décroissant",
+    "Ext., croissant",
+    "Ext., décroissant",
+    "Modifié, croissant",
+    "Modifié, décroissant",
+    "Taille, croissant",
+    "Taille, décroissant",
+  ]);
+  fireEvent.click(screen.getByRole("option", { name: "Modifié, décroissant" }));
+  expect(applied).toEqual([{ key: "newTabSort", value: { by: "modified", desc: true } }]);
 });
 
 test("Terminal's lists open as Hold's menus: a gone choice stays « (introuvable) », Échap closes only the list", () => {

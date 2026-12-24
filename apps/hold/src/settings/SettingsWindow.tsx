@@ -1,9 +1,10 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { filesFocus, settingsApply, settingsUndo } from "../lib/ipc";
-import type { SettingChange, SettingsView, ThemeView } from "../lib/snapshot";
+import { filesFocus, settingsApply, settingsOpenFile, settingsShowBackup, settingsUndo } from "../lib/ipc";
+import type { SettingChange, SettingsSection, SettingsView, ThemeView } from "../lib/snapshot";
+import { resetList, SECTION_NAMES, type FactContext } from "./facts";
+import { AT_REST, BROKEN, changeText, RELOADED, TOAST_MS } from "./footer";
 import { GEAR } from "./gear";
-import { AT_REST, changeText, RELOADED, TOAST_MS } from "./footer";
 import { rowMatches, SECTIONS, type Row, type SectionContext, type SectionId } from "./sections";
 
 /**
@@ -20,19 +21,22 @@ type Toast = { kind: "change"; text: string; undoable: boolean } | { kind: "relo
 
 /**
  * The bottom line's toast: a change or a reading newer than the window's first snapshot shows for 8 s, or until the
- * next one.
+ * next one. Once undone, a change says so without Annuler.
  * @param settings - The settings.
+ * @param ctx - Berth and the terminals.
+ * @param resetCount - How many settings the last « Rétablir » put back.
  * @returns The toast, or `null` at rest.
  */
-function useToast(settings: SettingsView): Toast | null {
+function useToast(settings: SettingsView, ctx: FactContext, resetCount: number): Toast | null {
   const lastSeq = settings.last?.seq ?? 0;
   const readSeq = settings.file.state === "reloaded" ? settings.file.seq : 0;
   const seen = useRef({ last: lastSeq, read: readSeq });
   const [toast, setToast] = useState<Toast | null>(null);
   useEffect(() => {
     let next: Toast | null = null;
-    if (lastSeq > seen.current.last && settings.last) {
-      next = { kind: "change", text: changeText(settings.last.change), undoable: settings.last.undoable };
+    const last = settings.last;
+    if (lastSeq > seen.current.last && last) {
+      next = { kind: "change", text: changeText(last, ctx, resetCount), undoable: last.undoable && !last.undone };
     } else if (readSeq > seen.current.read) {
       next = { kind: "reloaded" };
     }
@@ -41,39 +45,57 @@ function useToast(settings: SettingsView): Toast | null {
     setToast(next);
     const timer = window.setTimeout(() => setToast(null), TOAST_MS);
     return () => window.clearTimeout(timer);
-  }, [lastSeq, readSeq, settings.last]);
+    // (the texts are read when a change arrives; Berth or the terminals changing later do not show it again)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastSeq, readSeq]);
   return toast;
 }
 
 /**
- * The Settings window (spec lot 6, « La fenêtre »; mockup `docs/mockups/lot-6/Parametres.dc.html`): its title bar, the
- * sections at left with « Chercher un réglage », the chosen section's form, and the bottom line. Every change is sent
- * at once (`settings_apply`); the bottom line says the last one with « Annuler » (`settings_undo`).
+ * « 2 réglages trouvés pour « corbeille ». » (spec, « Compléments pour la PR 5 »).
+ * @param count - The rows found in the section.
+ * @param query - What was typed.
+ * @returns The sentence under the title.
+ */
+function foundText(count: number, query: string): string {
+  return count > 1 ? `${count} réglages trouvés pour « ${query} ».` : `${count} réglage trouvé pour « ${query} ».`;
+}
+
+/**
+ * The Settings window (spec lot 6, « La fenêtre » and « Compléments pour la PR 5 »; mockup
+ * `docs/mockups/lot-6/Parametres.dc.html`): its title bar, the sections at left with « Chercher un réglage », the chosen
+ * section's banners and form, and the bottom line. Every change is sent at once (`settings_apply`); the bottom line says
+ * the last one with « Annuler » (`settings_undo`) and offers « Rétablir cette rubrique ». While `settings.json` does not
+ * read, the controls are greyed and the line says it in red.
  * @param props - `settings` and `theme`, from the snapshot.
  * @returns The window's content.
  */
 export function SettingsWindow({ settings, theme }: { settings: SettingsView; theme: ThemeView }) {
   const [current, setCurrent] = useState<SectionId>("general");
   const [query, setQuery] = useState("");
+  const [confirm, setConfirm] = useState<SettingsSection | null>(null);
+  const resetCount = useRef(0);
   const searchRef = useRef<HTMLInputElement>(null);
   const navRef = useRef<HTMLElement>(null);
   const mainRef = useRef<HTMLDivElement>(null);
-  const toast = useToast(settings);
+  const facts: FactContext = { berth: settings.berth !== null, terminals: settings.terminals };
+  const toast = useToast(settings, facts, resetCount.current);
+  const broken = settings.file.state === "broken" ? settings.file : null;
 
   const ctx: SectionContext = {
     settings,
     theme,
-    locked: settings.file.state === "broken",
+    locked: broken !== null,
     apply: (change: SettingChange) => send("settings_apply", settingsApply(change)),
   };
-  const built = SECTIONS.map((section) => ({
-    section,
-    blocks: section
+  const searching = query.trim() !== "";
+  const built = SECTIONS.map((section) => {
+    const blocks = section
       .blocks(ctx)
       .map((block) => ({ ...block, rows: block.rows.filter((row) => rowMatches(row, query)) }))
-      .filter((block) => block.rows.length > 0),
-  }));
-  const found = new Set(built.filter((b) => b.blocks.length > 0).map((b) => b.section.id));
+      .filter((block) => block.rows.length > 0);
+    return { section, blocks, found: blocks.reduce((n, b) => n + b.rows.length, 0) };
+  });
   const shown = built.find((b) => b.section.id === current);
 
   const go = (id: SectionId, focusNav = false) => {
@@ -88,6 +110,8 @@ export function SettingsWindow({ settings, theme }: { settings: SettingsView; th
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // a dialog keeps the keyboard: Échap closes it, not the window
+      if (confirm) return;
       if (e.ctrlKey && !e.altKey && e.key === "Tab") {
         e.preventDefault();
         step(e.shiftKey ? -1 : 1, document.activeElement?.closest("nav") != null);
@@ -115,20 +139,27 @@ export function SettingsWindow({ settings, theme }: { settings: SettingsView; th
   const onSearchKey = (e: ReactKeyboardEvent<HTMLInputElement>) => {
     if (e.key !== "Enter") return;
     e.preventDefault();
-    const first = built.find((b) => b.blocks.length > 0);
+    const first = built.find((b) => b.found > 0);
     if (!first) return;
     setCurrent(first.section.id);
     // After the render that shows the section: the focus goes on its first found row.
     window.setTimeout(() => mainRef.current?.querySelector<HTMLElement>(".hold-set-row button:not(:disabled)")?.focus(), 0);
   };
+  const clearSearch = () => {
+    setQuery("");
+    searchRef.current?.focus();
+  };
 
-  const footText = toast?.kind === "reloaded" ? RELOADED : toast?.kind === "change" ? toast.text : AT_REST;
+  const section = shown.section.id;
+  const toReset = settings.notDefault[section];
+  const footText = broken ? BROKEN : toast?.kind === "reloaded" ? RELOADED : toast?.kind === "change" ? toast.text : AT_REST;
+  const notes = section === "general" ? settings.notes.filter((n) => n.topic === "general") : [];
   return (
     <div className="hold-settings">
       <SettingsTitleBar />
       <div className="hold-set-body">
         <nav ref={navRef} aria-label="Rubriques des paramètres" className="hold-set-nav" onKeyDown={onNavKey}>
-          <label className="hold-set-search">
+          <label className="hold-set-search" data-typed={searching || undefined}>
             <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24">
               <circle cx="11" cy="11" r="7" />
               <path d="M20 20l-3.5-3.5" />
@@ -142,66 +173,229 @@ export function SettingsWindow({ settings, theme }: { settings: SettingsView; th
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={onSearchKey}
             />
+            {query && (
+              <button type="button" aria-label="Effacer" className="hold-set-search-clear" onClick={clearSearch}>
+                ×
+              </button>
+            )}
           </label>
-          {SECTIONS.map((s) => (
+          {built.map(({ section: s, found }) => (
             <button
               key={s.id}
               type="button"
               data-section={s.id}
-              aria-current={s.id === shown.section.id ? "page" : undefined}
-              data-unfound={found.has(s.id) ? undefined : true}
-              tabIndex={s.id === shown.section.id ? 0 : -1}
+              aria-current={s.id === section ? "page" : undefined}
+              data-unfound={searching && found === 0 ? true : undefined}
+              tabIndex={s.id === section ? 0 : -1}
               className="hold-set-nav-item"
               onClick={() => go(s.id)}
             >
-              {s.name}
+              <span className="hold-set-nav-name">{s.name}</span>
+              {searching && found > 0 && <span className="hold-set-nav-badge">{found}</span>}
             </button>
           ))}
         </nav>
         <main className="hold-set-main">
           <div className="hold-set-head">
             <h1>{shown.section.name}</h1>
-            <p>{shown.section.lead}</p>
+            <p>{searching ? foundText(shown.found, query.trim()) : shown.section.lead}</p>
           </div>
-          <div ref={mainRef} className="hold-set-form">
+          {broken && (
+            <Banner
+              tone="error"
+              title="settings.json a été modifié hors de Hold et ne se lit plus. Hold ne l’écrase pas : réparez-le, et les réglages reviennent."
+              detail={broken.reason}
+            >
+              <button type="button" className="hold-set-banner-button" data-primary onClick={() => send("settings_open_file", settingsOpenFile())}>
+                Ouvrir settings.json
+              </button>
+            </Banner>
+          )}
+          {section === "general" && settings.file.state === "setAside" && (
+            <Banner
+              tone="warn"
+              title="settings.json ne se lisait pas au lancement : Hold l’a mis de côté et a repris les réglages par défaut."
+              detail={settings.file.backup.split(/[\\/]/).pop() ?? settings.file.backup}
+            >
+              <button type="button" className="hold-set-banner-button" onClick={() => send("settings_show_backup", settingsShowBackup())}>
+                Ouvrir le dossier
+              </button>
+            </Banner>
+          )}
+          {notes.length > 0 && (
+            <Banner
+              tone="warn"
+              title={
+                notes.length > 1
+                  ? `${notes.length} réglages de settings.json n’ont pas été compris ; ils restent dans le fichier.`
+                  : "1 réglage de settings.json n’a pas été compris ; il reste dans le fichier."
+              }
+              detail={notes.map((n) => n.text).join(" · ")}
+            >
+              <button type="button" className="hold-set-banner-button" onClick={() => send("settings_open_file", settingsOpenFile())}>
+                Ouvrir settings.json
+              </button>
+            </Banner>
+          )}
+          <div ref={mainRef} className="hold-set-form" aria-disabled={broken ? true : undefined} data-locked={broken ? true : undefined}>
             {shown.blocks.map((block) => (
               <section key={block.name || "_"} className="hold-set-block">
                 {block.name && <h2 className="hold-set-cap">{block.name}</h2>}
                 {block.rows.map((row) => (
-                  <SettingRow key={row.id} row={row} />
+                  <SettingRow key={row.id} row={row} found={searching} />
                 ))}
               </section>
             ))}
+            {searching && shown.found === 0 && <p className="hold-set-none">Aucun réglage pour « {query.trim()} ».</p>}
           </div>
           <footer className="hold-set-foot">
-            {toast && (
+            {toast && !broken && (
               <svg aria-hidden="true" className="hold-set-foot-ok" width="14" height="14" viewBox="0 0 24 24">
                 <path d="M5 12.5l4.5 4.5L19 7.5" />
               </svg>
             )}
-            <span className="hold-set-foot-text" data-toast={toast ? true : undefined} role="status">
+            <span
+              className="hold-set-foot-text"
+              data-toast={toast && !broken ? true : undefined}
+              data-error={broken ? true : undefined}
+              role="status"
+            >
               {footText}
             </span>
-            {toast?.kind === "change" && toast.undoable && (
+            {!broken && toast?.kind === "change" && toast.undoable && (
               <button type="button" className="hold-set-button" onClick={() => send("settings_undo", settingsUndo())}>
                 Annuler
               </button>
             )}
+            {!broken && (
+              <button type="button" className="hold-set-reset" disabled={toReset === 0} onClick={() => setConfirm(section)}>
+                Rétablir cette rubrique
+              </button>
+            )}
           </footer>
         </main>
+      </div>
+      {confirm && (
+        <ResetDialog
+          section={confirm}
+          settings={settings}
+          facts={facts}
+          onCancel={() => setConfirm(null)}
+          onReset={() => {
+            resetCount.current = settings.notDefault[confirm];
+            setConfirm(null);
+            send("settings_apply", settingsApply({ key: "reset", value: confirm }));
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+/**
+ * A banner at the head of a section (mockups `Notes.dc.html`, `Casse.dc.html`): red while `settings.json` does not
+ * read, amber for a note; the reader's detail under the title, in Geist Mono, as it is.
+ * @param props - `tone`; `title`; `detail`; `children`, its buttons.
+ * @returns The banner.
+ */
+function Banner({ tone, title, detail, children }: { tone: "error" | "warn"; title: string; detail: string; children: React.ReactNode }) {
+  return (
+    <div role={tone === "error" ? "alert" : "status"} className="hold-set-banner" data-tone={tone}>
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 8v5M12 16h.01" />
+      </svg>
+      <span className="hold-set-banner-text">
+        <span className="hold-set-banner-title">{title}</span>
+        <span className="hold-set-banner-detail">{detail}</span>
+      </span>
+      {children}
+    </div>
+  );
+}
+
+/**
+ * « Rétablir la rubrique … ? » (mockup `Retablir.dc.html`): how many settings come back, each « avant → après », then
+ * Annuler and Rétablir. Échap or Annuler closes it without changing anything.
+ * @param props - `section`; `settings`; `facts`; `onCancel`; `onReset`.
+ * @returns The dialog over the window.
+ */
+function ResetDialog({
+  section,
+  settings,
+  facts,
+  onCancel,
+  onReset,
+}: {
+  section: SettingsSection;
+  settings: SettingsView;
+  facts: FactContext;
+  onCancel: () => void;
+  onReset: () => void;
+}) {
+  const resetRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => resetRef.current?.focus(), []);
+  const list = resetList(section, settings.values, settings.defaults, facts);
+  const count = settings.notDefault[section];
+  const name = SECTION_NAMES[section];
+  return (
+    <div className="hold-set-veil">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Rétablir la rubrique ${name} ?`}
+        className="hold-set-dialog"
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.preventDefault();
+            onCancel();
+          }
+        }}
+      >
+        <div className="hold-set-dialog-head">
+          <span className="hold-set-dialog-title">Rétablir la rubrique {name} ?</span>
+          <span className="hold-set-dialog-text">
+            {count > 1
+              ? `${count} réglages reviennent à leur valeur par défaut. Les autres rubriques ne changent pas.`
+              : "1 réglage revient à sa valeur par défaut. Les autres rubriques ne changent pas."}
+          </span>
+        </div>
+        <div className="hold-set-dialog-items">
+          {list.map((item) => (
+            <div key={item.key} className="hold-set-dialog-item">
+              <span aria-hidden="true" className="hold-set-dialog-mark">
+                ↺
+              </span>
+              <span className="hold-set-dialog-name">{item.label}</span>
+              <span className="hold-set-dialog-sum">
+                {item.before} → {item.after}
+              </span>
+            </div>
+          ))}
+        </div>
+        <div className="hold-set-dialog-foot">
+          <span className="hold-set-dialog-note">La ligne du bas proposera Annuler.</span>
+          <button type="button" className="hold-set-dialog-button" onClick={onCancel}>
+            Annuler
+          </button>
+          <button ref={resetRef} type="button" className="hold-set-dialog-button" data-primary onClick={onReset}>
+            Rétablir
+          </button>
+        </div>
       </div>
     </div>
   );
 }
 
 /**
- * A form's line: its label (and sub-text) at left, its controls at right, the hint under them.
- * @param props - `row`.
+ * A form's line: its label (and sub-text) at left, its controls at right, the hint under them; found by « Chercher un
+ * réglage », it wears the accent's wash.
+ * @param props - `row`; `found`, shown as a search's result.
  * @returns The line.
  */
-function SettingRow({ row }: { row: Row }) {
+function SettingRow({ row, found }: { row: Row; found: boolean }) {
   return (
-    <div className="hold-set-row" data-row={row.id}>
+    <div className="hold-set-row" data-row={row.id} data-found={found || undefined}>
       <span className="hold-set-label">
         <span>{row.label}</span>
         {row.sub && <span className="hold-set-sub">{row.sub}</span>}

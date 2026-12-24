@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
-import type { AccentName, Installed, SettingChange, SettingsView, Terminal, ThemeView } from "../lib/snapshot";
-import { RowButton, Segmented, Select, SelectBox, Swatches, Toggle, type Choice, type Swatch } from "./controls";
+import { ACCENT_TINTS } from "../lib/accent";
+import { effectiveTerminal, HOSTS, shellName, sortText } from "./facts";
+import type { NewTabSortBy, AccentName, Installed, SettingChange, SettingsView, Terminal, ThemeView } from "../lib/snapshot";
+import { RowButton, Segmented, Select, Swatches, Toggle, type Choice, type Swatch } from "./controls";
 
 /** What a section's rows read and send. */
 export interface SectionContext {
@@ -40,15 +42,12 @@ export interface Section {
 
 export type SectionId = "general" | "display" | "panes" | "commandLine";
 
-/** Hold's six accents and their swatch (mockup `General.dc.html`). */
-export const ACCENTS: readonly Swatch<AccentName>[] = [
-  { value: "coral", name: "Corail", color: "#f27a63" },
-  { value: "amber", name: "Ambre", color: "#e0a04f" },
-  { value: "sage", name: "Sauge", color: "#7fae6e" },
-  { value: "blue", name: "Bleu", color: "#5f9ec9" },
-  { value: "lavender", name: "Lavande", color: "#9b86d6" },
-  { value: "rose", name: "Rose", color: "#d0779f" },
-];
+/** Hold's accents, Berth's five; each swatch shows the tint of the theme in front (`accent.css`). */
+export const ACCENTS: readonly Swatch<AccentName>[] = (Object.keys(ACCENT_TINTS) as (keyof typeof ACCENT_TINTS)[]).map((value) => ({
+  value,
+  name: ACCENT_TINTS[value].name,
+  color: `var(--hold-swatch-${value})`,
+}));
 
 /**
  * What the Accent line says under « Comme Berth » (texts validated by the owner, qitem-human-answer-136a91e00826496fc27c).
@@ -59,39 +58,6 @@ export function berthAccentNote(theme: ThemeView): string {
   if (theme.accent.kind === "berthWindowsUnread") return "Celui de Berth : la couleur de Windows, illisible ici ; corail en attendant";
   if (theme.accent.kind === "berth" && theme.accent.windows) return "Celui de Berth : la couleur de Windows";
   return "Celui de Berth";
-}
-
-/** « Terminal Windows » or « Console Windows ». */
-export const HOSTS = { wt: "Terminal Windows", console: "Console Windows" } as const;
-
-/**
- * The shell's name in its list (« Ubuntu (WSL) » for a distribution).
- * @param terminal - The chosen terminal.
- * @returns Its name.
- */
-export function shellName(terminal: Terminal): string {
-  switch (terminal.shell) {
-    case "pwsh":
-      return "PowerShell 7";
-    case "powershell":
-      return "Windows PowerShell";
-    case "cmd":
-      return "Invite de commandes";
-    case "wsl":
-      return `${terminal.distro ?? "WSL"} (WSL)`;
-  }
-}
-
-/**
- * The terminal Ctrl Alt T opens when none is chosen (`null`): Terminal Windows and PowerShell 7 when they are on this
- * PC, else the console and Windows PowerShell, which always are (spec, « Ligne de commande »).
- * @param chosen - The setting, `null` for none chosen.
- * @param installed - What this PC has, `null` until found.
- * @returns The terminal the lists show.
- */
-export function effectiveTerminal(chosen: Terminal | null, installed: Installed | null): Terminal {
-  if (chosen) return chosen;
-  return { host: installed?.wt ? "wt" : "console", shell: installed?.pwsh ? "pwsh" : "powershell", distro: null };
 }
 
 /**
@@ -277,8 +243,19 @@ const panes: Section = {
           {
             id: "newTabSort",
             label: "Tri d’un nouvel onglet",
-            // The open list and its entries wait for design-ux (qitem-20261224102312-5791ee9bc28a6cc1, points 9 and 10).
-            controls: <SelectBox label="Tri d’un nouvel onglet" text={sortText(p.newTabSort.by, p.newTabSort.desc)} width={200} />,
+            controls: (
+              <Select
+                label="Tri d’un nouvel onglet"
+                choices={SORTS}
+                value={`${p.newTabSort.by}:${p.newTabSort.desc ? "desc" : "asc"}`}
+                width={200}
+                disabled={locked}
+                onPick={(key) => {
+                  const [by, way] = key.split(":");
+                  apply({ key: "newTabSort", value: { by: by as NewTabSortBy, desc: way === "desc" } });
+                }}
+              />
+            ),
           },
         ],
       },
@@ -358,16 +335,10 @@ const panes: Section = {
   },
 };
 
-/**
- * The closed sort list's text. Only « Nom, croissant » is drawn; the other entries wait for design-ux.
- * @param by - The column.
- * @param desc - Descending.
- * @returns « Nom, croissant ».
- */
-export function sortText(by: string, desc: boolean): string {
-  const column = { name: "Nom", ext: "Ext.", modified: "Date", size: "Taille" }[by] ?? by;
-  return `${column}, ${desc ? "décroissant" : "croissant"}`;
-}
+/** The eight entries of Tri d'un nouvel onglet, by column then ascending and descending (`Liste.dc.html`). */
+const SORTS: readonly Choice<string>[] = (["name", "ext", "modified", "size"] as const).flatMap((by) =>
+  [false, true].map((desc) => ({ value: `${by}:${desc ? "desc" : "asc"}`, text: sortText(by, desc) })),
+);
 
 /**
  * The first list of Terminal: « Terminal Windows » when it is on this PC (or chosen, then « (introuvable) »), and
@@ -428,6 +399,18 @@ export function shellChoices(terminal: Terminal, installed: Installed | null): C
   return list;
 }
 
+/**
+ * What Historique says of the command history: « 50 dernières commandes » (the most), « 12 dernières commandes »,
+ * « La dernière commande », « Aucune commande ».
+ * @param count - How many commands it holds.
+ * @returns The note.
+ */
+export function historyText(count: number): string {
+  if (count === 0) return "Aucune commande";
+  if (count === 1) return "La dernière commande";
+  return `${count} dernières commandes`;
+}
+
 const commandLine: Section = {
   id: "commandLine",
   name: "Ligne de commande",
@@ -476,8 +459,7 @@ const commandLine: Section = {
             sub: "Ctrl E, Ctrl ↓",
             controls: (
               <>
-                {/* The count's wording waits for design-ux (point 12): the mockup draws the full history. */}
-                <span className="hold-set-note">{settings.values.commandHistory} dernières commandes</span>
+                <span className="hold-set-note">{historyText(settings.values.commandHistory)}</span>
                 <RowButton disabled={locked || settings.values.commandHistory === 0} onClick={() => apply({ key: "commandHistory", value: [] })}>
                   Effacer
                 </RowButton>
@@ -517,3 +499,5 @@ function fold(text: string): string {
     .replace(/’/g, "'")
     .toLowerCase();
 }
+
+export { effectiveTerminal, HOSTS, shellName, sortText };
