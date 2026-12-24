@@ -244,6 +244,8 @@ pub struct FindEnd {
     pub rule_error: Option<ContentError>,
     /// [`MAX_FOUND`] results were sent, and the search ended there.
     pub truncated: bool,
+    /// A folder asked for could not be listed (gone, refused, its share cut).
+    pub unread: bool,
 }
 
 impl FindEnd {
@@ -260,6 +262,7 @@ impl FindEnd {
             slow: Vec::new(),
             rule_error: None,
             truncated: false,
+            unread: false,
         }
     }
 }
@@ -273,6 +276,9 @@ pub trait FindSink: Send + Sync + 'static {
     fn found(&self, tab: TabId, generation: u64, batch: Vec<Found>);
     /// How the search goes.
     fn progress(&self, tab: TabId, generation: u64, progress: Progress);
+    /// Ten times a second while a walk goes on, whether or not it moves (it may wait on a slow
+    /// folder): for a sink that holds results back.
+    fn tick(&self, _tab: TabId, _generation: u64) {}
     /// The search ended: stopped or to its end.
     fn ended(&self, tab: TabId, generation: u64, end: FindEnd);
 }
@@ -436,6 +442,7 @@ impl Search {
             slow: Vec::new(),
             rule_error: None,
             truncated: false,
+            unread: false,
         };
         // (compiled once: every file and thread of the walk share it)
         let compiled = self
@@ -554,6 +561,9 @@ impl Search {
                 if said.as_ref() != Some(&p) && !out.quiet() {
                     self.sink.progress(self.tab, self.generation, p.clone());
                 }
+                if !out.quiet() {
+                    self.sink.tick(self.tab, self.generation);
+                }
                 said = Some(p);
                 last = now;
             }
@@ -565,6 +575,7 @@ impl Search {
         end.online = p.online;
         end.refused = p.refused;
         end.slow = shared.slow();
+        end.unread = shared.unread();
         true
     }
 }

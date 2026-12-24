@@ -746,7 +746,7 @@
     },
     {
       "keys": "Tab",
-      "action": "searchLeave",
+      "action": "searchScope",
       "context": "search"
     },
     {

@@ -37,6 +37,7 @@ const view = (more: Partial<SearchView> = {}): SearchView => ({
     ["Ctrl Entrée", "dans l'autre volet"],
   ],
   contentToo: null,
+  scope: { everywhere: true, label: "Partout", path: null },
   ...more,
 });
 

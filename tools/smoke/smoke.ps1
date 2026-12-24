@@ -653,6 +653,54 @@ try {
         Assert-OnlyRight @()
     }
 
+    # ---- the keyboard: letters, Ctrl /, Ctrl F, Ctrl W ----
+    Step 'letters filter the pane, Ctrl / goes to the command line and keeps the filter' {
+        Reset-Panes
+        Send-Text 'seul'
+        # (`..` is a row)
+        [void](Wait-Until 'the pane shows seul.txt alone' 5 { (Get-Tab).filter -eq 'seul' -and (Get-Tab).rowCount -eq 2 })
+        Save-Shot 'letters-filter'
+        Send-Keys 'Ctrl+Slash'
+        [void](Wait-Until 'the command line has the keyboard' 5 { Read-Page "!!document.activeElement?.closest('.hold-cmdline')" })
+        Assert-That ((Get-Tab).filter -eq 'seul') 'the filter went'
+        Send-Text 'cd'
+        [void](Wait-Until 'the text goes into the line' 5 { (Read-Page "document.querySelector('.hold-cmdline input').value") -eq 'cd' })
+        Save-Shot 'command-line'
+        Send-Keys 'Escape'
+        Send-Keys 'Ctrl+S'
+        Send-Keys 'Escape'
+        [void](Wait-Until 'the filter is taken away' 5 { -not (Get-Tab).filter })
+    }
+    Step 'Ctrl F finds in the folders under the open one, Tab goes everywhere and back' {
+        Reset-Panes
+        Send-Keys 'Ctrl+F'
+        [void](Wait-Until 'the field searches the open folder' 5 { $s = (Get-State).search; $s.open -and $s.scope.path -eq $F.Left })
+        Send-Text 'dedans'
+        $found = { $s = (Get-State).search; $s.total -eq 1 -and $s.rows[0].name -eq 'dedans.txt' -and $s.indexLine -eq $F.Left }
+        [void](Wait-Until 'dedans.txt is found under it' 15 $found)
+        Save-Shot 'search-folder'
+        Send-Keys 'Tab'
+        [void](Wait-Until 'Tab searches everywhere' 5 { (Get-State).search.scope.everywhere })
+        Assert-That (Read-Page "document.activeElement?.getAttribute('role') === 'searchbox'") 'the field lost the keyboard'
+        Save-Shot 'search-everywhere'
+        Send-Keys 'Tab'
+        [void](Wait-Until 'Tab comes back to the folder' 15 $found)
+        Send-Keys 'Escape'
+        Send-Keys 'Escape'
+        [void](Wait-Until 'the field is closed' 5 { -not (Get-State).search })
+    }
+    Step 'Ctrl W on the only tab closes the pane, Ctrl F11 brings it back' {
+        Reset-Panes
+        Send-Keys 'Tab'
+        [void](Wait-Until 'the right pane is active' 5 { (Get-State).activePane -eq 1 })
+        Send-Keys 'Ctrl+W'
+        [void](Wait-Until 'one pane is left' 5 { @((Get-State).panes).Count -eq 1 })
+        Assert-That ((Get-Tab).path -eq $F.Left) 'the left pane is not the one left'
+        Save-Shot 'pane-closed'
+        Send-Keys 'Ctrl+F11'
+        [void](Wait-Until 'the right pane is back on its folder' 10 { $p = @((Get-State).panes); $p.Count -eq 2 -and $p[1].tab.path -eq $F.Right })
+    }
+
     # ---- a copy onto a name already there ----
     $Clash = Join-Path $F.Right 'conflit.txt'
     [System.IO.File]::WriteAllText($Clash, 'ancien')

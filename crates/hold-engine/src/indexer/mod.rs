@@ -174,6 +174,9 @@ struct Slot {
     root: PathBuf,
     letter: Option<char>,
     index: RwLock<Option<Index>>,
+    /// Whether `index` holds the whole root: not during its first walk, nor after one given
+    /// up. A search in a folder must not take a part for the whole (it walks instead), nor is a part written.
+    whole: AtomicBool,
     /// The cancel flag of the walk under way, raised when the drive goes.
     walk_cancel: Mutex<Option<Arc<AtomicBool>>>,
 }
@@ -466,6 +469,10 @@ impl crate::finder::FindIndex for Indexer {
             let Some(ix) = guard.as_ref().and_then(|g| g.as_ref()) else {
                 continue;
             };
+            // (read under the index's lock: said before a part is put)
+            if under.is_some() && !slot.whole.load(Ordering::Acquire) {
+                continue;
+            }
             match ix.search(&m, under, hidden, max, cancel) {
                 Some(hits) => {
                     covered = true;
@@ -610,8 +617,6 @@ struct Root {
     watcher: Option<Box<dyn Send>>,
     /// Changed since written whole.
     changed: bool,
-    /// What is in the slot can be written (not what a walk given up found).
-    whole: bool,
     last_save: Instant,
     last_walk: Instant,
     unreadable: u32,
@@ -747,6 +752,7 @@ impl Controller {
             letter: core_search::root_letter(&root),
             root,
             index: RwLock::new(loaded),
+            whole: AtomicBool::new(true),
             walk_cancel: Mutex::new(None),
         });
         let mut r = Root {
@@ -766,7 +772,6 @@ impl Controller {
             dirty: Arc::new(Mutex::new(Dirty::default())),
             watcher: None,
             changed: false,
-            whole: true,
             last_save: now,
             last_walk: now,
             unreadable: 0,
@@ -991,8 +996,8 @@ impl Controller {
         {
             w.last_partial = now;
             let snapshot = p.snapshot(&r.slot.root);
+            r.slot.whole.store(false, Ordering::Release);
             put(&r.slot, Some(snapshot));
-            r.whole = false;
             self.grown.set(true);
         }
         if matches!(r.state, RootState::Building { .. }) {
@@ -1015,8 +1020,8 @@ impl Controller {
         if w.given_up {
             // what was walked answers when there was nothing else; nothing is written
             if w.partial.is_some() {
+                r.slot.whole.store(false, Ordering::Release);
                 put(&r.slot, Some(fresh));
-                r.whole = false;
             }
             r.state = RootState::GivenUp;
             r.wanted = Some(false);
@@ -1027,7 +1032,7 @@ impl Controller {
         }
         if fresh.live() <= 1 && self.source.list(&r.slot.root).is_none() {
             // the root does not list (a share away): what was there keeps answering
-            let old = read(&r.slot.index).is_some() && r.whole;
+            let old = read(&r.slot.index).is_some() && r.slot.whole.load(Ordering::Acquire);
             if !old {
                 put(&r.slot, None);
             }
@@ -1039,7 +1044,7 @@ impl Controller {
         }
         r.known = Some(fresh.live());
         put(&r.slot, Some(fresh));
-        r.whole = true;
+        r.slot.whole.store(true, Ordering::Release);
         r.given_up = None;
         r.unreadable = 0;
         r.state = RootState::Ready;
@@ -1211,7 +1216,7 @@ impl Controller {
     /// Writes a root's index: its position alone when nothing changed (or whole when the file
     /// is not this index's), else whole, compacted first when a fifth of it is removed.
     fn save(&self, r: &mut Root, what: Save) {
-        if !r.whole || what == Save::Nothing {
+        if !r.slot.whole.load(Ordering::Acquire) || what == Save::Nothing {
             return;
         }
         if what == Save::Position && !r.changed {
