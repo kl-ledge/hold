@@ -45,6 +45,8 @@ Une case vide veut dire « pas de touche par défaut » : l’action existe, à 
 | Aller à l’onglet 1 à 9 | `Alt 1…9` |  |
 | Verrouiller l’onglet |  |  |
 
+À deux volets, fermer le seul onglet d’un volet ferme ce volet ; l’autre reste seul et prend le clavier. `Ctrl F11` le rouvre à droite, avec son onglet. Un onglet verrouillé ne se ferme pas.
+
 ## Sélection
 
 | Action | Raccourci | Autre combinaison |

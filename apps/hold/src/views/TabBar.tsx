@@ -21,12 +21,14 @@ function isResults(pane: PaneView, n: number): boolean {
 /**
  * The pane's tab bar, « A · Pastilles » (`docs/mockups/lot-1/Onglets.dc.html`): pills on the
  * pane's colour, the active one filled, the others in secondary ink, no coral; a padlock
- * before a locked tab's title; a cross on the active or hovered tab, never on a locked one;
+ * before a locked tab's title; a cross on the active or hovered tab, never on a locked one
+ * nor on the only tab of the only pane;
  * « + » opens a new tab. A search's results tab has a magnifier before its title (lot 5). A middle click closes a tab, a right click opens its menu.
- * @param props - `pane` (its tabs), `act` (runs an action).
+ * @param props - `pane` (its tabs), `twoPanes` (two panes shown: closing its only tab closes the pane), `act` (runs an action).
  * @returns The tab bar.
  */
-export function TabBar({ pane, act }: { pane: PaneView; act: (action: Action) => void }) {
+export function TabBar({ pane, twoPanes = false, act }: { pane: PaneView; twoPanes?: boolean; act: (action: Action) => void }) {
+  const only = pane.tabs.length === 1 && !twoPanes;
   const [menu, setMenu] = useState<{ id: TabId; left: number } | null>(null);
   const close = useCallback(() => setMenu(null), []);
   const menuTab = menu && pane.tabs.find((t) => t.id === menu.id);
@@ -63,7 +65,7 @@ export function TabBar({ pane, act }: { pane: PaneView; act: (action: Action) =>
               </svg>
             )}
             <span className="hold-ellipsis">{t.title}</span>
-            {!t.locked && pane.tabs.length > 1 && (
+            {!t.locked && !only && (
               <span
                 role="button"
                 aria-label="Fermer l'onglet"
@@ -85,7 +87,7 @@ export function TabBar({ pane, act }: { pane: PaneView; act: (action: Action) =>
           +
         </button>
       </div>
-      {menu && menuTab && <TabMenu tab={menuTab} only={pane.tabs.length === 1} left={menu.left} onClose={close} />}
+      {menu && menuTab && <TabMenu tab={menuTab} only={only} left={menu.left} onClose={close} />}
     </>
   );
 }

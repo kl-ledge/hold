@@ -6,9 +6,9 @@ import type { TabTitle } from "../lib/snapshot";
 /**
  * A tab's menu, opened by a right click on it: « Verrouiller l'onglet » or « Déverrouiller
  * l'onglet », then « Fermer l'onglet », greyed on a locked tab (with why) and on the only tab
- * left. The only menu of lot 1. Escape,
+ * of the only pane. The only menu of lot 1. Escape,
  * a click elsewhere or a choice closes it; ↑ and ↓ move between its items.
- * @param props - `tab` (the tab), `only` (it is the pane's only tab), `left` (its place in the
+ * @param props - `tab` (the tab), `only` (it is the only tab of the only pane shown), `left` (its place in the
  * pane, in pixels), `onClose`.
  * @returns The menu.
  */
