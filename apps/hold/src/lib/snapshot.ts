@@ -467,9 +467,17 @@ export type SettingChange =
   | { key: "newTabAt"; value: NewTabAt }
   /** The command line shown under the panes. */
   | { key: "commandLine"; value: boolean }
-  | { key: "terminal"; value: Terminal }
+  /** `null`: none chosen, the default there opens (Windows Terminal and PowerShell 7, else the console and Windows PowerShell). */
+  | { key: "terminal"; value: Terminal | null }
   /** `[]` is « Effacer » (Annuler gives the history back). */
-  | { key: "commandHistory"; value: string[] };
+  | { key: "commandHistory"; value: string[] }
+  /** « Rétablir cette rubrique »: one step for Annuler; `last.change` is this too. */
+  | { key: "reset"; value: SettingsSection };
+
+/** A section « Rétablir cette rubrique » resets (PR 4 adds the others). */
+export type SettingsSection = "general" | "display" | "panes" | "commandLine";
+/** How many settings of each section are not at their default (« Rétablir cette rubrique » greyed at 0). */
+export type NotDefault = Record<SettingsSection, number>;
 
 /** Thème: « Comme Berth », « Comme Windows », Clair, Sombre. */
 export type ThemeChoice = "berth" | "system" | "light" | "dark";
@@ -500,8 +508,8 @@ export type Shell = "pwsh" | "powershell" | "cmd" | "wsl";
 export interface Terminal {
   host: TerminalHost;
   shell: Shell;
-  /** With `shell: "wsl"`: the distribution; absent for the default one. */
-  distro?: string;
+  /** With `shell: "wsl"`: the distribution; `null` for the default one. */
+  distro: string | null;
 }
 
 /** The lot 6 settings, as `settings.json` writes them. */
@@ -512,7 +520,8 @@ export interface Prefs {
   startup: { tabs: StartupTabs; panes: StartupPanes };
   display: { textSize: TextSize };
   panes: { newTabView: View; newTabSort: NewTabSort; newTabPath: NewTabPath; newTabAt: NewTabAt };
-  commandLine: { visible: boolean; terminal: Terminal };
+  /** `terminal`: `null` until one is chosen (the default there opens, without alert). */
+  commandLine: { visible: boolean; terminal: Terminal | null };
 }
 
 /** Berth's accent, when Berth is installed. */
@@ -597,6 +606,8 @@ export interface SettingsView {
   berth: BerthAccent | null;
   /** What this PC has, for Ligne de commande's lists (a choice not there shows « introuvable »); `null` until found. */
   terminals: Installed | null;
+  /** How many settings of each section are not at their default. */
+  notDefault: NotDefault;
 }
 
 /** A row of the list of « Rechercher partout ». */
