@@ -18,13 +18,13 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 | Deux volets côte à côte, chacun avec ses onglets ; Tab passe de l'un à l'autre | TC, RF | 2 | proto |
 | Volet actif marqué par un liseré corail à deux volets ; onglets en pastilles, l'actif rempli | Hold | 1 | proto |
 | Échanger les volets (Ctrl U), ouvrir le dossier sous le curseur dans le volet gauche ou droit (Ctrl ←, Ctrl →) | TC | 2 | proto |
-| Onglets : nouveau, fermer, rouvrir le dernier fermé, verrouiller, Alt 1 à 9 | TC, RF | 1 | proto |
+| Onglets : nouveau, fermer, rouvrir le dernier fermé, verrouiller, Alt 1 à 9 ; fermer le seul onglet d'un volet ferme le volet, à deux volets | TC, RF | 1 | proto |
 | Onglets glissés hors de la fenêtre pour en faire une nouvelle ; sessions d'onglets enregistrées | RF | 8 | — |
 | Ligne du chemin au-dessus de chaque liste (`D:\Projets\berth\*.*`), avec la navigation, l'espace libre et la vue du volet | TC | 1 | proto |
 | Segments du chemin cliquables dans la ligne du chemin, Ctrl L pour taper un chemin | RF | 1 | proto |
 | Pas de barre latérale : lecteurs dans une fenêtre sous la puce du lecteur, avec leur espace libre (lot 1) ; favoris sous un bouton étoile de la ligne du chemin, en groupes et sous-menus (lot 2) | Hold, TC | 1–2 | écran |
 | Barre des touches de fonction en bas (F3 à F8, Alt F4) : elle montre les touches en vigueur, seul endroit hors de Paramètres où des touches s'affichent ; elle peut être masquée | TC | 2 | proto |
-| Ligne de commande sous les volets, limitée à leur largeur ; les lettres tapées y vont | TC | 2 | proto |
+| Ligne de commande sous les volets, limitée à leur largeur ; Ctrl / y va, ou les lettres tapées avec le réglage `letters` | TC | 2 | proto |
 | Bouton Paramètres (engrenage) dans la barre de titre, Ctrl , | Hold | 6 | proto |
 | Look de Berth : palette « Établi » de Ledge, Geist, thème clair et sombre, fenêtre opaque | Hold | 1 | écran |
 

@@ -348,3 +348,82 @@ fn a_tab_hidden_while_it_navigates_keeps_its_alert_when_shown_again() {
         Some(r"Ce dossier n'existe plus : D:\b\parti")
     );
 }
+
+#[test]
+fn ctrl_w_on_the_last_tab_closes_the_right_pane() {
+    let mut core = two(vec![dir("sous")]);
+    core.act(Action::OtherPane, 10, 1);
+    core.act(Action::TabClose, 10, 1);
+    let s = core.snapshot();
+    assert!(!s.split);
+    assert_eq!(paths(&core), [r"D:\a"]);
+    assert_eq!(s.active_pane, 0);
+}
+
+#[test]
+fn ctrl_w_on_the_last_tab_closes_the_left_pane() {
+    let mut core = two(vec![dir("sous")]);
+    // two tabs on the right: they are all kept
+    core.act(Action::OtherPane, 10, 1);
+    core.act(Action::TabNew, 10, 1);
+    core.act(Action::OtherPane, 10, 1);
+    core.act(Action::TabClose, 10, 1);
+    let s = core.snapshot();
+    assert!(!s.split);
+    assert_eq!(paths(&core), [r"D:\b"]);
+    assert_eq!(s.panes[0].tabs.len(), 2);
+    assert_eq!(s.active_pane, 0);
+}
+
+#[test]
+fn a_closed_pane_comes_back_with_its_tab_on_the_right() {
+    let mut core = two(vec![dir("sous")]);
+    core.act(Action::TabClose, 10, 1);
+    let fx = core.act(Action::TwoPanes, 10, 1);
+    assert_eq!(paths(&core), [r"D:\b", r"D:\a"]);
+    assert_eq!(fx.list[0].dir, PathBuf::from(r"D:\a"), "read again");
+}
+
+#[test]
+fn closing_a_pane_gives_up_its_listing() {
+    let mut core = two(vec![dir("sous")]);
+    let left = tab_view(&core).id;
+    let mut late = Feed::of(&core.navigate(left, r"D:\c"));
+    let fx = core.act(Action::TabClose, 10, 1);
+    assert_eq!(fx.cancel, [left]);
+    assert!(!late.batch(&mut core, vec![file("tard.txt", 1)], true));
+    assert_eq!(paths(&core), [r"D:\b"]);
+}
+
+#[test]
+fn ctrl_w_spares_a_locked_last_tab_with_two_panes() {
+    let mut core = two(vec![dir("sous")]);
+    core.act(Action::TabLock, 10, 1);
+    core.act(Action::TabClose, 10, 1);
+    assert_eq!(paths(&core), [r"D:\a", r"D:\b"]);
+}
+
+#[test]
+fn closing_the_other_pane_s_last_tab_by_mouse_keeps_the_keyboard() {
+    let mut core = two(vec![dir("sous")]);
+    core.act(Action::OtherPane, 10, 1);
+    let (left, right) = {
+        let s = core.snapshot();
+        (s.panes[0].tab.id, s.panes[1].tab.id)
+    };
+    core.tab_close(left);
+    let s = core.snapshot();
+    assert_eq!((s.panes.len(), s.active_pane), (1, 0));
+    assert_eq!(tab_view(&core).id, right);
+}
+
+#[test]
+fn ctrl_w_keeps_the_last_tab_under_the_quick_view() {
+    let mut core = two(vec![dir("sous")]);
+    core.act(Action::QuickView, 10, 1);
+    core.act(Action::TabClose, 10, 1);
+    assert_eq!(paths(&core)[0], r"D:\a");
+    assert!(core.snapshot().preview.is_some());
+    core.act(Action::QuickView, 10, 1);
+    assert_eq!(paths(&core), [r"D:\a", r"D:\b"]);
+}

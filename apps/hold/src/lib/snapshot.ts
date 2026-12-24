@@ -117,6 +117,7 @@ export type Action =
   | "insertName"
   | "insertPath"
   | "insertPanePath"
+  | "commandLine"
   | "commandHistory"
   | "complete"
   | "clearLine"
@@ -415,7 +416,7 @@ export interface Snapshot {
   update: UpdateView;
   /** The command line's prompt: the active pane's folder and `>`. */
   prompt: string;
-  /** Where letters typed in a pane go: the command line, or the quick jump. */
+  /** Where letters typed in a pane go: the quick filter, the command line, or the quick jump. */
   letters: Letters;
   /** The function key bar is shown. */
   functionBar: boolean;
@@ -676,7 +677,7 @@ export interface FavoriteView {
 }
 
 /** Where letters typed in a pane go (`letters` in `settings.json`). */
-export type Letters = "commandLine" | "quickJump";
+export type Letters = "quickFilter" | "commandLine" | "quickJump";
 
 /** Where the quick jump looks: the first name with its text, or the next or previous one from the cursor (↓ ↑). */
 export type JumpFrom = "first" | "next" | "previous";
