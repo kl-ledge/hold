@@ -195,8 +195,8 @@ pub fn search_start(find: Arc<LateIndex>) -> StartSearch {
             Arc::new(WindowsIndexSource),
             start.sink,
             start.dir,
-            start.extra,
-            Excluded::default(),
+            start.roots,
+            Excluded::from_list(&start.excluded),
             Timing::default(),
         ));
         // an eject or a lock of a drive asks first: the index lets it go (its watcher keeps a

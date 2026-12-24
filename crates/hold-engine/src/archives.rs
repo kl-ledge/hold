@@ -78,6 +78,10 @@ pub trait ArchiveFinder: Send + Sync + 'static {
 
     /// Whether a tab is inside an archive now. Returns at once.
     fn in_use(&self, in_use: bool);
+
+    /// Forgets the passwords kept (« Jamais retenus », once nothing uses an archive). Returns
+    /// at once.
+    fn forget_passwords(&self) {}
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -593,6 +597,10 @@ impl ArchiveFinder for Tables {
             }
             Err(e) => Err(e),
         }
+    }
+
+    fn forget_passwords(&self) {
+        self.passwords.forget_all();
     }
 
     fn in_use(&self, in_use: bool) {

@@ -1148,6 +1148,11 @@
       "functionBar": true,
       "editor": null,
       "commandHistory": 0,
+      "indexDrives": [],
+      "searchHistory": {
+        "searches": 0,
+        "names": 0
+      },
       "theme": "berth",
       "accent": null,
       "startup": {
@@ -1169,6 +1174,35 @@
       "commandLine": {
         "visible": true,
         "terminal": null
+      },
+      "delete": {
+        "default": "recycle",
+        "confirmRecycle": true
+      },
+      "indexExcluded": [
+        "AppData",
+        "node_modules",
+        ".git",
+        "$Recycle.Bin",
+        "System Volume Information",
+        "__pycache__",
+        ".cargo",
+        ".rustup",
+        ".gradle",
+        ".nuget"
+      ],
+      "indexSkipped": [],
+      "archives": {
+        "enterOpens": "folder",
+        "format": "zip",
+        "level": "normal",
+        "deleteAfter": false,
+        "rememberPasswords": "session"
+      },
+      "viewer": {
+        "wrap": true,
+        "lineNumbers": false,
+        "encoding": "auto"
       }
     },
     "defaults": {
@@ -1177,6 +1211,11 @@
       "functionBar": true,
       "editor": null,
       "commandHistory": 0,
+      "indexDrives": [],
+      "searchHistory": {
+        "searches": 0,
+        "names": 0
+      },
       "theme": "berth",
       "accent": null,
       "startup": {
@@ -1198,6 +1237,35 @@
       "commandLine": {
         "visible": true,
         "terminal": null
+      },
+      "delete": {
+        "default": "recycle",
+        "confirmRecycle": true
+      },
+      "indexExcluded": [
+        "AppData",
+        "node_modules",
+        ".git",
+        "$Recycle.Bin",
+        "System Volume Information",
+        "__pycache__",
+        ".cargo",
+        ".rustup",
+        ".gradle",
+        ".nuget"
+      ],
+      "indexSkipped": [],
+      "archives": {
+        "enterOpens": "folder",
+        "format": "zip",
+        "level": "normal",
+        "deleteAfter": false,
+        "rememberPasswords": "session"
+      },
+      "viewer": {
+        "wrap": true,
+        "lineNumbers": false,
+        "encoding": "auto"
       }
     },
     "open": false,
@@ -1213,8 +1281,14 @@
       "general": 0,
       "display": 0,
       "panes": 0,
-      "commandLine": 0
-    }
+      "commandLine": 0,
+      "copies": 0,
+      "search": 0,
+      "archives": 0,
+      "viewer": 0
+    },
+    "favorites": [],
+    "drives": []
   },
   "theme": {
     "theme": "dark",

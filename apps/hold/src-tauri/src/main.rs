@@ -94,6 +94,7 @@ fn main() {
             commands::search::advanced_stop,
             commands::settings::settings_apply,
             commands::settings::settings_undo,
+            commands::settings::favorite_edit,
             commands::settings::files_focus,
             commands::settings::settings_open_file,
             commands::settings::settings_show_backup,
