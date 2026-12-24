@@ -1585,6 +1585,7 @@ fn here_hit(query: &Query, found: Found) -> Hit {
     let name = path::file_name(&found.path).unwrap_or_default();
     Hit {
         rank: rank(query, name, is_dir, len, is_system(&found.path)),
+        attrs: found.entry.attrs,
         path: found.path,
         is_dir,
     }

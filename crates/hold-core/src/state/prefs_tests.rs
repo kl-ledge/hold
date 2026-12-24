@@ -856,6 +856,23 @@ fn color_rules_kept_valid_and_reset() {
 }
 
 #[test]
+fn rules_changed_while_off_give_a_new_generation_once_back_on() {
+    let mut core = colour_sample();
+    let g = |core: &Core| tab_view(core).generation;
+    set(&mut core, colors(true, vec![by_masks("*.exe", "#C9A24A")]));
+    let on = g(&core);
+    set(&mut core, colors(false, vec![by_masks("*.exe", "#C9A24A")]));
+    let off = g(&core);
+    assert!(off > on, "switched off: the rows lose their colour");
+    set(&mut core, colors(false, vec![by_masks("*.txt", "#C9A24A")]));
+    assert_eq!(g(&core), off, "no row changes while off");
+    set(&mut core, colors(true, vec![by_masks("*.txt", "#C9A24A")]));
+    assert!(g(&core) > off, "back on with other rules: the rows change");
+    assert_eq!(index_of(&core, "notes.txt"), Some(0));
+    assert_eq!(index_of(&core, "setup.EXE"), None);
+}
+
+#[test]
 fn changed_rules_give_the_rows_a_new_generation() {
     let mut core = colour_sample();
     let g = |core: &Core| tab_view(core).generation;

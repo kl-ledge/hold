@@ -885,6 +885,38 @@ mod tests {
         assert_eq!(notes(&v), ["accent: \"rose\" not understood, default used"]);
     }
 
+    /// A rule of Couleurs des fichiers Hold leaves out of a file written by hand: a note says
+    /// which, and why; the other rules are kept.
+    #[test]
+    fn a_colour_rule_left_out_says_which() {
+        let v = json!({ "display": { "colorRules": { "enabled": true, "rules": [
+            { "name": "ok", "masks": "*.zip", "color": "#C9A24A" },
+            { "name": "both", "masks": "*.x", "attribute": "system", "color": "#000000" },
+            { "name": "neither", "masks": "  ", "color": "#000000" },
+            { "name": "red", "masks": "*.z", "color": "red" },
+            { "name": "odd", "attribute": "archive", "color": "#000000" } ] } } });
+        let p: Prefs = serde_json::from_value(v.clone()).unwrap();
+        assert_eq!(p.display.color_rules.rules.len(), 1);
+        assert_eq!(
+            notes(&v),
+            [
+                "display.colorRules: rule 2 ignored (masks and an attribute: one of them only)",
+                "display.colorRules: rule 3 ignored (neither masks nor an attribute)",
+                "display.colorRules: rule 4 ignored (colour \"red\" is not #RRGGBB)",
+                "display.colorRules: rule 5 ignored (not understood)",
+            ]
+        );
+        // every rule kept: no note; a value that is not an object: the default, said so
+        let good = json!({ "display": { "colorRules": { "enabled": true, "rules": [
+            { "name": "ok", "masks": "*.zip", "color": "#C9A24A" } ] } } });
+        assert!(notes(&good).is_empty());
+        let bad = json!({ "display": { "colorRules": 3 } });
+        assert_eq!(
+            notes(&bad),
+            ["display.colorRules: 3 not understood, default used"]
+        );
+    }
+
     #[test]
     fn every_setting_has_its_default() {
         let p: Prefs = serde_json::from_value(json!({})).unwrap();
