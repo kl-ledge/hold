@@ -152,20 +152,33 @@ impl TextSize {
     }
 }
 
-/// `display`. Colonnes and Couleurs come in later PRs of lot 6.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// `display`. Couleurs come in PR 8 of lot 6.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", from = "DisplayRead")]
 pub struct Display {
     /// `display.uiScale`.
     pub ui_scale: UiScale,
+    /// `display.columns`: the Details view's columns shown, in their order, with the width
+    /// pulled in the pane. Always [`columns_kept`].
+    pub columns: Vec<Column>,
 }
 
-/// `display` as a file holds it: `uiScale`, or `textSize` from before it.
+impl Default for Display {
+    fn default() -> Self {
+        Self {
+            ui_scale: UiScale::default(),
+            columns: default_columns(),
+        }
+    }
+}
+
+/// `display` as a file holds it: `uiScale`, or `textSize` from before it; `columns`.
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct DisplayRead {
     ui_scale: Option<Value>,
     text_size: Option<Value>,
+    columns: Option<Value>,
 }
 
 impl From<DisplayRead> for Display {
@@ -179,8 +192,93 @@ impl From<DisplayRead> for Display {
             }
             (None, None) => UiScale::default(),
         };
-        Self { ui_scale }
+        let columns = read
+            .columns
+            .as_ref()
+            .map_or_else(default_columns, columns_read);
+        Self { ui_scale, columns }
     }
+}
+
+/// A column of the Details view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ColumnId {
+    /// Nom: always shown.
+    Name,
+    /// Ext.: unchecked, the extension stays in the name, as in the Explorer.
+    Ext,
+    /// Taille.
+    Size,
+    /// Modifié.
+    Modified,
+    /// Attr.: `L` read-only, `C` hidden, `S` system, `A` archive.
+    Attributes,
+}
+
+/// A column shown (`display.columns`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Column {
+    /// Which.
+    pub id: ColumnId,
+    /// Its width in pixels, pulled in the pane ([`COLUMN_WIDTHS`]); `None`: the view's own.
+    #[serde(default)]
+    pub width: Option<u32>,
+}
+
+/// The widths a column may be pulled to, in pixels.
+pub const COLUMN_WIDTHS: std::ops::RangeInclusive<u32> = 24..=2000;
+
+/// Hold's columns: Nom, Ext., Taille, Modifié, at the view's widths.
+pub fn default_columns() -> Vec<Column> {
+    [
+        ColumnId::Name,
+        ColumnId::Ext,
+        ColumnId::Size,
+        ColumnId::Modified,
+    ]
+    .into_iter()
+    .map(|id| Column { id, width: None })
+    .collect()
+}
+
+/// `list` as Hold keeps it: Nom always there (first when it was missing), each column once,
+/// widths out of [`COLUMN_WIDTHS`] brought into them.
+pub fn columns_kept(list: Vec<Column>) -> Vec<Column> {
+    let mut out: Vec<Column> = Vec::new();
+    for mut c in list {
+        if out.iter().any(|o| o.id == c.id) {
+            continue;
+        }
+        c.width = c
+            .width
+            .map(|w| w.clamp(*COLUMN_WIDTHS.start(), *COLUMN_WIDTHS.end()));
+        out.push(c);
+    }
+    if !out.iter().any(|c| c.id == ColumnId::Name) {
+        out.insert(
+            0,
+            Column {
+                id: ColumnId::Name,
+                width: None,
+            },
+        );
+    }
+    out
+}
+
+/// `display.columns` as written: an entry Hold cannot read is left out; a list that is not
+/// one, the default.
+fn columns_read(v: &Value) -> Vec<Column> {
+    let Some(list) = v.as_array() else {
+        return default_columns();
+    };
+    let read: Vec<Column> = list
+        .iter()
+        .filter_map(|c| Column::deserialize(c).ok())
+        .collect();
+    columns_kept(read)
 }
 
 /// The column a new tab sorts by (`panes.newTabSort.by`).
@@ -610,6 +708,7 @@ const LENIENT: &[(&str, Reads)] = &[
     ("display", Value::is_object),
     ("display.uiScale", reads::<UiScale>),
     ("display.textSize", reads::<TextSize>),
+    ("display.columns", reads::<Vec<Column>>),
     ("panes", Value::is_object),
     ("panes.newTabView", reads::<View>),
     ("panes.newTabSort", Value::is_object),
@@ -710,7 +809,8 @@ mod tests {
         let v = json!({
             "theme": "dark", "accent": "sage",
             "startup": { "tabs": "home", "panes": "two" },
-            "display": { "uiScale": 150 },
+            "display": { "uiScale": 150,
+                         "columns": [ { "id": "name", "width": 300 }, { "id": "attributes", "width": null }, { "id": "size", "width": 96 } ] },
             "panes": { "newTabView": "icons", "newTabSort": { "by": "size", "desc": true },
                        "newTabPath": "home", "newTabAt": "end" },
             "commandLine": { "visible": false,
@@ -855,9 +955,8 @@ mod tests {
     fn the_scale_is_written_as_a_number_and_text_size_is_not() {
         let p: Prefs =
             serde_json::from_value(json!({ "display": { "textSize": "large" } })).unwrap();
-        assert_eq!(
-            serde_json::to_value(p).unwrap()["display"],
-            json!({ "uiScale": 125 })
-        );
+        let display = serde_json::to_value(p).unwrap()["display"].clone();
+        assert_eq!(display["uiScale"], json!(125));
+        assert!(display.get("textSize").is_none(), "{display}");
     }
 }

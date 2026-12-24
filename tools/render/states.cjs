@@ -1260,4 +1260,32 @@ LOT6["favoris-un"] = (s) => {
 };
 STATES.push({ name: "parametres-favoris-un", state: "normal", ops6: "favoris-un", settingsSection: "Favoris" });
 
+// Lot 6 PR 7, the columns of Détails (affichage.png, spec « Affichage »). The rows' Attr. letters, as the listing would
+// give them: L read-only, C hidden, S system, A archive; none for `..` and for most folders
+const LETTERS = ["A", "", "A", "LA", "", "A", "CA", "A", "", "LCSA"];
+const attributesOf = (row, i) => [...row.slice(0, 7), row[4] === "up" ? "" : LETTERS[i % LETTERS.length]];
+// Ext. not shown: Hold gives the whole name in Nom and an empty Ext.
+const nameWhole = (row) => [row[1] ? `${row[0]}.${row[1]}` : row[0], "", ...row.slice(2)];
+LOT6["colonnes-attributs"] = (s) => {
+  s.settings.values.display.columns = ["name", "ext", "size", "modified", "attributes"].map((id) => ({ id, width: null }));
+  return { row: attributesOf };
+};
+// another order, Ext. hidden, Taille pulled wider (a width kept in `display.columns`)
+LOT6["colonnes-ordre"] = (s) => {
+  s.settings.values.display.columns = [
+    { id: "name", width: null },
+    { id: "modified", width: null },
+    { id: "size", width: 120 },
+    { id: "attributes", width: null },
+  ];
+  return { row: (row, i) => attributesOf(nameWhole(row), i) };
+};
+STATES.push(
+  { name: "fichiers-colonnes-attributs", state: "normal", ops6: "colonnes-attributs" },
+  { name: "fichiers-colonnes-ordre", state: "normal", ops6: "colonnes-ordre", split: true },
+  // Affichage › Colonnes as the mockup draws it (Attributs not shown, the default), then with the order changed
+  { name: "parametres-colonnes", state: "normal", ops6: "echelle-100", settingsSection: "Affichage" },
+  { name: "parametres-colonnes-ordre", state: "normal", ops6: "colonnes-ordre", settingsSection: "Affichage" },
+);
+
 module.exports = { scenario, STATES, THUMBS, thumbOf, LOT3, LOT4, LOT5, LOT6 };
