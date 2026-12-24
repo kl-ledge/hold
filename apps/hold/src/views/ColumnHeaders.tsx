@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { ATTRIBUTES_TIP, clampWidth, edgeOf, type Cell } from "../lib/columns";
 import { columnWidth, intents } from "../lib/ipc";
 import { send } from "../lib/send";
@@ -9,7 +9,8 @@ import type { ColumnId, TabView } from "../lib/snapshot";
  * click sorts by that column, a second click the other way; the sorted column is in full ink with ↑ or ↓ after its
  * name. Attr. does not sort; its tooltip says its letters. The edge between two headers is pulled to change a width:
  * the pane follows at once and the width is kept on release (`column_width`), without a word on the bottom line and
- * without Annuler (spec, « Affichage (PR 7 et 8) »).
+ * without Annuler (spec, « Affichage (PR 7 et 8) »). Échap during the gesture, or the pointer lost before its release,
+ * puts the width back and keeps nothing.
  * @param props - `tab`, the active tab's view; `cells`, the columns; `onPull`, a width being pulled (`null`: none).
  * @returns The headers.
  */
@@ -23,6 +24,21 @@ export function ColumnHeaders({
   onPull: (pulled: { id: ColumnId; width: number } | null) => void;
 }) {
   const pull = useRef<{ id: ColumnId; from: number; x: number; sign: 1 | -1; width: number } | null>(null);
+  const stop = useRef<(() => void) | null>(null);
+  /** The gesture is over: nothing pulled, Échap no longer heard. */
+  const end = () => {
+    pull.current = null;
+    stop.current?.();
+    stop.current = null;
+  };
+  // (a pane gone mid-gesture stops listening for Échap)
+  useEffect(() => () => stop.current?.(), []);
+  /** A gesture given up: the column goes back to its width, nothing is kept. */
+  const cancel = () => {
+    if (!pull.current) return;
+    end();
+    onPull(null);
+  };
   return (
     <div className="hold-columns">
       {cells.map((c, i) => {
@@ -49,18 +65,30 @@ export function ColumnHeaders({
                   e.stopPropagation();
                   e.currentTarget.setPointerCapture?.(e.pointerId);
                   pull.current = { id: edge.id, from: edge.width, x: e.clientX, sign: edge.sign, width: edge.width };
+                  // Échap during the gesture puts the width back, as a pointer lost does
+                  const onEscape = (k: KeyboardEvent) => {
+                    if (k.key !== "Escape" || !pull.current) return;
+                    k.preventDefault();
+                    k.stopPropagation();
+                    cancel();
+                  };
+                  window.addEventListener("keydown", onEscape, true);
+                  stop.current = () => window.removeEventListener("keydown", onEscape, true);
                 }}
                 onPointerMove={(e) => {
                   const p = pull.current;
-                  if (!p) return;
+                  // (no button held: the release was not seen, nothing follows the pointer)
+                  if (!p || e.buttons === 0) return;
                   p.width = clampWidth(p.from + p.sign * (e.clientX - p.x));
                   onPull({ id: p.id, width: p.width });
                 }}
                 onPointerUp={() => {
                   const p = pull.current;
-                  pull.current = null;
+                  // (a gesture already given up: nothing to keep)
+                  if (!p) return;
+                  end();
                   // (the width pulled stays drawn until the settings bring it back; a click sends nothing)
-                  if (p && p.width !== p.from) {
+                  if (p.width !== p.from) {
                     send(
                       "column_width",
                       columnWidth(p.id, p.width).catch((error: unknown) => {
@@ -70,6 +98,10 @@ export function ColumnHeaders({
                     );
                   } else onPull(null);
                 }}
+                // the pointer lost before its release (Alt Tab, a window in front, a gesture of Windows): the user did
+                // not let go, so the width they did not choose is not kept (pilot-lead, 2026-12-24)
+                onLostPointerCapture={cancel}
+                onPointerCancel={cancel}
               />
             )}
           </button>

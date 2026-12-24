@@ -64,7 +64,7 @@ test("pulling an edge redraws at once and keeps the width on release, said nowhe
   const { container } = render(<ColumnHeaders tab={base} cells={cellsOf(five, false)} onPull={(p) => pulled.push(p)} />);
   const edge = container.querySelectorAll<HTMLElement>(".hold-column-edge")[2]!; // Taille | Ext.: Taille
   fireEvent.pointerDown(edge, { clientX: 500, pointerId: 1 });
-  fireEvent.pointerMove(edge, { clientX: 530, pointerId: 1 });
+  fireEvent.pointerMove(edge, { clientX: 530, pointerId: 1, buttons: 1 });
   fireEvent.pointerUp(edge, { clientX: 530, pointerId: 1 });
   expect(pulled).toEqual([{ id: "size", width: 130 }]);
   expect(invoke.mock.calls).toEqual([["column_width", { id: "size", width: 130 }]]);
@@ -74,7 +74,7 @@ test("pulling an edge redraws at once and keeps the width on release, said nowhe
   expect(invoke).not.toHaveBeenCalled();
   // (the narrowest width Hold keeps)
   fireEvent.pointerDown(edge, { clientX: 500, pointerId: 1 });
-  fireEvent.pointerMove(edge, { clientX: 0, pointerId: 1 });
+  fireEvent.pointerMove(edge, { clientX: 0, pointerId: 1, buttons: 1 });
   expect(pulled.at(-1)).toEqual({ id: "size", width: 24 });
 });
 
@@ -102,4 +102,29 @@ test("the rows' cells follow the columns; Attr. writes the letters, nothing with
   ]);
   expect(options[0]!.querySelector(".hold-row-attr")!.textContent).toBe("LA");
   expect(options[1]!.querySelector(".hold-row-attr")!.textContent).toBe("");
+});
+
+test("a pointer lost or Échap during the gesture puts the width back and keeps nothing (review-qa F2)", () => {
+  const pulled: unknown[] = [];
+  const { container } = render(<ColumnHeaders tab={base} cells={cellsOf(five, false)} onPull={(p) => pulled.push(p)} />);
+  const edge = container.querySelectorAll<HTMLElement>(".hold-column-edge")[2]!;
+  fireEvent.pointerDown(edge, { clientX: 500, pointerId: 1 });
+  fireEvent.pointerMove(edge, { clientX: 530, pointerId: 1, buttons: 1 });
+  fireEvent(edge, new Event("lostpointercapture", { bubbles: true }));
+  fireEvent.pointerMove(edge, { clientX: 560, pointerId: 1, buttons: 1 });
+  fireEvent.pointerUp(edge, { clientX: 560, pointerId: 1 });
+  expect(pulled).toEqual([{ id: "size", width: 130 }, null]);
+  pulled.length = 0;
+  fireEvent.pointerDown(edge, { clientX: 500, pointerId: 1 });
+  fireEvent.pointerMove(edge, { clientX: 540, pointerId: 1, buttons: 1 });
+  fireEvent.keyDown(window, { key: "Escape" });
+  fireEvent.pointerUp(edge, { clientX: 540, pointerId: 1 });
+  expect(pulled).toEqual([{ id: "size", width: 140 }, null]);
+  pulled.length = 0;
+  // a move with no button held (its release unseen) moves nothing
+  fireEvent.pointerDown(edge, { clientX: 500, pointerId: 1 });
+  fireEvent.pointerMove(edge, { clientX: 520, pointerId: 1, buttons: 0 });
+  fireEvent.pointerCancel(edge, { pointerId: 1 });
+  expect(pulled).toEqual([null]);
+  expect(invoke).not.toHaveBeenCalled();
 });

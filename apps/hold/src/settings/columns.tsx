@@ -135,7 +135,7 @@ export function Columns({ ctx }: { ctx: SectionContext }) {
                 )}
               </span>
             </button>
-            <span className="hold-set-item-a" style={{ flexBasis: 112 }}>
+            <span className="hold-set-item-a" style={{ flexBasis: 120 }}>
               {name}
             </span>
             <span className="hold-set-item-b">{COLUMN_NOTES[line.id]}</span>
