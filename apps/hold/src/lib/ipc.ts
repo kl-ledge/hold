@@ -10,6 +10,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   Action,
   Advanced,
+  FavoriteEdit,
   JumpFrom,
   MenuAt,
   OnConflict,
@@ -351,6 +352,13 @@ export const settingsApply = (change: SettingChange) => invoke<void>("settings_a
  * @returns The command's pending result.
  */
 export const settingsUndo = () => invoke<void>("settings_undo");
+
+/**
+ * A change made in Paramètres › Favoris: saved at once; « Annuler » in the bottom line puts the list back.
+ * @param edit - What to change, `{ op, … }`; rows by their address.
+ * @returns The command's pending result.
+ */
+export const favoriteEdit = (edit: FavoriteEdit) => invoke<void>("favorite_edit", { edit });
 
 /**
  * « Fichiers » in the Settings window's title bar: the files window to the front. (The gear button and Ctrl , open

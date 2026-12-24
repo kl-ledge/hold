@@ -616,7 +616,24 @@ function isSettings(value: unknown): boolean {
     (value.berth === null || typeof value.berth === "string") &&
     (value.terminals === null || (isRecord(value.terminals) && Array.isArray(value.terminals.distros))) &&
     isRecord(value.notDefault) &&
-    ["general", "display", "panes", "commandLine"].every((k) => typeof (value.notDefault as Record<string, unknown>)[k] === "number")
+    ["general", "display", "panes", "commandLine", "copies", "search", "archives", "viewer"].every(
+      (k) => typeof (value.notDefault as Record<string, unknown>)[k] === "number",
+    ) &&
+    Array.isArray(value.favorites) &&
+    value.favorites.every(isFavoriteRow) &&
+    Array.isArray(value.drives) &&
+    value.drives.every((d) => isRecord(d) && typeof d.letter === "string" && typeof d.indexed === "boolean")
+  );
+}
+
+/** A row of Paramètres › Favoris: its address, name and, for a group, its rows. */
+function isFavoriteRow(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.at) &&
+    value.at.every((i) => typeof i === "number") &&
+    typeof value.name === "string" &&
+    (value.items === null || (Array.isArray(value.items) && value.items.every(isFavoriteRow)))
   );
 }
 

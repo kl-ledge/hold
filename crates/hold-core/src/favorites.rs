@@ -203,6 +203,332 @@ fn is_group(row: &Map<String, Value>) -> bool {
     row.get("items").is_some_and(Value::is_array)
 }
 
+/// Where a row is in the settings' `favorites` as written: its index in each list, from the
+/// first level down through `items`. Entries Hold cannot read count: they stay where they are.
+pub type Address = Vec<usize>;
+
+/// A row of the Favoris section of Paramètres, with its [`Address`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FavoriteRow {
+    /// Where it is written.
+    pub at: Address,
+    /// Its name.
+    pub name: String,
+    /// Its folder, as written; `None` for a group.
+    pub path: Option<String>,
+    /// Its folder is not there (« introuvable »): known only once looked at, off the
+    /// window's thread.
+    pub missing: bool,
+    /// Its rows, for a group; `None` for a favourite.
+    pub items: Option<Vec<FavoriteRow>>,
+}
+
+/// The rows of `written` Hold can read, as [`read`] reads them, each with its address.
+pub fn rows(written: &Value) -> Vec<FavoriteRow> {
+    fn of(list: &[Value], at: &[usize]) -> Vec<FavoriteRow> {
+        list.iter()
+            .enumerate()
+            .filter_map(|(i, entry)| {
+                let name = entry.get("name").and_then(Value::as_str)?;
+                let mut here = at.to_vec();
+                here.push(i);
+                let items = match entry.get("items") {
+                    Some(Value::Array(items)) => Some(of(items, &here)),
+                    _ => None,
+                };
+                Some(FavoriteRow {
+                    at: here,
+                    name: name.to_string(),
+                    path: entry.get("path").and_then(Value::as_str).map(String::from),
+                    missing: false,
+                    items,
+                })
+            })
+            .collect()
+    }
+    match written {
+        Value::Array(list) => of(list, &[]),
+        _ => Vec::new(),
+    }
+}
+
+/// A change made in Paramètres › Favoris; rows are named by their [`Address`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase")]
+pub enum FavoriteEdit {
+    /// F2: the row's name.
+    Rename {
+        /// The row.
+        at: Address,
+        /// Its new name; one that is empty once trimmed changes nothing.
+        name: String,
+    },
+    /// The card's « Dossier »: the favourite's folder, as typed.
+    SetPath {
+        /// The row.
+        at: Address,
+        /// The folder; empty changes nothing.
+        path: String,
+    },
+    /// Dragged, or `Alt ↑` `Alt ↓` `Alt →` `Alt ←`: the row goes into the group `to` (`[]`: the
+    /// first level), before the row at `index` there as the list is now (its length: last).
+    Move {
+        /// The row.
+        at: Address,
+        /// The group it goes into.
+        to: Address,
+        /// Its place there.
+        index: usize,
+    },
+    /// Suppr: the row, and a group's rows with it.
+    Remove {
+        /// The row.
+        at: Address,
+    },
+    /// « Nouveau groupe »: an empty group named `name`, after the row `after` in its list
+    /// (`None`: last of the first level).
+    NewGroup {
+        /// The row selected.
+        after: Option<Address>,
+        /// Its name, as typed (« Nouveau groupe » when nothing was).
+        name: String,
+    },
+    /// « Ajouter un dossier… », « Ajouter le dossier du volet »: the folder `path`, named by its
+    /// last segment, after the row `after` (`None`: last of the first level). A folder that is a
+    /// favourite already is not added.
+    Add {
+        /// The folder.
+        path: String,
+        /// The row selected.
+        after: Option<Address>,
+    },
+}
+
+/// What a [`FavoriteEdit`] did, for the bottom line of Paramètres.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FavoriteDone {
+    /// What happened.
+    pub kind: FavoriteDoneKind,
+    /// The row's name (a removed row's, a group's new name…).
+    pub name: String,
+    /// The row is a group.
+    pub group: bool,
+    /// Where the row is now (to select it); where it was, for a row removed.
+    pub at: Address,
+    /// For a row moved: the name of the group it went into; `None` on the first level.
+    pub into: Option<String>,
+    /// For a group: the favourites it holds, at every level (« Groupe retiré : Travail, avec
+    /// 3 favoris. »); 0 for a favourite.
+    pub count: usize,
+}
+
+/// The favourites (rows with a folder) of `row`'s items, at every level.
+fn favourites_in(row: &Map<String, Value>) -> usize {
+    rows(row.get("items").unwrap_or(&Value::Null))
+        .iter()
+        .map(|r| {
+            fn count(r: &FavoriteRow) -> usize {
+                usize::from(r.path.is_some())
+                    + r.items
+                        .as_deref()
+                        .unwrap_or_default()
+                        .iter()
+                        .map(count)
+                        .sum::<usize>()
+            }
+            count(r)
+        })
+        .sum()
+}
+
+/// What a [`FavoriteEdit`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FavoriteDoneKind {
+    /// A folder added.
+    Added,
+    /// A row renamed.
+    Renamed,
+    /// A favourite's folder changed.
+    PathChanged,
+    /// A row moved.
+    Moved,
+    /// A row removed.
+    Removed,
+    /// A group made.
+    GroupCreated,
+    /// The folder is a favourite already: nothing changed (`at` is its row).
+    Already,
+}
+
+/// The list at `group` (`[]`: the first level): `None` when there is none there.
+fn list_at<'a>(written: &'a mut Value, group: &[usize]) -> Option<&'a mut Vec<Value>> {
+    let mut list = written.as_array_mut()?;
+    for &i in group {
+        list = list.get_mut(i)?.get_mut("items")?.as_array_mut()?;
+    }
+    Some(list)
+}
+
+/// The row at `at`, readable (an object with a `name` text).
+fn row_at<'a>(written: &'a mut Value, at: &[usize]) -> Option<&'a mut Map<String, Value>> {
+    let (&last, group) = at.split_last()?;
+    let row = list_at(written, group)?.get_mut(last)?.as_object_mut()?;
+    row.get("name").and_then(Value::as_str)?;
+    Some(row)
+}
+
+fn name_of(row: &Map<String, Value>) -> String {
+    row.get("name")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// The address of the first row of `written` whose folder is `dir`, at any level.
+fn find(written: &Value, dir: &Path, resolve: &dyn Fn(&str) -> Option<PathBuf>) -> Option<Address> {
+    fn walk(
+        rows: &[FavoriteRow],
+        dir: &Path,
+        resolve: &dyn Fn(&str) -> Option<PathBuf>,
+    ) -> Option<Address> {
+        rows.iter().find_map(|r| {
+            if opens(r.path.as_deref(), dir, resolve) {
+                return Some(r.at.clone());
+            }
+            walk(r.items.as_deref().unwrap_or_default(), dir, resolve)
+        })
+    }
+    walk(&rows(written), dir, resolve)
+}
+
+/// Where a new row goes: after `after` in its list, or last of the first level. `favorites`
+/// absent becomes a list; written as something else than a list, nothing goes.
+fn insert(written: &mut Value, after: Option<&[usize]>, row: Value) -> Option<Address> {
+    if written.is_null() {
+        *written = Value::Array(Vec::new());
+    }
+    let (group, index) = match after.and_then(|a| a.split_last()) {
+        Some((&last, group)) if list_at(written, group).is_some_and(|l| last < l.len()) => {
+            (group.to_vec(), last + 1)
+        }
+        _ => (Vec::new(), written.as_array()?.len()),
+    };
+    list_at(written, &group)?.insert(index, row);
+    let mut at = group;
+    at.push(index);
+    Some(at)
+}
+
+/// Makes `edit` on the written list in place, keeping what Hold cannot read where it is.
+/// `None`: nothing changed (a row no longer there, a name left empty, a group moved into
+/// itself).
+pub fn edit(
+    written: &mut Value,
+    edit: FavoriteEdit,
+    resolve: &dyn Fn(&str) -> Option<PathBuf>,
+) -> Option<FavoriteDone> {
+    let done = |kind, row: &Map<String, Value>, at: Address| FavoriteDone {
+        kind,
+        name: name_of(row),
+        group: is_group(row),
+        at,
+        into: None,
+        count: favourites_in(row),
+    };
+    match edit {
+        FavoriteEdit::Rename { at, name } => {
+            let name = name.trim();
+            let row = row_at(written, &at)?;
+            if name.is_empty() {
+                return None;
+            }
+            row.insert("name".into(), Value::String(name.into()));
+            Some(done(FavoriteDoneKind::Renamed, row, at))
+        }
+        FavoriteEdit::SetPath { at, path } => {
+            let path = path.trim();
+            let row = row_at(written, &at)?;
+            if path.is_empty() {
+                return None;
+            }
+            row.insert("path".into(), Value::String(path.into()));
+            Some(done(FavoriteDoneKind::PathChanged, row, at))
+        }
+        FavoriteEdit::Remove { at } => {
+            let row = row_at(written, &at)?.clone();
+            let (&last, group) = at.split_last()?;
+            list_at(written, group)?.remove(last);
+            Some(done(FavoriteDoneKind::Removed, &row, at))
+        }
+        FavoriteEdit::Move { at, to, index } => {
+            // (into itself or one of its own groups: refused)
+            if to.starts_with(&at) {
+                return None;
+            }
+            row_at(written, &at)?;
+            let before = written.clone();
+            let (&last, group) = at.split_last()?;
+            let row = list_at(written, group)?.remove(last);
+            // (the group's address, and the place, as they are once the row is out)
+            let mut to = to;
+            let depth = group.len();
+            if to.len() > depth && to.starts_with(group) && to[depth] > last {
+                to[depth] -= 1;
+            }
+            let index = if to == group && index > last {
+                index - 1
+            } else {
+                index
+            };
+            let into = if to.is_empty() {
+                None
+            } else {
+                row_at(written, &to).map(|g| name_of(g))
+            };
+            let Some(list) = list_at(written, &to) else {
+                *written = before;
+                return None;
+            };
+            let index = index.min(list.len());
+            list.insert(index, row);
+            let mut now = to;
+            now.push(index);
+            let row = row_at(written, &now)?.clone();
+            Some(FavoriteDone {
+                into,
+                ..done(FavoriteDoneKind::Moved, &row, now)
+            })
+        }
+        FavoriteEdit::NewGroup { after, name } => {
+            let name = name.trim();
+            if name.is_empty() {
+                return None;
+            }
+            let row = serde_json::json!({ "name": name, "items": [] });
+            let at = insert(written, after.as_deref(), row)?;
+            let row = row_at(written, &at)?.clone();
+            Some(done(FavoriteDoneKind::GroupCreated, &row, at))
+        }
+        FavoriteEdit::Add { path, after } => {
+            let dir = resolve(&path)?;
+            if let Some(at) = find(written, &dir, resolve) {
+                let row = row_at(written, &at)?.clone();
+                return Some(done(FavoriteDoneKind::Already, &row, at));
+            }
+            let row = serde_json::json!({
+                "name": path::title(&dir),
+                "path": dir.to_string_lossy(),
+            });
+            let at = insert(written, after.as_deref(), row)?;
+            let row = row_at(written, &at)?.clone();
+            Some(done(FavoriteDoneKind::Added, &row, at))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -372,5 +698,263 @@ mod tests {
         remove(&mut value, Path::new(r"E:\neuf"), &resolve);
         assert_eq!(value.as_array().unwrap().len(), 3);
         assert_eq!(value[1]["couleur"], "rouge");
+    }
+
+    fn kept() -> Value {
+        json!([
+            "texte",
+            {"name": "Projets", "items": [
+                {"name": "berth", "path": "D:\\Projets\\berth"},
+                {"path": "D:\\sans-nom"},
+                {"name": "hold", "path": "D:\\Projets\\hold", "couleur": "rouge"}
+            ]},
+            {"name": "Documents", "path": "C:\\Users\\moi\\Documents"}
+        ])
+    }
+
+    #[test]
+    fn rows_carry_their_written_address() {
+        let rows = rows(&kept());
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].at, [1]);
+        let items = rows[0].items.as_ref().unwrap();
+        assert_eq!(
+            items.iter().map(|r| r.at.clone()).collect::<Vec<_>>(),
+            [vec![1, 0], vec![1, 2]]
+        );
+        assert_eq!(rows[1].at, [2]);
+        assert_eq!(rows[1].items, None);
+    }
+
+    #[test]
+    fn edits_keep_what_hold_cannot_read() {
+        let mut value = kept();
+        let renamed = edit(
+            &mut value,
+            FavoriteEdit::Rename {
+                at: vec![1, 2],
+                name: " Hold ".into(),
+            },
+            &resolve,
+        )
+        .unwrap();
+        assert_eq!(
+            (renamed.kind, renamed.name.as_str()),
+            (FavoriteDoneKind::Renamed, "Hold")
+        );
+        assert_eq!(
+            value[1]["items"][2]["couleur"], "rouge",
+            "its other keys stay"
+        );
+        assert_eq!(
+            edit(
+                &mut value,
+                FavoriteEdit::Rename {
+                    at: vec![1, 1],
+                    name: "x".into()
+                },
+                &resolve
+            ),
+            None,
+            "an entry not read is not a row"
+        );
+        assert_eq!(
+            edit(
+                &mut value,
+                FavoriteEdit::Rename {
+                    at: vec![2],
+                    name: "  ".into()
+                },
+                &resolve
+            ),
+            None
+        );
+        let removed = edit(
+            &mut value,
+            FavoriteEdit::Remove { at: vec![1, 0] },
+            &resolve,
+        )
+        .unwrap();
+        assert_eq!(removed.name, "berth");
+        assert_eq!(value[0], "texte");
+        assert_eq!(value[1]["items"][0], json!({"path": "D:\\sans-nom"}));
+        let set = edit(
+            &mut value,
+            FavoriteEdit::SetPath {
+                at: vec![2],
+                path: "%USERPROFILE%\\Docs".into(),
+            },
+            &resolve,
+        )
+        .unwrap();
+        assert_eq!(set.kind, FavoriteDoneKind::PathChanged);
+        assert_eq!(value[2]["path"], "%USERPROFILE%\\Docs");
+    }
+
+    #[test]
+    fn a_row_moves_into_a_group_and_out_of_it() {
+        let mut value = kept();
+        // Documents into Projets, last
+        let moved = edit(
+            &mut value,
+            FavoriteEdit::Move {
+                at: vec![2],
+                to: vec![1],
+                index: 3,
+            },
+            &resolve,
+        )
+        .unwrap();
+        assert_eq!(
+            (moved.at.clone(), moved.into.as_deref()),
+            (vec![1, 3], Some("Projets"))
+        );
+        assert_eq!(value[1]["items"][3]["name"], "Documents");
+        assert_eq!(value.as_array().unwrap().len(), 2);
+        // out of it, first of the first level
+        let moved = edit(
+            &mut value,
+            FavoriteEdit::Move {
+                at: vec![1, 3],
+                to: vec![],
+                index: 0,
+            },
+            &resolve,
+        )
+        .unwrap();
+        assert_eq!((moved.at.clone(), moved.into), (vec![0], None));
+        assert_eq!(value[0]["name"], "Documents");
+        assert_eq!(value[1], "texte");
+        // down one in its own list (Alt ↓): before the row after the next
+        let moved = edit(
+            &mut value,
+            FavoriteEdit::Move {
+                at: vec![0],
+                to: vec![],
+                index: 2,
+            },
+            &resolve,
+        )
+        .unwrap();
+        assert_eq!(moved.at, [1]);
+        assert_eq!(value[0], "texte");
+        // a group into itself: refused, nothing changed
+        let before = value.clone();
+        assert_eq!(
+            edit(
+                &mut value,
+                FavoriteEdit::Move {
+                    at: vec![2],
+                    to: vec![2],
+                    index: 0
+                },
+                &resolve
+            ),
+            None
+        );
+        assert_eq!(value, before);
+        // a row of an earlier list moved into a later group: the group's address follows
+        let mut value = json!([{"name": "a", "path": "D:\\a"}, {"name": "g", "items": []}]);
+        let moved = edit(
+            &mut value,
+            FavoriteEdit::Move {
+                at: vec![0],
+                to: vec![1],
+                index: 0,
+            },
+            &resolve,
+        )
+        .unwrap();
+        assert_eq!(moved.at, [0, 0]);
+        assert_eq!(
+            value,
+            json!([{"name": "g", "items": [{"name": "a", "path": "D:\\a"}]}])
+        );
+    }
+
+    #[test]
+    fn new_groups_and_folders_go_after_the_selection() {
+        let mut value = kept();
+        let made = edit(
+            &mut value,
+            FavoriteEdit::NewGroup {
+                after: Some(vec![1, 0]),
+                name: "Nouveau groupe".into(),
+            },
+            &resolve,
+        )
+        .unwrap();
+        assert_eq!(
+            (made.kind, made.at.clone(), made.group),
+            (FavoriteDoneKind::GroupCreated, vec![1, 1], true)
+        );
+        assert_eq!(
+            value[1]["items"][1],
+            json!({"name": "Nouveau groupe", "items": []})
+        );
+        let added = edit(
+            &mut value,
+            FavoriteEdit::Add {
+                path: r"E:\Sauvegarde\2026-12".into(),
+                after: None,
+            },
+            &resolve,
+        )
+        .unwrap();
+        assert_eq!(
+            (added.kind, added.name.as_str(), added.at.clone()),
+            (FavoriteDoneKind::Added, "2026-12", vec![3])
+        );
+        let already = edit(
+            &mut value,
+            FavoriteEdit::Add {
+                path: r"d:\projets\HOLD".into(),
+                after: None,
+            },
+            &resolve,
+        )
+        .unwrap();
+        assert_eq!(
+            (already.kind, already.name.as_str(), already.at.clone()),
+            (FavoriteDoneKind::Already, "hold", vec![1, 3])
+        );
+        let mut value = Value::Null;
+        let added = edit(
+            &mut value,
+            FavoriteEdit::Add {
+                path: r"D:\x".into(),
+                after: Some(vec![4]),
+            },
+            &resolve,
+        )
+        .unwrap();
+        assert_eq!(added.at, [0]);
+        assert_eq!(value, json!([{"name": "x", "path": "D:\\x"}]));
+        let mut value = json!({"à la main": 1});
+        assert_eq!(
+            edit(
+                &mut value,
+                FavoriteEdit::NewGroup {
+                    after: None,
+                    name: "g".into()
+                },
+                &resolve
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn a_group_removed_says_how_many_favourites_went_with_it() {
+        let mut value = json!([{"name": "Travail", "items": [
+            {"name": "a", "path": "D:\\a"},
+            {"name": "g", "items": [{"name": "b", "path": "D:\\b"}, {"name": "c", "path": "D:\\c"}]},
+            "illisible"
+        ]}]);
+        let done = edit(&mut value, FavoriteEdit::Remove { at: vec![0] }, &resolve).unwrap();
+        assert_eq!((done.group, done.count), (true, 3));
+        let mut value = json!([{"name": "a", "path": "D:\\a"}]);
+        let done = edit(&mut value, FavoriteEdit::Remove { at: vec![0] }, &resolve).unwrap();
+        assert_eq!((done.group, done.count), (false, 0));
     }
 }
