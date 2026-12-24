@@ -8,10 +8,27 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 
 - agents (Claude Code and other MCP clients, on Windows or in WSL) read through the open Hold with `hold-mcp.exe`: the drives and the panes, folders and archives, searches by name and in files; nothing moves on screen, but when the agent shows a folder or a file. `"agents": false` in `settings.json` turns it off at once, and ends the connections under way. The installer does not bring `hold-mcp.exe` yet
 
+## 0.8.1 - 2026-12-24
+
+A fix for files of one name moved or copied together, one of which could be lost, and lot 6, part two: the columns, the files' colours and the keyboard shortcuts. Tested on Linux and Windows; not yet tried by the owner.
+
 ### Fixes
 
 - files of one name from several folders, copied or moved together (from search results, for example) onto a file of that name, each keep their own answer: the first one's answer served them all, so that « Ignorer » then « Remplacer » left the second file out without a word. The same with Ctrl Y, also for a move from two drives and for several archives extracted together: an answer serves the file it was given for and no other, and a file that had none is asked about again, or follows the rule chosen
 - a move that takes two files of one name from two drives, onto a drive one of them is on, no longer replaces the file it has just moved with the other: the second goes beside it, as « nom (2) », without a question (for a folder that holds a link, Windows may still ask its own). The first one ended in the recycle bin, or was lost where there is none (a network share, a USB key)
+- a change of the settings that cannot be written to `settings.json` (a file held by another program, a full disk) is kept and tried again each second; it was lost without a word
+
+### Features
+
+- Affichage › Colonnes: which columns the Details view shows, and their order; their width is pulled with the mouse in the list, and there is a new Attributs column. Nom always shows
+- Affichage › Couleurs des fichiers: rules, by name (`*.exe *.msi`) or by attribute, that give the files' names a colour in the list
+- Raccourcis clavier: the keys can be changed. Search by action or by key, the Hold and Explorateur schemes, « Tout rétablir », export to a file and import with a preview. The entries of `keymap` that Hold does not understand are named, and can be taken out
+- Ctrl =, Ctrl - and Ctrl 0 change the interface's size in Paramètres too
+
+### Known limits
+
+- the narrow layout announced for 0.8.1 is not in it: on a narrow screen with the interface at 175 or 200 %, some rows of Paramètres still scroll sideways, and at the window's least width the F7 key of the function-key bar is cut
+- a move from two drives, when the second folder holds a junction: Windows moves it and may ask its own question about a file just moved. « Remplacer » there can lose that file
 
 ## 0.8.0 - 2026-12-24
 
