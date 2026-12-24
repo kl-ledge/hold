@@ -89,7 +89,7 @@ Le tableau dit d'où vient chaque réglage : un renvoi d'un lot précédent, la 
 | Taille du texte | Petite · Normale · Grande | `display.textSize` | les touches `Ctrl =`, `Ctrl -`, `Ctrl 0` de `docs/shortcuts.md` |
 | Fichiers cachés et système | interrupteur | `showHidden` (existe) | lot 1 (`Ctrl H`) |
 | Colonnes | Nom (fixe), Ext., Taille, Modifié, Attributs ; cochées, dans l'ordre | `display.columns` | import des colonnes de Total Commander ; **nouveau** : Attributs et l'ordre |
-| Couleurs des fichiers | règles masque → couleur, la première qui va ; interrupteur | `display.colorRules` | import des couleurs de Total Commander ; **nouveau** |
+| Couleurs des fichiers | règles masque → couleur, la première qui s'applique ; interrupteur | `display.colorRules` | import des couleurs de Total Commander ; **nouveau** |
 
 - Colonnes : Nom ne se décoche pas. Ext. décochée met l'extension dans le Nom, comme l'Explorateur. Les largeurs se règlent dans le volet, en tirant l'en-tête, et se gardent dans la même clé. Attributs (L C S A) est la seule colonne nouvelle, parce que Total Commander la montre par défaut et que le listage lit déjà les attributs ; Créé est l'autre candidate **(R)**.
 - Couleurs : une règle = un ou plusieurs masques (`*.exe *.msi`) ou un attribut, une couleur, un nom. La couleur s'applique au nom, pas au fond de la ligne ; le curseur et les fichiers marqués gardent l'accent. Défaut : aucune règle, interrupteur éteint.
@@ -99,7 +99,7 @@ Le tableau dit d'où vient chaque réglage : un renvoi d'un lot précédent, la 
   - Masques : séparés par des espaces, `*` et `?` comme dans Total Commander ; un masque sans point (`Makefile`) vise un nom entier ; la casse ne compte pas. Champ vide : Enregistrer reste grisé, sans message.
   - Attribut : Caché · Système · Lecture seule · Compressé · Chiffré.
   - Couleur : huit pastilles (Brique, Ocre, Sauge, Bleu, Lavande, Rose, Sarcelle, Gris) et un champ hexadécimal (`#C9A24A`) ; un code invalide met le champ en rouge et grise Enregistrer.
-  - Aperçu dans un volet : quatre fichiers d'exemple, avec ceux qui vont dans la couleur de la règle, et les autres règles appliquées, pour voir l'ordre.
+  - Aperçu dans un volet : quatre fichiers d'exemple, avec ceux que la règle vise dans sa couleur, et les autres règles appliquées, pour voir l'ordre.
   - Quand une règle placée avant prend les mêmes fichiers (un fichier caché et en lecture seule), une phrase ambre le dit sous le champ : « La règle « Fichiers cachés » vient avant : un fichier caché et en lecture seule prend sa couleur. Glisser les règles pour changer l'ordre. »
   - En thème clair, une couleur est assombrie à l'affichage jusqu'à un contraste de 4,5:1 sur le fond du volet ; la valeur enregistrée ne change pas (« Ajustée au thème clair pour rester lisible. »).
   - Une nouvelle règle s'ajoute à la fin de la liste. Échap ou Annuler ferme sans rien changer ; Supprimer la règle ne demande pas de confirmation, la ligne du bas de la fenêtre propose Annuler.
