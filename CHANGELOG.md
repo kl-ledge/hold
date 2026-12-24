@@ -6,7 +6,7 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 
 ### Features
 
-- agents (Claude Code and other MCP clients, on Windows or in WSL) read through the open Hold with `hold-mcp.exe`: the drives and the panes, folders and archives, searches by name and in files; nothing moves on screen, but when the agent shows a folder or a file. `"agents": false` in `settings.json` turns it off at once, and ends the connections under way. The installer does not bring `hold-mcp.exe` yet
+- agents (Claude Code and other MCP clients, on Windows or in WSL) read through the open Hold with `hold-mcp.exe`: the drives and the panes, folders and archives, searches by name and in files; nothing moves on screen, but when the agent shows a folder or a file. They also copy (out of an archive too), move, rename, make folders, pack, extract and put in the recycle bin, in the same queue as the person's operations, then follow, stop and undo what they started; nothing is ever replaced, nor deleted for good, without the person's answer in Hold. `"agents": false` in `settings.json` turns it off at once, and ends the connections under way. The installer does not bring `hold-mcp.exe` yet
 
 ### Fixes
 

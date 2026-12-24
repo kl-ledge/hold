@@ -652,6 +652,12 @@ impl HubHandle {
         Some(f(&core))
     }
 
+    /// Whether Hold was told to quit ([`Hub::quitting`]), or the hub is gone.
+    pub(crate) fn quitting(&self) -> bool {
+        let inner = self.0.upgrade();
+        inner.is_none_or(|inner| inner.quitting.load(Ordering::SeqCst))
+    }
+
     /// Queues an intent, as [`Hub::intent`].
     pub(crate) fn intent(&self, f: impl FnOnce(&mut Core) -> Effects + Send + 'static) {
         if let Some(inner) = self.0.upgrade() {

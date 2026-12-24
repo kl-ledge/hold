@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use hold_core::listing::ListError;
 use hold_core::ops::dest::{self, Found};
 use hold_core::ops::messages;
 use hold_core::ops::queue::Lanes;
@@ -26,7 +27,7 @@ use hold_win::ops::fileops::{self, IntoOwnFolder, NoRoom, Tracker, Transfer};
 use hold_win::ops::{fastrecycle, recycle};
 use hold_win::wide::verbatim;
 
-use crate::archives::Tables;
+use crate::archives::{Tables, io_error};
 use crate::ops::{OpCtl, OpSource, words};
 use crate::temp::TempDir;
 
@@ -129,6 +130,13 @@ impl OpSource for WinOps {
     fn identity(&self, path: &Path) -> Option<Stamp> {
         // (all that tells a folder from another is its number)
         stamp_of(path).filter(|s| !s.dir || s.id.is_some())
+    }
+
+    fn look(&self, path: &Path) -> Result<bool, ListError> {
+        let at = verbatim(path);
+        let meta = std::fs::symlink_metadata(&at).map_err(io_error)?;
+        let to_folder = || std::fs::metadata(&at).is_ok_and(|m| m.is_dir());
+        Ok(meta.is_dir() || (meta.is_symlink() && to_folder()))
     }
 
     /// NTFS finds a name without case: anything there is taken. Its name is given as typed.

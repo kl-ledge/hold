@@ -17,7 +17,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use hold_core::listing::TabId;
+use hold_core::listing::{ListError, TabId};
 use hold_core::ops::queue::Lanes;
 use hold_core::ops::{OpId, Outcome, Progress, Resolve, Stamp, Work};
 use hold_core::settings::Copies;
@@ -44,6 +44,16 @@ pub trait OpSource: Send + Sync + 'static {
     fn identity(&self, path: &Path) -> Option<Stamp> {
         let _ = path;
         None
+    }
+    /// Whether what is at `path` on the disk is a folder; a link to a folder is one, as in the
+    /// lists. Blocks: called on a request's thread.
+    ///
+    /// # Errors
+    ///
+    /// [`ListError::NotFound`] for nothing there, else why it cannot be looked at.
+    fn look(&self, path: &Path) -> Result<bool, ListError> {
+        let _ = path;
+        Err(ListError::NotFound)
     }
     /// A name for the file or folder at `path`, when one is there (names compared without
     /// case, as Windows does): the name as typed, which may differ in case from the disk's.

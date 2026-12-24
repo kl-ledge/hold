@@ -23,7 +23,8 @@ use crate::format::datetime_fr;
 use crate::keymap::Action;
 use crate::listing::TabId;
 use crate::messages as alerts;
-use crate::ops::dest::{self, Dest};
+use crate::ops::check;
+use crate::ops::dest;
 use crate::ops::messages as words;
 use crate::ops::names::{self, NameRefusal};
 use crate::ops::pace::{self, CardIn, SpeedMeter, Stage};
@@ -676,7 +677,7 @@ impl Core {
         if !self.tab(p, t).inside() {
             self.unmark_sources(p, t, &found);
         }
-        let archives = paths_of_each(&found);
+        let archives = pack::paths_of_each(&found);
         self.start_once(Work::Check { archives }, self.tab(p, t).id, fx);
     }
 
@@ -1012,61 +1013,34 @@ impl Core {
                     Mode::Move
                 };
                 let typed = self.env.vars.expand(text);
-                let read = dest::read(&typed, &d.base, &d.sources, mode);
-                // (out of an archive, and into it again)
-                let back = d.out.as_ref().is_some_and(|out| match &read {
-                    Ok(Dest::To(to)) => path::below(&out.archive, to).is_some(),
-                    Ok(Dest::Duplicate) => true,
-                    Err(e) => matches!(e, dest::DestRefusal::IntoItself { .. }),
+                let made = dest::read(&typed, &d.base).map_err(|e| e.text());
+                let made = made.and_then(|dest| match d.out.clone() {
+                    Some(out) => {
+                        check::extract(out.archive, out.members, out.base, dest, on_conflict)
+                    }
+                    None => check::transfer(d.sources.clone(), dest, mode, on_conflict),
                 });
-                if back {
-                    refuse(self, alerts::ARCHIVE_READ_ONLY.to_string());
-                    return fx;
-                }
-                match read {
-                    Err(e) => {
-                        refuse(self, e.text());
+                let mut work = match made {
+                    Ok(work) => work,
+                    Err(refusal) => {
+                        refuse(self, refusal);
                         return fx;
                     }
-                    Ok(Dest::Duplicate) => vec![Work::Duplicate {
-                        sources: d.sources.clone(),
-                        name: None,
-                    }],
-                    Ok(Dest::To(dest)) => {
-                        let known = self.known_folder(&dest);
-                        // the other pane's folder, as the window proposed it, or typed as one
-                        let folder = typed.trim_end().ends_with(['\\', '/'])
-                            || d.field
-                                .as_ref()
-                                .is_some_and(|f| path::same(Path::new(&f.value), &dest));
-                        let work = match d.out.clone() {
-                            Some(out) => Work::Extract {
-                                archive: out.archive,
-                                members: out.members,
-                                base: out.base,
-                                dest,
-                                folder,
-                                on_conflict,
-                                answers: Vec::new(),
-                                asked: Vec::new(),
-                            },
-                            None => Work::Transfer {
-                                folder,
-                                mode,
-                                sources: d.sources.clone(),
-                                dest,
-                                on_conflict,
-                                answers: Vec::new(),
-                                asked: Vec::new(),
-                            },
-                        };
-                        if !known {
-                            self.look_first(work, queued, &mut fx);
-                            return fx;
-                        }
-                        vec![work]
+                };
+                if let Work::Transfer { dest, folder, .. } | Work::Extract { dest, folder, .. } =
+                    &mut work
+                {
+                    // the other pane's folder, as the window proposed it, or typed as one
+                    *folder = typed.trim_end().ends_with(['\\', '/'])
+                        || d.field
+                            .as_ref()
+                            .is_some_and(|f| path::same(Path::new(&f.value), dest));
+                    if !self.known_folder(dest) {
+                        self.look_first(work, queued, &mut fx);
+                        return fx;
                     }
                 }
+                vec![work]
             }
             DialogKind::Compress => {
                 let typed = self.env.vars.expand(text);
@@ -1078,43 +1052,25 @@ impl Core {
                     true => typed.to_string() + &pack::archive_name(&d.sources, &d.base, format),
                     false => pack::with_format(typed, format),
                 };
-                let dest = match dest::read(&typed, &d.base, &[], Mode::Copy) {
-                    Ok(Dest::To(dest)) => dest,
-                    // (a folder may have an archive's name)
-                    Ok(Dest::Duplicate) => d.base.clone(),
-                    Err(dest::DestRefusal::Empty) => {
-                        refuse(self, NameRefusal::Empty.text());
+                let made = dest::read(&typed, &d.base).map_err(|e| match e {
+                    dest::DestRefusal::Empty => NameRefusal::Empty.text(),
+                    e => e.text(),
+                });
+                let (level, delete) = (self.prefs.archives.level, self.prefs.archives.delete_after);
+                let made = made.and_then(|dest| {
+                    check::compress(d.sources.clone(), dest, format, level, delete)
+                });
+                let work = match made {
+                    Ok(work) => work,
+                    Err(refusal) => {
+                        refuse(self, refusal);
                         return fx;
                     }
-                    Err(e) => {
-                        refuse(self, e.text());
-                        return fx;
-                    }
                 };
-                let Some(folder) = path::parent(&dest) else {
-                    // (`\\nas\x.zip`: among the shares, not in one)
-                    let server = path::up(&dest).and_then(|up| path::server(&up));
-                    let text = server.map_or(NameRefusal::Empty.text(), |server| {
-                        dest::DestRefusal::Server(server).text()
-                    });
-                    refuse(self, text);
-                    return fx;
-                };
-                let known = self.known_folder(&folder);
-                // (an archive made inside a folder it packs would go to the bin with it: the
-                // sources are kept then)
-                let inside = d
-                    .sources
-                    .iter()
-                    .any(|s| path::below(&s.path, &dest).is_some());
-                let work = Work::Compress {
-                    sources: d.sources.clone(),
-                    dest,
-                    format,
-                    level: self.prefs.archives.level,
-                    delete_after: self.prefs.archives.delete_after && !inside,
-                };
-                if !known {
+                if !work
+                    .place()
+                    .is_some_and(|folder| self.known_folder(&folder))
+                {
                     self.look_first(work, queued, &mut fx);
                     return fx;
                 }
@@ -1122,28 +1078,19 @@ impl Core {
             }
             DialogKind::Unpack => {
                 let typed = self.env.vars.expand(text);
-                let dest = match dest::read(&typed, &d.base, &[], Mode::Copy) {
-                    Ok(Dest::To(dest)) => dest,
-                    Ok(Dest::Duplicate) => d.base.clone(),
-                    Err(e) => {
-                        refuse(self, e.text());
+                let made = dest::read(&typed, &d.base).map_err(|e| e.text());
+                let made = made.and_then(|dest| check::unpack(&d.sources, dest, on_conflict));
+                let work = match made {
+                    Ok(work) => work,
+                    Err(refusal) => {
+                        refuse(self, refusal);
                         return fx;
                     }
                 };
-                let into_one = |s: &Source| path::below(&s.path, &dest).is_some();
-                if d.sources.iter().any(into_one) {
-                    refuse(self, alerts::ARCHIVE_READ_ONLY.to_string());
-                    return fx;
-                }
-                let known = self.known_folder(&dest);
-                let work = Work::Unpack {
-                    archives: paths_of_each(&d.sources),
-                    dest,
-                    on_conflict,
-                    answers: Vec::new(),
-                    asked: Vec::new(),
-                };
-                if !known {
+                if !work
+                    .place()
+                    .is_some_and(|folder| self.known_folder(&folder))
+                {
                     self.look_first(work, queued, &mut fx);
                     return fx;
                 }
@@ -2709,12 +2656,6 @@ fn archive_field(at: &Path) -> FieldView {
         select: [units(&value[..start]), units(&value[..start + stem.len()])],
         value,
     }
-}
-
-/// The paths of `archives`, a set in several parts once.
-fn paths_of_each(archives: &[Source]) -> Vec<PathBuf> {
-    let each = pack::one_of_each(archives).into_iter();
-    each.map(|a| a.path.clone()).collect()
 }
 
 /// The name of the entry of folder `dir` that holds `path` (or is it), if `path` is under
