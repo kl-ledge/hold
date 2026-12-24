@@ -103,7 +103,8 @@ impl SettingsShared {
     /// changed by hand, it is read and nothing is written over it, the settings read going
     /// to the state, which offers its own again with them; unreadable (broken, or held by
     /// another program), nothing is written and the change waits. `true` when a change
-    /// waits for the file: the thread then looks at it again a moment later, not at once.
+    /// waits for the file, or for a save that failed: the thread then tries again a moment
+    /// later, not at once.
     fn write_pending(&self) -> bool {
         match self.check() {
             // (what waited was dropped with the reading, under the lock)
@@ -126,10 +127,17 @@ impl SettingsShared {
                 disk.document = document;
                 disk.bytes = Some(bytes);
                 disk.settings = Some(settings);
+                false
             }
-            Err(e) => self.out.log(&format!("settings: save failed: {e}")),
+            Err(e) => {
+                // (under Windows, another program holding the file a moment: the change
+                // waits, unless a newer one came meanwhile, and is tried again a moment
+                // later, not at once)
+                self.out.log(&format!("settings: save failed: {e}"));
+                lock(&self.pending).get_or_insert(settings);
+                true
+            }
         }
-        false
     }
 
     /// Reads the file if it changed outside Hold, and says so.
@@ -276,13 +284,13 @@ impl SettingsDisk {
     }
 
     /// Writes what waits now, on this thread, and waits for a write in progress. A change
-    /// that waits for an unreadable file is not written (Hold quitting: it is lost, and
-    /// logged).
+    /// that waits for an unreadable file, or whose save fails, is not written (Hold quitting:
+    /// it is lost, and logged).
     pub fn flush(&self) {
         if self.shared.write_pending() {
             self.shared
                 .out
-                .log("settings: the last change not written (settings.json unreadable, or read again just now)");
+                .log("settings: the last change not written (settings.json unreadable, read again just now, or the save failed)");
         }
     }
 
@@ -439,7 +447,12 @@ mod tests {
         disk.flush();
         assert_eq!(letters_on_disk(&path), start.letters, "not saved yet");
         assert!(
-            logged.0.lock().unwrap().iter().any(|l| l.contains("save failed")),
+            logged
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|l| l.contains("save failed")),
             "said: {:?}",
             logged.0.lock().unwrap()
         );
@@ -447,12 +460,19 @@ mod tests {
         let reads = disk.reads();
         std::thread::sleep(CHECK_EVERY * 2 + CHECK_EVERY / 2);
         let more = disk.reads() - reads;
-        assert!(more <= 6, "read the file {more} times in 2.5 s while the save failed");
+        assert!(
+            more <= 6,
+            "read the file {more} times in 2.5 s while the save failed"
+        );
         assert_eq!(letters_on_disk(&path), start.letters, "still not saved");
         // the save works again: the change, kept, reaches the disk
         fs::remove_dir(&tmp).unwrap();
         disk.flush();
-        assert_eq!(letters_on_disk(&path), Letters::QuickJump, "saved once it works");
+        assert_eq!(
+            letters_on_disk(&path),
+            Letters::QuickJump,
+            "saved once it works"
+        );
         drop(disk);
         let _ = fs::remove_dir_all(&dir);
     }
