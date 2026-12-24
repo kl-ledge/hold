@@ -29,15 +29,26 @@ mod table_tests;
 mod upstream;
 
 /// Whether nothing is left in `dir`. On Windows an antivirus keeps a file of its own (`F0.tmp`) for
-/// a few milliseconds in a folder where one was just removed: it has a second to go.
+/// a few milliseconds in a folder where one was just removed: it has a second to go. A folder that
+/// was never made is empty too.
 pub(crate) fn is_empty(dir: &Path) -> bool {
-    let empty = || fs::read_dir(dir).unwrap().next().is_none();
+    let empty = || match fs::read_dir(dir) {
+        Ok(mut all) => all.next().is_none(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+        Err(e) => panic!("{}: {e}", dir.display()),
+    };
     (0..100).any(|_| {
         empty() || {
             std::thread::sleep(std::time::Duration::from_millis(10));
             false
         }
     })
+}
+
+/// A cancel heard before the destination was made leaves nothing there either.
+#[test]
+fn a_folder_never_made_is_empty() {
+    assert!(is_empty(&tmp("never-made").join("d")));
 }
 
 #[test]
