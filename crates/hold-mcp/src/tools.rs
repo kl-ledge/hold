@@ -227,6 +227,9 @@ impl Server {
         Parameters(args): Parameters<SearchNamesArgs>,
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
+        if let Err(why) = only_a_name("query", &args.query) {
+            return result(Err(why));
+        }
         let request = |under| Request::SearchNames {
             text: args.query,
             under,
@@ -331,7 +334,7 @@ impl Server {
         let windows = to_windows(path, &self.caller)?;
         let reply = self.ask(context, request(windows.clone())).await;
         // (Hold's message may name the path)
-        reply.map_err(|message| message.replace(&windows, path))
+        reply.map_err(|message| rename(&message, &windows, path))
     }
 
     fn path(&self, path: &str) -> String {
@@ -405,8 +408,13 @@ impl Server {
             missing.push(more(files.items.len()));
         }
         if files.timed_out {
+            let longer = if timeout_s < LONGEST {
+                format!(", or give a longer timeout_s ({LONGEST} at most)")
+            } else {
+                String::new()
+            };
             missing.push(format!(
-                "The search was stopped after {timeout_s} s, before its end: search a smaller folder, or give a longer timeout_s ({LONGEST} at most)."
+                "The search was stopped after {timeout_s} s, before its end: search a smaller folder{longer}."
             ));
         }
         if files.unread {
@@ -502,8 +510,37 @@ fn more(given: usize) -> String {
     format!("There are more results than the {given} given: narrow the search to see them.")
 }
 
+/// Refuses, for the argument `what`, words that hold a `/`: no name does, so nothing would ever be
+/// found. A word with a `\` is Hold's way to look in the whole path.
+fn only_a_name(what: &str, words: &str) -> Result<(), String> {
+    if words.contains('/') {
+        return Err(format!(
+            "{what} is matched against names, which hold no /: give the folder in path, and only the name in {what}."
+        ));
+    }
+    Ok(())
+}
+
+/// `message` with `path` in the place of `windows`, where `windows` is a whole path, not the start
+/// of a longer one (`C:\Program` in `C:\Program Files`): followed by what Hold's messages write
+/// after a path. In doubt, Hold's own form stays, which is right too.
+fn rename(message: &str, windows: &str, path: &str) -> String {
+    let mut out = String::new();
+    let mut rest = message;
+    while let Some(at) = rest.find(windows) {
+        let (before, after) = (&rest[..at], &rest[at + windows.len()..]);
+        let starts = !before.ends_with(|c: char| c.is_alphanumeric() || ['\\', '/'].contains(&c));
+        let ends = ["", "."].contains(&after) || [" : ", " »"].iter().any(|s| after.starts_with(s));
+        out.push_str(before);
+        out.push_str(if starts && ends { path } else { windows });
+        rest = after;
+    }
+    out + rest
+}
+
 /// The search `args` asks for, its place left out.
 fn rule(args: &SearchFilesArgs) -> Result<Advanced, String> {
+    only_a_name("name", args.name.as_deref().unwrap_or_default())?;
     // (Hold's bounds are strict, and it takes one)
     let size = match (args.min_size, args.max_size) {
         (Some(_), Some(_)) => {

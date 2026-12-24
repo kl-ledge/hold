@@ -478,10 +478,68 @@ fn what_hold_refuses_is_a_result_marked_as_an_error() {
     assert!(c.error);
     assert_eq!(c.text, "Introuvable : /mnt/c/x");
 
+    // (another path, longer than the one asked, stays whole)
+    for (hold, said) in [
+        (r"C:\x : accès refusé", "/mnt/c/x : accès refusé"),
+        (r"« C:\x », introuvable", "« /mnt/c/x », introuvable"),
+        (r"Voir C:\x.", "Voir /mnt/c/x."),
+        (r"C:\x\sous", r"C:\x\sous"),
+        (r"C:\xylophone", r"C:\xylophone"),
+        (r"C:\x y : accès refusé", r"C:\x y : accès refusé"),
+        (r"C:\x. Y", r"C:\x. Y"),
+        (r"C:\x.txt, C:\x", r"C:\x.txt, /mnt/c/x"),
+        (r"C:\x-2 et C:\x(1)", r"C:\x-2 et C:\x(1)"),
+        (r"\\?\C:\x", r"\\?\C:\x"),
+    ] {
+        let message = hold.to_string();
+        let c = called(
+            "list_folder",
+            json!({"path": "/mnt/c/x"}),
+            Reply::Failed { message },
+        );
+        assert_eq!(c.text, said);
+    }
+
     let closed = Err("Hold is not running.".to_string());
     let c = called_by(ubuntu(), "status", json!({}), closed);
     assert!(c.error);
     assert_eq!(c.text, "Hold is not running.");
+}
+
+#[test]
+fn a_folder_in_a_name_is_refused() {
+    for (tool, args) in [
+        ("search_names", json!({"query": "src/main.rs"})),
+        (
+            "search_files",
+            json!({"path": "/mnt/c", "name": "src/*.rs"}),
+        ),
+    ] {
+        let c = called(tool, args, Reply::Done);
+        assert!(c.error, "{tool}");
+        assert!(c.text.contains("give the folder in path"), "{}", c.text);
+        assert_eq!(c.asked, None);
+    }
+    // Hold looks for a word with \ in the whole path
+    let args = json!({"path": "/mnt/c", "name": r"src\main"});
+    assert!(!called("search_files", args, files(false, false, false)).error);
+}
+
+#[test]
+fn a_longer_time_is_advised_only_when_there_is_one() {
+    let advice = |timeout_s: u32| {
+        let args = json!({"path": "/mnt/c", "timeout_s": timeout_s});
+        let json = called("search_files", args, files(false, true, false)).json();
+        json["missing"][0].as_str().unwrap().to_string()
+    };
+    assert!(advice(59).contains("longer timeout_s"));
+    for most in [60, 90] {
+        let said = advice(most);
+        assert!(
+            said.contains("smaller folder") && !said.contains("longer"),
+            "{said}"
+        );
+    }
 }
 
 #[test]

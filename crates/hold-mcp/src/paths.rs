@@ -75,6 +75,8 @@ pub fn to_windows(path: &str, caller: &Caller) -> Result<String, String> {
         }
     }
     let (mut out, names) = match names.as_slice() {
+        // (WSL mounts the drives in lower case, and agents write them so; `/mnt/C` is taken for the
+        // drive too, as a slip: a folder of that name in `/mnt` is far less likely)
         ["mnt", drive, rest @ ..] if is_letter(drive) => {
             (format!("{}:", drive.to_ascii_uppercase()), rest)
         }
