@@ -2,12 +2,24 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { matchKey, pressOf } from "../lib/keyboard";
 import { useMedia } from "../lib/useNarrow";
-import { favoriteEdit, filesFocus, keymapReset, settingsApply, settingsOpenFile, settingsShowBackup, settingsUndo, uiScaleStep } from "../lib/ipc";
+import {
+  favoriteEdit,
+  filesFocus,
+  keymapReset,
+  settingsApply,
+  settingsOpenFile,
+  settingsSaveNow,
+  settingsShowBackup,
+  settingsShowFile,
+  settingsUndo,
+  uiScaleStep,
+} from "../lib/ipc";
 import type { FavoriteAddress, FavoriteRow, KeyBinding, SettingChange, SettingsSection, SettingsView, ThemeView } from "../lib/snapshot";
 import { resetCountOf, resetList, SECTION_NAMES, type FactContext } from "./facts";
 import { afterRemoval, favoriteCount } from "./favorites";
 import { AT_REST, BROKEN, changeText, NO_DETAIL, RELOADED, TOAST_MS, type ChangeDetail } from "./footer";
 import { GEAR } from "./gear";
+import { NOT_SAVED_REST, NOT_YET_SAVED, notSavedDetail, notSavedTitle } from "./notSaved";
 import { keysRestText, KeysSection, rowFound } from "./keys";
 import { rowMatches, SECTIONS, type Row, type SectionContext, type SectionId } from "./sections";
 
@@ -160,6 +172,16 @@ export function SettingsWindow({
   };
   const toast = useToast(settings, facts, detail.current);
   const broken = settings.file.state === "broken" ? settings.file : null;
+  // the settings that cannot be saved (never with a broken file: its banner keeps the place)
+  const notSaved = broken ? null : settings.notSaved;
+  // Réessayer is greyed until Rust answers
+  const [retrying, setRetrying] = useState(false);
+  const retry = () => {
+    setRetrying(true);
+    settingsSaveNow()
+      .catch((error: unknown) => console.error("settings_save_now failed", error))
+      .finally(() => setRetrying(false));
+  };
   // settings.json breaking while the dialog is open closes it: nothing can be put back any more
   if (confirm && broken) setConfirm(null);
   if (removing && broken) setRemoving(null);
@@ -275,10 +297,14 @@ export function SettingsWindow({
     : toast?.kind === "reloaded"
       ? RELOADED
       : toast?.kind === "change" && toast.text
-        ? toast.text
+        ? notSaved
+          ? `${toast.text} ${NOT_YET_SAVED}`
+          : toast.text
         : section === "keys"
-          ? (keysFoot ?? (settings.keys && keysRestText(settings.keys)) ?? AT_REST)
-          : (shown.section.rest ?? AT_REST);
+          ? (keysFoot ?? (notSaved ? NOT_SAVED_REST : ((settings.keys && keysRestText(settings.keys)) ?? AT_REST)))
+          : notSaved
+            ? NOT_SAVED_REST
+            : (shown.section.rest ?? AT_REST);
   const notes = section === "general" ? settings.notes.filter((n) => n.topic === "general") : [];
   return (
     <div className="hold-settings">
@@ -349,6 +375,16 @@ export function SettingsWindow({
                 </button>
               </Banner>
             )}
+            {notSaved && (
+              <Banner tone="warn" title={notSavedTitle(notSaved)} detail={notSavedDetail(notSaved)}>
+                <button type="button" className="hold-set-banner-button" data-primary disabled={retrying} onClick={retry}>
+                  Réessayer
+                </button>
+                <button type="button" className="hold-set-banner-button" onClick={() => send("settings_show_file", settingsShowFile())}>
+                  Ouvrir le dossier
+                </button>
+              </Banner>
+            )}
             {section === "general" && settings.file.state === "setAside" && (
               <Banner
                 tone="warn"
@@ -408,7 +444,7 @@ export function SettingsWindow({
           </div>
           <footer className="hold-set-foot">
             {toast && !broken && (
-              <svg aria-hidden="true" className="hold-set-foot-ok" width="14" height="14" viewBox="0 0 24 24">
+              <svg aria-hidden="true" className="hold-set-foot-ok" data-warn={notSaved ? true : undefined} width="14" height="14" viewBox="0 0 24 24">
                 <path d="M5 12.5l4.5 4.5L19 7.5" />
               </svg>
             )}
