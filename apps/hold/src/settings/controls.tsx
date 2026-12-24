@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 
 /**
  * Buttons for one choice among two to four (mockup `Parametres.dc.html`, `seg`): the chosen one raised.
@@ -19,8 +19,10 @@ export function Segmented<T extends string | number>({
   onPick: (value: T) => void;
   disabled?: boolean;
 }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const column = useColumnWhenTooWide(ref);
   return (
-    <span role="radiogroup" aria-label={label} className="hold-set-seg">
+    <span ref={ref} role="radiogroup" aria-label={label} className="hold-set-seg" data-column={column || undefined}>
       {options.map(([v, text]) => (
         <button
           key={v}
@@ -36,6 +38,33 @@ export function Segmented<T extends string | number>({
       ))}
     </span>
   );
+}
+
+/**
+ * Whether a choice is wider than its place, its options side by side (spec 0.8.1, « Le choix en colonne »): then they
+ * go one under the other, in the same frame. Only such a choice does, not the others (review-qa C6); its width is the
+ * one measured last in a row, the place's is followed as it is resized (the window, Taille de l'interface).
+ * @param ref - The choice's frame.
+ * @returns `true` while it does not fit (and where nothing is laid out, as in tests, `false`).
+ */
+function useColumnWhenTooWide(ref: RefObject<HTMLElement | null>): boolean {
+  const [column, setColumn] = useState(false);
+  const rowWidth = useRef(0);
+  useLayoutEffect(() => {
+    const seg = ref.current;
+    const place = seg?.parentElement;
+    if (!seg || !place || typeof ResizeObserver !== "function") return;
+    const read = () => {
+      if (!seg.hasAttribute("data-column")) rowWidth.current = seg.scrollWidth;
+      const room = place.clientWidth;
+      if (room > 0) setColumn(rowWidth.current > room);
+    };
+    read();
+    const observer = new ResizeObserver(read);
+    observer.observe(place);
+    return () => observer.disconnect();
+  }, [ref]);
+  return column;
 }
 
 /**
@@ -146,13 +175,16 @@ export interface Choice<T extends string> {
   text: string;
   /** No longer on this PC: grey italics and « (introuvable) ». */
   missing?: boolean;
+  /** A count after the text, in secondary ink (Raccourcis' categories, « Tout 130 »). */
+  count?: number;
 }
 
 /**
  * A drop-down list (mockup `select`, open as `Liste.dc.html`): closed, its value and a chevron; open, Hold's menu
  * (`.hold-menu`) under it, a coral tick after the chosen entry. ↑ ↓ move, Entrée or a click picks, Échap closes it
  * without closing the window.
- * @param props - `label`, the row's label; `choices`; `value`; `width`, the mockup's; `onPick`; `disabled`.
+ * @param props - `label`, the row's label; `choices`; `value`; `width`, the mockup's, or none for the text's own;
+ * `onPick`; `disabled`; `className`, the box's place.
  * @returns The list.
  */
 export function Select<T extends string>({
@@ -162,13 +194,15 @@ export function Select<T extends string>({
   width,
   onPick,
   disabled = false,
+  className,
 }: {
   label: string;
   choices: readonly Choice<T>[];
   value: T;
-  width: number;
+  width?: number;
   onPick: (value: T) => void;
   disabled?: boolean;
+  className?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [hot, setHot] = useState(0);
@@ -211,7 +245,11 @@ export function Select<T extends string>({
     }
   };
   return (
-    <span className="hold-set-select-wrap" style={{ flexBasis: `${width}px` }} onKeyDown={onKey}>
+    <span
+      className={className ? `hold-set-select-wrap ${className}` : "hold-set-select-wrap"}
+      style={width === undefined ? undefined : { flexBasis: `${width}px` }}
+      onKeyDown={onKey}
+    >
       <button
         ref={boxRef}
         type="button"
@@ -235,6 +273,7 @@ export function Select<T extends string>({
         }}
       >
         <span className="hold-set-select-text">{chosen ? choiceText(chosen) : ""}</span>
+        {chosen?.count !== undefined && <span className="hold-set-count">{chosen.count}</span>}
         <svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10">
           <path d="M2 3.5l3 3 3-3" />
         </svg>
@@ -254,6 +293,7 @@ export function Select<T extends string>({
               onClick={() => pick(c)}
             >
               <span className="hold-set-option-text">{choiceText(c)}</span>
+              {c.count !== undefined && <span className="hold-set-count">{c.count}</span>}
               {c.value === value && (
                 <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24">
                   <path d="M5 12.5l4.5 4.5L19 7.5" />

@@ -1,6 +1,7 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { matchKey, pressOf } from "../lib/keyboard";
+import { useMedia } from "../lib/useNarrow";
 import { favoriteEdit, filesFocus, keymapReset, settingsApply, settingsOpenFile, settingsShowBackup, settingsUndo, uiScaleStep } from "../lib/ipc";
 import type { FavoriteAddress, FavoriteRow, KeyBinding, SettingChange, SettingsSection, SettingsView, ThemeView } from "../lib/snapshot";
 import { resetCountOf, resetList, SECTION_NAMES, type FactContext } from "./facts";
@@ -63,6 +64,11 @@ function useToast(settings: SettingsView, ctx: FactContext, detail: ChangeDetail
 function foundText(count: number, query: string): string {
   return count > 1 ? `${count} réglages trouvés pour « ${query} ».` : `${count} réglage trouvé pour « ${query} ».`;
 }
+
+/** Under 560 px of height, Raccourcis clavier opens scrolled to its search, this many px under the top (mockup `Raccourcis683x384`). */
+const KEYS_SEARCH_GAP = 8;
+/** Where the page scrolls with its head (settings.css, spec 0.8.1). */
+const LOW = "(height < 560px)";
 
 /** The step `ui_scale_step` takes for each key of Taille de l'interface. */
 const SCALE_STEPS = { uiScaleUp: "up", uiScaleDown: "down", uiScaleReset: "reset" } as const;
@@ -133,6 +139,20 @@ export function SettingsWindow({
   const searchRef = useRef<HTMLInputElement>(null);
   const navRef = useRef<HTMLElement>(null);
   const mainRef = useRef<HTMLDivElement>(null);
+  // under 560 px of height the page scrolls with its head: a section opens at its top, Raccourcis clavier at its
+  // search, its title, lead and buttons just above (spec 0.8.1). Above 560 px the box has none (display: contents).
+  // Raccourcis's search also when its lines arrive after the section opened, or when the window goes under 560 px with
+  // it open (review-qa C7); neither moves another section's page, nor Raccourcis again once its lines are there
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const low = useMedia(LOW);
+  const keysReady = current === "keys" && Boolean(settings.keys);
+  const keysLow = current === "keys" && low;
+  useEffect(() => {
+    const box = scrollRef.current;
+    if (!box) return;
+    const bar = current === "keys" ? box.querySelector<HTMLElement>(".hold-keys-bar") : null;
+    box.scrollTop = bar ? bar.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - KEYS_SEARCH_GAP : 0;
+  }, [current, keysReady, keysLow]);
   const facts: FactContext = {
     berth: settings.berth !== null,
     followsBerth: settings.berth !== null && settings.values.theme === "berth",
@@ -300,84 +320,91 @@ export function SettingsWindow({
               <span className="hold-set-nav-name">{s.name}</span>
               {searching && found > 0 && <span className="hold-set-nav-badge">{found}</span>}
               {!searching && s.id === "keys" && settings.notDefault.keys > 0 && (
-                <span className="hold-set-nav-badge">{settings.notDefault.keys > 1 ? `${settings.notDefault.keys} modifiés` : "1 modifié"}</span>
+                <span className="hold-set-nav-badge" title={settings.notDefault.keys > 1 ? `${settings.notDefault.keys} modifiés` : "1 modifié"}>
+                  {settings.notDefault.keys}
+                  {/* (the word goes under 840 px: « 2 », spec 0.8.1) */}
+                  <span className="hold-set-nav-badge-word">{settings.notDefault.keys > 1 ? " modifiés" : " modifié"}</span>
+                </span>
               )}
             </button>
           ))}
         </nav>
         <main className="hold-set-main">
-          {section !== "keys" && (
-            <div className="hold-set-head">
-              <h1>{shown.section.name}</h1>
-              <p>{searching ? foundText(shown.found, query.trim()) : shown.section.lead}</p>
+          {/* (a box of its own only under 560 px of height, where the head scrolls with the page: spec 0.8.1) */}
+          <div ref={scrollRef} className="hold-set-scroll">
+            {section !== "keys" && (
+              <div className="hold-set-head">
+                <h1>{shown.section.name}</h1>
+                <p>{searching ? foundText(shown.found, query.trim()) : shown.section.lead}</p>
+              </div>
+            )}
+            {broken && (
+              <Banner
+                tone="error"
+                title="settings.json a été modifié hors de Hold et ne se lit plus. Hold ne l’écrase pas : réparez-le, et les réglages reviennent."
+                detail={broken.reason}
+              >
+                <button type="button" className="hold-set-banner-button" data-primary onClick={() => send("settings_open_file", settingsOpenFile())}>
+                  Ouvrir settings.json
+                </button>
+              </Banner>
+            )}
+            {section === "general" && settings.file.state === "setAside" && (
+              <Banner
+                tone="warn"
+                title="settings.json ne se lisait pas au lancement : Hold l’a mis de côté et a repris les réglages par défaut."
+                detail={settings.file.backup.split(/[\\/]/).pop() ?? settings.file.backup}
+              >
+                <button type="button" className="hold-set-banner-button" onClick={() => send("settings_show_backup", settingsShowBackup())}>
+                  Ouvrir le dossier
+                </button>
+              </Banner>
+            )}
+            {notes.length > 0 && (
+              <Banner
+                tone="warn"
+                title={
+                  notes.length > 1
+                    ? `${notes.length} réglages de settings.json n’ont pas été compris ; ils restent dans le fichier.`
+                    : "1 réglage de settings.json n’a pas été compris ; il reste dans le fichier."
+                }
+                detail={notes.map((n) => n.text).join(" · ")}
+              >
+                <button type="button" className="hold-set-banner-button" onClick={() => send("settings_open_file", settingsOpenFile())}>
+                  Ouvrir settings.json
+                </button>
+              </Banner>
+            )}
+            {section === "keys" && settings.keys && (
+              <KeysSection
+                ctx={{
+                  keys: settings.keys,
+                  notes: settings.notes,
+                  locked: broken !== null,
+                  onFoot: setKeysFoot,
+                  openFile: () => send("settings_open_file", settingsOpenFile()),
+                  title: shown.section.name,
+                  lead: searching ? foundText(shown.found, query.trim()) : shown.section.lead,
+                }}
+              />
+            )}
+            <div
+              ref={mainRef}
+              hidden={section === "keys"}
+              className="hold-set-form"
+              aria-disabled={broken ? true : undefined}
+              data-locked={broken ? true : undefined}
+            >
+              {shown.blocks.map((block) => (
+                <section key={block.name || "_"} className="hold-set-block">
+                  {block.name && <h2 className="hold-set-cap">{block.name}</h2>}
+                  {block.rows.map((row) => (
+                    <SettingRow key={row.id} row={row} found={searching} />
+                  ))}
+                </section>
+              ))}
+              {searching && shown.found === 0 && <p className="hold-set-none">Aucun réglage pour « {query.trim()} ».</p>}
             </div>
-          )}
-          {broken && (
-            <Banner
-              tone="error"
-              title="settings.json a été modifié hors de Hold et ne se lit plus. Hold ne l’écrase pas : réparez-le, et les réglages reviennent."
-              detail={broken.reason}
-            >
-              <button type="button" className="hold-set-banner-button" data-primary onClick={() => send("settings_open_file", settingsOpenFile())}>
-                Ouvrir settings.json
-              </button>
-            </Banner>
-          )}
-          {section === "general" && settings.file.state === "setAside" && (
-            <Banner
-              tone="warn"
-              title="settings.json ne se lisait pas au lancement : Hold l’a mis de côté et a repris les réglages par défaut."
-              detail={settings.file.backup.split(/[\\/]/).pop() ?? settings.file.backup}
-            >
-              <button type="button" className="hold-set-banner-button" onClick={() => send("settings_show_backup", settingsShowBackup())}>
-                Ouvrir le dossier
-              </button>
-            </Banner>
-          )}
-          {notes.length > 0 && (
-            <Banner
-              tone="warn"
-              title={
-                notes.length > 1
-                  ? `${notes.length} réglages de settings.json n’ont pas été compris ; ils restent dans le fichier.`
-                  : "1 réglage de settings.json n’a pas été compris ; il reste dans le fichier."
-              }
-              detail={notes.map((n) => n.text).join(" · ")}
-            >
-              <button type="button" className="hold-set-banner-button" onClick={() => send("settings_open_file", settingsOpenFile())}>
-                Ouvrir settings.json
-              </button>
-            </Banner>
-          )}
-          {section === "keys" && settings.keys && (
-            <KeysSection
-              ctx={{
-                keys: settings.keys,
-                notes: settings.notes,
-                locked: broken !== null,
-                onFoot: setKeysFoot,
-                openFile: () => send("settings_open_file", settingsOpenFile()),
-                title: shown.section.name,
-                lead: searching ? foundText(shown.found, query.trim()) : shown.section.lead,
-              }}
-            />
-          )}
-          <div
-            ref={mainRef}
-            hidden={section === "keys"}
-            className="hold-set-form"
-            aria-disabled={broken ? true : undefined}
-            data-locked={broken ? true : undefined}
-          >
-            {shown.blocks.map((block) => (
-              <section key={block.name || "_"} className="hold-set-block">
-                {block.name && <h2 className="hold-set-cap">{block.name}</h2>}
-                {block.rows.map((row) => (
-                  <SettingRow key={row.id} row={row} found={searching} />
-                ))}
-              </section>
-            ))}
-            {searching && shown.found === 0 && <p className="hold-set-none">Aucun réglage pour « {query.trim()} ».</p>}
           </div>
           <footer className="hold-set-foot">
             {toast && !broken && (
@@ -390,6 +417,7 @@ export function SettingsWindow({
               data-toast={toast && !broken ? true : undefined}
               data-error={broken ? true : undefined}
               role="status"
+              title={typeof footText === "string" ? footText : undefined}
             >
               {footText}
             </span>

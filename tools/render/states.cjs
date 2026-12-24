@@ -1330,6 +1330,29 @@ STATES.push(
 
 module.exports = { scenario, STATES, THUMBS, thumbOf, LOT3, LOT4, LOT5, LOT6 };
 
+// 0.8.1, narrow (docs/specs/2026-12-24-hold-0.8.1-etroit-design.md): Paramètres at 760 and 680 CSS px, the files
+// window and its F bar at 683, 720 and 1080
+STATES.push(
+  ...[760, 683, 680].flatMap((w) =>
+    ["Général", "Affichage", "Copies"].map((section) => ({
+      name: `etroit-parametres-${section
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase()}-${w}`,
+      state: "normal",
+      settingsSection: section,
+      size: [w, 800],
+    })),
+  ),
+  ...[683, 720, 1080].map((w) => ({ name: `etroit-fichiers-${w}`, state: "normal", size: [w, 560] })),
+  ...[683, 930, 929, 845].map((w) => ({ name: `etroit-volets-${w}`, state: "normal", split: true, size: [w, 560] })),
+  ...[683, 1154, 885].map((w) => ({ name: `etroit-resultats-${w}`, state: "normal", split: true, ops5: "fin", size: [w, 560] })),
+  // the height (Q3): the files window at 683 × 384 (F bar and status lines folded) and 683 × 520 (F bar folded);
+  // Paramètres at 683 × 384, its head scrolling with the page
+  ...[384, 520].map((h) => ({ name: `bas-volets-683x${h}`, state: "normal", split: true, size: [683, h] })),
+  { name: "bas-parametres-general-683x384", state: "normal", settingsSection: "Général", size: [683, 384] },
+  { name: "bas-parametres-affichage-683x384", state: "normal", settingsSection: "Affichage", size: [683, 384] },
+);
 // Raccourcis clavier (PR 10): the real lines Rust sends with the window open (apps/hold/src/settings/keys.fixture.json:
 // 130 lines, 4 changes), each scene as its mockup draws it
 const KEYS = require("../../apps/hold/src/settings/keys.fixture.json");
@@ -1361,4 +1384,155 @@ for (const [scene, [ops, act]] of Object.entries(KEY_SCENES)) {
     settingsAct: act,
     mockup: { file: "lot-6/Parametres.dc.html", props: { scene }, themes: true },
   });
+}
+
+// 0.8.1, Raccourcis narrow (spec « Raccourcis clavier », under 1040) and low (« Raccourcis s'ouvre défilé jusqu'à sa
+// recherche »), next to the mockups etroit/Raccourcis760, Raccourcis680, Conflit680 and Raccourcis683x384
+for (const [name, scene, size] of [
+  ["etroit-raccourcis-760", "raccourcis", [760, 800]],
+  ["etroit-raccourcis-680", "raccourcis", [680, 800]],
+  ["etroit-raccourcis-960", "raccourcis", [960, 800]],
+  ["etroit-conflit-680", "conflit", [680, 1200]],
+  ["bas-raccourcis-683x384", "raccourcis", [683, 384]],
+]) {
+  const [, act] = KEY_SCENES[scene];
+  STATES.push({ name, state: "normal", ops6: `keys-${scene}`, settingsSection: "Raccourcis clavier", settingsAct: act, size });
+}
+
+// 0.8.1, review-qa C2: « Dans »'s list open in Recherche avancée, in a high window (as before the branch), at
+// 1180 x 560 and in a low window (683 x 384, the dialog scrolls and the list makes it scroll further)
+for (const size of [
+  [1180, 760],
+  [1180, 560],
+  [683, 384],
+]) {
+  STATES.push({ name: `bas-avanceeliste-${size[0]}x${size[1]}`, state: "normal", split: true, ops5: "avanceeliste", whole: true, size });
+}
+
+// 0.8.1, review-qa C1: Paramètres' dialogs in a low window (Rétablir on Général, the scheme of Raccourcis clavier),
+// never more than the room under the title bar less 32 px, their list scrolling, their buttons in view. Rétablir on
+// Volets et onglets, its 6 settings changed, is the tallest: taller than the room, its list scrolls
+LOT6["retablir-volets"] = (s) => {
+  const v = s.settings.values;
+  const d = s.settings.defaults;
+  v.panes.newTabView = d.panes.newTabView === "icons" ? "details" : "icons";
+  v.panes.newTabSort = { by: d.panes.newTabSort.by === "modified" ? "name" : "modified", desc: !d.panes.newTabSort.desc };
+  v.panes.newTabPath = d.panes.newTabPath === "home" ? "same" : "home";
+  v.panes.newTabAt = d.panes.newTabAt === "end" ? "afterActive" : "end";
+  v.functionBar = !d.functionBar;
+  v.letters = d.letters === "quickJump" ? "quickFilter" : "quickJump";
+  s.settings.notDefault.panes = 6;
+};
+for (const size of [
+  [1180, 800],
+  [683, 384],
+]) {
+  STATES.push({
+    name: `bas-retablir-volets-${size[0]}x${size[1]}`,
+    state: "normal",
+    ops6: "retablir-volets",
+    settingsSection: "Volets et onglets",
+    settingsAct: SETTINGS_ACT.retablir,
+    size,
+  });
+}
+STATES.push(
+  {
+    name: "bas-retablir-683x384",
+    state: "normal",
+    ops6: "retablir",
+    settingsSection: "Général",
+    settingsAct: SETTINGS_ACT.retablir,
+    size: [683, 384],
+  },
+  {
+    name: "bas-schema-683x384",
+    state: "normal",
+    ops6: "keys-schema",
+    settingsSection: "Raccourcis clavier",
+    settingsAct: KEY_SCENES.schema[1],
+    size: [683, 384],
+  },
+);
+
+// 0.8.1, review-qa C4: the files window at 683 x 384, the status line at the right of the command line, a command
+// typed: short (the line cut by its end), long (gone), and none (the line whole, for the size of its place)
+for (const typed of ["vide", "court", "moyen", "long", "tres", "cache"]) {
+  STATES.push({ name: `bas-saisie-${typed}-683x384`, state: "normal", split: true, size: [683, 384] });
+}
+
+// 0.8.1, review-qa C6: Paramètres at its least width (960) and Taille de l'interface at 200 %, 480 px CSS: Thème and
+// Volets no longer fit either, each goes whole in a column (not 3 + 1); Affichage's Taille, which fits, stays in a row
+STATES.push(
+  { name: "etroit-parametres-general-960-200", state: "normal", ops6: "echelle-200", settingsSection: "Général", size: [960, 1000] },
+  { name: "etroit-parametres-affichage-960-200", state: "normal", ops6: "echelle-200", settingsSection: "Affichage", size: [960, 1000] },
+);
+
+// 0.8.1, review-qa C8: Couleurs's rule dialog in a low window (one body scrolling, its bar styled) and as before
+for (const size of [
+  [683, 384],
+  [1180, 800],
+]) {
+  STATES.push({
+    name: `bas-couleur-dialogue-${size[0]}x${size[1]}`,
+    state: "normal",
+    ops6: "couleurs",
+    settingsSection: "Affichage",
+    settingsAct: { click: '[role="option"] >> nth=1', key: "Enter" },
+    size,
+  });
+}
+
+// 0.8.1, review-qa C9: the same dialog between 560 and 600 px of height, and a rule « Par attribut » under another
+// one (its shadow warning makes the form taller)
+LOT6["couleurs-attribut"] = (s) => {
+  const out = LOT6.couleurs(s);
+  s.settings.values.display.colorRules.rules = [...COLOR_RULES, { name: "Fichiers système", attribute: "system", color: "#7fa36b" }];
+  return out;
+};
+for (const size of [
+  [1180, 560],
+  [1180, 600],
+]) {
+  STATES.push({
+    name: `bas-couleur-dialogue-${size[0]}x${size[1]}`,
+    state: "normal",
+    ops6: "couleurs",
+    settingsSection: "Affichage",
+    settingsAct: { click: '[role="option"] >> nth=1', key: "Enter" },
+    size,
+  });
+}
+for (const size of [
+  [1180, 560],
+  [1180, 800],
+  [683, 384],
+]) {
+  STATES.push({
+    name: `bas-couleur-attribut-${size[0]}x${size[1]}`,
+    state: "normal",
+    ops6: "couleurs-attribut",
+    settingsSection: "Affichage",
+    settingsAct: { click: '[role="option"] >> nth=4', key: "Enter" },
+    size,
+  });
+}
+// the same, scrolled to the end of the body: the whole preview is within reach
+for (const [rule, ops6, nth] of [
+  ["dialogue", "couleurs", 1],
+  ["attribut", "couleurs-attribut", 4],
+]) {
+  for (const size of [
+    [1180, 560],
+    [683, 384],
+  ]) {
+    STATES.push({
+      name: `bas-couleur-${rule}-fin-${size[0]}x${size[1]}`,
+      state: "normal",
+      ops6,
+      settingsSection: "Affichage",
+      settingsAct: { click: `[role="option"] >> nth=${nth}`, key: "Enter", scrollEnd: ".hold-set-dialog-body" },
+      size,
+    });
+  }
 }

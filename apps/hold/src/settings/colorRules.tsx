@@ -229,126 +229,129 @@ export function RuleDialog({
             Le nom des fichiers visés prend cette couleur ; le fond, le curseur et les fichiers marqués gardent l’accent.
           </span>
         </div>
-        <div className="hold-set-rule-form">
-          <span className="hold-set-rule-label">Nom</span>
-          <div className="hold-set-rule-cell">
-            <input
-              ref={firstRef}
-              className="hold-set-input"
-              style={{ width: 260 }}
-              aria-label="Nom"
-              value={shownName}
-              spellCheck={false}
-              onChange={(e) => setName(e.target.value)}
-            />
-            {name === null && old === undefined && (
-              <span className="hold-set-hint">
-                {byAttribute ? "Proposé d’après l’attribut ; modifiable." : "Proposé d’après les masques ; modifiable."}
-              </span>
-            )}
-          </div>
-          <span className="hold-set-rule-label">Fichiers</span>
-          <div className="hold-set-rule-cell">
-            <Segmented
-              label="Fichiers"
-              options={[
-                [0, "Par masque"],
-                [1, "Par attribut"],
-              ]}
-              value={byAttribute ? 1 : 0}
-              onPick={(v) => setByAttribute(v === 1)}
-            />
-          </div>
-          {byAttribute ? (
-            <>
-              <span className="hold-set-rule-label">Attribut</span>
-              <div className="hold-set-rule-cell">
-                <Segmented
-                  label="Attribut"
-                  options={COLOR_ATTRIBUTES.map((a) => [a, ATTRIBUTE_NAMES[a]] as const)}
-                  value={attribute}
-                  onPick={setAttribute}
-                />
-                {shadow && (
-                  <span className="hold-set-hint" data-warn>
-                    {shadow}
+        {/* (one body: it alone scrolls, between the head and the buttons; settings.css) */}
+        <div className="hold-set-dialog-body">
+          <div className="hold-set-rule-form">
+            <span className="hold-set-rule-label">Nom</span>
+            <div className="hold-set-rule-cell">
+              <input
+                ref={firstRef}
+                className="hold-set-input"
+                style={{ width: 260 }}
+                aria-label="Nom"
+                value={shownName}
+                spellCheck={false}
+                onChange={(e) => setName(e.target.value)}
+              />
+              {name === null && old === undefined && (
+                <span className="hold-set-hint">
+                  {byAttribute ? "Proposé d’après l’attribut ; modifiable." : "Proposé d’après les masques ; modifiable."}
+                </span>
+              )}
+            </div>
+            <span className="hold-set-rule-label">Fichiers</span>
+            <div className="hold-set-rule-cell">
+              <Segmented
+                label="Fichiers"
+                options={[
+                  [0, "Par masque"],
+                  [1, "Par attribut"],
+                ]}
+                value={byAttribute ? 1 : 0}
+                onPick={(v) => setByAttribute(v === 1)}
+              />
+            </div>
+            {byAttribute ? (
+              <>
+                <span className="hold-set-rule-label">Attribut</span>
+                <div className="hold-set-rule-cell">
+                  <Segmented
+                    label="Attribut"
+                    options={COLOR_ATTRIBUTES.map((a) => [a, ATTRIBUTE_NAMES[a]] as const)}
+                    value={attribute}
+                    onPick={setAttribute}
+                  />
+                  {shadow && (
+                    <span className="hold-set-hint" data-warn>
+                      {shadow}
+                    </span>
+                  )}
+                </div>
+              </>
+            ) : (
+              <>
+                <span className="hold-set-rule-label">Masques</span>
+                <div className="hold-set-rule-cell">
+                  <input
+                    className="hold-set-input"
+                    data-mono
+                    style={{ width: "100%" }}
+                    aria-label="Masques"
+                    value={masks}
+                    spellCheck={false}
+                    onChange={(e) => setMasks(e.target.value)}
+                  />
+                  <span className="hold-set-hint">
+                    Séparés par des espaces ; * et ? comme dans Total Commander. Un masque sans point (Makefile) vise un nom entier.
                   </span>
-                )}
-              </div>
-            </>
-          ) : (
-            <>
-              <span className="hold-set-rule-label">Masques</span>
-              <div className="hold-set-rule-cell">
+                  {shadow && (
+                    <span className="hold-set-hint" data-warn>
+                      {shadow}
+                    </span>
+                  )}
+                </div>
+              </>
+            )}
+            <span className="hold-set-rule-label">Couleur</span>
+            <div className="hold-set-rule-cell">
+              <div className="hold-set-controls">
+                <Swatches
+                  label="Couleur"
+                  swatches={RULE_SWATCHES.map((s) => ({ ...s, color: readableColor(s.value, theme) }))}
+                  value={RULE_SWATCHES.find((s) => s.value.toLowerCase() === color.toLowerCase())?.value ?? ""}
+                  onPick={(v) => {
+                    setColor(v);
+                    setHex(v.toUpperCase());
+                  }}
+                />
                 <input
                   className="hold-set-input"
                   data-mono
-                  style={{ width: "100%" }}
-                  aria-label="Masques"
-                  value={masks}
+                  data-wrong={!hexOk || undefined}
+                  style={{ flexBasis: 96 }}
+                  aria-label="Code de la couleur"
+                  aria-invalid={!hexOk}
+                  value={hex}
                   spellCheck={false}
-                  onChange={(e) => setMasks(e.target.value)}
+                  onChange={(e) => {
+                    setHex(e.target.value);
+                    if (isHexColor(e.target.value.trim())) setColor(e.target.value.trim());
+                  }}
                 />
-                <span className="hold-set-hint">
-                  Séparés par des espaces ; * et ? comme dans Total Commander. Un masque sans point (Makefile) vise un nom entier.
-                </span>
-                {shadow && (
-                  <span className="hold-set-hint" data-warn>
-                    {shadow}
-                  </span>
-                )}
               </div>
-            </>
-          )}
-          <span className="hold-set-rule-label">Couleur</span>
-          <div className="hold-set-rule-cell">
-            <div className="hold-set-controls">
-              <Swatches
-                label="Couleur"
-                swatches={RULE_SWATCHES.map((s) => ({ ...s, color: readableColor(s.value, theme) }))}
-                value={RULE_SWATCHES.find((s) => s.value.toLowerCase() === color.toLowerCase())?.value ?? ""}
-                onPick={(v) => {
-                  setColor(v);
-                  setHex(v.toUpperCase());
-                }}
-              />
-              <input
-                className="hold-set-input"
-                data-mono
-                data-wrong={!hexOk || undefined}
-                style={{ flexBasis: 96 }}
-                aria-label="Code de la couleur"
-                aria-invalid={!hexOk}
-                value={hex}
-                spellCheck={false}
-                onChange={(e) => {
-                  setHex(e.target.value);
-                  if (isHexColor(e.target.value.trim())) setColor(e.target.value.trim());
-                }}
-              />
+              {adjusted && <span className="hold-set-hint">Ajustée au thème clair pour rester lisible.</span>}
             </div>
-            {adjusted && <span className="hold-set-hint">Ajustée au thème clair pour rester lisible.</span>}
           </div>
-        </div>
-        <div className="hold-set-preview" role="group" aria-label="Aperçu dans un volet">
-          <div className="hold-set-preview-cap">Aperçu dans un volet</div>
-          {previewSamples(kind).map((s) => {
-            const won = firstRule(all, s);
-            const tint = won === null ? undefined : readableColor(all[won]!.color, theme);
-            return (
-              <div key={`${s.name}.${s.ext}`} className="hold-set-preview-row">
-                <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24">
-                  <path d="M6 3h8l4 4v14H6z" />
-                  <path d="M14 3v4h4" />
-                </svg>
-                <span className="hold-set-preview-name" style={tint ? { color: tint } : undefined}>
-                  {s.name}
-                </span>
-                <span className="hold-set-preview-ext">{s.ext}</span>
-                <span className="hold-set-preview-size">{s.size}</span>
-              </div>
-            );
-          })}
+          <div className="hold-set-preview" role="group" aria-label="Aperçu dans un volet">
+            <div className="hold-set-preview-cap">Aperçu dans un volet</div>
+            {previewSamples(kind).map((s) => {
+              const won = firstRule(all, s);
+              const tint = won === null ? undefined : readableColor(all[won]!.color, theme);
+              return (
+                <div key={`${s.name}.${s.ext}`} className="hold-set-preview-row">
+                  <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24">
+                    <path d="M6 3h8l4 4v14H6z" />
+                    <path d="M14 3v4h4" />
+                  </svg>
+                  <span className="hold-set-preview-name" style={tint ? { color: tint } : undefined}>
+                    {s.name}
+                  </span>
+                  <span className="hold-set-preview-ext">{s.ext}</span>
+                  <span className="hold-set-preview-size">{s.size}</span>
+                </div>
+              );
+            })}
+          </div>
         </div>
         <div className="hold-set-dialog-foot">
           {old ? (

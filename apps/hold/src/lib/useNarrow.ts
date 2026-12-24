@@ -8,13 +8,22 @@ const NARROW = "(width < 900px)";
  * @returns `true` under 900 px.
  */
 export function useNarrow(): boolean {
-  const [narrow, setNarrow] = useState(() => window.matchMedia(NARROW).matches);
+  return useMedia(NARROW);
+}
+
+/**
+ * Whether a media query matches, followed as the window is resized (or Taille de l'interface changes).
+ * @param media - The query, such as `(width < 1080px)`.
+ * @returns It matches.
+ */
+export function useMedia(media: string): boolean {
+  const [matches, setMatches] = useState(() => window.matchMedia(media).matches);
   useEffect(() => {
-    const query = window.matchMedia(NARROW);
-    const read = () => setNarrow(query.matches);
+    const query = window.matchMedia(media);
+    const read = () => setMatches(query.matches);
     read();
     query.addEventListener("change", read);
     return () => query.removeEventListener("change", read);
-  }, []);
-  return narrow;
+  }, [media]);
+  return matches;
 }
