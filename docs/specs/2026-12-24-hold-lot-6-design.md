@@ -403,7 +403,7 @@ Validées entre 08:30Z et 08:32Z, « avec les recommandations », sauf la 6. Les
 ### Ce qui découle de la maquette validée
 
 - **Rétablir la rubrique Recherche** : comme toute rubrique, tous ses réglages reviennent au défaut, lecteurs indexés compris ; le dialogue les liste « avant → après ». L'historique n'est pas un réglage : il garde son « Effacer ».
-- **Lecteur amovible** : montré non coché et inactif, avec « amovible » à la place du nombre de noms (lot 5).
+- **Lecteur amovible** : sa case est active, comme pour tout lecteur (au lot 5, une clé USB s'indexe à la demande, « Indexer E: (clé USB) ») ; non indexé, il porte « amovible » à la place du nombre de noms, comme dans la maquette ; indexé, son nombre de noms.
 - **Dossiers exclus** : « ajouté » marque une entrée hors de la liste de rustyfiles ; une entrée de cette liste qu'on retire disparaît, « Rétablir la liste » la remet.
 
 ### À faire valider par le propriétaire
