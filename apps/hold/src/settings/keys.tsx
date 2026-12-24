@@ -15,6 +15,7 @@ import type {
   KeysView,
   KeyTry,
   KeymapPreview,
+  NoteKind,
   SettingsNote,
 } from "../lib/snapshot";
 
@@ -301,31 +302,28 @@ const SKIP_TEXTS: Record<KeySkip, string> = {
   quitGetsAltF4: "Alt F4 ajouté à Quitter",
 };
 
-/** The note `quitGetsAltF4`, as the back writes it in English (`Skipped::note`). */
-const QUIT_NOTE = /^Alt\+F4 added to Quit/;
-
 /**
- * The note of an entry understood that took a default key from another action
- * (`Ctrl+Q now does something else, not QuickView`): not an entry « non comprise », « Retirer ces entrées » leaves it,
- * so the banner does not count it.
+ * The notes of an entry understood, which « Retirer ces entrées » leaves: Alt F4 given to Quitter (its own sentence),
+ * and a default key an entry took (`displaced`, « Ctrl+Q now does something else, not QuickView »), which says nothing to
+ * fix (row 51e4d4b9).
  */
-const TAKEN_NOTE = / now does something else, not \w+$/;
+const UNDERSTOOD: ReadonlySet<NoteKind> = new Set(["quitGetsAltF4", "displaced"]);
 
 /** The amber banner's sentence for a `quit` entry without Alt F4 (pilot-lead's proposal, row 4221f2ae; not in the spec). */
 export const QUIT_GETS_ALT_F4 = "Alt F4 ajouté à Quitter : Windows ferme toujours la fenêtre avec cette touche.";
 
 /**
  * Raccourcis clavier's amber banner (spec l. 65, mockup `Notes.dc.html`): the notes of `keymap`, each once (Ctrl+Q's
- * note comes once per context it lost), Alt F4's given to Quitter apart; a default key taken by an entry understood is
- * not one of them (row 51e4d4b9: the back leaves it, and it says nothing to fix).
+ * note comes once per context it lost), Alt F4's given to Quitter apart; the notes of an entry understood are not
+ * among them (`UNDERSTOOD`).
  * @param notes - `settings.notes`.
  * @returns The entries not understood, and whether Quitter received Alt F4.
  */
 export function keymapNotes(notes: readonly SettingsNote[]): { others: string[]; quit: boolean } {
-  const texts = [...new Set(notes.filter((n) => n.topic === "keymap").map((n) => n.text))];
+  const keymap = notes.filter((n) => n.topic === "keymap");
   return {
-    others: texts.filter((t) => !QUIT_NOTE.test(t) && !TAKEN_NOTE.test(t)),
-    quit: texts.some((t) => QUIT_NOTE.test(t)),
+    others: [...new Set(keymap.filter((n) => !UNDERSTOOD.has(n.kind)).map((n) => n.text))],
+    quit: keymap.some((n) => n.kind === "quitGetsAltF4"),
   };
 }
 

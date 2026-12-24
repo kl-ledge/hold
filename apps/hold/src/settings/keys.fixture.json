@@ -2959,18 +2959,22 @@
   "notes": [
     {
       "topic": "keymap",
+      "kind": "quitGetsAltF4",
       "text": "Alt+F4 added to Quit: {\"action\":\"quit\",\"keys\":[\"Ctrl+Shift+Q\"]}"
     },
     {
       "topic": "keymap",
+      "kind": "unknownAction",
       "text": "unknown action, entry skipped: {\"action\":\"openPalette\",\"keys\":[\"Ctrl+K\"]}"
     },
     {
       "topic": "keymap",
+      "kind": "unknownAction",
       "text": "unknown action, entry skipped: {\"action\":\"newTab\",\"keys\":[\"Ctrl+Hyper+K\"]}"
     },
     {
       "topic": "keymap",
+      "kind": "displaced",
       "text": "Ctrl+Q now does something else, not QuickView"
     }
   ],

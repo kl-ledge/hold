@@ -133,9 +133,9 @@ pub use search::{
     SearchJob, SearchRow, SearchView,
 };
 pub use settings::{
-    DriveChoice, DriveRow, FavoriteCheckJob, HistoryCount, LastChange, NotDefault, NoteTopic,
-    SearchHistory, SettingChange, SettingsFile, SettingsNote, SettingsSection, SettingsValues,
-    SettingsView, UiScaleStep,
+    DriveChoice, DriveRow, FavoriteCheckJob, HistoryCount, LastChange, NotDefault, NoteKind,
+    NoteTopic, SearchHistory, SettingChange, SettingsFile, SettingsNote, SettingsSection,
+    SettingsValues, SettingsView, UiScaleStep,
 };
 pub use tab::View;
 pub use watch::WatchJob;
