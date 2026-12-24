@@ -33,6 +33,7 @@ vi.mock("../lib/ipc", () => {
     keymapExport: record("keymapExport"),
     keymapPreview: record("keymapPreview"),
     keymapImport: record("keymapImport"),
+    keymapDropUnread: record("keymapDropUnread"),
   };
 });
 
@@ -119,6 +120,7 @@ test("the bottom line says each change of keys in the spec's words", () => {
     "Exporté dans D:\\Sauvegardes\\hold-raccourcis.json : schéma Hold et 2 changements.",
   );
   expect(say({ kind: "exported", path: "D:\\x.json", scheme: "hold", changes: 0 })).toBe("Exporté dans D:\\x.json : schéma Hold, sans changement.");
+  expect(say({ kind: "dropped", count: 2 })).toBe("Entrées retirées de settings.json : 2.");
   expect(say({ kind: "exportFailed", path: "D:\\x.json", reason: "Accès refusé" })).toBe("Impossible d’enregistrer dans D:\\x.json : Accès refusé.");
 });
 
@@ -132,6 +134,15 @@ test("a note of keymap shows once, and Alt F4 given to Quitter has its own sente
   expect(banner?.textContent).toContain("3 entrées de keymap dans settings.json n’ont pas été comprises ; elles restent dans le fichier.");
   expect(banner?.textContent?.match(/Ctrl\+Q now/g)).toHaveLength(1);
   expect(banner?.textContent).toContain(QUIT_GETS_ALT_F4);
+  fireEvent.click(screen.getByRole("button", { name: "Retirer ces entrées" }));
+  expect(calls.at(-1)).toEqual(["keymapDropUnread"]);
+});
+
+test("Retirer ces entrées shows only with entries not understood: Alt F4 given to Quitter alone has none", () => {
+  openKeys({ ...settings, notes: [{ topic: "keymap", text: "Alt+F4 added to Quit: {}" }] });
+  expect(screen.getByText(QUIT_GETS_ALT_F4)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Ouvrir settings.json" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Retirer ces entrées" })).toBeNull();
 });
 
 test("the section shows the real lines: categories, counts, changes, keys as caps, greyed actions", () => {
