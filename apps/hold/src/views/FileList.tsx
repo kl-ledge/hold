@@ -1,4 +1,5 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
+import { cellsOf, DEFAULT_COLUMNS, type Cell } from "../lib/columns";
 import { useFollowCursor, useKeptPlace, type Steer } from "../lib/followCursor";
 import { iconUrl, isTypeKey } from "../lib/icons";
 import { intents } from "../lib/ipc";
@@ -7,7 +8,7 @@ import { clickRow } from "../lib/clickRow";
 import { rightClick } from "../lib/contextMenu";
 import { middle } from "../lib/middle";
 import type { RowCache } from "../lib/rowCache";
-import { ROW_HIDDEN, ROW_MARKED, type TabView } from "../lib/snapshot";
+import { ROW_HIDDEN, ROW_MARKED, type RenameView, type Row, type TabId, type TabView } from "../lib/snapshot";
 import { useSettled } from "../lib/useSettled";
 import { useViewport } from "../lib/useViewport";
 import { RenameField } from "./RenameField";
@@ -25,18 +26,21 @@ const FOLDER_CHARS = 24;
  * and a page on either side in the DOM. A row not received yet is drawn empty at its place,
  * so that nothing moves when it comes. The row being renamed (Maj F6) holds the rename field
  * over its Nom and Ext. columns. In a search's results tab, the « Dossier » column follows the
- * name: the folder under the one searched, cut by the middle, the whole one in its tooltip.
- * @param props - `tab` (the active tab's view), `cache` (its rows), `onLayout` (how many
+ * name: the folder under the one searched, cut by the middle, the whole one in its tooltip. The cells follow
+ * `display.columns` (`cells`); Attr. writes the row's letters, nothing when it has none.
+ * @param props - `tab` (the active tab's view), `cells` (the columns, in their order), `cache` (its rows), `onLayout` (how many
  * rows a page holds, for PgUp and PgDn, and one column), `steer` (the keys and clicks sent, see `useFollowCursor`).
  * @returns The list.
  */
 export function FileList({
   tab,
+  cells = cellsOf(DEFAULT_COLUMNS, tab.results !== null),
   cache,
   onLayout,
   steer,
 }: {
   tab: TabView;
+  cells?: readonly Cell[];
   cache: RowCache;
   onLayout: (pageRows: number, columns: number) => void;
   steer: Steer;
@@ -62,6 +66,8 @@ export function FileList({
   // stands still (see useSettled)
   const pictureOf = (key: string | null, i: number) =>
     key !== null && i >= first && i <= last && (isTypeKey(key) || settled(i)) ? iconUrl(key, scale) : undefined;
+  const nameAt = cells.findIndex((c) => c.id === "name");
+  const span = renameSpan(cells);
   const rows = [];
   for (let i = from; i <= to; i++) {
     const drawn = cache.get(i);
@@ -92,22 +98,21 @@ export function FileList({
           rightClick(e, tab.id, generation, { row: i });
         }}
       >
-        {drawn && (
-          <>
-            <span className={`hold-row-name${renaming ? " is-renaming" : ""}`}>
-              <RowIcon kind={drawn.row[4]} size={16} dim={hidden} generation={generation} scale={scale} src={pictureOf(drawn.row[5], i)} />
-              {renaming ? <RenameField tab={tab.id} rename={renaming} /> : <span className="hold-ellipsis">{drawn.row[0]}</span>}
-            </span>
-            {tab.results && !renaming && (
-              <span className="hold-row-folder" title={drawn.folder?.[1]}>
-                {middle(drawn.folder?.[0] ?? "", FOLDER_CHARS)}
-              </span>
-            )}
-            {!renaming && <span className="hold-row-ext">{drawn.row[1]}</span>}
-            <span className="hold-row-size">{drawn.row[2]}</span>
-            <span className="hold-row-date">{drawn.row[3]}</span>
-          </>
-        )}
+        {drawn &&
+          cells.map((c, at) =>
+            cellOf(c, at, {
+              tab: tab.id,
+              row: drawn.row,
+              folder: drawn.folder,
+              renaming,
+              nameAt,
+              span,
+              hidden,
+              generation,
+              scale,
+              src: pictureOf(drawn.row[5], i),
+            }),
+          )}
       </div>,
     );
   }
@@ -127,4 +132,89 @@ export function FileList({
       {tab.empty && <div className="hold-empty">Ce dossier est vide.</div>}
     </div>
   );
+}
+
+/** What a row's cells are drawn with. */
+interface Drawn {
+  tab: TabId;
+  row: Row;
+  /** A search's result's folder, cut and whole. */
+  folder: readonly [string, string] | undefined;
+  /** The rename under way on this row, or `null`. */
+  renaming: RenameView | null;
+  /** Nom's place, and how many cells the rename field spreads over from it. */
+  nameAt: number;
+  span: number;
+  /** The row is hidden (its picture is dimmed). */
+  hidden: boolean;
+  generation: number;
+  scale: number;
+  /** The row's picture, once asked for. */
+  src: string | undefined;
+}
+
+/**
+ * How many cells the rename field (Maj F6) covers: Nom, then « Dossier » and Ext. when they come right after it.
+ * @param cells - The columns.
+ * @returns The count.
+ */
+export function renameSpan(cells: readonly Cell[]): number {
+  let span = 1;
+  for (let i = cells.findIndex((c) => c.id === "name") + 1; cells[i]?.id === "folder" || cells[i]?.id === "ext"; i++) span++;
+  return span;
+}
+
+/**
+ * One cell of a row; the cells under the rename field are not drawn.
+ * @param cell - The column.
+ * @param at - Its place in the row.
+ * @param d - The row and how it is drawn.
+ * @returns The cell, or `null`.
+ */
+function cellOf(cell: Cell, at: number, d: Drawn): ReactNode {
+  const { row, renaming } = d;
+  switch (cell.id) {
+    case "name":
+      return (
+        <span
+          key="name"
+          className={`hold-row-name${renaming ? " is-renaming" : ""}`}
+          style={renaming ? { gridColumn: `${at + 1} / span ${d.span}` } : undefined}
+        >
+          <RowIcon kind={row[4]} size={16} dim={d.hidden} generation={d.generation} scale={d.scale} src={d.src} />
+          {renaming ? <RenameField tab={d.tab} rename={renaming} /> : <span className="hold-ellipsis">{row[0]}</span>}
+        </span>
+      );
+    case "folder":
+      return renaming ? null : (
+        <span key="folder" className="hold-row-folder" title={d.folder?.[1]}>
+          {middle(d.folder?.[0] ?? "", FOLDER_CHARS)}
+        </span>
+      );
+    case "ext":
+      // (under the rename field only when it follows Nom; elsewhere it stays)
+      return renaming && at < d.nameAt + d.span ? null : (
+        <span key="ext" className="hold-row-ext">
+          {row[1]}
+        </span>
+      );
+    case "size":
+      return (
+        <span key="size" className="hold-row-size">
+          {row[2]}
+        </span>
+      );
+    case "modified":
+      return (
+        <span key="modified" className="hold-row-date">
+          {row[3]}
+        </span>
+      );
+    case "attributes":
+      return (
+        <span key="attributes" className="hold-row-attr">
+          {row[7] ?? ""}
+        </span>
+      );
+  }
 }
