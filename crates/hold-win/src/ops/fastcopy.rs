@@ -39,7 +39,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicI32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use windows::Win32::Storage::FileSystem::{
@@ -620,8 +620,9 @@ struct Run<'a> {
     done: AtomicU64,
     /// Turned non-zero to stop CopyFile2 (it removes the partial file).
     cancel: AtomicI32,
-    /// The speed limit's clock: since when, and the bytes counted since then.
-    clock: Mutex<(Instant, u64)>,
+    /// The speed limit's clock: since when, the bytes counted since then, and the limit they
+    /// count for (another one starts the clock again).
+    clock: Mutex<(Instant, u64, u64)>,
     last_report: Mutex<Instant>,
 }
 
@@ -638,7 +639,7 @@ impl Run<'_> {
             total: total.max(1),
             done: AtomicU64::new(0),
             cancel: AtomicI32::new(0),
-            clock: Mutex::new((Instant::now(), 0)),
+            clock: Mutex::new((Instant::now(), 0, 0)),
             last_report: Mutex::new(
                 Instant::now()
                     .checked_sub(Duration::from_secs(1))
@@ -654,21 +655,28 @@ impl Run<'_> {
         self.cancel.load(Ordering::Relaxed) != 0
     }
 
-    /// Blocks while paused; the time paused does not count against the speed limit.
+    /// Blocks while paused. The speed limit's clock starts again at the resume: the time
+    /// paused does not count, however many threads waited it out.
     fn wait_if_paused(&self) {
         if !self.tracker.paused.load(Ordering::Relaxed) {
             return;
         }
-        let from = Instant::now();
         while self.tracker.paused.load(Ordering::Relaxed) && !self.cancelled() {
             std::thread::sleep(Duration::from_millis(100));
         }
-        lock(&self.clock).0 += from.elapsed();
+        let mut c = lock(&self.clock);
+        *c = (Instant::now(), 0, c.2);
     }
 
+    /// `bytes` more copied: counted, then waited for at the speed limit.
     fn add(&self, bytes: u64, name: Option<&Path>) {
-        self.done.fetch_add(bytes, Ordering::Relaxed);
         self.throttle(bytes);
+        self.count(bytes, name);
+    }
+
+    /// `bytes` more done, for the progress only (a rename: no limit, spec l. 447).
+    fn count(&self, bytes: u64, name: Option<&Path>) {
+        self.done.fetch_add(bytes, Ordering::Relaxed);
         let mut last = lock(&self.last_report);
         if last.elapsed() >= Duration::from_millis(50) {
             *last = Instant::now();
@@ -677,15 +685,17 @@ impl Run<'_> {
         }
     }
 
-    /// Waits as long as `bytes` more take at the speed limit. A limit changed meanwhile starts
-    /// its clock again; without one, the clock follows, so that a limit set later does not
-    /// count the bytes before it.
+    /// Waits as long as `bytes` more take at the speed limit, whole, in slices that let go on
+    /// Annuler, Pause (whose resume starts the clock again) or another limit. A limit changed
+    /// starts the clock again, as does none: the bytes before it do not count at the new one.
     fn throttle(&self, bytes: u64) {
         let limit = self.tracker.limit.load(Ordering::Relaxed);
         let wait = {
             let mut c = lock(&self.clock);
+            if limit != c.2 {
+                *c = (Instant::now(), 0, limit);
+            }
             if limit == 0 {
-                *c = (Instant::now(), 0);
                 return;
             }
             c.1 += bytes;
@@ -693,12 +703,21 @@ impl Run<'_> {
             let wait = due.saturating_sub(c.0.elapsed());
             // (a late clock, after a long stall, gives no burst: at most a second ahead)
             if c.0.elapsed() > due + Duration::from_secs(1) {
-                *c = (Instant::now(), 0);
+                *c = (Instant::now(), 0, limit);
             }
             wait
         };
-        if !wait.is_zero() {
-            std::thread::sleep(wait.min(Duration::from_millis(500)));
+        let until = Instant::now() + wait;
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero()
+                || self.cancelled()
+                || self.tracker.paused.load(Ordering::Relaxed)
+                || self.tracker.limit.load(Ordering::Relaxed) != limit
+            {
+                return;
+            }
+            std::thread::sleep(left.min(Duration::from_millis(100)));
         }
     }
 
@@ -876,7 +895,7 @@ fn run_job(j: &Job, run: &Run) -> windows::core::Result<()> {
             } else {
                 move_into_place(&j.src, &j.dst, false)
             };
-            run.add(j.size, Some(&j.src));
+            run.count(j.size, Some(&j.src));
             r
         }
         Op::Copy if j.replace => {
@@ -1230,7 +1249,8 @@ fn finish(
         }
     }
     if !checked.is_empty() {
-        return Err(checked.into());
+        // (what the shell's engine left is said with the copies)
+        return Err(NotVerified { left, ..checked }.into());
     }
     if left > 0 {
         let op = if kind == Transfer::Copy {
@@ -1346,7 +1366,23 @@ fn check(
         tell(0);
     }
     let next = AtomicUsize::new(0);
-    let done = AtomicUsize::new(0);
+    // « Vérification · n % » counts the bytes compared, of the sources' sizes in all
+    let size = |p: &Path| std::fs::metadata(p).map_or(0, |m| m.len());
+    let total = pairs.iter().map(|(a, _)| size(a)).sum::<u64>().max(1);
+    let done = AtomicU64::new(0);
+    let told = AtomicU32::new(0);
+    let tell = |permille: u32| {
+        // (never back, though several threads tell)
+        if told.fetch_max(permille, Ordering::Relaxed) < permille
+            && let Some(tell) = &tracker.on_verify
+        {
+            tell(permille);
+        }
+    };
+    let read = |bytes: u64| {
+        let d = done.fetch_add(bytes, Ordering::Relaxed) + bytes;
+        tell((u128::from(d.min(total)) * 1000 / u128::from(total)) as u32);
+    };
     // (as many at once as the copy took, a spinning disk one)
     let threads = pairs
         .first()
@@ -1361,12 +1397,17 @@ fn check(
                     }
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some((a, b)) = pairs.get(i) else { return };
+                    let mut seen = 0;
                     let same = match full {
                         false => Ok(same_meta(a, b)),
-                        true => match same_bytes(a, b) {
-                            // (the source unreadable: nothing is said of the copy)
-                            Err(Unread::Source) => Ok(true),
+                        true => match same_bytes(a, b, tracker, &mut |n| {
+                            seen += n;
+                            read(n);
+                        }) {
+                            // (the source unreadable: its size and time, as without the check)
+                            Err(Unread::Source) => Ok(same_meta(a, b)),
                             Err(Unread::Copy(code)) => Err(code),
+                            Err(Unread::Cancelled) => return,
                             Ok(same) => Ok(same && same_meta(a, b)),
                         },
                     };
@@ -1381,14 +1422,17 @@ fn check(
                             lock(&out).unreadable.push((a.clone(), b.clone(), code));
                         }
                     }
-                    let n = done.fetch_add(1, Ordering::Relaxed) + 1;
-                    if full && let Some(tell) = &tracker.on_verify {
-                        tell((n * 1000 / pairs.len()) as u32);
+                    if full {
+                        // (what was not read of it: a copy that differs early, or not read)
+                        read(size(a).saturating_sub(seen));
                     }
                 }
             });
         }
     });
+    if full && !tracker.cancelled() {
+        tell(1000);
+    }
     out.into_inner().unwrap_or_default()
 }
 
@@ -1398,11 +1442,19 @@ enum Unread {
     Source,
     /// The copy, with Windows' error.
     Copy(i32),
+    /// Annuler, meanwhile.
+    Cancelled,
 }
 
 /// Whether `a` and its copy `b` hold the same bytes; `b` is read past the cache (what the
-/// disk holds, not what was just written to memory).
-fn same_bytes(a: &Path, b: &Path) -> Result<bool, Unread> {
+/// disk holds, not what was just written to memory). Each chunk compared is told to `read`;
+/// Pause waits and Annuler stops between two chunks.
+fn same_bytes(
+    a: &Path,
+    b: &Path,
+    tracker: &Tracker,
+    read: &mut dyn FnMut(u64),
+) -> Result<bool, Unread> {
     use std::io::Read;
     use std::os::windows::fs::OpenOptionsExt;
     const CHUNK: usize = 1 << 20;
@@ -1420,10 +1472,16 @@ fn same_bytes(a: &Path, b: &Path) -> Result<bool, Unread> {
         .open(crate::wide::verbatim(b))
         .map_err(|e| Unread::Copy(code(e)))?;
     // (unbuffered reads need a buffer aligned on the sector: 4096 covers them all)
-    let mut bb = Aligned::new(CHUNK).ok_or(Unread::Copy(0))?;
+    let mut bb = Aligned::new(CHUNK).ok_or(Unread::Copy(ERROR_NOT_ENOUGH_MEMORY))?;
     let bb = bb.as_mut();
     let mut ba = vec![0u8; CHUNK];
     loop {
+        while tracker.paused.load(Ordering::Relaxed) && !tracker.cancelled() {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if tracker.cancelled() {
+            return Err(Unread::Cancelled);
+        }
         let n = fb.read(bb).map_err(|e| Unread::Copy(code(e)))?;
         if n == 0 {
             return Ok(fa.read(&mut ba[..1]).map_err(|_| Unread::Source)? == 0);
@@ -1439,13 +1497,20 @@ fn same_bytes(a: &Path, b: &Path) -> Result<bool, Unread> {
         if ba[..n] != bb[..n] {
             return Ok(false);
         }
+        read(n as u64);
     }
 }
 
-/// Windows' code for a read that failed.
+/// Windows' code for a read that failed; one without it is « cannot read from the device »
+/// (never 0, which says the operation succeeded).
 fn read_error(e: &std::io::Error) -> i32 {
-    e.raw_os_error().unwrap_or(0)
+    e.raw_os_error().unwrap_or(ERROR_READ_FAULT)
 }
+
+/// Windows' `ERROR_NOT_ENOUGH_MEMORY`.
+const ERROR_NOT_ENOUGH_MEMORY: i32 = 8;
+/// Windows' `ERROR_READ_FAULT`.
+const ERROR_READ_FAULT: i32 = 30;
 
 /// A buffer aligned on 4096 bytes, for unbuffered reads.
 struct Aligned(std::ptr::NonNull<u8>, std::alloc::Layout);
