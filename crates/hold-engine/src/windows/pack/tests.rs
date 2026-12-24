@@ -38,6 +38,7 @@ fn unpack(archives: &[&Path], dest: &Path) -> Work {
         dest: dest.into(),
         on_conflict: OnConflict::Ask,
         answers: Vec::new(),
+        asked: Vec::new(),
     }
 }
 
@@ -657,6 +658,7 @@ fn an_archive_cut_between_two_files_says_so() {
         folder: true,
         on_conflict: OnConflict::Ask,
         answers: Vec::new(),
+        asked: Vec::new(),
     };
     let here = [(r"d\", ""), (r"d\a.txt", "a.txt")];
     let with_the_other = [here[0], here[1], ("z.txt", "z")];

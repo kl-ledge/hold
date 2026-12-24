@@ -315,6 +315,7 @@ fn question_blocks_op_thread_not_hub() {
     let got = answered.clone();
     r.ops.behave(move |_, ctl| {
         let conflict = Conflict {
+            source: PathBuf::from(r"D:\a.txt"),
             name: "a.txt".into(),
             folder: PathBuf::from(r"E:\un"),
             new: Facts {

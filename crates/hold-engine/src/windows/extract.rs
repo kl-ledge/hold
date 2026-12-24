@@ -17,7 +17,7 @@ use hold_core::archive::ArchiveFault;
 use hold_core::listing::ListError;
 use hold_core::messages;
 use hold_core::ops::messages::DANGEROUS_NAME;
-use hold_core::ops::{Done, Failure, Member, OnConflict, Progress, Resolve, Stamp};
+use hold_core::ops::{Done, Failure, Member, OnConflict, Progress, Stamp};
 use hold_core::path;
 use hold_core::state::RoomChoice;
 use hold_win::ops::fastcopy;
@@ -26,7 +26,7 @@ use hold_win::wide::verbatim;
 use hold_win::{drives, open, zone};
 
 use super::ops::{
-    Run, ask, code_text, drive_of, existing, exists, free_path, name_of, stamp_of, target_at,
+    Given, Run, ask, code_text, drive_of, existing, exists, free_path, name_of, stamp_of, target_at,
 };
 use crate::temp::{TempDir, TempFolder};
 
@@ -507,7 +507,7 @@ impl Run<'_> {
         members: &[Member],
         base: &str,
         dest: &Path,
-        (rule, answers): (OnConflict, &[(PathBuf, Resolve)]),
+        (rule, answers): (OnConflict, &[Given]),
     ) {
         if let Err(stop) = self.extract_to(archive, members, base, dest, (rule, answers)) {
             self.stopped(archive, stop, false);
@@ -520,7 +520,7 @@ impl Run<'_> {
         archive: &Path,
         table: &Table,
         dest: &Path,
-        how: (OnConflict, &[(PathBuf, Resolve)]),
+        how: (OnConflict, &[Given]),
     ) {
         if let Err(stop) = self.extract_table(archive, table, &[], "", dest, how) {
             self.stopped(archive, stop, false);
@@ -560,7 +560,7 @@ impl Run<'_> {
         members: &[Member],
         base: &str,
         dest: &Path,
-        how: (OnConflict, &[(PathBuf, Resolve)]),
+        how: (OnConflict, &[Given]),
     ) -> Result<(), Stop> {
         let ctl = self.ctl;
         let table = self.on.tables.table(archive, &|| ctl.cancelled())?;
@@ -574,7 +574,7 @@ impl Run<'_> {
         members: &[Member],
         base: &str,
         dest: &Path,
-        (rule, answers): (OnConflict, &[(PathBuf, Resolve)]),
+        (rule, answers): (OnConflict, &[Given]),
     ) -> Result<(), Stop> {
         let ctl = self.ctl;
         let password = self.on.tables.passwords().get(archive);
@@ -597,7 +597,8 @@ impl Run<'_> {
             && name != one.name()
         {
             let to = path::join(&into, &name);
-            let Some(chosen) = self.place_for(table, one, to, &own, (rule, answers))? else {
+            let Some(chosen) = self.place_for((archive, table), one, to, &own, (rule, answers))?
+            else {
                 return Ok(());
             };
             if one.is_dir {
@@ -623,7 +624,7 @@ impl Run<'_> {
             let (read, clashes): (Vec<_>, Vec<_>) =
                 clashes.into_iter().partition(|c| own.has(&c.there));
             taken.extend(read.into_iter().map(|c| (c.there, Taken::KeepBoth)));
-            let list: Vec<_> = clashes.iter().map(conflict).collect();
+            let list: Vec<_> = clashes.iter().map(|c| conflict(archive, c)).collect();
             let given = match list.is_empty() {
                 true => Vec::new(),
                 false => ask(ctl, rule, answers, &list).ok_or(Stop::Cancelled)?,
@@ -660,11 +661,11 @@ impl Run<'_> {
     /// file that is there: a name taken asks, as a copy's does. `None`: ignored.
     fn place_for(
         &self,
-        table: &Table,
+        (archive, table): (&Path, &Table),
         one: &Member,
         to: PathBuf,
         own: &Own,
-        (rule, answers): (OnConflict, &[(PathBuf, Resolve)]),
+        (rule, answers): (OnConflict, &[Given]),
     ) -> Result<Option<(PathBuf, bool)>, Stop> {
         let Ok(there) = fs::symlink_metadata(verbatim(&to)) else {
             return Ok(Some((to, false)));
@@ -675,7 +676,7 @@ impl Run<'_> {
             return Ok(Some(free(&name_of(&to))));
         }
         let asked = fastcopy::Conflict {
-            src: PathBuf::from(&one.path),
+            src: archive.join(&one.path),
             dst: to.clone(),
             src_dir: one.is_dir,
             dst_dir: there.is_dir(),
@@ -932,10 +933,10 @@ fn entry(table: &Table, path: &str) -> Option<hold_archive::Entry> {
 }
 
 /// A name taken, as the copies' engine tells it.
-fn conflict(c: &hold_archive::Clash) -> fastcopy::Conflict {
+fn conflict(archive: &Path, c: &hold_archive::Clash) -> fastcopy::Conflict {
     let there = fs::symlink_metadata(verbatim(&c.there)).ok();
     fastcopy::Conflict {
-        src: PathBuf::from(&c.name),
+        src: archive.join(&c.name),
         dst: c.there.clone(),
         src_dir: false,
         dst_dir: false,
