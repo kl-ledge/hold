@@ -642,6 +642,8 @@ pub struct Core {
     pub(crate) agents: agents::Agents,
     /// Agents may connect (`agents`).
     pub(crate) agents_on: bool,
+    /// They may not for now, whatever `agents_on` says ([`Core::hold_agents`]).
+    pub(crate) agents_held: bool,
     /// The quick view and the viewer.
     pub(crate) preview: preview::Previews,
     /// The clock the operations' times are read on.
@@ -715,6 +717,7 @@ impl Core {
             accounts: accounts::Accounts::default(),
             agents: agents::Agents::default(),
             agents_on: settings.agents,
+            agents_held: false,
             preview: preview::Previews::default(),
             clock: ops::Clock(Arc::new(std::time::Instant::now)),
             kept: crate::sizes_cache::KeptSizes::default(),

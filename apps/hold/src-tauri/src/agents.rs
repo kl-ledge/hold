@@ -2,12 +2,14 @@
 //! settings, from the window's creation to the exit.
 //!
 //! The `hold-agents` thread opens and closes it, and reads the setting itself each time it is
-//! told of a change: nothing waits for it, but [`stop`], for a moment. A `hold-agents-accept`
+//! told of a change: nothing waits for it, but [`stop`], for a moment. A pipe that could not be
+//! opened is tried again now and then. A `hold-agents-accept`
 //! thread takes the clients; the engine's service ([`Agents`]) answers each on its own threads.
 
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -26,6 +28,8 @@ const PAUSE: Duration = Duration::from_millis(200);
 /// How long a pipe just closed has to go before the same one opens again: its sessions, told to
 /// end, may still hold it.
 const RELEASE: Duration = Duration::from_secs(2);
+/// How long until a pipe that could not be opened is tried again.
+const AGAIN: Duration = Duration::from_secs(30);
 /// How long the exit waits for the pipe to close.
 const STOP: Duration = Duration::from_millis(500);
 
@@ -40,14 +44,22 @@ enum Order {
 }
 
 /// The way to the `hold-agents` thread, in Tauri's state.
-struct Orders(Sender<Order>);
+struct Orders {
+    tell: Sender<Order>,
+    /// Hold exits: set before [`Order::Stop`] is sent, for the thread that is opening the pipe.
+    stopped: Arc<AtomicBool>,
+}
 
 /// Starts the service over `hub`, and opens its pipe if the settings say so. Returns at once.
 pub fn start(app: &AppHandle, hub: HubHandle, sources: AgentSources) {
     let (tell, orders) = mpsc::channel();
     let _ = tell.send(Order::Look);
     // (there before the setting is first read: no change is missed)
-    app.manage(Orders(tell));
+    let stopped = Arc::<AtomicBool>::default();
+    app.manage(Orders {
+        tell,
+        stopped: stopped.clone(),
+    });
     let agents = Agents::new(hub, sources);
     let app_log = app.clone();
     let log_line: Log = Arc::new(move |line| log(&app_log, line));
@@ -57,16 +69,9 @@ pub fn start(app: &AppHandle, hub: HubHandle, sources: AgentSources) {
         .name("hold-agents".into())
         .spawn(move || {
             let name = pipe_name(&app.config().identifier);
-            let wanted = || app.state::<Hub>().settings().agents;
-            follow(&orders, wanted, || {
-                match Listening::open(&name, &agents, GREETING, &log_line) {
-                    Ok(open) => Some(open),
-                    Err(e) => {
-                        log_line(&format!("agents: pipe not opened: {e}"));
-                        None
-                    }
-                }
-            });
+            let wanted = || app.state::<Hub>().agents_may_connect();
+            let open = || Listening::open(&name, &agents, GREETING, &stopped, &log_line);
+            follow(&orders, wanted, open, AGAIN, &log_line);
         });
     if let Err(e) = started {
         said(&format!("agents: no thread: {e}"));
@@ -76,32 +81,65 @@ pub fn start(app: &AppHandle, hub: HubHandle, sources: AgentSources) {
 /// The setting may have changed: the pipe follows it. Returns at once.
 pub fn changed(app: &AppHandle) {
     if let Some(orders) = app.try_state::<Orders>() {
-        let _ = orders.0.send(Order::Look);
+        let _ = orders.tell.send(Order::Look);
     }
 }
 
-/// Closes the pipe and ends the agents' sessions, for good. Waits [`STOP`] at most.
+/// Closes the pipe and ends the agents' sessions, for good: no client is served any more, even if
+/// the thread takes longer than the [`STOP`] this waits at most.
 pub fn stop(app: &AppHandle) {
     if let Some(orders) = app.try_state::<Orders>() {
+        orders.stopped.store(true, Ordering::SeqCst);
         let (done, closed) = mpsc::channel();
-        if orders.0.send(Order::Stop(done)).is_ok() {
+        if orders.tell.send(Order::Stop(done)).is_ok() {
             let _ = closed.recv_timeout(STOP);
         }
     }
 }
 
-/// Keeps what `open` gives while `wanted`, until told to stop.
-fn follow<T>(orders: &Receiver<Order>, wanted: impl Fn() -> bool, open: impl Fn() -> Option<T>) {
+/// Keeps what `open` gives while `wanted`, until told to stop. What does not open is tried `again`
+/// after that time; a row of failures is said once.
+fn follow<T>(
+    orders: &Receiver<Order>,
+    wanted: impl Fn() -> bool,
+    open: impl Fn() -> io::Result<T>,
+    again: Duration,
+    log: &Log,
+) {
     let mut kept = None;
-    for order in orders {
+    let mut failing = false;
+    loop {
+        let order = if failing {
+            orders.recv_timeout(again)
+        } else {
+            orders.recv().map_err(|_| RecvTimeoutError::Disconnected)
+        };
         match order {
-            Order::Look if !wanted() => kept = None,
-            Order::Look => kept = kept.or_else(&open),
-            Order::Stop(done) => {
+            Ok(Order::Look) | Err(RecvTimeoutError::Timeout) => {
+                if !wanted() {
+                    kept = None;
+                    failing = false;
+                } else if kept.is_none() {
+                    match open() {
+                        Ok(opened) => {
+                            kept = Some(opened);
+                            failing = false;
+                        }
+                        Err(e) => {
+                            if !failing {
+                                log(&format!("agents: pipe not opened: {e}"));
+                            }
+                            failing = true;
+                        }
+                    }
+                }
+            }
+            Ok(Order::Stop(done)) => {
                 drop(kept);
                 drop(done);
                 return;
             }
+            Err(RecvTimeoutError::Disconnected) => return,
         }
     }
 }
@@ -114,9 +152,19 @@ struct Listening {
 
 impl Listening {
     /// Opens the pipe `name` and hands its clients to `agents`; each has `greeting` to greet.
-    fn open(name: &str, agents: &Arc<Agents>, greeting: Duration, log: &Log) -> io::Result<Self> {
+    /// Once `stopped`, the pipe does not open, and one open serves nobody more.
+    fn open(
+        name: &str,
+        agents: &Arc<Agents>,
+        greeting: Duration,
+        stopped: &Arc<AtomicBool>,
+        log: &Log,
+    ) -> io::Result<Self> {
         let start = Instant::now();
         let server = loop {
+            if stopped.load(Ordering::SeqCst) {
+                return Err(io::Error::other("Hold is closing"));
+            }
             match PipeServer::bind(name) {
                 Err(e) if e.kind() == ErrorKind::PermissionDenied && start.elapsed() < RELEASE => {
                     thread::sleep(Duration::from_millis(50));
@@ -126,11 +174,15 @@ impl Listening {
         };
         let sessions = Arc::new(Sessions::default());
         let (accepting, admitting) = (server.clone(), sessions.clone());
-        let (agents, log) = (agents.clone(), log.clone());
+        let (agents, stopped, log) = (agents.clone(), stopped.clone(), log.clone());
         thread::Builder::new()
             .name("hold-agents-accept".into())
             .spawn(move || {
                 let serve = |stream| {
+                    // (stopped as the pipe opened: the thread that opened it closes it next)
+                    if stopped.load(Ordering::SeqCst) {
+                        return;
+                    }
                     let until = Instant::now() + greeting;
                     match admitting.admit(stream, until) {
                         Ok(session) => agents.serve(Box::new(session)),
