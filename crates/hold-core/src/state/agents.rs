@@ -11,7 +11,7 @@ use crate::messages;
 use crate::ops::messages as words;
 use crate::ops::pace;
 use crate::ops::undo::{Record, inverse, left_to_undo};
-use crate::ops::{Done, Failure, OpId, Outcome, Work};
+use crate::ops::{Done, Failure, OnConflict, OpId, Outcome, Resolve, Source, Work};
 use crate::path;
 use crate::search::{RootState, root_letter};
 
@@ -37,8 +37,10 @@ pub(crate) struct Agent {
 /// Where an agent's operation stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentOpState {
-    /// Nothing is started before the person allows it.
+    /// A permanent deletion: nothing is started before the person allows it.
     Approval,
+    /// The person did not allow it: nothing was deleted.
+    Refused,
     /// In the queue.
     Waiting,
     /// Under way.
@@ -47,8 +49,8 @@ pub enum AgentOpState {
     Asking,
     /// Done.
     Done,
-    /// Stopped: what it did before stays, and can be undone ([`AgentOp::undoable`]). Not
-    /// [`AgentOp::undone`].
+    /// Stopped, or its request withdrawn: what it did before stays, and can be undone
+    /// ([`AgentOp::undoable`]). Not [`AgentOp::undone`], nor [`Refused`](Self::Refused).
     Cancelled,
     /// Ended with items not done, or nothing done; an undo that left items changed since, too.
     Failed,
@@ -95,6 +97,8 @@ pub struct AgentOp {
 struct Kept {
     id: OpId,
     agent: AgentId,
+    /// The agent's name, which its questions tell when it is gone too.
+    name: String,
     /// An undo the person asked for: the agent does not stop it.
     by_person: bool,
     title: String,
@@ -158,6 +162,11 @@ impl Agents {
             .ok_or_else(|| messages::AGENT_OP_UNKNOWN.to_string())
     }
 
+    /// The name of the agent whose operation `id` is.
+    pub(super) fn name_of(&self, id: OpId) -> Option<String> {
+        self.op(id).map(|o| o.name.clone())
+    }
+
     /// Keeps `op`, just started: the oldest that are over go when there are too many, but for one
     /// being undone, which the end of its undo looks for.
     fn keep(&mut self, op: Kept) {
@@ -189,18 +198,37 @@ impl Core {
         id
     }
 
-    /// The agent's connection ended.
+    /// The agent's connection ended: the deletions it asks for are withdrawn, and its operations
+    /// stopped on a question are cancelled. The others go to their end, those answered and an undo
+    /// the person asked for too.
     pub fn agent_left(&mut self, agent: AgentId) -> Effects {
         self.agents.joined.retain(|a| a.id != agent);
-        Effects::default()
+        let mut fx = Effects::default();
+        let its = self.agents.ops.iter();
+        let its = its.filter(|o| o.agent == agent && !o.by_person && self.asks(o.id));
+        for id in its.map(|o| o.id).collect::<Vec<_>>() {
+            self.stop_agent_op(id, &mut fx);
+        }
+        fx
     }
 
     /// Starts `work` for `agent`, in the person's queue: neither the panes, the copies window nor
     /// Ctrl Z know of it. `undoable`: its undo is possible where it works (its places have a recycle
-    /// bin, when that takes one). The caller has checked `work`, which replaces nothing without the
-    /// person's answer, nor deletes for good.
+    /// bin, when that takes one). What deletes for good, or replaces without the person's answer, is
+    /// not started: it has failed at once ([`agent_ask_delete`](Self::agent_ask_delete) asks for a
+    /// deletion).
     pub fn agent_start(&mut self, agent: AgentId, work: Work, undoable: bool) -> (OpId, Effects) {
         let mut fx = Effects::default();
+        if let Some(why) = not_allowed(&work) {
+            let id = self.next_op();
+            self.keep_agent_op(id, agent, &work, false);
+            let outcome = Outcome {
+                fatal: Some(why.to_string()),
+                ..Outcome::default()
+            };
+            self.agent_op_unstarted(id, work, AgentOpState::Failed, outcome);
+            return (id, fx);
+        }
         let leaves_something = match &work {
             Work::Transfer { .. }
             | Work::Duplicate { .. }
@@ -215,20 +243,82 @@ impl Core {
                 false
             }
         };
-        let (title, place) = (words::title(&work), work.place());
-        let id = self.start_agent_op(work, title.clone(), agent, None, &mut fx);
+        let id = self.next_op();
+        self.keep_agent_op(id, agent, &work, undoable && leaves_something);
+        let title = words::title(&work);
+        self.start_agent_op(id, work, title, agent, None, &mut fx);
+        (id, fx)
+    }
+
+    /// Asks the person to let `agent` delete `sources` for good. Nothing starts: the request waits
+    /// out of sight until the person opens it ([`agent_question_open`](Self::agent_question_open)),
+    /// and only their yes ([`agent_approve`](Self::agent_approve)) deletes, those items and no other.
+    pub fn agent_ask_delete(&mut self, agent: AgentId, sources: Vec<Source>) -> OpId {
+        let id = self.next_op();
+        let work = Work::Delete { sources };
+        self.keep_agent_op(id, agent, &work, false);
+        if self.agents.joined.iter().any(|a| a.id == agent) {
+            self.ask_approval(id, work);
+        } else {
+            // (it left meanwhile: its requests are withdrawn)
+            self.agent_op_unstarted(id, work, AgentOpState::Cancelled, Outcome::default());
+        }
+        id
+    }
+
+    /// The person's answer to the deletion on screen: allowed, it starts under the same number.
+    /// Does nothing for a request that is not on screen: closed, withdrawn, or answered already.
+    pub fn agent_approve(&mut self, id: OpId, allow: bool) -> Effects {
+        let mut fx = Effects::default();
+        let Some(work) = self.take_approval_shown(id) else {
+            return fx;
+        };
+        let Some(agent) = self.agents.op(id).map(|o| o.agent) else {
+            return fx;
+        };
+        if allow {
+            let title = words::title(&work);
+            self.start_agent_op(id, work, title, agent, None, &mut fx);
+        } else {
+            self.agent_op_unstarted(id, work, AgentOpState::Refused, Outcome::default());
+        }
+        fx
+    }
+
+    /// Keeps the operation `id` of `agent`, which does `work`.
+    fn keep_agent_op(&mut self, id: OpId, agent: AgentId, work: &Work, undoable: bool) {
+        let joined = self.agents.joined.iter().find(|a| a.id == agent);
         self.agents.keep(Kept {
             id,
             agent,
+            name: joined.map(|a| a.name.clone()).unwrap_or_default(),
             by_person: false,
-            title,
-            place,
-            undoable: undoable && leaves_something,
+            title: words::title(work),
+            place: work.place(),
+            undoable,
             undoing: None,
             undone: false,
             end: None,
         });
-        (id, fx)
+    }
+
+    /// Operation `id` is over without having been started.
+    pub(super) fn agent_op_unstarted(
+        &mut self,
+        id: OpId,
+        work: Work,
+        state: AgentOpState,
+        outcome: Outcome,
+    ) {
+        let end = AgentEnd {
+            state,
+            percent: 0,
+            title: words::title(&work),
+            work,
+            undoes: None,
+            outcome,
+        };
+        self.agent_op_ended(id, end);
     }
 
     /// The agents' operation `id`, as it is now; `None` for one of the person's, or no longer kept.
@@ -302,15 +392,17 @@ impl Core {
         }
         let work = Work::Steps(inverse(&end.record.done, &end.record.seen));
         let (agent, title) = (op.agent, words::undo_title(&op.title));
-        let place = op.place.clone();
+        let (name, place) = (op.name.clone(), op.place.clone());
         let mut fx = Effects::default();
-        let undo = self.start_agent_op(work, title.clone(), agent, Some(id), &mut fx);
+        let undo = self.next_op();
+        self.start_agent_op(undo, work, title.clone(), agent, Some(id), &mut fx);
         if let Some(op) = self.agents.op_mut(id) {
             op.undoing = Some(undo);
         }
         self.agents.keep(Kept {
             id: undo,
             agent,
+            name,
             by_person: by.is_none(),
             title,
             place,
@@ -430,6 +522,41 @@ impl Core {
 
 fn text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
+}
+
+/// Why an agent may not have `work` done without the person's answer, if it may not.
+fn not_allowed(work: &Work) -> Option<&'static str> {
+    match work {
+        Work::Delete { .. } => Some(messages::AGENT_DELETE_ASKS),
+        Work::Transfer {
+            on_conflict,
+            answers,
+            ..
+        }
+        | Work::Extract {
+            on_conflict,
+            answers,
+            ..
+        }
+        | Work::Unpack {
+            on_conflict,
+            answers,
+            ..
+        } => {
+            let replaces = *on_conflict == OnConflict::Replace
+                || answers.iter().any(|(_, a)| *a == Resolve::Replace);
+            replaces.then_some(messages::AGENT_NO_REPLACE)
+        }
+        Work::Duplicate { .. }
+        | Work::Recycle { .. }
+        | Work::Rename { .. }
+        | Work::NewFolder { .. }
+        | Work::NewFile { .. }
+        | Work::OpenMember { .. }
+        | Work::Compress { .. }
+        | Work::Check { .. }
+        | Work::Steps(_) => None,
+    }
 }
 
 /// What an operation could not do, for its agent.

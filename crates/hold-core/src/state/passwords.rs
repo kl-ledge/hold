@@ -234,7 +234,7 @@ impl Core {
     /// The password asked for now; none while an operation asks something (a conflict, the room),
     /// whose window would be over it.
     fn asked(&self) -> Option<&Ask> {
-        if self.has_question() {
+        if self.has_own_question() {
             return None;
         }
         self.asks

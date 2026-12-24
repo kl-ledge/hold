@@ -338,6 +338,139 @@ fn an_agent_s_copy_runs_out_of_sight() {
     assert!(now().undoable && !r.snap().ops.can_undo);
 }
 
+/// The copy an agent asks of `D:\y\a.txt` to `E:\agent`.
+fn agent_copy(r: &Rig) -> OpId {
+    let ids = r.start(|core| {
+        let agent = core.agent_joined("claude-code");
+        let work = Work::Transfer {
+            mode: Mode::Copy,
+            sources: vec![Source::new(Path::new(r"D:\y"), "a.txt", false)],
+            dest: PathBuf::from(r"E:\agent"),
+            folder: true,
+            on_conflict: OnConflict::Ask,
+            answers: Vec::new(),
+        };
+        core.agent_start(agent, work, true).1
+    });
+    ids[0]
+}
+
+fn agent_state(r: &Rig, id: OpId) -> AgentOpState {
+    let now = r.hub.handle().read(move |core| core.agent_op(id));
+    now.flatten().expect("the operation is kept").state
+}
+
+/// The agent's copy asks about a name; the person's go on until their destination is released.
+/// Gives what the agent's copy got.
+fn agent_asks(fake: &Arc<FakeOps>) -> Arc<Answered> {
+    let answered = Arc::new(Mutex::new(None));
+    let (got, me) = (answered.clone(), Arc::downgrade(fake));
+    fake.behave(move |work, ctl| {
+        let to = dest(work);
+        if to == Path::new(r"E:\agent") {
+            let facts = Facts {
+                size: 10,
+                modified_ms: 0,
+            };
+            let answer = ctl.ask(vec![Conflict {
+                name: "a.txt".into(),
+                folder: to,
+                new: facts,
+                existing: facts,
+                mismatched: false,
+                free_name: "a (2).txt".into(),
+            }]);
+            let cancelled = answer.is_none();
+            *got.lock().unwrap() = Some(answer);
+            return Outcome {
+                cancelled,
+                ..Outcome::default()
+            };
+        }
+        let released = |f: Arc<FakeOps>| f.released.lock().unwrap().contains(&to);
+        while !ctl.cancelled() && me.upgrade().is_some_and(|f| !released(f)) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Outcome {
+            cancelled: ctl.cancelled(),
+            ..Outcome::default()
+        }
+    });
+    answered
+}
+
+/// An agent's conflict holds nobody back: the person's copy to the same disk runs while it waits,
+/// then ends before the answer reaches the agent's thread, which ends too.
+#[test]
+fn an_agent_s_conflict_waits_beside_the_person_s_copy() {
+    let r = rig(None);
+    r.ready();
+    let answered = agent_asks(&r.ops);
+    let id = agent_copy(&r);
+    let state = || agent_state(&r, id);
+    until("its question", || state() == AgentOpState::Asking);
+    assert!(r.snap().ops.question.is_none());
+    let mine = r.copy("a.txt", r"E:\un");
+    let runs = || {
+        let running = r.ops.running.lock().unwrap();
+        running.iter().any(|w| dest(w) == Path::new(r"E:\un"))
+    };
+    until("the person's copy under way", runs);
+    r.hub.intent_wait(move |core| {
+        core.agent_question_open(id);
+        core.answer_conflict(id, ConflictChoice::Replace, false)
+    });
+    assert_eq!(state(), AgentOpState::Waiting);
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(answered.lock().unwrap().is_none(), "the disk is taken");
+    assert!(runs(), "and the person's copy goes on");
+    let to = PathBuf::from(r"E:\un");
+    r.ops.released.lock().unwrap().insert(to);
+    until("its end", || state() == AgentOpState::Done);
+    let given = vec![(PathBuf::from(r"E:\agent\a.txt"), Resolve::Replace)];
+    assert_eq!(*answered.lock().unwrap(), Some(Some(given)));
+    assert_ne!(mine, id);
+}
+
+/// Stopped, or Hold closing, no thread is left waiting: neither for the answer, nor, answered, for
+/// the disk.
+#[test]
+fn an_agent_s_question_never_keeps_its_thread() {
+    for (answer, quit) in [(false, false), (true, false), (false, true), (true, true)] {
+        let r = rig(None);
+        r.ready();
+        let answered = agent_asks(&r.ops);
+        let id = agent_copy(&r);
+        let state = || agent_state(&r, id);
+        until("its question", || state() == AgentOpState::Asking);
+        r.copy("a.txt", r"E:\un");
+        if answer {
+            until("the person's copy under way", || {
+                r.ops.running.lock().unwrap().len() == 2
+            });
+            r.hub.intent_wait(move |core| {
+                core.agent_question_open(id);
+                core.answer_conflict(id, ConflictChoice::Skip, false)
+            });
+            assert_eq!(state(), AgentOpState::Waiting);
+        }
+        if quit {
+            r.hub.intent_wait(|core| core.act(Action::Quit, 10, 1));
+            r.hub.intent_wait(|core| {
+                core.dialog_submit("", OnConflict::Ask, false, core.dialog_shown())
+            });
+            assert!(r.hub.close_ops(Duration::from_secs(20)));
+        } else {
+            r.hub
+                .intent_wait(move |core| core.agent_cancel(None, id).unwrap());
+            until("its end", || state() == AgentOpState::Cancelled);
+        }
+        assert_eq!(*answered.lock().unwrap(), Some(None));
+        let released = &r.ops.released;
+        released.lock().unwrap().insert(PathBuf::from(r"E:\un"));
+    }
+}
+
 #[test]
 fn progress_throttled_to_10_per_second() {
     let r = rig(None);

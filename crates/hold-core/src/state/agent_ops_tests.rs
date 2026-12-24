@@ -13,16 +13,16 @@ use crate::ops::{Done, Failure, Mode, OnConflict, OpId, Outcome, Progress, Sourc
 use crate::ops::{Resolve, Work};
 use crate::path;
 
-fn act(core: &mut Core, action: Action) -> Effects {
+pub(super) fn act(core: &mut Core, action: Action) -> Effects {
     core.act(action, 10, 1)
 }
 
-fn p(s: &str) -> PathBuf {
+pub(super) fn p(s: &str) -> PathBuf {
     PathBuf::from(s)
 }
 
 /// The copy of `D:\y\<name>` to `dest`.
-fn copy(name: &str, dest: &str) -> Work {
+pub(super) fn copy(name: &str, dest: &str) -> Work {
     Work::Transfer {
         mode: Mode::Copy,
         sources: vec![Source::new(Path::new(r"D:\y"), name, false)],
@@ -34,14 +34,14 @@ fn copy(name: &str, dest: &str) -> Work {
 }
 
 /// What the copy of `D:\y\<name>` to `dest` did.
-fn copied(name: &str, dest: &str) -> Done {
+pub(super) fn copied(name: &str, dest: &str) -> Done {
     Done::Copied {
         from: path::join(Path::new(r"D:\y"), name),
         to: path::join(Path::new(dest), name),
     }
 }
 
-fn rename(from: &str, to: &str) -> Work {
+pub(super) fn rename(from: &str, to: &str) -> Work {
     Work::Rename {
         from: p(from),
         to: p(to),
@@ -55,21 +55,21 @@ fn renamed(from: &str, to: &str) -> Done {
     }
 }
 
-fn did(done: Vec<Done>) -> Outcome {
+pub(super) fn did(done: Vec<Done>) -> Outcome {
     Outcome {
         done,
         ..Outcome::default()
     }
 }
 
-fn disk(n: u32) -> Lanes {
+pub(super) fn disk(n: u32) -> Lanes {
     Lanes {
         disks: vec![n],
         network: false,
     }
 }
 
-fn conflict(name: &str) -> Conflict {
+pub(super) fn conflict(name: &str) -> Conflict {
     let facts = Facts {
         size: 1,
         modified_ms: 0,
@@ -84,7 +84,7 @@ fn conflict(name: &str) -> Conflict {
     }
 }
 
-fn op(core: &Core, id: OpId) -> AgentOp {
+pub(super) fn op(core: &Core, id: OpId) -> AgentOp {
     core.agent_op(id).expect("the operation is kept")
 }
 
@@ -734,7 +734,6 @@ fn a_stopped_copy_keeps_what_it_did() {
     let (waits, _) = core.agent_start(agent, copy("b.txt", r"E:\S"), true);
     core.on_op_lanes(waits, disk(1));
     let (last, _) = core.agent_start(agent, copy("c.txt", r"E:\S"), true);
-    core.on_op_lanes(last, disk(1));
     // waiting: at once, its thread told
     let fx = core.agent_cancel(Some(agent), waits).unwrap();
     assert_eq!(fx.op_control, [(waits, OpControl::Cancel)]);
@@ -753,6 +752,8 @@ fn a_stopped_copy_keeps_what_it_did() {
     let fx = core.agent_cancel(None, id).unwrap();
     assert_eq!(fx.op_control, [(id, OpControl::Cancel)]);
     assert_eq!(op(&core, id).state, AgentOpState::Running);
+    // (its thread not over yet, it has its disk again, which its question had given back)
+    core.on_op_lanes(last, disk(1));
     let fx = core.on_op_done(
         id,
         Outcome {

@@ -1847,17 +1847,11 @@ impl OpSink for OpsTo {
     }
 
     fn conflicts(&self, id: OpId, list: Vec<Conflict>) {
-        self.intent(move |core| {
-            core.on_op_conflicts(id, list);
-            Effects::default()
-        });
+        self.intent(move |core| core.on_op_conflicts(id, list));
     }
 
     fn room(&self, id: OpId, need: u64, free: u64, drive: String) {
-        self.intent(move |core| {
-            core.on_op_room(id, need, free, &drive);
-            Effects::default()
-        });
+        self.intent(move |core| core.on_op_room(id, need, free, &drive));
     }
 
     fn done(&self, id: OpId, outcome: Outcome) {
