@@ -1,0 +1,439 @@
+/* The Settings window (lot 6, mockup docs/mockups/lot-6/Parametres.dc.html). Measures are the mockup's; colours are the
+   tokens the files window wears, so both windows change theme together. */
+
+:root[data-theme="dark"] {
+  --set-ok: #8fbf7f;
+  --set-warn: #e0b25c;
+}
+:root,
+:root[data-theme="light"] {
+  --set-ok: #4f7f3f;
+  --set-warn: #a8741a;
+}
+
+.hold-settings {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--at-pane);
+  color: var(--at-ink);
+  font-family: "Geist", system-ui, sans-serif;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.hold-settings button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: default;
+}
+.hold-settings button:focus-visible,
+.hold-settings input:focus-visible {
+  outline: 2px solid var(--at-coral);
+  outline-offset: 1px;
+}
+
+/* ---- title bar ---- */
+.hold-set-titlebar {
+  gap: 12px;
+}
+.hold-set-grip {
+  flex: none;
+}
+.hold-set-gear {
+  fill: none;
+  stroke: var(--at-coral);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.hold-settings .hold-set-files {
+  color: var(--at-ink2);
+}
+.hold-set-drag {
+  flex: 1;
+  align-self: stretch;
+}
+
+/* ---- body ---- */
+.hold-set-body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.hold-set-nav {
+  width: 224px;
+  flex: none;
+  box-sizing: border-box;
+  padding: 12px 8px;
+  background: var(--at-side);
+  border-right: 1px solid var(--at-line);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.hold-set-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  margin: 0 0 8px;
+  padding: 0 10px;
+  box-sizing: border-box;
+  border-radius: 8px;
+  background: var(--at-well);
+  border: 1px solid var(--at-line2);
+  color: var(--at-ink2);
+}
+.hold-set-search svg {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.hold-set-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  background: none;
+  font: inherit;
+  color: var(--at-ink);
+  outline: none;
+}
+.hold-set-search input::placeholder {
+  color: var(--at-ink2);
+}
+.hold-set-search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.hold-settings .hold-set-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  text-align: left;
+  color: var(--at-ink2);
+}
+.hold-settings .hold-set-nav-item[aria-current="page"] {
+  background: var(--at-raise);
+  color: var(--at-ink);
+  font-weight: 500;
+}
+.hold-settings .hold-set-nav-item[data-unfound] {
+  opacity: 0.45;
+}
+
+.hold-set-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.hold-set-head {
+  padding: 22px 32px 14px;
+  border-bottom: 1px solid var(--at-line);
+}
+.hold-set-head h1 {
+  margin: 0;
+  font-size: 22px;
+  line-height: 30px;
+  font-weight: 600;
+}
+.hold-set-head p {
+  margin: 4px 0 0;
+  color: var(--at-ink2);
+}
+
+.hold-set-form {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px 32px 16px;
+  display: flex;
+  flex-direction: column;
+}
+
+.hold-set-block {
+  display: flex;
+  flex-direction: column;
+  padding: 14px 0 6px;
+  border-bottom: 1px solid var(--at-line);
+}
+
+.hold-set-cap {
+  margin: 0 0 6px;
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--at-ink2);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.hold-set-row {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+  padding: 8px 0;
+}
+.hold-set-label {
+  display: flex;
+  flex-direction: column;
+  padding-top: 6px;
+}
+.hold-set-sub {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--at-ink2);
+}
+.hold-set-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.hold-set-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.hold-set-hint {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--at-ink2);
+}
+.hold-set-note {
+  color: var(--at-ink2);
+  white-space: nowrap;
+}
+
+/* ---- controls ---- */
+.hold-set-seg {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--at-well);
+  border: 1px solid var(--at-line2);
+}
+.hold-settings .hold-set-seg-option {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 7px;
+  color: var(--at-ink2);
+  white-space: nowrap;
+}
+.hold-settings .hold-set-seg-option[aria-checked="true"] {
+  background: var(--at-raise);
+  color: var(--at-ink);
+  font-weight: 500;
+}
+
+.hold-settings .hold-set-toggle {
+  flex: none;
+  position: relative;
+  width: 36px;
+  height: 20px;
+  margin: 6px 0;
+  border-radius: 10px;
+  background: var(--at-well);
+  box-shadow: inset 0 0 0 1px var(--at-line2);
+}
+.hold-set-toggle-knob {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 7px;
+  background: var(--at-ink2);
+}
+.hold-settings .hold-set-toggle[aria-checked="true"] {
+  background: var(--at-coral);
+  box-shadow: inset 0 0 0 1px var(--at-coral);
+}
+.hold-set-toggle[aria-checked="true"] .hold-set-toggle-knob {
+  left: 19px;
+  background: var(--at-coral-ink);
+}
+
+.hold-settings .hold-set-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+.hold-set-check-box {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px var(--at-line2);
+}
+.hold-set-check[aria-checked="true"] .hold-set-check-box {
+  background: var(--at-coral);
+  box-shadow: inset 0 0 0 1px var(--at-coral);
+}
+.hold-set-check-box svg {
+  fill: none;
+  stroke: var(--at-coral-ink);
+  stroke-width: 3.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.hold-settings .hold-set-button {
+  flex: none;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  background: var(--at-raise);
+  white-space: nowrap;
+}
+.hold-settings .hold-set-button:disabled {
+  color: var(--at-ink2);
+  opacity: 0.6;
+}
+
+.hold-set-swatches {
+  display: flex;
+  gap: 8px;
+}
+.hold-settings .hold-set-swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 11px;
+}
+.hold-settings .hold-set-swatch[aria-checked="true"] {
+  box-shadow:
+    0 0 0 2px var(--at-pane),
+    0 0 0 4px var(--at-ink2);
+}
+
+.hold-settings .hold-set-select {
+  flex: 0 0 220px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: var(--at-raise);
+  white-space: nowrap;
+  text-align: left;
+}
+.hold-set-select-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hold-set-select[data-missing] .hold-set-select-text {
+  font-style: italic;
+  color: var(--at-ink2);
+}
+.hold-set-select svg {
+  flex: none;
+  fill: none;
+  stroke: var(--at-ink2);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ---- bottom line ---- */
+.hold-set-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 52px;
+  flex: none;
+  box-sizing: border-box;
+  padding: 0 32px;
+  border-top: 1px solid var(--at-line);
+  background: var(--at-side);
+}
+.hold-set-foot-ok {
+  flex: none;
+  fill: none;
+  stroke: var(--set-ok);
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.hold-set-foot-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--at-ink2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hold-set-foot-text[data-toast] {
+  color: var(--at-ink);
+}
+.hold-settings .hold-set-foot .hold-set-button {
+  height: 30px;
+}
+
+.hold-settings .hold-set-swatch:disabled {
+  opacity: 0.5;
+}
+
+/* ---- the drop-down list, open (Liste.dc.html: Hold's menu under the box, a coral tick after the chosen entry) ---- */
+.hold-set-select-wrap {
+  position: relative;
+  flex: 0 0 220px;
+  display: flex;
+}
+.hold-set-select-wrap .hold-set-select {
+  flex: 1;
+  min-width: 0;
+}
+.hold-set-menu {
+  top: 36px;
+  left: 0;
+  width: 100%;
+  box-sizing: border-box;
+}
+.hold-set-option {
+  color: var(--at-ink);
+}
+.hold-set-option[data-hot] {
+  background: var(--at-raise);
+}
+.hold-set-option-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hold-set-option[data-missing] .hold-set-option-text {
+  font-style: italic;
+  color: var(--at-ink2);
+}
+.hold-set-option svg {
+  stroke: var(--at-coral);
+  stroke-width: 2.4;
+  stroke-linejoin: round;
+}

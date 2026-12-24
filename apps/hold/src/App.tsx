@@ -50,8 +50,8 @@ interface Jump {
  * Root view of Hold's window: the title bar; the bench with its one or two panes, side by side
  * in equal parts (the drives are a popup of a pane, Alt F1 and Alt F2, and so are the favourites,
  * Ctrl D), and the command line under
- * them; the function key bar; the mask dialog over them (Num+, Num-). The theme follows Windows'
- * (the Theme setting arrives with Paramètres, lot 6). Keys go through the snapshot's key table to
+ * them; the function key bar; the mask dialog over them (Num+, Num-). The theme is the snapshot's
+ * (`Snapshot.theme`, set in Paramètres, lot 6). Keys go through the snapshot's key table to
  * Rust; the WebView's own keys never act. The command line's text stays here until Entrée
  * (`run_command`), Tab (`complete`) or a command of its history. The history popup (Alt ↓) hangs
  * under a pane's path line; the text of the quick jump and of the quick filter (one badge, two
@@ -65,8 +65,8 @@ interface Jump {
  * @returns The window's content.
  */
 export function App() {
-  useRootTheme(undefined);
   const snapshot = useSnapshot();
+  useRootTheme(snapshot?.theme.theme);
   // the active list's page and the grid's line, for PgUp, PgDn, ↑ and ↓
   const layout = useRef({ pageRows: 1, columns: 1 });
   // every key or click sent: the list scrolls to the cursor after one (useFollowCursor)
@@ -498,6 +498,7 @@ export function App() {
         update={snapshot?.update ?? { state: "idle" }}
         split={snapshot?.split ?? false}
         onSplit={() => act("twoPanes")}
+        onSettings={() => act("settings")}
         indicator={snapshot?.ops.indicator ?? null}
         search={snapshot?.search ?? null}
         indexTip={snapshot?.indexTip ?? ""}

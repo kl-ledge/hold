@@ -4,6 +4,8 @@
 // The snapshot's shape is pinned by crates/hold-core/tests/fixtures/snapshot.json.
 const path = require("path");
 const fs = require("fs");
+/** Rust's snapshot fixture: the lot 6 fields come from it. */
+const FIXTURE = JSON.parse(fs.readFileSync(path.join(__dirname, "../../crates/hold-core/tests/fixtures/snapshot.json"), "utf8"));
 
 const root = path.resolve(__dirname, "../..");
 const fixture = JSON.parse(fs.readFileSync(path.join(root, "crates/hold-core/tests/fixtures/snapshot.json"), "utf8"));
@@ -196,6 +198,9 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     indexTip: "Index à jour · 3 lecteurs",
     // lot 5 PR 3: Alt F7's window closed (the lot 5 states put theirs with `ops5`)
     advanced: null,
+    // lot 6: the settings as Rust's fixture has them, and Hold's coral (the theme is the URL's)
+    settings: structuredClone(FIXTURE.settings),
+    theme: { theme: "auto", accent: { kind: "hold", name: "coral" }, textSize: "normal" },
   };
   return { snapshot, rows, rowCount, generation };
 }
@@ -1099,4 +1104,31 @@ STATES.push(
   { name: "recherche-loupe", state: "normal", size: [900, 640] },
 );
 
-module.exports = { scenario, STATES, THUMBS, thumbOf, LOT3, LOT4, LOT5 };
+// ---- Lot 6: the Settings window (docs/mockups/lot-6/Parametres.dc.html, 1280 × 800, dark and light) ----
+// Each state is the mockup's scene, the window opened on its section, the values as the scene draws them. Général
+// has no Total Commander card until PR 12, Affichage neither Colonnes nor Couleurs until PRs 7 and 8.
+const LOT6 = {
+  // Berth installed and followed, its accent not Windows'
+  general: (s) => {
+    s.theme.accent = { kind: "berth", light: "#d6543d", dark: "#f27a63", windows: false };
+  },
+  affichage: () => {},
+  volets: () => {},
+  commande: (s) => {
+    s.settings.values.commandHistory = 50;
+    s.settings.terminals = { wt: true, pwsh: true, distros: ["Ubuntu"] };
+  },
+};
+const SECTION_OF = { general: "Général", affichage: "Affichage", volets: "Volets et onglets", commande: "Ligne de commande" };
+
+STATES.push(
+  ...Object.keys(LOT6).map((scene) => ({
+    name: `parametres-${scene}`,
+    state: "normal",
+    ops6: scene,
+    settingsSection: SECTION_OF[scene],
+    mockup: { file: "lot-6/Parametres.dc.html", props: { scene }, themes: true },
+  })),
+);
+
+module.exports = { scenario, STATES, THUMBS, thumbOf, LOT3, LOT4, LOT5, LOT6 };
