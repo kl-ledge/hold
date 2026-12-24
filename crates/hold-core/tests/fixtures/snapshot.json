@@ -1179,7 +1179,11 @@
             "id": "modified",
             "width": null
           }
-        ]
+        ],
+        "colorRules": {
+          "enabled": false,
+          "rules": []
+        }
       },
       "panes": {
         "newTabView": "details",
@@ -1226,7 +1230,8 @@
         "wrap": true,
         "lineNumbers": false,
         "encoding": "auto"
-      }
+      },
+      "keyScheme": "hold"
     },
     "defaults": {
       "showHidden": false,
@@ -1265,7 +1270,11 @@
             "id": "modified",
             "width": null
           }
-        ]
+        ],
+        "colorRules": {
+          "enabled": false,
+          "rules": []
+        }
       },
       "panes": {
         "newTabView": "details",
@@ -1312,7 +1321,8 @@
         "wrap": true,
         "lineNumbers": false,
         "encoding": "auto"
-      }
+      },
+      "keyScheme": "hold"
     },
     "open": false,
     "berth": "windows",
@@ -1331,10 +1341,12 @@
       "copies": 0,
       "search": 0,
       "archives": 0,
-      "viewer": 0
+      "viewer": 0,
+      "keys": 0
     },
     "favorites": [],
-    "drives": []
+    "drives": [],
+    "keys": null
   },
   "theme": {
     "theme": "dark",
@@ -1345,5 +1357,6 @@
       "windows": true
     },
     "uiScale": 100
-  }
+  },
+  "fileColors": []
 }

@@ -168,11 +168,13 @@ fn folders_first_on_ties_then_shorter_path() {
             path: r"D:\a\b\photos.zip".into(),
             is_dir: false,
             rank: long,
+            attrs: 0,
         },
         Hit {
             path: r"D:\photos.zip".into(),
             is_dir: false,
             rank: short,
+            attrs: 0,
         },
     ];
     hits.sort();

@@ -46,6 +46,7 @@ fn undo_redo_each_kind() {
     core.on_op_conflicts(
         job.id,
         vec![Conflict {
+            source: p(r"D:\c.txt"),
             name: "c.txt".into(),
             folder: p(r"E:\S"),
             new: Facts {
@@ -111,11 +112,14 @@ fn undo_redo_each_kind() {
             dest,
             on_conflict,
             answers,
+            asked,
             ..
         } => {
             assert_eq!(dest, &p(r"E:\S"));
             assert_eq!(*on_conflict, OnConflict::Ask);
             assert_eq!(answers, &[(p(r"E:\S\c.txt"), Resolve::Replace)]);
+            // with the file it was given for
+            assert_eq!(asked, &[p(r"D:\c.txt")]);
         }
         other => panic!("{other:?}"),
     }
@@ -425,4 +429,67 @@ fn an_undo_s_card_names_what_it_undoes() {
     super::ops_tests::advance(&clock, 700);
     core.tick_ops();
     assert_eq!(ops(&core).cards[0].title, r"Annuler : c.txt → E:\S");
+}
+
+/// A file asked about again, because it changed during the question, is given again its last answer;
+/// two files of one name each have theirs, and two of one question both count.
+#[test]
+fn a_file_asked_twice_keeps_its_last_answer() {
+    let mut core = sample();
+    act(&mut core, Action::Last);
+    let job = copy_to(&mut core, r"E:\S");
+    let from = |dir: &str| Conflict {
+        source: p(dir).join("c.txt"),
+        name: "c.txt".into(),
+        folder: p(r"E:\S"),
+        new: Facts {
+            size: 3,
+            modified_ms: 0,
+        },
+        existing: Facts {
+            size: 1,
+            modified_ms: 0,
+        },
+        mismatched: false,
+        free_name: "c (2).txt".into(),
+    };
+    let (un, deux) = (r"D:\un", r"D:\deux");
+    core.on_op_conflicts(job.id, vec![from(un), from(deux)]);
+    core.answer_conflict(job.id, ConflictChoice::Replace, false);
+    core.answer_conflict(job.id, ConflictChoice::KeepBoth, false);
+    // (the same file, written another way)
+    core.on_op_conflicts(job.id, vec![from(r"d:\UN")]);
+    core.answer_conflict(job.id, ConflictChoice::Skip, false);
+    let copied = |from: &str, to: &str| Done::Copied {
+        from: p(from),
+        to: p(to),
+    };
+    done(
+        &mut core,
+        job.id,
+        vec![copied(r"D:\deux\c.txt", r"E:\S\c (2).txt")],
+    );
+    let u = undo(&mut core);
+    let binned = Done::Binned {
+        from: p(r"E:\S\c (2).txt"),
+        bin: p(r"E:\$R1.txt"),
+    };
+    done(&mut core, u.id, vec![binned]);
+    let mut work = act(&mut core, Action::Redo).ops.remove(0).work;
+    let kept = |work: &Work| match work {
+        Work::Transfer { answers, asked, .. } => {
+            let answers: Vec<_> = answers.iter().map(|(_, r)| r.clone()).collect();
+            (asked.clone(), answers)
+        }
+        other => panic!("{other:?}"),
+    };
+    let (un, deux) = (p(r"d:\UN\c.txt"), p(r"D:\deux\c.txt"));
+    let both = vec![deux.clone(), un.clone()];
+    assert_eq!(kept(&work), (both, vec![Resolve::KeepBoth, Resolve::Skip]));
+    // two files of one name in one folder of an archive
+    let place = p(r"E:\S\c.txt");
+    let given = [Resolve::Skip, Resolve::Replace].map(|r| (place.clone(), r));
+    work.answered(&given, vec![deux.clone(), deux.clone()]);
+    let answers = vec![Resolve::Skip, Resolve::Skip, Resolve::Replace];
+    assert_eq!(kept(&work), (vec![un, deux.clone(), deux], answers));
 }

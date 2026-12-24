@@ -212,7 +212,7 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
     );
     let settings = loaded.settings;
     let place = settings.window;
-    for note in hold_core::keymap::effective(&settings.keymap).1 {
+    for note in hold_core::keymap::effective(settings.prefs.key_scheme, &settings.keymap).1 {
         use hold_engine::hub::Outside;
         out.log(&format!("settings: keymap: {note}"));
     }

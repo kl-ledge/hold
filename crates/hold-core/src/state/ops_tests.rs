@@ -463,7 +463,10 @@ pub(super) fn f2(core: &mut Core) -> Effects {
         code: "F2".into(),
         ..crate::keymap::KeyPress::default()
     };
-    let action = crate::keymap::match_key(&crate::keymap::default_keymap(), &press);
+    let action = crate::keymap::match_key(
+        &crate::keymap::default_keymap(crate::keymap::KeyScheme::Hold),
+        &press,
+    );
     assert_eq!(action, Some(Action::RenameInPlace));
     act(core, Action::RenameInPlace)
 }
@@ -978,6 +981,7 @@ fn progress_does_not_bump_generation() {
 
 fn conflict(name: &str, mismatched: bool) -> Conflict {
     Conflict {
+        source: PathBuf::from(r"C:\Projets").join(name),
         name: name.into(),
         folder: PathBuf::from(r"E:\Sauvegarde"),
         new: Facts {

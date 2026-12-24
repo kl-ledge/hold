@@ -411,6 +411,7 @@ impl Core {
                 folder: true,
                 on_conflict: OnConflict::Ask,
                 answers: Vec::new(),
+                asked: Vec::new(),
             });
         }
         for work in works {
