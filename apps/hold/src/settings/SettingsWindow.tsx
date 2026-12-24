@@ -1,12 +1,13 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { matchKey, pressOf } from "../lib/keyboard";
-import { favoriteEdit, filesFocus, settingsApply, settingsOpenFile, settingsShowBackup, settingsUndo, uiScaleStep } from "../lib/ipc";
+import { favoriteEdit, filesFocus, keymapReset, settingsApply, settingsOpenFile, settingsShowBackup, settingsUndo, uiScaleStep } from "../lib/ipc";
 import type { FavoriteAddress, FavoriteRow, KeyBinding, SettingChange, SettingsSection, SettingsView, ThemeView } from "../lib/snapshot";
 import { resetCountOf, resetList, SECTION_NAMES, type FactContext } from "./facts";
 import { afterRemoval, favoriteCount } from "./favorites";
 import { AT_REST, BROKEN, changeText, NO_DETAIL, RELOADED, TOAST_MS, type ChangeDetail } from "./footer";
 import { GEAR } from "./gear";
+import { keysRestText, KeysSection, rowFound } from "./keys";
 import { rowMatches, SECTIONS, type Row, type SectionContext, type SectionId } from "./sections";
 
 /**
@@ -62,6 +63,9 @@ function useToast(settings: SettingsView, ctx: FactContext, detail: ChangeDetail
 function foundText(count: number, query: string): string {
   return count > 1 ? `${count} réglages trouvés pour « ${query} ».` : `${count} réglage trouvé pour « ${query} ».`;
 }
+
+/** Under 560 px of height, Raccourcis clavier opens scrolled to its search, this many px under the top (mockup `Raccourcis683x384`). */
+const KEYS_SEARCH_GAP = 8;
 
 /** The step `ui_scale_step` takes for each key of Taille de l'interface. */
 const SCALE_STEPS = { uiScaleUp: "up", uiScaleDown: "down", uiScaleReset: "reset" } as const;
@@ -132,10 +136,14 @@ export function SettingsWindow({
   const searchRef = useRef<HTMLInputElement>(null);
   const navRef = useRef<HTMLElement>(null);
   const mainRef = useRef<HTMLDivElement>(null);
-  // under 560 px of height the page scrolls with its head: a section opens at its top (spec 0.8.1)
+  // under 560 px of height the page scrolls with its head: a section opens at its top, Raccourcis clavier at its
+  // search, its title, lead and buttons just above (spec 0.8.1). Above 560 px the box has none (display: contents).
   const scrollRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+    const box = scrollRef.current;
+    if (!box) return;
+    const bar = current === "keys" ? box.querySelector<HTMLElement>(".hold-keys-bar") : null;
+    box.scrollTop = bar ? bar.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - KEYS_SEARCH_GAP : 0;
   }, [current]);
   const facts: FactContext = {
     berth: settings.berth !== null,
@@ -172,12 +180,20 @@ export function SettingsWindow({
     pane,
   };
   const searching = query.trim() !== "";
+  const [keysFoot, setKeysFoot] = useState<string | null>(null);
   const built = SECTIONS.map((section) => {
     const blocks = section
       .blocks(ctx)
       .map((block) => ({ ...block, rows: block.rows.filter((row) => rowMatches(row, query)) }))
       .filter((block) => block.rows.length > 0);
-    return { section, blocks, found: blocks.reduce((n, b) => n + b.rows.length, 0) };
+    // (Raccourcis clavier has no form: its lines are its actions)
+    const found =
+      section.id === "keys"
+        ? searching
+          ? (settings.keys?.rows.filter((r) => rowFound(r, query)).length ?? 0)
+          : 0
+        : blocks.reduce((n, b) => n + b.rows.length, 0);
+    return { section, blocks, found };
   });
   const shown = built.find((b) => b.section.id === current);
 
@@ -252,7 +268,9 @@ export function SettingsWindow({
       ? RELOADED
       : toast?.kind === "change" && toast.text
         ? toast.text
-        : (shown.section.rest ?? AT_REST);
+        : section === "keys"
+          ? (keysFoot ?? (settings.keys && keysRestText(settings.keys)) ?? AT_REST)
+          : (shown.section.rest ?? AT_REST);
   const notes = section === "general" ? settings.notes.filter((n) => n.topic === "general") : [];
   return (
     <div className="hold-settings">
@@ -293,16 +311,25 @@ export function SettingsWindow({
             >
               <span className="hold-set-nav-name">{s.name}</span>
               {searching && found > 0 && <span className="hold-set-nav-badge">{found}</span>}
+              {!searching && s.id === "keys" && settings.notDefault.keys > 0 && (
+                <span className="hold-set-nav-badge" title={settings.notDefault.keys > 1 ? `${settings.notDefault.keys} modifiés` : "1 modifié"}>
+                  {settings.notDefault.keys}
+                  {/* (the word goes under 840 px: « 2 », spec 0.8.1) */}
+                  <span className="hold-set-nav-badge-word">{settings.notDefault.keys > 1 ? " modifiés" : " modifié"}</span>
+                </span>
+              )}
             </button>
           ))}
         </nav>
         <main className="hold-set-main">
           {/* (a box of its own only under 560 px of height, where the head scrolls with the page: spec 0.8.1) */}
           <div ref={scrollRef} className="hold-set-scroll">
-            <div className="hold-set-head">
-              <h1>{shown.section.name}</h1>
-              <p>{searching ? foundText(shown.found, query.trim()) : shown.section.lead}</p>
-            </div>
+            {section !== "keys" && (
+              <div className="hold-set-head">
+                <h1>{shown.section.name}</h1>
+                <p>{searching ? foundText(shown.found, query.trim()) : shown.section.lead}</p>
+              </div>
+            )}
             {broken && (
               <Banner
                 tone="error"
@@ -340,7 +367,26 @@ export function SettingsWindow({
                 </button>
               </Banner>
             )}
-            <div ref={mainRef} className="hold-set-form" aria-disabled={broken ? true : undefined} data-locked={broken ? true : undefined}>
+            {section === "keys" && settings.keys && (
+              <KeysSection
+                ctx={{
+                  keys: settings.keys,
+                  notes: settings.notes,
+                  locked: broken !== null,
+                  onFoot: setKeysFoot,
+                  openFile: () => send("settings_open_file", settingsOpenFile()),
+                  title: shown.section.name,
+                  lead: searching ? foundText(shown.found, query.trim()) : shown.section.lead,
+                }}
+              />
+            )}
+            <div
+              ref={mainRef}
+              hidden={section === "keys"}
+              className="hold-set-form"
+              aria-disabled={broken ? true : undefined}
+              data-locked={broken ? true : undefined}
+            >
               {shown.blocks.map((block) => (
                 <section key={block.name || "_"} className="hold-set-block">
                   {block.name && <h2 className="hold-set-cap">{block.name}</h2>}
@@ -370,6 +416,16 @@ export function SettingsWindow({
             {!broken && toast?.kind === "change" && toast.undoable && (
               <button type="button" className="hold-set-button" onClick={() => send("settings_undo", settingsUndo())}>
                 Annuler
+              </button>
+            )}
+            {!broken && section === "keys" && (
+              <button
+                type="button"
+                className="hold-set-reset"
+                disabled={(settings.keys?.changes ?? 0) === 0}
+                onClick={() => send("keymap_reset", keymapReset(null))}
+              >
+                Tout rétablir
               </button>
             )}
             {!broken && resettable && (

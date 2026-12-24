@@ -122,6 +122,8 @@ async function render(browser, base, shot) {
         invoke: async (cmd, args) => {
           if (cmd === "get_snapshot") return snap;
           if (cmd === "preview_text") return text;
+          // Raccourcis clavier: what the scene's combination answers (states.cjs, lot 6)
+          if (cmd === "keymap_try") return snap.keyTry ?? { kind: "free", keys: args.keys, shown: args.keys };
           if (cmd === "rows")
             return {
               generation: args.generation,
@@ -164,6 +166,8 @@ async function render(browser, base, shot) {
     if (shot.settingsAct?.type) await page.fill(".hold-set-search input", shot.settingsAct.type);
     if (shot.settingsAct?.click) await page.click(shot.settingsAct.click);
     if (shot.settingsAct?.key) await page.keyboard.press(shot.settingsAct.key);
+    if (shot.settingsAct?.fill) await page.fill(shot.settingsAct.fill[0], shot.settingsAct.fill[1]);
+    for (const k of shot.settingsAct?.press ?? []) await page.keyboard.press(k);
     await page.mouse.move(width - 1, height - 1);
     const file = path.join(outDir, `app-${shot.name}-${theme}.png`);
     await page.screenshot({ path: file });

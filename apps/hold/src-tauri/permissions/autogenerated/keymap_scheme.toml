@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-keymap-scheme"
+description = "Enables the keymap_scheme command without any pre-configured scope."
+commands.allow = ["keymap_scheme"]
+
+[[permission]]
+identifier = "deny-keymap-scheme"
+description = "Denies the keymap_scheme command without any pre-configured scope."
+commands.deny = ["keymap_scheme"]

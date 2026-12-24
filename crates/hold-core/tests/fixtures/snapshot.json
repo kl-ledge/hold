@@ -1229,7 +1229,8 @@
         "wrap": true,
         "lineNumbers": false,
         "encoding": "auto"
-      }
+      },
+      "keyScheme": "hold"
     },
     "defaults": {
       "showHidden": false,
@@ -1318,7 +1319,8 @@
         "wrap": true,
         "lineNumbers": false,
         "encoding": "auto"
-      }
+      },
+      "keyScheme": "hold"
     },
     "open": false,
     "berth": "windows",
@@ -1337,10 +1339,12 @@
       "copies": 0,
       "search": 0,
       "archives": 0,
-      "viewer": 0
+      "viewer": 0,
+      "keys": 0
     },
     "favorites": [],
-    "drives": []
+    "drives": [],
+    "keys": null
   },
   "theme": {
     "theme": "dark",

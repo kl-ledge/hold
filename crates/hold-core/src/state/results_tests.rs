@@ -608,7 +608,10 @@ fn f2_renames_a_result_and_does_not_search_again() {
         ctrl: true,
         ..crate::keymap::KeyPress::default()
     };
-    let action = crate::keymap::match_key(&crate::keymap::default_keymap(), &press);
+    let action = crate::keymap::match_key(
+        &crate::keymap::default_keymap(crate::keymap::KeyScheme::Hold),
+        &press,
+    );
     assert_eq!(action, Some(Action::Refresh));
     assert!(!act(&mut core, Action::Refresh).find.is_empty());
     let (mut core, _, _) = four();
@@ -924,7 +927,7 @@ fn shift_enter_reads_the_size_and_date_of_its_results() {
 fn shift_enter_is_a_key_of_ctrl_f_s_list() {
     use crate::keymap::{KeyContext, default_keymap};
     let keys = |a: Action| -> Vec<(String, KeyContext)> {
-        default_keymap()
+        default_keymap(crate::keymap::KeyScheme::Hold)
             .into_iter()
             .filter(|b| b.action == a)
             .map(|b| (b.keys, b.context))

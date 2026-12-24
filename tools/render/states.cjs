@@ -1353,3 +1353,48 @@ STATES.push(
   { name: "bas-parametres-general-683x384", state: "normal", settingsSection: "Général", size: [683, 384] },
   { name: "bas-parametres-affichage-683x384", state: "normal", settingsSection: "Affichage", size: [683, 384] },
 );
+// Raccourcis clavier (PR 10): the real lines Rust sends with the window open (apps/hold/src/settings/keys.fixture.json:
+// 130 lines, 4 changes), each scene as its mockup draws it
+const KEYS = require("../../apps/hold/src/settings/keys.fixture.json");
+const keysScene = (more) => (s) => {
+  s.settings.keys = structuredClone(KEYS.keys);
+  s.settings.notDefault.keys = KEYS.keys.changes;
+  s.settings.notes = [];
+  if (more) more(s);
+};
+const SWAP_CELL = '.hold-keys-row[data-action="swapPanes"] .hold-keys-cell >> nth=0';
+const KEY_SCENES = {
+  raccourcis: [keysScene(), undefined],
+  saisie: [keysScene(), { click: SWAP_CELL }],
+  conflit: [keysScene((s) => (s.keyTry = KEYS.tryTaken)), { click: SWAP_CELL, press: ["Alt+ArrowDown"] }],
+  reservee: [keysScene((s) => (s.keyTry = KEYS.tryWin)), { click: SWAP_CELL, press: ["Meta+KeyE"] }],
+  notes: [keysScene((s) => (s.settings.notes = structuredClone(KEYS.notes))), undefined],
+  grisees: [keysScene(), { click: '.hold-keys-pill >> text="Fenêtre et outils"' }],
+  schema: [keysScene(), { click: '[role="radio"] >> text="Explorateur"' }],
+  vide: [keysScene(), { fill: [".hold-keys-search input", "ctrl alt y"] }],
+  filtre: [keysScene(), { click: ".hold-keys-bykey", press: ["F5"] }],
+};
+for (const [scene, [ops, act]] of Object.entries(KEY_SCENES)) {
+  LOT6[`keys-${scene}`] = ops;
+  STATES.push({
+    name: `parametres-${scene}`,
+    state: "normal",
+    ops6: `keys-${scene}`,
+    settingsSection: "Raccourcis clavier",
+    settingsAct: act,
+    mockup: { file: "lot-6/Parametres.dc.html", props: { scene }, themes: true },
+  });
+}
+
+// 0.8.1, Raccourcis narrow (spec « Raccourcis clavier », under 1040) and low (« Raccourcis s'ouvre défilé jusqu'à sa
+// recherche »), next to the mockups etroit/Raccourcis760, Raccourcis680, Conflit680 and Raccourcis683x384
+for (const [name, scene, size] of [
+  ["etroit-raccourcis-760", "raccourcis", [760, 800]],
+  ["etroit-raccourcis-680", "raccourcis", [680, 800]],
+  ["etroit-raccourcis-960", "raccourcis", [960, 800]],
+  ["etroit-conflit-680", "conflit", [680, 1200]],
+  ["bas-raccourcis-683x384", "raccourcis", [683, 384]],
+]) {
+  const [, act] = KEY_SCENES[scene];
+  STATES.push({ name, state: "normal", ops6: `keys-${scene}`, settingsSection: "Raccourcis clavier", settingsAct: act, size });
+}
