@@ -28,7 +28,8 @@ pub const MARKED: u8 = 4;
 /// [`icons`]; `..` has a plain folder's); `flags` are [`HIDDEN`], [`LINK`] and [`MARKED`];
 /// `attributes`, while the Attr. column is shown (`display.columns`), the letters of
 /// [`attributes`] (empty for `..`). With Ext. not shown, the name keeps its extension and
-/// `ext` is empty.
+/// `ext` is empty. When the columns shown or their order change, every tab's rows get a new
+/// generation, so a view drops the rows it kept; a width alone changes no row.
 pub type Row = (
     String,
     String,

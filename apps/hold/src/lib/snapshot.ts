@@ -1039,7 +1039,7 @@ export const ROW_LINK = 2;
 export const ROW_MARKED = 4;
 
 /** One row: name, ext., size, modified, kind, icon key (`null` until icons come), flags. */
-/** `attributes`: while the Attr. column is shown, `L` read-only, `C` hidden, `S` system, `A` archive (empty without any, and for `..`); `null` otherwise. With Ext. not shown, `name` keeps its extension and `ext` is empty. */
+/** `attributes`: while the Attr. column is shown, `L` read-only, `C` hidden, `S` system, `A` archive (empty without any, and for `..`); `null` otherwise. With Ext. not shown, `name` keeps its extension and `ext` is empty. When the columns shown or their order change, every tab's rows get a new generation (the rows kept are dropped); a width alone changes no row. */
 export type Row = [
   name: string,
   ext: string,

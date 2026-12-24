@@ -639,6 +639,21 @@ impl Core {
             .count()
     }
 
+    /// The columns were `before`: when the ones shown or their order changed, every tab's rows
+    /// do (an extension in the name, the attributes), so they get a new generation and the
+    /// view asks for them again. A width alone changes no row.
+    fn columns_changed(&mut self, before: &[crate::settings::Column]) {
+        let ids = |c: &[crate::settings::Column]| c.iter().map(|c| c.id).collect::<Vec<_>>();
+        if ids(before) == ids(&self.prefs.display.columns) {
+            return;
+        }
+        for p in 0..self.panes.len() {
+            for t in 0..self.panes[p].tabs.len() {
+                self.rows_changed(p, t);
+            }
+        }
+    }
+
     /// Sets one setting; gives the change that puts the old value back.
     fn set_setting(&mut self, change: SettingChange, fx: &mut Effects) -> SettingChange {
         match change {
@@ -690,7 +705,9 @@ impl Core {
             }
             SettingChange::Columns(v) => {
                 let v = crate::settings::columns_kept(v);
-                SettingChange::Columns(swap(&mut self.prefs.display.columns, v))
+                let before = swap(&mut self.prefs.display.columns, v);
+                self.columns_changed(&before);
+                SettingChange::Columns(before)
             }
             SettingChange::UiScale(v) => {
                 SettingChange::UiScale(swap(&mut self.prefs.display.ui_scale, v))
@@ -893,7 +910,9 @@ impl Core {
         pref!("startupTabs", startup.tabs);
         pref!("startupPanes", startup.panes);
         pref!("uiScale", display.ui_scale);
+        let columns = self.prefs.display.columns.clone();
         pref!("columns", display.columns);
+        self.columns_changed(&columns);
         pref!("newTabView", panes.new_tab_view);
         pref!("newTabSort", panes.new_tab_sort);
         pref!("newTabPath", panes.new_tab_path);
