@@ -77,3 +77,30 @@ test("a click does not take the keyboard from the list", () => {
   quit.dispatchEvent(down);
   expect(down.defaultPrevented).toBe(true);
 });
+
+test("under 1080 px a label is short (F7 Dossier) and the tooltip gives it whole; the name is always whole", () => {
+  const before = window.matchMedia;
+  const width = (px: number) => {
+    window.matchMedia = (query: string) =>
+      ({
+        matches: query === "(width < 1080px)" && px < 1080,
+        media: query,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }) as unknown as MediaQueryList;
+  };
+  try {
+    width(720);
+    render(<FunctionBar keys={keys} act={() => {}} />);
+    const f7 = screen.getByRole("button", { name: "F7 Nouveau dossier" });
+    expect(f7.getAttribute("title")).toBe("F7 Nouveau dossier");
+    expect(f7.querySelector(".hold-fkey-label")?.getAttribute("data-short")).toBe("Dossier");
+    expect(screen.getByRole("button", { name: "F5 Copier" }).querySelector(".hold-fkey-label")?.hasAttribute("data-short")).toBe(false);
+    cleanup();
+    width(1280);
+    render(<FunctionBar keys={keys} act={() => {}} />);
+    expect(screen.getByRole("button", { name: "F7 Nouveau dossier" }).hasAttribute("title")).toBe(false);
+  } finally {
+    window.matchMedia = before;
+  }
+});
