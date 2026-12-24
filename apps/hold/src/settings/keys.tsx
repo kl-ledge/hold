@@ -786,7 +786,13 @@ function KeyLine({
               </>
             );
           } else {
-            content = <span className="hold-keys-none">{i === 0 ? "Non attribué" : "—"}</span>;
+            // (under 1040 px an empty second one reads « ou — », where to click to add one: owner's decision A, 2026-12-24)
+            content = (
+              <>
+                {i === 1 && <span className="hold-keys-or">ou</span>}
+                <span className="hold-keys-none">{i === 0 ? "Non attribué" : "—"}</span>
+              </>
+            );
           }
           return (
             <button
