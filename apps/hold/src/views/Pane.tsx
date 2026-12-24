@@ -1,5 +1,8 @@
 import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { cellsOf, DEFAULT_COLUMNS, tracksOf, withPulled } from "../lib/columns";
+
+/** No colour rule. */
+const NO_COLORS: readonly string[] = [];
 import { intents } from "../lib/ipc";
 import { send } from "../lib/send";
 import type { Steer } from "../lib/followCursor";
@@ -69,6 +72,7 @@ export function Pane({
   quietAlert = false,
   jump = null,
   columns = DEFAULT_COLUMNS,
+  colors = NO_COLORS,
   act,
   onLayout,
   steer,
@@ -92,6 +96,8 @@ export function Pane({
   quietAlert?: boolean;
   jump?: { text: string; mode: JumpMode } | null;
   columns?: readonly Column[];
+  /** Each colour rule's colour as drawn (`fileColors`, darkened in the light theme), at the index a row's 9th cell gives. */
+  colors?: readonly string[];
   act: (action: Action) => void;
   onLayout: (pageRows: number, columns: number) => void;
   steer: Steer;
@@ -167,10 +173,10 @@ export function Pane({
       {tab.view === "details" ? (
         <>
           <ColumnHeaders tab={tab} cells={cells} onPull={onPull} />
-          <FileList tab={tab} cells={cells} cache={cache} onLayout={onLayout} steer={steer} />
+          <FileList tab={tab} cells={cells} colors={colors} cache={cache} onLayout={onLayout} steer={steer} />
         </>
       ) : (
-        <IconGrid tab={tab} cache={cache} onLayout={onLayout} steer={steer} />
+        <IconGrid tab={tab} colors={colors} cache={cache} onLayout={onLayout} steer={steer} />
       )}
       {jump !== null && <QuickJump text={jump.text} mode={jump.mode} />}
       <Summary tab={tab} />

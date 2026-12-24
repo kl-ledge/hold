@@ -30,6 +30,7 @@ pub(super) fn copy(name: &str, dest: &str) -> Work {
         folder: true,
         on_conflict: OnConflict::Ask,
         answers: Vec::new(),
+        asked: Vec::new(),
     }
 }
 
@@ -75,6 +76,7 @@ pub(super) fn conflict(name: &str) -> Conflict {
         modified_ms: 0,
     };
     Conflict {
+        source: p(r"D:\").join(name),
         name: name.into(),
         folder: p(r"E:\S"),
         new: facts,
@@ -821,6 +823,7 @@ fn a_locked_archive_fails_without_a_window() {
         dest: p(r"E:\S"),
         on_conflict: OnConflict::Ask,
         answers: Vec::new(),
+        asked: Vec::new(),
     };
     for wrong in [false, true] {
         let (id, _) = core.agent_start(agent, work.clone(), true);

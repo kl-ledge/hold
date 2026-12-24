@@ -317,6 +317,7 @@ fn an_agent_s_copy_runs_out_of_sight() {
             folder: true,
             on_conflict: OnConflict::Ask,
             answers: Vec::new(),
+            asked: Vec::new(),
         };
         core.agent_start(agent, work, true).1
     });
@@ -349,6 +350,7 @@ fn agent_copy(r: &Rig) -> OpId {
             folder: true,
             on_conflict: OnConflict::Ask,
             answers: Vec::new(),
+            asked: Vec::new(),
         };
         core.agent_start(agent, work, true).1
     });
@@ -373,6 +375,7 @@ fn agent_asks(fake: &Arc<FakeOps>) -> Arc<Answered> {
                 modified_ms: 0,
             };
             let answer = ctl.ask(vec![Conflict {
+                source: PathBuf::from(r"D:\a.txt"),
                 name: "a.txt".into(),
                 folder: to,
                 new: facts,
@@ -515,6 +518,7 @@ fn question_blocks_op_thread_not_hub() {
     let got = answered.clone();
     r.ops.behave(move |_, ctl| {
         let conflict = Conflict {
+            source: PathBuf::from(r"D:\a.txt"),
             name: "a.txt".into(),
             folder: PathBuf::from(r"E:\un"),
             new: Facts {

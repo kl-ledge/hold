@@ -915,6 +915,7 @@ mod refusals {
             folder,
             on_conflict: OnConflict::Ask,
             answers: Vec::new(),
+            asked: Vec::new(),
         }
     }
 

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-keymap-reset"
+description = "Enables the keymap_reset command without any pre-configured scope."
+commands.allow = ["keymap_reset"]
+
+[[permission]]
+identifier = "deny-keymap-reset"
+description = "Denies the keymap_reset command without any pre-configured scope."
+commands.deny = ["keymap_reset"]

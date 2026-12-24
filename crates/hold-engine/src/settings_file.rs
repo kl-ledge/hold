@@ -64,6 +64,10 @@ struct SettingsShared {
     /// How many times the file was read (the tests).
     #[cfg(test)]
     reads: std::sync::atomic::AtomicUsize,
+    /// How many times the thread waited, and how many of those waits ended before
+    /// [`CHECK_EVERY`]: woken by a change, or by Windows without one (the tests).
+    #[cfg(test)]
+    waits: [std::sync::atomic::AtomicUsize; 2],
 }
 
 /// What looking at the file found.
@@ -99,7 +103,8 @@ impl SettingsShared {
     /// changed by hand, it is read and nothing is written over it, the settings read going
     /// to the state, which offers its own again with them; unreadable (broken, or held by
     /// another program), nothing is written and the change waits. `true` when a change
-    /// waits for the file: the thread then looks at it again a moment later, not at once.
+    /// waits for the file, or for a save that failed: the thread then tries again a moment
+    /// later, not at once.
     fn write_pending(&self) -> bool {
         match self.check() {
             // (what waited was dropped with the reading, under the lock)
@@ -122,10 +127,17 @@ impl SettingsShared {
                 disk.document = document;
                 disk.bytes = Some(bytes);
                 disk.settings = Some(settings);
+                false
             }
-            Err(e) => self.out.log(&format!("settings: save failed: {e}")),
+            Err(e) => {
+                // (under Windows, another program holding the file a moment: the change
+                // waits, unless a newer one came meanwhile, and is tried again a moment
+                // later, not at once)
+                self.out.log(&format!("settings: save failed: {e}"));
+                lock(&self.pending).get_or_insert(settings);
+                true
+            }
         }
-        false
     }
 
     /// Reads the file if it changed outside Hold, and says so.
@@ -238,6 +250,8 @@ impl SettingsDisk {
             }),
             #[cfg(test)]
             reads: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(test)]
+            waits: Default::default(),
         });
         let weak = Arc::downgrade(&shared);
         let _ = std::thread::Builder::new()
@@ -270,13 +284,13 @@ impl SettingsDisk {
     }
 
     /// Writes what waits now, on this thread, and waits for a write in progress. A change
-    /// that waits for an unreadable file is not written (Hold quitting: it is lost, and
-    /// logged).
+    /// that waits for an unreadable file, or whose save fails, is not written (Hold quitting:
+    /// it is lost, and logged).
     pub fn flush(&self) {
         if self.shared.write_pending() {
             self.shared
                 .out
-                .log("settings: the last change not written (settings.json unreadable, or read again just now)");
+                .log("settings: the last change not written (settings.json unreadable, read again just now, or the save failed)");
         }
     }
 
@@ -284,6 +298,15 @@ impl SettingsDisk {
     #[cfg(test)]
     pub fn reads(&self) -> usize {
         self.shared.reads.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// How many times the thread waited, and how many of those waits ended early (the tests).
+    #[cfg(test)]
+    pub fn waits(&self) -> (usize, usize) {
+        let [waits, early] = &self.shared.waits;
+        let load =
+            |n: &std::sync::atomic::AtomicUsize| n.load(std::sync::atomic::Ordering::Relaxed);
+        (load(waits), load(early))
     }
 
     /// Looks at the file now, on this thread (the tests).
@@ -303,12 +326,21 @@ fn run(weak: &Weak<SettingsShared>) {
         {
             let pending = lock(&shared.pending);
             if pending.is_none() || waits {
-                drop(
-                    shared
-                        .wake
-                        .wait_timeout(pending, CHECK_EVERY)
-                        .unwrap_or_else(PoisonError::into_inner),
-                );
+                let (pending, waited) = shared
+                    .wake
+                    .wait_timeout(pending, CHECK_EVERY)
+                    .unwrap_or_else(PoisonError::into_inner);
+                drop(pending);
+                #[cfg(test)]
+                {
+                    use std::sync::atomic::Ordering::Relaxed;
+                    shared.waits[0].fetch_add(1, Relaxed);
+                    if !waited.timed_out() {
+                        shared.waits[1].fetch_add(1, Relaxed);
+                    }
+                }
+                #[cfg(not(test))]
+                let _ = waited;
             }
         }
         // (`write_pending` looks at the file first: an edit made by hand is never written
@@ -355,6 +387,94 @@ mod tests {
         }
         fn disconnect(&self) {}
         fn log(&self, _: &str) {}
+    }
+
+    /// What the thread logs (the tests).
+    #[derive(Default)]
+    struct Logged(Mutex<Vec<String>>);
+
+    impl Outside for Logged {
+        fn publish(&self, _: &Snapshot) {}
+        fn open(&self, _: &Path, _: bool) -> Result<(), OpenFailure> {
+            Ok(())
+        }
+        fn quit(&self) {}
+        fn is_dir(&self, _: &Path) -> bool {
+            false
+        }
+        fn launch(&self, _: &str, _: &str, _: &Path) -> Result<(), String> {
+            Ok(())
+        }
+        fn edit(&self, _: Option<&str>, _: &Path) -> Result<(), String> {
+            Ok(())
+        }
+        fn connect(&self, _: &AccountJob) -> Result<bool, ConnectError> {
+            Ok(false)
+        }
+        fn disconnect(&self) {}
+        fn log(&self, line: &str) {
+            self.0.lock().unwrap().push(line.to_string());
+        }
+    }
+
+    /// A save that fails (under Windows, another program holding the file a moment) loses
+    /// nothing: the change still waits, the thread tries again a moment later and not at
+    /// once, and the setting reaches the disk once the save works.
+    #[test]
+    fn a_save_that_fails_is_tried_again_and_loses_nothing() {
+        let dir = std::env::temp_dir().join(format!("hold-settings-retry-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let start = Settings::default();
+        let (document, bytes) = settings::save_merged(&path, &Value::Null, &start).unwrap();
+        let logged = Arc::new(Logged::default());
+        let disk = SettingsDisk::start(
+            SettingsStart {
+                path: path.clone(),
+                read: Some((document, bytes)),
+            },
+            start.clone(),
+            logged.clone(),
+            Box::new(|_| {}),
+        );
+        // the save's temporary file cannot be made: a folder holds its name
+        let tmp = dir.join("settings.json.tmp");
+        fs::create_dir_all(&tmp).unwrap();
+        let mut changed = start.clone();
+        changed.letters = Letters::QuickJump;
+        disk.offer(changed.clone());
+        disk.flush();
+        assert_eq!(letters_on_disk(&path), start.letters, "not saved yet");
+        assert!(
+            logged
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|l| l.contains("save failed")),
+            "said: {:?}",
+            logged.0.lock().unwrap()
+        );
+        // still failing: tried again about once a second, not in a loop
+        let reads = disk.reads();
+        std::thread::sleep(CHECK_EVERY * 2 + CHECK_EVERY / 2);
+        let more = disk.reads() - reads;
+        assert!(
+            more <= 6,
+            "read the file {more} times in 2.5 s while the save failed"
+        );
+        assert_eq!(letters_on_disk(&path), start.letters, "still not saved");
+        // the save works again: the change, kept, reaches the disk
+        fs::remove_dir(&tmp).unwrap();
+        disk.flush();
+        assert_eq!(
+            letters_on_disk(&path),
+            Letters::QuickJump,
+            "saved once it works"
+        );
+        drop(disk);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     fn letters_on_disk(path: &Path) -> Letters {

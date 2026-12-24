@@ -468,6 +468,7 @@ mod tests {
             folder: false,
             on_conflict: OnConflict::Ask,
             answers: Vec::new(),
+            asked: Vec::new(),
         }
     }
 
