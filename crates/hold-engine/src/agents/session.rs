@@ -24,6 +24,9 @@ pub(super) const RUNNING: usize = 8;
 /// How many requests of a session may wait; past it, no more are read.
 const WAITING: usize = 64;
 
+/// The longest name of a client, in characters.
+const NAME: usize = 64;
+
 const TOO_LONG: &str = "La réponse est trop longue : demandez moins d'éléments.";
 pub(super) const BROKEN: &str = "Une erreur interne de Hold a interrompu cette demande.";
 
@@ -104,7 +107,7 @@ pub(super) fn run(agents: &Arc<Agents>, wire: Box<dyn Wire>) {
         let _ = write_frame(&mut writer, &refused);
         return;
     }
-    let _connected = Connected::new(agents, hello.client);
+    let _connected = Connected::new(agents, client_name(&hello.client));
     if write_frame(&mut writer, &Welcome::Ready { protocol: PROTOCOL }).is_err() {
         return;
     }
@@ -118,6 +121,17 @@ pub(super) fn run(agents: &Arc<Agents>, wire: Box<dyn Wire>) {
     });
     let _ending = Ending(session.clone());
     session.read(reader);
+}
+
+/// The name a client gives itself, fit to be shown to the person: on one line, [`NAME`]
+/// characters at most, never empty.
+fn client_name(given: &str) -> String {
+    let shown: String = given.chars().filter(|c| !c.is_control()).collect();
+    let name: String = shown.trim().chars().take(NAME).collect();
+    match name.trim_end() {
+        "" => "agent".into(),
+        name => name.into(),
+    }
 }
 
 fn other_protocol(theirs: u32) -> String {
