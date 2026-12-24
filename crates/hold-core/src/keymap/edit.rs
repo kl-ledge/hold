@@ -148,6 +148,17 @@ fn defaults_by_action(scheme: KeyScheme) -> Vec<(Action, Vec<String>)> {
     keys_by_action(scheme, &Value::Null)
 }
 
+/// The combination Quitter keeps (ADR 0004): its cell is fixed, the other one is free.
+pub(crate) const QUIT_KEEPS: &str = "Alt+F4";
+
+/// Whether `action`'s cell `slot` is Quitter's that holds Alt F4.
+fn holds_quit_keeps(table: &[(Action, Vec<String>)], action: Action, slot: usize) -> bool {
+    action == Action::Quit
+        && keys_of(table, action)
+            .get(slot)
+            .is_some_and(|k| k == QUIT_KEEPS)
+}
+
 fn keys_of(table: &[(Action, Vec<String>)], action: Action) -> &[String] {
     table
         .iter()
@@ -206,7 +217,7 @@ pub fn refused(action: Action, keys: &str) -> Option<Refusal> {
     if WINDOWS_KEEPS.contains(&keys) {
         return Some(Refusal::Windows);
     }
-    if keys == "Alt+F4" && action != Action::Quit {
+    if keys == QUIT_KEEPS && action != Action::Quit {
         return Some(Refusal::Quit);
     }
     let has = |m: &str| keys.split('+').any(|p| p == m) && keys != "+";
@@ -335,6 +346,9 @@ fn wanted(
         }
     }
     let now = keys_by_action(scheme, overrides);
+    if keys != QUIT_KEEPS && holds_quit_keeps(&now, action, slot) {
+        return Err(refuse(shown_keys, Refusal::Quit));
+    }
     let mut by = Vec::new();
     for (a, k) in &cells {
         for (b, ks) in &now {
@@ -352,11 +366,13 @@ fn wanted(
             }
         }
     }
-    // « Échanger »: one other action, this one had a combination there, and the other can
-    // take it without taking it from a third
+    // « Échanger »: one other action, in Hold already (one not yet is only taken from,
+    // decision 16), this one had a combination there, and the other can take it without
+    // taking it from a third
     let old = keys_of(&now, action).get(slot).cloned();
     let swap = param.is_none()
         && by.len() == 1
+        && by[0].action.is_coded()
         && old.as_ref().is_some_and(|old| {
             let other = by[0].action;
             *old != keys
@@ -422,6 +438,12 @@ pub fn set_key(
             return Err(KeyTry::Refused {
                 shown: String::new(),
                 reason: Refusal::NotYet,
+            });
+        }
+        if holds_quit_keeps(&before, action, slot) {
+            return Err(KeyTry::Refused {
+                shown: shown(QUIT_KEEPS),
+                reason: Refusal::Quit,
             });
         }
         let line = CatalogLine::of(action);
