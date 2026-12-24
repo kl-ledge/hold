@@ -435,7 +435,7 @@ Validées entre 08:30Z et 08:32Z, « avec les recommandations », sauf la 6. Les
 - **Lecteur coché dont l'index se construit** : « en construction · 62 % » à la place du nombre de noms (sur le modèle du lot 5, « Index en construction : D: 62 % »).
 - **Groupe vide** : « Aucun favori ».
 
-## Compléments pour les PR 6 à 12, et restes des PR 4 et 5 (à faire valider par le propriétaire, 2026-12-24)
+## Compléments pour les PR 6 à 12, et restes des PR 4 et 5 (validés par le propriétaire le 2026-12-24 à 12:14Z, avec la correction de 12:11Z : pas de Réessayer ni d'Ignorer)
 
 Relevé d'avance par design-ux (annuler, vide, en cours, erreur), complété par dev-back et dev-front.
 
