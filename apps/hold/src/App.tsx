@@ -15,6 +15,8 @@ import { AccountDialog } from "./views/AccountDialog";
 import { ConflictDialog } from "./views/ConflictDialog";
 import { CopiesWindow } from "./views/CopiesWindow";
 import { FunctionBar } from "./views/FunctionBar";
+import { Summary } from "./views/Summary";
+import { useMedia } from "./lib/useNarrow";
 import { MaskDialog } from "./views/MaskDialog";
 import { OpDialog, RoomDialog } from "./views/OpDialog";
 import { Pane } from "./views/Pane";
@@ -47,6 +49,9 @@ interface Jump {
   text: string;
   mode: JumpMode;
 }
+
+/** The window's height under which the panes' status lines fold into the command line (spec 0.8.1). */
+const LOW = "(height < 480px)";
 
 /**
  * Root view of Hold's window: the title bar; the bench with its one or two panes, side by side
@@ -496,6 +501,8 @@ export function App() {
     setLine(text);
   }, []);
   const active = snapshot?.panes[snapshot.activePane];
+  // under 480 px of height the panes' status lines fold into the command line (spec 0.8.1, « La hauteur »)
+  const low = useMedia(LOW);
   // (one key: the same view when it changes side)
   const quick = snapshot?.preview ? <PreviewPane key="preview" ref={quickView} preview={snapshot.preview} paused={snapshot.viewer !== null} /> : null;
   return (
@@ -555,6 +562,7 @@ export function App() {
             history={history}
             onPick={pick}
             onHistoryClose={closeHistory}
+            status={low && active ? <Summary tab={active.tab} className="hold-cmdline-status" /> : undefined}
           />
         )}
       </div>

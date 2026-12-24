@@ -132,6 +132,11 @@ export function SettingsWindow({
   const searchRef = useRef<HTMLInputElement>(null);
   const navRef = useRef<HTMLElement>(null);
   const mainRef = useRef<HTMLDivElement>(null);
+  // under 560 px of height the page scrolls with its head: a section opens at its top (spec 0.8.1)
+  const scrollRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [current]);
   const facts: FactContext = {
     berth: settings.berth !== null,
     followsBerth: settings.berth !== null && settings.values.theme === "berth",
@@ -292,57 +297,60 @@ export function SettingsWindow({
           ))}
         </nav>
         <main className="hold-set-main">
-          <div className="hold-set-head">
-            <h1>{shown.section.name}</h1>
-            <p>{searching ? foundText(shown.found, query.trim()) : shown.section.lead}</p>
-          </div>
-          {broken && (
-            <Banner
-              tone="error"
-              title="settings.json a été modifié hors de Hold et ne se lit plus. Hold ne l’écrase pas : réparez-le, et les réglages reviennent."
-              detail={broken.reason}
-            >
-              <button type="button" className="hold-set-banner-button" data-primary onClick={() => send("settings_open_file", settingsOpenFile())}>
-                Ouvrir settings.json
-              </button>
-            </Banner>
-          )}
-          {section === "general" && settings.file.state === "setAside" && (
-            <Banner
-              tone="warn"
-              title="settings.json ne se lisait pas au lancement : Hold l’a mis de côté et a repris les réglages par défaut."
-              detail={settings.file.backup.split(/[\\/]/).pop() ?? settings.file.backup}
-            >
-              <button type="button" className="hold-set-banner-button" onClick={() => send("settings_show_backup", settingsShowBackup())}>
-                Ouvrir le dossier
-              </button>
-            </Banner>
-          )}
-          {notes.length > 0 && (
-            <Banner
-              tone="warn"
-              title={
-                notes.length > 1
-                  ? `${notes.length} réglages de settings.json n’ont pas été compris ; ils restent dans le fichier.`
-                  : "1 réglage de settings.json n’a pas été compris ; il reste dans le fichier."
-              }
-              detail={notes.map((n) => n.text).join(" · ")}
-            >
-              <button type="button" className="hold-set-banner-button" onClick={() => send("settings_open_file", settingsOpenFile())}>
-                Ouvrir settings.json
-              </button>
-            </Banner>
-          )}
-          <div ref={mainRef} className="hold-set-form" aria-disabled={broken ? true : undefined} data-locked={broken ? true : undefined}>
-            {shown.blocks.map((block) => (
-              <section key={block.name || "_"} className="hold-set-block">
-                {block.name && <h2 className="hold-set-cap">{block.name}</h2>}
-                {block.rows.map((row) => (
-                  <SettingRow key={row.id} row={row} found={searching} />
-                ))}
-              </section>
-            ))}
-            {searching && shown.found === 0 && <p className="hold-set-none">Aucun réglage pour « {query.trim()} ».</p>}
+          {/* (a box of its own only under 560 px of height, where the head scrolls with the page: spec 0.8.1) */}
+          <div ref={scrollRef} className="hold-set-scroll">
+            <div className="hold-set-head">
+              <h1>{shown.section.name}</h1>
+              <p>{searching ? foundText(shown.found, query.trim()) : shown.section.lead}</p>
+            </div>
+            {broken && (
+              <Banner
+                tone="error"
+                title="settings.json a été modifié hors de Hold et ne se lit plus. Hold ne l’écrase pas : réparez-le, et les réglages reviennent."
+                detail={broken.reason}
+              >
+                <button type="button" className="hold-set-banner-button" data-primary onClick={() => send("settings_open_file", settingsOpenFile())}>
+                  Ouvrir settings.json
+                </button>
+              </Banner>
+            )}
+            {section === "general" && settings.file.state === "setAside" && (
+              <Banner
+                tone="warn"
+                title="settings.json ne se lisait pas au lancement : Hold l’a mis de côté et a repris les réglages par défaut."
+                detail={settings.file.backup.split(/[\\/]/).pop() ?? settings.file.backup}
+              >
+                <button type="button" className="hold-set-banner-button" onClick={() => send("settings_show_backup", settingsShowBackup())}>
+                  Ouvrir le dossier
+                </button>
+              </Banner>
+            )}
+            {notes.length > 0 && (
+              <Banner
+                tone="warn"
+                title={
+                  notes.length > 1
+                    ? `${notes.length} réglages de settings.json n’ont pas été compris ; ils restent dans le fichier.`
+                    : "1 réglage de settings.json n’a pas été compris ; il reste dans le fichier."
+                }
+                detail={notes.map((n) => n.text).join(" · ")}
+              >
+                <button type="button" className="hold-set-banner-button" onClick={() => send("settings_open_file", settingsOpenFile())}>
+                  Ouvrir settings.json
+                </button>
+              </Banner>
+            )}
+            <div ref={mainRef} className="hold-set-form" aria-disabled={broken ? true : undefined} data-locked={broken ? true : undefined}>
+              {shown.blocks.map((block) => (
+                <section key={block.name || "_"} className="hold-set-block">
+                  {block.name && <h2 className="hold-set-cap">{block.name}</h2>}
+                  {block.rows.map((row) => (
+                    <SettingRow key={row.id} row={row} found={searching} />
+                  ))}
+                </section>
+              ))}
+              {searching && shown.found === 0 && <p className="hold-set-none">Aucun réglage pour « {query.trim()} ».</p>}
+            </div>
           </div>
           <footer className="hold-set-foot">
             {toast && !broken && (

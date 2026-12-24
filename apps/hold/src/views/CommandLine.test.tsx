@@ -63,6 +63,33 @@ test("« COMMANDES »: the most recent first and focused, ↑ ↓ then Entrée p
   expect(onHistoryClose).toHaveBeenCalled();
 });
 
+test("a low window: the status line shows at the right of an empty line, and gives way to what is typed", () => {
+  const status = <div className="hold-cmdline-status">5 dossiers · 9 fichiers</div>;
+  const props = {
+    prompt: "D:\\>",
+    onChange: vi.fn(),
+    fieldRef: createRef<HTMLInputElement>(),
+    history: null,
+    onPick: vi.fn(),
+    onHistoryClose: vi.fn(),
+    status,
+  };
+  const { container, rerender } = render(<CommandLine {...props} value="" />);
+  const shown = container.querySelector(".hold-cmdline .hold-cmdline-status");
+  expect(shown?.textContent).toBe("5 dossiers · 9 fichiers");
+  // after the field, inside the line
+  expect(shown?.previousElementSibling?.tagName).toBe("INPUT");
+  rerender(<CommandLine {...props} value="dir" />);
+  expect(container.querySelector(".hold-cmdline-status")).toBeNull();
+  rerender(<CommandLine {...props} value="" />);
+  expect(container.querySelector(".hold-cmdline-status")).not.toBeNull();
+});
+
+test("without a status (a window high enough), the line holds only its prompt and field", () => {
+  const { container } = line("");
+  expect(container.querySelector(".hold-cmdline-status")).toBeNull();
+});
+
 test("a click elsewhere closes « COMMANDES »", () => {
   const { onHistoryClose } = line("", ["x"]);
   fireEvent.mouseDown(document.body);

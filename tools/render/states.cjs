@@ -1347,4 +1347,9 @@ STATES.push(
   ...[683, 720, 1080].map((w) => ({ name: `etroit-fichiers-${w}`, state: "normal", size: [w, 560] })),
   ...[683, 930, 929, 845].map((w) => ({ name: `etroit-volets-${w}`, state: "normal", split: true, size: [w, 560] })),
   ...[683, 1154, 885].map((w) => ({ name: `etroit-resultats-${w}`, state: "normal", split: true, ops5: "fin", size: [w, 560] })),
+  // the height (Q3): the files window at 683 × 384 (F bar and status lines folded) and 683 × 520 (F bar folded);
+  // Paramètres at 683 × 384, its head scrolling with the page
+  ...[384, 520].map((h) => ({ name: `bas-volets-683x${h}`, state: "normal", split: true, size: [683, h] })),
+  { name: "bas-parametres-general-683x384", state: "normal", settingsSection: "Général", size: [683, 384] },
+  { name: "bas-parametres-affichage-683x384", state: "normal", settingsSection: "Affichage", size: [683, 384] },
 );

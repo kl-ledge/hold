@@ -990,3 +990,24 @@
     text-align: left;
   }
 }
+
+/* ---- 0.8.1, low (spec « Paramètres », la hauteur): under 560 px the section's head scrolls with its page; only the
+   title bar and the bottom line stay. Above, the wrapper has no box and the form scrolls alone. ---- */
+.hold-set-scroll {
+  display: contents;
+}
+@media (height < 560px) {
+  .hold-set-scroll {
+    display: block;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .hold-set-scroll > .hold-set-form {
+    flex: none;
+    overflow: visible;
+  }
+  .hold-set-nav {
+    overflow-y: auto;
+  }
+}

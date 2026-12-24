@@ -1183,6 +1183,9 @@ input:focus-visible {
 /* Scroll bars: a 6 px thumb in the line colour, 3 px from the edge (the mockup's reading state). */
 .hold-list::-webkit-scrollbar,
 .hold-set-form::-webkit-scrollbar,
+.hold-set-scroll::-webkit-scrollbar,
+.hold-set-nav::-webkit-scrollbar,
+.hold-modal::-webkit-scrollbar,
 .hold-copies::-webkit-scrollbar,
 .hold-copy-errors::-webkit-scrollbar,
 .hold-modal-names::-webkit-scrollbar,
@@ -1192,6 +1195,9 @@ input:focus-visible {
 
 .hold-list::-webkit-scrollbar-thumb,
 .hold-set-form::-webkit-scrollbar-thumb,
+.hold-set-scroll::-webkit-scrollbar-thumb,
+.hold-set-nav::-webkit-scrollbar-thumb,
+.hold-modal::-webkit-scrollbar-thumb,
 .hold-copies::-webkit-scrollbar-thumb,
 .hold-copy-errors::-webkit-scrollbar-thumb,
 .hold-modal-names::-webkit-scrollbar-thumb,
@@ -1204,6 +1210,9 @@ input:focus-visible {
 
 .hold-list::-webkit-scrollbar-track,
 .hold-set-form::-webkit-scrollbar-track,
+.hold-set-scroll::-webkit-scrollbar-track,
+.hold-set-nav::-webkit-scrollbar-track,
+.hold-modal::-webkit-scrollbar-track,
 .hold-copies::-webkit-scrollbar-track,
 .hold-copy-errors::-webkit-scrollbar-track,
 .hold-modal-names::-webkit-scrollbar-track,
@@ -2896,4 +2905,50 @@ input:focus-visible {
 
 .hold-adv .hold-modal-button.is-left {
   margin-right: auto;
+}
+
+/* ---- A low window (spec 0.8.1, « La hauteur de la fenêtre »): what folds, in this order; nothing in the settings ---- */
+
+/* A dialog never passes the window less 32 px: its content scrolls, its buttons stay in view. */
+.hold-modal {
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+}
+
+.hold-modal-buttons {
+  position: sticky;
+  bottom: -18px;
+  margin-bottom: -18px;
+  padding-bottom: 18px;
+  background: var(--at-card);
+}
+
+/* The active pane's status line at the right of the command line, under 480 px (see App). */
+.hold-cmdline-status {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--hold-font);
+  font-size: 12px;
+  color: var(--at-ink2);
+}
+
+/* 1. Under 560 px, the F bar's buttons fold (the keys still work); the copies card follows the bottom. */
+@media (height < 560px) {
+  .hold-fkeys {
+    display: none;
+  }
+
+  .hold-copies {
+    bottom: 53px;
+  }
+}
+
+/* 2. Under 480 px, the panes' status lines fold: the active pane's goes into the command line. */
+@media (height < 480px) {
+  .hold-pane .hold-summary {
+    display: none;
+  }
 }

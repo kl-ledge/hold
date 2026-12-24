@@ -211,6 +211,18 @@ test("Ctrl Tab and Ctrl Maj Tab change section, ↑ ↓ too in the list; Ctrl F 
   expect(calls).toEqual(["close"]);
 });
 
+test("a low window: the head and the form scroll together, the bottom line stays out; a section opens at its top", () => {
+  const { container } = render(<SettingsWindow settings={settings} theme={theme} />);
+  const scroll = container.querySelector<HTMLElement>(".hold-set-main > .hold-set-scroll")!;
+  expect(scroll.querySelector(".hold-set-head h1")?.textContent).toBe("Général");
+  expect(scroll.querySelector(".hold-set-form")).not.toBeNull();
+  expect(scroll.querySelector(".hold-set-foot")).toBeNull();
+  expect(container.querySelector(".hold-set-main > .hold-set-foot")).not.toBeNull();
+  scroll.scrollTop = 120;
+  fireEvent.click(screen.getByRole("button", { name: "Affichage" }));
+  expect(scroll.scrollTop).toBe(0);
+});
+
 test("the title bar: « Fichiers » brings the files window back, Réduire and Fermer", () => {
   render(<SettingsWindow settings={settings} theme={theme} />);
   fireEvent.click(screen.getByRole("button", { name: "Fichiers" }));

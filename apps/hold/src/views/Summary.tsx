@@ -11,16 +11,18 @@ export const READING_DELAY = 100;
  * goes straight from one summary to the next. What it keeps is the same tab's: a tab shown again
  * never shows the summary of the tab left. A search's results tab says where its search stands
  * instead: `Recherche… 12 430 fichiers lus · 37 trouvés · D:\Projets\2024\…`, then its end line.
- * @param props - `tab`, the active tab's view.
+ * Under 480 px of height the panes' lines fold and the active pane's is drawn at the right of the command line
+ * (`className` `hold-cmdline-status`, spec 0.8.1).
+ * @param props - `tab`, the active tab's view; `className`, where it is drawn (`hold-summary` by default).
  * @returns The summary.
  */
-export function Summary({ tab }: { tab: TabView }) {
+export function Summary({ tab, className = "hold-summary" }: { tab: TabView; className?: string }) {
   return tab.results ? (
-    <div role="status" className="hold-summary">
+    <div role="status" className={className}>
       {tab.results.status}
     </div>
   ) : (
-    <FolderSummary tab={tab} />
+    <FolderSummary tab={tab} className={className} />
   );
 }
 
@@ -29,7 +31,7 @@ export function Summary({ tab }: { tab: TabView }) {
  * @param props - `tab`, the active tab's view.
  * @returns The summary.
  */
-function FolderSummary({ tab }: { tab: TabView }) {
+function FolderSummary({ tab, className }: { tab: TabView; className: string }) {
   const reading = tab.listing === "reading";
   const [late, setLate] = useState(false);
   const [held, setHeld] = useState({ tab: tab.id, text: reading ? "" : tab.summary });
@@ -46,5 +48,5 @@ function FolderSummary({ tab }: { tab: TabView }) {
     return () => clearTimeout(timer);
   }, [reading, key]);
   const holding = reading && !late && held.tab === tab.id;
-  return <div className="hold-summary">{holding ? held.text : tab.summary}</div>;
+  return <div className={className}>{holding ? held.text : tab.summary}</div>;
 }
