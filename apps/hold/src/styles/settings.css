@@ -234,6 +234,10 @@
 .hold-set-form[data-locked] {
   opacity: 0.45;
 }
+/* (the form's 0.45 is the only grey: a control already greyed on its own does not add its own) */
+.hold-settings .hold-set-form[data-locked] :disabled {
+  opacity: 1;
+}
 .hold-set-label {
   display: flex;
   flex-direction: column;
@@ -550,6 +554,7 @@
   gap: 10px;
   min-height: 40px;
   padding: 0 12px;
+  box-sizing: border-box;
   border-radius: 10px;
   background: var(--at-card);
   box-shadow: 0 0 0 1px var(--at-line);
@@ -565,13 +570,13 @@
   flex: 0 0 150px;
   font-weight: 500;
 }
+/* a confirmation hides nothing of what changes: a long value goes to the next line (design-ux, 11:21Z) */
 .hold-set-dialog-sum {
   flex: 1;
   min-width: 0;
+  padding: 10px 0;
+  line-height: 20px;
   color: var(--at-ink2);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .hold-set-dialog-foot {
   display: flex;

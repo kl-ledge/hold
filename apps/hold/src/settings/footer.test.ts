@@ -3,12 +3,16 @@ import type { LastChange, SettingChange } from "../lib/snapshot";
 import { changeText } from "./footer";
 import { historyText } from "./sections";
 
-const ctx = { berth: true, terminals: { wt: true, pwsh: false, distros: [] } };
+const ctx = { berth: true, followsBerth: true, terminals: { wt: true, pwsh: false, distros: [] } };
 const said = (change: SettingChange, undone = false) => changeText({ change, seq: 1, undoable: !undone, undone } as LastChange, ctx, 3);
 
 test("the bottom line's texts validated on 2026-12-24", () => {
   expect(said({ key: "accent", value: null })).toBe("Accent : celui de Berth.");
   expect(said({ key: "accent", value: "sage" })).toBe("Accent : Sauge.");
+  // Berth installed but not followed: no accent is left to it, the default is coral
+  expect(changeText({ change: { key: "accent", value: null }, seq: 1, undoable: false, undone: true }, { ...ctx, followsBerth: false }, 0)).toBe(
+    "Annulé : Accent revient à Corail.",
+  );
   expect(said({ key: "editor", value: "C:\\Program Files\\Notepad++\\notepad++.exe" })).toBe("Éditeur : notepad++.exe.");
   expect(said({ key: "showHidden", value: true })).toBe("Fichiers cachés et système : affichés.");
   expect(said({ key: "theme", value: "dark" }, true)).toBe("Annulé : Thème revient à Sombre.");
