@@ -1,0 +1,823 @@
+/* The Settings window (lot 6, mockup docs/mockups/lot-6/Parametres.dc.html). Measures are the mockup's; colours are the
+   tokens the files window wears, so both windows change theme together. */
+
+:root[data-theme="dark"] {
+  --set-ok: #8fbf7f;
+  --set-warn: #e0b25c;
+  --set-err: #ef6b5e;
+  --set-coral-soft: color-mix(in srgb, var(--at-coral) 12%, transparent);
+  --set-veil: rgba(10, 8, 6, 0.55);
+  --set-shadow: 0 24px 48px -12px rgba(0, 0, 0, 0.7);
+}
+:root,
+:root[data-theme="light"] {
+  --set-ok: #4f7f3f;
+  --set-warn: #a8741a;
+  --set-err: #c23a2f;
+  --set-coral-soft: color-mix(in srgb, var(--at-coral) 9%, transparent);
+  --set-veil: rgba(37, 30, 20, 0.32);
+  --set-shadow: 0 24px 48px -12px rgba(0, 0, 0, 0.25);
+}
+
+.hold-settings {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--at-pane);
+  color: var(--at-ink);
+  font-family: "Geist", system-ui, sans-serif;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.hold-settings button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: default;
+}
+.hold-settings button:focus-visible,
+.hold-settings input:focus-visible {
+  outline: 2px solid var(--at-coral);
+  outline-offset: 1px;
+}
+
+/* ---- title bar ---- */
+/* A row, not the files window's three columns (#36): Paramètres has no search to centre, and its
+   grip, « Fichiers », the drag area and the two buttons must stay on one line. */
+.hold-set-titlebar {
+  display: flex;
+  justify-content: flex-start;
+  gap: 12px;
+}
+/* #36 hides the files window's name under 800 px to make room for its search; Paramètres has none. */
+.hold-set-titlebar .hold-titlebar-name {
+  display: revert;
+}
+.hold-set-grip {
+  flex: none;
+}
+.hold-set-gear {
+  fill: none;
+  stroke: var(--at-coral);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.hold-settings .hold-set-files {
+  color: var(--at-ink2);
+}
+.hold-set-drag {
+  flex: 1;
+  align-self: stretch;
+}
+
+/* ---- body ---- */
+.hold-set-body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.hold-set-nav {
+  width: 224px;
+  flex: none;
+  box-sizing: border-box;
+  padding: 12px 8px;
+  background: var(--at-side);
+  border-right: 1px solid var(--at-line);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.hold-set-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  margin: 0 0 8px;
+  padding: 0 10px;
+  box-sizing: border-box;
+  border-radius: 8px;
+  background: var(--at-well);
+  border: 1px solid var(--at-line2);
+  color: var(--at-ink2);
+}
+.hold-set-search svg {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.hold-set-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  background: none;
+  font: inherit;
+  color: var(--at-ink);
+  outline: none;
+}
+.hold-set-search input::placeholder {
+  color: var(--at-ink2);
+}
+.hold-set-search input::-webkit-search-cancel-button {
+  display: none;
+}
+/* Chercher.dc.html: a query typed rings the field in coral, with a cross that clears it */
+.hold-set-search[data-typed],
+.hold-set-search:focus-within {
+  border-color: var(--at-coral);
+}
+.hold-settings .hold-set-search input:focus-visible {
+  outline: none;
+}
+.hold-settings .hold-set-search-clear {
+  flex: none;
+  padding: 0 2px;
+  color: var(--at-ink2);
+  font: inherit;
+  line-height: 1;
+}
+
+.hold-settings .hold-set-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  text-align: left;
+  color: var(--at-ink2);
+}
+.hold-settings .hold-set-nav-item[aria-current="page"] {
+  background: var(--at-raise);
+  color: var(--at-ink);
+  font-weight: 500;
+}
+.hold-settings .hold-set-nav-item[data-unfound] {
+  opacity: 0.4;
+}
+.hold-set-nav-name {
+  flex: 1;
+}
+.hold-set-nav-badge {
+  font-size: 11px;
+  color: var(--at-ink2);
+  font-variant-numeric: tabular-nums;
+}
+
+.hold-set-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.hold-set-head {
+  padding: 22px 32px 14px;
+  border-bottom: 1px solid var(--at-line);
+}
+.hold-set-head h1 {
+  margin: 0;
+  font-size: 22px;
+  line-height: 30px;
+  font-weight: 600;
+}
+.hold-set-head p {
+  margin: 4px 0 0;
+  color: var(--at-ink2);
+}
+
+.hold-set-form {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px 32px 16px;
+  display: flex;
+  flex-direction: column;
+}
+
+.hold-set-block {
+  display: flex;
+  flex-direction: column;
+  padding: 14px 0 6px;
+  border-bottom: 1px solid var(--at-line);
+}
+
+.hold-set-cap {
+  margin: 0 0 6px;
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--at-ink2);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.hold-set-row {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+  padding: 8px 10px;
+  margin: 0 -10px;
+  border-radius: 8px;
+}
+.hold-set-row[data-found] {
+  background: var(--set-coral-soft);
+}
+.hold-set-none {
+  margin: 14px 0 0;
+  color: var(--at-ink2);
+}
+/* Casse.dc.html: while settings.json does not read, the form is greyed and does nothing */
+.hold-set-form[data-locked] {
+  opacity: 0.45;
+}
+/* (the form's 0.45 is the only grey: a control already greyed on its own does not add its own) */
+.hold-settings .hold-set-form[data-locked] :disabled {
+  opacity: 1;
+}
+.hold-set-label {
+  display: flex;
+  flex-direction: column;
+  padding-top: 6px;
+}
+.hold-set-sub {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--at-ink2);
+}
+.hold-set-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.hold-set-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.hold-set-hint {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--at-ink2);
+}
+.hold-set-note {
+  color: var(--at-ink2);
+  white-space: nowrap;
+}
+
+/* ---- controls ---- */
+.hold-set-seg {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--at-well);
+  border: 1px solid var(--at-line2);
+}
+.hold-settings .hold-set-seg-option {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 7px;
+  color: var(--at-ink2);
+  white-space: nowrap;
+}
+.hold-settings .hold-set-seg-option[aria-checked="true"] {
+  background: var(--at-raise);
+  color: var(--at-ink);
+  font-weight: 500;
+}
+
+.hold-settings .hold-set-toggle {
+  flex: none;
+  position: relative;
+  width: 36px;
+  height: 20px;
+  margin: 6px 0;
+  border-radius: 10px;
+  background: var(--at-well);
+  box-shadow: inset 0 0 0 1px var(--at-line2);
+}
+.hold-set-toggle-knob {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 7px;
+  background: var(--at-ink2);
+}
+.hold-settings .hold-set-toggle[aria-checked="true"] {
+  background: var(--at-coral);
+  box-shadow: inset 0 0 0 1px var(--at-coral);
+}
+.hold-set-toggle[aria-checked="true"] .hold-set-toggle-knob {
+  left: 19px;
+  background: var(--at-coral-ink);
+}
+
+.hold-settings .hold-set-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+.hold-set-check-box {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px var(--at-line2);
+}
+.hold-set-check[aria-checked="true"] .hold-set-check-box {
+  background: var(--at-coral);
+  box-shadow: inset 0 0 0 1px var(--at-coral);
+}
+.hold-set-check-box svg {
+  fill: none;
+  stroke: var(--at-coral-ink);
+  stroke-width: 3.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.hold-settings .hold-set-button {
+  flex: none;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  background: var(--at-raise);
+  white-space: nowrap;
+}
+.hold-settings .hold-set-button:disabled {
+  color: var(--at-ink2);
+  opacity: 0.6;
+}
+
+.hold-set-swatches {
+  display: flex;
+  gap: 8px;
+}
+.hold-settings .hold-set-swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 11px;
+}
+.hold-settings .hold-set-swatch[aria-checked="true"] {
+  box-shadow:
+    0 0 0 2px var(--at-pane),
+    0 0 0 4px var(--at-ink2);
+}
+
+.hold-settings .hold-set-select {
+  flex: 0 0 220px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: var(--at-raise);
+  white-space: nowrap;
+  text-align: left;
+}
+.hold-set-select-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hold-set-select[data-missing] .hold-set-select-text {
+  font-style: italic;
+  color: var(--at-ink2);
+}
+.hold-set-select svg {
+  flex: none;
+  fill: none;
+  stroke: var(--at-ink2);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ---- bottom line ---- */
+.hold-set-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 52px;
+  flex: none;
+  box-sizing: border-box;
+  padding: 0 32px;
+  border-top: 1px solid var(--at-line);
+  background: var(--at-side);
+}
+.hold-set-foot-ok {
+  flex: none;
+  fill: none;
+  stroke: var(--set-ok);
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.hold-set-foot-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--at-ink2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hold-set-foot-text[data-toast] {
+  color: var(--at-ink);
+}
+.hold-set-foot-text[data-error] {
+  color: var(--set-err);
+}
+.hold-settings .hold-set-reset {
+  flex: none;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 8px;
+  color: var(--at-ink2);
+}
+.hold-settings .hold-set-reset:disabled {
+  opacity: 0.4;
+}
+
+/* ---- banners at the head of a section (Notes, Casse) ---- */
+.hold-set-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 12px 32px 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--at-card);
+  --tone: var(--set-warn);
+  box-shadow: 0 0 0 1px var(--tone);
+}
+.hold-set-banner[data-tone="error"] {
+  --tone: var(--set-err);
+}
+.hold-set-banner > svg {
+  flex: none;
+  fill: none;
+  stroke: var(--tone);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.hold-set-banner-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.hold-set-banner-title {
+  font-weight: 500;
+}
+.hold-set-banner-detail {
+  font-family: var(--hold-mono, "Geist Mono", ui-monospace, monospace);
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--at-ink2);
+}
+.hold-settings .hold-set-banner-button {
+  flex: none;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 8px;
+  background: var(--at-raise);
+  color: var(--at-ink);
+  white-space: nowrap;
+}
+.hold-settings .hold-set-banner-button[data-primary] {
+  background: var(--at-coral);
+  color: var(--at-coral-ink);
+  font-weight: 600;
+}
+
+/* ---- Rétablir's dialog (Retablir.dc.html) ---- */
+.hold-set-veil {
+  position: absolute;
+  inset: 40px 0 0 0;
+  display: grid;
+  place-items: center;
+  background: var(--set-veil);
+}
+.hold-set-dialog {
+  width: 560px;
+  max-height: 700px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  background: var(--at-pane);
+  box-shadow:
+    var(--set-shadow),
+    0 0 0 1px var(--at-line2);
+  overflow: hidden;
+}
+.hold-set-dialog-head {
+  padding: 20px 24px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.hold-set-dialog-title {
+  font-size: 17px;
+  line-height: 24px;
+  font-weight: 600;
+}
+.hold-set-dialog-text {
+  color: var(--at-ink2);
+}
+.hold-set-dialog-items {
+  padding: 4px 24px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: hidden;
+}
+.hold-set-dialog-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 0 12px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  background: var(--at-card);
+  box-shadow: 0 0 0 1px var(--at-line);
+}
+.hold-set-dialog-mark {
+  flex: none;
+  width: 16px;
+  text-align: center;
+  font-weight: 600;
+  color: var(--at-ink2);
+}
+.hold-set-dialog-name {
+  flex: 0 0 150px;
+  font-weight: 500;
+}
+/* a confirmation hides nothing of what changes: a long value goes to the next line (design-ux, 11:21Z) */
+.hold-set-dialog-sum {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 0;
+  line-height: 20px;
+  color: var(--at-ink2);
+}
+.hold-set-dialog-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 24px;
+  margin-top: 8px;
+  border-top: 1px solid var(--at-line);
+  background: var(--at-side);
+}
+.hold-set-dialog-note {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--at-ink2);
+}
+.hold-settings .hold-set-dialog-button {
+  flex: none;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 8px;
+  color: var(--at-ink2);
+  white-space: nowrap;
+}
+.hold-settings .hold-set-dialog-button[data-primary] {
+  background: var(--at-coral);
+  color: var(--at-coral-ink);
+  font-weight: 600;
+}
+.hold-settings .hold-set-foot .hold-set-button {
+  height: 30px;
+}
+
+.hold-settings .hold-set-swatch:disabled {
+  opacity: 0.5;
+}
+
+/* ---- the drop-down list, open (Liste.dc.html: Hold's menu under the box, a coral tick after the chosen entry) ---- */
+.hold-set-select-wrap {
+  position: relative;
+  flex: 0 0 220px;
+  display: flex;
+}
+.hold-set-select-wrap .hold-set-select {
+  flex: 1;
+  min-width: 0;
+}
+.hold-set-menu {
+  top: 42px;
+  left: 0;
+  width: max(100%, 220px);
+  box-sizing: border-box;
+}
+.hold-set-option {
+  color: var(--at-ink);
+}
+.hold-set-option[data-hot] {
+  background: var(--at-raise);
+}
+.hold-set-option-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hold-set-option[data-missing] .hold-set-option-text {
+  font-style: italic;
+  color: var(--at-ink2);
+}
+.hold-set-option svg {
+  stroke: var(--at-coral);
+  stroke-width: 2.4;
+  stroke-linejoin: round;
+}
+
+/* ---- lists in a row: drives, folders left out, favourites (mockup, `r.list`) ---- */
+.hold-set-list {
+  display: flex;
+  flex-direction: column;
+  max-width: 680px;
+  border-radius: 10px;
+  border: 1px solid var(--at-line2);
+  overflow: hidden;
+  outline: none;
+}
+.hold-set-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  padding: 0 10px;
+  border-top: 1px solid var(--at-line);
+  cursor: default;
+}
+.hold-set-item:first-child {
+  border-top-color: transparent;
+}
+.hold-set-item[aria-selected="true"] {
+  background: var(--at-raise);
+}
+.hold-set-item-a {
+  flex: 0 0 200px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hold-set-item[data-group] .hold-set-item-a {
+  font-weight: 500;
+}
+.hold-set-item-b {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--at-ink2);
+}
+.hold-set-item-c {
+  flex: none;
+  color: var(--at-ink2);
+  font-size: 12px;
+  white-space: nowrap;
+}
+/* (the list's Geist Mono keeps its 13 px, as the mockup's `mono`) */
+.hold-set-item-a[data-mono],
+.hold-set-item-b[data-mono] {
+  font-family: "Geist Mono", ui-monospace, monospace;
+}
+/* a folder gone: grey italic, « introuvable » after it (spec, « Favoris ») */
+.hold-set-item-b[data-missing] {
+  color: var(--at-ink2);
+  font-style: italic;
+}
+.hold-set-tag {
+  flex: none;
+  font-size: 11px;
+  line-height: 18px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--at-raise);
+  color: var(--at-ink2);
+}
+.hold-set-handle {
+  flex: none;
+  overflow: visible;
+  fill: var(--at-ink2);
+  opacity: 0.55;
+}
+.hold-set-chevron {
+  flex: none;
+  fill: none;
+  stroke: var(--at-ink2);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.hold-set-folder {
+  flex: none;
+  fill: var(--hold-folder);
+}
+.hold-settings .hold-set-item-box {
+  min-height: 0;
+  flex: none;
+}
+.hold-set-list-buttons {
+  display: flex;
+  gap: 8px;
+}
+.hold-settings .hold-set-list-buttons .hold-set-button {
+  height: 30px;
+}
+.hold-set-empty {
+  margin: 0;
+  max-width: 680px;
+  color: var(--at-ink2);
+}
+/* dragging a favourite: a 2 px accent line where it falls, a group it falls into on the accent's wash */
+.hold-set-tree .hold-set-item {
+  position: relative;
+}
+.hold-set-item[data-drop="before"]::before,
+.hold-set-item[data-drop="after"]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--at-coral);
+}
+.hold-set-item[data-drop="before"]::before {
+  top: -1px;
+}
+.hold-set-item[data-drop="after"]::after {
+  bottom: -1px;
+}
+.hold-set-item[data-drop="into"] {
+  background: var(--set-coral-soft);
+}
+.hold-set-rename {
+  height: 26px;
+  width: 100%;
+}
+
+/* a text field of a row (mockup `input`, `text`) */
+.hold-set-input {
+  flex: 0 1 420px;
+  min-width: 0;
+  height: 32px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--at-line2);
+  background: var(--at-field, var(--at-well));
+  color: var(--at-ink);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+.hold-set-input[data-mono] {
+  font-family: "Geist Mono", ui-monospace, monospace;
+  font-size: 12px;
+}
+.hold-set-input:focus {
+  border-color: var(--at-coral);
+}
+
+/* (the window's buttons keep the title bar's grey: `.hold-settings button` would give them the ink) */
+.hold-settings .hold-winbtn {
+  color: var(--at-ink2);
+}
+.hold-settings .hold-winbtn:hover {
+  color: var(--at-ink);
+}
