@@ -74,10 +74,72 @@ function cellOf(id: Exclude<ColumnId, "name"> | "folder", width: number | null, 
 /**
  * The grid's tracks, for the headers and every row.
  * @param cells - The cells.
+ * @param more - Columns stepped aside: a last track holds « ⋯ n » (empty in the rows).
  * @returns `grid-template-columns`.
  */
-export function tracksOf(cells: readonly Cell[]): string {
-  return cells.map((c) => c.track).join(" ");
+export function tracksOf(cells: readonly Cell[], more = false): string {
+  return [...cells.map((c) => c.track), ...(more ? [`${MORE_TRACK}px`] : [])].join(" ");
+}
+
+/** Nom keeps at least this while a column can step aside (spec 0.8.1, « Les deux volets »). */
+export const NAME_MIN = 120;
+/** A search's Dossier gives up its width down to this: about 13 characters, « D:\\Pr…\\berth ». */
+export const FOLDER_MIN = 96;
+/** The track of « ⋯ n »; with its gap, the 30 px the spec counts. */
+export const MORE_TRACK = 22;
+/** The gap between two columns, and the headers' margins in the pane (`.hold-columns`: 12 px left, 24 px right). */
+const GAP = 8;
+const MARGINS = 36;
+/** The order columns step aside in when Nom has no room: the least read first. */
+const STEP_ASIDE: readonly ColumnId[] = ["attributes", "ext", "modified", "size"];
+
+/** The cells a pane has room for, and those stepped aside (in the order they went). */
+export interface Fit {
+  cells: Cell[];
+  aside: Cell[];
+}
+
+/**
+ * The cells a pane of this width has room for. While Nom would fall under 120 px, Attr., Ext., Modifié and Taille step
+ * aside in that order; then, in a search's results, Dossier gives up its width down to 96 px; under that, Nom shrinks.
+ * Only the drawing changes: `display.columns` and the widths pulled stay as they are, and a column comes back with its
+ * own width as soon as there is room.
+ * @param cells - The cells, as `cellsOf` gives them.
+ * @param pane - The pane's width in CSS px; `null` while it is not known (everything is drawn).
+ * @returns The cells drawn and those stepped aside.
+ */
+export function fitCells(cells: readonly Cell[], pane: number | null): Fit {
+  if (pane === null) return { cells: [...cells], aside: [] };
+  let shown = [...cells];
+  const aside: Cell[] = [];
+  const room = () =>
+    pane - MARGINS - shown.reduce((n, c) => n + (c.width ?? 0), 0) - GAP * (shown.length - 1) - (aside.length ? MORE_TRACK + GAP : 0);
+  for (const id of STEP_ASIDE) {
+    if (room() >= NAME_MIN) break;
+    const cell = shown.find((c) => c.id === id);
+    if (!cell) continue;
+    shown = shown.filter((c) => c !== cell);
+    aside.push(cell);
+  }
+  const folder = shown.find((c) => c.id === "folder");
+  const short = NAME_MIN - room();
+  if (folder?.width != null && short > 0) {
+    const px = Math.max(Math.min(FOLDER_MIN, folder.width), Math.floor(folder.width - short));
+    shown = shown.map((c) => (c === folder ? { ...c, track: `${px}px`, width: px } : c));
+  }
+  return { cells: shown, aside };
+}
+
+/**
+ * The tooltip of « ⋯ n »: which columns stepped aside and how to bring them back, and the sort when its column is one.
+ * @param aside - The columns stepped aside.
+ * @param sort - The tab's sort key.
+ * @returns The tooltip.
+ */
+export function asideTip(aside: readonly Cell[], sort: SortKey): string {
+  const sorted = aside.find((c) => c.sort === sort);
+  const names = aside.map((c) => c.name).join(", ");
+  return `Masqué faute de place\u00a0: ${names}. Élargir la fenêtre ou passer à un volet (Ctrl F11) les rend.${sorted ? ` Trié par ${sorted.name}.` : ""}`;
 }
 
 /**

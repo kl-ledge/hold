@@ -18,6 +18,7 @@ import type {
   NoteKind,
   SettingsNote,
 } from "../lib/snapshot";
+import { Select } from "./controls";
 
 /**
  * Runs a call without waiting; a failure is logged.
@@ -553,6 +554,17 @@ export function KeysSection({ ctx }: { ctx: KeysContext }) {
           </span>
           {keys.changes > 0 && <span className="hold-keys-label">+ {changesText(keys.changes)}</span>}
           <span className="hold-keys-total">{keys.rows.length} actions</span>
+          {/* under 1040 px the pills become this list, « Tout 130 ▾ », and the total goes (spec 0.8.1) */}
+          <Select
+            className="hold-keys-catselect"
+            label="Catégorie"
+            choices={[
+              { value: "all", text: "Tout", count: keys.rows.length },
+              ...keys.categories.map((c) => ({ value: c.id, text: c.label, count: c.count })),
+            ]}
+            value={category ?? "all"}
+            onPick={(v) => setCategory(v === "all" ? null : v)}
+          />
         </div>
         <div role="group" aria-label="Catégories" className="hold-keys-cats">
           <Pill on={category === null} name="Tout" count={keys.rows.length} onClick={() => setCategory(null)} />
@@ -766,7 +778,13 @@ function KeyLine({
                 <Caps keys={editing.state === "answered" ? editing.keys : ""} shown={answer.shown} />
               );
           } else if (cell.keys !== null && cell.shown !== null) {
-            content = <Caps keys={cell.keys} shown={cell.shown} alt={i === 1} />;
+            // (« ou » shows only on two lines, under 1040 px: the second combination after the first)
+            content = (
+              <>
+                {i === 1 && <span className="hold-keys-or">ou</span>}
+                <Caps keys={cell.keys} shown={cell.shown} alt={i === 1} />
+              </>
+            );
           } else {
             content = <span className="hold-keys-none">{i === 0 ? "Non attribué" : "—"}</span>;
           }

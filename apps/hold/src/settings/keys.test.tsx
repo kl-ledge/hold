@@ -155,7 +155,11 @@ test("Retirer ces entrées shows only with entries not understood: Alt F4 given 
 
 test("the section shows the real lines: categories, counts, changes, keys as caps, greyed actions", () => {
   openKeys();
-  expect(screen.getByText("4 modifiés")).toBeTruthy();
+  const badge = document.querySelector<HTMLElement>(".hold-set-nav-badge");
+  expect(badge?.textContent).toBe("4 modifiés");
+  // under 840 px the word goes: « 4 », its tip says the rest (spec 0.8.1)
+  expect(badge?.title).toBe("4 modifiés");
+  expect(badge?.querySelector(".hold-set-nav-badge-word")?.textContent).toBe(" modifiés");
   expect(screen.getByText("130 actions")).toBeTruthy();
   expect(screen.getByText("+ 4 changements")).toBeTruthy();
   expect(screen.getAllByRole("button", { pressed: false }).some((b) => b.textContent === "Recherche 16")).toBe(true);
@@ -173,6 +177,83 @@ test("the section shows the real lines: categories, counts, changes, keys as cap
   expect(document.querySelector(".hold-set-foot-text")?.textContent).toBe(
     "6 actions de cette catégorie ne sont pas encore dans Hold : leurs touches sont montrées, pas modifiables.",
   );
+});
+
+test("narrow (0.8.1): the categories' list « Tout 130 » filters like the pills; « ou » before the other combination", () => {
+  openKeys();
+  const list = screen.getByRole("button", { name: "Catégorie" });
+  expect(list.textContent).toBe("Tout130");
+  fireEvent.click(list);
+  const options = screen.getAllByRole("option");
+  expect(options).toHaveLength(12);
+  expect(options[11]?.textContent).toBe("Fenêtre et outils8");
+  fireEvent.click(options[11]!);
+  expect(document.querySelectorAll(".hold-keys-row")).toHaveLength(8);
+  expect(screen.getByRole("button", { name: "Catégorie" }).textContent).toBe("Fenêtre et outils8");
+  // the pill and the list say the same category
+  expect(screen.getByRole("button", { name: /^Fenêtre et outils/, pressed: true })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Catégorie" }));
+  fireEvent.click(screen.getAllByRole("option")[0]!);
+  expect(document.querySelectorAll(".hold-keys-row")).toHaveLength(130);
+  // « ou » only in the second cell, and only when it holds keys
+  const parent = line("Dossier parent");
+  const cells = parent.querySelectorAll(".hold-keys-cell");
+  expect(cells[0]?.querySelector(".hold-keys-or")).toBeNull();
+  expect(cells[1]?.querySelector(".hold-keys-or")?.textContent).toBe("ou");
+  expect(line("Dossiers favoris").querySelector(".hold-keys-or")).toBeNull();
+});
+
+test("low (0.8.1): Raccourcis opens scrolled to its search, the other sections at their top", () => {
+  const { container } = render(<SettingsWindow settings={settings} theme={theme} />);
+  const scroll = container.querySelector<HTMLElement>(".hold-set-scroll")!;
+  // jsdom lays nothing out: the box at 40 px, the search 300 px further down
+  const rect = (top: number) => ({ top, left: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: top, toJSON: () => ({}) });
+  vi.spyOn(scroll, "getBoundingClientRect").mockReturnValue(rect(40));
+  const barRect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(rect(340));
+  fireEvent.click(screen.getByText("Raccourcis clavier", { selector: ".hold-set-nav-name" }));
+  expect(scroll.scrollTop).toBe(300 - 8);
+  fireEvent.click(screen.getByRole("button", { name: "Copies" }));
+  expect(scroll.scrollTop).toBe(0);
+  barRect.mockRestore();
+});
+
+test("low (0.8.1, review-qa C7): Raccourcis scrolls to its search when its lines come late, and when the window goes low", () => {
+  // the window high at first, then under 560 px: the query's listeners are called as the webview would
+  let low = false;
+  const listeners: (() => void)[] = [];
+  vi.stubGlobal("matchMedia", (media: string) => ({
+    get matches() {
+      return media === "(height < 560px)" ? low : false;
+    },
+    media,
+    addEventListener: (_: string, read: () => void) => listeners.push(read),
+    removeEventListener: () => {},
+  }));
+  const rect = (top: number) => ({ top, left: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: top, toJSON: () => ({}) });
+  // the lines not there yet when Raccourcis opens: no search to go to
+  const { container, rerender } = render(<SettingsWindow settings={{ ...settings, keys: null }} theme={theme} />);
+  const scroll = container.querySelector<HTMLElement>(".hold-set-scroll")!;
+  // (the box's own first: spied after the prototype's, it would be that same spy)
+  vi.spyOn(scroll, "getBoundingClientRect").mockReturnValue(rect(40));
+  const barRect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(rect(340));
+  try {
+    fireEvent.click(screen.getByText("Raccourcis clavier", { selector: ".hold-set-nav-name" }));
+    expect(scroll.scrollTop).toBe(0);
+    // they arrive: the page goes to the search
+    rerender(<SettingsWindow settings={settings} theme={theme} />);
+    expect(scroll.scrollTop).toBe(300 - 8);
+    // scrolled back up by hand, a new line of Rust (a change) does not move it again
+    scroll.scrollTop = 0;
+    rerender(<SettingsWindow settings={{ ...settings, notes: [] }} theme={theme} />);
+    expect(scroll.scrollTop).toBe(0);
+    // the window goes under 560 px with Raccourcis open: to the search again
+    low = true;
+    act(() => listeners.forEach((read) => read()));
+    expect(scroll.scrollTop).toBe(300 - 8);
+  } finally {
+    barRect.mockRestore();
+    vi.unstubAllGlobals();
+  }
 });
 
 test("a key taken opens the conflict banner; nothing is saved before Prendre la touche", async () => {

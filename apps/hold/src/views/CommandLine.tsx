@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 
 /**
  * The command history « COMMANDES », over the command line: the commands run, the most recent
@@ -47,7 +47,8 @@ function CommandHistory({ commands, onPick, onClose }: { commands: readonly stri
  * in the view until Entrée, Tab or a command of the history; the keyboard rules are
  * `handleKey`'s (`lib/keyboard.ts`). `history` opens « COMMANDES » over it.
  * @param props - `prompt`; `value` and `onChange`, the line's text; `fieldRef`, its field;
- * `history`, the commands to show or `null`; `onPick`, a command chosen there; `onHistoryClose`.
+ * `history`, the commands to show or `null`; `onPick`, a command chosen there; `onHistoryClose`; `status`, the active
+ * pane's status line drawn at its right when the window is low.
  * @returns The line.
  */
 export function CommandLine({
@@ -58,6 +59,7 @@ export function CommandLine({
   history,
   onPick,
   onHistoryClose,
+  status,
 }: {
   prompt: string;
   value: string;
@@ -66,20 +68,27 @@ export function CommandLine({
   history: readonly string[] | null;
   onPick: (command: string) => void;
   onHistoryClose: () => void;
+  /** The active pane's status line, under 480 px of height (spec 0.8.1): what is typed cuts it, then hides it. */
+  status?: ReactNode;
 }) {
   return (
     <div className="hold-cmdline-place">
-      <label className={`hold-cmdline${value ? " has-text" : ""}`}>
-        <span className="hold-cmdline-prompt">{prompt}</span>
-        <input
-          ref={fieldRef}
-          aria-label="Ligne de commande"
-          value={value}
-          spellCheck={false}
-          autoComplete="off"
-          onChange={(event) => onChange(event.target.value)}
-        />
-      </label>
+      <div className={`hold-cmdline${value ? " has-text" : ""}`}>
+        <label className="hold-cmdline-field">
+          <span className="hold-cmdline-prompt">{prompt}</span>
+          <input
+            ref={fieldRef}
+            aria-label="Ligne de commande"
+            value={value}
+            spellCheck={false}
+            autoComplete="off"
+            onChange={(event) => onChange(event.target.value)}
+          />
+        </label>
+        {/* (out of the field's label, which a screen reader would read again at each change; what is typed comes
+            first: it cuts the status line by its end, then sends it out of view, hold.css) */}
+        {status}
+      </div>
       {history && <CommandHistory commands={history} onPick={onPick} onClose={onHistoryClose} />}
     </div>
   );

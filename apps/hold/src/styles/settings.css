@@ -526,7 +526,8 @@
 }
 .hold-set-dialog {
   width: 560px;
-  max-height: 700px;
+  /* never more than the room under the title bar less 32 px (spec 0.8.1, « Les dialogues »): the list scrolls */
+  max-height: min(700px, calc(100% - 32px));
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -556,7 +557,20 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  overflow: hidden;
+  min-height: 0;
+  overflow-y: auto;
+}
+.hold-set-dialog-head,
+.hold-set-dialog-foot {
+  flex: none;
+}
+/* A dialog's body other than a list (Couleurs's rule: its form and its preview): the one place that scrolls, between
+   the head and the buttons, at every height (review-qa C8, C9). Nothing in it opens over the dialog, so the scroll
+   clips no menu (C2) */
+.hold-set-dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
 }
 .hold-set-dialog-item {
   display: flex;
@@ -929,6 +943,87 @@
 }
 .hold-settings .hold-set-dialog-button[data-primary]:disabled {
   opacity: 0.45;
+}
+
+/* ---- 0.8.1, narrow (spec « Paramètres »): widths in CSS px, so Taille de l'interface is counted ---- */
+/* Under 1040: stacked, the label above its setting (6 px between); a switch alone stays on its label's line. Lists take
+   the page's width. The bottom line wraps on two lines, then cuts (its title gives the whole text). */
+@media (width < 1040px) {
+  .hold-set-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .hold-set-row:has(> .hold-set-cell > .hold-set-controls:only-child > .hold-set-toggle:only-child) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 16px;
+  }
+  .hold-set-label {
+    padding-top: 0;
+  }
+  .hold-set-row:has(> .hold-set-cell > .hold-set-controls:only-child > .hold-set-toggle:only-child) .hold-set-label {
+    padding-top: 2px;
+  }
+  .hold-set-foot {
+    height: auto;
+    min-height: 52px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+  .hold-set-foot-text {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+}
+/* Under 840: tightened, the sections' column 184 px, the page's margins 20 px. */
+@media (width < 840px) {
+  .hold-set-nav {
+    width: 184px;
+  }
+  .hold-set-head {
+    padding-left: 20px;
+    padding-right: 20px;
+  }
+  .hold-set-form {
+    padding-left: 20px;
+    padding-right: 20px;
+  }
+  .hold-set-foot {
+    padding-left: 20px;
+    padding-right: 20px;
+  }
+}
+/* Under 720: a choice wider than its place goes in a column, its options one per line in the same frame (today only
+   « À l'ouverture »; the others stay in a row, controls.tsx measures them); the arrows still go from one to the next. */
+.hold-set-seg[data-column] {
+  flex: 1 1 100%;
+  flex-direction: column;
+}
+.hold-settings .hold-set-seg[data-column] .hold-set-seg-option {
+  text-align: left;
+}
+
+/* ---- 0.8.1, low (spec « Paramètres », la hauteur): under 560 px the section's head scrolls with its page; only the
+   title bar and the bottom line stay. Above, the wrapper has no box and the form scrolls alone. ---- */
+.hold-set-scroll {
+  display: contents;
+}
+@media (height < 560px) {
+  .hold-set-scroll {
+    display: block;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .hold-set-scroll > .hold-set-form {
+    flex: none;
+    overflow: visible;
+  }
+  .hold-set-nav {
+    overflow-y: auto;
+  }
 }
 
 /* ---- Raccourcis clavier (Raccourcis.dc.html and its scenes) ---- */
@@ -1333,4 +1428,118 @@
 /* Raccourcis clavier has no form: its own table takes the height */
 .hold-set-form[hidden] {
   display: none;
+}
+
+/* ---- 0.8.1, Raccourcis clavier narrow (spec « Raccourcis clavier », mockups etroit/Raccourcis760 and 680) ---- */
+/* The categories' list and « ou » exist only under 1040 px. */
+.hold-keys-catselect,
+.hold-keys-or {
+  display: none;
+}
+.hold-keys-or {
+  margin-right: 2px;
+  font-size: 12px;
+  color: var(--at-ink2);
+}
+.hold-set-count {
+  flex: none;
+  color: var(--at-ink2);
+  font-variant-numeric: tabular-nums;
+}
+@media (width < 1040px) {
+  /* the head: Importer… and Exporter… under the lead; the search on its own line, then Schéma, the changes and the
+     categories' list at the right in place of the pills and the total */
+  .hold-keys-top {
+    flex-wrap: wrap;
+    row-gap: 14px;
+  }
+  .hold-keys-title {
+    flex: 1 1 100%;
+  }
+  .hold-keys-bar {
+    flex-wrap: wrap;
+    row-gap: 10px;
+  }
+  .hold-keys-search {
+    flex: 1 1 100%;
+  }
+  .hold-keys-cats,
+  .hold-keys-total,
+  .hold-keys-cols {
+    display: none;
+  }
+  .hold-keys-catselect {
+    display: flex;
+    flex: none;
+    margin-left: auto;
+  }
+  .hold-keys-catselect .hold-set-menu {
+    left: auto;
+    right: 0;
+    max-height: 60vh;
+    overflow-y: auto;
+  }
+  /* each action on two lines: its name, its dot and Rétablir; under it its combination, « ou » and the other one */
+  .hold-keys-row {
+    grid-template-columns: auto minmax(0, 1fr) 32px;
+    grid-template-areas:
+      "act act reset"
+      "keys alt alt";
+    gap: 2px 8px;
+    padding: 6px 12px 8px;
+  }
+  .hold-keys-row > .hold-keys-name {
+    grid-area: act;
+  }
+  .hold-settings .hold-keys-row > :nth-child(2) {
+    grid-area: keys;
+    margin-left: -6px;
+  }
+  .hold-keys-row > :nth-child(3) {
+    grid-area: alt;
+  }
+  .hold-keys-row > .hold-keys-reset {
+    grid-area: reset;
+  }
+  .hold-keys-or {
+    display: inline;
+  }
+  /* no other combination: nothing after the first (the empty place still takes a click) */
+  .hold-keys-row > :nth-child(3) > .hold-keys-none,
+  .hold-keys-row > span.hold-keys-none:nth-child(3) {
+    display: none;
+  }
+  .hold-keys-tip {
+    left: 12px;
+    top: 64px;
+  }
+  /* a conflict keeps its icon by its text; its buttons go under it */
+  .hold-keys-answer {
+    flex-wrap: wrap;
+  }
+  .hold-keys-answer > .hold-set-banner-text {
+    flex: 1 1 calc(100% - 28px);
+  }
+}
+/* Under 840 px the column's badge says « 2 » (its tip « 2 modifiés »). */
+@media (width < 840px) {
+  .hold-set-nav-badge-word {
+    display: none;
+  }
+  /* the page's margins 20 px here too: Raccourcis' table and the banners */
+  .hold-keys-table {
+    padding-left: 20px;
+    padding-right: 20px;
+  }
+  .hold-set-banner {
+    margin-left: 20px;
+    margin-right: 20px;
+  }
+}
+/* Under 560 px of height the head scrolls with the page (see .hold-set-scroll): the table no longer scrolls alone. */
+@media (height < 560px) {
+  .hold-set-scroll > .hold-keys-table {
+    flex: none;
+    overflow: visible;
+  }
 }

@@ -19,8 +19,8 @@ import { RowIcon } from "./RowIcon";
 export const ROW_HEIGHT = 28;
 /** The list's padding around its rows. */
 const PAD = 4;
-/** The characters of a search's « Dossier » column, cut by the middle: 24 fit its 155 px at 14 px Geist Mono. */
-const FOLDER_CHARS = 24;
+/** A character of a search's « Dossier » column (Geist Mono 12 px), rounded up: 24 fit its 168 px, 13 its 96 px. */
+const FOLDER_CHAR = 7;
 
 /**
  * The list in Détails, virtualised: a box as tall as all its rows, with only the rows in view
@@ -36,6 +36,7 @@ const FOLDER_CHARS = 24;
 export function FileList({
   tab,
   cells = cellsOf(DEFAULT_COLUMNS, tab.results !== null),
+  extAside = false,
   colors = [],
   cache,
   onLayout,
@@ -43,6 +44,8 @@ export function FileList({
 }: {
   tab: TabView;
   cells?: readonly Cell[];
+  /** Ext. stepped aside for lack of room: the name carries its extension again, as with Ext. unchecked. */
+  extAside?: boolean;
   /** Each colour rule's colour as drawn, at the index a row's 9th cell gives. */
   colors?: readonly string[];
   cache: RowCache;
@@ -72,6 +75,7 @@ export function FileList({
     key !== null && i >= first && i <= last && (isTypeKey(key) || settled(i)) ? iconUrl(key, scale) : undefined;
   const nameAt = cells.findIndex((c) => c.id === "name");
   const span = renameSpan(cells);
+  const folderChars = Math.floor((cells.find((c) => c.id === "folder")?.width ?? 0) / FOLDER_CHAR);
   const rows = [];
   for (let i = from; i <= to; i++) {
     const drawn = cache.get(i);
@@ -111,6 +115,8 @@ export function FileList({
               renaming,
               nameAt,
               span,
+              extAside,
+              folderChars,
               hidden,
               tint: marked ? undefined : tintOf(drawn.row, colors),
               generation,
@@ -150,6 +156,10 @@ interface Drawn {
   /** Nom's place, and how many cells the rename field spreads over from it. */
   nameAt: number;
   span: number;
+  /** The name carries its extension (Ext. stepped aside). */
+  extAside: boolean;
+  /** The characters « Dossier » keeps, cut by the middle: its width's. */
+  folderChars: number;
   /** The row is hidden (its picture is dimmed). */
   hidden: boolean;
   /** A colour rule's colour on the name; none on a marked row, which keeps the accent. */
@@ -193,7 +203,7 @@ function cellOf(cell: Cell, at: number, d: Drawn): ReactNode {
             <RenameField tab={d.tab} rename={renaming} />
           ) : (
             <span className="hold-ellipsis" style={d.tint}>
-              {row[0]}
+              {d.extAside && row[1] ? `${row[0]}.${row[1]}` : row[0]}
             </span>
           )}
         </span>
@@ -201,7 +211,7 @@ function cellOf(cell: Cell, at: number, d: Drawn): ReactNode {
     case "folder":
       return renaming ? null : (
         <span key="folder" className="hold-row-folder" title={d.folder?.[1]}>
-          {middle(d.folder?.[0] ?? "", FOLDER_CHARS)}
+          {middle(d.folder?.[0] ?? "", d.folderChars)}
         </span>
       );
     case "ext":
