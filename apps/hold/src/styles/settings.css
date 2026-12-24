@@ -765,8 +765,17 @@
   color: var(--at-ink2);
 }
 /* dragging a favourite: a 2 px accent line where it falls, a group it falls into on the accent's wash */
-.hold-set-tree .hold-set-item {
+.hold-set-tree .hold-set-item,
+.hold-set-columns .hold-set-item {
   position: relative;
+}
+/* Affichage › Colonnes: a column not shown keeps its grip greyed, since only the columns shown are ordered */
+.hold-set-columns .hold-set-item[data-off] .hold-set-handle {
+  opacity: 0.25;
+}
+/* Nom, always shown: its box ticked and muted (mockup) */
+.hold-set-columns .hold-set-check:disabled .hold-set-check-box {
+  opacity: 0.55;
 }
 .hold-set-item[data-drop="before"]::before,
 .hold-set-item[data-drop="after"]::after {
