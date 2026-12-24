@@ -1478,8 +1478,9 @@ fn a_rename_is_not_slowed_by_the_limit() {
     for j in &jobs {
         run_job(j, &run).unwrap();
     }
+    // slowed by the limit, it would take 12.5 s; a loaded CI runner took 3.95 s for the renames alone
     assert!(
-        from.elapsed() < Duration::from_secs(1),
+        from.elapsed() < Duration::from_secs(8),
         "{:?}",
         from.elapsed()
     );

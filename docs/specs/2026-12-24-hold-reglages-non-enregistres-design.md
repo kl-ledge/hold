@@ -2,9 +2,9 @@
 
 Date : 2026-12-24 · Lot suivant (pas la 0.8.1) · Maquettes : [`docs/mockups/non-enregistre/`](../mockups/non-enregistre/).
 
-**État.**
-- **Validé par le propriétaire :** le principe, l'endroit, le délai, le texte du bandeau et ses deux boutons. Réponse du 2026-12-24 à 20:41Z, transmise par coord dans qitem-20261224204107-f6d65d9bda6600cb, sur la proposition de dev-rust (qitem-20261224203924-a8d0325a).
-- **Proposé, à valider :** la façon d'écrire la raison, ce que font les boutons, et le texte de la ligne du bas.
+**État : validée par le propriétaire le 2026-12-24.**
+- Le principe, l'endroit, le délai, le texte du bandeau et ses deux boutons : réponse de 20:41Z, transmise par coord dans qitem-20261224204107-f6d65d9bda6600cb, sur la proposition de dev-rust (qitem-20261224203924-a8d0325a).
+- Le reste, tel qu'écrit ici (les raisons en français, ce que font les boutons, les textes de la ligne du bas et la ligne technique) : réponse A, « textes validés tels quels » (ffd92270), transmise par pilot-lead dans qitem-20261224221854-05574313, sur `docs/settings-not-saved` 2d6a898.
 
 ## Le cas
 
@@ -63,7 +63,7 @@ Pourquoi l'erreur 5 ne nomme pas le dossier : un `settings.json` marqué lecture
   - Si le dossier n'existe plus, l'Explorateur ouvre `%APPDATA%`.
   - Un échec ne va qu'au journal.
 
-### La ligne du bas (proposée, à valider)
+### La ligne du bas
 
 Tant que le bandeau est là, la ligne du bas ne peut plus dire « Les changements sont enregistrés aussitôt. », puisque ce serait faux.
 
@@ -74,7 +74,7 @@ Tant que le bandeau est là, la ligne du bas ne peut plus dire « Les changement
 - **Sans changement récent :** « Les changements valent jusqu'à la fermeture de Hold. »
 - **Les 5 premières secondes :** avant que le bandeau apparaisse, la ligne du bas garde son texte habituel, par exemple « Fichiers cachés et système : masqués. » avec la coche verte, même si les premiers essais ont déjà échoué. C'est voulu : le délai de 5 échecs, validé, évite d'alarmer pour un fichier pris un instant par un antivirus ou une synchronisation. Le texte ne change qu'au moment où le bandeau s'affiche ; un changement déjà affiché reçoit alors « Pas encore enregistré. ».
 
-Ces trois textes sont nouveaux : le propriétaire ne les a pas encore vus.
+Ces trois textes sont validés avec le reste.
 
 ## Ce que montrent les maquettes
 

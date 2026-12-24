@@ -5,7 +5,7 @@
 // release-version.mjs reads and writes the files, and runs git.
 
 /** Workspace crates whose `[[package]]` entry in Cargo.lock carries the workspace version. */
-export const CRATES = ["hold", "hold-archive", "hold-core", "hold-engine", "hold-win"];
+export const CRATES = ["hold", "hold-archive", "hold-core", "hold-engine", "hold-mcp", "hold-win"];
 
 /** Files that hold the version, relative to the repo root. */
 export const FILES = {
