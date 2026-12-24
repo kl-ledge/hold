@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::edit::{changed_lines, keys_by_action};
-use super::scheme::{KeyScheme, default_keymap};
+use super::scheme::{KeyScheme, all_defaults};
 use super::{Action, Skip, read_entries, shown};
 
 /// The file's `format`.
@@ -180,7 +180,7 @@ pub fn preview_import(
     let file_keys = keys_by_action(file_scheme, &keymap);
     let now_keys = keys_by_action(scheme, overrides);
     // (the keys of the actions not yet in Hold are reserved: one taken is said too)
-    let defaults = super::scheme::all_defaults(file_scheme);
+    let defaults = all_defaults(file_scheme);
     let line_keys = |table: &[(Action, Vec<String>)], line: &super::CatalogLine| -> Vec<String> {
         table
             .iter()
