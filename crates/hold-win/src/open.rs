@@ -13,7 +13,7 @@ use windows::Win32::System::Diagnostics::Debug::{
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
     AssocIsDangerous, ILFree, SEE_MASK_FLAG_NO_UI, SEE_MASK_IDLIST, SEE_MASK_NOASYNC,
-    SHELLEXECUTEINFOW, SHParseDisplayName, ShellExecuteExW,
+    SHELLEXECUTEINFOW, SHOpenFolderAndSelectItems, SHParseDisplayName, ShellExecuteExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{PCWSTR, PWSTR};
@@ -218,6 +218,20 @@ fn id_list(path: &Path) -> Option<IdList> {
         // https://learn.microsoft.com/windows/win32/api/shlobj_core/nf-shlobj_core-shparsedisplayname
         let parsed = unsafe { SHParseDisplayName(PCWSTR(name.as_ptr()), None, &mut list, 0, None) };
         (parsed.is_ok() && !list.is_null()).then_some(IdList(list))
+    })
+}
+
+/// Opens the folder of `path` in Explorer with `path` selected (the Settings window's
+/// « Ouvrir le dossier » for the settings file set aside). Blocks: call it off the window's
+/// thread. `Err` carries Windows' message.
+pub fn show_in_folder(path: &Path) -> Result<(), String> {
+    with_com(|| {
+        let list = id_list(path).ok_or_else(|| format!("{} not found", path.display()))?;
+        // SAFETY: `list` is a full PIDL from SHParseDisplayName, alive for the call (freed by
+        // IdList's Drop after it); with no children given, the item itself is selected in its
+        // parent folder.
+        // https://learn.microsoft.com/windows/win32/api/shlobj_core/nf-shlobj_core-shopenfolderandselectitems
+        unsafe { SHOpenFolderAndSelectItems(list.0, None, 0) }.map_err(|e| e.message())
     })
 }
 

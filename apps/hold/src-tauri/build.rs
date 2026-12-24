@@ -62,6 +62,9 @@ fn main() {
             "advanced_stop",
             "settings_apply",
             "settings_undo",
+            "files_focus",
+            "settings_open_file",
+            "settings_show_backup",
         ]),
     ))
     .expect("failed to run the Tauri build script");

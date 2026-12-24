@@ -570,6 +570,31 @@
       "context": "both"
     },
     {
+      "keys": "Ctrl+,",
+      "action": "settings",
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Alt+T",
+      "action": "openTerminal",
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+=",
+      "action": "uiScaleUp",
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+-",
+      "action": "uiScaleDown",
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Digit0",
+      "action": "uiScaleReset",
+      "context": "list"
+    },
+    {
       "keys": "Ctrl+E",
       "action": "commandHistory",
       "context": "both"
@@ -967,13 +992,6 @@
       "context": "list"
     },
     {
-      "keys": "Ctrl+Alt+T",
-      "action": {
-        "quickJump": "T"
-      },
-      "context": "list"
-    },
-    {
       "keys": "Ctrl+Alt+U",
       "action": {
         "quickJump": "U"
@@ -1128,7 +1146,84 @@
       "showHidden": false,
       "letters": "quickFilter",
       "functionBar": true,
-      "editor": null
+      "editor": null,
+      "commandHistory": 0,
+      "theme": "berth",
+      "accent": null,
+      "startup": {
+        "tabs": "restore",
+        "panes": "last"
+      },
+      "display": {
+        "uiScale": 100
+      },
+      "panes": {
+        "newTabView": "details",
+        "newTabSort": {
+          "by": "name",
+          "desc": false
+        },
+        "newTabPath": "same",
+        "newTabAt": "afterActive"
+      },
+      "commandLine": {
+        "visible": true,
+        "terminal": null
+      }
+    },
+    "defaults": {
+      "showHidden": false,
+      "letters": "quickFilter",
+      "functionBar": true,
+      "editor": null,
+      "commandHistory": 0,
+      "theme": "berth",
+      "accent": null,
+      "startup": {
+        "tabs": "restore",
+        "panes": "last"
+      },
+      "display": {
+        "uiScale": 100
+      },
+      "panes": {
+        "newTabView": "details",
+        "newTabSort": {
+          "by": "name",
+          "desc": false
+        },
+        "newTabPath": "same",
+        "newTabAt": "afterActive"
+      },
+      "commandLine": {
+        "visible": true,
+        "terminal": null
+      }
+    },
+    "open": false,
+    "berth": "windows",
+    "terminals": {
+      "wt": true,
+      "pwsh": false,
+      "distros": [
+        "Ubuntu"
+      ]
+    },
+    "notDefault": {
+      "general": 0,
+      "display": 0,
+      "panes": 0,
+      "commandLine": 0
     }
+  },
+  "theme": {
+    "theme": "dark",
+    "accent": {
+      "kind": "berth",
+      "light": "#005a9e",
+      "dark": "#99ebff",
+      "windows": true
+    },
+    "uiScale": 100
   }
 }

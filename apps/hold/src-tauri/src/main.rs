@@ -12,6 +12,7 @@ mod commands;
 mod icons;
 mod instance;
 mod publish;
+mod settings_window;
 mod startup;
 mod update;
 mod view;
@@ -93,6 +94,9 @@ fn main() {
             commands::search::advanced_stop,
             commands::settings::settings_apply,
             commands::settings::settings_undo,
+            commands::settings::files_focus,
+            commands::settings::settings_open_file,
+            commands::settings::settings_show_backup,
         ])
         .setup(move |app| {
             app::setup(app, started)?;

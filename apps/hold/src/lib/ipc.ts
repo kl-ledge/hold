@@ -352,6 +352,27 @@ export const settingsApply = (change: SettingChange) => invoke<void>("settings_a
  */
 export const settingsUndo = () => invoke<void>("settings_undo");
 
+/**
+ * « Fichiers » in the Settings window's title bar: the files window to the front. (The gear button and Ctrl , open
+ * the Settings window through `act("settings")`.)
+ * @returns The command's pending result.
+ */
+export const filesFocus = () => invoke<void>("files_focus");
+
+/**
+ * « Ouvrir settings.json » (the banners of a broken file and of the notes): the file opens in F4's editor, Notepad
+ * when none is set. A failure is only logged.
+ * @returns The command's pending result.
+ */
+export const settingsOpenFile = () => invoke<void>("settings_open_file");
+
+/**
+ * « Ouvrir le dossier » (the banner of the file set aside, `setAside`): Explorer opens its folder with the file
+ * selected. Nothing happens when the file is no longer set aside. A failure is only logged.
+ * @returns The command's pending result.
+ */
+export const settingsShowBackup = () => invoke<void>("settings_show_backup");
+
 // ---- Lot 5: Alt F7, the advanced search ----
 // Alt F7 and Échap (stopping a search) go through `intents.act`; these are the window's buttons.
 

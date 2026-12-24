@@ -169,6 +169,11 @@ const UNIT_ACTIONS: readonly string[] = [
   "advancedSearch",
   "advancedSearchContent",
   "searchStop",
+  "settings",
+  "openTerminal",
+  "uiScaleUp",
+  "uiScaleDown",
+  "uiScaleReset",
 ];
 
 const KEY_CONTEXTS: readonly unknown[] = ["list", "line", "both", "copyDialog", "preview", "viewer", "search"];
@@ -572,7 +577,19 @@ export function isSnapshot(value: unknown): value is Snapshot {
     (value.search === null || isSearch(value.search)) &&
     typeof value.indexTip === "string" &&
     (value.advanced === null || isAdvancedWindow(value.advanced)) &&
-    isSettings(value.settings)
+    isSettings(value.settings) &&
+    isTheme(value.theme)
+  );
+}
+
+/** What both windows wear (lot 6). */
+function isTheme(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    (value.theme === "auto" || value.theme === "light" || value.theme === "dark") &&
+    isRecord(value.accent) &&
+    typeof value.accent.kind === "string" &&
+    [100, 125, 150, 175, 200].includes(value.uiScale as number)
   );
 }
 
@@ -584,10 +601,22 @@ function isSettings(value: unknown): boolean {
     typeof value.file.state === "string" &&
     Array.isArray(value.notes) &&
     value.notes.every((n) => isRecord(n) && typeof n.topic === "string" && typeof n.text === "string") &&
-    (value.last === null || (isRecord(value.last) && isRecord(value.last.change) && typeof value.last.seq === "number")) &&
+    (value.last === null ||
+      (isRecord(value.last) && isRecord(value.last.change) && typeof value.last.seq === "number" && typeof value.last.undone === "boolean")) &&
     isRecord(value.values) &&
     typeof value.values.showHidden === "boolean" &&
-    typeof value.values.functionBar === "boolean"
+    typeof value.values.functionBar === "boolean" &&
+    typeof value.values.commandHistory === "number" &&
+    typeof value.values.theme === "string" &&
+    isRecord(value.values.panes) &&
+    isRecord(value.values.commandLine) &&
+    isRecord(value.defaults) &&
+    isRecord(value.defaults.commandLine) &&
+    typeof value.open === "boolean" &&
+    (value.berth === null || typeof value.berth === "string") &&
+    (value.terminals === null || (isRecord(value.terminals) && Array.isArray(value.terminals.distros))) &&
+    isRecord(value.notDefault) &&
+    ["general", "display", "panes", "commandLine"].every((k) => typeof (value.notDefault as Record<string, unknown>)[k] === "number")
   );
 }
 

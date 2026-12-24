@@ -182,6 +182,14 @@ pub struct Settings {
     /// whatever their case, [`ADVANCED_NAMES`] at most (lot 5). Not a list of strings: none.
     #[serde(deserialize_with = "or_default")]
     pub advanced_names: Vec<String>,
+    /// Where the Settings window was; `None` until it has been closed once (lot 6). Not a
+    /// place: none.
+    #[serde(deserialize_with = "or_default")]
+    pub settings_window: Option<WindowPlace>,
+    /// The settings lot 6 adds, at the top level of the file: theme, accent, startup,
+    /// display, panes, command line.
+    #[serde(flatten)]
+    pub prefs: super::prefs::Prefs,
 }
 
 /// How many searches [`Settings::search_history`] keeps.
@@ -223,6 +231,8 @@ impl Default for Settings {
             search_history: Vec::new(),
             index_drives: Vec::new(),
             advanced_names: Vec::new(),
+            settings_window: None,
+            prefs: super::prefs::Prefs::default(),
         }
     }
 }
@@ -245,13 +255,15 @@ const LENIENT: &[(&str, Reads)] = &[
 /// note each, for the log. `letters`, `functionBar` and `editor` then take their default, and
 /// `commandHistory` keeps its strings.
 pub fn lenient_notes(document: &Value) -> Vec<String> {
-    LENIENT
+    let mut notes: Vec<String> = LENIENT
         .iter()
         .filter_map(|(name, reads)| {
             let v = document.get(*name)?;
             (!reads(v)).then(|| format!("{name}: {v} not understood, default used"))
         })
-        .collect()
+        .collect();
+    notes.extend(super::prefs::notes(document));
+    notes
 }
 
 fn letters_or_default<'de, D: Deserializer<'de>>(d: D) -> Result<Letters, D::Error> {
