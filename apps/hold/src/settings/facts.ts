@@ -17,7 +17,7 @@ export type SettingKey = Exclude<SettingChange["key"], "reset">;
 /** The settings « Rétablir cette rubrique » puts back, by section (dev-back's contract, 38dd9af). */
 export const SECTION_KEYS: Record<SettingsSection, readonly SettingKey[]> = {
   general: ["theme", "accent", "startupTabs", "startupPanes"],
-  display: ["uiScale", "showHidden", "columns"],
+  display: ["uiScale", "showHidden", "columns", "colorRules"],
   panes: ["newTabView", "newTabSort", "newTabPath", "newTabAt", "functionBar", "letters"],
   commandLine: ["commandLine", "terminal"],
   copies: ["speedLimit", "verify", "deleteDefault", "confirmRecycle"],
@@ -69,6 +69,7 @@ export const LABELS: Record<SettingKey, string> = {
   uiScale: "Taille de l’interface",
   showHidden: "Fichiers cachés et système",
   columns: "Colonnes",
+  colorRules: "Couleurs des fichiers",
   newTabView: "Vue d’un nouvel onglet",
   newTabSort: "Tri d’un nouvel onglet",
   newTabPath: "Nouvel onglet (Ctrl\u00a0T)",
@@ -191,6 +192,8 @@ export function changeOf(key: SettingKey, v: SettingsValues): SettingChange {
       return { key, value: v.showHidden };
     case "columns":
       return { key, value: v.display.columns };
+    case "colorRules":
+      return { key, value: v.display.colorRules };
     case "newTabView":
       return { key, value: v.panes.newTabView };
     case "newTabSort":
@@ -286,6 +289,12 @@ export function valueText(change: SettingChange, ctx: FactContext): string {
     case "columns":
       // (the list of « Rétablir »: the columns shown, in their order; the bottom line has its own, see `changeText`)
       return change.value.map((c) => COLUMN_NAMES[c.id]).join(", ");
+    case "colorRules": {
+      // (the list of « Rétablir »: « 3 règles, activées »)
+      const { enabled, rules } = change.value;
+      const count = rules.length === 0 ? "aucune règle" : rules.length === 1 ? "1 règle" : `${rules.length} règles`;
+      return `${count}, ${enabled ? "activées" : "désactivées"}`;
+    }
     case "showHidden":
       return change.value ? "affichés" : "masqués";
     case "functionBar":

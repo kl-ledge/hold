@@ -449,6 +449,8 @@ export interface Snapshot {
   settings: SettingsView;
   /** The theme, accent and text size both windows wear (lot 6). */
   theme: ThemeView;
+  /** Couleurs des fichiers: the rules' colours, in their order (`#C9A24A`), as a row's `color` index reads them; empty while the switch is off. */
+  fileColors: string[];
 }
 
 // ---- Lot 6: the Settings window ----
@@ -467,6 +469,8 @@ export type SettingChange =
   | { key: "uiScale"; value: UiScale }
   /** The Details view's columns shown, in their order, the whole list. Hold keeps Nom (first when it is missing), each column once, widths within 24 to 2000. */
   | { key: "columns"; value: Column[] }
+  /** Couleurs des fichiers, the switch and the whole list. Hold keeps a rule with masks (not blank) or an attribute, not both, and a colour `#` and six hex digits; it drops the others. */
+  | { key: "colorRules"; value: ColorRules }
   | { key: "newTabView"; value: View }
   | { key: "newTabSort"; value: NewTabSort }
   | { key: "newTabPath"; value: NewTabPath }
@@ -536,6 +540,27 @@ export interface Column {
   /** Pulled in the pane, in pixels; `null`: the view's own. */
   width: number | null;
 }
+
+/** The attribute of a colour rule: Caché, Système, Lecture seule, Compressé, Chiffré. */
+export type ColorAttribute = "hidden" | "system" | "readonly" | "compressed" | "encrypted";
+
+/** A rule of Couleurs des fichiers: by `masks` or by `attribute`, never both. */
+export interface ColorRule {
+  /** As typed (« Archives »); may be empty. */
+  name: string;
+  /** Split by spaces (`*.exe *.msi`): `*` and `?`, without case; a mask without a dot is the whole name; a mask ending in `\` takes folders, the others files. */
+  masks?: string;
+  /** Takes files and folders. */
+  attribute?: ColorAttribute;
+  /** `#` and six hex digits, as written (`#C9A24A`). */
+  color: string;
+}
+
+/** Couleurs des fichiers (`display.colorRules`): the first rule that takes an entry colours its name, while `enabled`. */
+export interface ColorRules {
+  enabled: boolean;
+  rules: ColorRule[];
+}
 /** Tri d'un nouvel onglet: the column. */
 export type NewTabSortBy = "name" | "ext" | "modified" | "size";
 /** Tri d'un nouvel onglet: the column, and descending or not. */
@@ -586,7 +611,7 @@ export interface Prefs {
   /** `null`: none chosen (Berth's under « Comme Berth », else coral). */
   accent: AccentName | null;
   startup: { tabs: StartupTabs; panes: StartupPanes };
-  display: { uiScale: UiScale; columns: Column[] };
+  display: { uiScale: UiScale; columns: Column[]; colorRules: ColorRules };
   panes: { newTabView: View; newTabSort: NewTabSort; newTabPath: NewTabPath; newTabAt: NewTabAt };
   /** `terminal`: `null` until one is chosen (the default there opens, without alert). */
   commandLine: { visible: boolean; terminal: Terminal | null };
@@ -1039,7 +1064,7 @@ export const ROW_LINK = 2;
 export const ROW_MARKED = 4;
 
 /** One row: name, ext., size, modified, kind, icon key (`null` until icons come), flags. */
-/** `attributes`: while the Attr. column is shown, `L` read-only, `C` hidden, `S` system, `A` archive (empty without any, and for `..`); `null` otherwise. With Ext. not shown, `name` keeps its extension and `ext` is empty. When the columns shown or their order change, every tab's rows get a new generation (the rows kept are dropped); a width alone changes no row. */
+/** `attributes`: while the Attr. column is shown, `L` read-only, `C` hidden, `S` system, `A` archive (empty without any, and for `..`); `null` otherwise. With Ext. not shown, `name` keeps its extension and `ext` is empty. When the columns shown or their order change, every tab's rows get a new generation (the rows kept are dropped); a width alone changes no row. `color`: the index in `display.colorRules.rules` of the first rule that takes the entry, its colour at that index of the snapshot's `fileColors`; `null` when none does, while the switch is off, and for `..`. When the switch, or the rules' masks and attributes (their count and order too) change, every tab's rows get a new generation; a colour or a name alone changes no row. */
 export type Row = [
   name: string,
   ext: string,
@@ -1049,6 +1074,7 @@ export type Row = [
   icon: string | null,
   flags: number,
   attributes: string | null,
+  color: number | null,
 ];
 
 /** A page of rows. */
