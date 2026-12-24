@@ -1260,7 +1260,7 @@ impl Core {
             });
         };
         for n in &s.keymap_notes {
-            note(NoteTopic::Keymap, NoteKind::Unread, &n.text);
+            note(NoteTopic::Keymap, NoteKind::from(n), &n.text);
         }
         for n in &favorites::read(&self.favorites).1 {
             note(NoteTopic::Favorites, NoteKind::Unread, n);

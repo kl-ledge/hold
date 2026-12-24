@@ -697,9 +697,29 @@ export type SettingsFile =
 /** An entry written by hand that Hold could not read; it stays in the file. `topic` is the section that shows it. */
 export interface SettingsNote {
   topic: "keymap" | "favorites" | "general";
+  /** What it says, to sort the notes without reading `text`. */
+  kind: NoteKind;
   /** What was not understood (English, a detail line). */
   text: string;
 }
+
+/**
+ * What a settings note says. `keymap`: an entry or a key not understood (`notAList` … `thirdKey`; `unknownScheme` only
+ * in an export file), or understood and only completed (`quitGetsAltF4`), or a default key an entry took
+ * (`displaced`, « Ctrl+Q now does something else, not QuickView »). `favorites` and `general`: `unread`.
+ */
+export type NoteKind =
+  | "notAList"
+  | "unknownAction"
+  | "noKeys"
+  | "invalidKey"
+  | "refused"
+  | "alreadyBound"
+  | "thirdKey"
+  | "unknownScheme"
+  | "quitGetsAltF4"
+  | "displaced"
+  | "unread";
 
 /** The last change, for the bottom line and its « Annuler ». */
 export interface LastChange {
