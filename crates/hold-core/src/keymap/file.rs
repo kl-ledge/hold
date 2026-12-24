@@ -151,10 +151,11 @@ pub fn preview_import(
             ImportPreview::NotKeymap
         };
     };
+    // (a file written by hand without `version` is version 1; one that does not read is
+    // taken for newer)
     let newer = doc
         .get("version")
-        .and_then(Value::as_u64)
-        .is_none_or(|v| v > EXPORT_VERSION);
+        .is_some_and(|v| v.as_u64().is_none_or(|v| v > EXPORT_VERSION));
     let mut ignored = Vec::new();
     let file_scheme = match doc.get("scheme") {
         None => KeyScheme::Hold,
@@ -178,7 +179,8 @@ pub fn preview_import(
     }));
     let file_keys = keys_by_action(file_scheme, &keymap);
     let now_keys = keys_by_action(scheme, overrides);
-    let defaults = default_keymap(file_scheme);
+    // (the keys of the actions not yet in Hold are reserved: one taken is said too)
+    let defaults = super::scheme::all_defaults(file_scheme);
     let line_keys = |table: &[(Action, Vec<String>)], line: &super::CatalogLine| -> Vec<String> {
         table
             .iter()
