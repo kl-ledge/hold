@@ -1467,3 +1467,18 @@ STATES.push(
   { name: "etroit-parametres-general-960-200", state: "normal", ops6: "echelle-200", settingsSection: "Général", size: [960, 1000] },
   { name: "etroit-parametres-affichage-960-200", state: "normal", ops6: "echelle-200", settingsSection: "Affichage", size: [960, 1000] },
 );
+
+// 0.8.1, review-qa C8: Couleurs's rule dialog in a low window (one body scrolling, its bar styled) and as before
+for (const size of [
+  [683, 384],
+  [1180, 800],
+]) {
+  STATES.push({
+    name: `bas-couleur-dialogue-${size[0]}x${size[1]}`,
+    state: "normal",
+    ops6: "couleurs",
+    settingsSection: "Affichage",
+    settingsAct: { click: '[role="option"] >> nth=1', key: "Enter" },
+    size,
+  });
+}
