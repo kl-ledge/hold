@@ -413,7 +413,12 @@ impl Core {
                 self.berth.as_ref(),
                 self.windows_accent.as_ref(),
             ),
-            file_colors: Vec::new(),
+            file_colors: match self.prefs.display.color_rules.enabled {
+                true => (self.prefs.display.color_rules.rules.iter())
+                    .map(|r| r.color.clone())
+                    .collect(),
+                false => Vec::new(),
+            },
         }
     }
 

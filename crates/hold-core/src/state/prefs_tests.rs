@@ -790,6 +790,8 @@ fn attribute_rule() {
             attrs::SYSTEM | attrs::HIDDEN,
         )],
     );
+    let fx = act(&mut core, Action::ToggleHidden);
+    super::tests::run_sorts(&mut core, &fx);
     set(
         &mut core,
         colors(true, vec![by_attribute(ColorAttribute::System, "#888888")]),

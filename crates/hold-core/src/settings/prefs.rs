@@ -257,14 +257,53 @@ pub enum ColorAttribute {
     Encrypted,
 }
 
-/// `rules` as Hold keeps them.
-pub fn color_rules_kept(rules: ColorRules) -> ColorRules {
+impl ColorAttribute {
+    /// Its bit among an entry's Windows attributes.
+    pub fn bit(self) -> u32 {
+        use crate::entry::attrs;
+        match self {
+            Self::Hidden => attrs::HIDDEN,
+            Self::System => attrs::SYSTEM,
+            Self::Readonly => attrs::READONLY,
+            Self::Compressed => attrs::COMPRESSED,
+            Self::Encrypted => attrs::ENCRYPTED,
+        }
+    }
+}
+
+/// `rules` as Hold keeps them: a rule by masks (not blank) or by attribute, not both, with a
+/// colour `#` and six hex digits; the others are left out. Blank masks count as none.
+pub fn color_rules_kept(mut rules: ColorRules) -> ColorRules {
+    rules.rules.retain_mut(|r| {
+        if r.masks.as_deref().is_some_and(|m| m.trim().is_empty()) {
+            r.masks = None;
+        }
+        let hex = r
+            .color
+            .strip_prefix('#')
+            .is_some_and(|h| h.len() == 6 && h.chars().all(|c| c.is_ascii_hexdigit()));
+        hex && (r.masks.is_some() != r.attribute.is_some())
+    });
     rules
 }
 
-/// `display.colorRules` as written.
+/// `display.colorRules` as written: a rule Hold cannot read is left out; a value that is not
+/// an object, the default.
 fn color_rules_read(v: &Value) -> ColorRules {
-    ColorRules::deserialize(v).unwrap_or_default()
+    let Some(o) = v.as_object() else {
+        return ColorRules::default();
+    };
+    let rules = (o
+        .get("rules")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten())
+    .filter_map(|r| ColorRule::deserialize(r).ok())
+    .collect();
+    color_rules_kept(ColorRules {
+        enabled: o.get("enabled").and_then(Value::as_bool).unwrap_or(false),
+        rules,
+    })
 }
 
 /// A column of the Details view.
@@ -776,6 +815,7 @@ const LENIENT: &[(&str, Reads)] = &[
     ("display.uiScale", reads::<UiScale>),
     ("display.textSize", reads::<TextSize>),
     ("display.columns", reads::<Vec<Column>>),
+    ("display.colorRules", reads::<ColorRules>),
     ("panes", Value::is_object),
     ("panes.newTabView", reads::<View>),
     ("panes.newTabSort", Value::is_object),
