@@ -724,11 +724,8 @@
 }
 .hold-set-handle {
   flex: none;
-  width: 8px;
-  color: var(--at-ink2);
-  font-size: 10px;
-  letter-spacing: -1px;
-  line-height: 6px;
+  overflow: visible;
+  fill: var(--at-ink2);
   opacity: 0.55;
 }
 .hold-set-chevron {

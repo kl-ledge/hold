@@ -194,7 +194,7 @@ export function FavoritesTree({ ctx }: { ctx: SectionContext }) {
   if (!lines.length) {
     return (
       <>
-        <p className="hold-set-empty">Aucun favori : l’étoile ou Ctrl D en ajoutent.</p>
+        <p className="hold-set-empty">{"Aucun favori : l’étoile ou Ctrl\u00a0D en ajoutent."}</p>
         {buttons}
       </>
     );
@@ -245,9 +245,7 @@ export function FavoritesTree({ ctx }: { ctx: SectionContext }) {
                 setDrag(null);
               }}
             >
-              <span aria-hidden="true" className="hold-set-handle">
-                ⋮⋮
-              </span>
+              <GripDots />
               {group ? (
                 <svg aria-hidden="true" className="hold-set-chevron" width="10" height="10" viewBox="0 0 10 10">
                   <path d="M2 3.5l3 3 3-3" />
@@ -281,6 +279,24 @@ export function FavoritesTree({ ctx }: { ctx: SectionContext }) {
 export function chosenIsGroup(ctx: SectionContext): boolean {
   const f = ctx.favorites.selected;
   return f !== null && rowAt(ctx.settings.favorites, f)?.items != null;
+}
+
+// the grip's dots: two columns of three, where the mockup's « ⋮⋮ » puts them (favoris.png); drawn rather than typed,
+// because WebView2 takes the glyph from a wider font and the second column then falls under the first (review-qa F2)
+const GRIP_DOTS = [4.5, 13.5].flatMap((x) => [0, 3.5, 7].map((y) => [x, y] as const));
+
+/**
+ * The drag grip of a favourites row, in an 8 px box its right column overflows, as the mockup's.
+ * @returns The grip.
+ */
+function GripDots() {
+  return (
+    <svg aria-hidden="true" className="hold-set-handle" width="8" height="8" viewBox="0 0 8 8">
+      {GRIP_DOTS.map(([x, y]) => (
+        <rect key={`${x}-${y}`} x={x} y={y} width="1" height="1" />
+      ))}
+    </svg>
+  );
 }
 
 /**

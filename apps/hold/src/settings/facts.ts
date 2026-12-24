@@ -61,7 +61,7 @@ export const LABELS: Record<SettingKey, string> = {
   showHidden: "Fichiers cachés et système",
   newTabView: "Vue d’un nouvel onglet",
   newTabSort: "Tri d’un nouvel onglet",
-  newTabPath: "Nouvel onglet (Ctrl T)",
+  newTabPath: "Nouvel onglet (Ctrl\u00a0T)",
   newTabAt: "Position",
   functionBar: "Barre des touches de fonction",
   letters: "Une lettre seule",

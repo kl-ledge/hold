@@ -165,7 +165,7 @@ const general: Section = {
           {
             id: "startupPanes",
             label: "Volets",
-            sub: "Ctrl F11 change pendant le travail",
+            sub: "Ctrl\u00a0F11 change pendant le travail",
             controls: (
               <Segmented
                 label="Volets"
@@ -198,7 +198,7 @@ const display: Section = {
         {
           id: "uiScale",
           label: "Taille de l’interface",
-          sub: "Ctrl = et Ctrl - la changent aussi",
+          sub: "Ctrl\u00a0= et Ctrl\u00a0- la changent aussi",
           controls: (
             <Segmented
               label="Taille de l’interface"
@@ -217,7 +217,7 @@ const display: Section = {
         {
           id: "showHidden",
           label: "Fichiers cachés et système",
-          sub: "Ctrl H",
+          sub: "Ctrl\u00a0H",
           controls: (
             <Toggle
               label="Fichiers cachés et système"
@@ -283,10 +283,10 @@ const panes: Section = {
         rows: [
           {
             id: "newTabPath",
-            label: "Nouvel onglet (Ctrl T)",
+            label: "Nouvel onglet (Ctrl\u00a0T)",
             controls: (
               <Segmented
-                label="Nouvel onglet (Ctrl T)"
+                label={"Nouvel onglet (Ctrl\u00a0T)"}
                 options={[
                   ["same", "Sur le même dossier"],
                   ["home", "Sur le dossier personnel"],
@@ -334,7 +334,7 @@ const panes: Section = {
           {
             id: "letters",
             label: "Une lettre seule",
-            hint: "Comme Total Commander : la lettre va dans la ligne de commande, Ctrl Alt lettre saute au nom.",
+            hint: "Comme Total Commander : la lettre va dans la ligne de commande, Ctrl\u00a0Alt\u00a0lettre saute au nom.",
             controls: (
               <Segmented
                 label="Une lettre seule"
@@ -450,7 +450,7 @@ const commandLine: Section = {
           },
           {
             id: "terminal",
-            label: "Terminal (Ctrl Alt T)",
+            label: "Terminal (Ctrl\u00a0Alt\u00a0T)",
             hint: "Ouvert dans le dossier du volet actif.",
             controls: (
               <>
@@ -476,7 +476,7 @@ const commandLine: Section = {
           {
             id: "commandHistory",
             label: "Historique",
-            sub: "Ctrl E, Ctrl ↓",
+            sub: "Ctrl\u00a0E, Ctrl\u00a0↓",
             controls: (
               <>
                 <span className="hold-set-note">{historyText(settings.values.commandHistory)}</span>
