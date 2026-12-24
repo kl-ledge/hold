@@ -652,8 +652,11 @@ fn check_tree(dir: &Path) -> Result<(), HasLink> {
 }
 
 /// Plans `sources` into `dest_dir`: what goes where, and what clashes.
-fn plan(sources: &[PathBuf], dest_dir: &Path, rename: bool) -> Plan {
-    let mut p = Plan::default();
+fn plan(sources: &[PathBuf], dest_dir: &Path, rename: bool, taken: HashSet<String>) -> Plan {
+    let mut p = Plan {
+        taken,
+        ..Plan::default()
+    };
     for s in sources {
         p.top(s, dest_dir, rename);
     }
@@ -1070,7 +1073,12 @@ fn execute(
     threads: usize,
     rename: bool,
 ) -> Outcome {
-    let mut p = plan(sources, dest_dir, rename);
+    // (what the sources of the other volume just became is no conflict: a "Replace" there would lose
+    // them. As in one plan, the second of a name goes beside the first)
+    let taken: HashSet<String> = (lock(&tracker.results).iter())
+        .map(|(_, to)| key(to))
+        .collect();
+    let mut p = plan(sources, dest_dir, rename, taken);
     if !p.conflicts.is_empty() {
         let list: Vec<Conflict> = p.conflicts.iter().map(|c| c.0.clone()).collect();
         let answers = match &tracker.ask {

@@ -4,7 +4,7 @@
 //! here: its results become [`Done`], its errors French texts ([`words`]) or Windows' own
 //! messages.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -110,6 +110,8 @@ impl OpSource for WinOps {
             Work::Steps(steps) => run.steps(steps),
         }
         run.stamp();
+        let unanswered = std::mem::take(&mut *lock(&run.unanswered));
+        run.not_answered(&unanswered);
         run.out.cancelled |= ctl.cancelled();
         run.out
     }
@@ -433,6 +435,8 @@ pub(super) struct Run<'a> {
     part: Option<Part>,
     /// Files this extraction never replaces: the archives it reads.
     pub(super) kept: Vec<PathBuf>,
+    /// What a question of the copies' engine got no answer for.
+    unanswered: Arc<Mutex<Vec<PathBuf>>>,
 }
 
 impl<'a> Run<'a> {
@@ -444,6 +448,7 @@ impl<'a> Run<'a> {
             span: (0, 0),
             part: None,
             kept: Vec::new(),
+            unanswered: Arc::default(),
         }
     }
 
@@ -469,6 +474,13 @@ impl<'a> Run<'a> {
             if let Some(s) = stamp_of(&p) {
                 self.out.seen.push((p, s));
             }
+        }
+    }
+
+    /// Names what a question got no answer for: it was left.
+    pub(super) fn not_answered(&mut self, left: &[PathBuf]) {
+        for p in left {
+            self.fail(name_of(p), words::NOT_ANSWERED);
         }
     }
 
@@ -533,8 +545,11 @@ impl<'a> Run<'a> {
             return Arc::new(t);
         };
         let (ctl, answers) = (self.ctl.clone(), answers.to_vec());
+        let unanswered = self.unanswered.clone();
         t.ask = Some(Box::new(move |list| {
-            ask(&ctl, rule, &answers, list, Arriving::OnDisk)
+            let asked = ask(&ctl, rule, &answers, list, Arriving::OnDisk)?;
+            lock(&unanswered).extend(asked.unanswered);
+            Some(asked.answers)
         }));
         let ctl = self.ctl.clone();
         t.no_room = Some(Box::new(move |dest, need, free| {
@@ -877,7 +892,11 @@ impl<'a> Run<'a> {
                 .filter_map(|s| Some((s.path.clone(), **seen.get(s.path.as_path())?)))
                 .collect();
             t.still = Some(Box::new(move |p, now| {
-                (seen.get(p)).is_none_or(|then| then.same_item(&stamp_from(now, None)))
+                // (one that cannot be looked at is the engine's to say: the bin gives it back)
+                let (Some(then), Some(now)) = (seen.get(p), now) else {
+                    return true;
+                };
+                then.same_item(&stamp_from(now, None))
             }));
         }
         let paths: Vec<PathBuf> = sources.iter().map(|s| s.path.clone()).collect();
@@ -899,13 +918,15 @@ impl<'a> Run<'a> {
     }
 
     /// Deletes `sources` for good. With `seen` (an agent's), an item goes only if it is still the
-    /// one the person was shown: another under its name stays, and is named.
+    /// one the person was shown: another under its name stays, as does one that nothing tells any
+    /// more, and is named.
     fn delete(&mut self, sources: &[Source], seen: &[(PathBuf, Stamp)]) {
         let mut t = self.tracker(None);
         if let (Some(t), false) = (Arc::get_mut(&mut t), seen.is_empty()) {
             let seen: HashMap<PathBuf, Stamp> = seen.iter().cloned().collect();
             t.still = Some(Box::new(move |p, _| {
-                (seen.get(p)).is_some_and(|then| unchanged(p, Some(then)))
+                let now = stamp_of(p);
+                (seen.get(p).zip(now)).is_some_and(|(then, now)| then.surely(&now))
             }));
         }
         let paths: Vec<PathBuf> = sources.iter().map(|s| s.path.clone()).collect();
@@ -1167,16 +1188,21 @@ pub(super) enum Arriving {
 /// is asked about again, with what is there now, and one that changes later is not replaced
 /// ([`fastcopy::Resolve::ReplaceOnly`]). « Faire de même pour les autres » answers for the files of
 /// that one question, each looked at in the same way.
+///
+/// Several sources can go to one place (the results of a search): the view answers in the order it
+/// is asked, and each source has the answer given for it.
 pub(super) fn ask(
     ctl: &OpCtl,
     rule: OnConflict,
     given: &[(PathBuf, Resolve)],
     list: &[fastcopy::Conflict],
     arriving: Arriving,
-) -> Option<Vec<fastcopy::Resolve>> {
-    let preset = |c: &fastcopy::Conflict| -> Option<Resolve> {
-        if let Some((_, r)) = given.iter().find(|(p, _)| path::same(p, &c.dst)) {
-            return Some(r.clone());
+) -> Option<Asked> {
+    let mut before = given_before(given, list);
+    let mut preset = |c: &fastcopy::Conflict| -> Option<Resolve> {
+        if let Some(given) = before.get_mut(&path::key(&c.dst)) {
+            // (none: they do not tell whose they were)
+            return given.pop_front();
         }
         match rule {
             OnConflict::Ask => None,
@@ -1201,6 +1227,7 @@ pub(super) fn ask(
         .map(|i| (i, list[i].clone()))
         .collect();
     look_again(&mut open, arriving);
+    let mut unanswered = Vec::new();
     while !open.is_empty() {
         let shown = (open.iter())
             .map(|(i, c)| Conflict {
@@ -1208,14 +1235,14 @@ pub(super) fn ask(
                 ..conflict_of(c)
             })
             .collect();
-        let mut given: HashMap<String, Resolve> = (ctl.ask(shown)?.into_iter())
-            .map(|(p, r)| (path::key(&p), r))
-            .collect();
+        let mut given = by_place(&ctl.ask(shown)?);
         let mut replaced = Vec::new();
         for (i, c) in open {
-            match given.remove(&path::key(&c.dst)).unwrap_or(Resolve::Skip) {
-                Resolve::Replace => replaced.push((i, c)),
-                r => answers[i] = Some(engine_s(r)),
+            let its = given.get_mut(&path::key(&c.dst));
+            match its.and_then(VecDeque::pop_front) {
+                Some(Resolve::Replace) => replaced.push((i, c)),
+                Some(r) => answers[i] = Some(engine_s(r)),
+                None => unanswered.push(c.dst),
             }
         }
         let mut now = replaced.clone();
@@ -1229,11 +1256,57 @@ pub(super) fn ask(
             }
         }
     }
-    Some(
-        (answers.into_iter())
+    Some(Asked {
+        // (without an answer it stays, and is told)
+        answers: (answers.into_iter())
             .map(|a| a.unwrap_or(fastcopy::Resolve::Skip))
             .collect(),
-    )
+        unanswered,
+    })
+}
+
+/// What [`ask`] was answered.
+pub(super) struct Asked {
+    /// An answer for each conflict, in their order.
+    pub(super) answers: Vec<fastcopy::Resolve>,
+    /// The places of those nobody answered for: they are left, and are to be told
+    /// ([`Run::not_answered`]).
+    pub(super) unanswered: Vec<PathBuf>,
+}
+
+/// The answers for each place, by [`path::key`], in the order they were given.
+fn by_place(answers: &[(PathBuf, Resolve)]) -> HashMap<String, VecDeque<Resolve>> {
+    let mut by: HashMap<String, VecDeque<Resolve>> = HashMap::new();
+    for (p, r) in answers {
+        by.entry(path::key(p)).or_default().push_back(r.clone());
+    }
+    by
+}
+
+/// The answers of the operation done again, for the conflicts of `list`. A place that several
+/// answers were given for has them only when they fit: one for each conflict, or all the same and
+/// enough of them. Otherwise it has none, and is asked about again: they came from a file asked
+/// about twice, or from two questions, and one source would get the answer of another.
+fn given_before(
+    given: &[(PathBuf, Resolve)],
+    list: &[fastcopy::Conflict],
+) -> HashMap<String, VecDeque<Resolve>> {
+    if given.is_empty() {
+        return HashMap::new();
+    }
+    let mut conflicts: HashMap<String, usize> = HashMap::new();
+    for c in list {
+        *conflicts.entry(path::key(&c.dst)).or_default() += 1;
+    }
+    let mut by = by_place(given);
+    for (place, answers) in &mut by {
+        let n = conflicts.get(place).copied().unwrap_or(0);
+        let same = answers.iter().all(|r| *r == answers[0]);
+        if answers.len() != n && !(same && answers.len() > n) {
+            answers.clear();
+        }
+    }
+    by
 }
 
 /// How many threads look at the files of a question: on a share each look is a round trip.
@@ -1537,6 +1610,218 @@ mod tests {
                     assert_eq!(asked, want, "{mode:?} {changed}");
                 }
             }
+        }
+
+        /// `a.txt` of `from`, each file saying the folder it is from, copied or moved together to
+        /// `cible`, which has one. `answers`: those of each question, in the order asked. With the
+        /// files then in `cible`, and how many each question showed.
+        fn of_one_name(
+            b: &Path,
+            mode: Mode,
+            from: &[&str],
+            given: &[Resolve],
+            answers: Vec<Vec<Resolve>>,
+            meanwhile: impl Fn(usize) + Send + Sync + 'static,
+        ) -> (Outcome, Vec<(String, String)>, Vec<usize>) {
+            let dst = b.join("cible");
+            for dir in from.iter().map(|n| b.join(n)).chain([dst.clone()]) {
+                let _ = std::fs::remove_dir_all(&dir);
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::write(dir.join("a.txt"), name_of(&dir)).unwrap();
+            }
+            let asked = Arc::new(Mutex::new(Vec::new()));
+            let told = asked.clone();
+            let ctl = OpCtl::answering(move |list| {
+                let mut told = lock(&told);
+                let n = told.len();
+                meanwhile(n);
+                told.push(list.len());
+                (list.iter().zip(&answers[n]))
+                    .map(|(c, r)| (path::join(&c.folder, &c.name), r.clone()))
+                    .collect()
+            });
+            let sources = from.iter().map(|n| source(&b.join(n).join("a.txt")));
+            let mut work = asking(mode, sources.collect(), &dst);
+            if let Work::Transfer { answers, .. } = &mut work {
+                *answers = given
+                    .iter()
+                    .map(|r| (dst.join("a.txt"), r.clone()))
+                    .collect();
+            }
+            let out = engine().run(&work, &ctl);
+            out_of_bin(&out);
+            let text = |n: &String| std::fs::read_to_string(dst.join(n)).unwrap();
+            let there = names(&dst).iter().map(|n| (n.clone(), text(n))).collect();
+            let asked = lock(&asked).clone();
+            (out, there, asked)
+        }
+
+        fn is(there: &[(String, String)], want: &[(&str, &str)]) -> bool {
+            let there: Vec<_> = (there.iter())
+                .map(|(n, t)| (n.as_str(), t.as_str()))
+                .collect();
+            there == want
+        }
+
+        /// Sources of one name onto a file of that name: each gets the answer given for it. A second
+        /// « Remplacer » does not replace the source that has just come: it is kept beside it.
+        #[test]
+        fn sources_of_one_name_each_get_their_answer() {
+            use Resolve::{As, KeepBoth, Replace, Skip};
+            let b = Scratch::new("one-name");
+            type Case<'a> = (&'a [Resolve], &'a [(&'a str, &'a str)]);
+            let c = As("c.txt".into());
+            let cases: &[Case] = &[
+                (
+                    &[Replace, Replace],
+                    &[("a (2).txt", "deux"), ("a.txt", "un")],
+                ),
+                (
+                    &[KeepBoth, KeepBoth],
+                    &[
+                        ("a (2).txt", "un"),
+                        ("a (3).txt", "deux"),
+                        ("a.txt", "cible"),
+                    ],
+                ),
+                (&[Skip, Replace], &[("a.txt", "deux")]),
+                (&[Replace, Skip], &[("a.txt", "un")]),
+                (
+                    &[KeepBoth, Replace],
+                    &[("a (2).txt", "un"), ("a.txt", "deux")],
+                ),
+                (&[Skip, Skip], &[("a.txt", "cible")]),
+                (
+                    &[Replace, Skip, KeepBoth],
+                    &[("a (2).txt", "trois"), ("a.txt", "un")],
+                ),
+                (
+                    &[Skip, Replace, Replace],
+                    &[("a (2).txt", "trois"), ("a.txt", "deux")],
+                ),
+                (
+                    &[Replace, Replace, Replace],
+                    &[
+                        ("a (2).txt", "deux"),
+                        ("a (3).txt", "trois"),
+                        ("a.txt", "un"),
+                    ],
+                ),
+                (&[c, Skip, Replace], &[("a.txt", "trois"), ("c.txt", "un")]),
+            ];
+            for mode in [Mode::Copy, Mode::Move] {
+                for (answers, want) in cases {
+                    let from = &["un", "deux", "trois"][..answers.len()];
+                    // given to the question, or again by a redo
+                    for redo in [false, true] {
+                        let (given, asked) = match redo {
+                            true => (*answers, vec![]),
+                            false => (&[][..], vec![answers.to_vec()]),
+                        };
+                        let (out, there, asked) =
+                            of_one_name(&b.0, mode, from, given, asked, |_| {});
+                        let what = format!("{mode:?} {answers:?} {redo}: {there:?} {out:?}");
+                        assert!(is(&there, want), "{what}");
+                        assert!(out.failed.is_empty(), "{what}");
+                        assert_eq!(asked.len(), usize::from(!redo), "{what}");
+                        for (name, answer) in from.iter().zip(*answers) {
+                            let stays = mode == Mode::Copy || *answer == Skip;
+                            let at = b.0.join(name).join("a.txt");
+                            assert_eq!(at.exists(), stays, "{name}: {what}");
+                        }
+                    }
+                }
+            }
+        }
+
+        /// The file there changed: every « Remplacer » about it is asked again, in the same order.
+        #[test]
+        fn sources_of_one_name_are_asked_again_in_order() {
+            use Resolve::{Replace, Skip};
+            let b = Scratch::new("one-name-again");
+            let at = b.0.join("cible").join("a.txt");
+            let from = ["un", "deux", "trois"];
+            let answers = vec![vec![Replace, Skip, Replace], vec![Skip, Replace]];
+            let (out, there, asked) =
+                of_one_name(&b.0, Mode::Copy, &from, &[], answers, move |n| {
+                    if n == 0 {
+                        std::fs::write(&at, "un autre").unwrap();
+                    }
+                });
+            assert_eq!(asked, [3, 2]);
+            assert!(is(&there, &[("a.txt", "trois")]), "{there:?} {out:?}");
+        }
+
+        /// A question answered for some only: the others stay, and are named.
+        #[test]
+        fn a_source_without_an_answer_is_named() {
+            let b = Scratch::new("no-answer");
+            for (from, answers) in [
+                (vec!["un", "deux"], vec![Resolve::Replace]),
+                (vec!["un"], vec![]),
+            ] {
+                let given = answers.len();
+                let (out, there, _) =
+                    of_one_name(&b.0, Mode::Move, &from, &[], vec![answers], |_| {});
+                let text = if given == 0 { "cible" } else { "un" };
+                assert!(is(&there, &[("a.txt", text)]), "{there:?}");
+                let left = from.last().unwrap();
+                assert!(b.0.join(left).join("a.txt").exists());
+                let failed: Vec<_> = out.failed.iter().map(|f| f.name.as_str()).collect();
+                assert_eq!(failed, ["a.txt"], "{out:?}");
+            }
+            // (under another name too)
+            std::fs::write(b.0.join("b.txt"), "ancien").unwrap();
+            let one = source(&b.0.join("cible").join("a.txt"));
+            let work = asking(Mode::Copy, vec![one], &b.0.join("b.txt"));
+            let out = engine().run(&work, &OpCtl::answering(|_| Vec::new()));
+            assert_eq!(out.failed.len(), 1, "{out:?}");
+        }
+
+        /// A redo's answers for one name that cannot be told apart (one file asked about twice, the
+        /// sources of two questions): asked again, never one source's answer for another.
+        #[test]
+        fn a_redo_in_doubt_asks_again() {
+            use Resolve::{Replace, Skip};
+            let b = Scratch::new("redo-doubt");
+            for (from, given, questions) in [
+                (&["un"][..], &[Replace, Skip][..], 1),
+                (&["un"], &[Skip, Skip], 0),
+                (&["un", "deux"], &[Skip], 1),
+                (&["un", "deux"], &[Skip, Replace, Skip], 1),
+            ] {
+                let answers = vec![vec![Skip; from.len()]];
+                let (_, there, asked) = of_one_name(&b.0, Mode::Copy, from, given, answers, |_| {});
+                assert_eq!(asked.len(), questions, "{from:?} {given:?}");
+                assert!(is(&there, &[("a.txt", "cible")]), "{given:?}: {there:?}");
+            }
+        }
+
+        /// An item that cannot be looked at is not deleted for an agent, nor left to the shell's
+        /// engine: it is named.
+        #[test]
+        fn a_deletion_allowed_leaves_what_cannot_be_looked_at() {
+            let b = Scratch::new("delete-unseen");
+            let sources = ["a.txt", "b?.txt"].map(|n| Source {
+                path: b.0.join(n),
+                name: n.into(),
+                is_dir: false,
+            });
+            std::fs::write(&sources[0].path, "x").unwrap();
+            let engine = engine();
+            let stamp = engine.identity(&sources[0].path).unwrap();
+            let seen = sources.iter().map(|s| (s.path.clone(), stamp)).collect();
+            let work = Work::Delete {
+                sources: sources.to_vec(),
+                seen,
+            };
+            let out = engine.run(&work, &OpCtl::answering(|_| Vec::new()));
+            let failed: Vec<_> = (out.failed.iter())
+                .map(|f| (f.name.as_str(), f.message.as_str()))
+                .collect();
+            assert_eq!(failed, [("b?.txt", words::NOT_DELETED)]);
+            assert_eq!(out.fatal, None);
+            assert!(names(&b.0).is_empty());
         }
 
         /// The same under another name (`transfer_as`).

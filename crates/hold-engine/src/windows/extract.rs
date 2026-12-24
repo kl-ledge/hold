@@ -660,11 +660,13 @@ impl Run<'_> {
                 clashes.into_iter().partition(|c| own.has(&c.there));
             taken.extend(read.into_iter().map(|c| (c.there, Taken::KeepBoth)));
             let list: Vec<_> = clashes.iter().map(conflict).collect();
-            let given = match list.is_empty() {
-                true => Vec::new(),
-                false => {
-                    ask(ctl, rule, answers, &list, Arriving::InArchive).ok_or(Stop::Cancelled)?
-                }
+            let given = if list.is_empty() {
+                Vec::new()
+            } else {
+                let asked = ask(ctl, rule, answers, &list, Arriving::InArchive);
+                let asked = asked.ok_or(Stop::Cancelled)?;
+                self.not_answered(&asked.unanswered);
+                asked.answers
             };
             for (clash, answer) in clashes.into_iter().zip(given) {
                 let answer = match answer {
@@ -703,7 +705,7 @@ impl Run<'_> {
     /// Where the member `one` goes when it is given the new name `to`, and what it replaces of what
     /// is there: a name taken asks, as a copy's does. `None`: ignored.
     fn place_for(
-        &self,
+        &mut self,
         table: &Table,
         one: &Member,
         to: PathBuf,
@@ -729,9 +731,10 @@ impl Run<'_> {
             dst_time: there.modified().ok(),
         };
         let mismatched = asked.mismatched();
-        let given =
-            ask(self.ctl, rule, answers, &[asked], Arriving::InArchive).ok_or(Stop::Cancelled)?;
-        Ok(match given.into_iter().next() {
+        let given = ask(self.ctl, rule, answers, &[asked], Arriving::InArchive);
+        let given = given.ok_or(Stop::Cancelled)?;
+        self.not_answered(&given.unanswered);
+        Ok(match given.answers.into_iter().next() {
             None | Some(fastcopy::Resolve::Skip) => None,
             Some(fastcopy::Resolve::Replace) if !mismatched => Some((to, Over::Any)),
             Some(fastcopy::Resolve::ReplaceOnly(seen)) if !mismatched && seen.dir == one.is_dir => {

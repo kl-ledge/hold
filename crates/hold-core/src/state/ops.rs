@@ -6,7 +6,7 @@
 //! [`Core::on_op_room`] and [`Core::on_op_done`]. Its results reach the lists through the
 //! watch (task 3): nothing is listed again here.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
@@ -1616,9 +1616,8 @@ impl Core {
                 ..
             }) = self.op_mut(op)
             {
-                // (asked again about a file that changed, only the last answer is right)
-                let again: HashSet<String> = given.iter().map(|(p, _)| path::key(p)).collect();
-                answers.retain(|(p, _)| !again.contains(&path::key(p)));
+                // (two for one name are of a file asked about again, or of two sources: which, the
+                // state cannot tell. A redo that is in doubt asks again)
                 answers.extend(given.iter().cloned());
             }
             self.give_answer(op, OpAnswer::Conflicts(given), &mut fx);

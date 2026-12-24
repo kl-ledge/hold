@@ -212,6 +212,11 @@ fn an_agent_starts_neither_a_deletion_nor_a_replacement() {
             sources: sources(&["a.txt"]),
             seen: Vec::new(),
         },
+        // (with what tells each item from another, as after the person's yes)
+        Work::Delete {
+            sources: sources(&["a.txt"]),
+            seen: vec![(p(r"D:\y\a.txt"), stamp(0))],
+        },
         transfer(OnConflict::Replace, Vec::new()),
         transfer(OnConflict::Ask, answer()),
         extract(OnConflict::Replace, Vec::new()),
@@ -417,9 +422,10 @@ fn an_answer_waits_for_the_disk() {
     assert_eq!(op(&core, id).state, AgentOpState::Done);
 }
 
-/// A file that changed meanwhile is asked about again: a redo gives the last answer.
+/// Two answers for one name, of a file asked about again or of two sources: a redo gives both, in
+/// their order, for the engine to see that it must ask.
 #[test]
-fn the_last_answer_is_the_one_kept() {
+fn every_answer_for_a_name_is_kept() {
     let mut core = sample();
     act(&mut core, Action::Last);
     let id = running_copy(&mut core, r"E:\S", 1);
@@ -440,6 +446,7 @@ fn the_last_answer_is_the_one_kept() {
         panic!("{redo:?}");
     };
     let want = [
+        (p(r"E:\S\a.txt"), Resolve::Replace),
         (p(r"E:\S\b.txt"), Resolve::Replace),
         (p(r"E:\S\A.TXT"), Resolve::Skip),
     ];

@@ -207,8 +207,9 @@ pub type AskRoom = dyn Fn(&Path, u64, u64) -> NoRoom + Send + Sync;
 /// Told of a file about to be replaced, once its new content is ready beside it.
 pub type OnReplaced = dyn Fn(&Path) -> Kept + Send + Sync;
 
-/// Whether an item is still the one meant, by what is there now (see [`Tracker::still`]).
-pub type Still = dyn Fn(&Path, &std::fs::Metadata) -> bool + Send + Sync;
+/// Whether an item is still the one meant, by what is there now: `None` when something is there and
+/// cannot be looked at (see [`Tracker::still`]).
+pub type Still = dyn Fn(&Path, Option<&std::fs::Metadata>) -> bool + Send + Sync;
 
 /// Progress reporting and questions for one operation.
 pub struct Tracker {
@@ -311,8 +312,8 @@ impl Tracker {
         };
         let now = std::fs::symlink_metadata(p);
         let changed = match now {
-            Ok(m) => !still(p, &m),
-            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+            Ok(m) => !still(p, Some(&m)),
+            Err(e) => e.kind() == std::io::ErrorKind::NotFound || !still(p, None),
         };
         if changed {
             lock(&self.changed).push(p.to_path_buf());

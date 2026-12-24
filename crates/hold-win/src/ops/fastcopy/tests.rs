@@ -316,6 +316,42 @@ fn move_to_a_real_second_volume() {
     same_content(&keep, &there.0.join("source"));
 }
 
+/// Two sources of one name moved together, one of them from another volume, « Replace » given for
+/// all beforehand: the second is kept beside the first, as on one volume, and never replaces it.
+#[test]
+fn a_source_from_another_volume_does_not_replace_the_other() {
+    let Some(other) = std::env::var_os("HOLD_TEST_OTHER_VOLUME").map(PathBuf::from) else {
+        eprintln!("NOT RUN: set HOLD_TEST_OTHER_VOLUME to a folder on another volume");
+        return;
+    };
+    let b = Scratch::new("two-volumes");
+    let far = other.join(format!("hold-copy-two-volumes-{}", std::process::id()));
+    let far = Scratch(far);
+    let dst = b.0.join("cible");
+    let dirs = [b.0.join("un"), far.0.join("deux"), dst.clone()];
+    for there in [true, false] {
+        for (dir, text) in dirs.iter().zip(["un", "deux", "ancien"]) {
+            let _ = std::fs::remove_dir_all(dir);
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join("a.txt"), text).unwrap();
+        }
+        if !there {
+            std::fs::remove_file(dst.join("a.txt")).unwrap();
+        }
+        let sources = [dirs[0].join("a.txt"), dirs[1].join("a.txt")];
+        assert!(!same_volume(&sources[0], &sources[1]));
+        let t = Arc::new(answering(Resolve::Replace));
+        assert!(transfer(Transfer::Move, &sources, &dst, t).unwrap());
+        let text = |n: &str| std::fs::read_to_string(dst.join(n)).unwrap_or_default();
+        assert_eq!(
+            [text("a.txt"), text("a (2).txt")],
+            ["un", "deux"],
+            "{there}"
+        );
+        assert!(sources.iter().all(|s| !s.exists()));
+    }
+}
+
 #[test]
 fn folders_merge_without_asking() {
     let b = Scratch::new("merge");

@@ -1227,7 +1227,7 @@ mod tests {
             }
         });
         let mut t = Tracker::new(edit, Arc::new(AtomicBool::new(false)));
-        t.still = Some(Box::new(|_, now| now.len() == 1));
+        t.still = Some(Box::new(|_, now| now.is_none_or(|m| m.len() == 1)));
         let t = Arc::new(t);
         let whole = crate::ops::fileops::delete_tracked(&files, false, t.clone());
         let pairs = lock(&t.results).clone();

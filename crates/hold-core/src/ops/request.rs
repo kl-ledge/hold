@@ -372,6 +372,16 @@ impl Stamp {
         }
         self.dir || (self.size == now.size && self.modified_ms == now.modified_ms)
     }
+
+    /// [`same_item`](Self::same_item) with no doubt left, for what is deleted for good: a number
+    /// known then is known now, and a folder, which nothing else tells, has one.
+    pub fn surely(&self, now: &Stamp) -> bool {
+        let known = match self.id {
+            Some(_) => now.id.is_some(),
+            None => !self.dir,
+        };
+        known && self.same_item(now)
+    }
 }
 
 /// One step of an undo. None deletes for good: what an undo takes away goes to the recycle
