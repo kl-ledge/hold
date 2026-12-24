@@ -63,6 +63,7 @@ fn main() {
             "settings_apply",
             "settings_undo",
             "favorite_edit",
+            "column_width",
             "files_focus",
             "settings_open_file",
             "settings_show_backup",
