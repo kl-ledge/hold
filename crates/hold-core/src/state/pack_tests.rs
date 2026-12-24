@@ -74,6 +74,7 @@ fn failure(name: &str) -> Failure {
     Failure {
         name: name.into(),
         message: "Ce fichier est abîmé dans l'archive.".into(),
+        check: None,
     }
 }
 

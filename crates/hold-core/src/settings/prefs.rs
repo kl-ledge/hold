@@ -359,6 +359,9 @@ pub struct Prefs {
     /// `delete`.
     #[serde(deserialize_with = "or_default")]
     pub delete: Delete,
+    /// `copies`: the speed limit and the check after the copy.
+    #[serde(deserialize_with = "or_default")]
+    pub copies: Copies,
     /// `indexExcluded`: a folder name (no `\`) is left out wherever it is, a path is that
     /// folder; the folder itself stays found. rustyfiles' list by default.
     #[serde(deserialize_with = "excluded_or_default", default = "default_excluded")]
@@ -385,6 +388,7 @@ impl Default for Prefs {
             panes: Panes::default(),
             command_line: CommandLine::default(),
             delete: Delete::default(),
+            copies: Copies::default(),
             index_excluded: default_excluded(),
             index_skipped: Vec::new(),
             archives: Archives::default(),
@@ -403,6 +407,31 @@ pub enum DeleteTo {
     Recycle,
     /// « Définitivement ».
     Permanent,
+}
+
+/// The fastest a copy may write, in MB/s (`copies.speedLimit`): 1 to 10 000.
+pub const SPEED_LIMITS: std::ops::RangeInclusive<u32> = 1..=10_000;
+
+/// `copies`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Copies {
+    /// `copies.speedLimit`: MB/s (of 1 000 000 bytes), `None` without limit. It holds for the
+    /// copies and moves of Hold's engine, those under way included; a value out of
+    /// [`SPEED_LIMITS`] reads as none.
+    #[serde(deserialize_with = "speed_or_none")]
+    pub speed_limit: Option<u32>,
+    /// `copies.verify`: each file copied is read back from the disk and compared with its
+    /// original; one that differs is an error of the operation, and a move keeps its original.
+    #[serde(deserialize_with = "or_default")]
+    pub verify: bool,
+}
+
+fn speed_or_none<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
+    Ok(Value::deserialize(d)?
+        .as_u64()
+        .and_then(|n| u32::try_from(n).ok())
+        .filter(|n| SPEED_LIMITS.contains(n)))
 }
 
 /// `delete`.
@@ -599,6 +628,14 @@ const LENIENT: &[(&str, Reads)] = &[
     ("delete", Value::is_object),
     ("delete.default", reads::<DeleteTo>),
     ("delete.confirmRecycle", Value::is_boolean),
+    ("copies", Value::is_object),
+    ("copies.speedLimit", |v| {
+        v.is_null()
+            || v.as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .is_some_and(|n| SPEED_LIMITS.contains(&n))
+    }),
+    ("copies.verify", Value::is_boolean),
     ("indexExcluded", reads::<Vec<String>>),
     ("indexSkipped", reads::<Vec<char>>),
     ("archives", Value::is_object),
@@ -679,6 +716,7 @@ mod tests {
             "commandLine": { "visible": false,
                              "terminal": { "host": "console", "shell": "wsl", "distro": "Ubuntu" } },
             "delete": { "default": "permanent", "confirmRecycle": false },
+            "copies": { "speedLimit": 20, "verify": true },
             "indexExcluded": [ "node_modules", "D:\\Projets\\archives-2019" ],
             "indexSkipped": [ "D" ],
             "archives": { "enterOpens": "program", "format": "sevenZ", "level": "strong",

@@ -18,7 +18,9 @@
 //!   to the shell's "name - Copy").
 //! * Small files are spread over folders: threads writing into the same folder wait on its
 //!   lock.
-//! * Pause and byte-accurate progress run in CopyFile2's progress callback.
+//! * Pause, the speed limit and byte-accurate progress run in CopyFile2's progress callback.
+//! * With [`Tracker::verify`], each copy is read back past the cache and compared with its
+//!   source; a copy that differs stays, a move keeps its source.
 //!
 //! Left to the shell engine, so behaviour stays Explorer's where it matters: items containing
 //! links or junctions, paths that are not plain file system paths, and files that fail here
@@ -26,8 +28,8 @@
 //! elevation.
 //!
 //! Left out of rustyfiles' engine for Hold: the crash journal and its resume (lot 8), the
-//! verification setting (always off: a move still checks size and time), the speed limit,
-//! the disk kinds chosen by hand and the WSL download marks.
+//! disk kinds chosen by hand and the WSL download marks. Without [`Tracker::verify`], a move
+//! still checks size and time before it deletes a source.
 //!
 //! Blocking: call from a worker thread.
 
@@ -609,7 +611,7 @@ fn order(jobs: Vec<Job>) -> Vec<Job> {
     out
 }
 
-/// Progress, pause and cancel, shared by the copy threads.
+/// Progress, pause, speed limit and cancel, shared by the copy threads.
 struct Run<'a> {
     tracker: &'a Tracker,
     /// In temporary names (".name.<tag>.holdpart"): this process and this run.
@@ -618,6 +620,8 @@ struct Run<'a> {
     done: AtomicU64,
     /// Turned non-zero to stop CopyFile2 (it removes the partial file).
     cancel: AtomicI32,
+    /// The speed limit's clock: since when, and the bytes counted since then.
+    clock: Mutex<(Instant, u64)>,
     last_report: Mutex<Instant>,
 }
 
@@ -634,6 +638,7 @@ impl Run<'_> {
             total: total.max(1),
             done: AtomicU64::new(0),
             cancel: AtomicI32::new(0),
+            clock: Mutex::new((Instant::now(), 0)),
             last_report: Mutex::new(
                 Instant::now()
                     .checked_sub(Duration::from_secs(1))
@@ -649,20 +654,51 @@ impl Run<'_> {
         self.cancel.load(Ordering::Relaxed) != 0
     }
 
-    /// Blocks while paused.
+    /// Blocks while paused; the time paused does not count against the speed limit.
     fn wait_if_paused(&self) {
+        if !self.tracker.paused.load(Ordering::Relaxed) {
+            return;
+        }
+        let from = Instant::now();
         while self.tracker.paused.load(Ordering::Relaxed) && !self.cancelled() {
             std::thread::sleep(Duration::from_millis(100));
         }
+        lock(&self.clock).0 += from.elapsed();
     }
 
     fn add(&self, bytes: u64, name: Option<&Path>) {
         self.done.fetch_add(bytes, Ordering::Relaxed);
+        self.throttle(bytes);
         let mut last = lock(&self.last_report);
         if last.elapsed() >= Duration::from_millis(50) {
             *last = Instant::now();
             drop(last);
             self.report(name);
+        }
+    }
+
+    /// Waits as long as `bytes` more take at the speed limit. A limit changed meanwhile starts
+    /// its clock again; without one, the clock follows, so that a limit set later does not
+    /// count the bytes before it.
+    fn throttle(&self, bytes: u64) {
+        let limit = self.tracker.limit.load(Ordering::Relaxed);
+        let wait = {
+            let mut c = lock(&self.clock);
+            if limit == 0 {
+                *c = (Instant::now(), 0);
+                return;
+            }
+            c.1 += bytes;
+            let due = Duration::from_secs_f64(c.1 as f64 / limit as f64);
+            let wait = due.saturating_sub(c.0.elapsed());
+            // (a late clock, after a long stall, gives no burst: at most a second ahead)
+            if c.0.elapsed() > due + Duration::from_secs(1) {
+                *c = (Instant::now(), 0);
+            }
+            wait
+        };
+        if !wait.is_zero() {
+            std::thread::sleep(wait.min(Duration::from_millis(500)));
         }
     }
 
@@ -1078,7 +1114,8 @@ fn run_jobs(mut p: Plan, tracker: &Tracker, threads: usize) -> Outcome {
 ///
 /// [`fileops::IntoOwnFolder`] before anything is touched; [`PartlyDone`] when what Hold's
 /// engine could not do needs the shell and no shell window is running (the rest was done);
-/// [`NotVerified`] when a move's copies do not match their sources (those sources stay);
+/// [`NotVerified`] when copies do not match their sources (a move's sources stay, the copies
+/// too);
 /// what the shell's engine said.
 pub fn transfer(
     kind: Transfer,
@@ -1165,14 +1202,14 @@ fn finish(
             &mut left,
         )?;
     }
+    // the checks: asked for, or a move about to delete its sources (size and time)
+    let checked = check(&out.copied, tracker.verify, kind, tracker);
+    if tracker.cancelled() {
+        return Ok(false);
+    }
     if kind == Transfer::Move {
-        // a move about to delete its sources checks each copy first
-        let bad = check(&out.copied, tracker);
-        if tracker.cancelled() {
-            return Ok(false);
-        }
         // only sources whose copy checked out go; skipped and failed ones stay
-        let bad_set: HashSet<&PathBuf> = bad.iter().collect();
+        let bad_set: HashSet<&PathBuf> = checked.sources().collect();
         let files: Vec<PathBuf> = out
             .copied
             .iter()
@@ -1191,9 +1228,9 @@ fn finish(
         if !super::fastdelete::remove_verified(&files, &dirs) {
             trace!("fastcopy: some sources stay (skipped, failed or changed meanwhile)");
         }
-        if !bad.is_empty() {
-            return Err(NotVerified { sources: bad }.into());
-        }
+    }
+    if !checked.is_empty() {
+        return Err(checked.into());
     }
     if left > 0 {
         let op = if kind == Transfer::Copy {
@@ -1240,19 +1277,35 @@ fn absorb_no_shell(
     }
 }
 
-/// A move's copies that do not have their source's size and time: those sources were kept.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Copies that did not pass their check: they stay where they are, and a move keeps their
+/// sources.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NotVerified {
-    /// The sources kept.
-    pub sources: Vec<PathBuf>,
+    /// (source, copy) whose bytes, or size and time, differ.
+    pub differs: Vec<(PathBuf, PathBuf)>,
+    /// (source, copy, Windows' error) of copies that could not be read back.
+    pub unreadable: Vec<(PathBuf, PathBuf, i32)>,
+}
+
+impl NotVerified {
+    /// Every copy checked out.
+    pub fn is_empty(&self) -> bool {
+        self.differs.is_empty() && self.unreadable.is_empty()
+    }
+
+    /// The sources of the copies that did not check out.
+    fn sources(&self) -> impl Iterator<Item = &PathBuf> {
+        (self.differs.iter().map(|(s, _)| s)).chain(self.unreadable.iter().map(|(s, _, _)| s))
+    }
 }
 
 impl std::fmt::Display for NotVerified {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "{} copies do not match their source; those sources were kept",
-            self.sources.len()
+            "{} copies differ from their source, {} could not be read back",
+            self.differs.len(),
+            self.unreadable.len()
         )
     }
 }
@@ -1274,19 +1327,141 @@ fn walk_dirs(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Sources whose copy does not have the same size and time.
-fn check(pairs: &[(PathBuf, PathBuf)], tracker: &Tracker) -> Vec<PathBuf> {
-    let mut bad = Vec::new();
-    for (a, b) in pairs {
-        if tracker.cancelled() {
-            break;
+/// The copies that do not check out: same bytes, read back past the cache, when `full`;
+/// else (a move's own check) same size and time. Nothing is checked for a copy without
+/// `full`.
+fn check(
+    pairs: &[(PathBuf, PathBuf)],
+    full: bool,
+    kind: Transfer,
+    tracker: &Tracker,
+) -> NotVerified {
+    let out = Mutex::new(NotVerified::default());
+    if pairs.is_empty() || (!full && kind == Transfer::Copy) {
+        return out.into_inner().unwrap_or_default();
+    }
+    if full && let Some(tell) = &tracker.on_verify {
+        tell(0);
+    }
+    let next = AtomicUsize::new(0);
+    let done = AtomicUsize::new(0);
+    // (as many at once as the copy took, a spinning disk one)
+    let threads = pairs
+        .first()
+        .map_or(2, |(a, b)| threads_for(std::slice::from_ref(a), b))
+        .min(8);
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            s.spawn(|| {
+                loop {
+                    if tracker.cancelled() {
+                        return;
+                    }
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some((a, b)) = pairs.get(i) else { return };
+                    let same = match full {
+                        false => Ok(same_meta(a, b)),
+                        true => match same_bytes(a, b) {
+                            // (the source unreadable: nothing is said of the copy)
+                            Err(Unread::Source) => Ok(true),
+                            Err(Unread::Copy(code)) => Err(code),
+                            Ok(same) => Ok(same && same_meta(a, b)),
+                        },
+                    };
+                    match same {
+                        Ok(true) => {}
+                        Ok(false) => {
+                            trace!("fastcopy: {} does not match {}", b.display(), a.display());
+                            lock(&out).differs.push((a.clone(), b.clone()));
+                        }
+                        Err(code) => {
+                            trace!("fastcopy: {} not read back ({code})", b.display());
+                            lock(&out).unreadable.push((a.clone(), b.clone(), code));
+                        }
+                    }
+                    let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+                    if full && let Some(tell) = &tracker.on_verify {
+                        tell((n * 1000 / pairs.len()) as u32);
+                    }
+                }
+            });
         }
-        if !same_meta(a, b) {
-            trace!("fastcopy: {} does not match {}", b.display(), a.display());
-            bad.push(a.clone());
+    });
+    out.into_inner().unwrap_or_default()
+}
+
+/// What could not be read when a copy was compared with its source.
+enum Unread {
+    /// The source (changed or locked since): the copy is not blamed.
+    Source,
+    /// The copy, with Windows' error.
+    Copy(i32),
+}
+
+/// Whether `a` and its copy `b` hold the same bytes; `b` is read past the cache (what the
+/// disk holds, not what was just written to memory).
+fn same_bytes(a: &Path, b: &Path) -> Result<bool, Unread> {
+    use std::io::Read;
+    use std::os::windows::fs::OpenOptionsExt;
+    const CHUNK: usize = 1 << 20;
+    const FILE_FLAG_NO_BUFFERING: u32 = 0x2000_0000;
+    const FILE_FLAG_SEQUENTIAL_SCAN: u32 = 0x0800_0000;
+    let code = |e: std::io::Error| e.raw_os_error().unwrap_or(0);
+    let mut fa = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_SEQUENTIAL_SCAN)
+        .open(crate::wide::verbatim(a))
+        .map_err(|_| Unread::Source)?;
+    let mut fb = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_NO_BUFFERING)
+        .open(crate::wide::verbatim(b))
+        .map_err(|e| Unread::Copy(code(e)))?;
+    // (unbuffered reads need a buffer aligned on the sector: 4096 covers them all)
+    let mut bb = Aligned::new(CHUNK).ok_or(Unread::Copy(0))?;
+    let bb = bb.as_mut();
+    let mut ba = vec![0u8; CHUNK];
+    loop {
+        let n = fb.read(bb).map_err(|e| Unread::Copy(code(e)))?;
+        if n == 0 {
+            return Ok(fa.read(&mut ba[..1]).map_err(|_| Unread::Source)? == 0);
+        }
+        let mut m = 0;
+        while m < n {
+            let k = fa.read(&mut ba[m..n]).map_err(|_| Unread::Source)?;
+            if k == 0 {
+                return Ok(false);
+            }
+            m += k;
+        }
+        if ba[..n] != bb[..n] {
+            return Ok(false);
         }
     }
-    bad
+}
+
+/// A buffer aligned on 4096 bytes, for unbuffered reads.
+struct Aligned(std::ptr::NonNull<u8>, std::alloc::Layout);
+
+impl Aligned {
+    fn new(size: usize) -> Option<Aligned> {
+        let layout = std::alloc::Layout::from_size_align(size, 4096).ok()?;
+        // SAFETY: the layout's size is not zero (a chunk), as `alloc_zeroed` requires.
+        let p = unsafe { std::alloc::alloc_zeroed(layout) };
+        std::ptr::NonNull::new(p).map(|p| Aligned(p, layout))
+    }
+
+    fn as_mut(&mut self) -> &mut [u8] {
+        // SAFETY: the block is `self.1.size()` bytes, zeroed by `new` and owned by `self`.
+        unsafe { std::slice::from_raw_parts_mut(self.0.as_ptr(), self.1.size()) }
+    }
+}
+
+impl Drop for Aligned {
+    fn drop(&mut self) {
+        // SAFETY: allocated by `new` with this very layout, freed once.
+        unsafe { std::alloc::dealloc(self.0.as_ptr(), self.1) }
+    }
 }
 
 /// Same size and modification time (CopyFile2 keeps it; 2 s of slack for FAT and exFAT).

@@ -2056,9 +2056,18 @@ impl Core {
         }
     }
 
+    /// Whether `work` goes at the speed limit: copies and moves, with a limit set
+    /// (`copies.speedLimit`; not the extraction, nor the compression).
+    fn limited(&self, work: &Work) -> bool {
+        self.prefs.copies.speed_limit.is_some()
+            && matches!(work, Work::Transfer { .. } | Work::Duplicate { .. })
+    }
+
     fn card(&self, op: &Op, stage: Stage, now: Instant) -> OpCard {
-        let percent = match op.state {
-            OpState::Ended(pace::Outcome::Done) => 100,
+        let percent = match (op.state, op.progress.verifying) {
+            (OpState::Ended(pace::Outcome::Done), _) => 100,
+            // (the check counts again from 0)
+            (_, Some(v)) => (v.min(1000) / 10) as u8,
             _ => (op.progress.fraction() * 100.0).floor() as u8,
         };
         let (state, status, detail) = match (stage, op.state) {
@@ -2089,7 +2098,9 @@ impl Core {
             ),
             _ => {
                 let nothing = op.progress.total_bytes == 0 && op.progress.total_items == 0;
-                let detail = if op.progress.planning || nothing {
+                let detail = if op.progress.verifying.is_some() {
+                    words::verifying(percent)
+                } else if op.progress.planning || nothing {
                     words::PREPARING.to_string()
                 } else if op.by_items() {
                     words::items_detail(op.progress.items, op.progress.total_items)
@@ -2098,7 +2109,12 @@ impl Core {
                         Some(rate) => {
                             let left = op.progress.total_bytes.saturating_sub(op.progress.bytes);
                             let eta = pace::eta_secs(left, Some(rate)).map(pace::eta_fr);
-                            words::running_detail(&pace::speed_fr(rate), eta.as_deref())
+                            let speed = pace::speed_fr(rate);
+                            let speed = match self.limited(&op.work) {
+                                true => words::limited(&speed),
+                                false => speed,
+                            };
+                            words::running_detail(&speed, eta.as_deref())
                         }
                         None => words::PREPARING.to_string(),
                     }
