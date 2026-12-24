@@ -129,6 +129,13 @@ fn state() -> Core {
         pwsh: false,
         distros: vec!["Ubuntu".into()],
     });
+    // (the settings not saved, five times running: the disk full)
+    core.settings_save_failed(hold_core::state::SaveFailure {
+        kind: hold_core::state::SaveFailKind::DiskFull,
+        code: Some(112),
+        message: "There is not enough space on the disk. (os error 112)".into(),
+        path: r"C:\Users\jde\AppData\Roaming\Hold\settings.json".into(),
+    });
     core
 }
 

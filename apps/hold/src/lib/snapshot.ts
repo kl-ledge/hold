@@ -694,6 +694,23 @@ export type SettingsFile =
   /** Not kept: no %APPDATA%, a newer Hold's file. */
   | { state: "notKept" };
 
+/**
+ * Why the settings could not be saved, five saves running (« Les réglages ne peuvent pas être enregistrés : <raison>. »).
+ * `kind` gives the reason, one per line of the spec's table: diskFull « le disque est plein », readOnlyMedia « le support
+ * est protégé en écriture », accessDenied « Windows refuse l'écriture du fichier », inUse « un autre programme utilise le
+ * fichier », folderMissing « le dossier des réglages est introuvable », other « erreur de Windows <code> » (« erreur
+ * inconnue » when `code` is null). The detail line is `path · message`.
+ */
+export interface SaveFailure {
+  kind: "diskFull" | "readOnlyMedia" | "accessDenied" | "inUse" | "folderMissing" | "other";
+  /** Windows' error code; null when Windows gave none. */
+  code: number | null;
+  /** The error as Windows wrote it, its code included: « There is not enough space on the disk. (os error 112) ». */
+  message: string;
+  /** The settings file. */
+  path: string;
+}
+
 /** An entry written by hand that Hold could not read; it stays in the file. `topic` is the section that shows it. */
 export interface SettingsNote {
   topic: "keymap" | "favorites" | "general";
@@ -753,6 +770,8 @@ export interface SettingsValues extends Prefs {
 /** `Snapshot.settings`. */
 export interface SettingsView {
   file: SettingsFile;
+  /** The settings could not be saved, five saves running: the amber banner, above the others, in Paramètres only. null once a save works, and while the file is broken (its red banner keeps the place). */
+  notSaved: SaveFailure | null;
   notes: SettingsNote[];
   last: LastChange | null;
   values: SettingsValues;
