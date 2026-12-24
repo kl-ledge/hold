@@ -419,10 +419,12 @@ class Component extends DCLogic {
     S.tc = general(tcFound);
     S['tc-resultat'] = general(tcDone);
 
-    S.affichage = { title: 'Affichage', lead: 'Les colonnes des volets en vue Détails, la taille de l’interface et les couleurs des fichiers.', headButtons: [],
+    S.affichage = { title: 'Affichage', lead: 'La taille de l’interface, les colonnes des volets en vue Détails et les couleurs des fichiers.', headButtons: [],
       blocks: [
-        { name: 'Liste', rows: [
+        { name: 'Interface', rows: [
           this.row('Taille de l’interface', [this.seg(['100 %', '125 %', '150 %', '175 %', '200 %'], 0)], { sub: 'Ctrl = et Ctrl - la changent aussi, Ctrl 0 revient à 100 %' }),
+        ] },
+        { name: 'Liste', rows: [
           this.row('Fichiers cachés et système', [this.toggle(false)], { sub: 'Ctrl H' }),
           this.row('Colonnes', [], { sub: 'Cochées : affichées. Glisser pour l’ordre.',
             list: this.firstEdge([['Nom', 'toujours affiché', true, 'fixe'], ['Ext.', 'l’extension à part, comme Total Commander', true, ''], ['Taille', '', true, ''], ['Modifié', 'date et heure', true, ''], ['Attributs', 'L, C, S, A ; ou Créé, au choix', false, '']].map(([a, b, on, tag]) => this.item(a, b, { ...this.boxed(on, { boxOpacity: tag ? '0.5' : '1' }), grip: true, w1: '120px', tag }))) }) ] },
