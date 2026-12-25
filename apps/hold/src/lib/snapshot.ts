@@ -1168,10 +1168,16 @@ export interface OpsView {
 /** Where a line of the « Agents » panel stands. */
 export type AgentRowState = "approval" | "asking" | "running" | "waiting" | "done" | "undone" | "stopped" | "refused" | "errors";
 
+/** What an agent's operation does; the panel tells a permanent deletion by it, never by its words. */
+export type AgentOpKind =
+  "copy" | "move" | "duplicate" | "recycle" | "deletePermanently" | "rename" | "newFolder" | "newFile" | "extract" | "compress" | "check" | "undo";
+
 /** An operation of an agent, as a line of the panel. */
 export interface AgentOpView {
   /** Its number, for the buttons. */
   id: number;
+  /** What it does. */
+  kind: AgentOpKind;
   /** `Déplacer 12 fichiers → D:\Factures`. */
   title: string;
   /** The same, nothing cut: the tooltip. */
