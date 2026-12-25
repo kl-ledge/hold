@@ -1666,9 +1666,14 @@ fn finish(
     for (d, fs) in by_dir {
         let t = leftover_tracker(tracker);
         let done = fileops::transfer_to_places(kind, &fs, d, t.clone());
-        // (the shell's engine may spell `d` otherwise: `RUNNER~1`, or another case)
+        // (the shell's engine may spell `d` otherwise: `RUNNER~1`, or another case; what is in a
+        // folder it moved goes with that folder)
         let landed = std::mem::take(&mut *lock(&t.landed));
-        let there = |(p, m, id): (PathBuf, _, _)| Some((d.join(p.file_name()?), m, id));
+        let depth = d.components().count() + 1;
+        let there = |(p, m, id): fileops::Landed| {
+            let name = p.file_name().filter(|_| p.components().count() == depth)?;
+            Some((d.join(name), m, id))
+        };
         lock(&tracker.landed).extend(landed.into_iter().filter_map(there));
         ok &= absorb_no_shell(done, fs.len(), &mut left)?;
     }
