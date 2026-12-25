@@ -7,17 +7,22 @@
 //! operation or settings write runs under the state's lock, and commands are `async` so
 //! that none runs on the window's thread.
 //!
+//! Hold started for an agent does the same with its window hidden, and closes by itself when nobody
+//! needs it (`instance.rs`).
+//!
 //! Closing goes through the state, as Alt F4 does: with operations under way it asks first
 //! (« Des copies sont en cours »); once Hold is to quit, the agents' pipe closes, then the
 //! operations are cancelled and their threads waited for (a little) before the settings are
 //! written, the temporary copies removed, and Hold exits.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use hold_core::agents::{EXIT_AGENTS_OFF, EXIT_SETTINGS_UNUSABLE};
 use hold_core::keymap::Action;
+use hold_core::open_request::OpenRequest;
 use hold_core::settings::{self, LoadOutcome, Settings, Unreadable};
 use hold_core::state::{Core, Effects, Env, SettingsFile};
 use hold_engine::agents::AgentSources;
@@ -72,7 +77,7 @@ fn kept_sizes_file() -> Option<PathBuf> {
 }
 
 /// [`thumbs_dir`] under `local`.
-fn thumbs_dir_in(local: &std::path::Path, debug: bool) -> PathBuf {
+fn thumbs_dir_in(local: &Path, debug: bool) -> PathBuf {
     let name = if debug { "Hold-dev" } else { "dev.hold.app" };
     local.join(name).join("thumbs")
 }
@@ -192,13 +197,35 @@ fn load_settings(log: &dyn Fn(&str), path: Option<PathBuf>) -> Loaded {
     }
 }
 
+/// Why a Hold started for an agent would run for nothing, as its exit code: agents may not connect,
+/// or what the settings say of them cannot be read. Only looks: a file that cannot be used stays
+/// where it is, for the person's next start to move it aside and say so.
+pub fn no_use_for_agents(settings: Option<&Path>) -> Option<i32> {
+    let bytes = match std::fs::read(settings?) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(_) => return Some(EXIT_SETTINGS_UNUSABLE),
+    };
+    match settings::read(&bytes) {
+        Ok(read) => (!read.settings.agents).then_some(EXIT_AGENTS_OFF),
+        Err(_) => Some(EXIT_SETTINGS_UNUSABLE),
+    }
+}
+
+/// The settings file.
+pub fn settings_file() -> Option<PathBuf> {
+    settings_dir().map(|dir| dir.join("settings.json"))
+}
+
 /// Builds the state from the settings, opens the folder passed in, starts the listing of
-/// the tabs shown, the drives and the window.
+/// the tabs shown, the drives and the window. Started for an agent, the window stays hidden and the
+/// tabs are not listed, until something shows it (`window.rs`).
 ///
 /// # Errors
 ///
 /// When the window cannot be created.
-pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
+pub fn setup(app: &mut App, started: Instant, asked: OpenRequest) -> tauri::Result<()> {
+    let shown = asked != OpenRequest::Background;
     let trace = std::env::var("HOLD_TRACE").is_ok_and(|v| v == "1");
     let dir = settings_dir();
     let out = TauriOut::new(
@@ -208,7 +235,7 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
     // (read before the window exists: there is no window to keep responsive yet)
     let loaded = load_settings(
         &|line| hold_engine::hub::Outside::log(&out, line),
-        dir.map(|d| d.join("settings.json")),
+        settings_file(),
     );
     let settings = loaded.settings;
     let place = settings.window;
@@ -293,18 +320,22 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
             berth: berth_settings(),
         },
     );
-    let asked = instance::asked();
-    hub.intent(move |core| {
-        let mut fx = core.open_request(asked);
-        fx.merge(core.start());
-        fx
-    });
+    if shown {
+        hub.intent(move |core| {
+            let mut fx = core.open_request(asked);
+            fx.merge(core.start());
+            fx
+        });
+    }
     let hub_handle = hub.handle();
     let drives = DrivesRefresher::start(Arc::new(WinDrives), hub.drives_sink(), REFRESH_EVERY);
     app.manage(hub);
     app.manage(drives);
     crate::update::start(app.handle());
-    let main = window::create_main(app.handle(), place)?;
+    if shown {
+        crate::update::follow(app.handle());
+    }
+    let main = window::create_main(app.handle(), place, shown)?;
     // (the shell engine's own windows, its request for administrator rights among them,
     // belong to Hold's: in front of it, never behind)
     if let Ok(hwnd) = main.hwnd() {
@@ -337,6 +368,11 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
                 handle
                     .state::<Hub>()
                     .intent(|core| core.act(Action::Quit, 0, 1));
+                // (closed from the taskbar while minimized: what is asked would not be seen)
+                if follower.is_minimized().unwrap_or(false) && !handle.state::<Hub>().at_rest() {
+                    let app = handle.clone();
+                    tauri::async_runtime::spawn(async move { window::to_front(&app) });
+                }
                 return;
             }
             if closing.swap(true, Ordering::SeqCst) {
@@ -381,6 +417,9 @@ pub fn setup(app: &mut App, started: Instant) -> tauri::Result<()> {
         }
         _ => {}
     });
+    if !shown {
+        instance::close_at_rest(app.handle());
+    }
     Ok(())
 }
 
@@ -430,6 +469,36 @@ mod tests {
         std::fs::create_dir(&path).unwrap();
         let unreadable = load();
         assert!(unreadable.unusable && unreadable.file == SettingsFile::NotKept);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A Hold for an agent is not started for nothing, and leaves the file to the person's start.
+    #[test]
+    fn agents_kept_out_start_no_hold_and_the_file_stays() {
+        let dir = std::env::temp_dir().join(format!("hold-app-no-use-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let with = |text: &str| {
+            std::fs::write(&path, text).unwrap();
+            let code = no_use_for_agents(Some(&path));
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+            code
+        };
+        assert_eq!(no_use_for_agents(None), None, "no %APPDATA%");
+        assert_eq!(no_use_for_agents(Some(&path)), None, "a first run");
+        assert_eq!(with(r#"{ "version": 3 }"#), None);
+        assert_eq!(with(r#"{ "version": 3, "agents": true }"#), None);
+        let off = with(r#"{ "version": 3, "agents": false }"#);
+        assert_eq!(off, Some(EXIT_AGENTS_OFF));
+        let unusable = Some(EXIT_SETTINGS_UNUSABLE);
+        assert_eq!(with(r#"{ "agents": true, "#), unusable);
+        assert_eq!(with(r#"{ "version": 9999, "agents": true }"#), unusable);
+        assert_eq!(
+            std::fs::read_dir(&dir).unwrap().count(),
+            1,
+            "nothing beside"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

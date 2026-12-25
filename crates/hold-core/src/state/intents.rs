@@ -35,8 +35,14 @@ impl Core {
     /// Lists the active tab of each pane shown, the first time the state runs; tabs of the
     /// session are listed when they are first shown. A folder of the session that no
     /// longer exists opens its first parent that exists.
+    ///
+    /// A Hold without its window does not run it before the window comes: a folder that is away
+    /// (a drive unplugged) would leave the session with nobody there to see it. Nothing the second
+    /// time.
     pub fn start(&mut self) -> Effects {
-        self.started = true;
+        if std::mem::replace(&mut self.started, true) {
+            return Effects::default();
+        }
         let mut fx = Effects::default();
         for p in 0..self.shown() {
             let t = self.panes[p].active;

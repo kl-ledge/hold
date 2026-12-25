@@ -30,6 +30,13 @@ const LONGEST: u32 = 60;
 /// How long a search told to stop has to say what it found.
 const STOPPING: Duration = Duration::from_secs(2);
 
+/// How long a request waits for the drives to be known: a Hold started for it reads them as it
+/// starts.
+#[cfg(not(test))]
+const DRIVES: Duration = Duration::from_secs(5);
+#[cfg(test)]
+const DRIVES: Duration = Duration::from_millis(50);
+
 pub(super) const CLOSING: &str = "Hold se ferme.";
 const STARTING: &str = "Hold démarre : les lecteurs ne sont pas encore connus, réessayez.";
 pub(super) const STOPPED: &str = "La demande a été arrêtée.";
@@ -74,7 +81,20 @@ pub(super) fn absolute(given: &str) -> Result<PathBuf, String> {
     })
 }
 
+/// Waits until the drives are known, [`DRIVES`] at most.
+fn wait_for_drives(session: &Session) {
+    let until = Instant::now() + DRIVES;
+    let unknown = |core: &Core| !core.drives_known();
+    while session.agents.hub.read(unknown) == Some(true)
+        && !session.is_over()
+        && Instant::now() < until
+    {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 fn status(session: &Session) -> Answer {
+    wait_for_drives(session);
     let status = session.agents.hub.read(Core::agent_status);
     status.map(Reply::Status).ok_or_else(|| CLOSING.into())
 }
@@ -132,6 +152,7 @@ fn search_names(
 ) -> Answer {
     let agents = &session.agents;
     let under = under.map(absolute).transpose()?;
+    wait_for_drives(session);
     // (before the search: a drive ready meanwhile is said left out rather than whole)
     let not_indexed = left_out(session, under.as_deref())?;
     let max = max.clamp(1, MOST) as usize;
