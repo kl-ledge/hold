@@ -67,7 +67,7 @@
         "id": "windowTools",
         "label": "Fenêtre et outils",
         "count": 9,
-        "notYet": 4
+        "notYet": 6
       }
     ],
     "rows": [
@@ -2865,7 +2865,7 @@
         "action": "compareFolders",
         "label": "Comparer les dossiers",
         "category": "windowTools",
-        "notYet": false,
+        "notYet": true,
         "changed": false,
         "parametric": null,
         "cells": [
@@ -2887,7 +2887,7 @@
         "action": "syncFolders",
         "label": "Synchroniser les dossiers",
         "category": "windowTools",
-        "notYet": false,
+        "notYet": true,
         "changed": false,
         "parametric": null,
         "cells": [
