@@ -1783,7 +1783,7 @@ fn what_cannot_be_undone_is_passed_over_and_told() {
         })
     };
     let refusal = || Reply::Failed {
-        message: "Définitif.".into(),
+        message: hold_core::messages::AGENT_OP_FINAL.into(),
     };
     let start = || Reply::Started {
         id: OpId(9),
@@ -1811,19 +1811,23 @@ fn what_cannot_be_undone_is_passed_over_and_told() {
             "state": "not_all_undone",
             "undone": [3, 1],
             "items": 1,
-            "passed_over": [{"operation": 2, "why": "Définitif."}],
+            "passed_over": [{"operation": 2, "why": hold_core::messages::AGENT_OP_FINAL}],
         })
     );
-    // nor is one whose undo is under way overtaken
-    let args = json!({"operations": [2, 1]});
-    let under_way = Reply::Failed {
-        message: super::organize::UNDOING.into(),
-    };
-    let (asked, json) = talked("undo", args, vec![done(false, false, 0), under_way]);
-    assert_eq!(
-        (asked.len(), &json.unwrap()["not_undone"]),
-        (2, &json!([2, 1]))
-    );
+    // past any other refusal, a folder could go with files still in it
+    for message in [
+        hold_core::messages::AGENT_OP_UNDOING,
+        hold_core::messages::AGENT_OP_REST_LOST,
+    ] {
+        let args = json!({"operations": [2, 1]});
+        let refusal = Reply::Failed {
+            message: message.into(),
+        };
+        let (asked, json) = talked("undo", args, vec![done(false, false, 0), refusal]);
+        let json = json.unwrap();
+        assert_eq!((asked.len(), &json["not_undone"]), (2, &json!([2, 1])));
+        assert_eq!(json["why"], message);
+    }
     // a refusal of one that did something stops there
     let args = json!({"operations": [2, 1]});
     let json = talked("undo", args, vec![done(true, false, 0), refusal()])
@@ -1982,18 +1986,21 @@ fn a_real_folder_of_any_name_is_taken() {
     assert_eq!(asked[1], moved(&[r"C:\x\a.jpg"], r"C:\x\photos.zip"));
     assert_eq!(asked[2], moved(&[r"C:\x\c.txt"], r"C:\y"));
 
-    // from Windows, however it is written
-    let server = Server::new(
-        Caller::Windows,
-        Arc::new(Sorting {
-            items: listed(),
+    // from Windows, however it is written; a name that Windows would write otherwise, even there
+    for bad in ["C:/b.zip/x", r"C:\x\B."] {
+        let asked: Arc<Mutex<Vec<Request>>> = Arc::default();
+        let mut items = listed();
+        items.push(folder(r"C:\x\B."));
+        let link = Sorting {
+            items,
             there: vec![],
             ends: vec![],
-            asked: Arc::default(),
-        }),
-        ClientName::default(),
-    );
-    let args = json!({"from": "C:/x", "groups": [{"folder": "C:/b.zip/x", "match": ["*.jpg"]}]});
-    let answer = talk(server, "test", &[call("organize", args)]).remove(0);
-    assert_eq!(answer["result"]["isError"], true, "{answer}");
+            asked: asked.clone(),
+        };
+        let server = Server::new(Caller::Windows, Arc::new(link), ClientName::default());
+        let args = json!({"from": "C:/x", "groups": [{"folder": bad, "match": ["*.jpg"]}]});
+        let answer = talk(server, "test", &[call("organize", args)]).remove(0);
+        assert_eq!(answer["result"]["isError"], true, "{answer}");
+        assert!(asked.lock().unwrap().is_empty());
+    }
 }
