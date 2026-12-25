@@ -91,7 +91,9 @@ pub enum AgentOpKind {
     Compress,
     /// « Tester » archives.
     Check,
-    /// « Annuler »: the undo of another operation.
+    /// « Annuler »: the undo of another operation. The default only for `AgentWords`'s `Default`,
+    /// never published: every operation's words come from [`AgentWords::of`] or
+    /// [`AgentWords::undo`].
     #[default]
     Undo,
 }
