@@ -159,6 +159,40 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Utilisation du disque on a real folder: a junction is neither followed nor counted, a
+    /// file online only is counted by its size.
+    #[test]
+    fn the_measure_skips_junctions_and_counts_online_only_files() {
+        let dir = temp("usage");
+        std::fs::create_dir_all(dir.join("sous")).unwrap();
+        std::fs::write(dir.join("a.txt"), b"abc").unwrap();
+        std::fs::write(dir.join(r"sous\b.txt"), b"12345").unwrap();
+        let mut cloud = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .attributes(FILE_ATTRIBUTE_OFFLINE)
+            .open(dir.join("nuage.txt"))
+            .unwrap();
+        io::Write::write_all(&mut cloud, b"1234567").unwrap();
+        drop(cloud);
+        let made = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(dir.join("lien"))
+            .arg(dir.join("sous"))
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+
+        let (tree, gone) = crate::disk_usage::measure(&WinFind, &dir, &|| false, &mut |_| {});
+        assert!(!gone && !tree.stopped());
+        assert_eq!(tree.size(0), 3 + 5 + 7, "the junction counts for nothing");
+        assert_eq!((tree.files(0), tree.folders(0)), (3, 1));
+        assert_eq!(tree.uncounted().online_only, 1);
+        assert!(tree.find(&dir.join("lien")).is_none(), "nor is it an entry");
+        let _ = std::fs::remove_dir(dir.join("lien"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn reading_does_not_lock_the_file() {
         let dir = temp("lock");
