@@ -209,12 +209,13 @@ function Get-WindowButton([string]$Label) {
     "[...document.querySelectorAll('[aria-modal=true] button')].find((b) => b.innerText.trim() === $(ConvertTo-Json $Label))"
 }
 
-# The middle of the button that the page's $Find gives, and its edges, in the page's pixels; `h` is the page's height.
+# The middle of the button that the page's $Find gives, and its edges, in the page's pixels; `w` and `h` are the page's
+# width and height.
 function Get-Button([string]$Find, [string]$What) {
     $r = Read-Page @"
 (() => {
     const r = $($Find)?.getBoundingClientRect();
-    return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2, left: r.left, right: r.right, top: r.top, bottom: r.bottom, h: innerHeight, s: devicePixelRatio } : null;
+    return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2, left: r.left, right: r.right, top: r.top, bottom: r.bottom, w: innerWidth, h: innerHeight, s: devicePixelRatio } : null;
 })()
 "@
     if (-not $r) { throw "no button $What" }
@@ -237,13 +238,20 @@ function Set-RedUnderAnswer([string]$Title) {
         Send-Keys 'Escape'
         [void](Wait-Until 'Échap leaves the question' 5 { -not (Get-State).ops.question })
         # (some pixels inside, for a click rounded to the pixel)
-        if ($row.x -gt $button.left + 4 -and $row.x -lt $button.right - 4 -and $row.y -gt $button.top + 4 -and $row.y -lt $button.bottom - 4) { return }
-        # the row keeps its place from the top, the question is in the middle: it moves by half
-        $by = [int](2 * ($row.y - $button.y) * $row.s)
+        $across = $row.x -gt $button.left + 4 -and $row.x -lt $button.right - 4
+        $down = $row.y -gt $button.top + 4 -and $row.y -lt $button.bottom - 4
+        if ($across -and $down) { return }
+        # the row keeps its place from the top, the question is in the middle: in height it moves by half
+        $byY = if ($down) { 0 } else { [int](2 * ($row.y - $button.y) * $row.s) }
+        # « Répondre » is at the panel's right, which follows the window's right edge; the question, in the middle, moves by
+        # half of it: in width the gap closes by half
+        $byX = if ($across) { 0 } else { [int](-2 * ($row.x - $button.x) * $row.s) }
         $r = [Desk+RECT]::new()
         [void][Desk]::GetWindowRect($script:Window, [ref]$r)
-        [Desk]::Place($script:Window, $r.Left, $r.Top, $r.Right - $r.Left, $r.Bottom - $r.Top + $by)
-        [void](Wait-Until 'the page has another height' 5 { (Read-Page 'innerHeight') -ne $row.h })
+        [Desk]::Place($script:Window, $r.Left, $r.Top, $r.Right - $r.Left + $byX, $r.Bottom - $r.Top + $byY)
+        # (a window already at its smallest does not change: the throw below says where the two were)
+        try { [void](Wait-Until 'the page has another size' 5 { (Read-Page 'innerHeight') -ne $row.h -or (Read-Page 'innerWidth') -ne $row.w }) }
+        catch { break }
         Start-Sleep -Milliseconds 300
     }
     throw "the red button cannot be put under « Répondre »: $($row | ConvertTo-Json -Compress) and $($button | ConvertTo-Json -Compress)"
@@ -400,11 +408,16 @@ function Test-Agents([string]$Program, [string]$Work) {
     AgentStep 'a double click on « Répondre » deletes nothing; a click on the red button after its delay does' {
         $op = (Invoke-AgentTool 'delete_permanently' @{ paths = @($third) }).operation
         [void](Wait-AgentOperation $op 'waiting_for_the_person')
-        # (a second request above its row: the first row is too high for the red button in the smallest window)
+        # (two requests more, above its row, the latest first: a row in the panel is 86 px high, the second one is still too
+        # high for the red button of the window at its smallest, 420 px)
         $fourth = Join-Path $A 'jeter-4.txt'
         [System.IO.File]::WriteAllText($fourth, 'jeter-4.txt')
         $above = (Invoke-AgentTool 'delete_permanently' @{ paths = @($fourth) }).operation
         [void](Wait-AgentOperation $above 'waiting_for_the_person')
+        $fifth = Join-Path $A 'jeter-5.txt'
+        [System.IO.File]::WriteAllText($fifth, 'jeter-5.txt')
+        $top = (Invoke-AgentTool 'delete_permanently' @{ paths = @($fifth) }).operation
+        [void](Wait-AgentOperation $top 'waiting_for_the_person')
         $title = 'Supprimer définitivement jeter-3'
         $red = 'Supprimer définitivement'
         Set-RedUnderAnswer $title
@@ -432,10 +445,11 @@ function Test-Agents([string]$Program, [string]$Work) {
         Invoke-WindowButton $red
         [void](Wait-AgentOperation $op 'done')
         Assert-That (-not (Test-Path $third)) 'the click on the red button did not delete the file'
-        Assert-That (Test-Path $fourth) 'the other file went too'
+        Assert-That ((Test-Path $fourth) -and (Test-Path $fifth)) 'the other files went too'
         [void](Invoke-AgentText 'cancel' @{ operation = $above })
-        [void](Wait-Until 'the other request is withdrawn' 5 { (Get-State).agents.asking -eq 0 })
-        Assert-That (Test-Path $fourth) 'the file of the request withdrawn went'
+        [void](Invoke-AgentText 'cancel' @{ operation = $top })
+        [void](Wait-Until 'the other requests are withdrawn' 5 { (Get-State).agents.asking -eq 0 })
+        Assert-That ((Test-Path $fourth) -and (Test-Path $fifth)) 'the files of the requests withdrawn went'
     }
     AgentStep '« Arrêter » in the panel stops an operation under way' {
         # (zeros that no disk holds: long to pack, nothing to read)
