@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import agents from "../../../../crates/hold-core/tests/fixtures/agents.json";
+import diskUsage from "../../../../crates/hold-core/tests/fixtures/disk_usage.json";
 import previews from "../../../../crates/hold-core/tests/fixtures/previews.json";
 import rows from "../../../../crates/hold-core/tests/fixtures/rows.json";
 import fixture from "../../../../crates/hold-core/tests/fixtures/snapshot.json";
@@ -32,6 +33,14 @@ test("no agent, then a panel in every state and each question of an agent, pass 
   expect(isSnapshot(withAgent({ nth: 1 }))).toBe(false);
   expect(isSnapshot(withAgent({ client: undefined }))).toBe(false);
   expect(isSnapshot({ ...fixture, ops: { ...agents.delete.ops, question: { kind: "delete", op: 1, count: 1, paths: [1] } } })).toBe(false);
+});
+
+test("Utilisation du disque, while it walks and once stopped, passes the check; a bad cell does not", () => {
+  expect(fixture.diskUsage).toBeNull();
+  for (const view of [diskUsage.running, diskUsage.stopped]) expect(isSnapshot({ ...fixture, diskUsage: view })).toBe(true);
+  const cells = diskUsage.stopped.cells.map((c) => (c.row === null ? { ...c, rest: -1 } : c));
+  expect(isSnapshot({ ...fixture, diskUsage: { ...diskUsage.stopped, cells } })).toBe(false);
+  expect(isSnapshot({ ...fixture, diskUsage: { ...diskUsage.stopped, keys: "oui" } })).toBe(false);
 });
 
 test("a page of rows Rust answers passes the check", () => {

@@ -1,0 +1,129 @@
+{
+  "running": {
+    "path": "D:\\Projets\\berth/src",
+    "running": true,
+    "filesSoFar": 1234,
+    "total": 901,
+    "files": 1234,
+    "folders": 0,
+    "rows": [
+      {
+        "name": "target",
+        "size": 900,
+        "share": 0.9988901019096375,
+        "files": 3,
+        "dir": true
+      },
+      {
+        "name": "Cargo.toml",
+        "size": 1,
+        "share": 0.0011098779505118728,
+        "files": 3,
+        "dir": false
+      }
+    ],
+    "cells": [
+      {
+        "row": 0,
+        "rest": 0,
+        "x": 0.0,
+        "y": 0.0,
+        "w": 0.9988901019096375,
+        "h": 1.0
+      },
+      {
+        "row": null,
+        "rest": 1,
+        "x": 0.9988901019096375,
+        "y": 0.0,
+        "w": 0.0011098779505118728,
+        "h": 1.0
+      }
+    ],
+    "cursor": 0,
+    "keys": false,
+    "canGoUp": false,
+    "unreadable": 0,
+    "onlineOnly": 0,
+    "stopped": false,
+    "gone": false
+  },
+  "stopped": {
+    "path": "D:\\Projets\\berth/src",
+    "running": false,
+    "filesSoFar": 1234,
+    "total": 100006,
+    "files": 5,
+    "folders": 2,
+    "rows": [
+      {
+        "name": "target",
+        "size": 96000,
+        "share": 0.9599424004554749,
+        "files": 1,
+        "dir": true
+      },
+      {
+        "name": "Cargo.toml",
+        "size": 4000,
+        "share": 0.03999760001897812,
+        "files": 1,
+        "dir": false
+      },
+      {
+        "name": "note0.md",
+        "size": 2,
+        "share": 0.000019998800780740567,
+        "files": 1,
+        "dir": false
+      },
+      {
+        "name": "note1.md",
+        "size": 2,
+        "share": 0.000019998800780740567,
+        "files": 1,
+        "dir": false
+      },
+      {
+        "name": "note2.md",
+        "size": 2,
+        "share": 0.000019998800780740567,
+        "files": 1,
+        "dir": false
+      }
+    ],
+    "cells": [
+      {
+        "row": 0,
+        "rest": 0,
+        "x": 0.0,
+        "y": 0.0,
+        "w": 0.9599424004554749,
+        "h": 1.0
+      },
+      {
+        "row": 1,
+        "rest": 0,
+        "x": 0.9599424004554749,
+        "y": 0.0,
+        "w": 0.04005759581923485,
+        "h": 0.998502254486084
+      },
+      {
+        "row": null,
+        "rest": 3,
+        "x": 0.9599424004554749,
+        "y": 0.998502254486084,
+        "w": 0.04005759581923485,
+        "h": 0.001497753313742578
+      }
+    ],
+    "cursor": 0,
+    "keys": true,
+    "canGoUp": false,
+    "unreadable": 3,
+    "onlineOnly": 2,
+    "stopped": true,
+    "gone": false
+  }
+}
