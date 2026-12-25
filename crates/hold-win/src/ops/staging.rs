@@ -383,6 +383,10 @@ fn put(copy: &Path, at: &Path) -> std::io::Result<()> {
 fn take_away(item: &Item, at: PathBuf, tracker: &Tracker) {
     let Item { src, was, tree, .. } = item;
     let files = tree.files.iter().map(|(f, _)| f.clone());
+    // (each: one whose source then stays is undone by itself)
+    for f in files.clone() {
+        tracker.lands(&counterpart(&f, src, &at));
+    }
     tracker.sources_go();
     let files_as_copied: Vec<_> = files.clone().zip(was.iter().copied()).collect();
     let mut stay = remove_verified(&files_as_copied, &[]);

@@ -704,6 +704,15 @@ impl Sink {
         }
     }
 
+    /// A copy, or an item moved, is `there`.
+    fn arrives(&self, hr: HRESULT, there: &Ref<IShellItem>) {
+        if hr.is_ok()
+            && let Some(at) = there.as_ref().and_then(item_path)
+        {
+            self.tracker.lands(&at);
+        }
+    }
+
     fn record(&self, hr: HRESULT, src: Ref<IShellItem>, created: Ref<IShellItem>) {
         let src = fs_path(src).map(|p| self.asked.name(p));
         let created = fs_path(created);
@@ -719,7 +728,6 @@ impl Sink {
                 // (told the first time)
                 return;
             }
-            self.tracker.lands(&b);
             lock(&self.tracker.results).push((a, b));
         }
     }
@@ -793,6 +801,7 @@ impl IFileOperationProgressSink_Impl for Sink_Impl {
         hr: HRESULT,
         c: Ref<IShellItem>,
     ) -> windows_core::Result<()> {
+        self.arrives(hr, &c);
         self.record(hr, i, c);
         self.check()
     }
@@ -816,6 +825,7 @@ impl IFileOperationProgressSink_Impl for Sink_Impl {
         hr: HRESULT,
         c: Ref<IShellItem>,
     ) -> windows_core::Result<()> {
+        self.arrives(hr, &c);
         self.record(hr, i, c);
         self.check()
     }

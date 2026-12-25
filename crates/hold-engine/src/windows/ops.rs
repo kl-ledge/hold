@@ -868,8 +868,18 @@ impl<'a> Run<'a> {
     /// since, while the others came, is not the operation's.
     fn take_landed(&mut self, t: &Tracker) {
         let landed = std::mem::take(&mut *lock(&t.landed));
-        let there = landed.into_iter().filter(|(p, ..)| exists(p));
-        (self.out.seen).extend(there.map(|(p, m, id)| (p, stamp_from(&m, id))));
+        let results: HashSet<&Path> = (self.out.done.iter())
+            .filter_map(|d| match d {
+                Done::Copied { to, .. } | Done::Stayed { to, .. } | Done::Moved { to, .. } => {
+                    Some(to.as_path())
+                }
+                _ => None,
+            })
+            .collect();
+        let there =
+            (landed.into_iter()).filter(|(p, ..)| results.contains(p.as_path()) && exists(p));
+        let seen: Vec<_> = there.map(|(p, m, id)| (p, stamp_from(&m, id))).collect();
+        self.out.seen.extend(seen);
     }
 
     /// The copies a move made of what then stayed where it was: what they are, for its undo too.
@@ -3440,30 +3450,48 @@ mod tests {
             for d in [&src, &dst] {
                 std::fs::create_dir_all(d).unwrap();
             }
-            std::fs::write(src.join("a.txt"), "copie").unwrap();
-            let big = std::fs::File::create(src.join("gros.bin")).unwrap();
-            big.set_len(96 << 20).unwrap();
-            drop(big);
-            let from = ["a.txt", "gros.bin"].map(|n| source(&src.join(n))).to_vec();
+            // (two big ones: a disk copied to by one thread takes them first)
+            let sizes = [("a.txt", 5), ("gros.bin", 8 << 20), ("gros 2.bin", 8 << 20)];
+            for (name, size) in sizes {
+                let f = std::fs::File::create(src.join(name)).unwrap();
+                f.set_len(size).unwrap();
+            }
+            let from = sizes.map(|(name, _)| source(&src.join(name))).to_vec();
             let ctl = OpCtl::answering(|list| panic!("asked: {list:?}"));
-            let meanwhile = Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let (told, at) = (meanwhile.clone(), dst.clone());
+            // (some 2 s)
+            ctl.limit_flag().store(8 << 20, Ordering::SeqCst);
+            // The first one there is changed a little later, once Hold is done with it, if another
+            // is still to come.
+            let changed = Arc::new(Mutex::new(None));
+            let (told, at) = (changed.clone(), dst.clone());
+            let first = Mutex::new(None);
             ctl.watch(move |_| {
-                let copied = std::fs::read(at.join("a.txt")).is_ok_and(|t| t == b"copie");
-                if copied && !exists(&at.join("gros.bin")) {
-                    std::fs::write(at.join("a.txt"), "de la personne").unwrap();
-                    told.store(true, Ordering::SeqCst);
+                let whole = |(name, size): &(&'static str, u64)| {
+                    std::fs::metadata(at.join(name)).is_ok_and(|m| m.len() == *size)
+                };
+                let here: Vec<_> = sizes.into_iter().filter(whole).collect();
+                let (Some((name, _)), true) = (here.first(), here.len() < sizes.len()) else {
+                    return;
+                };
+                let (name, since) = *lock(&first).get_or_insert((*name, std::time::Instant::now()));
+                let mut told = lock(&told);
+                if told.is_none() && since.elapsed() > std::time::Duration::from_millis(300) {
+                    std::fs::write(at.join(name), "de la personne").unwrap();
+                    *told = Some(name);
                 }
             });
             let out = engine().run(&asking(Mode::Copy, from, &dst), &ctl);
-            assert_eq!(out.done.len(), 2, "{out:?}");
-            assert!(meanwhile.load(Ordering::SeqCst), "nothing was changed");
+            assert_eq!(out.done.len(), 3, "{out:?}");
+            let changed = lock(&changed).expect("one came before the others");
             let undo = Work::Steps(inverse(&out.done, &out.seen));
             let back = engine().run(&undo, &OpCtl::answering(|_| Vec::new()));
             out_of_bin(&back);
-            assert!(!exists(&dst.join("gros.bin")), "{back:?}");
             assert_eq!(back.changed, 1, "{back:?}");
-            let kept = std::fs::read_to_string(dst.join("a.txt")).unwrap();
+            let left: Vec<_> = (std::fs::read_dir(&dst).unwrap())
+                .map(|e| e.unwrap().file_name())
+                .collect();
+            assert_eq!(left, [changed]);
+            let kept = std::fs::read_to_string(dst.join(changed)).unwrap();
             assert_eq!(kept, "de la personne");
         }
 
