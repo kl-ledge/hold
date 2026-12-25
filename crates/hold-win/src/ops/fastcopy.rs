@@ -57,8 +57,8 @@ use windows::Win32::Storage::FileSystem::{
 use windows::core::{HRESULT, PCWSTR};
 
 use super::engine_guard::{self as guard, NoShellEngine, PartlyDone};
-use super::fastdelete::{AsCopied, remove_verified, tell_what_stays};
-use super::fileops::{self, NoRoom, Tracker, Transfer, lock};
+use super::fastdelete::{AsCopied, Stay, remove_verified, tell_what_stays};
+use super::fileops::{self, Left, NoRoom, Tracker, Transfer, lock};
 use crate::disk::{DiskKind, disk_kind};
 use crate::trace::trace;
 use crate::wide::long_path;
@@ -1519,10 +1519,10 @@ fn finish(
         dirs.dedup();
         tracker.sources_go();
         let stay = remove_verified(&files, &dirs);
-        if stay.others || !stay.changed.is_empty() {
-            trace!("fastcopy: some sources stay (skipped, failed or changed meanwhile)");
+        if !stay.is_empty() {
+            trace!("fastcopy: some sources stay (skipped, failed, refused or changed meanwhile)");
         }
-        tell_changed(&out, &dirs, stay.changed, tracker);
+        tell_stays(&out, &dirs, stay, tracker);
     }
     if !checked.is_empty() {
         // (what the shell's engine left is said with the copies)
@@ -1543,27 +1543,53 @@ fn finish(
     Ok(ok)
 }
 
-/// Tells the sources of a move that `changed` since their copy, and stay. Each result `out` gave that
-/// one of them is in is no longer that item moved: it is told file by file.
-fn tell_changed(out: &Outcome, dirs: &[PathBuf], changed: Vec<PathBuf>, tracker: &Tracker) {
-    if changed.is_empty() {
+/// Tells the sources of a move that `stay`: changed since their copy, or that Windows did not let
+/// go. Each result `out` gave that one of them is in is no longer that item moved: it is told file by
+/// file.
+fn tell_stays(out: &Outcome, dirs: &[PathBuf], stay: Stay, tracker: &Tracker) {
+    let named: Vec<(PathBuf, Left)> = stay.named().collect();
+    if named.is_empty() {
         return;
     }
-    let holds = |from: &Path| changed.iter().any(|f| f.starts_with(from));
-    for (from, to) in out.undo.iter().filter(|(from, _)| holds(from)) {
-        lock(&tracker.results).retain(|(s, t)| (s, t) != (from, to));
-        // (with those the shell's engine moved)
-        let by_shell = out.failed.iter().map(|f| (&f.src, &f.dst));
-        let by_shell = by_shell.filter(|(_, to)| std::fs::symlink_metadata(to).is_ok());
-        let files = out.copied.iter().map(|(s, t)| (s, t)).chain(by_shell);
-        let files = files.filter(|(s, _)| s.starts_with(from));
-        let files = files.map(|(s, t)| (s.clone(), t.clone())).collect();
-        let dirs = dirs.iter().filter(|d| d.starts_with(from));
-        let dirs: Vec<PathBuf> = dirs.cloned().collect();
-        tell_what_stays((from, to), files, &dirs, tracker);
+    // each result with one of them in it, and what it holds
+    type Held = (Vec<(PathBuf, PathBuf)>, Vec<PathBuf>);
+    let results: HashMap<&Path, &Path> = (out.undo.iter())
+        .map(|(from, to)| (from.as_path(), to.as_path()))
+        .collect();
+    let mut held: HashMap<&Path, Held> = HashMap::new();
+    for up in named.iter().flat_map(|(p, _)| p.ancestors()) {
+        if let Some((from, _)) = results.get_key_value(up) {
+            held.entry(from).or_default();
+        }
     }
-    let changed = changed.into_iter().map(|f| (f, fileops::Left::Changed));
-    lock(&tracker.left).extend(changed);
+    // (with those the shell's engine moved)
+    let by_shell = out.failed.iter().map(|f| (&f.src, &f.dst));
+    let by_shell = by_shell.filter(|(_, to)| std::fs::symlink_metadata(to).is_ok());
+    for (s, t) in out.copied.iter().map(|(s, t)| (s, t)).chain(by_shell) {
+        for up in s.ancestors() {
+            if let Some((files, _)) = held.get_mut(up) {
+                files.push((s.clone(), t.clone()));
+            }
+        }
+    }
+    for d in dirs {
+        for up in d.ancestors() {
+            if let Some((_, dirs)) = held.get_mut(up) {
+                dirs.push(d.clone());
+            }
+        }
+    }
+    lock(&tracker.results).retain(|(from, to)| {
+        let from = from.as_path();
+        !(held.contains_key(from) && results.get(from) == Some(&to.as_path()))
+    });
+    // (in the order of the results)
+    for (from, to) in &out.undo {
+        if let Some((files, dirs)) = held.remove(from.as_path()) {
+            tell_what_stays((from, to), files, &dirs, tracker);
+        }
+    }
+    lock(&tracker.left).extend(named);
 }
 
 /// For a quiet operation, tells what Windows refused, which the shell's engine is not asked for: each

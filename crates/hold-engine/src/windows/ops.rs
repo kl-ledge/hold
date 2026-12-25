@@ -885,7 +885,7 @@ impl<'a> Run<'a> {
                 Left::Changed => words::CHANGED_MEANWHILE,
                 Left::HasLink => words::HAS_LINK,
                 Left::NotWhole => words::NOT_WHOLE,
-                Left::SourceStays => words::SOURCE_STAYS,
+                Left::SourceStays(hr) => &format!("{} {}", words::SOURCE_STAYS, self.code(hr.0)),
                 Left::NoShell => words::NEEDS_EXPLORER,
             };
             self.fail(name_of(&p), why);
@@ -2322,6 +2322,29 @@ mod tests {
             lock(&t.changed).push(to);
             run.result(&t, Ok(true), &[]);
             assert_eq!(run.out.failed[0].message, words::NOT_REPLACED);
+        }
+
+        /// An original that Windows keeps from a move is named, for the person too, with where it is
+        /// and Windows' reason.
+        #[test]
+        fn a_source_that_stays_is_named_with_windows_reason() {
+            let (ops, ctl) = (engine(), OpCtl::answering(|_| Vec::new()));
+            let mut run = Run::new(&ops, &ctl);
+            let t = run.tracker(None);
+            // (E_ACCESSDENIED: its type is of a crate that is not used here)
+            let denied = 0x8007_0005_u32.cast_signed();
+            let mut why = Left::SourceStays(Default::default());
+            if let Left::SourceStays(hr) = &mut why {
+                hr.0 = denied;
+            }
+            lock(&t.left).push((PathBuf::from(r"C:\d\a.txt"), why));
+            run.result(&t, Ok(true), &[]);
+            let [told] = &run.out.failed[..] else {
+                panic!("{:?}", run.out.failed)
+            };
+            assert_eq!(told.name, "a.txt");
+            let reason = told.message.strip_prefix(words::SOURCE_STAYS).unwrap();
+            assert_eq!(reason, format!(" {}", code_text(denied)));
         }
 
         /// What the two looks at the files of one question cost (`--ignored --nocapture`).
