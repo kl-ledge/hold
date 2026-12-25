@@ -12,6 +12,10 @@ Before updating to this version from 0.8.2 or older, let the copies under way en
 
 Tested on a Windows 11 PC and on CI machines (Windows Server 2025), where Hold was sent the messages of a shutdown. Not tried yet: a real shutdown of Windows.
 
+### Changes
+
+- the settings of a sidebar to come are read and kept, with a key to show or hide it (Ctrl Maj B): nothing changes on screen yet, the sidebar itself comes in a later version
+
 ### Fixes
 
 - Windows shutting down, restarting or logging off during a copy left a file cut short that looked whole. Windows' own screen now says « Des opérations sont en cours. Si vous arrêtez maintenant, elles resteront incomplètes. »; if the person goes on, or if Hold has no window, Hold has 4 s to stop its operations and to remove what is not whole
