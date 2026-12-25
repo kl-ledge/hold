@@ -1,6 +1,6 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { intents } from "../lib/ipc";
-import type { Ref } from "react";
+import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type Ref } from "react";
 import type { AgentsView, Indicator, SearchView, UpdateView } from "../lib/snapshot";
 import { AgentsIndicator } from "./AgentsIndicator";
 import { CopiesIndicator } from "./CopiesIndicator";
@@ -57,6 +57,63 @@ function UpdatePill({ update }: { update: UpdateView }) {
   );
 }
 
+/** The title bar's menu is as wide as Hold's other menus (`.hold-menu`, 220 px), and kept 8 px from the window's edge. */
+const MENU_ROOM = 228;
+
+/**
+ * The menu of the title bar's background (lot 6 spec, « La fenêtre »: Paramètres opens from it), as the tab's menu
+ * looks: « Paramètres » with its gear. Escape, a click elsewhere or the choice closes it.
+ * @param props - `left`, where the right click was, in the window; `onSettings`, opens Paramètres; `onClose`.
+ * @returns The menu.
+ */
+function TitleMenu({ left, onSettings, onClose }: { left: number; onSettings: () => void; onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    ref.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    const away = (event: MouseEvent) => {
+      if (!(event.target instanceof Node) || !ref.current?.contains(event.target)) onClose();
+    };
+    document.addEventListener("mousedown", away);
+    return () => document.removeEventListener("mousedown", away);
+  }, [onClose]);
+  // as TabMenu's: the focus stays in the menu (Tab and the arrows go round its one choice) until Échap or a choice
+  const onKeyDown = (event: React.KeyboardEvent) => {
+    const items = [...(ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    if (event.key === "Escape") onClose();
+    else if (event.key === "ArrowDown") items[(at + 1) % items.length]?.focus();
+    else if (event.key === "ArrowUp") items[(at + items.length - 1) % items.length]?.focus();
+    else if (event.key !== "Enter" && event.key !== " " && event.key !== "Tab") return;
+    if (event.key !== "Enter" && event.key !== " ") event.preventDefault();
+  };
+  return (
+    <div
+      ref={ref}
+      role="menu"
+      aria-label="Barre de titre"
+      className="hold-menu hold-title-menu"
+      style={{ left: `${Math.max(8, Math.min(left, window.innerWidth - MENU_ROOM))}px` }}
+      onKeyDown={onKeyDown}
+    >
+      <button
+        type="button"
+        role="menuitem"
+        className="hold-menu-item"
+        onClick={() => {
+          onSettings();
+          onClose();
+        }}
+      >
+        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" strokeLinecap="round" strokeLinejoin="round">
+          <circle cx="12" cy="12" r="3" />
+          <path d={GEAR} />
+        </svg>
+        Paramètres
+      </button>
+    </div>
+  );
+}
+
 /**
  * The 40 px title bar Hold draws: Hold's coral mark and « Fichiers » on the left, Ctrl F's field
  * (lot 5) in the middle of the window, and on the right the update's pill when there is one, the
@@ -99,8 +156,18 @@ export function TitleBar({
   searchRef?: Ref<SearchFieldHandle>;
 }) {
   const win = getCurrentWindow();
+  const [menu, setMenu] = useState<number | null>(null);
+  const close = useCallback(() => setMenu(null), []);
+  // a right click on the background (a grip) opens the bar's menu; on a button or in the field, nothing changes
+  const onContextMenu = (event: ReactMouseEvent) => {
+    if (!(event.target instanceof Element) || !event.target.closest("[data-tauri-drag-region]")) return;
+    if (event.target.closest("button, input, .hold-search-field")) return;
+    event.preventDefault();
+    setMenu(event.clientX);
+  };
   return (
-    <header className="hold-titlebar">
+    <header className="hold-titlebar" onContextMenu={onContextMenu}>
+      {menu !== null && <TitleMenu left={menu} onSettings={onSettings} onClose={close} />}
       <div className="hold-titlebar-grip" data-tauri-drag-region>
         <Logo size={16} className="hold-titlebar-icon" />
         <span className="hold-titlebar-name">Fichiers</span>
