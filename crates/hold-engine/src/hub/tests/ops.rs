@@ -1087,6 +1087,7 @@ mod on_disk {
     fn a_real_copy_of_200_files_with_a_conflict_answered_then_undone() {
         let root = std::env::temp_dir().join(format!("hold-ops-real-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
+        let _swept = crate::windows::bin_sweep::BinSweep::new(&root);
         let (src, dst) = (root.join("src"), root.join("dst"));
         std::fs::create_dir_all(&src).unwrap();
         std::fs::create_dir_all(&dst).unwrap();
@@ -1154,6 +1155,7 @@ mod on_disk {
             let what = format!("{action:?} {changed}");
             let root = std::env::temp_dir().join(format!("hold-ops-redo-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&root);
+            let _swept = crate::windows::bin_sweep::BinSweep::new(&root);
             let (src, dst) = (root.join("src"), root.join("dst"));
             for (dir, text) in [(&src, "neuf"), (&dst, "ancien")] {
                 std::fs::create_dir_all(dir).unwrap();
@@ -1238,6 +1240,7 @@ mod on_disk {
             let what = format!("{action:?} {changed}");
             let root = std::env::temp_dir().join(format!("hold-ops-rule-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&root);
+            let _swept = crate::windows::bin_sweep::BinSweep::new(&root);
             let (src, dst) = (root.join("src"), root.join("dst"));
             // (a file against a folder is kept beside it, without a question)
             std::fs::create_dir_all(&src).unwrap();
@@ -1330,6 +1333,7 @@ mod on_disk {
         ] {
             let root = std::env::temp_dir().join(format!("hold-ops-same-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&root);
+            let _swept = crate::windows::bin_sweep::BinSweep::new(&root);
             let (src, dst) = (root.join("src"), root.join("dst"));
             std::fs::create_dir_all(&src).unwrap();
             std::fs::create_dir_all(&dst).unwrap();
@@ -1376,6 +1380,7 @@ mod on_disk {
     fn a_copy_into_program_files_declined_ends_in_access_denied() {
         let root = std::env::temp_dir().join(format!("hold-ops-elevate-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
+        let _swept = crate::windows::bin_sweep::BinSweep::new(&root);
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("hold-essai.txt"), "x").unwrap();
         let real = Real::new(&root);
