@@ -676,7 +676,8 @@ export interface SidebarView {
 }
 /**
  * What `settings_apply` takes for the sidebar, as a `SettingChange` does (`{ key, value }`).
- * Part of `SettingChange`; `last.change` may be one of these, and `{ key: "reset", value: "sidebar" }`.
+ * Part of `SettingChange`; only Paramètres sends them, so `last.change` is one of these (or
+ * `{ key: "reset", value: "sidebar" }`) only once it does. Ctrl Maj B is no last change, as Ctrl H is not.
  * `sidebarWidth` and a fold (`sidebarSectionFolded`) are kept without a last change, and Annuler skips them.
  * Undone, a change says the value put back (a box: `on` as it was), and a move says the move.
  */

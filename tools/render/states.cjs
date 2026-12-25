@@ -189,6 +189,8 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     fileColors: [],
     // nothing just copied as text
     copied: null,
+    // the sidebar's PR 2: its settings as Rust publishes them by default
+    sidebar: fixture.sidebar,
     keymap: fixture.keymap,
     update: UPDATES[update],
     // lot 3: no operation, no window (the lot 3 states put theirs with `ops3`)
@@ -200,8 +202,6 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     // lot 5: « Rechercher partout » closed (the lot 5 states put theirs with `ops5`)
     search: null,
     agents: null,
-    // the sidebar (its PR 2): as Rust's fixture has it
-    sidebar: structuredClone(fixture.sidebar),
     indexTip: "Index à jour · 3 lecteurs",
     // lot 5 PR 3: Alt F7's window closed (the lot 5 states put theirs with `ops5`)
     advanced: null,
