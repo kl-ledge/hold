@@ -195,7 +195,7 @@ impl Run<'_> {
             sub.kept = kept.clone();
             sub.wrote = std::mem::take(&mut wrote);
             sub.extract_all(archive, table, &into, how);
-            if !how.1.is_empty() {
+            if !how.1.is_empty() || how.0 == OnConflict::ReplaceSame {
                 wrote = std::mem::take(&mut sub.wrote);
                 wrote.extend(written(&sub.out));
             }

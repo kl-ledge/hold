@@ -1991,8 +1991,9 @@ impl Core {
             // (an agent's: gone above)
             Origin::New | Origin::Agent { .. } => {}
             Origin::Undo(_) | Origin::Redo(..) if unbegun => self.give_back(origin),
-            Origin::Undo(undone) => {
+            Origin::Undo(mut undone) => {
                 if !outcome.done.is_empty() {
+                    undone.work.undone(&undone.seen, &outcome);
                     self.ops.history.push_redo(*undone);
                 }
             }
