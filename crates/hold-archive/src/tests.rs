@@ -1224,6 +1224,39 @@ fn zip_zipcrypto_read() {
     let _ = fs::remove_dir_all(&out);
 }
 
+/// ZipCrypto checks a password on one byte of a random header: a wrong one passes about once
+/// in 256 writes, and the data it decrypts is garbage. That is still a wrong password, not a
+/// damaged archive.
+#[test]
+fn zip_zipcrypto_wrong_password_past_the_check_byte() {
+    let out = tmp("zc-byte");
+    let arch = out.join("z.zip");
+    let passed = (0..4096).any(|_| {
+        let mut zw = zip::ZipWriter::new(File::create(&arch).unwrap());
+        use zip::unstable::write::FileOptionsExt;
+        let o = zip::write::SimpleFileOptions::default()
+            .with_deprecated_encryption(b"pw")
+            .unwrap();
+        zw.start_file("x.txt", o).unwrap();
+        zw.write_all(b"zipcrypto icerik").unwrap();
+        zw.finish().unwrap();
+        let mut za = zip::ZipArchive::new(File::open(&arch).unwrap()).unwrap();
+        za.by_index_decrypt(0, b"nope").is_ok()
+    });
+    assert!(passed, "no header let « nope » past in 4096 writes");
+    let e = extract_with(
+        &arch,
+        &out.join("d"),
+        &pw_opts("nope"),
+        &mut |_| {},
+        &|| false,
+    )
+    .unwrap_err();
+    assert!(e == ArchiveError::PasswordWrong, "{e:?}");
+    assert!(!out.join("d/x.txt").exists(), "garbage left as x.txt");
+    let _ = fs::remove_dir_all(&out);
+}
+
 /// The password is checked up front (ZIP lists fine without one, so a listing can't tell).
 #[test]
 fn check_password_zip_and_7z() {
