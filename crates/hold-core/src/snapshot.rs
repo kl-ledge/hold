@@ -73,6 +73,9 @@ pub struct Snapshot {
     pub index_tip: String,
     /// Alt F7's window, while it is open (lot 5).
     pub advanced: Option<AdvancedWindow>,
+    /// « Comparer les dossiers », while it is open (lot 8): its lines come by slices
+    /// ([`Core::compare_lines`]).
+    pub compare: Option<crate::state::CompareView>,
     /// The settings as the Settings window shows them: the file's state, the notes, the
     /// last change and the values (lot 6).
     pub settings: SettingsView,
@@ -493,6 +496,7 @@ impl Core {
             search: self.search_view(),
             index_tip: self.index_tip(),
             advanced: self.advanced_view(),
+            compare: self.compare_view(),
             settings: self.settings_view(),
             theme: crate::look::worn(
                 &self.prefs,
