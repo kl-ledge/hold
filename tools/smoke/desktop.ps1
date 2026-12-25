@@ -49,6 +49,31 @@ public static class Desk {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettingsW(string d, int m, ref DEVMODE v);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsW(ref DEVMODE v, uint flags);
 
+    [DllImport("user32.dll")] static extern IntPtr SendMessageTimeoutW(IntPtr w, uint m, IntPtr wp, IntPtr lp, uint how, uint ms, out IntPtr answer);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool ShutdownBlockReasonQuery(IntPtr w, StringBuilder s, ref uint n);
+
+    // What Windows sends as it shuts down, to every top-level window of the process, hidden ones too:
+    // tao ends the program from a hidden one. The lowest answer: 0 when one refuses, -1 when one has
+    // not answered in 10 s, or ended.
+    public static long EndSession(uint process, uint message, int ends) {
+        var all = new List<IntPtr>();
+        EnumWindows((w, l) => { uint pid; GetWindowThreadProcessId(w, out pid); if (pid == process) all.Add(w); return true; }, IntPtr.Zero);
+        long lowest = long.MaxValue;
+        foreach (var w in all) {
+            IntPtr answer;
+            var sent = SendMessageTimeoutW(w, message, new IntPtr(ends), IntPtr.Zero, 0, 10000, out answer) != IntPtr.Zero;
+            lowest = Math.Min(lowest, sent ? answer.ToInt64() : -1);
+        }
+        return lowest;
+    }
+
+    // What the window gives Windows for not shutting down, or null.
+    public static string BlockReason(IntPtr w) {
+        uint n = 400;
+        var s = new StringBuilder((int)n);
+        return ShutdownBlockReasonQuery(w, s, ref n) ? s.ToString() : null;
+    }
+
     delegate bool OnWindow(IntPtr w, IntPtr l);
     [DllImport("user32.dll")] static extern bool EnumWindows(OnWindow f, IntPtr l);
 
