@@ -8,7 +8,7 @@ use super::tests::{dir, file, listed, tab_view};
 use super::*;
 
 use crate::disk_tree::{Chunk, DiskTree, Listed, TopEntry, Uncounted, UsageNews, UsageProgress};
-use crate::keymap::Action;
+use crate::keymap::{Action, KeyPress, match_key};
 use crate::snapshot::DiskUsageView;
 
 fn act(core: &mut Core, action: Action) -> Effects {
@@ -222,6 +222,25 @@ fn unreadable_online_only_and_gone_are_said() {
     let v = view(&core);
     assert_eq!((v.unreadable, v.online_only), (3, 2));
     assert!(v.stopped && v.gone);
+}
+
+#[test]
+fn ctrl_shift_u_does_nothing_until_the_pane_comes() {
+    assert!(!Action::DiskUsage.is_coded());
+    let core = listed(r"D:\x", vec![dir("a"), file("b.txt", 10)]);
+    let keymap = core.snapshot().keymap;
+    let ctrl_shift_u = KeyPress {
+        key: "U".into(),
+        code: "KeyU".into(),
+        ctrl: true,
+        shift: true,
+        ..KeyPress::default()
+    };
+    assert_eq!(match_key(&keymap, &ctrl_shift_u), None);
+    // no key of the table gives it, whatever its scheme: nothing the person can press opens the
+    // measure (the core still opens it when told, for the engine and the PR 8)
+    assert!(keymap.iter().all(|b| b.action != Action::DiskUsage));
+    assert!(core.snapshot().disk_usage.is_none());
 }
 
 #[test]
