@@ -502,6 +502,343 @@ pub struct Panes {
     pub new_tab_at: NewTabAt,
 }
 
+/// The side the sidebar is on (`sidebar.side`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SidebarSide {
+    /// « À gauche ».
+    #[default]
+    Left,
+    /// « À droite ».
+    Right,
+}
+
+/// How a drive's room shows in the sidebar (`sidebar.driveSpace`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DriveSpace {
+    /// A gauge.
+    #[default]
+    Gauge,
+    /// The free room, written.
+    Number,
+    /// Nothing.
+    None,
+}
+
+/// A section of the sidebar Hold knows (`sidebar.sections[].id`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SectionId {
+    /// « Favoris ».
+    Favorites,
+    /// « Dossiers » (Windows' own: Bureau, Documents…).
+    Folders,
+    /// « Lecteurs ».
+    Drives,
+    /// « Récents ».
+    Recents,
+}
+
+impl SectionId {
+    /// The known sections, in their default order.
+    pub const ALL: [Self; 4] = [Self::Favorites, Self::Folders, Self::Drives, Self::Recents];
+
+    /// Whether the section shows by default: all but Récents.
+    pub fn shown_by_default(self) -> bool {
+        self != Self::Recents
+    }
+
+    /// The section as it is by default.
+    pub fn default_entry(self) -> SidebarSection {
+        SidebarSection {
+            id: self,
+            shown: self.shown_by_default(),
+            folded: false,
+        }
+    }
+}
+
+/// A known section: shown or not, folded or not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SidebarSection {
+    /// Which.
+    pub id: SectionId,
+    /// Its box checked in Paramètres.
+    pub shown: bool,
+    /// Its title folded in the bar; Hold remembers it.
+    pub folded: bool,
+}
+
+/// An entry of `sidebar.sections`: a known section, or one Hold does not know (written by a
+/// newer Hold, `connections` say, or unreadable), kept as written and at its place.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum SectionEntry {
+    /// A section Hold knows.
+    Known(SidebarSection),
+    /// What Hold does not read, written back as it was.
+    Kept(Value),
+}
+
+impl SectionEntry {
+    /// The known section, if it is one.
+    pub fn known(&self) -> Option<SidebarSection> {
+        match self {
+            Self::Known(s) => Some(*s),
+            Self::Kept(_) => None,
+        }
+    }
+}
+
+/// The default `sidebar.sections`: the known ones in their order, Récents unchecked.
+pub fn default_sections() -> Vec<SectionEntry> {
+    SectionId::ALL
+        .iter()
+        .map(|id| SectionEntry::Known(id.default_entry()))
+        .collect()
+}
+
+/// `sidebar.sections` as written: each entry whose `id` Hold knows, the first time, is read
+/// (a `shown` or `folded` not understood takes the section's default); any other entry is
+/// kept as it is, at its place; a known section missing is added at its default place.
+/// A value that is not a list gives the default.
+fn sections_read(v: &Value) -> Vec<SectionEntry> {
+    let Some(list) = v.as_array() else {
+        return default_sections();
+    };
+    let mut out: Vec<SectionEntry> = Vec::new();
+    for entry in list {
+        let id = entry
+            .get("id")
+            .and_then(|id| SectionId::deserialize(id).ok())
+            .filter(|id| !out.iter().any(|e| e.known().is_some_and(|k| k.id == *id)));
+        out.push(match id {
+            Some(id) => SectionEntry::Known(SidebarSection {
+                id,
+                shown: entry
+                    .get("shown")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(id.shown_by_default()),
+                folded: entry
+                    .get("folded")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+            }),
+            None => SectionEntry::Kept(entry.clone()),
+        });
+    }
+    for (n, id) in SectionId::ALL.iter().enumerate() {
+        if out.iter().any(|e| e.known().is_some_and(|k| k.id == *id)) {
+            continue;
+        }
+        // after the known section that comes before it by default, else first
+        let at = SectionId::ALL[..n]
+            .iter()
+            .rev()
+            .find_map(|before| {
+                out.iter()
+                    .position(|e| e.known().is_some_and(|k| k.id == *before))
+            })
+            .map_or(0, |p| p + 1);
+        out.insert(at, SectionEntry::Known(id.default_entry()));
+    }
+    out
+}
+
+fn sections_or_default<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<SectionEntry>, D::Error> {
+    Ok(sections_read(&Value::deserialize(d)?))
+}
+
+/// Windows' folders the sidebar shows (`sidebar.folders`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SidebarFolders {
+    /// Bureau.
+    #[serde(deserialize_with = "true_or_default")]
+    pub desktop: bool,
+    /// Documents.
+    #[serde(deserialize_with = "true_or_default")]
+    pub documents: bool,
+    /// Téléchargements.
+    #[serde(deserialize_with = "true_or_default")]
+    pub downloads: bool,
+    /// Images.
+    #[serde(deserialize_with = "or_default")]
+    pub pictures: bool,
+    /// Musique.
+    #[serde(deserialize_with = "or_default")]
+    pub music: bool,
+    /// Vidéos.
+    #[serde(deserialize_with = "or_default")]
+    pub videos: bool,
+}
+
+impl Default for SidebarFolders {
+    fn default() -> Self {
+        Self {
+            desktop: true,
+            documents: true,
+            downloads: true,
+            pictures: false,
+            music: false,
+            videos: false,
+        }
+    }
+}
+
+/// One of Windows' folders of `sidebar.folders`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FolderId {
+    /// Bureau.
+    Desktop,
+    /// Documents.
+    Documents,
+    /// Téléchargements.
+    Downloads,
+    /// Images.
+    Pictures,
+    /// Musique.
+    Music,
+    /// Vidéos.
+    Videos,
+}
+
+impl FolderId {
+    /// The folders, in the spec's order.
+    pub const ALL: [Self; 6] = [
+        Self::Desktop,
+        Self::Documents,
+        Self::Downloads,
+        Self::Pictures,
+        Self::Music,
+        Self::Videos,
+    ];
+}
+
+impl SidebarFolders {
+    /// The box of `id`.
+    pub fn shown(&self, id: FolderId) -> bool {
+        match id {
+            FolderId::Desktop => self.desktop,
+            FolderId::Documents => self.documents,
+            FolderId::Downloads => self.downloads,
+            FolderId::Pictures => self.pictures,
+            FolderId::Music => self.music,
+            FolderId::Videos => self.videos,
+        }
+    }
+
+    /// The box of `id`, to change.
+    pub fn shown_mut(&mut self, id: FolderId) -> &mut bool {
+        match id {
+            FolderId::Desktop => &mut self.desktop,
+            FolderId::Documents => &mut self.documents,
+            FolderId::Downloads => &mut self.downloads,
+            FolderId::Pictures => &mut self.pictures,
+            FolderId::Music => &mut self.music,
+            FolderId::Videos => &mut self.videos,
+        }
+    }
+}
+
+/// The sidebar's widths, in pixels at 100 %.
+pub const SIDEBAR_WIDTHS: std::ops::RangeInclusive<u16> = 160..=360;
+/// Its width by default.
+pub const SIDEBAR_WIDTH: u16 = 220;
+/// How many recent folders it can show (`sidebar.recents`).
+pub const SIDEBAR_RECENTS: [u8; 3] = [5, 10, 15];
+
+fn width_or_default<'de, D: Deserializer<'de>>(d: D) -> Result<u16, D::Error> {
+    Ok(Value::deserialize(d)?.as_u64().map_or(SIDEBAR_WIDTH, |w| {
+        u16::try_from(w)
+            .unwrap_or(u16::MAX)
+            .clamp(*SIDEBAR_WIDTHS.start(), *SIDEBAR_WIDTHS.end())
+    }))
+}
+
+fn recents_or_default<'de, D: Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    Ok(Value::deserialize(d)?
+        .as_u64()
+        .and_then(|n| u8::try_from(n).ok())
+        .filter(|n| SIDEBAR_RECENTS.contains(n))
+        .unwrap_or(SIDEBAR_RECENTS[0]))
+}
+
+/// `sidebar`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Sidebar {
+    /// Shown (Ctrl Maj B, the title bar's button).
+    #[serde(deserialize_with = "true_or_default")]
+    pub visible: bool,
+    /// `side`.
+    #[serde(deserialize_with = "or_default")]
+    pub side: SidebarSide,
+    /// Its width, in [`SIDEBAR_WIDTHS`].
+    #[serde(deserialize_with = "width_or_default")]
+    pub width: u16,
+    /// The sections, in their order.
+    #[serde(deserialize_with = "sections_or_default")]
+    pub sections: Vec<SectionEntry>,
+    /// `folders`.
+    #[serde(deserialize_with = "or_default")]
+    pub folders: SidebarFolders,
+    /// `driveSpace`.
+    #[serde(deserialize_with = "or_default")]
+    pub drive_space: DriveSpace,
+    /// How many recent folders show, one of [`SIDEBAR_RECENTS`].
+    #[serde(deserialize_with = "recents_or_default")]
+    pub recents: u8,
+}
+
+impl Default for Sidebar {
+    fn default() -> Self {
+        Self {
+            visible: true,
+            side: SidebarSide::default(),
+            width: SIDEBAR_WIDTH,
+            sections: default_sections(),
+            folders: SidebarFolders::default(),
+            drive_space: DriveSpace::default(),
+            recents: SIDEBAR_RECENTS[0],
+        }
+    }
+}
+
+impl Sidebar {
+    /// The known sections, in their order, each once.
+    pub fn known_sections(&self) -> Vec<SidebarSection> {
+        self.sections
+            .iter()
+            .filter_map(SectionEntry::known)
+            .collect()
+    }
+
+    /// Puts `known` in the places of the known sections, in its order: an entry Hold does not
+    /// know stays where it is. `known` holds each known section once, as
+    /// [`known_sections`](Self::known_sections) gives them.
+    pub fn set_known_sections(&mut self, known: &[SidebarSection]) {
+        let mut next = known.iter();
+        for entry in &mut self.sections {
+            if let SectionEntry::Known(s) = entry
+                && let Some(k) = next.next()
+            {
+                *s = *k;
+            }
+        }
+    }
+
+    /// The known section `id`, to change.
+    pub fn section_mut(&mut self, id: SectionId) -> Option<&mut SidebarSection> {
+        self.sections.iter_mut().find_map(|e| match e {
+            SectionEntry::Known(s) if s.id == id => Some(s),
+            _ => None,
+        })
+    }
+}
+
 /// The program that shows the terminal (`commandLine.terminal.host`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -586,6 +923,9 @@ pub struct Prefs {
     /// `panes`.
     #[serde(deserialize_with = "or_default")]
     pub panes: Panes,
+    /// `sidebar`.
+    #[serde(deserialize_with = "or_default")]
+    pub sidebar: Sidebar,
     /// `commandLine`.
     #[serde(deserialize_with = "or_default")]
     pub command_line: CommandLine,
@@ -622,6 +962,7 @@ impl Default for Prefs {
             startup: Startup::default(),
             display: Display::default(),
             panes: Panes::default(),
+            sidebar: Sidebar::default(),
             command_line: CommandLine::default(),
             delete: Delete::default(),
             copies: Copies::default(),
@@ -859,6 +1200,24 @@ const LENIENT: &[(&str, Reads)] = &[
     ("panes.newTabSort.desc", Value::is_boolean),
     ("panes.newTabPath", reads::<NewTabPath>),
     ("panes.newTabAt", reads::<NewTabAt>),
+    ("sidebar", Value::is_object),
+    ("sidebar.visible", Value::is_boolean),
+    ("sidebar.side", reads::<SidebarSide>),
+    ("sidebar.width", Value::is_u64),
+    ("sidebar.sections", Value::is_array),
+    ("sidebar.folders", Value::is_object),
+    ("sidebar.folders.desktop", Value::is_boolean),
+    ("sidebar.folders.documents", Value::is_boolean),
+    ("sidebar.folders.downloads", Value::is_boolean),
+    ("sidebar.folders.pictures", Value::is_boolean),
+    ("sidebar.folders.music", Value::is_boolean),
+    ("sidebar.folders.videos", Value::is_boolean),
+    ("sidebar.driveSpace", reads::<DriveSpace>),
+    ("sidebar.recents", |v| {
+        v.as_u64()
+            .and_then(|n| u8::try_from(n).ok())
+            .is_some_and(|n| SIDEBAR_RECENTS.contains(&n))
+    }),
     ("commandLine", Value::is_object),
     ("commandLine.visible", Value::is_boolean),
     ("commandLine.terminal", |v| v.is_null() || v.is_object()),
@@ -955,6 +1314,121 @@ mod tests {
         );
     }
 
+    /// A lot 6 file has no `sidebar`: the bar shows, with every default, and nothing is noted.
+    #[test]
+    fn a_file_without_sidebar_shows_the_bar_by_default() {
+        let v = json!({ "theme": "dark", "panes": { "newTabAt": "end" } });
+        let p: Prefs = serde_json::from_value(v.clone()).unwrap();
+        assert_eq!(p.sidebar, Sidebar::default());
+        assert!(p.sidebar.visible);
+        assert_eq!(p.sidebar.side, SidebarSide::Left);
+        assert_eq!(p.sidebar.width, 220);
+        assert_eq!(p.sidebar.drive_space, DriveSpace::Gauge);
+        assert_eq!(p.sidebar.recents, 5);
+        let shown: Vec<_> = (p.sidebar.known_sections().iter())
+            .map(|s| (s.id, s.shown, s.folded))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (SectionId::Favorites, true, false),
+                (SectionId::Folders, true, false),
+                (SectionId::Drives, true, false),
+                (SectionId::Recents, false, false),
+            ]
+        );
+        assert!(p.sidebar.folders.desktop && !p.sidebar.folders.music);
+        assert!(notes(&v).is_empty());
+        assert_eq!(
+            serde_json::to_value(Sidebar::default()).unwrap(),
+            json!({
+                "visible": true, "side": "left", "width": 220,
+                "sections": [
+                    { "id": "favorites", "shown": true,  "folded": false },
+                    { "id": "folders",   "shown": true,  "folded": false },
+                    { "id": "drives",    "shown": true,  "folded": false },
+                    { "id": "recents",   "shown": false, "folded": false }
+                ],
+                "folders": { "desktop": true, "documents": true, "downloads": true,
+                             "pictures": false, "music": false, "videos": false },
+                "driveSpace": "gauge", "recents": 5
+            })
+        );
+    }
+
+    /// An entry of `sections` Hold does not know (a newer Hold's `connections`, one without
+    /// `id`) stays as written and at its place when the file is saved again; a known
+    /// section missing comes back at its default place; the first of two the same counts.
+    #[test]
+    fn unknown_sections_come_back_as_written() {
+        let sections = json!([
+            { "id": "drives", "shown": false, "folded": true },
+            { "id": "connections", "shown": true, "host": "nas" },
+            { "shown": true },
+            { "id": "favorites", "shown": true, "folded": false },
+            { "id": "drives", "shown": true, "folded": false },
+            { "id": "recents", "shown": true, "folded": false }
+        ]);
+        let doc = json!({ "version": 3, "sidebar": { "sections": sections } });
+        let s: super::super::Settings = serde_json::from_value(doc.clone()).unwrap();
+        let known: Vec<_> = (s.prefs.sidebar.known_sections().iter())
+            .map(|s| (s.id, s.shown, s.folded))
+            .collect();
+        assert_eq!(
+            known,
+            [
+                (SectionId::Drives, false, true),
+                (SectionId::Favorites, true, false),
+                (SectionId::Folders, true, false),
+                (SectionId::Recents, true, false),
+            ]
+        );
+        let written = super::super::document::merged(&doc, &s);
+        assert_eq!(
+            written["sidebar"]["sections"],
+            json!([
+                { "id": "drives", "shown": false, "folded": true },
+                { "id": "connections", "shown": true, "host": "nas" },
+                { "shown": true },
+                { "id": "favorites", "shown": true, "folded": false },
+                { "id": "folders", "shown": true, "folded": false },
+                { "id": "drives", "shown": true, "folded": false },
+                { "id": "recents", "shown": true, "folded": false }
+            ])
+        );
+        // read again, the same
+        let again: super::super::Settings = serde_json::from_value(written).unwrap();
+        assert_eq!(again.prefs.sidebar, s.prefs.sidebar);
+    }
+
+    /// The width is brought into 160 to 360; a side, a drive room or a count of recents Hold
+    /// does not know takes the default, and is noted.
+    #[test]
+    fn the_sidebar_reads_leniently() {
+        let read = |sidebar: serde_json::Value| {
+            let v = json!({ "sidebar": sidebar });
+            let p: Prefs = serde_json::from_value(v.clone()).unwrap();
+            (p.sidebar, notes(&v))
+        };
+        assert_eq!(read(json!({ "width": 50 })).0.width, 160);
+        assert_eq!(read(json!({ "width": 9000 })).0.width, 360);
+        assert_eq!(read(json!({ "width": 300 })).0.width, 300);
+        let (s, n) = read(json!({ "side": "top" }));
+        assert_eq!(s.side, SidebarSide::Left);
+        assert_eq!(n, ["sidebar.side: \"top\" not understood, default used"]);
+        let (s, n) = read(json!({ "side": "right", "driveSpace": "bar", "recents": 7 }));
+        assert_eq!(s.side, SidebarSide::Right);
+        assert_eq!(s.drive_space, DriveSpace::Gauge);
+        assert_eq!(s.recents, 5);
+        assert_eq!(n.len(), 2, "{n:?}");
+        let (s, n) = read(json!(3));
+        assert_eq!(s, Sidebar::default());
+        assert_eq!(n, ["sidebar: 3 not understood, default used"]);
+        let (s, _) = read(json!({ "visible": false, "sections": "x" }));
+        assert!(!s.visible);
+        assert_eq!(s.sections, default_sections());
+    }
+
     #[test]
     fn every_setting_has_its_default() {
         let p: Prefs = serde_json::from_value(json!({})).unwrap();
@@ -993,6 +1467,15 @@ mod tests {
                              { "name": "", "attribute": "compressed", "color": "#5b8def" } ] } },
             "panes": { "newTabView": "icons", "newTabSort": { "by": "size", "desc": true },
                        "newTabPath": "home", "newTabAt": "end" },
+            "sidebar": { "visible": false, "side": "right", "width": 300,
+                         "sections": [
+                             { "id": "drives", "shown": true, "folded": true },
+                             { "id": "favorites", "shown": false, "folded": false },
+                             { "id": "folders", "shown": true, "folded": false },
+                             { "id": "recents", "shown": true, "folded": false } ],
+                         "folders": { "desktop": false, "documents": true, "downloads": true,
+                                      "pictures": true, "music": false, "videos": false },
+                         "driveSpace": "number", "recents": 15 },
             "commandLine": { "visible": false,
                              "terminal": { "host": "console", "shell": "wsl", "distro": "Ubuntu" } },
             "delete": { "default": "permanent", "confirmRecycle": false },

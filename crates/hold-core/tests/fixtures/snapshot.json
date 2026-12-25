@@ -580,6 +580,11 @@
       "context": "list"
     },
     {
+      "keys": "Ctrl+Shift+B",
+      "action": "toggleSidebar",
+      "context": "both"
+    },
+    {
       "keys": "Ctrl+Alt+T",
       "action": "openTerminal",
       "context": "list"
@@ -1207,6 +1212,43 @@
         "newTabPath": "same",
         "newTabAt": "afterActive"
       },
+      "sidebar": {
+        "visible": true,
+        "side": "left",
+        "width": 220,
+        "sections": [
+          {
+            "id": "favorites",
+            "shown": true,
+            "folded": false
+          },
+          {
+            "id": "folders",
+            "shown": true,
+            "folded": false
+          },
+          {
+            "id": "drives",
+            "shown": true,
+            "folded": false
+          },
+          {
+            "id": "recents",
+            "shown": false,
+            "folded": false
+          }
+        ],
+        "folders": {
+          "desktop": true,
+          "documents": true,
+          "downloads": true,
+          "pictures": false,
+          "music": false,
+          "videos": false
+        },
+        "driveSpace": "gauge",
+        "recents": 5
+      },
       "commandLine": {
         "visible": true,
         "terminal": null
@@ -1298,6 +1340,43 @@
         "newTabPath": "same",
         "newTabAt": "afterActive"
       },
+      "sidebar": {
+        "visible": true,
+        "side": "left",
+        "width": 220,
+        "sections": [
+          {
+            "id": "favorites",
+            "shown": true,
+            "folded": false
+          },
+          {
+            "id": "folders",
+            "shown": true,
+            "folded": false
+          },
+          {
+            "id": "drives",
+            "shown": true,
+            "folded": false
+          },
+          {
+            "id": "recents",
+            "shown": false,
+            "folded": false
+          }
+        ],
+        "folders": {
+          "desktop": true,
+          "documents": true,
+          "downloads": true,
+          "pictures": false,
+          "music": false,
+          "videos": false
+        },
+        "driveSpace": "gauge",
+        "recents": 5
+      },
       "commandLine": {
         "visible": true,
         "terminal": null
@@ -1355,7 +1434,8 @@
       "search": 0,
       "archives": 0,
       "viewer": 0,
-      "keys": 0
+      "keys": 0,
+      "sidebar": 0
     },
     "favorites": [],
     "drives": [],
@@ -1372,5 +1452,47 @@
     "uiScale": 100
   },
   "fileColors": [],
-  "copied": null
+  "copied": null,
+  "sidebar": {
+    "settings": {
+      "visible": true,
+      "side": "left",
+      "width": 220,
+      "sections": [
+        {
+          "id": "favorites",
+          "shown": true,
+          "folded": false
+        },
+        {
+          "id": "folders",
+          "shown": true,
+          "folded": false
+        },
+        {
+          "id": "drives",
+          "shown": true,
+          "folded": false
+        },
+        {
+          "id": "recents",
+          "shown": false,
+          "folded": false
+        }
+      ],
+      "folders": {
+        "desktop": true,
+        "documents": true,
+        "downloads": true,
+        "pictures": false,
+        "music": false,
+        "videos": false
+      },
+      "driveSpace": "gauge",
+      "recents": 5
+    },
+    "folders": [],
+    "recents": [],
+    "lit": null
+  }
 }
