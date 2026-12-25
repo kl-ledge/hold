@@ -1,5 +1,7 @@
 # Hold, lot 6 : étude technique (Paramètres, raccourcis, import de Total Commander)
 
+> **2026-12-25 : l'import de Total Commander (`wincmd.ini`) est retiré du lot à la demande du propriétaire.** C'est un retrait, pas un report : tout ce qui suit sur cet import reste pour mémoire et ne se construit pas.
+
 Étude sans code de production, pour la spec de `design-ux` et le plan du lot 6. Lue sur `origin/main` (v0.5.0, `7229ac5`). **Relue à `f8fe40d` (v0.7.0)** : le schéma est en version 3, `letters` vaut `quickFilter` par défaut, `Action` a 119 variantes, `docs/shortcuts.md` compte 130 actions, et les renvois `fichier:ligne` pointent la 0.7.0 ; le reste décrit la 0.5.0. Les chemins sont relatifs au dépôt ; « lu » veut dire vérifié dans le code ou la source, « déduit » un raisonnement non exécuté.
 
 Périmètre (roadmap, `docs/plans/2026-12-21-hold-roadmap.md`) : la fenêtre Paramètres et ses rubriques ; les raccourcis modifiables (schémas Hold et Explorateur, import et export) ; l'import de `wincmd.ini` (raccourcis, favoris et sous-menus, onglets, colonnes, couleurs).
