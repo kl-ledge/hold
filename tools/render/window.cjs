@@ -154,6 +154,11 @@ async function render(browser, base, shot) {
           // the file a scene picks in Windows' open dialog (states.cjs `openPath`); none otherwise
           if (cmd === "plugin:dialog|open") return snap.openPath ?? null;
           // Raccourcis clavier: what the scene's combination answers (states.cjs, lot 6)
+          // Ctrl M's lines, by slices of the window's version (states.cjs `renaming`)
+          if (cmd === "multi_rename_lines")
+            return snap.renameLines
+              ? { version: snap.multiRename.version, start: args.start, lines: snap.renameLines.slice(args.start, args.start + args.count) }
+              : null;
           if (cmd === "keymap_try") return snap.keyTry ?? { kind: "free", keys: args.keys, shown: args.keys };
           if (cmd === "rows")
             return {

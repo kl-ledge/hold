@@ -3326,3 +3326,167 @@ input:focus-visible {
     display: none;
   }
 }
+
+/* ---- Lot 8: Ctrl M, the multi-rename (docs/mockups/lot-8, `.l8-rename`): a wide window, its masks on top, the names
+   it gives below ---- */
+.hold-modal.hold-mrename {
+  width: min(900px, calc(100vw - 32px));
+  max-height: min(660px, calc(100vh - 32px));
+  overflow-y: auto;
+}
+/* (only the list gives up height in a low window; the window scrolls when that is not enough) */
+.hold-mrename > * {
+  flex-shrink: 0;
+}
+.hold-mrename-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 20px;
+}
+.hold-mrename-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.hold-mrename-field > span {
+  font-size: var(--text-sm);
+  color: var(--at-ink2);
+}
+.hold-mrename-field .hold-modal-field {
+  width: 100%;
+  box-sizing: border-box;
+}
+/* (two boxes and « Casse » share a line: under 900 px they go to the next) */
+.hold-mrename-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.hold-mrename-row .hold-modal-choice .hold-modal-field {
+  width: 56px;
+  margin-left: 6px;
+  text-align: right;
+}
+.hold-mrename-grow {
+  flex: 1;
+}
+.hold-mrename-tokens {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.hold-mrename-token {
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--at-raise);
+  font-size: var(--text-xs);
+  color: var(--at-ink2);
+  cursor: pointer;
+}
+.hold-mrename-token b {
+  font: 500 var(--text-xs) var(--hold-mono);
+  color: var(--at-ink);
+  margin-right: 4px;
+}
+.hold-mrename-token:hover {
+  color: var(--at-ink);
+  box-shadow: inset 0 0 0 1px var(--at-line2);
+}
+.hold-mrename-token:focus-visible {
+  outline: 2px solid var(--at-coral);
+  outline-offset: 1px;
+}
+.hold-mrename-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-sm);
+  color: var(--at-ink2);
+  white-space: nowrap;
+}
+.hold-mrename-check input {
+  accent-color: var(--at-coral);
+  margin: 0;
+}
+.hold-mrename > .hold-mrename-names {
+  flex: 1 1 auto;
+  min-height: 84px;
+  max-height: 252px;
+  overflow: auto;
+  border: 1px solid var(--at-line);
+  border-radius: var(--radius-sm);
+  background: var(--at-pane);
+}
+.hold-mrename-head,
+.hold-mrename-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 18px minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  padding: 0 10px;
+}
+.hold-mrename-head {
+  position: sticky;
+  top: 0;
+  height: 28px;
+  background: var(--at-side);
+  border-bottom: 1px solid var(--at-line);
+  font-size: var(--text-xs);
+  color: var(--at-ink2);
+}
+.hold-mrename-line {
+  min-height: 28px;
+  font-family: var(--hold-mono);
+  font-size: var(--text-sm);
+}
+.hold-mrename-line + .hold-mrename-line {
+  border-top: 1px solid var(--at-line);
+}
+.hold-mrename-line > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hold-mrename-line .is-same {
+  color: var(--at-ink2);
+}
+.hold-mrename-line .is-new {
+  color: var(--at-ink);
+  font-weight: 500;
+}
+.hold-mrename-line.is-refused {
+  background: var(--at-wash);
+}
+.hold-mrename-line.is-refused .is-new {
+  color: var(--at-coral);
+}
+.hold-mrename-line > .hold-mrename-why {
+  grid-column: 3;
+  font-family: var(--hold-font);
+  font-size: var(--text-xs);
+  color: var(--at-coral);
+  padding-bottom: 4px;
+  white-space: normal;
+}
+.hold-mrename-arrow {
+  color: var(--at-ink2);
+  text-align: center;
+}
+.hold-mrename-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.hold-mrename-foot > .hold-mrename-sum {
+  flex: 1;
+  font-size: var(--text-sm);
+  color: var(--at-ink2);
+}
+.hold-mrename-foot > .hold-mrename-sum.is-refused {
+  color: var(--at-coral);
+}
