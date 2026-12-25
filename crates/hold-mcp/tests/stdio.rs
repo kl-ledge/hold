@@ -112,6 +112,7 @@ fn it_speaks_mcp_on_stdio() {
             "list_folder",
             "move",
             "operation",
+            "organize",
             "recycle",
             "rename",
             "search_files",
