@@ -1794,6 +1794,16 @@ const AGENT_SCENES = {
       ],
     )),
   question: (s) => (s.agents = agentsView(usual(), [codex()])),
+  // (a permanent deletion done keeps its path whole, a long one cut at its start: spec agents-visuel l. 16)
+  supprime: (s) =>
+    (s.agents = agentsView(
+      [
+        op("done", "Supprimer définitivement 3 éléments", "", "dans D:\\Archives\\Clients\\Imprimerie des Trois Ponts\\2019\\essai-qa2"),
+        op("refused", "Supprimer définitivement 12 éléments", "refusé", "dans D:\\Factures\\2019"),
+        renamed(),
+      ],
+      [codex()],
+    )),
   vide: (s) => (s.agents = agentsView([])),
   lignes: (s) => (s.agents = AGENTS.conflict.agents),
   long: (s) =>
