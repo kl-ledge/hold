@@ -54,10 +54,10 @@ use hold_core::settings::Settings;
 use hold_core::settings::Terminal;
 use hold_core::snapshot::Snapshot;
 use hold_core::state::{
-    AccountJob, CommandJob, CommandKind, Conflict, ConnectError, Content, Core, DestRefused,
-    EditJob, Effects, FavoriteCheckJob, FileFault, FindJob, FindProgress, HereEnd, HereJob,
-    IndexRoots, KEYMAP_FILE_MAX, KeymapFileJob, ListJob, LookJob, PasswordJob, Refusal, SearchJob,
-    SettingsFile, SortJob, TerminalJob, ViewToken, WatchJob,
+    AccountJob, CommandJob, CommandKind, Conflict, ConnectError, Content, CopiedFrom, Core,
+    DestRefused, EditJob, Effects, FavoriteCheckJob, FileFault, FindJob, FindProgress, HereEnd,
+    HereJob, IndexRoots, KEYMAP_FILE_MAX, KeymapFileJob, ListJob, LookJob, PasswordJob, Refusal,
+    SearchJob, SettingsFile, SortJob, TerminalJob, ViewToken, WatchJob,
 };
 use hold_core::terminal::Installed;
 
@@ -1999,6 +1999,15 @@ impl ClipSink for ClipTo {
     fn pasted(&self, tab: TabId, items: Vec<(PathBuf, bool)>, cut: bool) {
         if let Some(inner) = self.0.upgrade() {
             inner.intent(move |core| core.on_paste(tab, items, cut));
+        }
+    }
+
+    fn copied(&self, from: CopiedFrom, ok: bool) {
+        if let Some(inner) = self.0.upgrade() {
+            inner.intent(move |core| {
+                core.on_copied(&from, ok);
+                Effects::default()
+            });
         }
     }
 
