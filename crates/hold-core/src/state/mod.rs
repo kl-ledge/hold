@@ -875,6 +875,11 @@ impl Core {
         true
     }
 
+    /// Whether the drives were read: they are a moment after the start.
+    pub fn drives_known(&self) -> bool {
+        !self.drives.is_empty()
+    }
+
     /// Where Hold's own update stands.
     pub fn update(&self) -> &UpdateView {
         &self.update

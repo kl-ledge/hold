@@ -17,11 +17,10 @@ use hold_core::state::{AccountJob, AgentRowState, AgentsView, ConnectError};
 use hold_core::terminal::Installed;
 use hold_engine::hub::Outside;
 use hold_win::open::{OpenError, open_document, open_with_default};
-use hold_win::window::{flash, is_front};
 use tauri::{AppHandle, Emitter, Manager, Theme};
 
 use crate::settings_window::SETTINGS;
-use crate::window::{MAIN, follow_theme};
+use crate::window::{self, MAIN, follow_theme};
 
 /// Event carrying a [`Snapshot`], sent to the window after each change.
 pub const SNAPSHOT_EVENT: &str = "hold://snapshot";
@@ -156,25 +155,16 @@ impl TauriOut {
 }
 
 impl TauriOut {
-    /// An agent asks something new: the files window's taskbar button flashes, unless that window
-    /// is the one in front. It never takes the front itself.
+    /// An agent asks something new: the files window calls the person ([`window::call`]). It never
+    /// takes the front itself.
     fn call(&self, agents: Option<&AgentsView>) {
         let mut asking = self
             .asking
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !asks_anew(&mut asking, agents) {
-            return;
+        if asks_anew(&mut asking, agents) {
+            window::call(&self.app);
         }
-        let app = self.app.clone();
-        let _ = self.app.run_on_main_thread(move || {
-            let window = app.get_webview_window(MAIN);
-            if let Some(Ok(hwnd)) = window.map(|w| w.hwnd())
-                && !is_front(hwnd.0 as isize)
-            {
-                flash(hwnd.0 as isize);
-            }
-        });
     }
 }
 

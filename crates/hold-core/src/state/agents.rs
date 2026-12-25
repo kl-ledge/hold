@@ -263,6 +263,12 @@ impl Core {
         fx
     }
 
+    /// Whether nothing is under way, waiting or asked: no operation, undo or extraction, the
+    /// person's or an agent's, and no deletion that waits for the person's yes.
+    pub fn at_rest(&self) -> bool {
+        !self.has_unfinished_ops() && self.agents.ops.iter().all(|o| o.end.is_some())
+    }
+
     /// Whether `agent` may have one more operation ([`AGENT_OPS`]); the error is for it. For the
     /// caller of [`agent_start`](Self::agent_start) and [`agent_ask_delete`](Self::agent_ask_delete),
     /// in the same step; [`agent_undo`](Self::agent_undo) looks by itself.

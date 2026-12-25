@@ -65,7 +65,7 @@ fn rig(client: &str, limits: impl FnOnce(&mut WireLink)) -> Rig {
     let closed = shut.clone();
     let connect = move || {
         count.fetch_add(1, Ordering::SeqCst);
-        let ((from_hold, writer), (reader, to_hold)) = (pipe()?, pipe()?);
+        let ((from_hold, writer), (reader, to_hold)) = (pipe().unwrap(), pipe().unwrap());
         let reader = BufReader::new(reader);
         let _ = lock(&come).send(Hold { reader, writer });
         let (once, closed) = (AtomicBool::new(false), closed.clone());
@@ -324,60 +324,263 @@ fn a_hold_that_does_not_greet_is_not_waited_for_by_each_call() {
     assert!(r.opened.load(Ordering::SeqCst) < calls.len());
 }
 
+/// A Hold that closes by itself as the call comes: the call goes to the next one.
 #[test]
-fn a_hold_that_leaves_before_greeting_is_said() {
+fn a_hold_that_leaves_before_greeting_is_followed_by_the_next() {
     let r = rig("a", |_| {});
-    let call = r.call(Request::Status);
+    let call = r.call(show("1"));
+    // (one that read the greeting, one that did not)
+    let mut first = r.hold();
+    let _: Hello = read_frame(&mut first.reader).unwrap().unwrap();
+    drop(first);
     drop(r.hold());
-    let error = answer(&call).unwrap_err();
-    assert!(error.contains("closed the connection"), "{error}");
+    let mut next = r.hold();
+    next.greet();
+    let frame = next.next();
+    assert_eq!(frame.body, show("1"));
+    next.reply(frame.id, Reply::Done);
+    assert_eq!(answer(&call), Ok(Reply::Done));
+}
+
+#[test]
+fn a_hold_that_always_leaves_before_greeting_is_said() {
+    let r = rig("a", |link| link.again = Duration::from_millis(250));
+    let call = r.call(Request::Status);
+    let mut turned_away = 0;
+    let said = loop {
+        if let Ok(hold) = r.holds.recv_timeout(Duration::from_millis(20)) {
+            turned_away += 1;
+            drop(hold);
+        }
+        if let Ok(said) = call.try_recv() {
+            break said;
+        }
+    };
+    assert_eq!(said, Err(TURNED_AWAY.into()));
+    assert!((2..=6).contains(&turned_away), "{turned_away}");
 }
 
 #[test]
 fn why_it_cannot_connect_is_said() {
-    let link =
-        |kind: ErrorKind| WireLink::new(Box::new(move || Err(kind.into())), ClientName::default());
-    let why = |kind| link(kind).call(Request::Status).unwrap_err();
-    assert_eq!(
-        why(ErrorKind::NotFound),
-        "Hold is not running. Start Hold, then try again."
-    );
-    assert_eq!(
-        why(ErrorKind::ConnectionRefused),
-        "Hold does not accept agents: \"agents\" is false in its settings.json, or this Hold is too old. It may also be starting, or its pipe could not be opened: try again in a moment."
-    );
-    assert!(why(ErrorKind::ConnectionAborted).contains("closing"));
+    let why = |kind: ErrorKind| unreachable(&kind.into());
     assert!(why(ErrorKind::PermissionDenied).contains("account"));
     assert!(why(ErrorKind::TimedOut).contains("busy"));
     assert!(why(ErrorKind::Other).contains("cannot be reached"));
+    let link = WireLink::new(Box::new(|| Err("because".into())), ClientName::default());
+    assert_eq!(link.call(Request::Status), Err("because".into()));
+}
+
+/// The Holds of a PC, as `hold-mcp` sees them.
+#[derive(Default)]
+struct Pc {
+    /// How many were started, and when the last was.
+    starts: AtomicUsize,
+    last: Mutex<Option<Instant>>,
+    /// From when on one closes, and until when.
+    closing: Option<(Instant, Instant)>,
+    /// One runs, that nobody started here.
+    runs: bool,
+    /// How long after its start the pipe of one is there; `None`: never.
+    opens: Option<Duration>,
+    /// What one that was started ends with at once.
+    code: Option<i32>,
+    /// `hold.exe` is not there.
+    missing: bool,
+}
+
+/// Longer than any test's Hold takes, much shorter than [`LONG`].
+const WAITS: Waits = Waits {
+    starting: Duration::from_millis(300),
+    started: Duration::from_millis(1500),
+    closing: Duration::from_millis(1500),
+};
+
+impl Pc {
+    fn starts(&self) -> usize {
+        self.starts.load(Ordering::SeqCst)
+    }
+
+    fn lives(&self) -> bool {
+        self.starts() > 0 && self.code.is_none()
+    }
+
+    fn reach(&self) -> Result<(), String> {
+        let connect = || match (*lock(&self.last)).zip(self.opens) {
+            Some((last, opens)) if self.lives() && last.elapsed() >= opens => Ok(()),
+            _ => Err(ErrorKind::NotFound.into()),
+        };
+        let look = || {
+            let now = Instant::now();
+            match self.closing {
+                Some((from, until)) if (from..until).contains(&now) => Seen::Closing,
+                Some((from, _)) if now < from => Seen::Running,
+                _ if self.runs || self.lives() => Seen::Running,
+                _ => Seen::Absent,
+            }
+        };
+        let start = || -> Result<Ended, String> {
+            if self.missing {
+                return Err("not there".into());
+            }
+            self.starts.fetch_add(1, Ordering::SeqCst);
+            *lock(&self.last) = Some(Instant::now());
+            let code = self.code;
+            Ok(Box::new(move || code))
+        };
+        let ways = Ways {
+            connect: &connect,
+            look: &look,
+            start: &start,
+        };
+        reach(&ways, WAITS)
+    }
+}
+
+const SOON: Option<Duration> = Some(Duration::from_millis(400));
+
+/// Two calls of one agent, together.
+#[test]
+fn starts_hold_once() {
+    let pc = Arc::new(Pc {
+        opens: SOON,
+        ..Pc::default()
+    });
+    let (come, holds) = mpsc::channel();
+    let come = Mutex::new(come);
+    let its = pc.clone();
+    let connect = move || {
+        its.reach()?;
+        let ((from_hold, writer), (reader, to_hold)) = (pipe().unwrap(), pipe().unwrap());
+        let reader = BufReader::new(reader);
+        lock(&come).send(Hold { reader, writer }).unwrap();
+        Ok(Wire {
+            reader: Box::new(from_hold),
+            writer: Box::new(to_hold),
+            shut: Box::new(|| {}),
+        })
+    };
+    let link = Arc::new(WireLink::new(Box::new(connect), ClientName::default()));
+    let calls: Vec<_> = (0..2)
+        .map(|_| {
+            let (link, (tell, answer)) = (link.clone(), mpsc::channel());
+            thread::spawn(move || tell.send(link.call(Request::Status)));
+            answer
+        })
+        .collect();
+    let mut hold: Hold = holds.recv_timeout(LONG).unwrap();
+    hold.greet();
+    for _ in &calls {
+        let asked = hold.next();
+        hold.reply(asked.id, Reply::Done);
+    }
+    for call in &calls {
+        assert_eq!(answer(call), Ok(Reply::Done));
+    }
+    assert_eq!(pc.starts(), 1);
 }
 
 #[test]
-fn a_hold_that_starts_is_given_time_to_open_its_pipe() {
-    let missing = || Err::<(), _>(ErrorKind::NotFound.into());
-    // none runs, or it closes: said at once
-    for kind in [ErrorKind::NotFound, ErrorKind::ConnectionAborted] {
-        let start = Instant::now();
-        assert_eq!(reach(missing, || kind, LONG).unwrap_err().kind(), kind);
-        assert!(start.elapsed() < LONG / 2);
-    }
-    let running = || ErrorKind::ConnectionRefused;
-    let limit = Duration::from_millis(150);
+fn gives_up_and_says_so() {
+    // it starts, and never opens its pipe
+    let pc = Pc::default();
     let start = Instant::now();
-    let refused = reach(missing, running, limit).unwrap_err();
-    assert_eq!(refused.kind(), ErrorKind::ConnectionRefused);
-    assert!(start.elapsed() >= limit);
-
-    let tries = AtomicUsize::new(0);
-    let third = || match tries.fetch_add(1, Ordering::SeqCst) {
-        2 => Ok(()),
-        _ => missing(),
+    assert_eq!(pc.reach(), Err(NO_PIPE.into()));
+    assert!(start.elapsed() >= WAITS.started && start.elapsed() < LONG / 2);
+    assert_eq!(pc.starts(), 1);
+    // it ends as it starts
+    let ends = |code| Pc {
+        code: Some(code),
+        ..Pc::default()
     };
-    assert!(reach(third, running, LONG).is_ok());
-    // another error is not about the pipe's absence
-    let busy = || Err::<(), _>(ErrorKind::TimedOut.into());
-    let error = reach(busy, running, LONG).unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::TimedOut);
+    for (code, why) in [
+        (EXIT_AGENTS_OFF, "\"agents\" is false"),
+        (EXIT_SETTINGS_UNUSABLE, "cannot be used"),
+        (101, "code 101"),
+    ] {
+        let pc = ends(code);
+        let start = Instant::now();
+        let error = pc.reach().unwrap_err();
+        assert!(error.contains(why), "{error}");
+        assert!(start.elapsed() < WAITS.started, "said at once");
+        assert_eq!(pc.starts(), 1);
+    }
+    // it cannot be started
+    let pc = Pc {
+        missing: true,
+        ..Pc::default()
+    };
+    assert_eq!(pc.reach(), Err("not there".into()));
+}
+
+/// One that ends well handed over to another, which closed: another is started, for a time.
+#[test]
+fn one_that_handed_over_to_a_hold_gone_since_is_started_again() {
+    let pc = Pc {
+        code: Some(0),
+        ..Pc::default()
+    };
+    let error = pc.reach().unwrap_err();
+    assert!(error.contains("does not answer"), "{error}");
+    assert!(pc.starts() > 1);
+}
+
+/// A Hold without its pipe: it starts, for the person or for another agent, or agents are off.
+#[test]
+fn a_hold_without_its_pipe_is_given_time_then_asked_why() {
+    let runs = |pc: Pc| Pc { runs: true, ..pc };
+    let pc = runs(Pc {
+        opens: SOON,
+        ..Pc::default()
+    });
+    assert_eq!(pc.reach(), Ok(()));
+    let pc = runs(Pc {
+        code: Some(EXIT_AGENTS_OFF),
+        ..Pc::default()
+    });
+    let start = Instant::now();
+    assert_eq!(pc.reach(), Err(AGENTS_OFF.into()));
+    assert!(start.elapsed() >= WAITS.starting && start.elapsed() < WAITS.started);
+    let pc = runs(Pc {
+        code: Some(0),
+        ..Pc::default()
+    });
+    assert_eq!(pc.reach(), Err(NO_PIPE.into()));
+    assert_eq!(pc.starts(), 1);
+    let pc = runs(Pc {
+        missing: true,
+        ..Pc::default()
+    });
+    assert_eq!(pc.reach(), Err(NO_PIPE.into()));
+}
+
+#[test]
+fn a_hold_that_closes_is_waited_for_then_another_is_started() {
+    let now = Instant::now();
+    let ms = Duration::from_millis;
+    let closing = |from, until| Pc {
+        closing: Some((now + ms(from), now + ms(until))),
+        opens: SOON,
+        ..Pc::default()
+    };
+    // (it runs without its pipe for a moment, before it says it closes)
+    let pc = closing(150, 900);
+    assert_eq!(pc.reach(), Ok(()));
+    assert!(now.elapsed() >= ms(900 + 400));
+    assert_eq!(pc.starts(), 1);
+    // one that does not end
+    let pc = closing(0, 60_000);
+    assert_eq!(pc.reach(), Err(STILL_CLOSING.into()));
+    assert_eq!(pc.starts(), 0);
+}
+
+#[test]
+fn another_error_is_not_about_the_pipe_s_absence() {
+    let ways = Ways::<()> {
+        connect: &|| Err(ErrorKind::TimedOut.into()),
+        look: &|| panic!("not looked at"),
+        start: &|| panic!("not started"),
+    };
+    assert!(reach(&ways, WAITS).unwrap_err().contains("busy"));
 }
 
 /// Over the real pipe: a Hold that is not there, then one that answers, then one that left.
@@ -387,9 +590,8 @@ fn the_pipe_of_windows_carries_the_calls() {
     use hold_win::pipe::{PipeServer, pipe_name};
 
     let id = format!("dev.hold.test.mcp-{}", std::process::id());
-    let link = to_hold(&id, ClientName::default());
-    let absent = "Hold is not running. Start Hold, then try again.";
-    assert_eq!(link.call(Request::Status), Err(absent.into()));
+    let link = to_hold(&id, None, ClientName::default());
+    assert_eq!(link.call(Request::Status), Err(ABSENT.into()));
 
     let server = PipeServer::bind(&pipe_name(&id)).unwrap();
     let hold = thread::spawn(move || {
@@ -408,6 +610,30 @@ fn the_pipe_of_windows_carries_the_calls() {
     }
     hold.join().unwrap();
     let gone = link.call(Request::Status).unwrap_err();
-    assert!([CUT, NOT_SENT, absent].contains(&&*gone), "{gone}");
-    assert_eq!(link.call(Request::Status), Err(absent.into()));
+    assert!([CUT, NOT_SENT, ABSENT].contains(&&*gone), "{gone}");
+    assert_eq!(link.call(Request::Status), Err(ABSENT.into()));
+}
+
+/// Only the program given is started, and it is said where it was looked for.
+#[cfg(windows)]
+#[test]
+fn a_hold_that_is_not_beside_is_said() {
+    let id = format!("dev.hold.test.beside-{}", std::process::id());
+    let program = PathBuf::from(r"C:\nowhere\hold.exe");
+    let link = to_hold(&id, Some(program), ClientName::default());
+    let error = link.call(Request::Status).unwrap_err();
+    assert!(
+        error.contains(r"C:\nowhere\hold.exe is not there"),
+        "{error}"
+    );
+}
+
+/// This program's build and the identifier spoken to go together: `hold.exe` is only looked for
+/// beside this program.
+#[test]
+fn the_hold_started_is_the_one_beside_of_the_same_build() {
+    let beside = hold_beside(cfg!(debug_assertions)).unwrap();
+    assert_eq!(beside.parent(), std::env::current_exe().unwrap().parent());
+    assert_eq!(beside.file_name().unwrap(), "hold.exe");
+    assert_eq!(hold_beside(!cfg!(debug_assertions)), None);
 }

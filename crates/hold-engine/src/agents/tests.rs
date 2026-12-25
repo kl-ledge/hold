@@ -741,6 +741,45 @@ fn another_protocol_is_refused_and_said() {
     assert_eq!(r.agents.count(), 0);
 }
 
+/// A Hold that closes by itself: a client is either served or turned away before any request.
+#[test]
+fn the_door_shuts_on_nobody_and_turns_the_next_one_away() {
+    let r = rig();
+    let agent = r.agent();
+    assert!(!r.agents.shut_if_none(), "an agent is there");
+    let (replies, asks) = r.connect(PROTOCOL);
+    let second = Client::new(replies, asks);
+    assert!(matches!(second.welcome(), Some(Welcome::Ready { .. })));
+    drop((agent, second));
+    r.gone();
+
+    assert!(r.agents.shut_if_none());
+    let (replies, asks) = r.connect(PROTOCOL);
+    assert_eq!(Client::new(replies, asks).welcome(), None, "no welcome");
+    assert_eq!(r.agents.count(), 0);
+    assert!(r.agents.shut_if_none(), "still");
+
+    r.agents.open_again();
+    let mut agent = r.agent();
+    assert!(matches!(agent.ask(Request::Status), Reply::Status(_)));
+}
+
+/// Of a client that greets as the door shuts, never one served by a Hold that closes.
+#[test]
+fn no_client_is_welcomed_once_the_door_is_shut() {
+    let r = rig();
+    for _ in 0..200 {
+        let (replies, asks) = r.connect(PROTOCOL);
+        let shut = r.agents.shut_if_none();
+        let client = Client::new(replies, asks);
+        let welcomed = client.welcome().is_some();
+        assert_ne!(shut, welcomed);
+        drop(client);
+        r.gone();
+        r.agents.open_again();
+    }
+}
+
 #[test]
 fn a_client_s_name_is_cleaned() {
     let r = rig();

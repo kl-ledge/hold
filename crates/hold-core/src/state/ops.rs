@@ -549,10 +549,15 @@ impl Core {
         self.tick_ops();
     }
 
+    /// Whether an operation, whoever's, waits, runs or asks.
+    pub(super) fn has_unfinished_ops(&self) -> bool {
+        self.ops.list.iter().any(|o| !o.ended())
+    }
+
     /// Alt F4, « Quitter »: with operations under way, the agents' too, the window « Des copies sont en
     /// cours » asks first.
     pub(super) fn quit(&mut self, fx: &mut Effects) {
-        if self.ops.list.iter().any(|o| !o.ended()) {
+        if self.has_unfinished_ops() {
             let (p, t) = self.active();
             self.open_dialog(p, t, DialogKind::Quit, Vec::new(), None);
         } else {

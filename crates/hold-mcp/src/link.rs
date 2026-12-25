@@ -7,10 +7,14 @@
 //!
 //! A connection on which a call waited in vain takes no new one: it closes once the calls that
 //! still wait on it are over, and the next call opens another.
+//!
+//! When no Hold runs, connecting starts the `hold.exe` beside this program, without its window; one
+//! that closes is waited for first. The calls that come meanwhile wait with it.
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::io::{self, BufReader, ErrorKind, Read, Write};
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
@@ -19,6 +23,8 @@ use std::time::{Duration, Instant};
 use hold_core::agents::protocol::{
     Frame, Hello, PROTOCOL, Reply, Request, Welcome, read_frame, write_frame,
 };
+#[cfg(any(windows, test))]
+use hold_core::agents::{EXIT_AGENTS_OFF, EXIT_SETTINGS_UNUSABLE};
 
 /// How long Hold has to take the connection, then to greet back.
 pub const GREETING: Duration = Duration::from_secs(5);
@@ -27,13 +33,34 @@ pub const GREETING: Duration = Duration::from_secs(5);
 /// another one to end first; a folder may be on a share that answers slowly.
 pub const ANSWER: Duration = Duration::from_secs(150);
 
-/// How long a Hold that runs without its pipe has to open it: one that starts opens it once its
-/// window is made.
+/// How long a Hold that runs without its pipe has to open it, before it is asked why: one that
+/// starts opens it once its window is made.
 #[cfg(windows)]
 const STARTING: Duration = Duration::from_secs(2);
 
+/// How long a Hold started for a call has to open its pipe.
+const STARTED: Duration = Duration::from_secs(20);
+
+/// How long a Hold that closes is waited for, as a Hold that starts waits for it: its operations
+/// have a minute to stop.
+#[cfg(windows)]
+const CLOSING: Duration = Duration::from_secs(75);
+
 const CUT: &str = "The connection to Hold was cut before it answered: whether it carried out the request is not known. The next call connects again.";
 const NOT_SENT: &str = "The connection to Hold was cut before the request was sent: it was not carried out. Try again.";
+const TURNED_AWAY: &str =
+    "Hold closed the connection at once. It may be closing: try again in a moment.";
+#[cfg(windows)]
+const ABSENT: &str = "Hold is not running. Start Hold, then try again.";
+#[cfg(any(windows, test))]
+const NO_PIPE: &str = "Hold does not accept agents: \"agents\" is false in its settings.json, or this Hold is too old. It may also be starting, or its pipe could not be opened: try again in a moment.";
+#[cfg(any(windows, test))]
+const AGENTS_OFF: &str = "Hold does not accept agents: \"agents\" is false in its settings.json. Only the person can change it, in Hold: « Accès des agents », in Paramètres › Général.";
+#[cfg(any(windows, test))]
+const UNUSABLE: &str = "Hold was not started: its settings.json cannot be used, so whether it accepts agents is not known. The person can start Hold, which says what is wrong, and turn on « Accès des agents » there, in Paramètres › Général.";
+#[cfg(any(windows, test))]
+const STILL_CLOSING: &str =
+    "Hold is closing, and still waits for an operation to stop. Try again in a moment.";
 const SILENT: &str = "Hold took the connection but does not answer. Try again in a moment.";
 
 /// The way to Hold.
@@ -58,8 +85,8 @@ pub struct Wire {
     pub shut: Box<dyn Fn() + Send + Sync>,
 }
 
-/// Opens a connection.
-pub type Connect = Box<dyn Fn() -> io::Result<Wire> + Send + Sync>;
+/// Opens a connection; blocks, for a bounded time. The error is for the agent.
+pub type Connect = Box<dyn Fn() -> Result<Wire, String> + Send + Sync>;
 
 /// The [`Link`] over a stream.
 pub struct WireLink {
@@ -67,6 +94,8 @@ pub struct WireLink {
     client: ClientName,
     greeting: Duration,
     answer: Duration,
+    /// How long a Hold that turns the connection away before its greeting is tried again.
+    again: Duration,
     /// Held while connecting: the calls that come meanwhile wait for the same connection.
     current: Mutex<Current>,
 }
@@ -86,6 +115,7 @@ impl WireLink {
             client,
             greeting: GREETING,
             answer: ANSWER,
+            again: STARTED,
             current: Mutex::default(),
         }
     }
@@ -115,8 +145,27 @@ impl WireLink {
         }
     }
 
+    /// A new connection. One that Hold cuts before its greeting is tried again: a Hold that closes
+    /// by itself takes nobody more, nothing was asked of it yet, and the next one answers.
     fn open(&self) -> Result<Arc<Session>, String> {
-        let wire = (self.connect)().map_err(|e| unreachable(&e))?;
+        let mut turned_away = None;
+        loop {
+            match self.open_once() {
+                Err(Unopened::TurnedAway) => {
+                    let first = *turned_away.get_or_insert_with(Instant::now);
+                    if first.elapsed() >= self.again {
+                        return Err(TURNED_AWAY.into());
+                    }
+                    thread::sleep(PAUSE);
+                }
+                Err(Unopened::Said(why)) => return Err(why),
+                Ok(session) => return Ok(session),
+            }
+        }
+    }
+
+    fn open_once(&self) -> Result<Arc<Session>, Unopened> {
+        let wire = (self.connect)()?;
         let name = self.client.get().map_or("", |name| name.trim());
         let hello = Hello {
             protocol: PROTOCOL,
@@ -145,7 +194,7 @@ impl WireLink {
             });
         if let Err(e) = started {
             session.cut();
-            return Err(unreachable(&e));
+            return Err(unreachable(&e).into());
         }
         let why = match greeted.recv_timeout(self.greeting) {
             Ok(Welcome::Ready { .. }) => return Ok(session),
@@ -159,12 +208,26 @@ impl WireLink {
             }
             Err(RecvTimeoutError::Timeout) => SILENT.into(),
             Err(RecvTimeoutError::Disconnected) => {
-                "Hold closed the connection at once. It may be closing: try again in a moment."
-                    .into()
+                session.cut();
+                return Err(Unopened::TurnedAway);
             }
         };
         session.cut();
-        Err(why)
+        Err(why.into())
+    }
+}
+
+/// Why a connection did not open.
+enum Unopened {
+    /// Hold took it, and cut it without a greeting.
+    TurnedAway,
+    /// For the agent.
+    Said(String),
+}
+
+impl From<String> for Unopened {
+    fn from(why: String) -> Self {
+        Self::Said(why)
     }
 }
 
@@ -335,15 +398,8 @@ impl Session {
 /// What to tell the agent of a connection that could not be opened.
 fn unreachable(error: &io::Error) -> String {
     match error.kind() {
-        ErrorKind::NotFound => "Hold is not running. Start Hold, then try again.".into(),
         ErrorKind::PermissionDenied => {
             "Hold runs under another Windows account, or refuses this one: run the agent under the account of the person who uses Hold.".into()
-        }
-        ErrorKind::ConnectionRefused => {
-            "Hold does not accept agents: \"agents\" is false in its settings.json, or this Hold is too old. It may also be starting, or its pipe could not be opened: try again in a moment.".into()
-        }
-        ErrorKind::ConnectionAborted => {
-            "Hold is closing. Start it again once it is closed, then try again.".into()
         }
         ErrorKind::TimedOut => {
             "Hold is busy and took no new connection. Try again in a moment.".into()
@@ -352,24 +408,104 @@ fn unreachable(error: &io::Error) -> String {
     }
 }
 
-/// Connects with `connect`. When there is no pipe, `why` says what the caller is told: the error
-/// is of its kind. `ConnectionRefused`, a Hold without its pipe, is believed after `limit` only.
+/// The pause between two looks at a Hold that comes or goes.
+const PAUSE: Duration = Duration::from_millis(100);
+
+/// Whether a Hold runs, seen from outside.
 #[cfg(any(windows, test))]
-fn reach<T>(
-    connect: impl Fn() -> io::Result<T>,
-    why: impl Fn() -> ErrorKind,
-    limit: Duration,
-) -> io::Result<T> {
-    let start = Instant::now();
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Seen {
+    Absent,
+    Running,
+    Closing,
+}
+
+/// The exit code of a Hold that was started, once it has ended.
+#[cfg(any(windows, test))]
+type Ended = Box<dyn Fn() -> Option<i32>>;
+
+/// The ways to a Hold, the test's or Windows'.
+#[cfg(any(windows, test))]
+struct Ways<'a, T> {
+    /// Opens the pipe; `NotFound` when there is none.
+    connect: &'a dyn Fn() -> io::Result<T>,
+    look: &'a dyn Fn() -> Seen,
+    /// Starts a Hold without its window; the error is for the agent.
+    start: &'a dyn Fn() -> Result<Ended, String>,
+}
+
+/// How long each wait of [`reach`] lasts.
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy)]
+struct Waits {
+    starting: Duration,
+    started: Duration,
+    closing: Duration,
+}
+
+/// Connects to the Hold that runs, or to the one it starts: when none runs, and also when one runs
+/// without its pipe. That one may be another agent's, still starting, to which the new one leaves
+/// the place; or agents are off, which the new one says as it ends ([`EXIT_AGENTS_OFF`]). A Hold
+/// that closes is waited for, then another is started.
+#[cfg(any(windows, test))]
+fn reach<T>(ways: &Ways<T>, waits: Waits) -> Result<T, String> {
+    // (since when Hold is as it is: closing, or not)
+    let mut since = Instant::now();
+    let mut closing = false;
+    let mut started: Option<Ended> = None;
     loop {
-        let missing = match connect() {
-            Err(e) if e.kind() == ErrorKind::NotFound => why(),
-            connected => return connected,
-        };
-        if missing != ErrorKind::ConnectionRefused || start.elapsed() >= limit {
-            return Err(missing.into());
+        match (ways.connect)() {
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            connected => return connected.map_err(|e| unreachable(&e)),
         }
-        thread::sleep(Duration::from_millis(100));
+        let seen = (ways.look)();
+        if closing != (seen == Seen::Closing) {
+            closing = !closing;
+            since = Instant::now();
+            // (what was started before may have handed over to the one that closed)
+            started = None;
+        }
+        let ended = started.as_ref().and_then(|ended| ended());
+        match (seen, ended) {
+            (Seen::Closing, _) if since.elapsed() >= waits.closing => {
+                return Err(STILL_CLOSING.into());
+            }
+            (Seen::Closing, _) => {}
+            (_, Some(code)) if code != 0 => return Err(not_started(code)),
+            (Seen::Running, _) if started.is_none() && since.elapsed() < waits.starting => {}
+            _ if started.is_some() && since.elapsed() >= waits.started => {
+                let limit = waits.started.as_secs();
+                return Err(match seen {
+                    Seen::Running => NO_PIPE.into(),
+                    _ => format!(
+                        "Hold was started, but does not answer after {limit} s. Try again in a moment."
+                    ),
+                });
+            }
+            // (one that ended well handed over to another, which is gone since)
+            (Seen::Absent, Some(_)) => started = Some((ways.start)()?),
+            _ if started.is_none() => {
+                started = Some((ways.start)().map_err(|why| match seen {
+                    Seen::Running => NO_PIPE.into(),
+                    _ => why,
+                })?);
+                since = Instant::now();
+            }
+            _ => {}
+        }
+        thread::sleep(PAUSE);
+    }
+}
+
+/// What to tell the agent of a Hold that was started and ended with `code`.
+#[cfg(any(windows, test))]
+fn not_started(code: i32) -> String {
+    match code {
+        EXIT_AGENTS_OFF => AGENTS_OFF.into(),
+        EXIT_SETTINGS_UNUSABLE => UNUSABLE.into(),
+        _ => format!(
+            "Hold was started, but ended at once (code {code}). Ask the person to start Hold, then try again."
+        ),
     }
 }
 
@@ -377,22 +513,56 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The link to the Hold that runs under the application identifier `identifier`.
+/// The `hold.exe` that this program starts: the one beside it, never another. `None` for a
+/// `hold.exe` that would run under another identifier than the one spoken to: a debug build has its
+/// own, and `dev` asks for it.
+pub fn hold_beside(dev: bool) -> Option<PathBuf> {
+    let me = std::env::current_exe().ok()?;
+    (dev == cfg!(debug_assertions)).then(|| me.with_file_name("hold.exe"))
+}
+
+/// The link to the Hold that runs under the application identifier `identifier`. When none does, it
+/// starts `program`, if given, its full path.
 #[cfg(windows)]
-pub fn to_hold(identifier: &str, client: ClientName) -> WireLink {
+pub fn to_hold(identifier: &str, program: Option<PathBuf>, client: ClientName) -> WireLink {
+    use hold_win::apart::start_apart;
     use hold_win::instance::{Presence, presence};
     use hold_win::pipe::{PipeStream, pipe_name};
 
     let name = pipe_name(identifier);
     let identifier = identifier.to_owned();
-    let why = move || match presence(&identifier) {
-        Presence::Absent => ErrorKind::NotFound,
-        Presence::Running => ErrorKind::ConnectionRefused,
-        Presence::Closing => ErrorKind::ConnectionAborted,
+    let look = move || match presence(&identifier) {
+        Presence::Absent => Seen::Absent,
+        Presence::Running => Seen::Running,
+        Presence::Closing => Seen::Closing,
+    };
+    let start = move || -> Result<Ended, String> {
+        let program = program.as_deref().ok_or(ABSENT)?;
+        if !program.is_file() {
+            return Err(format!(
+                "Hold is not running, and cannot be started: {} is not there. hold-mcp.exe starts the hold.exe beside it. Start Hold, then try again.",
+                program.display()
+            ));
+        }
+        let folder = program.parent().unwrap_or(program);
+        let started = start_apart(program, &["--background".as_ref()], folder)
+            .map_err(|e| format!("Hold is not running, and Windows refuses to start it: {e}"))?;
+        Ok(Box::new(move || started.ended()))
+    };
+    let waits = Waits {
+        starting: STARTING,
+        started: STARTED,
+        closing: CLOSING,
     };
     let connect = move || {
-        let reader = reach(|| PipeStream::connect(&name, GREETING), &why, STARTING)?;
-        let (writer, whole) = (reader.try_clone()?, reader.try_clone()?);
+        let ways = Ways {
+            connect: &|| PipeStream::connect(&name, GREETING),
+            look: &look,
+            start: &start,
+        };
+        let reader = reach(&ways, waits)?;
+        let cloned = || reader.try_clone().map_err(|e| unreachable(&e));
+        let (writer, whole) = (cloned()?, cloned()?);
         Ok(Wire {
             reader: Box::new(reader),
             writer: Box::new(writer),
@@ -404,8 +574,8 @@ pub fn to_hold(identifier: &str, client: ClientName) -> WireLink {
 
 /// Hold runs on Windows only: every call fails.
 #[cfg(not(windows))]
-pub fn to_hold(_identifier: &str, client: ClientName) -> WireLink {
-    let connect = || -> io::Result<Wire> { Err(io::Error::other("it runs on Windows only")) };
+pub fn to_hold(_identifier: &str, _program: Option<PathBuf>, client: ClientName) -> WireLink {
+    let connect = || Err(unreachable(&io::Error::other("it runs on Windows only")));
     WireLink::new(Box::new(connect), client)
 }
 
