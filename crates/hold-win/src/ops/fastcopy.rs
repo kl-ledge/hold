@@ -14,6 +14,8 @@
 //!   cancelled copy never costs the file that was there. Just before the swap the old file
 //!   is offered to [`Tracker::on_replaced`], which keeps it in the Recycle Bin
 //!   ([`Tracker::keeping_replaced_in_bin`]).
+//! * A new file of 256 KB or more too is written under a temporary name (added for Hold): cut by the end of Windows,
+//!   it never passes for a whole one. What is left then is a `.holdpart`.
 //! * A "Replace" that was answered about one file ([`Resolve::ReplaceOnly`]) replaces no other
 //!   (added for Hold): the file is looked at again just before the swap.
 //! * A copy into the items' own folder names each copy `name (2).ext` (rustyfiles left this
@@ -45,7 +47,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicI32, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
-use windows::Win32::Foundation::E_FAIL;
+use windows::Win32::Foundation::{E_FAIL, ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION};
 use windows::Win32::Storage::FileSystem::{
     COPY_FILE_FAIL_IF_EXISTS, COPYFILE_FLAGS, COPYFILE2_CALLBACK_CHUNK_FINISHED,
     COPYFILE2_EXTENDED_PARAMETERS, COPYFILE2_MESSAGE, COPYFILE2_MESSAGE_ACTION,
@@ -69,6 +71,10 @@ const BIG: u64 = 8 << 20;
 const RENAME_WEIGHT: u64 = 64 << 10;
 /// Sources at least this big are held while they are copied ([`hold_source`]).
 const HOLD_MIN: u64 = 1 << 20;
+/// New files at least this big are written under a temporary name ([`part_name`]). A smaller one is
+/// written in one go: the rename added half again to the time of a copy of 4 KB files (4.4 s, then
+/// 6.9 s for 4,000), against a cut that would have to fall within a millisecond or so.
+const PART_MIN: u64 = 256 << 10;
 
 /// A name that already exists at the destination.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1016,13 +1022,63 @@ fn put_back(to: &Path, tracker: &Tracker) {
     }
 }
 
-/// A temporary name next to `dst` for a copy that replaces it.
+/// The longest name a disk takes, in bytes: NTFS counts 255 UTF-16 units, never more than the
+/// bytes; the ext4 of WSL counts these.
+const NAME_MAX: usize = 255;
+
+/// The temporary name next to `dst` of a file until it is whole. A name too long to be lengthened
+/// is told by its hash.
 fn part_name(dst: &Path, tag: &str) -> PathBuf {
+    use std::hash::{DefaultHasher, Hash, Hasher};
     let name = dst
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    dst.with_file_name(format!(".{name}.{tag}.holdpart"))
+    let mut part = format!(".{name}.{tag}.holdpart");
+    if part.len() > NAME_MAX {
+        let mut h = DefaultHasher::new();
+        dst.file_name().hash(&mut h);
+        part = format!(".{:016x}.{tag}.holdpart", h.finish());
+    }
+    dst.with_file_name(part)
+}
+
+/// Removes the temporary file of a copy that did not get its place, read-only as its source or not.
+fn drop_part(tmp: &Path) {
+    if std::fs::remove_file(tmp).is_err()
+        && let Ok(m) = std::fs::symlink_metadata(tmp)
+    {
+        let mut perm = m.permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        perm.set_readonly(false);
+        let _ = std::fs::set_permissions(tmp, perm);
+        let _ = std::fs::remove_file(tmp);
+    }
+}
+
+/// How often, and how long apart, a new file is offered its name again when another program (an
+/// antivirus, the indexer) has it open just as it is whole.
+const NAME_TRIES: u32 = 10;
+const NAME_WAIT: Duration = Duration::from_millis(30);
+
+/// Gives `tmp`, whole, its name `dst`, which nothing has: a file that came there meanwhile stays.
+fn give_name(tmp: &Path, dst: &Path) -> windows::core::Result<()> {
+    let mut tries = 1;
+    loop {
+        match move_into_place(tmp, dst, false) {
+            Err(e)
+                if tries < NAME_TRIES
+                    && [ERROR_SHARING_VIOLATION, ERROR_ACCESS_DENIED]
+                        .iter()
+                        .any(|w| w.to_hresult() == e.code())
+                    && std::fs::symlink_metadata(dst).is_err() =>
+            {
+                tries += 1;
+                std::thread::sleep(NAME_WAIT);
+            }
+            r => return r,
+        }
+    }
 }
 
 /// One job; refused by Windows = leave it to the shell.
@@ -1039,14 +1095,19 @@ fn run_job(j: &Job, run: &Run) -> Result<(), NotReplaced> {
         }
         Op::Copy if j.replace => {
             let tmp = part_name(&j.dst, &run.tag);
-            let _ = std::fs::remove_file(&tmp);
+            drop_part(&tmp);
             copy_file(&j.src, &tmp, j.size, run)?;
             // the new content is whole beside it: only now is the old one let go
-            replace_into(&tmp, &j.dst, j.only, run.tracker).inspect_err(|_| {
-                let _ = std::fs::remove_file(&tmp);
-            })
+            replace_into(&tmp, &j.dst, j.only, run.tracker).inspect_err(|_| drop_part(&tmp))
         }
-        Op::Copy => Ok(copy_file(&j.src, &j.dst, j.size, run)?),
+        Op::Copy if j.size < PART_MIN => Ok(copy_file(&j.src, &j.dst, j.size, run)?),
+        Op::Copy => {
+            // (Hold can end in the middle, with Windows or the power: what has the file's name is
+            // whole)
+            let tmp = part_name(&j.dst, &run.tag);
+            copy_file(&j.src, &tmp, j.size, run)?;
+            Ok(give_name(&tmp, &j.dst).inspect_err(|_| drop_part(&tmp))?)
+        }
     }
 }
 
