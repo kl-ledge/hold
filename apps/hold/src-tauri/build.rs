@@ -80,6 +80,7 @@ fn main() {
             "compare_sync",
             "compare_sync_set",
             "compare_sync_back",
+            "compare_set_paths",
             "compare_sync_go",
             "compare_mark",
             "compare_view",
