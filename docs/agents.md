@@ -67,9 +67,9 @@ Seize outils :
 
 Hold ne donne jamais le contenu d’un fichier. `search_files` dit en revanche quels fichiers contiennent un texte.
 
-**Une règle** ne prend que les fichiers posés directement dans le dossier : ni les sous-dossiers, ni ce qu’ils contiennent, ni les fichiers cachés. Hold dit à l’agent combien de fichiers elle a pris, combien d’autres restent, et quels fichiers cachés elle a laissés. Si rien ne correspond, ou si le dossier change pendant qu’il est lu, rien n’est lancé.
+**Une règle** ne prend que les fichiers posés directement dans le dossier : ni les sous-dossiers, ni ce qu’ils contiennent, ni les fichiers cachés. Hold dit à l’agent combien de fichiers elle a pris, combien d’autres restent, et combien de fichiers cachés elle a laissés, avec le nom des dix premiers. Si rien ne correspond, ou si le dossier change pendant qu’il est lu, rien n’est lancé.
 
-Un outil qui agit répond quand l’opération est finie, ou après 10 secondes avec son numéro ; l’agent la suit alors avec `operation`.
+Un outil qui agit répond quand l’opération est finie, ou après 10 secondes avec son numéro ; l’agent la suit alors avec `operation`. Si vous l’interrompez pendant cette attente, l’opération continue : « Arrêter » ou « Annuler », dans le panneau, s’en occupe.
 
 Pour un nom pris, l’agent peut aussi choisir de passer l’élément ou de garder les deux. Il n’a aucun moyen de choisir « remplacer » : vous seul le pouvez.
 

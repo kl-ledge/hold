@@ -36,7 +36,7 @@ pub struct Told {
     without_match: Vec<String>,
 }
 
-fn is_zero(n: &usize) -> bool {
+pub fn is_zero(n: &usize) -> bool {
     *n == 0
 }
 
@@ -54,6 +54,17 @@ pub fn check(patterns: &[String]) -> Result<(), String> {
     }
 }
 
+/// The names of `there` that `names` gives: without its case where nothing has it, as Windows
+/// finds it; in WSL, `A` and `a` can be two files.
+fn given<'a>(there: &'a [String], names: &[String]) -> HashSet<&'a str> {
+    let exact: HashSet<&str> = there.iter().map(String::as_str).collect();
+    let loose = names.iter().filter(|n| !exact.contains(n.as_str()));
+    let loose: HashSet<String> = loose.map(|n| n.to_lowercase()).collect();
+    let names: HashSet<&str> = names.iter().map(String::as_str).collect();
+    let is_given = |n: &&String| names.contains(n.as_str()) || loose.contains(&n.to_lowercase());
+    there.iter().filter(is_given).map(String::as_str).collect()
+}
+
 /// The paths of the files of `items`, a whole folder, that `patterns` take, after `named`: the
 /// items already given, by their names as the agent writes them, and their paths.
 ///
@@ -68,14 +79,16 @@ pub fn choose(
 ) -> Result<(Vec<String>, Told), String> {
     let masks: Vec<Mask> = patterns.iter().map(|p| Mask::parse(p)).collect();
     let mut matched = vec![false; masks.len()];
-    let given: HashSet<&str> = names.iter().map(String::as_str).collect();
+    let there: Vec<String> = (items.iter())
+        .map(|item| item_name(&item.name, caller))
+        .collect();
+    let given = given(&there, names);
     let mut taken = named;
     let (mut other_files, mut other_folders) = (0, 0);
     let (mut hidden_left, mut hidden_names) = (0, Vec::new());
-    for item in items {
-        let name = item_name(&item.name, caller);
+    for (item, name) in items.iter().zip(&there) {
         let hits: Vec<usize> = (0..masks.len())
-            .filter(|&i| !item.is_dir && masks[i].matches(&name, false))
+            .filter(|&i| !item.is_dir && masks[i].matches(name, false))
             .collect();
         let hidden = item.hidden.ok_or(TOO_OLD)? || name.starts_with('.');
         for &i in &hits {
@@ -91,7 +104,7 @@ pub fn choose(
             other_files += 1;
             hidden_left += 1;
             if hidden_names.len() < NAMED {
-                hidden_names.push(name);
+                hidden_names.push(name.clone());
             }
         } else {
             taken.push(item.path.clone());

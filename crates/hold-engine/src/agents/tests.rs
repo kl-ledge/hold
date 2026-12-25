@@ -284,6 +284,11 @@ impl DirSource for Fake {
     ) -> Result<usize, ListError> {
         let entries = match dir_path.to_string_lossy().as_ref() {
             r"D:\x" => vec![file("b.txt", 2), dir("sous"), file("a.txt", 1)],
+            r"D:\caché" => vec![
+                Entry::new("c.txt", EntryKind::File, 1, 0, 0x2),
+                Entry::new("s.txt", EntryKind::File, 1, 0, 0x4),
+                Entry::new("v.txt", EntryKind::File, 1, 0, 0x20),
+            ],
             r"D:\grand" => (0..250).map(|i| file(&format!("f{i:03}"), i)).collect(),
             r"D:\long" => (0..1000)
                 .map(|i| file(&format!("{i}{}", "l".repeat(200)), 0))
@@ -847,6 +852,12 @@ fn a_folder_comes_by_pages() {
         panic!("no folder");
     };
     assert_eq!(found(&folder.items), ["a.txt", "b.txt"]);
+    // hidden, and of the system
+    let Reply::Folder(folder) = agent.ask(list(r"D:\caché", 0, 10)) else {
+        panic!("no folder");
+    };
+    let hidden: Vec<_> = folder.items.iter().map(|i| i.hidden).collect();
+    assert_eq!(hidden, [Some(true), Some(true), Some(false)]);
 }
 
 #[test]

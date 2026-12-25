@@ -3,12 +3,14 @@
 //! wrong is a result marked `isError`, not a protocol error, so that the model reads it.
 
 use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use hold_core::agents::protocol::{
     FilesReply, FolderReply, Item, NamesReply, OnClash, OperationReply, Reply, Request, StatusReply,
 };
 use hold_core::ops::{CheckFailed, LeftOut, OpId};
+use hold_core::path;
 use hold_core::search::{Advanced, ContentRule, DateRule, Places, SizeRule};
 use hold_core::sort::{SortDir, SortKey, SortSpec};
 use hold_core::state::AgentOpState;
@@ -46,6 +48,8 @@ const PAGE: u32 = 1000;
 const NO_BIN: &str =
     "It cannot be undone: there is no recycle bin there to take back what it makes.";
 const NO_REDO: &str = "An undo cannot be undone.";
+/// Its number may be worth nothing: to Hold, a new connection is another agent.
+const LOST: &str = "It was started, but Hold did not say where it stands; if the connection was cut, operation does not know its number any more. Do not start it again before you looked: at what is in the folder, or by asking the person to look in the Agents panel of Hold.";
 const FOR_GOOD: &str = "Once done, it cannot be undone.";
 
 /// The MCP server.
@@ -214,7 +218,7 @@ struct TransferArgs {
     #[serde(default)]
     from: Option<String>,
     /// Patterns of the names of files directly in from, with * and ?, without case: ["*.jpg"].
-    /// Never takes folders nor hidden files.
+    /// Never takes folders nor hidden files. *.* takes the names without a dot too.
     #[serde(default, rename = "match")]
     patterns: Vec<String>,
     /// Names of files and folders directly in from.
@@ -482,7 +486,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Copies files and folders into a folder that exists, in the background: answers once it is over, or after wait_s seconds, with an operation number for operation to follow (32 unfinished at most, beyond it is refused). Give what to take as from with match (a rule, best for many files: {\"from\": \"/a\", \"match\": [\"*.jpg\", \"*.png\"], \"folder\": \"/a/Images\"}) or with names, or as sources. match says how many it took and what it left; made counts what was done, new_names gives the names changed by keep_both. Nothing is ever replaced unless the person says so in Hold. Entries of an archive can be copied out (C:\\a.zip\\photos\\x.jpg), all from the same folder of the same archive; copying into the folder the sources are in makes copies beside them.",
+        description = "Copies files and folders into a folder that exists, in the background: answers once it is over, or after wait_s seconds, with an operation number for operation to follow (32 unfinished at most, beyond it is refused). Give what to take as from with match (a rule, best for many files: {\"from\": \"/a\", \"match\": [\"*.jpg\", \"*.png\"], \"folder\": \"/a/Images\"}) or with names, or as sources. match says how many it took and what it left; made counts what was done, new_names gives the names changed by keep_both, merged how many went into folders already there. Nothing is ever replaced unless the person says so in Hold. Entries of an archive can be copied out (C:\\a.zip\\photos\\x.jpg), all from the same folder of the same archive; copying into the folder the sources are in makes copies beside them.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -506,7 +510,7 @@ impl Server {
 
     #[tool(
         name = "move",
-        description = "Moves files and folders into a folder that exists, in the background: answers once it is over, or after wait_s seconds, with an operation number for operation to follow (32 unfinished at most, beyond it is refused). Give what to take as from with match (a rule, best for many files: {\"from\": \"/a\", \"match\": [\"*.jpg\", \"*.png\"], \"folder\": \"/a/Images\"}) or with names, or as sources. match says how many it took and what it left; made counts what was done, new_names gives the names changed by keep_both. Nothing is ever replaced unless the person says so in Hold.",
+        description = "Moves files and folders into a folder that exists, in the background: answers once it is over, or after wait_s seconds, with an operation number for operation to follow (32 unfinished at most, beyond it is refused). Give what to take as from with match (a rule, best for many files: {\"from\": \"/a\", \"match\": [\"*.jpg\", \"*.png\"], \"folder\": \"/a/Images\"}) or with names, or as sources. match says how many it took and what it left; made counts what was done, new_names gives the names changed by keep_both, merged how many went into folders already there. Nothing is ever replaced unless the person says so in Hold.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -730,7 +734,7 @@ impl Server {
 
 #[tool_handler(
     name = "hold",
-    instructions = "Hold is the file manager of the person's Windows PC. Every path is absolute, and results write paths as you do: /mnt/c/… and /home/… from WSL, C:\\… from Windows. What changes files runs in the background as an operation, which only this connection can follow, cancel or undo; nothing is replaced, nor deleted for good, without the person's answer in Hold."
+    instructions = "Hold is the file manager of the person's Windows PC. Every path is absolute, and results write paths as you do: /mnt/c/… and /home/… from WSL, C:\\… from Windows. What changes files runs in the background as an operation, which only this connection can follow, cancel or undo; nothing is replaced, nor deleted for good, without the person's answer in Hold. A call that is interrupted does not stop its operation: the person can stop or undo it, in Hold's Agents panel."
 )]
 impl ServerHandler for Server {}
 
@@ -818,14 +822,12 @@ impl Server {
                 stands,
                 note,
             }),
-            Err(why) => json(&Lost {
+            Err(_) => json(&Lost {
                 matched: how.told,
                 operation: id.0,
                 undoable,
                 note,
-                unknown: format!(
-                    "It was started, but where it stands is not known: ask operation, not this again. {why}"
-                ),
+                unknown: LOST,
             }),
         }))
     }
@@ -846,10 +848,13 @@ impl Server {
             Ok(picked) => picked,
             Err(why) => return result(Err(why)),
         };
-        let names = sources.iter().map(|p| last_name(&self.path(p)).to_string());
+        let names = sources.iter().map(|p| bare_name(p));
         let how = How {
             wait_s: args.wait_s,
-            names: Names::Changed(names.collect()),
+            names: Names::Changed {
+                sources: names.collect(),
+                folder: folder.clone().into(),
+            },
             told,
             ..How::default()
         };
@@ -896,7 +901,9 @@ impl Server {
         let mut items: Vec<Item> = Vec::new();
         let mut total = None;
         loop {
-            let offset = items.len() as u32;
+            // (each part begins with the last entry of the one before: had something gone or come
+            // above it, another would be there)
+            let offset = items.len().saturating_sub(1) as u32;
             let request = |path| Request::ListFolder {
                 path,
                 offset,
@@ -911,9 +918,17 @@ impl Server {
             if *total.get_or_insert(whole) != whole {
                 return Err(CHANGED.into());
             }
-            let last = part.items.is_empty();
+            if let Some(last) = items.pop()
+                && part
+                    .items
+                    .first()
+                    .is_none_or(|first| first.path != last.path)
+            {
+                return Err(CHANGED.into());
+            }
+            let before = items.len();
             items.extend(part.items);
-            if last || items.len() >= whole {
+            if items.len() <= before + 1 || items.len() >= whole {
                 let paths: HashSet<&str> = items.iter().map(|i| i.path.as_str()).collect();
                 if paths.len() != whole || items.len() != whole {
                     return Err(CHANGED.into());
@@ -1019,12 +1034,18 @@ impl Server {
                 }
                 made = Made::of(given);
             }
-            Names::Changed(sources) => {
-                let new = results.iter().map(|p| last_name(p));
-                let new: Vec<_> = new.filter(|name| !sources.contains(*name)).collect();
+            Names::Changed { sources, folder } => {
+                // (a folder copied onto one of its name fills it: what goes in has its own name)
+                let in_folder = |path: &String| {
+                    path::parent(Path::new(path)).is_some_and(|above| path::same(&above, folder))
+                };
+                let (top, deeper): (Vec<_>, Vec<_>) = op.results.iter().partition(|p| in_folder(p));
+                made.merged = deeper.len();
+                let new = top.iter().filter(|p| !sources.contains(&bare_name(p)));
+                let new: Vec<_> = new.map(|p| self.path(p)).collect();
                 if (results.len() as u32) < op.results_total {
                     missing.push(format!(
-                        "new_names is about the first {} of the {} items made.",
+                        "new_names and merged are about the first {} of the {} items made.",
                         results.len(),
                         op.results_total
                     ));
@@ -1032,12 +1053,12 @@ impl Server {
                 if new.len() > MOST as usize {
                     missing.push(format!("Only the first {MOST} of new_names are given."));
                 }
-                let new = new.into_iter().take(MOST as usize);
-                made.new_names = new.map(String::from).collect();
+                let new = new.iter().take(MOST as usize);
+                made.new_names = new.map(|p| last_name(p).to_string()).collect();
             }
         }
         // (what goes to the bin, or is deleted, makes nothing)
-        let counted = op.results_total > 0 || (over && matches!(names, Names::Changed(_)));
+        let counted = op.results_total > 0 || (over && matches!(names, Names::Changed { .. }));
         Operation {
             operation: op.id.0,
             state,
@@ -1210,8 +1231,11 @@ enum Names {
     No,
     /// The first ones.
     First(usize),
-    /// Those that none of these, the sources, has.
-    Changed(HashSet<String>),
+    /// Those of the items made in `folder` that none of the `sources`, in lower case, has.
+    Changed {
+        sources: HashSet<String>,
+        folder: PathBuf,
+    },
 }
 
 /// An operation just started.
@@ -1234,7 +1258,7 @@ struct Lost {
     undoable: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     note: Option<&'static str>,
-    unknown: String,
+    unknown: &'static str,
 }
 
 /// What an operation made: names in one folder, or whole paths.
@@ -1246,6 +1270,9 @@ struct Made {
     names: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     results: Vec<String>,
+    /// How many went into folders that were there already, under the same name as a source.
+    #[serde(skip_serializing_if = "pick::is_zero")]
+    merged: usize,
     /// The names that no source had.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     new_names: Vec<String>,
@@ -1394,6 +1421,11 @@ fn kind(item: &Item) -> &'static str {
 /// The name at the end of `path`, as the agent writes it.
 fn last_name(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+/// The name of the item at `path`, as Hold writes it, to compare: in lower case.
+fn bare_name(path: &str) -> String {
+    last_name(path.trim_end_matches(['/', '\\'])).to_lowercase()
 }
 
 fn json(value: &impl Serialize) -> String {
