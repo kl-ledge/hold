@@ -398,7 +398,7 @@ impl Core {
             Action::ShowAgents => {}
             // Ctrl M's window (`state/multi_rename.rs`, lot 8)
             Action::MultiRename => self.multi_rename_open(),
-            // « Comparer les dossiers » (`state/compare.rs`, lot 8)
+            // « Comparer les dossiers » (`state/compare.rs`, lot 8), Maj F2 and Ctrl Maj S
             Action::CompareFolders | Action::SyncFolders => return self.compare_open(),
             // announced, not done yet: never in the table the views match (lot 6, decision 15)
             Action::CreateLink
