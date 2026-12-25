@@ -397,9 +397,14 @@ impl Core {
             // Ctrl M's window (`state/multi_rename.rs`, lot 8)
             Action::MultiRename => self.multi_rename_open(),
             // « Comparer les dossiers » (`state/compare.rs`, lot 8)
-            Action::CompareFolders | Action::SyncFolders => return self.compare_open(),
+            // (not offered until its window comes, lot 8's PR 6: see `Action::is_coded`)
+            Action::CompareFolders | Action::SyncFolders if action.is_coded() => {
+                return self.compare_open();
+            }
             // announced, not done yet: never in the table the views match (lot 6, decision 15)
             Action::CreateLink
+            | Action::CompareFolders
+            | Action::SyncFolders
             | Action::CompareFiles
             | Action::TreeView
             | Action::FlatView
