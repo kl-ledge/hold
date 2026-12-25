@@ -186,6 +186,7 @@ fn search_names(
         is_dir: hit.is_dir,
         size: None,
         modified_ms: None,
+        hidden: None,
     });
     Ok(Reply::Names(NamesReply {
         items: items.collect(),
@@ -346,6 +347,7 @@ fn item(path: PathBuf, entry: &Entry) -> Item {
         is_dir: entry.is_dir(),
         size: (!entry.is_dir()).then_some(entry.size),
         modified_ms: (entry.modified_ms != 0).then_some(entry.modified_ms),
+        hidden: Some(entry.is_hidden() || entry.is_system()),
     }
 }
 

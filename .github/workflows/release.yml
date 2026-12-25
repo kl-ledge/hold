@@ -28,7 +28,9 @@
 #
 # The checks are not run again: `checks` waits for CI and CI Windows of the tagged commit
 # (tools/release/wait-for-ci.sh) while `build` works, and nothing is published unless both
-# passed. The tag can so be pushed as soon as the release pull request is merged.
+# passed. A workflow whose pull request run tested the tagged commit's very tree counts as
+# passed at once (tools/release/pr-proof.mjs); without that proof, main's run is waited for.
+# The tag can so be pushed as soon as the release pull request is merged.
 #
 # Two jobs keep the signing key away from a token that can write: `build` holds the
 # signing secrets with a read-only GITHUB_TOKEN and uploads the bundle as an artifact;
@@ -51,8 +53,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # The checks are those of ci.yml and ci-windows.yml, already run on main for this commit: they
-  # are waited for, not run again. The installer is built meanwhile.
+  # The checks are those of ci.yml and ci-windows.yml, already run on main for this commit or by
+  # its pull request on the same tree: they are waited for, not run again. The installer is
+  # built meanwhile.
   checks:
     name: Wait for the commit's CI
     if: github.event_name == 'push'
@@ -66,6 +69,12 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # for tools/release/pr-proof.mjs
+      - name: Install Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
 
       - name: Require CI and CI Windows to pass
         env:

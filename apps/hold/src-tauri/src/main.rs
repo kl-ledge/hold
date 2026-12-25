@@ -70,6 +70,7 @@ fn main() {
             commands::line::command_history,
             commands::tabs::tab_select,
             commands::tabs::tab_close,
+            commands::tabs::tab_open,
             commands::tabs::tab_lock,
             commands::drives::drive_open,
             commands::favorites::favorite_open,
