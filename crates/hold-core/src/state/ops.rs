@@ -2090,6 +2090,8 @@ impl Core {
                 path::file_name(from).unwrap_or_default(),
                 &message,
             )),
+            // (the sentence says it all: « « x » est ouvert dans un autre programme : … »)
+            (Work::MultiRename { .. }, Some(message)) => Some(alerts::sentence(&message)),
             (Work::NewFolder { path: at } | Work::NewFile { path: at }, Some(message)) => Some(
                 alerts::create_failed(path::file_name(at).unwrap_or_default(), &message),
             ),

@@ -73,6 +73,9 @@ pub struct Snapshot {
     pub index_tip: String,
     /// Alt F7's window, while it is open (lot 5).
     pub advanced: Option<AdvancedWindow>,
+    /// Ctrl M's window, while it is open (lot 8): its lines come by slices
+    /// ([`Core::multi_rename_lines`]).
+    pub multi_rename: Option<crate::state::MultiRenameView>,
     /// The settings as the Settings window shows them: the file's state, the notes, the
     /// last change and the values (lot 6).
     pub settings: SettingsView,
@@ -412,6 +415,7 @@ impl Core {
             search: self.search_view(),
             index_tip: self.index_tip(),
             advanced: self.advanced_view(),
+            multi_rename: self.multi_rename_view(),
             settings: self.settings_view(),
             theme: crate::look::worn(
                 &self.prefs,
