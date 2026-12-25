@@ -265,10 +265,11 @@ impl Work {
             .unzip();
     }
 
-    /// Its operation, whose results were `left`, is undone by `undo`: « remplacer » chosen beforehand
-    /// is from now on for the files it had replaced, back at their places, and for what it left
-    /// itself, if the undo did not take it away. A redo asks about any other: the person's since.
-    pub fn undone(&mut self, left: &[(PathBuf, Stamp)], undo: &Outcome) {
+    /// Its operation is undone by `undo`: « remplacer » chosen beforehand is from now on for the files
+    /// it had replaced, as they came back to their places. A redo asks about any other: changed or
+    /// come since, or a result of its own that the undo left (what is known of those was noted at the
+    /// end, when the person may have changed one already).
+    pub fn undone(&mut self, undo: &Outcome) {
         let (Work::Transfer { on_conflict, .. }
         | Work::Extract { on_conflict, .. }
         | Work::Unpack { on_conflict, .. }) = self
@@ -284,12 +285,10 @@ impl Work {
             _ => None,
         });
         let back: HashSet<String> = back.collect();
-        let now = undo
-            .seen
-            .iter()
-            .filter(|(p, _)| back.contains(&path::key(p)));
-        let known: Vec<(PathBuf, Stamp)> =
-            (now.chain(left).filter(|(_, stamp)| !stamp.dir).cloned()).collect();
+        let known: Vec<(PathBuf, Stamp)> = (undo.seen.iter())
+            .filter(|(p, stamp)| !stamp.dir && back.contains(&path::key(p)))
+            .cloned()
+            .collect();
         let Some((asked, answers)) = self.kept() else {
             return;
         };

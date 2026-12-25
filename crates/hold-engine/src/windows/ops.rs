@@ -107,7 +107,7 @@ impl OpSource for WinOps {
                 answers,
                 asked,
             } => {
-                let how = (*on_conflict, &*given(asked, answers));
+                let how = (*on_conflict, &given(asked, answers));
                 run.extract(archive, members, base, dest, how);
             }
             Work::OpenMember { archive, member } => run.open_member(archive, member),
@@ -704,10 +704,10 @@ impl<'a> Run<'a> {
                 Done::Copied { to, .. }
                 | Done::Stayed { to, .. }
                 | Done::Moved { to, .. }
-                | Done::Renamed { to, .. }
-                | Done::Restored { to, .. } => Some(to.clone()),
+                | Done::Renamed { to, .. } => Some(to.clone()),
                 Done::Created { path } | Done::Unpacked { path, .. } => Some(path.clone()),
-                Done::Binned { .. } => None,
+                // (what came back was looked at then: it may have changed since)
+                Done::Restored { .. } | Done::Binned { .. } => None,
             })
             .filter(|p| !seen.contains(p.as_path()))
             .collect();
@@ -764,7 +764,7 @@ impl<'a> Run<'a> {
 
     /// A tracker for the engine: the operation's flags, its progress, and (for a copy) its
     /// questions, every file a « Replace » writes over kept in the recycle bin.
-    fn tracker(&mut self, questions: Option<(OnConflict, &[Given])>) -> Arc<Tracker> {
+    fn tracker(&mut self, questions: Option<(OnConflict, &Given)>) -> Arc<Tracker> {
         self.skips = matches!(questions, Some((OnConflict::Skip, _)));
         let mut t = Tracker::new(Box::new(|_, _, _| {}), self.ctl.cancel_flag());
         t.paused = self.ctl.pause_flag();
@@ -807,7 +807,7 @@ impl<'a> Run<'a> {
         let Some((rule, answers)) = questions else {
             return Arc::new(t);
         };
-        let (ctl, answers) = (self.ctl.clone(), answers.to_vec());
+        let (ctl, answers) = (self.ctl.clone(), answers.clone());
         let (unanswered, skipped) = (self.unanswered.clone(), self.skipped.clone());
         t.ask = Some(Box::new(move |list| {
             let asked = ask(
@@ -959,13 +959,7 @@ impl<'a> Run<'a> {
         }
     }
 
-    fn transfer(
-        &mut self,
-        mode: Mode,
-        sources: &[Source],
-        dest: &Path,
-        how: (OnConflict, &[Given]),
-    ) {
+    fn transfer(&mut self, mode: Mode, sources: &[Source], dest: &Path, how: (OnConflict, &Given)) {
         let target = match self.target(dest, sources.len() == 1) {
             Ok(target) => target,
             Err(gone) => {
@@ -1175,7 +1169,7 @@ impl<'a> Run<'a> {
     }
 
     fn duplicate(&mut self, sources: &[Source], name: Option<&str>) {
-        let t = self.tracker(Some((OnConflict::Ask, &[])));
+        let t = self.tracker(Some((OnConflict::Ask, &Given::default())));
         if let (Some(name), [one]) = (name, sources) {
             let folder = path::parent(&one.path).unwrap_or_default();
             self.transfer_as(Mode::Copy, one, &folder, name, &t);
@@ -1355,10 +1349,18 @@ impl<'a> Run<'a> {
                     self.undo_unpacked(path, seen.as_ref(), made);
                 }
                 Step::Restore { bin, to } => {
+                    let was = stamp_of(bin);
                     let back = recycle::restore_moved(&[(to.clone(), bin.clone())], &|| {
                         self.ctl.cancelled()
                     });
                     if back.done == 1 {
+                        // (some file systems give another number to an item that moves; and one
+                        // changed as soon as it is back is not what came back)
+                        if let Some(was) = was {
+                            let same = |now: &Stamp| Stamp { id: None, ..was }.same_item(now);
+                            let now = stamp_of(to).filter(same).unwrap_or(was);
+                            self.out.seen.push((to.clone(), now));
+                        }
                         self.out.done.push(Done::Restored {
                             bin: bin.clone(),
                             to: to.clone(),
@@ -1517,7 +1519,7 @@ impl<'a> Run<'a> {
             name: name_of(from),
             is_dir: from.is_dir(),
         };
-        let t = self.tracker(Some((OnConflict::KeepBoth, &[])));
+        let t = self.tracker(Some((OnConflict::KeepBoth, &Given::default())));
         let _ = make_dirs(&folder);
         let name = name_of(to);
         if name.eq_ignore_ascii_case(&source.name) {
@@ -1546,14 +1548,38 @@ pub(super) enum Arriving {
     InArchive,
 }
 
-/// An answer of the operation done again: what it was given for, the place it had, the answer.
-pub(super) type Given = (About, PathBuf, Resolve);
+/// The answers of the operation done again; made once for all its questions.
+#[derive(Clone, Default)]
+pub(super) struct Given(Arc<Before>);
+
+#[derive(Default)]
+struct Before {
+    /// Those given for a file and its place, by the [`path::key`] of each, in the order they were
+    /// given, with what each was about.
+    answers: HashMap<(String, String), Vec<(Resolve, Stamp)>>,
+    /// The files a rule replaced ([`OnConflict::ReplaceSame`]), by the [`path::key`] of their place.
+    replaced: HashMap<String, Stamp>,
+}
+
+impl Given {
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.answers.is_empty() && self.0.replaced.is_empty()
+    }
+}
 
 /// The answers of an operation, each with what it was given for.
-fn given(asked: &[About], answers: &[(PathBuf, Resolve)]) -> Vec<Given> {
-    let both = asked.iter().zip(answers);
-    both.map(|(it, (dst, r))| (it.clone(), dst.clone(), r.clone()))
-        .collect()
+fn given(asked: &[About], answers: &[(PathBuf, Resolve)]) -> Given {
+    let mut before = Before::default();
+    for (it, (dst, r)) in asked.iter().zip(answers) {
+        let place = path::key(dst);
+        if path::same(&it.source, dst) {
+            before.replaced.insert(place, it.there);
+            continue;
+        }
+        let its = (before.answers.entry((path::key(&it.source), place))).or_default();
+        its.push((r.clone(), it.there));
+    }
+    Given(Arc::new(before))
 }
 
 /// The engine's conflicts answered: those given before (a redo's), those the rule « Si un
@@ -1575,34 +1601,29 @@ fn given(asked: &[About], answers: &[(PathBuf, Resolve)]) -> Vec<Given> {
 pub(super) fn ask(
     ctl: &OpCtl,
     rule: OnConflict,
-    given: &[Given],
+    given: &Given,
     list: &[fastcopy::Conflict],
     arriving: Arriving,
     ours: &HashMap<String, Stamp>,
 ) -> Option<Asked> {
-    let mut before: HashMap<(String, String), VecDeque<(Resolve, Stamp)>> = HashMap::new();
-    // the files a rule replaced before, by their place
-    let mut replaced: HashMap<String, Vec<Stamp>> = HashMap::new();
-    for (it, dst, r) in given {
-        if rule == OnConflict::ReplaceSame && path::same(&it.source, dst) {
-            replaced.entry(path::key(dst)).or_default().push(it.there);
-            continue;
-        }
-        let its = (before.entry((path::key(&it.source), path::key(dst)))).or_default();
-        its.push_back((r.clone(), it.there));
-    }
+    // how many of the answers for one file and its place are used
+    let mut used: HashMap<(String, String), usize> = HashMap::new();
     // the « Remplacer » given before, by their place in `list`, with what each was about; none for
     // the rule
     let mut again: Vec<(usize, Option<Stamp>)> = Vec::new();
     let mut preset = |i: usize, c: &fastcopy::Conflict| -> Option<Resolve> {
-        let its = before.get_mut(&(path::key(&c.src), path::key(&c.dst)));
-        match its.and_then(VecDeque::pop_front) {
-            Some((Resolve::Replace, there)) => {
-                again.push((i, Some(there)));
-                return None;
+        let both = (path::key(&c.src), path::key(&c.dst));
+        if let Some(its) = given.0.answers.get(&both) {
+            let used = used.entry(both).or_default();
+            *used += 1;
+            match its.get(*used - 1) {
+                Some((Resolve::Replace, there)) => {
+                    again.push((i, Some(*there)));
+                    return None;
+                }
+                Some((given, _)) => return Some(given.clone()),
+                None => {}
             }
-            Some((given, _)) => return Some(given),
-            None => {}
         }
         match rule {
             OnConflict::Ask => None,
@@ -1637,10 +1658,7 @@ pub(super) fn ask(
         let same = match then {
             Some(then) if own => Stamp { id: None, ..then }.surely(&there),
             Some(then) => then.surely(&there),
-            None => {
-                own || (replaced.get(&place))
-                    .is_some_and(|all| all.iter().any(|s| s.surely(&there)))
-            }
+            None => own || (given.0.replaced.get(&place)).is_some_and(|then| then.surely(&there)),
         };
         if same && !c.mismatched() {
             answers[i] = Some(fastcopy::Resolve::ReplaceOnly(c.there()));
@@ -2681,6 +2699,67 @@ mod tests {
                         "{what}: {out:?}"
                     );
                 }
+            }
+        }
+
+        /// A file the undo has brought back, and that the person changes while the others are still to
+        /// come: the redo asks about it, and replaces the other.
+        #[test]
+        fn a_file_changed_while_the_undo_runs_is_asked_about() {
+            for mode in [Mode::Copy, Mode::Move] {
+                let b = Scratch::new("undo-runs");
+                let (de, vers) = (b.0.join("de"), b.0.join("vers"));
+                for d in [&de, &vers] {
+                    std::fs::create_dir_all(d).unwrap();
+                    for name in ["a.txt", "b.txt"] {
+                        std::fs::write(d.join(name), name_of(d)).unwrap();
+                    }
+                }
+                let from = ["a.txt", "b.txt"].map(|n| source(&de.join(n))).to_vec();
+                let mut work = asking(mode, from, &vers);
+                let Work::Transfer { on_conflict, .. } = &mut work else {
+                    unreachable!()
+                };
+                *on_conflict = OnConflict::Replace;
+                let none = || OpCtl::answering(|list| panic!("asked: {list:?}"));
+                let out = engine().run(&work, &none());
+                if !out.done.iter().any(|d| matches!(d, Done::Binned { .. })) {
+                    eprintln!("NOT RUN: a_file_changed_while_the_undo_runs..., no recycle bin");
+                    return;
+                }
+                let ctl = none();
+                let changed = Arc::new(Mutex::new(None));
+                let (told, at) = (changed.clone(), vers.clone());
+                ctl.watch(move |_| {
+                    let mut told = lock(&told);
+                    let back = ["a.txt", "b.txt"].into_iter().find(|n| {
+                        std::fs::read_to_string(at.join(n)).is_ok_and(|text| text == "vers")
+                    });
+                    if let (None, Some(name)) = (*told, back) {
+                        std::fs::write(at.join(name), "de la personne").unwrap();
+                        *told = Some(name);
+                    }
+                });
+                let undo = engine().run(&Work::Steps(inverse(&out.done, &out.seen)), &ctl);
+                out_of_bin(&out);
+                out_of_bin(&undo);
+                let name = lock(&changed).expect("one came back before the other");
+                work.undone(&undo);
+                let asked = Arc::new(Mutex::new(Vec::new()));
+                let told = asked.clone();
+                let ctl = OpCtl::answering(move |list| {
+                    lock(&told).extend(list.iter().map(|c| c.name.clone()));
+                    (list.iter())
+                        .map(|c| (path::join(&c.folder, &c.name), Resolve::Skip))
+                        .collect()
+                });
+                let again = engine().run(&work, &ctl);
+                out_of_bin(&again);
+                assert_eq!(*lock(&asked), [name], "{mode:?}");
+                let there = |n: &str| std::fs::read_to_string(vers.join(n)).unwrap();
+                assert_eq!(there(name), "de la personne", "{mode:?}");
+                let other = if name == "a.txt" { "b.txt" } else { "a.txt" };
+                assert_eq!(there(other), "de", "{mode:?}");
             }
         }
 
