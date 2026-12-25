@@ -2,17 +2,31 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
-## Unreleased
+## 0.9.5 - 2026-12-25
+
+The sidebar is back, shown by default: the favourites, Windows' own folders at their real place (OneDrive included), the drives with their free space, and the recent folders for those who want them. A click opens a folder in the active pane. What it shows, in which order, on which side and how wide is set in place or in Paramètres › Barre latérale; the « Barre latérale » button or Ctrl Maj B hides it. Connexions comes with the remote sources.
+
+Ctrl M renames several files at once, with Total Commander's masks, the new names shown before anything is done and each refusal on its line: one refusal and nothing is renamed, and Ctrl Z undoes the whole renaming. Agents can sort a folder into several folders in one call, and undo several operations.
+
+Tried: the tests on Linux and on Windows, and the release's smoke test on Windows, which drives the « Agents » panel. Not tried by hand: the sidebar in Hold's window (the mouse, a real PC's folders and drives, a network drive), Ctrl M on a real disk, `organize` with a real agent.
 
 ### Features
 
+- the sidebar, the whole height between the title bar and the function keys, on the left or the right: Favoris (its groups fold), Dossiers (Bureau, Documents and Téléchargements; Images, Musique and Vidéos to choose), Lecteurs (their free space as a gauge and figures, as figures, or not at all) and Récents (the last 5, 10 or 15 folders, unchecked at first). A click opens in the active pane, a Ctrl click or the middle button in a new tab; its menu also opens in the other pane and adds to or removes from the favourites. The line of the active pane's folder is lit. A click on a title folds its section; « ⋯ » on a title, or a right click, moves the sections, shows or hides them, changes the side and hides the bar. Its edge is dragged from 160 to 360 px; a double click puts back 220
+- « Renommage multiple » (Ctrl M) renames the marked entries, or the one under the cursor: masks for the name and the extension (`[N]`, `[N1-3]`, `[E]`, `[C]`, `[P]`, `[A]`, `[M]`, `[J]`), « Chercher » and « Remplacer par » (a regular expression if wanted), the case, the counter. The list shows each old and new name, and a refusal on its line; with one refusal nothing is renamed. Ctrl Z undoes the whole renaming. Not in an archive nor in search results
 - agents: `organize` sorts a folder into several folders in one call, by rules or by names: it makes the missing folders, moves, and gives what is left and what undoes it all
 - agents: `undo` takes several operations, in turn
 
 ### Changes
 
+- Paramètres › Barre latérale and Ctrl Maj B now act on the sidebar in the window; they only kept its settings until now
 - agents: Claude Code loads `organize`, `list_folder` and `undo` as it starts, without searching for them
 - agents: `search_names` says what the index leaves out, so that the disk is not walked again
+- the « Agents » panel tells a permanent deletion by its kind, not by its words: nothing changes on screen
+
+### Fixes
+
+- a ZIP with a single encrypted member (ZipCrypto) took a wrong password for the right one about once in 256 archives, and then said « membre endommagé »: it now says « mot de passe incorrect ». The same archive, damaged and opened with the right password, also says « mot de passe incorrect » now: with one member, the two cannot be told apart. With two encrypted members or more, nothing changes
 
 ## 0.9.4 - 2026-12-25
 
