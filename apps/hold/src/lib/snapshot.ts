@@ -665,11 +665,11 @@ export interface SidebarRecentRow {
 /** `Snapshot.sidebar`. */
 export interface SidebarView {
   settings: SidebarSettings;
-  /** Windows' folders found and checked, in the spec's order (empty until the sidebar's PR 3). */
+  /** Windows' folders found and checked, in the spec's order, by their French names; empty until Windows has been read. */
   folders: SidebarFolderRow[];
-  /** The recent folders, the most recent first, as many as `settings.recents` (empty until the sidebar's PR 3). */
+  /** The recent folders, the most recent first, as many as `settings.recents`: the folders a tab arrived in, not those opened at launch. */
   recents: SidebarRecentRow[];
-  /** The row lit: `favorite:<tree path>`, `folder:<id>`, `drive:<root>`, `recent:<index>`; `null` while none is (always until the sidebar's PR 3). */
+  /** The row lit: `favorite:<tree path>`, `folder:<id>`, `drive:<root>`, `recent:<index>`; the first whose folder is the active pane's, in the order of the sections shown and unfolded, else its drive; `null` when no row of it is shown. A favourite inside a group the view keeps folded lights the group's title (the front's business). */
   lit: string | null;
 }
 /**
