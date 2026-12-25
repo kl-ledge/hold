@@ -2,17 +2,27 @@
 //!
 //! The lock and the handing over are `tauri-plugin-single-instance`'s; a Hold that is closing
 //! announces it ([`hold_win::instance`]), and one that starts waits for its end first.
+//!
+//! One started for an agent (`--background`) runs without its window; when nobody needs it any more
+//! it closes by itself ([`close_at_rest`]).
 
-use std::path::PathBuf;
-use std::time::Duration;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
 
+use hold_core::keymap::Action;
 use hold_core::open_request::{self, OpenRequest};
+use hold_core::state::Effects;
+use hold_engine::agents::idle::{IDLE_EXIT, IdleExit};
 use hold_engine::hub::Hub;
+use hold_win::apart::start_apart;
 use hold_win::instance::{PreviousExit, announce_exit, wait_for_exit};
 use tauri::{AppHandle, Manager};
 
 use crate::update::log;
-use crate::window::to_front;
+use crate::window::{self, to_front_or};
 
 /// How long a Hold that starts waits for one that is closing: more than the closing one gives
 /// its operations to stop (`app::OPS_STOP` and `app::OPS_STOP_MORE`).
@@ -44,18 +54,116 @@ pub fn announce(app: &AppHandle) {
 }
 
 /// Another launch, with its command line (`args`, the program's name first) and the folder it
-/// was run in: Hold comes to the front and does what it asks.
+/// was run in: Hold comes to the front and does what it asks. One for an agent does nothing here.
+///
+/// A Hold that is quitting cannot do it: the launch came just before the exit was announced. It is
+/// made again, and waits for this Hold to end.
 ///
 /// It runs inside a message of the window's thread: the work is queued, and the window touched
 /// from another thread.
 pub fn on_second_launch(app: &AppHandle, args: Vec<String>, cwd: &str) {
-    let request = open_request::parse(args.into_iter().skip(1), cwd);
+    let request = open_request::parse(args.iter().skip(1).cloned(), cwd);
+    if request == OpenRequest::Background {
+        return;
+    }
     match app.try_state::<Hub>() {
         Some(hub) => hub.intent(move |core| core.open_request(request)),
         None => eprintln!("second launch: Hold is not ready, nothing opened"),
     }
+    let (app, cwd) = (app.clone(), PathBuf::from(cwd));
+    tauri::async_runtime::spawn(async move {
+        to_front_or(&app, move |app| again(app, args, cwd));
+    });
+}
+
+/// Launches Hold again with `args` in `cwd`, on a thread of its own: this one is quitting.
+fn again(app: &AppHandle, args: Vec<String>, cwd: PathBuf) {
     let app = app.clone();
-    tauri::async_runtime::spawn(async move { to_front(&app) });
+    let _ = thread::Builder::new()
+        .name("hold-again".into())
+        .spawn(move || {
+            // (or the new one could hand over to this one again)
+            if app.state::<Hub>().quitting() {
+                announce(&app);
+            }
+            let args: Vec<&OsStr> = args.iter().skip(1).map(OsStr::new).collect();
+            let started =
+                std::env::current_exe().and_then(|me| start_apart(&me, &args, Path::new(&cwd)));
+            match started {
+                Ok(started) => started.may_take_the_front(),
+                Err(e) => log(&app, &format!("second launch: Hold not started again: {e}")),
+            }
+        });
+}
+
+/// How often a Hold without its window looks whether it is still needed.
+const LOOK: Duration = Duration::from_secs(1);
+
+/// How long it stays when nobody needs it: [`IDLE_EXIT`]; with `HOLD_TRACE=1`, the seconds
+/// `HOLD_IDLE_EXIT` says, for the tests.
+fn idle_limit() -> Duration {
+    let var = |name: &str| std::env::var(name).ok();
+    let given = var("HOLD_TRACE")
+        .filter(|v| v == "1")
+        .and_then(|_| var("HOLD_IDLE_EXIT")?.parse().ok());
+    given.map_or(IDLE_EXIT, Duration::from_secs)
+}
+
+/// Follows a Hold started without its window: it closes by itself [`IDLE_EXIT`] after the last agent
+/// left, or at once when agents may not connect any more; never with an operation, a question or an
+/// agent, nor once its window showed.
+pub fn close_at_rest(app: &AppHandle) {
+    let handle = app.clone();
+    let followed = thread::Builder::new()
+        .name("hold-idle".into())
+        .spawn(move || {
+            let mut idle = IdleExit::new(idle_limit());
+            while window::never_shown() {
+                let hub = handle.state::<Hub>();
+                let agents = crate::agents::service(&handle).map_or(0, |a| a.count());
+                let busy = agents > 0 || !hub.at_rest();
+                let due = idle.check(Instant::now(), busy);
+                if (due || !busy && !hub.agents_may_connect()) && leave(&handle) {
+                    return;
+                }
+                thread::sleep(LOOK);
+            }
+        });
+    if let Err(e) = followed {
+        log(app, &format!("idle: no thread, Hold stays: {e}"));
+    }
+}
+
+/// Quits as Alt F4 does, if nobody needs this Hold. Each of those who could is shut out before the
+/// last look: an agent that comes is turned away without a word, and `hold-mcp` calls the next
+/// Hold; a person's launch is made again ([`again`]).
+fn leave(app: &AppHandle) -> bool {
+    let Some(agents) = crate::agents::service(app) else {
+        return false;
+    };
+    if !agents.shut_if_none() {
+        return false;
+    }
+    if !window::leaves() {
+        agents.open_again();
+        return false;
+    }
+    let (tell, told) = mpsc::channel();
+    app.state::<Hub>().intent_wait(move |core| {
+        let rest = core.at_rest();
+        let _ = tell.send(rest);
+        match rest {
+            true => core.act(Action::Quit, 0, 1),
+            false => Effects::default(),
+        }
+    });
+    if told.recv() == Ok(true) {
+        log(app, "idle: nobody needs this Hold any more, it closes");
+        return true;
+    }
+    window::stays();
+    agents.open_again();
+    false
 }
 
 #[cfg(test)]

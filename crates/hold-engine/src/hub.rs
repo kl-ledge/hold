@@ -534,6 +534,11 @@ impl Hub {
         lock(&self.inner.core).agents_may_connect()
     }
 
+    /// Whether no operation nor question is under way ([`Core::at_rest`]).
+    pub fn at_rest(&self) -> bool {
+        lock(&self.inner.core).at_rest()
+    }
+
     /// A page of rows (see [`Core::rows`]); the files of its icon keys go to the icon
     /// service once the lock is released.
     ///

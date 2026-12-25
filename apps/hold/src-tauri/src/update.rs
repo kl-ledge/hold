@@ -3,7 +3,7 @@
 
 //! Hold's own updates, through `tauri-plugin-updater` (ADR 0006).
 //!
-//! A release build asks the release feed two minutes after start, then every six hours
+//! A release build asks the release feed two minutes after its window shows, then every six hours
 //! ([`next_check_delay`]); `check_for_update` asks at once ([`check_now`]). A newer version
 //! is downloaded and verified in the background and kept in memory; the state then shows it
 //! as ready, and the title bar offers « Mise à jour prête ». A click runs [`install_later`]:
@@ -56,9 +56,15 @@ fn spawn(app: &AppHandle, f: impl FnOnce() + Send + 'static) {
     }
 }
 
-/// Manages the pending update and, in a release build, starts the check loop.
+/// Manages the pending update; [`follow`] looks for one.
 pub fn start(app: &AppHandle) {
     app.manage(Pending::default());
+}
+
+/// In a release build, starts the check loop: once, when the window shows. A Hold that runs for
+/// agents without its window looks for no update: nobody would see it is ready, and what it
+/// downloaded would go with it.
+pub fn follow(app: &AppHandle) {
     if cfg!(debug_assertions) {
         return;
     }

@@ -19,11 +19,19 @@ mod update;
 mod view;
 mod window;
 
+use hold_core::open_request::OpenRequest;
+
 fn main() {
     let started = std::time::Instant::now();
     let mut context = tauri::generate_context!();
     let identifier = startup::identifier(&context.config().identifier, cfg!(debug_assertions));
     instance::wait_for_previous_exit(&identifier);
+    let asked = instance::asked();
+    if asked == OpenRequest::Background
+        && let Some(code) = app::no_use_for_agents(app::settings_file().as_deref())
+    {
+        std::process::exit(code);
+    }
     context.config_mut().identifier = identifier;
     tauri::Builder::default()
         // (first, so that a second launch ends before anything else starts)
@@ -119,7 +127,7 @@ fn main() {
             commands::settings::settings_show_file,
         ])
         .setup(move |app| {
-            app::setup(app, started)?;
+            app::setup(app, started, asked)?;
             Ok(())
         })
         .build(context)

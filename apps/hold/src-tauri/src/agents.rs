@@ -43,8 +43,9 @@ enum Order {
     Stop(Sender<()>),
 }
 
-/// The way to the `hold-agents` thread, in Tauri's state.
+/// The service, and the way to the `hold-agents` thread, in Tauri's state.
 struct Orders {
+    agents: Arc<Agents>,
     tell: Sender<Order>,
     /// Hold exits: set before [`Order::Stop`] is sent, for the thread that is opening the pipe.
     stopped: Arc<AtomicBool>,
@@ -56,11 +57,12 @@ pub fn start(app: &AppHandle, hub: HubHandle, sources: AgentSources) {
     let _ = tell.send(Order::Look);
     // (there before the setting is first read: no change is missed)
     let stopped = Arc::<AtomicBool>::default();
+    let agents = Agents::new(hub, sources);
     app.manage(Orders {
+        agents: agents.clone(),
         tell,
         stopped: stopped.clone(),
     });
-    let agents = Agents::new(hub, sources);
     let app_log = app.clone();
     let log_line: Log = Arc::new(move |line| log(&app_log, line));
     let said = log_line.clone();
@@ -83,6 +85,12 @@ pub fn changed(app: &AppHandle) {
     if let Some(orders) = app.try_state::<Orders>() {
         let _ = orders.tell.send(Order::Look);
     }
+}
+
+/// The service; `None` before [`start`].
+pub fn service(app: &AppHandle) -> Option<Arc<Agents>> {
+    app.try_state::<Orders>()
+        .map(|orders| orders.agents.clone())
 }
 
 /// Closes the pipe and ends the agents' sessions, for good: no client is served any more, even if
