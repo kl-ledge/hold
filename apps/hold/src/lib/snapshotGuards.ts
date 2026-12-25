@@ -173,6 +173,7 @@ const UNIT_ACTIONS: readonly string[] = [
   "advancedSearchContent",
   "searchStop",
   "settings",
+  "toggleSidebar",
   "openTerminal",
   "uiScaleUp",
   "uiScaleDown",
@@ -485,6 +486,11 @@ function isAgentOp(value: unknown): boolean {
     isCount(value.id) &&
     typeof value.title === "string" &&
     typeof value.titleTip === "string" &&
+    typeof value.action === "string" &&
+    typeof value.actionTip === "string" &&
+    isNullableString(value.from) &&
+    isNullableString(value.to) &&
+    (value.endedAt === null || isCount(value.endedAt)) &&
     AGENT_ROW_STATES.includes(value.state) &&
     typeof value.status === "string" &&
     (value.percent === null || (isCount(value.percent) && value.percent <= 100)) &&
@@ -498,13 +504,27 @@ function isAgentOp(value: unknown): boolean {
   );
 }
 
+const HARNESSES: readonly unknown[] = ["claude", "codex", "cursor", "omp"];
+
+function isAgent(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    typeof value.name === "string" &&
+    typeof value.client === "string" &&
+    (value.harness === null || HARNESSES.includes(value.harness)) &&
+    (value.nth === null || (isCount(value.nth) && value.nth >= 2)) &&
+    typeof value.display === "string" &&
+    typeof value.connected === "boolean" &&
+    Array.isArray(value.ops) &&
+    value.ops.every(isAgentOp)
+  );
+}
+
 function isAgents(value: unknown): value is AgentsView {
   return (
     isRecord(value) &&
     Array.isArray(value.agents) &&
-    value.agents.every(
-      (a) => isRecord(a) && typeof a.name === "string" && typeof a.connected === "boolean" && Array.isArray(a.ops) && a.ops.every(isAgentOp),
-    ) &&
+    value.agents.every(isAgent) &&
     isCount(value.asking) &&
     isCount(value.running) &&
     typeof value.label === "string" &&
@@ -682,7 +702,33 @@ export function isSnapshot(value: unknown): value is Snapshot {
     isTheme(value.theme) &&
     Array.isArray(value.fileColors) &&
     value.fileColors.every((c) => typeof c === "string") &&
-    (value.copied === null || isCopied(value.copied))
+    (value.copied === null || isCopied(value.copied)) &&
+    isSidebar(value.sidebar)
+  );
+}
+
+const SECTION_IDS = ["favorites", "folders", "drives", "recents"];
+const FOLDER_IDS = ["desktop", "documents", "downloads", "pictures", "music", "videos"];
+
+/** The sidebar: its settings (the known sections only), Windows' folders, the recents, the row lit. */
+function isSidebar(value: unknown): boolean {
+  if (!isRecord(value) || !isRecord(value.settings)) return false;
+  const s = value.settings;
+  return (
+    typeof s.visible === "boolean" &&
+    (s.side === "left" || s.side === "right") &&
+    typeof s.width === "number" &&
+    Array.isArray(s.sections) &&
+    s.sections.every((x) => isRecord(x) && SECTION_IDS.includes(x.id as string) && typeof x.shown === "boolean" && typeof x.folded === "boolean") &&
+    isRecord(s.folders) &&
+    FOLDER_IDS.every((id) => typeof (s.folders as Record<string, unknown>)[id] === "boolean") &&
+    (s.driveSpace === "gauge" || s.driveSpace === "number" || s.driveSpace === "none") &&
+    [5, 10, 15].includes(s.recents as number) &&
+    Array.isArray(value.folders) &&
+    value.folders.every((f) => isRecord(f) && FOLDER_IDS.includes(f.id as string) && typeof f.name === "string" && typeof f.path === "string") &&
+    Array.isArray(value.recents) &&
+    value.recents.every((r) => isRecord(r) && typeof r.name === "string" && typeof r.path === "string") &&
+    (value.lit === null || typeof value.lit === "string")
   );
 }
 
@@ -735,7 +781,7 @@ function isSettings(value: unknown): boolean {
     (value.berth === null || typeof value.berth === "string") &&
     (value.terminals === null || (isRecord(value.terminals) && Array.isArray(value.terminals.distros))) &&
     isRecord(value.notDefault) &&
-    ["general", "display", "panes", "commandLine", "copies", "search", "archives", "viewer", "keys"].every(
+    ["general", "display", "panes", "commandLine", "copies", "search", "archives", "viewer", "keys", "sidebar"].every(
       (k) => typeof (value.notDefault as Record<string, unknown>)[k] === "number",
     ) &&
     Array.isArray(value.favorites) &&

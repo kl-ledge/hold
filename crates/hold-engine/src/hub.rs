@@ -632,7 +632,7 @@ impl Hub {
     /// Cancels every operation under way and waits for their threads, at most `limit`:
     /// before Hold exits, so that each ends between two chunks (a replace keeps the old
     /// file, a new one that is not whole goes). None starts from then on. Returns whether all ended.
-    /// Never on the window's thread.
+    /// Never on the window's thread, but for the end of the Windows session.
     pub fn close_ops(&self, limit: Duration) -> bool {
         self.inner.ops.as_ref().is_none_or(|ops| ops.close(limit))
     }

@@ -173,6 +173,9 @@ impl Core {
             Action::ToggleHidden => self.toggle_hidden(&mut fx),
             Action::Quit => self.quit(&mut fx),
             Action::Settings => fx.open_settings = true,
+            // (saved, but no change of Paramètres, as Ctrl H is not: its bottom line and
+            // Annuler stay with what was changed there)
+            Action::ToggleSidebar => self.prefs.sidebar.visible = !self.prefs.sidebar.visible,
             Action::UiScaleUp => fx.merge(self.ui_scale_step(super::UiScaleStep::Up)),
             Action::UiScaleDown => fx.merge(self.ui_scale_step(super::UiScaleStep::Down)),
             Action::UiScaleReset => fx.merge(self.ui_scale_step(super::UiScaleStep::Reset)),
