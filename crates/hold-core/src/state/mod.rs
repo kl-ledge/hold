@@ -93,6 +93,8 @@ mod server_tests;
 #[cfg(test)]
 mod settings_tests;
 #[cfg(test)]
+mod sidebar_sources_tests;
+#[cfg(test)]
 mod sidebar_tests;
 #[cfg(test)]
 mod size_tests;
@@ -113,7 +115,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::drive::Drive;
+use crate::drive::{Drive, KnownFolder};
 use crate::entry::{Entry, Filter};
 use crate::format::{FixedOffset, LocalOffset};
 use crate::keymap::KeyBinding;
@@ -690,9 +692,11 @@ pub struct Core {
     pub(crate) advanced: Option<results::AdvancedWin>,
     /// The names Alt F7 searched for, the most recent first (« Rechercher »'s list).
     pub(crate) advanced_names: Vec<String>,
-    /// The folders the tabs last went to, for the sidebar's Récents (`recentFolders`): kept
-    /// as read and written back.
+    /// The folders of the disk the tabs last arrived in, for the sidebar's Récents
+    /// (`recentFolders`): the most recent first, kept in the settings.
     pub(crate) recent_folders: Vec<String>,
+    /// Windows' folders found, as `hold-win` read them off the window's thread; empty until.
+    pub(crate) known_folders: Vec<KnownFolder>,
     /// The session's tabs have been listed ([`start`](Self::start)).
     pub(crate) started: bool,
     /// What launches of `hold.exe` asked while a window waited for an answer, in order.
@@ -769,6 +773,7 @@ impl Core {
                 .take(crate::settings::RECENT_FOLDERS)
                 .cloned()
                 .collect(),
+            known_folders: Vec::new(),
             started: false,
             waiting_requests: VecDeque::new(),
             settings_state: settings::SettingsState::default(),
@@ -886,6 +891,16 @@ impl Core {
     /// Where the window is, kept with the settings.
     pub fn set_window(&mut self, place: WindowPlace) {
         self.window = Some(place);
+    }
+
+    /// Windows' folders found (Bureau, Documents…), read off the window's thread. Returns
+    /// whether they changed.
+    pub fn set_known_folders(&mut self, found: Vec<KnownFolder>) -> bool {
+        if self.known_folders == found {
+            return false;
+        }
+        self.known_folders = found;
+        true
     }
 
     /// The drives the sidebar shows. Returns whether they changed.
