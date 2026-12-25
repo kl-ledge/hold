@@ -213,6 +213,7 @@ Les autres touches y gardent leur action, à leur façon : `Entrée` ouvre le r�
 |---|---|---|---|
 | Palette de commandes | `Ctrl K` | `Ctrl Maj P` |  |
 | Paramètres | `Ctrl ,` |  |  |
+| Afficher ou masquer la barre latérale | `Ctrl Maj B` |  |  |
 | Nouvelle fenêtre | `Ctrl N` |  |  |
 | Comparer les dossiers | `Maj F2` |  |  |
 | Synchroniser les dossiers | `Ctrl Maj S` |  |  |
@@ -231,7 +232,7 @@ Les autres touches y gardent leur action, à leur façon : `Entrée` ouvre le r�
 - `Menu` est la touche Menu du clavier (à droite de la barre d’espace).
 - Les touches du pavé numérique (`Num+`, `Num-`, `Num*`, `Num/`) ne servent qu’avec Verr Num ; `+` et `*` du clavier principal se tapent comme des lettres. `Ctrl /` vaut avec le `/` de l’un ou de l’autre.
 
-131 actions au total.
+132 actions au total.
 
 ## Changer les touches dans `settings.json`
 

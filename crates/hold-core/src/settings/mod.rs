@@ -18,14 +18,17 @@ pub use document::merged;
 pub use migrate::{migrate, upgraded};
 pub use prefs::{
     Accent, Archives, COLUMN_WIDTHS, ColorAttribute, ColorRule, ColorRules, Column, ColumnId,
-    CommandLine, Copies, DEFAULT_EXCLUDED, Delete, DeleteTo, Display, EnterOpens, NewTabAt,
-    NewTabPath, NewTabSort, NewTabSortBy, PackLevel, Panes, Prefs, RememberPasswords, SPEED_LIMITS,
-    Shell, Startup, StartupPanes, StartupTabs, Terminal, TerminalHost, ThemeChoice, UiScale,
-    Viewer, ViewerEncoding, color_rules_kept, columns_kept, default_columns,
+    CommandLine, Copies, DEFAULT_EXCLUDED, Delete, DeleteTo, Display, DriveSpace, EnterOpens,
+    FolderId, NewTabAt, NewTabPath, NewTabSort, NewTabSortBy, PackLevel, Panes, Prefs,
+    RememberPasswords, SIDEBAR_RECENTS, SIDEBAR_WIDTH, SIDEBAR_WIDTHS, SPEED_LIMITS, SectionEntry,
+    SectionId, Shell, Sidebar, SidebarFolders, SidebarSection, SidebarSide, Startup, StartupPanes,
+    StartupTabs, Terminal, TerminalHost, ThemeChoice, UiScale, Viewer, ViewerEncoding,
+    color_rules_kept, columns_kept, default_columns, default_sections,
 };
 pub use schema::{
-    ADVANCED_NAMES, COMMAND_HISTORY, KeptSearch, Letters, PaneSession, SEARCH_HISTORY,
-    SETTINGS_VERSION, Session, Settings, SettingsError, TabSession, WindowPlace, lenient_notes,
+    ADVANCED_NAMES, COMMAND_HISTORY, KeptSearch, Letters, PaneSession, RECENT_FOLDERS,
+    SEARCH_HISTORY, SETTINGS_VERSION, Session, Settings, SettingsError, TabSession, WindowPlace,
+    lenient_notes,
 };
 pub use store::{
     LoadOutcome, Read, Unreadable, keep_copy, load, read, save, save_merged, write_atomic,
