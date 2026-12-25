@@ -581,6 +581,7 @@ fn real_hub_in(core: Core, temp: PathBuf) -> (Hub, Receiver<Snapshot>, Arc<App>)
             search: None,
             facts: None,
             finder: None,
+            measurer: None,
         },
     );
     (hub, rx, app)
