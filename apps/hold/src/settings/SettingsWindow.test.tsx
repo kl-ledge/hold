@@ -100,6 +100,17 @@ test("while settings.json does not read, the agents' switch still works, for thi
   expect(screen.queryByText(/jusqu’à la fermeture/)).toBeNull();
 });
 
+test("a choice for this run is said once settings.json is mended, as long as the file says otherwise", () => {
+  for (const [on, then] of [
+    [false, "Ce choix vaut jusqu’à la fermeture de Hold : ensuite, settings.json laisse entrer les agents."],
+    [true, "Ce choix vaut jusqu’à la fermeture de Hold : ensuite, settings.json ne laisse pas entrer les agents."],
+  ] as const) {
+    const { unmount } = render(<SettingsWindow settings={withValues({ agents: on }, { agentsForRun: true })} theme={theme} />);
+    expect(screen.getByText(then)).toBeTruthy();
+    unmount();
+  }
+});
+
 test("« Rétablir cette rubrique » says nothing of the agents: it leaves them", () => {
   const changed = withValues({ theme: "dark", agents: false }, { notDefault: { ...settings.notDefault, general: 1 } });
   render(<SettingsWindow settings={changed} theme={theme} />);

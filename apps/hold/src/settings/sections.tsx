@@ -201,7 +201,9 @@ const general: Section = {
             live: true,
             hint: locked
               ? "settings.json ne se lit plus : ce choix vaut jusqu’à la fermeture de Hold."
-              : "Les agents de ce PC copient, rangent et cherchent par Hold, sans toucher à vos volets. Une suppression définitive vous est toujours demandée.",
+              : settings.agentsForRun
+                ? `Ce choix vaut jusqu’à la fermeture de Hold : ensuite, settings.json ${v.agents ? "ne laisse pas" : "laisse"} entrer les agents.`
+                : "Les agents de ce PC copient, rangent et cherchent par Hold, sans toucher à vos volets. Une suppression définitive vous est toujours demandée.",
             controls: <Toggle label="Accès des agents" on={v.agents} onFlip={(value) => apply({ key: "agents", value })} />,
           },
         ],

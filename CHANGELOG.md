@@ -19,7 +19,7 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 
 ### Fixes
 
-- a name taken: « Remplacer » waits half a second once its window is drawn, so that the second click of a double click no longer replaces a file
+- a name taken: « Remplacer » waits half a second once its window is drawn, so that the second click of a double click no longer replaces a file; the keyboard does not wait, and a key held down answers nothing
 - while a window waits for an answer, no key reaches the panes behind it, even after a click on the window's text
 - two archives of one name from two folders, extracted together (from search results, for example), are both extracted: the second was dropped without a word
 - moving to another disk: a file changed after it was copied and before the original is removed, or that a program still has open to write, keeps its original and is named; the change was lost with the original

@@ -476,11 +476,19 @@ fn an_undo_leaves_what_waits_to_be_deleted() {
         },
     );
     let kept = core.agent_ask_delete(agent, vec![folder_to_delete(r"E:\S", r"E:\S")]);
-    for by in [Some(agent), None] {
-        let why = core.agent_undo(by, id).expect_err("refused");
-        assert!(why.contains("suppression définitive"), "{why}");
-    }
+    let why = |core: &mut Core, by| core.agent_undo(by, id).expect_err("refused");
+    assert!(why(&mut core, Some(agent)).contains("avant la fin de cette demande"));
+    let said = why(&mut core, None);
+    assert!(
+        said.contains("« E:\\S »") && said.contains("répondez d'abord"),
+        "{said}"
+    );
+    // the person said yes: nothing is left to answer
+    core.agent_question_open(kept);
+    core.agent_approve(kept, true);
+    assert!(why(&mut core, None).contains("avant la fin de cette demande"));
     core.agent_cancel(Some(agent), kept).unwrap();
+    core.on_op_done(kept, cancelled());
     assert!(core.agent_undo(None, id).is_ok());
 }
 

@@ -1154,6 +1154,7 @@
     },
     "notes": [],
     "last": null,
+    "agentsForRun": false,
     "values": {
       "showHidden": false,
       "letters": "quickFilter",

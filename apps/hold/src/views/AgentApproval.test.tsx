@@ -132,6 +132,7 @@ test("the red button does nothing for its first 500 ms, nor for a second click",
   fireEvent.click(red, { detail: 1 });
   red.focus();
   press("Enter");
+  fireEvent.keyUp(red, { key: "Enter", code: "Enter" });
   expect(invoke).not.toHaveBeenCalled();
   expect(button("Supprimer définitivement").outerHTML).toBe(look);
   vi.advanceTimersByTime(1);
@@ -139,6 +140,42 @@ test("the red button does nothing for its first 500 ms, nor for a second click",
   expect(invoke).not.toHaveBeenCalled();
   fireEvent.click(red, { detail: 1 });
   expect(invoke.mock.calls).toEqual([["agent_approve", { id: approval.op, allow: true }]]);
+});
+
+/** An event of `node` made `at` ms after the page's start, whenever it is handled. */
+const at = (ms: number, event: Event) => Object.defineProperty(event, "timeStamp", { value: ms });
+
+test("the red button judges the press, not when its click is handled", () => {
+  show();
+  const red = button("Supprimer définitivement");
+  vi.advanceTimersToNextFrame();
+  const drawn = performance.now();
+  const press = (ms: number) => fireEvent(red, at(ms, new MouseEvent("pointerdown", { bubbles: true })));
+  const click = (ms: number) => {
+    fireEvent(red, at(ms, new MouseEvent("pointerup", { bubbles: true })));
+    fireEvent(red, at(ms, new MouseEvent("click", { bubbles: true, detail: 1 })));
+  };
+  // the page was blocked: a click made at 120 ms is handled at 1,2 s
+  vi.advanceTimersByTime(1200);
+  press(drawn + 120);
+  click(drawn + 180);
+  // pressed too early, held past the delay
+  press(drawn + 100);
+  click(drawn + 1000);
+  expect(invoke).not.toHaveBeenCalled();
+  vi.runAllTimers();
+  press(drawn + 1200);
+  click(drawn + 1260);
+  expect(invoke).toHaveBeenCalledOnce();
+});
+
+test("a click without a press, as a screen reader's, counts after the delay, whatever was pressed before", () => {
+  show();
+  fireEvent(document.body, new MouseEvent("pointerdown", { bubbles: true }));
+  fireEvent(document.body, new MouseEvent("pointerup", { bubbles: true }));
+  drawnFor(500);
+  fireEvent.click(button("Supprimer définitivement"));
+  expect(invoke).toHaveBeenCalledOnce();
 });
 
 test("another question in the same window waits its own 500 ms", () => {

@@ -15,8 +15,10 @@ import { useArmed } from "./useArmed";
  * (Entrée renames, a name refused is written under it); the box « Faire de même pour les N
  * autres conflits » while some are left. Entrée presses the button that has the focus, Échap
  * cancels the copy. An agent's says who waits and on what, and has « Plus tard » (Échap): nothing
- * is decided, the question stays in the « Agents » panel. « Remplacer » does nothing for the first 500 ms of each conflict,
- * nor for the second click of a double click: neither was meant for it.
+ * is decided, the question stays in the « Agents » panel. « Remplacer » does nothing for a press
+ * made in the first 500 ms of each conflict, nor for the second click of a double click: neither was meant for it. The
+ * keyboard does not wait on the person's own conflicts, or the next Maj Tab would leave « Remplacer » for « Annuler la
+ * copie ». A key held down answers nothing, and a conflict drawn once is answered once.
  * @param props - `question`, the snapshot's conflict; `agent`, whose it is, `null` for the person's own.
  * @returns The window over the panes.
  */
@@ -30,8 +32,18 @@ export function ConflictDialog({ question, agent = null }: { question: Extract<Q
   useEffect(() => {
     if (renaming) field.current?.focus();
   }, [renaming]);
-  const answer = (choice: ConflictChoice) =>
-    send("answer_conflict", answerConflict(question.op, question.at, choice, all && typeof choice === "string"));
+  // the drawing already answered: a key pressed before the next one is for no other button
+  const answered = useRef<typeof question | null>(null);
+  const answer = (choice: ConflictChoice) => {
+    if (answered.current === question) return;
+    const call = answerConflict(question.op, question.at, choice, all && typeof choice === "string");
+    send("answer_conflict", call);
+    // (a name may be refused, and an answer that did not reach Hold is given again)
+    if (typeof choice === "string") {
+      answered.current = question;
+      call.catch(() => (answered.current = null));
+    }
+  };
   const armed = useArmed(`${question.op}:${question.at}`);
   const later = () => send("agent_later", agentLater());
   const rename = () => {
@@ -46,8 +58,8 @@ export function ConflictDialog({ question, agent = null }: { question: Extract<Q
         aria-label="Ce nom existe déjà"
         className={`hold-modal is-wide${agent ? " is-agent" : ""}`}
         onKeyDown={(event) => {
-          // (held down since « Répondre », Entrée would answer unread)
-          if (agent && event.repeat && event.key === "Enter") event.preventDefault();
+          // (held down since the last window, Entrée would answer unread)
+          if (event.repeat && event.key === "Enter") event.preventDefault();
           else modalKey(event, agent ? later : () => answer("cancel"), naming !== null ? rename : undefined);
         }}
       >
@@ -95,7 +107,7 @@ export function ConflictDialog({ question, agent = null }: { question: Extract<Q
             className="hold-modal-button"
             aria-disabled={question.canReplace ? undefined : "true"}
             title={question.replaceTip ?? undefined}
-            onClick={(click) => question.canReplace && armed(click) && answer("replace")}
+            onClick={(click) => question.canReplace && ((!agent && click.detail === 0) || armed(click)) && answer("replace")}
           >
             Remplacer
           </button>

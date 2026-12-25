@@ -779,6 +779,8 @@ export interface SettingsView {
   notSaved: SaveFailure | null;
   notes: SettingsNote[];
   last: LastChange | null;
+  /** The agents' access shown was chosen while the file was broken, for this run: the file says the contrary. */
+  agentsForRun: boolean;
   values: SettingsValues;
   /** Each setting's default, as `values` writes it (« Rétablir cette rubrique » lists « before → after »). */
   defaults: SettingsValues;
