@@ -1278,7 +1278,7 @@ fn a_long_folder_is_read_whole() {
         let items = (from..to).map(|i| file(&format!(r"C:\x\{i}.jpg")));
         page(items.collect(), 1500)
     };
-    let mut answers = vec![part(0, 1000), part(1000, 1500)];
+    let mut answers = vec![part(0, 1000), part(999, 1500)];
     answers.extend(done(&[]));
     let args = json!({"from": "/mnt/c/x", "match": ["*"], "folder": "/mnt/d"});
     let (asked, json) = talked("copy", args, answers);
@@ -1286,9 +1286,15 @@ fn a_long_folder_is_read_whole() {
         Request::ListFolder { offset, .. } => Some(*offset),
         _ => None,
     });
-    assert_eq!(offsets.collect::<Vec<_>>(), [0, 1000]);
+    assert_eq!(offsets.collect::<Vec<_>>(), [0, 999]);
     assert_eq!(sent(&asked).len(), 1500);
     assert_eq!(json.unwrap()["match"]["taken"], 1500);
+
+    // one gone from the first part and one come at the end: the total is the same
+    let args = json!({"from": "/mnt/c/x", "match": ["*"], "folder": "/mnt/d"});
+    let (asked, said) = talked("move", args, vec![part(0, 1000), part(1000, 1501)]);
+    assert!(said.unwrap_err().contains("changed while"));
+    assert!(sent(&asked).is_empty());
 }
 
 #[test]
@@ -1314,7 +1320,12 @@ fn a_start_that_is_not_over_says_so() {
     let started = vec![Reply::Started { id, undoable }];
     let json = talked("copy", args(), started).1.unwrap();
     assert_eq!(json["operation"], 7);
-    assert!(json["unknown"].as_str().unwrap().contains("not this again"));
+    // (nor is it sent to `operation`, which knows no number of a connection before)
+    let said = json["unknown"].as_str().unwrap();
+    assert!(
+        said.contains("Do not start it again") && said.contains("Agents panel"),
+        "{said}"
+    );
 }
 
 #[test]
@@ -1337,4 +1348,59 @@ fn what_is_made_is_named_once_by_its_folder() {
         json["missing"],
         json!(["Only the first 20 of 30 names are given."])
     );
+}
+
+/// A folder copied onto one of its name fills it: Hold gives what went in, whose names are not new.
+#[test]
+fn what_fills_a_folder_already_there_is_no_new_name() {
+    let args = json!({"from": "/mnt/c/a", "names": ["Photos", "b.txt"], "folder": "/mnt/c/b/"});
+    let made = [
+        r"C:\b\Photos\1.jpg",
+        r"C:\b\Photos\2.jpg",
+        r"C:\b\b (2).txt",
+    ];
+    let json = talked("copy", args, done(&made)).1.unwrap();
+    assert_eq!(
+        (&json["made"], &json["merged"], &json["new_names"]),
+        (&json!(3), &json!(2), &json!(["b (2).txt"]))
+    );
+}
+
+#[test]
+fn a_source_spelled_otherwise_is_no_new_name() {
+    let args = json!({"sources": ["/mnt/c/x/PHOTO.JPG", r"C:\x\sub\"], "folder": "/mnt/d"});
+    let json = talked("copy", args, done(&[r"D:\photo.jpg", r"D:\sub"]))
+        .1
+        .unwrap();
+    assert_eq!((&json["made"], json.get("new_names")), (&json!(2), None));
+}
+
+#[test]
+fn a_name_given_is_counted_once_whatever_its_case() {
+    let told = |names: Value, items: Vec<Item>| {
+        let total = items.len() as u32;
+        let mut answers = vec![page(items, total)];
+        answers.extend(done(&[]));
+        let args =
+            json!({"from": "/mnt/c/x", "match": ["*.jpg"], "names": names, "folder": "/mnt/d"});
+        let (asked, json) = talked("move", args, answers);
+        (sent(&asked).to_vec(), json.unwrap()["match"].clone())
+    };
+    let (sent, json) = told(
+        json!(["A.JPG", "Notes.TXT"]),
+        vec![
+            file(r"C:\x\a.jpg"),
+            file(r"C:\x\b.jpg"),
+            file(r"C:\x\notes.txt"),
+        ],
+    );
+    assert_eq!(sent, [r"C:\x\A.JPG", r"C:\x\Notes.TXT", r"C:\x\b.jpg"]);
+    assert_eq!(
+        (&json["taken"], &json["other_files"]),
+        (&json!(3), &json!(0))
+    );
+    // (two files, in WSL)
+    let two = vec![file(r"C:\x\A.jpg"), file(r"C:\x\a.jpg")];
+    let (sent, _) = told(json!(["A.jpg"]), two);
+    assert_eq!(sent, [r"C:\x\A.jpg", r"C:\x\a.jpg"]);
 }
