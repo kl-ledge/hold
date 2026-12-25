@@ -4,6 +4,10 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 
 ## Unreleased
 
+### Changes
+
+- the import of Total Commander's settings (`wincmd.ini`), announced for lot 6, is dropped at the owner's request: it will not be made, not even later
+
 ### Fixes
 
 - copying a path (Ctrl Maj C, « Copier le chemin ») or names (Ctrl Alt C) lights the rows up in green for a moment, once the clipboard has them; the path line, when it is the open folder's. When the clipboard refuses, the alert line says so. Nothing showed either
