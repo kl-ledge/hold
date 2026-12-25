@@ -188,6 +188,15 @@ function others(shipped) {
       source: "https://github.com/rust-lang/rust",
       texts: [{ file: "MIT", body: MIT("The Rust Project Contributors") }],
     },
+    {
+      kind: "Artwork",
+      name: "@lobehub/icons-static-svg",
+      version: "1.102.0",
+      licence: "MIT",
+      note: "Not a dependency: the path data of three marks (Anthropic, OpenAI, Cursor) is copied into apps/hold/src/views/agentLogos.tsx. The package ships no licence text: below is the standard text of MIT with the holder of github.com/lobehub/lobe-icons.",
+      source: "https://www.npmjs.com/package/@lobehub/icons-static-svg/v/1.102.0",
+      texts: [{ file: "MIT", body: MIT("2023 LobeHub") }],
+    },
   ];
   const loader = shipped.find((c) => c.name === "webview2-com-sys");
   if (loader)
@@ -240,10 +249,10 @@ function render(components) {
     "code Hold copied into its sources.",
     "",
     `Hold ships the ${components.length} components below: the Rust crates linked into hold.exe and hold-mcp.exe, the npm`,
-    "packages and fonts of the interface, and two libraries no package list names. Each is under the licence",
-    "shown; where it offers a choice, the texts of all the choices found in its package are given. zstd (in",
-    "zstd-sys) is used under its BSD licence. The components under the Mozilla Public License 2.0 are shipped",
-    "unmodified, and their source is available at the address given.",
+    "packages and fonts of the interface, two libraries no package list names, and the path data of three logos.",
+    "Each is under the licence shown; where it offers a choice, the texts of all the choices found in its",
+    "package are given. zstd (in zstd-sys) is used under its BSD licence. The components under the Mozilla",
+    "Public License 2.0 are shipped unmodified, and their source is available at the address given.",
     "",
     rule,
     "Components",

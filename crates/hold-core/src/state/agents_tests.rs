@@ -9,8 +9,8 @@ use crate::drive::{Drive, DriveKind};
 use crate::keymap::Action;
 use crate::search::RootState;
 
-fn names(core: &Core) -> Vec<&str> {
-    core.agents.joined.iter().map(|a| a.name.as_str()).collect()
+fn names(core: &Core) -> Vec<String> {
+    core.agents.joined.iter().map(|a| a.who.name()).collect()
 }
 
 fn drive(letter: char, kind: DriveKind, total: u64) -> Drive {
