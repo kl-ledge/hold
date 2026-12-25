@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import fixture from "../../../../crates/hold-core/tests/fixtures/agents.json";
-import type { AgentOpView, AgentsView } from "../lib/snapshot";
+import type { AgentOpView, AgentView, AgentsView } from "../lib/snapshot";
 
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
 
-const { AgentsPanel } = await import("./AgentsPanel");
+const { AgentsPanel, ago } = await import("./AgentsPanel");
 
 beforeEach(() => {
   invoke.mockReset();
@@ -29,41 +29,150 @@ beforeEach(() => onClose.mockReset());
 const closes = (e: KeyboardEvent) => e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "j";
 const panelOf = (view: AgentsView, covered = false) => <AgentsPanel view={view} byKey covered={covered} closes={closes} onClose={onClose} />;
 
+/** The agent `client`, its first session, connected, with `ops`. */
+const agent = (client: string, ops: AgentOpView[]): AgentView => ({
+  name: client,
+  client,
+  harness: client === "claude-code" ? "claude" : client === "codex" ? "codex" : null,
+  nth: null,
+  display: client === "claude-code" ? "Claude Code" : client === "codex" ? "Codex" : client,
+  connected: true,
+  ops,
+});
+
 /** One agent with `op` over a finished rename. */
 function one(op: Partial<AgentOpView>): AgentsView {
   const base = all.agents[0]!.ops.find((o) => o.state === "done")!;
-  return { ...all, asking: 0, running: 0, agents: [{ name: "claude-code", connected: true, ops: [{ ...base, ...op }] }] };
+  return { ...all, asking: 0, running: 0, agents: [agent("claude-code", [{ ...base, ...op }])] };
 }
 const buttons = () =>
   within(screen.getAllByRole("group")[0]!)
     .queryAllByRole("button")
-    .map((b) => b.textContent);
+    .map((b) => b.getAttribute("aria-label") ?? b.textContent);
 const press = (key: string, more = {}) => fireEvent.keyDown(document.activeElement ?? document.body, { key, ...more });
 
-test("each agent has its section, and each line its title, state and detail", () => {
+test("three groups by urgency, every agent mixed, each with how many lines it has", () => {
   render(panelOf(all));
   const panel = screen.getByRole("dialog", { name: "Agents" });
-  expect(panel.querySelector(".hold-copies-title")!.textContent).toBe("Agents · 2 questions");
-  const claude = screen.getByRole("region", { name: "claude-code" });
-  expect(claude.querySelector(".hold-agents-who")!.textContent).toBe("claude-codeconnecté");
-  expect(screen.getByRole("region", { name: "codex" }).textContent).toContain("déconnecté");
-  const lines = within(claude).getAllByRole("group");
-  expect(lines.map((l) => l.querySelector(".hold-copy-status")!.textContent)).toEqual([
-    "attend votre réponse",
-    "attend votre réponse",
-    "62\u00a0%",
-    "en attente",
-    "fini",
-    "refusé",
-    "arrêté",
-    "annulé",
-    "erreurs",
-    "fini",
+  // the head: the agents who came, a green dot for the connected ones
+  const head = panel.querySelector(".hold-agents-head")!;
+  expect(
+    within(head as HTMLElement)
+      .getAllByRole("img")
+      .map((l) => l.getAttribute("aria-label")),
+  ).toEqual(all.agents.map((a) => `${a.display}${a.nth === null ? "" : ` ${a.nth}`}, ${a.connected ? "connecté" : "déconnecté"}`));
+  const groups = screen.getAllByRole("region");
+  expect(groups.map((g) => g.querySelector("h4")!.textContent)).toEqual(["À vous de répondre 2", "En cours 2", "Terminé 7"]);
+  const states = (g: HTMLElement) =>
+    within(g)
+      .getAllByRole("group")
+      .map((l) => all.agents.flatMap((a) => a.ops).find((o) => o.id === Number(l.dataset.op))!.state);
+  expect(states(groups[0]!)).toEqual(["approval", "asking"]);
+  expect(states(groups[1]!)).toEqual(["running", "waiting"]);
+  expect(states(groups[2]!).every((st) => !["approval", "asking", "running", "waiting"].includes(st))).toBe(true);
+  expect(within(groups[1]!).getAllByRole("progressbar")).toHaveLength(1);
+  // each line: its logo with the state's badge, named
+  expect(within(groups[0]!).getAllByRole("img")[0]!.getAttribute("aria-label")).toMatch(/: attend votre réponse$/);
+});
+
+test("a group without a line is left out; what ended comes the latest first", () => {
+  const ended = (id: number, endedAt: number) => ({ ...one({}).agents[0]!.ops[0]!, id, endedAt, action: `fin ${id}` });
+  render(
+    panelOf({ ...all, asking: 0, running: 0, agents: [agent("claude-code", [ended(1, 1000), ended(2, 3000)]), agent("codex", [ended(3, 2000)])] }),
+  );
+  expect(screen.getAllByRole("region").map((g) => g.querySelector("h4")!.textContent)).toEqual(["Terminé 3"]);
+  expect(screen.getAllByRole("group").map((l) => l.querySelector(".hold-agents-what")!.textContent)).toEqual(["fin 2", "fin 3", "fin 1"]);
+});
+
+test("where from and where to: the folder's name, the whole path in its tooltip; a deletion shows it whole", () => {
+  render(panelOf(one({ state: "done", from: "D:\\Téléchargements", to: "D:\\Factures", endedAt: Date.now() - 120_000 })));
+  const places = [...document.querySelectorAll<HTMLElement>(".hold-agents-place")];
+  expect(places.map((p) => [p.textContent, p.title])).toEqual([
+    ["Téléchargements", "D:\\Téléchargements"],
+    ["Factures", "D:\\Factures"],
   ]);
-  expect(lines[7]!.textContent).toContain("les 12 fichiers sont revenus dans C:\\Scans");
-  expect(within(claude).getAllByRole("progressbar")).toHaveLength(1);
-  // what waits or works is on a card, what ended is not
-  expect(lines.map((l) => l.classList.contains("hold-copy-card"))).toEqual([true, true, true, true, false, false, false, false, false, false]);
+  expect(document.querySelector(".hold-agents-flow time")!.textContent).toBe("· il y a 2 min");
+  cleanup();
+  render(panelOf({ ...one({ state: "approval", from: "D:\\Factures\\2019", to: null }), asking: 1 }));
+  expect(document.querySelector(".hold-agents-place")!.textContent).toBe("D:\\Factures\\2019");
+  // (no place before it: the time alone, without a lone dot)
+  cleanup();
+  render(panelOf(one({ state: "done", from: null, to: null, endedAt: Date.now() - 120_000 })));
+  expect(document.querySelector(".hold-agents-flow time")!.textContent).toBe("il y a 2 min");
+});
+
+test.each([
+  ["approval", "attend votre réponse"],
+  ["refused", "refusé"],
+  ["stopped", "arrêté"],
+  ["done", ""],
+] as const)("a permanent deletion %s still shows its path whole, cut at its start when too long (spec, agents-visuel l. 16)", (state, status) => {
+  const deletion = {
+    state,
+    status,
+    action: "Supprimer définitivement 3 éléments",
+    actionTip: "Supprimer définitivement 3 éléments",
+    from: "D:\\Archives\\Clients\\2019\\essai-qa2",
+    to: null,
+    endedAt: state === "approval" ? null : Date.now() - 60_000,
+  };
+  render(panelOf({ ...one(deletion), asking: state === "approval" ? 1 : 0 }));
+  const place = document.querySelector<HTMLElement>(".hold-agents-place")!;
+  expect(place.textContent).toBe("D:\\Archives\\Clients\\2019\\essai-qa2");
+  expect(place.title).toBe("D:\\Archives\\Clients\\2019\\essai-qa2");
+  expect(place.querySelector("em")!.className).toBe("is-whole");
+});
+
+test("the refused deletion Rust writes in the golden fixture shows its path whole: new words in Rust break this (review-qa2)", () => {
+  // (picked by its number and state, not by its words: those are what this test watches)
+  const refused = all.agents[0]!.ops.find((o) => o.id === 7 && o.state === "refused")!;
+  render(panelOf({ ...all, asking: 0, running: 0, agents: [agent("claude-code", [refused])] }));
+  const place = document.querySelector<HTMLElement>(".hold-agents-place")!;
+  expect(place.querySelector("em")!.className).toBe("is-whole");
+  expect(place.textContent).toBe(refused.from);
+});
+
+test("another action, ended, keeps the folder's name alone", () => {
+  render(
+    panelOf(
+      one({
+        state: "done",
+        action: "Mettre 3 éléments à la corbeille",
+        actionTip: "Mettre 3 éléments à la corbeille",
+        from: "D:\\Archives\\essai-qa2",
+        to: null,
+      }),
+    ),
+  );
+  const place = document.querySelector<HTMLElement>(".hold-agents-place")!;
+  expect([place.textContent, place.title]).toEqual(["essai-qa2", "D:\\Archives\\essai-qa2"]);
+  expect(place.querySelector("em")!.className).toBe("");
+});
+
+test("how long ago a line ended: just now, minutes, hours, days", () => {
+  const now = 1_797_780_780_000;
+  const before = (ms: number) => ago(now - ms, now);
+  expect([0, 59_999].map(before)).toEqual(["à l’instant", "à l’instant"]);
+  expect([60_000, 2 * 60_000, 59 * 60_000 + 59_999].map(before)).toEqual(["il y a 1 min", "il y a 2 min", "il y a 59 min"]);
+  expect([60 * 60_000, 23 * 3_600_000 + 3_599_999].map(before)).toEqual(["il y a 1 h", "il y a 23 h"]);
+  expect([24 * 3_600_000, 5 * 24 * 3_600_000].map(before)).toEqual(["il y a 1 j", "il y a 5 j"]);
+});
+
+test("the panel open, the time a line ended is told again each minute", () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(1_797_780_780_000);
+  render(panelOf(one({ state: "done", from: "D:\\Factures", endedAt: Date.now() - 30_000 })));
+  const time = () => document.querySelector(".hold-agents-flow time")!.textContent;
+  expect(time()).toBe("· à l’instant");
+  act(() => vi.advanceTimersByTime(60_000));
+  expect(time()).toBe("· il y a 1 min");
+  act(() => vi.advanceTimersByTime(60 * 60_000));
+  expect(time()).toBe("· il y a 1 h");
+});
+
+test("a line's name has no trailing comma when its state has no words", () => {
+  render(panelOf(one({ state: "done", status: "", actionTip: "Renommer a en b" })));
+  expect(screen.getByRole("group", { name: "Renommer a en b" })).toBeTruthy();
 });
 
 test("the buttons of each state", () => {
@@ -72,12 +181,12 @@ test("the buttons of each state", () => {
     [{ state: "asking", canShow: false, canUndo: false }, ["Répondre"]],
     [{ state: "running", canShow: true, canUndo: false }, ["Montrer", "Arrêter"]],
     [{ state: "waiting", canShow: false, canUndo: false }, ["Arrêter"]],
-    [{ state: "done", canShow: true, canUndo: true }, ["Montrer", "Annuler"]],
-    [{ state: "done", canShow: true, canUndo: false }, ["Montrer"]],
-    [{ state: "undone", canShow: true, canUndo: false }, ["Montrer"]],
-    [{ state: "refused", canShow: true, canUndo: false }, ["Montrer"]],
-    [{ state: "stopped", canShow: true, canUndo: true }, ["Montrer", "Annuler"]],
-    [{ state: "errors", canUndo: true, errors: [{ name: "a", message: "b", check: null }] }, ["Détails", "Montrer", "Annuler"]],
+    [{ state: "done", canShow: true, canUndo: true }, ["Montrer dans Hold", "Annuler"]],
+    [{ state: "done", canShow: true, canUndo: false }, ["Montrer dans Hold"]],
+    [{ state: "undone", canShow: true, canUndo: false }, ["Montrer dans Hold"]],
+    [{ state: "refused", canShow: true, canUndo: false }, ["Montrer dans Hold"]],
+    [{ state: "stopped", canShow: true, canUndo: true }, ["Montrer dans Hold", "Annuler"]],
+    [{ state: "errors", canUndo: true, errors: [{ name: "a", message: "b", check: null }] }, ["Détails", "Montrer dans Hold", "Annuler"]],
   ];
   for (const [op, expected] of cases) {
     render(panelOf(one(op)));
@@ -90,10 +199,10 @@ test("each button sends its command; « Montrer » closes the panel", () => {
   vi.useFakeTimers();
   render(panelOf(all));
   vi.advanceTimersByTime(600);
-  const claude = screen.getByRole("region", { name: "claude-code" });
-  const lines = within(claude).getAllByRole("group");
-  const click = (line: number, name: string) => fireEvent.click(within(lines[line]!).getByRole("button", { name }));
-  const id = (line: number) => all.agents[0]!.ops[line]!.id;
+  const ops = all.agents[0]!.ops;
+  const lineOf = (n: number) => document.querySelector<HTMLElement>(`[data-op="${ops[n]!.id}"]`)!;
+  const click = (line: number, name: string) => fireEvent.click(within(lineOf(line)).getByRole("button", { name }));
+  const id = (line: number) => ops[line]!.id;
   click(0, "Répondre");
   expect(invoke).toHaveBeenLastCalledWith("agent_answer", { id: id(0) });
   click(2, "Arrêter");
@@ -101,7 +210,7 @@ test("each button sends its command; « Montrer » closes the panel", () => {
   click(4, "Annuler");
   expect(invoke).toHaveBeenLastCalledWith("agent_undo", { id: id(4) });
   expect(onClose).not.toHaveBeenCalled();
-  click(4, "Montrer");
+  click(4, "Montrer dans Hold");
   expect(invoke).toHaveBeenLastCalledWith("agent_show", { id: id(4) });
   expect(onClose).toHaveBeenCalledOnce();
 });
@@ -116,8 +225,8 @@ test("« Détails » unfolds what was not done, and says how many more there are
 });
 
 test("an agent that did nothing yet has its sentence", () => {
-  render(panelOf({ ...all, asking: 0, agents: [{ name: "codex", connected: true, ops: [] }] }));
-  expect(screen.getByText("Rien pour l’instant. Ses copies, ses rangements et ses questions s’afficheront ici.")).toBeTruthy();
+  render(panelOf({ ...all, asking: 0, agents: [agent("codex", [])] }));
+  expect(document.querySelector(".hold-agents-none")!.textContent).toBe("Rien pour l’instant.Ce que Codex fera dans vos fichiers s’affichera ici.");
   expect(document.activeElement).toBe(screen.getByRole("dialog"));
   press("Escape");
   expect(onClose).toHaveBeenCalledOnce();
@@ -178,9 +287,9 @@ test("Tab goes round the panel's buttons and never out of it", () => {
   render(panelOf(one({ state: "done", canShow: true, canUndo: true })));
   const seen = [1, 2, 3, 4].map(() => {
     press("Tab");
-    return document.activeElement!.textContent;
+    return document.activeElement!.getAttribute("aria-label") ?? document.activeElement!.textContent;
   });
-  expect(seen).toEqual(["Montrer", "Annuler", "", "Montrer"]);
+  expect(seen).toEqual(["Montrer dans Hold", "Annuler", "Réduire dans la barre de titre", "Montrer dans Hold"]);
   press("Tab", { shiftKey: true });
   expect(document.activeElement!.getAttribute("aria-label")).toBe("Réduire dans la barre de titre");
 });
@@ -202,6 +311,17 @@ test("it closes when the person goes back to a pane, not when the window loses t
   expect(onClose).toHaveBeenCalledTimes(1);
   screen.getByLabelText("chemin").focus();
   expect(onClose).toHaveBeenCalledTimes(2);
+  // (the sidebar beside the panes, feat/sidebar-view: a press there goes back too)
+  cleanup();
+  onClose.mockClear();
+  render(
+    <>
+      <nav className="hold-side" aria-label="barre latérale" />
+      {panelOf(all)}
+    </>,
+  );
+  fireEvent.mouseDown(screen.getByRole("navigation", { name: "barre latérale" }));
+  expect(onClose).toHaveBeenCalledTimes(1);
 });
 
 test("a window over it has the keyboard, which comes back to the same line", () => {
@@ -229,21 +349,21 @@ test("a button that goes leaves the keyboard on its line", () => {
 /** Lays the buttons out as `places` says, by the line's title then the button's word; the others are nowhere. */
 function layOut(places: Record<string, [number, number]>) {
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-    const line = this.closest("[data-op]")?.querySelector(".hold-copy-title")?.textContent;
-    const [x, y] = places[`${line} ${this.textContent}`] ?? [900, 900];
+    const line = this.closest("[data-op]")?.querySelector(".hold-agents-what")?.textContent;
+    const [x, y] = places[`${line} ${this.getAttribute("aria-label") ?? this.textContent}`] ?? [900, 900];
     return new DOMRect(x, y, 80, 28);
   });
 }
 /** One agent with these lines. */
 const lines = (...ops: Partial<AgentOpView>[]): AgentsView => {
   const base = one({}).agents[0]!.ops[0]!;
-  const row = (op: Partial<AgentOpView>, id: number) => ({ ...base, id, canUndo: false, ...op });
-  return { ...one({}), agents: [{ name: "claude-code", connected: true, ops: ops.map(row) }] };
+  const row = (op: Partial<AgentOpView>, id: number) => ({ ...base, id, canUndo: false, ...op, action: op.title ?? base.action });
+  return { ...one({}), agents: [agent("claude-code", ops.map(row))] };
 };
 const waiting = (title: string): Partial<AgentOpView> => ({ id: 7, title, state: "waiting", canShow: false });
 const running = (title: string): Partial<AgentOpView> => ({ id: 7, title, state: "running", percent: 1, canShow: true });
 const named = (title: string, label: string) =>
-  within(screen.getAllByRole("group").find((l) => l.querySelector(".hold-copy-title")!.textContent === title)!).getByRole("button", { name: label });
+  within(screen.getAllByRole("group").find((l) => l.querySelector(".hold-agents-what")!.textContent === title)!).getByRole("button", { name: label });
 /** A click of the mouse at `x`, `y`, on what is there now. */
 const clickAt = (button: HTMLElement, x: number, y: number, detail = 1) => fireEvent.click(button, { clientX: x, clientY: y, detail });
 
@@ -347,22 +467,22 @@ test("the same hurry on « Montrer » never reaches « Annuler » or « Arrêter
     ["Annuler", { title: "n", id: 7, canUndo: true }],
     ["Arrêter", waiting("n")],
   ] as const) {
-    layOut({ "a Montrer": [100, 100] });
+    layOut({ "a Montrer dans Hold": [100, 100] });
     const { rerender, unmount } = render(panelOf(lines({ title: "a" })));
     vi.advanceTimersByTime(600);
-    pressAt(named("a", "Montrer"), 120, 110, 1);
+    pressAt(named("a", "Montrer dans Hold"), 120, 110, 1);
     invoke.mockClear();
-    layOut({ "a Montrer": [100, 160], [`n ${label}`]: [100, 100] });
+    layOut({ "a Montrer dans Hold": [100, 160], [`n ${label}`]: [100, 100] });
     rerender(panelOf(lines({ title: "a" }, taking)));
     vi.advanceTimersByTime(250);
     pressAt(named("n", label), 120, 110, 2);
     expect(invoke, label).not.toHaveBeenCalled();
     unmount();
     // (the page was busy: the second press, on the other line, comes after the 500 ms)
-    layOut({ "a Montrer": [100, 100], [`n ${label}`]: [100, 160] });
+    layOut({ "a Montrer dans Hold": [100, 100], [`n ${label}`]: [100, 160] });
     render(panelOf(lines({ title: "a" }, taking)));
     vi.advanceTimersByTime(600);
-    pressAt(named("a", "Montrer"), 120, 110, 1);
+    pressAt(named("a", "Montrer dans Hold"), 120, 110, 1);
     invoke.mockClear();
     pressAt(named("n", label), 120, 170, 2);
     expect(invoke, label).not.toHaveBeenCalled();
