@@ -1650,6 +1650,43 @@ for (const size of [
   );
 }
 
+// ---- Lot 6, PR 3 rests (review-qa on 5af7bc5): M2, m1, m3 ----
+// M2: the title bar's menu, opened by a right click on its background
+STATES.push({ name: "menu-barre-titre", state: "normal" });
+// m1: without Berth, « Comme Windows » and Corail are the defaults shown: Rétablir lists only Volets
+LOT6["retablir-sans-berth"] = (s) => {
+  s.settings.berth = null;
+  s.settings.values.theme = "system";
+  s.settings.values.accent = "coral";
+  s.settings.values.startup.panes = s.settings.defaults.startup.panes === "two" ? "one" : "two";
+  s.settings.notDefault.general = 1;
+};
+STATES.push({
+  name: "retablir-sans-berth",
+  state: "normal",
+  ops6: "retablir-sans-berth",
+  settingsSection: "Général",
+  settingsAct: { click: ".hold-set-reset" },
+});
+// m3: WSL without a distribution, none installed; then « ubuntu » written by hand for Ubuntu
+LOT6["wsl-introuvable"] = (s) => {
+  s.settings.values.commandLine.terminal = { host: "wt", shell: "wsl", distro: null };
+  s.settings.terminals = { wt: true, pwsh: true, distros: [] };
+};
+LOT6["wsl-casse"] = (s) => {
+  s.settings.values.commandLine.terminal = { host: "wt", shell: "wsl", distro: "ubuntu" };
+  s.settings.terminals = { wt: true, pwsh: true, distros: ["Ubuntu"] };
+};
+for (const scene of ["wsl-introuvable", "wsl-casse"]) {
+  STATES.push({
+    name: `commande-${scene}`,
+    state: "normal",
+    ops6: scene,
+    settingsSection: "Ligne de commande",
+    settingsAct: { click: 'button[aria-label="Shell"]' },
+  });
+}
+
 // ---- The « Agents » panel (docs/mockups/agents), beside its captures ----
 
 /** The panel in every state, as Rust gives it (crates/hold-core/tests/fixtures/agents.json). */
