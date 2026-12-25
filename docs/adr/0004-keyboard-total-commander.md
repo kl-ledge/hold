@@ -10,6 +10,7 @@ Le propriétaire utilise Total Commander tous les jours. rustyfiles suit plutôt
 
 - Le schéma par défaut est celui de Total Commander : Espace et Inser marquent, Ctrl Q ouvre l'aperçu, F2 actualise, Maj F6 renomme, F5 copie et F6 déplace vers l'autre volet, Tab change de volet. La liste complète est dans [`docs/shortcuts.md`](../shortcuts.md).
 - Deux autres schémas sont livrés : « Explorateur » et un import des réglages de Total Commander (`wincmd.ini`, section des raccourcis).
+  - **Modifié le 2026-12-25 :** l'import de Total Commander est retiré à la demande du propriétaire (retrait, pas report). Il reste un seul autre schéma, « Explorateur ».
 - Chaque action prend jusqu'à deux combinaisons, toutes modifiables ; un conflit est signalé à la saisie.
 - Les lettres tapées seules vont dans la ligne de commande, comme dans Total Commander ; un réglage les envoie au saut rapide par nom.
 

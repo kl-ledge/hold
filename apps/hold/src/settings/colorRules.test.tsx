@@ -17,7 +17,8 @@ const { moveRule } = await import("./colorRules");
 const { changeText, NO_DETAIL } = await import("./footer");
 const { resetList } = await import("./facts");
 
-const settings = fixture.settings as unknown as SettingsView;
+/** The fixture's settings, saved (the fixture pins a disk full in `notSaved`). */
+const settings = { ...(fixture.settings as unknown as SettingsView), notSaved: null };
 const theme = fixture.theme as unknown as ThemeView;
 const programs: ColorRule = { name: "Programmes", masks: "*.exe *.msi *.bat *.cmd *.ps1", color: "#e07a5f" };
 const archives: ColorRule = { name: "Archives", masks: "*.zip *.7z *.rar *.tar *.gz", color: "#c9a24a" };
