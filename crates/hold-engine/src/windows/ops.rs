@@ -3445,6 +3445,7 @@ mod tests {
         /// with its change; the others go.
         #[test]
         fn an_undo_leaves_a_file_changed_while_the_others_came() {
+            use std::os::windows::fs::OpenOptionsExt;
             let b = Scratch::new("changed-meanwhile");
             let (src, dst) = (b.0.join("source"), b.0.join("cible"));
             for d in [&src, &dst] {
@@ -3466,8 +3467,10 @@ mod tests {
             let (told, at) = (changed.clone(), dst.clone());
             let first = Mutex::new(None);
             ctl.watch(move |_| {
-                let whole = |(name, size): &(&'static str, u64)| {
-                    std::fs::metadata(at.join(name)).is_ok_and(|m| m.len() == *size)
+                // (nobody has it open any more)
+                let whole = |(name, _): &(&'static str, u64)| {
+                    let mut alone = std::fs::File::options();
+                    alone.read(true).share_mode(0).open(at.join(name)).is_ok()
                 };
                 let here: Vec<_> = sizes.into_iter().filter(whole).collect();
                 let (Some((name, _)), true) = (here.first(), here.len() < sizes.len()) else {

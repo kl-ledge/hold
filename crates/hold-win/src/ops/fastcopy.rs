@@ -785,23 +785,7 @@ impl Run<'_> {
     /// starts the clock again, as does none: the bytes before it do not count at the new one.
     fn throttle(&self, bytes: u64) {
         let limit = self.tracker.limit.load(Ordering::Relaxed);
-        let wait = {
-            let mut c = lock(&self.clock);
-            if limit != c.2 {
-                *c = (Instant::now(), 0, limit);
-            }
-            if limit == 0 {
-                return;
-            }
-            c.1 += bytes;
-            let due = Duration::from_secs_f64(c.1 as f64 / limit as f64);
-            let wait = due.saturating_sub(c.0.elapsed());
-            // (a late clock, after a long stall, gives no burst: at most a second ahead)
-            if c.0.elapsed() > due + Duration::from_secs(1) {
-                *c = (Instant::now(), 0, limit);
-            }
-            wait
-        };
+        let wait = self.owe(bytes, limit);
         let until = Instant::now() + wait;
         loop {
             let left = until.saturating_duration_since(Instant::now());
@@ -814,6 +798,25 @@ impl Run<'_> {
             }
             std::thread::sleep(left.min(Duration::from_millis(100)));
         }
+    }
+
+    /// `bytes` more on the clock of the speed `limit`: how long they are to be waited for.
+    fn owe(&self, bytes: u64, limit: u64) -> Duration {
+        let mut c = lock(&self.clock);
+        if limit != c.2 {
+            *c = (Instant::now(), 0, limit);
+        }
+        if limit == 0 {
+            return Duration::ZERO;
+        }
+        c.1 += bytes;
+        let due = Duration::from_secs_f64(c.1 as f64 / limit as f64);
+        let wait = due.saturating_sub(c.0.elapsed());
+        // (a late clock, after a long stall, gives no burst: at most a second ahead)
+        if c.0.elapsed() > due + Duration::from_secs(1) {
+            *c = (Instant::now(), 0, limit);
+        }
+        wait
     }
 
     fn report(&self, name: Option<&Path>) {
@@ -896,8 +899,11 @@ fn copy_file(src: &Path, dst: &Path, size: u64, run: &Run) -> windows::core::Res
     // an i32 the run owns for as long.
     // https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-copyfile2
     let r = unsafe { CopyFile2(PCWSTR(s.as_ptr()), PCWSTR(d.as_ptr()), Some(&params)) };
-    // whatever the callback didn't count (an empty file reports no chunk)
-    run.add(size.max(1).saturating_sub(ctx.sent.get()), None);
+    // whatever the callback didn't count (an empty file reports no chunk); waited for once the
+    // file is noted (`run_jobs`): it is the person's from now on
+    let rest = size.max(1).saturating_sub(ctx.sent.get());
+    run.owe(rest, run.tracker.limit.load(Ordering::Relaxed));
+    run.count(rest, None);
     r
 }
 
@@ -1392,6 +1398,10 @@ fn run_jobs(mut p: Plan, tracker: &Tracker, threads: usize, moving: bool) -> Out
                                 lock(&failed).push((i, e.code()));
                             }
                         }
+                    }
+                    if j.op == Op::Copy {
+                        // (what the end of the file left to wait for, at the speed limit)
+                        run.throttle(0);
                     }
                 }
             });
