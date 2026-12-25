@@ -54,7 +54,7 @@
       {
         "id": "copies",
         "label": "Copies",
-        "count": 4,
+        "count": 5,
         "notYet": 0
       },
       {
@@ -2459,6 +2459,28 @@
           },
           {
             "action": "showQueue",
+            "slot": 1,
+            "keys": null,
+            "shown": null
+          }
+        ]
+      },
+      {
+        "action": "showAgents",
+        "label": "Afficher le panneau des agents",
+        "category": "copies",
+        "notYet": false,
+        "changed": false,
+        "parametric": null,
+        "cells": [
+          {
+            "action": "showAgents",
+            "slot": 0,
+            "keys": "Ctrl+Shift+J",
+            "shown": "Ctrl Maj J"
+          },
+          {
+            "action": "showAgents",
             "slot": 1,
             "keys": null,
             "shown": null

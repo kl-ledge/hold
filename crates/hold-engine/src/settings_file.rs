@@ -51,8 +51,12 @@ pub struct SettingsStart {
     /// Where it is.
     pub path: PathBuf,
     /// The document as read, and its bytes; `None` when there was no file to keep (a first
-    /// run, a file moved aside): the first settings offered are then written.
+    /// run, a file moved aside): the first settings offered are then written, unless
+    /// `unwritten`.
     pub read: Option<(Value, Vec<u8>)>,
+    /// Without a file, one is made only for settings that changed since: a Hold that nobody sees
+    /// leaves the first run to the person.
+    pub unwritten: bool,
 }
 
 /// Writes the settings and watches the file.
@@ -351,6 +355,7 @@ impl SettingsDisk {
         out: Arc<dyn Outside>,
         on_change: Box<dyn Fn(FileEvent) + Send + Sync>,
     ) -> Self {
+        let first = start.unwritten.then(|| current.clone());
         let (document, bytes, on_disk) = match start.read {
             Some((document, bytes)) => (document, Some(bytes), Some(current)),
             None => (Value::Null, None, None),
@@ -366,7 +371,7 @@ impl SettingsDisk {
             on_change,
             pending: Mutex::new(None),
             wake: Condvar::new(),
-            offered: Mutex::new(on_disk.clone()),
+            offered: Mutex::new(on_disk.clone().or(first)),
             disk: Mutex::new(Disk {
                 settings: on_disk,
                 document,
@@ -581,6 +586,7 @@ mod tests {
             SettingsStart {
                 path: path.clone(),
                 read: Some((document, bytes)),
+                unwritten: false,
             },
             start.clone(),
             logged.clone(),
@@ -837,6 +843,7 @@ mod tests {
             SettingsStart {
                 path: path.clone(),
                 read: Some((document, bytes)),
+                unwritten: false,
             },
             start,
             logged.clone(),
@@ -845,6 +852,34 @@ mod tests {
             }),
         );
         (path, disk, logged, heard)
+    }
+
+    /// A Hold that nobody sees, on a first run: the settings it starts with make no file, a setting
+    /// that changes does.
+    #[test]
+    fn a_first_run_unwritten_makes_a_file_only_for_a_change() {
+        let name = format!("hold-settings-unwritten-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let disk = SettingsDisk::start(
+            SettingsStart {
+                path: path.clone(),
+                read: None,
+                unwritten: true,
+            },
+            Settings::default(),
+            Arc::new(Quiet),
+            Box::new(|_| {}),
+        );
+        disk.offer(Settings::default());
+        disk.flush();
+        assert!(!path.exists(), "nothing changed");
+        disk.offer(quick_jump());
+        disk.flush();
+        assert_eq!(letters_on_disk(&path), Letters::QuickJump);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     fn quick_jump() -> Settings {
@@ -967,6 +1002,7 @@ mod tests {
             SettingsStart {
                 path: path.clone(),
                 read: Some((document, bytes)),
+                unwritten: false,
             },
             start.clone(),
             Arc::new(Quiet),

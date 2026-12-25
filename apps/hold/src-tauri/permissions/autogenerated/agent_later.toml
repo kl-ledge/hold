@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-agent-later"
+description = "Enables the agent_later command without any pre-configured scope."
+commands.allow = ["agent_later"]
+
+[[permission]]
+identifier = "deny-agent-later"
+description = "Denies the agent_later command without any pre-configured scope."
+commands.deny = ["agent_later"]

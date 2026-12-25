@@ -14,27 +14,27 @@ use super::hub;
 
 /// One setting changed in the Settings window, `{ key, value }`.
 #[tauri::command]
-pub async fn settings_apply(app: AppHandle, change: SettingChange) {
+pub fn settings_apply(app: AppHandle, change: SettingChange) {
     hub(&app).intent(move |core| core.apply_setting(change));
 }
 
 /// A change made in Paramètres › Favoris, `{ op, … }`: saved at once, and Annuler puts the
 /// list back.
 #[tauri::command]
-pub async fn favorite_edit(app: AppHandle, edit: FavoriteEdit) {
+pub fn favorite_edit(app: AppHandle, edit: FavoriteEdit) {
     hub(&app).intent(move |core| core.favorite_edit(edit));
 }
 
 /// « Annuler » in the bottom line: the last change undone.
 #[tauri::command]
-pub async fn settings_undo(app: AppHandle) {
+pub fn settings_undo(app: AppHandle) {
     hub(&app).intent(|core| core.undo_setting());
 }
 
 /// `Ctrl =`, `Ctrl -` and `Ctrl 0` in the Settings window: « Taille de l'interface » one
 /// step from the state's own value, as the files window's `act` does; Annuler undoes it.
 #[tauri::command]
-pub async fn ui_scale_step(app: AppHandle, step: UiScaleStep) {
+pub fn ui_scale_step(app: AppHandle, step: UiScaleStep) {
     hub(&app).intent(move |core| core.ui_scale_step(step));
 }
 
@@ -117,7 +117,7 @@ pub async fn settings_show_file(app: AppHandle) {
 
 /// A column's width, pulled by its header in the pane: kept and saved, said nowhere.
 #[tauri::command]
-pub async fn column_width(app: AppHandle, id: ColumnId, width: u32) {
+pub fn column_width(app: AppHandle, id: ColumnId, width: u32) {
     hub(&app).intent(move |core| core.column_width(id, width));
 }
 
@@ -130,7 +130,7 @@ pub async fn keymap_try(app: AppHandle, action: Action, slot: u8, keys: String) 
 
 /// A combination given to `action`'s `slot` (`None`: taken away), saved at once.
 #[tauri::command]
-pub async fn keymap_set(
+pub fn keymap_set(
     app: AppHandle,
     action: Action,
     slot: u8,
@@ -142,40 +142,40 @@ pub async fn keymap_set(
 
 /// A line back to its scheme's keys, or every change gone (`None`, « Tout rétablir »).
 #[tauri::command]
-pub async fn keymap_reset(app: AppHandle, action: Option<Action>) {
+pub fn keymap_reset(app: AppHandle, action: Option<Action>) {
     hub(&app).intent(move |core| core.keymap_reset(action));
 }
 
 /// « Retirer ces entrées »: the entries of `keymap` this Hold did not understand taken out of
 /// `settings.json`, the rest kept as written.
 #[tauri::command]
-pub async fn keymap_drop_unread(app: AppHandle) {
+pub fn keymap_drop_unread(app: AppHandle) {
     hub(&app).intent(move |core| core.keymap_drop_unread());
 }
 
 /// The scheme chosen, the changes kept or given up.
 #[tauri::command]
-pub async fn keymap_scheme(app: AppHandle, scheme: KeyScheme, keep: bool) {
+pub fn keymap_scheme(app: AppHandle, scheme: KeyScheme, keep: bool) {
     hub(&app).intent(move |core| core.keymap_scheme(scheme, keep));
 }
 
 /// « Exporter… »: written to the path chosen in Windows' Save dialog, off the window's
 /// thread.
 #[tauri::command]
-pub async fn keymap_export(app: AppHandle, path: PathBuf) {
+pub fn keymap_export(app: AppHandle, path: PathBuf) {
     hub(&app).intent(move |core| core.keymap_export(path));
 }
 
 /// « Importer… »: the file chosen read off the window's thread, then its preview.
 #[tauri::command]
-pub async fn keymap_preview(app: AppHandle, path: PathBuf) {
+pub fn keymap_preview(app: AppHandle, path: PathBuf) {
     hub(&app).intent(move |core| core.keymap_preview(path));
 }
 
 /// « Importer » in the preview: the file read again, its scheme and changes in place of the
 /// user's.
 #[tauri::command]
-pub async fn keymap_import(app: AppHandle, path: PathBuf) {
+pub fn keymap_import(app: AppHandle, path: PathBuf) {
     hub(&app).intent(move |core| core.keymap_import(path));
 }
 

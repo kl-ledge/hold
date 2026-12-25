@@ -102,7 +102,7 @@ pub(crate) fn stamp_of(file: &Path) -> Result<Stamp, ListError> {
         .collect()
 }
 
-fn io_error(e: io::Error) -> ListError {
+pub(crate) fn io_error(e: io::Error) -> ListError {
     match (e.kind(), e.raw_os_error()) {
         (ErrorKind::NotFound | ErrorKind::NotADirectory, _) => ListError::NotFound,
         (ErrorKind::PermissionDenied, _) => ListError::AccessDenied,

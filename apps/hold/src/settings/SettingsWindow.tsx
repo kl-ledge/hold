@@ -1,5 +1,6 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { afterIntents } from "../lib/intentOrder";
 import { matchKey, pressOf } from "../lib/keyboard";
 import { useMedia } from "../lib/useNarrow";
 import { favoriteEdit, filesFocus, keymapReset, settingsApply, settingsOpenFile, settingsShowBackup, settingsUndo, uiScaleStep } from "../lib/ipc";
@@ -19,6 +20,9 @@ import { rowMatches, SECTIONS, type Row, type SectionContext, type SectionId } f
 function send(name: string, call: Promise<unknown>): void {
   call.catch((error: unknown) => console.error(`${name} failed`, error));
 }
+
+/** Closes the window, once the changes just made have left it. */
+const closeWindow = () => afterIntents(() => send("close", getCurrentWindow().close()));
 
 /** What the bottom line shows for a while: a change, with Annuler when it can be undone, or the file read again. */
 type Toast = { kind: "change"; text: string; undoable: boolean } | { kind: "reloaded" };
@@ -238,7 +242,7 @@ export function SettingsWindow({
         searchRef.current?.select();
       } else if (e.key === "Escape" && !e.defaultPrevented) {
         e.preventDefault();
-        send("close", getCurrentWindow().close());
+        closeWindow();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -352,7 +356,7 @@ export function SettingsWindow({
             {section === "general" && settings.file.state === "setAside" && (
               <Banner
                 tone="warn"
-                title="settings.json ne se lisait pas au lancement : Hold l’a mis de côté et a repris les réglages par défaut."
+                title={`settings.json ne se lisait pas au lancement : Hold l’a mis de côté et a repris les réglages par défaut.${settings.values.agents ? "" : " L’accès des agents est éteint."}`}
                 detail={settings.file.backup.split(/[\\/]/).pop() ?? settings.file.backup}
               >
                 <button type="button" className="hold-set-banner-button" onClick={() => send("settings_show_backup", settingsShowBackup())}>
@@ -388,18 +392,12 @@ export function SettingsWindow({
                 }}
               />
             )}
-            <div
-              ref={mainRef}
-              hidden={section === "keys"}
-              className="hold-set-form"
-              aria-disabled={broken ? true : undefined}
-              data-locked={broken ? true : undefined}
-            >
+            <div ref={mainRef} hidden={section === "keys"} className="hold-set-form" data-locked={broken ? true : undefined}>
               {shown.blocks.map((block) => (
                 <section key={block.name || "_"} className="hold-set-block">
                   {block.name && <h2 className="hold-set-cap">{block.name}</h2>}
                   {block.rows.map((row) => (
-                    <SettingRow key={row.id} row={row} found={searching} />
+                    <SettingRow key={row.id} row={row} found={searching} locked={broken !== null} />
                   ))}
                 </section>
               ))}
@@ -624,12 +622,13 @@ function ConfirmDialog({
 /**
  * A form's line: its label (and sub-text) at left, its controls at right, the hint under them; found by « Chercher un
  * réglage », it wears the accent's wash.
- * @param props - `row`; `found`, shown as a search's result.
+ * @param props - `row`; `found`, shown as a search's result; `locked`, settings.json does not read: greyed, but for a
+ * line that works all the same.
  * @returns The line.
  */
-function SettingRow({ row, found }: { row: Row; found: boolean }) {
+function SettingRow({ row, found, locked }: { row: Row; found: boolean; locked: boolean }) {
   return (
-    <div className="hold-set-row" data-row={row.id} data-found={found || undefined}>
+    <div className="hold-set-row" data-row={row.id} data-found={found || undefined} aria-disabled={(locked && !row.live) || undefined}>
       <span className="hold-set-label">
         <span>{row.label}</span>
         {row.sub && <span className="hold-set-sub">{row.sub}</span>}
@@ -668,7 +667,7 @@ function SettingsTitleBar() {
           <path d="M0 5h10" />
         </svg>
       </button>
-      <button type="button" className="hold-winbtn hold-winbtn-close" aria-label="Fermer" onClick={() => send("close", win.close())}>
+      <button type="button" className="hold-winbtn hold-winbtn-close" aria-label="Fermer" onClick={closeWindow}>
         <svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10">
           <path d="M0 0l10 10M10 0L0 10" />
         </svg>
