@@ -39,6 +39,7 @@ use crate::ops::view::{
 use crate::ops::{Done, Failure, Mode, OnConflict, OpId, Outcome, Progress, Resolve, Source, Work};
 use crate::path;
 use crate::plain;
+use crate::update::UpdateView;
 
 /// An operation to carry out: `short` ones start at once on a worker (a rename, a creation, a
 /// move on one volume); the others wait for their lanes ([`Core::on_op_lanes`]) and start
@@ -382,6 +383,8 @@ struct Dialog {
     /// Not shown: F8 to the bin without asking (`delete.confirmRecycle` off). It goes as soon
     /// as the bin takes everything; the window shows when the bin refuses an item.
     quiet: bool,
+    /// [`DialogKind::Quit`]'s: it asks for the update that is ready, and not to quit.
+    update: bool,
 }
 
 /// An operation asked in the Copy or Move window, which waits for its [`DestCheckJob`].
@@ -566,6 +569,46 @@ impl Core {
         }
     }
 
+    /// A click on « Mise à jour prête »: the installer ends Hold, so that this asks as [`quit`](Self::quit)
+    /// does. Nothing when no update is ready (a second click while it installs).
+    pub fn install_update(&mut self) -> Effects {
+        let mut fx = Effects::default();
+        if !matches!(self.update, UpdateView::Ready { .. }) {
+            return fx;
+        }
+        if self.has_unfinished_ops() {
+            let (p, t) = self.active();
+            self.open_dialog(p, t, DialogKind::Quit, Vec::new(), None);
+            if let Some(d) = &mut self.ops.dialog {
+                d.update = true;
+            }
+        } else {
+            self.ops.opened = None;
+            self.start_install(&mut fx);
+        }
+        fx
+    }
+
+    /// The update that is ready is installed; no agent comes in any more ([`Core::installing`]).
+    fn start_install(&mut self, fx: &mut Effects) {
+        if self.begin_update_install().is_some() {
+            fx.install = true;
+            fx.agents = true;
+        }
+    }
+
+    /// The update of `version` could not start: an operation told to stop did not. It is offered
+    /// again, agents may come back, and the person is told.
+    pub fn update_put_off(&mut self, version: String) -> Effects {
+        self.update = UpdateView::Ready { version };
+        let (p, t) = self.active();
+        self.say(p, t, words::UPDATE_PUT_OFF);
+        Effects {
+            agents: true,
+            ..Effects::default()
+        }
+    }
+
     /// The number of a window that opens, or that says something else from now on.
     pub(super) fn next_window(&mut self) -> u64 {
         self.ops.next_check += 1;
@@ -600,6 +643,7 @@ impl Core {
             asked: None,
             shown: self.ops.next_check,
             quiet: false,
+            update: false,
         });
     }
 
@@ -1192,12 +1236,20 @@ impl Core {
             // (their own commands: `password_submit`, `account_submit`)
             DialogKind::Password | DialogKind::Account => return fx,
             DialogKind::Quit => {
+                let update = d.update;
+                self.ops.dialog = None;
+                // (no update is ready any more: nothing to stop the operations for)
+                if update && !matches!(self.update, UpdateView::Ready { .. }) {
+                    return fx;
+                }
                 for o in self.ops.list.iter().filter(|o| !o.ended()) {
                     fx.op_control.push((o.id, OpControl::Cancel));
                 }
-                self.ops.dialog = None;
                 self.ops.opened = None;
-                fx.quit = true;
+                match update {
+                    true => self.start_install(&mut fx),
+                    false => fx.quit = true,
+                }
                 return fx;
             }
         };
@@ -2732,13 +2784,19 @@ impl Core {
             DialogKind::Password | DialogKind::Account => return None,
             DialogKind::Quit => {
                 let n = self.ops.list.iter().filter(|o| !o.ended()).count();
-                DialogView {
-                    cancel: "Continuer les copies".into(),
-                    ..plain(
-                        "Des copies sont en cours",
-                        words::quit_prompt(n),
-                        "Quitter quand même",
-                    )
+                let text = words::quit_prompt(n, d.update);
+                let (now, anyway) = match d.update {
+                    true => ("Installer", "Installer quand même"),
+                    false => ("Quitter", "Quitter quand même"),
+                };
+                match n {
+                    // (they ended while it asked: nothing goes on by itself, so that one that failed
+                    // is seen)
+                    0 => plain("Plus rien n'est en cours", text, now),
+                    _ => DialogView {
+                        cancel: "Continuer les copies".into(),
+                        ..plain("Des copies sont en cours", text, anyway)
+                    },
                 }
             }
         })
