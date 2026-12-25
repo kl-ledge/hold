@@ -79,8 +79,8 @@ Spec : [`2026-12-24-hold-lot-7-design.md`](../specs/2026-12-24-hold-lot-7-design
 Guide : [`../agents.md`](../agents.md) · Spec : [`2026-12-24-hold-agents-design.md`](../specs/2026-12-24-hold-agents-design.md) · Plan : [`2026-12-24-hold-agents.md`](2026-12-24-hold-agents.md) · Fiche : [`../recette/2026-12-24-agents.md`](../recette/2026-12-24-agents.md). Claude Code et les autres clients MCP rangent des fichiers par Hold, sous Windows ou dans WSL. Trois parties :
 
 - Lire et montrer, par le Hold ouvert : sorti en 0.8.2.
-- Agir, le panneau « Agents », les questions et l'interrupteur de Paramètres : pas encore sorti.
-- Hold démarré par un agent quand il est fermé, `hold-mcp.exe` installé avec Hold, le guide : pas encore sorti.
+- Agir, le panneau « Agents », les questions et l'interrupteur de Paramètres : sorti en 0.9.0.
+- Hold démarré par un agent quand il est fermé, `hold-mcp.exe` installé avec Hold, le guide : sorti en 0.9.0.
 
 ## Sources distantes (après le lot 7)
 
