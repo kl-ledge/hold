@@ -1583,7 +1583,7 @@ fn a_sort_in_doubt_moves_nothing() {
         assert!(asked.is_empty(), "{asked:?}");
     };
     let good = json!({"folder": "Images", "match": ["*.jpg"]});
-    refused(json!([]), "1 to 30 groups");
+    refused(json!([]), "1 to 25 groups");
     refused(json!([good, {"folder": "B"}]), "neither match nor names");
     refused(
         json!([good, {"folder": "B", "names": ["zut"]}]),
@@ -1620,8 +1620,32 @@ fn a_sort_in_doubt_moves_nothing() {
     // a file where the folder would be
     refused(
         json!([{"folder": "c.txt", "match": ["*.jpg"]}]),
-        "a file has that name",
+        "already named \"c.txt\"",
     );
+
+    // what a move would refuse, once other groups have moved
+    for folder in ["b.zip", "/mnt/d/b.zip/x"] {
+        refused(
+            json!([good, {"folder": folder, "match": ["*.txt"]}]),
+            "only sorts between",
+        );
+    }
+    // (a name that Windows would write otherwise)
+    for folder in ["B.", "sous /B"] {
+        refused(
+            json!([good, {"folder": folder, "match": ["*.txt"]}]),
+            "neither the name",
+        );
+    }
+    // a folder that would leave with what was just put in it
+    refused(
+        json!([{"folder": "Images/2026", "match": ["*.jpg"]}, {"folder": "B", "names": ["Images"]}]),
+        "or holds it",
+    );
+    let many: Vec<_> = (0..26)
+        .map(|i| json!({"folder": format!("{i}"), "match": ["*"]}))
+        .collect();
+    refused(json!(many), "1 to 25 groups");
 
     // a folder that cannot be made: the files stay
     let failed = OperationReply {
@@ -1636,7 +1660,7 @@ fn a_sort_in_doubt_moves_nothing() {
         why.contains("No file was moved") && why.contains("Accès refusé"),
         "{why}"
     );
-    assert!(why.contains("1 folders were made"), "{why}");
+    assert!(why.contains("undo takes [1] away"), "{why}");
     let moves = asked.iter().filter(|r| matches!(r, Request::Move { .. }));
     assert_eq!(moves.count(), 0);
 }
@@ -1692,6 +1716,11 @@ fn several_operations_are_undone_in_turn() {
         let answers = ends.into_iter().zip(20..).flat_map(|(end, id)| {
             let id = OpId(id);
             [
+                Reply::Operation(OperationReply {
+                    undoable: true,
+                    results_total: 2,
+                    ..operation(AgentOpState::Done)
+                }),
                 Reply::Started {
                     id,
                     undoable: false,
@@ -1718,7 +1747,7 @@ fn several_operations_are_undone_in_turn() {
 
     // (the folder is not taken away before what it holds has left it)
     let (asked, json) = undone(vec![done(), operation(AgentOpState::Running)]);
-    assert_eq!(asked.len(), 4);
+    assert_eq!(asked.len(), 6);
     let json = json.unwrap();
     assert_eq!(
         (&json["state"], &json["undone"], &json["not_undone"]),
@@ -1738,5 +1767,159 @@ fn several_operations_are_undone_in_turn() {
     for args in [json!({}), json!({"operation": 1, "operations": [2]})] {
         let (asked, said) = talked("undo", args, vec![]);
         assert!(said.is_err() && asked.is_empty());
+    }
+}
+
+/// One that did nothing, or was undone since, does not keep the others from being undone.
+#[test]
+fn what_has_nothing_to_undo_is_passed_over() {
+    let nothing = operation(AgentOpState::Done);
+    let undone = OperationReply {
+        undone: true,
+        results_total: 3,
+        ..operation(AgentOpState::Done)
+    };
+    let args = json!({"operations": [2, 1]});
+    let answers = vec![Reply::Operation(nothing), Reply::Operation(undone)];
+    let (asked, json) = talked("undo", args, answers);
+    assert!(!asked.iter().any(|r| matches!(r, Request::Undo { .. })));
+    assert_eq!(json.unwrap()["state"], "done");
+
+    // and organize does not give it
+    let skipped = OperationReply {
+        undoable: true,
+        left_out: LeftOut {
+            skipped: 1,
+            ..LeftOut::default()
+        },
+        ..operation(AgentOpState::Done)
+    };
+    let groups = json!([{"folder": "Images", "match": ["*.jpg"]}, {"folder": "/mnt/d/là", "names": ["c.txt"]}]);
+    let json = sorted(listed(), vec![(2, skipped)], groups).1.unwrap();
+    assert_eq!(
+        (&json["undo"], &json["state"]),
+        (&json!([1]), &json!("not_all_done: see groups"))
+    );
+}
+
+#[test]
+fn a_folder_that_stays_is_told() {
+    let made = OperationReply {
+        results_total: 1,
+        ..operation(AgentOpState::Done)
+    };
+    let groups = json!([{"folder": "Neuf", "match": ["*.jpg"]}]);
+    let json = sorted(listed(), vec![(1, made)], groups).1.unwrap();
+    assert_eq!(
+        (&json["state"], &json["undo"], &json["folders_that_stay"]),
+        (&json!("done"), &json!([2]), &json!(["Neuf"]))
+    );
+}
+
+/// Hold gives the first 1000 names: a change after them must not pass for none.
+#[test]
+fn names_that_are_not_all_given_are_told() {
+    let many = OperationReply {
+        undoable: true,
+        results: vec![r"C:\x\Images\a.jpg".into()],
+        results_total: 2,
+        ..operation(AgentOpState::Done)
+    };
+    let groups = json!([{"folder": "Images", "match": ["*.jpg", "*.png"]}]);
+    let json = sorted(listed(), vec![(1, many)], groups).1.unwrap();
+    assert!(json["groups"][0]["missing"].is_array(), "{json}");
+}
+
+#[test]
+fn an_older_hold_sorts_by_names() {
+    let old = || {
+        let mut items = listed();
+        items.iter_mut().for_each(|i| i.hidden = None);
+        items
+    };
+    let by_name = json!([{"folder": "Images", "names": ["a.jpg"]}]);
+    let (asked, json) = sorted(old(), vec![], by_name);
+    assert_eq!((asked.len(), &json.unwrap()["state"]), (1, &json!("done")));
+    let (asked, said) = sorted(
+        old(),
+        vec![],
+        json!([{"folder": "Images", "match": ["*.jpg"]}]),
+    );
+    assert!(asked.is_empty() && said.unwrap_err().contains("too old"));
+}
+
+/// In WSL, two names can differ by their case only: Hold takes them for one.
+#[test]
+fn names_of_wsl_that_hold_confuses_are_refused() {
+    let said = |items: Vec<Item>, groups: Value| {
+        let total = items.len() as u32;
+        let args = json!({"from": "/home/moi/x", "groups": groups});
+        let (asked, said) = talked("organize", args, vec![page(items, total)]);
+        assert_eq!(asked.len(), 1);
+        said.unwrap_err()
+    };
+    let x = r"\\wsl.localhost\Ubuntu\home\moi\x";
+    let two = vec![file(&format!(r"{x}\A.txt")), file(&format!(r"{x}\a.txt"))];
+    let why = said(two, json!([{"folder": "T", "match": ["*.txt"]}]));
+    assert!(why.contains("only by the case"), "{why}");
+    let there = vec![
+        folder(&format!(r"{x}\images")),
+        file(&format!(r"{x}\a.jpg")),
+    ];
+    let why = said(there, json!([{"folder": "Images", "match": ["*.jpg"]}]));
+    assert!(why.contains("exact name"), "{why}");
+}
+
+/// A refusal of Hold is not a cut: only a cut stops the groups after it.
+#[test]
+fn a_cut_is_not_a_refusal() {
+    struct Cut(Mutex<u32>, bool);
+    impl Link for Cut {
+        fn call(&self, request: Request, _: &GivenUp) -> Result<Reply, String> {
+            match request {
+                Request::ListFolder { .. } => Ok(page(listed(), 6)),
+                Request::Move { .. } => {
+                    let mut moves = self.0.lock().unwrap();
+                    *moves += 1;
+                    match (*moves, self.1) {
+                        (1, true) => Err("coupé".into()),
+                        (1, false) => Ok(Reply::Failed {
+                            message: "Accès refusé.".into(),
+                        }),
+                        (n, _) => Ok(Reply::Started {
+                            id: OpId(n.into()),
+                            undoable: true,
+                        }),
+                    }
+                }
+                _ => Ok(Reply::Operation(OperationReply {
+                    undoable: true,
+                    results: vec![r"D:\là\c.txt".into()],
+                    results_total: 1,
+                    ..operation(AgentOpState::Done)
+                })),
+            }
+        }
+    }
+    for cut in [true, false] {
+        let link = Arc::new(Cut(Mutex::new(0), cut));
+        let server = Server::new(ubuntu(), link.clone(), ClientName::default());
+        let args = json!({"from": FROM, "groups": [
+            {"folder": "Images", "match": ["*.jpg"]},
+            {"folder": "/mnt/d/là", "names": ["c.txt"]},
+        ]});
+        let answer = talk(server, "test", &[call("organize", args)]).remove(0);
+        let text = answer["result"]["content"][0]["text"].as_str().unwrap();
+        let json: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(json["state"], "not_all_done: see groups");
+        let problem = |i: usize| json["groups"][i]["problem"].as_str().unwrap_or_default();
+        if cut {
+            assert!(problem(0).contains("Do not start it again"), "{json}");
+            assert!(problem(1).contains("Not started"), "{json}");
+            assert_eq!((*link.0.lock().unwrap(), json.get("undo")), (1, None));
+        } else {
+            assert_eq!((problem(0), problem(1)), ("Accès refusé.", ""));
+            assert_eq!(json["undo"], json!([2]));
+        }
     }
 }

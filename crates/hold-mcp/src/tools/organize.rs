@@ -8,8 +8,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use hold_core::agents::protocol::{Item, OperationReply, Reply, Request};
+use hold_core::archive;
 use hold_core::mask::Mask;
-use hold_core::ops::OpId;
+use hold_core::ops::{OpId, dest};
 use hold_core::path;
 use hold_core::sort::SortSpec;
 use hold_core::state::AgentOpState;
@@ -22,8 +23,9 @@ use super::pick::{self, TOO_OLD, is_zero};
 use super::{Clash, LOST, Names, Operation, Server, bare_name, json, unexpected};
 use crate::paths::{Caller, child, item_name, to_windows};
 
-/// The most groups: each is an operation, and an agent has 32 unfinished at most.
-const MOST_GROUPS: usize = 30;
+/// The most groups: with the folders they make, all can be undone before Hold, which keeps the last
+/// 100 operations, forgets the first.
+const MOST_GROUPS: usize = 25;
 /// How long the moves are waited for, all together, and how long a folder is.
 const MOVES: Duration = Duration::from_secs(30);
 const FOLDER: u32 = 10;
@@ -35,7 +37,7 @@ const NAMED: usize = 20;
 pub struct OrganizeArgs {
     /// Absolute path of the folder whose files are sorted.
     pub from: String,
-    #[schemars(length(min = 1, max = 30))]
+    #[schemars(length(min = 1, max = 25))]
     pub groups: Vec<Group>,
     /// When a name is taken: ask the person in Hold (that group waits), skip the file, or
     /// keep_both, under a free name.
@@ -94,9 +96,27 @@ struct Organized<'a> {
     state: &'static str,
     groups: Vec<Done<'a>>,
     left_in_from: Left,
-    /// What `undo` takes to put everything back.
+    /// What `undo` takes to put the files back, and take away the folders made.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     undo: Vec<u64>,
+    /// The folders made that undo cannot take away: no recycle bin there.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    folders_that_stay: Vec<&'a str>,
+}
+
+/// Refuses where a move cannot go, before anything is made: Hold would say so after other groups
+/// have moved.
+fn is_folder(path: &str) -> Result<(), String> {
+    let mut names = path.split('\\').filter(|n| !n.is_empty());
+    if dest::not_a_server(Path::new(path)).is_err() {
+        return Err(format!("{path} is a server, not a folder."));
+    }
+    match names.find(|n| n.ends_with(['.', ' ']) || archive::opens_on_enter(n)) {
+        None => Ok(()),
+        Some(name) => Err(format!(
+            "{name:?} is an archive by its name, or ends with a dot or a space: organize only sorts between ordinary folders. Use move, copy or extract there."
+        )),
+    }
 }
 
 /// Where a group's files go, as Hold writes it.
@@ -110,6 +130,23 @@ fn destination(from: &str, folder: &str, caller: &Caller) -> Result<String, Stri
             format!("{folder:?} is neither the name of a folder in from nor an absolute path.")
         })
     })
+}
+
+/// The folder of a group, before the moves.
+enum Ready {
+    There,
+    /// By an operation that can be undone.
+    Made(u64),
+    MadeForGood,
+}
+
+/// Whether an operation is over without a thing to undo.
+fn did_nothing(op: &OperationReply) -> bool {
+    let over = matches!(
+        op.state,
+        AgentOpState::Done | AgentOpState::Failed | AgentOpState::Cancelled | AgentOpState::Refused
+    );
+    over && (op.undone || op.results_total == 0)
 }
 
 /// Shares the files of `items`, the whole folder `from`, between `groups`.
@@ -154,6 +191,22 @@ fn share<'a>(
     let mut taken = Vec::new();
     for group in groups {
         let folder = destination(from, &group.folder, caller)?;
+        is_folder(&folder).map_err(|why| format!("Nothing was done: {why}"))?;
+        let there = |i: &&Item| path::same(Path::new(&i.path), Path::new(&folder));
+        if let Some(there) = items.iter().find(there) {
+            let name = item_name(&there.name, caller);
+            if !there.is_dir {
+                return Err(format!(
+                    "Nothing was done: a file is already named {name:?}."
+                ));
+            }
+            // (in WSL, `Images` and `images` are two folders, that Hold takes for one)
+            if path::is_wsl(Path::new(from)) && there.path != folder {
+                return Err(format!(
+                    "Nothing was done: from has a folder {name:?}; give it by this exact name."
+                ));
+            }
+        }
         if path::same(Path::new(&folder), Path::new(from)) {
             return Err("Nothing was done: a group cannot go to from itself.".into());
         }
@@ -169,10 +222,10 @@ fn share<'a>(
     let mut left = Left::default();
     for (item, name) in items.iter().zip(&there) {
         if let Some(&g) = named.get(name.as_str()) {
-            let same = |t: &Taken| path::same(Path::new(&t.folder), Path::new(&item.path));
-            if taken.iter().any(same) {
+            let into = |t: &Taken| dest::inside(Path::new(&t.folder), Path::new(&item.path));
+            if taken.iter().any(into) {
                 return Err(format!(
-                    "Nothing was done: {name:?} is both to move and where files go."
+                    "Nothing was done: {name:?} is both to move and where files go, or holds it."
                 ));
             }
             taken[g].sources.push(item.path.clone());
@@ -184,7 +237,8 @@ fn share<'a>(
         let hit = masks
             .iter()
             .position(|m| m.iter().any(|m| m.matches(name, false)));
-        let hidden = item.hidden.ok_or(TOO_OLD)? || name.starts_with('.');
+        // (only a rule needs to know: an older Hold does not say)
+        let hidden = hit.is_some() && (item.hidden.ok_or(TOO_OLD)? || name.starts_with('.'));
         match hit {
             Some(g) if !hidden => taken[g].sources.push(item.path.clone()),
             _ => {
@@ -198,6 +252,17 @@ fn share<'a>(
                     left.names.push(name.clone());
                 }
             }
+        }
+    }
+    // (two files in WSL, one for Hold, which would refuse the group)
+    for t in &taken {
+        let mut seen = HashSet::new();
+        let twin = |s: &&String| !seen.insert(path::key(Path::new(s)));
+        if let Some(twin) = t.sources.iter().find(twin) {
+            return Err(format!(
+                "Nothing was done: two files differ only by the case of their names, {:?}: move one of them first.",
+                path::title(Path::new(twin))
+            ));
         }
     }
     if let Some(many) = taken.iter().find(|t| t.sources.len() > pick::MOST) {
@@ -240,46 +305,65 @@ impl Server {
             pick::check(&group.patterns)?;
         }
         let from = to_windows(&args.from, &self.caller)?;
+        is_folder(&from).map_err(|why| format!("Nothing was done: {why}"))?;
         let items = self.whole_folder(context, &args.from).await?;
         let (taken, left_in_from) = share(&items, &from, &args.groups, &self.caller)?;
 
-        let mut undo = Vec::new();
+        let (mut undo, mut folders_that_stay) = (Vec::new(), Vec::new());
         let mut ready: HashSet<String> = HashSet::new();
         for group in taken.iter().filter(|t| !t.sources.is_empty()) {
-            if ready.insert(group.folder.to_lowercase())
-                && let Some(id) =
-                    self.folder_ready(context, &items, group)
-                        .await
-                        .map_err(|why| {
-                            let made = match undo.len() {
-                                0 => String::new(),
-                                n => format!(" {n} folders were made before that, and stay."),
-                            };
-                            format!("No file was moved: {:?}: {why}{made}", group.group.folder)
-                        })?
-            {
-                undo.push(id);
+            let folder = Path::new(&group.folder);
+            let key = match path::is_wsl(folder) {
+                true => group.folder.clone(),
+                false => path::key(folder),
+            };
+            if !ready.insert(key) {
+                continue;
+            }
+            match self.folder_ready(context, &items, group).await {
+                Ok(Ready::There) => {}
+                Ok(Ready::Made(id)) => undo.push(id),
+                Ok(Ready::MadeForGood) => folders_that_stay.push(group.group.folder.as_str()),
+                Err(why) => {
+                    undo.reverse();
+                    let made = match (undo.is_empty(), folders_that_stay.is_empty()) {
+                        (true, true) => String::new(),
+                        _ => format!(
+                            " Folders were made before that: undo takes {undo:?} away; these stay: {folders_that_stay:?}."
+                        ),
+                    };
+                    return Err(format!(
+                        "No file was moved: {:?}: {why}{made}",
+                        group.group.folder
+                    ));
+                }
             }
         }
 
         // (all are asked first: those on other disks run together)
-        let mut started = Vec::new();
+        let (mut started, mut lost) = (Vec::new(), false);
         for group in &taken {
+            if group.sources.is_empty() {
+                started.push(None);
+                continue;
+            }
+            if lost {
+                started.push(Some(Err("Not started: the link with Hold was cut.".into())));
+                continue;
+            }
             let request = Request::Move {
                 sources: group.sources.clone(),
                 folder: group.folder.clone(),
                 on_conflict: args.on_conflict.into(),
             };
-            started.push(match group.sources.is_empty() {
-                true => None,
-                false => Some(match self.ask(context, request).await {
-                    Ok(Reply::Started { id, .. }) => {
-                        undo.push(id.0);
-                        Ok(id)
-                    }
-                    other => Err(unexpected(other)),
-                }),
-            });
+            started.push(Some(match self.told(context, request).await {
+                Ok(Ok(Reply::Started { id, .. })) => Ok(id),
+                Ok(other) => Err(unexpected(other)),
+                Err(_) => {
+                    lost = true;
+                    Err(LOST.into())
+                }
+            }));
         }
         let until = Instant::now() + MOVES;
         let (mut groups, mut whole) = (Vec::new(), true);
@@ -287,11 +371,18 @@ impl Server {
             let (stands, problem) = match started {
                 None => (None, None),
                 Some(Err(why)) => (None, Some(why)),
+                Some(Ok(_)) if lost => (None, Some(LOST.into())),
                 Some(Ok(id)) => match self.followed(context, id, until).await {
-                    Err(_) => (None, Some(LOST.into())),
+                    Err(_) => {
+                        lost = true;
+                        (None, Some(LOST.into()))
+                    }
                     Ok(op) => {
+                        // (one that did nothing is refused by undo)
+                        if !did_nothing(&op) {
+                            undo.push(id.0);
+                        }
                         let as_asked = op.state == AgentOpState::Done
-                            && op.results_total as usize == group.sources.len()
                             && op.left_out.links == 0
                             && op.left_out.skipped == 0;
                         let names = Names::Changed {
@@ -299,7 +390,9 @@ impl Server {
                             folder: PathBuf::from(&group.folder),
                         };
                         let stands = self.stands(op, &names);
-                        let plain = as_asked && stands.names.new_names.is_empty();
+                        let plain = as_asked
+                            && stands.names.new_names.is_empty()
+                            && stands.missing.is_empty();
                         whole &= as_asked;
                         ((!plain).then_some(stands), None)
                     }
@@ -313,6 +406,10 @@ impl Server {
                 problem,
             });
         }
+        // (the numbers of a link that was cut mean nothing to the next one)
+        if lost {
+            undo.clear();
+        }
         undo.reverse();
         Ok(json(&Organized {
             state: if whole {
@@ -323,26 +420,20 @@ impl Server {
             groups,
             left_in_from,
             undo,
+            folders_that_stay,
         }))
     }
 
-    /// Makes the folder of `group`, unless it is there; the number of the operation that can be
-    /// undone.
+    /// Makes the folder of `group`, unless it is there.
     async fn folder_ready(
         &self,
         context: &RequestContext<RoleServer>,
         items: &[Item],
         group: &Taken<'_>,
-    ) -> Result<Option<u64>, String> {
+    ) -> Result<Ready, String> {
         let folder = Path::new(&group.folder);
-        if let Some(there) = items
-            .iter()
-            .find(|i| path::same(Path::new(&i.path), folder))
-        {
-            return match there.is_dir {
-                true => Ok(None),
-                false => Err("a file has that name.".into()),
-            };
+        if items.iter().any(|i| path::same(Path::new(&i.path), folder)) {
+            return Ok(Ready::There);
         }
         let list = Request::ListFolder {
             path: group.folder.clone(),
@@ -350,8 +441,8 @@ impl Server {
             limit: 1,
             sort: SortSpec::default(),
         };
-        if let Ok(Reply::Folder(_)) = self.ask(context, list).await {
-            return Ok(None);
+        if let Ok(Reply::Folder(_)) = self.told(context, list).await? {
+            return Ok(Ready::There);
         }
         let path = group.folder.clone();
         let id = match self.ask(context, Request::CreateFolder { path }).await {
@@ -360,8 +451,9 @@ impl Server {
         };
         let until = Instant::now() + Duration::from_secs(FOLDER.into());
         let op = self.followed(context, id, until).await?;
-        match op.state {
-            AgentOpState::Done => Ok(op.undoable.then_some(id.0)),
+        match (op.state, op.undoable) {
+            (AgentOpState::Done, true) => Ok(Ready::Made(id.0)),
+            (AgentOpState::Done, false) => Ok(Ready::MadeForGood),
             _ => Err(json(&self.stands(op, &Names::No))),
         }
     }
@@ -403,6 +495,12 @@ impl Server {
         let (until, mut items) = (Instant::now() + MOVES, 0);
         for (at, &operation) in operations.iter().enumerate() {
             let id = OpId(operation);
+            // (nothing to undo, or undone since: that is no reason to leave the others)
+            if let Ok(op) = self.followed(context, id, Instant::now()).await
+                && did_nothing(&op)
+            {
+                continue;
+            }
             let end = match self.ask(context, Request::Undo { id }).await {
                 Ok(Reply::Started { id, .. }) => match self.followed(context, id, until).await {
                     Ok(op) => {
