@@ -68,6 +68,12 @@ impl Said {
 pub struct AgentWords {
     /// `Déplacer 12 fichiers → D:\Factures`.
     pub title: Said,
+    /// The verb and what it acts on, without where: `Déplacer 12 fichiers`.
+    pub action: Said,
+    /// The folder it acts in or takes from; `None` when that is several.
+    pub from: Option<PathBuf>,
+    /// The folder it puts things in, when that is another.
+    pub to: Option<PathBuf>,
     /// `depuis C:\Scans`, `dans D:\Factures`.
     pub place: Said,
     /// Once undone: `les 12 fichiers sont revenus dans C:\Scans`.
@@ -83,6 +89,9 @@ impl AgentWords {
     pub fn of(work: &Work, undoable: bool) -> Self {
         Self {
             title: Said::both(|whole| title(work, undoable, whole)),
+            action: Said::both(|whole| action(work, whole)),
+            from: from(work),
+            to: to(work),
             place: Said::both(|whole| place(work, whole)),
             undone: Said::both(|whole| undone(work, whole)),
             no_undo: match undoable {
@@ -102,6 +111,12 @@ impl AgentWords {
                 text: title(&self.title.text),
                 tip: title(&self.title.tip),
             },
+            action: Said {
+                text: title(&self.action.text),
+                tip: title(&self.action.tip),
+            },
+            from: self.from.clone(),
+            to: self.to.clone(),
             asks: Said::plain("annule une opération"),
             ..Self::default()
         }
@@ -317,6 +332,154 @@ fn title(work: &Work, undoable: bool, whole: bool) -> String {
     }
 }
 
+/// What an operation does, without where: `Déplacer 12 fichiers`, `Renommer scan.pdf en
+/// facture-12.pdf`, `Compresser photos-noel en .zip`.
+fn action(work: &Work, whole: bool) -> String {
+    match work {
+        Work::Transfer { mode, sources, .. } => {
+            let verb = match mode {
+                Mode::Copy => "Copier",
+                Mode::Move => "Déplacer",
+            };
+            format!("{verb} {}", what(sources, whole))
+        }
+        Work::Rename { from, to } => {
+            format!(
+                "Renommer {} en {}",
+                name_at(from, whole),
+                name_at(to, whole)
+            )
+        }
+        Work::NewFolder { path } | Work::NewFile { path } => {
+            let kind = match work {
+                Work::NewFolder { .. } => "dossier",
+                _ => "fichier",
+            };
+            let made = path::file_name(path).unwrap_or_default();
+            let made = plain::shown(made);
+            let made = plain::in_order(&if whole { made } else { cut(&made) });
+            format!("Créer le {kind} {made}")
+        }
+        Work::Extract { .. } => format!("Extraire {}", members(work, whole)),
+        Work::Unpack { archives: all, .. } => format!("Extraire {}", archives(all, whole)),
+        Work::Compress { sources, dest, .. } => match extension(dest) {
+            Some(ext) => format!("Compresser {} en .{ext}", what(sources, whole)),
+            None => format!("Compresser {}", what(sources, whole)),
+        },
+        Work::Duplicate { .. }
+        | Work::Recycle { .. }
+        | Work::Delete { .. }
+        | Work::OpenMember { .. }
+        | Work::Check { .. }
+        | Work::Steps(_) => title(work, true, whole),
+    }
+}
+
+/// The extension of an archive, `tar.gz` included: `zip`, `7z`.
+fn extension(archive: &Path) -> Option<String> {
+    let name = plain::shown(path::file_name(archive)?);
+    let lower = name.to_lowercase();
+    let start = ["tar.gz", "tar.bz2", "tar.xz", "tar.zst"]
+        .iter()
+        .find(|ext| lower.ends_with(&format!(".{ext}")))
+        .map_or_else(
+            || name.rfind('.').map(|i| i + 1),
+            |ext| Some(name.len() - ext.len()),
+        )?;
+    let ext = &name[start..];
+    (start > 1 && !ext.is_empty()).then(|| ext.to_string())
+}
+
+/// The one folder `paths` are in; `None` when they are in several.
+fn one_folder<'a>(paths: impl Iterator<Item = &'a PathBuf>) -> Option<PathBuf> {
+    match folders(paths).as_slice() {
+        [one] => Some(one.clone()),
+        _ => None,
+    }
+}
+
+/// The folder an operation acts in or takes from.
+fn from(work: &Work) -> Option<PathBuf> {
+    let of = |sources: &[Source]| one_folder(sources.iter().map(|s| &s.path));
+    match work {
+        Work::Transfer { sources, .. }
+        | Work::Duplicate { sources, .. }
+        | Work::Recycle { sources }
+        | Work::Delete { sources, .. }
+        | Work::Compress { sources, .. } => of(sources),
+        Work::Extract { archive, .. } | Work::OpenMember { archive, .. } => path::parent(archive),
+        Work::Unpack { archives, .. } | Work::Check { archives } => one_folder(archives.iter()),
+        Work::Rename { .. } | Work::NewFolder { .. } | Work::NewFile { .. } | Work::Steps(_) => {
+            work.place()
+        }
+    }
+}
+
+/// The folder an operation puts things in, when that is not where it takes them from.
+fn to(work: &Work) -> Option<PathBuf> {
+    match work {
+        Work::Transfer { .. }
+        | Work::Extract { .. }
+        | Work::Unpack { .. }
+        | Work::Compress { .. } => work.place(),
+        _ => None,
+    }
+}
+
+/// What the action of an operation that ended adds once over: `2 non copiés` when items failed,
+/// `41 déplacés` when it stopped before its end. `None` when nothing is to be counted.
+pub fn ended_count(
+    work: &Work,
+    failed: usize,
+    stopped: bool,
+    done: &[Done],
+    deleted: Option<(u64, u64)>,
+) -> Option<String> {
+    if failed > 0 {
+        return Some(match work {
+            Work::Check { .. } => super::messages::not_done(work, failed),
+            _ => format!(
+                "{} {}",
+                count_fr(failed as u64),
+                super::messages::not_done_word(work, failed > 1)
+            ),
+        });
+    }
+    if !stopped {
+        return None;
+    }
+    let [one, many, _] = participles(work);
+    let n = match work {
+        Work::Delete { .. } => deleted.map(|(n, _)| n)?,
+        _ => done_items(work, done)?,
+    };
+    (n > 0).then(|| format!("{} {}", count_fr(n), if n > 1 { many } else { one }))
+}
+
+/// How many of the sources of a transfer, a duplication or a recycling were done; `None` for others.
+fn done_items(work: &Work, done: &[Done]) -> Option<u64> {
+    let (Work::Transfer { sources, .. }
+    | Work::Duplicate { sources, .. }
+    | Work::Recycle { sources }) = work
+    else {
+        return None;
+    };
+    if sources.len() < 2 {
+        return None;
+    }
+    let gone: HashSet<String> = (done.iter())
+        .filter_map(|d| match d {
+            Done::Copied { from, .. }
+            | Done::Moved { from, .. }
+            | Done::Stayed { from, .. }
+            | Done::Binned { from, .. } => Some(path::key(from)),
+            _ => None,
+        })
+        .collect();
+    let n = (sources.iter()).filter(|s| gone.contains(&path::key(&s.path)));
+    Some(n.count() as u64)
+}
+
 /// The folders of `paths`, each once, in their order.
 fn folders<'a>(paths: impl Iterator<Item = &'a PathBuf>) -> Vec<PathBuf> {
     let mut seen = HashSet::new();
@@ -410,8 +573,12 @@ pub const UNDOING: &str = "annulation en cours";
 pub const NOTHING_DELETED: &str = "rien n’a été supprimé";
 /// Undone in part, and nothing more of it can be.
 pub const REST_FINAL: &str = "le reste ne s’annule plus";
-/// The state of a question, at the right of its title.
+/// The state of a request, at the right of its title.
 pub const ASKS: &str = "attend votre réponse";
+/// The state of an operation in the queue, at the right of its title.
+pub const WAITS: &str = "attend son tour";
+/// The state of an operation that ended with errors, at the right of its title.
+pub const ERRORS: &str = "des erreurs";
 
 fn no_undo(work: &Work) -> String {
     let why = match work {
@@ -573,7 +740,7 @@ pub fn exists(name: &str) -> Said {
 
 /// The indicator's label and tip: `Agents : 1 question, 2 opérations en cours`.
 pub fn label(asking: u32, running: u32) -> String {
-    let asks = (asking > 0).then(|| counted(asking as usize, "question", "questions"));
+    let asks = (asking > 0).then(|| counted(asking as usize, "demande", "demandes"));
     let runs = (running > 0).then(|| {
         let n = counted(running as usize, "opération", "opérations");
         format!("{n} en cours")
@@ -617,7 +784,7 @@ mod tests {
             sources: vec![Source::new(Path::new(r"D:\"), "photos-noel", true)],
             dest: p(dest),
             format: PackFormat::Zip,
-            level: PackLevel::default(),
+            level: PackLevel::Normal,
             delete_after: false,
         }
     }
@@ -818,7 +985,41 @@ mod tests {
         );
         assert_eq!(label(0, 0), "Agents : rien en cours");
         assert_eq!(label(0, 1), "Agents : 1 opération en cours");
-        assert_eq!(label(1, 2), "Agents : 1 question, 2 opérations en cours");
-        assert_eq!(label(2, 0), "Agents : 2 questions");
+        assert_eq!(label(1, 2), "Agents : 1 demande, 2 opérations en cours");
+        assert_eq!(label(2, 0), "Agents : 2 demandes");
+    }
+
+    #[test]
+    fn an_archive_s_extension() {
+        assert_eq!(
+            extension(&p(r"E:\S\photos-noel.zip")).as_deref(),
+            Some("zip")
+        );
+        assert_eq!(extension(&p(r"E:\S\a.TAR.GZ")).as_deref(), Some("TAR.GZ"));
+        assert_eq!(extension(&p(r"E:\S\a.7z")).as_deref(), Some("7z"));
+        assert_eq!(extension(&p(r"E:\S\sans")), None);
+        assert_eq!(extension(&p(r"E:\S\.zip")), None);
+    }
+
+    #[test]
+    fn an_action_has_no_place() {
+        let compress = Work::Compress {
+            sources: vec![Source::new(Path::new(r"D:\"), "photos-noel", true)],
+            dest: p(r"E:\Sauvegarde\photos-noel.zip"),
+            format: PackFormat::Zip,
+            level: PackLevel::Normal,
+            delete_after: false,
+        };
+        let words = AgentWords::of(&compress, true);
+        assert_eq!(words.action.text, "Compresser photos-noel en .zip");
+        assert_eq!(words.from, Some(p(r"D:\")));
+        assert_eq!(words.to, Some(p(r"E:\Sauvegarde")));
+        // from two folders, it has none
+        let mut two = files(r"C:\a", 2);
+        two.extend(files(r"C:\b", 1));
+        let recycle = Work::Recycle { sources: two };
+        let words = AgentWords::of(&recycle, true);
+        assert_eq!(words.action.text, "Mettre 3 éléments à la corbeille");
+        assert_eq!((words.from, words.to), (None, None));
     }
 }

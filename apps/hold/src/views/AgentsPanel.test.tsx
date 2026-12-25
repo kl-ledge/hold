@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import fixture from "../../../../crates/hold-core/tests/fixtures/agents.json";
-import type { AgentOpView, AgentsView } from "../lib/snapshot";
+import type { AgentOpView, AgentView, AgentsView } from "../lib/snapshot";
 
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
@@ -29,10 +29,21 @@ beforeEach(() => onClose.mockReset());
 const closes = (e: KeyboardEvent) => e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "j";
 const panelOf = (view: AgentsView, covered = false) => <AgentsPanel view={view} byKey covered={covered} closes={closes} onClose={onClose} />;
 
+/** The agent `client`, its first session, connected, with `ops`. */
+const agent = (client: string, ops: AgentOpView[]): AgentView => ({
+  name: client,
+  client,
+  harness: null,
+  nth: null,
+  display: client,
+  connected: true,
+  ops,
+});
+
 /** One agent with `op` over a finished rename. */
 function one(op: Partial<AgentOpView>): AgentsView {
   const base = all.agents[0]!.ops.find((o) => o.state === "done")!;
-  return { ...all, asking: 0, running: 0, agents: [{ name: "claude-code", connected: true, ops: [{ ...base, ...op }] }] };
+  return { ...all, asking: 0, running: 0, agents: [agent("claude-code", [{ ...base, ...op }])] };
 }
 const buttons = () =>
   within(screen.getAllByRole("group")[0]!)
@@ -52,13 +63,13 @@ test("each agent has its section, and each line its title, state and detail", ()
     "attend votre réponse",
     "attend votre réponse",
     "62\u00a0%",
-    "en attente",
-    "fini",
+    "attend son tour",
+    "",
     "refusé",
     "arrêté",
     "annulé",
-    "erreurs",
-    "fini",
+    "des erreurs",
+    "",
   ]);
   expect(lines[7]!.textContent).toContain("les 12 fichiers sont revenus dans C:\\Scans");
   expect(within(claude).getAllByRole("progressbar")).toHaveLength(1);
@@ -116,7 +127,7 @@ test("« Détails » unfolds what was not done, and says how many more there are
 });
 
 test("an agent that did nothing yet has its sentence", () => {
-  render(panelOf({ ...all, asking: 0, agents: [{ name: "codex", connected: true, ops: [] }] }));
+  render(panelOf({ ...all, asking: 0, agents: [agent("codex", [])] }));
   expect(screen.getByText("Rien pour l’instant. Ses copies, ses rangements et ses questions s’afficheront ici.")).toBeTruthy();
   expect(document.activeElement).toBe(screen.getByRole("dialog"));
   press("Escape");
@@ -238,7 +249,7 @@ function layOut(places: Record<string, [number, number]>) {
 const lines = (...ops: Partial<AgentOpView>[]): AgentsView => {
   const base = one({}).agents[0]!.ops[0]!;
   const row = (op: Partial<AgentOpView>, id: number) => ({ ...base, id, canUndo: false, ...op });
-  return { ...one({}), agents: [{ name: "claude-code", connected: true, ops: ops.map(row) }] };
+  return { ...one({}), agents: [agent("claude-code", ops.map(row))] };
 };
 const waiting = (title: string): Partial<AgentOpView> => ({ id: 7, title, state: "waiting", canShow: false });
 const running = (title: string): Partial<AgentOpView> => ({ id: 7, title, state: "running", percent: 1, canShow: true });
