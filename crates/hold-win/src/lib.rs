@@ -28,6 +28,7 @@ pub mod extpin;
 pub mod idle;
 pub mod index_dir;
 pub mod instance;
+pub mod known_folders;
 pub mod launch;
 pub mod listing;
 pub mod menu_theme;
