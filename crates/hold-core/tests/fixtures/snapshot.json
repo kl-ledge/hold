@@ -590,6 +590,16 @@
       "context": "both"
     },
     {
+      "keys": "Shift+F2",
+      "action": "compareFolders",
+      "context": "list"
+    },
+    {
+      "keys": "Ctrl+Shift+S",
+      "action": "syncFolders",
+      "context": "list"
+    },
+    {
       "keys": "Ctrl+Alt+T",
       "action": "openTerminal",
       "context": "list"
@@ -1153,6 +1163,7 @@
   "indexTip": "",
   "advanced": null,
   "multiRename": null,
+  "compare": null,
   "settings": {
     "file": {
       "state": "ok"
