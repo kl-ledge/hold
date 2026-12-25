@@ -189,6 +189,8 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     fileColors: [],
     // nothing just copied as text
     copied: null,
+    // the sidebar's PR 2: its settings as Rust publishes them by default
+    sidebar: fixture.sidebar,
     keymap: fixture.keymap,
     update: UPDATES[update],
     // lot 3: no operation, no window (the lot 3 states put theirs with `ops3`)
@@ -1692,11 +1694,21 @@ for (const scene of ["wsl-introuvable", "wsl-casse"]) {
 /** The panel in every state, as Rust gives it (crates/hold-core/tests/fixtures/agents.json). */
 const AGENTS = JSON.parse(fs.readFileSync(path.join(root, "crates/hold-core/tests/fixtures/agents.json"), "utf8"));
 let agentOp = 0;
+/** When the lines that ended ended, as the fixture has it. */
+const ENDED_AT = 1797780780000;
+/** What a line does, without where: `Déplacer 12 fichiers`, `Renommer a en b`. */
+const actionOf = (title) => (title.startsWith("Renommer ") ? title.replace(" → ", " en ") : title.split(" → ")[0]);
 /** A line of the panel. */
 const op = (state, title, status, detail, more = {}) => ({
   id: ++agentOp,
   title,
   titleTip: title,
+  action: actionOf(title),
+  actionTip: actionOf(title),
+  // (where it works: the folder the detail names, « dans D:\\Factures »)
+  from: /^(?:dans|depuis) ([^,]+)/.exec(detail)?.[1] ?? null,
+  to: title.includes(" → ") && !title.startsWith("Renommer ") ? title.split(" → ")[1] : null,
+  endedAt: ["done", "undone", "stopped", "refused", "errors"].includes(state) ? ENDED_AT : null,
   state,
   status,
   percent: null,
@@ -1709,21 +1721,32 @@ const op = (state, title, status, detail, more = {}) => ({
   ...more,
 });
 const asks = (title, detail) => op("approval", title, "attend votre réponse", detail, { canShow: false });
-const moving = () => op("running", "Déplacer 12 fichiers → D:\\Factures", `62${NBSP}%`, "184 Mo/s · encore 0:41", { percent: 62 });
+const moving = () =>
+  op("running", "Déplacer 12 fichiers → D:\\Factures", `62${NBSP}%`, "184 Mo/s · encore 0:41", {
+    percent: 62,
+    from: "D:\\Téléchargements",
+  });
 const undoable = { canUndo: true };
-const renamed = () => op("done", "Renommer scan.pdf → facture-12.pdf", "fini", "dans D:\\Factures", undoable);
+const renamed = () => op("done", "Renommer scan.pdf → facture-12.pdf", "", "dans D:\\Factures", undoable);
 /** codex, gone. */
 const codex = () => ({
   name: "codex",
+  client: "codex-mcp-client",
+  harness: "codex",
+  nth: null,
+  display: "Codex",
   connected: false,
   ops: [
-    op("done", "Compresser photos-noel → photos-noel.zip", "fini", "dans E:\\Sauvegarde, 214 Mo", undoable),
-    op("done", "Créer le dossier 2026-12", "fini", "dans E:\\Sauvegarde", undoable),
+    op("done", "Compresser photos-noel → photos-noel.zip", "", "dans E:\\Sauvegarde, 214 Mo", undoable),
+    op("done", "Créer le dossier 2026-12", "", "dans E:\\Sauvegarde", undoable),
   ],
 });
 /** The panel with claude-code's `ops`, then `others`. */
 function agentsView(ops, others = []) {
-  const agents = [{ name: "claude-code", connected: true, ops }, ...others];
+  const agents = [
+    { name: "claude-code", client: "claude-code", harness: "claude", nth: null, display: "Claude Code", connected: true, ops },
+    ...others,
+  ];
   const all = agents.flatMap((a) => a.ops);
   const asking = all.filter((o) => o.state === "approval" || o.state === "asking").length;
   const running = all.filter((o) => o.state === "running" || o.state === "waiting").length;
@@ -1756,8 +1779,20 @@ const file = (path) => ({ path, folder: false });
 const folder = (path) => ({ path, folder: true });
 /** Each scene sets the snapshot's agents, and the question on screen. */
 const AGENT_SCENES = {
-  repos: (s) => (s.agents = agentsView([renamed()])),
+  repos: (s) => (s.agents = agentsView([renamed()], [codex()])),
   travail: (s) => (s.agents = agentsView([moving()])),
+  // (two agents at work: « 2 en cours », docs/mockups/agents-visuel)
+  deuxtravail: (s) =>
+    (s.agents = agentsView(
+      [moving()],
+      [
+        {
+          ...codex(),
+          connected: true,
+          ops: [op("waiting", "Copier 48 fichiers → E:\\Sauvegarde", "attend son tour", "depuis D:\\photos", { canShow: false })],
+        },
+      ],
+    )),
   question: (s) => (s.agents = agentsView(usual(), [codex()])),
   vide: (s) => (s.agents = agentsView([])),
   lignes: (s) => (s.agents = AGENTS.conflict.agents),
@@ -1767,7 +1802,7 @@ const AGENT_SCENES = {
       op(
         "done",
         "Déplacer « Compte rendu de la réuni…version finale.docx » → D:\\Projets\\…\\Comptes rendus",
-        "fini",
+        "",
         "depuis C:\\Users\\moi\\…\\Téléchargements",
         undoable,
       ),
@@ -1808,6 +1843,15 @@ for (const [name, set] of Object.entries(AGENT_SCENES)) {
   LOT6[`agents-${name}`] = (s) => {
     s.ops = structuredClone(s.ops);
     set(s);
+    // (each agent as Rust names it, where a scene gives its name only)
+    for (const a of s.agents?.agents ?? []) {
+      a.client ??= a.name;
+      a.harness ??= a.client === "claude-code" ? "claude" : a.client === "codex" ? "codex" : null;
+      a.nth ??= null;
+      a.display ??= { claude: "Claude Code", codex: "Codex" }[a.harness] ?? a.client;
+    }
+    // (the lines that ended, ended 2 minutes ago, as the mockup dates them)
+    return { now: ENDED_AT + 2 * 60_000 };
   };
   for (const size of [
     [1180, 760],
@@ -1815,7 +1859,7 @@ for (const [name, set] of Object.entries(AGENT_SCENES)) {
     [683, 384],
   ]) {
     // (`barre`: the title bar alone, the panel closed)
-    for (const barre of ["repos", "travail", "question", "tout"].includes(name) ? ["", "barre-"] : [""]) {
+    for (const barre of ["repos", "travail", "deuxtravail", "question", "tout"].includes(name) ? ["", "barre-"] : [""]) {
       STATES.push({ name: `agents-${barre}${name}-${size[0]}x${size[1]}`, state: "normal", split: true, ops6: `agents-${name}`, size });
     }
   }
@@ -1827,6 +1871,15 @@ STATES.push(
 );
 // (under 560 px of height the section scrolls in .hold-set-scroll, not in its form: 0.8.1)
 STATES.at(-1).settingsAct = { scrollEnd: ".hold-set-scroll" };
+
+// Barre latérale, PR 5: Paramètres › Barre latérale (mockup barre-laterale, « Les réglages »), at rest and with Récents checked
+LOT6["barre-recents"] = (s) => {
+  s.settings.values.sidebar.sections = s.settings.values.sidebar.sections.map((x) => (x.id === "recents" ? { ...x, shown: true } : x));
+};
+STATES.push(
+  { name: "parametres-barre", state: "normal", settingsSection: "Barre latérale" },
+  { name: "parametres-barre-recents", state: "normal", ops6: "barre-recents", settingsSection: "Barre latérale" },
+);
 
 // ---- Lot 8: Ctrl M, the multi-rename (docs/mockups/lot-8, « Renommage multiple » and « Renommage refusé ») ----
 

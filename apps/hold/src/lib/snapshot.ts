@@ -151,6 +151,8 @@ export type Action =
   | "advancedSearchContent"
   | "searchStop"
   | "settings"
+  /** Ctrl Maj B: the sidebar shown or hidden (`sidebar.visible`), in both schemes. */
+  | "toggleSidebar"
   | "openTerminal"
   /** Ctrl =, Ctrl - and Ctrl 0: « Taille de l'interface » a step up, down, back to 100 %. */
   | "uiScaleUp"
@@ -541,6 +543,8 @@ export interface Snapshot {
   fileColors: string[];
   /** The last paths or names the clipboard took (Ctrl Maj C, Ctrl Alt C, the menu): where they were taken lights up once. */
   copied: Copied | null;
+  /** The sidebar: its settings, Windows' folders, the recent folders and the row lit. The favourites and the drives are `favorites` and `drives`: the bar does not copy them. */
+  sidebar: SidebarView;
 }
 
 /** What of a tab was copied as text: a row, the marked entries, or the open folder. */
@@ -620,14 +624,18 @@ export type SettingChange =
   /** Only in `last.change`, never sent: what a change of Favoris did (`favoriteEdit`). Once `undone`, it stays this. */
   | { key: "favorite"; value: FavoriteDone }
   /** Only in `last.change`, never sent: what a change of Raccourcis clavier did (`keymapSet`, `keymapReset`, `keymapScheme`, the import, the export). Once `undone`, it stays this. */
-  | { key: "keys"; value: KeyDone };
+  | { key: "keys"; value: KeyDone }
+  /** Barre latérale (Paramètres and the bar itself). */
+  | SidebarChange;
 
 /** A section « Rétablir cette rubrique » resets (Favoris has none). */
-export type SettingsSection = "general" | "display" | "panes" | "commandLine" | "copies" | "search" | "archives" | "viewer";
+export type SettingsSection = "general" | "display" | "panes" | "sidebar" | "commandLine" | "copies" | "search" | "archives" | "viewer";
 /** How many settings of each section are not at their default (« Rétablir cette rubrique » greyed at 0). */
 export type NotDefault = Record<SettingsSection, number> & {
   /** Raccourcis clavier: the lines changed (« 2 modifiés »). */
   keys: number;
+  /** Barre latérale: each of Windows' folders counts by itself; the sections' order, boxes and folds as one. */
+  sidebar: number;
 };
 
 /** Thème: « Comme Berth », « Comme Windows », Clair, Sombre. */
@@ -682,6 +690,88 @@ export interface NewTabSort {
 export type NewTabPath = "same" | "home";
 /** Where a new tab goes: after the active one, or at the end. */
 export type NewTabAt = "afterActive" | "end";
+/** The side the sidebar is on. */
+export type SidebarSide = "left" | "right";
+/** How a drive's room shows in the sidebar: a gauge and the numbers, the numbers, nothing. */
+export type DriveSpace = "gauge" | "number" | "none";
+/** A section of the sidebar Hold knows; an id Hold does not know (a newer Hold's `connections`) stays in `settings.json` and is shown nowhere. */
+export type SectionId = "favorites" | "folders" | "drives" | "recents";
+/** One of Windows' folders the sidebar may show. */
+export type FolderId = "desktop" | "documents" | "downloads" | "pictures" | "music" | "videos";
+/** A section of the sidebar: Paramètres' box (`shown`) and its title folded in the bar. */
+export interface SidebarSection {
+  id: SectionId;
+  shown: boolean;
+  folded: boolean;
+}
+/** Windows' folders checked. */
+export type SidebarFolders = Record<FolderId, boolean>;
+/** The sidebar as `settings.json` writes it (`values.sidebar`, `defaults.sidebar`). */
+export interface SidebarPrefs {
+  visible: boolean;
+  side: SidebarSide;
+  /** In pixels at 100 %, 160 to 360. */
+  width: number;
+  /** As written: the known sections, and the entries Hold does not know, kept in their place. Use `Snapshot.sidebar.settings.sections` to draw. */
+  sections: Array<SidebarSection | Record<string, unknown>>;
+  folders: SidebarFolders;
+  driveSpace: DriveSpace;
+  /** 5, 10 or 15. */
+  recents: 5 | 10 | 15;
+}
+/** The sidebar's settings as the bar uses them (`Snapshot.sidebar.settings`): the known sections only, in their order. */
+export interface SidebarSettings extends Omit<SidebarPrefs, "sections"> {
+  sections: SidebarSection[];
+}
+/** One of Windows' folders in the sidebar. */
+export interface SidebarFolderRow {
+  id: FolderId;
+  /** Its French name (« Téléchargements »). */
+  name: string;
+  path: string;
+}
+/** A recent folder in the sidebar. */
+export interface SidebarRecentRow {
+  /** The last part of the path. */
+  name: string;
+  path: string;
+}
+/** `Snapshot.sidebar`. */
+export interface SidebarView {
+  settings: SidebarSettings;
+  /** Windows' folders found and checked, in the spec's order (empty until the sidebar's PR 3). */
+  folders: SidebarFolderRow[];
+  /** The recent folders, the most recent first, as many as `settings.recents` (empty until the sidebar's PR 3). */
+  recents: SidebarRecentRow[];
+  /** The row lit: `favorite:<tree path>`, `folder:<id>`, `drive:<root>`, `recent:<index>`; `null` while none is (always until the sidebar's PR 3). */
+  lit: string | null;
+}
+/**
+ * Where a section moves: one place up or down, past the known section beside it (the keyboard), or
+ * just before or after another section (a drag dropped on its upper or lower half).
+ */
+export type SectionMoveTo = "up" | "down" | { before: SectionId } | { after: SectionId };
+/**
+ * What `settings_apply` takes for the sidebar, as a `SettingChange` does (`{ key, value }`).
+ * Part of `SettingChange`; only Paramètres sends them, so `last.change` is one of these (or
+ * `{ key: "reset", value: "sidebar" }`) only once it does. Ctrl Maj B is no last change, as Ctrl H is not.
+ * `sidebarWidth` and a fold (`sidebarSectionFolded`) are kept without a last change, and Annuler skips them.
+ * Undone, a change says the value put back (a box: `on` as it was), and a move says the move.
+ */
+export type SidebarChange =
+  | { key: "sidebarVisible"; value: boolean }
+  | { key: "sidebarSide"; value: SidebarSide }
+  /** Brought into 160 to 360. */
+  | { key: "sidebarWidth"; value: number }
+  | { key: "sidebarSectionShown"; value: { id: SectionId; on: boolean } }
+  | { key: "sidebarSectionFolded"; value: { id: SectionId; on: boolean } }
+  /** One change, which Annuler undoes at once. A move that leaves the order as it is changes nothing. */
+  | { key: "sidebarMove"; value: { id: SectionId; to: SectionMoveTo } }
+  | { key: "sidebarFolder"; value: { id: FolderId; on: boolean } }
+  | { key: "sidebarDriveSpace"; value: DriveSpace }
+  /** 5, 10 or 15; another changes nothing. */
+  | { key: "sidebarRecents"; value: 5 | 10 | 15 };
+
 /** « Terminal Windows » or « Console Windows ». */
 export type TerminalHost = "wt" | "console";
 /** PowerShell 7, Windows PowerShell, Invite de commandes, a WSL distribution. */
@@ -741,6 +831,7 @@ export interface Prefs {
   };
   viewer: { wrap: boolean; lineNumbers: boolean; encoding: ViewerEncoding };
   keyScheme: KeyScheme;
+  sidebar: SidebarPrefs;
 }
 
 /** Berth's accent, when Berth is installed. */
@@ -1157,8 +1248,18 @@ export interface AgentOpView {
   title: string;
   /** The same, nothing cut: the tooltip. */
   titleTip: string;
+  /** What it does, without where, with how many were not done or were before it stopped: `Déplacer 12 fichiers`, `Copier 12 fichiers, 2 non copiés`. */
+  action: string;
+  /** The same, nothing cut. */
+  actionTip: string;
+  /** The folder it acts in or takes from, whole; `null` when that is several. */
+  from: string | null;
+  /** The folder it puts things in, whole, when that is another. */
+  to: string | null;
+  /** When it ended, in milliseconds since 1970; `null` before. */
+  endedAt: number | null;
   state: AgentRowState;
-  /** The state in words, at the right: `attend votre réponse`, `62 %`, `fini`. */
+  /** The state in words, at the right: `attend votre réponse`, `62 %`, `attend son tour`; empty once done. */
   status: string;
   /** The bar, 0 to 100, while it is under way. */
   percent: number | null;
@@ -1176,9 +1277,21 @@ export interface AgentOpView {
   canShow: boolean;
 }
 
-/** An agent and its operations: the questions, what is under way, then the rest, the latest first. */
+/** A harness whose logo Hold draws. */
+export type Harness = "claude" | "codex" | "cursor" | "omp";
+
+/** An agent and its operations: the requests, what is under way, then the rest, the latest first. */
 export interface AgentView {
+  /** Its name: `client`, and its number from the second session on (`claude-code 2`). */
   name: string;
+  /** The name its MCP client gives, as it gives it: `claude-code`. */
+  client: string;
+  /** The harness recognised in that name; `null` for another, drawn with its initials. */
+  harness: Harness | null;
+  /** Its number from the second session of one name on: 2, 3…; `null` for the first. */
+  nth: number | null;
+  /** What the panel calls it: `Claude Code`, or `client` for another. */
+  display: string;
   connected: boolean;
   ops: AgentOpView[];
 }
@@ -1196,11 +1309,11 @@ export interface ApprovalView {
 /** What the « Agents » panel shows, and its indicator. */
 export interface AgentsView {
   agents: AgentView[];
-  /** How many questions wait for an answer. */
+  /** How many requests wait for an answer. */
   asking: number;
   /** How many operations are under way, or wait for their turn. */
   running: number;
-  /** The indicator's label and tip: `Agents : 1 question, 1 opération en cours`. */
+  /** The indicator's label and tip: `Agents : 1 demande, 1 opération en cours`. */
   label: string;
   approval: ApprovalView | null;
 }
@@ -1444,7 +1557,7 @@ export interface KeysView {
   /** Lines changed: « + 2 changements ». */
   changes: number;
   categories: KeyCategoryView[];
-  /** The 131 lines, in order. */
+  /** The 132 lines, in order. */
   rows: KeyRow[];
   schemeDiff: SchemeDiffRow[];
   /** From the last `keymapPreview`; `null` before one, after an import, once the window closes. */
