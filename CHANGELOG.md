@@ -2,6 +2,17 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
+## Unreleased
+
+### Changes
+
+- the import of Total Commander's settings (`wincmd.ini`), announced for lot 6, is dropped at the owner's request: it will not be made, not even later
+
+### Fixes
+
+- copying a path (Ctrl Maj C, « Copier le chemin ») or names (Ctrl Alt C) lights the rows up in green for a moment, once the clipboard has them; the path line, when it is the open folder's. When the clipboard refuses, the alert line says so. Nothing showed either
+- a `settings.json` of an older version is now written once at launch at the current version, as the lot 6 spec says: until then it stayed at its version, and a `"letters": "commandLine"` put back by hand, as 0.6.0 told whoever wanted it, was taken away again at each launch. Only `version` and what the migration changes differ; the file as it was is kept beside it as `settings.json.v2` (or `.v1`)
+
 ## 0.9.0 - 2026-12-25
 
 AI agents (Claude Code and other MCP clients, on Windows or in WSL) can now act on files through Hold, with `hold-mcp.exe`, which the installer brings: copy, move, rename, pack, extract, put in the recycle bin, with Hold open or closed. Nothing is replaced or deleted for good without an answer in Hold, and the « Agents » panel shows, stops and undoes what they do. How to connect one: `docs/agents.md` (French).
