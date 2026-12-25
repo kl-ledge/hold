@@ -138,11 +138,16 @@ async function render(browser, base, shot) {
   await context.addInitScript(
     ({ snap, served, text }) => {
       let callbacks = 0;
+      // the handlers the views listen with, so that a scene can publish a later snapshot as Rust does
+      const handlers = new Map();
+      const listening = {};
+      window.__holdEmit = (event, payload) => (listening[event] ?? []).forEach((id) => handlers.get(id)?.({ event, id, payload }));
       window.__TAURI_INTERNALS__ = {
         metadata: { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } },
-        transformCallback: () => ++callbacks,
+        transformCallback: (callback) => (handlers.set(++callbacks, callback), callbacks),
         invoke: async (cmd, args) => {
           if (cmd === "get_snapshot") return snap;
+          if (cmd === "plugin:event|listen") return ((listening[args.event] ??= []).push(args.handler), args.handler);
           if (cmd === "preview_text") return text;
           // Raccourcis clavier: what the scene's combination answers (states.cjs, lot 6)
           if (cmd === "keymap_try") return snap.keyTry ?? { kind: "free", keys: args.keys, shown: args.keys };
@@ -185,6 +190,12 @@ async function render(browser, base, shot) {
     await page.waitForSelector(".hold-settings");
     await page.evaluate(() => document.fonts.ready);
     await page.click(`.hold-set-nav-item >> text="${shot.settingsSection}"`);
+    // (a change Rust publishes after the opening: the bottom line says it, with Annuler)
+    if (shot.settingsAct?.last)
+      await page.evaluate((next) => window.__holdEmit("hold://snapshot", next), {
+        ...snapshot,
+        settings: { ...snapshot.settings, last: shot.settingsAct.last },
+      });
     if (shot.settingsAct?.type) await page.fill(".hold-set-search input", shot.settingsAct.type);
     if (shot.settingsAct?.click) await page.click(shot.settingsAct.click);
     if (shot.settingsAct?.key) await page.keyboard.press(shot.settingsAct.key);
