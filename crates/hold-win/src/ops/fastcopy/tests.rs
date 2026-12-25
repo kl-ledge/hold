@@ -1838,8 +1838,8 @@ fn copy_to_cut() {
     );
 }
 
-/// Windows shutting down, a power cut, the Task Manager: Hold ends in the middle of a file. What
-/// is there under the file's own name is whole, or is not there.
+/// Windows shutting down, the Task Manager: Hold ends in the middle of a file. What is there has not
+/// the file's own name.
 #[test]
 fn a_copy_cut_by_the_end_of_its_process_never_looks_whole() {
     let b = Scratch::new("cut");
@@ -1873,7 +1873,11 @@ fn a_copy_cut_by_the_end_of_its_process_never_looks_whole() {
             (e.file_name(), bytes.len(), good)
         })
         .collect();
-    assert!(!dst.join("source/gros.bin").exists(), "{left:?}");
+    let [(name, _, good)] = &left[..] else {
+        panic!("one file was begun: {left:?}");
+    };
+    assert!(name.to_string_lossy().ends_with(".holdpart"), "{left:?}");
+    assert!(*good < big.len(), "it was cut before its end: {left:?}");
 }
 
 /// A name that has no room for the temporary one's additions is copied all the same, in bytes too
@@ -1892,8 +1896,8 @@ fn a_name_as_long_as_they_come_is_copied() {
     for n in &names {
         let bytes = n.repeat(PART_MIN as usize / n.len() + 1);
         std::fs::write(long_path_buf(&src.join(n)), bytes).unwrap();
-        let part = part_name(&dst.join(n), "4294967295-99999");
-        assert!(part.file_name().unwrap().len() <= NAME_MAX);
+        let part = part_name(&dst.join(n));
+        assert!(part.file_name().unwrap().len() <= PART_NAME_MAX);
     }
     let sources: Vec<_> = names.iter().map(|n| src.join(n)).collect();
     assert!(transfer(Transfer::Copy, &sources, &dst, Arc::new(tracker())).unwrap());
@@ -1957,4 +1961,47 @@ fn a_file_looked_at_as_it_is_whole_gets_its_name() {
     give_name(&tmp, &dst).unwrap();
     looks.join().unwrap();
     assert_eq!(std::fs::read(&dst).unwrap(), b"neuf");
+}
+
+/// A share that lets files be added and none be renamed or deleted: the copy arrives all the same,
+/// and only the first file leaves its temporary one, which nobody may take away.
+#[test]
+fn a_folder_that_lets_nothing_be_renamed_is_copied_into() {
+    let b = Scratch::new("drop");
+    let (src, dst) = (b.0.join("source"), b.0.join("cible"));
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::create_dir_all(&dst).unwrap();
+    let mut sources = Vec::new();
+    for i in 0..3u8 {
+        let p = src.join(format!("f{i}.bin"));
+        std::fs::write(&p, vec![i + 1; PART_MIN as usize]).unwrap();
+        sources.push(p);
+    }
+    let icacls = |args: &[&str]| {
+        let out = std::process::Command::new("icacls")
+            .arg(&dst)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    // (everyone: may not delete, here and in the files to come)
+    icacls(&["/deny", "*S-1-1-0:(OI)(CI)(DE,DC)"]);
+    let mut t = tracker();
+    t.quiet = true;
+    let t = Arc::new(t);
+    let out = carry_out(&sources, &dst, &t, 1, (false, false), HashSet::new());
+    let parts = parts_left(&dst);
+    let arrived: Vec<_> = (0..3u8)
+        .map(|i| std::fs::read(dst.join(format!("f{i}.bin"))).ok())
+        .collect();
+    icacls(&["/remove:d", "*S-1-1-0", "/T"]);
+    assert!(out.failed.is_empty() && !out.cancelled, "{:?}", out.codes);
+    for (i, bytes) in arrived.iter().enumerate() {
+        assert_eq!(
+            bytes.as_deref(),
+            Some(&vec![i as u8 + 1; PART_MIN as usize][..])
+        );
+    }
+    assert_eq!(parts, 1);
 }
