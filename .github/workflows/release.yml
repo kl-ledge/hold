@@ -26,11 +26,14 @@
 # A pushed pre-release tag publishes a pre-release without latest.json. Nothing is
 # published from workflow_dispatch, even on a tag.
 #
-# The checks are not run again: `checks` waits for CI and CI Windows of the tagged commit
-# (tools/release/wait-for-ci.sh) while `build` works, and nothing is published unless both
-# passed. A workflow whose pull request run tested the tagged commit's very tree counts as
-# passed at once (tools/release/pr-proof.mjs); without that proof, main's run is waited for.
-# The tag can so be pushed as soon as the release pull request is merged.
+# The checks are not run again: `checks` waits for the smoke test, CI and CI Windows of the
+# tagged commit (tools/release/wait-for-ci.sh) while `build` works, and nothing is published
+# unless all three passed. A workflow whose pull request run tested the tagged commit's very
+# tree counts as passed at once (tools/release/pr-proof.mjs); without that proof, main's run
+# is waited for. The smoke test (build-windows.yml: the installer installed and driven) runs
+# on the release pull request only, so for it that proof is the only way: the release pull
+# request passes the smoke test, up to date with main, before it is merged. The tag can so be
+# pushed as soon as the release pull request is merged.
 #
 # Two jobs keep the signing key away from a token that can write: `build` holds the
 # signing secrets with a read-only GITHUB_TOKEN and uploads the bundle as an artifact;
