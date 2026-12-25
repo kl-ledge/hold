@@ -13,6 +13,8 @@ use crate::finder::{FindSkip, FindSource, Member, members_of};
 /// Windows' `ERROR_SHARING_VIOLATION` and `ERROR_LOCK_VIOLATION`.
 const SHARING_VIOLATION: i32 = 32;
 const LOCK_VIOLATION: i32 = 33;
+/// Windows' `ERROR_DEVICE_NOT_CONNECTED`: the drive was unplugged.
+const DEVICE_NOT_CONNECTED: u32 = 1167;
 
 /// How many entries a listing hands over at once.
 const LIST_BATCH: usize = 4096;
@@ -26,10 +28,7 @@ impl FindSource for WinFind {
         hold_win::listing::list_dir(dir, LIST_BATCH, &|| false, &mut |batch| {
             entries.extend(batch)
         })
-        .map_err(|e| match e {
-            ListError::NotFound | ListError::NoMedia | ListError::NotReady => FindSkip::Gone,
-            _ => FindSkip::Refused,
-        })?;
+        .map_err(|e| skip_of_listing(&e))?;
         Ok(entries)
     }
 
@@ -56,10 +55,22 @@ impl FindSource for WinFind {
     }
 }
 
+/// Why a folder could not be listed. A drive unplugged meanwhile is gone (decision 74): the
+/// measure asks its root and stops with what it found. Only the walks read it this way: a pane
+/// still lists `ListError::Os(1167)` as before.
+fn skip_of_listing(e: &ListError) -> FindSkip {
+    match e {
+        ListError::NotFound | ListError::NoMedia | ListError::NotReady => FindSkip::Gone,
+        ListError::Os(DEVICE_NOT_CONNECTED) => FindSkip::Gone,
+        _ => FindSkip::Refused,
+    }
+}
+
 /// Why a file could not be opened.
 fn skip_of(e: &io::Error) -> FindSkip {
     match e.raw_os_error() {
         Some(SHARING_VIOLATION | LOCK_VIOLATION) => FindSkip::Locked,
+        Some(e) if e == DEVICE_NOT_CONNECTED as i32 => FindSkip::Gone,
         _ if e.kind() == io::ErrorKind::NotFound => FindSkip::Gone,
         _ => FindSkip::Refused,
     }
@@ -124,6 +135,26 @@ mod tests {
             regex: false,
         });
         rule
+    }
+
+    /// Decision 74: a drive unplugged meanwhile (`ERROR_DEVICE_NOT_CONNECTED`, 1167) is gone, not
+    /// refused, so the measure stops with what it found; a folder refused stays refused.
+    #[test]
+    fn a_drive_unplugged_is_gone_not_refused() {
+        for e in [
+            ListError::NotFound,
+            ListError::NoMedia,
+            ListError::NotReady,
+            ListError::Os(DEVICE_NOT_CONNECTED),
+        ] {
+            assert_eq!(skip_of_listing(&e), FindSkip::Gone, "{e:?}");
+        }
+        for e in [ListError::AccessDenied, ListError::Os(1117)] {
+            assert_eq!(skip_of_listing(&e), FindSkip::Refused, "{e:?}");
+        }
+        let unplugged = io::Error::from_raw_os_error(DEVICE_NOT_CONNECTED as i32);
+        assert_eq!(skip_of(&unplugged), FindSkip::Gone);
+        assert_eq!(skip_of(&io::Error::from_raw_os_error(5)), FindSkip::Refused);
     }
 
     #[test]
