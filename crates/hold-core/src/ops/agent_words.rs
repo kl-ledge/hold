@@ -7,6 +7,8 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+
 use super::messages::{counted, items};
 use super::request::{Done, LeftOut, Mode, Source, Work};
 use crate::format::size_fr;
@@ -62,10 +64,71 @@ impl Said {
     }
 }
 
+/// What an operation does, for the panel to tell without reading its words: a permanent deletion
+/// is drawn apart.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentOpKind {
+    /// « Copier ».
+    Copy,
+    /// « Déplacer ».
+    Move,
+    /// « Dupliquer ».
+    Duplicate,
+    /// « Mettre à la corbeille ».
+    Recycle,
+    /// « Supprimer définitivement ».
+    DeletePermanently,
+    /// « Renommer ».
+    Rename,
+    /// « Créer le dossier ».
+    NewFolder,
+    /// « Créer le fichier ».
+    NewFile,
+    /// « Extraire », from one archive or several, or one of its members opened.
+    Extract,
+    /// « Compresser ».
+    Compress,
+    /// « Tester » archives.
+    Check,
+    /// « Annuler »: the undo of another operation. The default only for `AgentWords`'s `Default`,
+    /// never published: every operation's words come from [`AgentWords::of`] or
+    /// [`AgentWords::undo`].
+    #[default]
+    Undo,
+}
+
+impl AgentOpKind {
+    /// What `work` does.
+    pub fn of(work: &Work) -> Self {
+        match work {
+            Work::Transfer {
+                mode: Mode::Copy, ..
+            } => Self::Copy,
+            Work::Transfer {
+                mode: Mode::Move, ..
+            } => Self::Move,
+            Work::Duplicate { .. } => Self::Duplicate,
+            Work::Recycle { .. } => Self::Recycle,
+            Work::Delete { .. } => Self::DeletePermanently,
+            // (a multiple renaming is a renaming for the panel: it destroys nothing)
+            Work::Rename { .. } | Work::MultiRename { .. } => Self::Rename,
+            Work::NewFolder { .. } => Self::NewFolder,
+            Work::NewFile { .. } => Self::NewFile,
+            Work::Extract { .. } | Work::Unpack { .. } | Work::OpenMember { .. } => Self::Extract,
+            Work::Compress { .. } => Self::Compress,
+            Work::Check { .. } => Self::Check,
+            Work::Steps(_) => Self::Undo,
+        }
+    }
+}
+
 /// What the panel says of an operation, made once from its work: the panel is drawn many times a
 /// second, and an operation may have 10 000 items.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AgentWords {
+    /// What it does.
+    pub kind: AgentOpKind,
     /// `Déplacer 12 fichiers → D:\Factures`.
     pub title: Said,
     /// The verb and what it acts on, without where: `Déplacer 12 fichiers`.
@@ -88,6 +151,7 @@ impl AgentWords {
     /// The words of `work`, which can be undone or not where it acts.
     pub fn of(work: &Work, undoable: bool) -> Self {
         Self {
+            kind: AgentOpKind::of(work),
             title: Said::both(|whole| title(work, undoable, whole)),
             action: Said::both(|whole| action(work, whole)),
             from: from(work),
@@ -107,6 +171,7 @@ impl AgentWords {
     pub fn undo(&self) -> Self {
         let title = |t: &str| format!("Annuler : {t}");
         Self {
+            kind: AgentOpKind::Undo,
             title: Said {
                 text: title(&self.title.text),
                 tip: title(&self.title.tip),
@@ -1012,6 +1077,48 @@ mod tests {
         assert_eq!(label(0, 1), "Agents : 1 opération en cours");
         assert_eq!(label(1, 2), "Agents : 1 demande, 2 opérations en cours");
         assert_eq!(label(2, 0), "Agents : 2 demandes");
+    }
+
+    /// The panel tells a permanent deletion by its kind, never by its words.
+    #[test]
+    fn each_work_has_its_kind() {
+        let kind = |work: &Work| AgentWords::of(work, true).kind;
+        let delete = Work::Delete {
+            sources: files(r"D:\x", 3),
+            seen: Vec::new(),
+        };
+        assert_eq!(kind(&delete), AgentOpKind::DeletePermanently);
+        assert_eq!(
+            kind(&transfer(Mode::Copy, files(r"D:\x", 1), r"E:\")),
+            AgentOpKind::Copy
+        );
+        assert_eq!(
+            kind(&transfer(Mode::Move, files(r"D:\x", 1), r"E:\")),
+            AgentOpKind::Move
+        );
+        let recycle = Work::Recycle {
+            sources: files(r"D:\x", 1),
+        };
+        assert_eq!(kind(&recycle), AgentOpKind::Recycle);
+        assert_eq!(kind(&compress(r"E:\a.zip")), AgentOpKind::Compress);
+        let folder = Work::NewFolder { path: p(r"D:\x\y") };
+        assert_eq!(kind(&folder), AgentOpKind::NewFolder);
+        let renamed = Work::MultiRename {
+            dir: p(r"D:\x"),
+            names: vec![("a.txt".into(), "b.txt".into())],
+        };
+        assert_eq!(kind(&renamed), AgentOpKind::Rename);
+        assert_eq!(kind(&Work::Steps(Vec::new())), AgentOpKind::Undo);
+        assert_eq!(
+            AgentWords::of(&delete, false).undo().kind,
+            AgentOpKind::Undo
+        );
+        let named = |k: AgentOpKind| serde_json::to_string(&k).unwrap();
+        assert_eq!(
+            named(AgentOpKind::DeletePermanently),
+            r#""deletePermanently""#
+        );
+        assert_eq!(named(AgentOpKind::NewFolder), r#""newFolder""#);
     }
 
     #[test]

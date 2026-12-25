@@ -46,6 +46,7 @@ test("every command has an intent with its own argument names", async () => {
     [() => intents.tabSelect(3), "tab_select", { tab: 3 }],
     [() => intents.tabClose(3), "tab_close", { tab: 3 }],
     [() => intents.tabLock(3), "tab_lock", { tab: 3 }],
+    [() => intents.tabOpen(3, "D:\\x"), "tab_open", { tab: 3, path: "D:\\x" }],
     [() => intents.driveOpen(3, "C:\\"), "drive_open", { tab: 3, root: "C:\\" }],
     [() => intents.favoriteOpen(3, "D:\\Projets"), "favorite_open", { tab: 3, path: "D:\\Projets" }],
     [() => intents.favoriteAdd(3), "favorite_add", { tab: 3 }],

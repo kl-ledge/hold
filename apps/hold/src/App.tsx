@@ -29,6 +29,7 @@ import { Pane } from "./views/Pane";
 import { PreviewPane, type PreviewPaneHandle } from "./views/PreviewPane";
 import type { JumpMode } from "./views/QuickJump";
 import type { SearchFieldHandle } from "./views/SearchField";
+import { Sidebar } from "./views/Sidebar";
 import { TitleBar } from "./views/TitleBar";
 import { Viewer, type ViewerHandle } from "./views/Viewer";
 
@@ -58,6 +59,8 @@ interface Jump {
 
 /** The window's height under which the panes' status lines fold into the command line (spec 0.8.1). */
 const LOW = "(height < 480px)";
+/** The window's width under which the sidebar leaves the panes their room, and opens over them (spec, « Fenêtre étroite »). */
+const NARROW_BAR = "(width < 800px)";
 /** The actions of the command line: none while it is hidden. */
 const LINE_ACTIONS: readonly unknown[] = [
   "commandLine",
@@ -218,6 +221,51 @@ export function App() {
     if (has instanceof HTMLElement && has.closest(".hold-agents, .hold-agents-chip")) has.blur();
   }, []);
   const closesAgents = useCallback((event: KeyboardEvent) => matchKey(keymap.current, pressOf(event)) === "showAgents", []);
+
+  // ---- the sidebar ----
+  // under 800 px it is not drawn beside the panes (its setting unchanged): the button opens it over them
+  const narrowBar = useMedia(NARROW_BAR);
+  const [over, setOver] = useState(false);
+  if (over && !narrowBar) setOver(false);
+  const sidebarOn = snapshot?.sidebar.settings.visible ?? false;
+  const barNow = useRef({ narrow: narrowBar, on: sidebarOn });
+  useLayoutEffect(() => {
+    barNow.current = { narrow: narrowBar, on: sidebarOn };
+  }, [narrowBar, sidebarOn]);
+  // the button and Ctrl Maj B: the setting, or in a narrow window the bar over the panes (shown first if it was not)
+  const toggleSidebar = useCallback(() => {
+    const { narrow, on } = barNow.current;
+    if (narrow && on) {
+      setOver((o) => !o);
+      return;
+    }
+    send("act", intents.act("toggleSidebar", layout.current.pageRows, layout.current.columns));
+    if (narrow) setOver(true);
+  }, []);
+  const hideSidebar = useCallback(() => {
+    setOver(false);
+    if (barNow.current.on) send("act", intents.act("toggleSidebar", layout.current.pageRows, layout.current.columns));
+  }, []);
+  const closeOver = useCallback(() => setOver(false), []);
+  // over the panes, it closes with Échap and a press out of it
+  useEffect(() => {
+    if (!over) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || (event.target instanceof Element && event.target.closest('[role="menu"]'))) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setOver(false);
+    };
+    const onDown = (event: MouseEvent) => {
+      if (event.target instanceof Element && !event.target.closest(".hold-side, [data-side-toggle]")) setOver(false);
+    };
+    window.addEventListener("keydown", onKey, true);
+    document.addEventListener("mousedown", onDown, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("mousedown", onDown, true);
+    };
+  }, [over]);
 
   // ---- the quick jump ----
   // (the ref answers the keys pressed before the next render)
@@ -463,6 +511,10 @@ export function App() {
         openAgents(true);
         return;
       }
+      if (action === "toggleSidebar") {
+        toggleSidebar();
+        return;
+      }
       if (action === "favorites") {
         showFavorites(activePane.current);
         return;
@@ -537,7 +589,7 @@ export function App() {
       steer.current++;
       send("act", intents.act(action, layout.current.pageRows, layout.current.columns));
     },
-    [complete, insert, leave, openAgents, openFilter, setText, showDrives, showFavorites, showFolders, steer, takeKeyboard, typeJump],
+    [complete, insert, leave, openAgents, openFilter, setText, showDrives, showFavorites, showFolders, steer, takeKeyboard, toggleSidebar, typeJump],
   );
   const onLayout = useCallback((pageRows: number, columns: number) => {
     layout.current = { pageRows, columns };
@@ -590,6 +642,8 @@ export function App() {
   const asker = askedBy === undefined ? null : { name: shownName(agents?.agents, askedBy), does: snapshot?.ops.askedFor ?? "" };
   // (one key: the same view when it changes side)
   const quick = snapshot?.preview ? <PreviewPane key="preview" ref={quickView} preview={snapshot.preview} paused={snapshot.viewer !== null} /> : null;
+  const barShown = sidebarOn && (!narrowBar || over);
+  const barRight = snapshot?.sidebar.settings.side === "right";
   return (
     <div className={lineShown ? "hold-window" : "hold-window no-cmdline"}>
       <TitleBar
@@ -604,56 +658,72 @@ export function App() {
         search={snapshot?.search ?? null}
         indexTip={snapshot?.indexTip ?? ""}
         searchRef={searchField}
+        sidebar={snapshot ? { shown: barShown, right: barRight, onToggle: () => act("toggleSidebar") } : null}
       />
-      <div className="hold-body">
-        <main className="hold-bench">
-          {snapshot?.panes.map((pane, i) =>
-            quick && i !== snapshot.activePane ? (
-              quick
-            ) : (
-              <Pane
-                key={i}
-                pane={pane}
-                name={i === 0 ? "Volet gauche" : "Volet droit"}
-                active={i === snapshot.activePane}
-                split={snapshot.split || quick !== null}
-                twoPanes={snapshot.split && quick === null}
-                drives={snapshot.drives}
-                index={i}
-                drivesOpen={drivesOn === i}
-                onDrives={(open) => showDrives(open ? i : null)}
-                favorites={snapshot.favorites}
-                favoritesOpen={favoritesOn === i}
-                onFavorites={(open) => showFavorites(open ? i : null)}
-                closesFavorites={closesFavorites}
-                foldersOpen={foldersOn === i}
-                onFolders={(open) => showFolders(open ? i : null)}
-                closesFolders={closesFolders}
-                quietAlert={snapshot.viewer !== null && i === snapshot.activePane}
-                jump={jump?.pane === i ? { text: jump.text, mode: jump.mode } : null}
-                columns={snapshot.settings.values.display.columns}
-                colors={colors}
-                flash={flash?.tab === pane.tab.id ? flash : null}
-                act={act}
-                onLayout={onLayout}
-                steer={steer}
-              />
-            ),
-          )}
-          {snapshot?.panes.length === 1 && quick}
-        </main>
-        {snapshot && lineShown && (
-          <CommandLine
-            prompt={snapshot.prompt}
-            value={line}
-            onChange={onLine}
-            fieldRef={field}
-            history={history}
-            onPick={pick}
-            onHistoryClose={closeHistory}
-            status={low && active ? <Summary tab={active.tab} className="hold-cmdline-status" /> : undefined}
+      {/* the sidebar, at the left or the right of the panes and their command line; under 800 px, over them */}
+      <div className={`hold-main${barRight ? " is-right" : ""}${narrowBar ? " is-over" : ""}`}>
+        {snapshot && barShown && (
+          <Sidebar
+            view={snapshot.sidebar}
+            favorites={snapshot.favorites}
+            drives={snapshot.drives}
+            tab={active?.tab.id ?? null}
+            other={snapshot.split ? (snapshot.panes[1 - snapshot.activePane]?.tab.id ?? null) : null}
+            onDone={closeOver}
+            onHide={hideSidebar}
+            onSettings={() => act("settings")}
           />
         )}
+        <div className="hold-body">
+          <main className="hold-bench">
+            {snapshot?.panes.map((pane, i) =>
+              quick && i !== snapshot.activePane ? (
+                quick
+              ) : (
+                <Pane
+                  key={i}
+                  pane={pane}
+                  name={i === 0 ? "Volet gauche" : "Volet droit"}
+                  active={i === snapshot.activePane}
+                  split={snapshot.split || quick !== null}
+                  twoPanes={snapshot.split && quick === null}
+                  drives={snapshot.drives}
+                  index={i}
+                  drivesOpen={drivesOn === i}
+                  onDrives={(open) => showDrives(open ? i : null)}
+                  favorites={snapshot.favorites}
+                  favoritesOpen={favoritesOn === i}
+                  onFavorites={(open) => showFavorites(open ? i : null)}
+                  closesFavorites={closesFavorites}
+                  foldersOpen={foldersOn === i}
+                  onFolders={(open) => showFolders(open ? i : null)}
+                  closesFolders={closesFolders}
+                  quietAlert={snapshot.viewer !== null && i === snapshot.activePane}
+                  jump={jump?.pane === i ? { text: jump.text, mode: jump.mode } : null}
+                  columns={snapshot.settings.values.display.columns}
+                  colors={colors}
+                  flash={flash?.tab === pane.tab.id ? flash : null}
+                  act={act}
+                  onLayout={onLayout}
+                  steer={steer}
+                />
+              ),
+            )}
+            {snapshot?.panes.length === 1 && quick}
+          </main>
+          {snapshot && lineShown && (
+            <CommandLine
+              prompt={snapshot.prompt}
+              value={line}
+              onChange={onLine}
+              fieldRef={field}
+              history={history}
+              onPick={pick}
+              onHistoryClose={closeHistory}
+              status={low && active ? <Summary tab={active.tab} className="hold-cmdline-status" /> : undefined}
+            />
+          )}
+        </div>
       </div>
       {snapshot?.functionBar && <FunctionBar keys={snapshot.functionKeys} act={act} />}
       {snapshot?.multiRename && <MultiRenameDialog key={snapshot.multiRename.id} view={snapshot.multiRename} />}
