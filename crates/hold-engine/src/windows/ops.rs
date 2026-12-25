@@ -281,8 +281,8 @@ pub(super) fn name_of(p: &Path) -> String {
 
 /// What is at `p` now, for an undo to know it later ([`Stamp`]).
 pub(super) fn stamp_of(p: &Path) -> Option<Stamp> {
-    let m = std::fs::symlink_metadata(p).ok()?;
-    Some(stamp_from(&m, fastcopy::file_number(p)))
+    let (m, id) = fastcopy::look(p)?;
+    Some(stamp_from(&m, id))
 }
 
 fn stamp_from(m: &std::fs::Metadata, id: Option<u128>) -> Stamp {
@@ -855,7 +855,11 @@ impl<'a> Run<'a> {
         self.take_binned(t);
         for (from, to) in lock(&t.results).iter().cloned() {
             self.out.done.push(match mode {
-                Mode::Copy => Done::Copied { from, to },
+                Mode::Copy => Done::Copied {
+                    from,
+                    to,
+                    made: None,
+                },
                 Mode::Move => Done::Moved { from, to },
             });
         }
@@ -864,10 +868,49 @@ impl<'a> Run<'a> {
         self.result(t, result, sources);
     }
 
-    /// The files as they were once in place, those that are still there: what was done to them
-    /// since, while the others came, is not the operation's.
+    /// The items as they were once in place, those that are still there: what was done to them
+    /// since, while the others came, is not the operation's. Those in a folder that was copied are
+    /// noted with it.
     fn take_landed(&mut self, t: &Tracker) {
-        let landed = std::mem::take(&mut *lock(&t.landed));
+        let mut landed = std::mem::take(&mut *lock(&t.landed));
+        // (the shell's engine tells each item of a folder: they are undone with it)
+        let whole: HashSet<PathBuf> = (self.out.done.iter())
+            .filter_map(|d| match d {
+                Done::Copied { to, .. } if to.is_dir() => Some(to.clone()),
+                _ => None,
+            })
+            .collect();
+        self.out.done.retain(|d| match d {
+            Done::Copied { to, .. } => !to.ancestors().skip(1).any(|up| whole.contains(up)),
+            _ => true,
+        });
+        let mut folders: HashMap<PathBuf, Vec<(PathBuf, Stamp)>> = (self.out.done.iter())
+            .filter_map(|d| match d {
+                Done::Copied { to, made: None, .. } if to.is_dir() => {
+                    Some((to.clone(), Vec::new()))
+                }
+                _ => None,
+            })
+            .collect();
+        if !folders.is_empty() {
+            landed.retain(|(p, m, id)| {
+                let top = (p.ancestors().skip(1)).find(|up| folders.contains_key(*up));
+                let Some(top) = top.map(Path::to_path_buf) else {
+                    return true;
+                };
+                if let (Ok(rel), Some(made)) = (p.strip_prefix(&top), folders.get_mut(&top)) {
+                    made.push((rel.to_path_buf(), stamp_from(m, *id)));
+                }
+                false
+            });
+            for d in &mut self.out.done {
+                if let Done::Copied { to, made, .. } = d
+                    && let Some(its) = folders.remove(to)
+                {
+                    *made = Some(its.into());
+                }
+            }
+        }
         let results: HashSet<&Path> = (self.out.done.iter())
             .filter_map(|d| match d {
                 Done::Copied { to, .. } | Done::Stayed { to, .. } | Done::Moved { to, .. } => {
@@ -1150,15 +1193,30 @@ impl<'a> Run<'a> {
             self.take_copies(t);
         } else if placed {
             self.out.done.push(match mode {
-                Mode::Copy => Done::Copied {
-                    from: src.path.clone(),
-                    to,
-                },
+                Mode::Copy => {
+                    // (looked at as each came in the staging folder: a rename changes none of it)
+                    for (p, ..) in lock(&t.landed).iter_mut() {
+                        if let Ok(rel) = p.strip_prefix(&staged) {
+                            *p = match rel.as_os_str().is_empty() {
+                                true => to.clone(),
+                                false => to.join(rel),
+                            };
+                        }
+                    }
+                    Done::Copied {
+                        from: src.path.clone(),
+                        to,
+                        made: None,
+                    }
+                }
                 Mode::Move => Done::Moved {
                     from: src.path.clone(),
                     to,
                 },
             });
+            if mode == Mode::Copy {
+                self.take_landed(t);
+            }
         }
         self.result(t, result, std::slice::from_ref(src));
         if !placed && mode == Mode::Move && exists(&staged) {
@@ -1554,7 +1612,7 @@ impl<'a> Run<'a> {
         self.recycle_seen(&[source], Some(&seen));
     }
 
-    /// The folder `p` an extraction made goes to the bin with what it wrote there and nobody
+    /// The folder `p` an extraction or a copy made goes to the bin with what it wrote there and nobody
     /// touched. What the person put or changed in it stays, in the folders it is in, and is
     /// counted; what they took away is theirs too.
     fn undo_unpacked(&mut self, p: &Path, seen: Option<&Stamp>, made: &[(PathBuf, Stamp)]) {
@@ -3445,10 +3503,26 @@ mod tests {
         /// with its change; the others go.
         #[test]
         fn an_undo_leaves_a_file_changed_while_the_others_came() {
+            changed_while_the_others_came(false);
+        }
+
+        /// The same in a folder that is copied.
+        #[test]
+        fn an_undo_leaves_a_file_changed_while_its_folder_came() {
+            changed_while_the_others_came(true);
+        }
+
+        fn changed_while_the_others_came(folder: bool) {
             use std::os::windows::fs::OpenOptionsExt;
-            let b = Scratch::new("changed-meanwhile");
-            let (src, dst) = (b.0.join("source"), b.0.join("cible"));
-            for d in [&src, &dst] {
+            let b = Scratch::new(&format!("changed-meanwhile-{folder}"));
+            let src = b.0.join("source");
+            let to = b.0.join("cible");
+            let dst = if folder {
+                to.join("source")
+            } else {
+                to.clone()
+            };
+            for d in [&src, &to] {
                 std::fs::create_dir_all(d).unwrap();
             }
             // (two big ones: a disk copied to by one thread takes them first)
@@ -3457,7 +3531,10 @@ mod tests {
                 let f = std::fs::File::create(src.join(name)).unwrap();
                 f.set_len(size).unwrap();
             }
-            let from = sizes.map(|(name, _)| source(&src.join(name))).to_vec();
+            let from = match folder {
+                true => vec![source(&src)],
+                false => sizes.map(|(name, _)| source(&src.join(name))).to_vec(),
+            };
             let ctl = OpCtl::answering(|list| panic!("asked: {list:?}"));
             // (some 2 s)
             ctl.limit_flag().store(8 << 20, Ordering::SeqCst);
@@ -3483,8 +3560,8 @@ mod tests {
                     *told = Some(name);
                 }
             });
-            let out = engine().run(&asking(Mode::Copy, from, &dst), &ctl);
-            assert_eq!(out.done.len(), 3, "{out:?}");
+            let out = engine().run(&asking(Mode::Copy, from, &to), &ctl);
+            assert_eq!(out.done.len(), if folder { 1 } else { 3 }, "{out:?}");
             let changed = lock(&changed).expect("one came before the others");
             let undo = Work::Steps(inverse(&out.done, &out.seen));
             let back = engine().run(&undo, &OpCtl::answering(|_| Vec::new()));
@@ -3496,6 +3573,221 @@ mod tests {
             assert_eq!(left, [changed]);
             let kept = std::fs::read_to_string(dst.join(changed)).unwrap();
             assert_eq!(kept, "de la personne");
+        }
+
+        /// `d` with files, some in folders, and a link if it is the shell's to copy.
+        fn folder_to_copy(d: &Path, link: bool) {
+            std::fs::create_dir_all(d.join("sous")).unwrap();
+            std::fs::create_dir_all(d.join("sous 2").join("vide")).unwrap();
+            for name in ["a.txt", "b.txt", r"sous\c.txt", r"sous 2\d.txt"] {
+                std::fs::write(d.join(name), "1").unwrap();
+            }
+            if link {
+                let mut mklink = std::process::Command::new("cmd");
+                let mklink = mklink.args(["/c", "mklink", "/J"]);
+                let made = mklink.arg(d.join("lien")).arg(d.join("sous"));
+                assert!(made.output().is_ok_and(|o| o.status.success()));
+            }
+        }
+
+        /// What the person did in a folder since it was copied stays, in its folders; the rest goes,
+        /// and a copy nobody touched goes whole. Whoever asks, by either engine, under any name.
+        #[test]
+        fn an_undo_leaves_what_changed_in_a_folder_that_was_copied() {
+            for (case, quiet, link) in [
+                ("copie", false, false),
+                ("copie", false, true),
+                ("copie", true, false),
+                ("copie", true, true),
+                ("nom", false, false),
+                ("nom", false, true),
+                ("double", false, false),
+                ("double", true, true),
+            ] {
+                let b = Scratch::new("folder-changed");
+                let (d, to) = (b.0.join("d"), b.0.join("cible"));
+                std::fs::create_dir_all(&to).unwrap();
+                folder_to_copy(&d, link);
+                let one = vec![source(&d)];
+                let work = match case {
+                    "copie" => asking(Mode::Copy, one, &to),
+                    "nom" => asking(Mode::Copy, one, &to.join("autre")),
+                    _ => Work::Duplicate {
+                        sources: one,
+                        name: None,
+                    },
+                };
+                let run = |work: &Work| match quiet {
+                    true => quietly(work.clone()),
+                    false => engine().run(work, &OpCtl::answering(|_| Vec::new())),
+                };
+                for changed in [false, true] {
+                    let case = format!("{case}, quiet {quiet}, link {link}, changed {changed}");
+                    let out = run(&work);
+                    let [Done::Copied { to: at, made, .. }] = out.done.as_slice() else {
+                        panic!("{case}: {out:?}");
+                    };
+                    assert!(
+                        made.as_ref().is_some_and(|m| m.len() >= 7),
+                        "{case}: {out:?}"
+                    );
+                    if changed {
+                        // (as long as before)
+                        std::fs::write(at.join("b.txt"), "2").unwrap();
+                        std::fs::write(at.join("sous").join("perso.txt"), "3").unwrap();
+                    }
+                    let back = run(&Work::Steps(inverse(&out.done, &out.seen)));
+                    out_of_bin(&back);
+                    assert!(back.failed.is_empty(), "{case}: {back:?}");
+                    if changed {
+                        assert_eq!(back.changed, 2, "{case}: {back:?}");
+                        assert_eq!(names(at), ["b.txt", "sous"], "{case}");
+                        assert_eq!(names(&at.join("sous")), ["perso.txt"], "{case}");
+                    } else {
+                        assert_eq!((back.changed, back.done.len()), (0, 1), "{case}: {back:?}");
+                        assert!(!at.exists(), "{case}");
+                    }
+                    assert_eq!(names(&d).len(), 4 + usize::from(link), "{case}");
+                }
+            }
+        }
+
+        /// An undo that is stopped on its way leaves the rest to another; what was changed stays, and
+        /// the copy done again (Ctrl Y) does not write over it without asking.
+        #[test]
+        fn a_folder_s_undo_that_was_stopped_goes_on_then_is_done_again() {
+            let b = Scratch::new("folder-stopped");
+            let (d, to) = (b.0.join("d"), b.0.join("cible"));
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::create_dir_all(&to).unwrap();
+            let all = 3 * TOGETHER;
+            for i in 0..all {
+                std::fs::write(d.join(format!("{i:04}.txt")), "1").unwrap();
+            }
+            let work = asking(Mode::Copy, vec![source(&d)], &to);
+            let out = engine().run(&work, &OpCtl::answering(|_| Vec::new()));
+            let at = to.join("d");
+            std::fs::write(at.join("0000.txt"), "de la personne").unwrap();
+            // (stopped once some are gone)
+            let ctl = OpCtl::answering(|_| Vec::new());
+            let (stop, there) = (ctl.cancel_flag(), at.clone());
+            ctl.watch(move |_| {
+                if names(&there).len() < all {
+                    stop.store(true, Ordering::SeqCst);
+                }
+            });
+            let first = engine().run(&Work::Steps(inverse(&out.done, &out.seen)), &ctl);
+            let still = names(&at).len();
+            assert!(
+                first.cancelled && still > 1 && still < all,
+                "{still}: {first:?}"
+            );
+            let left = left_to_undo(&out.done, &out.seen, &first);
+            assert!(!left.lost && left.done.len() == 1, "{left:?}");
+            let rest = Work::Steps(inverse(&left.done, &left.seen));
+            let second = engine().run(&rest, &OpCtl::answering(|_| Vec::new()));
+            assert_eq!(second.changed, 1, "{second:?}");
+            assert_eq!(names(&at), ["0000.txt"]);
+            let asked = Arc::new(Mutex::new(Vec::new()));
+            let told = asked.clone();
+            let ctl = OpCtl::answering(move |list| {
+                lock(&told).extend(list.iter().map(|c| c.name.clone()));
+                (list.iter())
+                    .map(|c| (path::join(&c.folder, &c.name), Resolve::Skip))
+                    .collect()
+            });
+            let again = engine().run(&work, &ctl);
+            assert_eq!(*lock(&asked), ["0000.txt"]);
+            assert_eq!(names(&at).len(), all);
+            let kept = || std::fs::read_to_string(at.join("0000.txt")).unwrap();
+            assert_eq!(kept(), "de la personne");
+            let undo = Work::Steps(inverse(&again.done, &again.seen));
+            let third = engine().run(&undo, &OpCtl::answering(|_| Vec::new()));
+            for out in [&first, &second, &third] {
+                out_of_bin(out);
+            }
+            assert_eq!(
+                (names(&at), kept()),
+                (vec!["0000.txt".into()], "de la personne".into())
+            );
+        }
+
+        /// Where there is no recycle bin the whole copy stays, and the undo says why.
+        #[test]
+        fn a_folder_copied_where_there_is_no_bin_stays_whole() {
+            let Some(root) = network("a_folder_copied_where_there_is_no_bin_stays_whole") else {
+                return;
+            };
+            let (b, far) = (Scratch::new("no-bin"), Scratch::under(&root, "no-bin"));
+            let d = b.0.join("d");
+            folder_to_copy(&d, false);
+            let at = far.0.join("d");
+            for quiet in [false, true] {
+                let run = |work: Work| match quiet {
+                    true => quietly(work),
+                    false => engine().run(&work, &OpCtl::answering(|_| Vec::new())),
+                };
+                let out = run(asking(Mode::Copy, vec![source(&d)], &far.0));
+                assert_eq!(out.done.len(), 1, "{out:?}");
+                for changed in [false, true] {
+                    if changed {
+                        std::fs::write(at.join("b.txt"), "de la personne").unwrap();
+                    }
+                    let back = run(Work::Steps(inverse(&out.done, &out.seen)));
+                    assert!(back.done.is_empty(), "{back:?}");
+                    let said = |f: &Failure| f.message == words::BIN_REFUSES;
+                    assert!(
+                        !back.failed.is_empty() && back.failed.iter().all(said),
+                        "{back:?}"
+                    );
+                    assert_eq!(back.changed, u32::from(changed), "{back:?}");
+                    assert_eq!(names(&at), ["a.txt", "b.txt", "sous", "sous 2"]);
+                    assert_eq!(names(&at.join("sous")), ["c.txt"]);
+                }
+                std::fs::remove_dir_all(&at).unwrap();
+            }
+        }
+
+        /// The copy of a folder of many small files, and its undo, nobody having touched it then with
+        /// one file changed. `HOLD_MEASURE_FILES` says how many (20 000 without it).
+        #[test]
+        #[ignore = "a measure, in release"]
+        fn measure_the_undo_of_a_folder() {
+            let b = Scratch::new("measure-folder");
+            let (d, to) = (b.0.join("d"), b.0.join("cible"));
+            std::fs::create_dir_all(&to).unwrap();
+            let all = std::env::var("HOLD_MEASURE_FILES").ok();
+            let all = all.and_then(|n| n.parse().ok()).unwrap_or(20_000);
+            for i in 0..all {
+                let folder = d.join(format!("dossier {:03}", i / 200));
+                if i % 200 == 0 {
+                    std::fs::create_dir_all(&folder).unwrap();
+                }
+                std::fs::write(folder.join(format!("un nom de fichier {i:06}.txt")), "Hold")
+                    .unwrap();
+            }
+            for changed in [false, true, false, true] {
+                let start = std::time::Instant::now();
+                let work = asking(Mode::Copy, vec![source(&d)], &to);
+                let out = engine().run(&work, &OpCtl::answering(|_| Vec::new()));
+                let copy = start.elapsed().as_millis();
+                assert_eq!(out.done.len(), 1);
+                let at = to.join("d");
+                if changed {
+                    let one = at.join("dossier 000").join("un nom de fichier 000000.txt");
+                    std::fs::write(one, "de la personne").unwrap();
+                }
+                let start = std::time::Instant::now();
+                let undo = Work::Steps(inverse(&out.done, &out.seen));
+                let back = engine().run(&undo, &OpCtl::answering(|_| Vec::new()));
+                let took = start.elapsed().as_millis();
+                println!(
+                    "{all} files, changed {changed}: copy {copy} ms, undo {took} ms, {} to the bin",
+                    back.done.len()
+                );
+                out_of_bin(&back);
+                let _ = std::fs::remove_dir_all(&at);
+            }
         }
 
         /// An undo in part, then another for the rest: what the first brought back stays, though
