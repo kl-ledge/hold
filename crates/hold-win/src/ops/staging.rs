@@ -14,7 +14,6 @@ use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use windows::Win32::Foundation::{
@@ -26,7 +25,7 @@ use super::engine_guard as guard;
 use super::fastcopy::{check, leftover_tracker};
 use super::fastdelete::remove_verified;
 use super::fileops::{
-    Left, Tracker, Transfer, hresult, lock, path_key, rename_no_replace, told_apart,
+    Left, Tracker, Transfer, hresult, lock, new_staging, path_key, rename_no_replace, told_apart,
     transfer_through_engine, unique_name,
 };
 use crate::trace::trace;
@@ -41,12 +40,13 @@ struct Item {
 /// What is in an item, itself included; links are not followed.
 #[derive(Default)]
 struct Tree {
-    files: Vec<PathBuf>,
+    /// Each with its size.
+    files: Vec<(PathBuf, u64)>,
     /// Those above first.
     dirs: Vec<PathBuf>,
     links: Vec<PathBuf>,
-    /// A part of it could not be looked at.
-    refused: Option<std::io::Error>,
+    /// What could not be looked at.
+    refused: Vec<(PathBuf, std::io::Error)>,
 }
 
 impl Tree {
@@ -59,7 +59,7 @@ impl Tree {
             }
             let inside = meta.and_then(|m| {
                 if m.file_type().is_symlink() {
-                    tree.links.push(at);
+                    tree.links.push(at.clone());
                 } else if m.is_dir() {
                     tree.dirs.push(at.clone());
                     for e in std::fs::read_dir(&at)? {
@@ -67,12 +67,12 @@ impl Tree {
                         stack.push((e.path(), e.metadata()));
                     }
                 } else {
-                    tree.files.push(at);
+                    tree.files.push((at.clone(), m.len()));
                 }
                 Ok(())
             });
             if let Err(e) = inside {
-                tree.refused.get_or_insert(e);
+                tree.refused.push((at, e));
             }
         }
         tree
@@ -85,11 +85,9 @@ struct Stage(PathBuf);
 
 impl Stage {
     fn new(dest_dir: &Path) -> std::io::Result<Self> {
-        static NEXT: AtomicU32 = AtomicU32::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
         // (short: the paths in it are longer than those of the place)
-        let at = dest_dir.join(format!(".{:x}-{n:x}.holdstage", std::process::id()));
-        std::fs::create_dir(&at).map(|()| Self(at))
+        let named = |n| dest_dir.join(format!(".{:x}-{n:x}.holdstage", std::process::id()));
+        new_staging(&named).map(Self)
     }
 }
 
@@ -109,9 +107,10 @@ impl Drop for Stage {
 }
 
 /// The shell's engine's part of a quiet transfer (`names`: the new name of each source, if it gets
-/// one). Each item is in `tracker.results`, whole, or told in [`Tracker::failures`] or
+/// one). Each item is in `tracker.results`, or told in [`Tracker::failures`] or
 /// [`Tracker::left`]; one whose name is taken, before or as it takes its place, is
-/// [`Left::Taken`], and nothing there is touched.
+/// [`Left::Taken`], and nothing there is touched. What a folder's copy has not is told too, each
+/// item by its own name.
 pub(super) fn transfer_quietly(
     kind: Transfer,
     (sources, names): (&[PathBuf], &[Option<OsString>]),
@@ -171,9 +170,9 @@ pub(super) fn transfer_quietly(
             continue;
         }
         let tree = Tree::of(src, &|| tracker.cancelled());
-        match &tree.refused {
+        match tree.refused.first() {
             _ if kind == Transfer::Copy => {}
-            Some(e) => {
+            Some((_, e)) => {
                 refuse(e, src);
                 continue;
             }
@@ -207,9 +206,13 @@ pub(super) fn transfer_quietly(
         flags,
         staged.clone(),
     );
-    let done = told_apart(done, &from, &staged);
+    // (what it did not come to is told below, by what the staging folder has)
+    let done = told_apart(done, &[], &staged);
     lock(&staged.results).clear();
+    // (with the folders each is in, and without)
     let told = staged.told();
+    let mut named: HashSet<PathBuf> = lock(&staged.left).iter().map(|(p, _)| p.clone()).collect();
+    named.extend(lock(&staged.failures).iter().filter_map(|(_, p)| p.clone()));
     lock(&tracker.failures).append(&mut lock(&staged.failures));
     lock(&tracker.left).append(&mut lock(&staged.left));
     if !done? {
@@ -220,17 +223,28 @@ pub(super) fn transfer_quietly(
             return Ok(false);
         }
         let copy = stage.0.join(&item.name);
-        if kind == Transfer::Move && (told.contains(&item.src) || !is_whole(item, &copy, tracker)) {
+        let whole = || not_copied(item, &copy, &named).is_empty() && checks(item, &copy, tracker);
+        if kind == Transfer::Move && (told.contains(&item.src) || !whole()) {
             if !tracker.cancelled() {
                 leave(Left::NotWhole, &item.src);
             }
             continue;
         }
-        links_left(item, &copy, &told, tracker);
-        if std::fs::symlink_metadata(&copy).is_err() {
-            if item.tree.links.first() != Some(&item.src) && !told.contains(&item.src) {
-                leave(Left::NotDone, &item.src);
+        if kind == Transfer::Copy {
+            links_left(item, &copy, &named, tracker);
+            for (p, e) in &item.tree.refused {
+                if named.insert(p.clone()) {
+                    refuse(e, p);
+                }
             }
+            for p in not_copied(item, &copy, &named) {
+                match p == item.src {
+                    true => leave(Left::NotDone, &p),
+                    false => leave(Left::NotCopied, &p),
+                }
+            }
+        }
+        if std::fs::symlink_metadata(&copy).is_err() {
             continue;
         }
         let at = dest_dir.join(&item.name);
@@ -266,21 +280,55 @@ fn counterpart(p: &Path, src: &Path, copy: &Path) -> PathBuf {
     }
 }
 
-/// Whether `copy` has all that `item` has, each file by its size and time, or its bytes when the
-/// person asked for that check ([`Tracker::verify`]).
-fn is_whole(item: &Item, copy: &Path, tracker: &Tracker) -> bool {
-    let of = |p: &PathBuf| counterpart(p, &item.src, copy);
-    if !item.tree.dirs.iter().all(|d| of(d).is_dir()) {
-        return false;
+/// The folders and files of `item` its `copy` has not, but for those `named` already: a folder once
+/// for all it holds. A file that is shorter than its source was is none, and goes; nor is one two
+/// files, whose names differ by their case only.
+fn not_copied(item: &Item, copy: &Path, named: &HashSet<PathBuf>) -> Vec<PathBuf> {
+    let mut missing = Vec::new();
+    let mut gone: HashSet<&Path> = HashSet::new();
+    let mut had: HashSet<String> = HashSet::new();
+    let dirs = item.tree.dirs.iter().map(|d| (d, None));
+    let files = item.tree.files.iter().map(|(f, size)| (f, Some(*size)));
+    for (p, file) in dirs.chain(files) {
+        if p.parent().is_some_and(|up| gone.contains(up)) {
+            gone.insert(p);
+            continue;
+        }
+        let at = counterpart(p, &item.src, copy);
+        let there = match (std::fs::symlink_metadata(&at), file) {
+            (Ok(m), None) => m.is_dir(),
+            (Ok(m), Some(size)) if m.is_file() && m.len() < size => {
+                let _ = std::fs::remove_file(&at);
+                false
+            }
+            (Ok(m), Some(_)) => m.is_file(),
+            (Err(_), _) => false,
+        };
+        let known = named.contains(p);
+        if there && (known || had.insert(path_key(&at))) {
+            continue;
+        }
+        gone.insert(p);
+        if !known {
+            missing.push(p.clone());
+        }
     }
-    let pairs: Vec<_> = item.tree.files.iter().map(|f| (f.clone(), of(f))).collect();
+    missing
+}
+
+/// Whether each file of `copy` is as in `item` by its size and time, or its bytes when the person
+/// asked for that check ([`Tracker::verify`]).
+fn checks(item: &Item, copy: &Path, tracker: &Tracker) -> bool {
+    let of = |p: &Path| counterpart(p, &item.src, copy);
+    let files = item.tree.files.iter();
+    let pairs: Vec<_> = files.map(|(f, _)| (f.clone(), of(f))).collect();
     // (a check that is stopped finds nothing)
     check(&pairs, tracker.verify, Transfer::Move, tracker).is_empty() && !tracker.cancelled()
 }
 
 /// Tells the links of `item` its `copy` does not have, and takes away the empty folder the shell's
 /// engine makes of one.
-fn links_left(item: &Item, copy: &Path, told: &HashSet<PathBuf>, tracker: &Tracker) {
+fn links_left(item: &Item, copy: &Path, named: &HashSet<PathBuf>, tracker: &Tracker) {
     let above = item.src.parent().unwrap_or(&item.src);
     for link in &item.tree.links {
         let at = counterpart(link, &item.src, copy);
@@ -288,7 +336,7 @@ fn links_left(item: &Item, copy: &Path, told: &HashSet<PathBuf>, tracker: &Track
             Ok(m) if m.file_type().is_symlink() || !m.is_dir() => false,
             // (with something in it, it is what the link leads to)
             Ok(_) => std::fs::remove_dir(&at).is_ok(),
-            Err(_) => !told.contains(link),
+            Err(_) => !named.contains(link),
         };
         if left_out {
             let rel = link.strip_prefix(above).unwrap_or(link);
@@ -311,19 +359,30 @@ fn put(copy: &Path, at: &Path) -> std::io::Result<()> {
 }
 
 /// Ends the move of `item`, whose whole copy is `at`: its source goes. What of it does not go is
-/// told, and only the files that did are results: their undo puts each back.
+/// told, and only the files that did are results: their undo puts each back. The copies of the others
+/// stay, and are told ([`Tracker::copies`]).
 fn take_away(item: &Item, at: PathBuf, tracker: &Tracker) {
-    let Tree { files, dirs, .. } = &item.tree;
-    if remove_verified(files, &[]) && remove_verified(&[], dirs) {
+    let files: Vec<PathBuf> = item.tree.files.iter().map(|(f, _)| f.clone()).collect();
+    let dirs = &item.tree.dirs;
+    if remove_verified(&files, &[]) && remove_verified(&[], dirs) {
         lock(&tracker.results).push((item.src.clone(), at));
         return;
     }
-    let gone = files.iter().filter(|f| {
-        std::fs::symlink_metadata(f).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-    });
-    let moved = gone.map(|f| (f.clone(), counterpart(f, &item.src, &at)));
-    lock(&tracker.results).extend(moved);
     lock(&tracker.left).push((item.src.clone(), Left::SourceStays));
+    let is_gone = |p: &PathBuf| {
+        std::fs::symlink_metadata(p).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    };
+    let (gone, stay): (Vec<_>, Vec<_>) = files.into_iter().partition(is_gone);
+    if gone.is_empty() && !dirs.iter().any(is_gone) {
+        lock(&tracker.copies).push((item.src.clone(), at));
+        return;
+    }
+    let to_its_copy = |f: PathBuf| {
+        let copy = counterpart(&f, &item.src, &at);
+        (f, copy)
+    };
+    lock(&tracker.results).extend(gone.into_iter().map(to_its_copy));
+    lock(&tracker.copies).extend(stay.into_iter().map(to_its_copy));
 }
 
 /// A free name beside `src`: `nom (2).ext`.
@@ -334,4 +393,41 @@ fn beside(src: &Path) -> PathBuf {
         _ => (&*name, ""),
     };
     unique_name(src.parent().unwrap_or(src), stem, ext)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::fastrecycle::testing::Scratch;
+    use super::*;
+
+    /// A file cut short is not one that was copied, nor is one file two of the source.
+    #[test]
+    fn a_copy_has_each_file_whole() {
+        let s = Scratch::new("staging-whole");
+        let (src, copy) = (s.0.join("d"), s.0.join("c"));
+        std::fs::create_dir_all(copy.join("sous")).unwrap();
+        for (f, text) in [("un", "1234"), ("court", "12"), ("long", "123456")] {
+            std::fs::write(copy.join(f), text).unwrap();
+        }
+        let file = |name: &str| (src.join(name), 4);
+        let item = Item {
+            src: src.clone(),
+            name: "c".into(),
+            tree: Tree {
+                files: ["un", "UN", "court", "long", "absent", "su", r"parti\x"]
+                    .map(file)
+                    .into(),
+                dirs: [src.clone(), src.join("sous"), src.join("parti")].into(),
+                ..Tree::default()
+            },
+        };
+        let named = HashSet::from([src.join("su")]);
+        let missing = not_copied(&item, &copy, &named);
+        let want = ["parti", "UN", "court", "absent"].map(|n| src.join(n));
+        assert_eq!(missing, want);
+        assert!(!copy.join("court").exists());
+        // (the one the engine stopped at is the one that is not there)
+        let named = HashSet::from([src.join("un")]);
+        assert!(!not_copied(&item, &copy, &named).contains(&src.join("UN")));
+    }
 }
