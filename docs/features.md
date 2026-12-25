@@ -126,10 +126,23 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 
 | Fonctionnalité | Source | Lot | Maquette |
 |---|---|---|---|
-| Raccourcis clavier : 130 actions en 11 catégories, deux combinaisons chacune, saisie au clic, conflits signalés | Hold, TC | 6 | écran |
+| Raccourcis clavier : 131 actions en 11 catégories, deux combinaisons chacune, saisie au clic, conflits signalés | Hold, TC | 6 | écran |
 | Schémas Hold (Total Commander), Explorateur ; import et export | Hold | 6 | écran |
 | Import des réglages de Total Commander depuis `wincmd.ini` : raccourcis, favoris et leurs sous-menus, onglets, colonnes, couleurs | Hold | 6 | écran |
 | Pages Général, Affichage, Volets et onglets, Copies, Recherche et index, Ligne de commande, Archives, Visionneuse | Hold | 6 | écran |
+
+## Agents
+
+Spec : [`2026-12-24-hold-agents-design.md`](specs/2026-12-24-hold-agents-design.md). Maquette : [`mockups/agents/`](mockups/agents/index.html).
+
+| Fonctionnalité | Source | Lot | Maquette |
+|---|---|---|---|
+| Les agents (Claude Code et autres clients MCP, sous Windows ou WSL) lisent par le Hold ouvert avec `hold-mcp.exe` : état, dossiers, recherches, « montrer » | Hold | Agents, 1 | — |
+| Ils copient, déplacent, renomment, créent, compressent, extraient et mettent à la corbeille, dans la même file que la personne, sans toucher à ses volets, à son presse-papiers ni à son Ctrl Z | Hold | Agents, 2 | — |
+| Indicateur « Agents » de la barre de titre et panneau (Ctrl Maj J) : ce que chaque agent a fait, Répondre, Montrer, Arrêter, Annuler, Détails | Hold | Agents, 2 | écran |
+| Suppression définitive demandée par un agent : jamais sans l'accord de la personne, chemins montrés en entier, Entrée refuse, « Plus tard » la laisse en attente | Hold | Agents, 2 | écran |
+| Accès des agents : interrupteur dans Paramètres › Général, effet immédiat | Hold | Agents, 2 | écran |
+| `hold-mcp.exe` installé avec Hold, qui démarre s'il est fermé | Hold | Agents, 3 | — |
 
 ## Avec Berth
 
