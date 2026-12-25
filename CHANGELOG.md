@@ -2,7 +2,17 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
-## Unreleased
+## 0.9.0 - 2026-12-25
+
+AI agents (Claude Code and other MCP clients, on Windows or in WSL) can now act on files through Hold, with `hold-mcp.exe`, which the installer brings: copy, move, rename, pack, extract, put in the recycle bin, with Hold open or closed. Nothing is replaced or deleted for good without an answer in Hold, and the « Agents » panel shows, stops and undoes what they do. How to connect one: `docs/agents.md` (French).
+
+**The agents' access is on by default.** Paramètres › Général › « Accès des agents » turns it off at once. With no agent connected, it changes nothing.
+
+Known limits: the answers asked in Hold protect from an agent's mistakes, not from a malicious one, which can delete with its own shell; WSL folders, network shares and USB drives have no recycle bin, so every deletion there asks, and undoing a copy there fails; an agent over SSH or in a Windows service cannot start Hold; an agent never gets administrator rights.
+
+Before updating to this version, let the copies under way end: the Hold already installed (0.8.2 and before) starts the update, and does not ask. From this version on, Hold asks. Shutting Windows down still cuts a copy without asking.
+
+Driven by a script on CI machines (Windows Server 2025), installing, updating and uninstalling with an agent connected included; a build of it was tried by the owner. Not tried yet: a real update from the title bar.
 
 ### Features
 
@@ -14,9 +24,12 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 - Paramètres › Général: « Accès des agents », on by default. It applies at once, and turning it on also ends the « off » of a run whose settings file could not be used, and while `settings.json` does not read the switch holds for the run. « Rétablir cette rubrique » leaves it as it is
 - a copy of the person's that waits behind an agent's operation says so: « après une opération d'un agent »
 - the title bar takes less room under 800 px: the update's pill keeps the version alone, the copies' indicator loses its bar
+- Paramètres says when the settings cannot be saved, after about 5 s of failures: why, which file, with « Réessayer » and « Ouvrir le dossier »; they hold until Hold closes. The banner goes at the first save that works
+- Paramètres › Ligne de commande hidden: the files window no longer draws the command line, and the letters meant for it filter the pane; what was typed is kept for when the line comes back
 
 ### Changes
 
+- Raccourcis clavier in a narrow window: an empty second combination reads « ou — », where to click to add one
 - the button « Supprimer définitivement » of Maj Suppr is a darker red, easier to read
 
 ### Fixes
