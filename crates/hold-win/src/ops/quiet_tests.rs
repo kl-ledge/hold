@@ -488,7 +488,7 @@ fn a_move_by_the_shell_is_whole_or_not_at_all() {
     }
     if let Some(_shut) = Shut::new(&[(&at(r"d\a.txt"), "DE"), (&at("d"), "DC")]) {
         let t = go("d");
-        assert_eq!(left(&t), [(at("d"), Left::SourceStays)]);
+        assert_eq!(left(&t), [(at(r"d\a.txt"), Left::SourceStays(DENIED))]);
         let stays = (at(r"d\a.txt"), at(r"cible\d\a.txt"));
         assert_eq!(*lock(&t.copies), [stays]);
         assert_eq!(std::fs::read(at(r"cible\d\a.txt")).unwrap(), b"a");
@@ -518,7 +518,7 @@ fn a_source_that_does_not_go_at_all_leaves_one_copy() {
     let (from, to, mine) = (at("d"), at("cible"), t.clone());
     let done = in_time(move || fileops::transfer_tracked(Transfer::Move, &[from], &to, mine));
     assert!(done.unwrap());
-    assert_eq!(left(&t), [(at("d"), Left::SourceStays)]);
+    assert_eq!(left(&t), [(at(r"d\a.txt"), Left::SourceStays(DENIED))]);
     assert!(lock(&t.results).is_empty());
     assert_eq!(*lock(&t.copies), [(at("d"), at(r"cible\d"))]);
 }
@@ -594,6 +594,69 @@ fn an_edit_during_a_move_by_the_shell_is_not_lost() {
     let name = "quiet_tests::an_edit_during_a_move_by_the_shell_is_not_lost";
     if !guard::not_run_without_shell(name) {
         edited_during_a_move("shell", &[(true, false), (true, true)]);
+    }
+}
+
+/// A move whose sources Windows does not let go: each is named with the reason, an empty folder too,
+/// and not the folder that stays for what it holds. What went is told moved, the rest copied.
+fn refused_sources(engine: &'static str, asks: bool) {
+    let s = Scratch::new(&format!("quiet-refused-{engine}-{asks}"));
+    let at = |n: &str| s.0.join(n);
+    for d in [r"d\sous", r"vide\fond", "cible"] {
+        std::fs::create_dir_all(at(d)).unwrap();
+    }
+    for f in [r"d\a.txt", r"d\sous\b.txt", "seul.txt"] {
+        std::fs::write(at(f), "x").unwrap();
+    }
+    let shut = Shut::new(&[
+        (&at(r"d\a.txt"), "DE"),
+        (&at("d"), "DC"),
+        (&at(r"vide\fond"), "DE"),
+        (&at("vide"), "DC"),
+        (&at("seul.txt"), "DE"),
+        (&s.0, "DC"),
+    ]);
+    let Some(_shut) = shut else { return };
+    let mut t = quiet();
+    (t.quiet, t.far) = (asks, true);
+    let t = Arc::new(t);
+    let from = ["d", "vide", "seul.txt"].map(at);
+    let (to, mine) = (at("cible"), t.clone());
+    let done = in_time(move || match engine {
+        "hold" => fastcopy::across(Transfer::Move, &from, &to, &mine),
+        _ => fileops::transfer_tracked(Transfer::Move, &from, &to, mine),
+    });
+    assert!(done.unwrap());
+    let sorted = |mut all: Vec<(PathBuf, PathBuf)>| {
+        all.sort();
+        all
+    };
+    let mut told = left(&t);
+    told.sort_by(|a, b| a.0.cmp(&b.0));
+    let want = [r"d\a.txt", "seul.txt", r"vide\fond"].map(|n| (at(n), Left::SourceStays(DENIED)));
+    assert_eq!(told, want);
+    assert!(refused(&t).is_empty());
+    let pair = |n: &str| (at(n), at("cible").join(n));
+    let copies = [r"d\a.txt", "seul.txt", "vide"].map(pair);
+    assert_eq!(sorted(lock(&t.copies).clone()), copies);
+    assert_eq!(*lock(&t.results), [pair(r"d\sous\b.txt")]);
+    assert!(at(r"d\a.txt").exists() && !at(r"d\sous\b.txt").exists());
+    let undone = super::recycle::restore_moved(&lock(&t.results), &|| false);
+    assert_eq!(undone.done, 1);
+    assert!(at(r"d\sous\b.txt").exists());
+}
+
+#[test]
+fn a_source_refused_to_a_move_of_hold_s_is_named() {
+    refused_sources("hold", true);
+    refused_sources("hold", false);
+}
+
+#[test]
+fn a_source_refused_to_a_move_by_the_shell_is_named() {
+    let name = "quiet_tests::a_source_refused_to_a_move_by_the_shell_is_named";
+    if !guard::not_run_without_shell(name) {
+        refused_sources("shell", true);
     }
 }
 
