@@ -2082,6 +2082,7 @@ function comparing(s, asym) {
     canSync: true,
     alert: null,
     end: { stopped: false, unreadable: 0, linksNotEntered: 0, tooDeep: 0 },
+    endNote: null,
     confirm: null,
   };
   s.compareLines = shown;

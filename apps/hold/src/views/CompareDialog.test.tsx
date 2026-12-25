@@ -22,6 +22,7 @@ const view = (over: Partial<CompareView> = {}): CompareView => ({
   canSync: true,
   alert: null,
   end: { stopped: false, unreadable: 0, linksNotEntered: 0, tooDeep: 0 },
+  endNote: null,
   confirm: null,
   ...over,
 });
@@ -146,7 +147,7 @@ test("each sign and its tip; × in red and the right name struck; a held ← and
   expect(rows().map((r) => r.className.includes("is-off"))).toEqual([false, false, false, true, true, false, true]);
 });
 
-test("an option sends the four of them; « Comparer » compares again", async () => {
+test("an option sends the four of them", async () => {
   render(<CompareDialog view={view()} />);
   fireEvent.click(screen.getByLabelText("Ignorer la date"));
   fireEvent.click(screen.getByLabelText("Asymétrique : à droite, supprimer ce qui manque à gauche"));
@@ -154,8 +155,36 @@ test("an option sends the four of them; « Comparer » compares again", async ()
     { id: 4, choices: { subfolders: true, contents: false, ignoreDate: true, asymmetric: false } },
     { id: 4, choices: { subfolders: true, contents: false, ignoreDate: false, asymmetric: true } },
   ]);
+});
+
+test("the two folders can be typed: « Comparer » and Entrée in a field compare what is typed (decision 61)", () => {
+  render(<CompareDialog view={view()} />);
+  const left = screen.getByLabelText("Dossier de gauche") as HTMLInputElement;
+  const right = screen.getByLabelText("Dossier de droite") as HTMLInputElement;
+  expect(left.readOnly).toBe(false);
   fireEvent.click(screen.getByRole("button", { name: "Comparer" }));
-  expect(calls("compare_run")).toEqual([{ id: 4 }]);
+  expect(calls("compare_set_paths")).toEqual([{ id: 4, left: "D:\\Documents\\Association", right: "E:\\Sauvegarde\\Association" }]);
+  fireEvent.change(left, { target: { value: "%USERPROFILE%\\Bureau" } });
+  fireEvent.change(right, { target: { value: "..\\Archives" } });
+  fireEvent.keyDown(right, { key: "Enter" });
+  expect(calls("compare_set_paths").at(-1)).toEqual({ id: 4, left: "%USERPROFILE%\\Bureau", right: "..\\Archives" });
+  // (Entrée elsewhere compares nothing; Échap in a field closes)
+  fireEvent.keyDown(screen.getByRole("table", { name: "Comparaison" }), { key: "Enter" });
+  expect(calls("compare_set_paths")).toHaveLength(2);
+  fireEvent.keyDown(left, { key: "Escape" });
+  expect(calls("compare_close")).toEqual([{ id: 4 }]);
+});
+
+test("a path refused keeps what was typed and Rust's reason; folders compared anew take the fields' place", () => {
+  const { rerender } = render(<CompareDialog view={view()} />);
+  const left = screen.getByLabelText("Dossier de gauche") as HTMLInputElement;
+  fireEvent.change(left, { target: { value: "D:\\a|b" } });
+  rerender(<CompareDialog view={view({ version: 2, alert: "Un nom ne peut pas contenir |." })} />);
+  expect(left.value).toBe("D:\\a|b");
+  expect(screen.getByRole("alert").textContent).toBe("Un nom ne peut pas contenir |.");
+  rerender(<CompareDialog view={view({ version: 3, left: "C:\\Users\\max\\Bureau" })} />);
+  expect(left.value).toBe("C:\\Users\\max\\Bureau");
+  expect((screen.getByLabelText("Dossier de droite") as HTMLInputElement).value).toBe("E:\\Sauvegarde\\Association");
 });
 
 test("a filter sends the seven of them, its own turned; × shows with « Asymétrique »", async () => {
@@ -181,7 +210,16 @@ test("while it compares: the count of files read and « Arrêter »; then what w
   expect(screen.getByRole("status").textContent).toBe("Comparaison… 1 240 fichiers lusArrêter");
   fireEvent.click(screen.getByRole("button", { name: "Arrêter" }));
   expect(calls("compare_stop")).toEqual([{ id: 4 }]);
-  rerender(<CompareDialog view={view({ version: 2, end: { stopped: true, unreadable: 2, linksNotEntered: 1, tooDeep: 3 } })} />);
+  rerender(
+    <CompareDialog
+      view={view({
+        version: 2,
+        end: { stopped: true, unreadable: 2, linksNotEntered: 1, tooDeep: 3 },
+        endNote:
+          "Comparaison arrêtée : tout n’a pas été vu. 2 emplacements illisibles. 1 lien vers un dossier, non suivi. 3 dossiers trop profonds, non ouverts.",
+      })}
+    />,
+  );
   expect(screen.getByRole("status").textContent).toBe(
     "2 copies vers la droite (470 Ko), 1 vers la gauche (18,4 Ko). Rien n’est supprimé. Comparaison arrêtée : tout n’a pas été vu. 2 emplacements illisibles. 1 lien vers un dossier, non suivi. 3 dossiers trop profonds, non ouverts.",
   );

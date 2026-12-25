@@ -4,8 +4,8 @@ import {
   compareFilter,
   compareLines,
   compareMark,
-  compareRun,
   compareSet,
+  compareSetPaths,
   compareStop,
   compareSync,
   compareSyncBack,
@@ -17,7 +17,6 @@ import {
 import { send } from "../lib/send";
 import type {
   CompareChoices,
-  CompareEndView,
   CompareFilters,
   CompareLineView,
   CompareSideView,
@@ -81,26 +80,6 @@ function signClass(line: CompareLineView): string {
   if ((line.way === "right" || line.way === "left") && !line.held) return "hold-cmp-way is-copy";
   if (line.way === "differs") return "hold-cmp-way is-doubt";
   return "hold-cmp-way";
-}
-
-/** `1 dossier` / `2 dossiers`. */
-const many = (n: number, one: string, more: string) => `${n} ${n > 1 ? more : one}`;
-
-/**
- * What the last comparison left aside, in words, after the bilan; empty when it saw everything.
- * @param end - `CompareView.end`.
- * @returns The sentences.
- */
-function endWords(end: CompareEndView | null): string {
-  if (end === null) return "";
-  return [
-    end.stopped ? "Comparaison arrêtée : tout n’a pas été vu." : "",
-    end.unreadable ? `${many(end.unreadable, "emplacement illisible", "emplacements illisibles")}.` : "",
-    end.linksNotEntered ? `${many(end.linksNotEntered, "lien vers un dossier, non suivi", "liens vers des dossiers, non suivis")}.` : "",
-    end.tooDeep ? `${many(end.tooDeep, "dossier trop profond, non ouvert", "dossiers trop profonds, non ouverts")}.` : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
 }
 
 /**
@@ -237,6 +216,7 @@ function SyncConfirm({ id, confirm }: { id: number; confirm: SyncConfirmView }) 
  * face to face, the options, the filters with their counts; the list, each line's sign in the middle, a click on it turning
  * its way; the bilan under it; « Marquer dans les volets », « Fermer », « Synchroniser… ». Every word and number comes from
  * Rust, in the snapshot's head and by slices of lines.
+ * The two folders can be typed: « Comparer » or Entrée in a field compares them (decision 61).
  * The list has a cursor (↑ ↓ Début Fin, a click on a line): F3 opens its file in the viewer, above the window, which goes
  * under it (`under`) and takes the keyboard back when it closes (decision 60).
  * @param props - `view`, the snapshot's `compare`; `under`, the viewer is open over it.
@@ -245,6 +225,9 @@ function SyncConfirm({ id, confirm }: { id: number; confirm: SyncConfirmView }) 
 export function CompareDialog({ view, under = false }: { view: CompareView; under?: boolean }) {
   const [lines, setLines] = useState<{ version: number; lines: CompareLineView[] }>({ version: -1, lines: [] });
   const [cursor, setCursor] = useState(0);
+  // (what is typed in the two fields; the folders Rust compares again once they change: a refused path keeps the text)
+  const [typed, setTyped] = useState({ left: view.left, right: view.right, from: [view.left, view.right] });
+  if (typed.from[0] !== view.left || typed.from[1] !== view.right) setTyped({ left: view.left, right: view.right, from: [view.left, view.right] });
   const box = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const asking = useRef(false);
@@ -290,10 +273,14 @@ export function CompareDialog({ view, under = false }: { view: CompareView; unde
   const filter = (key: keyof CompareFilters) => send("compare_filter", compareFilter(view.id, { ...view.filters, [key]: !view.filters[key] }));
   const turn = (line: CompareLineView) => !line.fixed && send("compare_way", compareWay(view.id, line.index));
   const sync = () => view.canSync && send("compare_sync", compareSync(view.id));
+  /** « Comparer »: the folders typed, compared from nothing (decision 61); Rust says in the alert line what it refuses. */
+  const compare = () => send("compare_set_paths", compareSetPaths(view.id, typed.left, typed.right));
+  const type = (side: "left" | "right") => (event: React.ChangeEvent<HTMLInputElement>) => setTyped({ ...typed, [side]: event.target.value });
 
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (box.current && tabWithin(box.current, event)) return;
-    modalKey(event, close);
+    // (Entrée in a path field compares; elsewhere it does nothing but press a button)
+    modalKey(event, close, event.target instanceof HTMLInputElement && event.target.type === "text" ? compare : undefined);
   };
   /** The list's keys: the cursor, F3. */
   const onListKey = (event: React.KeyboardEvent) => {
@@ -319,7 +306,6 @@ export function CompareDialog({ view, under = false }: { view: CompareView; unde
       {label}
     </button>
   );
-  const end = endWords(view.end);
   return (
     <>
       <div className={under ? "hold-modal-backdrop hold-cmp-under" : "hold-modal-backdrop"} onMouseDown={keepFocus}>
@@ -328,10 +314,26 @@ export function CompareDialog({ view, under = false }: { view: CompareView; unde
             Comparer les dossiers
           </div>
           <div className="hold-cmp-paths">
-            <input className="hold-modal-field" value={view.left} readOnly aria-label="Dossier de gauche" spellCheck={false} title={view.left} />
+            <input
+              type="text"
+              className="hold-modal-field"
+              value={typed.left}
+              onChange={type("left")}
+              aria-label="Dossier de gauche"
+              spellCheck={false}
+              title={view.left}
+            />
             <i aria-hidden="true">↔</i>
-            <input className="hold-modal-field" value={view.right} readOnly aria-label="Dossier de droite" spellCheck={false} title={view.right} />
-            <button type="button" className="hold-modal-button" onClick={() => send("compare_run", compareRun(view.id))}>
+            <input
+              type="text"
+              className="hold-modal-field"
+              value={typed.right}
+              onChange={type("right")}
+              aria-label="Dossier de droite"
+              spellCheck={false}
+              title={view.right}
+            />
+            <button type="button" className="hold-modal-button" onClick={compare}>
               Comparer
             </button>
           </div>
@@ -417,7 +419,7 @@ export function CompareDialog({ view, under = false }: { view: CompareView; unde
             })}
           </div>
           <div className="hold-cmp-note" role="status">
-            <span>{view.busy ?? boldCounts([view.note, end].filter(Boolean).join(" "))}</span>
+            <span>{view.busy ?? boldCounts([view.note, view.endNote].filter(Boolean).join(" "))}</span>
             {view.busy !== null && (
               <button type="button" className="hold-modal-button" onClick={() => send("compare_stop", compareStop(view.id))}>
                 Arrêter
