@@ -373,6 +373,133 @@ fn rows_match_fixture() {
     check(&fixture("rows.json"), &got);
 }
 
+/// « Comparer les dossiers » open on two panes, its comparison stopped with a line of each sign,
+/// « Asymétrique » checked, a way chosen by hand and a line with its reason: the window's head and
+/// a slice of its lines, their own fixture (the TypeScript guards read it, lot 8 PR 6).
+#[test]
+fn compare_matches_fixture() {
+    use hold_core::compare::{Facts, Line, Sign, Why};
+    use hold_core::keymap::Action;
+    use hold_core::state::{CompareChoices, CompareEnd};
+
+    let pane = |path: &str| PaneSession {
+        tabs: vec![TabSession {
+            path: path.into(),
+            sort: SortSpec::default(),
+            view: View::Details,
+            locked: false,
+        }],
+        active: 0,
+    };
+    let settings = Settings {
+        session: Session {
+            panes: vec![
+                pane(r"D:\Documents\Association"),
+                pane(r"E:\Sauvegarde\Association"),
+            ],
+            active_pane: 0,
+            split: true,
+        },
+        ..Settings::default()
+    };
+    let mut core = Core::new(settings, PathBuf::from(r"C:\Users\moi"), Env::plain());
+    let _ = core.start();
+    let job = core
+        .act(Action::CompareFolders, 20, 1)
+        .compare
+        .expect("a comparison");
+    let at = 1_797_586_860_000;
+    let facts = |name: &str, dir, size, modified_ms| Facts {
+        name: name.into(),
+        dir,
+        size,
+        modified_ms,
+    };
+    let line = |folder: &str, left, right, base, why| Line {
+        folder: folder.into(),
+        left,
+        right,
+        base,
+        why,
+    };
+    let lines = vec![
+        line(
+            "",
+            Some(facts("budget-2027.xlsx", false, 59_597, at + 60_000)),
+            Some(facts("budget-2027.xlsx", false, 53_145, at)),
+            Sign::Right,
+            None,
+        ),
+        line(
+            "",
+            None,
+            Some(facts("brouillon-ag.docx", false, 18_841, at)),
+            Sign::Left,
+            None,
+        ),
+        line(
+            "",
+            Some(facts("compte-rendu.docx", false, 31_744, at)),
+            Some(facts("compte-rendu.docx", false, 34_406, at + 60_000)),
+            Sign::Left,
+            None,
+        ),
+        line(
+            "",
+            Some(facts("membres.csv", false, 13_107, at)),
+            Some(facts("membres.csv", false, 13_107, at)),
+            Sign::Equal,
+            None,
+        ),
+        line(
+            "",
+            Some(facts("Archives", true, 0, at)),
+            Some(facts("Archives", false, 512, at)),
+            Sign::Differs,
+            Some(Why::KindDiffers),
+        ),
+        line(
+            "Photos",
+            Some(facts("repas.jpg", false, 3_040_870, at)),
+            Some(facts("repas.jpg", false, 3_040_870, at)),
+            Sign::Differs,
+            Some(Why::ContentDiffers),
+        ),
+    ];
+    core.on_compare_found(job.token, lines, 1240);
+    core.on_compare_done(
+        job.token,
+        CompareEnd {
+            cancelled: true,
+            unreadable_count: 2,
+            links_not_entered: 1,
+            too_deep: 1,
+            ..CompareEnd::default()
+        },
+    );
+    let head = core.snapshot().compare.unwrap();
+    let id = head.id;
+    // (« Asymétrique » only changes the signs: the lines stay, where any other option compares again)
+    let choices = CompareChoices {
+        asymmetric: true,
+        ..head.options
+    };
+    let _ = core.compare_set(id, choices);
+    // (`repas.jpg`, ≠: turned three times, → ← then nothing)
+    for _ in 0..3 {
+        let _ = core.compare_way(id, 5);
+    }
+    let mut filters = core.snapshot().compare.unwrap().filters;
+    filters.equal = true;
+    let _ = core.compare_filter(id, filters);
+    let all = serde_json::json!({
+        "compare": core.snapshot().compare,
+        "lines": core.compare_lines(id, 0, 200),
+    });
+    let got = serde_json::to_string_pretty(&all).unwrap() + "\n";
+    check(&fixture("compare.json"), &got);
+}
+
 #[test]
 fn the_sort_in_the_fixture_is_the_default_one() {
     // the fixture shows `{"key":"name","dir":"asc"}`: a change of default shows here first

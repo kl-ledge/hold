@@ -1,0 +1,169 @@
+{
+  "compare": {
+    "id": 1,
+    "version": 8,
+    "left": "D:\\Documents\\Association",
+    "right": "E:\\Sauvegarde\\Association",
+    "options": {
+      "subfolders": true,
+      "contents": false,
+      "ignoreDate": false,
+      "asymmetric": true
+    },
+    "filters": {
+      "right": true,
+      "left": true,
+      "differs": true,
+      "equal": true,
+      "bin": true,
+      "bothSides": true,
+      "oneSide": true
+    },
+    "counts": {
+      "right": 1,
+      "left": 1,
+      "differs": 2,
+      "equal": 1,
+      "bin": 1
+    },
+    "shown": 6,
+    "note": "1 copie vers la droite (58,2 Ko), aucune vers la gauche (asymétrique). 1 à la corbeille, à droite (18,4 Ko).",
+    "busy": null,
+    "canSync": true,
+    "alert": null,
+    "end": {
+      "stopped": true,
+      "unreadable": 2,
+      "linksNotEntered": 1,
+      "tooDeep": 1
+    }
+  },
+  "lines": {
+    "version": 8,
+    "start": 0,
+    "total": 6,
+    "lines": [
+      {
+        "index": 0,
+        "folder": "",
+        "left": {
+          "name": "budget-2027.xlsx",
+          "dir": false,
+          "size": "58,2 Ko",
+          "date": "18/12/2026 09:42"
+        },
+        "right": {
+          "name": "budget-2027.xlsx",
+          "dir": false,
+          "size": "51,9 Ko",
+          "date": "18/12/2026 09:41"
+        },
+        "base": "right",
+        "way": "right",
+        "held": false,
+        "why": null,
+        "fixed": false
+      },
+      {
+        "index": 1,
+        "folder": "",
+        "left": null,
+        "right": {
+          "name": "brouillon-ag.docx",
+          "dir": false,
+          "size": "18,4 Ko",
+          "date": "18/12/2026 09:41"
+        },
+        "base": "bin",
+        "way": "bin",
+        "held": false,
+        "why": null,
+        "fixed": false
+      },
+      {
+        "index": 2,
+        "folder": "",
+        "left": {
+          "name": "compte-rendu.docx",
+          "dir": false,
+          "size": "31,0 Ko",
+          "date": "18/12/2026 09:41"
+        },
+        "right": {
+          "name": "compte-rendu.docx",
+          "dir": false,
+          "size": "33,6 Ko",
+          "date": "18/12/2026 09:42"
+        },
+        "base": "left",
+        "way": "left",
+        "held": true,
+        "why": null,
+        "fixed": false
+      },
+      {
+        "index": 3,
+        "folder": "",
+        "left": {
+          "name": "membres.csv",
+          "dir": false,
+          "size": "12,8 Ko",
+          "date": "18/12/2026 09:41"
+        },
+        "right": {
+          "name": "membres.csv",
+          "dir": false,
+          "size": "12,8 Ko",
+          "date": "18/12/2026 09:41"
+        },
+        "base": "equal",
+        "way": "equal",
+        "held": false,
+        "why": null,
+        "fixed": true
+      },
+      {
+        "index": 4,
+        "folder": "",
+        "left": {
+          "name": "Archives",
+          "dir": true,
+          "size": "",
+          "date": "18/12/2026 09:41"
+        },
+        "right": {
+          "name": "Archives",
+          "dir": false,
+          "size": "512 o",
+          "date": "18/12/2026 09:41"
+        },
+        "base": "differs",
+        "way": "differs",
+        "held": false,
+        "why": "un fichier d’un côté, un dossier de l’autre",
+        "fixed": true
+      },
+      {
+        "index": 5,
+        "folder": "Photos",
+        "left": {
+          "name": "repas.jpg",
+          "dir": false,
+          "size": "2,9 Mo",
+          "date": "18/12/2026 09:41"
+        },
+        "right": {
+          "name": "repas.jpg",
+          "dir": false,
+          "size": "2,9 Mo",
+          "date": "18/12/2026 09:41"
+        },
+        "base": "differs",
+        "way": "nothing",
+        "held": false,
+        "why": "contenu différent",
+        "fixed": false
+      }
+    ]
+  }
+}
