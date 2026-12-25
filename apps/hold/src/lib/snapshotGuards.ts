@@ -646,8 +646,16 @@ export function isSnapshot(value: unknown): value is Snapshot {
     isSettings(value.settings) &&
     isTheme(value.theme) &&
     Array.isArray(value.fileColors) &&
-    value.fileColors.every((c) => typeof c === "string")
+    value.fileColors.every((c) => typeof c === "string") &&
+    (value.copied === null || isCopied(value.copied))
   );
+}
+
+/** A text the clipboard took. */
+function isCopied(value: unknown): boolean {
+  if (!isRecord(value) || !isCount(value.seq) || !isCount(value.tab) || !isRecord(value.what)) return false;
+  const { kind, row } = value.what;
+  return kind === "marked" || kind === "folder" || (kind === "row" && isCount(row));
 }
 
 /** What both windows wear (lot 6). */

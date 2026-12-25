@@ -1,5 +1,7 @@
 # Hold, lot 6 : les paramètres
 
+> **2026-12-25 : l'import de Total Commander (`wincmd.ini`) est retiré du lot à la demande du propriétaire.** C'est un retrait, pas un report : la partie « Import de Total Commander » et ses renvois restent reste pour mémoire et ne se construit pas.
+
 Date : 2026-12-24 · État : **validée par le propriétaire le 2026-12-24** (maquettes, et décisions en fin de document : les recommandations, sauf la 6) ; les choix marqués **(R)** se revoient à la recette · Spec générale : [`2026-12-21-hold-design.md`](2026-12-21-hold-design.md) (§ Paramètres) · Feuille de route : [`2026-12-21-hold-roadmap.md`](../plans/2026-12-21-hold-roadmap.md) (« Lot 6 ») · Étude technique : [`2026-12-24-hold-lot-6-etude.md`](../plans/2026-12-24-hold-lot-6-etude.md) (dev-back) · Maquettes : [`docs/mockups/lot-6/`](../mockups/lot-6/)
 
 ## Intention
@@ -81,7 +83,7 @@ Le tableau dit d'où vient chaque réglage : un renvoi d'un lot précédent, la 
 
 - Sans Berth, « Comme Berth » n'apparaît pas et le défaut est « Comme Windows ». Avec Berth et « Comme Berth », les pastilles d'accent sont grisées et « Celui de Berth » le dit.
 - « Comme Berth » lit `%APPDATA%\Berth\settings.json` (`theme` : `auto`, `light`, `dark` ; `accent` : `coral`, `amber`, `sage`, `blue`, `lavender`, `windows`, `custom` avec `accentCustom`). Il apparaît dès que ce fichier existe. Quand l'accent de Berth est `windows`, Hold prend lui aussi la couleur d'accent de Windows, et la suit quand elle change : la ligne « Accent » dit « Celui de Berth : la couleur de Windows ». Avec `custom`, Hold prend `accentCustom`. Hold ne montre jamais un accent différent de celui de Berth sous « Comme Berth » ; si la couleur de Windows ne peut pas être lue, Hold prend le corail et la ligne dit « Celui de Berth : la couleur de Windows, illisible ici ; corail en attendant ». (Réponse à dev-back, PR 3, 2026-12-24.)
-- La carte Total Commander a trois états : trouvé (chemin et date de lecture, « Importer… »), déjà importé (date, « Annuler l'import », « Importer à nouveau… »), introuvable (« Choisir wincmd.ini… »).
+- **(Retiré le 2026-12-25 avec l'import de Total Commander : la ligne « Total Commander » du tableau et cette carte disparaissent de Général.)** La carte Total Commander a trois états : trouvé (chemin et date de lecture, « Importer… »), déjà importé (date, « Annuler l'import », « Importer à nouveau… »), introuvable (« Choisir wincmd.ini… »).
 
 ### Affichage (`Affichage.dc.html`, `Couleur.dc.html`, `CouleurClair.dc.html`, `CouleurAttribut.dc.html`)
 
@@ -235,8 +237,11 @@ Maquettes : `Raccourcis`, `RaccourcisClair`, `Saisie`, `Conflit`, `Reservee`, `F
 - Le fichier : `{ "format": "hold-keymap", "version": 1, "exportedBy": "0.8.0", "scheme": "hold", "keymap": [ … ] }`, où `keymap` a exactement la forme de la clé de `settings.json`, avec les mêmes règles et les mêmes notes. Il se lit et s'écrit à la main.
 - **Importer…** ouvre le dialogue Ouvrir de Windows (le fichier est lu hors du fil de la fenêtre), puis un aperçu : le fichier (et « Autre fichier… »), le schéma, le nombre de changements et ceux qui sont nouveaux, les touches qu'ils prennent à une autre action (en ambre), ce qui est ignoré (action inconnue de cette version, touche invalide). « Importer » remplace les changements actuels par ceux du fichier ; Annuler ne change rien.
 - Un `wincmd.ini` choisi ici n'est pas lu comme un fichier de raccourcis : l'aperçu propose « Importer depuis Total Commander » à la place.
+  - **Changé le 2026-12-25 avec le retrait de l'import :** Hold reconnaît toujours le fichier et refuse de le lire. L'aperçu dit « Ce fichier est le wincmd.ini de Total Commander, pas un fichier de raccourcis de Hold. » (texte recommandé par design-ux, à trancher par pilot-lead), et Importer reste grisé.
 
 ## Import de Total Commander
+
+> **Retiré du lot 6 le 2026-12-25, à la demande du propriétaire** (transmis par coord dans 66eba8e0, puis par pilot-lead dans qitem-20261225103452-d35945730d2f95d2) : « Trop de boulot pour trop peu d'utilisation ». C'est un retrait, pas un report. Cette partie reste telle qu'elle a été validée, pour mémoire : rien de ce qu'elle décrit ne se construit (PR 11 et 12 du plan). Les mentions de l'import ailleurs dans cette spec (la carte de Général, la clé `tcImport`, les textes, les décisions 7 à 13, « Total Commander (PR 11 et 12) ») tombent avec elle.
 
 Maquettes : `Tc.dc.html`, `TcClair.dc.html`, `TcResultat.dc.html`, `TcAbsent.dc.html`. Correspondance détaillée et sources : l'étude technique de dev-back.
 
@@ -465,6 +470,8 @@ Relevé d'avance par design-ux (annuler, vide, en cours, erreur), complété par
 - Touches à paramètre (`Parametre.dc.html`) : la ligne montre « Alt 1…9 » ; en saisie, « Modificateur et un chiffre… », et la ligne du bas « Les neuf touches changent ensemble : Ctrl 3 donne Ctrl 1…9. Échap annule. ». Même chose pour « Ctrl Alt lettre ».
 
 ### Total Commander (PR 11 et 12)
+
+> Retiré le 2026-12-25 avec l'import de Total Commander (voir « Import de Total Commander »).
 
 - Carte de Général pendant la recherche : « Recherche de Total Commander… », bouton grisé. (Rien trouvé : `TcAbsent`, déjà validé.)
 - Fichier qui n'est pas un wincmd.ini : « Ce fichier ne ressemble pas à un wincmd.ini : aucune section de Total Commander. » ; fichier illisible : « Impossible de lire wincmd.ini : <raison de Windows>. ».
