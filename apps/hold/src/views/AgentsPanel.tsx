@@ -63,7 +63,8 @@ const folderIcon = (
 );
 
 /**
- * A folder of a line: its icon and its name, the whole path in the tooltip; the whole path in sight for `whole`.
+ * A folder of a line: its icon and its name, the whole path in the tooltip; the whole path in sight for `whole`, cut
+ * at its start when it is too long, so that the folder's own name stays.
  * @param props - `path`; `className`; `whole`.
  * @returns The folder.
  */
@@ -72,10 +73,25 @@ function Place({ path, className = "", whole = false }: { path: string; classNam
   return (
     <span className={`hold-agents-place${className}`} title={path}>
       {folderIcon}
-      <em>{whole ? path : name}</em>
+      {whole ? (
+        <em className="is-whole">
+          <bdi>{path}</bdi>
+        </em>
+      ) : (
+        <em>{name}</em>
+      )}
     </span>
   );
 }
+
+/**
+ * A permanent deletion, asked, refused, stopped or done: the request is one by its state (`AgentRowState::Approval`);
+ * once answered, the snapshot marks it only by its words, which Rust writes so (`agent_words.rs`, `Work::Delete`).
+ * @param op - A line.
+ * @returns Whether its path shows whole (spec `2026-12-25-hold-agents-visuel-design.md`, « Une suppression définitive
+ * montre toujours le chemin entier »).
+ */
+const deletesForGood = (op: AgentOpView): boolean => op.state === "approval" || op.actionTip.startsWith("Supprimer définitivement ");
 
 /** A button of a line. */
 interface Act {
@@ -170,7 +186,7 @@ function Operation({
           {op.action}
         </div>
         <div className="hold-agents-flow">
-          {op.from !== null && <Place path={op.from} className={op.state === "approval" ? " is-to" : ""} whole={op.state === "approval"} />}
+          {op.from !== null && <Place path={op.from} className={op.state === "approval" ? " is-to" : ""} whole={deletesForGood(op)} />}
           {op.from !== null && op.to !== null && (
             <svg aria-hidden="true" className="hold-agents-arrow" viewBox="0 0 24 24">
               <path d="M4 12h16M14 6l6 6-6 6" />

@@ -101,6 +101,54 @@ test("where from and where to: the folder's name, the whole path in its tooltip;
   expect(document.querySelector(".hold-agents-flow time")!.textContent).toBe("il y a 2 min");
 });
 
+test.each([
+  ["approval", "attend votre réponse"],
+  ["refused", "refusé"],
+  ["stopped", "arrêté"],
+  ["done", ""],
+] as const)("a permanent deletion %s still shows its path whole, cut at its start when too long (spec, agents-visuel l. 16)", (state, status) => {
+  const deletion = {
+    state,
+    status,
+    action: "Supprimer définitivement 3 éléments",
+    actionTip: "Supprimer définitivement 3 éléments",
+    from: "D:\\Archives\\Clients\\2019\\essai-qa2",
+    to: null,
+    endedAt: state === "approval" ? null : Date.now() - 60_000,
+  };
+  render(panelOf({ ...one(deletion), asking: state === "approval" ? 1 : 0 }));
+  const place = document.querySelector<HTMLElement>(".hold-agents-place")!;
+  expect(place.textContent).toBe("D:\\Archives\\Clients\\2019\\essai-qa2");
+  expect(place.title).toBe("D:\\Archives\\Clients\\2019\\essai-qa2");
+  expect(place.querySelector("em")!.className).toBe("is-whole");
+});
+
+test("the refused deletion Rust writes in the golden fixture shows its path whole: new words in Rust break this (review-qa2)", () => {
+  // (picked by its number and state, not by its words: those are what this test watches)
+  const refused = all.agents[0]!.ops.find((o) => o.id === 7 && o.state === "refused")!;
+  render(panelOf({ ...all, asking: 0, running: 0, agents: [agent("claude-code", [refused])] }));
+  const place = document.querySelector<HTMLElement>(".hold-agents-place")!;
+  expect(place.querySelector("em")!.className).toBe("is-whole");
+  expect(place.textContent).toBe(refused.from);
+});
+
+test("another action, ended, keeps the folder's name alone", () => {
+  render(
+    panelOf(
+      one({
+        state: "done",
+        action: "Mettre 3 éléments à la corbeille",
+        actionTip: "Mettre 3 éléments à la corbeille",
+        from: "D:\\Archives\\essai-qa2",
+        to: null,
+      }),
+    ),
+  );
+  const place = document.querySelector<HTMLElement>(".hold-agents-place")!;
+  expect([place.textContent, place.title]).toEqual(["essai-qa2", "D:\\Archives\\essai-qa2"]);
+  expect(place.querySelector("em")!.className).toBe("");
+});
+
 test("how long ago a line ended: just now, minutes, hours, days", () => {
   const now = 1_797_780_780_000;
   const before = (ms: number) => ago(now - ms, now);
