@@ -1990,12 +1990,28 @@ function comparing(s, asym) {
     canSync: true,
     alert: null,
     end: { stopped: false, unreadable: 0, linksNotEntered: 0, tooDeep: 0 },
+    confirm: null,
   };
   s.compareLines = shown;
 }
+/** « Synchroniser… » over the window in « Asymétrique » (decision 59, mockup `confirmHtml`): the left greyed, two to the bin. */
+function confirming(s) {
+  comparing(s, true);
+  s.compare.confirm = {
+    toRight: { label: "Copier vers la droite : 4 fichiers, 8,3 Mo", extra: null, on: true, enabled: true },
+    toLeft: { label: "Copier vers la gauche : aucun fichier", extra: "Asymétrique : la gauche ne change pas.", on: false, enabled: false },
+    bin: { label: "Envoyer à la corbeille, à droite : 2 fichiers, 1,2 Mo", extra: "Ils n’existent qu’à droite. Ctrl Z les rend.", on: true, enabled: true },
+    binPaths: ["E:\\Sauvegarde\\Association\\brouillon-ag.docx", "E:\\Sauvegarde\\Association\\Photos\\affiche.png"],
+    notes: [],
+    checking: false,
+    button: "Synchroniser et supprimer 2 fichiers",
+    canGo: true,
+  };
+}
 LOT6.comparer = (s) => comparing(s, false);
 LOT6["comparer-asymetrique"] = (s) => comparing(s, true);
-for (const name of ["comparer", "comparer-asymetrique"])
+LOT6["comparer-confirmation"] = confirming;
+for (const name of ["comparer", "comparer-asymetrique", "comparer-confirmation"])
   for (const size of [
     [1180, 760],
     [720, 420],
