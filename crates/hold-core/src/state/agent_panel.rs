@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::agents::{AgentOpState, Kept, Who};
 use super::{Core, Effects};
 use crate::messages;
-use crate::ops::agent_words::{self as words, Said};
+use crate::ops::agent_words::{self as words, AgentOpKind, Said};
 use crate::ops::view::ApprovalItem;
 use crate::ops::{Failure, OpId};
 use crate::plain;
@@ -132,6 +132,8 @@ pub enum AgentRowState {
 pub struct AgentOpView {
     /// Its number, for the buttons.
     pub id: OpId,
+    /// What it does: a permanent deletion is drawn apart, whatever its words.
+    pub kind: AgentOpKind,
     /// `Déplacer 12 fichiers → D:\Factures`.
     pub title: String,
     /// The same, nothing cut: the tooltip.
@@ -301,6 +303,7 @@ impl Core {
     fn agent_row(&self, op: &Kept) -> Option<AgentOpView> {
         let mut row = AgentOpView {
             id: op.id,
+            kind: op.words.kind,
             title: op.words.title.text.clone(),
             title_tip: op.words.title.tip.clone(),
             action: op.words.action.text.clone(),
