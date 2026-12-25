@@ -186,14 +186,17 @@ function Get-RowButton([string]$Title, [string]$Label) {
     Get-OpButton $ids $Label
 }
 
-# The button $Label of the first panel's row, of the operations $Ids, that has one: its text, or, for a button drawn as
-# an icon (« Montrer dans Hold », « Annuler » once ended), its accessible name.
+# The button $Label of the first panel's row, from the top, of the operations $Ids, that has one: its text, or, for a
+# button drawn as an icon (« Montrer dans Hold », « Annuler » once ended), its accessible name. (In the panel's order, the
+# latest first: an earlier check's operation of the same title is lower, over other rows of the panes.)
 function Get-OpButton([int[]]$Ids, [string]$Label) {
     @"
 (() => {
+    const ids = new Set($(ConvertTo-Json -Compress @($Ids | ForEach-Object { "$_" })));
     const named = (b) => (b.getAttribute('aria-label') ?? b.textContent) === $(ConvertTo-Json $Label);
-    for (const id of $(ConvertTo-Json -Compress @($Ids))) {
-        const button = [...(document.querySelector('.hold-agents [data-op="' + id + '"]')?.querySelectorAll('button') ?? [])].find(named);
+    for (const row of document.querySelectorAll('.hold-agents [data-op]')) {
+        if (!ids.has(row.dataset.op)) continue;
+        const button = [...row.querySelectorAll('button')].find(named);
         if (button) return button;
     }
     return undefined;
