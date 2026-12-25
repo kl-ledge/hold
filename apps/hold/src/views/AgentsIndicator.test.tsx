@@ -8,6 +8,7 @@ afterEach(cleanup);
 
 const op = (id: number, state: AgentRowState, percent: number | null = null): AgentOpView => ({
   id,
+  kind: "copy",
   title: "Copier 12 fichiers",
   titleTip: "Copier 12 fichiers",
   action: "Copier 12 fichiers",

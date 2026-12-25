@@ -8,13 +8,18 @@ $script:CallId = 0
 function Connect-Page([int]$Port) {
     $target = Wait-Until 'the page answers on the debugging port' 30 {
         # (in parentheses: Invoke-RestMethod gives a JSON list as one object)
-        try { (Invoke-RestMethod "http://127.0.0.1:$Port/json/list" -TimeoutSec 2) | Where-Object type -EQ 'page' | Select-Object -First 1 }
+        # (Hold's own page: a page still blank, before Hold's address, has no Tauri yet)
+        try { (Invoke-RestMethod "http://127.0.0.1:$Port/json/list" -TimeoutSec 2) | Where-Object { $_.type -eq 'page' -and $_.url -like 'http://tauri.localhost/*' } | Select-Object -First 1 }
         catch { $null }
     }
     $script:Socket = [System.Net.WebSockets.ClientWebSocket]::new()
     [void]$script:Socket.ConnectAsync($target.webSocketDebuggerUrl, [System.Threading.CancellationToken]::None).GetAwaiter().GetResult()
     [void](Invoke-Page 'Runtime.enable' @{})
     [void](Invoke-Page 'Log.enable' @{})
+    # the page answers on the port before Tauri is in it: what reads the snapshot waits for that, never longer than 30 s
+    [void](Wait-Until "Tauri is in the page ($($target.url))" 30 {
+            try { Read-Page "typeof window.__TAURI_INTERNALS__?.invoke === 'function'" } catch { $false }
+        })
 }
 
 function Disconnect-Page {
