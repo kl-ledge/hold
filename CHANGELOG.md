@@ -11,6 +11,7 @@ Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventiona
 ### Fixes
 
 - two archives of one name from two folders, extracted together (from search results, for example), are both extracted: the second was dropped without a word
+- moving to another disk: a file changed after it was copied and before the original is removed, or that a program still has open to write, keeps its original and is named; the change was lost with the original
 - from a results tab, copying files into the folder they are in makes copies beside them, and moving them there is refused with « Ces éléments sont déjà dans ce dossier. »: the move did nothing, without a word
 
 ## 0.8.2 - 2026-12-24

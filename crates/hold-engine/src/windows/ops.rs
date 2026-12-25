@@ -539,6 +539,43 @@ fn merge(all: &mut Outcome, part: Outcome) {
     all.program |= program;
 }
 
+/// Whether all that is in `copy`, a file or a folder, is at `original` and reads: some of each file
+/// is read, for an error, or a file emptied since, is no original. A link is not followed, and is no
+/// original either. False once `stop` says so.
+fn still_there(original: &Path, copy: &Path, stop: &dyn Fn() -> bool) -> bool {
+    use std::io::Read as _;
+    let mut stack = vec![(original.to_path_buf(), copy.to_path_buf())];
+    while let Some((original, copy)) = stack.pop() {
+        if stop() {
+            return false;
+        }
+        let look = |p: &Path| std::fs::symlink_metadata(verbatim(p));
+        let (Ok(there), Ok(here)) = (look(&original), look(&copy)) else {
+            return false;
+        };
+        if here.is_dir() {
+            let Ok(all) = std::fs::read_dir(verbatim(&copy)) else {
+                return false;
+            };
+            if !there.is_dir() || std::fs::read_dir(verbatim(&original)).is_err() {
+                return false;
+            }
+            for e in all {
+                let Ok(e) = e else { return false };
+                stack.push((original.join(e.file_name()), copy.join(e.file_name())));
+            }
+            continue;
+        }
+        let read =
+            std::fs::File::open(verbatim(&original)).and_then(|mut f| f.read(&mut [0; 4096]));
+        match read {
+            Ok(n) if there.is_file() && (n > 0 || here.len() == 0) => {}
+            _ => return false,
+        }
+    }
+    true
+}
+
 /// How many items go to the bin at once.
 const TOGETHER: usize = 500;
 
@@ -662,6 +699,7 @@ impl<'a> Run<'a> {
             .iter()
             .filter_map(|d| match d {
                 Done::Copied { to, .. }
+                | Done::Stayed { to, .. }
                 | Done::Moved { to, .. }
                 | Done::Renamed { to, .. }
                 | Done::Restored { to, .. } => Some(to.clone()),
@@ -809,7 +847,7 @@ impl<'a> Run<'a> {
     /// The copies a move made of what then stayed where it was: what they are, for its undo too.
     fn take_copies(&mut self, t: &Tracker) {
         for (from, to) in lock(&t.copies).drain(..) {
-            self.out.done.push(Done::Copied { from, to });
+            self.out.done.push(Done::Stayed { from, to });
         }
     }
 
@@ -843,6 +881,8 @@ impl<'a> Run<'a> {
                 Left::Bin(NotForBin::Unmeasured) => words::BIN_UNMEASURED,
                 Left::NotDone => words::NOT_DONE,
                 Left::NotCopied => words::NOT_COPIED,
+                Left::CutShort => words::CUT_SHORT,
+                Left::Changed => words::CHANGED_MEANWHILE,
                 Left::HasLink => words::HAS_LINK,
                 Left::NotWhole => words::NOT_WHOLE,
                 Left::SourceStays => words::SOURCE_STAYS,
@@ -1294,6 +1334,11 @@ impl<'a> Run<'a> {
             i += 1;
             match step {
                 Step::Recycle(p, seen) => self.undo_recycle(p, seen.as_ref()),
+                Step::RecycleCopy {
+                    path,
+                    seen,
+                    original,
+                } => self.undo_copy(path, seen.as_ref(), original),
                 Step::RecycleMade { path, seen, made } => {
                     self.undo_unpacked(path, seen.as_ref(), made);
                 }
@@ -1377,6 +1422,18 @@ impl<'a> Run<'a> {
             });
             self.recycle_seen(some, Some(seen));
         }
+    }
+
+    /// [`undo_recycle`](Self::undo_recycle) for the copy `p` of what a move left at `original`: it
+    /// may since be the last there is, and then stays, named.
+    fn undo_copy(&mut self, p: &Path, seen: Option<&Stamp>, original: &Path) {
+        if exists(p) && !still_there(original, p, &|| self.ctl.cancelled()) {
+            if !self.ctl.cancelled() {
+                self.fail(name_of(p), words::LAST_COPY);
+            }
+            return;
+        }
+        self.undo_recycle(p, seen);
     }
 
     fn undo_recycle(&mut self, p: &Path, seen: Option<&Stamp>) {
@@ -2819,6 +2876,75 @@ mod tests {
                     .any(|f| f.message.contains(&stage.display().to_string())),
                 "{out:?}"
             );
+        }
+
+        /// The copy of what a move left where it was goes to the bin only while its original is
+        /// there and reads: it may be all that is left.
+        #[test]
+        fn an_undo_keeps_a_copy_that_may_be_the_last() {
+            let b = Scratch::new("last-copy");
+            let at = |n: &str| b.0.join(n);
+            let undo = |from: &str, to: &str| {
+                let done = [Done::Stayed {
+                    from: at(from),
+                    to: at(to),
+                }];
+                let seen = [(at(to), stamp_of(&at(to)).unwrap())];
+                let back = quietly(Work::Steps(inverse(&done, &seen)));
+                out_of_bin(&back);
+                back
+            };
+            let fresh = |all: &[&str]| {
+                for f in all {
+                    std::fs::create_dir_all(at(f).parent().unwrap()).unwrap();
+                    std::fs::write(at(f), "x").unwrap();
+                }
+            };
+            let named = |out: &Outcome| {
+                said(out)
+                    .iter()
+                    .map(|s| s.1.to_string())
+                    .collect::<Vec<_>>()
+            };
+            // both there
+            fresh(&[r"a\f.txt", r"b\f.txt"]);
+            let back = undo(r"a\f.txt", r"b\f.txt");
+            assert!(
+                back.failed.is_empty() && !at(r"b\f.txt").exists(),
+                "{back:?}"
+            );
+            // gone since, then emptied
+            fresh(&[r"b\f.txt"]);
+            for original in [None, Some("")] {
+                let _ = std::fs::remove_file(at(r"a\f.txt"));
+                if let Some(text) = original {
+                    std::fs::write(at(r"a\f.txt"), text).unwrap();
+                }
+                let back = undo(r"a\f.txt", r"b\f.txt");
+                assert_eq!(named(&back), [words::LAST_COPY]);
+                assert!(at(r"b\f.txt").exists());
+            }
+            // there, and it does not read
+            fresh(&[r"a\f.txt"]);
+            refusing(&[(&at(r"a\f.txt"), "RD")], || {
+                let back = undo(r"a\f.txt", r"b\f.txt");
+                assert_eq!(named(&back), [words::LAST_COPY]);
+                assert!(at(r"b\f.txt").exists());
+            });
+            // a folder: all that is in the copy
+            fresh(&[
+                r"d\un.txt",
+                r"d\sous\deux.txt",
+                r"e\un.txt",
+                r"e\sous\deux.txt",
+            ]);
+            std::fs::remove_file(at(r"d\sous\deux.txt")).unwrap();
+            let back = undo("d", "e");
+            assert_eq!(named(&back), [words::LAST_COPY]);
+            assert!(at(r"e\sous\deux.txt").exists());
+            fresh(&[r"d\sous\deux.txt"]);
+            assert!(undo("d", "e").failed.is_empty());
+            assert!(!at("e").exists());
         }
 
         /// Ctrl Z leaves an item that is no longer the one the operation left (another file

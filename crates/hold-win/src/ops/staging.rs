@@ -23,7 +23,7 @@ use windows::Win32::Foundation::{
 
 use super::engine_guard as guard;
 use super::fastcopy::{check, leftover_tracker};
-use super::fastdelete::remove_verified;
+use super::fastdelete::{AsCopied, remove_verified, tell_what_stays};
 use super::fileops::{
     Left, Tracker, Transfer, hresult, lock, new_staging, path_key, rename_no_replace, told_apart,
     transfer_through_engine, unique_name,
@@ -35,6 +35,8 @@ struct Item {
     src: PathBuf,
     name: OsString,
     tree: Tree,
+    /// Each file of a move as it is before the copy.
+    was: Vec<Option<AsCopied>>,
 }
 
 /// What is in an item, itself included; links are not followed.
@@ -183,7 +185,14 @@ pub(super) fn transfer_quietly(
             None => {}
         }
         let src = src.clone();
-        goes.push(Item { src, name, tree });
+        let files = tree.files.iter().filter(|_| kind == Transfer::Move);
+        let was = files.map(|(f, _)| AsCopied::now(f).ok()).collect();
+        goes.push(Item {
+            src,
+            name,
+            tree,
+            was,
+        });
     }
     if goes.is_empty() || tracker.cancelled() {
         return Ok(!tracker.cancelled());
@@ -237,11 +246,16 @@ pub(super) fn transfer_quietly(
                     refuse(e, p);
                 }
             }
-            for p in not_copied(item, &copy, &named) {
+            let mut whole = true;
+            for (p, why) in not_copied(item, &copy, &named) {
                 match p == item.src {
                     true => leave(Left::NotDone, &p),
-                    false => leave(Left::NotCopied, &p),
+                    false => leave(why, &p),
                 }
+                whole &= p != item.src;
+            }
+            if !whole {
+                continue;
             }
         }
         if std::fs::symlink_metadata(&copy).is_err() {
@@ -281,9 +295,9 @@ fn counterpart(p: &Path, src: &Path, copy: &Path) -> PathBuf {
 }
 
 /// The folders and files of `item` its `copy` has not, but for those `named` already: a folder once
-/// for all it holds. A file that is shorter than its source was is none, and goes; nor is one two
-/// files, whose names differ by their case only.
-fn not_copied(item: &Item, copy: &Path, named: &HashSet<PathBuf>) -> Vec<PathBuf> {
+/// for all it holds. A file that is shorter than its source was is none, and goes, or is told if it
+/// cannot; nor is one two files, whose names differ by their case only.
+fn not_copied(item: &Item, copy: &Path, named: &HashSet<PathBuf>) -> Vec<(PathBuf, Left)> {
     let mut missing = Vec::new();
     let mut gone: HashSet<&Path> = HashSet::new();
     let mut had: HashSet<String> = HashSet::new();
@@ -295,10 +309,13 @@ fn not_copied(item: &Item, copy: &Path, named: &HashSet<PathBuf>) -> Vec<PathBuf
             continue;
         }
         let at = counterpart(p, &item.src, copy);
+        let mut why = Left::NotCopied;
         let there = match (std::fs::symlink_metadata(&at), file) {
             (Ok(m), None) => m.is_dir(),
             (Ok(m), Some(size)) if m.is_file() && m.len() < size => {
-                let _ = std::fs::remove_file(&at);
+                if std::fs::remove_file(&at).is_err() {
+                    why = Left::CutShort;
+                }
                 false
             }
             (Ok(m), Some(_)) => m.is_file(),
@@ -309,8 +326,8 @@ fn not_copied(item: &Item, copy: &Path, named: &HashSet<PathBuf>) -> Vec<PathBuf
             continue;
         }
         gone.insert(p);
-        if !known {
-            missing.push(p.clone());
+        if !known || why == Left::CutShort {
+            missing.push((p.clone(), why));
         }
     }
     missing
@@ -359,30 +376,28 @@ fn put(copy: &Path, at: &Path) -> std::io::Result<()> {
 }
 
 /// Ends the move of `item`, whose whole copy is `at`: its source goes. What of it does not go is
-/// told, and only the files that did are results: their undo puts each back. The copies of the others
-/// stay, and are told ([`Tracker::copies`]).
+/// told ([`tell_what_stays`]).
 fn take_away(item: &Item, at: PathBuf, tracker: &Tracker) {
-    let files: Vec<PathBuf> = item.tree.files.iter().map(|(f, _)| f.clone()).collect();
-    let dirs = &item.tree.dirs;
-    if remove_verified(&files, &[]) && remove_verified(&[], dirs) {
-        lock(&tracker.results).push((item.src.clone(), at));
+    let Item { src, was, tree, .. } = item;
+    let files = tree.files.iter().map(|(f, _)| f.clone());
+    tracker.sources_go();
+    let files_as_copied: Vec<_> = files.clone().zip(was.iter().copied()).collect();
+    let stay = remove_verified(&files_as_copied, &[]);
+    let whole = stay.changed.is_empty() && !stay.others;
+    if whole && !remove_verified(&[], &tree.dirs).others {
+        lock(&tracker.results).push((src.clone(), at));
         return;
     }
-    lock(&tracker.left).push((item.src.clone(), Left::SourceStays));
-    let is_gone = |p: &PathBuf| {
-        std::fs::symlink_metadata(p).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-    };
-    let (gone, stay): (Vec<_>, Vec<_>) = files.into_iter().partition(is_gone);
-    if gone.is_empty() && !dirs.iter().any(is_gone) {
-        lock(&tracker.copies).push((item.src.clone(), at));
-        return;
+    if stay.changed.is_empty() || stay.others {
+        lock(&tracker.left).push((src.clone(), Left::SourceStays));
     }
-    let to_its_copy = |f: PathBuf| {
-        let copy = counterpart(&f, &item.src, &at);
+    let changed = stay.changed.into_iter().map(|f| (f, Left::Changed));
+    lock(&tracker.left).extend(changed);
+    let files = files.map(|f| {
+        let copy = counterpart(&f, src, &at);
         (f, copy)
-    };
-    lock(&tracker.results).extend(gone.into_iter().map(to_its_copy));
-    lock(&tracker.copies).extend(stay.into_iter().map(to_its_copy));
+    });
+    tell_what_stays((src, &at), files.collect(), &tree.dirs, tracker);
 }
 
 /// A free name beside `src`: `nom (2).ext`.
@@ -400,6 +415,30 @@ mod tests {
     use super::super::fastrecycle::testing::Scratch;
     use super::*;
 
+    /// One that cannot be taken out of the copy is said to be there.
+    #[test]
+    fn a_file_cut_short_that_stays_is_told() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let s = Scratch::new("staging-short");
+        let (src, copy) = (s.0.join("d"), s.0.join("c"));
+        std::fs::create_dir(&copy).unwrap();
+        std::fs::write(copy.join("court"), "12").unwrap();
+        let item = Item {
+            src: src.clone(),
+            name: "c".into(),
+            was: Vec::new(),
+            tree: Tree {
+                files: [(src.join("court"), 4)].into(),
+                dirs: [src.clone()].into(),
+                ..Tree::default()
+            },
+        };
+        let mut open = std::fs::OpenOptions::new();
+        let _held = open.read(true).share_mode(1).open(copy.join("court"));
+        let missing = not_copied(&item, &copy, &HashSet::new());
+        assert_eq!(missing, [(src.join("court"), Left::CutShort)]);
+    }
+
     /// A file cut short is not one that was copied, nor is one file two of the source.
     #[test]
     fn a_copy_has_each_file_whole() {
@@ -413,6 +452,7 @@ mod tests {
         let item = Item {
             src: src.clone(),
             name: "c".into(),
+            was: Vec::new(),
             tree: Tree {
                 files: ["un", "UN", "court", "long", "absent", "su", r"parti\x"]
                     .map(file)
@@ -424,10 +464,12 @@ mod tests {
         let named = HashSet::from([src.join("su")]);
         let missing = not_copied(&item, &copy, &named);
         let want = ["parti", "UN", "court", "absent"].map(|n| src.join(n));
+        let missing: Vec<PathBuf> = missing.into_iter().map(|(p, _)| p).collect();
         assert_eq!(missing, want);
         assert!(!copy.join("court").exists());
         // (the one the engine stopped at is the one that is not there)
         let named = HashSet::from([src.join("un")]);
-        assert!(!not_copied(&item, &copy, &named).contains(&src.join("UN")));
+        let missing = not_copied(&item, &copy, &named);
+        assert!(missing.iter().all(|(p, _)| *p != src.join("UN")));
     }
 }

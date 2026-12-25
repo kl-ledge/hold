@@ -676,6 +676,12 @@ pub mod words {
     pub const NOT_DONE: &str = "Windows s'est arrêté avant cet élément : il est laissé tel quel.";
     /// Something in a folder an agent copied, which the copy has not.
     pub const NOT_COPIED: &str = "Cet élément n'a pas été copié : il manque dans la copie de son dossier. L'original est intact.";
+    /// A file cut short in an agent's copy, which could not be taken out of it.
+    pub const CUT_SHORT: &str = "Cet élément n'a été copié qu'en partie, et ce morceau n'a pas pu être retiré de la copie : ne vous y fiez pas. L'original est intact.";
+    /// A move to another volume, of a file that is no longer the one copied, or that a program writes.
+    pub const CHANGED_MEANWHILE: &str = "Cet élément a changé pendant le déplacement, ou un programme y écrit encore : l'original reste à sa place, et la copie à destination peut ne pas avoir le changement.";
+    /// An undo: the copy of what a move had left where it was.
+    pub const LAST_COPY: &str = "L'original de cette copie n'est plus là, ou ne se lit pas : la copie est laissée à sa place.";
     /// An agent's move to another volume of what is or holds a link.
     pub const HAS_LINK: &str = "Cet élément est un lien ou en contient un, qui ne passe pas d'un disque à l'autre : il n'a pas été déplacé.";
     /// An agent's move to another volume that could not copy everything.
