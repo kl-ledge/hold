@@ -64,7 +64,7 @@ Spec : [`2026-12-23-hold-lot-5-design.md`](../specs/2026-12-23-hold-lot-5-design
 
 - Fenêtre Paramètres et ses rubriques.
 - Raccourcis clavier modifiables, schémas Hold et Explorateur, import et export.
-- Import de `wincmd.ini` : raccourcis, favoris et sous-menus, onglets, colonnes, couleurs.
+- ~~Import de `wincmd.ini` : raccourcis, favoris et sous-menus, onglets, colonnes, couleurs.~~ Retiré le 2026-12-25 à la demande du propriétaire : ne se fera pas.
 
 ## Lot 7, avec Berth
 
