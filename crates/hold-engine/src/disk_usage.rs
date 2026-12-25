@@ -214,6 +214,7 @@ impl Measurer {
             last.store(true, Ordering::Relaxed);
         }
         let source = self.source.clone();
+        let (back, at) = (sink.clone(), root.clone());
         let spawned = std::thread::Builder::new()
             .name("hold-disk-usage".into())
             .spawn(move || {
@@ -227,8 +228,12 @@ impl Measurer {
                 let tree = Arc::new(tree);
                 sink.news(token, UsageNews::Done { tree, gone });
             });
-        // (no thread: nothing is measured, and the pane says so when it is stopped)
-        drop(spawned);
+        // no thread: nothing is measured, and the pane ends stopped rather than « Mesure… »
+        if spawned.is_err() {
+            let tree = DiskTree::assemble(&at, 1, Vec::new(), Uncounted::default(), true);
+            let tree = Arc::new(tree);
+            back.news(token, UsageNews::Done { tree, gone: false });
+        }
     }
 
     /// Stops the measure `token`, if it is the one under way: it ends with what it found.
