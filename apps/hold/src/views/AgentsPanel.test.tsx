@@ -32,7 +32,22 @@ const panelOf = (view: AgentsView, covered = false) => <AgentsPanel view={view} 
 /** One agent with `op` over a finished rename. */
 function one(op: Partial<AgentOpView>): AgentsView {
   const base = all.agents[0]!.ops.find((o) => o.state === "done")!;
-  return { ...all, asking: 0, running: 0, agents: [{ name: "claude-code", connected: true, ops: [{ ...base, ...op }] }] };
+  return {
+    ...all,
+    asking: 0,
+    running: 0,
+    agents: [
+      {
+        name: "claude-code",
+        client: "claude-code",
+        harness: "claude",
+        nth: null,
+        display: "Claude Code",
+        connected: true,
+        ops: [{ ...base, ...op }],
+      },
+    ],
+  };
 }
 const buttons = () =>
   within(screen.getAllByRole("group")[0]!)
@@ -43,7 +58,7 @@ const press = (key: string, more = {}) => fireEvent.keyDown(document.activeEleme
 test("each agent has its section, and each line its title, state and detail", () => {
   render(panelOf(all));
   const panel = screen.getByRole("dialog", { name: "Agents" });
-  expect(panel.querySelector(".hold-copies-title")!.textContent).toBe("Agents · 2 questions");
+  expect(panel.querySelector(".hold-copies-title")!.textContent).toBe("Agents · 2 demandes");
   const claude = screen.getByRole("region", { name: "claude-code" });
   expect(claude.querySelector(".hold-agents-who")!.textContent).toBe("claude-codeconnecté");
   expect(screen.getByRole("region", { name: "codex" }).textContent).toContain("déconnecté");
@@ -116,7 +131,13 @@ test("« Détails » unfolds what was not done, and says how many more there are
 });
 
 test("an agent that did nothing yet has its sentence", () => {
-  render(panelOf({ ...all, asking: 0, agents: [{ name: "codex", connected: true, ops: [] }] }));
+  render(
+    panelOf({
+      ...all,
+      asking: 0,
+      agents: [{ name: "codex", client: "codex", harness: "codex", nth: null, display: "Codex", connected: true, ops: [] }],
+    }),
+  );
   expect(screen.getByText("Rien pour l’instant. Ses copies, ses rangements et ses questions s’afficheront ici.")).toBeTruthy();
   expect(document.activeElement).toBe(screen.getByRole("dialog"));
   press("Escape");
@@ -238,7 +259,12 @@ function layOut(places: Record<string, [number, number]>) {
 const lines = (...ops: Partial<AgentOpView>[]): AgentsView => {
   const base = one({}).agents[0]!.ops[0]!;
   const row = (op: Partial<AgentOpView>, id: number) => ({ ...base, id, canUndo: false, ...op });
-  return { ...one({}), agents: [{ name: "claude-code", connected: true, ops: ops.map(row) }] };
+  return {
+    ...one({}),
+    agents: [
+      { name: "claude-code", client: "claude-code", harness: "claude", nth: null, display: "Claude Code", connected: true, ops: ops.map(row) },
+    ],
+  };
 };
 const waiting = (title: string): Partial<AgentOpView> => ({ id: 7, title, state: "waiting", canShow: false });
 const running = (title: string): Partial<AgentOpView> => ({ id: 7, title, state: "running", percent: 1, canShow: true });

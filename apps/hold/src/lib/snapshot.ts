@@ -1109,7 +1109,18 @@ export interface AgentView {
   name: string;
   connected: boolean;
   ops: AgentOpView[];
+  /** The name its MCP client gives, as it gives it: `claude-code`. */
+  client: string;
+  /** The harness Hold knows it by, for its logo; `null` for one it does not know. */
+  harness: AgentHarness | null;
+  /** Which session of the same client, from 2; `null` for the first. */
+  nth: number | null;
+  /** Its name for a person: « Claude Code », or the client's own name when the harness is unknown. */
+  display: string;
 }
+
+/** The harnesses Hold has a logo for. */
+export type AgentHarness = "claude" | "codex" | "cursor" | "omp";
 
 /** The permanent deletion on screen: the first items (100 at most) and how many more there are. */
 export interface ApprovalView {

@@ -1713,6 +1713,10 @@ const renamed = () => op("done", "Renommer scan.pdf → facture-12.pdf", "fini",
 /** codex, gone. */
 const codex = () => ({
   name: "codex",
+  client: "codex-mcp-client",
+  harness: "codex",
+  nth: null,
+  display: "Codex",
   connected: false,
   ops: [
     op("done", "Compresser photos-noel → photos-noel.zip", "fini", "dans E:\\Sauvegarde, 214 Mo", undoable),
@@ -1721,7 +1725,10 @@ const codex = () => ({
 });
 /** The panel with claude-code's `ops`, then `others`. */
 function agentsView(ops, others = []) {
-  const agents = [{ name: "claude-code", connected: true, ops }, ...others];
+  const agents = [
+    { name: "claude-code", client: "claude-code", harness: "claude", nth: null, display: "Claude Code", connected: true, ops },
+    ...others,
+  ];
   const all = agents.flatMap((a) => a.ops);
   const asking = all.filter((o) => o.state === "approval" || o.state === "asking").length;
   const running = all.filter((o) => o.state === "running" || o.state === "waiting").length;
@@ -1754,8 +1761,14 @@ const file = (path) => ({ path, folder: false });
 const folder = (path) => ({ path, folder: true });
 /** Each scene sets the snapshot's agents, and the question on screen. */
 const AGENT_SCENES = {
-  repos: (s) => (s.agents = agentsView([renamed()])),
+  repos: (s) => (s.agents = agentsView([renamed()], [codex()])),
   travail: (s) => (s.agents = agentsView([moving()])),
+  // (two agents at work: « 2 en cours », docs/mockups/agents-visuel)
+  deuxtravail: (s) =>
+    (s.agents = agentsView(
+      [moving()],
+      [{ ...codex(), connected: true, ops: [op("waiting", "Copier 48 fichiers → E:\\Sauvegarde", "attend son tour", "depuis D:\\photos")] }],
+    )),
   question: (s) => (s.agents = agentsView(usual(), [codex()])),
   vide: (s) => (s.agents = agentsView([])),
   lignes: (s) => (s.agents = AGENTS.conflict.agents),
@@ -1813,7 +1826,7 @@ for (const [name, set] of Object.entries(AGENT_SCENES)) {
     [683, 384],
   ]) {
     // (`barre`: the title bar alone, the panel closed)
-    for (const barre of ["repos", "travail", "question", "tout"].includes(name) ? ["", "barre-"] : [""]) {
+    for (const barre of ["repos", "travail", "deuxtravail", "question", "tout"].includes(name) ? ["", "barre-"] : [""]) {
       STATES.push({ name: `agents-${barre}${name}-${size[0]}x${size[1]}`, state: "normal", split: true, ops6: `agents-${name}`, size });
     }
   }
