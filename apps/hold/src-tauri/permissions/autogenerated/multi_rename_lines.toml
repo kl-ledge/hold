@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-multi-rename-lines"
+description = "Enables the multi_rename_lines command without any pre-configured scope."
+commands.allow = ["multi_rename_lines"]
+
+[[permission]]
+identifier = "deny-multi-rename-lines"
+description = "Denies the multi_rename_lines command without any pre-configured scope."
+commands.deny = ["multi_rename_lines"]

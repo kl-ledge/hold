@@ -1196,7 +1196,35 @@ test("an agent's deletion and its conflict come on screen with its name", async 
     first.unmount();
     answers.get_snapshot = { ...fixture, ...(agentsFixture.conflict as unknown as Pick<Snapshot, "agents" | "ops">) };
     const second = render(<App />);
-    await waitFor(() => expect(second.getByRole("dialog", { name: "Ce nom existe déjà" }).textContent).toContain("claude-code copie 12 fichiers"));
+    await waitFor(() => expect(second.getByRole("dialog", { name: "Ce nom existe déjà" }).textContent).toContain("Claude Code copie 12 fichiers"));
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
+/** One name for one agent: the copy's questions say the logo's name, not the one the agent gave (pilot-lead, 2026-12-25). */
+test("the copy's questions name the agent as its logo does; an agent the panel does not know, as it gave its name", async () => {
+  const conflict = withAgents("conflict");
+  try {
+    answers.get_snapshot = conflict;
+    const first = render(<App />);
+    const asker = async (name: string) => {
+      await waitFor(() => expect(screen.getByRole("dialog", { name })).toBeTruthy());
+      return screen.getByRole("dialog", { name }).querySelector(".hold-agents-asker")!.textContent;
+    };
+    expect(await asker("Ce nom existe déjà")).toBe("Claude Code");
+    first.unmount();
+    const room = structuredClone(conflict);
+    room.ops.question = { kind: "room", op: 11, text: "Il faut 12,4 Go sur E: ; 3,1 Go sont libres." };
+    answers.get_snapshot = room;
+    const second = render(<App />);
+    expect(await asker("Pas assez de place")).toBe("Claude Code");
+    second.unmount();
+    const unknown = structuredClone(room);
+    unknown.ops.askedBy = "mon-script";
+    answers.get_snapshot = unknown;
+    render(<App />);
+    expect(await asker("Pas assez de place")).toBe("mon-script");
   } finally {
     answers.get_snapshot = fixture;
   }
@@ -1332,4 +1360,33 @@ test("after a click in a window, the next one's buttons are still heard", async 
   } finally {
     answers.get_snapshot = fixture;
   }
+});
+
+test("Ctrl M's window: drawn from the snapshot, it keeps the keys from the panes; Échap cancels it", async () => {
+  const { getByRole, queryByRole } = render(<App />);
+  await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+  const mask = { name: "[N]", ext: "[E]", find: "", replace: "", caseSensitive: false, regex: false, casing: "same", start: 1, step: 1, digits: 1 };
+  const multiRename = {
+    id: 3,
+    version: 1,
+    mask,
+    title: "Renommer 2 fichiers",
+    count: 2,
+    refused: 0,
+    summary: "2 fichiers changeront de nom. Ctrl Z défait le tout.",
+    button: "Renommer 2 fichiers",
+    canRename: true,
+  };
+  act(() => listeners["hold://snapshot"]!({ payload: { ...fixture, multiRename } }));
+  const dialog = await waitFor(() => getByRole("dialog", { name: "Renommer 2 fichiers" }));
+  invoke.mockClear();
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", cancelable: true }));
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "F5", code: "F5", cancelable: true }));
+  expect(invoke.mock.calls.filter(([command]) => command === "act")).toEqual([]);
+  fireEvent.keyDown(dialog.querySelector("input")!, { key: "Escape" });
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("multi_rename_cancel", { id: 3 }));
+  act(() => listeners["hold://snapshot"]!({ payload: fixture }));
+  await waitFor(() => expect(queryByRole("dialog")).toBeNull());
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", cancelable: true }));
+  expect(invoke).toHaveBeenCalledWith("act", { action: "down", pageRows: expect.any(Number), columns: 1 });
 });

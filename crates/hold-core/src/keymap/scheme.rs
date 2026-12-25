@@ -22,7 +22,6 @@ pub enum KeyScheme {
 /// The keys of the actions `docs/shortcuts.md` announces and Hold does not do yet: the same
 /// in both schemes, reserved (decision 16).
 const NOT_YET: &[(&str, Action)] = &[
-    ("Ctrl+M", Action::MultiRename),
     ("Ctrl+Shift+F5", Action::CreateLink),
     ("Ctrl+F8", Action::TreeView),
     ("Ctrl+B", Action::FlatView),

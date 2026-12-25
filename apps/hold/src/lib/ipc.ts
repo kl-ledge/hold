@@ -28,6 +28,8 @@ import type {
   OpsWindow,
   PackFormat,
   Refusal,
+  RenameLines,
+  RenameMask,
   RowsPage,
   SettingChange,
   Snapshot,
@@ -535,6 +537,41 @@ export const advancedStart = (rule: Advanced) => intent<void>("advanced_start", 
  */
 export const advancedStop = () => intent<void>("advanced_stop");
 
+// ---- Lot 8: Ctrl M, the multi-rename ----
+// Ctrl M goes through `intents.act`; these are the window's fields, buttons and lines.
+
+/**
+ * A field changed: the new names of `mask`, in the next snapshot's `multiRename` (its `version` grows).
+ * @param id - The window's number (`multiRename.id`).
+ * @param mask - What the fields say.
+ * @returns The command's pending result.
+ */
+export const multiRenameSet = (id: number, mask: RenameMask) => intent<void>("multi_rename_set", { id, mask });
+
+/**
+ * « Renommer »: the names that change are renamed, all of them or none; the window closes. Nothing is done while
+ * `canRename` is false.
+ * @param id - The window's number.
+ * @returns The command's pending result.
+ */
+export const multiRenameConfirm = (id: number) => intent<void>("multi_rename_confirm", { id });
+
+/**
+ * « Annuler », Échap: the window closes, nothing is renamed.
+ * @param id - The window's number.
+ * @returns The command's pending result.
+ */
+export const multiRenameCancel = (id: number) => intent<void>("multi_rename_cancel", { id });
+
+/**
+ * Lines `start..start + count` of Ctrl M's list; `null` once the window is closed. A slice whose `version` is older
+ * than the snapshot's `multiRename.version` is of an older mask: ask again.
+ * @param id - The window's number.
+ * @param start - The first line.
+ * @param count - How many.
+ * @returns The slice.
+ */
+export const multiRenameLines = (id: number, start: number, count: number) => invoke<RenameLines | null>("multi_rename_lines", { id, start, count });
 // ---- Lot 8: « Comparer les dossiers » ----
 // Maj F2 and Ctrl Maj S go through `intents.act`; these are the window's options, buttons, signs, filters and lines.
 
