@@ -5289,6 +5289,7 @@ input:focus-visible {
 .l8-sets .hold-set-item, .l8-tags .hold-set-item { min-height: 40px; }
 .l8-sets .hold-set-item-a { flex-basis: 180px; }
 .l8-sets .hold-set-item-b.is-ask { color: var(--at-ink); font-weight: 500; }
+.l8-sets .hold-set-item-b.is-err { color: var(--danger-text); }
 .l8-set-acts { flex: none; display: flex; gap: 6px; }
 .hold-settings .l8-set-acts .hold-set-button { height: 28px; padding: 0 10px; }
 .hold-settings .hold-set-button.is-danger { background: #c4442e; color: #fff; font-weight: 600; }
@@ -5586,7 +5587,7 @@ function renameHtml() {
 /* ---- compare ---- */
 function compareLine() {
   const l = marks[0].size, r = marks[1].size, same = SYNC.filter((x) => x.name && !x.name.includes("\\") && wayOf(x) === "=").length;
-  return `<div class="l8-compare" role="status"><span>Comparés par taille et date : <b>${l}</b> marqué${l > 1 ? "s" : ""} à gauche, <b>${r}</b> à droite ${same} identique${same > 1 ? "s" : ""}. Sous-dossiers non comparés.</span><button type="button" class="hold-modal-button" data-act="sync">Synchroniser…<kbd>Ctrl Maj S</kbd></button><button type="button" class="hold-modal-button" data-act="unmark">Effacer les marques</button></div>`;
+  return `<div class="l8-compare" role="status"><span>Comparés par taille et date : <b>${l}</b> marqué${l > 1 ? "s" : ""} à gauche, <b>${r}</b> à droite, ${same} identique${same > 1 ? "s" : ""}. Sous-dossiers non comparés.</span><button type="button" class="hold-modal-button" data-act="sync">Synchroniser…<kbd>Ctrl Maj S</kbd></button><button type="button" class="hold-modal-button" data-act="unmark">Effacer les marques</button></div>`;
 }
 function compareMarks() {
   marks[0] = new Set(); marks[1] = new Set();
@@ -5853,7 +5854,7 @@ const TABSETS = {
   before: { l: [["Téléchargements", DOWNLOADS]], r: [["Musique", "D:\\Musique"]] },
 };
 let media = {}, tset = {}, menuOpen = false, dupMarks = new Set(), dupCursor = "", dupSay = "", fmt = "jpg", conv = {}, folded = new Set(), tags = {};
-let variant = "", tsave = {}, sets = [], setAsk = "", setEdit = -1, tagNames = [], lostTags = 3, groupBy = "type", vconv = {};
+let variant = "", tsave = {}, sets = [], setAsk = "", setEdit = -1, setErr = "", setDraft = "", tagNames = [], lostTags = 3, groupBy = "type", vconv = {};
 function paths3() {
   if (scene === 14 || scene === 23 || scene === 24) return [tset.cur.l[0][1], scene === 24 ? BERTH : tset.cur.r[0][1]];
   return { 12: [VIDEOS, ""], 13: [VIDEOS, ""], 15: ["C:\\", ""], 16: [LEFT_SYNC, RIGHT_SYNC, DOWNLOADS], 17: [PHONE, SAVE_PHOTOS], 18: [REPO, `${REPO}\\docs`],
@@ -6070,7 +6071,7 @@ function gitBodyHtml() {
   }
   return `<div class="hold-columns"><span class="hold-column is-sorted">Nom ↑</span><span class="hold-column">Ext.</span><span class="hold-column" style="text-align:right">Taille</span><span class="hold-column">Modifié</span><span class="hold-column">Git</span></div>
 <div role="listbox" aria-label="Fichiers, regroupés par type" class="hold-list"><div class="hold-list-body" style="height:${top}px">${out.join("")}</div></div>
-<div class="hold-summary">${scene === 30 ? "Git trop lent ici : état non montré." : '<span class="l8-branch">main · 2 ↑ 1 ↓</span>'} · 3 dossiers · 9 fichiers</div>`;
+<div class="hold-summary">${scene === 30 ? "Git trop lent ici : état non montré" : '<span class="l8-branch">main · 2 ↑ 1 ↓</span>'} · 3 dossiers · 9 fichiers</div>`;
 }
 const GROUPS = [["none", "Rien"], ["type", "Type"], ["date", "Date de modification"], ["size", "Taille"], ["tag", "Étiquette"], ["git", "État Git"]];
 function groupMenuHtml() {
@@ -6127,7 +6128,7 @@ function setsListHtml() {
     const acts = asking
       ? `<button type="button" class="hold-set-button is-danger" data-setdel="${i}">Supprimer</button><button type="button" class="hold-set-button" data-setkeep="${i}">Garder</button>`
       : `${x.fixed ? "" : `<button type="button" class="hold-set-button" data-setren="${i}">Renommer</button>`}<button type="button" class="hold-set-button" data-setask="${i}">Supprimer</button>`;
-    return `<div role="listitem" class="hold-set-item"><span class="hold-set-item-a">${editing ? `<input class="hold-rename hold-set-rename" id="l8-set-rename" aria-label="Nouveau nom de l’ensemble" value="${esc(x.name)}" spellcheck="false">` : esc(x.name)}</span><span class="hold-set-item-b${asking ? " is-ask" : ""}">${asking ? `Supprimer « ${esc(x.name)} » ?` : x.what}</span><span class="l8-set-acts">${acts}</span></div>`;
+    return `<div role="listitem" class="hold-set-item"><span class="hold-set-item-a">${editing ? `<input class="hold-rename hold-set-rename" id="l8-set-rename" aria-label="Nouveau nom de l’ensemble" value="${esc(setErr ? setDraft : x.name)}" spellcheck="false"${setErr ? ' aria-invalid="true" aria-describedby="l8-set-err"' : ""}>` : esc(x.name)}</span><span class="hold-set-item-b${asking ? " is-ask" : ""}${editing && setErr ? " is-err" : ""}"${editing && setErr ? ' id="l8-set-err" role="alert"' : ""}>${asking ? `Supprimer « ${esc(x.name)} » ?` : editing && setErr ? esc(setErr) : x.what}</span><span class="l8-set-acts">${acts}</span></div>`;
   };
   const body = sets.length ? `<div role="list" aria-label="Ensembles d’onglets" class="hold-set-list">${sets.map(row).join("")}</div>` : "<p class=\"hold-set-empty\">Aucun ensemble d’onglets. Clic droit sur la barre d’onglets › « Enregistrer les onglets… » pour en créer un.</p>";
   return `${body}<span class="hold-set-hint l8-set-hint">Les ensembles s’ouvrent par un clic droit sur la barre d’onglets. Les commandes sont à attribuer dans Raccourcis clavier.</span>`;
@@ -6218,7 +6219,7 @@ function show(i) {
   media = { playing: false, t: 0, muted: false }; tset = { cur: i === 24 ? TABSETS["Projet Berth"] : TABSETS.now, before: TABSETS.before }; menuOpen = i === 14 || i === 18 || i === 31; marks[2] = new Set();
   dupMarks = new Set(["0:1", "1:1", "1:2", "1:3"]); dupCursor = "1:0"; dupSay = "Gardez au moins un exemplaire de IMG_2041.jpg.";
   fmt = "jpg"; conv = { meta: "keep", side: "1920 px", done: false, closed: false, details: true }; folded = new Set(i === 31 ? ["Fichiers JSON", "Fichiers LOCK", "Fichiers LOG", "Fichiers MD"] : ["Fichiers LOG"]); tags = { "AGENTS.md": ["vert"], "notes-lot-8.md": ["rouge", "jaune"], "README.md": ["bleu"] };
-  variant = VARIANTS[i]?.[0][0] ?? ""; tsave = { name: "Projet Berth", closed: false }; sets = SETS(); setAsk = "Compta 2026"; setEdit = -1; tagNames = TAG_NAMES(); lostTags = 3; groupBy = "type"; vconv = { fmt: "mp4", q: "Moyenne", side: "Inchangé" };
+  variant = VARIANTS[i]?.[0][0] ?? ""; tsave = { name: "Projet Berth", closed: false }; sets = SETS(); setAsk = "Compta 2026"; setEdit = -1; setErr = ""; tagNames = TAG_NAMES(); lostTags = 3; groupBy = "type"; vconv = { fmt: "mp4", q: "Moyenne", side: "Inchangé" };
   if (i === 17) marks[0] = new Set(CONV);
   if (i === 27) marks[0] = new Set(["VID_2044.mp4"]);
   if (i === 28) marks[0] = new Set(["IMG_4821.jpg", "IMG_4822.jpg", "IMG_4825.jpg", "VID_2044.mp4"]);
@@ -6240,7 +6241,7 @@ function drawVariants() {
 function setVariant(k) {
   variant = k;
   if (scene === 23) { tsave = { name: k === "taken" ? "Compta 2026" : "Projet Berth", closed: false }; }
-  if (scene === 25) { sets = k === "empty" ? [] : SETS(); setAsk = k === "empty" ? "" : "Compta 2026"; setEdit = -1; }
+  if (scene === 25) { sets = k === "empty" ? [] : SETS(); setAsk = k === "empty" ? "" : "Compta 2026"; setEdit = -1; setErr = ""; }
   drawVariants(); draw();
   if (scene === 23) focusEnd("l8-tset-name");
 }
@@ -6292,10 +6293,10 @@ document.addEventListener("click", (e) => {
   else if (d.act === "tsave") return show(23);
   else if (d.act === "tsok") { if (el.getAttribute("aria-disabled")) return; const n = tsave.name.trim(), taken = setTaken(); tsave.closed = true; say.textContent = taken ? `« ${n} » est remplacé par les onglets de la fenêtre.` : `« ${n} » est enregistré : 3 onglets à gauche, 2 à droite.`; }
   else if (d.act === "tscancel") { tsave.closed = true; say.textContent = "Rien n’est fait."; }
-  else if (d.setask !== undefined) { setAsk = sets[+d.setask].name; setEdit = -1; }
+  else if (d.setask !== undefined) { setAsk = sets[+d.setask].name; setEdit = -1; setErr = ""; }
   else if (d.setkeep !== undefined) { setAsk = ""; }
   else if (d.setdel !== undefined) { const x = sets[+d.setdel]; sets = sets.filter((y) => y !== x); setAsk = ""; say.textContent = `« ${x.name} » est supprimé.`; }
-  else if (d.setren !== undefined) { setEdit = +d.setren; setAsk = ""; draw(); const f = $("#l8-set-rename"); f.focus(); f.select(); return; }
+  else if (d.setren !== undefined) { setEdit = +d.setren; setAsk = ""; setErr = ""; draw(); const f = $("#l8-set-rename"); f.focus(); f.select(); return; }
   else if (d.act === "tagsdrop") { lostTags = 0; say.textContent = "Les étiquettes des fichiers introuvables sont retirées."; }
   else if (d.act === "dupstop") { say.textContent = "Recherche arrêtée."; return; }
   else if (d.vfmt) vconv.fmt = d.vfmt;
@@ -6344,8 +6345,17 @@ document.addEventListener("keydown", (e) => {
   else if (scene === 23 && e.target.id === "l8-tset-name" && (e.key === "Enter" || e.key === "Escape")) { e.preventDefault(); win.querySelector(`[data-act="${e.key === "Enter" ? "tsok" : "tscancel"}"]`).click(); }
   else if (scene === 25 && e.target.id === "l8-set-rename" && (e.key === "Enter" || e.key === "Escape")) {
     const n = e.target.value.trim();
-    if (e.key === "Enter" && n && !sets.some((x, i) => i !== setEdit && x.name.toLowerCase() === n.toLowerCase())) { say.textContent = `Renommé « ${n} ».`; sets[setEdit] = { ...sets[setEdit], name: n }; }
-    setEdit = -1; draw();
+    /* empty: Enter does nothing; taken (case ignored) or the reserved « Avant l’ouverture »: refused in the row, still editing */
+    if (e.key === "Enter" && !n) return;
+    if (e.key === "Enter") {
+      const low = n.toLowerCase().replace(/'/g, "’");
+      if (low === "avant l’ouverture" || sets.some((x, i) => i !== setEdit && x.name.toLowerCase() === low)) {
+        setErr = "Un ensemble porte déjà ce nom."; setDraft = e.target.value; draw();
+        const f = $("#l8-set-rename"); f.focus(); f.setSelectionRange(f.value.length, f.value.length); return;
+      }
+      say.textContent = `Renommé « ${n} ».`; sets[setEdit] = { ...sets[setEdit], name: n };
+    }
+    setEdit = -1; setErr = ""; draw();
   }
   else if ((scene === 12 || scene === 21) && !e.target.closest("input") && [" ", "ArrowLeft", "ArrowRight", "m", "M"].includes(e.key)) {
     e.preventDefault();
