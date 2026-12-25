@@ -271,3 +271,116 @@ fn the_recent_folders_are_kept_through_a_save() {
     core.reload_settings(Some(core.settings()), s, Vec::new());
     assert_eq!(core.settings().recent_folders, [r"C:\a"]);
 }
+
+fn drag(id: SectionId, to: MoveTo) -> SettingChange {
+    SettingChange::SidebarMove(SectionMove { id, to })
+}
+
+/// A drag of several places, as the mockup drops it: one change, which one Annuler undoes at
+/// once; a section Hold does not know stays where it is.
+#[test]
+fn a_drag_of_three_places_is_one_change_undone_at_once() {
+    let mut core = sample();
+    let mut v = serde_json::to_value(core.settings()).unwrap();
+    v["sidebar"] = json!({ "sections": [
+        { "id": "favorites", "shown": true, "folded": false },
+        { "id": "connections", "shown": true },
+        { "id": "folders", "shown": true, "folded": false },
+        { "id": "drives", "shown": true, "folded": false },
+        { "id": "recents", "shown": false, "folded": false } ] });
+    let s: Settings = serde_json::from_value(v).unwrap();
+    core.reload_settings(Some(core.settings()), s, Vec::new());
+    // (as a view sends it)
+    let change: SettingChange = serde_json::from_value(json!({
+        "key": "sidebarMove", "value": { "id": "recents", "to": { "before": "favorites" } }
+    }))
+    .unwrap();
+    assert_eq!(
+        change,
+        drag(SectionId::Recents, MoveTo::Before(SectionId::Favorites))
+    );
+    set(&mut core, change.clone());
+    use SectionId::{Drives, Favorites, Folders, Recents};
+    assert_eq!(order(&core), [Recents, Favorites, Folders, Drives]);
+    let written = serde_json::to_value(&core.prefs().sidebar).unwrap();
+    assert_eq!(
+        written["sections"][1]["id"], "connections",
+        "kept at its place"
+    );
+    let last = core.settings_view().last.unwrap();
+    assert_eq!(last.change, change);
+    assert!(!last.undone);
+    core.undo_setting();
+    assert_eq!(order(&core), [Favorites, Folders, Drives, Recents]);
+    let last = core.settings_view().last.unwrap();
+    assert!(last.undone);
+    assert_eq!(last.change, change, "a move undone says the move");
+    let written = serde_json::to_value(&core.prefs().sidebar).unwrap();
+    assert_eq!(written["sections"][1]["id"], "connections");
+    // a second Annuler does nothing
+    core.undo_setting();
+    assert_eq!(order(&core), [Favorites, Folders, Drives, Recents]);
+}
+
+/// Dropped after a section, then undone: the order comes back, and a title folded or a box
+/// checked since stays as it is.
+#[test]
+fn a_drag_undone_keeps_the_folds_and_boxes_made_since() {
+    let mut core = sample();
+    use SectionId::{Drives, Favorites, Folders, Recents};
+    set(&mut core, drag(Favorites, MoveTo::After(Drives)));
+    assert_eq!(order(&core), [Folders, Drives, Favorites, Recents]);
+    set(
+        &mut core,
+        SettingChange::SidebarSectionFolded(SectionSwitch {
+            id: Folders,
+            on: true,
+        }),
+    );
+    core.undo_setting();
+    assert_eq!(
+        known(&core),
+        [
+            (Favorites, true, false),
+            (Folders, true, true),
+            (Drives, true, false),
+            (Recents, false, false),
+        ]
+    );
+    // a box checked since the drag stays checked too
+    set(&mut core, drag(Recents, MoveTo::Before(Folders)));
+    // (checked another way than Paramètres' last change, which Annuler would undo instead)
+    core.prefs.sidebar.section_mut(Recents).unwrap().shown = true;
+    core.undo_setting();
+    assert_eq!(order(&core), [Favorites, Folders, Drives, Recents]);
+    assert!(known(&core)[3].1, "the box checked since stays");
+}
+
+/// A section dropped on itself, or where it already is, or moved past an end, changes nothing:
+/// the bottom line and Annuler stay as they were.
+#[test]
+fn a_move_that_leaves_the_order_is_no_change() {
+    let mut core = sample();
+    use SectionId::{Drives, Favorites, Folders, Recents};
+    set(&mut core, SettingChange::SidebarSide(SidebarSide::Right));
+    let seq = core.settings_view().last.unwrap().seq;
+    for (id, to) in [
+        (Folders, MoveTo::Before(Folders)),
+        (Folders, MoveTo::After(Folders)),
+        (Favorites, MoveTo::Before(Folders)),
+        (Folders, MoveTo::After(Favorites)),
+        (Drives, MoveTo::Before(Recents)),
+        (Favorites, MoveTo::Up),
+        (Recents, MoveTo::Down),
+    ] {
+        let fx = set(&mut core, drag(id, to));
+        let none = format!("{:?}", Effects::default());
+        assert_eq!(format!("{fx:?}"), none, "{id:?} {to:?}");
+        assert_eq!(order(&core), [Favorites, Folders, Drives, Recents]);
+        let last = core.settings_view().last.unwrap();
+        assert_eq!(last.seq, seq, "{id:?} {to:?}");
+        assert_eq!(last.change, SettingChange::SidebarSide(SidebarSide::Right));
+    }
+    core.undo_setting();
+    assert_eq!(core.prefs().sidebar.side, SidebarSide::Left);
+}

@@ -816,7 +816,10 @@ fn a_client_s_name_is_cleaned() {
         let client = Client::new(replies, asks);
         assert!(matches!(client.welcome(), Some(Welcome::Ready { .. })));
         let state = r.hub().handle().read(|core| format!("{core:?}")).unwrap();
-        assert!(state.contains(&format!("name: {kept:?} }}")), "{given:?}");
+        assert!(
+            state.contains(&format!("client: {kept:?}, nth: None }}")),
+            "{given:?}"
+        );
         drop(client);
         r.gone();
         r.hub().intent_wait(|_| Effects::default());
