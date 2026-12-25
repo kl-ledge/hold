@@ -5,19 +5,26 @@
 //! are proportional to their weights and whose shapes stay as close to squares as possible, so
 //! labels fit and small items stay visible.
 
+/// A rectangle, from its top left corner.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {
+    /// Left.
     pub x: f32,
+    /// Top.
     pub y: f32,
+    /// Width.
     pub w: f32,
+    /// Height.
     pub h: f32,
 }
 
 impl Rect {
+    /// The rectangle at `x`, `y`, `w` wide and `h` high.
     pub fn new(x: f32, y: f32, w: f32, h: f32) -> Rect {
         Rect { x, y, w, h }
     }
 
+    /// Its area.
     pub fn area(&self) -> f32 {
         self.w * self.h
     }
