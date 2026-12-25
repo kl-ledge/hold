@@ -1232,6 +1232,8 @@ input:focus-visible {
 .hold-copies::-webkit-scrollbar,
 .hold-copy-errors::-webkit-scrollbar,
 .hold-modal-names::-webkit-scrollbar,
+.hold-cmp-table::-webkit-scrollbar,
+.hold-cmp-dels::-webkit-scrollbar,
 .hold-grid::-webkit-scrollbar {
   width: 12px;
 }
@@ -1247,6 +1249,8 @@ input:focus-visible {
 .hold-copies::-webkit-scrollbar-thumb,
 .hold-copy-errors::-webkit-scrollbar-thumb,
 .hold-modal-names::-webkit-scrollbar-thumb,
+.hold-cmp-table::-webkit-scrollbar-thumb,
+.hold-cmp-dels::-webkit-scrollbar-thumb,
 .hold-grid::-webkit-scrollbar-thumb {
   border: 3px solid transparent;
   border-radius: 6px;
@@ -1265,6 +1269,8 @@ input:focus-visible {
 .hold-copies::-webkit-scrollbar-track,
 .hold-copy-errors::-webkit-scrollbar-track,
 .hold-modal-names::-webkit-scrollbar-track,
+.hold-cmp-table::-webkit-scrollbar-track,
+.hold-cmp-dels::-webkit-scrollbar-track,
 .hold-grid::-webkit-scrollbar-track {
   background: transparent;
 }
