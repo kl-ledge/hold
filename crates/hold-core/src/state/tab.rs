@@ -640,6 +640,9 @@ pub(crate) struct Tab {
     pub place: Place,
     /// The folder a listing last told to be on the disk: so are those above it.
     pub on_disk: Option<PathBuf>,
+    /// The folder of the disk the tab last arrived in, as a recent folder; `None` since it
+    /// left the disk (an archive, results). A folder read again is not reached again.
+    pub reached: Option<PathBuf>,
     pub sort: SortSpec,
     pub view: View,
     pub locked: bool,
@@ -703,6 +706,7 @@ impl Tab {
             history: History::new(path),
             place: Place::Disk,
             on_disk: None,
+            reached: None,
             sort,
             view,
             locked,
