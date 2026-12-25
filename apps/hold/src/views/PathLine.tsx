@@ -1,7 +1,8 @@
 import { type CSSProperties, type Ref, useLayoutEffect, useRef, useState } from "react";
 import { intents } from "../lib/ipc";
 import { send } from "../lib/send";
-import type { Action, TabView } from "../lib/snapshot";
+import type { Action, Copied, TabView } from "../lib/snapshot";
+import { CopiedLight } from "./CopiedLight";
 
 /** The 14 px stroke icons of the path line. */
 const ICONS = {
@@ -82,7 +83,8 @@ function PathField({ tab }: { tab: TabView }) {
  * @param props - `tab` (the active tab's view), `act` (runs an action on the active pane),
  * `drivesOpen` (the drives popup is open), `onDrives` (opens or closes it), `chipRef` (the
  * drive's chip, which the popup hangs under), `favoritesOpen` (the favourites menu is open),
- * `onFavorites` (opens or closes it), `starRef` (the star, which the menu hangs under).
+ * `onFavorites` (opens or closes it), `starRef` (the star, which the menu hangs under), `flash` (what was just copied as
+ * text from the tab: the path lights up when it is the folder).
  * @returns The path line.
  */
 export function PathLine({
@@ -94,6 +96,7 @@ export function PathLine({
   favoritesOpen = false,
   onFavorites = () => {},
   starRef,
+  flash = null,
 }: {
   tab: TabView;
   act: (action: Action) => void;
@@ -103,7 +106,9 @@ export function PathLine({
   favoritesOpen?: boolean;
   onFavorites?: () => void;
   starRef?: Ref<HTMLButtonElement>;
+  flash?: Copied | null;
 }) {
+  const light = flash?.what.kind === "folder" ? <CopiedLight key={flash.seq} /> : null;
   const [root, ...folders] = tab.crumbs;
   const last = folders.at(-1);
   // too long a path: the folders between the drive and the last one give way, the first ones first
@@ -147,6 +152,7 @@ export function PathLine({
       ) : tab.results ? (
         // a search's results: the magnifier and « Résultats » in the chip, the search in words
         <span className="hold-crumbs">
+          {light}
           <button
             ref={chipRef}
             type="button"
@@ -178,6 +184,7 @@ export function PathLine({
             if (target === e.currentTarget || target.classList.contains("hold-crumb-tail")) act("editPath");
           }}
         >
+          {light}
           {root && (
             <>
               <button
