@@ -17,7 +17,7 @@ use crate::messages::{self, Alert};
 use crate::ops::names;
 use crate::ops::view::{DialogView, OpsView, RenameView};
 use crate::path;
-use crate::settings::Letters;
+use crate::settings::{FolderId, Letters, SectionId};
 use crate::sort::SortSpec;
 use crate::state::{
     AdvancedWindow, AgentsView, Content, CopiedView, Core, ListState, ResultsTab, SearchView,
@@ -94,14 +94,15 @@ pub struct Snapshot {
 pub struct SidebarView {
     /// What `settings.json` says of it.
     pub settings: SidebarSettings,
-    /// Windows' folders found and checked, in the spec's order (filled by the PR 3; empty
-    /// until then).
+    /// Windows' folders found and checked, in the spec's order, by their French names; empty
+    /// until Windows has been read, off the window's thread.
     pub folders: Vec<SidebarFolderRow>,
-    /// The recent folders, the most recent first, as many as `settings.recents` (PR 3; empty
-    /// until then).
+    /// The recent folders, the most recent first, as many as `settings.recents`: the folders
+    /// of the disk a tab arrived in, not those opened at launch.
     pub recents: Vec<SidebarRecentRow>,
-    /// The row lit (`favorite:<tree path>`, `folder:<id>`, `drive:<root>`, `recent:<index>`);
-    /// `None` while none is (PR 3).
+    /// The row lit (`favorite:<tree path>`, `folder:<id>`, `drive:<root>`, `recent:<index>`):
+    /// the first whose folder is the active pane's, in the order of the sections shown and
+    /// unfolded, else its drive; `None` when no row of it is shown.
     pub lit: Option<String>,
 }
 
@@ -393,9 +394,29 @@ pub enum DriveIcon {
 }
 
 impl Core {
-    /// The sidebar: its settings now; its folders, recents and row lit come with its PR 3.
-    fn sidebar_view(&self) -> SidebarView {
+    /// The sidebar; `tree`, the favourites as `Snapshot.favorites` shows them.
+    fn sidebar_view(&self, tree: &[Favorite]) -> SidebarView {
         let s = &self.prefs.sidebar;
+        // (checked, and found: a folder Windows did not give has no row)
+        let folders: Vec<SidebarFolderRow> = (FolderId::ALL.into_iter())
+            .filter(|&id| s.folders.shown(id))
+            .filter_map(|id| {
+                let found = self.known_folders.iter().find(|k| k.id == id)?;
+                Some(SidebarFolderRow {
+                    id,
+                    name: id.name().to_string(),
+                    path: found.path.to_string_lossy().into_owned(),
+                })
+            })
+            .collect();
+        let recents: Vec<SidebarRecentRow> = (self.recent_folders.iter())
+            .take(usize::from(s.recents))
+            .map(|p| SidebarRecentRow {
+                name: path::title(std::path::Path::new(p)),
+                path: p.clone(),
+            })
+            .collect();
+        let lit = self.sidebar_lit(tree, &folders, &recents);
         SidebarView {
             settings: SidebarSettings {
                 visible: s.visible,
@@ -406,10 +427,82 @@ impl Core {
                 drive_space: s.drive_space,
                 recents: s.recents,
             },
-            folders: Vec::new(),
-            recents: Vec::new(),
-            lit: None,
+            folders,
+            recents,
+            lit,
         }
+    }
+
+    /// The sidebar's row lit: the first whose folder is the active pane's, in the order of
+    /// the sections shown and unfolded; else the drive's, when Lecteurs is. `None`: no row of
+    /// it is drawn.
+    fn sidebar_lit(
+        &self,
+        tree: &[Favorite],
+        folders: &[SidebarFolderRow],
+        recents: &[SidebarRecentRow],
+    ) -> Option<String> {
+        let (ap, at) = self.active();
+        let here = self.tab(ap, at).path();
+        let is_here = |p: &str| path::same(std::path::Path::new(p), here);
+        let open: Vec<SectionId> = (self.prefs.sidebar.known_sections().into_iter())
+            .filter(|s| s.shown && !s.folded)
+            .map(|s| s.id)
+            .collect();
+        for id in &open {
+            let found = match id {
+                SectionId::Favorites => {
+                    (self.favorite_lit(tree, &mut Vec::new(), here)).map(|at| {
+                        let at: Vec<String> = at.iter().map(usize::to_string).collect();
+                        format!("favorite:{}", at.join("/"))
+                    })
+                }
+                SectionId::Folders => (folders.iter().find(|f| is_here(&f.path)))
+                    .map(|f| format!("folder:{}", f.id.key())),
+                SectionId::Recents => {
+                    (recents.iter().position(|r| is_here(&r.path))).map(|i| format!("recent:{i}"))
+                }
+                // (the last resort, below)
+                SectionId::Drives => None,
+            };
+            if found.is_some() {
+                return found;
+            }
+        }
+        if !open.contains(&SectionId::Drives) {
+            return None;
+        }
+        let label = path::drive_label(here);
+        (self.drives.iter())
+            .find(|d| match d.kind {
+                DriveKind::Wsl => path::is_wsl(here),
+                _ => label.eq_ignore_ascii_case(&format!("{}:", d.letter)),
+            })
+            .map(|d| format!("drive:{}", d.root.to_string_lossy()))
+    }
+
+    /// The address in `level` of the first favourite, from the top down, that opens `here`;
+    /// `at`, the address of `level` itself.
+    fn favorite_lit(
+        &self,
+        level: &[Favorite],
+        at: &mut Vec<usize>,
+        here: &std::path::Path,
+    ) -> Option<Vec<usize>> {
+        for (i, f) in level.iter().enumerate() {
+            at.push(i);
+            let dir = f.path.as_deref().and_then(|p| self.favorite_path(p));
+            if dir.is_some_and(|d| path::same(&d, here)) {
+                return Some(at.clone());
+            }
+            if let Some(found) =
+                (f.items.as_deref()).and_then(|items| self.favorite_lit(items, at, here))
+            {
+                return Some(found);
+            }
+            at.pop();
+        }
+        None
     }
 
     /// What the views render now.
@@ -500,7 +593,7 @@ impl Core {
                 self.windows_accent.as_ref(),
             ),
             copied: self.copied.clone(),
-            sidebar: self.sidebar_view(),
+            sidebar: self.sidebar_view(&tree),
             file_colors: match self.prefs.display.color_rules.enabled {
                 true => (self.prefs.display.color_rules.rules.iter())
                     .map(|r| r.color.clone())
