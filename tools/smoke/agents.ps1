@@ -312,6 +312,19 @@ function Test-Agents([string]$Program, [string]$Work) {
         Assert-That ((Read-File (Join-Path $To 'deux.txt')) -eq 'deux.txt') 'deux.txt was not copied'
         Assert-That ((Get-Place) -eq $before) "the copy moved something: $before, then $(Get-Place)"
     }
+    AgentStep 'the agent moves by a rule: neither the hidden file nor the folder' {
+        $sort = Join-Path $Work 'regle'
+        $images = Join-Path $sort 'Images'
+        New-Item -ItemType Directory -Force $images, (Join-Path $sort 'dossier.jpg') | Out-Null
+        foreach ($name in 'a.jpg', 'B.JPG', 'c.txt', 'cachee.jpg') { [System.IO.File]::WriteAllText((Join-Path $sort $name), $name) }
+        (Get-Item (Join-Path $sort 'cachee.jpg')).Attributes = 'Hidden'
+        $op = Invoke-AgentTool 'move' @{ from = $sort; match = @('*.jpg'); folder = $images }
+        Assert-That ($op.state -eq 'done' -and $op.made -eq 2) "the move says: $($op | ConvertTo-Json -Compress -Depth 5)"
+        Assert-That ($op.match.taken -eq 2 -and $op.match.hidden_names[0] -eq 'cachee.jpg') "its rule says: $($op.match | ConvertTo-Json -Compress)"
+        $left = @(Get-ChildItem -Force $sort | ForEach-Object Name | Sort-Object) -join ', '
+        Assert-That ($left -eq 'c.txt, cachee.jpg, dossier.jpg, Images') "left there: $left"
+        Assert-That ((Read-File (Join-Path $images 'B.JPG')) -eq 'B.JPG') 'B.JPG was not moved'
+    }
     AgentStep 'Ctrl Maj J opens the panel and closes it, no developer tools' {
         Close-Panel
         Open-Panel
@@ -429,7 +442,7 @@ function Test-Agents([string]$Program, [string]$Work) {
         $stream = [System.IO.File]::Create($big)
         try { $stream.SetLength(4GB) } finally { $stream.Dispose() }
         try {
-            $op = (Invoke-AgentTool 'compress' @{ sources = @($big); archive = (Join-Path $A 'gros.7z') }).operation
+            $op = (Invoke-AgentTool 'compress' @{ sources = @($big); archive = (Join-Path $A 'gros.7z'); wait_s = 0 }).operation
             Open-Panel
             [void](Wait-Until 'its row is under way' 10 { (Get-AgentRow 'Compresser').state -eq 'running' })
             Invoke-RowButton 'Compresser' 'Arrêter'
