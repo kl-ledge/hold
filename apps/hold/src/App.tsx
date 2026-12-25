@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { readableColor, useWornTheme } from "./lib/fileColors";
-import { intents } from "./lib/ipc";
+import { intents, opsWindow } from "./lib/ipc";
 import { installKeyboard, matchKey, pressOf, type CommandLineKeys, type JumpKey, type ViewKeys } from "./lib/keyboard";
 import type { Steer } from "./lib/followCursor";
 import { menuKey } from "./lib/contextMenu";
@@ -11,6 +11,8 @@ import { useRootAccent } from "./lib/accent";
 import { useRootTheme } from "./lib/theme";
 import { CommandLine } from "./views/CommandLine";
 import { AdvancedSearch } from "./views/AdvancedSearch";
+import { AgentApproval } from "./views/AgentApproval";
+import { AgentsPanel } from "./views/AgentsPanel";
 import { AccountDialog } from "./views/AccountDialog";
 import { ConflictDialog } from "./views/ConflictDialog";
 import { CopiesWindow } from "./views/CopiesWindow";
@@ -90,6 +92,8 @@ export function lettersFor(letters: Letters, lineShown: boolean): Letters {
  * and its indicator in the title bar (`ops`). The quick view (Ctrl Q) is drawn in the place of the
  * inactive pane, or at the right of the only one, and Tab gives it the keyboard; the viewer (F3)
  * is over everything but the operations' windows, and nothing reaches the panes while it is open.
+ * The « Agents » panel (its indicator, Ctrl Maj J) is open or closed here alone; its questions are
+ * among the operations' ones.
  * @returns The window's content.
  */
 export function App() {
@@ -172,6 +176,32 @@ export function App() {
   const closesFolders = useCallback((event: KeyboardEvent) => matchKey(keymap.current, pressOf(event)) === "history", []);
   // the key that opens the favourites closes them (Ctrl D by default)
   const closesFavorites = useCallback((event: KeyboardEvent) => matchKey(keymap.current, pressOf(event)) === "favorites", []);
+  // the « Agents » panel, and whether a key opened it; none until an agent came
+  const [agentsOn, setAgentsOn] = useState<{ byKey: boolean } | null>(null);
+  const agents = snapshot?.agents ?? null;
+  if (agentsOn && !agents) setAgentsOn(null);
+  const canOpenAgents = useRef(false);
+  const copiesOpen = useRef(false);
+  useLayoutEffect(() => {
+    canOpenAgents.current = agents !== null;
+    copiesOpen.current = snapshot?.ops.window === "open";
+  }, [agents, snapshot]);
+  const openAgents = useCallback((byKey: boolean) => {
+    if (!canOpenAgents.current) return;
+    setDrivesOn(null);
+    setFavoritesOn(null);
+    setFoldersOn(null);
+    setAgentsOn({ byKey });
+    // (both windows are at the right: one at a time)
+    if (copiesOpen.current) send("ops_window", opsWindow("minimized"));
+  }, []);
+  // (the keyboard goes back to the panes with what had it; the indicator lets it go)
+  const closeAgents = useCallback(() => {
+    setAgentsOn(null);
+    const has = document.activeElement;
+    if (has instanceof HTMLElement && has.closest(".hold-agents, .hold-agents-chip")) has.blur();
+  }, []);
+  const closesAgents = useCallback((event: KeyboardEvent) => matchKey(keymap.current, pressOf(event)) === "showAgents", []);
   // the mask dialog: « Marquer » (true) or « Démarquer » (false), on the active tab then
   const [maskOn, setMaskOn] = useState<{ mark: boolean; tab: number } | null>(null);
 
@@ -415,6 +445,10 @@ export function App() {
         searchField.current?.leave();
         return;
       }
+      if (action === "showAgents") {
+        openAgents(true);
+        return;
+      }
       if (action === "favorites") {
         showFavorites(activePane.current);
         return;
@@ -489,7 +523,7 @@ export function App() {
       steer.current++;
       send("act", intents.act(action, layout.current.pageRows, layout.current.columns));
     },
-    [complete, insert, leave, openFilter, setText, showDrives, showFavorites, showFolders, steer, takeKeyboard, typeJump],
+    [complete, insert, leave, openAgents, openFilter, setText, showDrives, showFavorites, showFolders, steer, takeKeyboard, typeJump],
   );
   const onLayout = useCallback((pageRows: number, columns: number) => {
     layout.current = { pageRows, columns };
@@ -536,6 +570,9 @@ export function App() {
   const active = snapshot?.panes[snapshot.activePane];
   // under 480 px of height the panes' status lines fold into the command line (spec 0.8.1, « La hauteur »)
   const low = useMedia(LOW);
+  // the agent whose question is on screen
+  const askedBy = snapshot?.ops.askedBy;
+  const asker = askedBy === undefined ? null : { name: askedBy, does: snapshot?.ops.askedFor ?? "" };
   // (one key: the same view when it changes side)
   const quick = snapshot?.preview ? <PreviewPane key="preview" ref={quickView} preview={snapshot.preview} paused={snapshot.viewer !== null} /> : null;
   return (
@@ -546,6 +583,9 @@ export function App() {
         onSplit={() => act("twoPanes")}
         onSettings={() => act("settings")}
         indicator={snapshot?.ops.indicator ?? null}
+        agents={agents}
+        agentsOpen={agentsOn !== null}
+        onAgents={() => (agentsOn ? closeAgents() : openAgents(false))}
         search={snapshot?.search ?? null}
         indexTip={snapshot?.indexTip ?? ""}
         searchRef={searchField}
@@ -602,6 +642,9 @@ export function App() {
       {snapshot?.functionBar && <FunctionBar keys={snapshot.functionKeys} act={act} />}
       {maskOn && <MaskDialog key={`${maskOn.mark}`} tab={maskOn.tab} mark={maskOn.mark} onClose={closeMask} />}
       {snapshot && <CopiesWindow ops={snapshot.ops} />}
+      {agents && agentsOn && (
+        <AgentsPanel view={agents} byKey={agentsOn.byKey} covered={covered || maskOn !== null} closes={closesAgents} onClose={closeAgents} />
+      )}
       {snapshot?.viewer && <Viewer ref={viewer} viewer={snapshot.viewer} alert={active?.tab.alert ?? null} covered={covered} />}
       {/* (another window starts from its own field; the same one keeps it when it says something else) */}
       {snapshot?.dialog?.account && (
@@ -616,9 +659,12 @@ export function App() {
         <OpDialog key={snapshot.dialog.id} dialog={snapshot.dialog} keymap={snapshot.keymap} behind={snapshot.ops.question !== null} />
       )}
       {snapshot?.ops.question?.kind === "conflict" && (
-        <ConflictDialog key={`${snapshot.ops.question.op}:${snapshot.ops.question.text}`} question={snapshot.ops.question} />
+        <ConflictDialog key={`${snapshot.ops.question.op}:${snapshot.ops.question.text}`} question={snapshot.ops.question} agent={asker} />
       )}
-      {snapshot?.ops.question?.kind === "room" && <RoomDialog key={snapshot.ops.question.op} question={snapshot.ops.question} />}
+      {snapshot?.ops.question?.kind === "room" && <RoomDialog key={snapshot.ops.question.op} question={snapshot.ops.question} agent={asker} />}
+      {snapshot?.ops.question?.kind === "delete" && agents?.approval?.op === snapshot.ops.question.op && (
+        <AgentApproval key={agents.approval.op} approval={agents.approval} paths={snapshot.ops.question.paths} />
+      )}
     </div>
   );
 }

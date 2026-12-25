@@ -16,6 +16,8 @@ test("the bottom line's texts validated on 2026-12-24", () => {
   );
   expect(said({ key: "editor", value: "C:\\Program Files\\Notepad++\\notepad++.exe" })).toBe("Éditeur : notepad++.exe.");
   expect(said({ key: "showHidden", value: true })).toBe("Fichiers cachés et système : affichés.");
+  expect(said({ key: "agents", value: false })).toBe("Accès des agents : non.");
+  expect(said({ key: "agents", value: false }, true)).toBe("Annulé : Accès des agents revient à non.");
   expect(said({ key: "theme", value: "dark" }, true)).toBe("Annulé : Thème revient à Sombre.");
   expect(said({ key: "reset", value: "panes" })).toBe("Rubrique Volets et onglets rétablie : 3 réglages.");
   expect(said({ key: "reset", value: "panes" }, true)).toBe("Annulé : la rubrique Volets et onglets revient comme avant.");

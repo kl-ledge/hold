@@ -78,6 +78,15 @@ test("a choice is sent at once", () => {
   ]);
 });
 
+test("Général has the switch of the agents' access", () => {
+  render(<SettingsWindow settings={settings} theme={theme} />);
+  const toggle = screen.getByRole("switch", { name: "Accès des agents" });
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  expect(screen.getByText("Claude Code et les autres, WSL compris")).toBeTruthy();
+  fireEvent.click(toggle);
+  expect(applied).toEqual([{ key: "agents", value: false }]);
+});
+
 test("the chosen option is not sent again", () => {
   render(<SettingsWindow settings={settings} theme={theme} />);
   fireEvent.click(screen.getByRole("radio", { name: "Comme la dernière fois" }));

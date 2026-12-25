@@ -10,6 +10,7 @@ import type {
   Advanced,
   AdvancedWindow,
   Action,
+  AgentsView,
   Alert,
   Content,
   Crumb,
@@ -131,6 +132,7 @@ const UNIT_ACTIONS: readonly string[] = [
   "undo",
   "redo",
   "showQueue",
+  "showAgents",
   "pauseAll",
   "cancelCurrent",
   "queue",
@@ -400,7 +402,9 @@ function isIndicator(value: unknown): value is Indicator {
 }
 
 function isQuestion(value: unknown): value is QuestionView {
-  if (!isRecord(value) || !isCount(value.op) || typeof value.text !== "string") return false;
+  if (!isRecord(value) || !isCount(value.op)) return false;
+  if (value.kind === "delete") return isCount(value.count) && isStrings(value.paths);
+  if (typeof value.text !== "string") return false;
   if (value.kind === "room") return true;
   return (
     value.kind === "conflict" &&
@@ -426,8 +430,51 @@ function isOps(value: unknown): value is OpsView {
     isNullableString(value.waitingButton) &&
     (value.indicator === null || isIndicator(value.indicator)) &&
     (value.question === null || isQuestion(value.question)) &&
+    (value.askedBy === undefined || typeof value.askedBy === "string") &&
+    (value.askedFor === undefined || typeof value.askedFor === "string") &&
     typeof value.canUndo === "boolean" &&
     typeof value.canRedo === "boolean"
+  );
+}
+
+const AGENT_ROW_STATES: readonly unknown[] = ["approval", "asking", "running", "waiting", "done", "undone", "stopped", "refused", "errors"];
+
+function isAgentOp(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    isCount(value.id) &&
+    typeof value.title === "string" &&
+    typeof value.titleTip === "string" &&
+    AGENT_ROW_STATES.includes(value.state) &&
+    typeof value.status === "string" &&
+    (value.percent === null || (isCount(value.percent) && value.percent <= 100)) &&
+    typeof value.detail === "string" &&
+    typeof value.detailTip === "string" &&
+    Array.isArray(value.errors) &&
+    value.errors.every(isFailure) &&
+    isCount(value.errorsMore) &&
+    typeof value.canUndo === "boolean" &&
+    typeof value.canShow === "boolean"
+  );
+}
+
+function isAgents(value: unknown): value is AgentsView {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.agents) &&
+    value.agents.every(
+      (a) => isRecord(a) && typeof a.name === "string" && typeof a.connected === "boolean" && Array.isArray(a.ops) && a.ops.every(isAgentOp),
+    ) &&
+    isCount(value.asking) &&
+    isCount(value.running) &&
+    typeof value.label === "string" &&
+    (value.approval === null ||
+      (isRecord(value.approval) &&
+        isCount(value.approval.op) &&
+        typeof value.approval.agent === "string" &&
+        typeof value.approval.title === "string" &&
+        isStrings(value.approval.items) &&
+        isCount(value.approval.more)))
   );
 }
 
@@ -583,6 +630,7 @@ export function isSnapshot(value: unknown): value is Snapshot {
     Array.isArray(value.favorites) &&
     value.favorites.every(isFavorite) &&
     isOps(value.ops) &&
+    (value.agents === null || isAgents(value.agents)) &&
     (value.dialog === null || isDialog(value.dialog)) &&
     (value.preview === null || isPreview(value.preview)) &&
     (value.viewer === null || isViewer(value.viewer)) &&

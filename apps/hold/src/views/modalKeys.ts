@@ -39,3 +39,27 @@ export function focusField(field: HTMLInputElement | null, select: readonly [num
   field.focus();
   field.setSelectionRange(select[0], select[1]);
 }
+
+/**
+ * Tab and Maj Tab inside `box`, from its last button to its first and back: the keyboard never leaves it for what is
+ * behind. Nothing for another key.
+ * @param box - What keeps the keyboard.
+ * @param event - The `keydown`.
+ * @returns `true` when the key was Tab, handled here.
+ */
+export function tabWithin(box: HTMLElement, event: { key: string; shiftKey: boolean; preventDefault: () => void }): boolean {
+  if (event.key !== "Tab") return false;
+  event.preventDefault();
+  const stops = [...box.querySelectorAll<HTMLElement>("button, input")].filter((el) => !el.hasAttribute("disabled"));
+  const on = document.activeElement;
+  const at = stops.findIndex((el) => el === on);
+  if (at >= 0) {
+    stops[(at + (event.shiftKey ? stops.length - 1 : 1)) % stops.length]?.focus();
+    return true;
+  }
+  // (from a line of a list: its own first button, or the one before it)
+  const after = stops.findIndex((el) => on !== null && !!(on.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING));
+  const next = event.shiftKey ? (after < 0 ? stops.length : after) - 1 : after;
+  stops[(next + stops.length) % stops.length]?.focus();
+  return true;
+}

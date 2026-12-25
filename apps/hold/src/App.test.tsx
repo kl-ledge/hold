@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import agentsFixture from "../../../crates/hold-core/tests/fixtures/agents.json";
 import rows from "../../../crates/hold-core/tests/fixtures/rows.json";
 import fixture from "../../../crates/hold-core/tests/fixtures/snapshot.json";
+import type { Snapshot } from "./lib/snapshot";
 
 const answers: Record<string, unknown> = { get_snapshot: fixture, rows };
 /** The fixture in two panes: the right one a copy of the left, on another tab id. */
@@ -1058,4 +1060,67 @@ test("Tab in the field changes its scope and keeps the cursor there; Maj Tab doe
   act(() => void searchbox().dispatchEvent(event));
   expect(event.defaultPrevented).toBe(true);
   expect(invoke).not.toHaveBeenCalledWith("search_leave", undefined);
+});
+
+/** Ctrl Maj J, pressed where the keyboard is. */
+const pressAgentsKey = () => fireEvent.keyDown(document.activeElement ?? document.body, { key: "J", code: "KeyJ", ctrlKey: true, shiftKey: true });
+
+test("no agent, no indicator, and Ctrl Maj J opens nothing", async () => {
+  const { getByRole, queryByRole } = render(<App />);
+  await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+  expect(document.querySelector(".hold-agents-chip")).toBeNull();
+  pressAgentsKey();
+  expect(queryByRole("dialog", { name: "Agents" })).toBeNull();
+});
+
+test("the panel opens and closes by keyboard, and by its indicator; a press in a pane closes it", async () => {
+  const agents = agentsFixture.conflict.agents as Snapshot["agents"];
+  answers.get_snapshot = { ...fixture, agents };
+  try {
+    const { getByRole, queryByRole } = render(<App />);
+    await waitFor(() => expect(getByRole("button", { name: agents!.label })).toBeTruthy());
+    const panel = () => queryByRole("dialog", { name: "Agents" });
+    pressAgentsKey();
+    expect(panel()!.contains(document.activeElement)).toBe(true);
+    pressAgentsKey();
+    expect(panel()).toBeNull();
+    pressAgentsKey();
+    invoke.mockClear();
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown", code: "ArrowDown" });
+    expect(invoke).not.toHaveBeenCalled();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape", code: "Escape" });
+    expect(panel()).toBeNull();
+    // the keyboard is the pane's again
+    expect(document.activeElement).toBe(document.body);
+    fireEvent.keyDown(document.body, { key: "ArrowDown", code: "ArrowDown" });
+    expect(invoke).toHaveBeenCalledWith("act", expect.objectContaining({ action: "down" }));
+    const chip = getByRole("button", { name: agents!.label });
+    fireEvent.click(chip);
+    expect(panel()).toBeTruthy();
+    fireEvent.click(chip);
+    expect(panel()).toBeNull();
+    fireEvent.click(chip);
+    fireEvent.mouseDown(getByRole("listbox"));
+    expect(panel()).toBeNull();
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});
+
+test("an agent's deletion and its conflict come on screen with its name", async () => {
+  try {
+    answers.get_snapshot = { ...fixture, ...(agentsFixture.delete as unknown as Pick<Snapshot, "agents" | "ops">) };
+    const first = render(<App />);
+    await waitFor(() => expect(first.getByRole("alertdialog", { name: "Supprimer définitivement 102 éléments ?" })).toBeTruthy());
+    // nothing goes to the panes from there
+    invoke.mockClear();
+    fireEvent.keyDown(document.activeElement!, { key: "F8", code: "F8" });
+    expect(invoke).not.toHaveBeenCalledWith("act", expect.anything());
+    first.unmount();
+    answers.get_snapshot = { ...fixture, ...(agentsFixture.conflict as unknown as Pick<Snapshot, "agents" | "ops">) };
+    const second = render(<App />);
+    await waitFor(() => expect(second.getByRole("dialog", { name: "Ce nom existe déjà" }).textContent).toContain("claude-code copie 12 fichiers"));
+  } finally {
+    answers.get_snapshot = fixture;
+  }
 });
