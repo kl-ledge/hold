@@ -8,7 +8,7 @@ The sidebar is back, shown by default: the favourites, Windows' own folders at t
 
 Ctrl M renames several files at once, with Total Commander's masks, the new names shown before anything is done and each refusal on its line: one refusal and nothing is renamed, and Ctrl Z undoes the whole renaming. Agents can sort a folder into several folders in one call, and undo several operations.
 
-Tried: the tests on Linux and on Windows, and the release's smoke test on Windows, which drives the « Agents » panel. Not tried by hand: the sidebar in Hold's window (the mouse, a real PC's folders and drives, a network drive), Ctrl M on a real disk, `organize` with a real agent.
+Tried: the tests on Linux and on Windows, and the release's smoke test on Windows, which drives the « Agents » panel. The multiple renaming (Ctrl M) was only tried by the tests, on Linux and on Windows CI, not in a real Hold on Windows. Not tried by hand either: the sidebar in Hold's window (the mouse, a real PC's folders and drives, a network drive), `organize` with a real agent.
 
 ### Features
 
