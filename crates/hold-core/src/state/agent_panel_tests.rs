@@ -1,0 +1,493 @@
+//! What the « Agents » panel shows: each agent, its operations in order, the words and the buttons
+//! of each state, and the deletion asked.
+
+use std::path::Path;
+
+use super::agent_ops_tests::{act, conflict, copied, copy, did, disk, p, rename};
+use super::ops_tests::{copy_to, ops, sample};
+use super::*;
+use crate::keymap::Action;
+use crate::ops::view::QuestionView;
+use crate::ops::{Done, Failure, Mode, OnConflict, OpId, Outcome, Progress, Source, Stamp, Work};
+
+fn with_agent() -> (Core, AgentId) {
+    let mut core = sample();
+    act(&mut core, Action::Last);
+    let agent = core.agent_joined("claude-code");
+    (core, agent)
+}
+
+fn view(core: &Core) -> AgentsView {
+    core.snapshot().agents.expect("an agent came")
+}
+
+/// The line of operation `id`.
+fn row(core: &Core, id: OpId) -> AgentOpView {
+    find(core, id).expect("the operation has a line")
+}
+
+fn find(core: &Core, id: OpId) -> Option<AgentOpView> {
+    let mut all = view(core).agents.into_iter().flat_map(|a| a.ops);
+    all.find(|op| op.id == id)
+}
+
+fn sources(dir: &str, n: usize) -> Vec<Source> {
+    let one = |i| Source::new(Path::new(dir), &format!("f{i:04}.pdf"), false);
+    (0..n).map(one).collect()
+}
+
+fn items(dir: &str, n: usize) -> Vec<(Source, Stamp)> {
+    let stamp = |size| Stamp {
+        dir: false,
+        size,
+        modified_ms: 0,
+        id: None,
+    };
+    sources(dir, n).into_iter().zip((0..).map(stamp)).collect()
+}
+
+/// A move of `n` files of `C:\Scans` to `D:\Factures`.
+fn moving(n: usize) -> Work {
+    Work::Transfer {
+        mode: Mode::Move,
+        sources: sources(r"C:\Scans", n),
+        dest: p(r"D:\Factures"),
+        folder: true,
+        on_conflict: OnConflict::Ask,
+        answers: Vec::new(),
+        asked: Vec::new(),
+    }
+}
+
+/// What that move did of its first `n`.
+fn moved(n: usize) -> Vec<Done> {
+    let done = |s: Source| Done::Moved {
+        to: crate::path::join(Path::new(r"D:\Factures"), &s.name),
+        from: s.path,
+    };
+    sources(r"C:\Scans", n).into_iter().map(done).collect()
+}
+
+/// (state, status, detail, can_undo, can_show)
+fn told(row: &AgentOpView) -> (AgentRowState, &str, &str, bool, bool) {
+    (
+        row.state,
+        &row.status,
+        &row.detail,
+        row.can_undo,
+        row.can_show,
+    )
+}
+
+#[test]
+fn nothing_shows_before_an_agent_comes() {
+    let mut core = sample();
+    assert_eq!(core.snapshot().agents, None);
+    let agent = core.agent_joined("claude-code");
+    let now = view(&core);
+    assert_eq!((now.asking, now.running), (0, 0));
+    assert_eq!(now.label, "Agents : rien en cours");
+    assert_eq!(now.agents.len(), 1);
+    assert!(now.agents[0].connected && now.agents[0].ops.is_empty());
+    // gone without having done anything, nothing is left to show
+    core.agent_left(agent);
+    assert_eq!(core.snapshot().agents, None);
+}
+
+#[test]
+fn one_that_left_stays_with_what_it_did_and_comes_back_as_itself() {
+    let (mut core, agent) = with_agent();
+    let (id, _) = core.agent_start(agent, rename(r"D:\y\a", r"D:\y\b"), true);
+    core.agent_left(agent);
+    let now = view(&core);
+    assert_eq!(now.agents.len(), 1);
+    assert_eq!(now.agents[0].name, "claude-code");
+    assert!(!now.agents[0].connected);
+    assert_eq!(now.agents[0].ops[0].id, id);
+    core.agent_joined("claude-code");
+    let now = view(&core);
+    assert_eq!(now.agents.len(), 1, "one section for one name");
+    assert!(now.agents[0].connected && now.agents[0].ops.len() == 1);
+}
+
+#[test]
+fn questions_come_first_then_what_works_then_the_latest() {
+    let (mut core, claude) = with_agent();
+    let codex = core.agent_joined("codex");
+    let (old, _) = core.agent_start(claude, rename(r"D:\y\a", r"D:\y\b"), true);
+    core.on_op_done(old, Outcome::default());
+    let ask = core.agent_ask_delete(claude, items(r"D:\Factures\2019", 3));
+    let (work, _) = core.agent_start(claude, copy("a.txt", r"E:\S"), true);
+    core.on_op_lanes(work, disk(1));
+    let (wait, _) = core.agent_start(claude, copy("b.txt", r"E:\S"), true);
+    core.on_op_lanes(wait, disk(1));
+    let (last, _) = core.agent_start(codex, rename(r"D:\y\c", r"D:\y\d"), true);
+    core.on_op_done(last, Outcome::default());
+    let now = view(&core);
+    let names: Vec<&str> = now.agents.iter().map(|a| &*a.name).collect();
+    assert_eq!(names, ["claude-code", "codex"]);
+    let ids: Vec<OpId> = now.agents[0].ops.iter().map(|o| o.id).collect();
+    assert_eq!(ids, [ask, work, wait, old]);
+    assert_eq!((now.asking, now.running), (1, 2));
+    assert_eq!(now.label, "Agents : 1 question, 2 opérations en cours");
+    assert_eq!(
+        told(&row(&core, wait)),
+        (
+            AgentRowState::Waiting,
+            "en attente",
+            "après la copie en cours",
+            false,
+            false
+        )
+    );
+}
+
+#[test]
+fn a_question_says_what_it_is_about() {
+    let (mut core, agent) = with_agent();
+    let ask = core.agent_ask_delete(agent, items(r"D:\Factures\2019", 3));
+    let it = row(&core, ask);
+    assert_eq!(it.title, "Supprimer définitivement 3 éléments");
+    assert_eq!(
+        told(&it),
+        (
+            AgentRowState::Approval,
+            "attend votre réponse",
+            r"dans D:\Factures\2019",
+            false,
+            false
+        )
+    );
+    let (id, _) = core.agent_start(agent, copy("a.txt", r"E:\S"), true);
+    core.on_op_lanes(id, disk(1));
+    core.on_op_conflicts(id, vec![conflict("a.txt")]);
+    let it = row(&core, id);
+    assert_eq!(it.title, r"Copier a.txt → E:\S");
+    assert_eq!(
+        told(&it),
+        (
+            AgentRowState::Asking,
+            "attend votre réponse",
+            "« a.txt » existe déjà",
+            false,
+            false
+        )
+    );
+    // opened, the window says who asks and what it does
+    assert_eq!(ops(&core).asked_for, None);
+    core.agent_question_open(id);
+    assert_eq!(ops(&core).asked_by.as_deref(), Some("claude-code"));
+    assert_eq!(
+        ops(&core).asked_for.as_deref(),
+        Some(r"copie a.txt vers E:\S")
+    );
+    // « Plus tard »: nothing decided
+    core.agent_question_close();
+    assert_eq!(ops(&core).question, None);
+    assert_eq!(row(&core, id).state, AgentRowState::Asking);
+    assert_eq!(view(&core).asking, 2);
+}
+
+#[test]
+fn under_way_it_has_a_bar_and_its_speed() {
+    let (mut core, agent) = with_agent();
+    let (id, _) = core.agent_start(agent, moving(12), true);
+    core.on_op_lanes(id, disk(1));
+    let progress = Progress {
+        bytes: 62,
+        total_bytes: 100,
+        ..Progress::default()
+    };
+    core.on_op_progress(id, progress);
+    let it = row(&core, id);
+    assert_eq!(it.title, r"Déplacer 12 fichiers → D:\Factures");
+    assert_eq!(it.state, AgentRowState::Running);
+    assert_eq!((it.percent, &*it.status), (Some(62), "62\u{a0}%"));
+    assert!(it.can_show && !it.can_undo);
+    // not one of the person's copies
+    assert!(ops(&core).cards.is_empty() && ops(&core).indicator.is_none());
+}
+
+#[test]
+fn done_then_undone() {
+    let (mut core, agent) = with_agent();
+    let (id, _) = core.agent_start(agent, moving(2), true);
+    core.on_op_done(id, did(moved(2)));
+    assert_eq!(
+        told(&row(&core, id)),
+        (AgentRowState::Done, "fini", r"depuis C:\Scans", true, true)
+    );
+    let (undo, _) = core.agent_undo(None, id).expect("undone");
+    let it = row(&core, id);
+    assert_eq!((&*it.detail, it.can_undo), ("annulation en cours", false));
+    assert_eq!(
+        row(&core, undo).title,
+        r"Annuler : Déplacer 2 fichiers → D:\Factures"
+    );
+    let back = moved(2).into_iter().map(|d| match d {
+        Done::Moved { from, to } => Done::Moved { from: to, to: from },
+        other => other,
+    });
+    core.on_op_done(undo, did(back.collect()));
+    assert_eq!(
+        told(&row(&core, id)),
+        (
+            AgentRowState::Undone,
+            "annulé",
+            r"les 2 fichiers sont revenus dans C:\Scans",
+            false,
+            true
+        )
+    );
+    assert_eq!(find(&core, undo), None, "its operation's line says it");
+    assert!(core.agent_undo(None, id).is_err());
+}
+
+#[test]
+fn stopped_and_refused() {
+    let (mut core, agent) = with_agent();
+    let (id, _) = core.agent_start(agent, moving(12), true);
+    core.on_op_lanes(id, disk(1));
+    core.agent_cancel(None, id).expect("the person may");
+    let stopped = Outcome {
+        cancelled: true,
+        ..did(moved(4))
+    };
+    core.on_op_done(id, stopped);
+    assert_eq!(
+        told(&row(&core, id)),
+        (
+            AgentRowState::Stopped,
+            "arrêté",
+            "4 fichiers sur 12 déplacés",
+            true,
+            true
+        )
+    );
+    let ask = core.agent_ask_delete(agent, items(r"D:\Factures", 3));
+    core.agent_question_open(ask);
+    core.agent_approve(ask, false);
+    assert_eq!(
+        told(&row(&core, ask)),
+        (
+            AgentRowState::Refused,
+            "refusé",
+            "rien n’a été supprimé",
+            false,
+            true
+        )
+    );
+    // withdrawn, not refused
+    let ask = core.agent_ask_delete(agent, items(r"D:\Factures", 3));
+    core.agent_cancel(Some(agent), ask).expect("its own");
+    let it = row(&core, ask);
+    assert_eq!(it.state, AgentRowState::Stopped);
+    assert_eq!(it.detail, "rien n’a été supprimé");
+}
+
+/// A deletion stopped on its way tells what it took: it keeps no list, only a count.
+#[test]
+fn a_deletion_stopped_does_not_say_that_nothing_is_gone() {
+    let (mut core, agent) = with_agent();
+    let id = core.agent_ask_delete(agent, items(r"D:\Factures", 3));
+    core.agent_question_open(id);
+    core.agent_approve(id, true);
+    core.on_op_lanes(id, disk(1));
+    let progress = Progress {
+        items: 2,
+        total_items: 3,
+        ..Progress::default()
+    };
+    core.on_op_progress(id, progress);
+    core.agent_cancel(None, id).expect("the person may");
+    let cancelled = Outcome {
+        cancelled: true,
+        ..Outcome::default()
+    };
+    core.on_op_done(id, cancelled);
+    let it = row(&core, id);
+    assert_eq!(it.state, AgentRowState::Stopped);
+    assert_eq!(it.detail, "2 éléments sur 3 supprimés");
+}
+
+#[test]
+fn errors_have_their_details() {
+    let (mut core, agent) = with_agent();
+    let (id, _) = core.agent_start(agent, copy("a.txt", r"E:\S"), true);
+    let failed = |name: String| Failure {
+        name,
+        message: "Accès refusé.".into(),
+        check: None,
+    };
+    let outcome = Outcome {
+        failed: (0..60).map(|i| failed(format!("f{i}\u{202E}"))).collect(),
+        ..did(vec![copied("a.txt", r"E:\S")])
+    };
+    core.on_op_done(id, outcome);
+    let it = row(&core, id);
+    assert_eq!((it.state, &*it.status), (AgentRowState::Errors, "erreurs"));
+    assert_eq!(it.detail, "60 éléments non copiés");
+    assert_eq!((it.errors.len(), it.errors_more), (50, 10));
+    assert_eq!(it.errors[0].name, "f0[U+202E]");
+    assert!(it.can_undo);
+    // nothing could be done: said in the line
+    let (id, _) = core.agent_start(agent, copy("a.txt", r"E:\S"), true);
+    let outcome = Outcome {
+        fatal: Some("Accès refusé.".into()),
+        ..Outcome::default()
+    };
+    core.on_op_done(id, outcome);
+    let it = row(&core, id);
+    assert_eq!(it.detail, "Impossible de copier : Accès refusé.");
+    assert!(it.errors.is_empty() && !it.can_undo);
+}
+
+/// The person reads what the agent is told.
+#[test]
+fn what_was_left_out_shows() {
+    let (mut core, agent) = with_agent();
+    let (id, _) = core.agent_start(agent, copy("a.txt", r"E:\S"), true);
+    let outcome = Outcome {
+        links: 2,
+        links_named: vec!["lien".into()],
+        skipped: 1,
+        ..did(vec![copied("a.txt", r"E:\S")])
+    };
+    core.on_op_done(id, outcome);
+    let it = row(&core, id);
+    assert_eq!(
+        it.detail,
+        r"depuis D:\y · 2 liens ignorés · 1 élément ignoré, son nom étant pris"
+    );
+    assert_eq!((it.errors.len(), it.errors_more), (1, 1));
+    assert_eq!(it.errors[0].name, "lien");
+}
+
+#[test]
+fn without_a_way_back_the_line_says_why() {
+    let (mut core, agent) = with_agent();
+    let work = Work::NewFolder {
+        path: p(r"\\nas\commun\Exercice 2026"),
+    };
+    let (id, _) = core.agent_start(agent, work, false);
+    let made = p(r"\\nas\commun\Exercice 2026");
+    core.on_op_done(id, did(vec![Done::Created { path: made }]));
+    let it = row(&core, id);
+    assert_eq!(it.title, r"Créer le dossier Exercice 2026 → \\nas\commun");
+    assert_eq!(it.detail, "ne s’annule pas : partage sans corbeille");
+    assert!(!it.can_undo && it.can_show);
+}
+
+#[test]
+fn an_archive_says_its_size() {
+    let (mut core, agent) = with_agent();
+    let work = Work::Compress {
+        sources: vec![Source::new(Path::new(r"D:\y"), "photos-noel", true)],
+        dest: p(r"E:\Sauvegarde\photos-noel.zip"),
+        format: crate::ops::PackFormat::Zip,
+        level: Default::default(),
+        delete_after: false,
+    };
+    let (id, _) = core.agent_start(agent, work, true);
+    let path = p(r"E:\Sauvegarde\photos-noel.zip");
+    let stamp = Stamp {
+        dir: false,
+        size: 214 * 1024 * 1024,
+        modified_ms: 0,
+        id: None,
+    };
+    let outcome = Outcome {
+        seen: vec![(path.clone(), stamp)],
+        ..did(vec![Done::Created { path }])
+    };
+    core.on_op_done(id, outcome);
+    let it = row(&core, id);
+    assert_eq!(it.title, "Compresser photos-noel → photos-noel.zip");
+    assert_eq!(it.detail, "dans E:\\Sauvegarde, 214,0\u{a0}Mo");
+}
+
+// ---- the deletion asked -------------------------------------------------------------------------
+
+#[test]
+fn the_deletion_shows_only_once_opened_and_names_its_items() {
+    let (mut core, agent) = with_agent();
+    let id = core.agent_ask_delete(agent, items(r"D:\Factures", 102));
+    assert_eq!(view(&core).approval, None);
+    core.agent_question_open(id);
+    let asked = view(&core).approval.expect("on screen");
+    assert_eq!((asked.op, &*asked.agent), (id, "claude-code"));
+    assert_eq!(asked.title, "Supprimer définitivement 102 éléments");
+    assert_eq!((asked.items.len(), asked.more), (100, 2));
+    assert_eq!(asked.items[0], r"D:\Factures\f0000.pdf");
+    // all of them are there to be read
+    let Some(QuestionView::Delete { paths, count, .. }) = ops(&core).question else {
+        panic!("the deletion");
+    };
+    assert_eq!((paths.len(), count), (102, 102));
+    core.agent_question_close();
+    assert_eq!(view(&core).approval, None);
+    assert_eq!(view(&core).asking, 1, "it still waits");
+}
+
+#[test]
+fn a_name_does_not_disguise_what_is_deleted() {
+    let (mut core, agent) = with_agent();
+    let mut all = items(r"D:\Factures", 1);
+    all[0].0 = Source::new(Path::new(r"D:\Factures"), "facture\u{202E}fdp.exe", false);
+    let id = core.agent_ask_delete(agent, all);
+    core.agent_question_open(id);
+    let asked = view(&core).approval.expect("on screen");
+    assert_eq!(asked.items, [r"D:\Factures\facture[U+202E]fdp.exe"]);
+    assert_eq!(
+        asked.title,
+        "Supprimer définitivement facture[U+202E]fdp.exe"
+    );
+    let Some(QuestionView::Delete { paths, .. }) = ops(&core).question else {
+        panic!("the deletion");
+    };
+    assert_eq!(paths, asked.items);
+}
+
+/// A question that comes while the person fills in a window changes nothing of it.
+#[test]
+fn a_question_leaves_the_person_s_window_alone() {
+    let (mut core, agent) = with_agent();
+    act(&mut core, Action::CopyToOther);
+    let before = core.snapshot();
+    assert!(before.dialog.is_some());
+    core.agent_ask_delete(agent, items(r"D:\Factures", 1));
+    let (id, _) = core.agent_start(agent, copy("a.txt", r"E:\S"), true);
+    core.on_op_lanes(id, disk(1));
+    core.on_op_conflicts(id, vec![conflict("a.txt")]);
+    let after = core.snapshot();
+    assert_eq!(after.dialog, before.dialog);
+    assert_eq!(after.ops, before.ops);
+    assert_eq!(after.agents.expect("shown").asking, 2);
+}
+
+// ---- the queue, « Montrer » ---------------------------------------------------------------------
+
+#[test]
+fn the_person_s_copy_says_that_it_waits_for_an_agent() {
+    let (mut core, agent) = with_agent();
+    let (id, _) = core.agent_start(agent, copy("a.txt", r"E:\S"), true);
+    core.on_op_lanes(id, disk(1));
+    let mine = copy_to(&mut core, r"E:\S");
+    core.on_op_lanes(mine.id, disk(1));
+    let waiting = &ops(&core).waiting;
+    assert_eq!(waiting[0].detail, "après une opération d'un agent");
+}
+
+#[test]
+fn what_montrer_shows() {
+    let (mut core, agent) = with_agent();
+    let (id, _) = core.agent_start(agent, moving(2), true);
+    let place = Some(p(r"D:\Factures"));
+    let shown = core.agent_to_show(id).expect("kept");
+    assert_eq!((shown.made, &shown.place), (None, &place));
+    core.on_op_done(id, did(moved(2)));
+    let shown = core.agent_to_show(id).expect("kept");
+    let first = crate::path::join(Path::new(r"D:\Factures"), "f0000.pdf");
+    assert_eq!((shown.made, shown.place), (Some(first), place));
+    assert_eq!(core.agent_to_show(OpId(999)), None);
+}

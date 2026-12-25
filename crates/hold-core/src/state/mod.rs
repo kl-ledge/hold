@@ -12,6 +12,7 @@
 //! [`Core::on_password`].
 
 mod accounts;
+mod agent_panel;
 mod agents;
 mod archives;
 mod clip;
@@ -39,6 +40,8 @@ mod account_tests;
 mod advanced_tests;
 #[cfg(test)]
 mod agent_ops_tests;
+#[cfg(test)]
+mod agent_panel_tests;
 #[cfg(test)]
 mod agent_questions_tests;
 #[cfg(test)]
@@ -119,6 +122,7 @@ use crate::sort::SortSpec;
 use crate::update::UpdateView;
 
 pub use accounts::{AccountJob, ConnectError};
+pub use agent_panel::{AgentOpView, AgentRowState, AgentShow, AgentView, AgentsView, ApprovalView};
 pub use agents::{AGENT_OPS, AGENT_TOLD, AgentId, AgentOp, AgentOpState};
 pub use clip::{ClipJob, MenuAt, MenuChoice, MenuJob, MenuTarget, PropertiesJob};
 pub use keys::{

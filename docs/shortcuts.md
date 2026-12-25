@@ -185,6 +185,7 @@ Les autres touches y gardent leur action, à leur façon : `Entrée` ouvre le r�
 |---|---|---|---|
 | Mettre en file d’attente (fenêtre de copie) | `F2` |  |  |
 | Afficher la file d’attente | `Ctrl J` |  |  |
+| Afficher le panneau des agents | `Ctrl Maj J` |  |  |
 | Mettre en pause ou reprendre | `Ctrl Alt P` |  |  |
 | Annuler la copie en cours |  |  |  |
 
@@ -230,7 +231,7 @@ Les autres touches y gardent leur action, à leur façon : `Entrée` ouvre le r�
 - `Menu` est la touche Menu du clavier (à droite de la barre d’espace).
 - Les touches du pavé numérique (`Num+`, `Num-`, `Num*`, `Num/`) ne servent qu’avec Verr Num ; `+` et `*` du clavier principal se tapent comme des lettres. `Ctrl /` vaut avec le `/` de l’un ou de l’autre.
 
-130 actions au total.
+131 actions au total.
 
 ## Changer les touches dans `settings.json`
 
@@ -252,7 +253,7 @@ Les touches se changent dans Paramètres › Raccourcis clavier (`Ctrl ,`). Elle
 - L’écriture d’une combinaison : les modificateurs `Ctrl`, `Alt`, `Shift` joints par `+`, puis la touche. La touche est une lettre ou un caractère (`Ctrl+\`), un chiffre par sa place sur le clavier (`Alt+Digit1`), `F1` à `F24`, ou l’un des noms `Enter`, `Backspace`, `Tab`, `Escape`, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight`, `Space`, `ContextMenu` (la touche Menu). Les touches `+`, `-`, `*` et `/` du pavé numérique s’écrivent `NumpadAdd`, `NumpadSubtract`, `NumpadMultiply` et `NumpadDivide` : ce ne sont pas celles du clavier principal. Un chiffre `DigitN` vaut aussi pour le chiffre du pavé numérique avec Verr Num, sauf avec `Ctrl` : `Ctrl+Digit1` est le 1 du clavier principal seulement. L’ordre des modificateurs et la casse ne comptent pas. `Maj` tenu pour taper un signe ne s’écrit pas : `+` est aussi `Maj =`.
 - Les actions du lot 1 : `open`, `parent`, `back`, `forward`, `driveRoot`, `drivesLeft`, `drivesRight`, `editPath`, `refresh`, `first`, `last`, `pageUp`, `pageDown`, `up`, `down`, `left`, `right`, `tabNew`, `tabOpenUnderCursor`, `tabClose`, `tabCloseOthers`, `tabReopen`, `tabNext`, `tabPrev`, `{ "tabGo": 1 }` à `{ "tabGo": 9 }`, `tabLock`, `viewDetails`, `viewIcons`, `sortName`, `sortExt`, `sortDate`, `sortSize`, `sortNone`, `sortReverse`, `toggleHidden`, `quit`.
 - Les actions du lot 2 : `otherPane`, `twoPanes`, `swapPanes`, `openLeft`, `openRight`, `mark`, `markNoSize`, `markUp`, `markDown`, `markAll`, `unmarkAll`, `markMask`, `unmarkMask`, `invertMarks`, `markSameExt`, `restoreMarks`, `folderSizes`, `favorites`, `history`, `{ "quickJump": "A" }` à `{ "quickJump": "Z" }`, `quickFilter` ; pour la ligne de commande, `commandLine`, `insertName`, `insertPath`, `insertPanePath`, `commandHistory`, `complete`, `clearLine` ; et les touches de la barre : `view`, `edit` (qui agissent depuis le lot 4), `copyToOther`, `moveToOther`, `newFolder`, `delete`.
-- Les actions du lot 3 : `newFile`, `duplicate`, `renameInPlace`, `deletePermanent`, `clipCopy`, `clipCut`, `clipPaste`, `copyPath`, `copyNames`, `properties`, `contextMenu`, `undo`, `redo`, `showQueue`, `pauseAll`, `cancelCurrent` (sans touche) ; et `queue`, qui n’agit que dans les fenêtres Copier et Déplacer (sa touche `F2` y reste libre de celle de Renommer sur place).
+- Les actions du lot 3 : `newFile`, `duplicate`, `renameInPlace`, `deletePermanent`, `clipCopy`, `clipCut`, `clipPaste`, `copyPath`, `copyNames`, `properties`, `contextMenu`, `undo`, `redo`, `showQueue`, `showAgents`, `pauseAll`, `cancelCurrent` (sans touche) ; et `queue`, qui n’agit que dans les fenêtres Copier et Déplacer (sa touche `F2` y reste libre de celle de Renommer sur place).
 - Les actions du lot 4 : `quickView`, `enterArchive`, `compress`, `unpack`, `checkArchive` ; pour l’aperçu rapide, `focusPreview` ; pour la visionneuse, `viewerPrevious`, `viewerNext`, `viewerOpen`, `viewerClose`, `zoomIn`, `zoomOut`, `zoomReset` ; pour les deux, `scrollPageUp`, `scrollPageDown`, `scrollTop`, `scrollBottom`.
 - Où une touche agit dépend de son action, pas du fichier : `complete` et `clearLine` n’agissent que dans la ligne de commande ; `insertName`, `insertPath`, `insertPanePath`, `commandLine` et `commandHistory` dans la liste comme dans la ligne ; `queue` et les actions du lot 4 où il est dit plus haut ; `quickView`, `edit` et `quit` dans la liste et dans la visionneuse ; toutes les autres dans la liste (tapées dans la ligne, elles rendent le clavier à la liste et y agissent). Une même combinaison peut donc servir une fois dans la liste et une fois dans la ligne : `Tab` passe à l’autre volet dans la liste et complète dans la ligne. Deux actions qui agissent au même endroit ne partagent pas une touche.
 - La clé `"keyScheme"` choisit le schéma sur lequel se posent les entrées : `"hold"` (par défaut) ou `"explorer"`.

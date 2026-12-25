@@ -383,6 +383,8 @@ impl Core {
             | Action::SearchAllToPane => {}
             // the results tab's (`state/results.rs`), taken before
             Action::AdvancedSearch | Action::AdvancedSearchContent | Action::SearchStop => {}
+            // the « Agents » panel is the view's
+            Action::ShowAgents => {}
             // announced, not done yet: never in the table the views match (lot 6, decision 15)
             Action::MultiRename
             | Action::CreateLink

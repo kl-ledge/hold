@@ -13,6 +13,8 @@ mod session;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use ops::still_there;
+
 use std::io::{self, BufRead, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};

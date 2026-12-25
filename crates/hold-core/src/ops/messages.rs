@@ -9,7 +9,7 @@ use crate::format::{NBSP, size_fr};
 use crate::messages::count_fr;
 
 /// `n` and its noun, singular for 0 and 1.
-fn counted(n: usize, singular: &str, plural: &str) -> String {
+pub(super) fn counted(n: usize, singular: &str, plural: &str) -> String {
     format!(
         "{} {}",
         count_fr(n as u64),
@@ -49,7 +49,7 @@ fn what_archives(archives: &[PathBuf]) -> String {
 }
 
 /// `3 éléments`, whatever they are: the windows' texts.
-fn items(n: usize) -> String {
+pub(super) fn items(n: usize) -> String {
     counted(n, "élément", "éléments")
 }
 
