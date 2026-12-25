@@ -74,6 +74,14 @@ Spec : [`2026-12-24-hold-lot-7-design.md`](../specs/2026-12-24-hold-lot-7-design
 - Thème et accent de Berth : après le lot 6, qui apporte le choix du thème.
 - Installateur NSIS par utilisateur, comme Berth. Les mises à jour signées sont avancées avant la 0.1.0 (ADR 0006, reprise de l'ADR 0014 de Berth) : il ne reste ici que leur passage sur le banc avec Berth.
 
+## Agents, à côté des lots 6 et 7
+
+Guide : [`../agents.md`](../agents.md) · Spec : [`2026-12-24-hold-agents-design.md`](../specs/2026-12-24-hold-agents-design.md) · Plan : [`2026-12-24-hold-agents.md`](2026-12-24-hold-agents.md) · Fiche : [`../recette/2026-12-24-agents.md`](../recette/2026-12-24-agents.md). Claude Code et les autres clients MCP rangent des fichiers par Hold, sous Windows ou dans WSL. Trois parties :
+
+- Lire et montrer, par le Hold ouvert : sorti en 0.8.2.
+- Agir, le panneau « Agents », les questions et l'interrupteur de Paramètres : pas encore sorti.
+- Hold démarré par un agent quand il est fermé, `hold-mcp.exe` installé avec Hold, le guide : pas encore sorti.
+
 ## Sources distantes (après le lot 7)
 
 Spec : [`2026-12-23-hold-sources-distantes-design.md`](../specs/2026-12-23-hold-sources-distantes-design.md) · Maquettes : [`docs/mockups/sources-distantes/`](../mockups/sources-distantes/). Décidé par le propriétaire le 2026-12-23 : un lot à part, sans renuméroter les autres ; d'abord prévu juste après le lot 4, il passe après les lots 5, 6 et 7 (décision du 2026-12-23, 12:41). Quatre PR, SMB d'abord.
