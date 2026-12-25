@@ -1929,3 +1929,65 @@ for (const name of ["renommage", "renommage-refuse"])
     [720, 420],
   ])
     STATES.push({ name: `${name}-${size[0]}x${size[1]}`, state: "normal", split: true, ops6: name, size });
+
+// ---- Lot 8: « Comparer les dossiers » (docs/mockups/lot-8, variant B, « Comparer (B) » and « Comparer, asymétrique ») ----
+
+/** The mockup's two folders (`SYNC`): a name, its left and right sides, its starting sign. */
+const COMPARED = [
+  ["", "statuts-2027.pdf", ["412 Ko", "22/12/2026 10:14"], null, "right"],
+  ["", "budget-2027.xlsx", ["58,2 Ko", "24/12/2026 16:40"], ["51,9 Ko", "02/12/2026 09:12"], "right"],
+  ["", "membres.csv", ["12,8 Ko", "20/12/2026 08:03"], ["12,8 Ko", "20/12/2026 08:03"], "equal"],
+  ["", "logo.svg", ["9,1 Ko", "10/11/2026 14:00"], ["9,4 Ko", "10/11/2026 14:00"], "differs"],
+  ["", "compte-rendu-novembre.docx", ["31,0 Ko", "28/11/2026 19:22"], ["33,6 Ko", "15/12/2026 21:05"], "left"],
+  ["", "brouillon-ag.docx", null, ["18,4 Ko", "01/12/2026 18:20"], "left"],
+  ["Photos", "assemblee-01.jpg", ["3,8 Mo", "14/12/2026 15:31"], null, "right"],
+  ["Photos", "assemblee-02.jpg", ["4,1 Mo", "14/12/2026 15:33"], null, "right"],
+  ["Photos", "affiche.png", null, ["1,2 Mo", "18/12/2026 11:47"], "left"],
+  ["Photos", "repas.jpg", ["2,9 Mo", "02/10/2026 12:10"], ["2,9 Mo", "02/10/2026 12:10"], "equal"],
+];
+/** The window over the panes, its lines as Rust sends them by slices (window.cjs `compare_lines`); `asym`: « Asymétrique » checked. */
+function comparing(s, asym) {
+  const lines = COMPARED.map(([folder, name, l, r, sign], index) => {
+    const base = asym && !l ? "bin" : sign;
+    const held = asym && base === "left";
+    return {
+      index,
+      folder,
+      left: l && { name, dir: false, size: l[0], date: l[1] },
+      right: r && { name, dir: false, size: r[0], date: r[1] },
+      base,
+      way: base,
+      held,
+      why: null,
+      fixed: base === "equal",
+    };
+  });
+  const shown = lines.filter((x) => x.base !== "equal");
+  const count = (sign) => lines.filter((x) => x.base === sign).length;
+  s.compare = {
+    id: 1,
+    version: 2,
+    left: "D:\\Documents\\Association",
+    right: "E:\\Sauvegarde\\Association",
+    options: { subfolders: true, contents: false, ignoreDate: false, asymmetric: asym },
+    filters: { right: true, left: true, differs: true, equal: false, bin: true, bothSides: true, oneSide: true },
+    counts: { right: count("right"), left: count("left"), differs: count("differs"), equal: count("equal"), bin: count("bin") },
+    shown: shown.length,
+    note: asym
+      ? "4 copies vers la droite (8,3 Mo), aucune vers la gauche (asymétrique). 2 à la corbeille, à droite (1,2 Mo). 1 à choisir (≠) : un clic donne un sens."
+      : "4 copies vers la droite (8,3 Mo), 3 vers la gauche (1,3 Mo). 1 à choisir (≠) : un clic donne un sens. Rien n’est supprimé.",
+    busy: null,
+    canSync: true,
+    alert: null,
+    end: { stopped: false, unreadable: 0, linksNotEntered: 0, tooDeep: 0 },
+  };
+  s.compareLines = shown;
+}
+LOT6.comparer = (s) => comparing(s, false);
+LOT6["comparer-asymetrique"] = (s) => comparing(s, true);
+for (const name of ["comparer", "comparer-asymetrique"])
+  for (const size of [
+    [1180, 760],
+    [720, 420],
+  ])
+    STATES.push({ name: `${name}-${size[0]}x${size[1]}`, state: "normal", split: true, ops6: name, size });

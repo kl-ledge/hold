@@ -22,6 +22,7 @@ import { FunctionBar } from "./views/FunctionBar";
 import { Summary } from "./views/Summary";
 import { useMedia } from "./lib/useNarrow";
 import { MaskDialog } from "./views/MaskDialog";
+import { CompareDialog } from "./views/CompareDialog";
 import { MultiRenameDialog } from "./views/MultiRenameDialog";
 import { OpDialog, RoomDialog } from "./views/OpDialog";
 import { Pane } from "./views/Pane";
@@ -129,7 +130,12 @@ export function App() {
   const lineShown = snapshot?.settings.values.commandLine.visible ?? true;
   const lineOn = useRef(true);
   const covered =
-    snapshot !== null && (snapshot.dialog !== null || snapshot.ops.question !== null || snapshot.advanced !== null || snapshot.multiRename !== null);
+    snapshot !== null &&
+    (snapshot.dialog !== null ||
+      snapshot.ops.question !== null ||
+      snapshot.advanced !== null ||
+      snapshot.multiRename !== null ||
+      snapshot.compare !== null);
   // the mask dialog: « Marquer » (true) or « Démarquer » (false), on the active tab then
   const [maskOn, setMaskOn] = useState<{ mark: boolean; tab: number } | null>(null);
   // (at the commit, before the browser hands over a key: a key pressed as the first snapshot
@@ -650,6 +656,7 @@ export function App() {
       </div>
       {snapshot?.functionBar && <FunctionBar keys={snapshot.functionKeys} act={act} />}
       {snapshot?.multiRename && <MultiRenameDialog key={snapshot.multiRename.id} view={snapshot.multiRename} />}
+      {snapshot?.compare && <CompareDialog key={snapshot.compare.id} view={snapshot.compare} />}
       {maskOn && <MaskDialog key={`${maskOn.mark}`} tab={maskOn.tab} mark={maskOn.mark} onClose={closeMask} />}
       {snapshot && <CopiesWindow ops={snapshot.ops} />}
       {agents && agentsOn && (
