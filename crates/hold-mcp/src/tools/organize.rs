@@ -23,6 +23,8 @@ use super::pick::{self, TOO_OLD, is_zero};
 use super::{Clash, LOST, Names, Operation, Server, bare_name, json, unexpected};
 use crate::paths::{Caller, child, item_name, to_windows};
 
+/// What Hold says of an operation whose undo is under way.
+pub const UNDOING: &str = hold_core::messages::AGENT_OP_UNDOING;
 /// The most groups: with the folders they make, all can be undone before Hold, which keeps the last
 /// 100 operations, forgets the first.
 const MOST_GROUPS: usize = 25;
@@ -122,8 +124,7 @@ fn is_folder(path: &str, items: &[Item]) -> Result<String, String> {
         at = path::parent(&here);
         let name = path::title(&here);
         if at.is_some()
-            && (name.ends_with(['.', ' ']) || archive::opens_on_enter(&name))
-            && !known(&here)
+            && (name.ends_with(['.', ' ']) || (archive::opens_on_enter(&name) && !known(&here)))
         {
             return refused(format!(
                 "{name:?} is an archive by its name, or ends with a dot or a space: organize only sorts between ordinary folders. Use move, copy or extract there."
@@ -345,7 +346,7 @@ impl Server {
                     let made = match (undo.is_empty(), folders_that_stay.is_empty()) {
                         (true, true) => String::new(),
                         _ => format!(
-                            " Folders were made before that: undo takes {undo:?} away; these stay: {folders_that_stay:?}."
+                            " Folders were made before that: undo takes {undo:?} away, unless the link with Hold was cut; these stay: {folders_that_stay:?}."
                         ),
                     };
                     return Err(format!(
@@ -550,7 +551,8 @@ impl Server {
                 Ok(refused) => {
                     let refused = unexpected(refused);
                     // (no reason to leave the others)
-                    if before.is_some_and(|op| did_nothing(&op)) {
+                    // (but one whose undo is under way: the next must not overtake it)
+                    if refused != UNDOING && before.is_some_and(|op| did_nothing(&op)) {
                         passed_over.push(Refused {
                             operation,
                             why: refused,
