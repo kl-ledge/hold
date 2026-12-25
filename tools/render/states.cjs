@@ -1869,3 +1869,12 @@ STATES.push(
 );
 // (under 560 px of height the section scrolls in .hold-set-scroll, not in its form: 0.8.1)
 STATES.at(-1).settingsAct = { scrollEnd: ".hold-set-scroll" };
+
+// Barre latérale, PR 5: Paramètres › Barre latérale (mockup barre-laterale, « Les réglages »), at rest and with Récents checked
+LOT6["barre-recents"] = (s) => {
+  s.settings.values.sidebar.sections = s.settings.values.sidebar.sections.map((x) => (x.id === "recents" ? { ...x, shown: true } : x));
+};
+STATES.push(
+  { name: "parametres-barre", state: "normal", settingsSection: "Barre latérale" },
+  { name: "parametres-barre-recents", state: "normal", ops6: "barre-recents", settingsSection: "Barre latérale" },
+);
