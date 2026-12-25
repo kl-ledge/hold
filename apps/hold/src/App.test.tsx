@@ -1200,3 +1200,135 @@ test("an agent's deletion and its conflict come on screen with its name", async 
     answers.get_snapshot = fixture;
   }
 });
+
+/** One press of the mouse on `on`, the `detail`th in a row at that place, as the WebView sends it. */
+const mousePress = (on: Element, detail: number, more: object = {}) => {
+  const where = { clientX: 300, clientY: 200, detail, ...more };
+  fireEvent.mouseDown(on, where);
+  fireEvent.mouseUp(on, where);
+  fireEvent.click(on, where);
+  if (detail === 2) fireEvent.dblClick(on, where);
+};
+const sent = (name: string) => invoke.mock.calls.filter(([command]) => command === name);
+const row = () => screen.getAllByRole("option")[0]!;
+
+/** After the click that closed something: the rest of the double click, then of a hurry, then a click that is meant. */
+const nothingReachesTheRow = (what: string) => {
+  for (const detail of [2, 3, 4]) {
+    vi.advanceTimersByTime(200);
+    mousePress(row(), detail);
+    // (Windows may count again from one)
+    fireEvent.dblClick(row(), { clientX: 300, clientY: 200, detail });
+  }
+  expect(sent("open_row"), what).toEqual([]);
+  expect(sent("cursor_to"), what).toEqual([]);
+  // slower than 500 ms, still a double click where Windows is set so
+  vi.advanceTimersByTime(700);
+  mousePress(row(), 2);
+  expect(sent("open_row"), what).toEqual([]);
+  vi.advanceTimersByTime(501);
+  mousePress(row(), 1);
+  expect(sent("cursor_to"), what).toHaveLength(1);
+  mousePress(row(), 2);
+  expect(sent("open_row"), what).toHaveLength(1);
+};
+
+test("a double click on what closes the « Agents » panel opens no row behind it", async () => {
+  const agents = structuredClone(agentsFixture.conflict.agents) as unknown as NonNullable<Snapshot["agents"]>;
+  Object.assign(agents.agents[0]!.ops[0]!, { canShow: true });
+  answers.get_snapshot = { ...fixture, agents };
+  try {
+    for (const name of ["Montrer", "Réduire dans la barre de titre"]) {
+      const app = render(<App />);
+      fireEvent.click(await screen.findByRole("button", { name: agents.label }));
+      await screen.findAllByRole("option");
+      vi.useFakeTimers();
+      invoke.mockClear();
+      mousePress(screen.getAllByRole("button", { name })[0]!, 1);
+      expect(screen.queryByRole("dialog", { name: "Agents" })).toBeNull();
+      nothingReachesTheRow(name);
+      vi.useRealTimers();
+      app.unmount();
+    }
+  } finally {
+    vi.useRealTimers();
+    answers.get_snapshot = fixture;
+  }
+});
+
+test("a hurry on « Annuler », then on « Montrer » that takes its place, opens no row; nor when the panel gets shorter", async () => {
+  const agents = structuredClone(agentsFixture.conflict.agents) as unknown as NonNullable<Snapshot["agents"]>;
+  Object.assign(agents.agents[0]!.ops[0]!, { state: "done", canShow: true, canUndo: true });
+  answers.get_snapshot = { ...fixture, agents };
+  try {
+    for (const shorter of [false, true]) {
+      const app = render(<App />);
+      fireEvent.click(await screen.findByRole("button", { name: agents.label }));
+      await screen.findAllByRole("option");
+      vi.useFakeTimers();
+      invoke.mockClear();
+      mousePress(screen.getAllByRole("button", { name: "Annuler" })[0]!, 1);
+      vi.advanceTimersByTime(200);
+      if (!shorter) mousePress(screen.getAllByRole("button", { name: "Montrer" })[0]!, 2);
+      nothingReachesTheRow(shorter ? "shorter" : "Montrer");
+      vi.useRealTimers();
+      app.unmount();
+    }
+  } finally {
+    vi.useRealTimers();
+    answers.get_snapshot = fixture;
+  }
+});
+
+/** A button that answers: what the test is called, its name, what shows it. */
+type Answer = [string, string, () => Snapshot];
+
+const agentRoom = (): Snapshot => {
+  const conflict = withAgents("conflict");
+  return { ...conflict, ops: { ...conflict.ops, question: { kind: "room", op: 4, text: "Il faut 12,4 Go." } } };
+};
+
+test.each<Answer>([
+  ...["Plus tard", "Refuser", "Supprimer définitivement"].map((name) => [`${name} (deletion)`, name, () => withAgents("delete")] as Answer),
+  ...["Plus tard", "Annuler la copie", "Remplacer", "Ignorer", "Garder les deux"].map(
+    (name) => [`${name} (conflict)`, name, () => withAgents("conflict")] as Answer,
+  ),
+  ...["Plus tard", "Annuler la copie", "Copier quand même", "Réessayer"].map((name) => [`${name} (room)`, name, agentRoom] as Answer),
+])("a double click on an answer to an agent opens no row behind its window: %s", async (_, name, view) => {
+  const shown = view();
+  answers.get_snapshot = shown;
+  try {
+    render(<App />);
+    const button = await screen.findByRole("button", { name });
+    await screen.findAllByRole("option");
+    vi.useFakeTimers();
+    // (past the 500 ms of the red button, drawn on the real clock)
+    vi.advanceTimersByTime(600_000);
+    invoke.mockClear();
+    mousePress(button, 1);
+    expect(invoke).toHaveBeenCalledTimes(1);
+    act(() => push({ ...shown, ops: { ...shown.ops, question: null }, agents: { ...shown.agents!, approval: null } }));
+    nothingReachesTheRow(name);
+  } finally {
+    vi.useRealTimers();
+    answers.get_snapshot = fixture;
+  }
+});
+
+test("after a click in a window, the next one's buttons are still heard", async () => {
+  try {
+    const conflict = ownConflict();
+    answers.get_snapshot = conflict;
+    render(<App />);
+    const skip = () => screen.getByRole("button", { name: "Ignorer" });
+    await screen.findByRole("button", { name: "Ignorer" });
+    invoke.mockClear();
+    mousePress(skip(), 1);
+    const question = conflict.ops.question as Extract<Snapshot["ops"]["question"], { kind: "conflict" }>;
+    act(() => push({ ...conflict, ops: { ...conflict.ops, question: { ...question, at: question.at + 1 } } }));
+    mousePress(skip(), 2);
+    expect(sent("answer_conflict")).toHaveLength(2);
+  } finally {
+    answers.get_snapshot = fixture;
+  }
+});

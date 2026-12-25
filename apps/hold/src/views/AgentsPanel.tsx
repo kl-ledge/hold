@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { agentAnswer, agentShow, agentStop, agentUndo } from "../lib/ipc";
+import { keepRunOffPanes } from "../lib/secondPress";
 import { send } from "../lib/send";
 import type { AgentOpView, AgentsView } from "../lib/snapshot";
 import { GLYPHS } from "./agentGlyphs";
@@ -277,6 +278,8 @@ export function AgentsPanel({
       tabIndex={-1}
       className="hold-copies hold-agents"
       onMouseDown={() => setKeys(false)}
+      // (it closes, or a line that ends makes it shorter: the next presses would open the row behind)
+      onClick={(click) => keepRunOffPanes(click, ".hold-agents, .hold-modal-backdrop")}
     >
       <div className="hold-copies-head">
         <span className="hold-copies-title">{view.asking > 0 ? `Agents · ${questionsText(view.asking)}` : "Agents"}</span>
