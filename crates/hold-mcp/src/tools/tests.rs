@@ -1814,6 +1814,16 @@ fn what_cannot_be_undone_is_passed_over_and_told() {
             "passed_over": [{"operation": 2, "why": "Définitif."}],
         })
     );
+    // nor is one whose undo is under way overtaken
+    let args = json!({"operations": [2, 1]});
+    let under_way = Reply::Failed {
+        message: super::organize::UNDOING.into(),
+    };
+    let (asked, json) = talked("undo", args, vec![done(false, false, 0), under_way]);
+    assert_eq!(
+        (asked.len(), &json.unwrap()["not_undone"]),
+        (2, &json!([2, 1]))
+    );
     // a refusal of one that did something stops there
     let args = json!({"operations": [2, 1]});
     let json = talked("undo", args, vec![done(true, false, 0), refusal()])
