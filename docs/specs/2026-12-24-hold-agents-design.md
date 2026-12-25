@@ -72,7 +72,8 @@ Noms et descriptions en anglais, comme le code. Les messages venus de Hold reste
 | `cancel`, `undo` | Seulement sur une opération du même agent | non |
 | `show` | Montre un dossier, un fichier ou une opération dans Hold | non |
 
-- Un outil qui agit répond tout de suite avec un numéro d'opération.
+- Un outil qui agit répond quand l'opération est finie, ou après 10 s avec son numéro (`wait_s` le change pour les opérations longues) ; avant le 2026-12-25, il répondait tout de suite avec le numéro.
+- `copy` et `move` prennent un dossier (`from`) avec des noms ou une règle (`match`), ou des chemins complets. La règle se calcule dans `hold-mcp` sur la liste entière du dossier, et Hold reçoit des chemins : ses contrôles restent les mêmes.
 - `status` donne les éléments marqués : « range les fichiers que j'ai marqués » fonctionne.
 - La description de `show` dit de ne l'appeler que si la personne demande à voir. Il passe par `open_request`. Si Windows refuse de mettre Hold devant, son bouton clignote dans la barre des tâches.
 
