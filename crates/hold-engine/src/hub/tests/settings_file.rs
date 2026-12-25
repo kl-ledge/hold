@@ -434,6 +434,28 @@ fn navigating_writes_the_file_once_in_2_s_at_most() {
     cleanup(&path);
 }
 
+/// Navigations that never stop do not put the write off: the first is written about 2 s after
+/// it, while the next ones go on.
+#[test]
+fn navigating_on_and_on_is_written_2_s_after_the_first() {
+    let (path, r) = started_from(BY_HAND);
+    let start = Instant::now();
+    let mut written = None;
+    for dir in [r"D:\x\sous", r"D:\x"].into_iter().cycle() {
+        if start.elapsed() > Duration::from_secs(4) {
+            break;
+        }
+        go(&r, dir);
+        if written.is_none() && text(&path) != BY_HAND {
+            written = Some(start.elapsed());
+        }
+        std::thread::sleep(Duration::from_millis(400));
+    }
+    let written = written.expect("written while navigating");
+    assert!(written < Duration::from_secs(3), "{written:?}");
+    cleanup(&path);
+}
+
 #[test]
 fn a_setting_changed_after_a_navigation_is_written_at_once() {
     let (path, r) = started_from(BY_HAND);
