@@ -1080,41 +1080,48 @@ fn copy_new(j: &Job, run: &Run) -> windows::core::Result<()> {
         return copy_file(&j.src, &j.dst, j.size, run);
     }
     let tmp = copy_to_part(j, run)?;
-    let Err(e) = give_name(&tmp, &j.dst) else {
+    let Err(e) = give_name(&tmp, &j.dst, &|| run.cancelled()) else {
         return Ok(());
     };
     drop_part(&tmp);
-    if e.code() != ERROR_ACCESS_DENIED.to_hresult() || std::fs::symlink_metadata(&j.dst).is_ok() {
+    let denied = e.code() == ERROR_ACCESS_DENIED.to_hresult();
+    let held = e.code() == ERROR_SHARING_VIOLATION.to_hresult();
+    if !(denied || held) || run.cancelled() || std::fs::symlink_metadata(&j.dst).is_ok() {
         return Err(e);
     }
-    // a folder one may write in and not rename in
-    trace!("fastcopy: no rename in {}: {e}", folder.display());
-    lock(&run.no_rename).insert(folder.to_path_buf());
+    trace!("fastcopy: {} written under its name: {e}", j.dst.display());
+    if denied {
+        // a folder one may write in and not rename in
+        lock(&run.no_rename).insert(folder.to_path_buf());
+    }
+    // (counted once)
+    run.done.fetch_sub(j.size.max(1), Ordering::Relaxed);
     copy_file(&j.src, &j.dst, j.size, run)
 }
 
-/// How often, and how long apart, a new file is offered its name again when another program (an
-/// antivirus, the indexer) has it open just as it is whole.
-const NAME_TRIES: u32 = 10;
-const NAME_WAIT: Duration = Duration::from_millis(30);
+/// How long a new file is offered its name while another program (an antivirus, a backup) has it
+/// open; and how long when Windows says « access denied », which can be the same, or a folder where
+/// nothing may be renamed.
+const HELD_WAIT: Duration = Duration::from_secs(5);
+const DENIED_WAIT: Duration = Duration::from_millis(300);
 
 /// Gives `tmp`, whole, its name `dst`, which nothing has: a file that came there meanwhile stays.
-fn give_name(tmp: &Path, dst: &Path) -> windows::core::Result<()> {
-    let mut tries = 1;
+/// `stop` ends the wait.
+fn give_name(tmp: &Path, dst: &Path, stop: &dyn Fn() -> bool) -> windows::core::Result<()> {
+    let since = Instant::now();
     loop {
-        match move_into_place(tmp, dst, false) {
-            Err(e)
-                if tries < NAME_TRIES
-                    && [ERROR_SHARING_VIOLATION, ERROR_ACCESS_DENIED]
-                        .iter()
-                        .any(|w| w.to_hresult() == e.code())
-                    && std::fs::symlink_metadata(dst).is_err() =>
-            {
-                tries += 1;
-                std::thread::sleep(NAME_WAIT);
-            }
-            r => return r,
+        let Err(e) = move_into_place(tmp, dst, false) else {
+            return Ok(());
+        };
+        let wait = match e.code() {
+            c if c == ERROR_SHARING_VIOLATION.to_hresult() => HELD_WAIT,
+            c if c == ERROR_ACCESS_DENIED.to_hresult() => DENIED_WAIT,
+            _ => return Err(e),
+        };
+        if since.elapsed() >= wait || std::fs::symlink_metadata(dst).is_ok() || stop() {
+            return Err(e);
         }
+        std::thread::sleep(Duration::from_millis(30));
     }
 }
 
