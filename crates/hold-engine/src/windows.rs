@@ -23,7 +23,7 @@ pub use shell::{WinClip, WinMenu};
 use std::path::Path;
 
 use hold_core::archive::Place;
-use hold_core::drive::Drive;
+use hold_core::drive::{Drive, KnownFolder};
 use hold_core::entry::Entry;
 use hold_core::listing::{Changed, FolderSize, ListError};
 use hold_win::process::{Process, process};
@@ -236,6 +236,10 @@ impl DriveSource for WinDrives {
             drives.push(Drive::wsl());
         }
         drives
+    }
+
+    fn known_folders(&self) -> Vec<KnownFolder> {
+        hold_win::known_folders::known_folders()
     }
 }
 
