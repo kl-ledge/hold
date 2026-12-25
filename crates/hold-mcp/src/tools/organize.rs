@@ -106,17 +106,31 @@ struct Organized<'a> {
 
 /// Refuses where a move cannot go, before anything is made: Hold would say so after other groups
 /// have moved.
-fn is_folder(path: &str) -> Result<(), String> {
-    let mut names = path.split('\\').filter(|n| !n.is_empty());
-    if dest::not_a_server(Path::new(path)).is_err() {
-        return Err(format!("{path} is a server, not a folder."));
+/// `items` are those of from, whose folders are known, whatever their names. The path as Hold
+/// writes it.
+fn is_folder(path: &str, items: &[Item]) -> Result<String, String> {
+    let refused = |why: String| Err(format!("Nothing was done: {why}"));
+    let Some(clean) = path::clean(path) else {
+        return refused(format!("{path} is not the path of a folder."));
+    };
+    if dest::not_a_server(&clean).is_err() {
+        return refused(format!("{path} is a server, not a folder."));
     }
-    match names.find(|n| n.ends_with(['.', ' ']) || archive::opens_on_enter(n)) {
-        None => Ok(()),
-        Some(name) => Err(format!(
-            "{name:?} is an archive by its name, or ends with a dot or a space: organize only sorts between ordinary folders. Use move, copy or extract there."
-        )),
+    let known = |at: &Path| (items.iter()).any(|i| i.is_dir && path::same(Path::new(&i.path), at));
+    let mut at = Some(clean.clone());
+    while let Some(here) = at {
+        at = path::parent(&here);
+        let name = path::title(&here);
+        if at.is_some()
+            && (name.ends_with(['.', ' ']) || archive::opens_on_enter(&name))
+            && !known(&here)
+        {
+            return refused(format!(
+                "{name:?} is an archive by its name, or ends with a dot or a space: organize only sorts between ordinary folders. Use move, copy or extract there."
+            ));
+        }
     }
+    Ok(clean.to_string_lossy().into_owned())
 }
 
 /// Where a group's files go, as Hold writes it.
@@ -140,13 +154,14 @@ enum Ready {
     MadeForGood,
 }
 
-/// Whether an operation is over without a thing to undo.
+/// Whether an operation is over without a thing that Hold can undo. What it put in the recycle bin
+/// is not in its results, but makes it undoable.
 fn did_nothing(op: &OperationReply) -> bool {
     let over = matches!(
         op.state,
         AgentOpState::Done | AgentOpState::Failed | AgentOpState::Cancelled | AgentOpState::Refused
     );
-    over && (op.undone || op.results_total == 0)
+    over && !op.undoable && op.results_total == 0
 }
 
 /// Shares the files of `items`, the whole folder `from`, between `groups`.
@@ -190,10 +205,11 @@ fn share<'a>(
     }
     let mut taken = Vec::new();
     for group in groups {
-        let folder = destination(from, &group.folder, caller)?;
-        is_folder(&folder).map_err(|why| format!("Nothing was done: {why}"))?;
+        let folder = is_folder(&destination(from, &group.folder, caller)?, items)?;
         let there = |i: &&Item| path::same(Path::new(&i.path), Path::new(&folder));
-        if let Some(there) = items.iter().find(there) {
+        // (in WSL, `Images` and `images` can both be there: the exact one first)
+        let exact = items.iter().find(|i| i.path == folder);
+        if let Some(there) = exact.or_else(|| items.iter().find(there)) {
             let name = item_name(&there.name, caller);
             if !there.is_dir {
                 return Err(format!(
@@ -305,7 +321,7 @@ impl Server {
             pick::check(&group.patterns)?;
         }
         let from = to_windows(&args.from, &self.caller)?;
-        is_folder(&from).map_err(|why| format!("Nothing was done: {why}"))?;
+        let from = is_folder(&from, &[])?;
         let items = self.whole_folder(context, &args.from).await?;
         let (taken, left_in_from) = share(&items, &from, &args.groups, &self.caller)?;
 
@@ -379,7 +395,7 @@ impl Server {
                     }
                     Ok(op) => {
                         // (one that did nothing is refused by undo)
-                        if !did_nothing(&op) {
+                        if !op.undone && !did_nothing(&op) {
                             undo.push(id.0);
                         }
                         let as_asked = op.state == AgentOpState::Done
@@ -392,6 +408,8 @@ impl Server {
                         let stands = self.stands(op, &names);
                         let plain = as_asked
                             && stands.names.new_names.is_empty()
+                            // (what changed of name deeper is not told)
+                            && stands.names.merged == 0
                             && stands.missing.is_empty();
                         whole &= as_asked;
                         ((!plain).then_some(stands), None)
@@ -480,11 +498,20 @@ impl Server {
         operations: &[u64],
     ) -> Result<String, String> {
         #[derive(Serialize)]
+        struct Refused {
+            operation: u64,
+            why: String,
+        }
+        #[derive(Serialize)]
         struct Undone<'a> {
             state: &'static str,
-            undone: &'a [u64],
-            /// How many items these put back.
-            items: u32,
+            undone: Vec<u64>,
+            /// How many items these put back in their folders.
+            #[serde(skip_serializing_if = "is_zero")]
+            items: usize,
+            /// Those with nothing that Hold can undo, passed over.
+            #[serde(skip_serializing_if = "Vec::is_empty")]
+            passed_over: Vec<Refused>,
             #[serde(skip_serializing_if = "<[u64]>::is_empty")]
             not_undone: &'a [u64],
             #[serde(skip_serializing_if = "Option::is_none")]
@@ -492,51 +519,62 @@ impl Server {
             #[serde(skip_serializing_if = "Option::is_none")]
             why: Option<String>,
         }
-        let (until, mut items) = (Instant::now() + MOVES, 0);
+        let until = Instant::now() + MOVES;
+        let (mut undone, mut items, mut passed_over) = (Vec::new(), 0, Vec::new());
+        let (mut not_undone, mut stopped_at, mut why) = (&operations[..0], None, None);
         for (at, &operation) in operations.iter().enumerate() {
             let id = OpId(operation);
-            // (nothing to undo, or undone since: that is no reason to leave the others)
-            if let Ok(op) = self.followed(context, id, Instant::now()).await
-                && did_nothing(&op)
-            {
+            let before = self.followed(context, id, Instant::now()).await.ok();
+            // (by a call before this one, or by the person)
+            if before.as_ref().is_some_and(|op| op.undone) {
+                undone.push(operation);
                 continue;
             }
-            let end = match self.ask(context, Request::Undo { id }).await {
-                Ok(Reply::Started { id, .. }) => match self.followed(context, id, until).await {
-                    Ok(op) => {
-                        let back = op.results_total;
-                        let stands = self.stands(op, &Names::No);
-                        // (not when it left items as they are)
-                        if stands.state == "done" {
-                            items += back;
-                            continue;
+            match self.told(context, Request::Undo { id }).await {
+                Ok(Ok(Reply::Started { id, .. })) => {
+                    match self.followed(context, id, until).await {
+                        Ok(op) => {
+                            let back = op.results_total as usize;
+                            let stands = self.stands(op, &Names::No);
+                            // (not when it left items as they are)
+                            if stands.state == "done" {
+                                undone.push(operation);
+                                items += back;
+                                continue;
+                            }
+                            stopped_at = Some(stands);
                         }
-                        Ok(stands)
+                        Err(_) => why = Some(LOST.to_string()),
                     }
-                    Err(_) => Err(LOST.to_string()),
-                },
-                other => Err(unexpected(other)),
-            };
-            let (stopped_at, why) = match end {
-                Ok(stands) => (Some(stands), None),
-                Err(why) => (None, Some(why)),
-            };
-            return Ok(json(&Undone {
-                state: "not_all_undone",
-                undone: &operations[..at],
-                items,
-                not_undone: &operations[at..],
-                stopped_at,
-                why,
-            }));
+                }
+                Ok(refused) => {
+                    let refused = unexpected(refused);
+                    // (no reason to leave the others)
+                    if before.is_some_and(|op| did_nothing(&op)) {
+                        passed_over.push(Refused {
+                            operation,
+                            why: refused,
+                        });
+                        continue;
+                    }
+                    why = Some(refused);
+                }
+                Err(_) => why = Some(LOST.to_string()),
+            }
+            not_undone = &operations[at..];
+            break;
         }
         Ok(json(&Undone {
-            state: "done",
-            undone: operations,
+            state: match not_undone.is_empty() && passed_over.is_empty() {
+                true => "done",
+                false => "not_all_undone",
+            },
+            undone,
             items,
-            not_undone: &[],
-            stopped_at: None,
-            why: None,
+            passed_over,
+            not_undone,
+            stopped_at,
+            why,
         }))
     }
 }
