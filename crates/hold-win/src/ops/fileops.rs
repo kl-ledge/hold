@@ -365,12 +365,15 @@ pub struct Tracker {
     /// The links a [`quiet`](Tracker::quiet) copy left out, for the shell's engine makes an empty
     /// folder of one: each from the folder its source is in.
     pub links: Mutex<Vec<PathBuf>>,
-    /// The copies a [`quiet`](Tracker::quiet) move made of what did not then go from its old place
-    /// ([`Left::SourceStays`]): each source, still there, and its copy.
+    /// The copies a move made of what did not then go from its old place ([`Left::Changed`], and
+    /// [`Left::SourceStays`] of a quiet one): each source, still there, and its copy.
     pub copies: Mutex<Vec<(PathBuf, PathBuf)>>,
     /// A test's: a quiet move goes as onto another volume.
     #[cfg(test)]
     pub(crate) far: bool,
+    /// A test's: what happens between the check of a move's copies and the removal of its sources.
+    #[cfg(test)]
+    pub(crate) before_removal: Option<Box<dyn Fn() + Send + Sync>>,
 }
 
 /// Why a quiet operation left an item ([`Tracker::left`]).
@@ -387,6 +390,11 @@ pub enum Left {
     NotDone,
     /// It is in a folder that was copied, and is not in the copy.
     NotCopied,
+    /// It is in a copy, shorter than its source, and could not be taken out of it.
+    CutShort,
+    /// It changed while it was moved to another volume, or a program has it open to write: it stays,
+    /// and so does its copy ([`Tracker::copies`]). The person's moves have it too.
+    Changed,
     /// It is or holds a link, which does not go to another volume: nothing of it was moved.
     HasLink,
     /// Something in it could not be copied to the other volume: nothing of it was moved.
@@ -445,6 +453,8 @@ impl Tracker {
             copies: Mutex::default(),
             #[cfg(test)]
             far: false,
+            #[cfg(test)]
+            before_removal: None,
         }
     }
 
@@ -466,6 +476,14 @@ impl Tracker {
             }
         } else if hr.is_err() {
             failures.push((hr, item));
+        }
+    }
+
+    /// See `before_removal`.
+    pub(super) fn sources_go(&self) {
+        #[cfg(test)]
+        if let Some(f) = &self.before_removal {
+            f();
         }
     }
 

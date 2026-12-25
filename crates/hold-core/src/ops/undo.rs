@@ -41,6 +41,11 @@ pub fn inverse(done: &[Done], seen: &[(PathBuf, Stamp)]) -> Vec<Step> {
         .rev()
         .map(|d| match d {
             Done::Copied { to, .. } => Step::Recycle(to.clone(), at(to)),
+            Done::Stayed { from, to } => Step::RecycleCopy {
+                path: to.clone(),
+                seen: at(to),
+                original: from.clone(),
+            },
             Done::Moved { from, to } => Step::Move {
                 from: to.clone(),
                 to: from.clone(),
@@ -146,7 +151,10 @@ impl<'a> Undone<'a> {
                     to
                 }
                 // (no step of an undo copies or creates)
-                Done::Copied { .. } | Done::Created { .. } | Done::Unpacked { .. } => continue,
+                Done::Copied { .. }
+                | Done::Stayed { .. }
+                | Done::Created { .. }
+                | Done::Unpacked { .. } => continue,
             };
             all.placed.add(to);
             for folder in with_parents(to).skip(1) {
@@ -228,6 +236,7 @@ pub fn left_to_undo(done: &[Done], seen: &[(PathBuf, Stamp)], undo: &Outcome) ->
                 }
             }
             Done::Copied { to: path, .. }
+            | Done::Stayed { to: path, .. }
             | Done::Restored { to: path, .. }
             | Done::Created { path }
             | Done::Unpacked { path, .. } => match undone.binned.hold(path) {
@@ -444,6 +453,23 @@ mod tests {
         );
     }
 
+    /// The copy of what a move left where it was goes only while its original is there.
+    #[test]
+    fn a_copy_whose_original_stayed_knows_it() {
+        let done = [Done::Stayed {
+            from: p(r"D:\d\a.txt"),
+            to: p(r"E:\d\a.txt"),
+        }];
+        assert_eq!(
+            inv(&done),
+            [Step::RecycleCopy {
+                path: p(r"E:\d\a.txt"),
+                seen: None,
+                original: p(r"D:\d\a.txt"),
+            }]
+        );
+    }
+
     #[test]
     fn undo_never_permanent() {
         // every kind of thing done is undone by a step that keeps it (Step has no deletion)
@@ -539,6 +565,7 @@ mod tests {
             .filter_map(|d| match d {
                 Done::Binned { .. } => None,
                 Done::Copied { to, .. }
+                | Done::Stayed { to, .. }
                 | Done::Moved { to, .. }
                 | Done::Renamed { to, .. }
                 | Done::Restored { to, .. } => Some(to.clone()),

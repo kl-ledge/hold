@@ -643,6 +643,7 @@ fn errors_of(work: &Work, outcome: &Outcome) -> Vec<Failure> {
 fn result_of(work: &Work, done: &Done) -> Option<PathBuf> {
     match done {
         Done::Copied { to, .. }
+        | Done::Stayed { to, .. }
         | Done::Moved { to, .. }
         | Done::Renamed { to, .. }
         | Done::Restored { to, .. } => Some(to.clone()),

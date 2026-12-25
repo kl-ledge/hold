@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use windows::Win32::Foundation::ERROR_ACCESS_DENIED;
+use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION};
 use windows::core::HRESULT;
 
 use super::fileops::{NoErrorBox, Tracker, hresult, lock};
@@ -288,22 +288,210 @@ fn delete_own(
     Some((left, refused))
 }
 
+/// A file as it was when a move copied it: its size, its time to the last digit, and its number where
+/// the file system gives one (an editor may save by putting another file in its place).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AsCopied {
+    size: u64,
+    written: u64,
+    id: Option<(u32, u64)>,
+}
+
+impl AsCopied {
+    /// The file at `p` as it is now, a link not followed.
+    ///
+    /// # Errors
+    ///
+    /// Windows' refusal.
+    pub fn now(p: &Path) -> std::io::Result<Self> {
+        Self::of(&open(p, 0, SHARE_ALL)?)
+    }
+
+    /// From a handle: what a folder lists of a file being written can be late.
+    fn of(f: &std::fs::File) -> std::io::Result<Self> {
+        use std::os::windows::fs::MetadataExt;
+        let m = f.metadata()?;
+        let id = crate::archive_sys::file_id(f).ok();
+        Ok(Self {
+            size: m.file_size(),
+            written: m.last_write_time(),
+            id: id.filter(|(_, index)| *index != 0 && *index != u64::MAX),
+        })
+    }
+
+    fn same(&self, now: &Self) -> bool {
+        let id = self.id.zip(now.id).is_none_or(|(a, b)| a == b);
+        id && self.size == now.size && self.written == now.written
+    }
+}
+
+const SHARE_READ: u32 = 1;
+const SHARE_DELETE: u32 = 4;
+const SHARE_ALL: u32 = 7;
+
+/// Opens the file `p` itself, not what a link leads to, to look at it and with `rights`.
+fn open(p: &Path, rights: u32, share: u32) -> std::io::Result<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_READ_ATTRIBUTES: u32 = 0x80;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    std::fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES | rights)
+        .share_mode(share)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(p)
+}
+
+/// Whether `e` is of a file system that does not know what was asked of it, and refuses nothing.
+fn not_known(e: &std::io::Error) -> bool {
+    const INVALID_FUNCTION: i32 = 1;
+    const NOT_SUPPORTED: i32 = 50;
+    const INVALID_PARAMETER: i32 = 87;
+    matches!(
+        e.raw_os_error(),
+        Some(INVALID_FUNCTION | NOT_SUPPORTED | INVALID_PARAMETER)
+    )
+}
+
+/// Removes the file `p` if it is still as it `was`; `false`, and it stays, when it changed, when a
+/// program has it open to write, or when nothing says how it was. It is looked at and removed by one
+/// handle, which lets nobody open it to write between the two; a file system without that is given
+/// the look, then the removal.
+fn remove_unchanged(p: &Path, was: Option<&AsCopied>) -> std::io::Result<bool> {
+    const DELETE: u32 = 0x0001_0000;
+    let Some(was) = was else { return Ok(false) };
+    let by_name = || match AsCopied::now(p)?.same(was) {
+        true => remove_file(p).map(|()| true),
+        false => Ok(false),
+    };
+    let f = match open(p, DELETE, SHARE_READ | SHARE_DELETE) {
+        Ok(f) => f,
+        Err(e) if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION.0.cast_signed()) => {
+            // (it could be removed, but for one who writes)
+            return match open(p, DELETE, SHARE_ALL) {
+                Ok(_) => Ok(false),
+                Err(_) => Err(e),
+            };
+        }
+        Err(e) if not_known(&e) => return by_name(),
+        Err(e) => return Err(e),
+    };
+    if !AsCopied::of(&f)?.same(was) {
+        return Ok(false);
+    }
+    match remove_open(&f, p) {
+        Err(e) if not_known(&e) => {
+            drop(f);
+            by_name()
+        }
+        done => done.map(|()| true),
+    }
+}
+
+/// `e` by Windows' own code: an `io::Error` made of it directly has another, of no known kind.
+fn plain_code(e: windows::core::Error) -> std::io::Error {
+    std::io::Error::from_raw_os_error(e.code().0 & 0xFFFF)
+}
+
+/// Removes the file `f` is open on, at `p`, read-only or not: it goes as `f` closes.
+fn remove_open(f: &std::fs::File, p: &Path) -> std::io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{
+        FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
+        FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX,
+        FILE_DISPOSITION_INFO_EX_FLAGS, FileDispositionInfo, FileDispositionInfoEx,
+        SetFileInformationByHandle,
+    };
+    let h = HANDLE(f.as_raw_handle());
+    let at_once = FILE_DISPOSITION_INFO_EX {
+        Flags: FILE_DISPOSITION_INFO_EX_FLAGS(
+            FILE_DISPOSITION_FLAG_DELETE.0
+                | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS.0
+                | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE.0,
+        ),
+    };
+    // SAFETY: `h` is a handle open for DELETE that outlives the call; `at_once` is the structure of
+    // this class, whose size is given.
+    // https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-setfileinformationbyhandle
+    let done = unsafe {
+        SetFileInformationByHandle(
+            h,
+            FileDispositionInfoEx,
+            std::ptr::from_ref(&at_once).cast(),
+            size_of::<FILE_DISPOSITION_INFO_EX>() as u32,
+        )
+    };
+    let Err(e) = done else { return Ok(()) };
+    let e = plain_code(e);
+    if !not_known(&e) {
+        return Err(e);
+    }
+    // (FAT, exFAT, some shares)
+    let as_it_closes = FILE_DISPOSITION_INFO { DeleteFile: true };
+    let plain = || {
+        // SAFETY: as above, with the structure of the other class.
+        unsafe {
+            SetFileInformationByHandle(
+                h,
+                FileDispositionInfo,
+                std::ptr::from_ref(&as_it_closes).cast(),
+                size_of::<FILE_DISPOSITION_INFO>() as u32,
+            )
+        }
+        .map_err(plain_code)
+    };
+    match plain() {
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            let mut perm = f.metadata()?.permissions();
+            if !perm.readonly() {
+                return Err(e);
+            }
+            #[allow(clippy::permissions_set_readonly_false)]
+            perm.set_readonly(false);
+            std::fs::set_permissions(p, perm)?;
+            plain()
+        }
+        done => done,
+    }
+}
+
+/// What [`remove_verified`] left.
+#[derive(Debug, Default)]
+pub struct Stay {
+    /// The files that are no longer as they were copied, or that a program has open to write.
+    pub changed: Vec<PathBuf>,
+    /// Something else would not go.
+    pub others: bool,
+}
+
 /// Removes the source of a finished move: exactly the `files` that were verified at the
-/// destination, then `dirs` (parents before children in the list) deepest first, and only
-/// when empty. Something added to the source meanwhile is never touched; its folder then
-/// stays. `true` when everything listed is gone.
-pub fn remove_verified(files: &[PathBuf], dirs: &[PathBuf]) -> bool {
+/// destination, each only if it is still as it was copied ([`AsCopied`]; looked at as it goes, for an
+/// edit saved since the check is in no copy), then `dirs` (parents before children in the list)
+/// deepest first, and only when empty. Something added to the source meanwhile is never touched; its
+/// folder then stays. Gives what stays of what is listed.
+pub fn remove_verified(files: &[(PathBuf, Option<AsCopied>)], dirs: &[PathBuf]) -> Stay {
     let next = AtomicUsize::new(0);
     let failed = AtomicUsize::new(0);
-    let threads =
-        threads_for(dirs.first().map_or(files, std::slice::from_ref)).min(files.len().max(1));
+    let changed = Mutex::new(Vec::new());
+    let first = files.first().map(|(f, _)| f);
+    let threads = threads_for(dirs.first().or(first).map_or(&[], std::slice::from_ref))
+        .min(files.len().max(1));
     std::thread::scope(|s| {
         for _ in 0..threads {
             s.spawn(|| {
-                while let Some(f) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    if let Err(e) = remove_file(f) {
-                        trace!("move: source {} kept ({e})", f.display());
-                        failed.fetch_add(1, Ordering::Relaxed);
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some((f, was)) = files.get(i) else { return };
+                    match remove_unchanged(f, was.as_ref()) {
+                        Ok(true) => {}
+                        Ok(false) => {
+                            trace!("move: source {} changed, kept", f.display());
+                            lock(&changed).push(f.clone());
+                        }
+                        Err(e) => {
+                            trace!("move: source {} kept ({e})", f.display());
+                            failed.fetch_add(1, Ordering::Relaxed);
+                        }
                     }
                 }
             });
@@ -315,7 +503,33 @@ pub fn remove_verified(files: &[PathBuf], dirs: &[PathBuf]) -> bool {
             failed.fetch_add(1, Ordering::Relaxed);
         }
     }
-    failed.load(Ordering::Relaxed) == 0
+    let mut changed = std::mem::take(&mut *lock(&changed));
+    changed.sort_unstable();
+    Stay {
+        changed,
+        others: failed.load(Ordering::Relaxed) != 0,
+    }
+}
+
+/// Tells a move whose source `from`, copied at `to`, did not all go: of its `files`, each with its
+/// copy, those that went are results, which their undo puts back; the copies of the others stay
+/// ([`Tracker::copies`]). When nothing went, that is the whole copy.
+pub fn tell_what_stays(
+    (from, to): (&Path, &Path),
+    files: Vec<(PathBuf, PathBuf)>,
+    dirs: &[PathBuf],
+    tracker: &Tracker,
+) {
+    let is_gone = |p: &Path| {
+        std::fs::symlink_metadata(p).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    };
+    let (gone, stay): (Vec<_>, Vec<_>) = files.into_iter().partition(|(f, _)| is_gone(f));
+    if gone.is_empty() && !dirs.iter().any(|d| is_gone(d)) {
+        lock(&tracker.copies).push((from.to_path_buf(), to.to_path_buf()));
+        return;
+    }
+    lock(&tracker.results).extend(gone);
+    lock(&tracker.copies).extend(stay);
 }
 
 /// Thread count for deleting under `paths`: SSDs like many at once, spinning disks don't.
@@ -332,6 +546,51 @@ pub fn threads_for(paths: &[PathBuf]) -> usize {
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicBool;
+
+    /// Only the file that was copied goes: read-only too, but not one edited, not another in its
+    /// place that looks the same, nor one nothing is known of.
+    #[test]
+    fn only_the_file_copied_is_removed() {
+        let s = super::super::fastrecycle::testing::Scratch::new("as-copied");
+        let at = s.0.join("a.txt");
+        let write = |text: &str| std::fs::write(&at, text).unwrap();
+        let readonly = |on| {
+            let mut perm = std::fs::metadata(&at).unwrap().permissions();
+            perm.set_readonly(on);
+            std::fs::set_permissions(&at, perm).unwrap();
+        };
+        write("un");
+        let was = AsCopied::now(&at).unwrap();
+        assert!(!remove_unchanged(&at, None).unwrap());
+        // (as an editor that saves by another file)
+        let other = s.0.join("b.txt");
+        std::fs::write(&other, "un").unwrap();
+        let time = std::fs::metadata(&at).unwrap().modified().unwrap();
+        let f = std::fs::File::options().write(true).open(&other).unwrap();
+        f.set_modified(time).unwrap();
+        drop(f);
+        std::fs::rename(&other, &at).unwrap();
+        assert!(!remove_unchanged(&at, Some(&was)).unwrap());
+        let was = AsCopied::now(&at).unwrap();
+        write("deux");
+        assert!(!remove_unchanged(&at, Some(&was)).unwrap());
+        let was = AsCopied::now(&at).unwrap();
+        readonly(true);
+        assert!(remove_unchanged(&at, Some(&was)).unwrap());
+        assert!(!at.exists());
+        assert!(remove_unchanged(&at, Some(&was)).is_err());
+    }
+
+    /// A file system that cannot do it by a handle (WSL's, some shares) is known by its code.
+    #[test]
+    fn a_file_system_that_does_not_know_is_no_refusal() {
+        use windows::Win32::Foundation::{ERROR_INVALID_PARAMETER, WIN32_ERROR};
+        let of = |code: WIN32_ERROR| plain_code(windows::core::Error::from(code.to_hresult()));
+        assert!(not_known(&of(ERROR_INVALID_PARAMETER)));
+        assert!(!not_known(&of(ERROR_ACCESS_DENIED)));
+        let denied = std::io::ErrorKind::PermissionDenied;
+        assert_eq!(of(ERROR_ACCESS_DENIED).kind(), denied);
+    }
 
     #[test]
     fn deletes_tree_but_not_link_targets() {

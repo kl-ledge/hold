@@ -1947,7 +1947,9 @@ impl Core {
         let mut touched: Vec<PathBuf> = done
             .iter()
             .flat_map(|d| match d {
-                Done::Copied { to, .. } | Done::Restored { to, .. } => vec![to.clone()],
+                Done::Copied { to, .. } | Done::Stayed { to, .. } | Done::Restored { to, .. } => {
+                    vec![to.clone()]
+                }
                 Done::Moved { from, to } | Done::Renamed { from, to } => {
                     vec![from.clone(), to.clone()]
                 }

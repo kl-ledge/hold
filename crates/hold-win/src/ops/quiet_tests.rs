@@ -3,7 +3,7 @@
 //! the shell's engine: a call is an error ([`NO_ENGINE`]).
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND};
@@ -521,6 +521,80 @@ fn a_source_that_does_not_go_at_all_leaves_one_copy() {
     assert_eq!(left(&t), [(at("d"), Left::SourceStays)]);
     assert!(lock(&t.results).is_empty());
     assert_eq!(*lock(&t.copies), [(at("d"), at(r"cible\d"))]);
+}
+
+/// An edit saved between the check of a move's copies and the removal of its sources, even of the
+/// same size: that source stays, with it, and is named; the others go. In each engine, for the
+/// person and for an agent, and for a file a program has open to write.
+fn edited_during_a_move(engine: &'static str, cases: &[(bool, bool)]) {
+    use std::os::windows::fs::OpenOptionsExt;
+    let s = Scratch::new(&format!("quiet-edit-{engine}"));
+    for &(asks, open) in cases {
+        let case = format!("{engine}-{asks}-{open}");
+        let at = |n: &str| s.0.join(&case).join(n);
+        std::fs::create_dir_all(at(r"d\sous")).unwrap();
+        std::fs::create_dir(at("cible")).unwrap();
+        for f in [r"d\a.txt", r"d\sous\b.txt", "seul.txt"] {
+            std::fs::write(at(f), "ancien").unwrap();
+        }
+        let edited = [at(r"d\a.txt"), at("seul.txt")];
+        let files = edited.clone();
+        let held = Mutex::new(Vec::new());
+        let mut t = quiet();
+        (t.quiet, t.far) = (asks, true);
+        t.before_removal = Some(Box::new(move || {
+            for f in &files {
+                if open {
+                    let mut all = std::fs::OpenOptions::new();
+                    let all = all.write(true).share_mode(7).open(f);
+                    lock(&held).extend(all);
+                } else if f.exists() {
+                    // (called for each item by the shell's way)
+                    std::fs::write(f, "nouvea").unwrap();
+                }
+            }
+        }));
+        let t = Arc::new(t);
+        let (from, to, mine) = ([at("d"), at("seul.txt")], at("cible"), t.clone());
+        let done = in_time(move || match engine {
+            "hold" => fastcopy::across(Transfer::Move, &from, &to, &mine),
+            _ => fileops::transfer_tracked(Transfer::Move, &from, &to, mine),
+        });
+        assert!(done.unwrap(), "{case}");
+        let text = |n: &str| std::fs::read_to_string(at(n)).unwrap_or_default();
+        let now = if open { "ancien" } else { "nouvea" };
+        for (f, copy) in [
+            (r"d\a.txt", r"cible\d\a.txt"),
+            ("seul.txt", r"cible\seul.txt"),
+        ] {
+            assert_eq!(
+                (text(f).as_str(), text(copy).as_str()),
+                (now, "ancien"),
+                "{case} {f}"
+            );
+        }
+        assert!(!at(r"d\sous\b.txt").exists(), "{case}");
+        let want = edited.clone().map(|p| (p, Left::Changed));
+        assert_eq!(left(&t), want, "{case}");
+        let copies = [at(r"cible\d\a.txt"), at(r"cible\seul.txt")];
+        let copies: Vec<_> = edited.into_iter().zip(copies).collect();
+        assert_eq!(*lock(&t.copies), copies, "{case}");
+        let moved = (at(r"d\sous\b.txt"), at(r"cible\d\sous\b.txt"));
+        assert_eq!(*lock(&t.results), [moved], "{case}");
+    }
+}
+
+#[test]
+fn an_edit_during_a_move_of_hold_s_is_not_lost() {
+    edited_during_a_move("hold", &[(false, false), (true, false), (false, true)]);
+}
+
+#[test]
+fn an_edit_during_a_move_by_the_shell_is_not_lost() {
+    let name = "quiet_tests::an_edit_during_a_move_by_the_shell_is_not_lost";
+    if !guard::not_run_without_shell(name) {
+        edited_during_a_move("shell", &[(true, false), (true, true)]);
+    }
 }
 
 /// A pass of the shell's engine that ends inside a folder: the copy is there with what it has, and

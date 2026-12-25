@@ -331,7 +331,9 @@ impl Work {
             Work::OpenMember { archive, .. } => path::parent(archive),
             Work::Check { archives } => path::parent(archives.first()?),
             Work::Steps(steps) => path::parent(match steps.first()? {
-                Step::Recycle(path, _) | Step::RecycleMade { path, .. } => path,
+                Step::Recycle(path, _)
+                | Step::RecycleCopy { path, .. }
+                | Step::RecycleMade { path, .. } => path,
                 Step::Restore { to, .. } | Step::Move { to, .. } | Step::Rename { to, .. } => to,
             }),
         }
@@ -370,6 +372,9 @@ impl Work {
                 .iter()
                 .flat_map(|s| match s {
                     Step::Recycle(path, _) | Step::RecycleMade { path, .. } => vec![path.clone()],
+                    Step::RecycleCopy { path, original, .. } => {
+                        vec![path.clone(), original.clone()]
+                    }
                     Step::Restore { bin, to } => vec![bin.clone(), to.clone()],
                     Step::Move { from, to, .. } | Step::Rename { from, to, .. } => {
                         vec![from.clone(), to.clone()]
@@ -437,6 +442,16 @@ pub enum Step {
     /// To the recycle bin (a copy made, a folder created, an item restored), unless the item
     /// is no longer the one stamped.
     Recycle(PathBuf, Option<Stamp>),
+    /// To the recycle bin, a copy a move made of what then stayed where it was: only while that is
+    /// still there and reads, for the copy may be all that is left of it.
+    RecycleCopy {
+        /// The copy.
+        path: PathBuf,
+        /// What the move left there.
+        seen: Option<Stamp>,
+        /// What it is a copy of.
+        original: PathBuf,
+    },
     /// To the recycle bin, a folder an operation made: only what it put in it and that has not
     /// changed since. A folder that holds anything else stays, with it.
     RecycleMade {
@@ -489,6 +504,14 @@ pub enum Done {
         /// Where it was.
         from: PathBuf,
         /// Where it is.
+        to: PathBuf,
+    },
+    /// A copy a move made of what then stayed where it was (changed meanwhile, or that Windows
+    /// would not remove).
+    Stayed {
+        /// Where it was, and still is.
+        from: PathBuf,
+        /// The copy.
         to: PathBuf,
     },
     /// An item renamed.
