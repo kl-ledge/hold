@@ -5010,7 +5010,8 @@ input:focus-visible {
 
 </style>
 <style>
-/* 3. What this mockup adds to Hold: lot 8, first batch (multi-rename, compare, sync, disk usage). */
+/* 3. What this mockup adds to Hold: lot 8, first batch (multi-rename, compare, sync, disk usage) and second batch
+   (drag and drop, create a link, paste a picture as a file, resume an interrupted copy). */
 .win .hold-modal-backdrop { position: absolute; }
 .hold-main { flex: 1; min-height: 0; display: flex; position: relative; background: var(--at-bench); }
 .hold-main > .hold-body { min-width: 0; flex: 1; }
@@ -5108,6 +5109,64 @@ input:focus-visible {
 .l8-urow .is-folder { fill: var(--hold-folder); }
 .l8-urow .is-line { fill: none; stroke: var(--at-ink2); stroke-width: 1.8; }
 
+/* Second batch. Drag and drop: the folder under the pointer takes a coral edge; the drag image says what the drop will do. */
+.hold-row.l8-drop { background: var(--at-wash); box-shadow: inset 0 0 0 2px var(--at-coral); }
+.l8-float { position: absolute; z-index: 20; }
+.l8-drag { pointer-events: none; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.l8-pointer { position: absolute; left: -14px; top: -12px; fill: var(--at-ink); stroke: var(--at-pane); stroke-width: 1.4; }
+.l8-drag-pile { position: relative; width: 44px; height: 48px; margin-left: 8px; }
+.l8-drag-pile > span { position: absolute; display: grid; place-items: center; width: 34px; height: 40px; border-radius: 6px; background: var(--at-card); box-shadow: 0 0 0 1px var(--at-line2); opacity: .92; }
+.l8-drag-pile > span:nth-child(1) { left: 0; top: 6px; transform: rotate(-6deg); }
+.l8-drag-pile > span:nth-child(2) { left: 6px; top: 3px; transform: rotate(4deg); }
+.l8-drag-pile > span:nth-child(3) { left: 4px; top: 0; }
+.l8-drag-pile svg { fill: none; stroke: var(--at-ink2); stroke-width: 1.6; }
+.l8-drag-pile > b { position: absolute; right: -2px; bottom: -2px; min-width: 20px; height: 20px; padding: 0 5px; box-sizing: border-box; border-radius: 10px; background: var(--at-coral); color: var(--at-coral-ink); font-size: var(--text-xs); line-height: 20px; text-align: center; font-variant-numeric: tabular-nums; }
+.l8-drag-say { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px 0 8px; border-radius: 6px; background: var(--at-card); box-shadow: 0 0 0 1px var(--at-line2), 0 8px 20px -10px rgba(0,0,0,.5); font-size: var(--text-sm); white-space: nowrap; }
+.l8-drag-say svg { fill: none; stroke: var(--at-coral); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.l8-drag-say b { font-weight: 600; }
+.win .hold-menu.l8-float { top: auto; z-index: 20; }
+.hold-menu-item.is-default { font-weight: 600; }
+
+/* Create a link (Ctrl Maj F5): the kinds of link Windows offers, one line each, refused ones grey with their reason. */
+.l8-link { width: 640px; }
+.l8-types { display: flex; flex-direction: column; border: 1px solid var(--at-line); border-radius: var(--radius-sm); background: var(--at-pane); }
+.l8-type { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 1px 10px; padding: 8px 12px; cursor: pointer; }
+.l8-type + .l8-type { border-top: 1px solid var(--at-line); }
+.l8-type input { accent-color: var(--at-coral); margin: 3px 0 0; }
+.l8-type b { font-weight: 500; }
+.l8-type > small { grid-column: 2; font-size: var(--text-xs); line-height: 16px; color: var(--at-ink2); }
+.l8-type.is-off { cursor: default; }
+.l8-type.is-off b, .l8-type.is-off > small:not(.l8-why) { opacity: .55; }
+.l8-type > small.l8-why { color: var(--at-coral); }
+.l8-link .l8-names { max-height: 120px; }
+
+/* Compare, variant B (Total Commander's « Synchronize directories »): one window, both sides mirrored around the signs. */
+.l8-cmp { width: 1060px; max-height: 700px; }
+.l8-cmp-paths { display: grid; grid-template-columns: minmax(0, 1fr) 36px minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.l8-cmp-paths .hold-modal-field { width: 100%; font-family: var(--hold-mono); font-size: var(--text-sm); }
+.l8-swap { height: 28px; border-radius: 6px; color: var(--at-ink2); }
+.l8-swap:hover { background: var(--at-raise); color: var(--at-ink); }
+.l8-cmp .l8-trow { grid-template-columns: minmax(0, 1fr) 70px 116px 44px 116px 70px minmax(0, 1fr); }
+.l8-cmp .l8-trow .is-right { text-align: left; }
+.l8-cmp .l8-trow .l8-why-tag { font: 400 var(--text-xs) var(--hold-font); color: var(--at-ink2); margin-left: 6px; }
+.l8-way.is-delete { background: var(--status-danger-soft); color: var(--danger-text); box-shadow: inset 0 0 0 1px var(--destructive); }
+.l8-trow .is-gone { text-decoration: line-through; color: var(--danger-text); }
+.l8-note .is-del, .l8-confirm .is-del { color: var(--danger-text); }
+.l8-dels { margin: 0; padding: 6px 10px 6px 28px; max-height: 96px; overflow: auto; border-radius: var(--radius-sm); background: var(--at-well); font: var(--text-sm) var(--hold-mono); color: var(--danger-text); }
+.l8-sep { width: 1px; height: 18px; background: var(--at-line2); margin: 0 4px; }
+.l8-confirm { width: 560px; }
+.l8-confirm .hold-modal-check { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 1px 10px; align-items: start; }
+.l8-confirm .hold-modal-check input { margin: 3px 0 0; }
+.l8-confirm .hold-modal-check small { grid-column: 2; font-size: var(--text-xs); color: var(--at-ink2); }
+.l8-confirm .hold-modal-check.is-off > span, .l8-confirm .hold-modal-check.is-off > small { opacity: .55; }
+.l8-ab { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 16px 40px; margin: 0 0 8px; }
+.l8-ab h3 { margin: 0 0 4px; font-size: 16px; font-weight: 600; }
+.l8-ab p { margin: 0; color: var(--at-ink2); font-size: 15px; }
+
+/* Interrupted copies: the copies window, at start, before anything carries on. */
+.win .hold-copies { position: absolute; }
+.l8-cut-say { font-size: var(--text-sm); color: var(--at-ink2); }
+
 /* 4. The page around the drawing. */
 html, body { height: auto; }
 body { overflow: auto; overflow-x: clip; user-select: auto; background: var(--at-bench); color: var(--at-ink); font-size: 16px; line-height: 1.55; }
@@ -5136,8 +5195,8 @@ kbd { font: 500 .88em var(--hold-mono); padding: 1px 5px; border-radius: 4px; ba
 </head>
 <body>
 <main class="page">
-<h1>Lot 8, première fournée : renommer, comparer, mesurer</h1>
-<p>Quatre écrans du lot 8 : le renommage multiple, la comparaison des deux volets, leur synchronisation et l’utilisation du disque. Ils reprennent les fenêtres et les volets de Hold. Tout se clique ; les fichiers sont inventés. La barre latérale n’est pas dessinée, pour laisser la place.</p>
+<h1>Lot 8 : renommer, comparer, mesurer, glisser, lier, coller, reprendre</h1>
+<p>Première fournée : le renommage multiple, la comparaison des deux volets, leur synchronisation et l’utilisation du disque. Deuxième fournée : le glisser-déposer, créer un lien, coller une image ou un texte comme fichier, et la reprise d’une copie coupée. Ces écrans reprennent les fenêtres et les volets de Hold. Tout se clique ; les fichiers sont inventés. La barre latérale n’est pas dessinée, pour laisser la place.</p>
 <div class="bar">
 <div class="pick" id="cases" role="group" aria-label="Écrans"></div>
 <div class="pick" id="theme" role="group" aria-label="Thème"><button type="button" data-theme-set="dark">Sombre</button><button type="button" data-theme-set="light">Clair</button></div>
@@ -5147,6 +5206,14 @@ kbd { font: 500 .88em var(--hold-mono); padding: 1px 5px; border-radius: 4px; ba
 <div class="stage" id="stage"><div class="win" id="win"></div></div>
 </div>
 
+<h2>Comparer : A ou B</h2>
+<p>Le propriétaire a demandé une autre maquette de Comparer, sur le modèle de Total Commander, avec la suppression. Les deux sont dans la liste des écrans ci-dessus.</p>
+<div class="l8-ab">
+<div><h3>A : marquer dans les volets</h3><p><kbd>Maj F2</kbd> marque les différences dans les deux volets ; <kbd>Ctrl Maj S</kbd> ouvre une fenêtre à part pour synchroniser, qui ne supprime jamais rien. On reste dans ses volets, et <kbd>F5</kbd> copie les marques.</p></div>
+<div><h3>B : une seule fenêtre, comme Total Commander</h3><p><kbd>Maj F2</kbd> ouvre « Comparer les dossiers » : les deux côtés face à face, un signe au milieu (→ ← ≠ =), des filtres, puis « Synchroniser… ». La case « Asymétrique », décochée au départ, envoie à la corbeille, à droite, ce qui manque à gauche : signe rouge, comptée à part dans le bilan, listée dans la confirmation, défaite par <kbd>Ctrl Z</kbd>. <kbd>Ctrl Maj S</kbd> ouvre la même fenêtre ; « Marquer dans les volets » garde le geste de A.</p></div>
+<div><h3>Comparer deux fichiers par leur contenu</h3><p>Reporté. Côte à côte, ligne à ligne, c’est une visionneuse de différences à part entière, absente du lot 8. B garde « Par contenu », qui compare les octets et marque ≠ « contenu différent » ; <kbd>F3</kbd> ouvre chaque fichier.</p></div>
+</div>
+
 <h2>Comment ils se comportent</h2>
 <dl class="rules">
 <div><dt>Renommer plusieurs fichiers</dt><dd><kbd>Ctrl M</kbd> prend les fichiers marqués, sinon celui du curseur. Les masques suivent Total Commander : <kbd>[N]</kbd> le nom, <kbd>[E]</kbd> l’extension, <kbd>[C]</kbd> un compteur. Les nouveaux noms s’affichent en tapant ; un seul refus et rien n’est renommé. <kbd>Ctrl Z</kbd> défait tout le renommage d’un coup.</dd></div>
@@ -5154,7 +5221,12 @@ kbd { font: 500 .88em var(--hold-mono); padding: 1px 5px; border-radius: 4px; ba
 <div><dt>Comparer les deux volets</dt><dd><kbd>Maj F2</kbd> marque, de chaque côté, ce qui manque en face ou y est plus ancien, par taille et date. La ligne sous les volets dit ce que veulent dire les marques. On copie les marques avec <kbd>F5</kbd>, comme d’habitude.</dd></div>
 <div><dt>Synchroniser</dt><dd><kbd>Ctrl Maj S</kbd> montre chaque différence et ce qui sera copié, dans quel sens. Un clic sur la flèche change le sens ou ignore la ligne. La synchronisation copie et ne supprime jamais rien. Les copies passent par la file des copies, avec ses questions habituelles.</dd></div>
 <div><dt>L’utilisation du disque</dt><dd><kbd>Ctrl Maj U</kbd> ouvre, dans l’autre volet, la place prise par le dossier du curseur : une carte et une liste triée. Un clic entre dans un dossier, <kbd>Retour arrière</kbd> remonte. Le calcul se fait à part : les volets restent libres.</dd></div>
-<div><dt>Rien n’est écrit dans Windows</dt><dd>Aucun de ces écrans ne touche au registre ni au shell de Windows. Ils ne lisent que les fichiers.</dd></div>
+<div><dt>Glisser-déposer</dt><dd>On glisse entre les volets, vers l’Explorateur, le Bureau ou un autre programme, et depuis eux. La règle est celle de l’Explorateur : sur le même lecteur, on déplace ; vers un autre, on copie. <kbd>Ctrl</kbd> force la copie, <kbd>Maj</kbd> le déplacement, <kbd>Alt</kbd> crée des raccourcis. Le lâcher part dans la file des copies, sans fenêtre ; <kbd>Ctrl Z</kbd> l’annule.</dd></div>
+<div><dt>Déposer avec le bouton droit</dt><dd>Au lâcher, un menu demande : copier, déplacer, créer des raccourcis ou annuler. Le choix en gras est celui qu’aurait fait le bouton gauche.</dd></div>
+<div><dt>Créer un lien</dt><dd><kbd>Ctrl Maj F5</kbd> crée, dans le dossier de l’autre volet, un lien vers chaque élément marqué, sinon vers celui du curseur. Par défaut, c’est un raccourci (<kbd>.lnk</kbd>), qui marche partout. Les liens symboliques, les jonctions et les liens physiques sont proposés quand Windows les permet ; sinon leur ligne est grisée et dit pourquoi.</dd></div>
+<div><dt>Coller une image ou un texte</dt><dd>Quand le presse-papiers n’a pas de fichiers mais une image ou un texte, <kbd>Ctrl V</kbd> les écrit dans un nouveau fichier : une image en PNG, un texte en <kbd>.txt</kbd>. Le nom proposé est prêt à être changé ; <kbd>Entrée</kbd> le garde. Le menu dit « Coller l’image » ou « Coller le texte » au lieu de « Coller ».</dd></div>
+<div><dt>Reprendre une copie coupée</dt><dd>Si Hold s’arrête pendant une copie (plantage, coupure de courant), la fenêtre des copies s’ouvre au démarrage suivant. Elle montre ce qui reste à faire. Rien ne repart tout seul : « Reprendre » continue avec les mêmes choix, sans reposer les questions, et « Abandonner » garde ce qui est déjà copié.</dd></div>
+<div><dt>Rien n’est écrit dans Windows</dt><dd>Aucun de ces écrans ne touche au registre ni au shell de Windows. Le glisser-déposer passe par les fonctions de Windows (OLE), qui n’écrivent rien. Les raccourcis et les liens sont des fichiers comme les autres.</dd></div>
 </dl>
 
 <h2>Ce que Ledge a choisi à la place du propriétaire</h2>
@@ -5166,6 +5238,10 @@ kbd { font: 500 .88em var(--hold-mono); padding: 1px 5px; border-radius: 4px; ba
 <li>Comparer marque, synchroniser copie. <span>La comparaison ne fait que marquer, comme dans Total Commander ; la synchronisation est une fenêtre à part qui ne supprime jamais rien.</span></li>
 <li>Un fichier de même date mais de taille différente n’est jamais copié tout seul. <span>Sa ligne demande un choix (« ? »), le reste se synchronise.</span></li>
 <li>L’utilisation du disque s’ouvre dans l’autre volet, comme l’aperçu rapide. <span>Une carte des tailles, puis la liste triée de la plus grosse à la plus petite. <kbd>Ctrl Maj U</kbd> est une touche nouvelle : Total Commander n’en a pas pour cela.</span></li>
+<li>Le glisser-déposer suit la règle de l’Explorateur et part sans fenêtre. <span>Même lecteur : déplacer ; autre lecteur : copier. Les conflits de noms posent la question habituelle, et <kbd>Ctrl Z</kbd> annule.</span></li>
+<li>Créer un lien fait un raccourci par défaut. <span>C’est ce que fait <kbd>Ctrl Maj F5</kbd> dans Total Commander, et il marche sans droits. Les liens symboliques, jonctions et liens physiques sont dans la même fenêtre, grisés quand Windows les refuse.</span></li>
+<li>Une image collée devient un PNG, un texte un <kbd>.txt</kbd>. <span>Le texte passe avant l’image, car Word et Excel mettent les deux : des cellules collées dans un dossier sont voulues en texte. Le nom proposé est « Image collée » ou « Texte collé », avec la date et l’heure.</span></li>
+<li>Une copie coupée ne reprend jamais toute seule. <span>Au démarrage, la fenêtre des copies la montre ; on choisit « Reprendre » ou « Abandonner ». Un disque débranché grise « Reprendre » et dit lequel brancher.</span></li>
 </ol>
 </main>
 <script>
@@ -5188,6 +5264,14 @@ const PHOTO_DATES = ["24/12/2026 18:02", "24/12/2026 18:05", "24/12/2026 19:41",
 const NOEL = "E:\\Photos\\2026\\Noël";
 const LEFT_SYNC = "D:\\Documents\\Association";
 const RIGHT_SYNC = "E:\\Sauvegarde\\Association";
+const SAVE_PATH = "E:\\Sauvegarde";
+const SAVE = [
+  { dir: true, name: "Archives 2025", size: "<DOSSIER>", ext: "", date: "03/01/2026 09:12" },
+  { dir: true, name: "Association", size: "<DOSSIER>", ext: "", date: "20/12/2026 08:03" },
+  { dir: true, name: "Photos", size: "<DOSSIER>", ext: "", date: "18/12/2026 11:47" },
+  { name: "lisez-moi", ext: "txt", size: "1 Ko", date: "02/06/2026 10:00" },
+];
+const DRAGGED = ["budget-2027.xlsx", "membres.csv", "statuts-2027.pdf"];
 // sync data: name, left [size, date] or null, right [size, date] or null
 const SYNC = [
   { dir: "" },
@@ -5196,6 +5280,7 @@ const SYNC = [
   { name: "membres.csv", l: ["12,8 Ko", "20/12/2026 08:03"], r: ["12,8 Ko", "20/12/2026 08:03"] },
   { name: "logo.svg", l: ["9,1 Ko", "10/11/2026 14:00"], r: ["9,4 Ko", "10/11/2026 14:00"] },
   { name: "compte-rendu-novembre.docx", l: ["31,0 Ko", "28/11/2026 19:22"], r: ["33,6 Ko", "15/12/2026 21:05"] },
+  { name: "brouillon-ag.docx", l: null, r: ["18,4 Ko", "01/12/2026 18:20"] },
   { dir: "Photos" },
   { name: "Photos\\assemblee-01.jpg", l: ["3,8 Mo", "14/12/2026 15:31"], r: null },
   { name: "Photos\\assemblee-02.jpg", l: ["4,1 Mo", "14/12/2026 15:33"], r: null },
@@ -5223,6 +5308,8 @@ let scene = 0, active = 0;
 let mask = {}, refused = false;
 let sync = {}, filters = {};
 let usagePath = [], usageCursor = 0, usageBusy = false;
+let bopts = {}, bfilters = {}, cf = {}, confirmOpen = false;
+let closed = false, dragMode = "copy", linkType = "lnk", pasted = { name: "", editing: true }, cut = {};
 const marks = { 0: new Set(), 1: new Set() };
 const defaultMask = () => ({ name: "[P] [A]-[M]-[J] [C]", ext: "[E]", find: "", repl: "", regex: false, casing: "same", start: 1, step: 1, digits: 2 });
 
@@ -5232,16 +5319,20 @@ function rowsOf(p) {
     if (p === 0) return [{ up: true, name: "..", size: "<HAUT>", ext: "", date: "" }, ...PHOTOS.map((n, i) => ({ name: n, ext: "jpg", size: `${(3.1 + (day(n) % 17) / 10).toFixed(1).replace(".", ",")} Mo`, date: PHOTO_DATES[i] })), { name: "Noël 2026 001", ext: "jpg", size: "3,9 Mo", date: "26/12/2026 10:00" }];
     return [{ up: true, name: "..", size: "<HAUT>", ext: "", date: "" }, { dir: true, name: "2025", size: "<DOSSIER>", ext: "", date: "02/01/2026 10:12" }, { dir: true, name: "2026", size: "<DOSSIER>", ext: "", date: "25/12/2026 09:31" }];
   }
-  if (scene <= 3) {
+  if (scene >= 5 && scene <= 9 && p === 1) return [{ up: true, name: "..", size: "<HAUT>", ext: "", date: "" }, ...SAVE];
+  if (scene <= 3 || scene >= 5) {
     const side = p === 0 ? "l" : "r";
     const out = [{ up: true, name: "..", size: "<HAUT>", ext: "", date: "" }, { dir: true, name: "Photos", size: "<DOSSIER>", ext: "", date: "18/12/2026 11:47" }];
-    for (const x of SYNC) if (x.name && !x.name.includes("\\") && x[side]) { const dot = x.name.lastIndexOf("."); out.push({ name: x.name.slice(0, dot), ext: x.name.slice(dot + 1), size: x[side][0], date: x[side][1], key: x.name }); }
-    return out;
+    const files = [];
+    for (const x of SYNC) if (x.name && !x.name.includes("\\") && x[side]) { const dot = x.name.lastIndexOf("."); files.push({ name: x.name.slice(0, dot), ext: x.name.slice(dot + 1), size: x[side][0], date: x[side][1], key: x.name }); }
+    if (scene === 8) files.push({ name: pasted.name, ext: "png", size: "184 Ko", date: "25/12/2026 11:42", key: "pasted", renaming: pasted.editing && !closed });
+    files.sort((a, b) => a.name.localeCompare(b.name, "fr"));
+    return [...out, ...files];
   }
   return [{ up: true, name: "..", size: "<HAUT>", ext: "", date: "" }, ...["berth", "hold", "ledge", "notes"].map((n) => ({ dir: true, name: n, size: n === "berth" ? "2,32 Go" : "<DOSSIER>", ext: "", date: `1${day(n) % 9}/12/2026 1${day(n) % 9}:0${day(n) % 9}` }))];
 }
-const PATH_OF = () => (scene <= 1 ? [NOEL, "E:\\Photos"] : scene <= 3 ? [LEFT_SYNC, RIGHT_SYNC] : ["D:\\Projets", ""]);
-const CURSOR = () => (scene <= 1 ? 1 : scene <= 3 ? 2 : 1);
+const PATH_OF = () => (scene <= 1 ? [NOEL, "E:\\Photos"] : scene <= 3 || scene >= 10 ? [LEFT_SYNC, RIGHT_SYNC] : scene === 4 ? ["D:\\Projets", ""] : [LEFT_SYNC, SAVE_PATH]);
+const CURSOR = () => (scene <= 1 ? 1 : scene <= 3 || scene >= 10 ? 2 : scene === 8 ? rowsOf(0).findIndex((r) => r.key === "pasted") : scene >= 5 && scene <= 7 ? rowsOf(0).findIndex((r) => r.key === "budget-2027.xlsx") : 1);
 
 /* ---- the window ---- */
 function paneHtml(p) {
@@ -5263,7 +5354,9 @@ function paneHtml(p) {
 <button type="button" class="hold-nav hold-star" aria-label="Ajouter aux favoris" title="Favoris">${svg('<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>', 14, "")}</button>
 <span class="hold-crumbs"><button type="button" class="hold-crumb is-root" style="min-width:calc(2ch + 11px)" title="Lecteurs"><span class="hold-crumb-name">${root}</span>${svg(CHEVRON, 8, "hold-crumb-chevron", 10)}</button><span class="hold-crumb-sep">\\</span>${crumbs}<span class="hold-crumb-sep hold-crumb-tail">*.*</span></span><span class="hold-free">${root === "E:" ? "21,4 Go" : "612 Go"} libres</span></div>
 <div class="hold-columns"><span class="hold-column is-sorted">Nom ↑</span><span class="hold-column">Ext.</span><span class="hold-column" style="text-align:right">Taille</span><span class="hold-column">Modifié</span></div>
-<div role="listbox" aria-label="Fichiers" class="hold-list" aria-multiselectable="true"><div class="hold-list-body" style="height:${rows.length * 28}px">${rows.map((r, i) => `<div role="option" aria-selected="${marks[p].has(r.key ?? i)}" data-row="${i}" class="hold-row${i === CURSOR() && p === active ? " is-cursor" : ""}${marks[p].has(r.key ?? i) ? " is-marked" : ""}" style="top:${i * 28}px"><span class="hold-row-name"><span class="hold-pic" style="width:16px;height:16px">${r.dir || r.up ? svg(FOLDER, 16, "hold-icon-folder") : svg(FILE, 16, "hold-icon-file")}</span><span class="hold-ellipsis">${esc(r.name)}</span>${tag(r)}</span><span class="hold-row-ext">${esc(r.ext)}</span><span class="hold-row-size">${esc(r.size)}</span><span class="hold-row-date">${r.date}</span></div>`).join("")}</div></div>
+<div role="listbox" aria-label="Fichiers" class="hold-list" aria-multiselectable="true"><div class="hold-list-body" style="height:${rows.length * 28}px">${rows.map((r, i) => `<div role="option" aria-selected="${marks[p].has(r.key ?? i)}" data-row="${i}" class="hold-row${i === CURSOR() && p === active ? " is-cursor" : ""}${marks[p].has(r.key ?? i) ? " is-marked" : ""}${r.renaming ? " is-renaming" : ""}${(scene === 5 || scene === 6) && !closed && p === 1 && r.name === "Association" ? " l8-drop" : ""}" style="top:${i * 28}px">${r.renaming
+    ? `<span class="hold-row-name is-renaming" style="grid-column:1 / span 2"><span class="hold-pic" style="width:16px;height:16px">${svg(FILE, 16, "hold-icon-file")}</span><span class="hold-rename-place"><input class="hold-rename" id="paste-name" aria-label="Nom du fichier collé" spellcheck="false" value="${esc(r.name)}.${r.ext}"></span></span>`
+    : `<span class="hold-row-name"><span class="hold-pic" style="width:16px;height:16px">${r.dir || r.up ? svg(FOLDER, 16, "hold-icon-folder") : svg(FILE, 16, "hold-icon-file")}</span><span class="hold-ellipsis">${esc(r.name)}</span>${tag(r)}</span><span class="hold-row-ext">${esc(r.ext)}</span>`}<span class="hold-row-size">${esc(r.size)}</span><span class="hold-row-date">${r.date}</span></div>`).join("")}</div></div>
 <div class="hold-summary">${marked.length ? `${marked.length} marqué${marked.length > 1 ? "s" : ""} sur ${files} fichier${files > 1 ? "s" : ""}` : `${dirs} dossier${dirs > 1 ? "s" : ""} · ${files} fichier${files > 1 ? "s" : ""}`}</div></section>`;
 }
 function windowHtml() {
@@ -5271,7 +5364,7 @@ function windowHtml() {
   const compare = scene === 2 ? compareLine() : "";
   return `<div class="hold-window">${PARTS.titlebar.replace("%SIDE%", "").replace("%TWO%", "true")}
 <div class="hold-main"><div class="hold-body"><div class="hold-bench">${paneHtml(0)}${right}</div>${compare}<div class="hold-cmdline-place"><label class="hold-cmdline"><span class="hold-cmdline-field"><span class="hold-cmdline-prompt">${esc(PATH_OF()[0])}&gt;</span><input aria-label="Ligne de commande" spellcheck="false" autocomplete="off"></span></label></div></div></div>
-${PARTS.fkeys}${scene <= 1 ? renameHtml() : scene === 3 ? syncHtml() : ""}</div>`;
+${PARTS.fkeys}${scene <= 1 ? renameHtml() : scene === 3 ? syncHtml() : closed ? "" : scene === 5 ? dragHtml() : scene === 6 ? dropMenuHtml() : scene === 7 ? linkHtml() : scene === 9 ? cutHtml() : scene >= 10 ? compareBHtml() + (confirmOpen ? confirmHtml() : "") : ""}</div>`;
 }
 
 /* ---- multi-rename ---- */
@@ -5413,11 +5506,155 @@ function usageHtml() {
 </section>`;
 }
 
+/* ---- drag and drop ---- */
+function dragHtml() {
+  const [verb, to] = { copy: ["Copier", "vers"], move: ["Déplacer", "vers"], link: ["Créer des raccourcis", "dans"] }[dragMode];
+  const icon = { copy: '<path d="M12 5v14M5 12h14"/>', move: '<path d="M5 12h14M13 6l6 6-6 6"/>', link: '<path d="M7 17L17 7M9 7h8v8"/>' }[dragMode];
+  const pic = `<span>${svg(FILE, 18)}</span>`;
+  return `<div class="l8-float l8-drag" aria-hidden="true">${svg('<path d="M4 2v16l4.5-4 3 6.5 2.6-1.2-3-6.3 6-.2z"/>', 22, "l8-pointer")}<div class="l8-drag-pile">${pic}${pic}${pic}<b>${DRAGGED.length}</b></div><div class="l8-drag-say">${svg(icon, 14)}<b>${verb}</b> ${to} Association</div></div>`;
+}
+function dropMenuHtml() {
+  const item = (act, label, def) => `<button type="button" role="menuitem" class="hold-menu-item${def ? " is-default" : ""}" data-act="${act}">${label}</button>`;
+  return `<div class="hold-menu l8-float" role="menu" aria-label="Déposer ${DRAGGED.length} éléments"><div class="hold-menu-title">${DRAGGED.length} éléments → Association</div>${item("drop-copy", "Copier ici", true)}${item("drop-move", "Déplacer ici")}${item("drop-link", "Créer des raccourcis ici")}<div class="hold-menu-sep"></div>${item("drop-cancel", "Annuler")}</div>`;
+}
+function placeFloat() {
+  const f = win.querySelector(".l8-float"), t = win.querySelector(".l8-drop");
+  if (!f || !t) return;
+  const w = win.getBoundingClientRect(), r = t.getBoundingClientRect();
+  f.style.left = `${r.left - w.left + 96}px`;
+  f.style.top = `${r.top - w.top + 16}px`;
+}
+
+/* ---- create a link ---- */
+const LINKED = [{ name: "Photos", dir: true }, { name: "budget-2027.xlsx" }];
+const LINK_TYPES = [
+  { id: "lnk", name: "Raccourci (.lnk)", say: "Un petit fichier qui ouvre l’original, comme les raccourcis du Bureau. Il marche partout, sans droits particuliers.", plural: "raccourcis" },
+  { id: "sym", name: "Lien symbolique", say: "Les programmes voient l’original à cette place. Windows le permet en mode développeur ou avec les droits d’administrateur.", plural: "liens symboliques" },
+  { id: "junction", name: "Jonction", say: "Comme un lien symbolique, sans droits particuliers, mais pour un dossier seulement.", off: "« budget-2027.xlsx » est un fichier.", plural: "jonctions" },
+  { id: "hard", name: "Lien physique", say: "Un second nom pour le même fichier, sur le même lecteur.", off: "« Photos » est un dossier, et le lien irait sur E: alors que l’original est sur D:.", plural: "liens physiques" },
+];
+function linkNames() {
+  const taken = new Set(SAVE.map((r) => (r.ext ? `${r.name}.${r.ext}` : r.name).toLowerCase()));
+  return LINKED.map((x) => {
+    const base = x.dir ? x.name : x.name.slice(0, x.name.lastIndexOf("."));
+    const to = linkType === "lnk" ? `${base} - Raccourci.lnk` : x.name;
+    return { from: x.name, to, why: taken.has(to.toLowerCase()) ? "Ce nom existe déjà dans le dossier." : "" };
+  });
+}
+function linkHtml() {
+  const names = linkNames(), bad = names.filter((x) => x.why).length, type = LINK_TYPES.find((t) => t.id === linkType);
+  const kind = (t) => `<label class="l8-type${t.off ? " is-off" : ""}"><input type="radio" name="l8-ltype" value="${t.id}" data-ltype="${t.id}"${t.id === linkType ? " checked" : ""}${t.off ? " disabled" : ""}><b>${t.name}</b><small>${t.say}</small>${t.off ? `<small class="l8-why">${t.off}</small>` : ""}</label>`;
+  const line = (x) => `<div class="l8-name${x.why ? " is-refused" : ""}"><span class="is-same">${esc(x.from)}</span><span class="l8-arrow">→</span><span class="is-new">${esc(x.to)}</span>${x.why ? `<span class="l8-why">${x.why}</span>` : ""}</div>`;
+  const sum = bad ? `${bad} nom${bad > 1 ? "s" : ""} déjà pris : rien ne sera créé tant qu’il en reste.` : `${names.length} ${type.plural} dans ${SAVE_PATH}. Ctrl Z les retire.`;
+  return `<div class="hold-modal-backdrop"><div class="hold-modal l8-link" role="dialog" aria-modal="true" aria-labelledby="l8-link-title">
+<div class="hold-modal-title" id="l8-link-title">Créer un lien vers 2 éléments</div>
+<label class="l8-field"><span>Dans</span><input class="hold-modal-field" value="${SAVE_PATH}" spellcheck="false"></label>
+<div class="l8-types" role="radiogroup" aria-label="Sorte de lien">${LINK_TYPES.map(kind).join("")}</div>
+<div class="l8-names" role="table" aria-label="Liens créés"><div class="l8-names-head" role="row"><span>Original</span><span></span><span>Lien</span></div>${names.map(line).join("")}</div>
+<div class="l8-foot"><span class="l8-sum${bad ? " is-refused" : ""}" role="status">${sum}</span><button type="button" class="hold-modal-button" data-act="dismiss">Annuler</button><button type="button" class="hold-modal-button is-primary" data-act="link"${bad ? ' aria-disabled="true"' : ""}>Créer ${names.length} ${type.plural}</button></div>
+</div></div>`;
+}
+
+/* ---- compare, variant B: one window, as Total Commander's « Synchronize directories » ---- */
+const bytesOf = (s) => parseFloat(s.replace(",", ".")) * (s.includes("Mo") ? MB : 1024);
+function signB(x) {
+  if (x.l && x.r) {
+    if (bopts.content && x.name === "Photos\\repas.jpg") return "≠";
+    if (bopts.nodate) return x.l[0] === x.r[0] ? "=" : "≠";
+    const w = wayOf(x);
+    return w === "?" ? "≠" : w;
+  }
+  if (!x.l) return bopts.asym ? "×" : "←";
+  return "→";
+}
+function linesB() {
+  return SYNC.map((x, i) => {
+    if (!x.name) return { ...x, i };
+    const base = signB(x), w = sync[i] ?? base;
+    const held = bopts.asym && w === "←";
+    return { ...x, i, base, w, held, single: !x.l || !x.r };
+  }).filter((x) => bopts.subdirs || !(x.name ?? x.dir).includes("\\") && x.dir !== "Photos");
+}
+function compareBHtml() {
+  const lines = linesB(), files = lines.filter((x) => x.name);
+  const shown = lines.filter((x) => !x.name || (bfilters[x.base] && (x.single ? bfilters.single : bfilters.both)));
+  const toR = files.filter((x) => x.w === "→"), toL = files.filter((x) => x.w === "←" && !x.held), dels = files.filter((x) => x.w === "×"), doubt = files.filter((x) => x.w === "≠");
+  const sum = (xs, side) => human(xs.reduce((s, x) => s + bytesOf(x[side][0]), 0));
+  const cell = (v, cls) => (v ? `<span class="${cls}">${v}</span>` : `<span class="${cls} is-none">—</span>`);
+  const short = (x) => esc(x.name.split("\\").at(-1));
+  const row = (x) => {
+    if (!x.name) return x.dir ? `<div class="l8-trow is-dir" role="row"><span class="is-name">${esc(x.dir)}\\</span><span></span><span></span><span></span><span></span><span></span><span class="is-name is-right">${esc(x.dir)}\\</span></div>` : "";
+    const title = { "→": "Copier vers la droite", "←": x.held ? "Asymétrique : la gauche ne change pas" : "Copier vers la gauche", "≠": "Différents : cliquez pour choisir un sens", "=": "Identiques", "×": "Envoyer à la corbeille, à droite", x: "Ignorer" }[x.w];
+    const cls = x.w === "×" ? " is-delete" : (x.w === "→" || x.w === "←") && !x.held ? " is-copy" : x.w === "≠" ? " is-doubt" : "";
+    const tag = bopts.content && x.name === "Photos\\repas.jpg" ? `<span class="l8-why-tag">contenu différent</span>` : "";
+    return `<div class="l8-trow${x.w === "=" || x.w === "x" || x.held ? " is-off" : ""}" role="row">${x.l ? `<span class="is-name" title="${esc(x.name)}">${short(x)}${tag}</span>` : `<span class="is-name is-none">—</span>`}${cell(x.l?.[0], "is-num")}${cell(x.l?.[1], "is-date")}<button type="button" class="l8-way${cls}" data-bway="${x.i}" title="${title}" aria-label="${title}"${x.w === "=" ? " disabled" : ""}>${x.w === "x" ? "·" : x.w}</button>${cell(x.r?.[1], "is-date")}${cell(x.r?.[0], "is-num")}${x.r ? `<span class="is-name is-right${x.w === "×" ? " is-gone" : ""}" title="${esc(x.name)}">${short(x)}</span>` : `<span class="is-name is-right is-none">—</span>`}</div>`;
+  };
+  const count = (w) => files.filter((x) => x.base === w).length;
+  const filt = (w, label) => `<button type="button" class="l8-filter" data-bfilter="${w}" aria-pressed="${!!bfilters[w]}" title="${label}">${w} ${count(w)}</button>`;
+  const side = (k, label) => `<button type="button" class="l8-filter" data-bfilter="${k}" aria-pressed="${!!bfilters[k]}">${label}</button>`;
+  const opt = (k, label) => `<label class="l8-check"><input type="checkbox" data-bopt="${k}"${bopts[k] ? " checked" : ""}>${label}</label>`;
+  const note = [`<b>${toR.length}</b> copie${toR.length > 1 ? "s" : ""} vers la droite (${sum(toR, "l")})`, toL.length ? `<b>${toL.length}</b> vers la gauche (${sum(toL, "r")})` : (bopts.asym ? "aucune vers la gauche (asymétrique)" : "aucune vers la gauche")].join(", ")
+    + "." + (dels.length ? ` <span class="is-del"><b>${dels.length}</b> à la corbeille, à droite (${sum(dels, "r")}).</span>` : "")
+    + (doubt.length ? ` <b>${doubt.length}</b> à choisir (≠) : un clic donne un sens.` : "")
+    + (bopts.asym ? "" : " Rien n’est supprimé.");
+  return `<div class="hold-modal-backdrop"><div class="hold-modal l8-cmp" role="dialog" aria-modal="true" aria-labelledby="l8-cmp-title">
+<div class="hold-modal-title" id="l8-cmp-title">Comparer les dossiers</div>
+<div class="l8-cmp-paths"><input class="hold-modal-field" value="${LEFT_SYNC}" aria-label="Dossier de gauche" spellcheck="false"><i style="font-style:normal;text-align:center;color:var(--at-ink2)">↔</i><input class="hold-modal-field" value="${RIGHT_SYNC}" aria-label="Dossier de droite" spellcheck="false"><button type="button" class="hold-modal-button" data-act="bcompare">Comparer</button></div>
+<div class="l8-opts">${opt("subdirs", "Sous-dossiers")}${opt("content", "Par contenu (plus lent)")}${opt("nodate", "Ignorer la date")}${opt("asym", "Asymétrique : à droite, supprimer ce qui manque à gauche")}</div>
+<div class="l8-opts"><span class="hold-modal-choice">Montrer</span><div class="l8-filters" role="group" aria-label="Lignes montrées" style="margin-left:0">${filt("→", "Vers la droite")}${filt("←", "Vers la gauche")}${filt("≠", "Différents")}${filt("=", "Identiques")}${bopts.asym ? filt("×", "À supprimer") : ""}<span class="l8-sep"></span>${side("both", "Des deux côtés")}${side("single", "D’un seul côté")}</div></div>
+<div class="l8-table" role="table" aria-label="Comparaison"><div class="l8-trow is-head" role="row"><span>Nom</span><span class="is-num">Taille</span><span>Modifié</span><span style="text-align:center">Sens</span><span>Modifié</span><span class="is-num">Taille</span><span class="is-right">Nom</span></div>${shown.map(row).join("")}</div>
+<div class="l8-note" role="status">${note}</div>
+<div class="hold-modal-buttons"><button type="button" class="hold-modal-button" data-act="bmark" style="margin-right:auto">Marquer dans les volets</button><button type="button" class="hold-modal-button" data-act="bclose">Fermer</button><button type="button" class="hold-modal-button is-primary" data-act="bsync"${toR.length + toL.length + dels.length ? "" : ' aria-disabled="true"'}>Synchroniser…</button></div>
+</div></div>`;
+}
+function confirmHtml() {
+  const files = linesB().filter((x) => x.name);
+  const toR = files.filter((x) => x.w === "→"), toL = files.filter((x) => x.w === "←" && !x.held), dels = files.filter((x) => x.w === "×");
+  const sum = (xs, side) => human(xs.reduce((s, x) => s + bytesOf(x[side][0]), 0));
+  const n = (k) => `${k} fichier${k > 1 ? "s" : ""}`;
+  const what = (xs, side) => (xs.length ? `${n(xs.length)}, ${sum(xs, side)}` : "aucun fichier");
+  const check = (k, label, extra, off, cls = "") => `<label class="hold-modal-check${off ? " is-off" : ""}"><input type="checkbox" data-cf="${k}"${cf[k] && !off ? " checked" : ""}${off ? " disabled" : ""}><span class="${cls}">${label}</span>${extra ? `<small>${extra}</small>` : ""}</label>`;
+  const doDel = dels.length && cf.d;
+  return `<div class="hold-modal-backdrop"><div class="hold-modal l8-confirm" role="dialog" aria-modal="true" aria-labelledby="l8-confirm-title">
+<div class="hold-modal-title" id="l8-confirm-title">Synchroniser</div>
+${check("r", `Copier vers la droite : ${what(toR, "l")}`, "", !toR.length)}
+${check("l", `Copier vers la gauche : ${what(toL, "r")}`, bopts.asym ? "Asymétrique : la gauche ne change pas." : "", bopts.asym || !toL.length)}
+${dels.length ? `${check("d", `Envoyer à la corbeille, à droite : ${n(dels.length)}, ${sum(dels, "r")}`, "Ils n’existent qu’à droite. Ctrl Z les rend.", false, "is-del")}<ul class="l8-dels">${dels.map((x) => `<li>${esc(`${RIGHT_SYNC}\\${x.name}`)}</li>`).join("")}</ul>` : ""}
+<div class="hold-modal-note">Un nom déjà pris pose la question habituelle. Tout passe par la file des copies, et Ctrl Z défait la synchronisation entière.</div>
+<div class="hold-modal-buttons"><button type="button" class="hold-modal-button" data-act="cfcancel">Retour</button><button type="button" class="hold-modal-button is-primary" data-act="cfgo">${doDel ? `Synchroniser et supprimer ${n(dels.length)}` : "Synchroniser"}</button></div>
+</div></div>`;
+}
+
+/* ---- interrupted copies ---- */
+const CUTS = [
+  { title: "1 248 fichiers → E:\\Sauvegarde\\Photos", done: 65, detail: "812 sur 1 248 fichiers · coupée le 25/12 à 10:58", dest: "E:\\Sauvegarde\\Photos" },
+  { title: "Déplacer 3 éléments → F:\\Archives", done: 33, detail: "1 sur 3 éléments · coupée le 25/12 à 10:58", absent: "F:", dest: "F:\\Archives" },
+];
+function cutHtml() {
+  const left = CUTS.map((c, i) => ({ c, i })).filter(({ i }) => cut[i] !== "gone");
+  if (!left.length) return "";
+  const running = left.filter(({ i }) => cut[i] === "run").length, waiting = left.length - running;
+  const card = ({ c, i }) => {
+    const run = cut[i] === "run";
+    const buttons = run
+      ? `<button type="button" class="hold-copy-button is-raised">Pause</button><button type="button" class="hold-copy-button" data-abandon="${i}">Annuler</button>`
+      : `<button type="button" class="hold-copy-button is-raised" data-resume="${i}"${c.absent ? ` aria-disabled="true" title="${c.absent} n’est pas branché"` : ""}>Reprendre</button><button type="button" class="hold-copy-button" data-abandon="${i}">Abandonner</button>`;
+    return `<div role="group" aria-label="${esc(c.title)}" class="hold-copy-card"><div class="hold-copy-head"><span class="hold-copy-title">${esc(c.title)}</span><span class="hold-copy-status${run ? "" : " is-error"}">${run ? `${c.done + 3} %` : "coupée"}</span></div>
+<span class="hold-copy-bar${run ? "" : " is-waiting"}"><span style="width:${run ? c.done + 3 : c.done}%"></span></span>
+<span class="hold-copy-detail">${run ? "184 Mo/s · encore 0:41" : c.detail}</span>${!run && c.absent ? `<span class="l8-cut-say" style="color:var(--at-coral)">${c.absent} n’est pas branché : branchez-le pour reprendre.</span>` : ""}
+<div class="hold-copy-buttons">${buttons}</div></div>`;
+  };
+  return `<section role="dialog" aria-modal="false" aria-label="Copies coupées" class="hold-copies"><div class="hold-copies-head"><span class="hold-copies-title">${waiting ? `Copies coupées · ${waiting}` : `Copies · ${running} en cours`}</span><button type="button" class="hold-copies-tuck" aria-label="Réduire dans la barre de titre" title="Réduire dans la barre de titre">${svg('<path d="M7 12h10"/>', 14, "")}</button></div>
+${waiting ? `<span class="l8-cut-say">Hold s’est arrêté pendant ces copies. Rien n’est perdu : ce qui est copié reste, et rien ne repart sans vous.</span>` : ""}
+${left.map(card).join("")}</section>`;
+}
+
 /* ---- drawing ---- */
 const win = $("#win"), say = $("#say");
 function draw() {
   const was = document.activeElement, id = was?.id, at = was?.selectionStart;
   win.innerHTML = windowHtml();
+  placeFloat();
   if (id && document.getElementById(id)) { const el = document.getElementById(id); el.focus({ preventScroll: true }); try { el.setSelectionRange(at, at); } catch { /* not a text field */ } }
   for (const b of document.querySelectorAll("[data-theme-set]")) b.setAttribute("aria-pressed", b.dataset.themeSet === document.documentElement.dataset.theme);
 }
@@ -5426,19 +5663,30 @@ function draw() {
 const CASES = [
   ["Renommage multiple", "Ctrl M sur six photos marquées : les masques à gauche, les nouveaux noms dessous, en tapant.", () => { }],
   ["Renommage refusé", "Un masque sans compteur : tous auraient le même nom. Les refus sont dits ligne à ligne, et rien n’est renommé.", () => { mask.name = "[P] [A]-[M]-[J]"; }],
-  ["Comparer", "Maj F2 : de chaque côté, ce qui manque en face ou y est plus ancien est marqué. La ligne du bas dit ce que veulent dire les marques.", () => { compareMarks(); }],
-  ["Synchroniser", "Ctrl Maj S : chaque différence et le sens de la copie. Un clic sur la flèche change le sens. Rien n’est supprimé.", () => { }],
+  ["Comparer (A)", "A, la première maquette. Maj F2 : de chaque côté, ce qui manque en face ou y est plus ancien est marqué. La ligne du bas dit ce que veulent dire les marques.", () => { compareMarks(); }],
+  ["Synchroniser (A)", "A. Ctrl Maj S : chaque différence et le sens de la copie. Un clic sur la flèche change le sens. Rien n’est supprimé.", () => { }],
   ["Utilisation du disque", "Ctrl Maj U sur « berth » : dans l’autre volet, la carte des tailles et la liste triée. Un clic entre dans un dossier.", () => { usageBusy = false; }],
+  ["Glisser-déposer", "Trois fichiers glissés sur le dossier « Association » du volet droit. C’est un autre lecteur, donc une copie. Maintenez Maj pour déplacer, Alt pour créer des raccourcis.", () => { }],
+  ["Déposer avec le bouton droit", "Le même geste avec le bouton droit : au lâcher, un menu demande quoi faire. Le choix en gras est celui du bouton gauche.", () => { }],
+  ["Créer un lien", "Ctrl Maj F5 sur un dossier et un fichier : un raccourci dans le dossier de l’autre volet. Les sortes de lien que Windows refuse ici sont grisées, avec la raison.", () => { }],
+  ["Coller une image", "Ctrl V avec une capture d’écran dans le presse-papiers : un fichier PNG est créé, son nom prêt à être changé. Entrée garde le nom.", () => { }],
+  ["Reprendre une copie", "Au démarrage, après un arrêt brutal de Hold : les copies coupées attendent, avec ce qui est déjà fait. Rien ne repart tout seul.", () => { }],
+  ["Comparer (B)", "B, sur le modèle de Total Commander. Maj F2 ouvre une seule fenêtre : les deux côtés face à face, le sens au milieu, des filtres. Un clic sur un signe le change ; on synchronise d’ici.", () => { }],
+  ["Comparer (B) : supprimer", "B avec « Asymétrique » coché : ce qui n’existe qu’à droite est marqué en rouge pour la corbeille. Avant d’agir, la confirmation liste chaque suppression.", () => { bopts.asym = true; confirmOpen = true; }],
 ];
-$("#cases").innerHTML = CASES.map(([n], i) => `<button type="button" data-case="${i}">${n}</button>`).join("");
+const ORDER = [0, 1, 2, 3, 10, 11, 4, 5, 6, 7, 8, 9];
+$("#cases").innerHTML = ORDER.map((i) => `<button type="button" data-case="${i}">${CASES[i][0]}</button>`).join("");
 function show(i) {
   scene = i; active = 0; mask = defaultMask(); sync = {}; filters = { "→": true, "←": true, "?": true, "=": false };
   usagePath = []; usageCursor = 0; usageBusy = false;
-  marks[0] = new Set(i <= 1 ? [1, 2, 3, 4, 5, 6] : []); marks[1] = new Set();
+  bopts = { subdirs: true, content: false, nodate: false, asym: false }; bfilters = { "→": true, "←": true, "≠": true, "=": false, "×": true, both: true, single: true }; cf = { r: true, l: true, d: true }; confirmOpen = false;
+  closed = false; dragMode = "copy"; linkType = "lnk"; pasted = { name: "Image collée 2026-12-25 114205", editing: true }; cut = {};
+  marks[0] = new Set(i <= 1 ? [1, 2, 3, 4, 5, 6] : i === 5 || i === 6 ? DRAGGED : i === 7 ? [1, "budget-2027.xlsx"] : []); marks[1] = new Set();
   CASES[i][2]();
   say.textContent = CASES[i][1];
   for (const b of $("#cases").children) b.setAttribute("aria-pressed", b.dataset.case === String(i));
   draw();
+  if (i === 8) { const f = $("#paste-name"); f.focus({ preventScroll: true }); f.setSelectionRange(0, pasted.name.length); }
 }
 
 /* ---- actions ---- */
@@ -5458,6 +5706,26 @@ document.addEventListener("click", (e) => {
   else if (d.act === "rename") { if (el.getAttribute("aria-disabled")) return; say.textContent = "Renommé. Ctrl Z défait le tout d’un coup."; scene = -1; marks[0] = new Set(); }
   else if (d.act === "sync") { scene = 3; }
   else if (d.act === "unmark") { marks[0] = new Set(); marks[1] = new Set(); }
+  else if (d.bway) {
+    const i = +d.bway, x = linesB().find((l) => l.i === i), cur = sync[i] ?? x.base;
+    sync[i] = x.base === "×" ? (cur === "×" ? "x" : "×") : ({ "→": "←", "←": "x", x: "→", "≠": "→" }[cur] ?? cur);
+  }
+  else if (d.bfilter) bfilters[d.bfilter] = !bfilters[d.bfilter];
+  else if (d.act === "bcompare") { sync = {}; say.textContent = "Comparé à nouveau : les sens choisis à la main sont oubliés."; }
+  else if (d.act === "bclose") { closed = true; say.textContent = "La fenêtre est fermée. Choisissez un écran pour la rouvrir."; }
+  else if (d.act === "bmark") { closed = true; compareMarks(); say.textContent = "Les différences sont marquées dans les volets, comme en A : F5 copie les marques."; }
+  else if (d.act === "bsync") { if (el.getAttribute("aria-disabled")) return; confirmOpen = true; }
+  else if (d.act === "cfcancel") { confirmOpen = false; }
+  else if (d.act === "cfgo") { closed = true; confirmOpen = false; say.textContent = "Synchronisation lancée par la file des copies. Les fichiers supprimés sont dans la corbeille ; Ctrl Z défait le tout."; }
+  else if (d.act?.startsWith("drop-")) {
+    closed = true;
+    say.textContent = { "drop-copy": "Copie lancée : elle passe par la file des copies. Ctrl Z l’annule.", "drop-move": "Déplacement lancé, par la file des copies. Ctrl Z remet les fichiers en place.", "drop-link": "Trois raccourcis créés dans « Association ». Ctrl Z les retire.", "drop-cancel": "Rien n’est fait." }[d.act];
+    if (d.act !== "drop-cancel") marks[0] = new Set();
+  }
+  else if (d.act === "dismiss") { closed = true; say.textContent = "La fenêtre est fermée. Choisissez un écran pour la rouvrir."; }
+  else if (d.act === "link") { if (el.getAttribute("aria-disabled")) return; closed = true; marks[0] = new Set(); say.textContent = `${linkNames().length} ${LINK_TYPES.find((t) => t.id === linkType).plural} créés dans ${SAVE_PATH}. Ctrl Z les retire.`; }
+  else if (d.resume) { if (el.getAttribute("aria-disabled")) return; cut[+d.resume] = "run"; say.textContent = "La copie reprend avec les mêmes choix : les questions déjà répondues ne sont pas reposées."; }
+  else if (d.abandon) { const c = CUTS[+d.abandon]; cut[+d.abandon] = "gone"; say.textContent = `Abandonnée : ce qui est déjà copié reste dans ${c.dest}.`; }
   else if (d.way) { const i = +d.way, cur = sync[i] ?? wayOf(SYNC[i]); sync[i] = CYCLE[cur] ?? cur; delete sync[`off${i}`]; }
   else if (d.filter) filters[d.filter] = !filters[d.filter];
   else if (d.into !== undefined && scene === 4) { usagePath.push(+d.into); usageCursor = 0; }
@@ -5470,6 +5738,9 @@ document.addEventListener("change", (e) => {
   const t = e.target;
   if (t.dataset.flag) { mask[t.dataset.flag] = t.checked; draw(); }
   else if (t.dataset.mask === "casing") { mask.casing = t.value; draw(); }
+  else if (t.dataset.ltype) { linkType = t.dataset.ltype; draw(); }
+  else if (t.dataset.bopt) { bopts[t.dataset.bopt] = t.checked; sync = {}; draw(); }
+  else if (t.dataset.cf) { cf[t.dataset.cf] = t.checked; draw(); }
   else if (t.dataset.off) { const i = +t.dataset.off; if (t.checked) { delete sync[`off${i}`]; if ((sync[i] ?? wayOf(SYNC[i])) === "?") sync[i] = "→"; } else sync[`off${i}`] = true; draw(); }
 });
 document.addEventListener("input", (e) => {
@@ -5480,6 +5751,18 @@ document.addEventListener("input", (e) => {
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && scene >= 0 && (scene <= 1 || scene === 3)) { scene = scene === 3 ? 2 : -1; if (scene === 2) compareMarks(); draw(); }
   else if (scene === 4 && e.key === "Backspace" && usagePath.length && !e.target.closest("input")) { usagePath.pop(); usageCursor = 0; draw(); }
+  else if (scene === 5 && !closed && (e.key === "Shift" || e.key === "Alt" || e.key === "Control")) { e.preventDefault(); dragMode = e.key === "Shift" ? "move" : e.key === "Alt" ? "link" : "copy"; draw(); }
+  else if (scene >= 10 && !closed && e.key === "Escape") { if (confirmOpen) confirmOpen = false; else closed = true; draw(); }
+  else if ((scene === 6 || scene === 7) && !closed && e.key === "Escape") { closed = true; say.textContent = "Rien n’est fait."; draw(); }
+  else if (scene === 8 && e.target.id === "paste-name" && (e.key === "Enter" || e.key === "Escape")) {
+    if (e.key === "Enter") pasted.name = e.target.value.replace(/\.png$/i, "").trim() || pasted.name;
+    pasted.editing = false;
+    say.textContent = `Le fichier s’appelle « ${pasted.name}.png ». Ctrl Z l’envoie à la corbeille.`;
+    draw();
+  }
+});
+document.addEventListener("keyup", (e) => {
+  if (scene === 5 && !closed && (e.key === "Shift" || e.key === "Alt" || e.key === "Control")) { dragMode = "copy"; draw(); }
 });
 show(0);
 }
