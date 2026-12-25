@@ -2262,13 +2262,59 @@ input:focus-visible {
 
 /* ---- The « Agents » panel (docs/mockups/agents) ---- */
 
-/* The indicator: quiet at rest, the copies' chip at work, the update pill's coral edge for a question. */
+/* The indicator (docs/mockups/agents-visuel, version A, `chip`): the logos of the agents concerned, stacked, in
+   20 px squares; quiet at rest, the copies' chip at work, the update pill's coral edge for a request. */
 .hold-agents-chip {
-  gap: 6px;
+  padding: 0 10px 0 6px;
+  font-weight: 500;
 }
 
 .hold-agents-chip svg {
   stroke-linejoin: round;
+}
+
+.hold-agents-set {
+  display: flex;
+}
+
+.hold-agents-face {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--at-pane);
+  box-shadow: 0 0 0 1px var(--at-line2);
+}
+
+.hold-agents-face + .hold-agents-face {
+  margin-left: -4px;
+}
+
+/* (the chip's coral stroke is for its own drawings, not for the marks) */
+.hold-agents-face svg {
+  width: 13px;
+  height: 13px;
+  stroke: none;
+}
+
+.hold-agents-face .hold-agent-initials {
+  font-size: 9px;
+}
+
+.hold-agents-mini {
+  display: block;
+  width: 40px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--at-well);
+}
+
+.hold-agents-mini > span {
+  display: block;
+  height: 100%;
+  background: var(--at-ink);
 }
 
 .hold-agents-brief {
@@ -2277,25 +2323,140 @@ input:focus-visible {
   gap: 6px;
 }
 
+/* Under 800 px: the logos, a sign and the number, without the words nor the bar. */
 @media (width < 800px) {
   .hold-agents-brief {
     display: flex;
   }
+
+  .hold-agents-mini {
+    display: none;
+  }
 }
 
 .hold-agents-chip.is-rest {
+  padding: 0 6px;
   background: none;
-  color: var(--at-ink2);
-}
-
-.hold-agents-chip.is-rest svg {
-  stroke: currentColor;
 }
 
 .hold-agents-chip.is-rest:hover,
 .hold-agents-chip.is-rest[aria-expanded="true"] {
   background: var(--at-raise);
+}
+
+/* An agent's logo (docs/mockups/agents-visuel, `logo`): 36 px in the panel, 28 px in its head; its session's number at
+   the top left, the state's badge (17 px, a drawing for each state) or the connected dot at the bottom right. */
+.hold-agent-logo {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--at-pane);
+  box-shadow: inset 0 0 0 1px var(--at-line2);
   color: var(--at-ink);
+}
+
+.hold-agent-logo > svg {
+  width: 20px;
+  height: 20px;
+}
+
+.hold-agent-logo.is-head {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+
+.hold-agent-logo.is-head > svg {
+  width: 16px;
+  height: 16px;
+}
+
+.hold-agent-initials {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: 1;
+}
+
+.hold-agent-nth {
+  position: absolute;
+  top: -5px;
+  left: -5px;
+  box-sizing: border-box;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: 8px;
+  background: var(--at-ink);
+  color: var(--at-card);
+  font: 600 10px/15px var(--hold-font);
+  text-align: center;
+}
+
+.hold-agent-on {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--success);
+  box-shadow: 0 0 0 2px var(--at-card);
+}
+
+.hold-agent-logo.is-gone {
+  background: none;
+}
+
+.hold-agent-logo.is-gone > svg,
+.hold-agent-logo.is-gone > .hold-agent-initials {
+  opacity: 0.45;
+  filter: grayscale(1);
+}
+
+.hold-agent-badge {
+  position: absolute;
+  right: -5px;
+  bottom: -5px;
+  display: grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: var(--at-raise);
+  box-shadow: 0 0 0 2px var(--at-card);
+  color: var(--at-ink);
+}
+
+.hold-agent-badge svg {
+  width: 11px;
+  height: 11px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.hold-agent-badge.is-ask {
+  background: var(--at-coral);
+  color: var(--at-coral-ink);
+}
+
+.hold-agent-badge.is-done {
+  color: var(--success);
+}
+
+.hold-agent-badge.is-err {
+  background: var(--warning);
+  color: var(--at-warning-ink);
+}
+
+:root[data-theme="light"] .hold-agent-badge.is-err {
+  color: #fff;
 }
 
 .hold-agents-chip.is-asking,
