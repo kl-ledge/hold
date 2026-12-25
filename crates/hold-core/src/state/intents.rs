@@ -66,7 +66,7 @@ impl Core {
     /// holds, for ↑ and ↓ there. While the viewer is open, only its own keys act; while Alt
     /// F7's window is, none: it has its own (« Rechercher », « Annuler »).
     pub fn act(&mut self, action: Action, page_rows: u32, columns: u32) -> Effects {
-        if self.advanced.is_some() || self.multi_rename.is_some() {
+        if self.advanced.is_some() || self.multi_rename.is_some() || self.compare.is_some() {
             return Effects::default();
         }
         if let Some(fx) = self.search_action(action) {
@@ -396,6 +396,8 @@ impl Core {
             Action::ShowAgents => {}
             // Ctrl M's window (`state/multi_rename.rs`, lot 8)
             Action::MultiRename => self.multi_rename_open(),
+            // « Comparer les dossiers » (`state/compare.rs`, lot 8)
+            Action::CompareFolders | Action::SyncFolders => return self.compare_open(),
             // announced, not done yet: never in the table the views match (lot 6, decision 15)
             Action::CreateLink
             | Action::CompareFiles
@@ -404,8 +406,6 @@ impl Core {
             | Action::FullScreen
             | Action::CommandPalette
             | Action::NewWindow
-            | Action::CompareFolders
-            | Action::SyncFolders
             | Action::MainMenu
             | Action::Help => {}
             // lot 3's operations (`state/ops.rs`)
