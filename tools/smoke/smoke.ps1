@@ -869,6 +869,51 @@ try {
     }
     Stop-Leftover
 
+    # ---- Windows shuts down ----
+    # (its messages, sent to Hold's window: the runner itself cannot be shut down)
+    $big = Join-Path $Work 'arrêt'
+    New-Item -ItemType Directory $big | Out-Null
+    $stream = [System.IO.File]::Create((Join-Path $big 'gros.bin'))
+    try { $stream.SetLength(400MB) } finally { $stream.Dispose() }
+    $settings = Join-Path $AppData 'Hold\settings.json'
+    $json = Get-Content $settings -Raw | ConvertFrom-Json -AsHashtable
+    $json.copies = @{ speedLimit = 5; verify = $false }
+    ConvertTo-Json -Depth 40 $json | Set-Content -Encoding utf8NoBOM $settings
+    $BeforeEnd = @(Get-Tree $F.Right)
+    function Get-Part { Get-ChildItem -Force $F.Right -Filter '*.holdpart' }
+    Step 'Windows asks to shut down during a copy: Hold says why not, and the copy goes on' {
+        Start-DrivenHold 'session' $AppData
+        [void](Wait-Until 'Hold answers' 15 { (Get-State).panes.Count -eq 2 })
+        Assert-That ([Desk]::EndSession($script:Window, 0x11, 0) -eq 1) 'Hold refuses with nothing under way'
+        if ((Get-State).activePane -ne 0) { Send-Keys 'Tab' }
+        Invoke-SecondLaunch "`"$big`""
+        Wait-Listed $big
+        Set-Cursor 'gros.bin'
+        Send-Keys 'F5'
+        [void](Wait-Until 'the copy window opens' 5 { (Get-State).dialog.kind -eq 'copy' })
+        Send-Keys 'Enter'
+        [void](Wait-Until 'the copy is under way, under a temporary name' 15 { Get-Part })
+        Assert-That (-not (Test-Path (Join-Path $F.Right 'gros.bin'))) 'a file that is not whole has its name'
+        Save-Shot 'temporary-name'
+        Assert-That ([Desk]::EndSession($script:Window, 0x11, 0) -eq 0) 'Hold lets Windows shut down'
+        $why = [Desk]::BlockReason($script:Window)
+        Assert-That ($why -eq 'Des opérations sont en cours. Si vous arrêtez maintenant, elles resteront incomplètes.') "Windows is told: « $why »"
+        [void][Desk]::EndSession($script:Window, 0x16, 0)
+        Assert-That ($null -eq [Desk]::BlockReason($script:Window)) 'the reason stays once the person gave up'
+        Assert-That ([bool](Get-Part)) 'the copy did not go on'
+    }
+    Disconnect-Page
+    Step 'Windows shuts down all the same: Hold ends, nothing of the copy is left' {
+        Assert-That ([bool](Get-Part)) 'no copy is under way'
+        [void][Desk]::EndSession($script:Window, 0x16, 1)
+        Assert-That ($script:Hold.WaitForExit(6000)) 'Hold still runs after 6 s'
+        Assert-That (Test-Tree $BeforeEnd $F.Right) "left: $((Get-ChildItem -Force $F.Right).Name -join ', ')"
+        Assert-That ((Get-Item (Join-Path $big 'gros.bin')).Length -eq 400MB) 'the original changed'
+        Assert-NoPanic
+    }
+    Stop-Leftover
+    Save-Trace 'session'
+
     # ---- the account's own Hold: started by an agent's call, updated, uninstalled ----
     # (the desktop gives the Hold it starts the account's environment, %APPDATA% included)
     if ($env:GITHUB_ACTIONS -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted') {
