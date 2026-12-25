@@ -6,9 +6,10 @@ import { Columns } from "./columns";
 import { KEYS_LEAD } from "./keys";
 import { archives, copies, favorites, search, viewer } from "./more";
 import { ACCENT_TINTS } from "../lib/accent";
-import { effectiveTerminal, HOSTS, scaleText, shellName, sortText, UI_SCALES } from "./facts";
-import type { NewTabSortBy, AccentName, Installed, SettingChange, SettingsView, Terminal, ThemeView } from "../lib/snapshot";
-import { RowButton, Segmented, Select, Swatches, Toggle, type Choice, type Swatch } from "./controls";
+import { effectiveTerminal, HOSTS, knownSections, scaleText, shellName, SIDEBAR_FOLDERS, sortText, UI_SCALES } from "./facts";
+import { SidebarSections } from "./sidebar";
+import type { NewTabSortBy, AccentName, Installed, SectionId as BarSection, SettingChange, SettingsView, Terminal, ThemeView } from "../lib/snapshot";
+import { Check, RowButton, Segmented, Select, Swatches, Toggle, type Choice, type Swatch } from "./controls";
 
 /** What a section's rows read and send. */
 export interface SectionContext {
@@ -60,7 +61,8 @@ export interface Section {
   rest?: string;
 }
 
-export type SectionId = "general" | "display" | "panes" | "favorites" | "keys" | "copies" | "search" | "commandLine" | "archives" | "viewer";
+export type SectionId =
+  "general" | "display" | "panes" | "sidebar" | "favorites" | "keys" | "copies" | "search" | "commandLine" | "archives" | "viewer";
 
 /** Hold's accents, Berth's five; each swatch shows the tint of the theme in front (`accent.css`). */
 export const ACCENTS: readonly Swatch<AccentName>[] = (Object.keys(ACCENT_TINTS) as (keyof typeof ACCENT_TINTS)[]).map((value) => ({
@@ -554,6 +556,118 @@ const commandLine: Section = {
   },
 };
 
+/** Barre latérale (mockup `barre-laterale`, « Les réglages »): shown, its side, its sections, then the settings of those checked. */
+const sidebar: Section = {
+  id: "sidebar",
+  name: "Barre latérale",
+  reset: true,
+  lead: "Vos favoris, vos dossiers et vos lecteurs à côté des volets, toujours sous les yeux.",
+  blocks: ({ settings, apply, locked, ...rest }) => {
+    const s = settings.values.sidebar;
+    const shown = (id: BarSection) => knownSections(s.sections).some((x) => x.id === id && x.shown);
+    const rows: Row[] = [
+      {
+        id: "sidebarSections",
+        label: "Sections",
+        sub: "Dans l’ordre de la barre",
+        controls: <SidebarSections ctx={{ settings, apply, locked, ...rest }} />,
+        hint: "Glissez une ligne, ou Alt\u00a0↑ et Alt\u00a0↓, pour changer l’ordre.",
+      },
+    ];
+    if (shown("folders"))
+      rows.push({
+        id: "sidebarFolders",
+        label: "Dossiers",
+        controls: (
+          <>
+            {SIDEBAR_FOLDERS.map((f) => (
+              <Check
+                key={f.id}
+                text={f.name}
+                on={s.folders[f.id]}
+                disabled={locked}
+                onFlip={(on) => apply({ key: "sidebarFolder", value: { id: f.id, on } })}
+              />
+            ))}
+          </>
+        ),
+      });
+    if (shown("drives"))
+      rows.push({
+        id: "sidebarDriveSpace",
+        label: "Espace libre des lecteurs",
+        controls: (
+          <Segmented
+            label="Espace libre des lecteurs"
+            options={[
+              ["gauge", "Jauge et chiffres"],
+              ["number", "Chiffres"],
+              ["none", "Masqué"],
+            ]}
+            value={s.driveSpace}
+            disabled={locked}
+            onPick={(value) => apply({ key: "sidebarDriveSpace", value })}
+          />
+        ),
+      });
+    if (shown("recents"))
+      rows.push({
+        id: "sidebarRecents",
+        label: "Dossiers récents",
+        controls: (
+          <Segmented
+            label="Dossiers récents"
+            options={[
+              [5, "5"],
+              [10, "10"],
+              [15, "15"],
+            ]}
+            value={s.recents}
+            disabled={locked}
+            onPick={(value) => apply({ key: "sidebarRecents", value })}
+          />
+        ),
+      });
+    return [
+      {
+        name: "",
+        rows: [
+          {
+            id: "sidebarVisible",
+            label: "Afficher la barre latérale",
+            sub: "Ctrl\u00a0Maj\u00a0B change pendant le travail",
+            controls: (
+              <Toggle
+                label="Afficher la barre latérale"
+                on={s.visible}
+                disabled={locked}
+                onFlip={(value) => apply({ key: "sidebarVisible", value })}
+              />
+            ),
+          },
+          {
+            id: "sidebarSide",
+            label: "Côté",
+            controls: (
+              <Segmented
+                label="Côté"
+                options={[
+                  ["left", "À gauche"],
+                  ["right", "À droite"],
+                ]}
+                value={s.side}
+                disabled={locked}
+                onPick={(value) => apply({ key: "sidebarSide", value })}
+              />
+            ),
+          },
+        ],
+      },
+      { name: "Contenu", rows },
+    ];
+  },
+};
+
 /** Raccourcis clavier: its own table, not a form (`keys.tsx`); « Tout rétablir » asks nothing. */
 const keys: Section = {
   id: "keys",
@@ -564,7 +678,7 @@ const keys: Section = {
 };
 
 /** The sections of the window, in the order of the list (mockup). */
-export const SECTIONS: readonly Section[] = [general, display, panes, favorites, keys, copies, search, commandLine, archives, viewer];
+export const SECTIONS: readonly Section[] = [general, display, panes, sidebar, favorites, keys, copies, search, commandLine, archives, viewer];
 
 /**
  * Whether a row answers « Chercher un réglage »: its label or sub-text holds the words, case and accents ignored.

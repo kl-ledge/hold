@@ -552,10 +552,12 @@ export type SettingChange =
   /** Only in `last.change`, never sent: what a change of Favoris did (`favoriteEdit`). Once `undone`, it stays this. */
   | { key: "favorite"; value: FavoriteDone }
   /** Only in `last.change`, never sent: what a change of Raccourcis clavier did (`keymapSet`, `keymapReset`, `keymapScheme`, the import, the export). Once `undone`, it stays this. */
-  | { key: "keys"; value: KeyDone };
+  | { key: "keys"; value: KeyDone }
+  /** Barre latérale (Paramètres and the bar itself). */
+  | SidebarChange;
 
 /** A section « Rétablir cette rubrique » resets (Favoris has none). */
-export type SettingsSection = "general" | "display" | "panes" | "commandLine" | "copies" | "search" | "archives" | "viewer";
+export type SettingsSection = "general" | "display" | "panes" | "sidebar" | "commandLine" | "copies" | "search" | "archives" | "viewer";
 /** How many settings of each section are not at their default (« Rétablir cette rubrique » greyed at 0). */
 export type NotDefault = Record<SettingsSection, number> & {
   /** Raccourcis clavier: the lines changed (« 2 modifiés »). */
@@ -674,8 +676,7 @@ export interface SidebarView {
 }
 /**
  * What `settings_apply` takes for the sidebar, as a `SettingChange` does (`{ key, value }`).
- * Apart from `SettingChange` until Paramètres › Barre latérale has its rows (`facts.ts`):
- * `last.change` may already be one of these, and `{ key: "reset", value: "sidebar" }`.
+ * Part of `SettingChange`; `last.change` may be one of these, and `{ key: "reset", value: "sidebar" }`.
  * `sidebarWidth` and a fold (`sidebarSectionFolded`) are kept without a last change, and Annuler skips them.
  * Undone, a change says the value put back (a box: `on` as it was), and a move says the move.
  */
