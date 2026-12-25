@@ -1697,8 +1697,29 @@ const ENDED_AT = 1797780780000;
 /** What a line does, without where: `Déplacer 12 fichiers`, `Renommer a en b`. */
 const actionOf = (title) => (title.startsWith("Renommer ") ? title.replace(" → ", " en ") : title.split(" → ")[0]);
 /** A line of the panel. */
+/** The kind Rust gives an operation of this title (`AgentOpKind`). */
+const KINDS = [
+  ["Supprimer définitivement ", "deletePermanently"],
+  ["Copier ", "copy"],
+  ["Déplacer ", "move"],
+  ["Dupliquer ", "duplicate"],
+  ["Mettre ", "recycle"],
+  ["Renommer ", "rename"],
+  ["Créer le dossier ", "newFolder"],
+  ["Créer le fichier ", "newFile"],
+  ["Extraire ", "extract"],
+  ["Compresser ", "compress"],
+  ["Tester ", "check"],
+  ["Annuler", "undo"],
+];
+const kindOf = (title) => {
+  const found = KINDS.find(([start]) => title.startsWith(start));
+  if (!found) throw new Error(`no kind for the agent operation « ${title} »`);
+  return found[1];
+};
 const op = (state, title, status, detail, more = {}) => ({
   id: ++agentOp,
+  kind: kindOf(title),
   title,
   titleTip: title,
   action: actionOf(title),

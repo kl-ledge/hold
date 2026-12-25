@@ -12,6 +12,7 @@
           "ops": [
             {
               "id": 12,
+              "kind": "deletePermanently",
               "title": "Supprimer définitivement 102 éléments",
               "titleTip": "Supprimer définitivement 102 éléments",
               "action": "Supprimer définitivement 102 éléments",
@@ -31,6 +32,7 @@
             },
             {
               "id": 11,
+              "kind": "copy",
               "title": "Copier 12 fichiers → E:\\Sauvegarde",
               "titleTip": "Copier 12 fichiers → E:\\Sauvegarde",
               "action": "Copier 12 fichiers",
@@ -50,6 +52,7 @@
             },
             {
               "id": 9,
+              "kind": "move",
               "title": "Déplacer 12 fichiers → D:\\Factures",
               "titleTip": "Déplacer 12 fichiers → D:\\Factures",
               "action": "Déplacer 12 fichiers",
@@ -69,6 +72,7 @@
             },
             {
               "id": 10,
+              "kind": "move",
               "title": "Déplacer 12 fichiers → D:\\Factures",
               "titleTip": "Déplacer 12 fichiers → D:\\Factures",
               "action": "Déplacer 12 fichiers",
@@ -88,6 +92,7 @@
             },
             {
               "id": 8,
+              "kind": "rename",
               "title": "Renommer scan.pdf → facture-12.pdf",
               "titleTip": "Renommer scan.pdf → facture-12.pdf",
               "action": "Renommer scan.pdf en facture-12.pdf",
@@ -107,6 +112,7 @@
             },
             {
               "id": 7,
+              "kind": "deletePermanently",
               "title": "Supprimer définitivement 3 éléments",
               "titleTip": "Supprimer définitivement 3 éléments",
               "action": "Supprimer définitivement 3 éléments",
@@ -126,6 +132,7 @@
             },
             {
               "id": 6,
+              "kind": "move",
               "title": "Déplacer 12 fichiers → D:\\Factures",
               "titleTip": "Déplacer 12 fichiers → D:\\Factures",
               "action": "Déplacer 12 fichiers, 4 déplacés",
@@ -145,6 +152,7 @@
             },
             {
               "id": 4,
+              "kind": "move",
               "title": "Déplacer 12 fichiers → D:\\Factures",
               "titleTip": "Déplacer 12 fichiers → D:\\Factures",
               "action": "Déplacer 12 fichiers",
@@ -164,6 +172,7 @@
             },
             {
               "id": 3,
+              "kind": "copy",
               "title": "Copier 1 248 fichiers → E:\\Sauvegarde",
               "titleTip": "Copier 1 248 fichiers → E:\\Sauvegarde",
               "action": "Copier 1 248 fichiers, 2 non copiés",
@@ -199,6 +208,7 @@
             },
             {
               "id": 2,
+              "kind": "copy",
               "title": "Copier 8 fichiers → \\\\wsl.localhost\\Ubuntu\\home\\projets",
               "titleTip": "Copier 8 fichiers → \\\\wsl.localhost\\Ubuntu\\home\\projets",
               "action": "Copier 8 fichiers",
@@ -228,6 +238,7 @@
           "ops": [
             {
               "id": 1,
+              "kind": "newFolder",
               "title": "Créer le dossier 2026-12",
               "titleTip": "Créer le dossier 2026-12",
               "action": "Créer le dossier 2026-12",
@@ -1100,6 +1111,7 @@
           "ops": [
             {
               "id": 12,
+              "kind": "deletePermanently",
               "title": "Supprimer définitivement 102 éléments",
               "titleTip": "Supprimer définitivement 102 éléments",
               "action": "Supprimer définitivement 102 éléments",
@@ -1119,6 +1131,7 @@
             },
             {
               "id": 11,
+              "kind": "copy",
               "title": "Copier 12 fichiers → E:\\Sauvegarde",
               "titleTip": "Copier 12 fichiers → E:\\Sauvegarde",
               "action": "Copier 12 fichiers",
@@ -1138,6 +1151,7 @@
             },
             {
               "id": 9,
+              "kind": "move",
               "title": "Déplacer 12 fichiers → D:\\Factures",
               "titleTip": "Déplacer 12 fichiers → D:\\Factures",
               "action": "Déplacer 12 fichiers",
@@ -1157,6 +1171,7 @@
             },
             {
               "id": 10,
+              "kind": "move",
               "title": "Déplacer 12 fichiers → D:\\Factures",
               "titleTip": "Déplacer 12 fichiers → D:\\Factures",
               "action": "Déplacer 12 fichiers",
@@ -1176,6 +1191,7 @@
             },
             {
               "id": 8,
+              "kind": "rename",
               "title": "Renommer scan.pdf → facture-12.pdf",
               "titleTip": "Renommer scan.pdf → facture-12.pdf",
               "action": "Renommer scan.pdf en facture-12.pdf",
@@ -1195,6 +1211,7 @@
             },
             {
               "id": 7,
+              "kind": "deletePermanently",
               "title": "Supprimer définitivement 3 éléments",
               "titleTip": "Supprimer définitivement 3 éléments",
               "action": "Supprimer définitivement 3 éléments",
@@ -1214,6 +1231,7 @@
             },
             {
               "id": 6,
+              "kind": "move",
               "title": "Déplacer 12 fichiers → D:\\Factures",
               "titleTip": "Déplacer 12 fichiers → D:\\Factures",
               "action": "Déplacer 12 fichiers, 4 déplacés",
@@ -1233,6 +1251,7 @@
             },
             {
               "id": 4,
+              "kind": "move",
               "title": "Déplacer 12 fichiers → D:\\Factures",
               "titleTip": "Déplacer 12 fichiers → D:\\Factures",
               "action": "Déplacer 12 fichiers",
@@ -1252,6 +1271,7 @@
             },
             {
               "id": 3,
+              "kind": "copy",
               "title": "Copier 1 248 fichiers → E:\\Sauvegarde",
               "titleTip": "Copier 1 248 fichiers → E:\\Sauvegarde",
               "action": "Copier 1 248 fichiers, 2 non copiés",
@@ -1287,6 +1307,7 @@
             },
             {
               "id": 2,
+              "kind": "copy",
               "title": "Copier 8 fichiers → \\\\wsl.localhost\\Ubuntu\\home\\projets",
               "titleTip": "Copier 8 fichiers → \\\\wsl.localhost\\Ubuntu\\home\\projets",
               "action": "Copier 8 fichiers",
@@ -1316,6 +1337,7 @@
           "ops": [
             {
               "id": 1,
+              "kind": "newFolder",
               "title": "Créer le dossier 2026-12",
               "titleTip": "Créer le dossier 2026-12",
               "action": "Créer le dossier 2026-12",

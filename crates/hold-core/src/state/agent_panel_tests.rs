@@ -7,6 +7,7 @@ use super::agent_ops_tests::{act, conflict, copied, copy, did, disk, p, rename};
 use super::ops_tests::{copy_to, ops, sample};
 use super::*;
 use crate::keymap::Action;
+use crate::ops::agent_words::AgentOpKind;
 use crate::ops::view::{ApprovalItem, QuestionView};
 use crate::ops::{Done, Failure, Mode, OnConflict, OpId, Outcome, Progress, Source, Stamp, Work};
 
@@ -154,6 +155,7 @@ fn a_question_says_what_it_is_about() {
     let ask = core.agent_ask_delete(agent, items(r"D:\Factures\2019", 3));
     let it = row(&core, ask);
     assert_eq!(it.title, "Supprimer définitivement 3 éléments");
+    assert_eq!(it.kind, AgentOpKind::DeletePermanently);
     assert_eq!(
         told(&it),
         (
@@ -230,6 +232,9 @@ fn done_then_undone() {
         row(&core, undo).title,
         r"Annuler : Déplacer 2 fichiers → D:\Factures"
     );
+    assert_eq!(row(&core, id).kind, AgentOpKind::Move);
+    // (an undo is not what it undoes)
+    assert_eq!(row(&core, undo).kind, AgentOpKind::Undo);
     let back = moved(2).into_iter().map(|d| match d {
         Done::Moved { from, to } => Done::Moved { from: to, to: from },
         other => other,
