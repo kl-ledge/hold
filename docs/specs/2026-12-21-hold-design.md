@@ -119,7 +119,7 @@ Sous le bouton étoile et sous Ctrl D : une arborescence. Un favori est un dossi
 
 - Une fenêtre à part, avec ses rubriques à gauche : Général, Affichage, Volets et onglets, Raccourcis clavier, Copies, Recherche et index, Ligne de commande, Archives, Visionneuse.
 - **Raccourcis clavier** : 131 actions en 11 catégories ([`docs/shortcuts.md`](../shortcuts.md)), deux combinaisons par action, saisie au clic (« Appuyez sur la combinaison… »), conflit signalé sur place. Schémas : Hold (Total Commander), Explorateur. Importer, exporter, tout rétablir.
-- **Importer depuis Total Commander** : Hold cherche `wincmd.ini` (dossier de Total Commander, puis `%APPDATA%\GHISLER`), dit ce qu'il a trouvé, et reprend au choix les raccourcis, les favoris et leurs sous-menus, les onglets ouverts, les colonnes et les couleurs. Rien n'est écrit dans les fichiers de Total Commander.
+- **Importer depuis Total Commander** *(retiré le 2026-12-25 à la demande du propriétaire : ne se fera pas)* : Hold cherche `wincmd.ini` (dossier de Total Commander, puis `%APPDATA%\GHISLER`), dit ce qu'il a trouvé, et reprend au choix les raccourcis, les favoris et leurs sous-menus, les onglets ouverts, les colonnes et les couleurs. Rien n'est écrit dans les fichiers de Total Commander.
 
 ### Avec Berth
 
@@ -153,7 +153,7 @@ vendor/rustyfiles    la copie figée de rustyfiles, jamais compilée telle quell
 
 ## Questions ouvertes
 
-1. Deux volets par défaut pour qui importe ses réglages de Total Commander ?
+1. Deux volets par défaut pour qui importe ses réglages de Total Commander ? Sans objet depuis le 2026-12-25 : l'import est retiré.
 2. Le style des onglets : tranché le 2026-12-21, « A · Pastilles » (`docs/mockups/lot-1/Onglets.dc.html`).
 3. Les lettres seules : ligne de commande (Total Commander) ou saut rapide ? Le prototype permet d'essayer les deux.
 4. Une archive modifiable dès le lot 4, ou en lecture seule jusqu'au lot 8 ?

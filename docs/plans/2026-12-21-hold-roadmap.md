@@ -64,7 +64,7 @@ Spec : [`2026-12-23-hold-lot-5-design.md`](../specs/2026-12-23-hold-lot-5-design
 
 - Fenêtre Paramètres et ses rubriques.
 - Raccourcis clavier modifiables, schémas Hold et Explorateur, import et export.
-- Import de `wincmd.ini` : raccourcis, favoris et sous-menus, onglets, colonnes, couleurs.
+- ~~Import de `wincmd.ini` : raccourcis, favoris et sous-menus, onglets, colonnes, couleurs.~~ Retiré le 2026-12-25 à la demande du propriétaire : ne se fera pas.
 
 ## Lot 7, avec Berth
 
@@ -81,6 +81,10 @@ Guide : [`../agents.md`](../agents.md) · Spec : [`2026-12-24-hold-agents-design
 - Lire et montrer, par le Hold ouvert : sorti en 0.8.2.
 - Agir, le panneau « Agents », les questions et l'interrupteur de Paramètres : sorti en 0.9.0.
 - Hold démarré par un agent quand il est fermé, `hold-mcp.exe` installé avec Hold, le guide : sorti en 0.9.0.
+
+## Barre latérale
+
+Spec : [`2026-12-25-hold-barre-laterale-design.md`](../specs/2026-12-25-hold-barre-laterale-design.md) · Maquette : [`docs/mockups/barre-laterale/`](../mockups/barre-laterale/). Demandée et validée par le propriétaire le 2026-12-25 : affichée par défaut, réglable, à masquer. Sa section Connexions arrive avec les sources distantes.
 
 ## Sources distantes (après le lot 7)
 

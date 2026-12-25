@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use super::clip_tests::text_of;
 use super::tests::{Feed, dir, file, listed, names, tab_view, under_cursor};
 use super::*;
 use crate::archive::{ArchiveFault, ArchivePlace, Place};
@@ -639,10 +640,7 @@ fn copy_to_clipboard_is_refused_with_its_text() {
     let mut core = entered();
     on(&mut core, "lisez.txt");
     let fx = act(&mut core, Action::CopyPath);
-    assert_eq!(
-        fx.clip,
-        [ClipJob::Text(r"E:\arch\a.zip\lisez.txt".to_string())]
-    );
+    assert_eq!(text_of(&fx), r"E:\arch\a.zip\lisez.txt");
     assert_eq!(act(&mut core, Action::CopyNames).clip.len(), 1);
     assert_eq!(said(&core), None);
 }
@@ -726,10 +724,7 @@ fn the_menu_s_rows_act_on_its_entry() {
     let (core, _) = choose(2, HoldAction::View);
     assert_eq!(core.snapshot().viewer.unwrap().preview.name, "lisez.txt");
     let (_, fx) = choose(2, HoldAction::CopyPath);
-    assert_eq!(
-        fx.clip,
-        [ClipJob::Text(r"E:\arch\a.zip\lisez.txt".to_string())]
-    );
+    assert_eq!(text_of(&fx), r"E:\arch\a.zip\lisez.txt");
     let (core, _) = choose(2, HoldAction::CopyToOther);
     let text = core.snapshot().dialog.unwrap().text;
     assert_eq!(text, "Copier « lisez.txt » vers :");

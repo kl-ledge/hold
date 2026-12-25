@@ -187,6 +187,8 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     showHidden: hidden,
     // lot 6 PR 8: no colour rule
     fileColors: [],
+    // nothing just copied as text
+    copied: null,
     keymap: fixture.keymap,
     update: UPDATES[update],
     // lot 3: no operation, no window (the lot 3 states put theirs with `ops3`)
@@ -1389,6 +1391,20 @@ for (const [scene, [ops, act]] of Object.entries(KEY_SCENES)) {
   });
 }
 
+// The import's dialog on a Total Commander wincmd.ini (the import from Total Commander withdrawn on 25/12: Hold
+// still knows the file and refuses it as a keymap, Importer greyed); « Importer… » picks it (`openPath`)
+LOT6["keys-wincmd"] = keysScene((s) => {
+  s.openPath = "C:\\Users\\moi\\AppData\\Roaming\\GHISLER\\wincmd.ini";
+  s.settings.keys.preview = { state: "totalCommander", path: s.openPath };
+});
+STATES.push({
+  name: "parametres-wincmd",
+  state: "normal",
+  ops6: "keys-wincmd",
+  settingsSection: "Raccourcis clavier",
+  settingsAct: { click: '.hold-keys-head-button >> text="Importer…"' },
+});
+
 // 0.8.1, Raccourcis narrow (spec « Raccourcis clavier », under 1040) and low (« Raccourcis s'ouvre défilé jusqu'à sa
 // recherche »), next to the mockups etroit/Raccourcis760, Raccourcis680, Conflit680 and Raccourcis683x384
 for (const [name, scene, size] of [
@@ -1770,4 +1786,5 @@ STATES.push(
   { name: "agents-reglage-1180x760", state: "normal", ops6: "agents-repos", settingsSection: "Général", size: [1180, 760] },
   { name: "agents-reglage-683x384", state: "normal", ops6: "agents-repos", settingsSection: "Général", size: [683, 384] },
 );
-STATES.at(-1).settingsAct = { scrollEnd: ".hold-set-form" };
+// (under 560 px of height the section scrolls in .hold-set-scroll, not in its form: 0.8.1)
+STATES.at(-1).settingsAct = { scrollEnd: ".hold-set-scroll" };
