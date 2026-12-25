@@ -859,12 +859,21 @@ try {
     # (hold-mcp.exe starts the hold.exe beside it, and the installer does not bring it yet)
     $Beside = Join-Path (Split-Path $Exe) 'hold-mcp.exe'
     Copy-Item $Mcp $Beside
+    $own = Join-Path $env:APPDATA 'Hold\settings.json'
+    $ownBefore = (Test-Path $own) ? [System.IO.File]::ReadAllBytes($own) : $null
+    # (the desktop reads them again as they change: Hold logs, and closes 5 s after the last agent)
+    [Environment]::SetEnvironmentVariable('HOLD_TRACE', '1', 'User')
+    [Environment]::SetEnvironmentVariable('HOLD_IDLE_EXIT', '5', 'User')
+    Start-Sleep -Seconds 2
     try { Test-Background $Beside $Exe $AppData $Work }
     finally {
+        foreach ($name in 'HOLD_TRACE', 'HOLD_IDLE_EXIT') { [Environment]::SetEnvironmentVariable($name, $null, 'User') }
         try { Stop-Agent } catch { Write-Host "the agent: $_" }
         try { Stop-Other } catch { Write-Host "the other program: $_" }
         Get-Process hold -ErrorAction Ignore | Stop-Process -Force
         Remove-Item $Beside
+        if ($null -ne $ownBefore) { [System.IO.File]::WriteAllBytes($own, $ownBefore) }
+        else { Remove-Item $own -ErrorAction Ignore }
     }
 }
 catch {
