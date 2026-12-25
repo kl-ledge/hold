@@ -206,6 +206,8 @@ fn previews_match_fixture() {
 #[test]
 fn disk_usage_matches_fixture() {
     let mut core = state();
+    // (on `..`: the folder shown, a path the same on Linux and Windows)
+    core.act(Action::First, 20, 1);
     let job = core.disk_usage_toggle().disk_usage.unwrap();
     let top = |name: &str, size, dir, done| TopEntry {
         name: name.into(),

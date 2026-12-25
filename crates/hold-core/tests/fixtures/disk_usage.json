@@ -1,6 +1,6 @@
 {
   "running": {
-    "path": "D:\\Projets\\berth/src",
+    "path": "D:\\Projets\\berth",
     "running": true,
     "filesSoFar": 1234,
     "total": 901,
@@ -49,7 +49,7 @@
     "gone": false
   },
   "stopped": {
-    "path": "D:\\Projets\\berth/src",
+    "path": "D:\\Projets\\berth",
     "running": false,
     "filesSoFar": 1234,
     "total": 100006,
