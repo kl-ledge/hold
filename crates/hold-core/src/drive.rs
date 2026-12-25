@@ -1,6 +1,19 @@
-//! A drive letter as the sidebar shows it. Plain data: `hold-win` reads it from Windows.
+//! A drive letter as the sidebar shows it, and Windows' own folders. Plain data: `hold-win`
+//! reads them from Windows.
 
 use std::path::PathBuf;
+
+use crate::settings::FolderId;
+
+/// One of Windows' folders (Bureau, Documents…), where Windows says it is: moved by OneDrive
+/// or a policy included. Read, never created.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KnownFolder {
+    /// Which.
+    pub id: FolderId,
+    /// Where it is.
+    pub path: PathBuf,
+}
 
 /// What kind of drive a letter is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
