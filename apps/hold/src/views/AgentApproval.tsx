@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { agentApprove, agentLater } from "../lib/ipc";
 import { send } from "../lib/send";
 import type { ApprovalItem, ApprovalView } from "../lib/snapshot";
-import { keepFocus, modalKey, tabWithin } from "./modalKeys";
+import { keepFocus, keepRun, modalKey, tabWithin } from "./modalKeys";
 import { useArmed } from "./useArmed";
 
 /** How many paths show before « Tout montrer ». */
@@ -56,7 +56,7 @@ export function AgentApproval({ approval, items }: { approval: ApprovalView; ite
     else if (!box.current || !tabWithin(box.current, event)) modalKey(event, later, refused);
   };
   return (
-    <div className="hold-modal-backdrop" onMouseDown={keepFocus}>
+    <div className="hold-modal-backdrop" onMouseDown={keepFocus} onClick={keepRun}>
       <div
         ref={box}
         role="alertdialog"
