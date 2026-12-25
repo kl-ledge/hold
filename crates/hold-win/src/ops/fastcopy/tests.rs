@@ -1963,6 +1963,37 @@ fn a_file_looked_at_as_it_is_whole_gets_its_name() {
     assert_eq!(std::fs::read(&dst).unwrap(), b"neuf");
 }
 
+/// A temporary file another program holds when it is to go goes at the end of the run, once let go;
+/// one still held stays, and the run ends all the same.
+#[test]
+fn a_temporary_file_held_goes_at_the_end() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let b = Scratch::new("held-part");
+    let t = Tracker::new(Box::new(|_, _, _| {}), Arc::default());
+    let run = Run::new(&t, 1);
+    let held = |name: &str| {
+        let tmp = b.0.join(name);
+        std::fs::write(&tmp, b"en partie").unwrap();
+        // (reading shared, not deleting)
+        let open = std::fs::File::options().read(true).share_mode(1).open(&tmp);
+        drop_part(&tmp, &run);
+        assert!(tmp.exists(), "it is held");
+        (tmp, open.unwrap())
+    };
+    let (soon, open) = held(".a.txt.1-1.holdpart");
+    let (_late, _still) = held(".b.txt.1-2.holdpart");
+    let lets_go = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(400));
+        drop(open);
+    });
+    let since = Instant::now();
+    drop_parts_left(&run);
+    lets_go.join().unwrap();
+    assert!(!soon.exists());
+    assert_eq!(parts_left(&b.0), 1);
+    assert!(since.elapsed() < PARTS_WAIT * 4, "{:?}", since.elapsed());
+}
+
 /// A share that lets files be added and none be renamed or deleted: the copy arrives all the same,
 /// and only the first file (of each thread: one here) leaves its temporary one, which nobody may take
 /// away.
