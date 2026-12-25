@@ -103,6 +103,29 @@ function endWords(end: CompareEndView | null): string {
     .join(" ");
 }
 
+/**
+ * The bilan as the mockup writes it: each count in bold (`<b>4</b> copies vers la droite (8,3 Mo)`), the sizes between
+ * parentheses left plain. The words are Rust's.
+ * @param text - `CompareView.note`.
+ * @returns Its pieces.
+ */
+export function boldCounts(text: string): React.ReactNode[] {
+  const pieces: React.ReactNode[] = [];
+  let depth = 0;
+  let plain = "";
+  // (a number, its thousands apart by a space, outside any parenthesis)
+  for (const part of text.split(/(\d+(?:[\u202f\u00a0 ]\d{3})*|[()])/)) {
+    if (part === "(") depth++;
+    else if (part === ")") depth = Math.max(0, depth - 1);
+    if (depth === 0 && /^\d/.test(part)) {
+      pieces.push(plain, <b key={pieces.length}>{part}</b>);
+      plain = "";
+    } else plain += part;
+  }
+  pieces.push(plain);
+  return pieces.filter((piece) => piece !== "");
+}
+
 /** One side's name, size, date; a dash where the item is missing. */
 function Side({ side, line, at }: { side: CompareSideView | null; line: CompareLineView; at: "left" | "right" }) {
   const cell = (cls: string, text: string | undefined) => (
@@ -242,13 +265,14 @@ export function CompareDialog({ view, under = false }: { view: CompareView; unde
     void compareLines(view.id, start, SLICE)
       .then((slice) => {
         if (slice === null || slice.version < view.version) return;
-        // (answers may come back out of order: one older than the lines on screen never replaces them)
+        // (answers may come back out of order: one older than the lines on screen never replaces them, and a later slice
+        // of another version than theirs is left too: the new version's first slice is already asked for)
         setLines((had) =>
-          slice.version < had.version
+          slice.version < had.version || (start > 0 && slice.version !== had.version)
             ? had
             : {
                 version: slice.version,
-                lines: start === 0 || had.version !== slice.version ? slice.lines : [...had.lines.slice(0, start), ...slice.lines],
+                lines: start === 0 ? slice.lines : [...had.lines.slice(0, start), ...slice.lines],
               },
         );
       })
@@ -393,7 +417,7 @@ export function CompareDialog({ view, under = false }: { view: CompareView; unde
             })}
           </div>
           <div className="hold-cmp-note" role="status">
-            <span>{view.busy ?? [view.note, end].filter(Boolean).join(" ")}</span>
+            <span>{view.busy ?? boldCounts([view.note, end].filter(Boolean).join(" "))}</span>
             {view.busy !== null && (
               <button type="button" className="hold-modal-button" onClick={() => send("compare_stop", compareStop(view.id))}>
                 Arrêter

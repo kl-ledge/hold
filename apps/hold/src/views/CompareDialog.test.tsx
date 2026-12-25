@@ -236,6 +236,44 @@ test("answers back out of order: the older one, come last, does not replace the 
   expect(cells(rows()[1]!)[0]).toBe("v2.txt");
 });
 
+test("a later slice of a newer version, come before that version's first one, is not shown at the top", async () => {
+  const held: { start: number; answer: (version: number) => void }[] = [];
+  invoke.mockImplementation((cmd: string, args: { start: number; count: number }) =>
+    cmd === "compare_lines"
+      ? new Promise((resolve) =>
+          held.push({
+            start: args.start,
+            answer: (v) =>
+              resolve({
+                version: v,
+                start: args.start,
+                total: 450,
+                lines: Array.from({ length: 200 }, (_, i) => line(args.start + i, { left: side(`v${v}-${args.start + i}.txt`, "1 Ko") })),
+              }),
+          }),
+        )
+      : Promise.resolve(undefined),
+  );
+  const { rerender } = render(<CompareDialog view={view({ shown: 450 })} />);
+  await waitFor(() => expect(held).toHaveLength(1));
+  await act(async () => held[0]!.answer(1));
+  expect(rows()).toHaveLength(201);
+  const list = screen.getByRole("table", { name: "Comparaison" });
+  Object.defineProperty(list, "scrollHeight", { value: 6000, configurable: true });
+  Object.defineProperty(list, "clientHeight", { value: 300, configurable: true });
+  list.scrollTop = 5650;
+  fireEvent.scroll(list);
+  rerender(<CompareDialog view={view({ shown: 450, version: 2 })} />);
+  await waitFor(() => expect(held.map((h) => h.start)).toEqual([0, 200, 0]));
+  // (the slice from 200, of version 2, answers first: the version 1 lines stay as they are)
+  await act(async () => held[1]!.answer(2));
+  expect(cells(rows()[1]!)[0]).toBe("v1-0.txt");
+  expect(rows()).toHaveLength(201);
+  await act(async () => held[2]!.answer(2));
+  expect(cells(rows()[1]!)[0]).toBe("v2-0.txt");
+  expect(rows()).toHaveLength(201);
+});
+
 test("the next slice comes when the list is scrolled near its end", async () => {
   slices[1] = Array.from({ length: 450 }, (_, i) => line(i));
   render(<CompareDialog view={view({ shown: 450 })} />);
@@ -399,4 +437,17 @@ test("back from the confirmation, the list has the keyboard again", () => {
   rerender(<CompareDialog view={view()} />);
   expect(screen.queryByRole("dialog", { name: "Synchroniser" })).toBeNull();
   expect(document.activeElement).toBe(screen.getByRole("table", { name: "Comparaison" }));
+});
+
+test("the bilan's counts in bold, the sizes between parentheses plain (mockup)", () => {
+  render(
+    <CompareDialog
+      view={view({ note: "4 copies vers la droite (8,3 Mo), 3 vers la gauche (1,3 Mo). 1 à choisir (≠) : un clic donne un sens. 1 248 identiques." })}
+    />,
+  );
+  const status = screen.getByRole("status");
+  expect([...status.querySelectorAll("b")].map((b) => b.textContent)).toEqual(["4", "3", "1", "1 248"]);
+  expect(status.textContent).toBe(
+    "4 copies vers la droite (8,3 Mo), 3 vers la gauche (1,3 Mo). 1 à choisir (≠) : un clic donne un sens. 1 248 identiques.",
+  );
 });
