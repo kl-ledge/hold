@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
-import type { AgentRowState } from "../lib/snapshot";
+import type { AgentRowState, AgentView } from "../lib/snapshot";
 import { BADGES } from "./agentGlyphs";
-import { type AgentFace, AgentLogo, agentName, initials } from "./agentLogos";
+import { type AgentFace, AgentLogo, agentName, initials, shownName } from "./agentLogos";
 
 afterEach(cleanup);
 
@@ -21,6 +21,30 @@ test("unknown agents have their initials", () => {
 test("the name, with the session's number from the second", () => {
   expect(agentName(claude)).toBe("Claude Code");
   expect(agentName({ ...claude, nth: 2 })).toBe("Claude Code 2");
+});
+
+test("the name an agent gave, shown as its logo names it; as it gave it when no agent goes by it", () => {
+  const agent = (name: string, more: Partial<AgentView> = {}): AgentView => ({
+    name,
+    client: name,
+    harness: null,
+    nth: null,
+    display: name,
+    connected: true,
+    ops: [],
+    ...more,
+  });
+  const agents = [
+    agent("claude-code", { harness: "claude", display: "Claude Code" }),
+    agent("claude-code-2", { harness: "claude", display: "Claude Code", nth: 2 }),
+    agent("mon-script"),
+  ];
+  expect(shownName(agents, "claude-code")).toBe("Claude Code");
+  expect(shownName(agents, "claude-code-2")).toBe("Claude Code 2");
+  // (an unknown harness: Rust's display is the raw name already)
+  expect(shownName(agents, "mon-script")).toBe("mon-script");
+  expect(shownName(agents, "inconnu")).toBe("inconnu");
+  expect(shownName(undefined, "claude-code")).toBe("claude-code");
 });
 
 test("a known harness draws its mark, named for a screen reader and in the tooltip", () => {
