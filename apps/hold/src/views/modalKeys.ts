@@ -1,3 +1,5 @@
+import { keepRunOffPanes } from "../lib/secondPress";
+
 /** Keys a button of a dialog keeps: the focus moves, Space and Entrée press it. */
 const BUTTON_KEYS = new Set(["Tab", " ", "Enter", "Shift", "Control", "Alt"]);
 
@@ -39,6 +41,15 @@ const TAKES_FOCUS = "button, input, select, textarea, label, a, [tabindex]";
  */
 export function keepFocus(event: React.MouseEvent): void {
   if (!(event.target instanceof Element && event.target.closest(TAKES_FOCUS))) event.preventDefault();
+}
+
+/**
+ * A click in a window over the panes that an answer closes: the presses that follow it in a hurry never reach the panes
+ * behind (a double click there opens a file, or runs a program). The next window hears them.
+ * @param event - The `click`.
+ */
+export function keepRun(event: React.MouseEvent): void {
+  keepRunOffPanes(event, ".hold-modal-backdrop");
 }
 
 /**
