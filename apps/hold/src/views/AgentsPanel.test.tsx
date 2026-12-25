@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import fixture from "../../../../crates/hold-core/tests/fixtures/agents.json";
 import type { AgentOpView, AgentView, AgentsView } from "../lib/snapshot";
@@ -7,7 +7,7 @@ import type { AgentOpView, AgentView, AgentsView } from "../lib/snapshot";
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
 
-const { AgentsPanel } = await import("./AgentsPanel");
+const { AgentsPanel, ago } = await import("./AgentsPanel");
 
 beforeEach(() => {
   invoke.mockReset();
@@ -99,6 +99,27 @@ test("where from and where to: the folder's name, the whole path in its tooltip;
   cleanup();
   render(panelOf(one({ state: "done", from: null, to: null, endedAt: Date.now() - 120_000 })));
   expect(document.querySelector(".hold-agents-flow time")!.textContent).toBe("il y a 2 min");
+});
+
+test("how long ago a line ended: just now, minutes, hours, days", () => {
+  const now = 1_797_780_780_000;
+  const before = (ms: number) => ago(now - ms, now);
+  expect([0, 59_999].map(before)).toEqual(["à l’instant", "à l’instant"]);
+  expect([60_000, 2 * 60_000, 59 * 60_000 + 59_999].map(before)).toEqual(["il y a 1 min", "il y a 2 min", "il y a 59 min"]);
+  expect([60 * 60_000, 23 * 3_600_000 + 3_599_999].map(before)).toEqual(["il y a 1 h", "il y a 23 h"]);
+  expect([24 * 3_600_000, 5 * 24 * 3_600_000].map(before)).toEqual(["il y a 1 j", "il y a 5 j"]);
+});
+
+test("the panel open, the time a line ended is told again each minute", () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(1_797_780_780_000);
+  render(panelOf(one({ state: "done", from: "D:\\Factures", endedAt: Date.now() - 30_000 })));
+  const time = () => document.querySelector(".hold-agents-flow time")!.textContent;
+  expect(time()).toBe("· à l’instant");
+  act(() => vi.advanceTimersByTime(60_000));
+  expect(time()).toBe("· il y a 1 min");
+  act(() => vi.advanceTimersByTime(60 * 60_000));
+  expect(time()).toBe("· il y a 1 h");
 });
 
 test("a line's name has no trailing comma when its state has no words", () => {
