@@ -60,7 +60,8 @@ function UpdatePill({ update }: { update: UpdateView }) {
 /**
  * The 40 px title bar Hold draws: Hold's coral mark and « Fichiers » on the left, Ctrl F's field
  * (lot 5) in the middle of the window, and on the right the update's pill when there is one, the
- * copies' indicator while the copies window is tucked away, the agents' once one came, then « Deux volets » (Ctrl F11), the
+ * copies' indicator while the copies window is tucked away, the agents' once one came, then « Barre latérale » (Ctrl Maj B),
+ * « Deux volets » (Ctrl F11), the
  * gear of Paramètres (Ctrl ,, lot 6, mockup `canvas/Main.dc.html`), Réduire, Agrandir and Fermer.
  * The active folder's path is not here: each pane's path line has it (the owner's choice,
  * 2026-12-24). The grips (all that is neither the field nor a button) drag the window and
@@ -70,7 +71,7 @@ function UpdatePill({ update }: { update: UpdateView }) {
  * Paramètres (or brings it to the front); `indicator`, the copies'
  * indicator or `null`; `agents`, the agents' or `null`; `agentsOpen`, their panel shows; `onAgents`,
  * opens or closes it; `search`, « Rechercher partout » or `null`; `indexTip`, its tooltip;
- * `searchRef`, its handle (Ctrl F).
+ * `searchRef`, its handle (Ctrl F); `sidebar`, the sidebar's button: drawn (`shown`), on which side, and what a click does.
  * @returns The title bar.
  */
 export function TitleBar({
@@ -85,6 +86,7 @@ export function TitleBar({
   search = null,
   indexTip = "",
   searchRef,
+  sidebar = null,
 }: {
   update: UpdateView;
   split: boolean;
@@ -97,6 +99,7 @@ export function TitleBar({
   search?: SearchView | null;
   indexTip?: string;
   searchRef?: Ref<SearchFieldHandle>;
+  sidebar?: { shown: boolean; right: boolean; onToggle: () => void } | null;
 }) {
   const win = getCurrentWindow();
   return (
@@ -113,6 +116,23 @@ export function TitleBar({
         <UpdatePill update={update} />
         {indicator && <CopiesIndicator indicator={indicator} />}
         {agents && <AgentsIndicator view={agents} open={agentsOpen} onToggle={onAgents} />}
+        {sidebar && (
+          <button
+            type="button"
+            className="hold-titlebtn"
+            aria-label="Barre latérale"
+            title="Barre latérale"
+            aria-pressed={sidebar.shown}
+            data-side-toggle
+            onClick={sidebar.onToggle}
+          >
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24">
+              <rect x="3" y="4" width="18" height="16" rx="2" />
+              <path d={`M${sidebar.right ? 15 : 9} 4v16`} />
+              <rect className="is-fill" x={sidebar.right ? 15 : 4} y="5" width="5" height="14" />
+            </svg>
+          </button>
+        )}
         <button type="button" className="hold-titlebtn" aria-label="Deux volets" title="Deux volets" aria-pressed={split} onClick={onSplit}>
           <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24">
             <rect x="3" y="4" width="18" height="16" rx="2" />
