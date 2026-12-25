@@ -499,7 +499,45 @@ fn split_existing(p: &Path) -> (PathBuf, String) {
     (dir, rest)
 }
 
-static STAGE: AtomicU64 = AtomicU64::new(0);
+/// Adds what a part of an operation did, `part`, to what it did before. Every field is named: one
+/// added to [`Outcome`] does not compile until it is known what becomes of it here.
+fn merge(all: &mut Outcome, part: Outcome) {
+    let Outcome {
+        done,
+        failed,
+        cancelled,
+        fatal,
+        changed,
+        seen,
+        locked,
+        archive,
+        files,
+        unverified,
+        open_ended,
+        links,
+        links_named,
+        skipped,
+        copy,
+        program,
+    } = part;
+    all.done.extend(done);
+    all.failed.extend(failed);
+    all.cancelled |= cancelled;
+    all.fatal = all.fatal.take().or(fatal);
+    all.changed += changed;
+    all.seen.extend(seen);
+    all.locked = all.locked.or(locked);
+    all.archive = all.archive.take().or(archive);
+    all.files += files;
+    all.unverified |= unverified;
+    all.open_ended |= open_ended;
+    all.links += links;
+    all.links_named.extend(links_named);
+    all.links_named.truncate(LINKS_NAMED);
+    all.skipped += skipped;
+    all.copy = all.copy.take().or(copy);
+    all.program |= program;
+}
 
 /// How many items go to the bin at once.
 const TOGETHER: usize = 500;
@@ -764,7 +802,15 @@ impl<'a> Run<'a> {
                 Mode::Move => Done::Moved { from, to },
             });
         }
+        self.take_copies(t);
         self.result(t, result, sources);
+    }
+
+    /// The copies a move made of what then stayed where it was: what they are, for its undo too.
+    fn take_copies(&mut self, t: &Tracker) {
+        for (from, to) in lock(&t.copies).drain(..) {
+            self.out.done.push(Done::Copied { from, to });
+        }
     }
 
     fn take_binned(&mut self, t: &Tracker) {
@@ -796,6 +842,7 @@ impl<'a> Run<'a> {
                 Left::Bin(NotForBin::NoRoom) => words::BIN_FULL,
                 Left::Bin(NotForBin::Unmeasured) => words::BIN_UNMEASURED,
                 Left::NotDone => words::NOT_DONE,
+                Left::NotCopied => words::NOT_COPIED,
                 Left::HasLink => words::HAS_LINK,
                 Left::NotWhole => words::NOT_WHOLE,
                 Left::SourceStays => words::SOURCE_STAYS,
@@ -996,15 +1043,14 @@ impl<'a> Run<'a> {
             }
             return;
         }
-        let stage = folder.join(format!(
-            ".{name}.{}-{}.holdstage",
-            std::process::id(),
-            STAGE.fetch_add(1, Ordering::Relaxed)
-        ));
-        if let Err(e) = std::fs::create_dir(&stage) {
-            self.out.fatal = Some(code_text(e.raw_os_error().unwrap_or(0)));
-            return;
-        }
+        let named = |n| folder.join(format!(".{name}.{}-{n}.holdstage", std::process::id()));
+        let stage = match fileops::new_staging(&named) {
+            Ok(stage) => stage,
+            Err(e) => {
+                self.out.fatal = Some(code_text(e.raw_os_error().unwrap_or(0)));
+                return;
+            }
+        };
         let kind = match mode {
             Mode::Copy => Transfer::Copy,
             Mode::Move => Transfer::Move,
@@ -1012,7 +1058,23 @@ impl<'a> Run<'a> {
         let result = fastcopy::transfer(kind, std::slice::from_ref(&src.path), &stage, t.clone());
         let staged = path::join(&stage, &src.name);
         let placed = exists(&staged) && !self.ctl.cancelled() && place(self, &staged, &to);
-        if placed {
+        let stays = !lock(&t.copies).is_empty();
+        if placed && stays {
+            // (a move whose source did not all go: each by its place, no longer the staging one)
+            let at = |p: &mut PathBuf| {
+                let inside = p.strip_prefix(&staged).map(Path::to_path_buf);
+                *p = match inside {
+                    Ok(inside) if !inside.as_os_str().is_empty() => to.join(inside),
+                    _ => to.clone(),
+                };
+            };
+            lock(&t.copies).iter_mut().for_each(|(_, p)| at(p));
+            for (from, mut to) in std::mem::take(&mut *lock(&t.results)) {
+                at(&mut to);
+                self.out.done.push(Done::Moved { from, to });
+            }
+            self.take_copies(t);
+        } else if placed {
             self.out.done.push(match mode {
                 Mode::Copy => Done::Copied {
                     from: src.path.clone(),
@@ -1091,10 +1153,7 @@ impl<'a> Run<'a> {
     }
 
     fn merge(&mut self, other: Outcome) {
-        self.out.done.extend(other.done);
-        self.out.failed.extend(other.failed);
-        self.out.fatal = self.out.fatal.take().or(other.fatal);
-        self.out.changed += other.changed;
+        merge(&mut self.out, other);
     }
 
     /// What has each name when its turn comes: an item that another replaced while the operation
@@ -1623,6 +1682,46 @@ mod tests {
             drive_of(Path::new(r"\\serveur\partage\x")),
             r"\\serveur\partage"
         );
+    }
+
+    /// What each part of an operation says is in what the whole says.
+    #[test]
+    fn the_parts_of_an_operation_lose_nothing() {
+        let part = |n: usize| Outcome {
+            done: vec![Done::Created {
+                path: PathBuf::from(n.to_string()),
+            }],
+            failed: vec![Failure {
+                name: n.to_string(),
+                message: String::new(),
+                check: None,
+            }],
+            cancelled: n == 1,
+            fatal: (n == 1).then(|| "fatal".into()),
+            changed: 1,
+            seen: Vec::new(),
+            locked: (n == 1).then_some(true),
+            archive: (n == 1).then(|| "a.zip".into()),
+            files: 2,
+            unverified: n == 1,
+            open_ended: n == 1,
+            links: 15,
+            links_named: (0..15).map(|i| format!("{n}-{i}")).collect(),
+            skipped: 3,
+            copy: (n == 1).then(|| "copie".into()),
+            program: n == 1,
+        };
+        let mut all = Outcome::default();
+        merge(&mut all, part(1));
+        merge(&mut all, part(2));
+        let one = part(1);
+        assert_eq!((all.done.len(), all.failed.len()), (2, 2));
+        assert_eq!((all.changed, all.files, all.skipped), (2, 4, 6));
+        assert_eq!((all.links, all.links_named.len()), (30, LINKS_NAMED));
+        assert_eq!(all.links_named[..15], one.links_named);
+        assert!(all.cancelled && all.unverified && all.open_ended && all.program);
+        let once = (all.fatal, all.locked, all.archive, all.copy);
+        assert_eq!(once, (one.fatal, one.locked, one.archive, one.copy));
     }
 
     /// The real engine on folders of the test's own; the bin keeps nothing of them.
@@ -2968,6 +3067,62 @@ mod tests {
                 assert!(back.failed.is_empty() && back.fatal.is_none(), "{back:?}");
                 assert_eq!(names(&at("cible")), ["dedans.txt"], "{mode:?}");
                 assert!(at("d").join("lien").join("dedans.txt").exists());
+            }
+        }
+
+        /// An agent's copy beside itself is a copy as another: what it leaves out is told.
+        #[test]
+        fn a_quiet_duplicate_tells_the_links_it_leaves_out() {
+            let b = Scratch::new("quiet-double");
+            let at = |n: &str| b.0.join(n);
+            let folders = [at("d"), at("autre").join("e")];
+            for d in &folders {
+                std::fs::create_dir_all(d).unwrap();
+                std::fs::write(d.join("dedans.txt"), "x").unwrap();
+                let mut mklink = std::process::Command::new("cmd");
+                let mklink = mklink.args(["/c", "mklink", "/J"]);
+                let made = mklink.arg(d.join("lien")).arg(&b.0);
+                assert!(made.output().is_ok_and(|o| o.status.success()));
+            }
+            // (each in its own folder: two parts)
+            let out = quietly(Work::Duplicate {
+                sources: folders.iter().map(|d| source(d)).collect(),
+                name: None,
+            });
+            assert!(out.failed.is_empty() && out.fatal.is_none(), "{out:?}");
+            assert_eq!(out.done.len(), 2, "{out:?}");
+            assert_eq!(out.links, 2);
+            assert_eq!(out.links_named, [r"d\lien", r"e\lien"]);
+        }
+
+        /// A copy under another name, where a killed Hold left its staging folders.
+        #[test]
+        fn a_staging_folder_left_there_is_not_ours() {
+            let b = Scratch::new("left-there");
+            let at = |n: &str| b.0.join(n);
+            std::fs::create_dir(at("cible")).unwrap();
+            std::fs::write(at("a.txt"), "x").unwrap();
+            let old = |n| at("cible").join(format!(".b.txt.{}-{n}.holdstage", std::process::id()));
+            for n in 0..200 {
+                std::fs::create_dir(old(n)).unwrap();
+                std::fs::write(old(n).join("a.txt"), "avant").unwrap();
+            }
+            let out = engine().run(
+                &Work::Transfer {
+                    mode: Mode::Copy,
+                    sources: vec![source(&at("a.txt"))],
+                    dest: at("cible").join("b.txt"),
+                    folder: false,
+                    on_conflict: OnConflict::Ask,
+                    answers: Vec::new(),
+                    asked: Vec::new(),
+                },
+                &OpCtl::answering(|_| panic!("nothing is taken")),
+            );
+            assert!(out.fatal.is_none() && out.failed.is_empty(), "{out:?}");
+            assert_eq!(std::fs::read(at("cible").join("b.txt")).unwrap(), b"x");
+            for n in 0..200 {
+                assert_eq!(std::fs::read(old(n).join("a.txt")).unwrap(), b"avant");
             }
         }
 

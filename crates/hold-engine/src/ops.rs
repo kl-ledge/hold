@@ -674,6 +674,8 @@ pub mod words {
     pub const BIN_UNMEASURED: &str = "Hold n'a pas pu vérifier que la corbeille a la place de cet élément : il est laissé tel quel.";
     /// The shell's engine stopped before this item.
     pub const NOT_DONE: &str = "Windows s'est arrêté avant cet élément : il est laissé tel quel.";
+    /// Something in a folder an agent copied, which the copy has not.
+    pub const NOT_COPIED: &str = "Cet élément n'a pas été copié : il manque dans la copie de son dossier. L'original est intact.";
     /// An agent's move to another volume of what is or holds a link.
     pub const HAS_LINK: &str = "Cet élément est un lien ou en contient un, qui ne passe pas d'un disque à l'autre : il n'a pas été déplacé.";
     /// An agent's move to another volume that could not copy everything.

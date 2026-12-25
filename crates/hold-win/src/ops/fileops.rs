@@ -26,7 +26,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use windows::Win32::Foundation::{E_ABORT, E_FAIL, ERROR_CANCELLED};
@@ -365,6 +365,9 @@ pub struct Tracker {
     /// The links a [`quiet`](Tracker::quiet) copy left out, for the shell's engine makes an empty
     /// folder of one: each from the folder its source is in.
     pub links: Mutex<Vec<PathBuf>>,
+    /// The copies a [`quiet`](Tracker::quiet) move made of what did not then go from its old place
+    /// ([`Left::SourceStays`]): each source, still there, and its copy.
+    pub copies: Mutex<Vec<(PathBuf, PathBuf)>>,
     /// A test's: a quiet move goes as onto another volume.
     #[cfg(test)]
     pub(crate) far: bool,
@@ -382,6 +385,8 @@ pub enum Left {
     Bin(NotForBin),
     /// The shell's engine stopped before it.
     NotDone,
+    /// It is in a folder that was copied, and is not in the copy.
+    NotCopied,
     /// It is or holds a link, which does not go to another volume: nothing of it was moved.
     HasLink,
     /// Something in it could not be copied to the other volume: nothing of it was moved.
@@ -437,6 +442,7 @@ impl Tracker {
             quiet: false,
             left: Mutex::default(),
             links: Mutex::default(),
+            copies: Mutex::default(),
             #[cfg(test)]
             far: false,
         }
@@ -444,17 +450,19 @@ impl Tracker {
 
     /// What the shell's engine says of a try at `item`. It may try one again after an error
     /// (measured: a folder with a file refused in it is gone through twice): for a quiet operation,
-    /// whose items are named to an agent, the last try is what became of the item. The person's
-    /// failures are told as they come.
-    fn tried(&self, hr: HRESULT, item: Option<PathBuf>) {
+    /// whose items are named to an agent, the last refusal is what became of the item, unless what it
+    /// `made` of it is there: a code that is no error does not say so (« ignored » is one). The
+    /// person's failures are told as they come.
+    fn tried(&self, hr: HRESULT, item: Option<PathBuf>, made: Option<&Path>) {
+        let there = || made.is_some_and(|p| std::fs::symlink_metadata(p).is_ok());
         let mut failures = lock(&self.failures);
         if self.quiet && item.is_some() && !is_stop(hr) {
             let before = failures.iter().position(|(_, p)| *p == item);
             match (before, hr.is_err()) {
                 (Some(at), true) => failures[at].0 = hr,
-                (Some(at), false) => drop(failures.remove(at)),
+                (Some(at), false) if there() => drop(failures.remove(at)),
                 (None, true) => failures.push((hr, item)),
-                (None, false) => {}
+                (_, false) => {}
             }
         } else if hr.is_err() {
             failures.push((hr, item));
@@ -635,12 +643,14 @@ impl Sink {
     /// For a quiet operation about to put `from` at `at`, where something is: the engine would
     /// replace it, or merge a folder in it, for each question is answered « yes ». It may do so with
     /// what it made itself of the same item (it tries one again after an error in it); else it is
-    /// ended. (In a staging folder nothing else is; this is a second lock.)
+    /// ended, and the item told. (In a staging folder nothing else is, but a second name that differs
+    /// by its case only.)
     fn over(&self, from: Option<PathBuf>, at: &Path) -> windows_core::Result<()> {
         let made = lock(&self.made).get(&path_key(at)).cloned();
         if made.is_some() && made == from {
             return Ok(());
         }
+        lock(&self.tracker.left).extend(from.map(|p| (p, Left::NotCopied)));
         Err(ERROR_CANCELLED.to_hresult().into())
     }
 
@@ -661,11 +671,12 @@ impl Sink {
 
     fn record(&self, hr: HRESULT, src: Ref<IShellItem>, created: Ref<IShellItem>) {
         let src = fs_path(src).map(|p| self.asked.name(p));
-        self.tracker.tried(hr, src.clone());
+        let created = fs_path(created);
+        self.tracker.tried(hr, src.clone(), created.as_deref());
         if hr.is_err() {
             return;
         }
-        if let (Some(a), Some(b)) = (src, fs_path(created)) {
+        if let (Some(a), Some(b)) = (src, created) {
             if lock(&self.there_before).contains(&path_key(&b)) {
                 return;
             }
@@ -1084,6 +1095,11 @@ pub(super) fn told_apart(
     tracker: &Tracker,
 ) -> anyhow::Result<bool> {
     lock(&tracker.failures).retain(|(hr, _)| !is_stop(*hr));
+    // (a pass its sink ended is an error of the engine, « cancelled by the user »)
+    let done = done.or_else(|e| match e.downcast_ref::<windows_core::Error>() {
+        Some(stopped) if is_stop(stopped.code()) => Ok(false),
+        _ => Err(e),
+    });
     if done? || tracker.cancelled() {
         return Ok(!tracker.cancelled());
     }
@@ -1091,6 +1107,27 @@ pub(super) fn told_apart(
     let silent = items.iter().filter(|p| !told.contains(*p));
     lock(&tracker.left).extend(silent.map(|p| (p.clone(), Left::NotDone)));
     Ok(true)
+}
+
+/// Makes a staging folder, whose path `named` gives from a number: one of this process's own, never
+/// one that is there (a killed Hold leaves its own, and Windows gives its number again).
+///
+/// # Errors
+///
+/// What the disk says, but for a name that is taken.
+pub fn new_staging(named: &dyn Fn(u32) -> PathBuf) -> std::io::Result<PathBuf> {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    // (more than anyone's kills leave; and a disk that says so of any name does not hold it here)
+    const TRIES: u32 = 10_000;
+    let mut tries = 0;
+    loop {
+        let at = named(NEXT.fetch_add(1, Ordering::Relaxed));
+        tries += 1;
+        match std::fs::create_dir(&at) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && tries < TRIES => {}
+            made => return made.map(|()| at),
+        }
+    }
 }
 
 /// Whether `hr` is the end of a pass, and no refusal of the item it is given for.
@@ -1779,13 +1816,20 @@ mod tests {
         for quiet in [true, false] {
             let mut t = Tracker::new(Box::new(|_, _, _| {}), Arc::default());
             t.quiet = quiet;
-            t.tried(dest, Some(a.clone()));
-            t.tried(dest, Some(b.clone()));
-            t.tried(plain, Some(a.clone()));
+            t.tried(dest, Some(a.clone()), None);
+            t.tried(dest, Some(b.clone()), None);
+            t.tried(plain, Some(a.clone()), None);
             let told = lock(&t.failures).clone();
             if quiet {
                 assert_eq!(told, [(plain, Some(a.clone())), (dest, Some(b.clone()))]);
-                t.tried(HRESULT(0), Some(b.clone()));
+                // (« ignored » is no error for the shell: only what is there was done)
+                let ignored = HRESULT(0x0027_0002);
+                for (code, made) in [(ignored, None), (HRESULT(0), Some(b.as_path()))] {
+                    t.tried(code, Some(b.clone()), made);
+                    assert_eq!(lock(&t.failures).len(), 2);
+                }
+                let there = std::env::temp_dir();
+                t.tried(HRESULT(0), Some(b.clone()), Some(&there));
                 assert_eq!(*lock(&t.failures), [(plain, Some(a.clone()))]);
             } else {
                 assert_eq!(told.len(), 3);

@@ -489,11 +489,149 @@ fn a_move_by_the_shell_is_whole_or_not_at_all() {
     if let Some(_shut) = Shut::new(&[(&at(r"d\a.txt"), "DE"), (&at("d"), "DC")]) {
         let t = go("d");
         assert_eq!(left(&t), [(at("d"), Left::SourceStays)]);
+        let stays = (at(r"d\a.txt"), at(r"cible\d\a.txt"));
+        assert_eq!(*lock(&t.copies), [stays]);
         assert_eq!(std::fs::read(at(r"cible\d\a.txt")).unwrap(), b"a");
         assert!(at(r"d\a.txt").exists() && !at(r"d\sous\b.txt").exists());
         assert_eq!(undo(&t), 1);
         assert_eq!(std::fs::read(at(r"d\sous\b.txt")).unwrap(), b"b");
     }
+}
+
+/// The copies whose source all stays are one: the undo takes it whole.
+#[test]
+fn a_source_that_does_not_go_at_all_leaves_one_copy() {
+    if guard::not_run_without_shell("quiet_tests::a_source_that_does_not_go_at_all_leaves_one_copy")
+    {
+        return;
+    }
+    let s = Scratch::new("quiet-stays");
+    let at = |n: &str| s.0.join(n);
+    std::fs::create_dir_all(at("d")).unwrap();
+    std::fs::create_dir(at("cible")).unwrap();
+    std::fs::write(at(r"d\a.txt"), "a").unwrap();
+    let shut = Shut::new(&[(&at(r"d\a.txt"), "DE"), (&at("d"), "DC,DE"), (&s.0, "DC")]);
+    let Some(_shut) = shut else { return };
+    let mut t = quiet();
+    t.far = true;
+    let t = Arc::new(t);
+    let (from, to, mine) = (at("d"), at("cible"), t.clone());
+    let done = in_time(move || fileops::transfer_tracked(Transfer::Move, &[from], &to, mine));
+    assert!(done.unwrap());
+    assert_eq!(left(&t), [(at("d"), Left::SourceStays)]);
+    assert!(lock(&t.results).is_empty());
+    assert_eq!(*lock(&t.copies), [(at("d"), at(r"cible\d"))]);
+}
+
+/// A pass of the shell's engine that ends inside a folder: the copy is there with what it has, and
+/// all it has not is named.
+#[test]
+fn a_copy_cut_short_names_what_it_has_not() {
+    if guard::not_run_without_shell("quiet_tests::a_copy_cut_short_names_what_it_has_not") {
+        return;
+    }
+    let s = Scratch::new("quiet-short-copy");
+    let at = |n: &str| s.0.join(n);
+    std::fs::create_dir_all(at(r"d\zz\fond")).unwrap();
+    std::fs::create_dir(at("cible")).unwrap();
+    std::fs::write(at("dernier.txt"), "x").unwrap();
+    for f in ["a.txt", "f.txt", "z.txt", r"zz\b.txt"] {
+        std::fs::write(at("d").join(f), "x").unwrap();
+    }
+    // (a name of the staging folder is taken as the engine comes to it, which ends the pass)
+    let cible = at("cible");
+    let t = Arc::new(as_f_goes(move || {
+        for e in std::fs::read_dir(&cible).unwrap().flatten() {
+            let _ = std::fs::create_dir(e.path().join(r"d\z.txt"));
+        }
+    }));
+    let (from, to, mine) = ([at("d"), at("dernier.txt")], at("cible"), t.clone());
+    let done = in_time(move || fileops::transfer_tracked(Transfer::Copy, &from, &to, mine));
+    assert!(done.unwrap());
+    assert_eq!(*lock(&t.results), [(at("d"), at(r"cible\d"))]);
+    assert!(at(r"cible\d\f.txt").is_file());
+    let mut told = left(&t);
+    told.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut want = vec![
+        (at(r"d\z.txt"), Left::NotCopied),
+        (at("dernier.txt"), Left::NotDone),
+    ];
+    // (the shell goes through folders first or last)
+    if !at(r"cible\d\zz").exists() {
+        want.insert(1, (at(r"d\zz"), Left::NotCopied));
+    }
+    assert_eq!(told, want);
+    assert!(refused(&t).is_empty());
+}
+
+/// Two names that differ by their case only, in a folder of WSL or one set so: the place has one,
+/// and the other is named; a move takes nothing away.
+#[test]
+fn names_that_differ_by_case_are_not_one() {
+    if guard::not_run_without_shell("quiet_tests::names_that_differ_by_case_are_not_one") {
+        return;
+    }
+    let s = Scratch::new("quiet-case");
+    let at = |n: &str| s.0.join(n);
+    std::fs::create_dir(at("d")).unwrap();
+    std::fs::create_dir(at("cible")).unwrap();
+    let mut fsutil = std::process::Command::new("fsutil");
+    let fsutil = fsutil.args(["file", "setCaseSensitiveInfo"]).arg(at("d"));
+    let _ = fsutil.arg("enable").output();
+    for f in ["Makefile", "makefile"] {
+        std::fs::write(at("d").join(f), "x").unwrap();
+    }
+    if std::fs::read_dir(at("d")).unwrap().count() < 2 {
+        eprintln!("NOT RUN: no folder with names that differ by case here");
+        return;
+    }
+    let go = |kind| {
+        let mut t = quiet();
+        t.far = true;
+        let t = Arc::new(t);
+        let (from, to, mine) = (at("d"), at("cible"), t.clone());
+        let done = in_time(move || fileops::transfer_tracked(kind, &[from], &to, mine));
+        assert!(done.unwrap());
+        t
+    };
+    let t = go(Transfer::Copy);
+    let told = left(&t);
+    assert_eq!(told.len(), 1, "{told:?} {:?}", refused(&t));
+    assert!(told[0].0.starts_with(at("d")) && told[0].1 == Left::NotCopied);
+    std::fs::remove_dir_all(at(r"cible\d")).unwrap();
+    let t = go(Transfer::Move);
+    assert!(
+        left(&t).contains(&(at("d"), Left::NotWhole)),
+        "{:?}",
+        left(&t)
+    );
+    assert_eq!(std::fs::read_dir(at("d")).unwrap().count(), 2);
+    assert!(!at(r"cible\d").exists());
+}
+
+/// The staging folder a killed Hold left, with the same number of process: another is taken, and
+/// that one stays with what is in it.
+#[test]
+fn a_staging_folder_left_there_is_not_ours() {
+    if guard::not_run_without_shell("quiet_tests::a_staging_folder_left_there_is_not_ours") {
+        return;
+    }
+    let s = Scratch::new("quiet-left-there");
+    let at = |n: &str| s.0.join(n);
+    std::fs::create_dir_all(at("cible")).unwrap();
+    std::fs::write(at("a.txt"), "x").unwrap();
+    for n in 0..200 {
+        let old = at("cible").join(format!(".{:x}-{n:x}.holdstage", std::process::id()));
+        std::fs::create_dir(&old).unwrap();
+        std::fs::write(old.join("a.txt"), "avant").unwrap();
+    }
+    let t = Arc::new(quiet());
+    let (from, to, mine) = (at("a.txt"), at("cible"), t.clone());
+    let done = in_time(move || fileops::transfer_tracked(Transfer::Copy, &[from], &to, mine));
+    assert!(done.unwrap());
+    assert!(refused(&t).is_empty(), "{:?}", refused(&t));
+    assert_eq!(std::fs::read(at(r"cible\a.txt")).unwrap(), b"x");
+    assert_eq!(stages(&at("cible")), 200);
 }
 
 /// The shell's engine makes an empty folder of a junction it copies: the link is told as left out,
