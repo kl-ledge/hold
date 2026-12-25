@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { agentApprove, agentLater } from "../lib/ipc";
 import { send } from "../lib/send";
 import type { ApprovalItem, ApprovalView } from "../lib/snapshot";
+import { AgentLogo, agentName, type AgentFace } from "./agentLogos";
 import { keepFocus, keepRun, modalKey, tabWithin } from "./modalKeys";
 import { useArmed } from "./useArmed";
 
@@ -32,10 +33,12 @@ function fate(items: readonly ApprovalItem[]): string {
  * question stays in the panel), « Refuser », which has the keyboard, and « Supprimer définitivement ». Entrée refuses; a
  * click, or Tab to the red button, is needed to delete. A key held down presses nothing: the one that opened the window
  * does not answer it, nor does the second click of the double click that did: the red button waits 500 ms.
- * @param props - `approval`, the snapshot's; `items`, every one, its path whole.
+ * The agent's logo, with the badge of a request, is beside the title (mockup `agents-visuel`, `dlg`); all the rest stays
+ * (coord's decision, 2026-12-25).
+ * @param props - `approval`, the snapshot's; `items`, every one, its path whole; `face`, the agent who asks, when known.
  * @returns The window over everything.
  */
-export function AgentApproval({ approval, items }: { approval: ApprovalView; items: readonly ApprovalItem[] }) {
+export function AgentApproval({ approval, items, face }: { approval: ApprovalView; items: readonly ApprovalItem[]; face?: AgentFace | undefined }) {
   const [all, setAll] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLUListElement>(null);
@@ -66,9 +69,12 @@ export function AgentApproval({ approval, items }: { approval: ApprovalView; ite
         className="hold-modal is-wide hold-agents-approval"
         onKeyDown={onKeyDown}
       >
-        <div className="hold-modal-title">{title}</div>
+        <div className="hold-agents-top">
+          {face && <AgentLogo agent={face} state="approval" />}
+          <div className="hold-modal-title">{title}</div>
+        </div>
         <div id={sentence} className="hold-modal-text">
-          <b className="hold-agents-asker">{approval.agent}</b> le demande. {fate(items)}
+          <b className="hold-agents-asker">{face ? agentName(face) : approval.agent}</b> le demande. {fate(items)}
         </div>
         <div className="hold-agents-paths">
           <ul ref={list} aria-label="Éléments à supprimer" className="hold-modal-names" tabIndex={-1}>
