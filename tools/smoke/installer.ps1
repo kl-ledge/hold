@@ -13,8 +13,8 @@ function Invoke-Setup([string]$Program, [string]$Arguments) {
     $setup.ExitCode
 }
 
-# A client that starts hold-mcp.exe again as soon as it ends, until the file $Stop is there. The job
-# gives how many times it started it.
+# A client that starts hold-mcp.exe again as soon as it ends, and has it call Hold five times a
+# second, until the file $Stop is there. The job gives how many times it started it.
 function Start-StubbornClient([string]$Program, [string]$Stop) {
     Start-ThreadJob -ArgumentList $Program, $Stop {
         param($Program, $Stop)
@@ -23,17 +23,30 @@ function Start-StubbornClient([string]$Program, [string]$Stop) {
         $start.CreateNoWindow = $true
         # (kept open: hold-mcp.exe ends with its stdin)
         $start.RedirectStandardInput = $true
+        $start.RedirectStandardOutput = $true
+        $hello = '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"client obstiné","version":"1"}}}'
+        $start.StandardInputEncoding = [System.Text.UTF8Encoding]::new($false)
         $starts = 0
+        $turn = 0
         $running = $null
         while (-not (Test-Path $Stop)) {
-            if (-not $running -or $running.HasExited) {
-                try {
+            try {
+                if (-not $running -or $running.HasExited) {
+                    $running = $null
                     $running = [System.Diagnostics.Process]::Start($start)
                     $starts++
+                    # (read, and dropped)
+                    $running.BeginOutputReadLine()
+                    $running.StandardInput.WriteLine($hello)
+                    $running.StandardInput.WriteLine('{"jsonrpc":"2.0","method":"notifications/initialized"}')
                 }
-                # (it is being replaced)
-                catch { $running = $null }
+                if (++$turn % 10 -eq 0) {
+                    $running.StandardInput.WriteLine('{"jsonrpc":"2.0","id":' + $turn + ',"method":"tools/call","params":{"name":"status","arguments":{}}}')
+                }
+                $running.StandardInput.Flush()
             }
+            # (it is being replaced, or was just ended)
+            catch { Write-Verbose "$_" }
             Start-Sleep -Milliseconds 20
         }
         if ($running -and -not $running.HasExited) { $running.Kill(); $running.WaitForExit() }
@@ -48,33 +61,70 @@ function Set-Older([string]$Program) {
         })
 }
 
-function Assert-NothingAside([string]$Folder) {
-    $aside = @(Get-ChildItem $Folder -Filter 'hold-mcp.exe.old*' -ErrorAction Ignore)
-    Assert-That ($aside.Count -eq 0) "left in ${Folder}: $($aside.Name -join ', ')"
+# The files of the Hold in $Folder, each with its hash.
+function Get-Installed([string]$Folder) {
+    (Get-ChildItem -File $Folder | Sort-Object Name | ForEach-Object { "$($_.Name) $((Get-FileHash $_.FullName).Hash)" }) -join "`n"
 }
 
 # $Mcp and $Exe: those installed. Hold is closed at the start, and uninstalled at the end.
 function Test-Installer([string]$Installer, [string]$Mcp, [string]$Exe, [string]$Work) {
     $folder = Split-Path $Exe
+    $licence = Join-Path $folder 'LICENSE'
     $environment = @{ APPDATA = (Join-Path $Work 'appdata-agent') }
-    $newMcp = (Get-FileHash $Mcp).Hash
-    $newExe = (Get-FileHash $Exe).Hash
+    $new = Get-Installed $folder
+    $hashes = @{}
+    foreach ($file in $Mcp, $Exe, $licence) { $hashes[$file] = (Get-FileHash $file).Hash }
+
+    # No Hold, no agent, and files of an older version, whatever the check before did.
+    $older = {
+        try { Stop-Agent } catch { Write-Host "the agent: $_" }
+        Get-Process hold, hold-mcp -ErrorAction Ignore | Stop-Process -Force
+        [void](Wait-Until 'no Hold is left' 10 { -not (Get-Process hold, hold-mcp -ErrorAction Ignore) })
+        foreach ($file in $hashes.Keys) { if ((Get-FileHash $file).Hash -eq $hashes[$file]) { Set-Older $file } }
+    }
+    $windowShows = {
+        $window = Get-HoldWindow
+        $window -and [Desk]::IsWindowVisible($window)
+    }
 
     Step 'hold-mcp.exe held by another program: the installer gives up, the old Hold is whole' {
-        Set-Older $Mcp
-        Set-Older $Exe
-        $oldMcp = (Get-FileHash $Mcp).Hash
-        $oldExe = (Get-FileHash $Exe).Hash
+        . $older
+        $old = Get-Installed $folder
         # (read alone is shared: the file can neither be written nor renamed)
         $held = [System.IO.File]::Open($Mcp, 'Open', 'Read', 'Read')
         try { $code = Invoke-Setup $Installer '/S' } finally { $held.Dispose() }
         Assert-That ($code -eq 2) "the installer's exit code is $code, not 2"
-        Assert-That ((Get-FileHash $Mcp).Hash -eq $oldMcp) 'hold-mcp.exe changed'
-        Assert-That ((Get-FileHash $Exe).Hash -eq $oldExe) 'hold.exe changed'
-        Assert-NothingAside $folder
+        Assert-That ((Get-Installed $folder) -eq $old) 'a file changed'
     }
-    Step 'updated while an agent is connected and a client starts hold-mcp.exe again: both are replaced' {
-        Assert-That ((Get-FileHash $Mcp).Hash -ne $newMcp) 'the older hold-mcp.exe is not in place'
+    Step 'LICENSE held by another program: the same; let go, it installs' {
+        . $older
+        $old = Get-Installed $folder
+        $held = [System.IO.File]::Open($licence, 'Open', 'Read', 'Read')
+        try { $code = Invoke-Setup $Installer '/S' } finally { $held.Dispose() }
+        Assert-That ($code -eq 2) "the installer's exit code is $code, not 2"
+        Assert-That ((Get-Installed $folder) -eq $old) 'a file changed'
+        $code = Invoke-Setup $Installer '/S'
+        Assert-That ($code -eq 0) "once let go, the installer's exit code is $code"
+        Assert-That ((Get-Installed $folder) -eq $new) 'the files are not all the new ones'
+    }
+    Step 'hold.exe cannot be written: hold-mcp.exe gets its name back, the old Hold opens again' {
+        . $older
+        $old = Get-Installed $folder
+        Start-Agent $Mcp 'agent de mise à jour' $environment
+        # (refused by its rights: no program holds it, that Tauri's check would close)
+        $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        icacls $Exe /deny "*${me}:(WD)" | Out-Null
+        Assert-That ($LASTEXITCODE -eq 0) 'icacls did not refuse the writing'
+        try { $code = Invoke-Setup $Installer '/S /UPDATE /R' }
+        finally { icacls $Exe /remove:d "*$me" | Out-Null }
+        Assert-That ($code -eq 2) "the installer's exit code is $code, not 2"
+        # (ended once hold-mcp.exe was put aside: the installer went that far)
+        Assert-That ($script:Agent.HasExited) 'the installer gave up before it put hold-mcp.exe aside'
+        Assert-That ((Get-Installed $folder) -eq $old) 'a file changed'
+        [void](Wait-Until 'the old Hold shows its window' 30 $windowShows)
+    }
+    Step 'updated while an agent is connected and a client starts hold-mcp.exe again and calls: all is replaced' {
+        . $older
         Start-Agent $Mcp 'agent de mise à jour' $environment
         [void](Invoke-AgentTool 'status')
         $old = Get-Process hold
@@ -95,14 +145,20 @@ function Test-Installer([string]$Installer, [string]$Mcp, [string]$Exe, [string]
         Assert-That ($starts -ge 2) 'the installer did not end the hold-mcp.exe of the client'
         Assert-That ($script:Agent.HasExited) 'the hold-mcp.exe of the agent still runs'
         Assert-That ($old.HasExited) 'the old Hold still runs'
-        Assert-That ((Get-FileHash $Mcp).Hash -eq $newMcp) 'hold-mcp.exe was not replaced'
-        Assert-That ((Get-FileHash $Exe).Hash -eq $newExe) 'hold.exe was not replaced'
-        Assert-NothingAside $folder
-        [void](Wait-Until 'the new Hold shows its window' 30 {
-                $window = Get-HoldWindow
-                $window -and [Desk]::IsWindowVisible($window)
-            })
+        Assert-That ((Get-Installed $folder) -eq $new) 'the files are not all the new ones'
+        [void](Wait-Until 'the new Hold shows its window' 30 $windowShows)
         Save-Shot 'updated'
+    }
+    Step 'a Hold started for an agent, updated with /R alone: it comes back with its window' {
+        . $older
+        Start-Agent $Mcp 'agent de mise à jour' $environment
+        [void](Invoke-AgentTool 'status')
+        Assert-That (-not (& $windowShows)) "Hold's window shows before the update"
+        # (what update.rs asks for in that case)
+        $code = Invoke-Setup $Installer '/P /UPDATE /R'
+        Assert-That ($code -eq 0) "the installer's exit code is $code"
+        Assert-That ((Get-Installed $folder) -eq $new) 'the files are not all the new ones'
+        [void](Wait-Until 'the new Hold shows its window' 30 $windowShows)
     }
     try { Stop-Agent } catch { Write-Host "the agent: $_" }
     Step 'the agent connects again, to the new Hold' {
