@@ -1746,7 +1746,7 @@ fn two_readmes_deleted(core: &mut Core, served: &mut Served, run: u64) -> OpJob 
     act(core, Action::DeletePermanent);
     let fx = core.dialog_submit("", OnConflict::Ask, false, core.dialog_shown());
     let job = fx.ops.into_iter().next().expect("the deletion");
-    let Work::Delete { sources } = &job.work else {
+    let Work::Delete { sources, .. } = &job.work else {
         panic!("a deletion");
     };
     assert_eq!(sources.len(), 2);
@@ -1829,6 +1829,7 @@ fn a_deletion_cancelled_asks_about_an_archive_not_its_members() {
     let mut fx = Effects::default();
     let delete = Work::Delete {
         sources: vec![crate::ops::Source::new(Path::new(r"D:\"), "Projets", true)],
+        seen: Vec::new(),
     };
     let cancelled = Outcome {
         cancelled: true,

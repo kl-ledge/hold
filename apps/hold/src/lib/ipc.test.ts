@@ -106,7 +106,7 @@ test("the operations' intents (lot 3) name the Core method in snake_case, with i
     [() => ipc.passwordSubmit(4, "sésame"), "password_submit", { shown: 4, password: "sésame" }],
     [() => ipc.renameCommit(3, "a.txt", true), "rename_commit", { tab: 3, text: "a.txt", next: true }],
     [() => ipc.renameCancel(3), "rename_cancel", { tab: 3 }],
-    [() => ipc.answerConflict(7, { rename: "b.txt" }, false), "answer_conflict", { op: 7, choice: { rename: "b.txt" }, all: false }],
+    [() => ipc.answerConflict(7, 2, { rename: "b.txt" }, false), "answer_conflict", { op: 7, at: 2, choice: { rename: "b.txt" }, all: false }],
     [() => ipc.answerRoom(7, null), "answer_room", { op: 7, choice: null }],
     [() => ipc.opPause(7), "op_pause", { id: 7 }],
     [() => ipc.opResume(7), "op_resume", { id: 7 }],

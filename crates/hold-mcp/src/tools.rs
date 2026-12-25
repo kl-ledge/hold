@@ -5,10 +5,12 @@
 use std::sync::Arc;
 
 use hold_core::agents::protocol::{
-    FilesReply, FolderReply, Item, NamesReply, Reply, Request, StatusReply,
+    FilesReply, FolderReply, Item, NamesReply, OnClash, OperationReply, Reply, Request, StatusReply,
 };
+use hold_core::ops::{CheckFailed, LeftOut, OpId};
 use hold_core::search::{Advanced, ContentRule, DateRule, Places, SizeRule};
 use hold_core::sort::{SortDir, SortKey, SortSpec};
+use hold_core::state::AgentOpState;
 use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::tz::Offset;
@@ -19,14 +21,20 @@ use rmcp::service::RequestContext;
 use rmcp::{RoleServer, ServerHandler, tool, tool_handler, tool_router};
 use serde::{Deserialize, Serialize};
 
-use crate::link::{ClientName, Link};
-use crate::paths::{Caller, to_caller, to_windows};
+use crate::link::{ClientName, GivenUp, Link};
+use crate::paths::{Caller, in_words, item_name, to_caller, to_windows};
 
 /// The most items of a result, and how many without a `limit`.
 const MOST: u32 = 200;
 /// The longest search of files, in seconds, and how long without a `timeout_s`.
 const LONGEST: u32 = 60;
 const TIMEOUT: u32 = 30;
+
+/// Why an operation cannot be undone, as the agent is told.
+const NO_BIN: &str =
+    "It cannot be undone: there is no recycle bin there to take back what it makes.";
+const NO_REDO: &str = "An undo cannot be undone.";
+const WAITS: &str = "Nothing is deleted yet: Hold waits for the person to allow it. Tell them, then follow it with operation. Once done, it cannot be undone.";
 
 /// The MCP server.
 pub struct Server {
@@ -156,7 +164,121 @@ struct SearchFilesArgs {
 #[serde(deny_unknown_fields)]
 struct ShowArgs {
     /// Absolute path of the folder to open, or of the file to select in its folder.
+    #[serde(default)]
+    path: Option<String>,
+    /// In the place of path: the number of an operation, to show what it made.
+    #[serde(default)]
+    operation: Option<u64>,
+}
+
+/// What is done with a name that is taken.
+#[derive(Default, Clone, Copy, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[schemars(inline)]
+enum Clash {
+    #[default]
+    Ask,
+    Skip,
+    KeepBoth,
+}
+
+impl From<Clash> for OnClash {
+    fn from(clash: Clash) -> Self {
+        match clash {
+            Clash::Ask => OnClash::Ask,
+            Clash::Skip => OnClash::Skip,
+            Clash::KeepBoth => OnClash::KeepBoth,
+        }
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct TransferArgs {
+    /// Absolute paths of the files and folders, each once, none inside another.
+    #[schemars(length(min = 1, max = 10000))]
+    sources: Vec<String>,
+    /// Absolute path of the folder they go into. It must exist.
+    folder: String,
+    /// When a name is taken there: ask the person in Hold (the operation waits), skip the item, or
+    /// keep_both, under a free name such as "report (2).pdf".
+    #[serde(default)]
+    on_conflict: Clash,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct RenameArgs {
+    /// Absolute path of the file or folder.
     path: String,
+    /// The new name alone, not a path.
+    name: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CreateFolderArgs {
+    /// Absolute path of the new folder.
+    path: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CompressArgs {
+    /// Absolute paths of the files and folders, each once, none inside another.
+    #[schemars(length(min = 1, max = 10000))]
+    sources: Vec<String>,
+    /// Absolute path of the new archive, in a folder that exists. Its extension says the format:
+    /// .zip, .7z, .tar.gz or .tar.zst.
+    archive: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ExtractArgs {
+    /// Absolute paths of the archives (zip, 7z, rar, tar.gz…).
+    #[schemars(length(min = 1, max = 10000))]
+    archives: Vec<String>,
+    /// Absolute path of the folder they are extracted into. It must exist.
+    folder: String,
+    /// When a name is taken there: ask the person in Hold (the operation waits), skip the item, or
+    /// keep_both, under a free name such as "report (2).pdf".
+    #[serde(default)]
+    on_conflict: Clash,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct RecycleArgs {
+    /// Absolute paths of the files and folders, each once, none inside another.
+    #[schemars(length(min = 1, max = 10000))]
+    paths: Vec<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct DeleteArgs {
+    /// Absolute paths of the files and folders, each once, none inside another.
+    #[schemars(length(min = 1, max = 1000))]
+    paths: Vec<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct OperationArgs {
+    /// The number the tool that started it gave.
+    operation: u64,
+    /// Seconds to wait for its end, or for a question to the person, 60 at most; 0 answers at once.
+    #[serde(default = "timeout")]
+    #[schemars(range(max = 60))]
+    wait_s: u32,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct OneOperationArgs {
+    /// The number the tool that started it gave.
+    operation: u64,
 }
 
 fn most() -> u32 {
@@ -291,19 +413,273 @@ impl Server {
         Parameters(args): Parameters<ShowArgs>,
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
-        let request = |path| Request::Show { path };
-        result(match self.ask_at(&context, &args.path, request).await {
-            Ok(Reply::Done) => Ok(format!("Hold shows {}", args.path)),
+        let (shown, reply) = match (args.path, args.operation) {
+            (Some(path), None) => {
+                let request = |path| Request::Show { path };
+                let reply = self.ask_at(&context, &path, request).await;
+                (path, reply)
+            }
+            (None, Some(id)) => {
+                let request = Request::ShowOperation { id: OpId(id) };
+                let reply = self.ask(&context, request).await;
+                (format!("operation {id}"), reply)
+            }
+            _ => return result(Err("Give either path or operation.".into())),
+        };
+        result(match reply {
+            Ok(Reply::Done) => Ok(format!("Hold shows {shown}")),
             other => Err(unexpected(other)),
         })
+    }
+
+    #[tool(
+        description = "Copies files and folders into a folder that exists, in the background: gives an operation number at once, for operation to follow (32 unfinished at most, beyond it is refused). Nothing is ever replaced unless the person says so in Hold. Entries of an archive can be copied out (C:\\a.zip\\photos\\x.jpg), all from the same folder of the same archive; copying into the folder the sources are in makes copies beside them.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn copy(
+        &self,
+        Parameters(args): Parameters<TransferArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let request = self
+            .both(&args.sources, &args.folder)
+            .map(|(sources, folder)| Request::Copy {
+                sources,
+                folder,
+                on_conflict: args.on_conflict.into(),
+            });
+        self.start(&context, request, NO_BIN).await
+    }
+
+    #[tool(
+        name = "move",
+        description = "Moves files and folders into a folder that exists, in the background: gives an operation number at once, for operation to follow (32 unfinished at most, beyond it is refused). Nothing is ever replaced unless the person says so in Hold.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn move_to(
+        &self,
+        Parameters(args): Parameters<TransferArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let request = self
+            .both(&args.sources, &args.folder)
+            .map(|(sources, folder)| Request::Move {
+                sources,
+                folder,
+                on_conflict: args.on_conflict.into(),
+            });
+        self.start(&context, request, NO_BIN).await
+    }
+
+    #[tool(
+        description = "Renames a file or a folder in its folder, in the background: gives an operation number at once, for operation to follow (32 unfinished at most, beyond it is refused). Refused when the name is taken: nothing is replaced and the person is asked nothing.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn rename(
+        &self,
+        Parameters(args): Parameters<RenameArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let name = args.name;
+        let request = to_windows(&args.path, &self.caller);
+        let request = request.map(|path| Request::Rename { path, name });
+        self.start(&context, request, NO_BIN).await
+    }
+
+    #[tool(
+        description = "Makes a folder, and the folders above it that are missing, in the background: gives an operation number at once, for operation to follow (32 unfinished at most, beyond it is refused). Refused when something has that name; the person is asked nothing.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn create_folder(
+        &self,
+        Parameters(args): Parameters<CreateFolderArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let request = to_windows(&args.path, &self.caller);
+        let request = request.map(|path| Request::CreateFolder { path });
+        self.start(&context, request, NO_BIN).await
+    }
+
+    #[tool(
+        description = "Packs files and folders into a new archive, in the background: gives an operation number at once, for operation to follow (32 unfinished at most, beyond it is refused). Nothing is replaced and the person is asked nothing: when the name is taken, the archive gets a free one, such as \"photos (2).zip\", which operation gives in results.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn compress(
+        &self,
+        Parameters(args): Parameters<CompressArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let request = self
+            .both(&args.sources, &args.archive)
+            .map(|(sources, archive)| Request::Compress { sources, archive });
+        self.start(&context, request, NO_BIN).await
+    }
+
+    #[tool(
+        description = "Extracts whole archives into a folder that exists, in the background: gives an operation number at once, for operation to follow (32 unfinished at most, beyond it is refused). An archive with several items at its root gets a folder of its name there. Nothing is ever replaced unless the person says so in Hold; an archive protected by a password fails.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn extract(
+        &self,
+        Parameters(args): Parameters<ExtractArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let request = self
+            .both(&args.archives, &args.folder)
+            .map(|(archives, folder)| Request::Extract {
+                archives,
+                folder,
+                on_conflict: args.on_conflict.into(),
+            });
+        self.start(&context, request, NO_BIN).await
+    }
+
+    #[tool(
+        description = "Puts files and folders in the recycle bin, in the background: gives an operation number at once, for operation to follow (32 unfinished at most, beyond it is refused); undo brings them back. The person is asked nothing. When the bin cannot take one of them (network, WSL, too big), or has no room left for all of them with what it holds, nothing at all is done and the answer names it. One that cannot go at its turn (in use, no right to it, a bin filled since) stays where it is and operation names it; it is never deleted for good instead.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn recycle(
+        &self,
+        Parameters(args): Parameters<RecycleArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let request = self
+            .windows(&args.paths)
+            .map(|paths| Request::Recycle { paths });
+        self.start(&context, request, NO_BIN).await
+    }
+
+    #[tool(
+        description = "Asks the person, in Hold, to delete files and folders for good: nothing is deleted before they allow it, and it cannot be undone. Answers at once: tell the person that Hold waits for their answer, then follow it with operation. It counts among your operations, 32 unfinished at most. Prefer recycle wherever there is a recycle bin.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn delete_permanently(
+        &self,
+        Parameters(args): Parameters<DeleteArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let request = self.windows(&args.paths);
+        let request = request.map(|paths| Request::DeletePermanently { paths });
+        self.start(&context, request, WAITS).await
+    }
+
+    #[tool(
+        description = "Where an operation started by this connection stands: queued, running, waiting for the person, or over, with what it made and what it could not do. Waits up to wait_s seconds for its end, and answers sooner when it needs the person: tell them, for only they can answer, in Hold.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn operation(
+        &self,
+        Parameters(args): Parameters<OperationArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let request = Request::Operation {
+            id: OpId(args.operation),
+            wait_s: args.wait_s.min(LONGEST),
+        };
+        result(match self.ask(&context, request).await {
+            Ok(Reply::Operation(op)) => Ok(self.operation_text(op)),
+            other => Err(unexpected(other)),
+        })
+    }
+
+    #[tool(
+        description = "Stops an operation started by this connection, or withdraws its question to the person. What it did before stays: operation says what, and whether undo can take it back.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn cancel(
+        &self,
+        Parameters(args): Parameters<OneOperationArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let id = OpId(args.operation);
+        result(match self.ask(&context, Request::Cancel { id }).await {
+            Ok(Reply::Done) => Ok(format!(
+                "Operation {} is being stopped. What it did stays; operation says what.",
+                args.operation
+            )),
+            other => Err(unexpected(other)),
+        })
+    }
+
+    #[tool(
+        description = "Undoes an operation started by this connection that is over, when it said undoable, in the background: gives the number of the undo, for operation to follow (32 unfinished at most, beyond it is refused). Items changed since are left as they are; nothing is replaced and the person is asked nothing.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn undo(
+        &self,
+        Parameters(args): Parameters<OneOperationArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let id = OpId(args.operation);
+        self.start(&context, Ok(Request::Undo { id }), NO_REDO)
+            .await
     }
 }
 
 #[tool_handler(
     name = "hold",
-    instructions = "Hold is the file manager of the person's Windows PC. Every path is absolute, and results write paths as you do: /mnt/c/… and /home/… from WSL, C:\\… from Windows."
+    instructions = "Hold is the file manager of the person's Windows PC. Every path is absolute, and results write paths as you do: /mnt/c/… and /home/… from WSL, C:\\… from Windows. What changes files runs in the background as an operation, which only this connection can follow, cancel or undo; nothing is replaced, nor deleted for good, without the person's answer in Hold."
 )]
 impl ServerHandler for Server {}
+
+/// Gives its call up as it goes; one that is over does not mind.
+struct Leaving(GivenUp);
+
+impl Drop for Leaving {
+    fn drop(&mut self) {
+        self.0.give_up();
+    }
+}
 
 impl Server {
     /// Hold's reply; what it did not carry out is an error.
@@ -317,9 +693,14 @@ impl Server {
             let _ = self.client.set(client.name);
         }
         let link = self.link.clone();
-        let reply = tokio::task::spawn_blocking(move || link.call(request)).await;
+        // (the client cancels, or this future goes with its connection: the call must not act later)
+        let leaving = Leaving(GivenUp::default());
+        let given_up = leaving.0.clone();
+        let call = tokio::task::spawn_blocking(move || link.call(request, &given_up));
+        let reply =
+            (context.ct.run_until_cancelled(call).await).ok_or("The call was cancelled.")?;
         match reply.map_err(|e| format!("hold-mcp failed: {e}"))?? {
-            Reply::Failed { message } => Err(message),
+            Reply::Failed { message } => Err(in_words(&message, &self.caller)),
             reply => Ok(reply),
         }
     }
@@ -337,6 +718,38 @@ impl Server {
         reply.map_err(|message| rename(&message, &windows, path))
     }
 
+    /// `paths` as Hold writes them.
+    fn windows(&self, paths: &[String]) -> Result<Vec<String>, String> {
+        let windows = paths.iter().map(|p| to_windows(p, &self.caller));
+        windows.collect()
+    }
+
+    fn both(&self, paths: &[String], path: &str) -> Result<(Vec<String>, String), String> {
+        Ok((self.windows(paths)?, to_windows(path, &self.caller)?))
+    }
+
+    /// Asks for an operation, and gives its number; `not_undoable` says why it cannot be undone,
+    /// when it cannot.
+    async fn start(
+        &self,
+        context: &RequestContext<RoleServer>,
+        request: Result<Request, String>,
+        not_undoable: &'static str,
+    ) -> CallToolResult {
+        let reply = match request {
+            Ok(request) => self.ask(context, request).await,
+            Err(why) => Err(why),
+        };
+        result(match reply {
+            Ok(Reply::Started { id, undoable }) => Ok(json(&Started {
+                operation: id.0,
+                undoable,
+                note: (!undoable).then_some(not_undoable),
+            })),
+            other => Err(unexpected(other)),
+        })
+    }
+
     fn path(&self, path: &str) -> String {
         to_caller(path, &self.caller)
     }
@@ -349,6 +762,111 @@ impl Server {
             modified: item.modified_ms.and_then(date),
         };
         items.into_iter().map(found).collect()
+    }
+
+    fn operation_text(&self, op: OperationReply) -> String {
+        // (what is about the whole operation has no name)
+        let nothing =
+            op.errors.iter().any(|e| e.name.is_empty()) && op.results_total == 0 && !op.undoable;
+        let (state, meaning) = match op.state {
+            AgentOpState::Approval => (
+                "waiting_for_the_person",
+                "Nothing is deleted yet: the person must allow it in Hold. Tell them, and ask again once they have answered.",
+            ),
+            AgentOpState::Asking => (
+                "waiting_for_the_person",
+                "It is stopped on a question that only the person can answer, in Hold (a name taken, not enough room). Tell them, and ask again once they have answered.",
+            ),
+            AgentOpState::Refused => (
+                "refused",
+                "The person said no in Hold: nothing was deleted. Do not ask again unless they want it.",
+            ),
+            AgentOpState::Waiting => ("queued", "It starts once the disks it uses are free."),
+            AgentOpState::Running => ("running", "It is under way."),
+            AgentOpState::Cancelled => (
+                "stopped",
+                "It was stopped before its end: what it did before stays.",
+            ),
+            AgentOpState::Failed if nothing => ("failed", "Nothing was done: errors says why."),
+            AgentOpState::Failed => (
+                "done_with_errors",
+                "It is over, but the items in errors were not done.",
+            ),
+            AgentOpState::Done if op.undone => ("done", "It is over, and was undone since."),
+            AgentOpState::Done => ("done", "It is over, without error."),
+        };
+        let left_out = self.left_out(&op.left_out);
+        let (state, meaning) = match op.state {
+            AgentOpState::Done if !op.undone && !left_out.is_empty() => (
+                "done_with_items_left_out",
+                "It is over, but not everything is in it: left_out says what is missing, and results lists what was made. Tell the person before removing any original.",
+            ),
+            _ => (state, meaning),
+        };
+        let errors = op.errors.into_iter().take(MOST as usize).map(|e| NotDone {
+            item: (!e.name.is_empty()).then(|| item_name(&e.name, &self.caller)),
+            why: match e.check {
+                Some(CheckFailed::Differs) => "The copy differs from the original.".into(),
+                Some(CheckFailed::Unreadable) => {
+                    format!("The copy could not be read back. {}", e.message)
+                        .trim_end()
+                        .into()
+                }
+                None => in_words(&e.message, &self.caller),
+            },
+        });
+        let errors: Vec<_> = errors.collect();
+        let results = op.results.iter().take(MOST as usize);
+        let results: Vec<_> = results.map(|p| self.path(p)).collect();
+        let mut missing = Vec::new();
+        for (what, given, total) in [
+            ("errors", errors.len(), op.errors_total),
+            ("results", results.len(), op.results_total),
+        ] {
+            if (given as u32) < total {
+                missing.push(format!(
+                    "Only the first {given} of {total} {what} are given."
+                ));
+            }
+        }
+        json(&Operation {
+            operation: op.id.0,
+            state,
+            meaning,
+            percent: op.percent,
+            undoable: op.undoable,
+            missing,
+            left_out,
+            errors,
+            results,
+        })
+    }
+
+    /// What an operation left out without an error, in sentences.
+    fn left_out(&self, left: &LeftOut) -> Vec<String> {
+        let mut said = Vec::new();
+        if left.links > 0 {
+            let named = left.links_named.iter().map(|n| item_name(n, &self.caller));
+            let named = named.collect::<Vec<_>>().join(", ");
+            let (links, were) = match left.links {
+                1 => ("link", "was"),
+                _ => ("links", "were"),
+            };
+            let first = match (left.links_named.len() as u64) < left.links {
+                true => ", the first",
+                false => "",
+            };
+            said.push(format!(
+                "{} {links} (symbolic links or junctions) {were} left out, with what they lead to{first}: {named}.",
+                left.links
+            ));
+        }
+        match left.skipped {
+            0 => {}
+            1 => said.push("1 item was skipped, its name being taken.".into()),
+            n => said.push(format!("{n} items were skipped, their names being taken.")),
+        }
+        said
     }
 
     fn status_text(&self, status: StatusReply) -> String {
@@ -428,6 +946,41 @@ impl Server {
             items: self.found(files.items),
         })
     }
+}
+
+#[derive(Serialize)]
+struct Started {
+    operation: u64,
+    undoable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    note: Option<&'static str>,
+}
+
+#[derive(Serialize)]
+struct Operation {
+    operation: u64,
+    state: &'static str,
+    meaning: &'static str,
+    percent: u8,
+    undoable: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    missing: Vec<String>,
+    /// What it did not do, without an error.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    left_out: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    errors: Vec<NotDone>,
+    /// The paths of what it made.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    results: Vec<String>,
+}
+
+/// An item an operation did not do; without a name, the whole operation.
+#[derive(Serialize)]
+struct NotDone {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    item: Option<String>,
+    why: String,
 }
 
 #[derive(Serialize)]

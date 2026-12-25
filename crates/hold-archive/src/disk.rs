@@ -340,7 +340,10 @@ impl<'a> Job<'a> {
         stats.failed = failed.into_iter().map(|(_, f)| f).collect();
         match &self.aim {
             Aim::Test => stats.files = self.finished(),
-            Aim::Write { plan, .. } => stats.skipped_links = plan.links,
+            Aim::Write { plan, .. } => {
+                stats.skipped_links = plan.links;
+                stats.links_named.clone_from(&plan.links_named);
+            }
         }
         Ok(stats)
     }
