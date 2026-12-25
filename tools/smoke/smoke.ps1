@@ -678,9 +678,16 @@ try {
     # ---- the keyboard: letters, Ctrl /, Ctrl F, Ctrl W ----
     Step 'letters filter the pane, Ctrl / goes to the command line and keeps the filter' {
         Reset-Panes
-        Send-Text 'seul'
-        # (`..` is a row)
-        [void](Wait-Until 'the pane shows seul.txt alone' 5 { (Get-Tab).filter -eq 'seul' -and (Get-Tab).rowCount -eq 2 })
+        # (several times: two letters swapped on their way to Hold leave another filter, and only now and then)
+        foreach ($turn in 1..5) {
+            if ($turn -gt 1) {
+                Send-Keys 'Escape'
+                [void](Wait-Until 'Escape takes the filter away' 5 { -not (Get-Tab).filter })
+            }
+            Send-Text 'seul'
+            # (`..` is a row)
+            [void](Wait-Until "the pane shows seul.txt alone, time $turn" 5 { (Get-Tab).filter -eq 'seul' -and (Get-Tab).rowCount -eq 2 })
+        }
         Save-Shot 'letters-filter'
         Send-Keys 'Ctrl+Slash'
         [void](Wait-Until 'the command line has the keyboard' 5 { Read-Page "!!document.activeElement?.closest('.hold-cmdline')" })
