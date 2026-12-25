@@ -37,6 +37,9 @@ pub enum WaitReason {
     AfterOther,
     /// Behind another network operation: « réseau, une copie à la fois ».
     Network,
+    /// The person's, behind agents' operations only: « après une opération d'un agent ». Their
+    /// copies window does not show those.
+    AfterAgent,
 }
 
 impl WaitReason {
@@ -46,6 +49,7 @@ impl WaitReason {
             WaitReason::AfterCurrent => "après la copie en cours",
             WaitReason::AfterOther => "après l'opération en cours",
             WaitReason::Network => "réseau, une copie à la fois",
+            WaitReason::AfterAgent => "après une opération d'un agent",
         }
     }
 }
@@ -68,6 +72,8 @@ struct Item {
     state: State,
     /// It is a copy for the person (a move too): what waits for it says so.
     copy: bool,
+    /// An agent's.
+    agents: bool,
     /// Put in the queue: the operations it waits for, whatever their disks.
     behind: Vec<OpId>,
 }
@@ -93,8 +99,16 @@ impl Queue {
             lanes: None,
             state: State::Waiting,
             copy,
+            agents: false,
             behind,
         });
+    }
+
+    /// Operation `id` is an agent's.
+    pub fn set_agents(&mut self, id: OpId) {
+        if let Some(i) = self.items.iter_mut().find(|i| i.id == id) {
+            i.agents = true;
+        }
     }
 
     /// The lanes of operation `id` are known.
@@ -114,11 +128,12 @@ impl Queue {
             true => WaitReason::AfterCurrent,
             false => WaitReason::AfterOther,
         };
-        let mut behind = (self.items.iter())
-            .filter(|i| item.behind.contains(&i.id))
-            .peekable();
-        if behind.peek().is_some() {
-            return Some(after(behind.any(|i| i.copy)));
+        let behind = || (self.items.iter()).filter(|i| item.behind.contains(&i.id));
+        if behind().next().is_some() {
+            return Some(match !item.agents && behind().all(|i| i.agents) {
+                true => WaitReason::AfterAgent,
+                false => after(behind().any(|i| i.copy)),
+            });
         }
         // what holds its lanes: those under way, and those waiting before it (first come,
         // first served on a lane)
@@ -132,8 +147,9 @@ impl Queue {
                 }
                 && theirs.is_some_and(|theirs| lanes.clash(theirs))
         };
-        let (mut network, mut disk) = (false, None);
+        let (mut network, mut disk, mut agents) = (false, None, !item.agents);
         for (_, other) in self.items.iter().enumerate().filter(holds) {
+            agents &= other.agents;
             let theirs = other.lanes.as_ref();
             if theirs.is_some_and(|t| lanes.disks.iter().any(|d| t.disks.contains(d))) {
                 disk = Some(disk.unwrap_or(false) || other.copy);
@@ -142,7 +158,8 @@ impl Queue {
             }
         }
         // (the same disk says so before the network)
-        disk.map(after).or(network.then_some(WaitReason::Network))
+        let why = disk.map(after).or(network.then_some(WaitReason::Network))?;
+        Some(if agents { WaitReason::AfterAgent } else { why })
     }
 
     /// Starts every waiting operation that can start, in order; returns them.
@@ -385,6 +402,34 @@ mod tests {
             "the same disk says so before the network"
         );
         assert_eq!(q.wait_reason(OpId(1)), None, "it runs");
+    }
+
+    /// The person does not see the agents' operations beside theirs: what they wait for is said.
+    #[test]
+    fn behind_an_agent_s_operation_the_person_s_says_so() {
+        let mut q = queue(&[(1, disks(&[0]), false), (2, disks(&[0]), false)]);
+        q.set_agents(OpId(1));
+        q.start_ready();
+        assert_eq!(q.wait_reason(OpId(2)), Some(WaitReason::AfterAgent));
+        assert_eq!(
+            WaitReason::AfterAgent.text(),
+            "après une opération d'un agent"
+        );
+        // behind one of the person's too, that one is said; an agent's own has the words of all
+        q.add(OpId(3), false, true);
+        q.set_lanes(OpId(3), disks(&[0]));
+        assert_eq!(q.wait_reason(OpId(3)), Some(WaitReason::AfterCurrent));
+        q.set_agents(OpId(2));
+        assert_eq!(q.wait_reason(OpId(2)), Some(WaitReason::AfterCurrent));
+        // put in the queue, and over the network
+        let mut q = queue(&[(1, net(&[0]), false), (2, net(&[1]), false)]);
+        q.set_agents(OpId(1));
+        q.start_ready();
+        assert_eq!(q.wait_reason(OpId(2)), Some(WaitReason::AfterAgent));
+        q.remove(OpId(2));
+        q.add(OpId(4), true, true);
+        q.set_lanes(OpId(4), disks(&[7]));
+        assert_eq!(q.wait_reason(OpId(4)), Some(WaitReason::AfterAgent));
     }
 
     /// One that asks gives back its disks, and lets go those put behind it.

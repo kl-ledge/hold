@@ -587,6 +587,21 @@ impl Hub {
         self.inner.quitting.load(Ordering::SeqCst)
     }
 
+    /// « Montrer » in the « Agents » panel: a tab shows what operation `id` made, or the folder it
+    /// worked in; both gone, the alert line says so. Reads the disk: never on the window's thread
+    /// nor from an intent.
+    pub fn agent_show(&self, id: OpId) {
+        let shown = lock(&self.inner.core).agent_to_show(id);
+        let (Some(shown), Some(ops)) = (shown, &self.inner.ops) else {
+            return;
+        };
+        let request = ops.still_there(shown.made, shown.place);
+        self.intent(move |core| match request {
+            Some(request) => core.open_request(request),
+            None => core.agent_nothing_to_show(),
+        });
+    }
+
     /// Cancels every operation under way and waits for their threads, at most `limit`:
     /// before Hold exits, so that each ends between two chunks (a replace keeps the old
     /// file). Returns whether all ended. Never on the window's thread.

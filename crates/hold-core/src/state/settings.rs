@@ -26,6 +26,8 @@ pub enum SettingChange {
     Letters(Letters),
     /// The function key bar shown (`functionBar`).
     FunctionBar(bool),
+    /// Agents may connect (`agents`). On, it also ends [`Core::hold_agents`].
+    Agents(bool),
     /// The program F4 opens files in (`editor`); `None` for Windows' own.
     Editor(Option<String>),
     /// Thème (`theme`).
@@ -159,7 +161,7 @@ pub struct SearchHistory {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SettingsSection {
-    /// Général: theme, accent, startup tabs and panes.
+    /// Général: theme, accent, startup tabs and panes, the agents' access.
     General,
     /// Affichage: the interface's size, hidden files.
     Display,
@@ -189,6 +191,7 @@ impl SettingsSection {
                 SettingChange::Accent(p.accent),
                 SettingChange::StartupTabs(p.startup.tabs),
                 SettingChange::StartupPanes(p.startup.panes),
+                SettingChange::Agents(d.agents),
             ],
             Self::Display => vec![
                 SettingChange::UiScale(p.display.ui_scale),
@@ -493,7 +496,7 @@ pub struct SettingsValues {
     pub letters: Letters,
     /// `functionBar`.
     pub function_bar: bool,
-    /// `agents`.
+    /// `agents`, but off while [`Core::hold_agents`] lasts: what the switch shows is what holds.
     pub agents: bool,
     /// `editor`.
     pub editor: Option<String>,
@@ -621,6 +624,7 @@ impl SettingChange {
             Self::ShowHidden(_) => "showHidden",
             Self::Letters(_) => "letters",
             Self::FunctionBar(_) => "functionBar",
+            Self::Agents(_) => "agents",
             Self::Editor(_) => "editor",
             Self::Theme(_) => "theme",
             Self::Accent(_) => "accent",
@@ -721,8 +725,9 @@ impl Core {
     }
 
     /// The settings file there at launch could not be used: the person may have turned `agents`
-    /// off in it, so none connects until a file is read ([`reload_settings`](Self::reload_settings)).
-    /// The setting itself, which is written, does not change.
+    /// off in it, so none connects until a file is read ([`reload_settings`](Self::reload_settings))
+    /// or the person turns them on ([`SettingChange::Agents`]). The setting itself, which is written,
+    /// does not change.
     pub fn hold_agents(&mut self) {
         self.agents_held = true;
     }
@@ -792,6 +797,8 @@ impl Core {
             SettingChange::ShowHidden(_) => SettingChange::ShowHidden(self.show_hidden),
             SettingChange::Letters(_) => SettingChange::Letters(self.letters),
             SettingChange::FunctionBar(_) => SettingChange::FunctionBar(self.function_bar),
+            // (what holds now, which the switch shows)
+            SettingChange::Agents(_) => SettingChange::Agents(self.agents_may_connect()),
             SettingChange::Editor(_) => SettingChange::Editor(self.editor.clone()),
             SettingChange::CommandHistory(_) => {
                 SettingChange::CommandHistory(self.command_history.clone())
@@ -907,6 +914,14 @@ impl Core {
             }
             SettingChange::FunctionBar(on) => {
                 SettingChange::FunctionBar(std::mem::replace(&mut self.function_bar, on))
+            }
+            SettingChange::Agents(on) => {
+                let before = SettingChange::Agents(self.agents_may_connect());
+                self.agents_on = on;
+                // (the person says it: no need to wait for the file)
+                self.agents_held &= !on;
+                fx.agents = true;
+                before
             }
             SettingChange::Editor(e) => {
                 SettingChange::Editor(std::mem::replace(&mut self.editor, e))
@@ -1398,7 +1413,7 @@ impl Core {
                 show_hidden: self.show_hidden,
                 letters: self.letters,
                 function_bar: self.function_bar,
-                agents: self.agents_on,
+                agents: self.agents_may_connect(),
                 editor: self.editor.clone(),
                 command_history: self.command_history.len(),
                 index_drives: self.search.index_drives.clone(),

@@ -23,6 +23,7 @@ use crate::format::datetime_fr;
 use crate::keymap::Action;
 use crate::listing::TabId;
 use crate::messages as alerts;
+use crate::ops::agent_words::{self, Said};
 use crate::ops::check;
 use crate::ops::dest;
 use crate::ops::messages as words;
@@ -37,6 +38,7 @@ use crate::ops::view::{
 };
 use crate::ops::{Done, Failure, Mode, OnConflict, OpId, Outcome, Progress, Resolve, Source, Work};
 use crate::path;
+use crate::plain;
 
 /// An operation to carry out: `short` ones start at once on a worker (a rename, a creation, a
 /// move on one volume); the others wait for their lanes ([`Core::on_op_lanes`]) and start
@@ -1315,6 +1317,9 @@ impl Core {
         });
         if !short {
             self.ops.queue.add(id, queued, work.copies());
+            if quiet {
+                self.ops.queue.set_agents(id);
+            }
         }
         fx.ops.push(OpJob {
             id,
@@ -1728,6 +1733,45 @@ impl Core {
         Some((state, op.percent()))
     }
 
+    /// What the panel says of the agent's operation `id`, not over: its state, how far it is, and
+    /// the line under its title.
+    pub(super) fn agent_op_words(&self, id: OpId) -> (String, u8, Said) {
+        let asked = self.ops.questions.iter().find(|q| q.op() == id);
+        if let Some(asked) = asked {
+            let said = match asked {
+                // (its line says where)
+                Question::Approval { .. } => Said::default(),
+                Question::Room { text, .. } => Said::plain(text.clone()),
+                Question::Conflicts { list, answers, .. } => {
+                    let at = answers.iter().position(Option::is_none).unwrap_or(0);
+                    list.get(at)
+                        .map_or_else(Said::default, |c| agent_words::exists(&c.name))
+                }
+            };
+            return (agent_words::ASKS.to_string(), 0, said);
+        }
+        let Some(op) = self.ops.list.iter().find(|o| o.id == id) else {
+            return Default::default();
+        };
+        if let Some(why) = self.ops.queue.wait_reason(id) {
+            let said = Said::plain(why.text());
+            return (words::WAITING.to_string(), 0, said);
+        }
+        let card = self.card(op, Stage::Hidden, self.now());
+        (card.status, card.percent, Said::plain(card.detail))
+    }
+
+    /// The permanent deletion on screen: its number and its items.
+    pub(super) fn approval_shown(&self) -> Option<(OpId, &[Source])> {
+        match &self.ops.questions[self.shown_question()?] {
+            Question::Approval {
+                op,
+                work: Work::Delete { sources, .. },
+            } => Some((*op, sources)),
+            _ => None,
+        }
+    }
+
     /// An agent's operation is over: kept with the agents', out of the person's sight.
     fn agent_op_over(&mut self, mut op: Op, outcome: Outcome) {
         op.state = OpState::Ended(how_it_ended(&outcome));
@@ -1735,7 +1779,9 @@ impl Core {
             Origin::Agent { undoes } => undoes,
             Origin::New | Origin::Undo(_) | Origin::Redo(..) => None,
         };
+        let begun = op.started.is_some() && matches!(op.work, Work::Delete { .. });
         let end = AgentEnd {
+            deleted: begun.then_some((op.progress.items, op.progress.total_items)),
             state: how_it_ended(&outcome).into(),
             percent: op.percent(),
             title: op.title,
@@ -2375,6 +2421,8 @@ impl Core {
             indicator,
             question: question.map(|q| self.question_view(q)),
             asked_by: agents.and_then(|q| self.agents.name_of(q.op())),
+            asked_for: (agents.filter(|q| !matches!(q, Question::Approval { .. })))
+                .and_then(|q| Some(self.agents.op(q.op())?.words.asks.tip.clone())),
             can_undo: self.ops.history.can_undo(),
             can_redo: self.ops.history.can_redo(),
         }
@@ -2467,7 +2515,7 @@ impl Core {
                     op: *op,
                     count: paths.len() as u32,
                     paths: (paths.iter())
-                        .map(|p| p.to_string_lossy().into_owned())
+                        .map(|p| plain::shown(&p.to_string_lossy()))
                         .collect(),
                 }
             }
@@ -2489,7 +2537,13 @@ impl Core {
                 let newer_old = c.existing.modified_ms > c.new.modified_ms;
                 QuestionView::Conflict {
                     op: *op,
-                    text: words::conflict_text(&c.name, &c.folder),
+                    text: match self.is_agents(q) {
+                        true => words::conflict_text(
+                            &plain::shown(&c.name),
+                            Path::new(&plain::shown(&c.folder.to_string_lossy())),
+                        ),
+                        false => words::conflict_text(&c.name, &c.folder),
+                    },
                     new_line: words::conflict_line(
                         "Nouveau",
                         c.new.size,

@@ -4,6 +4,7 @@
 //! redo ([`undo`]), and their French words ([`messages`]). The state that holds them is in
 //! [`crate::state`]; the threads that carry them out are `hold-engine`'s.
 
+pub mod agent_words;
 pub mod check;
 pub mod dest;
 pub mod messages;

@@ -18,6 +18,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use hold_core::listing::{ListError, TabId};
+use hold_core::open_request::OpenRequest;
 use hold_core::ops::queue::Lanes;
 use hold_core::ops::{OpId, Outcome, Progress, Resolve, Stamp, Work};
 use hold_core::settings::Copies;
@@ -192,6 +193,15 @@ impl Operations {
             shared: Arc::default(),
             lanes: Mutex::new(spawned.is_ok().then_some(send)),
         }
+    }
+
+    /// What shows an agent's operation, as [`crate::agents::still_there`].
+    pub fn still_there(
+        &self,
+        made: Option<PathBuf>,
+        place: Option<PathBuf>,
+    ) -> Option<OpenRequest> {
+        crate::agents::still_there(self.source.as_ref(), made, place)
     }
 
     /// Starts `job` on a `hold-op` thread: a short one runs at once; the others find their

@@ -1005,6 +1005,42 @@ fn show_goes_to_what_an_operation_made() {
     assert_eq!(shows(r"D:\x\parti", r"D:\grand"), r"D:\grand");
 }
 
+/// « Montrer » in the panel: the same, for the person, whose window is already there.
+#[test]
+fn the_person_s_montrer_goes_there_too() {
+    let r = rig();
+    let made = Arc::new(Mutex::new(r"D:\grand\f001"));
+    let now = made.clone();
+    r.fake.behave(move |_, _| Outcome {
+        done: vec![Done::Created {
+            path: PathBuf::from(*now.lock().unwrap()),
+        }],
+        ..Outcome::default()
+    });
+    let mut agent = r.agent();
+    // (the disk is read on the thread that asks: the fake one allows it to those of requests alone)
+    let hub = r.hub();
+    let montrer = |id| {
+        std::thread::scope(|s| {
+            let thread = std::thread::Builder::new().name("hold-agent-ask".into());
+            thread.spawn_scoped(s, || hub.agent_show(id)).unwrap();
+        });
+    };
+    let mut shows = |made_now: &'static str, dest: &str| {
+        *made.lock().unwrap() = made_now;
+        let (id, _) = agent.started(copy(&[r"E:\y\neuf.txt"], dest));
+        agent.operation(id, 60);
+        montrer(id);
+        r.hub().intent_wait(|_| Effects::default());
+        let pane = &r.hub().snapshot().panes[0];
+        (pane.tab.path.clone(), pane.tab.alert.clone())
+    };
+    assert_eq!(shows(r"D:\x\sous", r"D:\grand").0, r"D:\x");
+    assert_eq!(shows(r"D:\x\parti", r"D:\grand").0, r"D:\grand");
+    assert!(r.fronts.try_recv().is_err());
+    montrer(OpId(999));
+}
+
 #[test]
 fn acting_changes_nothing_of_the_person_s() {
     let r = rig();

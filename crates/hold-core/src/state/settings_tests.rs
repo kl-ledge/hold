@@ -213,6 +213,43 @@ fn agents_held_at_launch_wait_for_a_file() {
     }
 }
 
+/// Paramètres › Général's switch: written, told at once, and Annuler puts it back.
+#[test]
+fn the_switch_of_the_agents_applies_at_once() {
+    let mut core = listed(r"D:\x", vec![]);
+    let shown = |core: &Core| core.snapshot().settings.values.agents;
+    assert!(shown(&core));
+    let fx = core.apply_setting(SettingChange::Agents(false));
+    assert!(fx.agents, "the pipe follows");
+    assert!(!core.agents_may_connect() && !shown(&core));
+    assert!(!core.settings().agents, "written");
+    assert_eq!(core.snapshot().settings.not_default.general, 1);
+    let last = core.snapshot().settings.last.expect("said");
+    assert_eq!(last.change, SettingChange::Agents(false));
+    assert!(core.undo_setting().agents);
+    assert!(core.agents_may_connect() && core.settings().agents);
+    // « Rétablir cette rubrique »
+    core.apply_setting(SettingChange::Agents(false));
+    let fx = core.apply_setting(SettingChange::Reset(SettingsSection::General));
+    assert!(fx.agents && core.agents_may_connect());
+}
+
+/// Held for want of a file read at launch, the switch is off, as what it says; turned on, agents
+/// come back without the file.
+#[test]
+fn turning_the_agents_on_lifts_what_held_them() {
+    let mut core = listed(r"D:\x", vec![]);
+    core.hold_agents();
+    assert!(!core.snapshot().settings.values.agents);
+    assert!(core.settings().agents);
+    // turned off meanwhile, they stay off, and that is written
+    assert!(core.apply_setting(SettingChange::Agents(false)).agents);
+    assert!(!core.agents_may_connect() && !core.settings().agents);
+    assert!(core.apply_setting(SettingChange::Agents(true)).agents);
+    assert!(core.agents_may_connect() && core.settings().agents);
+    assert!(core.snapshot().settings.values.agents);
+}
+
 /// A file that appears (none before) is read whole.
 #[test]
 fn a_file_with_nothing_before_is_read_whole() {

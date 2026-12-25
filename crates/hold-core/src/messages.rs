@@ -207,6 +207,8 @@ pub const AGENT_DELETE_ASKS: &str =
 /// An agent starting what replaces files.
 pub const AGENT_NO_REPLACE: &str =
     "Un fichier ne se remplace que par une réponse donnée dans Hold : rien n'a été fait.";
+/// Showing one whose folder is gone.
+pub const AGENT_PLACE_GONE: &str = "Le dossier de cette opération n'existe plus.";
 /// Stopping one that is over.
 pub const AGENT_OP_OVER: &str = "Cette opération est terminée.";
 /// An agent stopping the undo the person asked for.

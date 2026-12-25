@@ -11,7 +11,7 @@ use hold_core::agents::protocol::{OnClash, OperationReply, Reply, Request};
 use hold_core::archive::{ArchiveFault, ArchivePlace, Place, opens_on_enter};
 use hold_core::entry::Entry;
 use hold_core::listing::ListError;
-use hold_core::messages;
+use hold_core::messages::{self, AGENT_PLACE_GONE};
 use hold_core::open_request::OpenRequest;
 use hold_core::ops::check::{self, quoted};
 use hold_core::ops::dest::{self, DestRefusal};
@@ -24,7 +24,7 @@ use hold_core::state::{AgentId, AgentOp, AgentOpState, Core, Effects, Env};
 use super::read::{Answer, CLOSING, STOPPED, absolute, open};
 use super::session::Session;
 use crate::lister::BATCH;
-use crate::ops::BinRefusal;
+use crate::ops::{BinRefusal, OpSource};
 
 /// The most items of a request.
 const MOST: usize = 10_000;
@@ -145,15 +145,22 @@ fn show(asked: &Asked, id: OpId) -> Answer {
     let ops = &asked.session.agents.sources.ops;
     let op = its_op(asked.session, id)?;
     let made = op.results.into_iter().next();
-    let request = match made.filter(|p| ops.look(p).is_ok()) {
-        Some(path) => OpenRequest::Select(path.to_string_lossy().into_owned()),
-        None => {
-            let place = op.place.filter(|p| ops.look(p).is_ok_and(|l| l.is_dir));
-            let place = place.ok_or("Le dossier de cette opération n'existe plus.")?;
-            OpenRequest::Folder(place.to_string_lossy().into_owned())
-        }
-    };
-    open(asked.session, request)
+    let request = still_there(ops.as_ref(), made, op.place);
+    open(asked.session, request.ok_or(AGENT_PLACE_GONE)?)
+}
+
+/// What shows an operation: what it `made` first, or else the folder it worked in; `None` once
+/// both are gone. Reads the disk.
+pub(crate) fn still_there(
+    ops: &dyn OpSource,
+    made: Option<PathBuf>,
+    place: Option<PathBuf>,
+) -> Option<OpenRequest> {
+    if let Some(path) = made.filter(|p| ops.look(p).is_ok()) {
+        return Some(OpenRequest::Select(path.to_string_lossy().into_owned()));
+    }
+    let place = place.filter(|p| ops.look(p).is_ok_and(|l| l.is_dir))?;
+    Some(OpenRequest::Folder(place.to_string_lossy().into_owned()))
 }
 
 fn rule(on_conflict: OnClash) -> OnConflict {

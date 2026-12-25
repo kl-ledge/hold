@@ -6,15 +6,18 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::agent_panel::DETAILS;
 use super::{Core, Effects, Env};
 use crate::agents::protocol::{DriveInfo, PaneInfo, StatusReply};
 use crate::drive::DriveKind;
 use crate::messages;
+use crate::ops::agent_words::{self, AgentWords, Said};
 use crate::ops::messages as words;
 use crate::ops::pace;
 use crate::ops::undo::{Record, inverse, left_to_undo};
 use crate::ops::{Done, Failure, LeftOut, OnConflict, OpId, Outcome, Resolve, Source, Stamp, Work};
 use crate::path;
+use crate::plain;
 use crate::search::{RootState, root_letter};
 
 /// The most marked entries [`Core::agent_status`] names in a pane: a reply has a longest size, and
@@ -112,35 +115,44 @@ pub struct AgentOp {
 
 /// An agent's operation, kept.
 #[derive(Debug)]
-struct Kept {
-    id: OpId,
+pub(super) struct Kept {
+    pub id: OpId,
     agent: AgentId,
     /// The agent's name, which its questions tell when it is gone too.
-    name: String,
+    pub name: String,
     /// An undo the person asked for: the agent does not stop it.
     by_person: bool,
     title: String,
-    place: Option<PathBuf>,
+    /// What the panel says of it.
+    pub words: AgentWords,
+    pub place: Option<PathBuf>,
     /// Said by who started it: its undo is possible where it works.
-    undoable: bool,
+    pub undoable: bool,
+    /// It is an undo.
+    pub undoes: bool,
     /// Its undo, not over.
-    undoing: Option<OpId>,
-    undone: bool,
+    pub undoing: Option<OpId>,
+    pub undone: bool,
     /// `None` while the queue has it.
-    end: Option<End>,
+    pub end: Option<End>,
 }
 
 /// How a [`Kept`] operation ended.
 #[derive(Debug)]
-struct End {
-    state: AgentOpState,
+pub(super) struct End {
+    pub state: AgentOpState,
     percent: u8,
     errors: Vec<Failure>,
     left_out: LeftOut,
     /// What it did and that an undo can still bring back.
-    record: Record,
+    pub record: Record,
     /// A part of it cannot be brought back any more: it will never be wholly undone.
-    lost: bool,
+    pub lost: bool,
+    /// The panel's line under its title.
+    pub said: Said,
+    /// The panel's « Détails », the first [`DETAILS`], and how many more there are.
+    pub details: Vec<Failure>,
+    pub details_more: u32,
 }
 
 /// The end of an agent's operation, as the queue's side gives it.
@@ -152,6 +164,8 @@ pub(super) struct AgentEnd {
     /// The operation it undoes.
     pub undoes: Option<OpId>,
     pub outcome: Outcome,
+    /// Of a deletion that had begun, how many items were gone, and of how many.
+    pub deleted: Option<(u64, u64)>,
 }
 
 /// The agents.
@@ -162,11 +176,11 @@ pub(crate) struct Agents {
     /// The last number given out.
     last: u64,
     /// Their operations, the oldest first.
-    ops: Vec<Kept>,
+    pub(super) ops: Vec<Kept>,
 }
 
 impl Agents {
-    fn op(&self, id: OpId) -> Option<&Kept> {
+    pub(super) fn op(&self, id: OpId) -> Option<&Kept> {
         self.ops.iter().find(|o| o.id == id)
     }
 
@@ -337,8 +351,10 @@ impl Core {
             name: joined.map(|a| a.name.clone()).unwrap_or_default(),
             by_person: false,
             title: words::title(work),
+            words: AgentWords::of(work, undoable),
             place: work.place(),
             undoable,
+            undoes: false,
             undoing: None,
             undone: false,
             end: None,
@@ -360,6 +376,7 @@ impl Core {
             work,
             undoes: None,
             outcome,
+            deleted: None,
         };
         self.agent_op_ended(id, end);
     }
@@ -447,6 +464,7 @@ impl Core {
         let work = Work::Steps(inverse(&end.record.done, &end.record.seen));
         let (agent, title) = (op.agent, words::undo_title(&op.title));
         let (name, place) = (op.name.clone(), op.place.clone());
+        let said = op.words.undo();
         let mut fx = Effects::default();
         let undo = self.next_op();
         self.start_agent_op(undo, work, title.clone(), agent, Some(id), &mut fx);
@@ -459,8 +477,10 @@ impl Core {
             name,
             by_person: by.is_none(),
             title,
+            words: said,
             place,
             undoable: false,
+            undoes: true,
             undoing: None,
             undone: false,
             end: None,
@@ -477,6 +497,7 @@ impl Core {
             work,
             undoes,
             outcome,
+            deleted,
         } = end;
         if let Some(undone) = undoes.and_then(|id| self.agents.op_mut(id)) {
             undone.undoing = None;
@@ -494,11 +515,40 @@ impl Core {
         let Some(op) = self.agents.op_mut(id) else {
             return;
         };
+        let left_out = LeftOut::from(&outcome);
+        let said = match state {
+            AgentOpState::Refused => Said::plain(agent_words::NOTHING_DELETED),
+            AgentOpState::Cancelled => {
+                Said::plain(agent_words::stopped(&work, &outcome.done, deleted))
+            }
+            AgentOpState::Failed => Said::plain(failed(&work, &outcome, &errors)),
+            // (the size is of the archive as it was made)
+            _ => match (&work, outcome.seen.last()) {
+                (Work::Compress { .. }, Some((_, made))) if !made.dir => {
+                    agent_words::with_size(op.words.place.clone(), made.size)
+                }
+                _ => op.words.place.clone(),
+            },
+        };
+        let final_ = match outcome.done.is_empty() {
+            true => Said::default(),
+            false => Said::plain(op.words.no_undo.clone()),
+        };
+        // (done, and never to be undone: why takes the place of where, which the title has)
+        let said = match state {
+            AgentOpState::Done if !final_.text.is_empty() => final_,
+            _ => said.and(final_),
+        };
+        let said = said.and(Said::plain(agent_words::left_out(&left_out)));
+        let (details, details_more) = details(&errors, &left_out);
         op.end = Some(End {
             state,
             percent,
             errors,
-            left_out: LeftOut::from(&outcome),
+            left_out,
+            said,
+            details,
+            details_more,
             record: Record {
                 work,
                 title,
@@ -637,6 +687,44 @@ fn errors_of(work: &Work, outcome: &Outcome) -> Vec<Failure> {
         errors.push(whole("", &why.text()));
     }
     errors
+}
+
+/// The panel's line under an operation that ended with `errors`: what could not be done, or how many
+/// items were not.
+fn failed(work: &Work, outcome: &Outcome, errors: &[Failure]) -> String {
+    match errors {
+        _ if outcome.fatal.is_some() => {
+            let why = outcome.fatal.as_deref().unwrap_or_default();
+            words::impossible(work, &plain::shown(why))
+        }
+        // (about the whole of it, in a sentence)
+        [one] if one.name.is_empty() => plain::shown(&one.message),
+        _ => words::not_done(work, errors.len()),
+    }
+}
+
+/// The panel's « Détails »: the items not done, then the links left out by name, the first
+/// [`DETAILS`]; and how many more there are. What is about the whole operation is in its line
+/// already.
+fn details(errors: &[Failure], left_out: &LeftOut) -> (Vec<Failure>, u32) {
+    let link = |name: &String| Failure {
+        name: name.clone(),
+        message: agent_words::LINK.to_string(),
+        check: None,
+    };
+    let named = errors.iter().filter(|e| !e.name.is_empty());
+    let all = named.clone().count() as u64 + left_out.links;
+    let shown: Vec<Failure> = (named.cloned())
+        .chain(left_out.links_named.iter().map(link))
+        .take(DETAILS)
+        .map(|e| Failure {
+            name: plain::shown(&e.name),
+            message: plain::shown(&e.message),
+            ..e
+        })
+        .collect();
+    let more = all.saturating_sub(shown.len() as u64);
+    (shown, u32::try_from(more).unwrap_or(u32::MAX))
 }
 
 /// What `done`, of the operation `work`, left that can be shown.
