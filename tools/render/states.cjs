@@ -2032,3 +2032,25 @@ for (const name of ["renommage", "renommage-refuse"])
     [720, 420],
   ])
     STATES.push({ name: `${name}-${size[0]}x${size[1]}`, state: "normal", split: true, ops6: name, size });
+
+// lot 8: Ctrl Maj F5, « Créer un lien », as Rust writes it (crates/hold-core/tests/fixtures/link.json): the junction
+// and the hard link greyed with their reason; « lien » with every name free, « lien-refuse » with a name taken
+const LINK = require("../../crates/hold-core/tests/fixtures/link.json").link;
+function linking(s, refused) {
+  s.link = refused
+    ? LINK
+    : {
+        ...LINK,
+        lines: LINK.lines.map((line) => ({ ...line, refusal: "" })),
+        summary: "2 raccourcis dans E:\\Sauvegarde. Ctrl Z les retire.",
+        canCreate: true,
+      };
+}
+LOT6.lien = (s) => linking(s, false);
+LOT6["lien-refuse"] = (s) => linking(s, true);
+for (const name of ["lien", "lien-refuse"])
+  for (const size of [
+    [1180, 760],
+    [720, 420],
+  ])
+    STATES.push({ name: `${name}-${size[0]}x${size[1]}`, state: "normal", split: true, ops6: name, size });

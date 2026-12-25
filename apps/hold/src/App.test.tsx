@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import agentsFixture from "../../../crates/hold-core/tests/fixtures/agents.json";
+import linkFixture from "../../../crates/hold-core/tests/fixtures/link.json";
 import rows from "../../../crates/hold-core/tests/fixtures/rows.json";
 import fixture from "../../../crates/hold-core/tests/fixtures/snapshot.json";
 import type { Snapshot } from "./lib/snapshot";
@@ -1500,6 +1501,23 @@ test("Ctrl M's window: drawn from the snapshot, it keeps the keys from the panes
   expect(invoke.mock.calls.filter(([command]) => command === "act")).toEqual([]);
   fireEvent.keyDown(dialog.querySelector("input")!, { key: "Escape" });
   await waitFor(() => expect(invoke).toHaveBeenCalledWith("multi_rename_cancel", { id: 3 }));
+  act(() => listeners["hold://snapshot"]!({ payload: fixture }));
+  await waitFor(() => expect(queryByRole("dialog")).toBeNull());
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", cancelable: true }));
+  expect(invoke).toHaveBeenCalledWith("act", { action: "down", pageRows: expect.any(Number), columns: 1 });
+});
+
+test("Ctrl Maj F5's window: drawn from the snapshot, it keeps the keys from the panes; Échap cancels it", async () => {
+  const { getByRole, queryByRole } = render(<App />);
+  await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+  act(() => listeners["hold://snapshot"]!({ payload: { ...fixture, link: linkFixture.link } }));
+  const dialog = await waitFor(() => getByRole("dialog", { name: "Créer un lien vers 2 éléments" }));
+  invoke.mockClear();
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", cancelable: true }));
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "F5", code: "F5", cancelable: true }));
+  expect(invoke.mock.calls.filter(([command]) => command === "act")).toEqual([]);
+  fireEvent.keyDown(dialog.querySelector("input")!, { key: "Escape" });
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("link_cancel", { id: 1 }));
   act(() => listeners["hold://snapshot"]!({ payload: fixture }));
   await waitFor(() => expect(queryByRole("dialog")).toBeNull());
   window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", cancelable: true }));
