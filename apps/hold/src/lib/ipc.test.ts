@@ -128,6 +128,7 @@ test("the operations' intents (lot 3) name the Core method in snake_case, with i
     [() => ipc.compareSync(5), "compare_sync", { id: 5 }],
     [() => ipc.compareSyncSet(5, "bin", false), "compare_sync_set", { id: 5, part: "bin", on: false }],
     [() => ipc.compareSyncBack(5), "compare_sync_back", { id: 5 }],
+    [() => ipc.compareSetPaths(5, "D:\\a", "E:\\b"), "compare_set_paths", { id: 5, left: "D:\\a", right: "E:\\b" }],
     [() => ipc.compareSyncGo(5), "compare_sync_go", { id: 5 }],
     [() => ipc.compareMark(5), "compare_mark", { id: 5 }],
     [() => ipc.compareView(5, 12), "compare_view", { id: 5, index: 12 }],
