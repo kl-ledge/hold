@@ -205,6 +205,8 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     indexTip: "Index à jour · 3 lecteurs",
     // lot 5 PR 3: Alt F7's window closed (the lot 5 states put theirs with `ops5`)
     advanced: null,
+    // lot 8: Ctrl M's window closed
+    multiRename: null,
     // lot 8: « Comparer les dossiers » closed
     compare: null,
     // lot 6: the settings as Rust's fixture has them, and Hold's coral (the theme is the URL's)
@@ -1871,3 +1873,59 @@ STATES.push(
 );
 // (under 560 px of height the section scrolls in .hold-set-scroll, not in its form: 0.8.1)
 STATES.at(-1).settingsAct = { scrollEnd: ".hold-set-scroll" };
+
+// Barre latérale, PR 5: Paramètres › Barre latérale (mockup barre-laterale, « Les réglages »), at rest and with Récents checked
+LOT6["barre-recents"] = (s) => {
+  s.settings.values.sidebar.sections = s.settings.values.sidebar.sections.map((x) => (x.id === "recents" ? { ...x, shown: true } : x));
+};
+STATES.push(
+  { name: "parametres-barre", state: "normal", settingsSection: "Barre latérale" },
+  { name: "parametres-barre-recents", state: "normal", ops6: "barre-recents", settingsSection: "Barre latérale" },
+);
+
+// ---- Lot 8: Ctrl M, the multi-rename (docs/mockups/lot-8, « Renommage multiple » and « Renommage refusé ») ----
+
+/** Six photos of Christmas, their names as the mockup gives them under `mask`. */
+const RENAMED = ["4821", "4822", "4825", "4830", "4831", "4840"];
+/** The window over the panes, its lines as Rust sends them by slices (window.cjs `multi_rename_lines`). */
+function renaming(s, refused) {
+  const day = (i) => (i === 5 ? "25" : "24");
+  const mask = {
+    name: refused ? "[P] [A]-[M]-[J]" : "[P] [A]-[M]-[J] [C]",
+    ext: "[E]",
+    find: "",
+    replace: "",
+    caseSensitive: false,
+    regex: false,
+    casing: "same",
+    start: 1,
+    step: 1,
+    digits: 2,
+  };
+  const lines = RENAMED.map((n, i) => ({
+    from: `IMG_${n}.jpg`,
+    to: refused ? "Noël 2026-12-24.jpg" : `Noël 2026-12-${day(i)} ${String(i + 1).padStart(2, "0")}.jpg`,
+    refusal: refused ? "Un autre fichier recevrait ce nom." : null,
+    changes: true,
+  }));
+  s.multiRename = {
+    id: 1,
+    version: 3,
+    mask,
+    title: "Renommer 6 fichiers",
+    count: lines.length,
+    refused: refused ? 5 : 0,
+    summary: refused ? "5 noms refusés : rien ne sera renommé tant qu’il en reste." : "6 fichiers changeront de nom. Ctrl Z défait le tout.",
+    button: "Renommer 6 fichiers",
+    canRename: !refused,
+  };
+  s.renameLines = lines;
+}
+LOT6.renommage = (s) => renaming(s, false);
+LOT6["renommage-refuse"] = (s) => renaming(s, true);
+for (const name of ["renommage", "renommage-refuse"])
+  for (const size of [
+    [1180, 760],
+    [720, 420],
+  ])
+    STATES.push({ name: `${name}-${size[0]}x${size[1]}`, state: "normal", split: true, ops6: name, size });

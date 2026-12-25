@@ -351,6 +351,76 @@ export interface AdvancedWindow {
   home: string;
 }
 
+/** « Casse » of Ctrl M's window. */
+export type Casing = "same" | "lower" | "upper" | "first";
+
+/** What Ctrl M's window's fields say (lot 8), sent at each key (`multiRenameSet`). */
+export interface RenameMask {
+  /** The mask of the name: `[N]` when the window opens. */
+  name: string;
+  /** The mask of the extension: `[E]` when the window opens. */
+  ext: string;
+  /** « Chercher »; empty: nothing is replaced. */
+  find: string;
+  /** « Remplacer par ». */
+  replace: string;
+  /** « Majuscules et minuscules différentes ». */
+  caseSensitive: boolean;
+  /** « Expression régulière »: `find` is one, `$1` in `replace` its first group. */
+  regex: boolean;
+  /** « Casse ». */
+  casing: Casing;
+  /** The counter's first value (`[C]`). */
+  start: number;
+  /** What the counter adds from one entry to the next. */
+  step: number;
+  /** How many digits the counter takes at least, zeros in front (20 at most). */
+  digits: number;
+}
+
+/** Ctrl M's window, while it is open (lot 8): its head; the lines come by slices (`multiRenameLines`). */
+export interface MultiRenameView {
+  /** The window's number, given back by its commands. */
+  id: number;
+  /** The mask the lines are of: a slice of an older version is asked again. */
+  version: number;
+  /** The fields. */
+  mask: RenameMask;
+  /** `Renommer 6 fichiers`. */
+  title: string;
+  /** How many lines. */
+  count: number;
+  /** How many are refused. */
+  refused: number;
+  /** The line at the bottom: `2 noms refusés : rien ne sera renommé tant qu’il en reste.`… */
+  summary: string;
+  /** The main button: `Renommer 5 fichiers`. */
+  button: string;
+  /** The button can be pressed: no refusal, and a name that changes. */
+  canRename: boolean;
+}
+
+/** One line of Ctrl M's list. */
+export interface RenameLineView {
+  /** The name now. */
+  from: string;
+  /** The new one. */
+  to: string;
+  /** Why it is refused, in words. */
+  refusal: string | null;
+  /** The name changes. */
+  changes: boolean;
+}
+
+/** A slice of Ctrl M's list. */
+export interface RenameLines {
+  /** The mask they are of (`MultiRenameView.version`). */
+  version: number;
+  /** The first one's place. */
+  start: number;
+  lines: RenameLineView[];
+}
+
 /** What a line's sign of « Comparer les dossiers » says is done about it: `→`, `←`, `≠`, `=`, `×` (to the recycle bin on the right), `·` (nothing, only ever a way chosen). */
 export type Sign = "right" | "left" | "differs" | "equal" | "bin" | "nothing";
 
@@ -592,6 +662,8 @@ export interface Snapshot {
   indexTip: string;
   /** Alt F7's window, while it is open (lot 5). */
   advanced: AdvancedWindow | null;
+  /** Ctrl M's window, while it is open (lot 8): its lines come by slices (`multiRenameLines`). */
+  multiRename: MultiRenameView | null;
   /** « Comparer les dossiers », while it is open (lot 8): its lines come by slices (`compareLines`). */
   compare: CompareView | null;
   /** The settings as the Settings window shows them (lot 6). */
@@ -683,10 +755,12 @@ export type SettingChange =
   /** Only in `last.change`, never sent: what a change of Favoris did (`favoriteEdit`). Once `undone`, it stays this. */
   | { key: "favorite"; value: FavoriteDone }
   /** Only in `last.change`, never sent: what a change of Raccourcis clavier did (`keymapSet`, `keymapReset`, `keymapScheme`, the import, the export). Once `undone`, it stays this. */
-  | { key: "keys"; value: KeyDone };
+  | { key: "keys"; value: KeyDone }
+  /** Barre latérale (Paramètres and the bar itself). */
+  | SidebarChange;
 
 /** A section « Rétablir cette rubrique » resets (Favoris has none). */
-export type SettingsSection = "general" | "display" | "panes" | "commandLine" | "copies" | "search" | "archives" | "viewer";
+export type SettingsSection = "general" | "display" | "panes" | "sidebar" | "commandLine" | "copies" | "search" | "archives" | "viewer";
 /** How many settings of each section are not at their default (« Rétablir cette rubrique » greyed at 0). */
 export type NotDefault = Record<SettingsSection, number> & {
   /** Raccourcis clavier: the lines changed (« 2 modifiés »). */
@@ -804,10 +878,14 @@ export interface SidebarView {
   lit: string | null;
 }
 /**
+ * Where a section moves: one place up or down, past the known section beside it (the keyboard), or
+ * just before or after another section (a drag dropped on its upper or lower half).
+ */
+export type SectionMoveTo = "up" | "down" | { before: SectionId } | { after: SectionId };
+/**
  * What `settings_apply` takes for the sidebar, as a `SettingChange` does (`{ key, value }`).
- * Apart from `SettingChange` until Paramètres › Barre latérale has its rows (`facts.ts`); only
- * Paramètres sends them, so `last.change` is one of these (or `{ key: "reset", value: "sidebar" }`)
- * only once it does. Ctrl Maj B is no last change, as Ctrl H is not.
+ * Part of `SettingChange`; only Paramètres sends them, so `last.change` is one of these (or
+ * `{ key: "reset", value: "sidebar" }`) only once it does. Ctrl Maj B is no last change, as Ctrl H is not.
  * `sidebarWidth` and a fold (`sidebarSectionFolded`) are kept without a last change, and Annuler skips them.
  * Undone, a change says the value put back (a box: `on` as it was), and a move says the move.
  */
@@ -818,8 +896,8 @@ export type SidebarChange =
   | { key: "sidebarWidth"; value: number }
   | { key: "sidebarSectionShown"; value: { id: SectionId; on: boolean } }
   | { key: "sidebarSectionFolded"; value: { id: SectionId; on: boolean } }
-  /** One place, past the known section beside it. */
-  | { key: "sidebarMove"; value: { id: SectionId; to: "up" | "down" } }
+  /** One change, which Annuler undoes at once. A move that leaves the order as it is changes nothing. */
+  | { key: "sidebarMove"; value: { id: SectionId; to: SectionMoveTo } }
   | { key: "sidebarFolder"; value: { id: FolderId; on: boolean } }
   | { key: "sidebarDriveSpace"; value: DriveSpace }
   /** 5, 10 or 15; another changes nothing. */

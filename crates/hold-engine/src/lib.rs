@@ -26,6 +26,7 @@ pub mod indexer;
 pub mod lister;
 pub mod look;
 pub mod menu;
+pub mod multi_rename;
 pub mod ops;
 pub mod passwords;
 pub mod preview;
