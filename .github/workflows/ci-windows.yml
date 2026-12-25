@@ -23,7 +23,6 @@ on:
       - "pnpm-lock.yaml"
       - ".github/workflows/ci-windows.yml"
   push:
-    # (a branch is checked by its pull request: once for each push, not twice)
     branches:
       - main
     paths:

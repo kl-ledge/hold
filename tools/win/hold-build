@@ -100,7 +100,10 @@ sub="${1:-}"
 [ $# -gt 0 ] && shift
 case "$sub" in
   sync) sync_tree ;;
-  cargo) if sync_tree && ps_run "$(need cargo)cargo$(join_args "$@")"; then rc=0; else rc=$?; fi; with_lock "$rc" ;;
+  cargo)
+    # The test programs run through run-test.ps1, which knows one crash of AMD's driver from a failure.
+    [ "${1:-}" = test ] && set -- --config "target.x86_64-pc-windows-msvc.runner=['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File','$WIN_DEST\\tools\\win\\run-test.ps1']" "$@"
+    if sync_tree && ps_run "$(need cargo)cargo$(join_args "$@")"; then rc=0; else rc=$?; fi; with_lock "$rc" ;;
   pnpm) sync_tree && ps_run "$(need pnpm)pnpm$(join_args "$@")" ;;
   tauri) if sync_tree && ps_run "$(need pnpm)Set-Location apps\\hold; pnpm exec tauri$(join_args "$@")"; then rc=0; else rc=$?; fi; with_lock "$rc" ;;
   run)
