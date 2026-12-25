@@ -452,9 +452,10 @@ function Test-Agents([string]$Program, [string]$Work) {
     }
     AgentStep '« Montrer » opens the folder of the copies and closes the panel' {
         & $script:MakeCopies
-        # (programs in the pane behind the panel: the one that the second click would start writes its marker)
+        # (programs in the pane behind the panel: the one that the second click would start writes its marker; their names
+        # come after the file under the cursor, so that the list does not scroll to it)
         $behind = (Get-State).panes[1].tab.path
-        $programs = @(1..40 | ForEach-Object { Join-Path $behind ('derriere-{0:D2}.exe' -f $_) })
+        $programs = @(1..40 | ForEach-Object { Join-Path $behind ('z-derriere-{0:D2}.exe' -f $_) })
         try {
             foreach ($program in $programs) { Copy-Item (Join-Path $F.Originals 'programme.exe') $program }
             [void](Wait-Until 'the pane behind lists the programs' 10 { (Get-State).panes[1].tab.rowCount -ge $programs.Count })
