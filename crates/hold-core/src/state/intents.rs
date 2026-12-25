@@ -230,8 +230,8 @@ impl Core {
                     self.show_right(None, &mut fx);
                 }
             }
-            // (nothing to swap while the quick view hides a pane)
-            Action::SwapPanes if self.preview.quick => {}
+            // (nothing to swap while the quick view or the measure hides a pane: lot 8, decision 15)
+            Action::SwapPanes if self.preview.quick || self.disk_usage.is_some() => {}
             Action::SwapPanes => {
                 if self.shown() == 1 {
                     self.show_right(None, &mut fx);
