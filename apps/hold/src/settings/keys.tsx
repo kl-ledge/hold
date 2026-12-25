@@ -1069,8 +1069,7 @@ function ImportDialog({
   let text = "Ce fichier remplace vos changements par les siens. Rien n’est appliqué avant « Importer ».";
   if (preview.state === "notKeymap") text = "Ce fichier n’est pas un fichier de raccourcis de Hold.";
   if (preview.state === "unreadable") text = `Impossible de lire ${preview.path} : ${preview.reason}.`;
-  if (preview.state === "totalCommander")
-    text = "Ce fichier est le wincmd.ini de Total Commander : il passe par « Importer depuis Total Commander », dans Général.";
+  if (preview.state === "totalCommander") text = "Ce fichier est le wincmd.ini de Total Commander, pas un fichier de raccourcis de Hold.";
   const note = ready && ready.new > 0 && changes > 0 ? `Vos ${changesText(changes)} actuels sont remplacés.` : "";
   return (
     <KeysDialog
