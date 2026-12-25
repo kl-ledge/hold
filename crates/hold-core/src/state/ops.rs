@@ -33,8 +33,8 @@ use crate::ops::pack::{self, PackFormat};
 use crate::ops::queue::{Lanes, Queue};
 use crate::ops::undo::{History, Record, inverse};
 use crate::ops::view::{
-    CardState, DialogKind, DialogView, FieldView, FormatView, Indicator, OpCard, OpsView,
-    OpsWindow, QuestionView,
+    ApprovalItem, CardState, DialogKind, DialogView, FieldView, FormatView, Indicator, OpCard,
+    OpsView, OpsWindow, QuestionView,
 };
 use crate::ops::{Done, Failure, Mode, OnConflict, OpId, Outcome, Progress, Resolve, Source, Work};
 use crate::path;
@@ -234,6 +234,8 @@ struct Op {
     meter: SpeedMeter,
     failures: Vec<Failure>,
     fatal: Option<String>,
+    /// How many conflicts it asked about, question after question.
+    conflicts: usize,
     /// Links left out, of an archive or of what is compressed.
     links: u64,
     /// Its question answered, for its thread, which gets it once its disks are free again.
@@ -322,6 +324,8 @@ impl Op {
 enum Question {
     Conflicts {
         op: OpId,
+        /// How many the operation asked about before these.
+        before: usize,
         list: Vec<Conflict>,
         answers: Vec<Option<Resolve>>,
         refusal: Option<String>,
@@ -335,6 +339,10 @@ enum Question {
     Approval {
         op: OpId,
         work: Work,
+        /// `Supprimer définitivement 102 éléments`.
+        title: String,
+        /// What is shown of each item, made once: the snapshot has them all.
+        items: Vec<ApprovalItem>,
     },
 }
 
@@ -845,15 +853,32 @@ impl Core {
     fn shown_question(&self) -> Option<usize> {
         self.own_question().or_else(|| {
             let opened = self.ops.opened?;
-            let free = self.advanced.is_none() && self.dialog_shown() == 0;
             let at = || self.ops.questions.iter().position(|q| q.op() == opened);
-            free.then(at).flatten()
+            (!self.has_own_window()).then(at).flatten()
         })
     }
 
-    /// « Répondre »: the question of the agent's operation `id` comes on screen, as soon as no
-    /// window of the person is open.
+    /// Whether a window of the person's is on screen: a question of theirs, an operation's, a
+    /// password's, an account's, Alt F7's.
+    fn has_own_window(&self) -> bool {
+        self.has_own_question() || self.advanced.is_some() || self.dialog_shown() != 0
+    }
+
+    /// After each change: an agent's question that a window of the person has covered goes back to the
+    /// indicator, as after « Plus tard ». It would else come back under a click or a key meant for
+    /// that window.
+    pub fn agent_question_covered(&mut self) {
+        if self.ops.opened.is_some() && self.has_own_window() {
+            self.agent_question_close();
+        }
+    }
+
+    /// « Répondre »: the question of the agent's operation `id` comes on screen; not over a window of
+    /// the person, nor once it closes.
     pub fn agent_question_open(&mut self, id: OpId) {
+        if self.has_own_window() {
+            return;
+        }
         let mut questions = self.ops.questions.iter();
         if questions.any(|q| q.op() == id && self.is_agents(q)) {
             self.ops.opened = Some(id);
@@ -887,7 +912,20 @@ impl Core {
 
     /// `work`, asked by an agent under the number `id`, waits for the person to allow it.
     pub(super) fn ask_approval(&mut self, id: OpId, work: Work) {
-        let asked = Question::Approval { op: id, work };
+        let sources = match &work {
+            Work::Delete { sources, .. } => sources.as_slice(),
+            _ => &[],
+        };
+        let item = |s: &Source| ApprovalItem {
+            path: plain::in_order(&plain::exact(&s.path.to_string_lossy())),
+            folder: s.is_dir,
+        };
+        let asked = Question::Approval {
+            op: id,
+            title: agent_words::deletion(sources),
+            items: sources.iter().map(item).collect(),
+            work,
+        };
         self.ops.questions.push_back(asked);
     }
 
@@ -1305,6 +1343,7 @@ impl Core {
             ended: None,
             progress: Progress::default(),
             meter: SpeedMeter::default(),
+            conflicts: 0,
             failures: Vec::new(),
             fatal: None,
             links: 0,
@@ -1442,7 +1481,10 @@ impl Core {
         if list.is_empty() {
             return Effects::default();
         }
+        let mut before = 0;
         if let Some(op) = self.op_mut(id) {
+            before = op.conflicts;
+            op.conflicts += list.len();
             let about: Vec<(PathBuf, PathBuf)> = (list.iter())
                 .map(|c| (c.source.clone(), path::join(&c.folder, &c.name)))
                 .collect();
@@ -1451,6 +1493,7 @@ impl Core {
         let answers = vec![None; list.len()];
         self.ops.questions.push_back(Question::Conflicts {
             op: id,
+            before,
             list,
             answers,
             refusal: None,
@@ -1507,16 +1550,24 @@ impl Core {
         }
     }
 
-    /// A button of the conflict window, for the conflict shown; `all` is the box « Faire de
+    /// A button of the conflict window, for the conflict shown, `place` among the operation's:
+    /// an answer to another one does nothing (two clicks for one conflict). `all` is the box « Faire de
     /// même pour les … autres conflits ». Once every conflict is answered, the operation's
     /// thread gets the answers.
-    pub fn answer_conflict(&mut self, op: OpId, choice: ConflictChoice, all: bool) -> Effects {
+    pub fn answer_conflict(
+        &mut self,
+        op: OpId,
+        place: usize,
+        choice: ConflictChoice,
+        all: bool,
+    ) -> Effects {
         let mut fx = Effects::default();
         let Some(shown) = self.shown_question() else {
             return fx;
         };
         let Some(Question::Conflicts {
             op: asked,
+            before,
             list,
             answers,
             refusal,
@@ -1527,7 +1578,9 @@ impl Core {
         if *asked != op {
             return fx;
         }
-        let Some(at) = answers.iter().position(Option::is_none) else {
+        let Some(at) =
+            (answers.iter().position(Option::is_none)).filter(|&at| *before + at == place)
+        else {
             return fx;
         };
         let resolve = match choice {
@@ -1762,12 +1815,11 @@ impl Core {
     }
 
     /// The permanent deletion on screen: its number and its items.
-    pub(super) fn approval_shown(&self) -> Option<(OpId, &[Source])> {
+    pub(super) fn approval_shown(&self) -> Option<(OpId, &str, &[ApprovalItem])> {
         match &self.ops.questions[self.shown_question()?] {
             Question::Approval {
-                op,
-                work: Work::Delete { sources, .. },
-            } => Some((*op, sources)),
+                op, title, items, ..
+            } => Some((*op, title, items)),
             _ => None,
         }
     }
@@ -2509,22 +2561,18 @@ impl Core {
 
     fn question_view(&self, q: &Question) -> QuestionView {
         match q {
-            Question::Approval { op, work } => {
-                let paths = work.paths();
-                QuestionView::Delete {
-                    op: *op,
-                    count: paths.len() as u32,
-                    paths: (paths.iter())
-                        .map(|p| plain::shown(&p.to_string_lossy()))
-                        .collect(),
-                }
-            }
+            Question::Approval { op, items, .. } => QuestionView::Delete {
+                op: *op,
+                count: items.len() as u32,
+                items: items.clone(),
+            },
             Question::Room { op, text } => QuestionView::Room {
                 op: *op,
                 text: text.clone(),
             },
             Question::Conflicts {
                 op,
+                before,
                 list,
                 answers,
                 refusal,
@@ -2534,13 +2582,16 @@ impl Core {
                 let others = answers.iter().skip(at + 1).filter(|a| a.is_none()).count();
                 let tz = &*self.env.tz;
                 let newer_new = c.new.modified_ms > c.existing.modified_ms;
+                let agents = self.is_agents(q);
+                let drawn = |text: &str| plain::in_order(&plain::asked(text));
                 let newer_old = c.existing.modified_ms > c.new.modified_ms;
                 QuestionView::Conflict {
                     op: *op,
-                    text: match self.is_agents(q) {
+                    at: before + at,
+                    text: match agents {
                         true => words::conflict_text(
-                            &plain::shown(&c.name),
-                            Path::new(&plain::shown(&c.folder.to_string_lossy())),
+                            &drawn(&c.name),
+                            Path::new(&drawn(&c.folder.to_string_lossy())),
                         ),
                         false => words::conflict_text(&c.name, &c.folder),
                     },
@@ -2558,7 +2609,11 @@ impl Core {
                     ),
                     can_replace: !c.mismatched,
                     replace_tip: c.mismatched.then(|| words::MISMATCHED.to_string()),
-                    free_name: c.free_name.clone(),
+                    // (a name to be given: what can be composed is, and no isolate goes in it)
+                    free_name: match agents {
+                        true => plain::asked(&plain::composed(&c.free_name)),
+                        false => c.free_name.clone(),
+                    },
                     for_rest: words::for_the_rest(others),
                     refusal: refusal.clone(),
                 }

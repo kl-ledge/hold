@@ -5,7 +5,7 @@ import { formatOf } from "../lib/packFormats";
 import { send } from "../lib/send";
 import type { DialogView, KeyBinding, OnConflict, PackFormat, QuestionView } from "../lib/snapshot";
 import { AskerLine, type Asker } from "./AskerLine";
-import { focusField, modalKey } from "./modalKeys";
+import { focusField, keepFocus, modalKey } from "./modalKeys";
 
 /** « Si un fichier existe : »'s choices, in the spec's order. */
 const ON_CONFLICT: readonly [OnConflict, string][] = [
@@ -180,7 +180,7 @@ export function OpDialog({ dialog, keymap, behind = false }: { dialog: DialogVie
     }
   };
   return (
-    <div className="hold-modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && e.preventDefault()}>
+    <div className="hold-modal-backdrop" onMouseDown={keepFocus}>
       <div role="dialog" aria-modal="true" aria-label={dialog.title} className="hold-modal" onKeyDown={onKeyDown}>
         <div className="hold-modal-title">{dialog.title}</div>
         <div className="hold-modal-text">{dialog.text}</div>
@@ -285,7 +285,7 @@ export function RoomDialog({ question, agent = null }: { question: Extract<Quest
   const answer = (choice: RoomChoice | null) => send("answer_room", answerRoom(question.op, choice));
   const later = () => send("agent_later", agentLater());
   return (
-    <div className="hold-modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && e.preventDefault()}>
+    <div className="hold-modal-backdrop" onMouseDown={keepFocus}>
       <div
         role="dialog"
         aria-modal="true"

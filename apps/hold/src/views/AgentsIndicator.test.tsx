@@ -39,3 +39,15 @@ test("a click opens or closes, and the button says which", () => {
   fireEvent.click(chip);
   expect(onToggle).toHaveBeenCalledOnce();
 });
+
+/** Read out without taking the keyboard, and only what waits. */
+test("a new question is announced politely", () => {
+  const { rerender } = render(<AgentsIndicator view={view(0, 1, "a")} open={false} onToggle={() => {}} />);
+  const said = screen.getByRole("status");
+  expect(said.textContent).toBe("");
+  rerender(<AgentsIndicator view={view(1, 0, "b")} open={false} onToggle={() => {}} />);
+  expect(screen.getByRole("status")).toBe(said);
+  expect(said.textContent).toBe("1 question attend votre réponse");
+  rerender(<AgentsIndicator view={view(2, 0, "c")} open={false} onToggle={() => {}} />);
+  expect(said.textContent).toBe("2 questions attendent votre réponse");
+});

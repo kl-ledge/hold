@@ -15,7 +15,7 @@ use hold_core::ops::{
 };
 use hold_core::settings::Copies;
 use hold_core::snapshot::{ListingState, Snapshot};
-use hold_core::state::{AgentOpState, Conflict, ConflictChoice, Effects, Facts, OpJob};
+use hold_core::state::{AgentOpState, Conflict, ConflictChoice, Core, Effects, Facts, OpJob};
 
 use super::{Rig, rig};
 use crate::ops::{OpCtl, OpSource};
@@ -421,7 +421,7 @@ fn an_agent_s_conflict_waits_beside_the_person_s_copy() {
     until("the person's copy under way", runs);
     r.hub.intent_wait(move |core| {
         core.agent_question_open(id);
-        core.answer_conflict(id, ConflictChoice::Replace, false)
+        core.answer_conflict(id, 0, ConflictChoice::Replace, false)
     });
     assert_eq!(state(), AgentOpState::Waiting);
     std::thread::sleep(Duration::from_millis(100));
@@ -453,7 +453,7 @@ fn an_agent_s_question_never_keeps_its_thread() {
             });
             r.hub.intent_wait(move |core| {
                 core.agent_question_open(id);
-                core.answer_conflict(id, ConflictChoice::Skip, false)
+                core.answer_conflict(id, 0, ConflictChoice::Skip, false)
             });
             assert_eq!(state(), AgentOpState::Waiting);
         }
@@ -510,6 +510,35 @@ fn progress_throttled_to_10_per_second() {
     let _ = id;
 }
 
+/// Each change is looked at: a window of the person that covers an agent's question sends it back to
+/// the indicator, though nobody drew it in between.
+#[test]
+fn a_window_of_the_person_sends_an_agent_s_question_back() {
+    let r = rig(None);
+    r.ready();
+    let _answered = agent_asks(&r.ops);
+    let id = agent_copy(&r);
+    until("its question", || {
+        agent_state(&r, id) == AgentOpState::Asking
+    });
+    let open = move |core: &mut Core| {
+        core.agent_question_open(id);
+        Effects::default()
+    };
+    r.hub.intent_wait(open);
+    assert!(r.snap().ops.question.is_some());
+    r.hub
+        .intent_wait(|core| core.act(Action::AdvancedSearch, 10, 1));
+    r.hub.intent_wait(|core| {
+        core.advanced_cancel();
+        Effects::default()
+    });
+    assert_eq!(r.snap().ops.question, None);
+    assert_eq!(agent_state(&r, id), AgentOpState::Asking);
+    r.hub.intent_wait(open);
+    assert!(r.snap().ops.question.is_some());
+}
+
 #[test]
 fn question_blocks_op_thread_not_hub() {
     let r = rig(None);
@@ -554,7 +583,7 @@ fn question_blocks_op_thread_not_hub() {
 /// The answer reaches the waiting thread, which ends.
 fn answered_resumes(r: &Rig, id: OpId, answered: &Answered) {
     r.hub
-        .intent(move |core| core.answer_conflict(id, ConflictChoice::Skip, false));
+        .intent(move |core| core.answer_conflict(id, 0, ConflictChoice::Skip, false));
     until("the answer", || answered.lock().unwrap().is_some());
     assert_eq!(
         answered.lock().unwrap().clone().unwrap(),
@@ -1010,7 +1039,7 @@ mod on_disk {
         };
         assert!(text.starts_with("« f000.txt » existe déjà dans "), "{text}");
         real.hub
-            .intent(move |core| core.answer_conflict(op, ConflictChoice::Replace, false));
+            .intent(move |core| core.answer_conflict(op, 0, ConflictChoice::Replace, false));
         real.until("the copy done", 120, |s| s.ops.can_undo);
         let mut expected: Vec<String> = (0..200).map(|i| format!("f{i:03}.txt")).collect();
         expected.sort();

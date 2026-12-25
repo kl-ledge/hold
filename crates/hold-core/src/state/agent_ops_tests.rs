@@ -259,7 +259,7 @@ fn the_person_s_question_shows_behind_an_agent_s() {
         core.answer_room(theirs, Some(RoomChoice::Anyway))
             .is_empty()
     );
-    let fx = core.answer_conflict(mine, ConflictChoice::Skip, false);
+    let fx = core.answer_conflict(mine, 0, ConflictChoice::Skip, false);
     let given = vec![(p(r"E:\S\c.txt"), Resolve::Skip)];
     assert_eq!(fx.op_answers, [(mine, OpAnswer::Conflicts(given))]);
     assert_eq!(op(&core, theirs).state, AgentOpState::Asking);

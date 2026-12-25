@@ -7,7 +7,7 @@ use super::agent_ops_tests::{act, conflict, copied, copy, did, disk, op, p, rena
 use super::ops_tests::{copy_to, ops, running_copy, sample};
 use super::*;
 use crate::keymap::Action;
-use crate::ops::view::{DialogKind, QuestionView};
+use crate::ops::view::{ApprovalItem, DialogKind, QuestionView};
 use crate::ops::{Done, OnConflict, OpId, Outcome, Resolve, Source, Stamp, Work};
 
 const REFUSED: AgentOpState = AgentOpState::Refused;
@@ -28,8 +28,14 @@ fn stamp(size: u64) -> Stamp {
 }
 
 /// The items of a deletion, each with what it is: no two alike.
-fn seen(names: &[&str]) -> Vec<(Source, Stamp)> {
-    sources(names).into_iter().zip((0..).map(stamp)).collect()
+fn seen(names: &[&str]) -> Vec<ToDelete> {
+    let all = sources(names).into_iter().zip((0..).map(stamp));
+    let seen = |(source, seen): (Source, Stamp)| ToDelete {
+        real: source.path.clone(),
+        source,
+        seen,
+    };
+    all.map(seen).collect()
 }
 
 /// A state with an agent, the cursor on a file.
@@ -92,14 +98,19 @@ fn nothing_is_deleted_before_the_answer() {
         Some(QuestionView::Delete {
             op: id,
             count: 2,
-            paths: vec![r"D:\y\a.txt".into(), r"D:\y\b.txt".into()],
+            items: [r"D:\y\a.txt", r"D:\y\b.txt"]
+                .map(|path| ApprovalItem {
+                    path: path.into(),
+                    folder: false,
+                })
+                .into(),
         })
     );
     assert_eq!(ops(&core).asked_by.as_deref(), Some("claude-code"));
     assert!(core.has_question());
     // the buttons of the other windows are not its own
     assert!(
-        core.answer_conflict(id, ConflictChoice::Replace, true)
+        core.answer_conflict(id, 0, ConflictChoice::Replace, true)
             .is_empty()
     );
     let anyway = Some(RoomChoice::Anyway);
@@ -252,7 +263,7 @@ fn an_agent_s_conflict_does_not_open() {
     assert_eq!(ops(&core), before);
     assert!(!core.has_question());
     let skip = ConflictChoice::Skip;
-    assert!(core.answer_conflict(first, skip, false).is_empty());
+    assert!(core.answer_conflict(first, 0, skip, false).is_empty());
     // « Répondre »: the one asked for, not the oldest
     core.agent_question_open(second);
     assert_eq!(shown(&core), Some(second));
@@ -266,44 +277,58 @@ fn an_agent_s_conflict_does_not_open() {
     assert_eq!(shown(&core), None);
 }
 
+/// A window of the person covers it: it goes back to the indicator, and « Répondre » opens it. One
+/// that came back by itself would take the click or the key meant for that window.
 #[test]
-fn it_opens_after_the_person_s_window() {
+fn it_does_not_come_back_by_itself_after_the_person_s_window() {
     let (mut core, agent) = with_agent();
     let id = core.agent_ask_delete(agent, seen(&["a.txt"]));
     act(&mut core, Action::CopyToOther);
     let dialog = core.snapshot().dialog;
     assert_eq!(dialog.as_ref().unwrap().kind, DialogKind::Copy);
+    // asked for behind that window: nothing, then nor later
     core.agent_question_open(id);
     assert_eq!(shown(&core), None);
     assert_eq!(core.snapshot().dialog, dialog, "as it was");
     assert!(core.agent_approve(id, true).is_empty(), "not on screen");
     core.dialog_cancel(core.dialog_shown());
+    assert_eq!(shown(&core), None);
+    // open, then covered by the person's own question
+    core.agent_question_open(id);
     assert_eq!(shown(&core), Some(id));
-    // and gives way to the person's own question
     let mine = running_copy(&mut core, r"E:\S", 1);
     core.on_op_conflicts(mine, vec![conflict("c.txt")]);
+    core.agent_question_covered();
     assert_eq!(shown(&core), Some(mine));
     assert_eq!(ops(&core).asked_by, None);
     assert!(core.agent_approve(id, true).is_empty());
-    let fx = core.answer_conflict(mine, ConflictChoice::Skip, false);
+    let fx = core.answer_conflict(mine, 0, ConflictChoice::Skip, false);
     assert_eq!(fx.op_answers.len(), 1, "the person's at once");
+    core.agent_question_covered();
+    assert_eq!(shown(&core), None);
+    assert_eq!(op(&core, id).state, AgentOpState::Approval, "it waits");
+    core.agent_question_open(id);
     assert_eq!(shown(&core), Some(id));
 }
 
 /// Alt F7's window is the person's too.
 #[test]
-fn it_waits_for_the_advanced_search() {
+fn the_advanced_search_covers_it() {
     let (mut core, agent) = with_agent();
     let id = core.agent_ask_delete(agent, seen(&["a.txt"]));
     core.agent_question_open(id);
-    assert_eq!(shown(&core), Some(id));
+    core.agent_question_covered();
+    assert_eq!(shown(&core), Some(id), "nothing covers it");
     act(&mut core, Action::AdvancedSearch);
     assert!(core.snapshot().advanced.is_some());
+    assert_eq!(shown(&core), None);
+    core.agent_question_covered();
+    core.advanced_cancel();
     assert_eq!(shown(&core), None);
 }
 
 #[test]
-fn a_password_comes_before_an_agent_s_question() {
+fn a_password_covers_it() {
     let mut core = super::tests::listed(r"D:\x", vec![super::tests::file("a.zip", 1)]);
     let agent = core.agent_joined("claude-code");
     let id = core.agent_ask_delete(agent, seen(&["a.txt"]));
@@ -319,10 +344,144 @@ fn a_password_comes_before_an_agent_s_question() {
             ..Outcome::default()
         },
     );
+    core.agent_question_covered();
     assert_eq!(core.snapshot().dialog.unwrap().kind, DialogKind::Password);
     assert_eq!(shown(&core), None);
     core.dialog_cancel(core.dialog_shown());
-    assert_eq!(shown(&core), Some(id));
+    assert_eq!(shown(&core), None);
+}
+
+/// Two clicks for one conflict: the second is not the answer to the next, whoever copies.
+#[test]
+fn an_answer_counts_for_the_conflict_it_was_given_for() {
+    let (mut core, agent) = with_agent();
+    let (its, _) = core.agent_start(agent, copy("a.txt", r"E:\S"), true);
+    core.on_op_lanes(its, disk(1));
+    let mine = running_copy(&mut core, r"F:\S", 2);
+    for id in [mine, its] {
+        core.on_op_conflicts(id, vec![conflict("a.txt"), conflict("b.txt")]);
+    }
+    let at = |core: &Core| match ops(core).question {
+        Some(QuestionView::Conflict { op, at, .. }) => Some((op, at)),
+        _ => None,
+    };
+    for id in [mine, its] {
+        core.agent_question_open(its);
+        assert_eq!(at(&core), Some((id, 0)));
+        let replace = |core: &mut Core, place| {
+            core.answer_conflict(id, place, ConflictChoice::Replace, false)
+        };
+        assert!(replace(&mut core, 1).is_empty());
+        assert_eq!(at(&core), Some((id, 0)), "not that one");
+        assert!(replace(&mut core, 0).is_empty());
+        assert!(replace(&mut core, 0).is_empty());
+        assert_eq!(at(&core), Some((id, 1)), "the second is still asked");
+        let cancel = core.answer_conflict(id, 0, ConflictChoice::Cancel, false);
+        assert!(cancel.is_empty() && at(&core) == Some((id, 1)));
+        assert_eq!(replace(&mut core, 1).op_answers.len(), 1);
+    }
+}
+
+// ---- what waits to be deleted is left alone -----------------------------------------------------
+
+/// Why the operation `id` was refused; `None` when it was not.
+fn why(core: &Core, id: OpId) -> Option<String> {
+    let op = op(core, id);
+    (op.state == AgentOpState::Failed).then(|| op.errors[0].message.clone())
+}
+
+fn folder_to_delete(path: &str, real: &str) -> ToDelete {
+    let at = p(path);
+    let up = crate::path::parent(&at).unwrap();
+    let name = crate::path::file_name(&at).unwrap();
+    ToDelete {
+        source: Source::new(&up, name, true),
+        seen: Stamp {
+            dir: true,
+            ..stamp(1)
+        },
+        real: p(real),
+    }
+}
+
+#[test]
+fn no_agent_acts_on_what_waits_to_be_deleted() {
+    let (mut core, agent) = with_agent();
+    let other = core.agent_joined("codex");
+    let kept = core.agent_ask_delete(agent, vec![folder_to_delete(r"E:\S", r"E:\S")]);
+    for by in [agent, other] {
+        let (id, fx) = core.agent_start(by, copy("a.txt", r"E:\S\sous"), true);
+        assert!(fx.is_empty());
+        let why = why(&core, id).expect("refused");
+        assert!(why.contains(r"« E:\S »"), "{why}");
+        assert!(why.contains("attend une suppression définitive"), "{why}");
+    }
+    let (rename, _) = core.agent_start(other, rename(r"E:\S", r"E:\T"), true);
+    assert!(why(&core, rename).is_some());
+    let (beside, _) = core.agent_start(other, copy("a.txt", r"E:\"), true);
+    assert_eq!(why(&core, beside), None);
+    // the answer given, it is over
+    core.agent_question_open(kept);
+    core.agent_approve(kept, false);
+    let (id, _) = core.agent_start(other, copy("a.txt", r"E:\S"), true);
+    assert_eq!(why(&core, id), None);
+}
+
+/// By a link, or another share: only the disk tells, whose caller gives what it found.
+#[test]
+fn what_waits_to_be_deleted_is_known_by_where_it_is() {
+    let (mut core, agent) = with_agent();
+    core.agent_ask_delete(agent, vec![folder_to_delete(r"L:\lien\S", r"E:\S")]);
+    let work = copy("a.txt", r"M:\ici");
+    let real = work.touched().elsewhere(|p, _| {
+        let given = p.to_string_lossy();
+        given.replace(r"M:\ici", r"E:\S").into()
+    });
+    let (id, _) = core.agent_start_at(agent, work.clone(), true, real);
+    assert!(why(&core, id).is_some());
+    let (id, _) = core.agent_start(agent, work, true);
+    assert_eq!(why(&core, id), None, "elsewhere");
+}
+
+/// The other way round: what is still written cannot be shown as it will be.
+#[test]
+fn what_is_still_written_is_not_asked_about() {
+    let (mut core, agent) = with_agent();
+    let (id, _) = core.agent_start(agent, copy("a.txt", r"E:\S"), true);
+    let ask =
+        |core: &mut Core| core.agent_ask_delete(agent, vec![folder_to_delete(r"E:\S", r"E:\S")]);
+    let refused = ask(&mut core);
+    assert!(why(&core, refused).is_some_and(|w| w.contains("pas encore finie")));
+    assert_eq!(core.snapshot().agents.unwrap().asking, 0);
+    core.on_op_lanes(id, disk(1));
+    core.on_op_done(id, Outcome::default());
+    let asked = ask(&mut core);
+    assert_eq!(op(&core, asked).state, AgentOpState::Approval);
+}
+
+/// An undo writes and moves too.
+#[test]
+fn an_undo_leaves_what_waits_to_be_deleted() {
+    let (mut core, agent) = with_agent();
+    let (id, _) = core.agent_start(agent, rename(r"E:\S\a", r"E:\S\b"), true);
+    let done = Done::Renamed {
+        from: p(r"E:\S\a"),
+        to: p(r"E:\S\b"),
+    };
+    core.on_op_done(
+        id,
+        Outcome {
+            done: vec![done],
+            ..Outcome::default()
+        },
+    );
+    let kept = core.agent_ask_delete(agent, vec![folder_to_delete(r"E:\S", r"E:\S")]);
+    for by in [Some(agent), None] {
+        let why = core.agent_undo(by, id).expect_err("refused");
+        assert!(why.contains("suppression définitive"), "{why}");
+    }
+    core.agent_cancel(Some(agent), kept).unwrap();
+    assert!(core.agent_undo(None, id).is_ok());
 }
 
 #[test]
@@ -338,7 +497,7 @@ fn closing_keeps_it_waiting() {
         assert_eq!(op(&core, id).state, state);
         assert!(core.agent_approve(id, true).is_empty());
         let skip = ConflictChoice::Skip;
-        assert!(core.answer_conflict(id, skip, false).is_empty());
+        assert!(core.answer_conflict(id, 0, skip, false).is_empty());
         core.agent_question_open(id);
         assert_eq!(shown(&core), Some(id));
     }
@@ -387,7 +546,7 @@ fn the_person_s_question_keeps_its_disk() {
         core.on_op_conflicts(mine, vec![conflict("c.txt")])
             .is_empty()
     );
-    let fx = core.answer_conflict(mine, ConflictChoice::Skip, false);
+    let fx = core.answer_conflict(mine, 0, ConflictChoice::Skip, false);
     assert!(fx.op_run.is_empty() && fx.op_answers.len() == 1);
     assert!(core.on_op_room(mine, 10, 1, "E:").is_empty());
     assert_eq!(op(&core, id).state, AgentOpState::Waiting);
@@ -400,7 +559,7 @@ fn an_answer_waits_for_the_disk() {
     let mine = running_copy(&mut core, r"E:\S", 1);
     core.agent_question_open(id);
     // the person may replace: it is not the agent that decides
-    let fx = core.answer_conflict(id, ConflictChoice::Replace, false);
+    let fx = core.answer_conflict(id, 0, ConflictChoice::Replace, false);
     assert!(fx.is_empty(), "the person's copy is not interrupted");
     assert_eq!(op(&core, id).state, AgentOpState::Waiting);
     assert_eq!(shown(&core), None);
@@ -434,13 +593,13 @@ fn every_answer_for_a_name_is_kept() {
     act(&mut core, Action::Last);
     let id = running_copy(&mut core, r"E:\S", 1);
     core.on_op_conflicts(id, vec![conflict("a.txt"), conflict("b.txt")]);
-    core.answer_conflict(id, ConflictChoice::Replace, true);
+    core.answer_conflict(id, 0, ConflictChoice::Replace, true);
     let other = Conflict {
         source: p(r"D:\autre\A.TXT"),
         ..conflict("A.TXT")
     };
     core.on_op_conflicts(id, vec![other]);
-    core.answer_conflict(id, ConflictChoice::Skip, false);
+    core.answer_conflict(id, 2, ConflictChoice::Skip, false);
     let done = did(vec![copied("b.txt", r"E:\S")]);
     core.on_op_done(id, done);
     let undo = act(&mut core, Action::Undo).ops.remove(0);
@@ -472,7 +631,7 @@ fn a_short_operation_has_its_answer_at_once() {
     let (id, _) = core.agent_start(agent, rename(r"D:\y\a", r"D:\y\b"), true);
     core.on_op_conflicts(id, vec![conflict("a.txt")]);
     core.agent_question_open(id);
-    let fx = core.answer_conflict(id, ConflictChoice::Skip, false);
+    let fx = core.answer_conflict(id, 0, ConflictChoice::Skip, false);
     assert_eq!(fx.op_answers, [(id, given(Resolve::Skip))]);
     assert_eq!(op(&core, id).state, AgentOpState::Running);
     core.on_op_done(mine, Outcome::default());
@@ -485,19 +644,19 @@ fn stopped_around_its_question_it_ends() {
         |core, id| core.agent_cancel(None, id).unwrap(),
         |core, id| {
             core.agent_question_open(id);
-            core.answer_conflict(id, ConflictChoice::Cancel, false)
+            core.answer_conflict(id, 0, ConflictChoice::Cancel, false)
         },
         // answered, not started again yet
         |core, id| {
             core.agent_question_open(id);
-            core.answer_conflict(id, ConflictChoice::Skip, false);
+            core.answer_conflict(id, 0, ConflictChoice::Skip, false);
             assert_eq!(op(core, id).state, AgentOpState::Waiting);
             core.agent_cancel(None, id).unwrap()
         },
         // the room
         |core, id| {
             core.agent_question_open(id);
-            core.answer_conflict(id, ConflictChoice::Skip, false);
+            core.answer_conflict(id, 0, ConflictChoice::Skip, false);
             core.on_op_room(id, 10, 1, "E:");
             core.agent_question_open(id);
             core.answer_room(id, None)
@@ -586,7 +745,7 @@ fn an_agent_gone_leaves_its_running_copy() {
     let (answered, _) = asking(&mut core, agent);
     let mine = running_copy(&mut core, r"E:\S", 1);
     core.agent_question_open(answered);
-    core.answer_conflict(answered, ConflictChoice::Skip, false);
+    core.answer_conflict(answered, 0, ConflictChoice::Skip, false);
     let delete = core.agent_ask_delete(agent, seen(&["a.txt"]));
     core.agent_question_open(delete);
     core.agent_approve(delete, true);

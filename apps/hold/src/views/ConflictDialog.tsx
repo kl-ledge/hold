@@ -3,7 +3,8 @@ import { agentLater, answerConflict, type ConflictChoice } from "../lib/ipc";
 import { send } from "../lib/send";
 import type { QuestionView } from "../lib/snapshot";
 import { AskerLine, type Asker } from "./AskerLine";
-import { modalKey } from "./modalKeys";
+import { keepFocus, modalKey } from "./modalKeys";
+import { useArmed } from "./useArmed";
 
 /**
  * « Ce nom existe déjà »: one conflict of an operation at a time (spec, « Conflits de noms »),
@@ -14,7 +15,8 @@ import { modalKey } from "./modalKeys";
  * (Entrée renames, a name refused is written under it); the box « Faire de même pour les N
  * autres conflits » while some are left. Entrée presses the button that has the focus, Échap
  * cancels the copy. An agent's says who waits and on what, and has « Plus tard » (Échap): nothing
- * is decided, the question stays in the « Agents » panel.
+ * is decided, the question stays in the « Agents » panel. « Remplacer » does nothing for the first 500 ms of each conflict,
+ * nor for the second click of a double click: neither was meant for it.
  * @param props - `question`, the snapshot's conflict; `agent`, whose it is, `null` for the person's own.
  * @returns The window over the panes.
  */
@@ -28,14 +30,16 @@ export function ConflictDialog({ question, agent = null }: { question: Extract<Q
   useEffect(() => {
     if (renaming) field.current?.focus();
   }, [renaming]);
-  const answer = (choice: ConflictChoice) => send("answer_conflict", answerConflict(question.op, choice, all && typeof choice === "string"));
+  const answer = (choice: ConflictChoice) =>
+    send("answer_conflict", answerConflict(question.op, question.at, choice, all && typeof choice === "string"));
+  const armed = useArmed(`${question.op}:${question.at}`);
   const later = () => send("agent_later", agentLater());
   const rename = () => {
     if (naming === null) setNaming(question.freeName);
     else answer({ rename: naming });
   };
   return (
-    <div className="hold-modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && e.preventDefault()}>
+    <div className="hold-modal-backdrop" onMouseDown={keepFocus}>
       <div
         role="dialog"
         aria-modal="true"
@@ -91,7 +95,7 @@ export function ConflictDialog({ question, agent = null }: { question: Extract<Q
             className="hold-modal-button"
             aria-disabled={question.canReplace ? undefined : "true"}
             title={question.replaceTip ?? undefined}
-            onClick={() => question.canReplace && answer("replace")}
+            onClick={(click) => question.canReplace && armed(click) && answer("replace")}
           >
             Remplacer
           </button>

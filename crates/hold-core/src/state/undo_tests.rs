@@ -62,7 +62,7 @@ fn undo_redo_each_kind() {
             free_name: "c (2).txt".into(),
         }],
     );
-    core.answer_conflict(job.id, ConflictChoice::Replace, false);
+    core.answer_conflict(job.id, 0, ConflictChoice::Replace, false);
     done(
         &mut core,
         job.id,
@@ -456,11 +456,11 @@ fn a_file_asked_twice_keeps_its_last_answer() {
     };
     let (un, deux) = (r"D:\un", r"D:\deux");
     core.on_op_conflicts(job.id, vec![from(un), from(deux)]);
-    core.answer_conflict(job.id, ConflictChoice::Replace, false);
-    core.answer_conflict(job.id, ConflictChoice::KeepBoth, false);
+    core.answer_conflict(job.id, 0, ConflictChoice::Replace, false);
+    core.answer_conflict(job.id, 1, ConflictChoice::KeepBoth, false);
     // (the same file, written another way)
     core.on_op_conflicts(job.id, vec![from(r"d:\UN")]);
-    core.answer_conflict(job.id, ConflictChoice::Skip, false);
+    core.answer_conflict(job.id, 2, ConflictChoice::Skip, false);
     let copied = |from: &str, to: &str| Done::Copied {
         from: p(from),
         to: p(to),
@@ -512,12 +512,12 @@ fn an_answer_asked_again_then_cancelled_is_not_given_again() {
     };
     let (un, deux) = (r"E:\un", r"D:\deux");
     core.on_op_conflicts(job.id, vec![from(un, "a.txt"), from(un, "b.txt")]);
-    core.answer_conflict(job.id, ConflictChoice::KeepBoth, false);
-    core.answer_conflict(job.id, ConflictChoice::Replace, false);
+    core.answer_conflict(job.id, 0, ConflictChoice::KeepBoth, false);
+    core.answer_conflict(job.id, 1, ConflictChoice::Replace, false);
     core.on_op_conflicts(job.id, vec![from(deux, "a.txt"), from(deux, "c.txt")]);
-    core.answer_conflict(job.id, ConflictChoice::Replace, true);
+    core.answer_conflict(job.id, 2, ConflictChoice::Replace, true);
     core.on_op_conflicts(job.id, vec![from(deux, "a.txt")]);
-    core.answer_conflict(job.id, ConflictChoice::Cancel, false);
+    core.answer_conflict(job.id, 4, ConflictChoice::Cancel, false);
     let copy = p(r"E:\S\a (2).txt");
     core.on_op_done(
         job.id,

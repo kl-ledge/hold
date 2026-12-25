@@ -90,6 +90,8 @@ pub enum QuestionView {
     Conflict {
         /// The operation.
         op: OpId,
+        /// Its place among those the operation asked about: an answer gives it back, and counts for it only.
+        at: usize,
         /// `« rapport.pdf » existe déjà dans E:\Sauvegarde.`
         text: String,
         /// `Nouveau : 1,2 Mo · 20/12/2026 15:33`.
@@ -122,9 +124,19 @@ pub enum QuestionView {
         op: OpId,
         /// How many items.
         count: u32,
-        /// The whole path of each.
-        paths: Vec<String>,
+        /// Each of them.
+        items: Vec<ApprovalItem>,
     },
+}
+
+/// An item of a permanent deletion.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApprovalItem {
+    /// Its whole path, what could disguise it written out ([`crate::plain::exact`]).
+    pub path: String,
+    /// It is a folder: all it holds goes too.
+    pub folder: bool,
 }
 
 /// What the copies window, its indicator and Ctrl Z show.
