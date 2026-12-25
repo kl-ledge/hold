@@ -9,13 +9,18 @@ use super::tests::{file, listed, tab_view};
 use super::*;
 use crate::compare::{self, Facts, Filters, Line, Side, Sign, Why};
 use crate::format::NBSP;
-use crate::keymap::Action;
+use crate::keymap::{Action, KeyPress, match_key};
 use crate::listing::ListError;
 use crate::search::{Advanced, Places};
 use crate::settings::{CompareOptions, PaneSession, Session, Settings, TabSession};
 
+/// The keys open no window until it comes (lot 8's PR 6: `Action::is_coded`): the tests
+/// open it the way the PR 6's keys will.
 fn act(core: &mut Core, action: Action) -> Effects {
-    core.act(action, 10, 1)
+    match action {
+        Action::CompareFolders | Action::SyncFolders => core.compare_open(),
+        _ => core.act(action, 10, 1),
+    }
 }
 
 fn pane(path: &str) -> PaneSession {
@@ -122,9 +127,32 @@ fn ko(n: &str) -> String {
 }
 
 #[test]
-fn shift_f2_and_ctrl_shift_s_are_coded() {
-    assert!(Action::CompareFolders.is_coded());
-    assert!(Action::SyncFolders.is_coded());
+fn shift_f2_and_ctrl_shift_s_do_nothing_until_the_window_comes() {
+    assert!(!Action::CompareFolders.is_coded());
+    assert!(!Action::SyncFolders.is_coded());
+    let mut core = two();
+    let keymap = core.snapshot().keymap;
+    let shift_f2 = KeyPress {
+        key: "F2".into(),
+        code: "F2".into(),
+        shift: true,
+        ..KeyPress::default()
+    };
+    let ctrl_shift_s = KeyPress {
+        key: "S".into(),
+        code: "KeyS".into(),
+        ctrl: true,
+        shift: true,
+        ..KeyPress::default()
+    };
+    assert_eq!(match_key(&keymap, &shift_f2), None);
+    assert_eq!(match_key(&keymap, &ctrl_shift_s), None);
+    // nor the actions themselves, if a front sent them
+    for action in [Action::CompareFolders, Action::SyncFolders] {
+        let fx = core.act(action, 10, 1);
+        assert!(fx.compare.is_none());
+        assert!(core.snapshot().compare.is_none());
+    }
 }
 
 #[test]
