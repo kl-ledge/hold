@@ -1170,8 +1170,18 @@ export interface AgentOpView {
   title: string;
   /** The same, nothing cut: the tooltip. */
   titleTip: string;
+  /** What it does, without where, with how many were not done or were before it stopped: `Déplacer 12 fichiers`, `Copier 12 fichiers, 2 non copiés`. */
+  action: string;
+  /** The same, nothing cut. */
+  actionTip: string;
+  /** The folder it acts in or takes from, whole; `null` when that is several. */
+  from: string | null;
+  /** The folder it puts things in, whole, when that is another. */
+  to: string | null;
+  /** When it ended, in milliseconds since 1970; `null` before. */
+  endedAt: number | null;
   state: AgentRowState;
-  /** The state in words, at the right: `attend votre réponse`, `62 %`, `fini`. */
+  /** The state in words, at the right: `attend votre réponse`, `62 %`, `attend son tour`; empty once done. */
   status: string;
   /** The bar, 0 to 100, while it is under way. */
   percent: number | null;
@@ -1189,9 +1199,21 @@ export interface AgentOpView {
   canShow: boolean;
 }
 
-/** An agent and its operations: the questions, what is under way, then the rest, the latest first. */
+/** A harness whose logo Hold draws. */
+export type Harness = "claude" | "codex" | "cursor" | "omp";
+
+/** An agent and its operations: the requests, what is under way, then the rest, the latest first. */
 export interface AgentView {
+  /** Its name: `client`, and its number from the second session on (`claude-code 2`). */
   name: string;
+  /** The name its MCP client gives, as it gives it: `claude-code`. */
+  client: string;
+  /** The harness recognised in that name; `null` for another, drawn with its initials. */
+  harness: Harness | null;
+  /** Its number from the second session of one name on: 2, 3…; `null` for the first. */
+  nth: number | null;
+  /** What the panel calls it: `Claude Code`, or `client` for another. */
+  display: string;
   connected: boolean;
   ops: AgentOpView[];
 }
@@ -1209,11 +1231,11 @@ export interface ApprovalView {
 /** What the « Agents » panel shows, and its indicator. */
 export interface AgentsView {
   agents: AgentView[];
-  /** How many questions wait for an answer. */
+  /** How many requests wait for an answer. */
   asking: number;
   /** How many operations are under way, or wait for their turn. */
   running: number;
-  /** The indicator's label and tip: `Agents : 1 question, 1 opération en cours`. */
+  /** The indicator's label and tip: `Agents : 1 demande, 1 opération en cours`. */
   label: string;
   approval: ApprovalView | null;
 }
