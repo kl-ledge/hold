@@ -46,6 +46,26 @@ pub enum Welcome {
         /// Why, in French.
         message: String,
     },
+    /// This Hold was started for an agent, serves none and ends in a moment.
+    NotServing {
+        /// Why.
+        why: NotServing,
+    },
+}
+
+/// Why a Hold started for an agent serves none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NotServing {
+    /// `agents` is off in the settings.
+    Off,
+    /// The settings file cannot be used, or there is no folder for it: whether agents may connect is
+    /// not known.
+    Settings,
+    /// It was started with an administrator's rights.
+    Elevated,
+    /// It was started where the person has no desktop to see it on.
+    NoDesktop,
 }
 
 /// A numbered message.

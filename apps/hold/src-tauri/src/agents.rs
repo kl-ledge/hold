@@ -14,8 +14,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use hold_core::agents::protocol::{Hello, NotServing, Welcome, read_frame, write_frame};
 use hold_engine::agents::{AgentSources, Agents, Wire};
 use hold_engine::hub::{Hub, HubHandle};
+use hold_win::desktop::Apart;
 use hold_win::pipe::{PipeServer, PipeStream, pipe_name};
 use tauri::{AppHandle, Manager};
 
@@ -78,6 +80,59 @@ pub fn start(app: &AppHandle, hub: HubHandle, sources: AgentSources) {
     if let Err(e) = started {
         said(&format!("agents: no thread: {e}"));
     }
+}
+
+/// Why this Hold, started for an agent, has no business where it is; `None` on the person's desktop
+/// with the rights of their programs.
+pub fn out_of_place() -> Option<NotServing> {
+    Some(match hold_win::desktop::apart()? {
+        Apart::Elevated => NotServing::Elevated,
+        Apart::NoDesktop => NotServing::NoDesktop,
+    })
+}
+
+/// How long a Hold that serves nobody lives, to say why. Those who wait for it look every 100 ms; and the
+/// person's own Hold, started meanwhile, tries [`RELEASE`] to have the pipe.
+const SAYING: Duration = Duration::from_millis(1500);
+
+/// Tells the agents that wait for this Hold `why` it serves none, then returns, for it to end. When
+/// another Hold has the pipe, that one answers them.
+pub fn serve_nobody(identifier: &str, why: NotServing) {
+    let start = Instant::now();
+    let name = pipe_name(identifier);
+    let server = loop {
+        match PipeServer::bind(&name) {
+            Ok(server) => break Arc::new(server),
+            // (another one that says why, about to end)
+            Err(_) if start.elapsed() < SAYING => thread::sleep(Duration::from_millis(50)),
+            Err(_) => return,
+        }
+    };
+    let accepting = server.clone();
+    let accepted = thread::spawn(move || {
+        let mut told = Vec::new();
+        while let Ok(client) = accepting.accept() {
+            told.push(thread::spawn(move || tell(client, why)));
+        }
+        for client in told {
+            let _ = client.join();
+        }
+    });
+    thread::sleep(SAYING.saturating_sub(start.elapsed()));
+    server.close();
+    let _ = accepted.join();
+}
+
+/// Tells one client, once it has greeted.
+fn tell(mut client: PipeStream, why: NotServing) -> io::Result<()> {
+    client.read_until(Some(Instant::now() + SAYING));
+    let mut writer = client.try_clone()?;
+    let mut reader = BufReader::new(client);
+    read_frame::<Hello>(&mut reader)?;
+    write_frame(&mut writer, &Welcome::NotServing { why })?;
+    // (until it has read it and left)
+    let _ = reader.read_until(b'\n', &mut Vec::new());
+    Ok(())
 }
 
 /// The setting may have changed: the pipe follows it. Returns at once.

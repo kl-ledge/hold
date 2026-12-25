@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use hold_core::agents::{EXIT_AGENTS_OFF, EXIT_SETTINGS_UNUSABLE};
+use hold_core::agents::protocol::NotServing;
 use hold_core::keymap::Action;
 use hold_core::open_request::OpenRequest;
 use hold_core::settings::{self, LoadOutcome, Settings, Unreadable};
@@ -137,7 +137,11 @@ fn load_settings(log: &dyn Fn(&str), path: Option<PathBuf>) -> Loaded {
                 settings: Settings::default(),
                 notes: Vec::new(),
                 file: SettingsFile::Ok,
-                start: Some(SettingsStart { path, read: None }),
+                start: Some(SettingsStart {
+                    path,
+                    read: None,
+                    unwritten: false,
+                }),
                 unusable: false,
             };
         }
@@ -158,6 +162,7 @@ fn load_settings(log: &dyn Fn(&str), path: Option<PathBuf>) -> Loaded {
                 start: Some(SettingsStart {
                     path,
                     read: Some((r.document, bytes)),
+                    unwritten: false,
                 }),
                 unusable: false,
             }
@@ -185,7 +190,11 @@ fn load_settings(log: &dyn Fn(&str), path: Option<PathBuf>) -> Loaded {
                     file: SettingsFile::SetAside {
                         backup: backup.to_string_lossy().into_owned(),
                     },
-                    start: Some(SettingsStart { path, read: None }),
+                    start: Some(SettingsStart {
+                        path,
+                        read: None,
+                        unwritten: false,
+                    }),
                     unusable: true,
                 }
             }
@@ -197,18 +206,22 @@ fn load_settings(log: &dyn Fn(&str), path: Option<PathBuf>) -> Loaded {
     }
 }
 
-/// Why a Hold started for an agent would run for nothing, as its exit code: agents may not connect,
-/// or what the settings say of them cannot be read. Only looks: a file that cannot be used stays
-/// where it is, for the person's next start to move it aside and say so.
-pub fn no_use_for_agents(settings: Option<&Path>) -> Option<i32> {
-    let bytes = match std::fs::read(settings?) {
+/// Why a Hold started for an agent would run for nothing: agents may not connect, or what the
+/// settings say of them is not known. Only looks: a file that cannot be used stays where it is, for
+/// the person's next start to move it aside and say so.
+pub fn no_use_for_agents(settings: Option<&Path>) -> Option<NotServing> {
+    let Some(settings) = settings else {
+        return Some(NotServing::Settings);
+    };
+    let bytes = match std::fs::read(settings) {
         Ok(bytes) => bytes,
+        // (a first run)
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
-        Err(_) => return Some(EXIT_SETTINGS_UNUSABLE),
+        Err(_) => return Some(NotServing::Settings),
     };
     match settings::read(&bytes) {
-        Ok(read) => (!read.settings.agents).then_some(EXIT_AGENTS_OFF),
-        Err(_) => Some(EXIT_SETTINGS_UNUSABLE),
+        Ok(read) => (!read.settings.agents).then_some(NotServing::Off),
+        Err(_) => Some(NotServing::Settings),
     }
 }
 
@@ -237,6 +250,10 @@ pub fn setup(app: &mut App, started: Instant, asked: OpenRequest) -> tauri::Resu
         &|line| hold_engine::hub::Outside::log(&out, line),
         settings_file(),
     );
+    let start = loaded.start.map(|start| SettingsStart {
+        unwritten: !shown,
+        ..start
+    });
     let settings = loaded.settings;
     let place = settings.window;
     for note in hold_core::keymap::effective(settings.prefs.key_scheme, &settings.keymap).1 {
@@ -296,7 +313,7 @@ pub fn setup(app: &mut App, started: Instant, asked: OpenRequest) -> tauri::Resu
         dirs.clone(),
         out,
         HubConfig {
-            settings: loaded.start,
+            settings: start,
             trace,
             started,
             frame: FRAME,
@@ -369,7 +386,9 @@ pub fn setup(app: &mut App, started: Instant, asked: OpenRequest) -> tauri::Resu
                     .state::<Hub>()
                     .intent(|core| core.act(Action::Quit, 0, 1));
                 // (closed from the taskbar while minimized: what is asked would not be seen)
-                if follower.is_minimized().unwrap_or(false) && !handle.state::<Hub>().at_rest() {
+                if follower.is_minimized().unwrap_or(false)
+                    && handle.state::<Hub>().has_unfinished_ops()
+                {
                     let app = handle.clone();
                     tauri::async_runtime::spawn(async move { window::to_front(&app) });
                 }
@@ -485,13 +504,13 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
             code
         };
-        assert_eq!(no_use_for_agents(None), None, "no %APPDATA%");
+        let unusable = Some(NotServing::Settings);
+        assert_eq!(no_use_for_agents(None), unusable, "no %APPDATA%");
         assert_eq!(no_use_for_agents(Some(&path)), None, "a first run");
         assert_eq!(with(r#"{ "version": 3 }"#), None);
         assert_eq!(with(r#"{ "version": 3, "agents": true }"#), None);
         let off = with(r#"{ "version": 3, "agents": false }"#);
-        assert_eq!(off, Some(EXIT_AGENTS_OFF));
-        let unusable = Some(EXIT_SETTINGS_UNUSABLE);
+        assert_eq!(off, Some(NotServing::Off));
         assert_eq!(with(r#"{ "agents": true, "#), unusable);
         assert_eq!(with(r#"{ "version": 9999, "agents": true }"#), unusable);
         assert_eq!(
