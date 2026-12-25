@@ -1,5 +1,5 @@
 import { useId } from "react";
-import type { AgentHarness, AgentRowState, AgentView } from "../lib/snapshot";
+import type { Harness, AgentRowState, AgentView } from "../lib/snapshot";
 import { BADGES, STATE_WORDS } from "./agentGlyphs";
 
 /* The providers' own marks, viewBox 0 0 24 24, path data verbatim from @lobehub/icons-static-svg 1.102.0
@@ -23,7 +23,7 @@ const MARKS = {
   },
 } as const;
 
-const MARK_OF: Record<Exclude<AgentHarness, "omp">, keyof typeof MARKS> = { claude: "anthropic", codex: "openai", cursor: "cursor" };
+const MARK_OF: Record<Exclude<Harness, "omp">, keyof typeof MARKS> = { claude: "anthropic", codex: "openai", cursor: "cursor" };
 
 /** What the logo needs of an agent. */
 export type AgentFace = Pick<AgentView, "harness" | "nth" | "display" | "connected">;
@@ -58,7 +58,7 @@ export function initials(name: string): string {
  * @param props - `harness`.
  * @returns The SVG.
  */
-export function AgentMark({ harness }: { harness: AgentHarness | null }) {
+export function AgentMark({ harness }: { harness: Harness | null }) {
   const gradient = useId();
   if (harness === null) return null;
   if (harness === "omp")
