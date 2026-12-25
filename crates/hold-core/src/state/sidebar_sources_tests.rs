@@ -70,12 +70,24 @@ fn folded(id: SectionId, on: bool) -> SettingChange {
     SettingChange::SidebarSectionFolded(SectionSwitch { id, on })
 }
 
+/// The folders the tabs open at launch are no recent folders: nobody opened them, and a Hold
+/// launched and closed leaves `settings.json` as it was.
+#[test]
+fn the_folders_opened_at_launch_are_not_recent_folders() {
+    let mut core = on_x();
+    assert!(recents(&core).is_empty(), "{:?}", recents(&core));
+    let fx = act(&mut core, Action::Refresh);
+    let generation = Feed::of(&fx).job.generation;
+    assert!(!core.on_place(tab(&core), generation, Place::Disk));
+    assert!(recents(&core).is_empty());
+}
+
 /// Each folder of the disk a tab arrives in goes first, once: the same folder written
 /// otherwise moves up, it is not added twice.
 #[test]
 fn a_folder_reached_goes_first_in_the_recent_folders() {
     let mut core = on_x();
-    assert_eq!(recents(&core), [r"D:\x"]);
+    assert!(recents(&core).is_empty());
     let t = tab(&core);
     assert!(reach(&mut core, t, r"E:\y"));
     assert!(reach(&mut core, t, r"d:\X"));
@@ -107,26 +119,29 @@ fn the_recent_folders_keep_15() {
 fn the_inside_of_an_archive_is_not_a_recent_folder() {
     let mut core = on_x();
     let t = tab(&core);
+    reach(&mut core, t, r"E:\y");
     let fx = core.navigate(t, r"D:\x\a.zip");
     let generation = Feed::of(&fx).job.generation;
     core.on_place(t, generation, inside(r"D:\x\a.zip", ""));
-    assert_eq!(recents(&core), [r"D:\x"]);
+    assert_eq!(recents(&core), [r"E:\y"]);
 }
 
 /// A folder read again (F5, a change seen on the disk) does not move up: only arriving does.
 #[test]
 fn a_folder_read_again_does_not_move_up() {
     let mut core = on_x();
+    let first = tab(&core);
+    reach(&mut core, first, r"E:\z");
     act(&mut core, Action::TabNew);
     let second = tab(&core);
     reach(&mut core, second, r"E:\y");
     act(&mut core, Action::TabPrev);
-    let first = tab(&core);
+    assert_eq!(tab(&core), first);
     assert_ne!(first, second);
     let fx = act(&mut core, Action::Refresh);
     let generation = Feed::of(&fx).job.generation;
     assert!(!core.on_place(first, generation, Place::Disk));
-    assert_eq!(recents(&core), [r"E:\y", r"D:\x"]);
+    assert_eq!(recents(&core), [r"E:\y", r"E:\z"]);
 }
 
 /// The bar shows as many recents as its setting, by their last part (`D:` for a root).
@@ -145,7 +160,7 @@ fn the_bar_shows_as_many_recents_as_set() {
     );
     set(&mut core, SettingChange::SidebarRecents(10));
     let rows = core.snapshot().sidebar.recents;
-    assert_eq!(rows.len(), 7);
+    assert_eq!(rows.len(), 6);
     assert_eq!(rows[5].path, r"E:\");
     assert_eq!(rows[5].name, "E:");
 }
@@ -197,6 +212,10 @@ fn windows_folders_found_and_checked_have_a_row() {
 #[test]
 fn the_first_row_of_the_active_folder_is_lit() {
     let mut core = on_x();
+    // (away and back: D:\x is a recent folder)
+    let t = tab(&core);
+    reach(&mut core, t, r"E:\y");
+    reach(&mut core, t, r"D:\x");
     core.set_drives(vec![drive('C'), drive('D')]);
     core.set_known_folders(vec![known(FolderId::Documents, r"D:\X")]);
     assert_eq!(lit(&core).as_deref(), Some("folder:documents"));

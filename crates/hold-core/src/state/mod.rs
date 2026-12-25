@@ -827,6 +827,11 @@ impl Core {
             core.panes.push(Pane::new(vec![tab], 0));
         }
         core.active_pane = session.active_pane.min(core.shown() - 1);
+        // (the folders opened at launch are reached already: nobody opened them, they are no
+        // recent folders, and a Hold launched and closed leaves its file as it was)
+        for tab in core.panes.iter_mut().flat_map(|p| p.tabs.iter_mut()) {
+            tab.reached = Some(tab.path().to_path_buf());
+        }
         core
     }
 
