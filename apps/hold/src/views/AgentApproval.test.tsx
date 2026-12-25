@@ -197,7 +197,19 @@ test("the agent's logo, with a request's badge, beside the title; Â« Plus tard Â
   expect(dialog.textContent).toContain("le demande.");
 });
 
+/** One name for one agent: the sentence says the logo's name (pilot-lead, 2026-12-25). */
+test("the sentence names the agent as its logo does, its number too", () => {
+  const face = { harness: "claude", nth: null, display: "Claude Code", connected: true } as const;
+  const { rerender } = render(<AgentApproval approval={approval} items={items} face={face} />);
+  const asker = () => document.querySelector(".hold-agents-asker")!.textContent;
+  expect(asker()).toBe("Claude Code");
+  rerender(<AgentApproval approval={approval} items={items} face={{ ...face, nth: 2 }} />);
+  expect(asker()).toBe("Claude Code 2");
+});
+
 test("without a known agent the window has no logo, and the rest", () => {
   show();
   expect(screen.getByRole("alertdialog").querySelector(".hold-agent-logo")).toBeNull();
+  // (the name the agent gave, as it came)
+  expect(document.querySelector(".hold-agents-asker")!.textContent).toBe("claude-code");
 });
