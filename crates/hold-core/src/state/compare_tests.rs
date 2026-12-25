@@ -10,7 +10,7 @@ use super::*;
 use crate::compare::{self, Facts, Filters, Line, Side, Sign, Why};
 use crate::entry::Entry;
 use crate::format::{NBSP, size_fr};
-use crate::keymap::Action;
+use crate::keymap::{Action, KeyPress, match_key};
 use crate::listing::ListError;
 use crate::ops::{About, Done, OnConflict, Outcome, Resolve, Source, Stamp, Work};
 use crate::search::{Advanced, Places};
@@ -124,9 +124,26 @@ fn ko(n: &str) -> String {
 }
 
 #[test]
-fn shift_f2_and_ctrl_shift_s_are_coded() {
+fn shift_f2_and_ctrl_shift_s_open_the_window() {
     assert!(Action::CompareFolders.is_coded());
     assert!(Action::SyncFolders.is_coded());
+    let core = two();
+    let keymap = core.snapshot().keymap;
+    let shift_f2 = KeyPress {
+        key: "F2".into(),
+        code: "F2".into(),
+        shift: true,
+        ..KeyPress::default()
+    };
+    let ctrl_shift_s = KeyPress {
+        key: "S".into(),
+        code: "KeyS".into(),
+        ctrl: true,
+        shift: true,
+        ..KeyPress::default()
+    };
+    assert_eq!(match_key(&keymap, &shift_f2), Some(Action::CompareFolders));
+    assert_eq!(match_key(&keymap, &ctrl_shift_s), Some(Action::SyncFolders));
 }
 
 #[test]
