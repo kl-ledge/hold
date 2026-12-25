@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCopyFlash } from "./lib/copyFlash";
 import { readableColor, useWornTheme } from "./lib/fileColors";
 import { intents, opsWindow } from "./lib/ipc";
 import { installKeyboard, matchKey, pressOf, type CommandLineKeys, type JumpKey, type ViewKeys } from "./lib/keyboard";
@@ -102,6 +103,7 @@ export function App() {
   const worn = useWornTheme();
   const fileColors = snapshot?.fileColors;
   const colors = useMemo(() => (fileColors ?? []).map((c) => readableColor(c, worn)), [fileColors, worn]);
+  const flash = useCopyFlash(snapshot);
   useRootTheme(snapshot?.theme.theme);
   useRootAccent(snapshot?.theme.accent);
   // the active list's page and the grid's line, for PgUp, PgDn, ↑ and ↓
@@ -621,6 +623,7 @@ export function App() {
                 jump={jump?.pane === i ? { text: jump.text, mode: jump.mode } : null}
                 columns={snapshot.settings.values.display.columns}
                 colors={colors}
+                flash={flash?.tab === pane.tab.id ? flash : null}
                 act={act}
                 onLayout={onLayout}
                 steer={steer}

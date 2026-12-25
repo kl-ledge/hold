@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import fixture from "../../../../crates/hold-core/tests/fixtures/snapshot.json";
-import type { PaneView } from "../lib/snapshot";
+import type { Copied, PaneView } from "../lib/snapshot";
 
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
@@ -52,4 +52,27 @@ test("a click in the inactive pane makes it active; in the active one it sends n
   invoke.mockClear();
   fireEvent.mouseDown(left.querySelector(".hold-pathline") as HTMLElement);
   expect(invoke).not.toHaveBeenCalledWith("tab_select", expect.anything());
+});
+
+test("what was just copied lights up: its row in both views, the path line for the folder", () => {
+  const lit = (what: Copied["what"], view: "details" | "icons" = "details") => {
+    const { container } = render(
+      <Pane
+        pane={{ ...pane, tab: { ...pane.tab, view } }}
+        active
+        flash={{ seq: 1, tab: pane.tab.id, what }}
+        act={() => {}}
+        onLayout={() => {}}
+        steer={{ current: 0 }}
+      />,
+    );
+    const lights = [...container.querySelectorAll(".hold-copied")];
+    const rows = [...container.querySelectorAll('[role="option"]')];
+    const at = lights.map((l) => (l.closest(".hold-crumbs") ? "path" : rows.indexOf(l.parentElement!)));
+    cleanup();
+    return at;
+  };
+  expect(lit({ kind: "row", row: 1 })).toEqual([1]);
+  expect(lit({ kind: "row", row: 1 }, "icons")).toEqual([1]);
+  expect(lit({ kind: "folder" })).toEqual(["path"]);
 });
