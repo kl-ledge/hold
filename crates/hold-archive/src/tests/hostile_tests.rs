@@ -18,6 +18,9 @@ fn soon<T: Send + 'static>(what: &str, f: impl FnOnce() -> T + Send + 'static) -
         .unwrap_or_else(|e| panic!("{what}: {e}"))
 }
 
+/// The longest a step of [`step_by_step`] may take.
+const STEP: Duration = Duration::from_secs(60);
+
 /// As `soon` for what runs in steps: `f` names each before it starts it. A step has a minute, so
 /// that a slow machine does not fail a short one, and all of them together `total`: threads that
 /// are starved, but not for ever, end each step in time and the whole many times later.
@@ -25,14 +28,22 @@ fn step_by_step(what: &str, total: Duration, f: impl FnOnce(&dyn Fn(String)) + S
     let (tx, rx) = channel();
     let thread = std::thread::spawn(move || f(&|step| tx.send(step).unwrap()));
     let mut step = String::from("the start");
-    let end = Instant::now() + total;
+    let begun = Instant::now();
+    let end = begun + total;
+    let mut since = begun;
     loop {
         let left = end.saturating_duration_since(Instant::now());
-        match rx.recv_timeout(left.min(Duration::from_secs(60))) {
-            Ok(next) => step = next,
+        match rx.recv_timeout(left.min(STEP)) {
+            Ok(next) => (step, since) = (next, Instant::now()),
             // done, or ended by a panic: its own message is the failure's
             Err(RecvTimeoutError::Disconnected) => break,
-            Err(e) => panic!("{what}, {step}: {e}"),
+            Err(e) => panic!(
+                "{what}, {step}: {e}, the step after {:.1} s of {} s at most, the whole after {:.1} s of {} s",
+                since.elapsed().as_secs_f64(),
+                STEP.as_secs(),
+                begun.elapsed().as_secs_f64(),
+                total.as_secs(),
+            ),
         }
     }
     if let Err(panic) = thread.join() {
