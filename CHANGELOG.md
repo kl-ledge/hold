@@ -2,6 +2,12 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
+## Unreleased
+
+### Fixes
+
+- the Settings window: a Berth file that cannot be read keeps "Like Berth" with Berth's defaults; "Restore" counts and lists only what differs from what is shown by default; Tab stays in the title bar's menu
+
 ## 0.9.1 - 2026-12-25
 
 What was just copied as a path or a name lights up in green, Paramètres says when the settings cannot be saved, and an older settings file is brought up to date once.
