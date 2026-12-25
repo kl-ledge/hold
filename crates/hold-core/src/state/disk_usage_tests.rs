@@ -349,6 +349,24 @@ fn a_pane_shown_in_its_place_closes_the_measure_and_stops_the_walk() {
     assert_eq!(fx.stop_disk_usage, Some(token));
 }
 
+/// Decision 15: the measure stands in the inactive pane's place like the quick view, so Ctrl U
+/// swaps nothing and shows no second pane under it (review-qa m2).
+#[test]
+fn ctrl_u_swaps_nothing_while_the_measure_is_open() {
+    let (mut core, token) = opened();
+    let before = core.snapshot();
+    let fx = act(&mut core, Action::SwapPanes);
+    assert!(fx.list.is_empty(), "no pane is listed under the measure");
+    assert_eq!(fx.stop_disk_usage, None);
+    assert_eq!(core.shown(), 1, "the measure's place stays the measure's");
+    let after = core.snapshot();
+    assert_eq!(after.active_pane, before.active_pane);
+    assert_eq!(after.panes, before.panes, "the panes are not swapped");
+    assert!(view(&core).running, "the measure stays open, its walk too");
+    let fx = core.disk_usage_toggle();
+    assert_eq!(fx.stop_disk_usage, Some(token), "the same walk");
+}
+
 #[test]
 fn no_measure_in_an_archive_nor_in_results() {
     let mut core = super::archive_tests::entered();
