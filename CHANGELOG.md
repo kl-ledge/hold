@@ -26,7 +26,7 @@ Tried: the tests on Linux and on Windows, and the release's smoke test on Window
 
 ### Fixes
 
-- a ZIP with a single encrypted member (ZipCrypto) took a wrong password for the right one about once in 256 archives, and then said « membre endommagé »: it now says « mot de passe incorrect ». The same archive, damaged and opened with the right password, also says « mot de passe incorrect » now: with one member, the two cannot be told apart. With two encrypted members or more, nothing changes
+- a ZIP with a single encrypted member (ZipCrypto) took a wrong password for the right one about once in 256 archives, and then said « Cette archive est abîmée ou incomplète »: it now says « Mot de passe incorrect ». The same archive, damaged and opened with the right password, also says « Mot de passe incorrect » now: with one member, the two cannot be told apart. With two encrypted members or more, nothing changes
 
 ## 0.9.4 - 2026-12-25
 
