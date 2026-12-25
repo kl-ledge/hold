@@ -17,14 +17,37 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use hold_core::listing::TabId;
+use hold_core::listing::{ListError, TabId};
+use hold_core::open_request::OpenRequest;
 use hold_core::ops::queue::Lanes;
-use hold_core::ops::{OpId, Outcome, Progress, Resolve, Work};
+use hold_core::ops::{OpId, Outcome, Progress, Resolve, Stamp, Work};
 use hold_core::settings::Copies;
 use hold_core::state::{
     BinCheckJob, Conflict, DestCheckJob, DestRefused, OpAnswer, OpControl, OpJob, RenameCheckJob,
     RoomChoice,
 };
+
+/// What [`OpSource::look`] finds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Looked {
+    /// A folder; a link to one is one, as in the lists.
+    pub is_dir: bool,
+    /// Where it really is, under the name the disk has for it: the folders above are gone through
+    /// as [`OpSource::settled`] does, and a link is itself, not what it leads to. The path looked at
+    /// when the disk does not say.
+    pub real: PathBuf,
+}
+
+/// Why the recycle bin does not take an agent's item ([`OpSource::not_for_bin`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinRefusal {
+    /// It never does: no bin there, or the item is larger than all of it.
+    Never,
+    /// It has no room left: Windows would make some by deleting the oldest items for good.
+    NoRoom,
+    /// The size of the item, or what the bin holds, could not be read.
+    Unmeasured,
+}
 
 /// Where operations are carried out: the disk (`hold-win`), or a test's fake.
 pub trait OpSource: Send + Sync + 'static {
@@ -37,6 +60,42 @@ pub trait OpSource: Send + Sync + 'static {
     /// What the recycle bin refuses of `paths` (a network drive, a USB key, an item larger
     /// than the bin, the bin switched off). Blocks: called on a worker.
     fn bin_refused(&self, paths: &[PathBuf]) -> Vec<PathBuf>;
+    /// Those of `paths` the recycle bin is not sure to take and to keep with all it holds, and why,
+    /// for an agent: more than [`bin_refused`](Self::bin_refused) says. Blocks, for as long as
+    /// reading the size of all that is in them takes: called on a request's thread. Once `stop` says
+    /// so, it ends, and what it gives is nothing to go by.
+    fn not_for_bin(
+        &self,
+        paths: &[PathBuf],
+        stop: &dyn Fn() -> bool,
+    ) -> Vec<(PathBuf, BinRefusal)> {
+        let _ = stop;
+        let refused = self.bin_refused(paths).into_iter();
+        refused.map(|p| (p, BinRefusal::Never)).collect()
+    }
+    /// What tells the item at `path` from another that takes its name later, for a deletion an agent
+    /// asks ([`agent_ask_delete`](hold_core::state::Core::agent_ask_delete)); `None` when it is not
+    /// there or nothing tells it (a folder on a disk that numbers none): nobody can then be sure of
+    /// what would be deleted. Blocks: called on a worker.
+    fn identity(&self, path: &Path) -> Option<Stamp> {
+        let _ = path;
+        None
+    }
+    /// What is at `path` on the disk. Blocks: called on a request's thread.
+    ///
+    /// # Errors
+    ///
+    /// [`ListError::NotFound`] for nothing there, else why it cannot be looked at.
+    fn look(&self, path: &Path) -> Result<Looked, ListError> {
+        let _ = path;
+        Err(ListError::NotFound)
+    }
+    /// Where the folder `path` really is: through every link, `subst` drive and short name; `None`
+    /// when the disk does not say. Blocks: called on a request's thread.
+    fn settled(&self, path: &Path) -> Option<PathBuf> {
+        let _ = path;
+        None
+    }
     /// A name for the file or folder at `path`, when one is there (names compared without
     /// case, as Windows does): the name as typed, which may differ in case from the disk's.
     /// Blocks: called on a worker, left behind past [`RENAME_CHECK_LIMIT`].
@@ -102,6 +161,9 @@ struct Shared {
     limit: Arc<AtomicU64>,
     /// Copies are read back and compared, from the next operation on.
     verify: AtomicBool,
+    /// Hold is about to end: nothing starts any more. Changed under the lock of `slots`, so that
+    /// what is not seen there does not come after.
+    shut: AtomicBool,
 }
 
 /// An operation whose lanes to find, with its paths.
@@ -136,6 +198,15 @@ impl Operations {
         }
     }
 
+    /// What shows an agent's operation, as [`crate::agents::still_there`].
+    pub fn still_there(
+        &self,
+        made: Option<PathBuf>,
+        place: Option<PathBuf>,
+    ) -> Option<OpenRequest> {
+        crate::agents::still_there(self.source.as_ref(), made, place)
+    }
+
     /// Starts `job` on a `hold-op` thread: a short one runs at once; the others find their
     /// lanes, say them, and wait for [`run`](Self::run).
     pub fn start(&self, job: OpJob) {
@@ -145,18 +216,31 @@ impl Operations {
             cancel: Arc::default(),
             paused: Arc::default(),
             verify: self.shared.verify.load(Ordering::SeqCst),
+            quiet: job.quiet,
             shared: self.shared.clone(),
             sink: self.sink.clone(),
             replies: Mutex::new(waiting),
         }));
-        lock(&self.shared.slots).insert(
-            job.id,
-            Slot {
-                cancel: ctl.0.cancel.clone(),
-                paused: ctl.0.paused.clone(),
-                replies,
-            },
-        );
+        {
+            let mut slots = lock(&self.shared.slots);
+            if self.shared.shut.load(Ordering::SeqCst) {
+                drop(slots);
+                let cancelled = Outcome {
+                    cancelled: true,
+                    ..Outcome::default()
+                };
+                return self.sink.done(job.id, cancelled);
+            }
+            let (cancel, paused) = (ctl.0.cancel.clone(), ctl.0.paused.clone());
+            slots.insert(
+                job.id,
+                Slot {
+                    cancel,
+                    paused,
+                    replies,
+                },
+            );
+        }
         let (source, sink, shared) = (self.source.clone(), self.sink.clone(), self.shared.clone());
         let id = job.id;
         let paths = (!job.short).then(|| job.work.paths());
@@ -320,6 +404,22 @@ impl Operations {
         }
     }
 
+    /// Before Hold ends: nothing starts any more, every operation is cancelled and their threads
+    /// waited for, at most `limit`. Returns whether none is left, so that nothing is being written.
+    pub fn close(&self, limit: Duration) -> bool {
+        {
+            let _slots = lock(&self.shared.slots);
+            self.shared.shut.store(true, Ordering::SeqCst);
+        }
+        self.cancel_all();
+        self.wait_idle(limit)
+    }
+
+    /// Hold does not end after all: operations start again.
+    pub fn reopen(&self) {
+        self.shared.shut.store(false, Ordering::SeqCst);
+    }
+
     /// Waits until no operation has a thread, at most `limit`. Returns whether none has.
     pub fn wait_idle(&self, limit: Duration) -> bool {
         let end = Instant::now() + limit;
@@ -429,6 +529,8 @@ struct CtlInner {
     paused: Arc<AtomicBool>,
     /// `copies.verify` when it started.
     verify: bool,
+    /// An agent's ([`OpJob::quiet`]).
+    quiet: bool,
     shared: Arc<Shared>,
     sink: Arc<dyn OpSink>,
     replies: Mutex<Receiver<Reply>>,
@@ -448,6 +550,13 @@ impl OpCtl {
     /// Set when the operation is cancelled: the engine's own flag.
     pub fn cancel_flag(&self) -> Arc<AtomicBool> {
         self.0.cancel.clone()
+    }
+
+    /// Whether an agent asked for it: Windows then opens no window, whatever it refuses
+    /// (`hold-win`'s `Tracker::quiet`), and no password the
+    /// person gave is used.
+    pub fn quiet(&self) -> bool {
+        self.0.quiet
     }
 
     /// Set while the operation is paused: the engine's own flag.
@@ -544,6 +653,14 @@ impl OpCtl {
     pub(crate) fn answering(
         answer: impl Fn(&[Conflict]) -> Vec<(PathBuf, Resolve)> + Send + Sync + 'static,
     ) -> Self {
+        Self::answering_as(false, answer)
+    }
+
+    /// [`answering`](Self::answering), for an agent's operation when `quiet`.
+    pub(crate) fn answering_as(
+        quiet: bool,
+        answer: impl Fn(&[Conflict]) -> Vec<(PathBuf, Resolve)> + Send + Sync + 'static,
+    ) -> Self {
         struct Answers<F> {
             answer: F,
             replies: Mutex<Sender<Reply>>,
@@ -568,6 +685,7 @@ impl OpCtl {
             cancel: Arc::default(),
             paused: Arc::default(),
             verify: false,
+            quiet,
             shared: Arc::default(),
             sink: Arc::new(Answers {
                 answer,
@@ -591,6 +709,42 @@ pub mod words {
     pub const STALLED: &str = "Windows ne répond pas.";
     /// An undo would delete for good what the recycle bin does not take: left as it is.
     pub const BIN_REFUSES: &str = "La corbeille ne prend pas cet élément : il est laissé.";
+    /// An agent's item for which the bin has no room left.
+    pub const BIN_FULL: &str = "La corbeille n'a plus assez de place pour cet élément : il est laissé tel quel. La vider, ou lui donner plus de place, le permettrait.";
+    /// An agent's item whose size, or the bin's, is not known: it could push out what the bin holds.
+    pub const BIN_UNMEASURED: &str = "Hold n'a pas pu vérifier que la corbeille a la place de cet élément : il est laissé tel quel.";
+    /// The shell's engine stopped before this item.
+    pub const NOT_DONE: &str = "Windows s'est arrêté avant cet élément : il est laissé tel quel.";
+    /// Something in a folder an agent copied, which the copy has not.
+    pub const NOT_COPIED: &str = "Cet élément n'a pas été copié : il manque dans la copie de son dossier. L'original est intact.";
+    /// A file cut short in an agent's copy, which could not be taken out of it.
+    pub const CUT_SHORT: &str = "Cet élément n'a été copié qu'en partie, et ce morceau n'a pas pu être retiré de la copie : ne vous y fiez pas. L'original est intact.";
+    /// A move to another volume, of a file that is no longer the one copied, or that a program writes.
+    pub const CHANGED_MEANWHILE: &str = "Cet élément a changé pendant le déplacement, ou un programme y écrit encore : l'original reste à sa place, et la copie à destination peut ne pas avoir le changement.";
+    /// An undo: the copy of what a move had left where it was.
+    pub const LAST_COPY: &str = "L'original de cette copie n'est plus là, ou ne se lit pas : la copie est laissée à sa place.";
+    /// An agent's move to another volume of what is or holds a link.
+    pub const HAS_LINK: &str = "Cet élément est un lien ou en contient un, qui ne passe pas d'un disque à l'autre : il n'a pas été déplacé.";
+    /// An agent's move to another volume that could not copy everything.
+    pub const NOT_WHOLE: &str =
+        "Tout n'a pas pu être copié sur l'autre disque : rien de cet élément n'a été déplacé.";
+    /// An agent's move to another volume whose source did not all go.
+    pub const SOURCE_STAYS: &str = "Cet élément est copié en entier à destination, mais l'original n'a pas pu être supprimé en entier : ce qui en reste est à sa place.";
+    /// Only the shell's engine can do it, and it would have to ask about a name taken.
+    pub const TAKEN: &str = "Un élément porte déjà ce nom dans le dossier de destination, et celui-ci contient un lien ou n'est pas lisible en entier : il est laissé tel quel.";
+    /// An agent's item that only the shell's engine can do, when there is no shell.
+    pub const NEEDS_EXPLORER: &str =
+        "Hold ne peut pas traiter cet élément sans l'Explorateur : il est laissé tel quel.";
+    /// A « Remplacer » found another file than the one its question showed.
+    pub const NOT_REPLACED: &str =
+        "Ce fichier a changé depuis la question : il n'a pas été remplacé.";
+    /// What has that name there has the item's number: the same one by another path, most often.
+    pub const LOOKS_THE_SAME: &str = "Cet élément et celui qui porte son nom dans le dossier de destination semblent être le même : il est laissé tel quel.";
+    /// A question got no answer for this item.
+    pub const NOT_ANSWERED: &str =
+        "La question sur cet élément est restée sans réponse : il a été laissé.";
+    /// A deletion allowed found another item than the one shown, none, or one it cannot look at.
+    pub const NOT_DELETED: &str = "Cet élément n'est plus celui de la demande, ou ne peut pas être vérifié : il n'a pas été supprimé.";
     /// No thread could be started for the operation.
     pub const NO_THREAD: &str = "Hold n'a pas pu lancer l'opération.";
 
@@ -679,6 +833,7 @@ mod tests {
                 id: OpId(id),
                 work: Work::NewFolder { path },
                 short: true,
+                quiet: false,
             });
             ended.recv_timeout(Duration::from_secs(20)).unwrap()
         };
@@ -725,6 +880,7 @@ mod tests {
                         .join(format!("hold-copies-{}-{id}", std::process::id())),
                 },
                 short: true,
+                quiet: false,
             });
             ended.recv_timeout(Duration::from_secs(20)).unwrap();
         };

@@ -2,6 +2,7 @@
 //! shell or in the editor, the command line's folders and programs, the Settings window and
 //! the terminal (lot 6), quitting, and the log.
 
+use std::collections::HashSet;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -9,16 +10,17 @@ use std::sync::Mutex;
 
 use hold_core::look::Worn;
 use hold_core::messages::OpenFailure;
+use hold_core::ops::OpId;
 use hold_core::settings::{Terminal, UiScale};
 use hold_core::snapshot::Snapshot;
-use hold_core::state::{AccountJob, ConnectError};
+use hold_core::state::{AccountJob, AgentRowState, AgentsView, ConnectError};
 use hold_core::terminal::Installed;
 use hold_engine::hub::Outside;
 use hold_win::open::{OpenError, open_document, open_with_default};
 use tauri::{AppHandle, Emitter, Manager, Theme};
 
 use crate::settings_window::SETTINGS;
-use crate::window::{MAIN, follow_theme};
+use crate::window::{self, MAIN, follow_theme};
 
 /// Event carrying a [`Snapshot`], sent to the window after each change.
 pub const SNAPSHOT_EVENT: &str = "hold://snapshot";
@@ -32,6 +34,21 @@ pub struct TauriOut {
     worn: Mutex<Option<Worn>>,
     /// The scale each window (files, Settings) was zoomed to; `None` while it is not open.
     zoomed: Mutex<[Option<UiScale>; 2]>,
+    /// The agents' operations that wait for the person, as last published.
+    asking: Mutex<HashSet<OpId>>,
+}
+
+/// Whether one of the agents asks the person something it did not in `asking`, which becomes what
+/// they ask now.
+fn asks_anew(asking: &mut HashSet<OpId>, agents: Option<&AgentsView>) -> bool {
+    let ops = agents.iter().flat_map(|v| &v.agents).flat_map(|a| &a.ops);
+    let now: HashSet<OpId> = ops
+        .filter(|op| matches!(op.state, AgentRowState::Approval | AgentRowState::Asking))
+        .map(|op| op.id)
+        .collect();
+    let anew = !now.is_subset(asking);
+    *asking = now;
+    anew
 }
 
 /// WebView2's zoom factor for « Taille de l'interface »: the whole page, title bar included,
@@ -68,6 +85,7 @@ impl TauriOut {
             log_file,
             worn: Mutex::new(None),
             zoomed: Mutex::new([None, None]),
+            asking: Mutex::default(),
         }
     }
 
@@ -136,6 +154,20 @@ impl TauriOut {
     }
 }
 
+impl TauriOut {
+    /// An agent asks something new: the files window calls the person ([`window::call`]). It never
+    /// takes the front itself.
+    fn call(&self, agents: Option<&AgentsView>) {
+        let mut asking = self
+            .asking
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if asks_anew(&mut asking, agents) {
+            window::call(&self.app);
+        }
+    }
+}
+
 impl Outside for TauriOut {
     fn publish(&self, snapshot: &Snapshot) {
         self.wear(snapshot.theme.theme);
@@ -143,6 +175,7 @@ impl Outside for TauriOut {
         if let Err(e) = self.app.emit(SNAPSHOT_EVENT, snapshot) {
             self.log(&format!("publish: {e}"));
         }
+        self.call(snapshot.agents.as_ref());
     }
 
     fn open_settings(&self) {
@@ -229,6 +262,10 @@ impl Outside for TauriOut {
         }
     }
 
+    fn install_update(&self) {
+        crate::update::install_later(&self.app);
+    }
+
     fn log(&self, line: &str) {
         eprintln!("{line}");
         if let Some(file) = &self.log_file {
@@ -243,6 +280,28 @@ impl Outside for TauriOut {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The taskbar button flashes once per question.
+    #[test]
+    fn a_question_calls_once() {
+        let settings = hold_core::settings::Settings::default();
+        let env = hold_core::state::Env::plain();
+        let mut core = hold_core::state::Core::new(settings, r"D:\x".into(), env);
+        let mut asking = HashSet::new();
+        let mut anew =
+            |core: &hold_core::state::Core| asks_anew(&mut asking, core.snapshot().agents.as_ref());
+        assert!(!anew(&core));
+        let agent = core.agent_joined("claude-code");
+        assert!(!anew(&core));
+        let first = core.agent_ask_delete(agent, Vec::new());
+        assert!(anew(&core));
+        assert!(!anew(&core), "the same one");
+        // another as one goes: as many as before, and still a new one
+        let _ = core.agent_cancel(None, first);
+        core.agent_ask_delete(agent, Vec::new());
+        assert!(anew(&core));
+        assert!(!anew(&core));
+    }
 
     #[test]
     fn each_step_of_the_interface_s_size_is_its_zoom_factor() {

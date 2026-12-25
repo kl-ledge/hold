@@ -8,8 +8,9 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant, SystemTime};
 
 use hold_core::archive::Password;
+use hold_core::messages::ARCHIVE_LOCKED;
 use hold_core::ops::undo::inverse;
-use hold_core::ops::{Done, OnConflict, Outcome, PackFormat, Resolve, Source, Work};
+use hold_core::ops::{Done, Member, OnConflict, Outcome, PackFormat, Resolve, Source, Work};
 use hold_win::wide::verbatim;
 use hold_win::zone::{set_zone, zone_of};
 
@@ -726,6 +727,54 @@ fn the_archive_that_wants_a_password_is_named() {
         &to,
         &[("a.txt", "a"), ("s (2).txt", "secret"), ("s.txt", "secret")],
     );
+}
+
+/// The password the person gave for an archive is theirs: an agent's extraction fails as if there
+/// were none, one archive after a clear one too, and the person's is still there after it.
+#[test]
+fn an_agent_has_no_password_of_the_person_s() {
+    let own = Own::new("pack-agent-locked");
+    let secret = own.dir.join("s.txt");
+    fs::write(&secret, "secret").unwrap();
+    for (name, format) in [
+        ("un.zip", hold_archive::Format::Zip),
+        ("deux.7z", hold_archive::Format::SevenZ),
+    ] {
+        let options = hold_archive::CompressOptions {
+            password: Some("sésame".into()),
+            ..Default::default()
+        };
+        let (at, from) = (own.dir.join(name), [secret.clone()]);
+        hold_archive::compress_with(&from, &at, format, 1, &options, &mut |_| {}, &|| false)
+            .unwrap();
+        let right = Password::new("sésame");
+        own.ops.tables.unlock(&at, &right, &|| false).unwrap();
+        let ctl = OpCtl::answering_as(true, |_| Vec::new());
+        let member = Work::Extract {
+            archive: at.clone(),
+            members: vec![Member {
+                path: "s.txt".into(),
+                is_dir: false,
+                size: 6,
+            }],
+            base: String::new(),
+            dest: own.out(),
+            folder: true,
+            on_conflict: OnConflict::KeepBoth,
+            answers: Vec::new(),
+            asked: Vec::new(),
+        };
+        for work in [unpack(&[&at], &own.out()), member] {
+            let out = own.ops.run(&work, &ctl);
+            assert_eq!(out.locked, Some(false), "{name}: {out:?}");
+            assert!(out.done.is_empty());
+            has(&own.out(), &[]);
+        }
+        let mut late = super::Run::new(&own.ops, &ctl);
+        late.stopped(&at, super::Stop::Locked(false), true);
+        assert_eq!(late.out.failed[0].message, ARCHIVE_LOCKED);
+        assert!(own.ops.tables.passwords().get(&at).is_some());
+    }
 }
 
 /// How far it is, over all the archives: never past the end, never back.
