@@ -299,18 +299,18 @@ Le risque dit ce qui peut mal tourner, pas la difficulté seule.
 | Renommage multiple | 2 (back, front) | faible | code pur, testé sous Linux ; le retour arrière est le seul point délicat |
 | Comparer et synchroniser | 3 (comparaison, fenêtre, suppression asymétrique) | moyen | la suppression ; la fenêtre est grande |
 | Utilisation du disque | 2 | faible | parcours déjà connu (index, tailles de dossiers) |
-| Doublons | 1 | moyen | lit beaucoup le disque ; la corbeille en masse |
-| Glisser-déposer | 3 (dans Hold, vers l'extérieur, depuis l'extérieur) | élevé | OLE et la WebView se disputent le glisser ; ne se vérifie que sous Windows |
-| Créer un lien | 1 | faible | |
+| Doublons | 2 (back, front) | moyen | lit beaucoup le disque ; la corbeille en masse |
+| Glisser-déposer | 2 (OLE et règle, geste) | élevé | OLE et la WebView se disputent le glisser ; ne se vérifie que sous Windows |
+| Créer un lien | 2 (back, front) | faible | |
 | Coller une image ou un texte | 1 | faible | |
-| Reprise d'une copie coupée | 1 | moyen | ne se vérifie qu'avec un vrai arrêt brutal |
+| Reprise d'une copie coupée | 2 (back, front) | moyen | ne se vérifie qu'avec un vrai arrêt brutal |
 | Vidéo et son dans l'aperçu | 2 (protocole par morceaux, lecteur) | moyen | les formats lus dépendent de la WebView |
 | Onglets détachés | 3 (état par fenêtre, fenêtres, glisser d'onglet) | élevé | change le modèle « une fenêtre » de tout le cœur |
-| Ensembles d'onglets | 1 | faible | |
+| Ensembles d'onglets | 2 (back, front) | faible | |
 | Modifier une archive | 2 (back, gestes) | moyen | une réécriture ratée abîmerait l'archive : la `.part` l'évite |
 | Conversion | 3 (images et tableaux, son et vidéo, fenêtre) | élevé | Media Foundation, processus d'aide, beaucoup de formats |
 
-Soit environ 25 PR de code, plus le build de validation et la fiche de recette. L'ordre et les dépendances sont dans le plan.
+Soit 28 PR de code, plus le build de validation et la fiche de recette. L'ordre et les dépendances sont dans le plan, [`2026-12-25-hold-lot-8.md`](../plans/2026-12-25-hold-lot-8.md).
 
 ## Ce qui se vérifie où
 
