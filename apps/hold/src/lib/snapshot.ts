@@ -674,8 +674,9 @@ export interface SidebarView {
 }
 /**
  * What `settings_apply` takes for the sidebar, as a `SettingChange` does (`{ key, value }`).
- * Apart from `SettingChange` until Paramètres › Barre latérale has its rows (`facts.ts`):
- * `last.change` may already be one of these, and `{ key: "reset", value: "sidebar" }`.
+ * Apart from `SettingChange` until Paramètres › Barre latérale has its rows (`facts.ts`); only
+ * Paramètres sends them, so `last.change` is one of these (or `{ key: "reset", value: "sidebar" }`)
+ * only once it does. Ctrl Maj B is no last change, as Ctrl H is not.
  * `sidebarWidth` and a fold (`sidebarSectionFolded`) are kept without a last change, and Annuler skips them.
  * Undone, a change says the value put back (a box: `on` as it was), and a move says the move.
  */
