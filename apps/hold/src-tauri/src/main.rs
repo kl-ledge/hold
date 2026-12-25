@@ -70,6 +70,7 @@ fn main() {
             commands::line::command_history,
             commands::tabs::tab_select,
             commands::tabs::tab_close,
+            commands::tabs::tab_open,
             commands::tabs::tab_lock,
             commands::drives::drive_open,
             commands::favorites::favorite_open,
@@ -143,5 +144,9 @@ fn main() {
         .build(context)
         .expect("failed to build Hold")
         // (the settings are written as the window closes, off its thread: see `app::setup`)
-        .run(|_, _| {});
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                app::ending(app);
+            }
+        });
 }

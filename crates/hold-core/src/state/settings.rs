@@ -115,7 +115,9 @@ pub enum SettingChange {
     /// A section's title folded in the bar (`sidebar.sections[].folded`): kept, but no « last
     /// change ».
     SidebarSectionFolded(SectionSwitch),
-    /// A section one place up or down, past the known section beside it (`sidebar.sections`).
+    /// A section moved (`sidebar.sections`): one place up or down, past the known section
+    /// beside it, or before or after another, as a drag drops it; one change, which Annuler
+    /// undoes at once. A move that leaves the order as it is changes nothing.
     SidebarMove(SectionMove),
     /// The known sections, in their order, as they were: what Annuler and a reset put back.
     /// Kept by the state only.
@@ -189,23 +191,47 @@ pub struct SectionSwitch {
     pub on: bool,
 }
 
-/// Where a section of the sidebar moves.
+/// Where a section of the sidebar moves. Written `"up"`, `"down"`, `{ "before": "drives" }`
+/// or `{ "after": "drives" }`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum MoveTo {
-    /// One place up.
+    /// One place up (the keyboard).
     Up,
-    /// One place down.
+    /// One place down (the keyboard).
     Down,
+    /// Just before this section (a drag dropped on its upper half).
+    Before(SectionId),
+    /// Just after this section (a drag dropped on its lower half).
+    After(SectionId),
 }
 
-/// A section of the sidebar moved one place.
+/// A section of the sidebar moved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SectionMove {
     /// Which.
     pub id: SectionId,
-    /// Up or down.
+    /// Where.
     pub to: MoveTo,
+}
+
+impl SectionMove {
+    /// The known sections once moved, or `None` when the order stays as it is: a section at
+    /// the top moved up, one dropped on itself or where it is.
+    fn order(self, known: &[SidebarSection]) -> Option<Vec<SidebarSection>> {
+        let at = known.iter().position(|s| s.id == self.id)?;
+        let mut next = known.to_vec();
+        let moved = next.remove(at);
+        let to = match self.to {
+            MoveTo::Up => at.checked_sub(1)?,
+            MoveTo::Down => Some(at + 1).filter(|&to| to < known.len())?,
+            MoveTo::Before(id) | MoveTo::After(id) if id == self.id => return None,
+            MoveTo::Before(id) => next.iter().position(|s| s.id == id)?,
+            MoveTo::After(id) => next.iter().position(|s| s.id == id)? + 1,
+        };
+        next.insert(to, moved);
+        (next != known).then_some(next)
+    }
 }
 
 /// One of Windows' folders of the sidebar, checked (`on`) or not.
@@ -889,6 +915,12 @@ impl Core {
     pub fn apply_setting(&mut self, change: SettingChange) -> Effects {
         let mut fx = Effects::default();
         let change = change.kept();
+        // (a move that leaves the order as it is: no change, and Annuler stays as it was)
+        if let SettingChange::SidebarMove(m) = change
+            && m.order(&self.prefs.sidebar.known_sections()).is_none()
+        {
+            return fx;
+        }
         if change.quiet() {
             self.set_setting(change, &mut fx);
             return fx;
@@ -1032,11 +1064,36 @@ impl Core {
         }
     }
 
-    /// How many settings of `section` are not at their default.
+    /// How many settings of `section` are not at their default, as the Settings window shows
+    /// them: a value shown as the default counts as the default (m1 of the PR 3 review), with
+    /// the same reading as Rétablir's list (`facts.ts`).
     fn not_default(&self, section: SettingsSection) -> usize {
         (section.defaults().iter())
-            .filter(|d| self.current(d) != **d)
+            .filter(|d| self.as_shown(self.current(d)) != self.as_shown((*d).clone()))
             .count()
+    }
+
+    /// `change` as the Settings window shows it: « Comme Berth » without Berth is « Comme
+    /// Windows »; no accent is Corail unless Berth is followed (« Comme Berth », Berth there:
+    /// Berth's then); no terminal is the default one shown, from the terminals found (the
+    /// console and Windows PowerShell while none are). Any other setting as it is.
+    fn as_shown(&self, change: SettingChange) -> SettingChange {
+        let follows_berth = self.prefs.theme == ThemeChoice::Berth && self.berth.is_some();
+        match change {
+            SettingChange::Theme(ThemeChoice::Berth) if self.berth.is_none() => {
+                SettingChange::Theme(ThemeChoice::System)
+            }
+            SettingChange::Accent(None) if !follows_berth => {
+                SettingChange::Accent(Some(Accent::Coral))
+            }
+            SettingChange::Terminal(None) => SettingChange::Terminal(Some(
+                self.terminals
+                    .clone()
+                    .unwrap_or_default()
+                    .default_terminal(),
+            )),
+            other => other,
+        }
     }
 
     /// The columns were `before`: when the ones shown or their order changed, every tab's rows
@@ -1227,17 +1284,10 @@ impl Core {
                 })
             }
             SettingChange::SidebarMove(m) => {
-                let mut known = self.prefs.sidebar.known_sections();
+                let known = self.prefs.sidebar.known_sections();
                 let before = known.iter().map(|s| s.id).collect();
-                if let Some(at) = known.iter().position(|s| s.id == m.id) {
-                    let to = match m.to {
-                        MoveTo::Up => at.checked_sub(1),
-                        MoveTo::Down => Some(at + 1).filter(|&to| to < known.len()),
-                    };
-                    if let Some(to) = to {
-                        known.swap(at, to);
-                        self.prefs.sidebar.set_known_sections(&known);
-                    }
+                if let Some(next) = m.order(&known) {
+                    self.prefs.sidebar.set_known_sections(&next);
                 }
                 SettingChange::SidebarOrder(before)
             }

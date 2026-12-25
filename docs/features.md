@@ -78,10 +78,10 @@ Dans la colonne Maquette, **proto** veut dire que le prototype cliquable le fait
 | Annuler et rétablir les renommages, copies, déplacements et suppressions | RF | 3 | proto (suppression) |
 | Ctrl C, X, V entre Hold et les autres programmes ; copier le chemin (Ctrl Maj C), les noms (Ctrl Alt C), avec un éclat vert sur ce qui vient d'être copié | TC, RF | 3 | proto |
 | Élévation pour une seule opération dans un dossier protégé, par la fenêtre de Windows (moteur du shell) | RF | 3 | — |
-| Renommage multiple (Ctrl M) | TC, RF | 8 | — |
-| Comparer les deux volets et sélectionner ce qui diffère ; synchroniser | TC, RF | 8 | — |
+| Renommage multiple (Ctrl M) | TC, RF | 8 | écran |
+| Comparer les deux volets et sélectionner ce qui diffère ; synchroniser | TC, RF | 8 | écran |
 | Clic droit : menu contextuel de l'Explorateur (`rf-win/src/ctxmenu.rs`), avec les articles de Hold ; Couper, Copier, Coller, Supprimer, Renommer et Nouveau dossier passent par les opérations de Hold ; Maj F10, Menu, Alt Entrée | RF | 3 | écran |
-| Glisser-déposer avec les autres programmes | RF | 8 | — |
+| Glisser-déposer avec les autres programmes | RF | 8 | écran |
 | Utilisation du disque avec treemap, doublons | RF | 8 | — |
 | Convertir (images, son, vidéo, documents, tableaux) | RF | 8 | — |
 
@@ -154,5 +154,5 @@ Guide : [`agents.md`](agents.md). Spec : [`2026-12-24-hold-agents-design.md`](sp
 | Les fenêtres de Hold sous la case Fichiers du dock (point, aperçus, attention) | Hold | 7 | — |
 | Thème, accent et surfaces translucides suivant ceux de Berth | Hold | 7 | — |
 | Installateur NSIS par utilisateur et mises à jour signées, comme Berth | Hold | 7 | — |
-| Gestionnaire de fichiers par défaut de Windows (dossiers, Win+E), en option | RF | 8 | — |
-| Dans les boîtes Ouvrir et Enregistrer des autres programmes, en option | RF | 8 | — |
+| ~~Gestionnaire de fichiers par défaut de Windows (dossiers, Win+E), en option~~ — retiré le 2026-12-25 à la demande du propriétaire (pas d'écriture dans le registre), ne se fera pas | RF | — | — |
+| ~~Dans les boîtes Ouvrir et Enregistrer des autres programmes, en option~~ — retiré le 2026-12-25 par coord (il faudrait écrire dans le shell ou le registre), ne se fera pas | RF | — | — |
