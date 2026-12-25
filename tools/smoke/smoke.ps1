@@ -567,10 +567,16 @@ try {
             Send-Keys 'Ctrl+Shift+U'
             [void](Wait-Until 'the measure starts' 10 { (Get-State).diskUsage })
             if ((Get-State).diskUsage.running) {
-                Invoke-Button '.l8-usage' 'Arrêter'
+                # (the walk may end between the state read and the button's: no button then is no fault)
+                $clicked = $true
+                try { Invoke-Button '.l8-usage' 'Arrêter' }
+                catch {
+                    if ((Get-State).diskUsage.running) { throw }
+                    $clicked = $false
+                }
                 [void](Wait-Until 'the walk ends' 10 { -not (Get-State).diskUsage.running })
                 $u = (Get-State).diskUsage
-                if ($u.stopped) {
+                if ($clicked -and $u.stopped) {
                     Assert-That ($u.filesSoFar -lt 30000) "stopped with $($u.filesSoFar) files of 30000"
                     Assert-That ((Get-Text '.l8-usage-notes') -match 'Mesure arrêtée') 'the pane does not say it was stopped'
                     Save-Shot 'disk-usage-stopped'

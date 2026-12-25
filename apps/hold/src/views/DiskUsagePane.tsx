@@ -57,7 +57,7 @@ export function usageNotes(view: DiskUsageView): string[] {
  */
 function Cell({ cell, rows, total, k, cursor }: { cell: UsageCellView; rows: UsageRowView[]; total: number; k: number; cursor: number }) {
   const row = cell.row === null ? null : (rows[cell.row] ?? null);
-  const label = row ? row.name : `${cell.rest} autres`;
+  const label = row ? row.name : counted(cell.rest, "autre", "autres");
   // (the last cell's entries may be past the list's 500 rows: its area is its share)
   const share = row ? row.share : cell.w * cell.h;
   const size = row ? row.size : Math.round(total * share);

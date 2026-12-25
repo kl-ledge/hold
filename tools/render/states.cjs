@@ -2039,32 +2039,31 @@ for (const name of ["renommage", "renommage-refuse"])
 
 const MiB = 1024 * 1024;
 const GiB = 1024 * MiB;
-/** The mockup's berth: its sizes, its files counted roughly. */
+/** berth as the left pane lists it (its folders and files), with sizes of the mockup's order; files counted roughly. */
 const USAGE = {
   name: "berth",
   items: [
     {
-      name: "target",
+      name: "apps",
       items: [
         {
-          name: "debug",
+          name: "hold",
           items: [
-            { name: "deps", size: 0.71 * GiB },
-            { name: "build", size: 0.24 * GiB },
-            { name: "incremental", size: 0.16 * GiB },
+            { name: "target", size: 0.95 * GiB },
+            { name: "src", size: 0.16 * GiB },
           ],
         },
         {
-          name: "release",
+          name: "berth",
           items: [
-            { name: "deps", size: 0.17 * GiB },
-            { name: "build", size: 0.05 * GiB },
+            { name: "target", size: 0.17 * GiB },
+            { name: "src", size: 0.05 * GiB },
           ],
         },
       ],
     },
     {
-      name: "node_modules",
+      name: "packages",
       items: [
         { name: ".pnpm", size: 588 * MiB },
         { name: "@tauri-apps", size: 21 * MiB },
@@ -2072,25 +2071,22 @@ const USAGE = {
       ],
     },
     {
-      name: ".git",
+      name: "crates",
       items: [
-        { name: "objects", size: 231 * MiB },
-        { name: "lfs", size: 6 * MiB },
+        { name: "hold-core", size: 200 * MiB },
+        { name: "hold-win", size: 37 * MiB },
       ],
     },
-    {
-      name: "apps",
-      items: [
-        { name: "hold", size: 71 * MiB },
-        { name: "berth", size: 25 * MiB },
-      ],
-    },
-    { name: "crates", size: 41 * MiB },
     { name: "docs", size: 18 * MiB },
     { name: "tools", size: 3.2 * MiB },
-    { name: "Cargo.lock", file: true, size: 0.12 * MiB },
-    { name: "CHANGELOG.md", file: true, size: 0.011 * MiB },
-    { name: "README.md", file: true, size: 0.01 * MiB },
+    { name: ".github", size: 0.05 * MiB },
+    { name: "Cargo.lock", file: true, size: 123 * 1024 },
+    { name: "pnpm-lock.yaml", file: true, size: 151_859 },
+    { name: "AGENTS.md", file: true, size: 24 * 1024 },
+    { name: "CHANGELOG.md", file: true, size: 11_162 },
+    { name: "README.md", file: true, size: 10_138 },
+    { name: "package.json", file: true, size: 818 },
+    { name: "Cargo.toml", file: true, size: 260 },
   ],
 };
 const usageSize = (n) => Math.round(n.size ?? n.items.reduce((sum, x) => sum + usageSize(x), 0));
@@ -2171,17 +2167,22 @@ function usageView(node, path, more = {}) {
   };
 }
 const BERTH = "D:\\Projets\\berth";
-LOT6.mesure = (s) => (s.diskUsage = usageView(USAGE, BERTH));
-// Tab: the keyboard in the measure, its cursor on node_modules
-LOT6["mesure-clavier"] = (s) => (s.diskUsage = usageView(USAGE, BERTH, { keys: true, cursor: 1 }));
+/** The measure in the right pane, Ctrl Maj U pressed on `..` of the left one: berth itself (decision 72). */
+function measured(s, view) {
+  Object.assign(s.panes[0].tab, { cursor: 0, cursorName: ".." });
+  s.diskUsage = view;
+}
+LOT6.mesure = (s) => measured(s, usageView(USAGE, BERTH));
+// Tab: the keyboard in the measure, its cursor on packages
+LOT6["mesure-clavier"] = (s) => measured(s, usageView(USAGE, BERTH, { keys: true, cursor: 1 }));
 // the walk goes on: only the measured folder's entries, those finished so far (decisions 75, 78)
 LOT6["mesure-encours"] = (s) => {
-  const seen = { ...USAGE, items: USAGE.items.filter((it) => !["target", "node_modules"].includes(it.name)) };
-  s.diskUsage = usageView(seen, BERTH, { running: true, filesSoFar: 4200, files: 4200, folders: 0 });
+  const seen = { ...USAGE, items: USAGE.items.filter((it) => !["apps", "packages"].includes(it.name)) };
+  measured(s, usageView(seen, BERTH, { running: true, filesSoFar: 4200, files: 4200, folders: 0 }));
 };
-// into target, stopped, with what it could not count
+// into apps, stopped, with what it could not count
 LOT6["mesure-dossier"] = (s) =>
-  (s.diskUsage = usageView(USAGE.items[0], `${BERTH}\\target`, { canGoUp: true, stopped: true, unreadable: 3, onlineOnly: 12 }));
+  measured(s, usageView(USAGE.items[0], `${BERTH}\\apps`, { canGoUp: true, stopped: true, unreadable: 3, onlineOnly: 12 }));
 for (const name of ["mesure", "mesure-clavier", "mesure-encours", "mesure-dossier"])
   for (const size of [
     [1180, 760],

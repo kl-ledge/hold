@@ -308,6 +308,20 @@ const ARROWS: Readonly<Record<string, readonly [number, number]>> = {
 const REPEATED: readonly unknown[] = ["viewerPrevious", "viewerNext", "zoomIn", "zoomOut", "scrollPageUp", "scrollPageDown"] satisfies Action[];
 
 /** The actions a key held down never repeats, wherever the keyboard is: an editor or a terminal per repeat, the quick view or the sidebar on and off, Paramètres opened again. */
+/** The keys of the measure once Tab has given it the keyboard (decisions 70 and 71: `disk_usage_key` in Rust). */
+const USAGE_KEYS: readonly unknown[] = [
+  "otherPane",
+  "up",
+  "down",
+  "pageUp",
+  "pageDown",
+  "first",
+  "last",
+  "open",
+  "parent",
+  "searchStop",
+  "diskUsage",
+] satisfies Action[];
 const ONCE: readonly unknown[] = ["edit", "quickView", "diskUsage", "openTerminal", "settings", "showAgents", "toggleSidebar"] satisfies Action[];
 
 /**
@@ -514,10 +528,12 @@ export function handleKey(
   if (views?.quick && !line?.jumping && quickViewKey(event, press, keymap, run, views)) return;
   const action = matchKey(keymap, press);
   if (views?.usage) {
-    // (Rust keeps the measure's keys and drops the others; nothing is typed in the command line)
+    // (only the measure's keys act, as Rust's `disk_usage_key` takes them; every other key, a
+    // file's key the window would handle itself (Maj F10, Ctrl S…) included, does nothing, and
+    // nothing is typed in the command line)
     if (action === null && press.key === "Tab" && !press.ctrl && !press.alt) return;
     event.preventDefault();
-    if (action !== null) run(action);
+    if (action !== null && USAGE_KEYS.includes(action)) run(action);
     return;
   }
   if (line?.jumping) {
