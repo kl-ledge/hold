@@ -3,20 +3,32 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use hold_core::keymap::Action;
 use hold_core::ops::queue::Lanes;
-use hold_core::ops::view::{CardState, DialogKind, QuestionView};
-use hold_core::ops::{Done, OnConflict, OpId, Outcome, Progress, Resolve, Step, Work};
+use hold_core::ops::view::{CardState, DialogKind, OpsWindow, QuestionView};
+use hold_core::ops::{
+    Done, Mode, OnConflict, OpId, Outcome, Progress, Resolve, Source, Stamp, Step, Work,
+};
+use hold_core::settings::Copies;
 use hold_core::snapshot::{ListingState, Snapshot};
-use hold_core::state::{Conflict, ConflictChoice, Effects, Facts, OpJob};
+use hold_core::state::{AgentOpState, Conflict, ConflictChoice, Core, Effects, Facts, OpJob};
+use hold_core::update::UpdateView;
 
 use super::{Rig, rig};
 use crate::ops::{OpCtl, OpSource};
 use crate::watcher::WatchEvent;
+
+/// The file there, of a conflict.
+const THERE: Stamp = Stamp {
+    dir: false,
+    size: 10,
+    modified_ms: 0,
+    id: Some(7),
+};
 
 type Behave = dyn Fn(&Work, &OpCtl) -> Outcome + Send + Sync;
 
@@ -271,6 +283,207 @@ fn runs_by_lanes_from_core_rule() {
     let _ = (e1, f);
 }
 
+/// An agent's copy goes through the service as the person's: its progress and its end come back,
+/// the check and the speed limit of the settings hold for it, and the copies window stays closed.
+#[test]
+fn an_agent_s_copy_runs_out_of_sight() {
+    let r = rig(None);
+    r.ready();
+    let seen = Arc::new(Mutex::new(None));
+    let (told, fake) = (seen.clone(), Arc::downgrade(&r.ops));
+    r.ops.behave(move |work, ctl| {
+        *told.lock().unwrap() = Some((ctl.verify(), ctl.limit_flag().load(Ordering::SeqCst)));
+        ctl.progress(Progress {
+            bytes: 40,
+            total_bytes: 100,
+            ..Progress::default()
+        });
+        let to = dest(work);
+        while (fake.upgrade()).is_some_and(|f| !f.released.lock().unwrap().contains(&to)) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Outcome {
+            done: vec![Done::Copied {
+                from: PathBuf::from(r"D:\y\a.txt"),
+                to: hold_core::path::join(&to, "a.txt"),
+            }],
+            ..Outcome::default()
+        }
+    });
+    r.start(|_| Effects {
+        copies: Some(Copies {
+            speed_limit: Some(20),
+            verify: true,
+        }),
+        ..Effects::default()
+    });
+    let ids = r.start(|core| {
+        let agent = core.agent_joined("claude-code");
+        let work = Work::Transfer {
+            mode: Mode::Copy,
+            sources: vec![Source::new(Path::new(r"D:\y"), "a.txt", false)],
+            dest: PathBuf::from(r"E:\un"),
+            folder: true,
+            on_conflict: OnConflict::Ask,
+            answers: Vec::new(),
+            asked: Vec::new(),
+        };
+        core.agent_start(agent, work, true).1
+    });
+    let hub = r.hub.handle();
+    let now = || hub.read(|core| core.agent_op(ids[0])).flatten().unwrap();
+    until("its progress", || now().percent == 40);
+    assert_eq!(*seen.lock().unwrap(), Some((true, 20 << 20)));
+    // (past the time a card takes to show)
+    std::thread::sleep(Duration::from_millis(800));
+    let shown = r.snap().ops;
+    assert_eq!(shown.window, OpsWindow::Closed);
+    assert!(shown.cards.is_empty());
+    r.ops
+        .released
+        .lock()
+        .unwrap()
+        .insert(PathBuf::from(r"E:\un"));
+    until("its end", || now().state == AgentOpState::Done);
+    assert!(now().undoable && !r.snap().ops.can_undo);
+}
+
+/// The copy an agent asks of `D:\y\a.txt` to `E:\agent`.
+fn agent_copy(r: &Rig) -> OpId {
+    let ids = r.start(|core| {
+        let agent = core.agent_joined("claude-code");
+        let work = Work::Transfer {
+            mode: Mode::Copy,
+            sources: vec![Source::new(Path::new(r"D:\y"), "a.txt", false)],
+            dest: PathBuf::from(r"E:\agent"),
+            folder: true,
+            on_conflict: OnConflict::Ask,
+            answers: Vec::new(),
+            asked: Vec::new(),
+        };
+        core.agent_start(agent, work, true).1
+    });
+    ids[0]
+}
+
+fn agent_state(r: &Rig, id: OpId) -> AgentOpState {
+    let now = r.hub.handle().read(move |core| core.agent_op(id));
+    now.flatten().expect("the operation is kept").state
+}
+
+/// The agent's copy asks about a name; the person's go on until their destination is released.
+/// Gives what the agent's copy got.
+fn agent_asks(fake: &Arc<FakeOps>) -> Arc<Answered> {
+    let answered = Arc::new(Mutex::new(None));
+    let (got, me) = (answered.clone(), Arc::downgrade(fake));
+    fake.behave(move |work, ctl| {
+        let to = dest(work);
+        if to == Path::new(r"E:\agent") {
+            let facts = Facts {
+                size: 10,
+                modified_ms: 0,
+            };
+            let answer = ctl.ask(vec![Conflict {
+                source: PathBuf::from(r"D:\a.txt"),
+                name: "a.txt".into(),
+                folder: to,
+                new: facts,
+                existing: facts,
+                there: THERE,
+                mismatched: false,
+                free_name: "a (2).txt".into(),
+            }]);
+            let cancelled = answer.is_none();
+            *got.lock().unwrap() = Some(answer);
+            return Outcome {
+                cancelled,
+                ..Outcome::default()
+            };
+        }
+        let released = |f: Arc<FakeOps>| f.released.lock().unwrap().contains(&to);
+        while !ctl.cancelled() && me.upgrade().is_some_and(|f| !released(f)) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Outcome {
+            cancelled: ctl.cancelled(),
+            ..Outcome::default()
+        }
+    });
+    answered
+}
+
+/// An agent's conflict holds nobody back: the person's copy to the same disk runs while it waits,
+/// then ends before the answer reaches the agent's thread, which ends too.
+#[test]
+fn an_agent_s_conflict_waits_beside_the_person_s_copy() {
+    let r = rig(None);
+    r.ready();
+    let answered = agent_asks(&r.ops);
+    let id = agent_copy(&r);
+    let state = || agent_state(&r, id);
+    until("its question", || state() == AgentOpState::Asking);
+    assert!(r.snap().ops.question.is_none());
+    let mine = r.copy("a.txt", r"E:\un");
+    let runs = || {
+        let running = r.ops.running.lock().unwrap();
+        running.iter().any(|w| dest(w) == Path::new(r"E:\un"))
+    };
+    until("the person's copy under way", runs);
+    r.hub.intent_wait(move |core| {
+        core.agent_question_open(id);
+        core.answer_conflict(id, 0, ConflictChoice::Replace, false)
+    });
+    assert_eq!(state(), AgentOpState::Waiting);
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(answered.lock().unwrap().is_none(), "the disk is taken");
+    assert!(runs(), "and the person's copy goes on");
+    let to = PathBuf::from(r"E:\un");
+    r.ops.released.lock().unwrap().insert(to);
+    until("its end", || state() == AgentOpState::Done);
+    let given = vec![(PathBuf::from(r"E:\agent\a.txt"), Resolve::Replace)];
+    assert_eq!(*answered.lock().unwrap(), Some(Some(given)));
+    assert_ne!(mine, id);
+}
+
+/// Stopped, or Hold closing, no thread is left waiting: neither for the answer, nor, answered, for
+/// the disk.
+#[test]
+fn an_agent_s_question_never_keeps_its_thread() {
+    for (answer, quit) in [(false, false), (true, false), (false, true), (true, true)] {
+        let r = rig(None);
+        r.ready();
+        let answered = agent_asks(&r.ops);
+        let id = agent_copy(&r);
+        let state = || agent_state(&r, id);
+        until("its question", || state() == AgentOpState::Asking);
+        r.copy("a.txt", r"E:\un");
+        if answer {
+            until("the person's copy under way", || {
+                r.ops.running.lock().unwrap().len() == 2
+            });
+            r.hub.intent_wait(move |core| {
+                core.agent_question_open(id);
+                core.answer_conflict(id, 0, ConflictChoice::Skip, false)
+            });
+            assert_eq!(state(), AgentOpState::Waiting);
+        }
+        if quit {
+            r.hub.intent_wait(|core| core.act(Action::Quit, 10, 1));
+            r.hub.intent_wait(|core| {
+                core.dialog_submit("", OnConflict::Ask, false, core.dialog_shown())
+            });
+            assert!(r.hub.close_ops(Duration::from_secs(20)));
+        } else {
+            r.hub
+                .intent_wait(move |core| core.agent_cancel(None, id).unwrap());
+            until("its end", || state() == AgentOpState::Cancelled);
+        }
+        assert_eq!(*answered.lock().unwrap(), Some(None));
+        let released = &r.ops.released;
+        released.lock().unwrap().insert(PathBuf::from(r"E:\un"));
+    }
+}
+
 #[test]
 fn progress_throttled_to_10_per_second() {
     let r = rig(None);
@@ -307,6 +520,35 @@ fn progress_throttled_to_10_per_second() {
     let _ = id;
 }
 
+/// Each change is looked at: a window of the person that covers an agent's question sends it back to
+/// the indicator, though nobody drew it in between.
+#[test]
+fn a_window_of_the_person_sends_an_agent_s_question_back() {
+    let r = rig(None);
+    r.ready();
+    let _answered = agent_asks(&r.ops);
+    let id = agent_copy(&r);
+    until("its question", || {
+        agent_state(&r, id) == AgentOpState::Asking
+    });
+    let open = move |core: &mut Core| {
+        core.agent_question_open(id);
+        Effects::default()
+    };
+    r.hub.intent_wait(open);
+    assert!(r.snap().ops.question.is_some());
+    r.hub
+        .intent_wait(|core| core.act(Action::AdvancedSearch, 10, 1));
+    r.hub.intent_wait(|core| {
+        core.advanced_cancel();
+        Effects::default()
+    });
+    assert_eq!(r.snap().ops.question, None);
+    assert_eq!(agent_state(&r, id), AgentOpState::Asking);
+    r.hub.intent_wait(open);
+    assert!(r.snap().ops.question.is_some());
+}
+
 #[test]
 fn question_blocks_op_thread_not_hub() {
     let r = rig(None);
@@ -326,6 +568,7 @@ fn question_blocks_op_thread_not_hub() {
                 size: 12,
                 modified_ms: 0,
             },
+            there: THERE,
             mismatched: false,
             free_name: "a (2).txt".into(),
         };
@@ -351,7 +594,7 @@ fn question_blocks_op_thread_not_hub() {
 /// The answer reaches the waiting thread, which ends.
 fn answered_resumes(r: &Rig, id: OpId, answered: &Answered) {
     r.hub
-        .intent(move |core| core.answer_conflict(id, ConflictChoice::Skip, false));
+        .intent(move |core| core.answer_conflict(id, 0, ConflictChoice::Skip, false));
     until("the answer", || answered.lock().unwrap().is_some());
     assert_eq!(
         answered.lock().unwrap().clone().unwrap(),
@@ -398,6 +641,61 @@ fn closing_during_question_cancels() {
         r.hub.close_ops(Duration::from_secs(20)),
         "every thread ended"
     );
+}
+
+/// The pill during a copy: the person is asked, then the copy is seen ended before anything is
+/// installed, and nothing starts behind it.
+#[test]
+fn an_update_waits_for_what_is_being_written() {
+    let r = rig(None);
+    r.ready();
+    let version = || "0.9.0".to_string();
+    r.hub.intent_wait(move |core| {
+        core.set_update(UpdateView::Ready { version: version() });
+        Effects::default()
+    });
+    // (a slow share: it stops a while after it was told to)
+    let stops = Arc::new(AtomicBool::new(false));
+    let now = stops.clone();
+    r.ops.behave(move |_, ctl| {
+        while !(ctl.cancelled() && now.load(Ordering::SeqCst)) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        Outcome {
+            cancelled: true,
+            ..Outcome::default()
+        }
+    });
+    r.copy("a.txt", r"E:\un");
+    until("the copy", || r.ops.runs.lock().unwrap().len() == 1);
+    let installs = || r.app.installs.load(Ordering::SeqCst);
+
+    r.hub.intent_wait(|core| core.install_update());
+    assert_eq!(r.snap().dialog.map(|d| d.kind), Some(DialogKind::Quit));
+    assert_eq!(installs(), 0);
+    r.hub
+        .intent_wait(|core| core.dialog_submit("", OnConflict::Ask, false, core.dialog_shown()));
+    assert_eq!(installs(), 1);
+    assert!(!r.hub.quitting(), "its window does not close by itself");
+    assert!(!r.hub.agents_may_connect());
+    let short = Duration::from_millis(50);
+    assert!(!r.hub.close_ops(short), "still writing");
+    stops.store(true, Ordering::SeqCst);
+    assert!(r.hub.close_ops(Duration::from_secs(20)));
+
+    // what is asked from then on is not started
+    r.ops.behave(|_, _| Outcome::default());
+    r.copy("b.txt", r"E:\deux");
+    assert!(r.hub.close_ops(Duration::from_secs(20)));
+    assert_eq!(r.ops.runs.lock().unwrap().len(), 1);
+
+    // not installed after all
+    r.hub.reopen_ops();
+    r.hub
+        .intent_wait(move |core| core.update_put_off(version()));
+    assert!(r.hub.agents_may_connect());
+    r.copy("c.txt", r"E:\trois");
+    until("the copy", || r.ops.runs.lock().unwrap().len() == 2);
 }
 
 #[test]
@@ -715,7 +1013,8 @@ mod on_disk {
                 snapshots: Mutex::new(tx),
                 published: std::sync::atomic::AtomicUsize::new(0),
                 opened: Mutex::new(Vec::new()),
-                quit: std::sync::atomic::AtomicBool::new(false),
+                quit: AtomicBool::new(false),
+                installs: std::sync::atomic::AtomicUsize::new(0),
                 agents: std::sync::atomic::AtomicUsize::new(0),
                 logs: Mutex::new(Vec::new()),
                 launched: Mutex::new(Vec::new()),
@@ -807,7 +1106,7 @@ mod on_disk {
         };
         assert!(text.starts_with("« f000.txt » existe déjà dans "), "{text}");
         real.hub
-            .intent(move |core| core.answer_conflict(op, ConflictChoice::Replace, false));
+            .intent(move |core| core.answer_conflict(op, 0, ConflictChoice::Replace, false));
         real.until("the copy done", 120, |s| s.ops.can_undo);
         let mut expected: Vec<String> = (0..200).map(|i| format!("f{i:03}.txt")).collect();
         expected.sort();
@@ -834,6 +1133,235 @@ mod on_disk {
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(left, ["f000.txt"], "the copies went to the bin");
         assert_eq!(old.as_deref(), Some("ancien"), "the old file came back");
+    }
+
+    /// Ctrl Y gives « Remplacer » again to the files the question showed, and to them only: one that
+    /// changed since is asked about, alone, though « Faire de même » had answered for it.
+    #[test]
+    fn a_redo_asks_about_a_file_that_changed_since_the_answer() {
+        const FILES: [&str; 3] = ["a.txt", "b.txt", "c.txt"];
+        for (action, changed) in [
+            (Action::CopyToOther, true),
+            (Action::CopyToOther, false),
+            (Action::MoveToOther, true),
+            (Action::MoveToOther, false),
+        ] {
+            let what = format!("{action:?} {changed}");
+            let root = std::env::temp_dir().join(format!("hold-ops-redo-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            let (src, dst) = (root.join("src"), root.join("dst"));
+            for (dir, text) in [(&src, "neuf"), (&dst, "ancien")] {
+                std::fs::create_dir_all(dir).unwrap();
+                for name in FILES {
+                    std::fs::write(dir.join(name), text).unwrap();
+                }
+            }
+            let there = || FILES.map(|n| std::fs::read_to_string(dst.join(n)).unwrap_or_default());
+            let real = Real::new(&src);
+            real.until("the listing", 30, |s| {
+                s.panes[0].tab.listing == ListingState::Ready && s.panes[0].tab.row_count == 4
+            });
+            let to = dst.to_string_lossy().into_owned();
+            real.hub.intent(move |core| {
+                let mut fx = core.act(Action::MarkAll, 10, 1);
+                fx.merge(core.act(action, 10, 1));
+                fx.merge(core.dialog_submit(&to, OnConflict::Ask, false, core.dialog_shown()));
+                fx
+            });
+            let s = real.until("the conflict", 60, |s| s.ops.question.is_some());
+            let Some(QuestionView::Conflict { op, .. }) = s.ops.question else {
+                panic!("{what}: a conflict");
+            };
+            real.hub
+                .intent(move |core| core.answer_conflict(op, 0, ConflictChoice::Replace, true));
+            real.until("the operation done", 60, |s| s.ops.can_undo);
+            assert_eq!(there(), ["neuf"; 3], "{what}");
+            if !real.noted.binned(&dst.join("b.txt")) {
+                eprintln!("NOT RUN: a_redo_asks_about_a_file_that_changed..., no recycle bin");
+                real.noted.take_out_of_bin();
+                let _ = std::fs::remove_dir_all(&root);
+                return;
+            }
+            real.hub.intent(|core| core.act(Action::Undo, 10, 1));
+            real.until("the undo done", 60, |s| s.ops.can_redo);
+            assert_eq!(there(), ["ancien"; 3], "{what}");
+            if changed {
+                std::fs::write(dst.join("b.txt"), "de la personne").unwrap();
+            }
+            real.hub.intent(|core| core.act(Action::Redo, 10, 1));
+            let s = real.until("the redo asks, or ends", 60, |s| {
+                s.ops.question.is_some() || s.ops.can_undo
+            });
+            let asked = match s.ops.question {
+                Some(QuestionView::Conflict {
+                    op,
+                    at,
+                    text,
+                    for_rest,
+                    ..
+                }) => {
+                    assert_eq!(for_rest, None, "{what}: one file");
+                    real.hub.intent(move |core| {
+                        core.answer_conflict(op, at, ConflictChoice::Skip, false)
+                    });
+                    real.until("the redo done", 60, |s| s.ops.can_undo);
+                    Some(text)
+                }
+                _ => None,
+            };
+            let there = there();
+            real.noted.take_out_of_bin();
+            drop(real);
+            let _ = std::fs::remove_dir_all(&root);
+            let b = if changed { "de la personne" } else { "neuf" };
+            assert_eq!(there, ["neuf", b, "neuf"], "{what}");
+            assert_eq!(asked.is_some(), changed, "{what}");
+            assert!(asked.is_none_or(|t| t.starts_with("« b.txt » existe déjà dans ")));
+        }
+    }
+
+    /// « Remplacer » chosen beforehand: a redo replaces again what the first time replaced, without a
+    /// question, and asks about a file changed since, or that came where there was none.
+    #[test]
+    fn a_redo_of_a_replace_chosen_beforehand_asks_about_what_changed() {
+        for (action, changed) in [
+            (Action::CopyToOther, true),
+            (Action::CopyToOther, false),
+            (Action::MoveToOther, true),
+            (Action::MoveToOther, false),
+        ] {
+            let what = format!("{action:?} {changed}");
+            let root = std::env::temp_dir().join(format!("hold-ops-rule-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            let (src, dst) = (root.join("src"), root.join("dst"));
+            // (a file against a folder is kept beside it, without a question)
+            std::fs::create_dir_all(&src).unwrap();
+            std::fs::create_dir_all(dst.join("mixte")).unwrap();
+            for name in ["a.txt", "b.txt", "c.txt", "mixte"] {
+                std::fs::write(src.join(name), "neuf").unwrap();
+            }
+            for name in ["a.txt", "b.txt"] {
+                std::fs::write(dst.join(name), "ancien").unwrap();
+            }
+            let read = |n: &str| std::fs::read_to_string(dst.join(n)).unwrap_or_default();
+            let there = || ["a.txt", "b.txt", "c.txt", "mixte (2)"].map(read);
+            let real = Real::new(&src);
+            real.until("the listing", 30, |s| {
+                s.panes[0].tab.listing == ListingState::Ready && s.panes[0].tab.row_count == 5
+            });
+            let to = format!("{}\\", dst.to_string_lossy());
+            real.hub.intent(move |core| {
+                let mut fx = core.act(Action::MarkAll, 10, 1);
+                fx.merge(core.act(action, 10, 1));
+                fx.merge(core.dialog_submit(&to, OnConflict::Replace, false, core.dialog_shown()));
+                fx
+            });
+            real.until("the operation done", 60, |s| s.ops.can_undo);
+            assert_eq!(there(), ["neuf"; 4], "{what}");
+            if !real.noted.binned(&dst.join("b.txt")) {
+                eprintln!("NOT RUN: a_redo_of_a_replace_chosen..., no recycle bin");
+                real.noted.take_out_of_bin();
+                let _ = std::fs::remove_dir_all(&root);
+                return;
+            }
+            let mut asked = Vec::new();
+            // (twice: the second undo and redo know what the first ones did)
+            for round in 0..2 {
+                real.hub.intent(|core| core.act(Action::Undo, 10, 1));
+                real.until("the undo done", 60, |s| s.ops.can_redo);
+                let kept = if changed && round == 1 {
+                    ["ancien", "de la personne", "aussi", ""]
+                } else {
+                    ["ancien", "ancien", "", ""]
+                };
+                assert_eq!(there(), kept, "{what} {round}");
+                if changed && round == 0 {
+                    std::fs::write(dst.join("b.txt"), "de la personne").unwrap();
+                    std::fs::write(dst.join("c.txt"), "aussi").unwrap();
+                }
+                real.hub.intent(|core| core.act(Action::Redo, 10, 1));
+                let mut seen = None;
+                loop {
+                    let s = real.until("the redo asks, or ends", 60, |s| {
+                        s.ops.can_undo
+                            || matches!(&s.ops.question, Some(QuestionView::Conflict { at, .. })
+                                if Some(*at) != seen)
+                    });
+                    let Some(QuestionView::Conflict { op, at, text, .. }) = s.ops.question else {
+                        break;
+                    };
+                    seen = Some(at);
+                    asked.push(text.split(" existe").next().unwrap().to_string());
+                    real.hub.intent(move |core| {
+                        core.answer_conflict(op, at, ConflictChoice::Skip, false)
+                    });
+                }
+                let kept = match changed {
+                    true => ["neuf", "de la personne", "aussi", "neuf"],
+                    false => ["neuf"; 4],
+                };
+                assert_eq!(there(), kept, "{what} {round}, redone");
+            }
+            real.noted.take_out_of_bin();
+            drop(real);
+            let _ = std::fs::remove_dir_all(&root);
+            // (once: the answer « Ignorer » is given again the second time)
+            let want: &[&str] = if changed {
+                &["« b.txt »", "« c.txt »"]
+            } else {
+                &[]
+            };
+            assert_eq!(asked, want, "{what}");
+        }
+    }
+
+    /// What is taken for the file of its name at the destination is left: the person's card says so,
+    /// and stays.
+    #[test]
+    fn a_file_that_looks_like_itself_is_told_to_the_person() {
+        for (action, detail) in [
+            (Action::CopyToOther, "1 élément non copié"),
+            (Action::MoveToOther, "1 élément non déplacé"),
+        ] {
+            let root = std::env::temp_dir().join(format!("hold-ops-same-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            let (src, dst) = (root.join("src"), root.join("dst"));
+            std::fs::create_dir_all(&src).unwrap();
+            std::fs::create_dir_all(&dst).unwrap();
+            std::fs::write(src.join("a.txt"), "un").unwrap();
+            std::fs::write(src.join("b.txt"), "deux").unwrap();
+            std::fs::hard_link(src.join("a.txt"), dst.join("a.txt")).unwrap();
+            let real = Real::new(&src);
+            real.until("the listing", 30, |s| {
+                s.panes[0].tab.listing == ListingState::Ready && s.panes[0].tab.row_count == 3
+            });
+            let to = format!("{}\\", dst.to_string_lossy());
+            real.hub.intent(move |core| {
+                let mut fx = core.act(Action::MarkAll, 10, 1);
+                fx.merge(core.act(action, 10, 1));
+                fx.merge(core.dialog_submit(&to, OnConflict::Ask, false, core.dialog_shown()));
+                fx
+            });
+            let s = real.until("the end", 60, |s| s.ops.can_undo);
+            let left = (names_in(&src), names_in(&dst));
+            drop(real);
+            let _ = std::fs::remove_dir_all(&root);
+            let [card] = &s.ops.cards[..] else {
+                panic!("one card: {:?}", s.ops.cards);
+            };
+            assert_eq!(
+                (card.state, card.detail.as_str()),
+                (CardState::Errors, detail)
+            );
+            assert!(card.close, "it stays until « Fermer »");
+            let [one] = &card.errors[..] else {
+                panic!("one error: {card:?}");
+            };
+            assert_eq!(one.name, "a.txt");
+            assert_eq!(one.message, crate::ops::words::LOOKS_THE_SAME);
+            assert!(left.0.contains(&"a.txt".to_string()), "{left:?}");
+            assert_eq!(left.1, ["a.txt", "b.txt"]);
+        }
     }
 
     /// By hand: Windows' window for the rights opens; say no, and the copy ends in error

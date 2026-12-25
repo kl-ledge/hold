@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use super::archive_tests::{
     act, deeper, did_nothing, disk, hidden_pane, on, said, submit, through,
 };
-use super::ops_tests::{advance, clocked, looked};
+use super::ops_tests::{THERE, advance, asked_of, clocked, looked};
 use super::tests::{Feed, dir, file, listed, tab_view};
 use super::*;
 use crate::archive::Password;
@@ -658,11 +658,12 @@ fn a_conflict_s_answer_is_kept_for_a_redo() {
         folder: r"D:\Images".into(),
         new: there,
         existing: there,
+        there: THERE,
         mismatched: false,
         free_name: "a (2).txt".into(),
     };
     core.on_op_conflicts(id, vec![conflict]);
-    core.answer_conflict(id, ConflictChoice::Replace, false);
+    core.answer_conflict(id, 0, ConflictChoice::Replace, false);
     let done = |path: &str| Outcome {
         done: vec![Done::Created { path: path.into() }],
         ..Outcome::default()
@@ -675,5 +676,5 @@ fn a_conflict_s_answer_is_kept_for_a_redo() {
     assert!(matches!(&redo.work, Work::Unpack { answers, .. } if *answers == given));
     // with the file it was given for
     let source = [PathBuf::from(r"D:\un.zip\a.txt")];
-    assert!(matches!(&redo.work, Work::Unpack { asked, .. } if *asked == source));
+    assert!(matches!(&redo.work, Work::Unpack { asked, .. } if asked_of(asked) == source));
 }

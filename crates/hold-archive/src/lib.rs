@@ -83,7 +83,7 @@ mod zipwrite;
 
 pub use check::{Checked, check, check_table};
 pub use error::{ArchiveError, Result};
-pub use extract::{Extract, Stats, clashes, extract};
+pub use extract::{Extract, LINKS_NAMED, Stats, clashes, extract};
 pub use format::{formats, is_numbered_tar_name, is_supported};
 pub use list::{check_password, check_password_until, needs_password};
 pub use names_on_disk::{folder_name, named_dir};
@@ -282,6 +282,8 @@ pub struct CompressStats {
     pub archive_bytes: u64,
     /// Links and junctions left out: they are not followed.
     pub skipped_links: u64,
+    /// The names of the first of them, as they would be in the archive, [`LINKS_NAMED`] at most.
+    pub links_named: Vec<String>,
     /// Files and folders that could not be read, by their name in the archive, which has not them.
     pub failed: Vec<Failure>,
     /// The folders that were made for it, the highest first.

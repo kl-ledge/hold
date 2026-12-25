@@ -175,7 +175,7 @@ export interface Choice<T extends string> {
   text: string;
   /** No longer on this PC: grey italics and « (introuvable) ». */
   missing?: boolean;
-  /** A count after the text, in secondary ink (Raccourcis' categories, « Tout 130 »). */
+  /** A count after the text, in secondary ink (Raccourcis' categories, « Tout 131 »). */
   count?: number;
 }
 

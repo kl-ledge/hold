@@ -350,7 +350,7 @@ export interface KeysContext {
 
 /**
  * Paramètres › Raccourcis clavier (spec « Les raccourcis clavier », mockups `Raccourcis` … `Grisees`): the search, the
- * scheme, the categories, the table of 130 lines, a cell's key entry with its conflict or refusal banner, the scheme's
+ * scheme, the categories, the table of 131 lines, a cell's key entry with its conflict or refusal banner, the scheme's
  * dialog and the import's preview. Every change goes to Rust; the bottom line says it (`last.change`, `keys`).
  * @param props - `ctx`.
  * @returns The section's content under its title.
@@ -554,7 +554,7 @@ export function KeysSection({ ctx }: { ctx: KeysContext }) {
           </span>
           {keys.changes > 0 && <span className="hold-keys-label">+ {changesText(keys.changes)}</span>}
           <span className="hold-keys-total">{keys.rows.length} actions</span>
-          {/* under 1040 px the pills become this list, « Tout 130 ▾ », and the total goes (spec 0.8.1) */}
+          {/* under 1040 px the pills become this list, « Tout 131 ▾ », and the total goes (spec 0.8.1) */}
           <Select
             className="hold-keys-catselect"
             label="Catégorie"

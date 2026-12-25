@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use super::archive_tests::{act, answer, deeper, disk, entered, on, said, submit, through};
 use super::ops::Origin;
-use super::ops_tests::{advance, clocked};
+use super::ops_tests::{THERE, advance, clocked};
 use super::tests::{file, tab_view};
 use super::*;
 use crate::archive::{ArchiveFault, Password};
@@ -174,6 +174,7 @@ fn conflicts_and_room_use_lot_3_windows() {
             folder: r"E:\sortie".into(),
             new: there,
             existing: there,
+            there: THERE,
             mismatched: false,
             free_name: "lisez (2).txt".into(),
         }],
@@ -184,7 +185,7 @@ fn conflicts_and_room_use_lot_3_windows() {
             if text == r"« lisez.txt » existe déjà dans E:\sortie."),
         "{question:?}"
     );
-    let fx = core.answer_conflict(job.id, ConflictChoice::Replace, false);
+    let fx = core.answer_conflict(job.id, 0, ConflictChoice::Replace, false);
     let given = vec![(PathBuf::from(r"E:\sortie\lisez.txt"), Resolve::Replace)];
     assert_eq!(
         fx.op_answers,
@@ -213,11 +214,12 @@ fn redo_extracts_again() {
         folder: r"E:\sortie".into(),
         new: there,
         existing: there,
+        there: THERE,
         mismatched: false,
         free_name: "lisez (2).txt".into(),
     };
     core.on_op_conflicts(job.id, vec![conflict]);
-    core.answer_conflict(job.id, ConflictChoice::Replace, false);
+    core.answer_conflict(job.id, 0, ConflictChoice::Replace, false);
     core.on_op_done(job.id, done(&[r"E:\sortie\lisez.txt"]));
     let undo = act(&mut core, Action::Undo).ops.remove(0);
     core.on_op_done(undo.id, done(&["x"]));

@@ -1,5 +1,6 @@
-//! What a launch of `hold.exe` asks: nothing but the window, a folder (`hold.exe "<dossier>"`)
-//! or a path to show in its folder (`hold.exe --select "<chemin>"`). Pure text: no disk.
+//! What a launch of `hold.exe` asks: nothing but the window, a folder (`hold.exe "<dossier>"`),
+//! a path to show in its folder (`hold.exe --select "<chemin>"`), or to run without the window,
+//! for an agent (`hold.exe --background`). Pure text: no disk.
 
 use std::path::Path;
 
@@ -14,25 +15,35 @@ pub enum OpenRequest {
     Folder(String),
     /// This file or folder, under the cursor in the folder that holds it.
     Select(String),
+    /// Nothing on screen: an agent calls, and no Hold runs. Of one that runs already, nothing.
+    Background,
 }
 
 /// Reads `args`, without the program's name; `cwd` is the folder the command was run in.
 ///
-/// An unknown option is skipped, and only the first folder counts. The path given back is
+/// An unknown option is skipped, and only the first folder counts. A path asked with
+/// `--background` is shown: the window comes. The path given back is
 /// tidied ([`path::clean`]), or as it came when it cannot be one: the state then says so.
 pub fn parse(args: impl IntoIterator<Item = String>, cwd: &str) -> OpenRequest {
     let mut args = args.into_iter();
     let mut folder = None;
+    let mut background = false;
     while let Some(arg) = args.next() {
         if arg == "--select" {
             if let Some(path) = args.next().filter(|p| !p.is_empty()) {
                 return OpenRequest::Select(absolute(&path, cwd));
             }
+        } else if arg == "--background" {
+            background = true;
         } else if folder.is_none() && !arg.is_empty() && !arg.starts_with('-') {
             folder = Some(absolute(&arg, cwd));
         }
     }
-    folder.map_or(OpenRequest::Front, OpenRequest::Folder)
+    match folder {
+        Some(folder) => OpenRequest::Folder(folder),
+        None if background => OpenRequest::Background,
+        None => OpenRequest::Front,
+    }
 }
 
 /// `arg` made absolute from `cwd`. A trailing `"` is the end of `"D:\"` or `"D:\Projets\"`,
@@ -57,7 +68,7 @@ fn absolute(arg: &str, cwd: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::OpenRequest::{Folder, Front, Select};
+    use super::OpenRequest::{Background, Folder, Front, Select};
     use super::*;
 
     fn read(args: &[&str]) -> OpenRequest {
@@ -78,6 +89,18 @@ mod tests {
         assert_eq!(read(&["--x"]), Front);
         assert_eq!(read(&["--select"]), Front);
         assert_eq!(read(&[""]), Front);
+    }
+
+    #[test]
+    fn background_is_read() {
+        assert_eq!(read(&["--background"]), Background);
+        assert_eq!(read(&["--x", "--background", ""]), Background);
+        // what shows something wins
+        assert_eq!(read(&["--background", r"E:\x"]), folder(r"E:\x"));
+        assert_eq!(read(&[r"E:\x", "--background"]), folder(r"E:\x"));
+        let both = ["--background", "--select", r"D:\a\f"];
+        assert_eq!(read(&both), select(r"D:\a\f"));
+        assert_eq!(read(&["--background", "--select"]), Background);
     }
 
     #[test]
