@@ -1564,6 +1564,12 @@ input:focus-visible {
     0 0 0 1px var(--at-line2),
     0 16px 32px -12px rgba(0, 0, 0, 0.55);
 }
+/* the title bar's menu: under the bar, where the right click was (its left set by the view) */
+.hold-title-menu {
+  position: fixed;
+  top: 38px;
+  z-index: 20;
+}
 
 .hold-menu-item {
   display: flex;
