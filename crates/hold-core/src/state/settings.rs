@@ -765,11 +765,36 @@ impl Core {
         }
     }
 
-    /// How many settings of `section` are not at their default.
+    /// How many settings of `section` are not at their default, as the Settings window shows
+    /// them: a value shown as the default counts as the default (m1 of the PR 3 review), with
+    /// the same reading as Rétablir's list (`facts.ts`).
     fn not_default(&self, section: SettingsSection) -> usize {
         (section.defaults().iter())
-            .filter(|d| self.current(d) != **d)
+            .filter(|d| self.as_shown(self.current(d)) != self.as_shown((*d).clone()))
             .count()
+    }
+
+    /// `change` as the Settings window shows it: « Comme Berth » without Berth is « Comme
+    /// Windows »; no accent is Corail unless Berth is followed (« Comme Berth », Berth there:
+    /// Berth's then); no terminal is the default one shown, from the terminals found (the
+    /// console and Windows PowerShell while none are). Any other setting as it is.
+    fn as_shown(&self, change: SettingChange) -> SettingChange {
+        let follows_berth = self.prefs.theme == ThemeChoice::Berth && self.berth.is_some();
+        match change {
+            SettingChange::Theme(ThemeChoice::Berth) if self.berth.is_none() => {
+                SettingChange::Theme(ThemeChoice::System)
+            }
+            SettingChange::Accent(None) if !follows_berth => {
+                SettingChange::Accent(Some(Accent::Coral))
+            }
+            SettingChange::Terminal(None) => SettingChange::Terminal(Some(
+                self.terminals
+                    .clone()
+                    .unwrap_or_default()
+                    .default_terminal(),
+            )),
+            other => other,
+        }
     }
 
     /// The columns were `before`: when the ones shown or their order changed, every tab's rows

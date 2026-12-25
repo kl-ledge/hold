@@ -30,14 +30,36 @@ static OPENING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// Opens the Settings window, or brings it to the front. `theme` is the one Hold wears
 /// (`None`: Windows'). Call it off the window's thread: it waits for the window to be made.
 pub fn open(app: &AppHandle, theme: Option<Theme>) -> tauri::Result<()> {
+    one_window(
+        || app.get_webview_window(SETTINGS),
+        |window| {
+            let _ = window.unminimize();
+            window.show()?;
+            window.set_focus()
+        },
+        || make(app, theme),
+    )
+}
+
+/// One window at a time: under [`OPENING`], the window `find` gives is brought to the
+/// `front`, or one is made. Two requests close together make one window and bring it to
+/// the front once.
+fn one_window<W>(
+    find: impl Fn() -> Option<W>,
+    front: impl FnOnce(&W) -> tauri::Result<()>,
+    make: impl FnOnce() -> tauri::Result<()>,
+) -> tauri::Result<()> {
     let _opening = OPENING
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some(window) = app.get_webview_window(SETTINGS) {
-        let _ = window.unminimize();
-        window.show()?;
-        return window.set_focus();
+    match find() {
+        Some(window) => front(&window),
+        None => make(),
     }
+}
+
+/// Makes the Settings window, shows it and follows it.
+fn make(app: &AppHandle, theme: Option<Theme>) -> tauri::Result<()> {
     let hub = app.state::<Hub>();
     let kept = hub.settings().settings_window;
     let window = WebviewWindowBuilder::new(
@@ -135,4 +157,53 @@ fn centre_on_files(app: &AppHandle, window: &WebviewWindow) {
         middle(area.position.x, area.size.width, size.width),
         middle(area.position.y, area.size.height, size.height),
     ));
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    use super::one_window;
+
+    /// A second request to open the Settings window, close behind the first (Ctrl , held
+    /// down), makes no second window: the one made is brought to the front (the plan's
+    /// `settings_open_twice_focuses`).
+    #[test]
+    fn settings_open_twice_focuses() {
+        let window: Arc<Mutex<Option<u32>>> = Arc::default();
+        let made = Arc::new(AtomicUsize::new(0));
+        let fronted = Arc::new(AtomicUsize::new(0));
+        let open = || {
+            let (window, made, fronted) = (window.clone(), made.clone(), fronted.clone());
+            move || {
+                one_window(
+                    || *window.lock().unwrap(),
+                    |_| {
+                        fronted.fetch_add(1, Ordering::SeqCst);
+                        Ok(())
+                    },
+                    || {
+                        // (making it takes a while: the second request comes meanwhile)
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                        made.fetch_add(1, Ordering::SeqCst);
+                        *window.lock().unwrap() = Some(1);
+                        Ok(())
+                    },
+                )
+                .unwrap();
+            }
+        };
+        let first = std::thread::spawn(open());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let second = std::thread::spawn(open());
+        first.join().unwrap();
+        second.join().unwrap();
+        assert_eq!(made.load(Ordering::SeqCst), 1, "one window");
+        assert_eq!(
+            fronted.load(Ordering::SeqCst),
+            1,
+            "the second brings it to the front"
+        );
+    }
 }
