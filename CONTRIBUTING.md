@@ -13,7 +13,7 @@ Hold is at the design stage: the most useful contributions today are comments on
 Anyone who can push to `main` and push tags does it the same way:
 
 1. On a branch from `main`: `pnpm release-version X.Y.Z`. Rewrite the new section of `CHANGELOG.md` for the people who use Hold: it becomes the release notes.
-2. Open the pull request `chore: release vX.Y.Z` from a branch `chore/release-vX.Y.Z`. It runs the smoke test too (`Build Windows`: the installer, installed and driven, about 15 min). Merge it once all its checks pass, smoke test included, and while it is up to date with `main`: a release whose merged tree the smoke test did not run on publishes nothing.
+2. Open the pull request `chore: release vX.Y.Z` from a branch `chore/release-vX.Y.Z`. It runs the smoke test too (`Build Windows`: the installer, installed and driven, about 15 min). Merge it once all its checks pass, smoke test included, and while it is up to date with `main`: a release whose merged tree the smoke test did not run on publishes nothing. If `main` moved since its last smoke test, merge `main` into the release branch first and wait for the smoke test again.
 3. Tag the merge commit at once, without waiting for `main`'s checks:
 
    ```sh
