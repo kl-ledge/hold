@@ -38,6 +38,7 @@ public static class Desk {
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr w);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w, int how);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr w, out RECT r);
+    [DllImport("user32.dll", SetLastError = true)] static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int width, int height, uint flags);
     [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr w, out RECT r);
     [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr w, ref POINT p);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr w, out uint pid);
@@ -84,7 +85,8 @@ public static class Desk {
         SetCursorPos(x, y);
         System.Threading.Thread.Sleep(100);
         for (int i = 0; i < times; i++) {
-            if (i > 0) System.Threading.Thread.Sleep(120);
+            // (under Windows' 500 ms, and long enough for what the first click brings to be drawn)
+            if (i > 0) System.Threading.Thread.Sleep(250);
             mouse_event(2, 0, 0, 0, IntPtr.Zero);
             mouse_event(4, 0, 0, 0, IntPtr.Zero);
         }
@@ -124,6 +126,12 @@ public static class Desk {
         RECT r; GetClientRect(w, out r);
         var p = Client(w);
         return new RECT { Left = p.X, Top = p.Y, Right = p.X + r.Right, Bottom = p.Y + r.Bottom };
+    }
+
+    // Gives the window this place, its frame included.
+    public static void Place(IntPtr w, int x, int y, int width, int height) {
+        if (!SetWindowPos(w, IntPtr.Zero, x, y, width, height, 0x14))
+            throw new Exception("SetWindowPos was refused: " + Marshal.GetLastWin32Error());
     }
 
     public static int[] Screen() { return new[] { GetSystemMetrics(0), GetSystemMetrics(1) }; }

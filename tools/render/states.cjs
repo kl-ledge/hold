@@ -1267,7 +1267,7 @@ STATES.push({ name: "parametres-favoris-un", state: "normal", ops6: "favoris-un"
 // Lot 6 PR 7, the columns of Détails (affichage.png, spec « Affichage »). The rows' Attr. letters, as the listing would
 // give them: L read-only, C hidden, S system, A archive; none for `..` and for most folders
 const LETTERS = ["A", "", "A", "LA", "", "A", "CA", "A", "", "LCSA"];
-const attributesOf = (row, i) => [...row.slice(0, 7), row[4] === "up" ? "" : LETTERS[i % LETTERS.length]];
+const attributesOf = (row, i) => [...row.slice(0, 7), row[4] === "up" ? "" : LETTERS[i % LETTERS.length], row[8] ?? null];
 // Ext. not shown: Hold gives the whole name in Nom and an empty Ext.
 const nameWhole = (row) => [row[1] ? `${row[0]}.${row[1]}` : row[0], "", ...row.slice(2)];
 LOT6["colonnes-attributs"] = (s) => {
