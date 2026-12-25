@@ -14,6 +14,7 @@
 
 pub mod act;
 pub mod agents;
+pub mod compare;
 pub mod drives;
 pub mod favorites;
 pub mod jumps;
