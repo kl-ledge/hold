@@ -2,7 +2,7 @@
 
 Claude Code, ou un autre client MCP, peut ranger des fichiers par Hold : il liste, cherche, copie, déplace, renomme, compresse, extrait et met à la corbeille. Il travaille en fond, sans toucher à vos volets, à votre curseur, à votre presse-papiers ni à votre Ctrl Z. Vous regardez quand vous voulez, et rien n’est remplacé ni supprimé définitivement par Hold sans votre réponse.
 
-L’agent passe par `hold-mcp.exe`, un petit programme que l’installateur de Hold pose à côté de `hold.exe`, dans `%LOCALAPPDATA%\Hold`. La version 0.8.2 ne l’a pas encore : il arrive avec la suivante.
+L’agent passe par `hold-mcp.exe`, un petit programme que l’installateur de Hold pose à côté de `hold.exe`, dans `%LOCALAPPDATA%\Hold`. Il faut la version 0.9.0 ou une plus récente.
 
 ## Installer
 

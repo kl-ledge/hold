@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use hold_core::ctxmenu::{HoldAction, MenuFor};
@@ -36,6 +37,8 @@ type Held = (Vec<(PathBuf, bool)>, bool);
 pub(in crate::hub) struct FakeClip {
     asked: Mutex<Vec<(Asked, Option<String>)>>,
     held: Mutex<Option<Held>>,
+    /// Another program holds the clipboard: texts are refused.
+    busy: AtomicBool,
 }
 
 impl FakeClip {
@@ -63,6 +66,9 @@ impl ClipSource for FakeClip {
 
     fn set_text(&self, text: &str) -> Result<(), String> {
         self.note(Asked::Text(text.to_string()));
+        if self.busy.load(Ordering::SeqCst) {
+            return Err("busy".into());
+        }
         Ok(())
     }
 
@@ -163,6 +169,17 @@ fn copy_and_paste_go_through_the_clipboard_thread() {
     until("the path", || {
         r.clip.asked().contains(&Asked::Text(r"D:\x\a.txt".into()))
     });
+    r.until(|s| s.copied.is_some());
+}
+
+#[test]
+fn a_path_the_clipboard_refuses_is_said_above_the_list() {
+    let r = rig(None);
+    r.ready();
+    r.clip.busy.store(true, Ordering::SeqCst);
+    r.hub.intent(|core| core.act(Action::CopyPath, 10, 1));
+    let s = r.until(|s| s.panes[0].tab.alert.is_some());
+    assert_eq!(s.copied, None);
 }
 
 #[test]

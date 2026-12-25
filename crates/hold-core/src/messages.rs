@@ -387,6 +387,17 @@ pub fn paste_into_itself(name: &str, cut: bool) -> Alert {
     )
 }
 
+/// The alert for paths, or `names`, the clipboard did not take (Ctrl Shift C, Ctrl Alt C):
+/// `Le chemin n'a pas pu être copié.`
+pub fn copy_text_failed(names: bool, count: usize) -> Alert {
+    sentence(match (names, count > 1) {
+        (false, false) => "Le chemin n'a pas pu être copié.",
+        (false, true) => "Les chemins n'ont pas pu être copiés.",
+        (true, false) => "Le nom n'a pas pu être copié.",
+        (true, true) => "Les noms n'ont pas pu être copiés.",
+    })
+}
+
 /// The alert for an undo that skipped items changed since: `Annulation incomplète : 2
 /// éléments ont changé depuis.`
 pub fn undo_incomplete(n: u32) -> Alert {
