@@ -1955,16 +1955,17 @@ fn a_file_looked_at_as_it_is_whole_gets_its_name() {
         .unwrap();
     assert!(move_into_place(&tmp, &dst, false).is_err(), "it is held");
     let looks = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(60));
+        std::thread::sleep(Duration::from_millis(1200));
         drop(open);
     });
-    give_name(&tmp, &dst).unwrap();
+    give_name(&tmp, &dst, &|| false).unwrap();
     looks.join().unwrap();
     assert_eq!(std::fs::read(&dst).unwrap(), b"neuf");
 }
 
 /// A share that lets files be added and none be renamed or deleted: the copy arrives all the same,
-/// and only the first file leaves its temporary one, which nobody may take away.
+/// and only the first file (of each thread: one here) leaves its temporary one, which nobody may take
+/// away.
 #[test]
 fn a_folder_that_lets_nothing_be_renamed_is_copied_into() {
     let b = Scratch::new("drop");
@@ -2004,4 +2005,37 @@ fn a_folder_that_lets_nothing_be_renamed_is_copied_into() {
         );
     }
     assert_eq!(parts, 1);
+}
+
+/// Onto another volume, the source of a move goes only once its copy has its name.
+#[test]
+fn a_move_whose_copy_gets_no_name_keeps_its_source() {
+    let b = Scratch::new("move-part");
+    let dst = b.0.join("cible");
+    std::fs::create_dir_all(&dst).unwrap();
+    let names = ["bon.bin", "pris.bin"];
+    let sources: Vec<_> = names.iter().map(|n| b.0.join(n)).collect();
+    for s in &sources {
+        std::fs::write(s, vec![7; PART_MIN as usize]).unwrap();
+    }
+    // a file of that name comes once the plan is made, as the first copy is under way
+    let (taken, once) = (dst.join("pris.bin"), AtomicBool::new(false));
+    let mut t = Tracker::new(
+        Box::new(move |_, _, _| {
+            if !once.swap(true, Ordering::SeqCst) {
+                std::fs::write(&taken, b"d'un autre").unwrap();
+            }
+        }),
+        Arc::default(),
+    );
+    t.quiet = true;
+    let t = Arc::new(t);
+    let _ = across(Transfer::Move, &sources, &dst, &t);
+    assert!(!sources[0].exists() && sources[1].exists());
+    assert_eq!(
+        std::fs::read(dst.join("bon.bin")).unwrap().len(),
+        PART_MIN as usize
+    );
+    assert_eq!(std::fs::read(dst.join("pris.bin")).unwrap(), b"d'un autre");
+    assert_eq!(parts_left(&dst), 0);
 }
