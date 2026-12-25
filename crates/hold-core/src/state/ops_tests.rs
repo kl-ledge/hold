@@ -13,7 +13,23 @@ use crate::keymap::Action;
 use crate::listing::{Changed, Changes};
 use crate::ops::queue::Lanes;
 use crate::ops::view::{CardState, DialogKind, OpsView, OpsWindow, QuestionView};
-use crate::ops::{Done, Failure, Mode, OnConflict, OpId, Outcome, Progress, Resolve, Work};
+use crate::ops::{
+    About, Done, Failure, Mode, OnConflict, OpId, Outcome, Progress, Resolve, Stamp, Work,
+};
+
+/// The file there, of a conflict.
+pub(super) const THERE: Stamp = Stamp {
+    dir: false,
+    size: 1,
+    modified_ms: 0,
+    id: Some(7),
+};
+
+/// The files the answers were given for; what was there is [`THERE`].
+pub(super) fn asked_of(asked: &[About]) -> Vec<PathBuf> {
+    assert!(asked.iter().all(|a| a.there == THERE), "{asked:?}");
+    asked.iter().map(|a| a.source.clone()).collect()
+}
 
 fn act(core: &mut Core, action: Action) -> Effects {
     core.act(action, 10, 1)
@@ -992,6 +1008,7 @@ fn conflict(name: &str, mismatched: bool) -> Conflict {
             size: 1_153_434,
             modified_ms: 1_766_050_860_000,
         },
+        there: THERE,
         mismatched,
         free_name: format!("{name} (2)"),
     }
