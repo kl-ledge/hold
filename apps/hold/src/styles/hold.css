@@ -2650,6 +2650,12 @@ input:focus-visible {
   color: var(--at-ink);
 }
 
+/* (a permanent deletion's whole path: too long, it loses its start, never the folder deleted from) */
+.hold-agents-place em.is-whole {
+  direction: rtl;
+  text-align: left;
+}
+
 .hold-agents-flow svg {
   flex: none;
   width: 13px;
