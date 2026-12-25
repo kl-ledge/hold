@@ -1305,6 +1305,24 @@ export interface OpCard {
   close: boolean;
 }
 
+/** A copy Hold stopped in the middle of (lot 8, decision 26): it waits for « Reprendre » or « Abandonner ». */
+export interface CutCard {
+  /** For `cut_resume` and `cut_discard`: not an operation's number. */
+  id: number;
+  /** `1 248 fichiers → E:\Sauvegarde\Photos`. */
+  title: string;
+  /** At the right, in coral: `coupée`. */
+  status: string;
+  /** The bar, 0 to 100: what is already copied. */
+  percent: number;
+  /** `812 sur 1 248 fichiers · coupée le 25/12 à 10:58`. */
+  detail: string;
+  /** The coral line, `F: n’est pas branché : branchez-le pour reprendre.`; `null` while every disk is there. */
+  missing: string | null;
+  /** « Reprendre » greyed, with this tip: `F: n’est pas branché`; `null` while it can resume. */
+  resumeOff: string | null;
+}
+
 /** The indicator in the title bar, while the window is tucked away. */
 export interface Indicator {
   /** 0 to 100. */
@@ -1356,6 +1374,10 @@ export interface OpsView {
   /** The queue's cards, under « File d'attente (N) ». */
   waiting: OpCard[];
   waitingButton: string | null;
+  /** The copies cut short by Hold's stop, after the cards; empty without one. */
+  cut: CutCard[];
+  /** Above them: `Hold s’est arrêté pendant ces copies…`; `null` while `cut` is empty. */
+  cutNote: string | null;
   /** Shown while the window is tucked away. */
   indicator: Indicator | null;
   /** One window at a time, in order. */

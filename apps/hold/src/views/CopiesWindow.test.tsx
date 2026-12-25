@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { OpCard, OpsView } from "../lib/snapshot";
+import type { CutCard, OpCard, OpsView } from "../lib/snapshot";
 
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
@@ -55,6 +55,8 @@ function ops(more: Partial<OpsView> = {}): OpsView {
     cards: [running],
     waiting,
     waitingButton: "File d'attente (2)",
+    cut: [],
+    cutNote: null,
     indicator: null,
     question: null,
     canUndo: false,
@@ -213,4 +215,89 @@ test("a test that found damaged files names them under « Détails »", () => {
   fireEvent.click(buttons[0]!);
   const lines = within(card).getAllByRole("listitem");
   expect(lines.map((l) => l.querySelector(".hold-copy-error-name")?.textContent)).toEqual(["photos\\a.jpg", "photos\\b.jpg"]);
+});
+
+// ---- Lot 8: the copies Hold stopped in the middle of ----
+
+const NOTE = "Hold s’est arrêté pendant ces copies. Rien n’est perdu : ce qui est copié reste, et rien ne repart sans vous.";
+const photos: CutCard = {
+  id: 7,
+  title: "1 248 fichiers → E:\\Sauvegarde\\Photos",
+  status: "coupée",
+  percent: 65,
+  detail: "812 sur 1 248 fichiers · coupée le 25/12 à 10:58",
+  missing: null,
+  resumeOff: null,
+};
+const archives: CutCard = {
+  id: 8,
+  title: "Déplacer 3 éléments → F:\\Archives",
+  status: "coupée",
+  percent: 33,
+  detail: "1 sur 3 éléments · coupée le 25/12 à 10:58",
+  missing: "F: n’est pas branché : branchez-le pour reprendre.",
+  resumeOff: "F: n’est pas branché",
+};
+const cutOnly = (cut: CutCard[]) =>
+  ops({ header: `Copies coupées · ${cut.length}`, cards: [], waiting: [], waitingButton: null, cut, cutNote: NOTE });
+
+test("the copies cut short: the note, « coupée » in coral, the grey bar, Reprendre and Abandonner, nothing more (decision 26)", () => {
+  render(<CopiesWindow ops={cutOnly([photos, archives])} />);
+  const win = screen.getByRole("dialog", { name: "Copies coupées" });
+  expect(win.textContent).toContain("Copies coupées · 2");
+  expect(win.querySelector(".l8-cut-say")?.textContent).toBe(NOTE);
+  const card = within(win).getByRole("group", { name: photos.title });
+  const status = card.querySelector(".hold-copy-status");
+  expect(status?.textContent).toBe("coupée");
+  expect(status?.classList.contains("is-error")).toBe(true);
+  const bar = within(card).getByRole("progressbar");
+  expect(bar.classList.contains("is-waiting")).toBe(true);
+  expect(bar.getAttribute("aria-valuenow")).toBe("65");
+  expect(card.querySelector(".hold-copy-detail")?.textContent).toBe(photos.detail);
+  expect(card.querySelector(".is-missing")).toBeNull();
+  expect(
+    within(card)
+      .getAllByRole("button")
+      .map((b) => b.textContent),
+  ).toEqual(["Reprendre", "Abandonner"]);
+  expect(invoke).not.toHaveBeenCalled();
+  fireEvent.click(within(card).getByRole("button", { name: "Reprendre" }));
+  expect(invoke).toHaveBeenLastCalledWith("cut_resume", { id: 7 });
+  fireEvent.click(within(card).getByRole("button", { name: "Abandonner" }));
+  expect(invoke).toHaveBeenLastCalledWith("cut_discard", { id: 7 });
+});
+
+test("a missing disk: its coral line, « Reprendre » greyed with Rust's tip and doing nothing, « Abandonner » still works", () => {
+  render(<CopiesWindow ops={cutOnly([archives])} />);
+  const card = screen.getByRole("group", { name: archives.title });
+  expect(card.querySelector(".l8-cut-say.is-missing")?.textContent).toBe("F: n’est pas branché : branchez-le pour reprendre.");
+  const resume = within(card).getByRole("button", { name: "Reprendre" });
+  expect(resume.getAttribute("aria-disabled")).toBe("true");
+  expect(resume.getAttribute("title")).toBe("F: n’est pas branché");
+  fireEvent.click(resume);
+  expect(invoke).not.toHaveBeenCalled();
+  fireEvent.click(within(card).getByRole("button", { name: "Abandonner" }));
+  expect(invoke).toHaveBeenLastCalledWith("cut_discard", { id: 8 });
+});
+
+test("once one resumed: its ordinary card first (Pause, Annuler), the cut one under it, and the window named for what runs", () => {
+  const resumed: OpCard = { ...running, id: 1, title: photos.title, percent: 68, status: "68 %" };
+  render(
+    <CopiesWindow ops={ops({ header: "Copies coupées · 1", cards: [resumed], waiting: [], waitingButton: null, cut: [archives], cutNote: NOTE })} />,
+  );
+  const win = screen.getByRole("dialog", { name: "Copies en cours" });
+  const groups = within(win).getAllByRole("group");
+  expect(groups.map((g) => g.getAttribute("aria-label"))).toEqual([photos.title, archives.title]);
+  expect(
+    within(groups[0]!)
+      .getAllByRole("button")
+      .map((b) => b.textContent),
+  ).toEqual(["Pause", "Annuler"]);
+});
+
+test("without a copy cut short, neither the note nor a cut card", () => {
+  render(<CopiesWindow ops={ops()} />);
+  const win = screen.getByRole("dialog", { name: "Copies en cours" });
+  expect(win.querySelector(".l8-cut-say")).toBeNull();
+  expect(within(win).queryAllByText("Abandonner")).toEqual([]);
 });

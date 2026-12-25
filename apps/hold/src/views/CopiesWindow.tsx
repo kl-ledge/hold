@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { opCancel, opDismiss, opPause, opResume, opsWindow } from "../lib/ipc";
+import { cutDiscard, cutResume, opCancel, opDismiss, opPause, opResume, opsWindow } from "../lib/ipc";
 import { send } from "../lib/send";
-import type { OpCard, OpsView } from "../lib/snapshot";
+import type { CutCard, OpCard, OpsView } from "../lib/snapshot";
 
 /**
  * One card: the title on one line (cut by …) and the state at its right, the 6 px bar, the
@@ -83,6 +83,55 @@ function Card({ card }: { card: OpCard }) {
 }
 
 /**
+ * A copy Hold stopped in the middle of (lot 8's mockup, « Reprendre une copie coupée »): the title
+ * and « coupée » in coral, the bar of what is copied in grey, the detail, the coral line of a missing
+ * disk, then « Reprendre » and « Abandonner ». Nothing starts again by itself (decision 26). A
+ * missing disk greys « Reprendre » (`aria-disabled`, its tip from Rust): it stays in the Tab order
+ * and does nothing.
+ * @param props - `cut`, the snapshot's.
+ * @returns The card.
+ */
+function Cut({ cut }: { cut: CutCard }) {
+  const off = cut.resumeOff !== null;
+  return (
+    <div role="group" aria-label={cut.title} className="hold-copy-card">
+      <div className="hold-copy-head">
+        <span className="hold-copy-title">{cut.title}</span>
+        <span className="hold-copy-status is-error">{cut.status}</span>
+      </div>
+      <span
+        role="progressbar"
+        aria-label={cut.title}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={cut.percent}
+        className="hold-copy-bar is-waiting"
+      >
+        <span style={{ width: `${cut.percent}%` }} />
+      </span>
+      <span className="hold-copy-detail">{cut.detail}</span>
+      {cut.missing !== null && <span className="l8-cut-say is-missing">{cut.missing}</span>}
+      <div className="hold-copy-buttons">
+        <button
+          type="button"
+          className="hold-copy-button is-raised"
+          aria-disabled={off || undefined}
+          title={cut.resumeOff ?? undefined}
+          onClick={() => {
+            if (!off) send("cut_resume", cutResume(cut.id));
+          }}
+        >
+          Reprendre
+        </button>
+        <button type="button" className="hold-copy-button" onClick={() => send("cut_discard", cutDiscard(cut.id))}>
+          Abandonner
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
  * The copies window (`canvas/Main.dc.html`'s floating card, the queue of `Apercu.dc.html`): over
  * the panes at the bottom right, without moving them. The header « Copies · 1 sur 3 » and its
  * Réduire button (into the title bar), a card per operation running, asking or just ended, then
@@ -107,7 +156,13 @@ export function CopiesWindow({ ops }: { ops: OpsView }) {
     }
   };
   return (
-    <section role="dialog" aria-modal="false" aria-label="Copies en cours" className="hold-copies" onKeyDown={onKeyDown}>
+    <section
+      role="dialog"
+      aria-modal="false"
+      aria-label={ops.cards.length === 0 && ops.cut.length > 0 ? "Copies coupées" : "Copies en cours"}
+      className="hold-copies"
+      onKeyDown={onKeyDown}
+    >
       <div className="hold-copies-head">
         <span className="hold-copies-title">{ops.header}</span>
         <button
@@ -122,8 +177,12 @@ export function CopiesWindow({ ops }: { ops: OpsView }) {
           </svg>
         </button>
       </div>
+      {ops.cutNote !== null && <span className="l8-cut-say">{ops.cutNote}</span>}
       {ops.cards.map((card) => (
         <Card key={card.id} card={card} />
+      ))}
+      {ops.cut.map((cut) => (
+        <Cut key={`cut-${cut.id}`} cut={cut} />
       ))}
       {ops.waitingButton !== null && (
         <>

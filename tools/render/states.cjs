@@ -194,7 +194,8 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     keymap: fixture.keymap,
     update: UPDATES[update],
     // lot 3: no operation, no window (the lot 3 states put theirs with `ops3`)
-    ops: fixture.ops,
+    // (lot 8: no copy cut short; Rust's fixture has them once PR 12 lands)
+    ops: { cut: [], cutNote: null, ...fixture.ops },
     dialog: null,
     // lot 4: the quick view and the viewer closed
     preview: null,
@@ -462,6 +463,8 @@ const WAITING = [
 ];
 /** The ops of the snapshot with the copies window `window`. */
 const OPS = (window, more = {}) => ({
+  cut: [],
+  cutNote: null,
   ...fixture.ops,
   window,
   header: "Copies · 1 sur 3",
@@ -2031,3 +2034,46 @@ for (const name of ["renommage", "renommage-refuse"])
     [720, 420],
   ])
     STATES.push({ name: `${name}-${size[0]}x${size[1]}`, state: "normal", split: true, ops6: name, size });
+
+// ---- Lot 8, PR 13: the copies Hold stopped in the middle of (docs/mockups/lot-8/index.html, « Reprendre une copie coupée ») ----
+const CUT_NOTE = "Hold s’est arrêté pendant ces copies. Rien n’est perdu : ce qui est copié reste, et rien ne repart sans vous.";
+const CUT = [
+  {
+    id: 1,
+    title: "1\u00a0248 fichiers → E:\\Sauvegarde\\Photos",
+    status: "coupée",
+    percent: 65,
+    detail: "812 sur 1\u00a0248 fichiers · coupée le 25/12 à 10:58",
+    missing: null,
+    resumeOff: null,
+  },
+  {
+    id: 2,
+    title: "Déplacer 3 éléments → F:\\Archives",
+    status: "coupée",
+    percent: 33,
+    detail: "1 sur 3 éléments · coupée le 25/12 à 10:58",
+    missing: "F: n’est pas branché : branchez-le pour reprendre.",
+    resumeOff: "F: n’est pas branché",
+  },
+];
+LOT6.reprise = (s) => {
+  s.ops = OPS("open", { header: "Copies coupées · 2", cards: [], waiting: [], waitingButton: null, cut: CUT, cutNote: CUT_NOTE });
+};
+// the first one resumed: an ordinary card again, the other still waits for its disk
+LOT6["reprise-encours"] = (s) => {
+  s.ops = OPS("open", {
+    header: "Copies coupées · 1",
+    cards: [{ ...card(1, CUT[0].title, "running", 68, "68 %", "184 Mo/s · encore 0:41") }],
+    waiting: [],
+    waitingButton: null,
+    cut: [CUT[1]],
+    cutNote: CUT_NOTE,
+  });
+};
+for (const name of ["reprise", "reprise-encours"])
+  for (const size of [
+    [1180, 760],
+    [720, 760],
+  ])
+    STATES.push({ name: `${name}-${size[0]}`, state: "normal", split: true, ops6: name, size });
