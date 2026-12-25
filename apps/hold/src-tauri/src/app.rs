@@ -114,9 +114,9 @@ const OPS_STOP_SESSION: Duration = Duration::from_secs(4);
 
 /// Hold's last word, on the window's thread: the process ends as soon as this returns. Closed as
 /// usual, its operations are over already. When Windows shuts down, restarts or logs off, nothing
-/// else ran: tao ends the process on `WM_ENDSESSION`, and a copy cut there leaves a part-written
-/// file; stopped here, it removes it. (Messages wait meanwhile: another window told of the same end
-/// would end the process at once.)
+/// else ran: a hidden window of tao's ends the process on `WM_ENDSESSION`, and a copy cut there
+/// leaves a part-written file; stopped here, it removes it. (Messages wait meanwhile: another
+/// window told of the same end would end the process at once.)
 pub(crate) fn ending(app: &AppHandle) {
     if let Some(hub) = app.try_state::<Hub>()
         && !hub.close_ops(OPS_STOP_SESSION)
