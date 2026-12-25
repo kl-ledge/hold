@@ -264,6 +264,10 @@ pub struct Item {
     pub size: Option<u64>,
     /// Last write, in Unix milliseconds; `None` when not known, as for a result of the index.
     pub modified_ms: Option<i64>,
+    /// Hidden or of the system; `None` for a result of the index, and from a Hold that does not
+    /// say (0.9.3 and older).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<bool>,
 }
 
 /// A part of a folder's list.
@@ -439,6 +443,7 @@ mod tests {
             is_dir: false,
             size: Some(u64::MAX),
             modified_ms: Some(-1),
+            hidden: Some(true),
         }
     }
 
@@ -449,7 +454,19 @@ mod tests {
             is_dir: true,
             size: None,
             modified_ms: None,
+            hidden: None,
         }
+    }
+
+    /// An item of a Hold that does not say what is hidden is read, and `None` is not written: an
+    /// older `hold-mcp` sees what it knows.
+    #[test]
+    fn an_older_side_is_understood() {
+        let old = r#"{"path":"C:\\a","name":"a","isDir":false,"size":1,"modifiedMs":null}"#;
+        let item: Item = serde_json::from_str(old).unwrap();
+        assert_eq!(item.hidden, None);
+        let json = serde_json::to_value(indexed_item()).unwrap();
+        assert_eq!(json.get("hidden"), None);
     }
 
     fn rule() -> Advanced {

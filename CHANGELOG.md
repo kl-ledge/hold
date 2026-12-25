@@ -2,6 +2,16 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
+## Unreleased
+
+### Features
+
+- agents: `copy` and `move` take the files of a folder by a rule (`*.jpg`), or by their names, without their whole paths; a rule leaves folders and hidden files, and says how many it took and left
+
+### Changes
+
+- agents: a tool that acts answers once its operation is over, or after 10 s with its number, and gives counts rather than every path; `list_folder` gives names, the sizes and dates with `details`
+
 ## 0.9.3 - 2026-12-25
 
 Windows shutting down, restarting or logging off during a copy no longer cuts Hold's own copies into files that look whole: Windows' screen says that operations are under way, and if the person goes on, Hold stops them and removes what is not whole.
