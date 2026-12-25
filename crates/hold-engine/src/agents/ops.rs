@@ -73,6 +73,7 @@ pub(super) fn answer(session: &Session, env: &Env, request: Request) -> Answer {
         }
         Request::Undo { id } => {
             let agent = agent(session)?;
+            asked.goes_on()?;
             let undo = move |core: &mut Core| match core.agent_undo(Some(agent), id) {
                 Ok((id, fx)) => {
                     let undoable = false;

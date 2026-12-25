@@ -436,8 +436,8 @@ impl SearchService for CtrlF {
     fn stop(&self) {}
 }
 
-/// The app: `D:\x` and `D:\grand` are folders.
-struct App;
+/// The app: `D:\x` and `D:\grand` are folders; `D:\lent` too, once the gate opens.
+struct App(Arc<Fake>);
 
 impl Outside for App {
     fn publish(&self, _: &Snapshot) {}
@@ -450,6 +450,10 @@ impl Outside for App {
 
     fn is_dir(&self, path: &Path) -> bool {
         assert_eq!(std::thread::current().name(), Some("hold-agent-ask"));
+        if path == Path::new(r"D:\lent") {
+            self.0.gate.pass();
+            return true;
+        }
         [r"D:\x", r"D:\grand"].iter().any(|d| Path::new(d) == path)
     }
 
@@ -521,7 +525,7 @@ fn rig_starting(index: impl FnOnce(Arc<Fake>) -> Arc<dyn FindIndex>) -> Rig {
     let hub = Hub::new(
         core,
         fake.clone(),
-        Arc::new(App),
+        Arc::new(App(fake.clone())),
         HubConfig {
             settings: None,
             trace: false,
@@ -739,6 +743,45 @@ fn another_protocol_is_refused_and_said() {
         assert_eq!(client.welcome(), None, "the session is over");
     }
     assert_eq!(r.agents.count(), 0);
+}
+
+/// A Hold that closes by itself: a client is either served or turned away before any request.
+#[test]
+fn the_door_shuts_on_nobody_and_turns_the_next_one_away() {
+    let r = rig();
+    let agent = r.agent();
+    assert!(!r.agents.shut_if_none(), "an agent is there");
+    let (replies, asks) = r.connect(PROTOCOL);
+    let second = Client::new(replies, asks);
+    assert!(matches!(second.welcome(), Some(Welcome::Ready { .. })));
+    drop((agent, second));
+    r.gone();
+
+    assert!(r.agents.shut_if_none());
+    let (replies, asks) = r.connect(PROTOCOL);
+    assert_eq!(Client::new(replies, asks).welcome(), None, "no welcome");
+    assert_eq!(r.agents.count(), 0);
+    assert!(r.agents.shut_if_none(), "still");
+
+    r.agents.open_again();
+    let mut agent = r.agent();
+    assert!(matches!(agent.ask(Request::Status), Reply::Status(_)));
+}
+
+/// Of a client that greets as the door shuts, never one served by a Hold that closes.
+#[test]
+fn no_client_is_welcomed_once_the_door_is_shut() {
+    let r = rig();
+    for _ in 0..200 {
+        let (replies, asks) = r.connect(PROTOCOL);
+        let shut = r.agents.shut_if_none();
+        let client = Client::new(replies, asks);
+        let welcomed = client.welcome().is_some();
+        assert_ne!(shut, welcomed);
+        drop(client);
+        r.gone();
+        r.agents.open_again();
+    }
 }
 
 #[test]
@@ -1066,6 +1109,24 @@ fn show_opens_the_folder_and_comes_to_the_front() {
         let s = r.hub().snapshot();
         s.panes[0].tab.cursor_name.as_deref() == Some("b.txt")
     });
+}
+
+/// The share answers once the agent has left, or its access was turned off: nothing moves.
+#[test]
+fn a_show_whose_agent_left_shows_nothing() {
+    let r = rig();
+    let mut agent = r.agent();
+    let path = r"D:\lent".into();
+    agent.send(1, Request::Show { path });
+    until("the look", || r.fake.gate.waiting() == 1);
+    drop(agent);
+    r.gone();
+    let before = r.hub().snapshot();
+    r.fake.gate.open();
+    until("its threads' end", || Arc::strong_count(&r.agents) == 1);
+    r.hub().intent_wait(|_| Effects::default());
+    assert_eq!(r.hub().snapshot(), before);
+    assert!(r.fronts.try_recv().is_err(), "nothing came to the front");
 }
 
 #[test]

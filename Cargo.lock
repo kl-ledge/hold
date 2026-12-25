@@ -1867,6 +1867,7 @@ version = "0.8.2"
 dependencies = [
  "hold-core",
  "hold-engine",
+ "hold-mcp",
  "hold-win",
  "serde_json",
  "tauri",
