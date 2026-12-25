@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { answerConflict, type ConflictChoice } from "../lib/ipc";
+import { agentLater, answerConflict, type ConflictChoice } from "../lib/ipc";
 import { send } from "../lib/send";
 import type { QuestionView } from "../lib/snapshot";
-import { modalKey } from "./modalKeys";
+import { AskerLine, type Asker } from "./AskerLine";
+import { keepFocus, keepRun, modalKey } from "./modalKeys";
+import { useArmed } from "./useArmed";
 
 /**
  * « Ce nom existe déjà »: one conflict of an operation at a time (spec, « Conflits de noms »),
@@ -12,11 +14,15 @@ import { modalKey } from "./modalKeys";
  * « Renommer… », which turns the text into a field « Nouveau nom : » holding the free name
  * (Entrée renames, a name refused is written under it); the box « Faire de même pour les N
  * autres conflits » while some are left. Entrée presses the button that has the focus, Échap
- * cancels the copy.
- * @param props - `question`, the snapshot's conflict.
+ * cancels the copy. An agent's says who waits and on what, and has « Plus tard » (Échap): nothing
+ * is decided, the question stays in the « Agents » panel. « Remplacer » does nothing for a press
+ * made in the first 500 ms of each conflict, nor for the second click of a double click: neither was meant for it. The
+ * keyboard does not wait on the person's own conflicts, or the next Maj Tab would leave « Remplacer » for « Annuler la
+ * copie ». A key held down answers nothing, and a conflict drawn once is answered once.
+ * @param props - `question`, the snapshot's conflict; `agent`, whose it is, `null` for the person's own.
  * @returns The window over the panes.
  */
-export function ConflictDialog({ question }: { question: Extract<QuestionView, { kind: "conflict" }> }) {
+export function ConflictDialog({ question, agent = null }: { question: Extract<QuestionView, { kind: "conflict" }>; agent?: Asker | null }) {
   const [all, setAll] = useState(false);
   const [naming, setNaming] = useState<string | null>(null);
   const skip = useRef<HTMLButtonElement>(null);
@@ -26,21 +32,39 @@ export function ConflictDialog({ question }: { question: Extract<QuestionView, {
   useEffect(() => {
     if (renaming) field.current?.focus();
   }, [renaming]);
-  const answer = (choice: ConflictChoice) => send("answer_conflict", answerConflict(question.op, choice, all && typeof choice === "string"));
+  // the drawing already answered: a key pressed before the next one is for no other button
+  const answered = useRef<typeof question | null>(null);
+  const answer = (choice: ConflictChoice) => {
+    if (answered.current === question) return;
+    const call = answerConflict(question.op, question.at, choice, all && typeof choice === "string");
+    send("answer_conflict", call);
+    // (a name may be refused, and an answer that did not reach Hold is given again)
+    if (typeof choice === "string") {
+      answered.current = question;
+      call.catch(() => (answered.current = null));
+    }
+  };
+  const armed = useArmed(`${question.op}:${question.at}`);
+  const later = () => send("agent_later", agentLater());
   const rename = () => {
     if (naming === null) setNaming(question.freeName);
     else answer({ rename: naming });
   };
   return (
-    <div className="hold-modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && e.preventDefault()}>
+    <div className="hold-modal-backdrop" onMouseDown={keepFocus} onClick={keepRun}>
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Ce nom existe déjà"
-        className="hold-modal is-wide"
-        onKeyDown={(event) => modalKey(event, () => answer("cancel"), naming !== null ? rename : undefined)}
+        className={`hold-modal is-wide${agent ? " is-agent" : ""}`}
+        onKeyDown={(event) => {
+          // (held down since the last window, Entrée would answer unread)
+          if (event.repeat && event.key === "Enter") event.preventDefault();
+          else modalKey(event, agent ? later : () => answer("cancel"), naming !== null ? rename : undefined);
+        }}
       >
         <div className="hold-modal-title">Ce nom existe déjà</div>
+        <AskerLine agent={agent} />
         {naming === null ? (
           <div className="hold-modal-text">{question.text}</div>
         ) : (
@@ -70,6 +94,11 @@ export function ConflictDialog({ question }: { question: Extract<QuestionView, {
           </label>
         )}
         <div className="hold-modal-buttons">
+          {agent && (
+            <button type="button" className="hold-modal-button" onClick={later}>
+              Plus tard
+            </button>
+          )}
           <button type="button" className="hold-modal-button is-left" onClick={() => answer("cancel")}>
             Annuler la copie
           </button>
@@ -78,7 +107,7 @@ export function ConflictDialog({ question }: { question: Extract<QuestionView, {
             className="hold-modal-button"
             aria-disabled={question.canReplace ? undefined : "true"}
             title={question.replaceTip ?? undefined}
-            onClick={() => question.canReplace && answer("replace")}
+            onClick={(click) => question.canReplace && ((!agent && click.detail === 0) || armed(click)) && answer("replace")}
           >
             Remplacer
           </button>

@@ -129,6 +129,38 @@ pub fn to_caller(path: &str, caller: &Caller) -> String {
     out
 }
 
+/// `message`, which Hold wrote, with the paths it has between « » as the agent writes them. (Hold
+/// puts there the paths of what it refuses; a name alone, or another text, stays.)
+pub fn in_words(message: &str, caller: &Caller) -> String {
+    let mut out = String::new();
+    let mut rest = message;
+    while let Some((before, after)) = rest.split_once("« ") {
+        out.push_str(before);
+        out.push_str("« ");
+        rest = after;
+        if let Some((quoted, after)) = rest.split_once(" »")
+            && is_windows(quoted)
+        {
+            out.push_str(&to_caller(quoted, caller));
+            out.push_str(" »");
+            rest = after;
+        }
+    }
+    out + rest
+}
+
+/// The name of an item an operation did not do, as the agent writes it: it may be a path, whole or
+/// from the folder of the operation.
+pub fn item_name(name: &str, caller: &Caller) -> String {
+    match caller {
+        Caller::Windows => name.to_string(),
+        Caller::Wsl { .. } if is_windows(name) => to_caller(name, caller),
+        Caller::Wsl { .. } => (name.chars())
+            .map(|c| if c == '\\' { '/' } else { linux_char(c) })
+            .collect(),
+    }
+}
+
 /// Whether `path` is an absolute path of Windows: `C:\…`, `C:/…` or `\\server…`.
 fn is_windows(path: &str) -> bool {
     let unc = path.strip_prefix(r"\\");
@@ -192,6 +224,39 @@ mod tests {
         Caller::Wsl {
             distro: Some("Ubuntu".into()),
         }
+    }
+
+    #[test]
+    fn the_paths_of_a_message_are_the_agent_s() {
+        let said = |message| in_words(message, &ubuntu());
+        for (hold, agent) in [
+            (
+                r"« C:\x\a b.txt » n'existe pas.",
+                "« /mnt/c/x/a b.txt » n'existe pas.",
+            ),
+            (
+                r"ni « D:\a », ni « \\wsl.localhost\Ubuntu\h\b », ni « \\nas\p\c » : non",
+                r"ni « /mnt/d/a », ni « /h/b », ni « \\nas\p\c » : non",
+            ),
+            (
+                r"« b.txt » existe déjà dans « C:\x »",
+                "« b.txt » existe déjà dans « /mnt/c/x »",
+            ),
+            (
+                r"« Un nom » et « C:\x sans fin",
+                r"« Un nom » et « C:\x sans fin",
+            ),
+            ("« ", "« "),
+        ] {
+            assert_eq!(said(hold), agent);
+            assert_eq!(in_words(hold, &Caller::Windows), hold);
+        }
+        assert_eq!(
+            item_name(r"a.zip\sous\b.txt", &ubuntu()),
+            "a.zip/sous/b.txt"
+        );
+        assert_eq!(item_name(r"C:\x\b.txt", &ubuntu()), "/mnt/c/x/b.txt");
+        assert_eq!(item_name(r"sous\b.txt", &Caller::Windows), r"sous\b.txt");
     }
 
     fn unknown() -> Caller {

@@ -14,6 +14,8 @@
 //!   cancelled copy never costs the file that was there. Just before the swap the old file
 //!   is offered to [`Tracker::on_replaced`], which keeps it in the Recycle Bin
 //!   ([`Tracker::keeping_replaced_in_bin`]).
+//! * A "Replace" that was answered about one file ([`Resolve::ReplaceOnly`]) replaces no other
+//!   (added for Hold): the file is looked at again just before the swap.
 //! * A copy into the items' own folder names each copy `name (2).ext` (rustyfiles left this
 //!   to the shell's "name - Copy").
 //! * Small files are spread over folders: threads writing into the same folder wait on its
@@ -25,7 +27,8 @@
 //! Left to the shell engine, so behaviour stays Explorer's where it matters: items containing
 //! links or junctions, paths that are not plain file system paths, and files that fail here
 //! (access denied, in use, …), retried through the shell at the end, which can ask for
-//! elevation.
+//! elevation. A quiet operation (an agent's, [`Tracker::quiet`]) leaves it only the first two, and
+//! only what it can do without a window: what fails here is told with Windows' reason.
 //!
 //! Left out of rustyfiles' engine for Hold: the crash journal and its resume (lot 8), the
 //! disk kinds chosen by hand and the WSL download marks. Without [`Tracker::verify`], a move
@@ -42,6 +45,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicI32, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
+use windows::Win32::Foundation::E_FAIL;
 use windows::Win32::Storage::FileSystem::{
     COPY_FILE_FAIL_IF_EXISTS, COPYFILE_FLAGS, COPYFILE2_CALLBACK_CHUNK_FINISHED,
     COPYFILE2_EXTENDED_PARAMETERS, COPYFILE2_MESSAGE, COPYFILE2_MESSAGE_ACTION,
@@ -50,10 +54,11 @@ use windows::Win32::Storage::FileSystem::{
     GetFileAttributesW, MOVE_FILE_FLAGS, MOVEFILE_REPLACE_EXISTING, MoveFileExW,
     SetFileAttributesW,
 };
-use windows::core::PCWSTR;
+use windows::core::{HRESULT, PCWSTR};
 
 use super::engine_guard::{self as guard, NoShellEngine, PartlyDone};
-use super::fileops::{self, NoRoom, Tracker, Transfer, lock};
+use super::fastdelete::{AsCopied, Stay, remove_verified, tell_what_stays};
+use super::fileops::{self, Left, NoRoom, Tracker, Transfer, lock};
 use crate::disk::{DiskKind, disk_kind};
 use crate::trace::trace;
 use crate::wide::long_path;
@@ -92,6 +97,66 @@ impl Conflict {
     pub fn mismatched(&self) -> bool {
         self.src_dir != self.dst_dir
     }
+
+    /// What it says of the arriving item.
+    pub fn arriving(&self) -> Seen {
+        Seen {
+            dir: self.src_dir,
+            size: self.src_size,
+            time: self.src_time,
+        }
+    }
+
+    /// What it says of the item there.
+    pub fn there(&self) -> Seen {
+        Seen {
+            dir: self.dst_dir,
+            size: self.dst_size,
+            time: self.dst_time,
+        }
+    }
+}
+
+/// What a conflict shows of an item: enough to see that another one took its name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Seen {
+    /// A folder.
+    pub dir: bool,
+    /// Its size; of no meaning for a folder.
+    pub size: u64,
+    /// Its modification time.
+    pub time: Option<SystemTime>,
+}
+
+impl Seen {
+    /// What is at `p` now; `None` when nothing is.
+    ///
+    /// # Errors
+    ///
+    /// It cannot be looked at.
+    pub fn now(p: &Path) -> std::io::Result<Option<Self>> {
+        match std::fs::symlink_metadata(crate::wide::verbatim(p)) {
+            Ok(m) => Ok(Some(Self {
+                dir: m.is_dir(),
+                size: if m.is_dir() { 0 } else { m.len() },
+                time: m.modified().ok(),
+            })),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Whether both are one item, as far as a conflict tells: times to the millisecond, which is
+    /// what a listing and a look at the file agree on everywhere.
+    pub fn same(&self, other: &Self) -> bool {
+        let ms = |t: Option<SystemTime>| {
+            t.and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis())
+        };
+        self.dir == other.dir
+            && (self.dir || self.size == other.size)
+            && ms(self.time) == ms(other.time)
+    }
 }
 
 /// The answer to one conflict.
@@ -99,6 +164,9 @@ impl Conflict {
 pub enum Resolve {
     /// The arriving file takes the name; the one there goes ([`Tracker::on_replaced`]).
     Replace,
+    /// The same, for this file and no other: one that is no longer it when its turn comes stays,
+    /// and is in [`Tracker::changed`].
+    ReplaceOnly(Seen),
     /// The arriving item is left where it is.
     Skip,
     /// The arriving item is kept beside under the first free `name (n).ext`.
@@ -130,6 +198,8 @@ struct Job {
     op: Op,
     /// The destination exists and is to be replaced.
     replace: bool,
+    /// Only if it is still this one.
+    only: Option<Seen>,
 }
 
 /// What a transfer will do, worked out before anything is written.
@@ -151,6 +221,8 @@ struct Plan {
     taken: HashSet<String>,
     /// Bytes of the files that are replaced.
     replaced: u64,
+    /// The sources that are what has their name in the destination.
+    itself: Vec<PathBuf>,
 }
 
 /// The volume serial and file index of `p` (a file or a folder; links are not followed).
@@ -291,6 +363,7 @@ impl Plan {
                 self.undo.extend(sub.undo);
                 self.new_dirs.extend(sub.new_dirs);
                 self.src_dirs.extend(sub.src_dirs);
+                self.itself.extend(sub.itself);
             }
             Err(HasLink) => {
                 // drop what it reserved
@@ -344,6 +417,7 @@ impl Plan {
         // junction, subst): nothing to do. As a conflict, "Replace" wrote the file over itself
         // and a move then deleted the "source", the only copy.
         if same {
+            self.itself.push(src.into());
             return Ok(());
         }
         match there {
@@ -355,6 +429,7 @@ impl Plan {
                     size: RENAME_WEIGHT,
                     op: Op::Rename,
                     replace: false,
+                    only: None,
                 });
                 self.undo.push((src.into(), dst.into()));
             }
@@ -370,6 +445,7 @@ impl Plan {
                     size: meta.len(),
                     op: Op::Copy,
                     replace: false,
+                    only: None,
                 });
                 self.undo.push((src.into(), dst.into()));
             }
@@ -403,6 +479,7 @@ impl Plan {
                         size,
                         op,
                         replace: false,
+                        only: None,
                     },
                 ));
             }
@@ -480,6 +557,7 @@ impl Plan {
                         size: m.len(),
                         op: Op::Copy,
                         replace: false,
+                        only: None,
                     });
                 }
             }
@@ -491,7 +569,10 @@ impl Plan {
     fn resolve(&mut self, answers: &[Resolve]) {
         let conflicts = std::mem::take(&mut self.conflicts);
         for ((c, mut job), r) in conflicts.into_iter().zip(answers.iter().cloned()) {
-            let mut r = if r == Resolve::Replace && c.mismatched() {
+            let replaces = |r: &Resolve| matches!(r, Resolve::Replace | Resolve::ReplaceOnly(_));
+            // (a file where a folder was, or the other way, since)
+            let other_kind = matches!(&r, Resolve::ReplaceOnly(seen) if seen.dir != c.src_dir);
+            let mut r = if replaces(&r) && (c.mismatched() || other_kind) {
                 Resolve::KeepBoth
             } else {
                 r
@@ -499,13 +580,17 @@ impl Plan {
             // Two sources of one name into one destination (rustyfiles issue 2190): the first
             // "replace" takes the name; a second would write over it, and a move would then
             // delete both sources leaving one file. It is kept beside it, as "keep both" does.
-            if r == Resolve::Replace && self.taken.contains(&key(&job.dst)) {
+            if replaces(&r) && self.taken.contains(&key(&job.dst)) {
                 r = Resolve::KeepBoth;
             }
             match r {
                 Resolve::Skip => {}
-                Resolve::Replace => {
+                Resolve::Replace | Resolve::ReplaceOnly(_) => {
                     job.replace = true;
+                    job.only = match r {
+                        Resolve::ReplaceOnly(seen) => Some(seen),
+                        _ => None,
+                    };
                     self.replaced += c.dst_size;
                     self.taken.insert(key(&job.dst));
                     self.undo.push((job.src.clone(), job.dst.clone()));
@@ -848,19 +933,69 @@ fn move_into_place(from: &Path, to: &Path, replace: bool) -> windows::core::Resu
 /// # Errors
 ///
 /// Windows' error for the move; `to` is then still there (unless the bin took it and would
-/// not give it back: its place there stays in [`Tracker::binned`], for the undo).
-pub fn replace_with(from: &Path, to: &Path, tracker: &Tracker) -> std::io::Result<()> {
-    replace_into(from, to, tracker)
-        .map_err(|e| std::io::Error::from_raw_os_error(e.code().0 & 0xFFFF))
+/// not give it back: its place there stays in [`Tracker::binned`], for the undo). With `only`,
+/// also when `to` is no longer that file: it is then in [`Tracker::changed`].
+pub fn replace_with(
+    from: &Path,
+    to: &Path,
+    only: Option<Seen>,
+    tracker: &Tracker,
+) -> std::io::Result<()> {
+    replace_into(from, to, only, tracker).map_err(|e| match e {
+        NotReplaced::Changed => std::io::Error::other("another file is there"),
+        NotReplaced::Refused(e) => std::io::Error::from_raw_os_error(e.code().0 & 0xFFFF),
+    })
 }
 
-fn replace_into(from: &Path, to: &Path, tracker: &Tracker) -> windows::core::Result<()> {
+/// Whether something is at `to` to be replaced; `None` when it is not `only`, the one that may be:
+/// it is then in [`Tracker::changed`]. Without `only`, whatever is there may be.
+fn may_replace(to: &Path, only: Option<Seen>, tracker: &Tracker) -> Option<bool> {
+    let Some(only) = only else {
+        return Some(true);
+    };
+    match Seen::now(to) {
+        Ok(None) => Some(false),
+        Ok(Some(now)) if now.same(&only) => Some(true),
+        _ => {
+            lock(&tracker.changed).push(to.to_path_buf());
+            None
+        }
+    }
+}
+
+/// Why an item did not get its place.
+#[derive(Debug)]
+enum NotReplaced {
+    /// The file there is not the one that may be replaced; it is in [`Tracker::changed`].
+    Changed,
+    /// Windows' error.
+    Refused(windows::core::Error),
+}
+
+impl From<windows::core::Error> for NotReplaced {
+    fn from(e: windows::core::Error) -> Self {
+        NotReplaced::Refused(e)
+    }
+}
+
+fn replace_into(
+    from: &Path,
+    to: &Path,
+    only: Option<Seen>,
+    tracker: &Tracker,
+) -> Result<(), NotReplaced> {
+    let there = || may_replace(to, only, tracker).ok_or(NotReplaced::Changed);
+    if !there()? {
+        return Ok(move_into_place(from, to, false)?);
+    }
     let kept = tracker.replaced(to);
-    let r = move_into_place(from, to, kept == fileops::Kept::No);
+    // (the bin that would not take it may have been long to say so)
+    let over = kept == fileops::Kept::No && there()?;
+    let r = move_into_place(from, to, over);
     if r.is_err() && kept == fileops::Kept::Elsewhere {
         put_back(to, tracker);
     }
-    r
+    Ok(r?)
 }
 
 /// The old item at `to`, which the bin took for a replace that failed, back in its place.
@@ -890,14 +1025,14 @@ fn part_name(dst: &Path, tag: &str) -> PathBuf {
     dst.with_file_name(format!(".{name}.{tag}.holdpart"))
 }
 
-/// One job; `Err` = leave it to the shell.
-fn run_job(j: &Job, run: &Run) -> windows::core::Result<()> {
+/// One job; refused by Windows = leave it to the shell.
+fn run_job(j: &Job, run: &Run) -> Result<(), NotReplaced> {
     match j.op {
         Op::Rename => {
             let r = if j.replace {
-                replace_into(&j.src, &j.dst, run.tracker)
+                replace_into(&j.src, &j.dst, j.only, run.tracker)
             } else {
-                move_into_place(&j.src, &j.dst, false)
+                move_into_place(&j.src, &j.dst, false).map_err(NotReplaced::from)
             };
             run.count(j.size, Some(&j.src));
             r
@@ -907,12 +1042,20 @@ fn run_job(j: &Job, run: &Run) -> windows::core::Result<()> {
             let _ = std::fs::remove_file(&tmp);
             copy_file(&j.src, &tmp, j.size, run)?;
             // the new content is whole beside it: only now is the old one let go
-            replace_into(&tmp, &j.dst, run.tracker).inspect_err(|_| {
+            replace_into(&tmp, &j.dst, j.only, run.tracker).inspect_err(|_| {
                 let _ = std::fs::remove_file(&tmp);
             })
         }
-        Op::Copy => copy_file(&j.src, &j.dst, j.size, run),
+        Op::Copy => Ok(copy_file(&j.src, &j.dst, j.size, run)?),
     }
+}
+
+/// A single file that failed here.
+struct Failed {
+    src: PathBuf,
+    dst: PathBuf,
+    /// The only file it may replace.
+    only: Option<Seen>,
 }
 
 /// What a transfer did here: undo pairs, files copied (source, copy), and what is left for
@@ -920,27 +1063,34 @@ fn run_job(j: &Job, run: &Run) -> windows::core::Result<()> {
 #[derive(Default)]
 struct Outcome {
     undo: Vec<(PathBuf, PathBuf)>,
-    /// Single files that failed here: (source, its place, whose name can be another).
-    failed: Vec<(PathBuf, PathBuf)>,
+    /// The single files that failed here, each with its place, whose name can be another.
+    failed: Vec<Failed>,
     /// Top-level sources the shell should transfer whole.
     whole: Vec<PathBuf>,
     copied: Vec<(PathBuf, PathBuf)>,
+    /// For a move, each source of `copied` as it was before its copy.
+    was: Vec<Option<AsCopied>>,
     src_dirs: Vec<PathBuf>,
     cancelled: bool,
+    /// Windows' code for each of `failed`, by its place.
+    codes: HashMap<PathBuf, HRESULT>,
+    /// The folders that could not be made: (source, place, Windows' code), those above first.
+    unmade: Vec<(PathBuf, PathBuf, HRESULT)>,
 }
 
-/// Plans, asks about conflicts and room, and runs a transfer with Hold's engine (`rename`
-/// = a move on one volume; `taken`: see [`plan`]). Everything it can't do is in the returned
+/// Plans, asks about conflicts and room, and runs a transfer with Hold's engine (`moving`: a
+/// move, `rename`: on one volume; `taken`: see [`plan`]). Everything it can't do is in the returned
 /// leftovers.
-fn execute(
+fn carry_out(
     sources: &[PathBuf],
     dest_dir: &Path,
     tracker: &Tracker,
     threads: usize,
-    rename: bool,
+    (moving, rename): (bool, bool),
     taken: HashSet<String>,
 ) -> Outcome {
     let mut p = plan(sources, dest_dir, rename, taken);
+    lock(&tracker.itself).append(&mut p.itself);
     if !p.conflicts.is_empty() {
         let list: Vec<Conflict> = p.conflicts.iter().map(|c| c.0.clone()).collect();
         let answers = match &tracker.ask {
@@ -977,7 +1127,22 @@ fn execute(
         };
     }
     p.jobs = order(std::mem::take(&mut p.jobs));
-    run_jobs(p, tracker, threads)
+    run_jobs(p, tracker, threads, moving)
+}
+
+/// [`carry_out`] of a move, on one volume (`rename`) or not; or of a copy, which is the same but for
+/// what it notes of the sources.
+#[cfg(test)]
+fn execute(
+    sources: &[PathBuf],
+    dest_dir: &Path,
+    tracker: &Tracker,
+    threads: usize,
+    rename: bool,
+    taken: HashSet<String>,
+) -> Outcome {
+    let moves = (true, rename);
+    carry_out(sources, dest_dir, tracker, threads, moves, taken)
 }
 
 /// Asks until the copies fit (`short` gives the bytes free while they do not), or the person
@@ -1026,15 +1191,25 @@ fn file_system(root: &str) -> String {
     }
 }
 
-/// Creates the plan's folders and runs its jobs (already ordered) on `threads` threads.
-fn run_jobs(mut p: Plan, tracker: &Tracker, threads: usize) -> Outcome {
+/// Creates the plan's folders and runs its jobs (already ordered) on `threads` threads. `moving`:
+/// the sources go at the end.
+fn run_jobs(mut p: Plan, tracker: &Tracker, threads: usize, moving: bool) -> Outcome {
+    let mut unmade = Vec::new();
     for d in &p.dirs {
         if let Err(e) = std::fs::create_dir(d)
             && e.kind() != std::io::ErrorKind::AlreadyExists
         {
             trace!("fastcopy: mkdir {}: {e}", d.display());
+            unmade.push((d.clone(), fileops::hresult(&e)));
         }
     }
+    let from: HashMap<&PathBuf, &PathBuf> = match unmade.is_empty() {
+        true => HashMap::new(),
+        false => p.new_dirs.iter().map(|(src, to)| (to, src)).collect(),
+    };
+    let unmade = (unmade.into_iter())
+        .filter_map(|(to, code)| Some(((*from.get(&to)?).clone(), to, code)))
+        .collect();
     let jobs = std::mem::take(&mut p.jobs);
     let run = Run::new(tracker, jobs.iter().map(|j| j.size.max(1)).sum::<u64>());
     let next = AtomicUsize::new(0);
@@ -1043,6 +1218,7 @@ fn run_jobs(mut p: Plan, tracker: &Tracker, threads: usize) -> Outcome {
     std::thread::scope(|s| {
         for _ in 0..threads.clamp(1, jobs.len().max(1)) {
             s.spawn(|| {
+                let _no_box = fileops::NoErrorBox::when(tracker.quiet);
                 loop {
                     run.wait_if_paused();
                     if run.cancelled() {
@@ -1050,12 +1226,19 @@ fn run_jobs(mut p: Plan, tracker: &Tracker, threads: usize) -> Outcome {
                     }
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some(j) = jobs.get(i) else { return };
+                    // (what is removed at the end is what is copied now)
+                    let copies = moving && j.op == Op::Copy;
+                    let was = copies.then(|| AsCopied::now(&j.src).ok()).flatten();
                     match run_job(j, &run) {
-                        Ok(()) => lock(&done).push(i),
-                        Err(e) => {
+                        Ok(()) => lock(&done).push((i, was)),
+                        // (never the shell's: it stays, its source too)
+                        Err(NotReplaced::Changed) => {
+                            trace!("fastcopy: {} is another file", j.dst.display());
+                        }
+                        Err(NotReplaced::Refused(e)) => {
                             if !run.cancelled() {
                                 trace!("fastcopy: {} → shell ({e})", j.src.display());
-                                lock(&failed).push(i);
+                                lock(&failed).push((i, e.code()));
                             }
                         }
                     }
@@ -1080,18 +1263,24 @@ fn run_jobs(mut p: Plan, tracker: &Tracker, threads: usize) -> Outcome {
             }
         }
     }
-    let failed: Vec<(PathBuf, PathBuf)> = failed
+    let failed = failed
         .into_inner()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let codes = (failed.iter().map(|&(i, code)| (jobs[i].dst.clone(), code))).collect();
+    let failed: Vec<Failed> = failed
         .into_iter()
-        .map(|i| (jobs[i].src.clone(), jobs[i].dst.clone()))
+        .map(|(i, _)| Failed {
+            src: jobs[i].src.clone(),
+            dst: jobs[i].dst.clone(),
+            only: jobs[i].only,
+        })
         .collect();
     let done_indices = done
         .into_inner()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let done_pairs: HashSet<(&Path, &Path)> = done_indices
         .iter()
-        .map(|&i| (jobs[i].src.as_path(), jobs[i].dst.as_path()))
+        .map(|&(i, _)| (jobs[i].src.as_path(), jobs[i].dst.as_path()))
         .collect();
     let job_pairs: HashSet<(&Path, &Path)> = jobs
         .iter()
@@ -1104,22 +1293,28 @@ fn run_jobs(mut p: Plan, tracker: &Tracker, threads: usize) -> Outcome {
             if job_pairs.contains(&(s.as_path(), d.as_path())) {
                 done_pairs.contains(&(s.as_path(), d.as_path()))
             } else {
-                !cancelled || done_indices.iter().any(|&i| jobs[i].dst.starts_with(d))
+                !cancelled
+                    || done_indices
+                        .iter()
+                        .any(|&(i, _)| jobs[i].dst.starts_with(d))
             }
         })
         .collect();
-    let copied = done_indices
+    let (copied, was) = done_indices
         .into_iter()
-        .filter(|&i| jobs[i].op == Op::Copy)
-        .map(|i| (jobs[i].src.clone(), jobs[i].dst.clone()))
-        .collect();
+        .filter(|&(i, _)| jobs[i].op == Op::Copy)
+        .map(|(i, was)| ((jobs[i].src.clone(), jobs[i].dst.clone()), was))
+        .unzip();
     Outcome {
         undo,
         failed,
         whole: p.whole,
         copied,
+        was,
         src_dirs: p.src_dirs,
         cancelled,
+        codes,
+        unmade,
     }
 }
 
@@ -1166,6 +1361,17 @@ pub fn transfer(
     in_parts(kind, &here, &there, dest_dir, &tracker)
 }
 
+/// [`transfer`] as from another volume: copies, then, for a move, the sources that go.
+#[cfg(test)]
+pub(super) fn across(
+    kind: Transfer,
+    sources: &[PathBuf],
+    dest_dir: &Path,
+    tracker: &Arc<Tracker>,
+) -> anyhow::Result<bool> {
+    in_parts(kind, &[], sources, dest_dir, tracker)
+}
+
 /// [`transfer`] of the sources moved on one volume (`here`), then of the others. What the first
 /// became is not there to be replaced: a source of the same name goes beside it, as when both are
 /// in one plan. It would be lost otherwise, its own source being gone.
@@ -1181,8 +1387,10 @@ fn in_parts(
     if !here.is_empty() {
         // one thread: renames into one folder from several threads at once wait on each
         // other in NTFS (rustyfiles measured 42.7 s on 4 threads, 0.59 s on 1)
-        let out = execute(here, dest_dir, tracker, 1, true, HashSet::new());
-        let mut left = out.failed.clone();
+        let out = carry_out(here, dest_dir, tracker, 1, (true, true), HashSet::new());
+        let mut left: Vec<_> = (out.failed.iter())
+            .map(|f| (f.src.clone(), f.dst.clone()))
+            .collect();
         if !there.is_empty() {
             for s in &out.whole {
                 files_under(s, dest_dir, &mut left);
@@ -1194,7 +1402,8 @@ fn in_parts(
     }
     if !there.is_empty() && !tracker.cancelled() {
         let threads = threads_for(there, dest_dir);
-        let out = execute(there, dest_dir, tracker, threads, false, taken);
+        let moving = kind == Transfer::Move;
+        let out = carry_out(there, dest_dir, tracker, threads, (moving, false), taken);
         ok &= finish(kind, there, dest_dir, tracker, out)?;
     }
     Ok(ok && !tracker.cancelled())
@@ -1235,8 +1444,11 @@ fn finish(
     sources: &[PathBuf],
     dest_dir: &Path,
     tracker: &Arc<Tracker>,
-    out: Outcome,
+    mut out: Outcome,
 ) -> anyhow::Result<bool> {
+    if tracker.quiet {
+        refuse(&mut out, tracker);
+    }
     lock(&tracker.results).extend(out.undo.iter().cloned());
     if out.cancelled || tracker.cancelled() {
         return Ok(false);
@@ -1258,11 +1470,16 @@ fn finish(
     }
     // failed single files: one shell call per destination folder
     let mut by_dir: Vec<(&Path, Vec<(PathBuf, PathBuf)>)> = Vec::new();
-    for one in &out.failed {
-        let Some(d) = one.1.parent() else { continue };
+    for f in &out.failed {
+        // (the shell's engine would replace what is there: looked at again)
+        let Some(d) = f.dst.parent() else { continue };
+        if may_replace(&f.dst, f.only, tracker).is_none() {
+            continue;
+        }
+        let one = (f.src.clone(), f.dst.clone());
         match by_dir.iter_mut().find(|(x, _)| *x == d) {
-            Some((_, v)) => v.push(one.clone()),
-            None => by_dir.push((d, vec![one.clone()])),
+            Some((_, v)) => v.push(one),
+            None => by_dir.push((d, vec![one])),
         }
     }
     for (d, fs) in by_dir {
@@ -1281,11 +1498,9 @@ fn finish(
     if kind == Transfer::Move {
         // only sources whose copy checked out go; skipped and failed ones stay
         let bad_set: HashSet<&PathBuf> = checked.sources().collect();
-        let files: Vec<PathBuf> = out
-            .copied
-            .iter()
-            .filter(|(s, _)| !bad_set.contains(s))
-            .map(|(s, _)| s.clone())
+        let files: Vec<(PathBuf, Option<AsCopied>)> = (out.copied.iter().zip(&out.was))
+            .filter(|((s, _), _)| !bad_set.contains(s))
+            .map(|((s, _), was)| (s.clone(), *was))
             .collect();
         // folders emptied by the move: merged ones, and whole ones copied across volumes
         let mut dirs: Vec<PathBuf> = out.src_dirs.clone();
@@ -1294,11 +1509,20 @@ fn finish(
                 walk_dirs(s, &mut dirs);
             }
         }
+        // (a quiet operation asks nobody to copy an empty folder that could not be made: it stays)
+        let unmade: HashSet<&Path> = (out.unmade.iter())
+            .filter(|_| tracker.quiet)
+            .map(|(src, ..)| src.as_path())
+            .collect();
+        dirs.retain(|d| !d.ancestors().any(|up| unmade.contains(up)));
         dirs.sort_by_key(|d| d.components().count());
         dirs.dedup();
-        if !super::fastdelete::remove_verified(&files, &dirs) {
-            trace!("fastcopy: some sources stay (skipped, failed or changed meanwhile)");
+        tracker.sources_go();
+        let stay = remove_verified(&files, &dirs);
+        if !stay.is_empty() {
+            trace!("fastcopy: some sources stay (skipped, failed, refused or changed meanwhile)");
         }
+        tell_stays(&out, &dirs, stay, tracker);
     }
     if !checked.is_empty() {
         // (what the shell's engine left is said with the copies)
@@ -1319,16 +1543,86 @@ fn finish(
     Ok(ok)
 }
 
+/// Tells the sources of a move that `stay`: changed since their copy, or that Windows did not let
+/// go. Each result `out` gave that one of them is in is no longer that item moved: it is told file by
+/// file.
+fn tell_stays(out: &Outcome, dirs: &[PathBuf], stay: Stay, tracker: &Tracker) {
+    let named: Vec<(PathBuf, Left)> = stay.named().collect();
+    if named.is_empty() {
+        return;
+    }
+    // each result with one of them in it, and what it holds
+    type Held = (Vec<(PathBuf, PathBuf)>, Vec<PathBuf>);
+    let results: HashMap<&Path, &Path> = (out.undo.iter())
+        .map(|(from, to)| (from.as_path(), to.as_path()))
+        .collect();
+    let mut held: HashMap<&Path, Held> = HashMap::new();
+    for up in named.iter().flat_map(|(p, _)| p.ancestors()) {
+        if let Some((from, _)) = results.get_key_value(up) {
+            held.entry(from).or_default();
+        }
+    }
+    // (with those the shell's engine moved)
+    let by_shell = out.failed.iter().map(|f| (&f.src, &f.dst));
+    let by_shell = by_shell.filter(|(_, to)| std::fs::symlink_metadata(to).is_ok());
+    for (s, t) in out.copied.iter().map(|(s, t)| (s, t)).chain(by_shell) {
+        for up in s.ancestors() {
+            if let Some((files, _)) = held.get_mut(up) {
+                files.push((s.clone(), t.clone()));
+            }
+        }
+    }
+    for d in dirs {
+        for up in d.ancestors() {
+            if let Some((_, dirs)) = held.get_mut(up) {
+                dirs.push(d.clone());
+            }
+        }
+    }
+    lock(&tracker.results).retain(|(from, to)| {
+        let from = from.as_path();
+        !(held.contains_key(from) && results.get(from) == Some(&to.as_path()))
+    });
+    // (in the order of the results)
+    for (from, to) in &out.undo {
+        if let Some((files, dirs)) = held.remove(from.as_path()) {
+            tell_what_stays((from, to), files, &dirs, tracker);
+        }
+    }
+    lock(&tracker.left).extend(named);
+}
+
+/// For a quiet operation, tells what Windows refused, which the shell's engine is not asked for: each
+/// folder that could not be made, once for all it holds, then each file. Neither counts as a result.
+fn refuse(out: &mut Outcome, tracker: &Tracker) {
+    let unmade: HashSet<PathBuf> = out.unmade.iter().map(|(_, to, _)| to.clone()).collect();
+    let under = |to: &Path| to.ancestors().any(|up| unmade.contains(up));
+    let mut failures = lock(&tracker.failures);
+    for (src, to, code) in &out.unmade {
+        if !to.parent().is_some_and(under) {
+            failures.push((*code, Some(src.clone())));
+        }
+    }
+    for f in std::mem::take(&mut out.failed) {
+        if !under(&f.dst) && may_replace(&f.dst, f.only, tracker).is_some() {
+            let code = out.codes.get(&f.dst).copied().unwrap_or(E_FAIL);
+            failures.push((code, Some(f.src)));
+        }
+    }
+    out.undo.retain(|(_, to)| !under(to));
+}
+
 /// The tracker for the single files Hold's engine could not write, handed to the shell's
 /// engine. Its results stay its own (those files' undo is covered by their folder), but its
 /// progress goes to the operation's card and the card's Pause and Stop hold it.
-fn leftover_tracker(main: &Arc<Tracker>) -> Arc<Tracker> {
+pub(super) fn leftover_tracker(main: &Arc<Tracker>) -> Arc<Tracker> {
     let to = main.clone();
     let mut t = Tracker::new(
         Box::new(move |total, done, name| (to.on_progress)(total, done, name)),
         main.cancel.clone(),
     );
     t.paused = main.paused.clone();
+    t.quiet = main.quiet;
     Arc::new(t)
 }
 
@@ -1404,7 +1698,7 @@ fn walk_dirs(dir: &Path, out: &mut Vec<PathBuf>) {
 /// The copies that do not check out: same bytes, read back past the cache, when `full`;
 /// else (a move's own check) same size and time. Nothing is checked for a copy without
 /// `full`.
-fn check(
+pub(super) fn check(
     pairs: &[(PathBuf, PathBuf)],
     full: bool,
     kind: Transfer,

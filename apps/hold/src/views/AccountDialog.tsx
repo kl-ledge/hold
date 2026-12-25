@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { accountSubmit, dialogCancel } from "../lib/ipc";
 import { send } from "../lib/send";
 import type { DialogView } from "../lib/snapshot";
-import { modalKey } from "./modalKeys";
+import { keepFocus, modalKey } from "./modalKeys";
 
 /**
  * « Se connecter à nas » (mockup `SmbIdentifiants`): the server refused the Windows account, and
@@ -40,7 +40,7 @@ export function AccountDialog({
   };
   const cancel = () => send("dialog_cancel", dialogCancel(dialog.shown));
   return (
-    <div className="hold-modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && e.preventDefault()}>
+    <div className="hold-modal-backdrop" onMouseDown={keepFocus}>
       <div
         role="dialog"
         aria-modal="true"

@@ -540,6 +540,11 @@
       "context": "list"
     },
     {
+      "keys": "Ctrl+Shift+J",
+      "action": "showAgents",
+      "context": "list"
+    },
+    {
       "keys": "Ctrl+Alt+P",
       "action": "pauseAll",
       "context": "list"
@@ -1130,6 +1135,7 @@
     "canUndo": false,
     "canRedo": false
   },
+  "agents": null,
   "dialog": null,
   "preview": null,
   "viewer": null,
@@ -1148,6 +1154,7 @@
     },
     "notes": [],
     "last": null,
+    "agentsForRun": false,
     "values": {
       "showHidden": false,
       "letters": "quickFilter",

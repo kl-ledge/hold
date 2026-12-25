@@ -16,6 +16,8 @@
 # uploads it as an artifact, and does not publish a release. Pull requests do not run
 # this workflow. build-windows.yml stays the unsigned build for acceptance passes.
 #
+# The installer brings hold-mcp.exe (tauri.bundle.conf.json), built just before it.
+#
 # Self-update (ADR 0006): the build merges tauri.release.conf.json, which turns on the
 # updater artifacts, and signs the installer with the TAURI_SIGNING_PRIVATE_KEY secrets.
 # For a pushed final tag (no "-"), tools/release/latest-json.mjs writes the update
@@ -117,14 +119,19 @@ jobs:
         shell: bash
         run: rm -rf target/release/bundle
 
-      # `tools/win/hold-build tauri build` plus the release config: per-user NSIS, from
-      # apps/hold, with the installer's updater signature (*-setup.exe.sig).
+      # Before the installer, which brings it (tauri.bundle.conf.json), and without the key.
+      - name: Build hold-mcp.exe
+        run: cargo build --release --locked -p hold-mcp
+
+      # `tools/win/hold-build tauri build` plus the bundle and release configs: per-user NSIS,
+      # from apps/hold, with hold-mcp.exe and the installer's updater signature
+      # (*-setup.exe.sig).
       - name: Build the installer
         working-directory: apps/hold
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: pnpm exec tauri build --bundles nsis --config src-tauri/tauri.release.conf.json
+        run: pnpm exec tauri build --bundles nsis --config src-tauri/tauri.bundle.conf.json --config src-tauri/tauri.release.conf.json
 
       # The notes are the version's CHANGELOG.md section, which `pnpm release-version` wrote
       # and the release pull request reviewed: a version without one stops here, before

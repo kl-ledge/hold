@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/hold-archive", "crates/hold-core", "crates/hold-engine", "crates/hold-mcp", "crates/hold-win", "apps/hold/src-tauri"]
 
 [workspace.package]
-version = "0.8.2"
+version = "0.9.0"
 edition = "2024"
 license = "Apache-2.0"
 publish = false
@@ -33,6 +33,8 @@ crossbeam-channel = "0.5"
 rayon = "1"
 # (hold-core: the content rule of Alt F7, size-limited)
 regex = "1"
+# (hold-core: the names of an agent's question, told from their look-alikes)
+unicode-normalization = "0.1"
 # (hold-win's folder watch, as rustyfiles)
 notify = { version = "8", default-features = false }
 proptest = { version = "1", default-features = false, features = ["std"] }

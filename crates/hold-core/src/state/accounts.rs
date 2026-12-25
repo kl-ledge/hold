@@ -116,7 +116,7 @@ impl Core {
 
     /// The account asked for now: after the operations' windows and the passwords.
     fn account_asked(&self) -> Option<&Ask> {
-        if self.has_question() || self.password_shown().is_some() {
+        if self.has_own_question() || self.password_shown().is_some() {
             return None;
         }
         let mut asks = self.accounts.asks.iter();
