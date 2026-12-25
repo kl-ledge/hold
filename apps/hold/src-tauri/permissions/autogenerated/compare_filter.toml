@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-compare-filter"
+description = "Enables the compare_filter command without any pre-configured scope."
+commands.allow = ["compare_filter"]
+
+[[permission]]
+identifier = "deny-compare-filter"
+description = "Denies the compare_filter command without any pre-configured scope."
+commands.deny = ["compare_filter"]
