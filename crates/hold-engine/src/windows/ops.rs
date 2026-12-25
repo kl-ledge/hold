@@ -870,10 +870,8 @@ impl<'a> Run<'a> {
     /// An engine's answer: its errors, and what the shell's engine could not do.
     fn result(&mut self, t: &Tracker, result: anyhow::Result<bool>, sources: &[Source]) {
         self.not_replaced(t);
-        if self.ctl.quiet() {
-            for p in std::mem::take(&mut *lock(&t.itself)) {
-                self.fail(name_of(&p), words::LOOKS_THE_SAME);
-            }
+        for p in std::mem::take(&mut *lock(&t.itself)) {
+            self.fail(name_of(&p), words::LOOKS_THE_SAME);
         }
         for (hr, item) in lock(&t.failures).iter() {
             let name = item.as_deref().map(name_of).unwrap_or_default();
@@ -998,6 +996,10 @@ impl<'a> Run<'a> {
             _ => {
                 let paths: Vec<PathBuf> = sources.iter().map(|s| s.path.clone()).collect();
                 let result = fastcopy::transfer(kind, &paths, &target.folder, t.clone());
+                if !self.ctl.quiet() {
+                    // (among others, what is plainly in that folder already: nothing to tell)
+                    lock(&t.itself).retain(|p| !dest::is_in(p, &target.folder));
+                }
                 self.collect(&t, mode, result, sources);
             }
         }
@@ -1567,8 +1569,9 @@ fn given(asked: &[About], answers: &[(PathBuf, Resolve)]) -> Vec<Given> {
 /// source only, whatever the questions (a move from two volumes asks one for each, and each
 /// archive has its own): a source that has none follows the rule. And « Remplacer » serves for the
 /// file it was about only: when another is there, or it changed since, it is asked about as any
-/// other. `ours`: what this operation wrote itself until now, by [`path::key`]; it is not the file of
-/// the first time, but it is what that one was.
+/// other. So does « Remplacer » chosen beforehand and done again ([`OnConflict::ReplaceSame`]), for
+/// whichever file comes. `ours`: what this operation wrote itself until now, by [`path::key`]; it is
+/// not the file of the first time, but it is what that one was.
 pub(super) fn ask(
     ctl: &OpCtl,
     rule: OnConflict,
@@ -1578,17 +1581,24 @@ pub(super) fn ask(
     ours: &HashMap<String, Stamp>,
 ) -> Option<Asked> {
     let mut before: HashMap<(String, String), VecDeque<(Resolve, Stamp)>> = HashMap::new();
+    // the files a rule replaced before, by their place
+    let mut replaced: HashMap<String, Vec<Stamp>> = HashMap::new();
     for (it, dst, r) in given {
+        if rule == OnConflict::ReplaceSame && path::same(&it.source, dst) {
+            replaced.entry(path::key(dst)).or_default().push(it.there);
+            continue;
+        }
         let its = (before.entry((path::key(&it.source), path::key(dst)))).or_default();
         its.push_back((r.clone(), it.there));
     }
-    // the « Remplacer » given before, by their place in `list`, with what each was about
-    let mut again: Vec<(usize, Stamp)> = Vec::new();
+    // the « Remplacer » given before, by their place in `list`, with what each was about; none for
+    // the rule
+    let mut again: Vec<(usize, Option<Stamp>)> = Vec::new();
     let mut preset = |i: usize, c: &fastcopy::Conflict| -> Option<Resolve> {
         let its = before.get_mut(&(path::key(&c.src), path::key(&c.dst)));
         match its.and_then(VecDeque::pop_front) {
             Some((Resolve::Replace, there)) => {
-                again.push((i, there));
+                again.push((i, Some(there)));
                 return None;
             }
             Some((given, _)) => return Some(given),
@@ -1596,7 +1606,13 @@ pub(super) fn ask(
         }
         match rule {
             OnConflict::Ask => None,
-            OnConflict::Replace if c.mismatched() => Some(Resolve::KeepBoth),
+            OnConflict::Replace | OnConflict::ReplaceSame if c.mismatched() => {
+                Some(Resolve::KeepBoth)
+            }
+            OnConflict::ReplaceSame => {
+                again.push((i, None));
+                None
+            }
             OnConflict::Replace => Some(Resolve::Replace),
             OnConflict::Skip => Some(Resolve::Skip),
             OnConflict::KeepBoth => Some(Resolve::KeepBoth),
@@ -1615,12 +1631,18 @@ pub(super) fn ask(
         (again.iter()).map(|&(i, _)| (i, list[i].clone())).collect();
     look_again(&mut now, arriving);
     let numbers = numbers_of(&now);
-    for (((i, mut then), (_, c)), id) in again.into_iter().zip(now).zip(numbers) {
-        let there = stamp_there(&c, id);
-        if (ours.get(&path::key(&c.dst))).is_some_and(|own| own.surely(&there)) {
-            then.id = None;
-        }
-        if then.surely(&there) && !c.mismatched() {
+    for (((i, then), (_, c)), id) in again.into_iter().zip(now).zip(numbers) {
+        let (there, place) = (stamp_there(&c, id), path::key(&c.dst));
+        let own = ours.get(&place).is_some_and(|own| own.surely(&there));
+        let same = match then {
+            Some(then) if own => Stamp { id: None, ..then }.surely(&there),
+            Some(then) => then.surely(&there),
+            None => {
+                own || (replaced.get(&place))
+                    .is_some_and(|all| all.iter().any(|s| s.surely(&there)))
+            }
+        };
+        if same && !c.mismatched() {
             answers[i] = Some(fastcopy::Resolve::ReplaceOnly(c.there()));
         }
     }
@@ -2658,6 +2680,68 @@ mod tests {
                         want,
                         "{what}: {out:?}"
                     );
+                }
+            }
+        }
+
+        /// What has the number of the item of its name there (another path to it, or a cloned disk) is
+        /// left, and told: a file, a folder whole, the items of a folder merged. Not what is plainly in
+        /// the folder it goes to, beside other items: nothing is said of it.
+        #[test]
+        fn what_looks_like_itself_is_told_to_the_person() {
+            let b = Scratch::new("looks-same");
+            let far = by_share(&b.0);
+            if far.is_none() {
+                eprintln!("NOT RUN: part of what_looks_like_itself..., no administrative share");
+            }
+            for mode in [Mode::Copy, Mode::Move] {
+                for case in ["file", "folder", "merged", "plain"] {
+                    let (de, vers) = (b.0.join("de"), b.0.join("vers"));
+                    for d in [&de, &vers] {
+                        let _ = std::fs::remove_dir_all(d);
+                        std::fs::create_dir_all(d.join("Photos")).unwrap();
+                    }
+                    let photos = de.join("Photos");
+                    std::fs::write(photos.join("a.txt"), "un").unwrap();
+                    std::fs::write(photos.join("b.txt"), "deux").unwrap();
+                    std::fs::write(de.join("r.txt"), "r").unwrap();
+                    std::fs::write(vers.join("v.txt"), "v").unwrap();
+                    let far = far.as_ref().map(|f| f.join("de"));
+                    let (from, to, told) = match (case, far) {
+                        ("file", Some(far)) => (vec![de.join("r.txt")], far, vec!["r.txt"]),
+                        ("folder", Some(far)) => (vec![photos.clone()], far, vec!["Photos"]),
+                        ("merged", _) => {
+                            let there = vers.join("Photos").join("a.txt");
+                            std::fs::hard_link(photos.join("a.txt"), there).unwrap();
+                            (vec![photos.clone()], vers.clone(), vec!["a.txt"])
+                        }
+                        ("plain", _) => {
+                            let from = vec![de.join("r.txt"), vers.join("v.txt")];
+                            (from, vers.clone(), vec![])
+                        }
+                        _ => continue,
+                    };
+                    let ctl = OpCtl::answering(|list| panic!("asked: {list:?}"));
+                    let from: Vec<Source> = (from.iter())
+                        .map(|p| Source {
+                            is_dir: p.is_dir(),
+                            ..source(p)
+                        })
+                        .collect();
+                    let out = engine().run(&asking(mode, from, &to), &ctl);
+                    out_of_bin(&out);
+                    let what = format!("{mode:?} {case}: {out:?}");
+                    let failed: Vec<&str> = out.failed.iter().map(|f| f.name.as_str()).collect();
+                    assert_eq!(failed, told, "{what}");
+                    let same = |f: &Failure| f.message == words::LOOKS_THE_SAME;
+                    assert!(out.failed.iter().all(same), "{what}");
+                    assert!(photos.join("a.txt").exists(), "{what}");
+                    let rest = match case {
+                        "merged" => Some(vers.join("Photos").join("b.txt")),
+                        "plain" => Some(vers.join("r.txt")),
+                        _ => None,
+                    };
+                    assert!(rest.is_none_or(|p| p.exists()), "{what}");
                 }
             }
         }

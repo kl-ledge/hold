@@ -364,6 +364,60 @@ fn a_redo_of_two_archives_knows_what_it_wrote() {
     assert_eq!((about.len(), text.as_str()), (2, "de la personne"));
 }
 
+/// « Remplacer » chosen beforehand for two archives of one folder, done, undone and done again: the
+/// second replaces what the first wrote, as the first time, and nothing is asked; the file there
+/// changed since, it is asked about.
+#[test]
+fn a_redo_of_two_archives_that_replace_asks_only_what_changed() {
+    let own = Own::new("two-rule");
+    let zips = ["un", "deux"].map(|n| own.zip(&format!("{n}.zip"), &[("x/a.txt", n.as_bytes())]));
+    let at = own.out().join("x").join("a.txt");
+    fs::create_dir_all(own.out().join("x")).unwrap();
+    fs::write(&at, "ancien").unwrap();
+    let mut work = Work::Unpack {
+        archives: zips.to_vec(),
+        dest: own.out(),
+        on_conflict: OnConflict::Replace,
+        answers: Vec::new(),
+        asked: Vec::new(),
+    };
+    let run = |work: &Work| {
+        let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let told = count.clone();
+        let ctl = OpCtl::answering(move |list| {
+            told.fetch_add(list.len(), Ordering::SeqCst);
+            (list.iter())
+                .map(|c| (path::join(&c.folder, &c.name), Resolve::Skip))
+                .collect()
+        });
+        let out = own.ops.run(work, &ctl);
+        let asked = count.load(Ordering::SeqCst);
+        (out, asked, fs::read_to_string(&at).unwrap())
+    };
+    let undone = |work: &mut Work, out: &Outcome| {
+        let (undo, _, text) = run(&Work::Steps(inverse(&out.done, &out.seen)));
+        out_of_bin(&undo);
+        work.undone(&out.seen, &undo);
+        text
+    };
+    let (out, asked, text) = run(&work);
+    assert_eq!((asked, text.as_str()), (0, "deux"), "{out:?}");
+    if !out.done.iter().any(|d| matches!(d, Done::Binned { .. })) {
+        eprintln!("NOT RUN: a_redo_of_two_archives_that_replace..., no recycle bin");
+        return;
+    }
+    assert_eq!(undone(&mut work, &out), "ancien");
+    out_of_bin(&out);
+    let (out, asked, text) = run(&work);
+    assert_eq!((asked, text.as_str()), (0, "deux"), "{out:?}");
+    assert_eq!(undone(&mut work, &out), "ancien");
+    out_of_bin(&out);
+    fs::write(&at, "de la personne").unwrap();
+    let (out, asked, text) = run(&work);
+    out_of_bin(&out);
+    assert_eq!((asked, text.as_str()), (2, "de la personne"), "{out:?}");
+}
+
 /// Every answer of the conflict window, on a file that is there.
 #[test]
 fn each_answer_to_a_conflict() {

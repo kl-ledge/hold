@@ -29,6 +29,10 @@ pub enum OnConflict {
     Skip,
     /// « garder les deux »: the copy takes a free name.
     KeepBoth,
+    /// « remplacer » done again: what it had replaced ([`Work::undone`]); it asks about any other.
+    /// Never chosen in a window.
+    #[serde(skip)]
+    ReplaceSame,
 }
 
 /// The answer to one conflict.
@@ -225,7 +229,7 @@ pub enum Work {
 /// What the answer to a conflict was about.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct About {
-    /// The file copied.
+    /// The file copied. For [`OnConflict::ReplaceSame`], the place itself: whichever file comes there.
     pub source: PathBuf,
     /// What was there: « Remplacer » is for it, and a redo asks again about anything else.
     pub there: Stamp,
@@ -259,6 +263,52 @@ impl Work {
         (*asked, *answers) = before
             .filter(|(it, (dst, _))| !about.contains(&pair(&it.source, dst)))
             .unzip();
+    }
+
+    /// Its operation, whose results were `left`, is undone by `undo`: « remplacer » chosen beforehand
+    /// is from now on for the files it had replaced, back at their places, and for what it left
+    /// itself, if the undo did not take it away. A redo asks about any other: the person's since.
+    pub fn undone(&mut self, left: &[(PathBuf, Stamp)], undo: &Outcome) {
+        let (Work::Transfer { on_conflict, .. }
+        | Work::Extract { on_conflict, .. }
+        | Work::Unpack { on_conflict, .. }) = self
+        else {
+            return;
+        };
+        if !matches!(on_conflict, OnConflict::Replace | OnConflict::ReplaceSame) {
+            return;
+        }
+        *on_conflict = OnConflict::ReplaceSame;
+        let back = undo.done.iter().filter_map(|d| match d {
+            Done::Restored { to, .. } => Some(path::key(to)),
+            _ => None,
+        });
+        let back: HashSet<String> = back.collect();
+        let now = undo
+            .seen
+            .iter()
+            .filter(|(p, _)| back.contains(&path::key(p)));
+        let known: Vec<(PathBuf, Stamp)> =
+            (now.chain(left).filter(|(_, stamp)| !stamp.dir).cloned()).collect();
+        let Some((asked, answers)) = self.kept() else {
+            return;
+        };
+        // (one undone again is known as it is now)
+        let fresh: HashSet<String> = known.iter().map(|(p, _)| path::key(p)).collect();
+        let before = (std::mem::take(asked).into_iter()).zip(std::mem::take(answers));
+        (*asked, *answers) = before
+            .filter(|(it, (dst, _))| {
+                !(path::same(&it.source, dst) && fresh.contains(&path::key(dst)))
+            })
+            .unzip();
+        for (place, there) in known {
+            let about = About {
+                source: place.clone(),
+                there,
+            };
+            asked.push(about);
+            answers.push((place, Resolve::Replace));
+        }
     }
 
     /// Keeps the answers of one question ([`Work::asking`]), for a redo: `about` is what they
