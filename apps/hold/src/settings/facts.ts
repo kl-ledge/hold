@@ -206,9 +206,21 @@ export function shellName(terminal: Terminal): string {
     case "cmd":
       return "Invite de commandes";
     case "wsl":
-      // (a distribution not named is the default one, which effectiveTerminal names: this is only for none installed)
-      return `${terminal.distro ?? "WSL"} (WSL)`;
+      // (a distribution not named is the default one, which effectiveTerminal names: this is only for none installed,
+      // « WSL » as Rust's `shell_name` and Ctrl Alt T's warning say it)
+      return terminal.distro === null ? "WSL" : `${terminal.distro} (WSL)`;
   }
+}
+
+/**
+ * The installed distribution of this name, its case aside (as Rust's `eq_ignore_ascii_case`).
+ * @param name - The name, as written in settings.json.
+ * @param installed - What this PC has, `null` until found.
+ * @returns The name as `wsl -l` writes it, or `undefined` when none is installed under it.
+ */
+export function sameDistro(name: string, installed: Installed | null): string | undefined {
+  const lower = name.toLowerCase();
+  return installed?.distros.find((d) => d.toLowerCase() === lower);
 }
 
 /**
@@ -221,6 +233,9 @@ export function shellName(terminal: Terminal): string {
 export function effectiveTerminal(chosen: Terminal | null, installed: Installed | null): Terminal {
   // WSL without a distribution opens the default one, the first `wsl -l` lists: it shows under its name
   if (chosen?.shell === "wsl" && chosen.distro === null && installed?.distros[0]) return { ...chosen, distro: installed.distros[0] };
+  // a distribution's name in any case is the one installed, as Rust finds it (`has_shell`): it shows as `wsl -l` writes it
+  const named = chosen?.shell === "wsl" && chosen.distro !== null ? sameDistro(chosen.distro, installed) : undefined;
+  if (chosen && named) return { ...chosen, distro: named };
   if (chosen) return chosen;
   return { host: installed?.wt ? "wt" : "console", shell: installed?.pwsh ? "pwsh" : "powershell", distro: null };
 }
@@ -417,6 +432,9 @@ export function valueText(change: SettingChange, ctx: FactContext): string {
   }
 }
 
+/** The settings whose default is shown as a value of their own: compared as the window shows them. */
+const SHOWN_AS_DEFAULT: ReadonlySet<SettingKey> = new Set(["theme", "accent", "terminal"]);
+
 /**
  * The settings of a section not at their default, with their value and their default, for the list of « Rétablir ».
  * @param section - The section.
@@ -457,6 +475,9 @@ export function resetList(
     const now = changeOf(key, values);
     const then = changeOf(key, defaults);
     if (JSON.stringify(now.value) === JSON.stringify(then.value)) return [];
+    // a value the window shows as its default is not changed: « Comme Berth » without Berth is « Comme Windows », no
+    // accent is Corail unless Berth is followed, no terminal is the one Ctrl Alt T opens (the same as Rust's `not_default`)
+    if (SHOWN_AS_DEFAULT.has(key) && controlText(now, ctx) === controlText(then, ctx)) return [];
     // (the value after is told as it will be: an accent left to Berth when the section puts the theme back to Berth)
     const after = SECTION_KEYS[section].includes("theme") ? { ...ctx, followsBerth: ctx.berth && defaults.theme === "berth" } : ctx;
     return [{ key, label: LABELS[key], before: controlText(now, ctx), after: controlText(then, after) }];

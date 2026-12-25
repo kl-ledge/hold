@@ -55,14 +55,17 @@ pub struct BerthLook {
     pub custom: Option<String>,
 }
 
-/// Berth's settings file read: `None` when it is not a JSON object (Berth's own reading
-/// falls back on its defaults then, and so does Hold: as Windows, coral). A key missing or
-/// not understood takes Berth's default (`auto`, `coral`).
-pub fn berth_look(bytes: &[u8]) -> Option<BerthLook> {
-    let doc: Value = serde_json::from_slice(bytes).ok()?;
-    doc.as_object()?;
+/// Berth's settings file read. Not a JSON object (broken by hand, empty), it gives Berth's
+/// defaults, as Berth's own reading does (as Windows, coral): « Comme Berth » stays while the
+/// file is there (spec l. 83). A key missing or not understood takes Berth's default too.
+#[must_use]
+pub fn berth_look(bytes: &[u8]) -> BerthLook {
+    let doc = serde_json::from_slice::<Value>(bytes)
+        .ok()
+        .filter(Value::is_object)
+        .unwrap_or(Value::Null);
     let field = |key: &str| doc.get(key).cloned().unwrap_or(Value::Null);
-    Some(BerthLook {
+    BerthLook {
         theme: serde_json::from_value(field("theme")).unwrap_or(BerthTheme::Auto),
         accent: serde_json::from_value(field("accent")).unwrap_or(BerthAccent::Coral),
         custom: doc
@@ -70,7 +73,7 @@ pub fn berth_look(bytes: &[u8]) -> Option<BerthLook> {
             .and_then(Value::as_str)
             .filter(|c| is_hex(c))
             .map(str::to_ascii_lowercase),
-    })
+    }
 }
 
 /// `#rrggbb`.
@@ -210,15 +213,18 @@ mod tests {
     fn berth_s_file_reads_as_berth_writes_it() {
         let b = berth_look(
             br##"{"version": 19, "theme": "dark", "accent": "custom", "accentCustom": "#A00000"}"##,
-        )
-        .unwrap();
+        );
         assert_eq!(b, berth(BerthTheme::Dark, BerthAccent::Custom));
-        let defaults = berth_look(br#"{"theme": 3, "accent": "teal"}"#).unwrap();
+        let defaults = berth_look(br#"{"theme": 3, "accent": "teal"}"#);
         assert_eq!(defaults.theme, BerthTheme::Auto);
         assert_eq!(defaults.accent, BerthAccent::Coral);
         assert_eq!(defaults.custom, None);
-        assert_eq!(berth_look(b"not json"), None);
-        assert_eq!(berth_look(b"[1]"), None);
+        // not an object (broken, empty): Berth's defaults, as Berth reads it (M1)
+        for bytes in [&b"not json"[..], b"[1]", b""] {
+            assert_eq!(berth_look(bytes), berth_look(b"{}"));
+        }
+        assert_eq!(berth_look(b"{}").theme, BerthTheme::Auto);
+        assert_eq!(berth_look(b"{}").accent, BerthAccent::Coral);
     }
 
     #[test]

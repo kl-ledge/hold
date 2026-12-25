@@ -229,7 +229,7 @@ pub enum KeymapPreview {
         /// The file.
         path: String,
     },
-    /// A `wincmd.ini`: « Importer depuis Total Commander » instead (PR 11).
+    /// Total Commander's `wincmd.ini`: recognised, not imported; Hold does not read it.
     TotalCommander {
         /// The file.
         path: String,
