@@ -753,7 +753,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Undoes operations started by this connection that are over and said undoable: one by operation, or several by operations, in the order given (as organize gives them in undo), each once the one before is over. It runs in the background: answers once it is over, or after 10 s (30 s for several), with what it did, and the number of an undo not over for operation to follow; no need to look again. Items changed since are left as they are, and said; nothing is replaced and the person is asked nothing.",
+        description = "Undoes operations started by this connection that are over and said undoable: one by operation, or several by operations, in the order given (as organize gives them in undo), each once the one before is over. It runs in the background: answers once it is over, or after 10 s (30 s for several), with what it did, and the number of an undo not over for operation to follow (32 unfinished at most, beyond it is refused); no need to look again. Items changed since are left as they are, and said; nothing is replaced and the person is asked nothing.",
         meta = upfront(),
         annotations(
             read_only_hint = false,
@@ -1213,7 +1213,7 @@ impl Server {
         }
         // (said each time: an agent that doubts walks the whole disk to be sure)
         missing.push(format!(
-            "The index leaves out AppData, node_modules, .git and the folders excluded in Hold's settings{}. The rest of its drives was searched whole: search_files is only worth it for these.",
+            "The index leaves out AppData, node_modules, .git and the folders excluded in Hold's settings{}. It has every other name of its drives: search_files is only worth it for what it leaves out.",
             if hidden { "" } else { ", and hidden entries need hidden" }
         ));
         json(&Results {
