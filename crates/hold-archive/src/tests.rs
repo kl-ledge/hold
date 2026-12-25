@@ -1271,7 +1271,8 @@ fn zip_lone_damaged_encrypted_member_reads_as_a_wrong_password() {
             .with_deprecated_encryption(b"pw")
             .unwrap();
         zw.start_file("x.txt", o).unwrap();
-        zw.write_all(b"zipcrypto icerik, assez long pour qu'on l'abime").unwrap();
+        zw.write_all(b"zipcrypto icerik, assez long pour qu'on l'abime")
+            .unwrap();
         zw.finish().unwrap();
     }
     // the data starts after the local header (30 bytes, the name) and the 12 bytes of ZipCrypto
