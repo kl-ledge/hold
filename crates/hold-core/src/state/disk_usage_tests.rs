@@ -8,7 +8,7 @@ use super::tests::{dir, file, listed, tab_view};
 use super::*;
 
 use crate::disk_tree::{Chunk, DiskTree, Listed, TopEntry, Uncounted, UsageNews, UsageProgress};
-use crate::keymap::Action;
+use crate::keymap::{Action, KeyPress, match_key};
 use crate::snapshot::DiskUsageView;
 
 fn act(core: &mut Core, action: Action) -> Effects {
@@ -225,6 +225,25 @@ fn unreadable_online_only_and_gone_are_said() {
 }
 
 #[test]
+fn ctrl_shift_u_does_nothing_until_the_pane_comes() {
+    assert!(!Action::DiskUsage.is_coded());
+    let core = listed(r"D:\x", vec![dir("a"), file("b.txt", 10)]);
+    let keymap = core.snapshot().keymap;
+    let ctrl_shift_u = KeyPress {
+        key: "U".into(),
+        code: "KeyU".into(),
+        ctrl: true,
+        shift: true,
+        ..KeyPress::default()
+    };
+    assert_eq!(match_key(&keymap, &ctrl_shift_u), None);
+    // no key of the table gives it, whatever its scheme: nothing the person can press opens the
+    // measure (the core still opens it when told, for the engine and the PR 8)
+    assert!(keymap.iter().all(|b| b.action != Action::DiskUsage));
+    assert!(core.snapshot().disk_usage.is_none());
+}
+
+#[test]
 fn ctrl_shift_u_opens_and_closes() {
     let mut core = listed(r"D:\x", vec![dir("a"), file("b.txt", 10)]);
     let fx = act(&mut core, Action::DiskUsage);
@@ -328,6 +347,24 @@ fn a_pane_shown_in_its_place_closes_the_measure_and_stops_the_walk() {
     let fx = act(&mut core, Action::OpenRight);
     assert!(core.snapshot().disk_usage.is_none());
     assert_eq!(fx.stop_disk_usage, Some(token));
+}
+
+/// Decision 15: the measure stands in the inactive pane's place like the quick view, so Ctrl U
+/// swaps nothing and shows no second pane under it (review-qa m2).
+#[test]
+fn ctrl_u_swaps_nothing_while_the_measure_is_open() {
+    let (mut core, token) = opened();
+    let before = core.snapshot();
+    let fx = act(&mut core, Action::SwapPanes);
+    assert!(fx.list.is_empty(), "no pane is listed under the measure");
+    assert_eq!(fx.stop_disk_usage, None);
+    assert_eq!(core.shown(), 1, "the measure's place stays the measure's");
+    let after = core.snapshot();
+    assert_eq!(after.active_pane, before.active_pane);
+    assert_eq!(after.panes, before.panes, "the panes are not swapped");
+    assert!(view(&core).running, "the measure stays open, its walk too");
+    let fx = core.disk_usage_toggle();
+    assert_eq!(fx.stop_disk_usage, Some(token), "the same walk");
 }
 
 #[test]
