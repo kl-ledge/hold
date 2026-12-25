@@ -29,6 +29,8 @@ const server = http.createServer((req, res) => {
  * @param name - The state's name.
  */
 async function act(page, name) {
+  // lot 6 spec, « La fenêtre »: the title bar's background, right clicked, offers Paramètres
+  if (name.startsWith("menu-barre-titre")) await page.click(".hold-titlebar-grip >> nth=0", { button: "right", position: { x: 120, y: 20 } });
   if (name === "favoris") {
     // the star, then « Projets » and its submenu on « hold », as the mockup draws it
     await page.click(".hold-star");

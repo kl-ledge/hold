@@ -40,6 +40,7 @@ pub mod pipe;
 pub mod process;
 pub mod read;
 pub mod removal;
+pub mod session;
 pub mod shares;
 pub mod shell;
 pub mod sta;

@@ -17,11 +17,15 @@ use crate::hub::Outside;
 /// How often Berth's settings and Windows' accent are read again.
 pub const LOOK_EVERY: Duration = Duration::from_secs(2);
 
+/// How soon what nobody heard (the hub not built yet, at launch) is sent again: not at the
+/// next turn, which kept Berth's theme and the terminals back up to [`LOOK_EVERY`].
+const HEARD_AGAIN: Duration = Duration::from_millis(25);
+
 /// What the thread found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LookEvent {
-    /// Berth's theme and accent (`None`: no file, or not one Berth would read) and Windows'
-    /// accent colour, changed.
+    /// Berth's theme and accent (`None`: no file; there but not read, Berth's defaults) and
+    /// Windows' accent colour, changed.
     Look {
         /// Berth's.
         berth: Option<BerthLook>,
@@ -73,22 +77,26 @@ impl LookWatch {
                 let mut terminals = true;
                 loop {
                     // (`sink` gives `false` when nothing heard it, the hub not built yet: sent
-                    // again at the next turn, not taken as seen)
+                    // again a moment later, not taken as seen)
+                    let mut unheard = false;
                     if terminals {
                         terminals = !sink(LookEvent::Terminals(out.terminals()));
+                        unheard |= terminals;
                     }
                     let bytes = std::fs::read(&berth).ok();
                     let accent = out.windows_accent();
                     let now = (bytes, accent);
-                    if last.as_ref() != Some(&now)
-                        && sink(LookEvent::Look {
-                            berth: now.0.as_deref().and_then(berth_look),
+                    if last.as_ref() != Some(&now) {
+                        if sink(LookEvent::Look {
+                            berth: now.0.as_deref().map(berth_look),
                             windows_accent: now.1.clone(),
-                        })
-                    {
-                        last = Some(now);
+                        }) {
+                            last = Some(now);
+                        } else {
+                            unheard = true;
+                        }
                     }
-                    match asked.recv_timeout(every) {
+                    match asked.recv_timeout(if unheard { HEARD_AGAIN } else { every }) {
                         Ok(()) => {
                             #[cfg(test)]
                             counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -273,6 +281,92 @@ mod tests {
         ));
         assert!(asked.elapsed() < turn / 4, "came in {:?}", asked.elapsed());
         drop(watch);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Berth's file there but not read (broken by hand, or empty): « Comme Berth » stays,
+    /// with Berth's defaults (as Windows, coral), as Berth reads it (M1 of the PR 3 review).
+    #[test]
+    fn berth_s_file_unreadable_keeps_berth_with_its_defaults() {
+        let dir = std::env::temp_dir().join(format!("hold-look-broken-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.json");
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        for bytes in [&b"{ \"theme\": \"dark\", broken"[..], b"", b"[1]"] {
+            std::fs::write(&file, bytes).unwrap();
+            let tx = tx.lock().unwrap().clone();
+            let watch = LookWatch::start_every(
+                file.clone(),
+                Arc::new(Pc::default()),
+                Box::new(move |e| tx.send(e).is_ok()),
+                LOOK_EVERY * 60,
+            );
+            let berth = loop {
+                if let LookEvent::Look { berth, .. } = next(&rx) {
+                    break berth;
+                }
+            };
+            assert_eq!(
+                berth,
+                Some(BerthLook {
+                    theme: BerthTheme::Auto,
+                    accent: BerthAccent::Coral,
+                    custom: None,
+                }),
+                "{:?}",
+                String::from_utf8_lossy(bytes)
+            );
+            drop(watch);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What the hub not built yet did not hear is sent again soon after, not at the next
+    /// turn (m4 of the PR 3 review): with a turn far longer than the wait allowed, a look
+    /// sent again only at the turn's end would never come in time.
+    #[test]
+    fn a_look_nobody_heard_comes_again_without_waiting_for_the_turn() {
+        let dir = std::env::temp_dir().join(format!("hold-look-soon-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.json");
+        std::fs::write(&file, br#"{"theme": "dark", "accent": "sage"}"#).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let deaf = Mutex::new(2u32);
+        let started = Instant::now();
+        let turn = LOOK_EVERY * 60;
+        let _watch = LookWatch::start_every(
+            file.clone(),
+            Arc::new(Pc::default()),
+            Box::new(move |e| {
+                // (the first two sends: the hub is not built)
+                {
+                    let mut left = deaf.lock().unwrap();
+                    if *left > 0 {
+                        *left -= 1;
+                        return false;
+                    }
+                }
+                tx.lock().unwrap().send(e).is_ok()
+            }),
+            turn,
+        );
+        let mut seen = (false, false);
+        while !(seen.0 && seen.1) {
+            match next(&rx) {
+                LookEvent::Terminals(_) => seen.0 = true,
+                LookEvent::Look { berth, .. } => {
+                    assert!(berth.is_some(), "Berth's look");
+                    seen.1 = true;
+                }
+            }
+        }
+        assert!(
+            started.elapsed() < turn / 4,
+            "came in {:?}",
+            started.elapsed()
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
