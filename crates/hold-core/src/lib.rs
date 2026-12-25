@@ -11,6 +11,7 @@ pub mod agents;
 pub mod archive;
 pub mod command;
 pub mod ctxmenu;
+pub mod disk_tree;
 pub mod drive;
 pub mod entry;
 pub mod favorites;
