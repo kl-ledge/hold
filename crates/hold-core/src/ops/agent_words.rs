@@ -111,7 +111,8 @@ impl AgentOpKind {
             Work::Duplicate { .. } => Self::Duplicate,
             Work::Recycle { .. } => Self::Recycle,
             Work::Delete { .. } => Self::DeletePermanently,
-            Work::Rename { .. } => Self::Rename,
+            // (a multiple renaming is a renaming for the panel: it destroys nothing)
+            Work::Rename { .. } | Work::MultiRename { .. } => Self::Rename,
             Work::NewFolder { .. } => Self::NewFolder,
             Work::NewFile { .. } => Self::NewFile,
             Work::Extract { .. } | Work::Unpack { .. } | Work::OpenMember { .. } => Self::Extract,
@@ -1090,6 +1091,11 @@ mod tests {
         assert_eq!(kind(&compress(r"E:\a.zip")), AgentOpKind::Compress);
         let folder = Work::NewFolder { path: p(r"D:\x\y") };
         assert_eq!(kind(&folder), AgentOpKind::NewFolder);
+        let renamed = Work::MultiRename {
+            dir: p(r"D:\x"),
+            names: vec![("a.txt".into(), "b.txt".into())],
+        };
+        assert_eq!(kind(&renamed), AgentOpKind::Rename);
         assert_eq!(kind(&Work::Steps(Vec::new())), AgentOpKind::Undo);
         assert_eq!(
             AgentWords::of(&delete, false).undo().kind,
