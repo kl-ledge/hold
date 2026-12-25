@@ -382,6 +382,8 @@ impl Core {
     pub(super) fn uncover(&mut self, to: usize) {
         if to != self.active_pane {
             self.preview.quick = false;
+            // (its walk, if it goes on, ends by itself; its news are dropped)
+            self.disk_usage = None;
         }
     }
 

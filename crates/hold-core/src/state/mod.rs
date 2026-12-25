@@ -17,6 +17,7 @@ mod agents;
 mod archives;
 mod clip;
 mod command;
+mod disk_usage;
 mod favorites;
 mod filters;
 mod intents;
@@ -53,6 +54,8 @@ mod archive_tests;
 mod clip_tests;
 #[cfg(test)]
 mod command_tests;
+#[cfg(test)]
+mod disk_usage_tests;
 #[cfg(test)]
 mod extract_tests;
 #[cfg(test)]
@@ -135,6 +138,7 @@ pub use clip::{
     ClipJob, CopiedFrom, CopiedView, CopiedWhat, MenuAt, MenuChoice, MenuJob, MenuTarget,
     PropertiesJob,
 };
+pub use disk_usage::{DiskUsageJob, MAX_USAGE_ROWS, NO_DISK_USAGE};
 pub use keys::{
     FileFault, KEYMAP_FILE_MAX, KeyCategoryView, KeyCell, KeyDone, KeyLoser, KeyRow, KeymapFileJob,
     KeymapPreview, KeymapState, KeysView, SchemeDiffRow,
@@ -355,6 +359,10 @@ pub struct Effects {
     /// Tabs whose folder walks are given up (a folder change, Ctrl R, the tab closed), before
     /// the walks to start.
     pub cancel_sizes: Vec<TabId>,
+    /// A measure to start (Ctrl Maj U); it replaces the one under way.
+    pub disk_usage: Option<DiskUsageJob>,
+    /// The measure to stop (Arrêter, the pane closed).
+    pub stop_disk_usage: Option<u64>,
     /// Lines of the command line to carry out.
     pub commands: Vec<CommandJob>,
     /// Operations to carry out (lot 3): the short ones start now, the others find their
@@ -701,6 +709,10 @@ pub struct Core {
     pub(crate) recent_folders: Vec<String>,
     /// Ctrl M's window, while it is open (lot 8).
     pub(crate) multi_rename: Option<multi_rename::MultiRenameWin>,
+    /// Utilisation du disque, while it is open (lot 8).
+    pub(crate) disk_usage: Option<disk_usage::Usage>,
+    /// The last measure's token.
+    pub(crate) usage_token: u64,
     /// The session's tabs have been listed ([`start`](Self::start)).
     pub(crate) started: bool,
     /// What launches of `hold.exe` asked while a window waited for an answer, in order.
@@ -768,6 +780,8 @@ impl Core {
             search: search::Searches::new(&settings.search_history, &settings.index_drives),
             advanced: None,
             multi_rename: None,
+            disk_usage: None,
+            usage_token: 0,
             advanced_names: settings
                 .advanced_names
                 .iter()
