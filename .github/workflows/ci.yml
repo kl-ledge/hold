@@ -11,10 +11,9 @@ name: CI
 on:
   pull_request:
   push:
+    # (a branch is checked by its pull request: once for each push, not twice)
     branches:
       - main
-      - "feat/**"
-      - "fix/**"
 
 permissions:
   contents: read
