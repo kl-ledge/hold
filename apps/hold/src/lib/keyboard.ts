@@ -307,7 +307,6 @@ const ARROWS: Readonly<Record<string, readonly [number, number]>> = {
 /** The viewer's actions a key held down repeats; the others open or close something, once. */
 const REPEATED: readonly unknown[] = ["viewerPrevious", "viewerNext", "zoomIn", "zoomOut", "scrollPageUp", "scrollPageDown"] satisfies Action[];
 
-/** The actions a key held down never repeats, wherever the keyboard is: an editor or a terminal per repeat, the quick view or the sidebar on and off, Paramètres opened again. */
 /** The keys of the measure once Tab has given it the keyboard (decisions 70 and 71: `disk_usage_key` in Rust). */
 const USAGE_KEYS: readonly unknown[] = [
   "otherPane",
@@ -322,6 +321,8 @@ const USAGE_KEYS: readonly unknown[] = [
   "searchStop",
   "diskUsage",
 ] satisfies Action[];
+
+/** The actions a key held down never repeats, wherever the keyboard is: an editor or a terminal per repeat, the quick view or the sidebar on and off, Paramètres opened again. */
 const ONCE: readonly unknown[] = ["edit", "quickView", "diskUsage", "openTerminal", "settings", "showAgents", "toggleSidebar"] satisfies Action[];
 
 /**
