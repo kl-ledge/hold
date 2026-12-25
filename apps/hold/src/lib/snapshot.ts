@@ -151,6 +151,8 @@ export type Action =
   | "advancedSearchContent"
   | "searchStop"
   | "settings"
+  /** Ctrl Maj B: the sidebar shown or hidden (`sidebar.visible`), in both schemes. */
+  | "toggleSidebar"
   | "openTerminal"
   /** Ctrl =, Ctrl - and Ctrl 0: « Taille de l'interface » a step up, down, back to 100 %. */
   | "uiScaleUp"
@@ -469,6 +471,8 @@ export interface Snapshot {
   fileColors: string[];
   /** The last paths or names the clipboard took (Ctrl Maj C, Ctrl Alt C, the menu): where they were taken lights up once. */
   copied: Copied | null;
+  /** The sidebar: its settings, Windows' folders, the recent folders and the row lit. The favourites and the drives are `favorites` and `drives`: the bar does not copy them. */
+  sidebar: SidebarView;
 }
 
 /** What of a tab was copied as text: a row, the marked entries, or the open folder. */
@@ -556,6 +560,8 @@ export type SettingsSection = "general" | "display" | "panes" | "commandLine" | 
 export type NotDefault = Record<SettingsSection, number> & {
   /** Raccourcis clavier: the lines changed (« 2 modifiés »). */
   keys: number;
+  /** Barre latérale: each of Windows' folders counts by itself; the sections' order, boxes and folds as one. */
+  sidebar: number;
 };
 
 /** Thème: « Comme Berth », « Comme Windows », Clair, Sombre. */
@@ -610,6 +616,83 @@ export interface NewTabSort {
 export type NewTabPath = "same" | "home";
 /** Where a new tab goes: after the active one, or at the end. */
 export type NewTabAt = "afterActive" | "end";
+/** The side the sidebar is on. */
+export type SidebarSide = "left" | "right";
+/** How a drive's room shows in the sidebar: a gauge and the numbers, the numbers, nothing. */
+export type DriveSpace = "gauge" | "number" | "none";
+/** A section of the sidebar Hold knows; an id Hold does not know (a newer Hold's `connections`) stays in `settings.json` and is shown nowhere. */
+export type SectionId = "favorites" | "folders" | "drives" | "recents";
+/** One of Windows' folders the sidebar may show. */
+export type FolderId = "desktop" | "documents" | "downloads" | "pictures" | "music" | "videos";
+/** A section of the sidebar: Paramètres' box (`shown`) and its title folded in the bar. */
+export interface SidebarSection {
+  id: SectionId;
+  shown: boolean;
+  folded: boolean;
+}
+/** Windows' folders checked. */
+export type SidebarFolders = Record<FolderId, boolean>;
+/** The sidebar as `settings.json` writes it (`values.sidebar`, `defaults.sidebar`). */
+export interface SidebarPrefs {
+  visible: boolean;
+  side: SidebarSide;
+  /** In pixels at 100 %, 160 to 360. */
+  width: number;
+  /** As written: the known sections, and the entries Hold does not know, kept in their place. Use `Snapshot.sidebar.settings.sections` to draw. */
+  sections: Array<SidebarSection | Record<string, unknown>>;
+  folders: SidebarFolders;
+  driveSpace: DriveSpace;
+  /** 5, 10 or 15. */
+  recents: 5 | 10 | 15;
+}
+/** The sidebar's settings as the bar uses them (`Snapshot.sidebar.settings`): the known sections only, in their order. */
+export interface SidebarSettings extends Omit<SidebarPrefs, "sections"> {
+  sections: SidebarSection[];
+}
+/** One of Windows' folders in the sidebar. */
+export interface SidebarFolderRow {
+  id: FolderId;
+  /** Its French name (« Téléchargements »). */
+  name: string;
+  path: string;
+}
+/** A recent folder in the sidebar. */
+export interface SidebarRecentRow {
+  /** The last part of the path. */
+  name: string;
+  path: string;
+}
+/** `Snapshot.sidebar`. */
+export interface SidebarView {
+  settings: SidebarSettings;
+  /** Windows' folders found and checked, in the spec's order (empty until the sidebar's PR 3). */
+  folders: SidebarFolderRow[];
+  /** The recent folders, the most recent first, as many as `settings.recents` (empty until the sidebar's PR 3). */
+  recents: SidebarRecentRow[];
+  /** The row lit: `favorite:<tree path>`, `folder:<id>`, `drive:<root>`, `recent:<index>`; `null` while none is (always until the sidebar's PR 3). */
+  lit: string | null;
+}
+/**
+ * What `settings_apply` takes for the sidebar, as a `SettingChange` does (`{ key, value }`).
+ * Apart from `SettingChange` until Paramètres › Barre latérale has its rows (`facts.ts`):
+ * `last.change` may already be one of these, and `{ key: "reset", value: "sidebar" }`.
+ * `sidebarWidth` and a fold (`sidebarSectionFolded`) are kept without a last change, and Annuler skips them.
+ * Undone, a change says the value put back (a box: `on` as it was), and a move says the move.
+ */
+export type SidebarChange =
+  | { key: "sidebarVisible"; value: boolean }
+  | { key: "sidebarSide"; value: SidebarSide }
+  /** Brought into 160 to 360. */
+  | { key: "sidebarWidth"; value: number }
+  | { key: "sidebarSectionShown"; value: { id: SectionId; on: boolean } }
+  | { key: "sidebarSectionFolded"; value: { id: SectionId; on: boolean } }
+  /** One place, past the known section beside it. */
+  | { key: "sidebarMove"; value: { id: SectionId; to: "up" | "down" } }
+  | { key: "sidebarFolder"; value: { id: FolderId; on: boolean } }
+  | { key: "sidebarDriveSpace"; value: DriveSpace }
+  /** 5, 10 or 15; another changes nothing. */
+  | { key: "sidebarRecents"; value: 5 | 10 | 15 };
+
 /** « Terminal Windows » or « Console Windows ». */
 export type TerminalHost = "wt" | "console";
 /** PowerShell 7, Windows PowerShell, Invite de commandes, a WSL distribution. */
@@ -669,6 +752,7 @@ export interface Prefs {
   };
   viewer: { wrap: boolean; lineNumbers: boolean; encoding: ViewerEncoding };
   keyScheme: KeyScheme;
+  sidebar: SidebarPrefs;
 }
 
 /** Berth's accent, when Berth is installed. */
@@ -1372,7 +1456,7 @@ export interface KeysView {
   /** Lines changed: « + 2 changements ». */
   changes: number;
   categories: KeyCategoryView[];
-  /** The 131 lines, in order. */
+  /** The 132 lines, in order. */
   rows: KeyRow[];
   schemeDiff: SchemeDiffRow[];
   /** From the last `keymapPreview`; `null` before one, after an import, once the window closes. */

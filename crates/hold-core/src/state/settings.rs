@@ -9,9 +9,9 @@ use crate::favorites;
 use crate::keymap::{KeyNote, Skip, effective_noted};
 use crate::ops::pack::PackFormat;
 use crate::settings::{
-    Accent, DeleteTo, EnterOpens, Letters, NewTabAt, NewTabPath, NewTabSort, PackLevel, Prefs,
-    RememberPasswords, Settings, StartupPanes, StartupTabs, Terminal, ThemeChoice, UiScale,
-    ViewerEncoding,
+    Accent, DeleteTo, DriveSpace, EnterOpens, FolderId, Letters, NewTabAt, NewTabPath, NewTabSort,
+    PackLevel, Prefs, RememberPasswords, SectionId, Settings, SidebarSection, SidebarSide,
+    StartupPanes, StartupTabs, Terminal, ThemeChoice, UiScale, ViewerEncoding,
 };
 use crate::state::View;
 
@@ -103,6 +103,30 @@ pub enum SettingChange {
     /// The searches kept (`searchHistory`, `advancedNames`): `{ searches: [], names: [] }`
     /// is Recherche et index's « Effacer », and Annuler gives them back.
     SearchHistory(SearchHistory),
+    /// The sidebar shown (`sidebar.visible`): Ctrl Maj B too.
+    SidebarVisible(bool),
+    /// `sidebar.side`.
+    SidebarSide(SidebarSide),
+    /// The edge pulled (`sidebar.width`), brought into [`crate::settings::SIDEBAR_WIDTHS`]:
+    /// kept, but no « last change » (the bottom line of Paramètres does not open for it).
+    SidebarWidth(u16),
+    /// A section's box in Paramètres (`sidebar.sections[].shown`).
+    SidebarSectionShown(SectionSwitch),
+    /// A section's title folded in the bar (`sidebar.sections[].folded`): kept, but no « last
+    /// change ».
+    SidebarSectionFolded(SectionSwitch),
+    /// A section one place up or down, past the known section beside it (`sidebar.sections`).
+    SidebarMove(SectionMove),
+    /// The known sections, in their order, as they were: what Annuler and a reset put back.
+    /// Kept by the state only.
+    #[serde(skip)]
+    SidebarSections(Vec<SidebarSection>),
+    /// One of Windows' folders checked or not (`sidebar.folders`).
+    SidebarFolder(FolderSwitch),
+    /// `sidebar.driveSpace`.
+    SidebarDriveSpace(DriveSpace),
+    /// How many recent folders show (`sidebar.recents`): 5, 10 or 15; another changes nothing.
+    SidebarRecents(u8),
     /// « Rétablir cette rubrique »: every setting of the section back to its default, one
     /// change for Annuler.
     Reset(SettingsSection),
@@ -149,6 +173,43 @@ pub struct DriveChoice {
     /// Its letter, `"E"`.
     pub letter: char,
     /// Indexed.
+    pub on: bool,
+}
+
+/// A section of the sidebar, its box or its fold on (`on`) or off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SectionSwitch {
+    /// Which.
+    pub id: SectionId,
+    /// Checked, or folded.
+    pub on: bool,
+}
+
+/// Where a section of the sidebar moves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MoveTo {
+    /// One place up.
+    Up,
+    /// One place down.
+    Down,
+}
+
+/// A section of the sidebar moved one place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SectionMove {
+    /// Which.
+    pub id: SectionId,
+    /// Up or down.
+    pub to: MoveTo,
+}
+
+/// One of Windows' folders of the sidebar, checked (`on`) or not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FolderSwitch {
+    /// Which.
+    pub id: FolderId,
+    /// Shown.
     pub on: bool,
 }
 
@@ -214,6 +275,9 @@ pub enum SettingsSection {
     Archives,
     /// Visionneuse: wrap, line numbers, encoding, F4's editor.
     Viewer,
+    /// Barre latérale: shown, side, width, the sections' order, boxes and folds, Windows'
+    /// folders, the drives' room, how many recents (not the recent folders: they are data).
+    Sidebar,
 }
 
 impl SettingsSection {
@@ -270,6 +334,24 @@ impl SettingsSection {
                 SettingChange::ViewerEncoding(p.viewer.encoding),
                 SettingChange::Editor(d.editor),
             ],
+            Self::Sidebar => {
+                let s = p.sidebar;
+                let mut all = vec![
+                    SettingChange::SidebarVisible(s.visible),
+                    SettingChange::SidebarSide(s.side),
+                    SettingChange::SidebarWidth(s.width),
+                    SettingChange::SidebarSections(s.known_sections()),
+                ];
+                all.extend(FolderId::ALL.map(|id| {
+                    SettingChange::SidebarFolder(FolderSwitch {
+                        id,
+                        on: s.folders.shown(id),
+                    })
+                }));
+                all.push(SettingChange::SidebarDriveSpace(s.drive_space));
+                all.push(SettingChange::SidebarRecents(s.recents));
+                all
+            }
         }
     }
 }
@@ -297,6 +379,9 @@ pub struct NotDefault {
     pub viewer: usize,
     /// Raccourcis clavier: the lines changed (« 2 modifiés »).
     pub keys: usize,
+    /// Barre latérale (each of Windows' folders counts by itself, the sections' order,
+    /// boxes and folds as one).
+    pub sidebar: usize,
 }
 
 /// `indexExcluded` as kept: trimmed, empty entries and repeats (case ignored) left out.
@@ -695,6 +780,16 @@ impl SettingChange {
             Self::LineNumbers(_) => "lineNumbers",
             Self::ViewerEncoding(_) => "viewerEncoding",
             Self::SearchHistory(_) => "searchHistory",
+            Self::SidebarVisible(_) => "sidebarVisible",
+            Self::SidebarSide(_) => "sidebarSide",
+            Self::SidebarWidth(_) => "sidebarWidth",
+            Self::SidebarSectionShown(_)
+            | Self::SidebarSectionFolded(_)
+            | Self::SidebarMove(_)
+            | Self::SidebarSections(_) => "sidebarSections",
+            Self::SidebarFolder(_) => "sidebarFolders",
+            Self::SidebarDriveSpace(_) => "sidebarDriveSpace",
+            Self::SidebarRecents(_) => "sidebarRecents",
             Self::Reset(_) => "reset",
             Self::Several(_) => "several",
             Self::Favorite(_) | Self::Favorites(_) => "favorites",
@@ -721,8 +816,17 @@ impl SettingChange {
                 h.truncate(crate::settings::COMMAND_HISTORY);
                 Self::CommandHistory(h)
             }
+            Self::SidebarWidth(w) => Self::SidebarWidth(w.clamp(
+                *crate::settings::SIDEBAR_WIDTHS.start(),
+                *crate::settings::SIDEBAR_WIDTHS.end(),
+            )),
             other => other,
         }
+    }
+
+    /// Kept, but said nowhere and not undone: the sidebar's edge pulled, a title folded.
+    fn quiet(&self) -> bool {
+        matches!(self, Self::SidebarWidth(_) | Self::SidebarSectionFolded(_))
     }
 }
 
@@ -780,6 +884,10 @@ impl Core {
     pub fn apply_setting(&mut self, change: SettingChange) -> Effects {
         let mut fx = Effects::default();
         let change = change.kept();
+        if change.quiet() {
+            self.set_setting(change, &mut fx);
+            return fx;
+        }
         let before = self.set_setting(change.clone(), &mut fx);
         let s = &mut self.settings_state;
         s.seq += 1;
@@ -815,6 +923,8 @@ impl Core {
                         SettingChange::Reset(_)
                             | SettingChange::Favorite(_)
                             | SettingChange::Key(_)
+                            // (the order put back is the state's own: the views get the move)
+                            | SettingChange::SidebarMove(_)
                     )
             });
         self.set_setting(undo, &mut fx);
@@ -888,12 +998,29 @@ impl Core {
             }),
             SettingChange::Favorites(_) => SettingChange::Favorites(self.favorites.clone()),
             SettingChange::Keymap(_) => SettingChange::Keymap(self.keymap_state()),
+            SettingChange::SidebarVisible(_) => SettingChange::SidebarVisible(p.sidebar.visible),
+            SettingChange::SidebarSide(_) => SettingChange::SidebarSide(p.sidebar.side),
+            SettingChange::SidebarWidth(_) => SettingChange::SidebarWidth(p.sidebar.width),
+            SettingChange::SidebarSections(_) => {
+                SettingChange::SidebarSections(p.sidebar.known_sections())
+            }
+            SettingChange::SidebarFolder(f) => SettingChange::SidebarFolder(FolderSwitch {
+                id: f.id,
+                on: p.sidebar.folders.shown(f.id),
+            }),
+            SettingChange::SidebarDriveSpace(_) => {
+                SettingChange::SidebarDriveSpace(p.sidebar.drive_space)
+            }
+            SettingChange::SidebarRecents(_) => SettingChange::SidebarRecents(p.sidebar.recents),
             other @ (SettingChange::AgentsBack(_)
             | SettingChange::Reset(_)
             | SettingChange::Several(_)
             | SettingChange::IndexDrive(_)
             | SettingChange::Favorite(_)
-            | SettingChange::Key(_)) => other.clone(),
+            | SettingChange::Key(_)
+            | SettingChange::SidebarSectionShown(_)
+            | SettingChange::SidebarSectionFolded(_)
+            | SettingChange::SidebarMove(_)) => other.clone(),
         }
     }
 
@@ -1064,6 +1191,70 @@ impl Core {
                 let before = swap(&mut self.prefs.copies.verify, v);
                 fx.copies = Some(self.prefs.copies);
                 SettingChange::Verify(before)
+            }
+            SettingChange::SidebarVisible(v) => {
+                SettingChange::SidebarVisible(swap(&mut self.prefs.sidebar.visible, v))
+            }
+            SettingChange::SidebarSide(v) => {
+                SettingChange::SidebarSide(swap(&mut self.prefs.sidebar.side, v))
+            }
+            SettingChange::SidebarWidth(v) => {
+                SettingChange::SidebarWidth(swap(&mut self.prefs.sidebar.width, v))
+            }
+            // (Annuler puts back this box alone: a title folded since stays folded)
+            SettingChange::SidebarSectionShown(sw) => {
+                let s = self.prefs.sidebar.section_mut(sw.id);
+                let before = s.map_or(sw.on, |s| swap(&mut s.shown, sw.on));
+                SettingChange::SidebarSectionShown(SectionSwitch {
+                    id: sw.id,
+                    on: before,
+                })
+            }
+            SettingChange::SidebarSectionFolded(sw) => {
+                let s = self.prefs.sidebar.section_mut(sw.id);
+                let before = s.map_or(sw.on, |s| swap(&mut s.folded, sw.on));
+                SettingChange::SidebarSectionFolded(SectionSwitch {
+                    id: sw.id,
+                    on: before,
+                })
+            }
+            SettingChange::SidebarMove(m) => {
+                let before = self.prefs.sidebar.known_sections();
+                let mut known = before.clone();
+                if let Some(at) = known.iter().position(|s| s.id == m.id) {
+                    let to = match m.to {
+                        MoveTo::Up => at.checked_sub(1),
+                        MoveTo::Down => Some(at + 1).filter(|&to| to < known.len()),
+                    };
+                    if let Some(to) = to {
+                        known.swap(at, to);
+                        self.prefs.sidebar.set_known_sections(&known);
+                    }
+                }
+                SettingChange::SidebarSections(before)
+            }
+            SettingChange::SidebarSections(known) => {
+                let before = self.prefs.sidebar.known_sections();
+                self.prefs.sidebar.set_known_sections(&known);
+                SettingChange::SidebarSections(before)
+            }
+            SettingChange::SidebarFolder(f) => {
+                let before = swap(self.prefs.sidebar.folders.shown_mut(f.id), f.on);
+                SettingChange::SidebarFolder(FolderSwitch {
+                    id: f.id,
+                    on: before,
+                })
+            }
+            SettingChange::SidebarDriveSpace(v) => {
+                SettingChange::SidebarDriveSpace(swap(&mut self.prefs.sidebar.drive_space, v))
+            }
+            SettingChange::SidebarRecents(v) => {
+                let v = if crate::settings::SIDEBAR_RECENTS.contains(&v) {
+                    v
+                } else {
+                    self.prefs.sidebar.recents
+                };
+                SettingChange::SidebarRecents(swap(&mut self.prefs.sidebar.recents, v))
             }
             SettingChange::IndexExcluded(v) => {
                 let v = excluded_kept(v);
@@ -1267,6 +1458,17 @@ impl Core {
         pref!("viewerWrap", viewer.wrap);
         pref!("lineNumbers", viewer.line_numbers);
         pref!("viewerEncoding", viewer.encoding);
+        pref!("sidebarVisible", sidebar.visible);
+        pref!("sidebarSide", sidebar.side);
+        pref!("sidebarWidth", sidebar.width);
+        pref!("sidebarSections", sidebar.sections);
+        pref!("sidebarFolders", sidebar.folders);
+        pref!("sidebarDriveSpace", sidebar.drive_space);
+        pref!("sidebarRecents", sidebar.recents);
+        // (data, not a setting: nothing to undo goes with it)
+        if changed!(recent_folders) {
+            self.recent_folders = read.recent_folders.clone();
+        }
         if touched.contains(&"viewerEncoding") {
             self.reread_preview(&mut fx);
         }
@@ -1507,6 +1709,7 @@ impl Core {
                 archives: self.not_default(SettingsSection::Archives),
                 viewer: self.not_default(SettingsSection::Viewer),
                 keys: self.keys_not_default(),
+                sidebar: self.not_default(SettingsSection::Sidebar),
             },
             favorites: if self.settings_open {
                 self.favorite_rows()

@@ -1,0 +1,226 @@
+//! The sidebar's settings (its PR 2): changed from Paramètres, undone, reset, and Ctrl Maj B.
+
+use serde_json::json;
+
+use super::ops_tests::sample;
+use super::*;
+use crate::keymap::Action;
+use crate::settings::{DriveSpace, FolderId, SectionId, Sidebar, SidebarSide};
+
+fn set(core: &mut Core, change: SettingChange) -> Effects {
+    core.apply_setting(change)
+}
+
+fn known(core: &Core) -> Vec<(SectionId, bool, bool)> {
+    (core.prefs().sidebar.known_sections().iter())
+        .map(|s| (s.id, s.shown, s.folded))
+        .collect()
+}
+
+fn order(core: &Core) -> Vec<SectionId> {
+    known(core).into_iter().map(|(id, _, _)| id).collect()
+}
+
+#[test]
+fn each_sidebar_setting_changes_and_undoes() {
+    let mut core = sample();
+    set(&mut core, SettingChange::SidebarVisible(false));
+    assert!(!core.prefs().sidebar.visible);
+    core.undo_setting();
+    assert!(core.prefs().sidebar.visible);
+
+    set(&mut core, SettingChange::SidebarSide(SidebarSide::Right));
+    assert_eq!(core.prefs().sidebar.side, SidebarSide::Right);
+    set(
+        &mut core,
+        SettingChange::SidebarDriveSpace(DriveSpace::None),
+    );
+    assert_eq!(core.prefs().sidebar.drive_space, DriveSpace::None);
+    set(&mut core, SettingChange::SidebarRecents(15));
+    assert_eq!(core.prefs().sidebar.recents, 15);
+    // not 5, 10 or 15: nothing changes
+    set(&mut core, SettingChange::SidebarRecents(7));
+    assert_eq!(core.prefs().sidebar.recents, 15);
+
+    set(
+        &mut core,
+        SettingChange::SidebarSectionShown(SectionSwitch {
+            id: SectionId::Recents,
+            on: true,
+        }),
+    );
+    assert!(known(&core)[3].1);
+    core.undo_setting();
+    assert!(!known(&core)[3].1);
+
+    set(
+        &mut core,
+        SettingChange::SidebarFolder(FolderSwitch {
+            id: FolderId::Music,
+            on: true,
+        }),
+    );
+    assert!(core.prefs().sidebar.folders.music);
+    core.undo_setting();
+    assert!(!core.prefs().sidebar.folders.music);
+}
+
+/// A section moves past the known one beside it; one Hold does not know stays where it is;
+/// at an end, nothing moves. Annuler puts the order back.
+#[test]
+fn a_section_moves_past_its_known_neighbour() {
+    let mut core = sample();
+    let mut s = core.settings();
+    s = serde_json::from_value({
+        let mut v = serde_json::to_value(&s).unwrap();
+        v["sidebar"] = json!({ "sections": [
+            { "id": "favorites", "shown": true, "folded": false },
+            { "id": "connections", "shown": true },
+            { "id": "folders", "shown": true, "folded": false },
+            { "id": "drives", "shown": true, "folded": false },
+            { "id": "recents", "shown": false, "folded": false } ] });
+        v
+    })
+    .unwrap();
+    core.reload_settings(Some(core.settings()), s, Vec::new());
+    let up = |id| SettingChange::SidebarMove(SectionMove { id, to: MoveTo::Up });
+    set(&mut core, up(SectionId::Folders));
+    assert_eq!(
+        order(&core),
+        [
+            SectionId::Folders,
+            SectionId::Favorites,
+            SectionId::Drives,
+            SectionId::Recents
+        ]
+    );
+    let written = serde_json::to_value(&core.prefs().sidebar).unwrap();
+    assert_eq!(written["sections"][0]["id"], "folders");
+    assert_eq!(
+        written["sections"][1]["id"], "connections",
+        "kept at its place"
+    );
+    assert_eq!(written["sections"][2]["id"], "favorites");
+    core.undo_setting();
+    assert_eq!(order(&core)[0], SectionId::Favorites);
+    // at the top already
+    set(&mut core, up(SectionId::Favorites));
+    assert_eq!(order(&core)[0], SectionId::Favorites);
+    set(
+        &mut core,
+        SettingChange::SidebarMove(SectionMove {
+            id: SectionId::Recents,
+            to: MoveTo::Down,
+        }),
+    );
+    assert_eq!(order(&core)[3], SectionId::Recents);
+}
+
+/// A move undone says the move, not the order put back (which the views never get): the
+/// snapshot still goes out.
+#[test]
+fn a_move_undone_says_the_move() {
+    let mut core = sample();
+    let down = SettingChange::SidebarMove(SectionMove {
+        id: SectionId::Favorites,
+        to: MoveTo::Down,
+    });
+    set(&mut core, down.clone());
+    core.undo_setting();
+    assert_eq!(order(&core)[0], SectionId::Favorites);
+    let last = core.settings_view().last.unwrap();
+    assert!(last.undone);
+    assert_eq!(last.change, down);
+    let sent = serde_json::to_value(core.snapshot()).expect("the snapshot goes out");
+    assert_eq!(sent["settings"]["last"]["change"]["key"], "sidebarMove");
+}
+
+/// The edge pulled and a title folded are kept, but are no « last change »: the bottom line
+/// of Paramètres stays as it was, and Annuler still undoes the change before.
+#[test]
+fn width_and_fold_are_no_last_change() {
+    let mut core = sample();
+    set(&mut core, SettingChange::SidebarSide(SidebarSide::Right));
+    let seq = core.settings_view().last.unwrap().seq;
+    set(&mut core, SettingChange::SidebarWidth(300));
+    assert_eq!(core.prefs().sidebar.width, 300);
+    set(&mut core, SettingChange::SidebarWidth(20));
+    assert_eq!(core.prefs().sidebar.width, 160, "brought into 160 to 360");
+    set(
+        &mut core,
+        SettingChange::SidebarSectionFolded(SectionSwitch {
+            id: SectionId::Drives,
+            on: true,
+        }),
+    );
+    assert!(known(&core)[2].2);
+    let last = core.settings_view().last.unwrap();
+    assert_eq!(last.seq, seq);
+    assert_eq!(last.change, SettingChange::SidebarSide(SidebarSide::Right));
+    core.undo_setting();
+    assert_eq!(core.prefs().sidebar.side, SidebarSide::Left);
+    assert_eq!(core.prefs().sidebar.width, 160);
+    assert!(known(&core)[2].2);
+}
+
+#[test]
+fn ctrl_shift_b_shows_and_hides_the_sidebar() {
+    let mut core = sample();
+    core.act(Action::ToggleSidebar, 10, 1);
+    assert!(!core.prefs().sidebar.visible);
+    core.act(Action::ToggleSidebar, 10, 1);
+    assert!(core.prefs().sidebar.visible);
+}
+
+/// « Rétablir cette rubrique »: everything back, width, order, boxes and folds, but not the
+/// recent folders, which are data; a section Hold does not know stays.
+#[test]
+fn reset_puts_back_all_but_the_recent_folders() {
+    let mut core = sample();
+    let mut s = core.settings();
+    s.recent_folders = vec![r"C:\a".into(), r"D:\b".into()];
+    let mut v = serde_json::to_value(&s).unwrap();
+    v["sidebar"] = json!({ "visible": false, "side": "right", "width": 300,
+        "sections": [
+            { "id": "connections", "shown": true },
+            { "id": "drives", "shown": false, "folded": true },
+            { "id": "favorites", "shown": true, "folded": false },
+            { "id": "folders", "shown": true, "folded": false },
+            { "id": "recents", "shown": true, "folded": false } ],
+        "folders": { "music": true }, "driveSpace": "none", "recents": 10 });
+    let s: Settings = serde_json::from_value(v).unwrap();
+    core.reload_settings(Some(core.settings()), s, Vec::new());
+    assert_eq!(core.settings_view().not_default.sidebar, 7);
+
+    set(&mut core, SettingChange::Reset(SettingsSection::Sidebar));
+    let bar = &core.prefs().sidebar;
+    assert_eq!(bar.known_sections(), Sidebar::default().known_sections());
+    let defaults = Sidebar {
+        sections: bar.sections.clone(),
+        ..Sidebar::default()
+    };
+    assert_eq!(*bar, defaults);
+    assert_eq!(
+        serde_json::to_value(&bar.sections).unwrap()[0],
+        json!({ "id": "connections", "shown": true }),
+        "kept"
+    );
+    assert_eq!(core.settings_view().not_default.sidebar, 0);
+    assert_eq!(core.settings().recent_folders, [r"C:\a", r"D:\b"]);
+
+    core.undo_setting();
+    assert!(!core.prefs().sidebar.visible);
+    assert_eq!(core.prefs().sidebar.width, 300);
+    assert_eq!(order(&core)[0], SectionId::Drives);
+    assert_eq!(core.settings_view().not_default.sidebar, 7);
+}
+
+/// The recent folders read from the file are written back as they were.
+#[test]
+fn the_recent_folders_are_kept_through_a_save() {
+    let mut core = sample();
+    let mut s = core.settings();
+    s.recent_folders = vec![r"C:\a".into()];
+    core.reload_settings(Some(core.settings()), s, Vec::new());
+    assert_eq!(core.settings().recent_folders, [r"C:\a"]);
+}

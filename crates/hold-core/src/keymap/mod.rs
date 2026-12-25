@@ -333,6 +333,8 @@ pub enum Action {
     SearchStop,
     /// Ctrl ,: the Settings window, or back to the front when it is open (lot 6).
     Settings,
+    /// Ctrl Shift B: show or hide the sidebar (`sidebar.visible`), as Paramètres does.
+    ToggleSidebar,
     /// Ctrl Alt T: the terminal of Ligne de commande in the active pane's folder (lot 6).
     OpenTerminal,
     /// Ctrl =: « Taille de l'interface » one step up (lot 6).
@@ -440,7 +442,8 @@ impl Action {
             | Action::InsertPath
             | Action::InsertPanePath
             | Action::CommandLine
-            | Action::CommandHistory => &[KeyContext::Both],
+            | Action::CommandHistory
+            | Action::ToggleSidebar => &[KeyContext::Both],
             _ => &[KeyContext::List],
         }
     }
@@ -599,6 +602,7 @@ pub(crate) fn hold_pairs() -> Vec<(String, Action)> {
         ("Ctrl+P", InsertPanePath),
         ("Ctrl+/", CommandLine),
         ("Ctrl+,", Settings),
+        ("Ctrl+Shift+B", ToggleSidebar),
         ("Ctrl+Alt+T", OpenTerminal),
         ("Ctrl+=", UiScaleUp),
         ("Ctrl+-", UiScaleDown),
@@ -1310,6 +1314,10 @@ mod tests {
         ),
         ("Recherche avancée", Action::AdvancedSearch),
         ("Paramètres", Action::Settings),
+        (
+            "Afficher ou masquer la barre latérale",
+            Action::ToggleSidebar,
+        ),
         ("Ouvrir un terminal ici", Action::OpenTerminal),
         ("Agrandir l’interface", Action::UiScaleUp),
         ("Réduire l’interface", Action::UiScaleDown),
@@ -1389,8 +1397,8 @@ mod tests {
     #[test]
     fn shortcuts_md_counts_its_actions() {
         let text = include_str!("../../../../docs/shortcuts.md");
-        assert!(text.contains("131 actions au total."));
-        assert_eq!(shortcuts_md().len(), 131, "one line per action");
+        assert!(text.contains("132 actions au total."));
+        assert_eq!(shortcuts_md().len(), 132, "one line per action");
         for label in ["Annuler", "Rétablir", "Menu contextuel"] {
             assert!(shortcuts_md().contains_key(label), "{label}");
         }

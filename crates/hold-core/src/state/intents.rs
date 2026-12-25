@@ -173,6 +173,11 @@ impl Core {
             Action::ToggleHidden => self.toggle_hidden(&mut fx),
             Action::Quit => self.quit(&mut fx),
             Action::Settings => fx.open_settings = true,
+            // (a change like Paramètres' own: saved, and undone by Annuler)
+            Action::ToggleSidebar => {
+                let shown = !self.prefs.sidebar.visible;
+                fx.merge(self.apply_setting(super::SettingChange::SidebarVisible(shown)));
+            }
             Action::UiScaleUp => fx.merge(self.ui_scale_step(super::UiScaleStep::Up)),
             Action::UiScaleDown => fx.merge(self.ui_scale_step(super::UiScaleStep::Down)),
             Action::UiScaleReset => fx.merge(self.ui_scale_step(super::UiScaleStep::Reset)),

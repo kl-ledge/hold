@@ -802,6 +802,12 @@ pub static CATALOG: &[CatalogLine] = &[
         None,
     ),
     line(
+        "Afficher ou masquer la barre latérale",
+        KeyCategory::WindowTools,
+        Action::ToggleSidebar,
+        None,
+    ),
+    line(
         "Nouvelle fenêtre",
         KeyCategory::WindowTools,
         Action::NewWindow,
