@@ -125,6 +125,12 @@ test("the operations' intents (lot 3) name the Core method in snake_case, with i
     [() => ipc.settingsShowFile(), "settings_show_file", undefined],
     [() => ipc.settingsApply({ key: "newTabAt", value: "end" }), "settings_apply", { change: { key: "newTabAt", value: "end" } }],
     [() => ipc.filesFocus(), "files_focus", undefined],
+    [() => ipc.compareSync(5), "compare_sync", { id: 5 }],
+    [() => ipc.compareSyncSet(5, "bin", false), "compare_sync_set", { id: 5, part: "bin", on: false }],
+    [() => ipc.compareSyncBack(5), "compare_sync_back", { id: 5 }],
+    [() => ipc.compareSyncGo(5), "compare_sync_go", { id: 5 }],
+    [() => ipc.compareMark(5), "compare_mark", { id: 5 }],
+    [() => ipc.compareView(5, 12), "compare_view", { id: 5, index: 12 }],
   ];
   for (const [call, command, args] of calls) {
     invoke.mockClear();

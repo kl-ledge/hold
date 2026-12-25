@@ -34,6 +34,7 @@ import type {
   SettingChange,
   Snapshot,
   SortKey,
+  SyncPart,
   TabId,
 } from "./snapshot";
 import { isCompareLines, isRowsPage } from "./snapshotGuards";
@@ -625,6 +626,54 @@ export const compareFilter = (id: number, filters: CompareFilters) => intent<voi
  * @returns The command's pending result.
  */
 export const compareClose = (id: number) => intent<void>("compare_close", { id });
+
+/**
+ * « Synchroniser… »: its confirmation opens (`compare.confirm`), and the recycle bin is asked what it refuses. Nothing while
+ * the comparison runs, or with nothing to do.
+ * @param id - The window's number.
+ * @returns The command's pending result.
+ */
+export const compareSync = (id: number) => intent<void>("compare_sync", { id });
+
+/**
+ * A box of the confirmation is checked or unchecked.
+ * @param id - The window's number.
+ * @param part - The box: `right` (« Copier vers la droite »), `left` (« Copier vers la gauche »), `bin` (« Envoyer à la corbeille, à droite »).
+ * @param on - Checked.
+ * @returns The command's pending result.
+ */
+export const compareSyncSet = (id: number, part: SyncPart, on: boolean) => intent<void>("compare_sync_set", { id, part, on });
+
+/**
+ * « Retour »: the confirmation closes, the window stays.
+ * @param id - The window's number.
+ * @returns The command's pending result.
+ */
+export const compareSyncBack = (id: number) => intent<void>("compare_sync_back", { id });
+
+/**
+ * « Synchroniser » (or « Synchroniser et supprimer N fichiers »): one operation with what is checked, through the queue, one
+ * Ctrl Z undoes it; the window closes. Nothing while the recycle bin has not answered (`confirm.canGo`).
+ * @param id - The window's number.
+ * @returns The command's pending result.
+ */
+export const compareSyncGo = (id: number) => intent<void>("compare_sync_go", { id });
+
+/**
+ * « Marquer dans les volets »: the window closes, and each pane still on its folder marks what would be copied to the other side.
+ * @param id - The window's number.
+ * @returns The command's pending result.
+ */
+export const compareMark = (id: number) => intent<void>("compare_mark", { id });
+
+/**
+ * F3 on a line: the viewer opens above the window on its left file, or on its right one when the left is missing; « Précédent »
+ * and « Suivant » go to the other side. Nothing on a folder.
+ * @param id - The window's number.
+ * @param index - The line's `index`, its place among all the lines.
+ * @returns The command's pending result.
+ */
+export const compareView = (id: number, index: number) => intent<void>("compare_view", { id, index });
 
 /**
  * Lines `start..start + count` of those the filters show; `null` once the window is closed. A slice whose `version` is
