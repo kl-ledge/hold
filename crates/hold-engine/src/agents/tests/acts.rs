@@ -1022,18 +1022,61 @@ fn acting_changes_nothing_of_the_person_s() {
     assert!(r.fronts.try_recv().is_err());
 }
 
-/// What the bin would take one by one, but not together, is refused whole too, before anything.
+/// What the bin has no room for, or what nobody can measure, is refused whole too, before anything:
+/// Windows would make room by deleting what the person put there.
 #[test]
-fn recycling_too_much_at_once_is_refused_whole() {
+fn recycling_into_a_full_bin_is_refused_whole() {
     let r = rig();
     let mut agent = r.agent();
     let why = agent.refused(recycle(&[r"D:\grand", r"D:\x\a.txt", r"E:\y"]));
-    for word in [r"D:\grand", r"E:\y", "ensemble", "rien n'y a été mis"] {
+    for word in [
+        r"D:\grand",
+        r"E:\y",
+        "plus assez de place",
+        "rien n'y a été mis",
+        "vider la corbeille",
+        "delete_permanently",
+    ] {
         assert!(why.contains(word), "{why}");
     }
     assert!(!why.contains("a.txt"), "{why}");
+    let why = agent.refused(recycle(&[r"D:\x\sous", r"D:\x\a.txt"]));
+    assert!(
+        why.contains(r"D:\x\sous") && why.contains("vérifier"),
+        "{why}"
+    );
+    assert!(!why.contains("a.txt"), "{why}");
     assert!(r.fake.works().is_empty());
     agent.started(recycle(&[r"D:\grand"]));
+}
+
+/// The sizes are read before the answer, which can be long: that ends with the client, whose
+/// recycle is not started, and when Hold closes.
+#[test]
+fn measuring_for_the_bin_ends_with_the_client_or_hold() {
+    let r = rig();
+    let mut agent = r.agent();
+    agent.send(1, recycle(&[r"D:\x\sous\fond"]));
+    until("the measure", || r.fake.gate.waiting() == 1);
+    drop(agent);
+    let left = Instant::now();
+    r.gone();
+    until("its end", || r.fake.gate.waiting() == 0);
+    assert!(left.elapsed() < Duration::from_secs(2));
+    until("its threads' end", || Arc::strong_count(&r.agents) == 1);
+
+    let mut agent = r.agent();
+    agent.send(1, recycle(&[r"D:\x\sous\fond"]));
+    until("the measure", || r.fake.gate.waiting() == 1);
+    r.hub().intent_wait(|_| Effects {
+        quit: true,
+        ..Effects::default()
+    });
+    let Some(Frame { id: 1, body }) = agent.reply() else {
+        panic!("no reply to the recycle");
+    };
+    assert!(matches!(body, Reply::Failed { message } if message == "Hold se ferme."));
+    assert!(r.fake.works().is_empty());
 }
 
 /// The operation past the last one an agent may have unfinished is refused, whatever it is, and
