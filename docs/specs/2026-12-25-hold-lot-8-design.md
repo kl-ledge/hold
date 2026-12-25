@@ -154,7 +154,7 @@ La variante B, validée par la propriétaire (décision 18).
 
 ## Partie 2 : l'aperçu, les onglets, les doublons, les archives, la conversion
 
-Ces écrans n'ont pas encore de maquette : une troisième fournée les montrera (aperçu vidéo et son, fenêtre Convertir, doublons, ensembles d'onglets). Ce qui suit vaut jusqu'à elle.
+La troisième fournée de maquettes (2026-12-25) les montre : aperçu vidéo et format non lu, ensembles d'onglets, doublons, plusieurs fenêtres, Convertir, colonne Git avec étiquettes et regroupement. La modification d'archive reprend les fenêtres existantes et n'a pas d'écran propre.
 
 ### La vidéo et le son dans l'aperçu (Ctrl Q, F3)
 
