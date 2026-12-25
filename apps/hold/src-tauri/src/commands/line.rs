@@ -7,7 +7,7 @@ use super::hub;
 /// Enter in the command line: `cd`, a drive, a folder or a program, in the active pane; an
 /// empty line opens the entry under the cursor. The line goes into the history.
 #[tauri::command]
-pub async fn run_command(app: AppHandle, text: String) {
+pub fn run_command(app: AppHandle, text: String) {
     hub(&app).intent(move |core| core.run_command(&text));
 }
 

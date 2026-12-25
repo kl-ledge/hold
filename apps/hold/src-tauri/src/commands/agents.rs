@@ -9,7 +9,7 @@ use super::hub;
 
 /// « Répondre »: the question of operation `id` comes on screen.
 #[tauri::command]
-pub async fn agent_answer(app: AppHandle, id: OpId) {
+pub fn agent_answer(app: AppHandle, id: OpId) {
     hub(&app).intent(move |core| {
         core.agent_question_open(id);
         Effects::default()
@@ -18,7 +18,7 @@ pub async fn agent_answer(app: AppHandle, id: OpId) {
 
 /// « Plus tard », Escape: the agent's question on screen goes back to waiting, nothing decided.
 #[tauri::command]
-pub async fn agent_later(app: AppHandle) {
+pub fn agent_later(app: AppHandle) {
     hub(&app).intent(|core| {
         core.agent_question_close();
         Effects::default()
@@ -28,7 +28,7 @@ pub async fn agent_later(app: AppHandle) {
 /// « Supprimer définitivement » (`allow`) or « Refuser », on the deletion on screen: nothing
 /// happens if it is no longer `id`'s.
 #[tauri::command]
-pub async fn agent_approve(app: AppHandle, id: OpId, allow: bool) {
+pub fn agent_approve(app: AppHandle, id: OpId, allow: bool) {
     hub(&app).intent(move |core| core.agent_approve(id, allow));
 }
 
@@ -41,12 +41,12 @@ pub async fn agent_show(app: AppHandle, id: OpId) {
 
 /// « Annuler »: operation `id` is undone, in the queue. The alert line says why it no longer can be.
 #[tauri::command]
-pub async fn agent_undo(app: AppHandle, id: OpId) {
+pub fn agent_undo(app: AppHandle, id: OpId) {
     hub(&app).intent(move |core| core.agent_undo_pressed(id));
 }
 
 /// « Arrêter »: operation `id` stops, or never starts. The alert line says so when it is over.
 #[tauri::command]
-pub async fn agent_stop(app: AppHandle, id: OpId) {
+pub fn agent_stop(app: AppHandle, id: OpId) {
     hub(&app).intent(move |core| core.agent_stop_pressed(id));
 }

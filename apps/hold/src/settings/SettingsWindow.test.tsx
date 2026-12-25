@@ -345,11 +345,22 @@ test("a file set aside at launch: the amber banner in Général names it and ope
     />,
   );
   expect(screen.getByText("settings.json ne se lisait pas au lancement : Hold l’a mis de côté et a repris les réglages par défaut.")).toBeTruthy();
+  expect(screen.queryByText(/L’accès des agents est éteint/)).toBeNull();
   expect(screen.getByText("settings.json.bad-20261224")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Ouvrir le dossier" }));
   expect(calls).toEqual(["showBackup"]);
   fireEvent.click(screen.getByRole("button", { name: "Affichage" }));
   expect(screen.queryByText("Ouvrir le dossier")).toBeNull();
+});
+
+test("a file set aside at launch turned the agents off: its banner says so while they are", () => {
+  const file = { state: "setAside" as const, backup: "C:\\Hold\\settings.json.bad-20261224" };
+  render(<SettingsWindow settings={withValues({ agents: false }, { file })} theme={theme} />);
+  expect(
+    screen.getByText(
+      "settings.json ne se lisait pas au lancement : Hold l’a mis de côté et a repris les réglages par défaut. L’accès des agents est éteint.",
+    ),
+  ).toBeTruthy();
 });
 
 test("Rétablir: greyed with nothing to put back; its dialog lists « avant → après » and sends the reset", () => {

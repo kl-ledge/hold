@@ -161,6 +161,9 @@ struct Shared {
     limit: Arc<AtomicU64>,
     /// Copies are read back and compared, from the next operation on.
     verify: AtomicBool,
+    /// Hold is about to end: nothing starts any more. Changed under the lock of `slots`, so that
+    /// what is not seen there does not come after.
+    shut: AtomicBool,
 }
 
 /// An operation whose lanes to find, with its paths.
@@ -218,14 +221,26 @@ impl Operations {
             sink: self.sink.clone(),
             replies: Mutex::new(waiting),
         }));
-        lock(&self.shared.slots).insert(
-            job.id,
-            Slot {
-                cancel: ctl.0.cancel.clone(),
-                paused: ctl.0.paused.clone(),
-                replies,
-            },
-        );
+        {
+            let mut slots = lock(&self.shared.slots);
+            if self.shared.shut.load(Ordering::SeqCst) {
+                drop(slots);
+                let cancelled = Outcome {
+                    cancelled: true,
+                    ..Outcome::default()
+                };
+                return self.sink.done(job.id, cancelled);
+            }
+            let (cancel, paused) = (ctl.0.cancel.clone(), ctl.0.paused.clone());
+            slots.insert(
+                job.id,
+                Slot {
+                    cancel,
+                    paused,
+                    replies,
+                },
+            );
+        }
         let (source, sink, shared) = (self.source.clone(), self.sink.clone(), self.shared.clone());
         let id = job.id;
         let paths = (!job.short).then(|| job.work.paths());
@@ -387,6 +402,22 @@ impl Operations {
         for id in ids {
             self.control(id, OpControl::Cancel);
         }
+    }
+
+    /// Before Hold ends: nothing starts any more, every operation is cancelled and their threads
+    /// waited for, at most `limit`. Returns whether none is left, so that nothing is being written.
+    pub fn close(&self, limit: Duration) -> bool {
+        {
+            let _slots = lock(&self.shared.slots);
+            self.shared.shut.store(true, Ordering::SeqCst);
+        }
+        self.cancel_all();
+        self.wait_idle(limit)
+    }
+
+    /// Hold does not end after all: operations start again.
+    pub fn reopen(&self) {
+        self.shared.shut.store(false, Ordering::SeqCst);
     }
 
     /// Waits until no operation has a thread, at most `limit`. Returns whether none has.

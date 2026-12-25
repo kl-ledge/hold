@@ -1863,10 +1863,11 @@ dependencies = [
 
 [[package]]
 name = "hold"
-version = "0.8.2"
+version = "0.9.0"
 dependencies = [
  "hold-core",
  "hold-engine",
+ "hold-mcp",
  "hold-win",
  "serde_json",
  "tauri",
@@ -1878,7 +1879,7 @@ dependencies = [
 
 [[package]]
 name = "hold-archive"
-version = "0.8.2"
+version = "0.9.0"
 dependencies = [
  "bzip2",
  "chrono",
@@ -1902,7 +1903,7 @@ dependencies = [
 
 [[package]]
 name = "hold-core"
-version = "0.8.2"
+version = "0.9.0"
 dependencies = [
  "proptest",
  "regex",
@@ -1913,7 +1914,7 @@ dependencies = [
 
 [[package]]
 name = "hold-engine"
-version = "0.8.2"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "hold-archive",
@@ -1925,7 +1926,7 @@ dependencies = [
 
 [[package]]
 name = "hold-mcp"
-version = "0.8.2"
+version = "0.9.0"
 dependencies = [
  "hold-core",
  "hold-win",
@@ -1938,7 +1939,7 @@ dependencies = [
 
 [[package]]
 name = "hold-win"
-version = "0.8.2"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
