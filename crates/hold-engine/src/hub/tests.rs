@@ -25,6 +25,7 @@ use crate::watcher::{WatchEvent, WatchSource};
 
 mod archives;
 mod clip;
+mod compare;
 mod find;
 mod ops;
 mod preview;
