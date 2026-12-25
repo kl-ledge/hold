@@ -40,8 +40,8 @@ function Stop-Agent {
 
 function Invoke-Agent([string]$Method, $Params) {
     $id = ++$script:AgentCall
-    $script:Agent.StandardInput.WriteLine((@{ jsonrpc = '2.0'; id = $id; method = $Method; params = $Params } | ConvertTo-Json -Depth 8 -Compress))
-    $script:Agent.StandardInput.Flush()
+    $ask = @{ jsonrpc = '2.0'; id = $id; method = $Method; params = $Params } | ConvertTo-Json -Depth 8 -Compress
+    if (-not $script:Agent.StandardInput.WriteLineAsync($ask).Wait(30000)) { throw "hold-mcp does not read $Method within 30 s" }
     while ($true) {
         $line = $script:Agent.StandardOutput.ReadLineAsync()
         if (-not $line.Wait(30000)) { throw "hold-mcp does not answer $Method within 30 s" }

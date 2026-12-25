@@ -8,13 +8,15 @@ function Invoke-Setup([string]$Program, [string]$Arguments) {
     if (-not $setup.WaitForExit(120000)) {
         Save-Shot 'setup-stuck'
         $setup.Kill()
+        [void]$setup.WaitForExit(5000)
         throw "$(Split-Path -Leaf $Program) $Arguments still runs after 120 s"
     }
     $setup.ExitCode
 }
 
 # A client that starts hold-mcp.exe again as soon as it ends, and has it call Hold five times a
-# second, until the file $Stop is there. The job gives how many times it started it.
+# second, until the file $Stop is there. The job gives how many times it started it. Nothing it does
+# waits for ever: a hold-mcp.exe that no longer reads is ended, and the job fails.
 function Start-StubbornClient([string]$Program, [string]$Stop) {
     Start-ThreadJob -ArgumentList $Program, $Stop {
         param($Program, $Stop)
@@ -29,6 +31,14 @@ function Start-StubbornClient([string]$Program, [string]$Stop) {
         $starts = 0
         $turn = 0
         $running = $null
+        $deaf = 0
+        $say = {
+            param($Line)
+            if (-not $running.StandardInput.WriteLineAsync($Line).Wait(5000)) {
+                Set-Variable deaf ($deaf + 1) -Scope 1
+                $running.Kill()
+            }
+        }
         while (-not (Test-Path $Stop)) {
             try {
                 if (-not $running -or $running.HasExited) {
@@ -37,21 +47,32 @@ function Start-StubbornClient([string]$Program, [string]$Stop) {
                     $starts++
                     # (read, and dropped)
                     $running.BeginOutputReadLine()
-                    $running.StandardInput.WriteLine($hello)
-                    $running.StandardInput.WriteLine('{"jsonrpc":"2.0","method":"notifications/initialized"}')
+                    & $say $hello
+                    & $say '{"jsonrpc":"2.0","method":"notifications/initialized"}'
                 }
                 if (++$turn % 10 -eq 0) {
-                    $running.StandardInput.WriteLine('{"jsonrpc":"2.0","id":' + $turn + ',"method":"tools/call","params":{"name":"status","arguments":{}}}')
+                    & $say ('{"jsonrpc":"2.0","id":' + $turn + ',"method":"tools/call","params":{"name":"status","arguments":{}}}')
                 }
-                $running.StandardInput.Flush()
             }
             # (it is being replaced, or was just ended)
             catch { Write-Verbose "$_" }
             Start-Sleep -Milliseconds 20
         }
-        if ($running -and -not $running.HasExited) { $running.Kill(); $running.WaitForExit() }
+        # (with a time: without one, it also waits for whoever else has its output open)
+        if ($running -and -not $running.HasExited) { $running.Kill(); [void]$running.WaitForExit(5000) }
+        if ($deaf) { throw "hold-mcp.exe did not read its input for 5 s, $deaf times" }
         $starts
     }
+}
+
+# Ends the client, and gives how many times it started hold-mcp.exe.
+function Stop-StubbornClient($Client, [string]$Stop) {
+    Set-Content $Stop ''
+    if (-not (Wait-Job $Client -Timeout 30)) {
+        Save-Shot 'client-stuck'
+        throw "the client of hold-mcp.exe still runs 30 s after it was told to end"
+    }
+    Receive-Job $Client -AutoRemoveJob -Wait
 }
 
 # Adds a few bytes at the end of a program, which still runs: an older version, for the checks.
@@ -138,9 +159,11 @@ function Test-Installer([string]$Installer, [string]$Mcp, [string]$Exe, [string]
             [void](Wait-Until 'the client has the new hold-mcp.exe' 10 { Get-Process hold-mcp -ErrorAction Ignore })
         }
         finally {
-            Set-Content $stop ''
-            $starts = Receive-Job $client -Wait -AutoRemoveJob
+            # (said after what failed above, if something did)
+            $stuck = $null
+            try { $starts = Stop-StubbornClient $client $stop } catch { $stuck = "$_" }
         }
+        Assert-That (-not $stuck) $stuck
         Write-Host "the client started hold-mcp.exe $starts times"
         Assert-That ($starts -ge 2) 'the installer did not end the hold-mcp.exe of the client'
         Assert-That ($script:Agent.HasExited) 'the hold-mcp.exe of the agent still runs'

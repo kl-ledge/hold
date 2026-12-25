@@ -56,6 +56,8 @@ function Add-Warning([string]$Message) {
 
 function Step([string]$Name, [scriptblock]$Body) {
     $before = $script:Shots.Count
+    $script:Run.Since = [datetime]::UtcNow
+    $script:Run.Check = $Name
     $script:Warnings.Clear()
     $failure = $null
     try { & $Body | Out-Host }
@@ -73,6 +75,7 @@ function Step([string]$Name, [scriptblock]$Body) {
 . (Join-Path $PSScriptRoot 'fixtures.ps1')
 . (Join-Path $PSScriptRoot 'agents.ps1')
 . (Join-Path $PSScriptRoot 'installer.ps1')
+. (Join-Path $PSScriptRoot 'limit.ps1')
 
 # ---- starting and closing ------------------------------------------------------------
 
@@ -140,7 +143,7 @@ function Assert-Closed {
 }
 
 function Stop-Leftover {
-    if ($script:Hold -and -not $script:Hold.HasExited) { $script:Hold.Kill($true); $script:Hold.WaitForExit() }
+    if ($script:Hold -and -not $script:Hold.HasExited) { $script:Hold.Kill($true); [void]$script:Hold.WaitForExit(15000) }
 }
 
 function Save-Trace([string]$Name) {
@@ -382,6 +385,8 @@ function Wait-Answered {
 
 # ======================================================================================
 
+# (the job has 20 min: enough is left to keep the pictures and the traces. A whole run takes about 5)
+[void](Start-Limit 15 $script:Results $Out)
 try {
     if (Test-Path $Work) { Remove-Item -Recurse -Force $Work }
     New-Item -ItemType Directory $Work | Out-Null
@@ -397,8 +402,8 @@ try {
     # (what agents launch, and what starts the hold.exe beside it)
     $Mcp = Join-Path (Split-Path $Exe) 'hold-mcp.exe'
     Step 'the installer installs silently' {
-        $setup = Start-Process $Installer '/S' -PassThru -Wait
-        Assert-That ($setup.ExitCode -eq 0) "the installer's exit code is $($setup.ExitCode)"
+        $code = Invoke-Setup $Installer '/S'
+        Assert-That ($code -eq 0) "the installer's exit code is $code"
         Assert-That (Test-Path $Exe) "$Exe is not there"
         Assert-That (Test-Path $Mcp) "$Mcp is not there"
     }
@@ -896,12 +901,8 @@ catch {
 finally {
     Stop-Leftover
     if ($script:TraceFile) { Save-Trace 'last' }
-    ConvertTo-Json -Depth 5 -InputObject $script:Results | Set-Content -Encoding utf8NoBOM (Join-Path $Out 'results.json')
-    $table = @('| | Check | Pictures |', '|---|---|---|') + @($script:Results | ForEach-Object {
-            "| $($_.passed ? 'ok' : '**FAILED**') | $($_.check)$($_.failure ? " : $($_.failure -replace '\|', '/' -replace '\s+', ' ')" : '')$($_.warnings | ForEach-Object { "<br>warning: $($_ -replace '\|', '/')" }) | $($_.shots -join ', ') |"
-        })
-    $table | Out-Host
-    if ($env:GITHUB_STEP_SUMMARY) { $table | Add-Content -Encoding utf8NoBOM $env:GITHUB_STEP_SUMMARY }
+    $script:Run.Over = $true
+    Write-Results $script:Results $Out
 }
 
 $failed = @($script:Results | Where-Object { -not $_.passed }).Count
