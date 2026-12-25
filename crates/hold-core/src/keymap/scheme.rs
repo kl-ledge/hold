@@ -23,6 +23,8 @@ pub enum KeyScheme {
 /// in both schemes, reserved (decision 16).
 const NOT_YET: &[(&str, Action)] = &[
     ("Ctrl+Shift+F5", Action::CreateLink),
+    ("Shift+F2", Action::CompareFolders),
+    ("Ctrl+Shift+S", Action::SyncFolders),
     ("Ctrl+F8", Action::TreeView),
     ("Ctrl+B", Action::FlatView),
     ("F11", Action::FullScreen),
