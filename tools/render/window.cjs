@@ -5,7 +5,7 @@ const path = require("path");
 const fs = require("fs");
 const http = require("http");
 const { launch } = require("./browser.cjs");
-const { scenario, STATES, LOT3, LOT4, LOT5, LOT6 } = require("./states.cjs");
+const { scenario, STATES, LOT3, LOT4, LOT5, LOT6, BARRE } = require("./states.cjs");
 const { painter, views } = require("./fixtures.cjs");
 
 const root = path.resolve(__dirname, "../..");
@@ -94,6 +94,12 @@ async function act(page, name) {
       await page.keyboard.press("ArrowRight");
     } else await page.click(".hold-agents-chip");
   }
+  // the sidebar: the group Photos unfolded, as the mockup draws it; the narrow window's bar opened over the panes
+  if (/^barre(?!Masquee|Vide|SansSection|Lecteurs|Etroite)/.test(name)) await page.click('.hold-side-row[aria-expanded="false"] >> text=Photos');
+  if (name === "barreEtroite") {
+    await page.click("[data-side-toggle]");
+    await page.click('.hold-side-row[aria-expanded="false"] >> text=Photos');
+  }
   if (name === "visionneusezoom") {
     await page.waitForSelector(".hold-view-image:not(.is-coming)");
     for (let i = 0; i < 4; i++) await page.keyboard.press("+");
@@ -117,6 +123,9 @@ async function render(browser, base, shot) {
   if (shot.ops4) LOT4[shot.ops4](snapshot);
   // (a lot 6 scene may give its rows another face: the Attr. letters, Ext. kept in Nom)
   const six = shot.ops6 ? LOT6[shot.ops6](snapshot) : undefined;
+  // the sidebar: drawn in its own states (BARRE), as its mockup; hidden in the others, as theirs (Paramètres keeps the setting)
+  if (shot.barre) BARRE[shot.barre](snapshot);
+  else if (!shot.settingsSection) snapshot.sidebar = { ...snapshot.sidebar, settings: { ...snapshot.sidebar.settings, visible: false } };
   const rowOf = six?.row ? (id, i) => six.row(rows(id, i), i) : rows;
   // (a results tab brings its rows and their folders)
   const pages = (shot.ops5 && LOT5[shot.ops5](snapshot)) || {};
