@@ -103,6 +103,10 @@ pub trait Outside: Send + Sync + 'static {
     fn open(&self, path: &Path, from_archive: bool) -> Result<(), OpenFailure>;
     /// Quits Hold (the settings are written already).
     fn quit(&self);
+    /// The person agreed to install the update that is ready: once every operation has ended
+    /// ([`Hub::close_ops`]), the app starts the installer. Called on the `hold-intents` thread;
+    /// returns at once.
+    fn install_update(&self) {}
     /// Whether `path` is a folder (`cd`, a path typed alone in the command line). Blocks:
     /// called on a worker thread.
     fn is_dir(&self, path: &Path) -> bool;
@@ -529,9 +533,11 @@ impl Hub {
         lock(&self.inner.core).settings()
     }
 
-    /// Whether agents may connect now ([`Core::agents_may_connect`]).
+    /// Whether agents may connect now ([`Core::agents_may_connect`]): never while an update of Hold is
+    /// being installed.
     pub fn agents_may_connect(&self) -> bool {
-        lock(&self.inner.core).agents_may_connect()
+        let core = lock(&self.inner.core);
+        core.agents_may_connect() && !core.installing()
     }
 
     /// Whether an operation is under way, so that quitting asks first
@@ -615,12 +621,17 @@ impl Hub {
 
     /// Cancels every operation under way and waits for their threads, at most `limit`:
     /// before Hold exits, so that each ends between two chunks (a replace keeps the old
-    /// file). Returns whether all ended. Never on the window's thread.
+    /// file, a new one that is not whole goes). None starts from then on. Returns whether all ended.
+    /// Never on the window's thread.
     pub fn close_ops(&self, limit: Duration) -> bool {
-        self.inner.ops.as_ref().is_none_or(|ops| {
-            ops.cancel_all();
-            ops.wait_idle(limit)
-        })
+        self.inner.ops.as_ref().is_none_or(|ops| ops.close(limit))
+    }
+
+    /// Hold does not exit after all: operations start again.
+    pub fn reopen_ops(&self) {
+        if let Some(ops) = &self.inner.ops {
+            ops.reopen();
+        }
     }
 
     /// Stops the name index as Hold exits: it saves what changed (this may block on the
@@ -978,6 +989,9 @@ impl Inner {
             for job in fx.properties {
                 menus.properties(job);
             }
+        }
+        if fx.install {
+            self.out.install_update();
         }
         if fx.quit {
             self.quitting.store(true, Ordering::SeqCst);

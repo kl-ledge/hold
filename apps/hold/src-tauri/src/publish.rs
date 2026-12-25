@@ -262,6 +262,10 @@ impl Outside for TauriOut {
         }
     }
 
+    fn install_update(&self) {
+        crate::update::install_later(&self.app);
+    }
+
     fn log(&self, line: &str) {
         eprintln!("{line}");
         if let Some(file) = &self.log_file {

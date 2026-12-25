@@ -396,14 +396,23 @@ pub fn delete_prompt(sources: &[Source]) -> String {
 pub const BIN_REFUSES: &str =
     "Ces éléments ne peuvent pas aller à la corbeille : ils seront supprimés définitivement.";
 
-/// Quitting with operations under way: `Quitter arrête 2 opérations. Ce qui est déjà copié
-/// reste.`
-pub fn quit_prompt(n: usize) -> String {
+/// Quitting with `n` operations under way: `Quitter arrête 2 opérations. Ce qui est déjà copié
+/// reste.` `Installer`, for an `update` of Hold. They may all end while the window asks.
+pub fn quit_prompt(n: usize, update: bool) -> String {
+    match (n, update) {
+        (0, false) => return "Hold peut se fermer.".into(),
+        (0, true) => return "La mise à jour peut s'installer.".into(),
+        _ => {}
+    }
     format!(
-        "Quitter arrête {}. Ce qui est déjà copié reste.",
+        "{} arrête {}. Ce qui est déjà copié reste.",
+        if update { "Installer" } else { "Quitter" },
         counted(n, "opération", "opérations")
     )
 }
+
+/// The update of Hold given up, for now.
+pub const UPDATE_PUT_OFF: &str = "La mise à jour n'a pas commencé : une opération ne s'arrête pas. Réessayez quand elle sera finie.";
 
 /// A conflict: `« rapport.pdf » existe déjà dans E:\Sauvegarde.`
 pub fn conflict_text(name: &str, folder: &Path) -> String {
@@ -580,7 +589,7 @@ mod tests {
             "Supprimer définitivement « rapport.pdf » ? Cette suppression ne s'annule pas."
         );
         assert_eq!(
-            quit_prompt(2),
+            quit_prompt(2, false),
             "Quitter arrête 2 opérations. Ce qui est déjà copié reste."
         );
         assert_eq!(
