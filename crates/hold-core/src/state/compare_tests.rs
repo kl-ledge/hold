@@ -5,12 +5,14 @@
 use std::path::PathBuf;
 
 use super::archive_tests::entered;
-use super::tests::{file, listed, tab_view};
+use super::tests::{dir, file, listed, tab_view};
 use super::*;
 use crate::compare::{self, Facts, Filters, Line, Side, Sign, Why};
-use crate::format::NBSP;
+use crate::entry::Entry;
+use crate::format::{NBSP, size_fr};
 use crate::keymap::Action;
 use crate::listing::ListError;
+use crate::ops::{About, Done, OnConflict, Outcome, Resolve, Source, Stamp, Work};
 use crate::search::{Advanced, Places};
 use crate::settings::{CompareOptions, PaneSession, Session, Settings, TabSession};
 
@@ -515,4 +517,607 @@ fn close_stops_the_comparison() {
     let (mut core, id) = compared();
     assert!(!core.compare_close(id).compare_stop, "nothing ran");
     assert!(act(&mut core, Action::CompareFolders).compare.is_some());
+}
+
+// ---- « Synchroniser… » (PR 5) ----
+
+fn p(s: &str) -> PathBuf {
+    PathBuf::from(s)
+}
+
+/// The window open, its comparison done with `lines`, « Asymétrique » as `asymmetric`.
+fn compared_with(lines: Vec<Line>, asymmetric: bool) -> (Core, u64) {
+    let (mut core, job) = opened();
+    core.on_compare_found(job.token, lines, 10);
+    core.on_compare_done(job.token, CompareEnd::default());
+    let v = view(&core);
+    if asymmetric {
+        let choices = CompareChoices {
+            asymmetric: true,
+            ..v.options
+        };
+        assert!(core.compare_set(v.id, choices).compare.is_none());
+    }
+    (core, v.id)
+}
+
+fn confirm(core: &Core) -> SyncConfirmView {
+    view(core).confirm.expect("the confirmation is open")
+}
+
+/// « Synchroniser… », the recycle bin answering `refused`: the confirmation then.
+fn sync_asked(core: &mut Core, id: u64, refused: &[&str]) -> SyncConfirmView {
+    let fx = core.compare_sync(id);
+    if let Some(job) = fx.bin_checks.first() {
+        let refused = refused.iter().map(|s| p(s)).collect();
+        assert!(core.on_bin_check(job.check, refused).is_empty());
+    }
+    confirm(core)
+}
+
+/// « Synchroniser »: the one operation it starts.
+fn sync_go(core: &mut Core, id: u64) -> OpJob {
+    let fx = core.compare_sync_go(id);
+    assert_eq!(fx.ops.len(), 1, "one operation");
+    assert!(core.snapshot().compare.is_none(), "the window is closed");
+    fx.ops.into_iter().next().expect("an operation")
+}
+
+struct Synced {
+    copies: Vec<(PathBuf, PathBuf)>,
+    bin: Vec<(Source, Stamp)>,
+    answers: Vec<(PathBuf, Resolve)>,
+    asked: Vec<About>,
+}
+
+fn synced(work: &Work) -> Synced {
+    match work {
+        Work::Sync {
+            left,
+            right,
+            copies,
+            bin,
+            on_conflict,
+            answers,
+            asked,
+        } => {
+            assert_eq!((left, right), (&p(r"D:\a"), &p(r"E:\b")));
+            assert_eq!(*on_conflict, OnConflict::ReplaceSame);
+            Synced {
+                copies: (copies.iter())
+                    .map(|c| (c.source.path.clone(), c.dest.clone()))
+                    .collect(),
+                bin: bin.clone(),
+                answers: answers.clone(),
+                asked: asked.clone(),
+            }
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+fn seen(f: &Facts) -> Stamp {
+    Stamp {
+        dir: false,
+        size: f.size,
+        modified_ms: f.modified_ms,
+        id: None,
+    }
+}
+
+/// Each way to its folder, at the roots and below: → into the right's same folder, ← into the
+/// left's; = and ≠ without a way copy nothing.
+fn ways_lines() -> Vec<Line> {
+    vec![
+        line(
+            "",
+            Some(facts("budget.xlsx", 2048)),
+            Some(facts("budget.xlsx", 1024)),
+            Sign::Right,
+        ),
+        line("Photos", Some(facts("neuf.jpg", 100)), None, Sign::Right),
+        line(
+            r"Photos\2024",
+            None,
+            Some(facts("vieux.png", 300)),
+            Sign::Left,
+        ),
+        line(
+            "",
+            Some(facts("membres.csv", 10)),
+            Some(facts("membres.csv", 10)),
+            Sign::Equal,
+        ),
+        line(
+            "",
+            Some(facts("logo.svg", 9)),
+            Some(facts("logo.svg", 8)),
+            Sign::Differs,
+        ),
+    ]
+}
+
+#[test]
+fn the_plan_copies_each_way_into_its_folder() {
+    let (mut core, id) = compared_with(ways_lines(), false);
+    let c = sync_asked(&mut core, id, &[]);
+    assert!(!c.checking && c.can_go);
+    assert_eq!(c.bin, None, "nothing goes to the bin");
+    assert_eq!(c.button, "Synchroniser");
+    let job = sync_go(&mut core, id);
+    let s = synced(&job.work);
+    assert_eq!(
+        s.copies,
+        [
+            (p(r"D:\a\budget.xlsx"), p(r"E:\b")),
+            (p(r"D:\a\Photos\neuf.jpg"), p(r"E:\b\Photos")),
+            (p(r"E:\b\Photos\2024\vieux.png"), p(r"D:\a\Photos\2024")),
+        ]
+    );
+    assert!(s.bin.is_empty());
+    // « Remplacer » given beforehand for the file seen at the copy's place, and for it only
+    assert_eq!(s.answers, [(p(r"E:\b\budget.xlsx"), Resolve::Replace)]);
+    assert_eq!(
+        s.asked,
+        [About {
+            source: p(r"E:\b\budget.xlsx"),
+            there: seen(&facts("budget.xlsx", 1024)),
+        }]
+    );
+    assert!(!job.short, "through the queue");
+}
+
+#[test]
+fn asymmetric_bins_holds_and_greys_the_left() {
+    let lines = vec![
+        line("", Some(facts("a.txt", 5)), None, Sign::Right),
+        // only on the right: × in « Asymétrique »
+        line("Docs", None, Some(facts("x.tmp", 700)), Sign::Left),
+        // a ← held: not copied
+        line(
+            "",
+            Some(facts("b.txt", 1)),
+            Some(facts("b.txt", 2)),
+            Sign::Left,
+        ),
+    ];
+    let (mut core, id) = compared_with(lines, true);
+    let c = sync_asked(&mut core, id, &[]);
+    assert!(
+        !c.to_left.enabled && !c.to_left.on,
+        "greyed in « Asymétrique »"
+    );
+    assert_eq!(c.to_left.label, "Copier vers la gauche : aucun fichier");
+    assert_eq!(
+        c.to_left.extra.as_deref(),
+        Some("Asymétrique : la gauche ne change pas.")
+    );
+    assert_eq!(
+        c.to_right.label,
+        format!("Copier vers la droite : 1 fichier, {}", size_fr(5))
+    );
+    let bin = c.bin.expect("something goes to the bin");
+    assert_eq!(
+        bin.label,
+        format!(
+            "Envoyer à la corbeille, à droite : 1 fichier, {}",
+            size_fr(700)
+        )
+    );
+    assert_eq!(
+        bin.extra.as_deref(),
+        Some("Ils n’existent qu’à droite. Ctrl Z les rend.")
+    );
+    assert_eq!(c.bin_paths, [r"E:\b\Docs\x.tmp"]);
+    assert_eq!(c.button, "Synchroniser et supprimer 1 fichier");
+    let s = synced(&sync_go(&mut core, id).work);
+    assert_eq!(s.copies, [(p(r"D:\a\a.txt"), p(r"E:\b"))]);
+    assert_eq!(
+        s.bin,
+        [(
+            Source::new(&p(r"E:\b\Docs"), "x.tmp", false),
+            seen(&facts("x.tmp", 700))
+        )]
+    );
+    assert!(s.answers.is_empty());
+}
+
+#[test]
+fn an_unchecked_box_leaves_its_part_out() {
+    let mut lines = ways_lines();
+    lines.push(line("", None, Some(facts("seul.tmp", 4)), Sign::Left));
+    lines.push(line("", None, Some(facts("autre.tmp", 4)), Sign::Left));
+    let (mut core, id) = compared_with(lines, true);
+    let c = sync_asked(&mut core, id, &[]);
+    // (`vieux.png`, only on the right, is × too)
+    assert_eq!(c.button, "Synchroniser et supprimer 3 fichiers");
+    assert!(c.to_right.on && c.to_right.enabled);
+    core.compare_sync_set(id, SyncPart::Bin, false);
+    let c = confirm(&core);
+    assert_eq!(c.button, "Synchroniser", "no deletion left");
+    assert!(!c.bin.expect("still listed").on);
+    core.compare_sync_set(id, SyncPart::Right, false);
+    let c = confirm(&core);
+    assert!(!c.to_right.on);
+    assert!(!c.can_go, "nothing left to do");
+    assert!(core.compare_sync_go(id).ops.is_empty());
+    core.compare_sync_set(id, SyncPart::Bin, true);
+    let s = synced(&sync_go(&mut core, id).work);
+    assert!(s.copies.is_empty(), "the right copies left out");
+    assert!(s.answers.is_empty() && s.asked.is_empty());
+    assert_eq!(s.bin.len(), 3);
+}
+
+#[test]
+fn without_asymmetric_the_left_box_copies() {
+    let (mut core, id) = compared_with(ways_lines(), false);
+    let c = sync_asked(&mut core, id, &[]);
+    assert!(c.to_left.enabled && c.to_left.on && c.to_left.extra.is_none());
+    core.compare_sync_set(id, SyncPart::Left, false);
+    let s = synced(&sync_go(&mut core, id).work);
+    assert_eq!(s.copies.len(), 2, "the left copy left out");
+}
+
+#[test]
+fn nothing_to_do_greys_both_copies() {
+    let lines = vec![line("", None, Some(facts("x.tmp", 1)), Sign::Left)];
+    let (mut core, id) = compared_with(lines, true);
+    let c = sync_asked(&mut core, id, &[]);
+    assert!(!c.to_right.enabled && !c.to_right.on);
+    assert_eq!(c.to_right.label, "Copier vers la droite : aucun fichier");
+    assert!(c.can_go);
+}
+
+#[test]
+fn sync_waits_for_the_recycle_bin() {
+    let mut lines = ways_lines();
+    lines.push(line("", None, Some(facts("seul.tmp", 4)), Sign::Left));
+    let (mut core, id) = compared_with(lines, true);
+    let fx = core.compare_sync(id);
+    assert_eq!(fx.bin_checks.len(), 1);
+    // the items to the bin and the files the copies would replace
+    assert_eq!(
+        fx.bin_checks[0].paths,
+        [
+            p(r"E:\b\Photos\2024\vieux.png"),
+            p(r"E:\b\seul.tmp"),
+            p(r"E:\b\budget.xlsx")
+        ]
+    );
+    let c = confirm(&core);
+    assert!(c.checking && !c.can_go);
+    assert!(
+        core.compare_sync_go(id).ops.is_empty(),
+        "not before the answer"
+    );
+    // the lines do not change meanwhile
+    let before = view(&core).version;
+    core.compare_way(id, 0);
+    core.compare_run(id);
+    assert_eq!(view(&core).version, before);
+    // another window's answer is not its own
+    let check = fx.bin_checks[0].check;
+    core.on_bin_check(check + 100, vec![]);
+    assert!(confirm(&core).checking);
+    core.on_bin_check(check, vec![]);
+    let c = confirm(&core);
+    assert!(!c.checking && c.can_go && c.notes.is_empty());
+}
+
+#[test]
+fn a_deletion_the_bin_refuses_stays_and_is_never_deleted() {
+    let lines = vec![
+        line("", None, Some(facts("un.tmp", 4)), Sign::Left),
+        line("", None, Some(facts("deux.tmp", 4)), Sign::Left),
+        line("", None, Some(facts("trois.tmp", 4)), Sign::Left),
+        line("", Some(facts("a.txt", 5)), None, Sign::Right),
+    ];
+    let (mut core, id) = compared_with(lines.clone(), true);
+    let c = sync_asked(&mut core, id, &[r"E:\b\un.tmp", r"e:\B\DEUX.tmp"]);
+    assert_eq!(
+        c.notes,
+        ["2 fichiers ne vont pas dans la corbeille de E: : ils restent."]
+    );
+    assert_eq!(c.bin_paths, [r"E:\b\trois.tmp"]);
+    assert_eq!(c.button, "Synchroniser et supprimer 1 fichier");
+    let job = sync_go(&mut core, id);
+    let s = synced(&job.work);
+    assert_eq!(
+        s.bin
+            .iter()
+            .map(|(s, _)| s.path.clone())
+            .collect::<Vec<_>>(),
+        [p(r"E:\b\trois.tmp")]
+    );
+    assert!(!matches!(job.work, Work::Delete { .. }));
+
+    // all refused: nothing goes to the bin, and no deletion either
+    let (mut core, id) = compared_with(lines[..1].to_vec(), true);
+    let c = sync_asked(&mut core, id, &[r"E:\b\un.tmp"]);
+    assert_eq!(
+        c.notes,
+        ["1 fichier ne va pas dans la corbeille de E: : il reste."]
+    );
+    assert_eq!(c.bin, None);
+    assert_eq!(c.button, "Synchroniser");
+    assert!(!c.can_go, "nothing left to do");
+    let fx = core.compare_sync_go(id);
+    assert!(fx.ops.is_empty());
+    assert!(
+        !fx.ops.iter().any(|o| matches!(o.work, Work::Delete { .. })),
+        "never a deletion for good"
+    );
+}
+
+#[test]
+fn a_replaced_file_the_bin_refuses_is_said() {
+    let (mut core, id) = compared_with(ways_lines(), false);
+    let c = sync_asked(&mut core, id, &[r"E:\b\budget.xlsx"]);
+    assert_eq!(
+        c.notes,
+        [
+            "Sur E:, la corbeille ne prend pas les fichiers remplacés : ils seront effacés, et \
+          Ctrl Z ne les rendra pas."
+        ]
+    );
+    // the copy stays (lot 3's rule)
+    let s = synced(&sync_go(&mut core, id).work);
+    assert_eq!(s.copies.len(), 3);
+    assert_eq!(s.answers.len(), 1);
+}
+
+#[test]
+fn the_sync_is_one_operation_and_one_undo() {
+    let lines = vec![
+        line(
+            "",
+            Some(facts("budget.xlsx", 2048)),
+            Some(facts("budget.xlsx", 1024)),
+            Sign::Right,
+        ),
+        line("", None, Some(facts("seul.tmp", 4)), Sign::Left),
+    ];
+    let (mut core, id) = compared_with(lines, true);
+    sync_asked(&mut core, id, &[]);
+    let job = sync_go(&mut core, id);
+    assert!(matches!(job.work, Work::Sync { .. }));
+    core.on_op_done(
+        job.id,
+        Outcome {
+            done: vec![
+                Done::Binned {
+                    from: p(r"E:\b\budget.xlsx"),
+                    bin: p(r"E:\$R1.xlsx"),
+                },
+                Done::Copied {
+                    from: p(r"D:\a\budget.xlsx"),
+                    to: p(r"E:\b\budget.xlsx"),
+                },
+                Done::Binned {
+                    from: p(r"E:\b\seul.tmp"),
+                    bin: p(r"E:\$R2.tmp"),
+                },
+            ],
+            ..Outcome::default()
+        },
+    );
+    assert!(core.snapshot().ops.can_undo);
+    let undo = act(&mut core, Action::Undo).ops;
+    assert_eq!(undo.len(), 1, "one undo");
+    assert!(
+        matches!(&undo[0].work, Work::Steps(steps) if steps.len() == 3),
+        "{:?}",
+        undo[0].work
+    );
+    assert!(!core.snapshot().ops.can_undo, "one entry in the history");
+}
+
+#[test]
+fn back_closes_the_confirmation_and_close_both() {
+    let (mut core, id) = compared_with(ways_lines(), false);
+    sync_asked(&mut core, id, &[]);
+    core.compare_sync_back(id);
+    assert!(view(&core).confirm.is_none());
+    assert!(core.snapshot().compare.is_some());
+    sync_asked(&mut core, id, &[]);
+    core.compare_close(id);
+    assert!(core.snapshot().compare.is_none());
+}
+
+#[test]
+fn sync_needs_something_to_do_and_no_comparison_running() {
+    let (mut core, job) = opened();
+    let id = view(&core).id;
+    core.on_compare_found(job.token, ways_lines(), 3);
+    assert!(core.compare_sync(id).is_empty());
+    assert!(view(&core).confirm.is_none(), "the comparison runs");
+    core.on_compare_done(job.token, CompareEnd::default());
+    let equal = vec![line(
+        "",
+        Some(facts("m.csv", 1)),
+        Some(facts("m.csv", 1)),
+        Sign::Equal,
+    )];
+    let (mut core, id) = compared_with(equal, false);
+    core.compare_sync(id);
+    assert!(view(&core).confirm.is_none(), "nothing to do");
+}
+
+/// Two panes listed: `D:\a` with `left`, `E:\b` with `right`.
+fn two_listed(left: Vec<Entry>, right: Vec<Entry>) -> Core {
+    let settings = Settings {
+        session: Session {
+            panes: vec![pane(r"D:\a"), pane(r"E:\b")],
+            active_pane: 0,
+            split: true,
+        },
+        ..Settings::default()
+    };
+    let mut core = Core::new(settings, PathBuf::from(r"D:\a"), Env::plain());
+    let fx = core.start();
+    let mut sides = [Some(left), Some(right)];
+    for job in &fx.list {
+        let p = (0..2)
+            .find(|&p| core.panes[p].tabs[0].id == job.tab)
+            .expect("a pane's listing");
+        let entries = sides[p].take().expect("one listing per pane");
+        super::tests::Feed::new(job.clone()).batch(&mut core, entries, true);
+    }
+    core
+}
+
+/// The names marked in pane `p`.
+fn marked(core: &Core, p: usize) -> Vec<String> {
+    let tab = &core.panes[p].tabs[0];
+    let mut out: Vec<String> = (tab.list.entries.iter().enumerate())
+        .filter(|(i, _)| tab.marks.is(*i as u32))
+        .map(|(_, e)| e.name.to_string())
+        .collect();
+    out.sort();
+    out
+}
+
+fn open_on(core: &mut Core, lines: Vec<Line>, asymmetric: bool) -> u64 {
+    let job = act(core, Action::CompareFolders)
+        .compare
+        .expect("a comparison");
+    core.on_compare_found(job.token, lines, 10);
+    core.on_compare_done(job.token, CompareEnd::default());
+    let v = view(core);
+    if asymmetric {
+        let choices = CompareChoices {
+            asymmetric: true,
+            ..v.options
+        };
+        core.compare_set(v.id, choices);
+    }
+    v.id
+}
+
+#[test]
+fn mark_marks_what_each_side_would_copy() {
+    let mut core = two_listed(
+        vec![
+            file("budget.xlsx", 2),
+            file("statuts.pdf", 1),
+            dir("Photos"),
+            file("membres.csv", 1),
+            file("logo.svg", 1),
+        ],
+        vec![
+            file("budget.xlsx", 1),
+            file("brouillon.docx", 1),
+            dir("photos"),
+            file("membres.csv", 1),
+            file("logo.svg", 1),
+        ],
+    );
+    let lines = vec![
+        line(
+            "",
+            Some(facts("budget.xlsx", 2)),
+            Some(facts("budget.xlsx", 1)),
+            Sign::Right,
+        ),
+        line("", Some(facts("statuts.pdf", 1)), None, Sign::Right),
+        line("", None, Some(facts("brouillon.docx", 1)), Sign::Left),
+        line(
+            "",
+            Some(facts("membres.csv", 1)),
+            Some(facts("membres.csv", 1)),
+            Sign::Equal,
+        ),
+        line(
+            "",
+            Some(facts("logo.svg", 1)),
+            Some(facts("logo.svg", 2)),
+            Sign::Differs,
+        ),
+        // under a folder both sides have: the folder is marked on the left
+        line(
+            r"PHOTOS\2024",
+            Some(facts("neuf.jpg", 1)),
+            None,
+            Sign::Right,
+        ),
+    ];
+    let id = open_on(&mut core, lines, false);
+    core.compare_mark(id);
+    assert!(core.snapshot().compare.is_none(), "the window is closed");
+    assert_eq!(marked(&core, 0), ["Photos", "budget.xlsx", "statuts.pdf"]);
+    assert_eq!(marked(&core, 1), ["brouillon.docx"]);
+}
+
+#[test]
+fn mark_leaves_bin_and_held_lines() {
+    let mut core = two_listed(
+        vec![file("vieux.txt", 1)],
+        vec![file("vieux.txt", 2), file("seul.tmp", 1)],
+    );
+    let lines = vec![
+        line(
+            "",
+            Some(facts("vieux.txt", 1)),
+            Some(facts("vieux.txt", 2)),
+            Sign::Left,
+        ),
+        line("", None, Some(facts("seul.tmp", 1)), Sign::Left),
+    ];
+    let id = open_on(&mut core, lines, true);
+    core.compare_mark(id);
+    assert!(core.snapshot().compare.is_none());
+    assert!(marked(&core, 0).is_empty());
+    assert!(marked(&core, 1).is_empty(), "× and held ← are not marked");
+}
+
+/// The file a preview job reads.
+fn previewed(fx: &Effects) -> PathBuf {
+    let job = fx.preview.clone().flatten().expect("a file read");
+    job.path
+}
+
+#[test]
+fn f3_views_the_left_file_and_next_the_right_one() {
+    let (mut core, id) = compared_with(ways_lines(), false);
+    let fx = core.compare_view(id, 0);
+    assert_eq!(previewed(&fx), p(r"D:\a\budget.xlsx"));
+    let s = core.snapshot();
+    let viewer = s.viewer.expect("the viewer is open");
+    assert!(viewer.can_next && viewer.can_previous);
+    assert!(s.compare.is_some(), "the window stays under it");
+    // the viewer's keys reach it, the window open
+    let fx = act(&mut core, Action::ViewerNext);
+    assert_eq!(previewed(&fx), p(r"E:\b\budget.xlsx"));
+    let fx = act(&mut core, Action::ViewerPrevious);
+    assert_eq!(previewed(&fx), p(r"D:\a\budget.xlsx"));
+    // closing it gives the window back
+    act(&mut core, Action::ViewerClose);
+    let s = core.snapshot();
+    assert!(s.viewer.is_none());
+    assert_eq!(s.compare.map(|c| c.id), Some(id));
+    // and keys go to the window again: none act
+    assert!(act(&mut core, Action::ViewerNext).is_empty());
+}
+
+#[test]
+fn f3_views_the_right_file_when_the_left_is_missing() {
+    let (mut core, id) = compared_with(ways_lines(), false);
+    let fx = core.compare_view(id, 2);
+    assert_eq!(previewed(&fx), p(r"E:\b\Photos\2024\vieux.png"));
+    let viewer = core.snapshot().viewer.expect("the viewer is open");
+    assert!(!viewer.can_next && !viewer.can_previous, "no other side");
+    assert!(act(&mut core, Action::ViewerNext).preview.is_none());
+}
+
+#[test]
+fn f3_does_nothing_on_a_folder() {
+    let mut folder = facts("Archives", 0);
+    folder.dir = true;
+    let (mut core, id) = compared_with(vec![line("", Some(folder), None, Sign::Right)], false);
+    let fx = core.compare_view(id, 0);
+    assert!(fx.preview.is_none());
+    assert!(core.snapshot().viewer.is_none());
+    // nor for another window, nor past the lines
+    assert!(core.compare_view(id + 1, 0).preview.is_none());
+    assert!(core.compare_view(id, 9).preview.is_none());
 }
