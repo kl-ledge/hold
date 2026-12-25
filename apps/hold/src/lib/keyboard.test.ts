@@ -569,6 +569,31 @@ function keydownIn(views: Partial<ViewKeys>, init: KeyboardEventInit, target: HT
   return { ran, event, line, views: all };
 }
 
+test("while the measure has the keyboard (Tab, decision 70), the keys of the table go to Rust and nothing is typed (decision 71)", () => {
+  const usage = { usage: true };
+  for (const [init, action] of [
+    [{ key: "ArrowDown", code: "ArrowDown" }, "down"],
+    [{ key: "Tab", code: "Tab" }, "otherPane"],
+    // (Rust drops it while the measure has the keys: F8 never aims at a hidden cursor)
+    [{ key: "F8", code: "F8" }, "delete"],
+  ] as const) {
+    const { ran, event } = keydownIn(usage, init);
+    expect(ran, init.key).toEqual([action]);
+    expect(event.defaultPrevented, init.key).toBe(true);
+  }
+  for (const init of [
+    { key: "a", code: "KeyA" },
+    { key: "é", code: "Digit2" },
+  ]) {
+    const { ran, event, line } = keydownIn(usage, init);
+    expect(ran, init.key).toEqual([]);
+    expect(event.defaultPrevented, init.key).toBe(true);
+    expect(line.type, init.key).not.toHaveBeenCalled();
+  }
+  // (without Tab, the list keeps its letters: they go to the command line)
+  expect(keydownIn({ usage: false }, { key: "a", code: "KeyA" }).line.type).toHaveBeenCalledWith("a");
+});
+
 test("while the viewer is open only its keys act, and nothing reaches the panes or the command line", () => {
   const viewer = { viewer: true };
   for (const [init, action] of [

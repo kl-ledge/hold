@@ -209,6 +209,8 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     multiRename: null,
     // lot 8: « Comparer les dossiers » closed
     compare: null,
+    // lot 8: « Utilisation du disque » closed
+    diskUsage: null,
     // lot 6: the settings as Rust's fixture has them, and Hold's coral (the theme is the URL's)
     // (saved: the fixture pins a disk full in `notSaved`, the « non-enregistre » states put theirs with `ops6`)
     settings: { ...structuredClone(FIXTURE.settings), notSaved: null },
@@ -2031,3 +2033,126 @@ for (const name of ["renommage", "renommage-refuse"])
     [720, 420],
   ])
     STATES.push({ name: `${name}-${size[0]}x${size[1]}`, state: "normal", split: true, ops6: name, size });
+
+// ---- Lot 8: Ctrl Maj U, « Utilisation du disque » (docs/mockups/lot-8, scene « Utilisation du disque ») ----
+// The view as `disk_usage_view` writes it (crates/hold-core/src/state/disk_usage.rs): sizes in bytes, the map in 0..1.
+
+const MiB = 1024 * 1024;
+const GiB = 1024 * MiB;
+/** The mockup's berth: its sizes, its files counted roughly. */
+const USAGE = {
+  name: "berth",
+  items: [
+    {
+      name: "target",
+      items: [
+        { name: "debug", items: [{ name: "deps", size: 0.71 * GiB }, { name: "build", size: 0.24 * GiB }, { name: "incremental", size: 0.16 * GiB }] },
+        { name: "release", items: [{ name: "deps", size: 0.17 * GiB }, { name: "build", size: 0.05 * GiB }] },
+      ],
+    },
+    { name: "node_modules", items: [{ name: ".pnpm", size: 588 * MiB }, { name: "@tauri-apps", size: 21 * MiB }, { name: "typescript", size: 9 * MiB }] },
+    { name: ".git", items: [{ name: "objects", size: 231 * MiB }, { name: "lfs", size: 6 * MiB }] },
+    { name: "apps", items: [{ name: "hold", size: 71 * MiB }, { name: "berth", size: 25 * MiB }] },
+    { name: "crates", size: 41 * MiB },
+    { name: "docs", size: 18 * MiB },
+    { name: "tools", size: 3.2 * MiB },
+    { name: "Cargo.lock", file: true, size: 0.12 * MiB },
+    { name: "CHANGELOG.md", file: true, size: 0.011 * MiB },
+    { name: "README.md", file: true, size: 0.01 * MiB },
+  ],
+};
+const usageSize = (n) => Math.round(n.size ?? n.items.reduce((sum, x) => sum + usageSize(x), 0));
+const usageFiles = (n) => (n.items ? n.items.reduce((sum, x) => sum + usageFiles(x), 0) : n.file ? 1 : Math.max(3, Math.round(n.size / 190000)));
+const usageFolders = (n) => (n.items ? n.items.reduce((sum, x) => sum + (x.file ? 0 : 1) + usageFolders(x), 0) : 0);
+/** Squarify in the unit square, as the core does (the mockup's, in 0..1). */
+function usageSquarify(weights) {
+  const out = [];
+  const total = weights.reduce((sum, v) => sum + v, 0);
+  let [x, y, w, h] = [0, 0, 1, 1];
+  let rest = weights.map((v, i) => ({ i, a: v / total }));
+  while (rest.length) {
+    const short = Math.min(w, h);
+    let row = [rest[0]];
+    let worst = Infinity;
+    for (let k = 1; k <= rest.length; k++) {
+      const r = rest.slice(0, k);
+      const sum = r.reduce((t, it) => t + it.a, 0);
+      const wr = Math.max(...r.map((it) => Math.max((short * short * it.a) / (sum * sum), (sum * sum) / (short * short * it.a))));
+      if (wr > worst) break;
+      worst = wr;
+      row = r;
+    }
+    const sum = row.reduce((t, it) => t + it.a, 0);
+    const thick = sum / short;
+    let off = 0;
+    for (const it of row) {
+      const len = it.a / thick;
+      out.push(w >= h ? { i: it.i, x, y: y + off, w: thick, h: len } : { i: it.i, x: x + off, y, w: len, h: thick });
+      off += len;
+    }
+    if (w >= h) [x, w] = [x + thick, w - thick];
+    else [y, h] = [y + thick, h - thick];
+    rest = rest.slice(row.length);
+  }
+  return out;
+}
+/**
+ * The measure of `node`, seen at `path`.
+ * @param node - A folder of USAGE.
+ * @param path - Its path.
+ * @param more - The fields a scene changes.
+ * @returns The `DiskUsageView`.
+ */
+function usageView(node, path, more = {}) {
+  const total = usageSize(node);
+  const lines = node.items
+    .map((it) => ({ name: it.name, size: usageSize(it), files: usageFiles(it), dir: !it.file }))
+    .sort((a, b) => b.size - a.size || a.name.localeCompare(b.name));
+  const big = lines.filter((l) => l.size / total >= 0.004).length;
+  const rest = lines.slice(big).reduce((sum, l) => sum + l.size, 0);
+  const weights = [...lines.slice(0, big).map((l) => l.size), ...(rest > 0 ? [rest] : [])];
+  const cells = usageSquarify(weights).map((c) => ({
+    row: c.i < big ? c.i : null,
+    rest: c.i < big ? 0 : lines.length - big,
+    x: c.x,
+    y: c.y,
+    w: c.w,
+    h: c.h,
+  }));
+  return {
+    path,
+    running: false,
+    filesSoFar: usageFiles(node),
+    total,
+    files: usageFiles(node),
+    folders: usageFolders(node),
+    rows: lines.map((l) => ({ ...l, share: total ? l.size / total : 0 })),
+    cells,
+    cursor: 0,
+    keys: false,
+    canGoUp: false,
+    unreadable: 0,
+    onlineOnly: 0,
+    stopped: false,
+    gone: false,
+    ...more,
+  };
+}
+const BERTH = "D:\\Projets\\berth";
+LOT6.mesure = (s) => (s.diskUsage = usageView(USAGE, BERTH));
+// Tab: the keyboard in the measure, its cursor on node_modules
+LOT6["mesure-clavier"] = (s) => (s.diskUsage = usageView(USAGE, BERTH, { keys: true, cursor: 1 }));
+// the walk goes on: only the measured folder's entries, those finished so far (decisions 75, 78)
+LOT6["mesure-encours"] = (s) => {
+  const seen = { ...USAGE, items: USAGE.items.filter((it) => !["target", "node_modules"].includes(it.name)) };
+  s.diskUsage = usageView(seen, BERTH, { running: true, filesSoFar: 4200, files: 4200, folders: 0 });
+};
+// into target, stopped, with what it could not count
+LOT6["mesure-dossier"] = (s) =>
+  (s.diskUsage = usageView(USAGE.items[0], `${BERTH}\\target`, { canGoUp: true, stopped: true, unreadable: 3, onlineOnly: 12 }));
+for (const name of ["mesure", "mesure-clavier", "mesure-encours", "mesure-dossier"])
+  for (const size of [
+    [1180, 760],
+    [720, 760],
+  ])
+    STATES.push({ name: `${name}-${size[0]}`, state: "normal", split: true, ops6: name, size });
