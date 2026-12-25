@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { agentApprove, agentLater } from "../lib/ipc";
 import { send } from "../lib/send";
 import type { ApprovalItem, ApprovalView } from "../lib/snapshot";
-import { AgentLogo, type AgentFace } from "./agentLogos";
+import { AgentLogo, agentName, type AgentFace } from "./agentLogos";
 import { keepFocus, keepRun, modalKey, tabWithin } from "./modalKeys";
 import { useArmed } from "./useArmed";
 
@@ -74,7 +74,7 @@ export function AgentApproval({ approval, items, face }: { approval: ApprovalVie
           <div className="hold-modal-title">{title}</div>
         </div>
         <div id={sentence} className="hold-modal-text">
-          <b className="hold-agents-asker">{approval.agent}</b> le demande. {fate(items)}
+          <b className="hold-agents-asker">{face ? agentName(face) : approval.agent}</b> le demande. {fate(items)}
         </div>
         <div className="hold-agents-paths">
           <ul ref={list} aria-label="Éléments à supprimer" className="hold-modal-names" tabIndex={-1}>
