@@ -38,4 +38,5 @@ pub mod snapshot;
 pub mod sort;
 pub mod state;
 pub mod terminal;
+pub mod treemap;
 pub mod update;
