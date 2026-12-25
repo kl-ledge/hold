@@ -2,15 +2,22 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
-## Unreleased
+## 0.9.1 - 2026-12-25
 
-### Changes
+What was just copied as a path or a name lights up in green, Paramètres says when the settings cannot be saved, and an older settings file is brought up to date once.
 
-- the import of Total Commander's settings (`wincmd.ini`), announced for lot 6, is dropped at the owner's request: it will not be made, not even later
+Tested on Linux and on CI machines (Windows Server 2025), not yet tried by hand in the window on Windows.
 
 ### Fixes
 
 - copying a path (Ctrl Maj C, « Copier le chemin ») or names (Ctrl Alt C) lights the rows up in green for a moment, once the clipboard has them; the path line, when it is the open folder's. When the clipboard refuses, the alert line says so. Nothing showed either
+- a `settings.json` of an older version is now written once at launch at the current version, as the lot 6 spec says: until then it stayed at its version, and a `"letters": "commandLine"` put back by hand, as 0.6.0 told whoever wanted it, was taken away again at each launch. Only `version` and what the migration changes differ; the file as it was is kept beside it as `settings.json.v2` (or `.v1`)
+- Paramètres now shows the banner that says the settings cannot be saved, with « Réessayer » and « Ouvrir le dossier »: the notes of 0.9.0 announced it, but it was not in that version
+- in a narrow Paramètres window, the buttons of a banner go under its text
+
+### Changes
+
+- the import of Total Commander's settings (`wincmd.ini`), announced for lot 6, is dropped at the owner's request: it will not be made, not even later. Paramètres no longer mentions it
 
 ## 0.9.0 - 2026-12-25
 
