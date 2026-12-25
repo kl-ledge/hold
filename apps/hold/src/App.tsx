@@ -13,6 +13,7 @@ import { useRootTheme } from "./lib/theme";
 import { CommandLine } from "./views/CommandLine";
 import { AdvancedSearch } from "./views/AdvancedSearch";
 import { AgentApproval } from "./views/AgentApproval";
+import { shownName } from "./views/agentLogos";
 import { AgentsPanel } from "./views/AgentsPanel";
 import { AccountDialog } from "./views/AccountDialog";
 import { ConflictDialog } from "./views/ConflictDialog";
@@ -21,6 +22,7 @@ import { FunctionBar } from "./views/FunctionBar";
 import { Summary } from "./views/Summary";
 import { useMedia } from "./lib/useNarrow";
 import { MaskDialog } from "./views/MaskDialog";
+import { MultiRenameDialog } from "./views/MultiRenameDialog";
 import { OpDialog, RoomDialog } from "./views/OpDialog";
 import { Pane } from "./views/Pane";
 import { PreviewPane, type PreviewPaneHandle } from "./views/PreviewPane";
@@ -126,7 +128,8 @@ export function App() {
   // Paramètres › Ligne de commande: hidden, the line is neither drawn nor reached by its keys
   const lineShown = snapshot?.settings.values.commandLine.visible ?? true;
   const lineOn = useRef(true);
-  const covered = snapshot !== null && (snapshot.dialog !== null || snapshot.ops.question !== null || snapshot.advanced !== null);
+  const covered =
+    snapshot !== null && (snapshot.dialog !== null || snapshot.ops.question !== null || snapshot.advanced !== null || snapshot.multiRename !== null);
   // the mask dialog: « Marquer » (true) or « Démarquer » (false), on the active tab then
   const [maskOn, setMaskOn] = useState<{ mark: boolean; tab: number } | null>(null);
   // (at the commit, before the browser hands over a key: a key pressed as the first snapshot
@@ -577,7 +580,7 @@ export function App() {
   const low = useMedia(LOW);
   // the agent whose question is on screen
   const askedBy = snapshot?.ops.askedBy;
-  const asker = askedBy === undefined ? null : { name: askedBy, does: snapshot?.ops.askedFor ?? "" };
+  const asker = askedBy === undefined ? null : { name: shownName(agents?.agents, askedBy), does: snapshot?.ops.askedFor ?? "" };
   // (one key: the same view when it changes side)
   const quick = snapshot?.preview ? <PreviewPane key="preview" ref={quickView} preview={snapshot.preview} paused={snapshot.viewer !== null} /> : null;
   return (
@@ -646,6 +649,7 @@ export function App() {
         )}
       </div>
       {snapshot?.functionBar && <FunctionBar keys={snapshot.functionKeys} act={act} />}
+      {snapshot?.multiRename && <MultiRenameDialog key={snapshot.multiRename.id} view={snapshot.multiRename} />}
       {maskOn && <MaskDialog key={`${maskOn.mark}`} tab={maskOn.tab} mark={maskOn.mark} onClose={closeMask} />}
       {snapshot && <CopiesWindow ops={snapshot.ops} />}
       {agents && agentsOn && (
