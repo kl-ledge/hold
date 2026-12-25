@@ -36,7 +36,9 @@ use crate::ops::view::{
     ApprovalItem, CardState, DialogKind, DialogView, FieldView, FormatView, Indicator, OpCard,
     OpsView, OpsWindow, QuestionView,
 };
-use crate::ops::{Done, Failure, Mode, OnConflict, OpId, Outcome, Progress, Resolve, Source, Work};
+use crate::ops::{
+    About, Done, Failure, Mode, OnConflict, OpId, Outcome, Progress, Resolve, Source, Stamp, Work,
+};
 use crate::path;
 use crate::plain;
 
@@ -132,6 +134,8 @@ pub struct Conflict {
     pub new: Facts,
     /// The file there.
     pub existing: Facts,
+    /// The same with its number, by which a redo knows whether it is still it.
+    pub there: Stamp,
     /// A file against a folder, or the other way: « Remplacer » is greyed.
     pub mismatched: bool,
     /// The name « Garder les deux » would give (`rapport (2).pdf`).
@@ -1623,10 +1627,15 @@ impl Core {
                     )
                 })
                 .collect();
-            let sources: Vec<PathBuf> = list.iter().map(|c| c.source.clone()).collect();
+            let about: Vec<About> = (list.iter())
+                .map(|c| About {
+                    source: c.source.clone(),
+                    there: c.there,
+                })
+                .collect();
             self.forget_question(op);
             if let Some(o) = self.op_mut(op) {
-                o.work.answered(&given, sources);
+                o.work.answered(&given, about);
             }
             self.give_answer(op, OpAnswer::Conflicts(given), &mut fx);
         }

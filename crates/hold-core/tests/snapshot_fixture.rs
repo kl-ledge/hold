@@ -338,6 +338,12 @@ fn agents_match_fixture() {
         folder: r"E:\Sauvegarde".into(),
         new: facts(1_258_291, 1_797_780_780_000),
         existing: facts(1_153_434, 1_797_586_860_000),
+        there: hold_core::ops::Stamp {
+            dir: false,
+            size: 1_153_434,
+            modified_ms: 1_797_586_860_000,
+            id: Some(7),
+        },
         mismatched: false,
         free_name: "rapport (2).pdf".into(),
     };

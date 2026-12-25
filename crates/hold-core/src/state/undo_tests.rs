@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::ops_tests::{copy_to, ops, sample};
+use super::ops_tests::{THERE, asked_of, copy_to, ops, sample};
 use super::tests::{dir, file, tab_view, under_cursor};
 use super::*;
 use crate::keymap::Action;
@@ -58,6 +58,7 @@ fn undo_redo_each_kind() {
                 size: 1,
                 modified_ms: 0,
             },
+            there: THERE,
             mismatched: false,
             free_name: "c (2).txt".into(),
         }],
@@ -120,7 +121,7 @@ fn undo_redo_each_kind() {
             assert_eq!(*on_conflict, OnConflict::Ask);
             assert_eq!(answers, &[(p(r"E:\S\c.txt"), Resolve::Replace)]);
             // with the file it was given for
-            assert_eq!(asked, &[p(r"D:\c.txt")]);
+            assert_eq!(asked_of(asked), [p(r"D:\c.txt")]);
         }
         other => panic!("{other:?}"),
     }
@@ -451,6 +452,7 @@ fn a_file_asked_twice_keeps_its_last_answer() {
             size: 1,
             modified_ms: 0,
         },
+        there: THERE,
         mismatched: false,
         free_name: "c (2).txt".into(),
     };
@@ -480,7 +482,7 @@ fn a_file_asked_twice_keeps_its_last_answer() {
     let kept = |work: &Work| match work {
         Work::Transfer { answers, asked, .. } => {
             let answers: Vec<_> = answers.iter().map(|(_, r)| r.clone()).collect();
-            (asked.clone(), answers)
+            (asked_of(asked), answers)
         }
         other => panic!("{other:?}"),
     };
@@ -507,6 +509,7 @@ fn an_answer_asked_again_then_cancelled_is_not_given_again() {
         folder: p(r"E:\S"),
         new: facts,
         existing: facts,
+        there: THERE,
         mismatched: false,
         free_name: format!("{name} (2)"),
     };
@@ -541,7 +544,7 @@ fn an_answer_asked_again_then_cancelled_is_not_given_again() {
         panic!("{redo:?}");
     };
     assert_eq!(
-        asked,
+        asked_of(&asked),
         [p(r"E:\un\a.txt"), p(r"E:\un\b.txt"), p(r"D:\deux\c.txt")]
     );
     let want = [

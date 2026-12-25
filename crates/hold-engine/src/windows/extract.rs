@@ -670,7 +670,7 @@ impl Run<'_> {
             let given = if list.is_empty() {
                 Vec::new()
             } else {
-                let asked = ask(ctl, rule, answers, &list, Arriving::InArchive);
+                let asked = ask(ctl, rule, answers, &list, Arriving::InArchive, &self.wrote);
                 let asked = asked.ok_or(Stop::Cancelled)?;
                 self.not_answered(&asked.unanswered);
                 self.out.skipped += asked.skipped;
@@ -739,7 +739,14 @@ impl Run<'_> {
             dst_time: there.modified().ok(),
         };
         let mismatched = asked.mismatched();
-        let given = ask(self.ctl, rule, answers, &[asked], Arriving::InArchive);
+        let given = ask(
+            self.ctl,
+            rule,
+            answers,
+            &[asked],
+            Arriving::InArchive,
+            &self.wrote,
+        );
         let given = given.ok_or(Stop::Cancelled)?;
         self.not_answered(&given.unanswered);
         self.out.skipped += given.skipped;

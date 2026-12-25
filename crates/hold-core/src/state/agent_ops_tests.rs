@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::ops_tests::{advance, clocked, copy_to, ops, running_copy, sample};
+use super::ops_tests::{THERE, advance, clocked, copy_to, ops, running_copy, sample};
 use super::tests::{tab_view, under_cursor};
 use super::*;
 use crate::keymap::Action;
@@ -82,6 +82,7 @@ pub(super) fn conflict(name: &str) -> Conflict {
         folder: p(r"E:\S"),
         new: facts,
         existing: facts,
+        there: THERE,
         mismatched: false,
         free_name: format!("{name} (2)"),
     }

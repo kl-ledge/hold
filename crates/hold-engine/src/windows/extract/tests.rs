@@ -9,14 +9,14 @@ use std::time::{Duration, Instant};
 use hold_core::archive::Password;
 use hold_core::ops::undo::inverse;
 use hold_core::ops::{
-    Done, Member, Mode, OnConflict, Outcome, Progress, Resolve, Source, Step, Work,
+    About, Done, Member, Mode, OnConflict, Outcome, Progress, Resolve, Source, Step, Work,
 };
 use hold_core::path;
 use hold_win::wide::verbatim;
 use hold_win::zone::{set_zone, zone_of};
 
 use super::super::WinDirs;
-use super::super::ops::WinOps;
+use super::super::ops::{WinOps, stamp_of};
 use crate::archives::{ArchiveDirs, ArchiveFinder, Tables};
 use crate::lister::DirSource;
 use crate::ops::{OpCtl, OpSource};
@@ -293,7 +293,12 @@ fn a_redo_of_two_archives_gives_each_its_answer() {
             dest: own.out(),
             on_conflict: OnConflict::Ask,
             answers: again.take(given).collect(),
-            asked: zips[..given].iter().map(|z| z.join("x/a.txt")).collect(),
+            asked: (zips[..given].iter())
+                .map(|z| About {
+                    source: z.join("x/a.txt"),
+                    there: stamp_of(&at).unwrap(),
+                })
+                .collect(),
         };
         let left = Arc::new(std::sync::Mutex::new(answers[given..].to_vec()));
         let to_ask = left.clone();
@@ -311,6 +316,52 @@ fn a_redo_of_two_archives_gives_each_its_answer() {
         );
         assert_eq!(fs::read_to_string(&at).unwrap(), "deux", "{given}: {out:?}");
     }
+}
+
+/// « Remplacer » for both of two archives of one folder: the second's was about what the first wrote.
+/// A redo writes that again, and asks nothing; the file there changed since, it asks about it.
+#[test]
+fn a_redo_of_two_archives_knows_what_it_wrote() {
+    let own = Own::new("two-replace");
+    let zips = ["un", "deux"].map(|n| own.zip(&format!("{n}.zip"), &[("x/a.txt", n.as_bytes())]));
+    let at = own.out().join("x").join("a.txt");
+    let kept = own.out().with_file_name("kept.txt");
+    let mut work = Work::Unpack {
+        archives: zips.to_vec(),
+        dest: own.out(),
+        on_conflict: OnConflict::Ask,
+        answers: Vec::new(),
+        asked: Vec::new(),
+    };
+    fs::create_dir_all(own.out().join("x")).unwrap();
+    fs::write(&at, "ancien").unwrap();
+    // (the file itself, for the undo to bring back)
+    fs::hard_link(&at, &kept).unwrap();
+    let run = |work: &Work, answer: Resolve| {
+        let told = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let list = told.clone();
+        let ctl = OpCtl::answering(move |conflicts| {
+            list.lock().unwrap().extend(conflicts.iter().map(|c| About {
+                source: c.source.clone(),
+                there: c.there,
+            }));
+            (conflicts.iter())
+                .map(|c| (path::join(&c.folder, &c.name), answer.clone()))
+                .collect()
+        });
+        out_of_bin(&own.ops.run(work, &ctl));
+        let told = told.lock().unwrap().clone();
+        (told, fs::read_to_string(&at).unwrap())
+    };
+    let (about, text) = run(&work, Resolve::Replace);
+    assert_eq!((about.len(), text.as_str()), (2, "deux"));
+    let given = vec![(at.clone(), Resolve::Replace); 2];
+    work.answered(&given, about);
+    fs::rename(&kept, &at).unwrap();
+    assert_eq!(run(&work, Resolve::Skip), (Vec::new(), "deux".into()));
+    fs::write(&at, "de la personne").unwrap();
+    let (about, text) = run(&work, Resolve::Skip);
+    assert_eq!((about.len(), text.as_str()), (2, "de la personne"));
 }
 
 /// Every answer of the conflict window, on a file that is there.
