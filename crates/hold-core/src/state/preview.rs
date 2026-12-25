@@ -448,10 +448,12 @@ impl Core {
         });
     }
 
-    /// A command is for pane `to`: when the quick view hides it, the quick view closes.
-    pub(super) fn uncover(&mut self, to: usize) {
+    /// A command is for pane `to`: when the quick view or the measure hides it, it closes (a
+    /// walk under way is stopped).
+    pub(super) fn uncover(&mut self, to: usize, fx: &mut Effects) {
         if to != self.active_pane {
             self.preview.quick = false;
+            self.disk_usage_close(fx);
         }
     }
 

@@ -78,6 +78,11 @@ fn started() -> (Core, Served, u64) {
     (core, served, run)
 }
 
+/// The state of [`started`] alone: a results tab, active.
+pub(super) fn results_open() -> Core {
+    started().0
+}
+
 fn results(core: &Core) -> ResultsTab {
     tab_view(core).results.expect("a results tab")
 }
