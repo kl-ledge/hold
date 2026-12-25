@@ -2,6 +2,18 @@
 
 Newest first. `pnpm release-version <x.y.z>` adds a section from the Conventional Commit subjects since the last tag; it takes the introduction of `Unreleased` with it. Edit it before the release commit if a line needs it, and move the lists of `Unreleased` into it.
 
+## Unreleased
+
+### Features
+
+- agents: `organize` sorts a folder into several folders in one call, by rules or by names: it makes the missing folders, moves, and gives what is left and what undoes it all
+- agents: `undo` takes several operations, in turn
+
+### Changes
+
+- agents: Claude Code loads `organize`, `list_folder` and `undo` as it starts, without searching for them
+- agents: `search_names` says what the index leaves out, so that the disk is not walked again
+
 ## 0.9.4 - 2026-12-25
 
 The « Agents » panel shows at a glance which agent does what, and where, and what waits for an answer: each agent is shown by its harness's logo instead of its name. A permanent deletion always shows its whole path.

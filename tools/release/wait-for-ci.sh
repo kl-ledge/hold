@@ -1,8 +1,11 @@
 #!/bin/bash
-# Succeeds once CI and CI Windows both passed for a commit pushed to the repository, waiting for the
-# ones still running: release.yml publishes nothing before. They are not run again there.
-# A workflow whose pull request run already tested this commit's own tree is passed at once
+# Succeeds once the smoke test, CI and CI Windows all passed for a commit pushed to the repository,
+# waiting for the ones still running: release.yml publishes nothing before. They are not run again
+# there. A workflow whose pull request run already tested this commit's own tree is passed at once
 # (tools/release/pr-proof.mjs); without that proof, its run for the push is waited for.
+# The smoke test (build-windows.yml: the installer, installed and driven) has no run on main: the
+# release pull request runs it, and its proof is the only way. It is asked first, so that a
+# release without it stops at once.
 # Usage: GH_TOKEN=… GITHUB_REPOSITORY=owner/name tools/release/wait-for-ci.sh <commit>
 # WAIT_START (s): how long a run may take to appear after the push. WAIT_END: how long it may last.
 set -euo pipefail
@@ -21,6 +24,16 @@ state() {
   gh api "repos/$repository/actions/workflows/$1/runs?head_sha=$commit&event=push&per_page=1" \
     --jq '.workflow_runs[0] // {} | if .id == null then "none" elif .status != "completed" then "running" else .conclusion end'
 }
+
+smoke=build-windows.yml
+# (its exit code alone decides, as below)
+if proved="$(node "$here/pr-proof.mjs" "$smoke" "$commit")"; then
+  printf '%s: %s\n' "$smoke" "$proved"
+else
+  printf '%s: %s\n' "$smoke" "$proved"
+  printf '%s did not pass on the tree of %s: nothing is published; run the smoke test on the release pull request (a branch chore/release-v*, up to date with main), merge it once it passed, then tag the merge commit.\n' "$smoke" "$commit" >&2
+  exit 1
+fi
 
 for workflow in ci.yml ci-windows.yml; do
   # (its exit code alone decides: 0 only for a run with the same tree)
