@@ -190,6 +190,11 @@ pub struct Settings {
     /// place: none.
     #[serde(deserialize_with = "or_default")]
     pub settings_window: Option<WindowPlace>,
+    /// The folders the tabs last went to, for the sidebar's Récents: the most recent first,
+    /// [`RECENT_FOLDERS`] at most, whatever `sidebar.recents` shows. Data, not a setting: no
+    /// reset empties it. What is not a string is left out; not a list, none.
+    #[serde(deserialize_with = "commands_or_none")]
+    pub recent_folders: Vec<String>,
     /// The settings lot 6 adds, at the top level of the file: theme, accent, startup,
     /// display, panes, command line.
     #[serde(flatten)]
@@ -201,6 +206,9 @@ pub const SEARCH_HISTORY: usize = 8;
 
 /// How many names [`Settings::advanced_names`] keeps (« Liste des 20 derniers »).
 pub const ADVANCED_NAMES: usize = 20;
+
+/// How many folders [`Settings::recent_folders`] keeps.
+pub const RECENT_FOLDERS: usize = 15;
 
 /// A search of « Rechercher partout » kept with the session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -237,6 +245,7 @@ impl Default for Settings {
             index_drives: Vec::new(),
             advanced_names: Vec::new(),
             settings_window: None,
+            recent_folders: Vec::new(),
             prefs: super::prefs::Prefs::default(),
         }
     }
@@ -253,6 +262,9 @@ const LENIENT: &[(&str, Reads)] = &[
     ("agents", Value::is_boolean),
     ("editor", |v| v.is_null() || v.is_string()),
     ("commandHistory", |v| {
+        v.as_array().is_some_and(|l| l.iter().all(Value::is_string))
+    }),
+    ("recentFolders", |v| {
         v.as_array().is_some_and(|l| l.iter().all(Value::is_string))
     }),
 ];
@@ -351,6 +363,7 @@ impl Settings {
         self.command_history.truncate(COMMAND_HISTORY);
         self.search_history.truncate(SEARCH_HISTORY);
         self.advanced_names.truncate(ADVANCED_NAMES);
+        self.recent_folders.truncate(RECENT_FOLDERS);
         self
     }
 }
@@ -493,6 +506,40 @@ mod tests {
         .clamped();
         assert_eq!(s.command_history.len(), 50);
         assert_eq!(s.command_history[0], "c0");
+    }
+
+    /// The sidebar's recent folders: none by default, written `[]`; the strings of a list kept,
+    /// the rest left out; not a list, none and noted; 15 at most.
+    #[test]
+    fn recent_folders_default_to_none_and_keep_15() {
+        let s = Settings::default();
+        assert!(s.recent_folders.is_empty());
+        assert_eq!(
+            serde_json::to_value(&s).unwrap()["recentFolders"],
+            serde_json::json!([])
+        );
+        let read = |v: Value| {
+            let doc = serde_json::json!({"version": 2, "recentFolders": v});
+            let notes = lenient_notes(&doc).len();
+            let s: Settings = serde_json::from_value(doc).unwrap();
+            (s.recent_folders, notes)
+        };
+        assert_eq!(
+            read(serde_json::json!([r"C:\a", r"D:\b"])),
+            (vec![r"C:\a".to_owned(), r"D:\b".to_owned()], 0)
+        );
+        assert_eq!(
+            read(serde_json::json!([r"C:\a", 3])),
+            (vec![r"C:\a".to_owned()], 1)
+        );
+        assert_eq!(read(serde_json::json!("C:\\a")), (Vec::new(), 1));
+        let s = Settings {
+            recent_folders: (0..20).map(|n| format!(r"C:\d{n}")).collect(),
+            ..Settings::default()
+        }
+        .clamped();
+        assert_eq!(s.recent_folders.len(), RECENT_FOLDERS);
+        assert_eq!(s.recent_folders[0], r"C:\d0");
     }
 
     #[test]

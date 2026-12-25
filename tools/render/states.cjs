@@ -189,6 +189,8 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     fileColors: [],
     // nothing just copied as text
     copied: null,
+    // the sidebar's PR 2: its settings as Rust publishes them by default
+    sidebar: fixture.sidebar,
     keymap: fixture.keymap,
     update: UPDATES[update],
     // lot 3: no operation, no window (the lot 3 states put theirs with `ops3`)
