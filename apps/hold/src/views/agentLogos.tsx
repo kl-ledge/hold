@@ -38,6 +38,18 @@ export function agentName(agent: Pick<AgentView, "display" | "nth">): string {
 }
 
 /**
+ * The name an agent is shown by, wherever the person reads it, from the name it gave (`ops.askedBy`): « Claude Code »
+ * for `claude-code`; the name it gave when no agent of the panel goes by it.
+ * @param agents - The panel's, if any.
+ * @param name - The name the agent gave.
+ * @returns Its display name, its number with it.
+ */
+export function shownName(agents: readonly AgentView[] | undefined, name: string): string {
+  const agent = agents?.find((a) => a.name === name);
+  return agent ? agentName(agent) : name;
+}
+
+/**
  * The initials of an agent Hold has no logo for: « mon-script » gives « MS », « aider » « AI ».
  * @param name - Its name.
  * @returns One or two capitals, or « ? » for a name without letters nor digits.
