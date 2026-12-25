@@ -81,7 +81,7 @@ Noms et descriptions en anglais, comme le code. Les messages venus de Hold reste
 - `copy`, `move` et `extract` prennent `on_conflict` : `ask` (par défaut), `skip` ou `keep_both`. **Il n'y a pas de `replace`** : seule la personne remplace, dans Hold.
 - `recycle` sur un élément que la corbeille ne prend pas (réseau, trop gros) ne supprime rien : il échoue en nommant l'élément. L'agent peut ensuite demander `delete_permanently`.
 - **Dans WSL et sur le réseau, il n'y a pas de corbeille** (décision du propriétaire : limite acceptée). Toute suppression y demande donc un accord. Annuler une copie, une compression, une extraction ou un nouveau dossier y est impossible, car cela passe par la corbeille ; annuler un renommage ou un déplacement sur le même volume marche. La réponse de l'outil et le panneau disent dès le départ si l'opération pourra être annulée ; sinon, pas de bouton « Annuler ».
-- Une question d'agent (accord, conflit, place) n'ouvre pas de fenêtre. Elle attend dans le panneau Agents ; l'indicateur le dit, et le bouton de Hold clignote une fois si Hold n'est pas devant. Elle s'ouvre quand la personne clique « Répondre ».
+- Une question d'agent (accord, conflit, place) n'ouvre pas de fenêtre. Elle attend dans le panneau Agents ; l'indicateur le dit, et le bouton de Hold clignote, si Hold n'est pas devant, jusqu'à ce qu'il le soit. Elle s'ouvre quand la personne clique « Répondre ».
 - Une demande de suppression montre l'agent, les éléments et leur nombre. Boutons « Refuser » (par défaut) et « Supprimer définitivement ». Pas de « toujours autoriser » **(R)**.
 - L'opération qui attend une réponse ne retient pas la file des autres. L'agent la voit « en attente de la personne ». Aujourd'hui, une opération arrêtée sur une question garde ses disques : pour celles des agents, la file doit les rendre pendant l'attente et les reprendre ensuite.
 - **Déconnexion (R).** Les demandes d'accord de l'agent sont retirées, ses opérations arrêtées sur une question sont annulées (ce qui est déjà fait reste, et s'annule), les autres vont à leur fin. Un agent qui revient est un nouvel agent : il ne peut plus suivre ni annuler les opérations d'avant, la personne le peut depuis le panneau.
@@ -113,7 +113,7 @@ claude-code                                   connecté
 - Un lancement normal, `show` ou une question fait paraître la fenêtre ; pour une question, elle arrive réduite dans la barre des tâches, sans prendre le focus.
 - Un Hold jamais montré se ferme 5 minutes après le départ du dernier agent, sans opération ni question en cours **(R)**.
 - Fermer la fenêtre quitte Hold comme aujourd'hui, avec la question existante si des opérations sont en cours, celles des agents comprises. L'agent reçoit une erreur ; son appel suivant relance Hold en fond.
-- Un Hold qui se ferme est attendu, comme au lot 7. Une mise à jour ferme d'abord les `hold-mcp.exe` ouverts, pour que l'installateur puisse les remplacer ; le client MCP doit alors se reconnecter.
+- Un Hold qui se ferme est attendu, comme au lot 7. Une mise à jour ferme d'abord les `hold-mcp.exe` ouverts, pour que l'installateur puisse les remplacer ; le client MCP doit alors se reconnecter. La pastille « Mise à jour prête » demande d'abord, comme pour quitter, si une opération est en cours, celles des agents comprises, et rien ne s'installe tant qu'une d'elles écrit encore.
 
 ### Réglage
 

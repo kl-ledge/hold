@@ -26,6 +26,7 @@ pub mod messages;
 pub mod open_request;
 pub mod ops;
 pub mod path;
+pub mod plain;
 pub mod preview;
 pub mod programs;
 pub mod rows;

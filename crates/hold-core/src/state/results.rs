@@ -1039,7 +1039,7 @@ impl Core {
         // name alone, and results of the same name are common (README.md in many folders):
         // whole, all its sources are gone; otherwise the disk tells which, path by path
         let mut unsure: Vec<PathBuf> = Vec::new();
-        if let Work::Delete { sources } = work {
+        if let Work::Delete { sources, .. } = work {
             let paths = sources.iter().map(|s| s.path.clone());
             if outcome.fatal.is_none() && !outcome.cancelled && outcome.failed.is_empty() {
                 gone.extend(paths);

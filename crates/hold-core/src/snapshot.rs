@@ -20,8 +20,8 @@ use crate::path;
 use crate::settings::Letters;
 use crate::sort::SortSpec;
 use crate::state::{
-    AdvancedWindow, Content, Core, ListState, ResultsTab, SearchView, SettingsView, Tab, View,
-    ViewToken,
+    AdvancedWindow, AgentsView, Content, Core, ListState, ResultsTab, SearchView, SettingsView,
+    Tab, View, ViewToken,
 };
 use crate::update::UpdateView;
 
@@ -57,6 +57,8 @@ pub struct Snapshot {
     /// The operations: the copies window, its indicator, the question asked, undo and redo
     /// (lot 3).
     pub ops: OpsView,
+    /// The « Agents » panel and its indicator; `None`, no indicator, until an agent comes.
+    pub agents: Option<AgentsView>,
     /// The operation window open (Copier, Supprimer, Nouveau dossier…), if one is.
     pub dialog: Option<DialogView>,
     /// The quick view (Ctrl Q), while it is open: drawn in the place of the inactive pane, or
@@ -401,6 +403,7 @@ impl Core {
                 .collect(),
             favorites: self.favorite_views(&tree, &favorites::RESERVED),
             ops: self.ops_view(),
+            agents: self.agents_view(),
             dialog: self.dialog_view(),
             preview: self.quick_view(),
             viewer: self.viewer_view(),

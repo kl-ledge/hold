@@ -85,6 +85,15 @@ async function act(page, name) {
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("ArrowDown");
   }
+  // the « Agents » panel: by its key, or by its indicator (the line under the keyboard then does not show); « Tout
+  // montrer » in the window of the deletion
+  if (/^agents-(?!barre|suppression|conflit|place)/.test(name)) {
+    if (name.startsWith("agents-clavier")) {
+      await page.keyboard.press("Control+Shift+KeyJ");
+      for (let i = 0; i < 2; i++) await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("ArrowRight");
+    } else await page.click(".hold-agents-chip");
+  }
   if (name === "visionneusezoom") {
     await page.waitForSelector(".hold-view-image:not(.is-coming)");
     for (let i = 0; i < 4; i++) await page.keyboard.press("+");
