@@ -47,22 +47,33 @@ impl Core {
         if tab.awaiting != generation {
             return false;
         }
+        // (a folder of the disk the tab arrives in: first of the recent folders)
+        let mut arrived = None;
         match &place {
-            Place::Results(_) => {}
-            Place::Disk => tab.on_disk = Some(tab.path().to_path_buf()),
+            Place::Results(_) => tab.reached = None,
+            Place::Disk => {
+                let here = tab.path().to_path_buf();
+                if !(tab.reached.as_ref()).is_some_and(|r| path::same(r, &here)) {
+                    tab.reached = Some(here.clone());
+                    arrived = Some(here.clone());
+                }
+                tab.on_disk = Some(here);
+            }
             // (what is told to be the archive, or in it, is no folder of the disk any more)
             Place::Archive(a) => {
+                tab.reached = None;
                 let within = |d: &PathBuf| path::below(&a.file, d).is_some();
                 if tab.on_disk.as_ref().is_some_and(within) {
                     tab.on_disk = None;
                 }
             }
         }
-        if tab.place == place {
-            return false;
+        let moved = tab.place != place;
+        if moved {
+            tab.place = place;
         }
-        tab.place = place;
-        true
+        let noted = arrived.is_some_and(|d| crate::recents::note(&mut self.recent_folders, &d));
+        moved || noted
     }
 
     /// Whether the archives' passwords the engine keeps are to be forgotten now:

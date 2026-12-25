@@ -23,6 +23,9 @@ test("no agent, then a panel in every state and each question of an agent, pass 
   const withOp = (more: object) => withAgent({}, more);
   expect(isSnapshot(withOp({}))).toBe(true);
   expect(isSnapshot(withOp({ state: "gone" }))).toBe(false);
+  expect(isSnapshot(withOp({ kind: "deletePermanently" }))).toBe(true);
+  expect(isSnapshot(withOp({ kind: "delete" }))).toBe(false);
+  expect(isSnapshot(withOp({ kind: undefined }))).toBe(false);
   expect(isSnapshot(withOp({ percent: 120 }))).toBe(false);
   // the fields of a line and of an agent, apart (panneau Agents plus visuel, PR 2)
   expect(isSnapshot(withOp({ from: null, to: null, endedAt: 1797780780000 }))).toBe(true);
