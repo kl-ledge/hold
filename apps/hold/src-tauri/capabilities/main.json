@@ -28,6 +28,7 @@
     "allow-command-history",
     "allow-tab-select",
     "allow-tab-close",
+    "allow-tab-open",
     "allow-tab-lock",
     "allow-drive-open",
     "allow-favorite-open",

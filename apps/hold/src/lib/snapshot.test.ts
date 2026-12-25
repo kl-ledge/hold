@@ -13,14 +13,24 @@ test("no agent, then a panel in every state and each question of an agent, pass 
   expect(fixture.agents).toBeNull();
   for (const part of [agents.delete, agents.conflict]) expect(isSnapshot({ ...fixture, ...part })).toBe(true);
   expect(agents.delete.ops.question.kind).toBe("delete");
-  const op = agents.conflict.agents.agents[0]!.ops[0]!;
-  const withOp = (more: object) => ({
+  const agent = agents.conflict.agents.agents[0]!;
+  const op = agent.ops[0]!;
+  const withAgent = (more: object, opMore: object = {}) => ({
     ...fixture,
-    agents: { ...agents.conflict.agents, agents: [{ name: "a", connected: true, ops: [{ ...op, ...more }] }] },
+    agents: { ...agents.conflict.agents, agents: [{ ...agent, ...more, ops: [{ ...op, ...opMore }] }] },
   });
+  const withOp = (more: object) => withAgent({}, more);
   expect(isSnapshot(withOp({}))).toBe(true);
   expect(isSnapshot(withOp({ state: "gone" }))).toBe(false);
   expect(isSnapshot(withOp({ percent: 120 }))).toBe(false);
+  // the fields of a line and of an agent, apart (panneau Agents plus visuel, PR 2)
+  expect(isSnapshot(withOp({ from: null, to: null, endedAt: 1797780780000 }))).toBe(true);
+  expect(isSnapshot(withOp({ action: undefined }))).toBe(false);
+  expect(isSnapshot(withOp({ endedAt: -1 }))).toBe(false);
+  expect(isSnapshot(withAgent({ harness: null, nth: 2, display: "zed-agent" }))).toBe(true);
+  expect(isSnapshot(withAgent({ harness: "gemini" }))).toBe(false);
+  expect(isSnapshot(withAgent({ nth: 1 }))).toBe(false);
+  expect(isSnapshot(withAgent({ client: undefined }))).toBe(false);
   expect(isSnapshot({ ...fixture, ops: { ...agents.delete.ops, question: { kind: "delete", op: 1, count: 1, paths: [1] } } })).toBe(false);
 });
 

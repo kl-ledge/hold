@@ -452,6 +452,11 @@ function isAgentOp(value: unknown): boolean {
     isCount(value.id) &&
     typeof value.title === "string" &&
     typeof value.titleTip === "string" &&
+    typeof value.action === "string" &&
+    typeof value.actionTip === "string" &&
+    isNullableString(value.from) &&
+    isNullableString(value.to) &&
+    (value.endedAt === null || isCount(value.endedAt)) &&
     AGENT_ROW_STATES.includes(value.state) &&
     typeof value.status === "string" &&
     (value.percent === null || (isCount(value.percent) && value.percent <= 100)) &&
@@ -465,13 +470,27 @@ function isAgentOp(value: unknown): boolean {
   );
 }
 
+const HARNESSES: readonly unknown[] = ["claude", "codex", "cursor", "omp"];
+
+function isAgent(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    typeof value.name === "string" &&
+    typeof value.client === "string" &&
+    (value.harness === null || HARNESSES.includes(value.harness)) &&
+    (value.nth === null || (isCount(value.nth) && value.nth >= 2)) &&
+    typeof value.display === "string" &&
+    typeof value.connected === "boolean" &&
+    Array.isArray(value.ops) &&
+    value.ops.every(isAgentOp)
+  );
+}
+
 function isAgents(value: unknown): value is AgentsView {
   return (
     isRecord(value) &&
     Array.isArray(value.agents) &&
-    value.agents.every(
-      (a) => isRecord(a) && typeof a.name === "string" && typeof a.connected === "boolean" && Array.isArray(a.ops) && a.ops.every(isAgentOp),
-    ) &&
+    value.agents.every(isAgent) &&
     isCount(value.asking) &&
     isCount(value.running) &&
     typeof value.label === "string" &&
