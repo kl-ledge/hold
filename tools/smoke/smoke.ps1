@@ -174,7 +174,7 @@ function Reset-Panes {
     for ($i = 0; $i -lt 12; $i++) {
         $s = Get-State
         $t = $s.panes[$s.activePane].tab
-        if ($s.viewer -or $s.dialog -or $s.ops.question) { Send-Keys 'Escape' }
+        if ($s.viewer -or $s.dialog -or $s.ops.question -or (Test-Panel)) { Send-Keys 'Escape' }
         elseif ($s.preview) { Send-Keys 'Ctrl+Q' }
         elseif ($s.activePane -ne 0) { Send-Keys 'Tab' }
         elseif ($t.path -ne $F.Left) { Send-Keys 'Back' }
@@ -749,7 +749,11 @@ try {
 
     # ---- an agent, over hold-mcp.exe ----
     try { Test-Agents $Mcp $Work }
-    finally { Stop-Agent }
+    finally {
+        Stop-Agent
+        # (a check that failed leaves it open, over the next ones)
+        try { Close-Panel } catch { Write-Host "the agents' panel: $_" }
+    }
 
     # ---- a document opened from the zip, then the end ----
     Step 'Enter on a text inside the zip opens a read-only copy' {

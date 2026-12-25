@@ -197,6 +197,7 @@ function scenario(state, hidden = false, update = "aucune", more = {}) {
     viewer: null,
     // lot 5: « Rechercher partout » closed (the lot 5 states put theirs with `ops5`)
     search: null,
+    agents: null,
     indexTip: "Index à jour · 3 lecteurs",
     // lot 5 PR 3: Alt F7's window closed (the lot 5 states put theirs with `ops5`)
     advanced: null,
@@ -538,6 +539,7 @@ const LOT3 = {
       header: "Copies · 1 sur 1",
       question: {
         kind: "conflict",
+        at: 0,
         op: 1,
         text: "« rapport.pdf » existe déjà dans E:\\Sauvegarde.",
         newLine: "Nouveau : 1,2\u00a0Mo · 20/12/2026 15:33 · plus récent",
@@ -1610,12 +1612,23 @@ const DELETED = [
   "D:\\Factures\\2019\\janvier\\facture-003 (copie).pdf",
   "D:\\Factures\\2019\\Fournisseurs\\Imprimerie des Trois Ponts\\Devis et bons de commande\\Relances\\Devis signé du 14 mars, version corrigée après appel.pdf",
   "D:\\Factures\\2019\\fevrier\\facture-011.pdf",
-  "D:\\Factures\\2019\\צילום\\חשבון.exe",
+  "D:\\Factures\\2019\\\u2067צילום\u2069\\\u2067חשבון\u2069.\u2068exe\u2069",
   "D:\\Factures\\2019\\fevrier\\facture[U+202E]fdp.exe",
   "D:\\Factures\\2019\\mars\\releve.xlsx",
   "\\\\nas\\commun\\Comptabilité\\Exercices clos\\2019\\Justificatifs scannés\\Déplacements\\Notes de frais, premier semestre\\taxi-gare-de-lyon-2019-03-28.jpg",
   ...Array.from({ length: 91 }, (_, i) => `D:\\Factures\\2019\\avril\\facture-${String(i + 24).padStart(3, "0")}.pdf`),
 ];
+/** The window that asks for `items` to be deleted, by `agent`. */
+const asked = (s, title, items, agent = "claude-code") => {
+  s.agents = agentsView([asks(title, "dans D:\\Factures"), moving(), renamed()], [codex()]);
+  s.agents.agents[0].name = agent;
+  const op = s.agents.agents[0].ops[0].id;
+  s.agents.approval = { op, agent, title, items: items.slice(0, 12), more: Math.max(0, items.length - 12) };
+  s.ops.question = { kind: "delete", op, count: items.length, items };
+  s.ops.askedBy = agent;
+};
+const file = (path) => ({ path, folder: false });
+const folder = (path) => ({ path, folder: true });
 /** Each scene sets the snapshot's agents, and the question on screen. */
 const AGENT_SCENES = {
   repos: (s) => (s.agents = agentsView([renamed()])),
@@ -1636,11 +1649,20 @@ const AGENT_SCENES = {
       ...Array.from({ length: 12 }, renamed),
     ])),
   suppression: (s) => {
-    s.agents = agentsView(usual(100), [codex()]);
-    const title = "Supprimer définitivement 100 éléments";
-    s.agents.approval = { op: s.agents.agents[0].ops[0].id, agent: "claude-code", title, items: DELETED, more: 0 };
-    s.ops.question = { kind: "delete", op: s.agents.approval.op, count: 100, paths: DELETED };
-    s.ops.askedBy = "claude-code";
+    const items = DELETED.map((path, i) => (i === 4 ? folder("D:\\Factures\\2019\\fevrier") : file(path)));
+    asked(s, "Supprimer définitivement 100 éléments", items);
+  },
+  suppressionun: (s) => asked(s, "Supprimer définitivement releve.xlsx", [file("D:\\Factures\\2019\\mars\\releve.xlsx")]),
+  suppressiondossier: (s) => asked(s, "Supprimer définitivement le dossier 2019", [folder("D:\\Factures\\2019")]),
+  // a name of 64 characters without a space, one of an item too
+  suppressionnom: (s) => {
+    const name = `${"releve".repeat(20)}.xlsx`;
+    asked(
+      s,
+      `Supprimer définitivement ${name.slice(0, 24)}…${name.slice(-15)}`,
+      [file(`D:\\Factures\\${name}`)],
+      "agent-de-facturation-".repeat(4).slice(0, 64),
+    );
   },
   conflit: (s) => {
     s.agents = AGENTS.conflict.agents;
