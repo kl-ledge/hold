@@ -13,6 +13,9 @@ import type {
   AgentsView,
   ApprovalItem,
   Alert,
+  CompareLines,
+  CompareLineView,
+  CompareView,
   Content,
   Crumb,
   DialogView,
@@ -32,6 +35,7 @@ import type {
   Row,
   RowsPage,
   SearchView,
+  Sign,
   Snapshot,
   SortSpec,
   TabTitle,
@@ -337,6 +341,40 @@ function isAdvanced(value: unknown): value is Advanced {
   );
 }
 
+/** Ctrl M's window (lot 8). */
+const CASINGS: readonly string[] = ["same", "lower", "upper", "first"];
+const isInteger = (value: unknown) => typeof value === "number" && Number.isInteger(value);
+function isRenameMask(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    typeof value.name === "string" &&
+    typeof value.ext === "string" &&
+    typeof value.find === "string" &&
+    typeof value.replace === "string" &&
+    isFlag(value.caseSensitive) &&
+    isFlag(value.regex) &&
+    typeof value.casing === "string" &&
+    CASINGS.includes(value.casing) &&
+    isInteger(value.start) &&
+    isInteger(value.step) &&
+    isCount(value.digits)
+  );
+}
+function isMultiRename(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    isCount(value.id) &&
+    isCount(value.version) &&
+    isRenameMask(value.mask) &&
+    typeof value.title === "string" &&
+    isCount(value.count) &&
+    isCount(value.refused) &&
+    typeof value.summary === "string" &&
+    typeof value.button === "string" &&
+    isFlag(value.canRename)
+  );
+}
+
 /** Alt F7's window. */
 const PLACE_KINDS: readonly string[] = ["indexed", "drive", "otherPane", "selection"];
 const isPlaceChoice = (value: unknown) =>
@@ -360,6 +398,68 @@ function isAdvancedWindow(value: unknown): value is AdvancedWindow {
     Array.isArray(value.names) &&
     value.names.every((n) => typeof n === "string") &&
     typeof value.home === "string"
+  );
+}
+
+/** « Comparer les dossiers » (lot 8). */
+const SIGNS: readonly string[] = ["right", "left", "differs", "equal", "bin", "nothing"] satisfies Sign[];
+const isSign = (value: unknown): value is Sign => typeof value === "string" && SIGNS.includes(value);
+const isCompareChoices = (value: unknown) =>
+  isRecord(value) && isFlag(value.subfolders) && isFlag(value.contents) && isFlag(value.ignoreDate) && isFlag(value.asymmetric);
+const isCompareFilters = (value: unknown) =>
+  isRecord(value) &&
+  isFlag(value.right) &&
+  isFlag(value.left) &&
+  isFlag(value.differs) &&
+  isFlag(value.equal) &&
+  isFlag(value.bin) &&
+  isFlag(value.bothSides) &&
+  isFlag(value.oneSide);
+const isCompareCounts = (value: unknown) =>
+  isRecord(value) && isCount(value.right) && isCount(value.left) && isCount(value.differs) && isCount(value.equal) && isCount(value.bin);
+const isCompareEnd = (value: unknown) =>
+  isRecord(value) && isFlag(value.stopped) && isCount(value.unreadable) && isCount(value.linksNotEntered) && isCount(value.tooDeep);
+export function isCompareView(value: unknown): value is CompareView {
+  return (
+    isRecord(value) &&
+    isCount(value.id) &&
+    isCount(value.version) &&
+    typeof value.left === "string" &&
+    typeof value.right === "string" &&
+    isCompareChoices(value.options) &&
+    isCompareFilters(value.filters) &&
+    isCompareCounts(value.counts) &&
+    isCount(value.shown) &&
+    typeof value.note === "string" &&
+    isNullableString(value.busy) &&
+    isFlag(value.canSync) &&
+    isNullableString(value.alert) &&
+    (value.end === null || isCompareEnd(value.end))
+  );
+}
+const isCompareSide = (value: unknown) =>
+  value === null ||
+  (isRecord(value) && typeof value.name === "string" && isFlag(value.dir) && typeof value.size === "string" && typeof value.date === "string");
+const isCompareLine = (value: unknown): value is CompareLineView =>
+  isRecord(value) &&
+  isCount(value.index) &&
+  typeof value.folder === "string" &&
+  isCompareSide(value.left) &&
+  isCompareSide(value.right) &&
+  isSign(value.base) &&
+  isSign(value.way) &&
+  isFlag(value.held) &&
+  isNullableString(value.why) &&
+  isFlag(value.fixed);
+/** A slice of « Comparer les dossiers »'s lines (`compareLines`). */
+export function isCompareLines(value: unknown): value is CompareLines {
+  return (
+    isRecord(value) &&
+    isCount(value.version) &&
+    isCount(value.start) &&
+    isCount(value.total) &&
+    Array.isArray(value.lines) &&
+    value.lines.every(isCompareLine)
   );
 }
 
@@ -679,6 +779,8 @@ export function isSnapshot(value: unknown): value is Snapshot {
     (value.search === null || isSearch(value.search)) &&
     typeof value.indexTip === "string" &&
     (value.advanced === null || isAdvancedWindow(value.advanced)) &&
+    (value.multiRename === null || isMultiRename(value.multiRename)) &&
+    (value.compare === null || isCompareView(value.compare)) &&
     isSettings(value.settings) &&
     isTheme(value.theme) &&
     Array.isArray(value.fileColors) &&
