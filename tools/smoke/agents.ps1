@@ -173,17 +173,20 @@ function Invoke-DoubleClick([string]$Find, [string]$What, [string]$Then) {
     $between
 }
 
-# Clicks the button $Label of the panel's row that begins with $Title.
+# Clicks the button $Label of the panel's row whose title in the snapshot begins with $Title.
 function Invoke-RowButton([string]$Title, [string]$Label) {
     Invoke-Found (Get-RowButton $Title $Label) "« $Label » on a row « $Title »"
 }
 
-# What finds it in the page.
+# What finds it in the page. (By the rows' numbers: what a row shows is not its title, and a button that is an icon has its
+# name in its label only.)
 function Get-RowButton([string]$Title, [string]$Label) {
+    $ids = @((Get-State).agents.agents | ForEach-Object ops | Where-Object { $_.title.StartsWith($Title) } | ForEach-Object id)
+    if (-not $ids) { throw "no operation of the agent « $Title »" }
     @"
 (() => {
-    const row = [...document.querySelectorAll('.hold-agents [data-op]')].find((c) => c.querySelector('.hold-copy-title').textContent.startsWith($(ConvertTo-Json $Title)));
-    return [...(row?.querySelectorAll('button') ?? [])].find((b) => b.textContent === $(ConvertTo-Json $Label));
+    const rows = [...document.querySelectorAll('.hold-agents [data-op]')].filter((c) => [$($ids -join ', ')].includes(Number(c.dataset.op)));
+    return rows.flatMap((c) => [...c.querySelectorAll('button')]).find((b) => (b.getAttribute('aria-label') ?? b.textContent) === $(ConvertTo-Json $Label));
 })()
 "@
 }
@@ -196,19 +199,19 @@ function Get-WindowButton([string]$Label) {
     "[...document.querySelectorAll('[aria-modal=true] button')].find((b) => b.innerText.trim() === $(ConvertTo-Json $Label))"
 }
 
-# The middle of the button that the page's $Find gives, and its edges, in the page's pixels; `h` is the page's height.
+# The middle of the button that the page's $Find gives, and its edges, in the page's pixels; `h` and `w` are the page's.
 function Get-Button([string]$Find, [string]$What) {
     $r = Read-Page @"
 (() => {
     const r = $($Find)?.getBoundingClientRect();
-    return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2, left: r.left, right: r.right, top: r.top, bottom: r.bottom, h: innerHeight, s: devicePixelRatio } : null;
+    return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2, left: r.left, right: r.right, top: r.top, bottom: r.bottom, h: innerHeight, w: innerWidth, s: devicePixelRatio } : null;
 })()
 "@
     if (-not $r) { throw "no button $What" }
     $r
 }
 
-# Gives the window the height at which the red button of the question of the row $Title is drawn where the row has
+# Gives the window the size at which the red button of the question of the row $Title is drawn where the row has
 # « Répondre »: the second click of a double click falls on it. Fails if none does.
 function Set-RedUnderAnswer([string]$Title) {
     $answer = Get-RowButton $Title 'Répondre'
@@ -225,12 +228,13 @@ function Set-RedUnderAnswer([string]$Title) {
         [void](Wait-Until 'Échap leaves the question' 5 { -not (Get-State).ops.question })
         # (some pixels inside, for a click rounded to the pixel)
         if ($row.x -gt $button.left + 4 -and $row.x -lt $button.right - 4 -and $row.y -gt $button.top + 4 -and $row.y -lt $button.bottom - 4) { return }
-        # the row keeps its place from the top, the question is in the middle: it moves by half
+        # the row keeps its place from the top and from the right, the question is in the middle: it moves by half
         $by = [int](2 * ($row.y - $button.y) * $row.s)
+        $wider = [int](-2 * [math]::Max(0, $row.x - $button.right + 10) * $row.s)
         $r = [Desk+RECT]::new()
         [void][Desk]::GetWindowRect($script:Window, [ref]$r)
-        [Desk]::Place($script:Window, $r.Left, $r.Top, $r.Right - $r.Left, $r.Bottom - $r.Top + $by)
-        [void](Wait-Until 'the page has another height' 5 { (Read-Page 'innerHeight') -ne $row.h })
+        [Desk]::Place($script:Window, $r.Left, $r.Top, $r.Right - $r.Left + $wider, $r.Bottom - $r.Top + $by)
+        [void](Wait-Until 'the page has another size' 5 { (Read-Page 'innerHeight') -ne $row.h -or (Read-Page 'innerWidth') -ne $row.w })
         Start-Sleep -Milliseconds 300
     }
     throw "the red button cannot be put under « Répondre »: $($row | ConvertTo-Json -Compress) and $($button | ConvertTo-Json -Compress)"
@@ -387,11 +391,14 @@ function Test-Agents([string]$Program, [string]$Work) {
     AgentStep 'a double click on « Répondre » deletes nothing; a click on the red button after its delay does' {
         $op = (Invoke-AgentTool 'delete_permanently' @{ paths = @($third) }).operation
         [void](Wait-AgentOperation $op 'waiting_for_the_person')
-        # (a second request above its row: the first row is too high for the red button in the smallest window)
-        $fourth = Join-Path $A 'jeter-4.txt'
-        [System.IO.File]::WriteAllText($fourth, 'jeter-4.txt')
-        $above = (Invoke-AgentTool 'delete_permanently' @{ paths = @($fourth) }).operation
-        [void](Wait-AgentOperation $above 'waiting_for_the_person')
+        # (two requests above its row: the first two rows are too high for the red button in the smallest window)
+        $others = @('jeter-4.txt', 'jeter-5.txt' | ForEach-Object { Join-Path $A $_ })
+        $above = @(foreach ($other in $others) {
+                [System.IO.File]::WriteAllText($other, 'x')
+                $id = (Invoke-AgentTool 'delete_permanently' @{ paths = @($other) }).operation
+                [void](Wait-AgentOperation $id 'waiting_for_the_person')
+                $id
+            })
         $title = 'Supprimer définitivement jeter-3'
         $red = 'Supprimer définitivement'
         Set-RedUnderAnswer $title
@@ -419,10 +426,11 @@ function Test-Agents([string]$Program, [string]$Work) {
         Invoke-WindowButton $red
         [void](Wait-AgentOperation $op 'done')
         Assert-That (-not (Test-Path $third)) 'the click on the red button did not delete the file'
-        Assert-That (Test-Path $fourth) 'the other file went too'
-        [void](Invoke-AgentText 'cancel' @{ operation = $above })
-        [void](Wait-Until 'the other request is withdrawn' 5 { (Get-State).agents.asking -eq 0 })
-        Assert-That (Test-Path $fourth) 'the file of the request withdrawn went'
+        $there = { @($others | Where-Object { Test-Path $_ }).Count -eq 2 }
+        Assert-That (& $there) 'the other files went too'
+        foreach ($id in $above) { [void](Invoke-AgentText 'cancel' @{ operation = $id }) }
+        [void](Wait-Until 'the other requests are withdrawn' 5 { (Get-State).agents.asking -eq 0 })
+        Assert-That (& $there) 'a file of the requests withdrawn went'
     }
     AgentStep '« Arrêter » in the panel stops an operation under way' {
         # (zeros that no disk holds: long to pack, nothing to read)
@@ -444,22 +452,23 @@ function Test-Agents([string]$Program, [string]$Work) {
     }
     AgentStep '« Montrer » opens the folder of the copies and closes the panel' {
         & $script:MakeCopies
-        # (programs in the pane behind the panel: the one that the second click would start writes its marker)
+        # (programs in the pane behind the panel: the one that the second click would start writes its marker; their names
+        # come after the file under the cursor, so that the list does not scroll to it)
         $behind = (Get-State).panes[1].tab.path
-        $programs = @(1..40 | ForEach-Object { Join-Path $behind ('derriere-{0:D2}.exe' -f $_) })
+        $programs = @(1..40 | ForEach-Object { Join-Path $behind ('z-derriere-{0:D2}.exe' -f $_) })
         try {
             foreach ($program in $programs) { Copy-Item (Join-Path $F.Originals 'programme.exe') $program }
             [void](Wait-Until 'the pane behind lists the programs' 10 { (Get-State).panes[1].tab.rowCount -ge $programs.Count })
             # what each click falls on, as the page has it before anything stops it
-            [void](Read-Page "(() => { addEventListener('click', (e) => window.smokeShown?.push((e.target.closest('.hold-row') ?? e.target).innerText.trim()), true); return true; })()")
-            $button = Get-RowButton 'Copier 2' 'Montrer'
+            [void](Read-Page "(() => { addEventListener('click', (e) => { const on = e.target.closest('.hold-row, button') ?? e.target; window.smokeShown?.push((on.matches('button') && on.getAttribute('aria-label') || on.textContent).trim()); }, true); return true; })()")
+            $button = Get-RowButton 'Copier 2' 'Montrer dans Hold'
             for ($try = 0; $try -lt 5; $try++) {
                 Open-Panel
                 [void](Read-Page '(() => { window.smokeShown = []; return true; })()')
-                $between = Invoke-DoubleClick $button '« Montrer »' "({ contains: (e) => !!e?.closest('.hold-row') })"
+                $between = Invoke-DoubleClick $button '« Montrer dans Hold »' "({ contains: (e) => !!e?.closest('.hold-row') })"
                 if ($null -ne $between) { break }
             }
-            Assert-That ($null -ne $between) 'no row was behind « Montrer » in time for the second click of a double click'
+            Assert-That ($null -ne $between) 'no row was behind « Montrer dans Hold » in time for the second click of a double click'
             Write-Host "between the two clicks: $between ms"
             [void](Wait-Until 'the active pane is on the folder' 10 { $s = Get-State; $s.panes[$s.activePane].tab.path -eq $To })
             [void](Wait-Until 'the panel closes' 5 { -not (Test-Panel) })
@@ -467,7 +476,7 @@ function Test-Agents([string]$Program, [string]$Work) {
             Start-Sleep -Seconds 3
             Save-Shot 'agents-shown'
             $clicks = (Read-Page "smokeShown.join('|')") -replace '\s+', ' '
-            Assert-That ($clicks -match '^Montrer\|.*derriere-') "the second click did not fall on a program, but: $clicks"
+            Assert-That ($clicks -match '^Montrer dans Hold\|.*derriere-') "the second click did not fall on a program, but: $clicks"
             Assert-That (-not (Test-Path $F.Marker)) 'the second click started the program behind the panel'
             $front = [Desk]::GetForegroundWindow()
             Assert-That ($front -eq $script:Window) "« $([Desk]::Title($front)) » came to the front"
