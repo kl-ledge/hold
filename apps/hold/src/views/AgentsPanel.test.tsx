@@ -108,6 +108,7 @@ test.each([
   ["done", ""],
 ] as const)("a permanent deletion %s still shows its path whole, cut at its start when too long (spec, agents-visuel l. 16)", (state, status) => {
   const deletion = {
+    kind: "deletePermanently" as const,
     state,
     status,
     action: "Supprimer définitivement 3 éléments",
@@ -131,6 +132,25 @@ test("the refused deletion Rust writes in the golden fixture shows its path whol
   expect(place.querySelector("em")!.className).toBe("is-whole");
   expect(place.textContent).toBe(refused.from);
 });
+
+test.each(["refused", "stopped", "done"] as const)(
+  "a deletion %s is told by its kind, not its words: other words still show the path whole, the same words on another kind do not",
+  (state) => {
+    const from = "D:\\Archives\\Clients\\2019";
+    const ended = Date.now() - 60_000;
+    render(
+      panelOf(
+        one({ kind: "deletePermanently", state, action: "Effacer 3 éléments", actionTip: "Effacer 3 éléments", from, to: null, endedAt: ended }),
+      ),
+    );
+    expect(document.querySelector(".hold-agents-place em")!.className).toBe("is-whole");
+    cleanup();
+    const words = "Supprimer définitivement 3 éléments";
+    render(panelOf(one({ kind: "recycle", state, action: words, actionTip: words, from, to: null, endedAt: ended })));
+    expect(document.querySelector(".hold-agents-place em")!.className).toBe("");
+    expect(document.querySelector(".hold-agents-place")!.textContent).toBe("2019");
+  },
+);
 
 test("another action, ended, keeps the folder's name alone", () => {
   render(
