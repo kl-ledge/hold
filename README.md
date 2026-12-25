@@ -9,7 +9,7 @@ The UI is in French; code and code docs are in English, as in Berth.
 ## What it will be
 
 - One folder on screen, two with one key (Ctrl F11) or the « Deux volets » button; tabs in each pane.
-- Total Commander's keyboard: F3 to F8, Space and Insert to mark, Tab to switch panes, Ctrl Q for the quick view, letters into the command line. Every shortcut can be changed, and Total Commander's own settings (`wincmd.ini`) can be imported.
+- Total Commander's keyboard: F3 to F8, Space and Insert to mark, Tab to switch panes, Ctrl Q for the quick view, letters into the command line. Every shortcut can be changed.
 - rustyfiles' engine: folders listed off the window's thread, its copy engine, archives (ZIP, 7z, RAR, tar, ISO) opened like folders, previews, a name index of the drives for instant search.
 - Copies in the background: a window first, folded into a small indicator in the title bar, never a bar that shifts the panes.
 - Berth's design system (Ledge, palette « Établi »), and Berth's « Fichiers » dock slot opening Hold.
