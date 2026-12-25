@@ -1476,3 +1476,32 @@ test("« Masquer la barre latérale » asks Rust as the button does; « Tous les
   fireEvent.click(getByRole("menuitem", { name: "Tous les réglages…" }));
   expect(sent("act").map(([, args]) => (args as { action: string }).action)).toEqual(["toggleSidebar", "settings"]);
 });
+
+test("Ctrl M's window: drawn from the snapshot, it keeps the keys from the panes; Échap cancels it", async () => {
+  const { getByRole, queryByRole } = render(<App />);
+  await waitFor(() => expect(getByRole("tab", { name: "berth" })).toBeTruthy());
+  const mask = { name: "[N]", ext: "[E]", find: "", replace: "", caseSensitive: false, regex: false, casing: "same", start: 1, step: 1, digits: 1 };
+  const multiRename = {
+    id: 3,
+    version: 1,
+    mask,
+    title: "Renommer 2 fichiers",
+    count: 2,
+    refused: 0,
+    summary: "2 fichiers changeront de nom. Ctrl Z défait le tout.",
+    button: "Renommer 2 fichiers",
+    canRename: true,
+  };
+  act(() => listeners["hold://snapshot"]!({ payload: { ...fixture, multiRename } }));
+  const dialog = await waitFor(() => getByRole("dialog", { name: "Renommer 2 fichiers" }));
+  invoke.mockClear();
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", cancelable: true }));
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "F5", code: "F5", cancelable: true }));
+  expect(invoke.mock.calls.filter(([command]) => command === "act")).toEqual([]);
+  fireEvent.keyDown(dialog.querySelector("input")!, { key: "Escape" });
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("multi_rename_cancel", { id: 3 }));
+  act(() => listeners["hold://snapshot"]!({ payload: fixture }));
+  await waitFor(() => expect(queryByRole("dialog")).toBeNull());
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", cancelable: true }));
+  expect(invoke).toHaveBeenCalledWith("act", { action: "down", pageRows: expect.any(Number), columns: 1 });
+});

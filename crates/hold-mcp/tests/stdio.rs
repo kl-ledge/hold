@@ -128,8 +128,8 @@ fn it_speaks_mcp_on_stdio() {
     let text = result["content"][0]["text"].as_str().unwrap();
     let folder: Value = serde_json::from_str(text).unwrap();
     assert_eq!(folder["total"], 2);
-    assert_eq!(folder["items"][0]["path"], "/home/gch/sub");
-    assert_eq!(folder["items"][1]["path"], "/home/gch/a.txt");
+    assert_eq!(folder["folders"], json!(["sub"]));
+    assert_eq!(folder["files"], json!(["a.txt"]));
 
     // it goes with its client
     program.stdin = None;

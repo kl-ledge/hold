@@ -582,6 +582,16 @@ impl Hub {
         lock(&self.inner.core).keymap_try(action, slot, keys)
     }
 
+    /// Lines of Ctrl M's window `id` (lot 8), read under the lock: nothing changes, no disk.
+    pub fn multi_rename_lines(
+        &self,
+        id: u64,
+        start: usize,
+        count: usize,
+    ) -> Option<hold_core::state::RenameLines> {
+        lock(&self.inner.core).multi_rename_lines(id, start, count)
+    }
+
     /// Tab in the command line: the lines `text` completes to, read from the active tab's
     /// listing under the lock (no disk).
     pub fn complete(&self, text: &str) -> Vec<String> {
